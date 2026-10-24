@@ -699,19 +699,10 @@ function PluginSettings() {
                     <button
                         type="button"
                         className={classes(
-                            "wrapper__72c38 selectField__0edde",
-                            tagsOpen && (cl("tag-filter-toggle-open") + " isFocused__0edde"),
+                            cl("tag-filter-toggle"),
+                            tagsOpen && cl("tag-filter-toggle-open"),
                             searchValue.tags.length > 0 && cl("tag-filter-toggle-active")
                         )}
-                        style={{
-                            height: "40px",
-                            minHeight: "40px",
-                            alignItems: "center",
-                            padding: "0 12px",
-                            display: "flex",
-                            justifyContent: "space-between",
-                            fontSize: "16px"
-                        }}
                         onClick={() => setTagsOpen(open => !open)}
                         aria-expanded={tagsOpen}
                     >

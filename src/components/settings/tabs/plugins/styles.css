@@ -381,6 +381,43 @@
     width: 100%;
 }
 
+.vc-plugins-tag-filter-toggle {
+    height: 40px;
+    min-height: 40px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    border: 1px solid #343439;
+    border-radius: 8px;
+    background-color: #1c1c20;
+    color: var(--text-normal);
+    font-size: 16px;
+    line-height: 1.25;
+    font-weight: 500;
+    font-family: var(--font-primary);
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+    user-select: none;
+    outline: none;
+    width: 100%;
+}
+
+.vc-plugins-tag-filter-toggle:hover {
+    background-color: #1c1c20;
+    border-color: #343439;
+    outline: none;
+}
+
+.vc-plugins-tag-filter-toggle:active,
+.vc-plugins-tag-filter-toggle:focus-visible,
+.vc-plugins-tag-filter-toggle-open,
+.vc-plugins-tag-filter-toggle-active {
+    border-color: #5865f2;
+    outline: 2px solid #4d56bd;
+}
+
 .vc-plugins-tag-filter-caret-icon {
     flex-shrink: 0;
     display: inline-block;
@@ -450,7 +487,7 @@
 }
 
 .vc-plugins-tag-filter-item:hover {
-    background-color: var(--background-mod-normal);
+    background-color: var(--background-modifier-hover);
     border-color: var(--border-strong, var(--border-subtle));
     color: var(--text-normal);
 }
@@ -467,7 +504,7 @@
     flex-shrink: 0;
     border-radius: 4px;
     border: 1.5px solid var(--border-subtle);
-    background-color: var(--background-base-low);
+    background-color: #1c1c20;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -476,7 +513,7 @@
 }
 
 .vc-plugins-tag-filter-item:hover .vc-plugins-tag-checkbox:not(.vc-plugins-tag-checkbox-checked) {
-    border-color: var(--border-strong);
+    border-color: var(--interactive-hover);
 }
 
 .vc-plugins-tag-checkbox-checked {
@@ -660,10 +697,6 @@ button.vc-plugins-disable-all-btn:hover:not(:disabled),
     display: inline-block;
     image-rendering: -webkit-optimize-contrast;
     flex-shrink: 0;
-}
-
-[placeholder="Filter by Author"]:not(.hiddenVisually__0edde) {
-    padding-bottom: 3px;
 }
 
 @media (width <= 720px) {

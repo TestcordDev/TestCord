@@ -3548,7 +3548,7 @@ function PanelLayoutButton({ iconForeground, hideTooltips, nameplate }: UserArea
 }
 
 function CollapseToggleButton({ iconForeground, hideTooltips, nameplate }: UserAreaRenderProps) {
-    const { userPanelLayout, pluginsCollapsed, showDrawerLabel } = settings.use(["userPanelLayout", "pluginsCollapsed", "showDrawerLabel"]);
+    const { userPanelLayout, pluginsCollapsed, showDrawerLabel } = settings.store;
     if (!userPanelLayout.startsWith("split_")) return null;
 
     const label = pluginsCollapsed ? "Show Plugin Panel" : "Hide Plugin Panel";
