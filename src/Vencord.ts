@@ -362,4 +362,19 @@ document.addEventListener("DOMContentLoaded", () => {
     if (IS_DISCORD_DESKTOP && Settings.nativeTitleBar) {
         enableStyle(nativeTitleBarStyles);
     }
+
+    // Mark the titlebar (the bar that owns the window buttons) so CSS can make
+    // it draggable on newer Visual Refresh builds without expensive :has().
+    const markTitlebar = (root: ParentNode) => {
+        const buttons = root.querySelectorAll ? root.querySelectorAll('[class*="winButtons_"]') : [];
+        for (const wb of buttons) {
+            const bar = wb.closest('[class*="bar_"]');
+            if (bar && !bar.classList.contains("vc-titlebar-drag")) bar.classList.add("vc-titlebar-drag");
+        }
+    };
+    markTitlebar(document);
+    const titlebarObserver = new MutationObserver(mutations => {
+        for (const m of mutations) for (const n of m.addedNodes) if (n.nodeType === 1) markTitlebar(n as ParentNode);
+    });
+    titlebarObserver.observe(document.body, { childList: true, subtree: true });
 }, { once: true });

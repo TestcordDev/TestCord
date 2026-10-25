@@ -15,6 +15,20 @@ body {
     -webkit-app-region: no-drag;
 }
 
+/* Newer Visual Refresh builds use bar_ instead of typeWindows_/titleBar_. The
+   bar that owns the window buttons is marked .vc-titlebar-drag by JS (cheap,
+   no :has() style recalc) so dragging keeps working without hover lag. */
+.vc-titlebar-drag {
+    -webkit-app-region: drag;
+}
+
+.vc-titlebar-drag [class*="winButton"],
+.vc-titlebar-drag [class*="backForwardButtons"],
+.vc-titlebar-drag [class*="trailing"],
+.vc-titlebar-drag .tc-chrometabs-tab {
+    -webkit-app-region: no-drag;
+}
+
 /* Modern Discord Visual Refresh Close Button styles */
 .vc-modal-close-btn,
 button[class*="closeButton"],
