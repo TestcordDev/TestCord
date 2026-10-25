@@ -1807,7 +1807,7 @@ function ButtonsDragTab() {
                                 <>
                                     <div
                                         style={{
-                                            width: "2px",
+                                            minWidth: "2px",
                                             borderRadius: "2px",
                                             backgroundColor: "var(--border-subtle)",
                                             marginLeft: "14px",
@@ -1937,7 +1937,7 @@ function ButtonsDragTab() {
 
                             <div
                                 style={{
-                                    width: "2px",
+                                    minWidth: "2px",
                                     borderRadius: "2px",
                                     backgroundColor: "var(--border-subtle)",
                                     marginLeft: hasCallButtons ? "4px" : "14px",
@@ -2760,7 +2760,7 @@ function SettingsModal({ modalProps }: { modalProps: RenderModalProps; }) {
                                         <div
                                             style={{
                                                 height: "100%",
-                                                width: "2px",
+                                                minWidth: "2px",
                                                 borderRadius: "2px",
                                                 backgroundColor: "var(--border-subtle)",
                                                 marginLeft: "14px",
@@ -2803,7 +2803,7 @@ function SettingsModal({ modalProps }: { modalProps: RenderModalProps; }) {
                                 <div
                                     style={{
                                         height: "100%",
-                                        width: "2px",
+                                        minWidth: "2px",
                                         borderRadius: "2px",
                                         backgroundColor: "var(--border-subtle)",
                                         marginLeft: "14px",
