@@ -1588,7 +1588,7 @@ function getDragGroup(item: BtnItem): "call" | "native" | "user" {
 }
 
 function ButtonsDragTab() {
-    const pluginsCollapsed = settings.use(["userPanelLayout", "pluginsCollapsed"]);
+    const { pluginsCollapsed } = settings.store;
     const [, forceUpdate] = React.useReducer(x => x + 1, 0);
     const [items, setItems] = React.useState<BtnItem[]>(() => getBtnItems());
     const [listeningId, setListeningId] = React.useState<string | null>(null);
