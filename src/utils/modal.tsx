@@ -49,7 +49,7 @@ export const ModalContent = LazyComponent(() => (Modals as any).ModalContent) as
 export const ModalFooter = LazyComponent(() => (Modals as any).ModalFooter) as any;
 const DiscordCloseButton = findComponentByCodeLazy("CLOSE_BUTTON_LABEL");
 
-export function CloseButton(props: { onClick?: () => void; className?: string; style?: any; [key: string]: any; }) {
+export function CloseButton(props: { onClick?: (e?: any) => void; className?: string; style?: any; [key: string]: any; }) {
     const Component = DiscordCloseButton as any;
     if (Component && typeof Component === "function") {
         try {

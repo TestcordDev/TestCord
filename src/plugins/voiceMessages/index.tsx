@@ -105,7 +105,7 @@ export default definePlugin({
 
     patches: [
         {
-            find: /onVolumeChange:[^}]+?playbackCacheKey/,
+            find: "#{intl::VOICE_MESSAGES_A11Y_LABEL}",
             replacement: {
                 match: /(?<=\i=)(?=\i\.memo\(.{0,50}?=1,onVolumeChange:[^}]+?waveform:[^}]+?playbackCacheKey:)/,
                 replace: "$self.VoiceMessage=",
