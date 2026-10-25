@@ -662,6 +662,10 @@ button.vc-plugins-disable-all-btn:hover:not(:disabled),
     flex-shrink: 0;
 }
 
+[placeholder="Filter by Author"]:not(.hiddenVisually__0edde) {
+    padding-bottom: 3px;
+}
+
 @media (width <= 720px) {
     .vc-plugins-grid {
         grid-template-columns: 1fr;
