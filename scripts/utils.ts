@@ -325,7 +325,7 @@ export async function parseFile(fileName: string) {
     }
 
     if (!data.name || !data.description || !data.authors) throw fail("name, description or authors are missing");
-    if ((data as any).id && !/^[a-z0-9_-]+$/i.test((data as any).id)) throw fail("id must be alphanumeric with -_");
+    if ((data as any).id && typeof (data as any).id !== "string") throw fail("id must be a string");
 
     const target = getPluginTarget(fileName);
     if (target) {
