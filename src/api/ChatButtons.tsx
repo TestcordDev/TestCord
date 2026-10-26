@@ -166,16 +166,6 @@ function VencordChatBarButtons(props: ChatBarProps) {
         };
     }, []);
 
-    // Factories often read settings.store directly without subscribing, so
-    // they stay fresh today only because the parent re-renders on every
-    // keystroke. Bump the memo below on any settings change to keep that.
-    const [settingsTick, setSettingsTick] = useState(0);
-    useEffect(() => {
-        const listener = () => setSettingsTick(t => t + 1);
-        SettingsStore.addGlobalChangeListener(listener);
-        return () => SettingsStore.removeGlobalChangeListener(listener);
-    }, []);
-
     const analyticsName = props.type?.analyticsName;
     const isMainChat = analyticsName === "normal";
     const isAnyChat = isMainChat || analyticsName === "sidebar";
@@ -198,7 +188,7 @@ function VencordChatBarButtons(props: ChatBarProps) {
                 <Button {...props} isMainChat={isMainChat} isAnyChat={isAnyChat} />
             </ErrorBoundary>
         )),
-        [props.channel?.id, props.isEmpty, props.disabled, analyticsName, props.type?.attachments, enabledKey, settingsTick]
+        [props.channel?.id, props.disabled, analyticsName, enabledKey]
     );
 
     return <>{buttons}</>;

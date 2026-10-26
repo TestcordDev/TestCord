@@ -10,26 +10,38 @@ body {
 [class*="typeWindows_"],
 [class*="titleBar_"] {
     -webkit-app-region: drag;
+    app-region: drag;
 }
 
 [class*="typeWindows_"] [class*="winButton"],
 [class*="typeWindows_"] .tc-chrometabs-tab {
     -webkit-app-region: no-drag;
+    app-region: no-drag;
 }
 
 /* Newer Visual Refresh builds dropped the typeWindows_/titleBar_ names in
-   favour of bar_/title_ (e.g. bar_c38106). Target the real titlebar without
-   depending on the hashed suffix, by selecting the bar that owns the window
-   buttons. Without this the legacy selectors above match nothing and dragging
-   depends entirely on Discord's own stylesheet. */
-[class*="bar_"]:has([class*="winButtons_"]) {
-    -webkit-app-region: drag;
+   favour of bar_/title_ (e.g. bar_c38106). Targeting the real titlebar by
+   hashed class is fragile, so the JS titlebar patcher (see Vencord.ts)
+   marks the owning bar with .vc-titlebar-drag. That gives us a stable,
+   cheap selector with no :has() style recalc. */
+.vc-titlebar-drag {
+    -webkit-app-region: drag !important;
+    app-region: drag !important;
 }
 
-[class*="bar_"]:has([class*="winButtons_"]) [class*="winButton"],
-[class*="bar_"]:has([class*="winButtons_"]) [class*="backForwardButtons"],
-[class*="bar_"]:has([class*="winButtons_"]) [class*="trailing"] {
-    -webkit-app-region: no-drag;
+/* Discord 1.0.2367 sets app-region: no-drag on .trailing_c38106 which spans
+   the entire titlebar width, blocking all dragging. Override to drag. */
+.vc-titlebar-drag [class*="trailing"],
+.vc-titlebar-drag .backForwardButtons {
+    -webkit-app-region: drag !important;
+    app-region: drag !important;
+}
+
+/* Only actual interactive elements get no-drag, with high specificity */
+.vc-titlebar-drag [class*="winButton"],
+.vc-titlebar-drag .tc-chrometabs-tab {
+    -webkit-app-region: no-drag !important;
+    app-region: no-drag !important;
 }
 
 /* Modern Discord Visual Refresh Close Button styles */
@@ -58,4 +70,3 @@ button[aria-label="Close"]:active,
 button[aria-label="Close Modal"]:active {
     background-color: var(--background-modifier-active, rgb(255 255 255 / 16%));
 }
-

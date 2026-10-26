@@ -17,7 +17,8 @@ import type { JSX } from "react";
 
 import { disguiseHomeButton, QuestButton, showQuestButton } from "./components/questButton";
 import { QuestTileContextMenu } from "./components/questTileContextMenu";
-import { getQuestifySettings } from "./settings/access";
+import { getCurrentUserId, getQuestifySettings } from "./settings/access";
+import { disposeQuestAutomation, initializeQuestAutomation, processAutomaticQuests } from "./settings/automation";
 import { resetQuestsToResume, startAutoFetchingQuests, stopAutoFetchingQuests } from "./settings/fetching";
 import { validateIgnoredQuests } from "./settings/ignoredQuests";
 import { showPendingQuestifyNotice } from "./settings/notices";
@@ -26,7 +27,7 @@ import { disposeRestartTracking, initializeRestartTracking, promptToRestartIfDir
 import { settings } from "./settings/store";
 import { getSettingsModalOpen, initialQuestDataFetched, setInitialQuestDataFetched, setSettingsModalOpen } from "./state";
 import managedStyle from "./styles.css?managed";
-import { canAutoCompleteQuest, getActiveAutoCompletes, getQuestAutoCompleteProgress, getQuestButtonProps, getQuestPanelSubtitleText, hasEnabledAutoCompleteQuestTypes, processQuestForAutoComplete, resumeInterruptedAutoCompletes, setHeartbeatStackTracePatchSucceeded, setVideoProgressStackTracePatchSucceeded, stopAllAutoCompletes, stopAutoCompletesForRunningGames, stopQuestAutoComplete } from "./utils/completion";
+import { canAutoCompleteQuest, getActiveAutoCompletes, getQuestAutoCompleteProgress, getQuestButtonProps, getQuestPanelSubtitleText, getQuestProcessingBatches, hasEnabledAutoCompleteQuestTypes, processQuestForAutoComplete, resumeInterruptedAutoCompletes, setHeartbeatStackTracePatchSucceeded, setVideoProgressStackTracePatchSucceeded, stopAllAutoCompletes, stopAutoCompletesForRunningGames, stopQuestAutoComplete } from "./utils/completion";
 import { canOpenDevToolsWindow, fetchAndDispatchQuests, openDevToolsWindow, snakeToCamel } from "./utils/fetching";
 import { normalizeQuestName } from "./utils/filtering";
 import { notifyQuestCompletion, QL } from "./utils/logging";
@@ -34,22 +35,45 @@ import { getQuestEmbedProgress, getQuestPanelOverride, getQuestPanelPercentCompl
 import { getLastFilterChoices, getLastSortChoice, getQuestTileClasses, getQuestTileStyle, setLastFilterChoices, setLastSortChoice, shouldPreloadQuestAssets, sortQuests } from "./utils/questTiles";
 import { formatLowerBadge, QUEST_PAGE } from "./utils/ui";
 
-let isSwitchingAccount = false;
+let isPluginStarted = false;
+let activeAccountUserId: string | null = null;
+let accountSessionGeneration = 0;
 let didAttemptAutoCompleteResume = false;
 const notifiedCompletedQuests = new Set<string>();
 export const enabledOnStartup = PlainSettings.plugins.Questify?.enabled;
+
+function createQuestEnrollmentGuard(): () => boolean {
+    const userId = getCurrentUserId();
+    const generation = accountSessionGeneration;
+
+    return () => userId !== null && getCurrentUserId() === userId && accountSessionGeneration === generation;
+}
 
 function setOnQuestsPage(force?: boolean): void {
     getQuestifySettings().isOnQuestsPage = force ?? (window.location.pathname === QUEST_PAGE);
 }
 
 function startPerAccountTasks(source: string): void {
+    const userId = getCurrentUserId();
+
+    if (!isPluginStarted || getQuestifySettings().disableQuestsEverything || !userId || activeAccountUserId === userId) {
+        return;
+    }
+
+    if (activeAccountUserId) {
+        accountSessionGeneration++;
+        stopPerAccountTasks("ACCOUNT_CHANGE");
+    }
+
+    setInitialQuestDataFetched(false);
+    didAttemptAutoCompleteResume = false;
     const startedAt = Date.now();
 
     setOnQuestsPage();
+    initializeQuestAutomation();
     startAutoFetchingQuests();
-    resumeAutoCompletesIfReady();
     fetchAndDispatchQuests();
+    activeAccountUserId = userId;
 
     QL.info(`START_TASKS-${source.toUpperCase()}`, { startedAt });
 }
@@ -58,9 +82,11 @@ function stopPerAccountTasks(source: string, preserveResume: boolean = true): vo
     const stoppedAt = Date.now();
 
     setOnQuestsPage();
+    disposeQuestAutomation();
     stopAutoFetchingQuests();
     notifiedCompletedQuests.clear();
-    stopAllAutoCompletes({ manual: false, preserveResume, terminalHeartbeat: true });
+    stopAllAutoCompletes({ manual: false, preserveResume, terminalHeartbeat: true, userId: activeAccountUserId });
+    activeAccountUserId = null;
 
     QL.info(`STOP_TASKS-${source.toUpperCase()}`, { stoppedAt });
 }
@@ -113,10 +139,12 @@ export default definePlugin({
 
     canOpenDevToolsWindow,
     canAutoCompleteQuest,
+    createQuestEnrollmentGuard,
     disguiseHomeButton,
     enrolledIncompleteButton,
     formatLowerBadge,
     getActiveAutoCompletes,
+    getQuestProcessingBatches,
     getLastFilterChoices,
     getLastSortChoice,
     getQuestAutoCompleteProgress,
@@ -307,6 +335,26 @@ match: /GLOBAL_DISCOVERY_TABS/g,
             ]
         },
         {
+            // Guards enrollment results across account changes and exposes native errors.
+            find: 'type:"QUESTS_ENROLL_BEGIN",',
+            group: true,
+            predicate: () => !getQuestifySettings().disableQuestsEverything,
+            replacement: [
+                {
+                    match: /\i\.\i\.dispatch\(\{type:"QUESTS_ENROLL_BEGIN",questId:\i\}\);/,
+                    replace: "const questifyEnrollmentIsCurrent=$self.createQuestEnrollmentGuard();$&"
+                },
+                {
+                    match: /(?=return \i\.\i\.dispatch\(\{type:"QUESTS_ENROLL_SUCCESS",)/,
+                    replace: 'if(!questifyEnrollmentIsCurrent())return{type:"cancelled"};'
+                },
+                {
+                    match: /catch\{(return \i\.\i\.dispatch\(\{type:"QUESTS_ENROLL_FAILURE",questId:\i\}\),\{type:"unknown_error")/,
+                    replace: 'catch(error){if(!questifyEnrollmentIsCurrent())return{type:"cancelled"};$1,error'
+                }
+            ]
+        },
+        {
             // Removes stack traces from Quest auto-complete network actions and marks both patches as healthy.
             find: "NetworkActionNames.QUEST_VIDEO_PROGRESS,",
             group: true,
@@ -395,7 +443,7 @@ match: /GLOBAL_DISCOVERY_TABS/g,
         },
         {
             // Keeps Questify completion progress visible when Discord marks the native Quest bar dismissed.
-            find: "prevIsQuestAccepted:",
+            find: "handleGameSheetOpened:",
             predicate: () => !getQuestifySettings().disableQuestsEverything && !getQuestifySettings().disableAccountPanelQuestProgress,
             replacement: {
                 match: /(?<=isLoading:\i}=\(0,\i\.\i\)\(\),\i=\i\.useContext\(\i\.\i\),\i=\i\|\|\i&&)(\i)/,
@@ -589,6 +637,7 @@ match: /GLOBAL_DISCOVERY_TABS/g,
             QL.log("QUESTS_FETCH_CURRENT_QUESTS_SUCCESS", data);
             validateIgnoredQuests(data.quests);
             resumeAutoCompletesIfReady();
+            processAutomaticQuests(data.quests);
         },
 
         QUESTS_ENROLL_SUCCESS(data: any): void {
@@ -637,25 +686,21 @@ match: /GLOBAL_DISCOVERY_TABS/g,
             promptToRestartIfDirty();
         },
 
-        LOGIN_SUCCESS(): void {
-            if (!isSwitchingAccount || getQuestifySettings().disableQuestsEverything) {
-                return;
-            } else {
-                isSwitchingAccount = false;
-            }
+        CONNECTION_OPEN(): void {
+            startPerAccountTasks("CONNECTION_OPEN");
+        },
 
-            setInitialQuestDataFetched(false);
-            didAttemptAutoCompleteResume = false;
+        async CURRENT_USER_UPDATE(): Promise<void> {
+            await onceReady;
+            startPerAccountTasks("CURRENT_USER_UPDATE");
+        },
+
+        LOGIN_SUCCESS(): void {
             startPerAccountTasks("LOGIN_SUCCESS");
         },
 
-        LOGOUT(data: { isSwitchingAccount?: boolean; }): void {
-            if (!data.isSwitchingAccount) {
-                return;
-            } else {
-                isSwitchingAccount = true;
-            }
-
+        LOGOUT(): void {
+            accountSessionGeneration++;
             setInitialQuestDataFetched(false);
             stopPerAccountTasks("LOGOUT");
         },
@@ -672,6 +717,8 @@ match: /GLOBAL_DISCOVERY_TABS/g,
     renderQuestifyButton: ErrorBoundary.wrap(QuestButton, { noop: true }),
 
     start() {
+        isPluginStarted = true;
+
         if (!enabledOnStartup && PlainSettings.plugins.Questify?.enabled) {
             setRestartDirty(true);
         }
@@ -683,6 +730,10 @@ match: /GLOBAL_DISCOVERY_TABS/g,
         }
 
         onceReady.then(() => {
+            if (!isPluginStarted) {
+                return;
+            }
+
             showPendingQuestifyNotice();
 
             if (!getQuestifySettings().disableQuestsEverything) {
@@ -694,14 +745,17 @@ match: /GLOBAL_DISCOVERY_TABS/g,
     },
 
     stop() {
+        isPluginStarted = false;
+
         const pluginEnabled = Settings.plugins.Questify?.enabled;
+        const userId = activeAccountUserId ?? getCurrentUserId();
 
         disposeRestartTracking();
         removeServerListElement(ServerListRenderPosition.Above, this.renderQuestifyButton);
         stopPerAccountTasks("PLUGIN_STOP", pluginEnabled);
 
-        if (!pluginEnabled) {
-            resetQuestsToResume();
+        if (!pluginEnabled && userId) {
+            resetQuestsToResume(undefined, userId);
         }
     }
 });

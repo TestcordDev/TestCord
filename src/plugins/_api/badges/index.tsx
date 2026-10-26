@@ -1,24 +1,12 @@
 /*
- * Vencord, a modification for Discord's desktop app
- * Copyright (c) 2022 Vendicated and contributors
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <https://www.gnu.org/licenses/>.
-*/
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 
 import "./fixDiscordBadgePadding.css";
 
-import { _getBadges, BadgePosition, BadgeUserArgs, ProfileBadge } from "@api/Badges";
+import { _getBadges, BadgePosition, BadgeRarity, BadgeUserArgs, DirectoryBadge, ProfileBadge } from "@api/Badges";
 import { Settings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { CopyIcon, LinkIcon } from "@components/Icons";
@@ -52,10 +40,17 @@ const TESTCORD_ARTIST_BADGE = `data:image/png;base64,${testcordArtistIconBase64}
 const TBADGES_JSON_URL = "https://raw.githubusercontent.com/TestcordDev/tbadges/main/badges.json";
 const TBADGES_REPO_URL = "https://raw.githubusercontent.com/TestcordDev/tbadges/main";
 
+const HEART_BADGE_ICON = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><path fill=\"#db61a2\" fill-rule=\"evenodd\" d=\"M4.25 2.5c-1.336 0-2.75 1.164-2.75 3 0 2.15 1.58 4.144 3.365 5.682A20.565 20.565 0 008 13.393a20.561 20.561 0 003.135-2.211C12.92 9.644 14.5 7.65 14.5 5.5c0-1.836-1.414-3-2.75-3-1.373 0-2.609.986-3.029 2.456a.75.75 0 01-1.442 0C6.859 3.486 5.623 2.5 4.25 2.5zM8 14.25l-.345.666-.002-.001-.006-.003-.018-.01a7.643 7.643 0 01-.31-.17 22.075 22.075 0 01-3.434-2.414C2.045 10.731 0 8.35 0 5.5 0 2.836 2.086 1 4.25 1 5.797 1 7.153 1.802 8 3.02 8.847 1.802 10.203 1 11.75 1 13.914 1 16 2.836 16 5.5c0 2.85-2.045 5.231-3.885 6.818a22.08 22.08 0 01-3.744 2.584l-.018.01-.006.003h-.002L8 14.25zm0 0l.345.666a.752.752 0 01-.69 0L8 14.25z\"/></svg>"
+)}`;
+
 const ContributorBadge: ProfileBadge = {
     id: "vencord_contributor_badge",
     description: "Vencord Contributor",
-    iconSrc: CONTRIBUTOR_BADGE,
+    infoLabel: "Vencord",
+    rarity: BadgeRarity.MYTHIC,
+    iconSrc: "https://cdn.discordapp.com/emojis/1562267648857997356.webp?size=128",
+    largeIconSrc: "https://cdn.discordapp.com/emojis/1562267648857997356.webp?size=512",
     position: BadgePosition.START,
     shouldShow: ({ userId }) => shouldShowContributorBadge(userId),
     onClick: (_, { userId }) => openContributorModal(UserStore.getUser(userId))
@@ -64,7 +59,10 @@ const ContributorBadge: ProfileBadge = {
 const EquicordContributorBadge: ProfileBadge = {
     id: "equicord_contributor_badge",
     description: "Equicord Contributor",
-    iconSrc: EQUICORD_CONTRIBUTOR_BADGE,
+    infoLabel: "Equicord",
+    rarity: BadgeRarity.MYTHIC,
+    iconSrc: "https://cdn.discordapp.com/emojis/1563740725726683167.webp?size=128",
+    largeIconSrc: "https://cdn.discordapp.com/emojis/1563740725726683167.webp?size=512",
     position: BadgePosition.START,
     shouldShow: ({ userId }) => shouldShowEquicordContributorBadge(userId),
     onClick: (_, { userId }) => openContributorModal(UserStore.getUser(userId)),
@@ -91,10 +89,6 @@ const TestcordContributorBadge: ProfileBadge = {
     },
 };
 
-const HEART_BADGE_ICON = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><path fill=\"#db61a2\" fill-rule=\"evenodd\" d=\"M4.25 2.5c-1.336 0-2.75 1.164-2.75 3 0 2.15 1.58 4.144 3.365 5.682A20.565 20.565 0 008 13.393a20.561 20.561 0 003.135-2.211C12.92 9.644 14.5 7.65 14.5 5.5c0-1.836-1.414-3-2.75-3-1.373 0-2.609.986-3.029 2.456a.75.75 0 01-1.442 0C6.859 3.486 5.623 2.5 4.25 2.5zM8 14.25l-.345.666-.002-.001-.006-.003-.018-.01a7.643 7.643 0 01-.31-.17 22.075 22.075 0 01-3.434-2.414C2.045 10.731 0 8.35 0 5.5 0 2.836 2.086 1 4.25 1 5.797 1 7.153 1.802 8 3.02 8.847 1.802 10.203 1 11.75 1 13.914 1 16 2.836 16 5.5c0 2.85-2.045 5.231-3.885 6.818a22.08 22.08 0 01-3.744 2.584l-.018.01-.006.003h-.002L8 14.25zm0 0l.345.666a.752.752 0 01-.69 0L8 14.25z\"/></svg>"
-)}`;
-
 const TestcordUserBadge: ProfileBadge = {
     id: "testcord_user",
     description: "Testcord User",
@@ -103,28 +97,6 @@ const TestcordUserBadge: ProfileBadge = {
     shouldShow: ({ userId }) => !!UserProfileStore.getUserProfile(userId)?.pronouns?.includes(ZWSP),
     props: {
         style: {
-            transform: "scale(0.9)"
-        }
-    },
-};
-
-const UserPluginContributorBadge: ProfileBadge = {
-    id: "user_plugin_contributor_badge",
-    description: "User Plugin Contributor",
-    iconSrc: USERPLUGIN_CONTRIBUTOR_BADGE,
-    position: BadgePosition.START,
-    shouldShow: ({ userId }) => {
-        if (!IS_DEV) return false;
-        const allPlugins = Object.values(Plugins);
-        return allPlugins.some(p => {
-            const pluginMeta = PluginMeta[p.name];
-            return pluginMeta?.userPlugin && p.authors.some(a => a && a.id.toString() === userId);
-        });
-    },
-    onClick: (_, { userId }) => openContributorModal(UserStore.getUser(userId)),
-    props: {
-        style: {
-            borderRadius: "50%",
             transform: "scale(0.9)"
         }
     },
@@ -186,34 +158,52 @@ const TestcordArtistBadge: ProfileBadge = {
     },
 };
 
+const UserPluginContributorBadge: ProfileBadge = {
+    id: "user_plugin_contributor_badge",
+    description: "User Plugin Contributor",
+    infoLabel: "Equicord",
+    rarity: BadgeRarity.MYTHIC,
+    iconSrc: "https://cdn.discordapp.com/emojis/1419345679729295420.webp?size=128",
+    largeIconSrc: "https://cdn.discordapp.com/emojis/1419345679729295420.webp?size=512",
+    position: BadgePosition.START,
+    shouldShow: ({ userId }) => {
+        if (!IS_DEV) return false;
+        const allPlugins = Object.values(Plugins);
+        return allPlugins.some(p => {
+            const pluginMeta = PluginMeta[p.name];
+            return pluginMeta?.userPlugin && p.authors.some(a => a && a.id.toString() === userId);
+        });
+    },
+    onClick: (_, { userId }) => openContributorModal(UserStore.getUser(userId)),
+    props: {
+        style: {
+            borderRadius: "50%",
+            transform: "scale(0.9)"
+        }
+    },
+};
+
 let DonorBadges = {} as Record<string, Array<Record<"tooltip" | "badge", string>>>;
 let EquicordDonorBadges = {} as Record<string, Array<Record<"tooltip" | "badge", string>>>;
 let TestcordCustomBadges = {} as Record<string, Array<Record<"tooltip" | "badge", string>>>;
+let DirectoryBadges = {} as Record<string, DirectoryBadge>;
 
 async function loadBadges(url: string, noCache = false) {
     const init = {} as RequestInit;
     if (noCache) init.cache = "no-cache";
-
     return await fetch(url, init).then(r => r.ok ? r.json() : {}).catch(() => ({}));
 }
 
 async function loadAllBadges(noCache = false) {
-    const init = {} as RequestInit;
-    if (noCache) init.cache = "no-cache";
-
     const urls = [
         { key: "vencord", url: "https://badges.vencord.dev/badges.json" },
         { key: "equicord", url: "https://badge.equicord.org/badges.json" },
         { key: "testcord", url: TBADGES_JSON_URL }
     ];
 
-    const results = await Promise.allSettled(
-        urls.map(({ url }) => fetch(url, init).then(r => r.ok ? r.json() : {}))
-    );
-
+    const results = await Promise.allSettled(urls.map(({ url }) => loadBadges(url, noCache)));
     const logger = new Logger("BadgeAPI#loadAllBadges");
 
-    // Process results
     results.forEach((result, index) => {
         const { key } = urls[index];
         if (result.status === "fulfilled") {
@@ -259,33 +249,23 @@ async function ensurePronounsMarker() {
     }
 }
 
-interface BadgeDirectoryEntry {
-    badge_id: string;
-    name?: string;
-    description?: string;
-    simple_icon_url?: string;
-    owned?: boolean;
-    is_earnable?: boolean;
-    tiers?: unknown[];
-}
+function toDirectoryBadge(b: ProfileBadge, userId: string): DirectoryBadge {
+    const id = `vc-${userId}-${b.id}`;
 
-interface BadgeDirectoryStore {
-    getBadges(userId?: string): BadgeDirectoryEntry[];
-    getBadgeById(badgeId: string, userId?: string): BadgeDirectoryEntry | undefined;
-}
-
-function getClientBadgesForDirectory(userId: string): BadgeDirectoryEntry[] {
-    return _getBadges({ userId, guildId: "" })
-        .filter(badge => badge.iconSrc)
-        .map(badge => ({
-            badge_id: badge.id,
-            name: badge.description ?? badge.id,
-            description: badge.description,
-            simple_icon_url: badge.iconSrc,
-            owned: true,
-            is_earnable: false,
-            tiers: []
-        }));
+    return DirectoryBadges[id] ??= {
+        badge_id: id,
+        name: b.name ?? b.description ?? "",
+        description: b.detail ?? b.description ?? b.name ?? "",
+        info_label: b.infoLabel ?? "Equicord",
+        rarity: b.rarity ?? BadgeRarity.COMMON,
+        simple_icon_url: b.iconSrc!,
+        complex_icon_static_url: b.largeIconSrc ?? b.iconSrc!,
+        obtained_at: b.obtainedAt,
+        is_earnable: false,
+        owned: true,
+        hidden: false,
+        tiers: []
+    };
 }
 
 export function BadgeContextMenu({ badge }: { badge: Omit<ProfileBadge, "id"> & BadgeUserArgs; }) {
@@ -319,14 +299,14 @@ export default definePlugin({
     id: "BadgeAPI",
     name: "BadgeAPI",
     description: "API to add badges to users",
-    authors: [Devs.Megu, Devs.Ven, Devs.TheSun],
+    authors: [Devs.Megu, Devs.Ven, Devs.TheSun, Devs.kaxtusik],
     required: true,
     patches: [
         {
             find: "#{intl::PROFILE_USER_BADGES}",
             replacement: [
                 {
-                    match: /alt:" ","aria-hidden":!0,src:.{0,50}(\i).iconSrc/,
+                    match: /alt:" ", "aria-hidden":!0, src:.{0,50}(\i).iconSrc/,
                     replace: "...$1.props,$&"
                 },
                 // Path with 2026-04-badge-discovery OFF
@@ -343,6 +323,10 @@ export default definePlugin({
                 {
                     match: /href:(\i)\.link/,
                     replace: "...$self.getBadgeMouseEventHandlers($1),$&"
+                },
+                {
+                    match: /legacyBadgeId:(\i),userId:(\i),.{0,100}?=\i,\i=\(0,\i\.\i\)\(\1\)/,
+                    replace: "$&??$self.getDirectoryBadgeId($1,$2)"
                 }
             ]
         },
@@ -354,19 +338,18 @@ export default definePlugin({
             }
         },
         {
-            // The badge directory modal (the "browse all badges" menu behind the profile badge overflow) reads
-            // straight from Discord's server-side badge catalog, which never contains client side badges
-            find: '"badge-directory-owned"',
-            replacement: [
-                {
-                    match: /(\i)\.(\i)\.getBadges\((\i)\)/g,
-                    replace: "$self.getDirectoryBadges($3,$1.$2)"
-                },
-                {
-                    match: /(\i)\.(\i)\.getBadgeById\((\i)(\.badge_id)?,(\i)\)/g,
-                    replace: "$self.getDirectoryBadgeById($3$4,$5,$1.$2)"
-                }
-            ]
+            find: '"BadgeDirectoryStore"',
+            replacement: {
+                match: /getBadgeById\((\i),(\i)\)\{/,
+                replace: "$&const vencordBadge=$self.getDirectoryBadge($1);if(vencordBadge)return vencordBadge;"
+            }
+        },
+        {
+            find: "badge_directory_closed",
+            replacement: {
+                match: /(\i\.\i\.getBadges\((\i)\))(?=:\[\],\[\2\]\))/,
+                replace: "[...$1,...$self.getDirectoryBadges($2)]"
+            }
         }
     ],
 
@@ -392,22 +375,20 @@ export default definePlugin({
 
     userProfileBadges: [ContributorBadge, EquicordContributorBadge, TestcordContributorBadge, TestcordUserBadge, TestcordAdminBadge, TestcordOwnerBadge, TestcordDevBadge, TestcordArtistBadge, UserPluginContributorBadge],
 
-    start() {
-        setTimeout(() => {
-            ensurePronounsMarker();
-            loadAllBadges();
-        }, 100);
+    async start() {
+        setTimeout(() => ensurePronounsMarker(), 100);
+        await loadAllBadges();
         clearInterval(intervalId);
         intervalId = setInterval(loadAllBadges, 1000 * 60 * 30); // 30 minutes
     },
 
     async stop() {
         clearInterval(intervalId);
+        DirectoryBadges = {};
     },
 
     getBadges(profile: { userId: string; guildId: string; }) {
         if (!profile) return [];
-
         try {
             return _getBadges(profile);
         } catch (e) {
@@ -416,12 +397,23 @@ export default definePlugin({
         }
     },
 
-    getDirectoryBadges(userId: string, store: BadgeDirectoryStore) {
-        return [...store.getBadges(userId), ...getClientBadgesForDirectory(userId)];
+    getDirectoryBadge(id: string) {
+        return DirectoryBadges[id];
     },
 
-    getDirectoryBadgeById(badgeId: string, userId: string, store: BadgeDirectoryStore) {
-        return store.getBadgeById(badgeId, userId) ?? getClientBadgesForDirectory(userId).find(badge => badge.badge_id === badgeId);
+    getDirectoryBadges(userId: string) {
+        return this.getBadges({ userId, guildId: "" })
+            .filter(b => b.iconSrc)
+            .map(b => toDirectoryBadge(b, userId));
+    },
+
+    getDirectoryBadgeId(badgeId: string, userId?: string) {
+        if (!userId) return;
+
+        const badge = this.getBadges({ userId, guildId: "" })
+            .find(b => b.id === badgeId && b.iconSrc);
+
+        if (badge) return toDirectoryBadge(badge, userId).badge_id;
     },
 
     renderBadgeComponent: ErrorBoundary.wrap((badge: ProfileBadge & BadgeUserArgs) => {
@@ -433,7 +425,6 @@ export default definePlugin({
         const handlers = {} as Record<string, (e: React.MouseEvent) => void>;
 
         if (!badge) return handlers; // sanity check
-
         const { onClick, onContextMenu } = badge;
 
         if (onClick) handlers.onClick = e => onClick(e, badge);
@@ -447,6 +438,9 @@ export default definePlugin({
             id: `vencord_donor_badge_${idx}`,
             iconSrc: badge.badge,
             description: badge.tooltip,
+            name: badge.tooltip,
+            infoLabel: "Vencord Donor",
+            rarity: BadgeRarity.MYTHIC,
             position: BadgePosition.START,
             props: {
                 style: {
@@ -468,6 +462,9 @@ export default definePlugin({
             id: `equicord_donor_badge_${idx}`,
             iconSrc: badge.badge,
             description: badge.tooltip,
+            name: badge.tooltip,
+            infoLabel: "Equicord Donor",
+            rarity: BadgeRarity.MYTHIC,
             position: BadgePosition.START,
             props: {
                 style: {

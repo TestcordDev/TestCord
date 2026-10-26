@@ -1588,7 +1588,7 @@ function getDragGroup(item: BtnItem): "call" | "native" | "user" {
 }
 
 function ButtonsDragTab() {
-    const pluginsCollapsed = settings.use(["userPanelLayout", "pluginsCollapsed"]);
+    const { pluginsCollapsed } = settings.store;
     const [, forceUpdate] = React.useReducer(x => x + 1, 0);
     const [items, setItems] = React.useState<BtnItem[]>(() => getBtnItems());
     const [listeningId, setListeningId] = React.useState<string | null>(null);
@@ -1807,7 +1807,7 @@ function ButtonsDragTab() {
                                 <>
                                     <div
                                         style={{
-                                            width: "2px",
+                                            minWidth: "2px",
                                             borderRadius: "2px",
                                             backgroundColor: "var(--border-subtle)",
                                             marginLeft: "14px",
@@ -1937,7 +1937,7 @@ function ButtonsDragTab() {
 
                             <div
                                 style={{
-                                    width: "2px",
+                                    minWidth: "2px",
                                     borderRadius: "2px",
                                     backgroundColor: "var(--border-subtle)",
                                     marginLeft: hasCallButtons ? "4px" : "14px",
@@ -2760,7 +2760,7 @@ function SettingsModal({ modalProps }: { modalProps: RenderModalProps; }) {
                                         <div
                                             style={{
                                                 height: "100%",
-                                                width: "2px",
+                                                minWidth: "2px",
                                                 borderRadius: "2px",
                                                 backgroundColor: "var(--border-subtle)",
                                                 marginLeft: "14px",
@@ -2803,7 +2803,7 @@ function SettingsModal({ modalProps }: { modalProps: RenderModalProps; }) {
                                 <div
                                     style={{
                                         height: "100%",
-                                        width: "2px",
+                                        minWidth: "2px",
                                         borderRadius: "2px",
                                         backgroundColor: "var(--border-subtle)",
                                         marginLeft: "14px",
@@ -3548,7 +3548,7 @@ function PanelLayoutButton({ iconForeground, hideTooltips, nameplate }: UserArea
 }
 
 function CollapseToggleButton({ iconForeground, hideTooltips, nameplate }: UserAreaRenderProps) {
-    const { userPanelLayout, pluginsCollapsed, showDrawerLabel } = settings.use(["userPanelLayout", "pluginsCollapsed", "showDrawerLabel"]);
+    const { userPanelLayout, pluginsCollapsed, showDrawerLabel } = settings.store;
     if (!userPanelLayout.startsWith("split_")) return null;
 
     const label = pluginsCollapsed ? "Show Plugin Panel" : "Hide Plugin Panel";
