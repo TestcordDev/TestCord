@@ -364,7 +364,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     enableStyle(fixWeirdAppRegionBugStyles);
-
     // Mark the titlebar (the bar that owns the window buttons) so CSS can make
     // it draggable on newer Visual Refresh builds without expensive :has().
     const markTitlebar = (root: ParentNode) => {

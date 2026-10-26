@@ -1,9 +1,7 @@
-/* Works around a very strange issue where *something* (electron?) will inject body { app-region: drag } when using online themes.
-   `initial` (== none) defeats that injected drag while, unlike `no-drag`, it does not contribute a subtracting region that can
-   swallow the titlebar's drag area. */
+/* Works around a very strange issue where *something* (electron?) will inject body { app-region: drag } when using online themes */
 body {
-    -webkit-app-region: initial !important;
-    app-region: initial !important;
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
 }
 
 /* keep titlebar draggable */
