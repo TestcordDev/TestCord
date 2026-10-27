@@ -249,7 +249,13 @@ async function processMessageFetch(response: FetchMessagesResponse) {
 // load. MessageLoggerEnhanced guards this at its own merge boundary; mirror it
 // here so a malformed log row can never reach Discord.
 function isValidMessage(m: unknown): m is LoggedMessage {
-    return !!m && typeof m === "object" && typeof (m as LoggedMessage).id === "string";
+    if (!m || typeof m !== "object") return false;
+    const msg = m as LoggedMessage;
+    if (typeof msg.id !== "string") return false;
+    // Ignore already-broken records whose timestamp can't be parsed — rendering
+    // them throws "Invalid time value" and kills the whole channel load.
+    if (msg.timestamp != null && Number.isNaN(Date.parse(String(msg.timestamp)))) return false;
+    return true;
 }
 
 function dropInvalidMessages(list: unknown[]) {

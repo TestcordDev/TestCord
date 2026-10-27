@@ -18,10 +18,19 @@ const sanitizeEmbed = findByCodeLazy('"embed_"),');
 export const DISCORD_EPOCH = 14200704e5;
 
 function getTimestamp(timestamp: any, id?: string): Date {
-    if (timestamp) return new Date(timestamp);
+    if (timestamp) {
+        const date = new Date(timestamp);
+        if (!Number.isNaN(date.getTime())) return date;
+    }
     // Records restored from partial payloads can lack a timestamp; new Date(undefined)
     // crashes Discord's chat layer, so fall back to the snowflake time.
-    if (id) return new Date(Number(BigInt(id) >> 22n) + DISCORD_EPOCH);
+    if (id) {
+        try {
+            const snowflakeTime = Number(BigInt(id) >> 22n) + DISCORD_EPOCH;
+            const date = new Date(snowflakeTime);
+            if (!Number.isNaN(date.getTime())) return date;
+        } catch { /* invalid id */ }
+    }
     return new Date();
 }
 

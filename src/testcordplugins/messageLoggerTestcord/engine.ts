@@ -53,8 +53,10 @@ function snapshotMessage(message: SnapshotMessage): LoggedMessage {
     const rawAny = raw as any;
     const copyAny = copy as any;
     const { timestamp } = copy;
-
-    copy.timestamp = new Date(String(timestamp)).toISOString();
+    const parsedTs = timestamp ? new Date(timestamp) : null;
+    copy.timestamp = (parsedTs && !Number.isNaN(parsedTs.getTime()))
+        ? parsedTs.toISOString()
+        : new Date().toISOString();
     copy.attachments ??= [];
     copy.embeds ??= [];
     copy.mentions ??= [];

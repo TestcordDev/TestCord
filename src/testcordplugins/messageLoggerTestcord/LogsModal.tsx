@@ -28,6 +28,12 @@ const STATUS_LABELS: Record<LogViewStatus, string> = {
     [LogStatus.EDITED]: "Edited",
     [LogStatus.GHOST_PINGED]: "Ghost pings"
 };
+
+function formatTimestamp(ts: unknown): string {
+    if (ts == null) return "";
+    const date = new Date(ts);
+    return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+}
 const STATUS_CLASSES: Record<LogStatus, string> = {
     [LogStatus.DELETED]: "deleted",
     [LogStatus.EDITED]: "edited",
@@ -116,7 +122,7 @@ function LoggedEmbed({ embed }: { embed: any; }) {
             {(embed.footer?.text || embed.timestamp) && (
                 <div className={cl("embed-footer")}>
                     {footerIcon && <img src={footerIcon} alt="" style={{ width: 14, height: 14, borderRadius: "50%" }} />}
-                    <span>{[embed.footer?.text, embed.timestamp ? new Date(embed.timestamp).toLocaleString() : ""].filter(Boolean).join(" • ")}</span>
+                    <span>{[embed.footer?.text, embed.timestamp ? (Number.isNaN(Date.parse(String(embed.timestamp))) ? "" : new Date(embed.timestamp).toLocaleString()) : ""].filter(Boolean).join(" • ")}</span>
                 </div>
             )}
             {embed.provider?.name && (
@@ -192,7 +198,7 @@ function LogEntry({ record, onDelete, onProtect }: LogEntryProps) {
                     <summary>{message.editHistory.length} previous version{message.editHistory.length === 1 ? "" : "s"}</summary>
                     {message.editHistory.map(edit => (
                         <div key={`${edit.timestamp}:${edit.content}`} className={cl("history-entry")}>
-                            <time>{new Date(edit.timestamp).toLocaleString()}</time>
+                            <time>{formatTimestamp(edit.timestamp)}</time>
                             {edit.content && <div>{Parser.parse(edit.content)}</div>}
                             {edit.embeds?.map((embed: any, i: number) => <LoggedEmbed key={i} embed={embed} />)}
                             {edit.components?.length ? (
@@ -217,7 +223,7 @@ function LogEntry({ record, onDelete, onProtect }: LogEntryProps) {
             )}
             <div className={cl("entry-footer")}>
                 <div className={cl("entry-meta")}>
-                    <time>{new Date(message.timestamp).toLocaleString()}</time>
+                    <time>{formatTimestamp(message.timestamp)}</time>
                     {message.attachments.length > 0 && (
                         <span>{message.attachments.length} attachment{message.attachments.length === 1 ? "" : "s"}</span>
                     )}
