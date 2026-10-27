@@ -7,9 +7,11 @@
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
+import SettingsPlugin from "@plugins/_core/settings";
 import { TestcordDevs } from "@utils/constants";
 import { copyWithToast, insertTextIntoChatInputBox } from "@utils/discord";
 import { Logger } from "@utils/Logger";
+import { removeFromArray } from "@utils/misc";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { Message, User } from "@vencord/discord-types";
 import { filters, findByPropsLazy, mapMangledModuleLazy } from "@webpack";
@@ -31,10 +33,12 @@ import {
 } from "@webpack/common";
 
 import { BALLS_DATA } from "./ballsData";
+import { addCatch, loadCatches } from "./store";
 
 const logger = new Logger("Balldex");
 const Native = VencordNative.pluginHelpers.Balldex as PluginNative<typeof import("./native")> | undefined;
 
+const SETTINGS_KEY = "balldex_snipes";
 const BALLSDEX_BOT_ID = "999736048596816014";
 
 const KNOWN_DEX_BOT_IDS = new Set([
@@ -311,6 +315,7 @@ interface CatchSuccessInfo {
     ballName: string;
     isShiny: boolean;
     isSpecial: boolean;
+    cardStats?: string;
 }
 
 interface CatchFailInfo {
@@ -350,12 +355,15 @@ function parseBalldexCatchResult(message: Message): CatchResult | null {
         const isFirstDigits = /^\d+$/.test(successMatch[1]);
         const userId = isFirstDigits ? successMatch[1] : successMatch[2];
         const ballName = isFirstDigits ? successMatch[2] : successMatch[1];
+        const statsMatch = content.match(/`\((#[A-Z0-9]+,\s*[^)]+)\)`|\((#[A-Z0-9]+,\s*[^)]+)\)|`(#?[A-Z0-9]+,\s*[^`]+)`/i);
+        const cardStats = statsMatch ? (statsMatch[1] ?? statsMatch[2] ?? statsMatch[3]) : undefined;
         return {
             success: true,
             userId,
             ballName: ballName.trim(),
-            isShiny: content.includes("✨") || content.toLowerCase().includes("shiny"),
-            isSpecial: content.includes("Special card") || content.toLowerCase().includes("event")
+            isShiny: content.includes("\u2728") || content.toLowerCase().includes("shiny"),
+            isSpecial: content.includes("Special card") || content.toLowerCase().includes("event"),
+            cardStats
         };
     }
 
@@ -383,12 +391,15 @@ function parseBalldexCatchResult(message: Message): CatchResult | null {
                 const isFirstDigits = /^\d+$/.test(embedSuccess[1]);
                 const userId = isFirstDigits ? embedSuccess[1] : embedSuccess[2];
                 const ballName = isFirstDigits ? embedSuccess[2] : embedSuccess[1];
+                const statsMatch = text.match(/`\((#[A-Z0-9]+,\s*[^)]+)\)`|\((#[A-Z0-9]+,\s*[^)]+)\)|`(#?[A-Z0-9]+,\s*[^`]+)`/i);
+                const cardStats = statsMatch ? (statsMatch[1] ?? statsMatch[2] ?? statsMatch[3]) : undefined;
                 return {
                     success: true,
                     userId,
                     ballName: ballName.trim(),
-                    isShiny: text.includes("✨") || text.toLowerCase().includes("shiny"),
-                    isSpecial: text.includes("Special card") || text.toLowerCase().includes("event")
+                    isShiny: text.includes("\u2728") || text.toLowerCase().includes("shiny"),
+                    isSpecial: text.includes("Special card") || text.toLowerCase().includes("event"),
+                    cardStats
                 };
             }
         }
@@ -1132,6 +1143,15 @@ export default definePlugin({
     },
 
     start() {
+        void loadCatches();
+        if (!SettingsPlugin.customEntries.some(e => e.key === SETTINGS_KEY)) {
+            SettingsPlugin.customEntries.push({
+                key: SETTINGS_KEY,
+                title: "Ballsdex Catches",
+                Component: require("./components/CatchesTab").default,
+                Icon: BalldexIcon
+            });
+        }
         startModalObserver();
         document.addEventListener("click", onDocumentClick, true);
         tryAutoFillModal();
@@ -1145,6 +1165,7 @@ export default definePlugin({
         clearAwaitingModal();
         stopModalObserver();
         document.removeEventListener("click", onDocumentClick, true);
+        removeFromArray(SettingsPlugin.customEntries, e => e.key === SETTINGS_KEY);
     },
 
     flux: {
@@ -1263,10 +1284,27 @@ export default definePlugin({
                     }
 
                     if (isMe) {
+                        const channel = ChannelStore.getChannel(message.channel_id);
+                        const guild = channel?.guild_id ? GuildStore.getGuild(channel.guild_id) : null;
+                        const matchedRarity = BALLS_DATA.find(b => b.name.toLowerCase() === catchResult.ballName.toLowerCase())?.rarity;
+
+                        addCatch({
+                            ballName: catchResult.ballName,
+                            isShiny: catchResult.isShiny,
+                            isSpecial: catchResult.isSpecial,
+                            cardStats: catchResult.cardStats,
+                            rarity: matchedRarity,
+                            channelId: message.channel_id,
+                            messageId: message.id,
+                            guildId: channel?.guild_id ?? null,
+                            channelName: channel?.name ?? "unknown",
+                            guildName: guild?.name ?? null
+                        });
+
                         showToast(`You caught ${catchResult.ballName}!`, Toasts.Type.SUCCESS);
                         if (catchResult.isShiny && settings.store.notifyShiny) {
                             showNotification({
-                                title: "✨ Shiny Countryball!",
+                                title: "Shiny Countryball!",
                                 body: `You caught a shiny ${catchResult.ballName}!`
                             });
                         }
