@@ -64,6 +64,20 @@ body {
     pointer-events: auto !important;
 }
 
+/* Prevent custom status emoji images from stretching the profile popout */
+img.emoji,
+.emoji img,
+[class*="statusEmoji"] {
+    width: 16px !important;
+    height: 16px !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    flex-shrink: 0 !important;
+    object-fit: contain !important;
+    max-width: 16px !important;
+    max-height: 16px !important;
+}
+
 /* Modern Discord Visual Refresh Close Button styles */
 .vc-modal-close-btn,
 button[class*="closeButton"],
