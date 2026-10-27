@@ -1,45 +1,61 @@
-/* Works around a very strange issue where *something* (electron?) will inject body { app-region: drag } when using online themes */
+/* Works around a very strange issue where *something* (electron?) will inject body { app-region: drag } when using online themes.
+   `initial` (== none) defeats that injected drag while, unlike `no-drag`, it does not contribute a subtracting region that can
+   swallow the titlebar's drag area. */
 body {
-    -webkit-app-region: no-drag;
-    app-region: no-drag;
+    -webkit-app-region: initial !important;
+    app-region: initial !important;
 }
 
-/* keep titlebar draggable */
-[class*="typeWindows_"],
-[class*="titleBar_"] {
-    -webkit-app-region: drag;
-    app-region: drag;
-}
-
-[class*="typeWindows_"] [class*="winButton"],
-[class*="typeWindows_"] .tc-chrometabs-tab {
-    -webkit-app-region: no-drag;
-    app-region: no-drag;
-}
-
-/* Newer Visual Refresh builds dropped the typeWindows_/titleBar_ names in
-   favour of bar_/title_ (e.g. bar_c38106). Targeting the real titlebar by
-   hashed class is fragile, so the JS titlebar patcher (see Vencord.ts)
-   marks the owning bar with .vc-titlebar-drag. That gives us a stable,
-   cheap selector with no :has() style recalc. */
+/* keep titlebar draggable.
+   The JS titlebar patcher (Vencord.ts markTitlebar) adds .vc-titlebar-drag
+   to the bar element that owns the window buttons. */
 .vc-titlebar-drag {
     -webkit-app-region: drag !important;
     app-region: drag !important;
 }
 
-/* Discord 1.0.2367 sets app-region: no-drag on .trailing_c38106 which spans
-   the entire titlebar width, blocking all dragging. Override to drag. */
-.vc-titlebar-drag [class*="trailing"],
+/* trailing spans the full titlebar width — must be drag for dragging to work */
+.vc-titlebar-drag [class*="trailing_"],
 .vc-titlebar-drag .backForwardButtons {
     -webkit-app-region: drag !important;
     app-region: drag !important;
 }
 
-/* Only actual interactive elements get no-drag, with high specificity */
+/* All interactive elements inside the titlebar must be clickable (no-drag) */
+.vc-titlebar-drag a,
+.vc-titlebar-drag button,
+.vc-titlebar-drag [role="button"],
+.vc-titlebar-drag [tabindex],
+.vc-titlebar-drag [class*="clickable"],
 .vc-titlebar-drag [class*="winButton"],
-.vc-titlebar-drag .tc-chrometabs-tab {
+.vc-titlebar-drag [class*="winButtons"] {
     -webkit-app-region: no-drag !important;
     app-region: no-drag !important;
+}
+
+/* CRITICAL: sidebar, guilds, and server list must NEVER be draggable.
+   The old markTitlebar JS (with broad [class*="title_"] selector) could add
+   vc-titlebar-drag to the sidebar. This CSS override ensures the sidebar
+   and all its descendants have no-drag, even if the class is present. */
+.sidebar__5e434,
+.sidebar__5e434 *,
+.sidebar__5e434.vc-titlebar-drag,
+.sidebar__5e434.vc-titlebar-drag *,
+[class*="guilds__"],
+[class*="guilds__"] *,
+[class*="guilds__"].vc-titlebar-drag,
+[class*="guilds__"].vc-titlebar-drag *,
+.stack_dbd263,
+.stack_dbd263 *,
+.tree_ef3116,
+.tree_ef3116 * {
+    -webkit-app-region: no-drag !important;
+    app-region: no-drag !important;
+}
+
+/* Ensure interactive elements can receive clicks */
+a, button, [role="button"], [tabindex] {
+    pointer-events: auto !important;
 }
 
 /* Modern Discord Visual Refresh Close Button styles */

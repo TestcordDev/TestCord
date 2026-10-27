@@ -364,11 +364,20 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     enableStyle(fixWeirdAppRegionBugStyles);
-    // Mark the titlebar (the bar that owns the window buttons) so CSS can make
-    // it draggable on newer Visual Refresh builds without expensive :has().
+    // Mark the titlebar so CSS can make it draggable without expensive :has().
+    // Discord's Visual Refresh uses hashed classes like title_c38106, bar_c38106,
+    // etc. Match on the stable substrings to find the titlebar bar ancestor
+    // that owns the window buttons.
     const markTitlebar = (root: ParentNode) => {
-        const buttons = root.querySelectorAll ? root.querySelectorAll('[class*="winButtons_"]') : [];
+        // Find window buttons area — Discord classes include winButtons_, buttons_, etc.
+        const buttons = root.querySelectorAll
+            ? root.querySelectorAll('[class*="winButtons"], [class*="winButton"], [class*="buttons_"]')
+            : [];
         for (const wb of buttons) {
+            // Discord's Visual Refresh uses hashed classes like bar_c38106.
+            // Only match on bar_ — title_/titlebar_ are too broad and match vc-titlebar-drag
+            // itself, causing circular matches that put vc-titlebar-drag on the server list
+            // sidebar, making every server name draggable and unclickable.
             const bar = wb.closest('[class*="bar_"]');
             if (bar && !bar.classList.contains("vc-titlebar-drag")) bar.classList.add("vc-titlebar-drag");
         }

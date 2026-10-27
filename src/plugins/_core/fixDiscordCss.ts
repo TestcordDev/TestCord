@@ -41,6 +41,14 @@ function stripSheet(sheet: CSSStyleSheet): number {
                 /* inaccessible rule — skip */
             }
             if (selector && selector.includes(":has(")) {
+                /* Never strip rules that control window dragging — these are
+                   needed for the titlebar to remain draggable when no overlay
+                   (menu/dialog/popout) is open. Stripping them breaks dragging. */
+                try {
+                    if (rule.cssText && rule.cssText.includes("app-region")) {
+                        continue;
+                    }
+                } catch { /* ignore */ }
                 try {
                     const text = rule.cssText;
                     owner.deleteRule(i);
@@ -94,10 +102,11 @@ function handleNode(node: Node) {
                 { once: true }
             );
         }
-    } else if (element.matches("style")) {
-        const style = element as HTMLStyleElement;
-        if (style.sheet) cleanSheet(style.sheet);
     }
+    /* Intentionally skip <style> elements — those include plugin-managed styles
+       (chromeTabs, channelTabs, etc.) whose :has() rules are needed for
+       window dragging and other functionality. Only Discord's own <link>
+       stylesheets are processed. */
 }
 
 export default definePlugin({
@@ -110,8 +119,13 @@ export default definePlugin({
     startAt: StartAt.DOMContentLoaded,
 
     start() {
-        /* Rescan every existing stylesheet once at start (best-effort, async) */
-        const sheets = Array.from(document.styleSheets);
+        /* Rescan every existing Discord-owned stylesheet once at start.
+           Only process sheets owned by <link> elements (Discord's own CSS),
+           not <style> elements (plugin-managed CSS). */
+        const sheets = Array.from(document.styleSheets).filter(sheet => {
+            const owner = (sheet as CSSStyleSheet).ownerNode as HTMLElement | null;
+            return owner?.tagName === "LINK";
+        });
         let totalRemoved = 0;
         let next = 0;
         const scanNext = () => {
