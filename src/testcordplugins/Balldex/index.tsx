@@ -35,21 +35,19 @@ import { BALLS_DATA } from "./ballsData";
 const logger = new Logger("Balldex");
 const Native = VencordNative.pluginHelpers.Balldex as PluginNative<typeof import("./native")> | undefined;
 
-// ─── Constants ─────────────────────────────────────────────────────────────────
-
 const BALLSDEX_BOT_ID = "999736048596816014";
 
 const KNOWN_DEX_BOT_IDS = new Set([
     BALLSDEX_BOT_ID,
-    "1209093871828553839", // Legacy/custom
-    "1392656950763982848", // Animaldex
-    "1294582625352024175", // BrawlDex
-    "1433097996030967828", // Countrycatdex
-    "1298305915400884274", // HREdex
-    "1442239875502969034", // NBAdex
-    "1428438991203598467", // OnePieceDex
-    "1422324366720499815", // RomanDex
-    "1061145299927695400" // Empireballs
+    "1209093871828553839",
+    "1392656950763982848",
+    "1294582625352024175",
+    "1433097996030967828",
+    "1298305915400884274",
+    "1442239875502969034",
+    "1428438991203598467",
+    "1422324366720499815",
+    "1061145299927695400"
 ]);
 
 const SPAWN_REGEX = /A wild .+ (?:has )?appeared!/i;
@@ -69,8 +67,6 @@ export const BOT_OPTIONS = [
     { label: "RomanDex", value: "1422324366720499815" },
     { label: "Custom Bot ID (below)", value: "custom" }
 ] as const;
-
-// ─── Webpack Internals ─────────────────────────────────────────────────────────
 
 interface InteractionCallbackArgs {
     componentType: number;
@@ -92,8 +88,6 @@ const { queueInteractionComponentCallback } = mapMangledModuleLazy(
 ) as { queueInteractionComponentCallback?: (args: InteractionCallbackArgs) => Promise<void> | void; };
 
 const SessionStore = findByPropsLazy("getSessionId") as { getSessionId?: () => string; } | undefined;
-
-// ─── Settings ──────────────────────────────────────────────────────────────────
 
 const settings = definePluginSettings({
     targetBot: {
@@ -170,8 +164,6 @@ const settings = definePluginSettings({
     }
 });
 
-// ─── Helpers ───────────────────────────────────────────────────────────────────
-
 const activeTimeouts = new Set<ReturnType<typeof setTimeout>>();
 const pendingSpawns = new Map<string, { ballName: string; messageId: string; timestamp: number; }>();
 
@@ -180,7 +172,6 @@ function isTrackedBot(author: User | undefined): boolean {
 
     const target = (settings.store.targetBot as string | undefined) ?? BALLSDEX_BOT_ID;
 
-    // Single bot mode (selected from dropdown)
     if (target !== "all" && target !== "custom") {
         return author.id === target;
     }
@@ -190,7 +181,6 @@ function isTrackedBot(author: User | undefined): boolean {
         return Boolean(customIds?.includes(author.id));
     }
 
-    // "All Dex Bots" mode
     if (author.id === BALLSDEX_BOT_ID || KNOWN_DEX_BOT_IDS.has(author.id)) return true;
 
     const customIds = settings.store.customBotIds?.split(",").map(s => s.trim()).filter(Boolean);
@@ -336,13 +326,6 @@ function parseBalldexCatchResult(message: Message): CatchResult | null {
 
     const content = message.content ?? "";
 
-    // 1. Check fail messages
-    // Examples:
-    // "<@1464279455844274188>, I was already caught!"
-    // "<@1395982646118711387> Sorry, this countryball was caught already!"
-    // "<@1395982646118711387> Sorry, that's not the right countryball!"
-    // "<@1395982646118711387> Wrong name!"
-    // "<@1395982646118711387> You were too slow!"
     const failMatch = content.match(/<@!?(\d+)>,?\s*(Sorry,[^!\n]+!|Wrong\s+name!?|Wrong\s+answer!?|You were too slow!?|This\s+[^!\n]+already been caught!?|Incorrect\s+name!?|I was already caught!?|.*already caught!?)/i);
     if (failMatch) {
         return {
@@ -352,12 +335,6 @@ function parseBalldexCatchResult(message: Message): CatchResult | null {
         };
     }
 
-    // 2. Check success messages
-    // Examples:
-    // "<@1395982646118711387> You caught **Luxembourg**! `(#77D5BEA, -1%/+10%)`"
-    // "<@1418358324197326858>, **French Indochina** has joined your collection! `(#77D545C, -7%/-11%)`"
-    // "<@1418358324197326858> caught **Poland**!"
-    // "<@1418358324197326858>, **Germany** was added to your collection!"
     let successMatch = content.match(/<@!?(\d+)>,?\s*(?:[Yy]ou caught|caught|claimed)\s+\*\*(.+?)\*\*!?/i);
     if (!successMatch) {
         successMatch = content.match(/<@!?(\d+)>,?\s*\*\*(.+?)\*\*\s+(?:has joined|joined|was added to|has been added to)\s+your collection/i);
@@ -382,7 +359,6 @@ function parseBalldexCatchResult(message: Message): CatchResult | null {
         };
     }
 
-    // 3. Check embeds
     if (message.embeds?.length) {
         for (const embed of message.embeds) {
             const text = `${embed.rawTitle ?? ""} ${embed.rawDescription ?? ""}`;
@@ -507,7 +483,7 @@ function computeDHashFromImageData(imgData: ImageData): string {
             const g = data[idx + 1];
             const b = data[idx + 2];
             const a = data[idx + 3] / 255;
-            // Blend with white background (consistent with Ballsdex spawn cards)
+
             const gr = (r * a + 255 * (1 - a)) * 0.299 +
                        (g * a + 255 * (1 - a)) * 0.587 +
                        (b * a + 255 * (1 - a)) * 0.114;
@@ -571,7 +547,7 @@ function identifyBallFromImageData(imgData: ImageData): { name: string; rarity: 
 }
 
 async function identifyBallFromUrl(imageUrl: string): Promise<{ name: string; rarity?: number; distance?: number; } | null> {
-    // 1. Direct in-renderer decode & match (fast, reliable, zero IPC dependencies)
+
     try {
         const imgData = await fetchAndDecodeImage(imageUrl);
         if (imgData) {
@@ -589,7 +565,6 @@ async function identifyBallFromUrl(imageUrl: string): Promise<{ name: string; ra
         logger.error("Renderer image identification error:", err);
     }
 
-    // 2. Native IPC fallback
     if (Native?.identifyBallFromUrl) {
         try {
             const res = await Native.identifyBallFromUrl(imageUrl);
@@ -611,7 +586,6 @@ function setNativeInputValue(element: HTMLInputElement | HTMLTextAreaElement, va
         : window.HTMLInputElement.prototype;
     const desc = Object.getOwnPropertyDescriptor(proto, "value");
 
-    // Force React value tracker to detect change
     const tracker = (element as unknown as { _valueTracker?: { setValue: (v: string) => void; }; })._valueTracker;
     if (tracker) {
         tracker.setValue("");
@@ -623,7 +597,6 @@ function setNativeInputValue(element: HTMLInputElement | HTMLTextAreaElement, va
         element.value = value;
     }
 
-    // Directly invoke React's internal onChange handler for controlled component state
     const propsKey = Object.keys(element).find(k => k.startsWith("__reactProps$"));
     if (propsKey) {
         const props = (element as unknown as Record<string, unknown>)[propsKey] as {
@@ -662,11 +635,21 @@ interface AwaitingModalState {
     expiresAt: number;
 }
 
+interface IdentifiedSpawn {
+    ballName: string;
+    channelId: string;
+    messageId: string;
+    timestamp: number;
+    submitted?: boolean;
+}
+
+let lastIdentifiedSpawn: IdentifiedSpawn | null = null;
 let awaitingCatchModal: AwaitingModalState | null = null;
 let modalObserver: MutationObserver | null = null;
 let modalPollTimer: ReturnType<typeof setInterval> | null = null;
+let isSubmittingModal = false;
 
-function setAwaitingModal(channelId: string, messageId: string, ballName: string, ttlMs = 12000): void {
+function setAwaitingModal(channelId: string, messageId: string, ballName: string, ttlMs = 30000): void {
     awaitingCatchModal = {
         channelId,
         messageId,
@@ -680,13 +663,42 @@ function setAwaitingModal(channelId: string, messageId: string, ballName: string
 
 function clearAwaitingModal(): void {
     awaitingCatchModal = null;
-    stopModalObserver();
+}
+
+function getTargetBallName(): string | null {
+
+    if (awaitingCatchModal && Date.now() <= awaitingCatchModal.expiresAt && awaitingCatchModal.ballName) {
+        return awaitingCatchModal.ballName;
+    }
+
+    const currentChannelId = SelectedChannelStore?.getChannelId?.();
+    if (currentChannelId) {
+        const pending = pendingSpawns.get(currentChannelId);
+        if (pending && Date.now() - pending.timestamp < 90000 && pending.ballName) {
+            return pending.ballName;
+        }
+    }
+
+    if (lastIdentifiedSpawn && Date.now() - lastIdentifiedSpawn.timestamp < 90000 && lastIdentifiedSpawn.ballName) {
+        return lastIdentifiedSpawn.ballName;
+    }
+
+    let mostRecent: { ballName: string; timestamp: number; } | null = null;
+    for (const entry of pendingSpawns.values()) {
+        if (Date.now() - entry.timestamp < 90000 && entry.ballName) {
+            if (!mostRecent || entry.timestamp > mostRecent.timestamp) {
+                mostRecent = entry;
+            }
+        }
+    }
+
+    return mostRecent?.ballName ?? null;
 }
 
 function isCatchModalDialog(dialog: HTMLElement): boolean {
     const ariaLabel = (dialog.getAttribute("aria-label") ?? "").toLowerCase();
+    const text = (dialog.textContent ?? "").toLowerCase();
 
-    // Comprehensive list of Discord dialogs that should NEVER be touched
     const forbiddenPhrases = [
         "setting", "profile", "account", "nitro", "billing", "voice & video",
         "keybind", "authorized app", "connection", "delete", "create channel",
@@ -701,12 +713,10 @@ function isCatchModalDialog(dialog: HTMLElement): boolean {
         if (ariaLabel.includes(phrase)) return false;
     }
 
-    // If dialog has password, email, or search fields, definitely ignore
     if (dialog.querySelector('input[type="password"], input[type="email"], input[type="search"]')) {
         return false;
     }
 
-    // In Discord settings or user profile, there are specific classes:
     if (dialog.closest('[class*="standardSidebarView"], [class*="layers_"] > [class*="layer_"]:not(:last-child)')) {
         return false;
     }
@@ -718,50 +728,40 @@ function isCatchModalDialog(dialog: HTMLElement): boolean {
         if (headerText.includes(phrase)) return false;
     }
 
-    const hasCatchKeywords = headerText.includes("catch") ||
-        headerText.includes("ball") ||
-        headerText.includes("dex") ||
+    const hasCatchTitle = ariaLabel.includes("catch") ||
+        headerText.includes("catch") ||
         headerText.includes("guess") ||
         headerText.includes("claim");
 
+    const hasDexNotice = text.includes("submitted to ballsdex") ||
+        (text.includes("submitted to") && (text.includes("dex") || text.includes("ball")));
+
     const input = dialog.querySelector<HTMLInputElement | HTMLTextAreaElement>(
-        'input[type="text"], textarea'
+        'input[type="text"], textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="submit"]):not([type="button"])'
     );
     if (!input) return false;
 
     const inputPlaceholder = (input.getAttribute("placeholder") ?? "").toLowerCase();
     const inputAria = (input.getAttribute("aria-label") ?? "").toLowerCase();
-    const hasCatchInput = inputPlaceholder.includes("name") ||
+    const hasGuessInput = inputPlaceholder.includes("guess") ||
         inputPlaceholder.includes("ball") ||
         inputPlaceholder.includes("country") ||
-        inputPlaceholder.includes("guess") ||
-        inputAria.includes("name") ||
+        inputPlaceholder.includes("name") ||
+        inputAria.includes("guess") ||
         inputAria.includes("ball") ||
-        inputAria.includes("country");
+        inputAria.includes("country") ||
+        text.includes("name of this") ||
+        text.includes("your guess");
 
-    const hasForm = Boolean(dialog.querySelector("form"));
-
-    return hasCatchKeywords || hasCatchInput || hasForm;
+    return hasCatchTitle || hasDexNotice || hasGuessInput;
 }
 
 function tryAutoFillModal(): boolean {
     if (!settings.store.autoCatch && !settings.store.autoFillModal) return false;
-    if (!awaitingCatchModal) return false;
 
-    if (Date.now() > awaitingCatchModal.expiresAt) {
-        clearAwaitingModal();
-        return false;
-    }
+    const ballName = getTargetBallName();
+    if (!ballName) return false;
 
-    const currentChannelId = SelectedChannelStore?.getChannelId?.();
-    if (!currentChannelId || currentChannelId !== awaitingCatchModal.channelId) {
-        return false;
-    }
-
-    const targetBallName = awaitingCatchModal.ballName;
-    if (!targetBallName) return false;
-
-    // Search for all modal dialog elements in the DOM
     const dialogs = Array.from(
         document.querySelectorAll<HTMLElement>(
             'div[role="dialog"], [class*="modal_"], [class*="modalRoot"], [class*="root_"], [class*="focusLock_"]'
@@ -772,33 +772,31 @@ function tryAutoFillModal(): boolean {
     for (const dialog of dialogs) {
         if (!isCatchModalDialog(dialog)) continue;
 
-        // Find text input
         const input = dialog.querySelector<HTMLInputElement | HTMLTextAreaElement>(
             'input[type="text"], textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="submit"]):not([type="button"])'
         );
         if (!input) continue;
 
-        // Skip password inputs or search inputs
         if (dialog.querySelector('input[type="password"], input[type="search"]')) continue;
 
-        // Avoid re-filling if already filled with this exact name
-        if (input.value === targetBallName) return true;
+        if (input.value === ballName && isSubmittingModal) return true;
 
-        const ballName = targetBallName;
         logger.info(`Auto-filling catch modal with "${ballName}"`);
         showToast(`Auto-filling: ${ballName}...`, Toasts.Type.MESSAGE);
 
-        // Focus & set value via native prototype setter so React state updates
         input.focus();
         setNativeInputValue(input, ballName);
 
-        // Disarm awaiting modal and pending spawn for this channel so it cannot touch other inputs
-        const chId = awaitingCatchModal.channelId;
         clearAwaitingModal();
-        pendingSpawns.delete(chId);
 
-        // Auto submit if enabled (immediate instant submission, inspired by AutoRedeem)
+        if (lastIdentifiedSpawn && lastIdentifiedSpawn.ballName === ballName) {
+            lastIdentifiedSpawn.submitted = true;
+        }
+
         if (settings.store.autoCatch || settings.store.autoFillModal) {
+            isSubmittingModal = true;
+            setTimeout(() => { isSubmittingModal = false; }, 3000);
+
             const doSubmit = () => {
                 const currentBtn = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).find(b => {
                     const bText = (b.textContent ?? "").trim().toLowerCase();
@@ -807,9 +805,14 @@ function tryAutoFillModal(): boolean {
 
                 if (currentBtn) {
                     const btnKey = Object.keys(currentBtn).find(k => k.startsWith("__reactProps$"));
-                    const btnProps = btnKey ? (currentBtn as unknown as Record<string, unknown>)[btnKey] as { onClick?: () => void; } : undefined;
+                    const btnProps = btnKey ? (currentBtn as unknown as Record<string, unknown>)[btnKey] as { onClick?: (e: unknown) => void; } : undefined;
                     if (typeof btnProps?.onClick === "function") {
-                        btnProps.onClick();
+                        btnProps.onClick({
+                            currentTarget: currentBtn,
+                            target: currentBtn,
+                            preventDefault() {},
+                            stopPropagation() {}
+                        });
                     } else {
                         currentBtn.click();
                     }
@@ -833,7 +836,6 @@ function tryAutoFillModal(): boolean {
                 return false;
             };
 
-            // Attempt immediate synchronous submission, followed by microtask / 10ms retries
             if (!doSubmit()) {
                 setTimeout(doSubmit, 10);
                 setTimeout(doSubmit, 40);
@@ -853,7 +855,7 @@ function startModalPolling(): void {
     modalPollTimer = setInterval(() => {
         attempts++;
         const filled = tryAutoFillModal();
-        if (filled || attempts > 60 || !awaitingCatchModal || Date.now() > awaitingCatchModal.expiresAt) {
+        if (filled || attempts > 60 || !getTargetBallName()) {
             if (modalPollTimer) {
                 clearInterval(modalPollTimer);
                 modalPollTimer = null;
@@ -867,11 +869,11 @@ function startModalObserver(): void {
     modalObserver = new MutationObserver(mutations => {
         for (const mutation of mutations) {
             for (const node of mutation.addedNodes) {
-                if (node.nodeType === 1) { // Node.ELEMENT_NODE
+                if (node.nodeType === 1) {
                     const el = node as HTMLElement;
                     if (
                         el.getAttribute("role") === "dialog" ||
-                        el.querySelector('div[role="dialog"]') ||
+                        el.querySelector?.('div[role="dialog"]') ||
                         el.className?.toString().includes("modal")
                     ) {
                         tryAutoFillModal();
@@ -898,14 +900,13 @@ function onDocumentClick(e: MouseEvent): void {
     const btn = target?.closest("button");
     if (!btn) return;
     const btnText = (btn.textContent ?? "").toLowerCase();
-    if (!btnText.includes("catch")) return;
+    const btnAria = (btn.getAttribute("aria-label") ?? "").toLowerCase();
+    if (!btnText.includes("catch") && !btnAria.includes("catch")) return;
 
-    const currentChannelId = SelectedChannelStore?.getChannelId?.();
-    if (!currentChannelId) return;
-
-    const pending = pendingSpawns.get(currentChannelId);
-    if (pending && Date.now() - pending.timestamp < 20000) {
-        setAwaitingModal(currentChannelId, pending.messageId, pending.ballName, 12000);
+    const ballName = getTargetBallName();
+    if (ballName) {
+        const currentChannelId = SelectedChannelStore?.getChannelId?.() ?? "";
+        setAwaitingModal(currentChannelId, "", ballName, 30000);
     }
 }
 
@@ -915,15 +916,13 @@ async function executeCatch(message: Message): Promise<void> {
 
     if (!canCatchInChannel(message.channel_id)) {
         logger.info(`Cannot catch in channel ${message.channel_id} (missing permissions).`);
-        pendingSpawns.delete(message.channel_id);
         return;
     }
 
     const pending = pendingSpawns.get(message.channel_id);
     if (!pending) return;
 
-    // Arm modal watcher specifically for this channel and ball
-    setAwaitingModal(message.channel_id, message.id, pending.ballName, 12000);
+    setAwaitingModal(message.channel_id, message.id, pending.ballName, 30000);
 
     const guildId = ChannelStore.getChannel(message.channel_id)?.guild_id ?? null;
 
@@ -942,16 +941,15 @@ async function executeCatch(message: Message): Promise<void> {
             });
             return;
         } catch (error) {
-            logger.error("Failed to execute button interaction catch via queue:", error);
+            logger.warn("Interaction queue button catch failed, trying RestAPI fallback:", error);
         }
     }
 
-    // Direct REST API fallback for component button interaction
     try {
         await RestAPI.post({
             url: "/interactions",
             body: {
-                type: 3, // MESSAGE_COMPONENT
+                type: 3,
                 nonce: SnowflakeUtils.fromTimestamp(Date.now()),
                 guild_id: guildId,
                 channel_id: message.channel_id,
@@ -966,9 +964,7 @@ async function executeCatch(message: Message): Promise<void> {
             }
         });
     } catch (err) {
-        logger.error("Failed to execute button interaction via RestAPI:", err);
-        clearAwaitingModal();
-        pendingSpawns.delete(message.channel_id);
+        logger.warn("Failed to execute button interaction via RestAPI (keeping spawn data for manual catch):", err);
     }
 }
 
@@ -984,7 +980,7 @@ async function submitCatchModal(modalPayload: Record<string, any>, ballName: str
         await RestAPI.post({
             url: "/interactions",
             body: {
-                type: 5, // MODAL_SUBMIT
+                type: 5,
                 application_id: modalPayload.application?.id ?? BALLSDEX_BOT_ID,
                 channel_id: modalPayload.channelId,
                 guild_id: channel?.guild_id ?? null,
@@ -993,10 +989,10 @@ async function submitCatchModal(modalPayload: Record<string, any>, ballName: str
                     custom_id: modalPayload.customId,
                     components: [
                         {
-                            type: 1, // Action row
+                            type: 1,
                             components: [
                                 {
-                                    type: 4, // Text input
+                                    type: 4,
                                     custom_id: textInput.custom_id,
                                     value: ballName
                                 }
@@ -1014,8 +1010,6 @@ async function submitCatchModal(modalPayload: Record<string, any>, ballName: str
         logger.error("Failed to submit modal interaction:", err);
     }
 }
-
-// ─── Icons ─────────────────────────────────────────────────────────────────────
 
 function BalldexIcon({ active = false, height = 20, width = 20, className }: {
     active?: boolean;
@@ -1041,8 +1035,6 @@ function BalldexIcon({ active = false, height = 20, width = 20, className }: {
         </svg>
     );
 }
-
-// ─── Chat Bar Button & Menu ────────────────────────────────────────────────────
 
 function openBalldexContextMenu(event: React.MouseEvent) {
     const currentTarget = (settings.store.targetBot as string | undefined) ?? BALLSDEX_BOT_ID;
@@ -1126,8 +1118,6 @@ const BalldexButton: ChatBarButtonFactory = ({ isMainChat }) => {
     );
 };
 
-// ─── Plugin ────────────────────────────────────────────────────────────────────
-
 export default definePlugin({
     name: "Balldex",
     description: "Ballsdex integration: auto-catch countryballs, spawn notifications, and quick commands.",
@@ -1142,14 +1132,18 @@ export default definePlugin({
     },
 
     start() {
+        startModalObserver();
         document.addEventListener("click", onDocumentClick, true);
+        tryAutoFillModal();
     },
 
     stop() {
         for (const id of activeTimeouts) clearTimeout(id);
         activeTimeouts.clear();
         pendingSpawns.clear();
+        lastIdentifiedSpawn = null;
         clearAwaitingModal();
+        stopModalObserver();
         document.removeEventListener("click", onDocumentClick, true);
     },
 
@@ -1159,28 +1153,22 @@ export default definePlugin({
             const appId = modalPayload.application?.id;
             if (appId !== BALLSDEX_BOT_ID && !KNOWN_DEX_BOT_IDS.has(appId)) return;
 
-            // Only process catch modals (not trade, config, etc.)
             const title = typeof modalPayload.title === "string" ? modalPayload.title.toLowerCase() : "";
             const customId = typeof modalPayload.customId === "string" ? modalPayload.customId.toLowerCase() : "";
             if (!title.includes("catch") && !customId.includes("catch")) return;
 
-            const pending = pendingSpawns.get(modalPayload.channelId);
-            if (!pending?.ballName) return;
-            if (Date.now() - pending.timestamp > 20000) {
-                pendingSpawns.delete(modalPayload.channelId);
-                return;
-            }
+            const ballName = getTargetBallName();
+            if (!ballName) return;
 
-            void submitCatchModal(modalPayload, pending.ballName);
-            pendingSpawns.delete(modalPayload.channelId);
-            clearAwaitingModal();
+            setAwaitingModal(modalPayload.channelId ?? "", "", ballName, 30000);
+            void submitCatchModal(modalPayload, ballName);
+            setTimeout(tryAutoFillModal, 20);
         },
 
         async MESSAGE_CREATE({ message, optimistic }: { message: Message; optimistic?: boolean }) {
             if (optimistic) return;
             if (!message?.channel_id || !message?.id) return;
 
-            // Spawn detection and identification
             if (isBalldexSpawn(message)) {
                 let matchedBallName: string | null = null;
                 let matchRarity: number | undefined;
@@ -1206,15 +1194,20 @@ export default definePlugin({
                 }
 
                 if (matchedBallName) {
-                    pendingSpawns.set(message.channel_id, {
+                    const spawnData = {
                         ballName: matchedBallName,
+                        channelId: message.channel_id,
                         messageId: message.id,
                         timestamp: Date.now()
-                    });
+                    };
+                    pendingSpawns.set(message.channel_id, spawnData);
+                    lastIdentifiedSpawn = spawnData;
 
                     if (settings.store.copyNameToClipboard) {
-                        copyWithToast(matchedBallName);
+                        void copyWithToast(matchedBallName, `Ballsdex: Copied ${matchedBallName} to clipboard!`);
                     }
+
+                    tryAutoFillModal();
                 }
 
                 if (settings.store.notifySpawn) {
@@ -1255,7 +1248,6 @@ export default definePlugin({
                 }
             }
 
-            // Catch detection and notifications
             const catchResult = parseBalldexCatchResult(message);
             if (catchResult) {
                 const currentUserId = UserStore.getCurrentUser()?.id;
@@ -1265,6 +1257,9 @@ export default definePlugin({
                     pendingSpawns.delete(message.channel_id);
                     if (awaitingCatchModal?.channelId === message.channel_id) {
                         clearAwaitingModal();
+                    }
+                    if (lastIdentifiedSpawn?.channelId === message.channel_id) {
+                        lastIdentifiedSpawn = null;
                     }
 
                     if (isMe) {
@@ -1294,13 +1289,21 @@ export default definePlugin({
                         if (awaitingCatchModal?.channelId === message.channel_id) {
                             clearAwaitingModal();
                         }
+                        if (lastIdentifiedSpawn?.channelId === message.channel_id) {
+                            lastIdentifiedSpawn = null;
+                        }
                     } else if (
                         catchResult.reason.toLowerCase().includes("caught already") ||
-                        catchResult.reason.toLowerCase().includes("already been caught")
+                        catchResult.reason.toLowerCase().includes("already been caught") ||
+                        catchResult.reason.toLowerCase().includes("already caught") ||
+                        catchResult.reason.toLowerCase().includes("i was already caught")
                     ) {
                         pendingSpawns.delete(message.channel_id);
                         if (awaitingCatchModal?.channelId === message.channel_id) {
                             clearAwaitingModal();
+                        }
+                        if (lastIdentifiedSpawn?.channelId === message.channel_id) {
+                            lastIdentifiedSpawn = null;
                         }
                     }
                 }
