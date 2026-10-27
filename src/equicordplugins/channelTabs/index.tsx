@@ -7,7 +7,6 @@
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { DataStore } from "@api/index";
 import { disableStyle, enableStyle } from "@api/Styles";
-import { DataStore } from "@api/index";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { LinkIcon } from "@components/Icons";
 import { Devs, EquicordDevs } from "@utils/constants";
