@@ -28,6 +28,8 @@ import {
     UserStore
 } from "@webpack/common";
 
+import { BALLS_DATA } from "./ballsData";
+
 const logger = new Logger("Balldex");
 const Native = VencordNative.pluginHelpers.Balldex as PluginNative<typeof import("./native")> | undefined;
 
@@ -50,7 +52,21 @@ const KNOWN_DEX_BOT_IDS = new Set([
 
 const SPAWN_REGEX = /A wild .+ (?:has )?appeared!/i;
 const CATCH_REGEX = /<@!?(\d+)>.*?caught \*\*(.+?)\*\*!/i;
-const SETTINGS_KEYS = ["autoCatch", "quickCommands"] as const;
+const SETTINGS_KEYS = ["autoCatch", "quickCommands", "targetBot"] as const;
+
+export const BOT_OPTIONS = [
+    { label: "Ballsdex (Official)", value: BALLSDEX_BOT_ID, default: true },
+    { label: "All Dex Bots", value: "all" },
+    { label: "Animaldex", value: "1392656950763982848" },
+    { label: "BrawlDex", value: "1294582625352024175" },
+    { label: "Countrycatdex", value: "1433097996030967828" },
+    { label: "Empireballs", value: "1061145299927695400" },
+    { label: "HREdex", value: "1298305915400884274" },
+    { label: "NBAdex", value: "1442239875502969034" },
+    { label: "OnePieceDex", value: "1428438991203598467" },
+    { label: "RomanDex", value: "1422324366720499815" },
+    { label: "Custom Bot ID (below)", value: "custom" }
+] as const;
 
 // ─── Webpack Internals ─────────────────────────────────────────────────────────
 
@@ -78,6 +94,11 @@ const SessionStore = findByPropsLazy("getSessionId") as { getSessionId?: () => s
 // ─── Settings ──────────────────────────────────────────────────────────────────
 
 const settings = definePluginSettings({
+    targetBot: {
+        type: OptionType.SELECT,
+        description: "Bot to target: limits auto-catching and modal opening to just 1 bot to prevent simultaneous conflicts.",
+        options: BOT_OPTIONS
+    },
     autoCatch: {
         type: OptionType.BOOLEAN,
         description: "Automatically attempt to catch spawned countryballs.",
@@ -137,12 +158,12 @@ const settings = definePluginSettings({
     },
     supportAllDexBots: {
         type: OptionType.BOOLEAN,
-        description: "Also track spawns from Dex bot clones (Animaldex, BrawlDex, etc.).",
+        description: "Also track spawns from Dex bot clones when 'All Dex Bots' is selected.",
         default: true
     },
     customBotIds: {
         type: OptionType.STRING,
-        description: "Additional bot IDs to track (comma-separated).",
+        description: "Additional bot IDs to track when 'Custom Bot ID' is selected (comma-separated).",
         default: ""
     }
 });
@@ -154,6 +175,20 @@ const pendingSpawns = new Map<string, { ballName: string; messageId: string; tim
 
 function isTrackedBot(author: User | undefined): boolean {
     if (!author?.bot) return false;
+
+    const target = (settings.store.targetBot as string | undefined) ?? BALLSDEX_BOT_ID;
+
+    // Single bot mode (selected from dropdown)
+    if (target !== "all" && target !== "custom") {
+        return author.id === target;
+    }
+
+    if (target === "custom") {
+        const customIds = settings.store.customBotIds?.split(",").map(s => s.trim()).filter(Boolean);
+        return Boolean(customIds?.includes(author.id));
+    }
+
+    // "All Dex Bots" mode
     if (author.id === BALLSDEX_BOT_ID || KNOWN_DEX_BOT_IDS.has(author.id)) return true;
 
     const customIds = settings.store.customBotIds?.split(",").map(s => s.trim()).filter(Boolean);
@@ -326,19 +361,180 @@ function isChannelAllowed(channelId: string): boolean {
     return true;
 }
 
+async function fetchAndDecodeImage(imageUrl: string): Promise<ImageData | null> {
+    try {
+        const res = await fetch(imageUrl);
+        if (res.ok) {
+            const blob = await res.blob();
+            const bitmap = await createImageBitmap(blob);
+            const canvas = document.createElement("canvas");
+            canvas.width = 9;
+            canvas.height = 8;
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+            if (ctx) {
+                ctx.drawImage(bitmap, 0, 0, 9, 8);
+                return ctx.getImageData(0, 0, 9, 8);
+            }
+        }
+    } catch (e) {
+        logger.warn("createImageBitmap failed, trying Image element fallback:", e);
+    }
+
+    try {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.src = imageUrl;
+        await new Promise<void>((resolve, reject) => {
+            img.onload = () => resolve();
+            img.onerror = () => reject(new Error("Failed to load image"));
+        });
+        const canvas = document.createElement("canvas");
+        canvas.width = 9;
+        canvas.height = 8;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (ctx) {
+            ctx.drawImage(img, 0, 0, 9, 8);
+            return ctx.getImageData(0, 0, 9, 8);
+        }
+    } catch (err) {
+        logger.error("Failed to decode image in renderer:", err);
+    }
+
+    return null;
+}
+
+function computeDHashFromImageData(imgData: ImageData): string {
+    const { data } = imgData;
+    const grid: number[][] = [];
+    for (let y = 0; y < 8; y++) {
+        const row: number[] = [];
+        for (let x = 0; x < 9; x++) {
+            const idx = (y * 9 + x) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            const a = data[idx + 3] / 255;
+            // Blend with white background (consistent with Ballsdex spawn cards)
+            const gr = (r * a + 255 * (1 - a)) * 0.299 +
+                       (g * a + 255 * (1 - a)) * 0.587 +
+                       (b * a + 255 * (1 - a)) * 0.114;
+            row.push(gr);
+        }
+        grid.push(row);
+    }
+
+    let hash = "";
+    for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+            hash += grid[y][x] > grid[y][x + 1] ? "1" : "0";
+        }
+    }
+
+    let hex = "";
+    for (let i = 0; i < hash.length; i += 4) {
+        hex += parseInt(hash.slice(i, i + 4), 2).toString(16);
+    }
+    return hex;
+}
+
+function hexToBin(hex: string): string {
+    let bin = "";
+    for (let i = 0; i < hex.length; i++) {
+        bin += parseInt(hex[i], 16).toString(2).padStart(4, "0");
+    }
+    return bin;
+}
+
+function hammingDistance(bin1: string, bin2: string): number {
+    let dist = 0;
+    const len = Math.min(bin1.length, bin2.length);
+    for (let i = 0; i < len; i++) {
+        if (bin1[i] !== bin2[i]) dist++;
+    }
+    dist += Math.abs(bin1.length - bin2.length);
+    return dist;
+}
+
+function identifyBallFromImageData(imgData: ImageData): { name: string; rarity: number; distance: number; } | null {
+    const hashHex = computeDHashFromImageData(imgData);
+    const targetBin = hexToBin(hashHex);
+    let bestMatch: { name: string; rarity: number; distance: number; } | null = null;
+    let minDistance = Infinity;
+
+    for (const ball of BALLS_DATA) {
+        const ballBin = hexToBin(ball.hash);
+        const dist = hammingDistance(targetBin, ballBin);
+        if (dist < minDistance) {
+            minDistance = dist;
+            bestMatch = {
+                name: ball.name,
+                rarity: ball.rarity,
+                distance: dist
+            };
+        }
+    }
+
+    return bestMatch;
+}
+
+async function identifyBallFromUrl(imageUrl: string): Promise<{ name: string; rarity?: number; distance?: number; } | null> {
+    // 1. Direct in-renderer decode & match (fast, reliable, zero IPC dependencies)
+    try {
+        const imgData = await fetchAndDecodeImage(imageUrl);
+        if (imgData) {
+            const match = identifyBallFromImageData(imgData);
+            const threshold = settings.store.identificationThreshold ?? 12;
+            if (match && match.distance <= threshold) {
+                logger.info(`Renderer matched: ${match.name} (distance: ${match.distance}, rarity: #${match.rarity})`);
+                return match;
+            }
+            if (match) {
+                logger.warn(`Closest match was ${match.name} (distance: ${match.distance} > threshold: ${threshold})`);
+            }
+        }
+    } catch (err) {
+        logger.error("Renderer image identification error:", err);
+    }
+
+    // 2. Native IPC fallback
+    if (Native?.identifyBallFromUrl) {
+        try {
+            const res = await Native.identifyBallFromUrl(imageUrl);
+            const threshold = settings.store.identificationThreshold ?? 12;
+            if (res?.success && res.name && (res.distance ?? 99) <= threshold) {
+                return { name: res.name, rarity: res.rarity, distance: res.distance };
+            }
+        } catch (err) {
+            logger.error("Native IPC identification error:", err);
+        }
+    }
+
+    return null;
+}
+
 function setNativeInputValue(element: HTMLInputElement | HTMLTextAreaElement, value: string): void {
     const proto = element instanceof HTMLTextAreaElement
         ? window.HTMLTextAreaElement.prototype
         : window.HTMLInputElement.prototype;
     const desc = Object.getOwnPropertyDescriptor(proto, "value");
+
+    // Force React value tracker to detect change
+    const tracker = (element as unknown as { _valueTracker?: { setValue: (v: string) => void; }; })._valueTracker;
+    if (tracker) {
+        tracker.setValue("");
+    }
+
     if (desc?.set) {
         desc.set.call(element, value);
     } else {
         element.value = value;
     }
+
     element.dispatchEvent(new Event("focus", { bubbles: true }));
     element.dispatchEvent(new Event("input", { bubbles: true }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
+    element.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+    element.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter" }));
 }
 
 let modalObserver: MutationObserver | null = null;
@@ -362,20 +558,8 @@ function tryAutoFillModal(): boolean {
         );
         if (!input) continue;
 
-        // Check if modal text or input label/placeholder matches a catch modal
-        const text = (dialog.textContent ?? "").toLowerCase();
-        const placeholder = (input.placeholder ?? "").toLowerCase();
-        const ariaLabel = (input.getAttribute("aria-label") ?? "").toLowerCase();
-
-        const isCatch = text.includes("catch") ||
-                        text.includes("countryball") ||
-                        placeholder.includes("name") ||
-                        ariaLabel.includes("name") ||
-                        text.includes("name this") ||
-                        text.includes("what is the name") ||
-                        text.includes("ball");
-
-        if (!isCatch) continue;
+        // Skip password inputs or unrelated settings modals
+        if (dialog.querySelector('input[type="password"]')) continue;
 
         // Find the pending countryball name
         const currentChannelId = SelectedChannelStore?.getChannelId?.();
@@ -386,11 +570,11 @@ function tryAutoFillModal(): boolean {
             targetBallName = pendingSpawns.get(currentChannelId)!.ballName;
             matchedChannelId = currentChannelId;
         } else {
-            // Find the most recent pending spawn within 45 seconds
+            // Find the most recent pending spawn within 60 seconds
             const now = Date.now();
             let latestTime = 0;
             for (const [chId, p] of pendingSpawns.entries()) {
-                if (now - p.timestamp < 45000 && p.timestamp > latestTime) {
+                if (now - p.timestamp < 60000 && p.timestamp > latestTime) {
                     latestTime = p.timestamp;
                     targetBallName = p.ballName;
                     matchedChannelId = chId;
@@ -407,6 +591,7 @@ function tryAutoFillModal(): boolean {
 
         const ballName = targetBallName;
         logger.info(`Auto-filling catch modal with "${ballName}"`);
+        showToast(`Auto-filling: ${ballName}...`, Toasts.Type.MESSAGE);
 
         // Focus & set value via native prototype setter so React state updates
         input.focus();
@@ -432,8 +617,8 @@ function tryAutoFillModal(): boolean {
                     clearInterval(submitInterval);
                     currentBtn.click();
                     logger.info(`Auto-submitted catch modal with "${ballName}"`);
-                    showToast(`Auto-catching ${ballName}...`, Toasts.Type.SUCCESS);
-                } else if (submitAttempts >= 10) {
+                    showToast(`Caught ${ballName}!`, Toasts.Type.SUCCESS);
+                } else if (submitAttempts >= 12) {
                     clearInterval(submitInterval);
                     if (currentBtn) {
                         currentBtn.disabled = false;
@@ -449,9 +634,9 @@ function tryAutoFillModal(): boolean {
                         }
                     }
                     logger.info(`Forced submission of catch modal with "${ballName}"`);
-                    showToast(`Auto-catching ${ballName}...`, Toasts.Type.SUCCESS);
+                    showToast(`Caught ${ballName}!`, Toasts.Type.SUCCESS);
                 }
-            }, 100);
+            }, 80);
         }
 
         return true;
@@ -632,6 +817,9 @@ function BalldexIcon({ active = false, height = 20, width = 20, className }: {
 // ─── Chat Bar Button & Menu ────────────────────────────────────────────────────
 
 function openBalldexContextMenu(event: React.MouseEvent) {
+    const currentTarget = (settings.store.targetBot as string | undefined) ?? BALLSDEX_BOT_ID;
+    const currentLabel = BOT_OPTIONS.find(o => o.value === currentTarget)?.label ?? "Ballsdex";
+
     ContextMenuApi.openContextMenu(event, () => (
         <Menu.Menu navId="balldex-menu" onClose={ContextMenuApi.closeContextMenu} aria-label="Ballsdex Menu">
             <Menu.MenuGroup label="Ballsdex Quick Actions">
@@ -644,6 +832,24 @@ function openBalldexContextMenu(event: React.MouseEvent) {
                         showToast(settings.store.autoCatch ? "Auto-catch enabled" : "Auto-catch disabled", Toasts.Type.MESSAGE);
                     }}
                 />
+                <Menu.MenuItem
+                    id="balldex-target-bot-submenu"
+                    label={`Target: ${currentLabel}`}
+                >
+                    {BOT_OPTIONS.map(opt => (
+                        <Menu.MenuRadioItem
+                            id={`balldex-target-${opt.value}`}
+                            key={String(opt.value)}
+                            group="balldex-target-group"
+                            label={opt.label}
+                            checked={currentTarget === opt.value}
+                            action={() => {
+                                settings.store.targetBot = opt.value as any;
+                                showToast(`Target bot set to: ${opt.label}`, Toasts.Type.MESSAGE);
+                            }}
+                        />
+                    ))}
+                </Menu.MenuItem>
             </Menu.MenuGroup>
             <Menu.MenuGroup label="Insert Command">
                 <Menu.MenuItem
@@ -751,15 +957,18 @@ export default definePlugin({
                 let matchDist: number | undefined;
 
                 const imageUrl = getSpawnImageUrl(message);
-                if (imageUrl && Native?.identifyBallFromUrl) {
+                if (imageUrl) {
                     try {
-                        const res = await Native.identifyBallFromUrl(imageUrl);
-                        const threshold = settings.store.identificationThreshold ?? 12;
-                        if (res?.success && res.name && (res.distance ?? 99) <= threshold) {
+                        const res = await identifyBallFromUrl(imageUrl);
+                        if (res) {
                             matchedBallName = res.name;
                             matchRarity = res.rarity;
                             matchDist = res.distance;
                             logger.info(`Identified spawn as ${matchedBallName} (distance: ${matchDist}, rarity: #${matchRarity})`);
+                            showToast(`Ballsdex: Identified ${matchedBallName}!`, Toasts.Type.SUCCESS);
+                        } else {
+                            logger.warn("Could not identify countryball from image URL:", imageUrl);
+                            showToast("Ballsdex: Spawn appeared (could not match artwork)", Toasts.Type.MESSAGE);
                         }
                     } catch (err) {
                         logger.error("Error identifying spawn image:", err);
