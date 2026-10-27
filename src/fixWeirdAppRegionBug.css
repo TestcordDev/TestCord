@@ -53,8 +53,14 @@ body {
     app-region: no-drag !important;
 }
 
-/* Ensure interactive elements can receive clicks */
-a, button, [role="button"], [tabindex] {
+/* Ensure interactive elements inside the titlebar can receive clicks */
+.vc-titlebar-drag a,
+.vc-titlebar-drag button,
+.vc-titlebar-drag [role="button"],
+.vc-titlebar-drag [tabindex],
+.vc-titlebar-drag [class*="clickable"],
+.vc-titlebar-drag [class*="winButton"],
+.vc-titlebar-drag [class*="winButtons"] {
     pointer-events: auto !important;
 }
 
