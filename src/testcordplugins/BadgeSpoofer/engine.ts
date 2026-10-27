@@ -393,6 +393,8 @@ export class BadgeSpooferEngine {
             is_launcher: false,
             game_platform: "desktop",
             detection_method: "verified_game",
+            distributor: null,
+            distributor_game_id: null,
             is_overlay_enabled: false,
             is_overlay_game_enabled: true,
             is_overlay_game_source: "OOP_DEFAULT_DATABASE",
