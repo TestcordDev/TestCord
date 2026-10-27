@@ -19,6 +19,8 @@ import {
     GuildStore,
     Menu,
     NavigationRouter,
+    PermissionsBits,
+    PermissionStore,
     React,
     RestAPI,
     SelectedChannelStore,
@@ -106,9 +108,9 @@ const settings = definePluginSettings({
     },
     autoCatchDelay: {
         type: OptionType.SLIDER,
-        description: "Delay before auto-catching in milliseconds to appear natural.",
-        markers: [0, 500, 1000, 2000, 3000],
-        default: 1000
+        description: "Delay before auto-catching in milliseconds (0 = instant sniper mode).",
+        markers: [0, 100, 250, 500, 1000, 2000, 3000],
+        default: 0
     },
     autoFillModal: {
         type: OptionType.BOOLEAN,
@@ -313,37 +315,104 @@ function isBalldexSpawn(message: Message): boolean {
     return isSpawnText || hasImage;
 }
 
-interface CatchInfo {
+interface CatchSuccessInfo {
+    success: true;
     userId: string;
     ballName: string;
     isShiny: boolean;
     isSpecial: boolean;
 }
 
-function parseBalldexCatch(message: Message): CatchInfo | null {
+interface CatchFailInfo {
+    success: false;
+    userId: string;
+    reason: string;
+}
+
+type CatchResult = CatchSuccessInfo | CatchFailInfo;
+
+function parseBalldexCatchResult(message: Message): CatchResult | null {
     if (!isTrackedBot(message.author)) return null;
 
     const content = message.content ?? "";
-    const match = content.match(CATCH_REGEX);
-    if (match) {
+
+    // 1. Check fail messages
+    // Examples:
+    // "<@1464279455844274188>, I was already caught!"
+    // "<@1395982646118711387> Sorry, this countryball was caught already!"
+    // "<@1395982646118711387> Sorry, that's not the right countryball!"
+    // "<@1395982646118711387> Wrong name!"
+    // "<@1395982646118711387> You were too slow!"
+    const failMatch = content.match(/<@!?(\d+)>,?\s*(Sorry,[^!\n]+!|Wrong\s+name!?|Wrong\s+answer!?|You were too slow!?|This\s+[^!\n]+already been caught!?|Incorrect\s+name!?|I was already caught!?|.*already caught!?)/i);
+    if (failMatch) {
         return {
-            userId: match[1],
-            ballName: match[2],
-            isShiny: content.includes("✨") || content.toLowerCase().includes("shiny"),
-            isSpecial: content.includes("Special card") || content.includes("event")
+            success: false,
+            userId: failMatch[1],
+            reason: failMatch[2].trim()
         };
     }
 
+    // 2. Check success messages
+    // Examples:
+    // "<@1395982646118711387> You caught **Luxembourg**! `(#77D5BEA, -1%/+10%)`"
+    // "<@1418358324197326858>, **French Indochina** has joined your collection! `(#77D545C, -7%/-11%)`"
+    // "<@1418358324197326858> caught **Poland**!"
+    // "<@1418358324197326858>, **Germany** was added to your collection!"
+    let successMatch = content.match(/<@!?(\d+)>,?\s*(?:[Yy]ou caught|caught|claimed)\s+\*\*(.+?)\*\*!?/i);
+    if (!successMatch) {
+        successMatch = content.match(/<@!?(\d+)>,?\s*\*\*(.+?)\*\*\s+(?:has joined|joined|was added to|has been added to)\s+your collection/i);
+    }
+    if (!successMatch) {
+        successMatch = content.match(/<@!?(\d+)>.*?(?:[Yy]ou caught|caught|claimed)\s+\*\*(.+?)\*\*!?/i);
+    }
+    if (!successMatch) {
+        successMatch = content.match(/(?:you caught|you got)\s+\*\*(.+?)\*\*.*?<@!?(\d+)>/i);
+    }
+
+    if (successMatch) {
+        const isFirstDigits = /^\d+$/.test(successMatch[1]);
+        const userId = isFirstDigits ? successMatch[1] : successMatch[2];
+        const ballName = isFirstDigits ? successMatch[2] : successMatch[1];
+        return {
+            success: true,
+            userId,
+            ballName: ballName.trim(),
+            isShiny: content.includes("✨") || content.toLowerCase().includes("shiny"),
+            isSpecial: content.includes("Special card") || content.toLowerCase().includes("event")
+        };
+    }
+
+    // 3. Check embeds
     if (message.embeds?.length) {
         for (const embed of message.embeds) {
             const text = `${embed.rawTitle ?? ""} ${embed.rawDescription ?? ""}`;
-            const embedMatch = text.match(CATCH_REGEX);
-            if (embedMatch) {
+
+            const embedFail = text.match(/<@!?(\d+)>,?\s*(Sorry,[^!\n]+!|Wrong\s+name!?|Wrong\s+answer!?|You were too slow!?|This\s+[^!\n]+already been caught!?|Incorrect\s+name!?|I was already caught!?|.*already caught!?)/i);
+            if (embedFail) {
                 return {
-                    userId: embedMatch[1],
-                    ballName: embedMatch[2],
+                    success: false,
+                    userId: embedFail[1],
+                    reason: embedFail[2].trim()
+                };
+            }
+
+            let embedSuccess = text.match(/<@!?(\d+)>,?\s*(?:[Yy]ou caught|caught|claimed)\s+\*\*(.+?)\*\*!?/i);
+            if (!embedSuccess) {
+                embedSuccess = text.match(/<@!?(\d+)>,?\s*\*\*(.+?)\*\*\s+(?:has joined|joined|was added to|has been added to)\s+your collection/i);
+            }
+            if (!embedSuccess) {
+                embedSuccess = text.match(/<@!?(\d+)>.*?(?:[Yy]ou caught|caught|claimed)\s+\*\*(.+?)\*\*!?/i);
+            }
+            if (embedSuccess) {
+                const isFirstDigits = /^\d+$/.test(embedSuccess[1]);
+                const userId = isFirstDigits ? embedSuccess[1] : embedSuccess[2];
+                const ballName = isFirstDigits ? embedSuccess[2] : embedSuccess[1];
+                return {
+                    success: true,
+                    userId,
+                    ballName: ballName.trim(),
                     isShiny: text.includes("✨") || text.toLowerCase().includes("shiny"),
-                    isSpecial: text.includes("Special card") || text.includes("event")
+                    isSpecial: text.includes("Special card") || text.toLowerCase().includes("event")
                 };
             }
         }
@@ -358,6 +427,30 @@ function isChannelAllowed(channelId: string): boolean {
 
     if (ignored.includes(channelId)) return false;
     if (allowed.length > 0 && !allowed.includes(channelId)) return false;
+    return true;
+}
+
+function canCatchInChannel(channelId: string): boolean {
+    if (!isChannelAllowed(channelId)) return false;
+    const channel = ChannelStore.getChannel(channelId);
+    if (!channel) return false;
+
+    if (channel.guild_id && PermissionStore?.can) {
+        try {
+            if (PermissionsBits.VIEW_CHANNEL && !PermissionStore.can(PermissionsBits.VIEW_CHANNEL, channel)) {
+                return false;
+            }
+            if (PermissionsBits.SEND_MESSAGES && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel)) {
+                return false;
+            }
+            if (PermissionsBits.USE_APPLICATION_COMMANDS && !PermissionStore.can(PermissionsBits.USE_APPLICATION_COMMANDS, channel)) {
+                return false;
+            }
+        } catch {
+            return true;
+        }
+    }
+
     return true;
 }
 
@@ -530,18 +623,143 @@ function setNativeInputValue(element: HTMLInputElement | HTMLTextAreaElement, va
         element.value = value;
     }
 
+    // Directly invoke React's internal onChange handler for controlled component state
+    const propsKey = Object.keys(element).find(k => k.startsWith("__reactProps$"));
+    if (propsKey) {
+        const props = (element as unknown as Record<string, unknown>)[propsKey] as {
+            onChange?: (e: unknown) => void;
+            onInput?: (e: unknown) => void;
+        } | undefined;
+
+        props?.onChange?.({
+            currentTarget: element,
+            target: element,
+            bubbles: true,
+            defaultPrevented: false,
+            preventDefault() {},
+            stopPropagation() {}
+        });
+        props?.onInput?.({
+            currentTarget: element,
+            target: element,
+            bubbles: true,
+            defaultPrevented: false,
+            preventDefault() {},
+            stopPropagation() {}
+        });
+    }
+
     element.dispatchEvent(new Event("focus", { bubbles: true }));
     element.dispatchEvent(new Event("input", { bubbles: true }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
-    element.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
-    element.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter" }));
 }
 
+interface AwaitingModalState {
+    channelId: string;
+    messageId: string;
+    ballName: string;
+    createdAt: number;
+    expiresAt: number;
+}
+
+let awaitingCatchModal: AwaitingModalState | null = null;
 let modalObserver: MutationObserver | null = null;
 let modalPollTimer: ReturnType<typeof setInterval> | null = null;
 
+function setAwaitingModal(channelId: string, messageId: string, ballName: string, ttlMs = 12000): void {
+    awaitingCatchModal = {
+        channelId,
+        messageId,
+        ballName,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + ttlMs
+    };
+    startModalObserver();
+    startModalPolling();
+}
+
+function clearAwaitingModal(): void {
+    awaitingCatchModal = null;
+    stopModalObserver();
+}
+
+function isCatchModalDialog(dialog: HTMLElement): boolean {
+    const ariaLabel = (dialog.getAttribute("aria-label") ?? "").toLowerCase();
+
+    // Comprehensive list of Discord dialogs that should NEVER be touched
+    const forbiddenPhrases = [
+        "setting", "profile", "account", "nitro", "billing", "voice & video",
+        "keybind", "authorized app", "connection", "delete", "create channel",
+        "create server", "edit channel", "edit role", "quick switcher", "search",
+        "audit log", "integration", "member", "overview", "invite", "ban",
+        "template", "upload", "create tag", "create thread", "notification setting",
+        "soundboard", "sticker", "emoji", "custom status", "add friend",
+        "server settings", "user settings", "channel settings", "role settings"
+    ];
+
+    for (const phrase of forbiddenPhrases) {
+        if (ariaLabel.includes(phrase)) return false;
+    }
+
+    // If dialog has password, email, or search fields, definitely ignore
+    if (dialog.querySelector('input[type="password"], input[type="email"], input[type="search"]')) {
+        return false;
+    }
+
+    // In Discord settings or user profile, there are specific classes:
+    if (dialog.closest('[class*="standardSidebarView"], [class*="layers_"] > [class*="layer_"]:not(:last-child)')) {
+        return false;
+    }
+
+    const headerEl = dialog.querySelector("h1, h2, [class*='header'], [class*='title'], [class*='heading']");
+    const headerText = (headerEl?.textContent ?? "").toLowerCase();
+
+    for (const phrase of forbiddenPhrases) {
+        if (headerText.includes(phrase)) return false;
+    }
+
+    const hasCatchKeywords = headerText.includes("catch") ||
+        headerText.includes("ball") ||
+        headerText.includes("dex") ||
+        headerText.includes("guess") ||
+        headerText.includes("claim");
+
+    const input = dialog.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+        'input[type="text"], textarea'
+    );
+    if (!input) return false;
+
+    const inputPlaceholder = (input.getAttribute("placeholder") ?? "").toLowerCase();
+    const inputAria = (input.getAttribute("aria-label") ?? "").toLowerCase();
+    const hasCatchInput = inputPlaceholder.includes("name") ||
+        inputPlaceholder.includes("ball") ||
+        inputPlaceholder.includes("country") ||
+        inputPlaceholder.includes("guess") ||
+        inputAria.includes("name") ||
+        inputAria.includes("ball") ||
+        inputAria.includes("country");
+
+    const hasForm = Boolean(dialog.querySelector("form"));
+
+    return hasCatchKeywords || hasCatchInput || hasForm;
+}
+
 function tryAutoFillModal(): boolean {
     if (!settings.store.autoCatch && !settings.store.autoFillModal) return false;
+    if (!awaitingCatchModal) return false;
+
+    if (Date.now() > awaitingCatchModal.expiresAt) {
+        clearAwaitingModal();
+        return false;
+    }
+
+    const currentChannelId = SelectedChannelStore?.getChannelId?.();
+    if (!currentChannelId || currentChannelId !== awaitingCatchModal.channelId) {
+        return false;
+    }
+
+    const targetBallName = awaitingCatchModal.ballName;
+    if (!targetBallName) return false;
 
     // Search for all modal dialog elements in the DOM
     const dialogs = Array.from(
@@ -552,42 +770,19 @@ function tryAutoFillModal(): boolean {
     if (!dialogs.length) return false;
 
     for (const dialog of dialogs) {
+        if (!isCatchModalDialog(dialog)) continue;
+
         // Find text input
         const input = dialog.querySelector<HTMLInputElement | HTMLTextAreaElement>(
             'input[type="text"], textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="submit"]):not([type="button"])'
         );
         if (!input) continue;
 
-        // Skip password inputs or unrelated settings modals
-        if (dialog.querySelector('input[type="password"]')) continue;
-
-        // Find the pending countryball name
-        const currentChannelId = SelectedChannelStore?.getChannelId?.();
-        let targetBallName: string | null = null;
-        let matchedChannelId: string | null = null;
-
-        if (currentChannelId && pendingSpawns.has(currentChannelId)) {
-            targetBallName = pendingSpawns.get(currentChannelId)!.ballName;
-            matchedChannelId = currentChannelId;
-        } else {
-            // Find the most recent pending spawn within 60 seconds
-            const now = Date.now();
-            let latestTime = 0;
-            for (const [chId, p] of pendingSpawns.entries()) {
-                if (now - p.timestamp < 60000 && p.timestamp > latestTime) {
-                    latestTime = p.timestamp;
-                    targetBallName = p.ballName;
-                    matchedChannelId = chId;
-                }
-            }
-        }
-
-        if (!targetBallName) {
-            continue;
-        }
+        // Skip password inputs or search inputs
+        if (dialog.querySelector('input[type="password"], input[type="search"]')) continue;
 
         // Avoid re-filling if already filled with this exact name
-        if (input.value === targetBallName) continue;
+        if (input.value === targetBallName) return true;
 
         const ballName = targetBallName;
         logger.info(`Auto-filling catch modal with "${ballName}"`);
@@ -597,46 +792,53 @@ function tryAutoFillModal(): boolean {
         input.focus();
         setNativeInputValue(input, ballName);
 
-        // Remove from pending spawns
-        if (matchedChannelId) {
-            pendingSpawns.delete(matchedChannelId);
-        }
+        // Disarm awaiting modal and pending spawn for this channel so it cannot touch other inputs
+        const chId = awaitingCatchModal.channelId;
+        clearAwaitingModal();
+        pendingSpawns.delete(chId);
 
-        // Auto submit if enabled
+        // Auto submit if enabled (immediate instant submission, inspired by AutoRedeem)
         if (settings.store.autoCatch || settings.store.autoFillModal) {
-            let submitAttempts = 0;
-            const submitInterval = setInterval(() => {
-                submitAttempts++;
-                const currentBtn = dialog.querySelector<HTMLButtonElement>("button[type='submit']")
-                    ?? Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).find(b => {
-                        const bText = (b.textContent ?? "").trim().toLowerCase();
-                        return bText === "submit" || bText.includes("submit") || bText.includes("catch") || bText.includes("claim");
-                    });
+            const doSubmit = () => {
+                const currentBtn = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).find(b => {
+                    const bText = (b.textContent ?? "").trim().toLowerCase();
+                    return bText === "submit" || bText.includes("submit") || bText.includes("catch") || bText.includes("claim");
+                });
 
-                if (currentBtn && !currentBtn.disabled) {
-                    clearInterval(submitInterval);
-                    currentBtn.click();
-                    logger.info(`Auto-submitted catch modal with "${ballName}"`);
-                    showToast(`Caught ${ballName}!`, Toasts.Type.SUCCESS);
-                } else if (submitAttempts >= 12) {
-                    clearInterval(submitInterval);
-                    if (currentBtn) {
-                        currentBtn.disabled = false;
-                        currentBtn.click();
+                if (currentBtn) {
+                    const btnKey = Object.keys(currentBtn).find(k => k.startsWith("__reactProps$"));
+                    const btnProps = btnKey ? (currentBtn as unknown as Record<string, unknown>)[btnKey] as { onClick?: () => void; } : undefined;
+                    if (typeof btnProps?.onClick === "function") {
+                        btnProps.onClick();
                     } else {
-                        const form = dialog.querySelector<HTMLFormElement>("form");
-                        if (form) {
-                            if (typeof form.requestSubmit === "function") {
-                                form.requestSubmit();
-                            } else {
-                                form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-                            }
-                        }
+                        currentBtn.click();
                     }
-                    logger.info(`Forced submission of catch modal with "${ballName}"`);
-                    showToast(`Caught ${ballName}!`, Toasts.Type.SUCCESS);
+                    logger.info(`Auto-submitted catch modal with "${ballName}"`);
+                    showToast(`Submitting: ${ballName}...`, Toasts.Type.MESSAGE);
+                    return true;
                 }
-            }, 80);
+
+                const form = dialog.closest("form") ?? dialog.querySelector<HTMLFormElement>("form");
+                if (form) {
+                    if (typeof form.requestSubmit === "function") {
+                        form.requestSubmit();
+                    } else {
+                        form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+                    }
+                    logger.info(`Auto-submitted catch modal form with "${ballName}"`);
+                    showToast(`Submitting: ${ballName}...`, Toasts.Type.MESSAGE);
+                    return true;
+                }
+
+                return false;
+            };
+
+            // Attempt immediate synchronous submission, followed by microtask / 10ms retries
+            if (!doSubmit()) {
+                setTimeout(doSubmit, 10);
+                setTimeout(doSubmit, 40);
+                setTimeout(doSubmit, 100);
+            }
         }
 
         return true;
@@ -651,7 +853,7 @@ function startModalPolling(): void {
     modalPollTimer = setInterval(() => {
         attempts++;
         const filled = tryAutoFillModal();
-        if (filled || attempts > 60) {
+        if (filled || attempts > 60 || !awaitingCatchModal || Date.now() > awaitingCatchModal.expiresAt) {
             if (modalPollTimer) {
                 clearInterval(modalPollTimer);
                 modalPollTimer = null;
@@ -660,7 +862,7 @@ function startModalPolling(): void {
     }, 50);
 }
 
-function setupModalObserver(): void {
+function startModalObserver(): void {
     if (modalObserver) return;
     modalObserver = new MutationObserver(mutations => {
         for (const mutation of mutations) {
@@ -673,7 +875,6 @@ function setupModalObserver(): void {
                         el.className?.toString().includes("modal")
                     ) {
                         tryAutoFillModal();
-                        startModalPolling();
                     }
                 }
             }
@@ -692,12 +893,37 @@ function stopModalObserver(): void {
     }
 }
 
+function onDocumentClick(e: MouseEvent): void {
+    const target = e.target as HTMLElement | null;
+    const btn = target?.closest("button");
+    if (!btn) return;
+    const btnText = (btn.textContent ?? "").toLowerCase();
+    if (!btnText.includes("catch")) return;
+
+    const currentChannelId = SelectedChannelStore?.getChannelId?.();
+    if (!currentChannelId) return;
+
+    const pending = pendingSpawns.get(currentChannelId);
+    if (pending && Date.now() - pending.timestamp < 20000) {
+        setAwaitingModal(currentChannelId, pending.messageId, pending.ballName, 12000);
+    }
+}
+
 async function executeCatch(message: Message): Promise<void> {
     const button = findCatchButton(message.components as unknown as unknown[]);
     if (!button || button.disabled) return;
 
-    // Start polling immediately so the modal is captured the instant it mounts
-    startModalPolling();
+    if (!canCatchInChannel(message.channel_id)) {
+        logger.info(`Cannot catch in channel ${message.channel_id} (missing permissions).`);
+        pendingSpawns.delete(message.channel_id);
+        return;
+    }
+
+    const pending = pendingSpawns.get(message.channel_id);
+    if (!pending) return;
+
+    // Arm modal watcher specifically for this channel and ball
+    setAwaitingModal(message.channel_id, message.id, pending.ballName, 12000);
 
     const guildId = ChannelStore.getChannel(message.channel_id)?.guild_id ?? null;
 
@@ -741,6 +967,8 @@ async function executeCatch(message: Message): Promise<void> {
         });
     } catch (err) {
         logger.error("Failed to execute button interaction via RestAPI:", err);
+        clearAwaitingModal();
+        pendingSpawns.delete(message.channel_id);
     }
 }
 
@@ -781,7 +1009,7 @@ async function submitCatchModal(modalPayload: Record<string, any>, ballName: str
             }
         });
         logger.info(`Auto-submitted catch modal with "${ballName}"`);
-        showToast(`Auto-catching ${ballName}...`, Toasts.Type.SUCCESS);
+        showToast(`Submitting: ${ballName}...`, Toasts.Type.MESSAGE);
     } catch (err) {
         logger.error("Failed to submit modal interaction:", err);
     }
@@ -914,19 +1142,20 @@ export default definePlugin({
     },
 
     start() {
-        setupModalObserver();
+        document.addEventListener("click", onDocumentClick, true);
     },
 
     stop() {
         for (const id of activeTimeouts) clearTimeout(id);
         activeTimeouts.clear();
         pendingSpawns.clear();
-        stopModalObserver();
+        clearAwaitingModal();
+        document.removeEventListener("click", onDocumentClick, true);
     },
 
     flux: {
         INTERACTION_MODAL_CREATE(modalPayload: any) {
-            if (!settings.store.autoCatch || !settings.store.autoFillModal) return;
+            if (!settings.store.autoCatch && !settings.store.autoFillModal) return;
             const appId = modalPayload.application?.id;
             if (appId !== BALLSDEX_BOT_ID && !KNOWN_DEX_BOT_IDS.has(appId)) return;
 
@@ -937,13 +1166,14 @@ export default definePlugin({
 
             const pending = pendingSpawns.get(modalPayload.channelId);
             if (!pending?.ballName) return;
-            if (Date.now() - pending.timestamp > 30000) {
+            if (Date.now() - pending.timestamp > 20000) {
                 pendingSpawns.delete(modalPayload.channelId);
                 return;
             }
 
             void submitCatchModal(modalPayload, pending.ballName);
             pendingSpawns.delete(modalPayload.channelId);
+            clearAwaitingModal();
         },
 
         async MESSAGE_CREATE({ message, optimistic }: { message: Message; optimistic?: boolean }) {
@@ -1010,40 +1240,69 @@ export default definePlugin({
                     });
                 }
 
-                if (settings.store.autoCatch && isChannelAllowed(message.channel_id)) {
-                    const delay = (settings.store.autoCatchDelay ?? 1000) + Math.random() * 500;
-                    const timeoutId = setTimeout(() => {
-                        activeTimeouts.delete(timeoutId);
+                if (settings.store.autoCatch && canCatchInChannel(message.channel_id)) {
+                    const delay = settings.store.autoCatchDelay ?? 0;
+                    if (delay <= 50) {
                         void executeCatch(message);
-                    }, delay);
-                    activeTimeouts.add(timeoutId);
+                    } else {
+                        const randomJitter = Math.random() * Math.min(delay * 0.2, 100);
+                        const timeoutId = setTimeout(() => {
+                            activeTimeouts.delete(timeoutId);
+                            void executeCatch(message);
+                        }, delay + randomJitter);
+                        activeTimeouts.add(timeoutId);
+                    }
                 }
             }
 
             // Catch detection and notifications
-            const catchInfo = parseBalldexCatch(message);
-            if (catchInfo) {
+            const catchResult = parseBalldexCatchResult(message);
+            if (catchResult) {
                 const currentUserId = UserStore.getCurrentUser()?.id;
-                const isMe = catchInfo.userId === currentUserId;
+                const isMe = catchResult.userId === currentUserId;
 
-                if (isMe) {
-                    showToast(`You caught ${catchInfo.ballName}!`, Toasts.Type.SUCCESS);
-                    if (catchInfo.isShiny && settings.store.notifyShiny) {
+                if (catchResult.success) {
+                    pendingSpawns.delete(message.channel_id);
+                    if (awaitingCatchModal?.channelId === message.channel_id) {
+                        clearAwaitingModal();
+                    }
+
+                    if (isMe) {
+                        showToast(`You caught ${catchResult.ballName}!`, Toasts.Type.SUCCESS);
+                        if (catchResult.isShiny && settings.store.notifyShiny) {
+                            showNotification({
+                                title: "✨ Shiny Countryball!",
+                                body: `You caught a shiny ${catchResult.ballName}!`
+                            });
+                        }
+                    } else if (catchResult.isShiny && settings.store.notifyShiny) {
                         showNotification({
-                            title: "✨ Shiny Countryball!",
-                            body: `You caught a shiny ${catchInfo.ballName}!`
+                            title: "Shiny Countryball Caught",
+                            body: `Someone caught a shiny ${catchResult.ballName}!`
+                        });
+                    } else if (catchResult.isSpecial && settings.store.notifyRare) {
+                        showNotification({
+                            title: "Special Countryball Caught",
+                            body: `Someone caught a special ${catchResult.ballName}!`
                         });
                     }
-                } else if (catchInfo.isShiny && settings.store.notifyShiny) {
-                    showNotification({
-                        title: "Shiny Countryball Caught",
-                        body: `Someone caught a shiny ${catchInfo.ballName}!`
-                    });
-                } else if (catchInfo.isSpecial && settings.store.notifyRare) {
-                    showNotification({
-                        title: "Special Countryball Caught",
-                        body: `Someone caught a special ${catchInfo.ballName}!`
-                    });
+                } else {
+                    if (isMe) {
+                        showToast(`Catch failed: ${catchResult.reason}`, Toasts.Type.FAILURE);
+                        logger.warn(`Ballsdex catch failed for user: ${catchResult.reason}`);
+                        pendingSpawns.delete(message.channel_id);
+                        if (awaitingCatchModal?.channelId === message.channel_id) {
+                            clearAwaitingModal();
+                        }
+                    } else if (
+                        catchResult.reason.toLowerCase().includes("caught already") ||
+                        catchResult.reason.toLowerCase().includes("already been caught")
+                    ) {
+                        pendingSpawns.delete(message.channel_id);
+                        if (awaitingCatchModal?.channelId === message.channel_id) {
+                            clearAwaitingModal();
+                        }
+                    }
                 }
             }
         }
