@@ -1606,7 +1606,7 @@ async function raidLoop(channelIds: string[], content: string) {
             logger.error("Raid send failed,", e);
             const rateLimit = e as { status?: number, retryAfter?: number, body?: { retry_after?: number; }; };
             if (rateLimit.status === 429) {
-                await sleep(Math.max(0, rateLimit.retryAfter ?? rateLimit.body?.retry_after ?? 1) * 1000);
+                await sleep(Math.max(0, rateLimit.body?.retry_after ?? rateLimit.retryAfter ?? 1) * 1000 + 250);
                 continue;
             }
             await sleep(1000);

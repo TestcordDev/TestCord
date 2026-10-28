@@ -116,6 +116,15 @@ export default definePlugin({
     authors: [Devs.Ven],
     required: true,
 
+    patches: [{
+        find: "localeData.ordinal(",
+        all: true,
+        replacement: {
+            match: /localeData\.ordinal\(/g,
+            replace: '(typeof localeData.ordinal==="function"?localeData.ordinal:e=>e)('
+        }
+    }],
+
     startAt: StartAt.DOMContentLoaded,
 
     start() {
