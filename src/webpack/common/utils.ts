@@ -50,6 +50,36 @@ export const Constants: t.Constants = mapMangledModuleLazy('ME:"/users/@me"', {
 export const RestAPI: t.RestAPI = findLazy(m => typeof m === "object" && m.del && m.put);
 export const moment: typeof import("moment") = findByPropsLazy("parseTwoDigitYear");
 
+const fallbackOrdinal = (value: number) => {
+    const lastDigit = value % 10;
+    return `${value}${Math.floor(value % 100 / 10) === 1 ? "th" : lastDigit === 1 ? "st" : lastDigit === 2 ? "nd" : lastDigit === 3 ? "rd" : "th"}`;
+};
+
+// Discord renders ordinal timestamp tokens itself, so locale data without this helper
+// crashes the entire channel view rather than merely falling back to a plain date.
+waitFor(["parseTwoDigitYear"], moment => {
+    const ensureOrdinal = (localeData: any) => {
+        if (localeData && typeof localeData.ordinal !== "function") localeData.ordinal = fallbackOrdinal;
+        return localeData;
+    };
+
+    for (const locale of moment.locales?.() ?? []) ensureOrdinal(moment.localeData(locale));
+
+    for (const method of ["defineLocale", "updateLocale"] as const) {
+        const original = moment[method];
+        if (typeof original !== "function") continue;
+        moment[method] = function (locale: string, config: any, ...args: any[]) {
+            if (config && typeof config.ordinal !== "function") config = { ...config, ordinal: fallbackOrdinal };
+            return ensureOrdinal(original.call(this, locale, config, ...args));
+        };
+    }
+
+    const originalLocaleData = moment.localeData;
+    moment.localeData = function (...args: any[]) {
+        return ensureOrdinal(originalLocaleData.apply(this, args));
+    };
+});
+
 export const useDrag = findByCodeLazy("useDrag::spec.begin was deprecated");
 // you cant make a better finder i love that they remove display names sm
 export const useDrop = findByCodeLazy(".disconnectDropTarget()", ".dropTargetOptions=");
