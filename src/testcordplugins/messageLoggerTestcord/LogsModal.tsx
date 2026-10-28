@@ -31,7 +31,7 @@ const STATUS_LABELS: Record<LogViewStatus, string> = {
 
 function formatTimestamp(ts: unknown): string {
     if (ts == null) return "";
-    const date = new Date(ts);
+    const date = new Date(String(ts));
     return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
 }
 const STATUS_CLASSES: Record<LogStatus, string> = {

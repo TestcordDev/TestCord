@@ -1511,7 +1511,7 @@ const ProfileCards = ErrorBoundary.wrap(function ProfileCards({ message }: { mes
     );
 }, { noop: true });
 
-let liveFixInterval: ReturnType<typeof setInterval> | null = null;
+let liveFixInterval: ReturnType<typeof setTimeout> | null = null;
 let liveFixStartPromise: Promise<void> | null = null;
 let liveFixGeneration = 0;
 let liveFixDesired = false;
@@ -1873,13 +1873,21 @@ async function startLiveFixServer() {
             if (generation !== liveFixGeneration || !liveFixDesired) return;
 
             installLoafRecorder();
-            liveFixInterval = setInterval(async () => {
+            let idleCycles = 0;
+            const poll = async () => {
+                if (generation !== liveFixGeneration || !liveFixDesired) return;
                 let cmd: string | null = null;
                 let reqId = "unknown";
                 try {
                     cmd = await NativeHelper.getCommand();
-                    if (!cmd) return;
+                    if (generation !== liveFixGeneration || !liveFixDesired) return;
+                    if (!cmd) {
+                        idleCycles++;
+                        liveFixInterval = setTimeout(poll, idleCycles > 3 ? 5000 : 500);
+                        return;
+                    }
 
+                    idleCycles = 0;
                     const req: LiveFixRequest = JSON.parse(cmd);
                     reqId = req.id;
                     const response = handleLiveFixRequest(req);
@@ -1890,7 +1898,11 @@ async function startLiveFixServer() {
                         await NativeHelper.writeResponse(JSON.stringify({ id: reqId, error: String(e) }));
                     } catch { /* ignore */ }
                 }
-            }, 500);
+                if (generation === liveFixGeneration && liveFixDesired) {
+                    liveFixInterval = setTimeout(poll, 500);
+                }
+            };
+            liveFixInterval = setTimeout(poll, 500);
 
             const requireToken = settings.store.liveFixRequireToken !== false;
             logger.info(requireToken
@@ -1917,7 +1929,7 @@ async function stopLiveFixServer() {
     liveFixGeneration++;
     const pendingStart = liveFixStartPromise;
     if (liveFixInterval) {
-        clearInterval(liveFixInterval);
+        clearTimeout(liveFixInterval);
         liveFixInterval = null;
     }
 
