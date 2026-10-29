@@ -28,6 +28,7 @@
 import { PluginHealth, type PluginHealthEntry } from "@api/PluginHealth";
 import { isPluginEnabled } from "@api/PluginManager";
 import { platformName } from "@equicordplugins/equicordHelper/utils";
+import { getRepoCommitUrl, getRepoNewIssueUrl, getRepoSourceUrl } from "@shared/repo";
 import { gitHash, gitHashShort, gitRemote } from "@shared/vencordUserAgent";
 import { tryOrElse } from "@utils/misc";
 
@@ -150,7 +151,7 @@ export function generateGitHubIssueBody(options: DebugReportOptions = {}): strin
 
     lines.push("## Environment");
     lines.push("");
-    lines.push(`- **TestCord**: v${VERSION} (${gitHashShort}, https://github.com/${gitRemote}/commit/${gitHash})`);
+    lines.push(`- **TestCord**: v${VERSION} (${gitHashShort}, ${getRepoCommitUrl(gitHash, gitRemote)})`);
     lines.push(`- **Build date**: ${new Date(BUILD_TIMESTAMP).toISOString()}`);
     lines.push(`- **Client**: ${client.name}${client.version ? ` v${client.version}` : ""}${client.hash ? ` (${client.hash.slice(0, 7)})` : ""}`);
     lines.push(`- **Platform**: ${platformName()}`);
@@ -172,7 +173,7 @@ export function generateGitHubIssueBody(options: DebugReportOptions = {}): strin
             lines.push(`- **Description**: ${plugin.description}`);
             lines.push(`- **Enabled**: ${isPluginEnabled(plugin.name) ? "yes" : "no"}`);
             if (meta?.folderName) {
-                lines.push(`- **Source**: https://github.com/${gitRemote}/tree/main/${meta.folderName}`);
+                lines.push(`- **Source**: ${getRepoSourceUrl(meta.folderName, gitRemote)}`);
             }
             lines.push(`- **Authors**: ${plugin.authors.map(a => a.name).join(", ")}`);
             lines.push("");
@@ -219,5 +220,5 @@ export function buildIssueUrl(title: string, body: string, labels: string[] = []
     params.set("title", title);
     params.set("body", body);
     if (labels.length) params.set("labels", labels.join(","));
-    return `https://github.com/${gitRemote}/issues/new?${params.toString()}`;
+    return getRepoNewIssueUrl(params, gitRemote);
 }

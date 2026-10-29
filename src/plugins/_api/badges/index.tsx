@@ -11,6 +11,7 @@ import { Settings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { CopyIcon, LinkIcon } from "@components/Icons";
 import { openContributorModal } from "@components/settings/tabs";
+import { getRawAssetUrls, getTbadgesAssetUrls, getTbadgesRawUrls, PRIMARY_FORGE } from "@shared/repo";
 import { Devs } from "@utils/constants";
 import { copyWithToast, fetchUserProfile } from "@utils/discord";
 import { Logger } from "@utils/Logger";
@@ -27,18 +28,40 @@ import { EquicordTranslatorModal, TestCordDonorModal, VencordDonorModal } from "
 
 const CONTRIBUTOR_BADGE = "https://cdn.discordapp.com/emojis/1092089799109775453.png?size=64";
 const EQUICORD_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/favicon.png";
-const TESTCORD_CONTRIBUTOR_BADGE = "https://raw.githubusercontent.com/TestcordDev/TestCord/main/browser/icon.png";
+const TESTCORD_CONTRIBUTOR_BADGE_URLS = getRawAssetUrls("browser/icon.png");
+const TESTCORD_CONTRIBUTOR_BADGE = TESTCORD_CONTRIBUTOR_BADGE_URLS[0];
 const USERPLUGIN_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/icons/misc/userplugin.png";
-const TESTCORD_ADMIN_BADGE = "https://raw.githubusercontent.com/TestcordDev/tbadges/main/admnew.png";
-const TESTCORD_OWNER_BADGE = "https://raw.githubusercontent.com/TestcordDev/tbadges/refs/heads/main/ownnew.png";
-const TESTCORD_DEV_BADGE = "https://raw.githubusercontent.com/TestcordDev/tbadges/refs/heads/main/devnew.png";
-const TESTCORD_ARTIST_BADGE_URL = "https://raw.githubusercontent.com/TestcordDev/TestCord/main/browser/TestcordArtist.png";
+const TESTCORD_ADMIN_BADGE_URLS = getTbadgesRawUrls("admnew.png");
+const TESTCORD_ADMIN_BADGE = TESTCORD_ADMIN_BADGE_URLS[0];
+const TESTCORD_OWNER_BADGE_URLS = getTbadgesRawUrls("ownnew.png");
+const TESTCORD_OWNER_BADGE = TESTCORD_OWNER_BADGE_URLS[0];
+const TESTCORD_DEV_BADGE_URLS = getTbadgesRawUrls("devnew.png");
+const TESTCORD_DEV_BADGE = TESTCORD_DEV_BADGE_URLS[0];
+const TESTCORD_ARTIST_BADGE_URLS = getRawAssetUrls("browser/TestcordArtist.png");
+const TESTCORD_ARTIST_BADGE_URL = TESTCORD_ARTIST_BADGE_URLS[0];
 
 const TESTCORD_ARTIST_BADGE = `data:image/png;base64,${testcordArtistIconBase64}`;
 
-// URL for custom testcord badges (managed by /badge command)
-const TBADGES_JSON_URL = "https://raw.githubusercontent.com/TestcordDev/tbadges/main/badges.json";
-const TBADGES_REPO_URL = "https://raw.githubusercontent.com/TestcordDev/tbadges/main";
+// URLs for custom testcord badges (managed by /badge command)
+const TBADGES_JSON_URLS = getTbadgesRawUrls("badges.json");
+const TBADGES_REPO_URL = PRIMARY_FORGE.tbadgesRawBase;
+
+function withImageFallbackProps(urls: string[], style: React.CSSProperties) {
+    return {
+        style,
+        onError: urls.length > 1
+            ? (e: React.SyntheticEvent<HTMLImageElement>) => {
+                const img = e.currentTarget;
+                const currentIdx = Number(img.dataset.fallbackIdx ?? "0");
+                const nextIdx = currentIdx + 1;
+                if (nextIdx < urls.length) {
+                    img.dataset.fallbackIdx = String(nextIdx);
+                    img.src = urls[nextIdx];
+                }
+            }
+            : undefined
+    };
+}
 
 const HEART_BADGE_ICON = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><path fill=\"#db61a2\" fill-rule=\"evenodd\" d=\"M4.25 2.5c-1.336 0-2.75 1.164-2.75 3 0 2.15 1.58 4.144 3.365 5.682A20.565 20.565 0 008 13.393a20.561 20.561 0 003.135-2.211C12.92 9.644 14.5 7.65 14.5 5.5c0-1.836-1.414-3-2.75-3-1.373 0-2.609.986-3.029 2.456a.75.75 0 01-1.442 0C6.859 3.486 5.623 2.5 4.25 2.5zM8 14.25l-.345.666-.002-.001-.006-.003-.018-.01a7.643 7.643 0 01-.31-.17 22.075 22.075 0 01-3.434-2.414C2.045 10.731 0 8.35 0 5.5 0 2.836 2.086 1 4.25 1 5.797 1 7.153 1.802 8 3.02 8.847 1.802 10.203 1 11.75 1 13.914 1 16 2.836 16 5.5c0 2.85-2.045 5.231-3.885 6.818a22.08 22.08 0 01-3.744 2.584l-.018.01-.006.003h-.002L8 14.25zm0 0l.345.666a.752.752 0 01-.69 0L8 14.25z\"/></svg>"
@@ -81,12 +104,10 @@ const TestcordContributorBadge: ProfileBadge = {
     position: BadgePosition.START,
     shouldShow: ({ userId }) => shouldShowTestcordContributorBadge(userId),
     onClick: (_, { userId }) => openContributorModal(UserStore.getUser(userId)),
-    props: {
-        style: {
-            borderRadius: "50%",
-            transform: "scale(0.9)"
-        }
-    },
+    props: withImageFallbackProps(TESTCORD_CONTRIBUTOR_BADGE_URLS, {
+        borderRadius: "50%",
+        transform: "scale(0.9)"
+    }),
 };
 
 const TestcordUserBadge: ProfileBadge = {
@@ -108,12 +129,10 @@ const TestcordAdminBadge: ProfileBadge = {
     iconSrc: TESTCORD_ADMIN_BADGE,
     position: BadgePosition.START,
     shouldShow: ({ userId }) => shouldShowTestcordAdminBadge(userId),
-    props: {
-        style: {
-            borderRadius: "50%",
-            transform: "scale(0.9)"
-        }
-    },
+    props: withImageFallbackProps(TESTCORD_ADMIN_BADGE_URLS, {
+        borderRadius: "50%",
+        transform: "scale(0.9)"
+    }),
 };
 
 const TestcordOwnerBadge: ProfileBadge = {
@@ -122,12 +141,10 @@ const TestcordOwnerBadge: ProfileBadge = {
     iconSrc: TESTCORD_OWNER_BADGE,
     position: BadgePosition.START,
     shouldShow: ({ userId }) => isTestcordOwner(userId),
-    props: {
-        style: {
-            borderRadius: "50%",
-            transform: "scale(0.9)"
-        }
-    },
+    props: withImageFallbackProps(TESTCORD_OWNER_BADGE_URLS, {
+        borderRadius: "50%",
+        transform: "scale(0.9)"
+    }),
 };
 
 const TestcordDevBadge: ProfileBadge = {
@@ -136,12 +153,10 @@ const TestcordDevBadge: ProfileBadge = {
     iconSrc: TESTCORD_DEV_BADGE,
     position: BadgePosition.START,
     shouldShow: ({ userId }) => isTestcordDeveloper(userId),
-    props: {
-        style: {
-            borderRadius: "50%",
-            transform: "scale(0.9)"
-        }
-    },
+    props: withImageFallbackProps(TESTCORD_DEV_BADGE_URLS, {
+        borderRadius: "50%",
+        transform: "scale(0.9)"
+    }),
 };
 
 const TestcordArtistBadge: ProfileBadge = {
@@ -194,14 +209,24 @@ async function loadBadges(url: string, noCache = false) {
     return await fetch(url, init).then(r => r.ok ? r.json() : {}).catch(() => ({}));
 }
 
+async function loadBadgesWithFallback(urls: string[], noCache = false) {
+    for (const url of urls) {
+        const data = await loadBadges(url, noCache);
+        if (data && typeof data === "object" && Object.keys(data).length > 0) {
+            return data;
+        }
+    }
+    return {};
+}
+
 async function loadAllBadges(noCache = false) {
     const urls = [
-        { key: "vencord", url: "https://badges.vencord.dev/badges.json" },
-        { key: "equicord", url: "https://badge.equicord.org/badges.json" },
-        { key: "testcord", url: TBADGES_JSON_URL }
+        { key: "vencord", loader: () => loadBadges("https://badges.vencord.dev/badges.json", noCache) },
+        { key: "equicord", loader: () => loadBadges("https://badge.equicord.org/badges.json", noCache) },
+        { key: "testcord", loader: () => loadBadgesWithFallback(TBADGES_JSON_URLS, noCache) }
     ];
 
-    const results = await Promise.allSettled(urls.map(({ url }) => loadBadges(url, noCache)));
+    const results = await Promise.allSettled(urls.map(({ loader }) => loader()));
     const logger = new Logger("BadgeAPI#loadAllBadges");
 
     results.forEach((result, index) => {
@@ -498,22 +523,23 @@ export default definePlugin({
         }
 
         return badgesArray.map(badge => {
-            // Check if badge URL is full URL or just filename
-            const iconSrc = typeof badge.badge === "string" && badge.badge.startsWith("http")
-                ? badge.badge
-                : `${TBADGES_REPO_URL}/${badge.badge}`;
+            const assetUrls = typeof badge.badge === "string"
+                ? getTbadgesAssetUrls(badge.badge)
+                : [];
+            const iconSrc = assetUrls[0]
+                ?? (typeof badge.badge === "string" && badge.badge.startsWith("http")
+                    ? badge.badge
+                    : `${TBADGES_REPO_URL}/${badge.badge}`);
 
             return {
                 id: `external_badge_${badge.badge}`,
                 iconSrc,
                 description: badge.tooltip,
                 position: BadgePosition.START,
-                props: {
-                    style: {
-                        borderRadius: "50%",
-                        transform: "scale(0.9)"
-                    }
-                }
+                props: withImageFallbackProps(assetUrls, {
+                    borderRadius: "50%",
+                    transform: "scale(0.9)"
+                })
             } satisfies ProfileBadge;
         });
     },

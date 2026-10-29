@@ -26,6 +26,7 @@ import * as DataStore from "@api/DataStore";
 import type { Settings } from "@api/Settings";
 import { getThemeInfo } from "@main/themes";
 import { debounce } from "@shared/debounce";
+import { PRIMARY_FORGE } from "@shared/repo";
 import { localStorage } from "@utils/localStorage";
 import { getStylusWebStoreUrl } from "@utils/web";
 import { EXTENSION_BASE_URL, metaReady, RENDERER_CSS_URL } from "@utils/web-metadata";
@@ -71,7 +72,7 @@ window.VencordNative = {
     },
 
     updater: {
-        getRepo: async () => ({ ok: true, value: "https://github.com/Equicord/Equicord" }),
+        getRepo: async () => ({ ok: true, value: PRIMARY_FORGE.repoUrl }),
         getUpdates: async () => ({ ok: true, value: { changes: [], diverged: false } }),
         update: async () => ({ ok: true, value: "upToDate" as const }),
         forceUpdate: async () => ({ ok: true, value: "upToDate" as const }),

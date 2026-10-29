@@ -13,6 +13,7 @@ import { Heading } from "@components/Heading";
 import { Link } from "@components/Link";
 import { Paragraph } from "@components/Paragraph";
 import { SettingsTab, wrapTab } from "@components/settings/tabs/BaseTab";
+import { getRepoCommitUrl, normalizeGitRemoteToUrl } from "@shared/repo";
 import { copyToClipboard } from "@utils/clipboard";
 import { Margins } from "@utils/margins";
 import { Plugin } from "@utils/types";
@@ -217,8 +218,8 @@ function StatsTab() {
 
             <StatCard title="Build" rows={[
                 ["Version", VERSION],
-                ["Commit", <Link key="commit" href={`https://github.com/${gitRemote}/commit/${gitHash}`}>{gitHash}</Link>],
-                ["Repository", <Link key="repo" href={`https://github.com/${gitRemote}`}>{gitRemote}</Link>],
+                ["Commit", <Link key="commit" href={getRepoCommitUrl(gitHash, gitRemote)}>{gitHash}</Link>],
+                ["Repository", <Link key="repo" href={normalizeGitRemoteToUrl(gitRemote)}>{gitRemote}</Link>],
                 ["Built", buildDate],
                 ["Standalone", IS_STANDALONE ? "yes" : "no (dev)"],
             ]} />

@@ -89,6 +89,7 @@ export const gitBranch =
     process.env.TESTCORD_BRANCH ||
     process.env.EQUICORD_BRANCH ||
     currentGitBranch() ||
+    process.env.CI_COMMIT_BRANCH ||
     process.env.GITHUB_REF_NAME ||
     "dev";
 
@@ -452,14 +453,21 @@ export const gitRemotePlugin = {
         build.onLoad({ filter, namespace: "git-remote" }, async () => {
             let remote = process.env.TESTCORD_REMOTE || process.env.EQUICORD_REMOTE;
             if (!remote) {
-                const res = await promisify(exec)("git remote get-url origin", {
-                    encoding: "utf-8",
-                });
-                remote = res.stdout
-                    .trim()
-                    .replace("https://github.com/", "")
-                    .replace("git@github.com:", "")
-                    .replace(/.git$/, "");
+                try {
+                    const res = await promisify(exec)("git remote get-url origin", {
+                        encoding: "utf-8",
+                    });
+                    remote = res.stdout
+                        .trim()
+                        .replace("https://codeberg.org/", "")
+                        .replace("ssh://git@codeberg.org/", "")
+                        .replace("git@codeberg.org:", "")
+                        .replace("https://github.com/", "")
+                        .replace("git@github.com:", "")
+                        .replace(/\.git$/, "");
+                } catch {
+                    remote = "Testcord/TestCord";
+                }
             }
 
             return { contents: `export default "${remote}"` };

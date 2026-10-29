@@ -4,8 +4,12 @@ set -euo pipefail
 
 # Configuration
 INSTALLER_PATH="$HOME/.testcord"
+CODEBERG_URL="https://codeberg.org/Testcord/TestCord/releases/download/latest/Linux_Testcord_installer-rel_cli"
+CODEBERG_API="https://codeberg.org/api/v1/repos/Testcord/TestCord/releases/tags/latest"
 GITHUB_URL="https://github.com/TestcordDev/TestCord/releases/latest/download/Linux_Testcord_installer-rel_cli"
-RELEASE_API="https://api.github.com/repos/TestcordDev/TestCord/releases/tags/latest"
+GITHUB_API="https://api.github.com/repos/TestcordDev/TestCord/releases/tags/latest"
+DOWNLOAD_URLS=("$CODEBERG_URL" "$GITHUB_URL")
+RELEASE_APIS=("$CODEBERG_API" "$GITHUB_API")
 PRIVILEGE_CMDS=("sudo" "doas")
 DEBUG=false
 LOG_FILE="$(dirname "$(realpath "$0")")/testcordinstalldebug.log"
@@ -41,24 +45,40 @@ check_root() {
 # Download the installer
 download_installer() {
     echo -e "${YELLOW}Downloading installer...${NC}"
-    if ! curl -sSL "$GITHUB_URL" --output "$INSTALLER_PATH"; then
-        error "Failed to download installer from GitHub"
+    local downloaded=false
+    local active_api=""
+    local active_url=""
+
+    for i in "${!DOWNLOAD_URLS[@]}"; do
+        local url="${DOWNLOAD_URLS[$i]}"
+        local api="${RELEASE_APIS[$i]}"
+        if curl -fsSL "$url" --output "$INSTALLER_PATH"; then
+            downloaded=true
+            active_url="$url"
+            active_api="$api"
+            break
+        fi
+    done
+
+    if ! $downloaded; then
+        error "Failed to download installer"
     fi
 
     echo -e "${YELLOW}Verifying installer checksum...${NC}"
     local expected actual
-    expected=$(curl -s "$RELEASE_API" | awk -v asset="${GITHUB_URL##*/}" '
+    expected=$(curl -s "$active_api" | awk -v asset="${active_url##*/}" '
         $0 ~ "\"name\": \"" asset "\"," { found = 1 }
         found && /"digest": "sha256:/ { gsub(/.*"digest": "sha256:|",.*/, ""); print; exit }
     ')
-    if [ -z "$expected" ]; then
+    if [ -n "$expected" ]; then
+        actual=$(sha256sum "$INSTALLER_PATH" | cut -d" " -f1)
+        if [ "$actual" != "$expected" ]; then
+            rm -f "$INSTALLER_PATH"
+            error "Installer checksum mismatch (expected $expected, got $actual) - the download may be corrupted"
+        fi
+    elif [[ "$active_api" == *"github.com"* ]]; then
         rm -f "$INSTALLER_PATH"
-        error "Could not fetch the installer checksum from GitHub - not running an unverifiable binary"
-    fi
-    actual=$(sha256sum "$INSTALLER_PATH" | cut -d" " -f1)
-    if [ "$actual" != "$expected" ]; then
-        rm -f "$INSTALLER_PATH"
-        error "Installer checksum mismatch (expected $expected, got $actual) - the download may be corrupted"
+        error "Could not fetch the installer checksum - not running an unverifiable binary"
     fi
 
     chmod +x "$INSTALLER_PATH" || error "Failed to make installer executable"
@@ -72,9 +92,15 @@ check_for_updates() {
         return
     fi
 
-    local latest_modified local_modified
-    if ! latest_modified=$(curl -sI "$GITHUB_URL" | grep -i "last-modified" | cut -d' ' -f2-); then
-        echo -e "${YELLOW}Warning: Could not fetch last modified date from GitHub. Using existing installer.${NC}"
+    local latest_modified="" local_modified
+    for url in "${DOWNLOAD_URLS[@]}"; do
+        if latest_modified=$(curl -fsI "$url" | grep -i "last-modified" | cut -d' ' -f2-) && [ -n "$latest_modified" ]; then
+            break
+        fi
+    done
+
+    if [ -z "$latest_modified" ]; then
+        echo -e "${YELLOW}Warning: Could not fetch last modified date. Using existing installer.${NC}"
         return
     fi
 

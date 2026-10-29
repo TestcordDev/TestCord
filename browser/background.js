@@ -16,8 +16,8 @@ chrome.webRequest.onHeadersReceived.addListener(
             // In main frame requests, the CSP needs to be removed to enable fetching of custom css
             // as desired by the user
             removeFirst(responseHeaders, h => h.name.toLowerCase() === "content-security-policy");
-        } else if (type === "stylesheet" && url.startsWith("https://raw.githubusercontent.com/")) {
-            // Most users will load css from GitHub, but GitHub doesn't set the correct content type,
+        } else if (type === "stylesheet" && (url.startsWith("https://raw.githubusercontent.com/") || url.startsWith("https://codeberg.org/"))) {
+            // Most users will load css from GitHub or Codeberg, which may not set the correct content type,
             // so we fix it here
             removeFirst(responseHeaders, h => h.name.toLowerCase() === "content-type");
             responseHeaders.push({
@@ -27,7 +27,7 @@ chrome.webRequest.onHeadersReceived.addListener(
         }
         return { responseHeaders };
     },
-    { urls: ["https://raw.githubusercontent.com/*", "*://*.discord.com/*"], types: ["main_frame", "stylesheet"] },
+    { urls: ["https://raw.githubusercontent.com/*", "https://codeberg.org/*", "*://*.discord.com/*"], types: ["main_frame", "stylesheet"] },
     ["blocking", "responseHeaders"]
 );
 
@@ -48,7 +48,7 @@ chrome.webRequest.onHeadersReceived.addListener(
         return { responseHeaders };
     },
     {
-        urls: ["https://api.groq.com/*", "https://api.openai.com/*", "https://api.cord.cat/*", "https://geoseeer.com/*"],
+        urls: ["https://codeberg.org/*", "https://api.groq.com/*", "https://api.openai.com/*", "https://api.cord.cat/*", "https://geoseeer.com/*"],
         types: ["xmlhttprequest"]
     },
     ["blocking", "responseHeaders"]

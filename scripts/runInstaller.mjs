@@ -26,9 +26,21 @@ import { Readable } from "stream";
 import { finished } from "stream/promises";
 import { fileURLToPath } from "url";
 
-const BASE_URL = "https://github.com/TestcordDev/TestCord/releases/latest/download/";
-const RELEASE_API = "https://api.github.com/repos/TestcordDev/TestCord/releases/tags/latest";
-const USER_AGENT = "TestCord (https://github.com/TestcordDev/TestCord)";
+const SOURCES = [
+    {
+        id: "codeberg",
+        baseUrl: "https://codeberg.org/Testcord/TestCord/releases/download/latest/",
+        releaseApi: "https://codeberg.org/api/v1/repos/Testcord/TestCord/releases/tags/latest",
+        installerRepo: "https://codeberg.org/Testcord/Testcordinstaller"
+    },
+    {
+        id: "github",
+        baseUrl: "https://github.com/TestcordDev/TestCord/releases/latest/download/",
+        releaseApi: "https://api.github.com/repos/TestcordDev/TestCord/releases/tags/latest",
+        installerRepo: "https://github.com/TestcordDev/Testcordinstaller"
+    }
+];
+const USER_AGENT = "TestCord (https://codeberg.org/Testcord/TestCord)";
 
 const BASE_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FILE_DIR = join(BASE_DIR, "dist", "Installer");
@@ -43,21 +55,25 @@ function getFilename() {
         default:
             throw new Error(
                 `No TestCord installer exists for ${process.platform}. ` +
-                "Use the GoofCord method (see GoofCordGuide.md) or build the installer from https://github.com/TestcordDev/Testcordinstaller"
+                `Use the GoofCord method (see GoofCordGuide.md) or build the installer from ${SOURCES[0].installerRepo}`
             );
     }
 }
 
-async function fetchAssetDigest(filename) {
-    const res = await fetch(RELEASE_API, { headers: { "User-Agent": USER_AGENT } });
+async function fetchAssetDigest(source, filename) {
+    const res = await fetch(source.releaseApi, { headers: { "User-Agent": USER_AGENT } });
     if (!res.ok) throw new Error(`Failed to fetch release metadata: ${res.status} ${res.statusText}`);
 
     const assets = (await res.json()).assets ?? [];
-    const digest = assets.find(asset => asset.name === filename)?.digest;
-    if (typeof digest !== "string" || !digest.startsWith("sha256:"))
+    const asset = assets.find(a => a.name === filename);
+    const digest = asset?.digest;
+    if (typeof digest === "string" && digest.startsWith("sha256:")) {
+        return digest.slice("sha256:".length);
+    }
+    if (source.id === "github") {
         throw new Error(`Release has no sha256 digest for ${filename}, refusing to run an unverifiable binary`);
-
-    return digest.slice("sha256:".length);
+    }
+    return null;
 }
 
 async function ensureBinary() {
@@ -70,41 +86,52 @@ async function ensureBinary() {
         ? readFileSync(ETAG_FILE, "utf-8")
         : null;
 
-    const res = await fetch(BASE_URL + filename, {
-        headers: {
-            "User-Agent": USER_AGENT,
-            "If-None-Match": etag
+    let lastErr;
+    for (const source of SOURCES) {
+        try {
+            const headers = { "User-Agent": USER_AGENT };
+            if (etag) headers["If-None-Match"] = etag;
+
+            const res = await fetch(source.baseUrl + filename, { headers });
+
+            if (res.status === 304) {
+                console.log("Up to date, not redownloading!");
+                return outputFile;
+            }
+            if (!res.ok) {
+                throw new Error(`Failed to download installer: ${res.status} ${res.statusText}`);
+            }
+
+            // WHY DOES NODE FETCH RETURN A WEB STREAM OH MY GOD
+            const body = Readable.fromWeb(res.body);
+            await finished(body.pipe(createWriteStream(outputFile, {
+                mode: 0o755,
+                autoClose: true
+            })));
+
+            console.log("Verifying checksum...");
+            const expected = await fetchAssetDigest(source, filename);
+            if (expected) {
+                const actual = createHash("sha256").update(readFileSync(outputFile)).digest("hex");
+                if (actual !== expected) {
+                    rmSync(outputFile);
+                    throw new Error(`Checksum mismatch for ${filename} (expected ${expected}, got ${actual}). Not running it - try again.`);
+                }
+            }
+
+            // Only cache the etag once the file has actually been verified
+            const responseEtag = res.headers.get("etag");
+            if (responseEtag) writeFileSync(ETAG_FILE, responseEtag);
+
+            console.log("Finished downloading!");
+
+            return outputFile;
+        } catch (err) {
+            lastErr ??= err;
         }
-    });
-
-    if (res.status === 304) {
-        console.log("Up to date, not redownloading!");
-        return outputFile;
-    }
-    if (!res.ok)
-        throw new Error(`Failed to download installer: ${res.status} ${res.statusText}`);
-
-    // WHY DOES NODE FETCH RETURN A WEB STREAM OH MY GOD
-    const body = Readable.fromWeb(res.body);
-    await finished(body.pipe(createWriteStream(outputFile, {
-        mode: 0o755,
-        autoClose: true
-    })));
-
-    console.log("Verifying checksum...");
-    const expected = await fetchAssetDigest(filename);
-    const actual = createHash("sha256").update(readFileSync(outputFile)).digest("hex");
-    if (actual !== expected) {
-        rmSync(outputFile);
-        throw new Error(`Checksum mismatch for ${filename} (expected ${expected}, got ${actual}). Not running it - try again.`);
     }
 
-    // Only cache the etag once the file has actually been verified
-    writeFileSync(ETAG_FILE, res.headers.get("etag"));
-
-    console.log("Finished downloading!");
-
-    return outputFile;
+    throw lastErr ?? new Error("Failed to download installer");
 }
 
 const installerBin = await ensureBinary();

@@ -7,8 +7,11 @@
 import gitHash from "~git-hash";
 import gitRemote from "~git-remote";
 
+import { normalizeGitRemoteToUrl } from "./repo";
+
 export { gitHash, gitRemote };
 
 export const gitHashShort = gitHash.slice(0, 9);
-export const VENCORD_USER_AGENT = `Equicord/${gitHash}${gitRemote ? ` (https://github.com/${gitRemote})` : ""}`;
-export const VENCORD_USER_AGENT_HASHLESS = `Equicord${gitRemote ? ` (https://github.com/${gitRemote})` : ""}`;
+const repoUrl = normalizeGitRemoteToUrl(gitRemote);
+export const VENCORD_USER_AGENT = `Equicord/${gitHash}${repoUrl ? ` (${repoUrl})` : ""}`;
+export const VENCORD_USER_AGENT_HASHLESS = `Equicord${repoUrl ? ` (${repoUrl})` : ""}`;

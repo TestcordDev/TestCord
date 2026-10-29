@@ -1,0 +1,185 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+export type ForgeId = "codeberg" | "github";
+
+export interface ForgeConfig {
+    id: ForgeId;
+    name: string;
+    host: string;
+    repoSlug: string;
+    repoUrl: string;
+    gitCloneUrl: string;
+    apiBase: string;
+    rawBase: string;
+    tbadgesRawBase: string;
+    tesktopUrl: string;
+    installerRepoUrl: string;
+    releaseDownloadBase: string;
+    releaseApiLatest: string;
+    releaseApiTagLatest: string;
+    treePathPrefix: string;
+}
+
+export const FORGES: Record<ForgeId, ForgeConfig> = {
+    codeberg: {
+        id: "codeberg",
+        name: "Codeberg",
+        host: "codeberg.org",
+        repoSlug: "Testcord/TestCord",
+        repoUrl: "https://codeberg.org/Testcord/TestCord",
+        gitCloneUrl: "https://codeberg.org/Testcord/TestCord.git",
+        apiBase: "https://codeberg.org/api/v1/repos/Testcord/TestCord",
+        rawBase: "https://codeberg.org/Testcord/TestCord/raw/branch/main",
+        tbadgesRawBase: "https://codeberg.org/Testcord/tbadges/raw/branch/main",
+        tesktopUrl: "https://codeberg.org/Testcord/Tesktop",
+        installerRepoUrl: "https://codeberg.org/Testcord/Testcordinstaller",
+        releaseDownloadBase: "https://codeberg.org/Testcord/TestCord/releases/download/latest/",
+        releaseApiLatest: "https://codeberg.org/api/v1/repos/Testcord/TestCord/releases/latest",
+        releaseApiTagLatest: "https://codeberg.org/api/v1/repos/Testcord/TestCord/releases/tags/latest",
+        treePathPrefix: "src/branch/main"
+    },
+    github: {
+        id: "github",
+        name: "GitHub",
+        host: "github.com",
+        repoSlug: "TestcordDev/TestCord",
+        repoUrl: "https://github.com/TestcordDev/TestCord",
+        gitCloneUrl: "https://github.com/TestcordDev/Testcord.git",
+        apiBase: "https://api.github.com/repos/TestcordDev/TestCord",
+        rawBase: "https://raw.githubusercontent.com/TestcordDev/TestCord/main",
+        tbadgesRawBase: "https://raw.githubusercontent.com/TestcordDev/tbadges/main",
+        tesktopUrl: "https://github.com/TestcordDev/Testktop",
+        installerRepoUrl: "https://github.com/TestcordDev/Testcordinstaller",
+        releaseDownloadBase: "https://github.com/TestcordDev/TestCord/releases/latest/download/",
+        releaseApiLatest: "https://api.github.com/repos/TestcordDev/TestCord/releases/latest",
+        releaseApiTagLatest: "https://api.github.com/repos/TestcordDev/TestCord/releases/tags/latest",
+        treePathPrefix: "tree/main"
+    }
+};
+
+export const FORGE_ORDER: readonly ForgeId[] = ["codeberg", "github"];
+
+export const ORDERED_FORGES: readonly ForgeConfig[] = FORGE_ORDER.map(id => FORGES[id]);
+export const PRIMARY_FORGE: ForgeConfig = ORDERED_FORGES[0];
+export const FALLBACK_FORGE: ForgeConfig = ORDERED_FORGES[1];
+
+const OFFICIAL_SLUGS = new Set([
+    "testcord/testcord",
+    "testcorddev/testcord"
+]);
+
+function cleanRemoteString(remote: string): string {
+    return remote
+        .trim()
+        .replace(/^git\+/, "")
+        .replace(/^ssh:\/\/git@([^/]+)\//, "https://$1/")
+        .replace(/^git@([^:]+):/, "https://$1/")
+        .replace(/\.git$/, "")
+        .replace(/\/+$/, "");
+}
+
+export function extractRepoSlug(remote?: string | null): string | null {
+    if (!remote) return null;
+    const cleaned = cleanRemoteString(remote);
+    if (!cleaned) return null;
+
+    if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
+        try {
+            const url = new URL(cleaned);
+            const parts = url.pathname.split("/").filter(Boolean);
+            if (parts.length >= 2) return `${parts[0]}/${parts[1]}`;
+        } catch {
+            return null;
+        }
+    }
+
+    const parts = cleaned.split("/").filter(Boolean);
+    if (parts.length === 2) return `${parts[0]}/${parts[1]}`;
+    return null;
+}
+
+export function isOfficialTestcordRepo(remote?: string | null): boolean {
+    if (!remote) return true;
+    const slug = extractRepoSlug(remote);
+    if (!slug) return false;
+    return OFFICIAL_SLUGS.has(slug.toLowerCase());
+}
+
+export function normalizeGitRemoteToUrl(remote?: string | null): string {
+    if (!remote) return PRIMARY_FORGE.repoUrl;
+    if (isOfficialTestcordRepo(remote)) return PRIMARY_FORGE.repoUrl;
+
+    const cleaned = cleanRemoteString(remote);
+    if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
+        return cleaned;
+    }
+
+    return `https://${PRIMARY_FORGE.host}/${cleaned.replace(/^\/+/, "")}`;
+}
+
+export function getRepoCommitUrl(hash: string, remote?: string | null): string {
+    const base = normalizeGitRemoteToUrl(remote);
+    return `${base}/commit/${hash}`;
+}
+
+export function getRepoSourceUrl(folderPath: string, remote?: string | null): string {
+    const base = normalizeGitRemoteToUrl(remote);
+    const cleanPath = folderPath.replace(/^\/+/, "");
+    const isCodeberg = base.includes("codeberg.org");
+    const prefix = isCodeberg ? FORGES.codeberg.treePathPrefix : FORGES.github.treePathPrefix;
+    return `${base}/${prefix}/${cleanPath}`;
+}
+
+export function getRepoIssuesUrl(remote?: string | null): string {
+    const base = normalizeGitRemoteToUrl(remote);
+    return `${base}/issues`;
+}
+
+export function getRepoNewIssueUrl(params?: URLSearchParams | string, remote?: string | null): string {
+    const base = normalizeGitRemoteToUrl(remote);
+    const query = params ? (typeof params === "string" ? params : params.toString()) : "";
+    return `${base}/issues/new${query ? `?${query}` : ""}`;
+}
+
+export function getRawAssetUrls(relativePath: string): string[] {
+    const cleanPath = relativePath.replace(/^\/+/, "");
+    return ORDERED_FORGES.map(f => `${f.rawBase}/${cleanPath}`);
+}
+
+export function getTbadgesRawUrls(relativePath: string): string[] {
+    const cleanPath = relativePath.replace(/^\/+/, "");
+    return ORDERED_FORGES.map(f => `${f.tbadgesRawBase}/${cleanPath}`);
+}
+
+const TBADGES_URL_REGEX = /^https?:\/\/(?:raw\.githubusercontent\.com\/(?:TestcordDev|x2b1)\/tbadges\/(?:refs\/heads\/)?main|codeberg\.org\/Testcord\/tbadges\/raw\/branch\/main)\/(.+)$/i;
+
+export function getTbadgesAssetUrls(badgeUrlOrFile: string): string[] {
+    if (!badgeUrlOrFile) return [];
+    if (!badgeUrlOrFile.startsWith("http://") && !badgeUrlOrFile.startsWith("https://")) {
+        return getTbadgesRawUrls(badgeUrlOrFile);
+    }
+
+    const match = TBADGES_URL_REGEX.exec(badgeUrlOrFile);
+    if (match?.[1]) {
+        return getTbadgesRawUrls(match[1]);
+    }
+
+    return [badgeUrlOrFile];
+}
+
+export async function fetchWithForgeFallback<T>(fn: (forge: ForgeConfig) => Promise<T>): Promise<T> {
+    let firstError: unknown;
+    for (const forge of ORDERED_FORGES) {
+        try {
+            return await fn(forge);
+        } catch (err) {
+            if (firstError === undefined) firstError = err;
+        }
+    }
+    throw firstError ?? new Error("All configured repository sources failed");
+}
+

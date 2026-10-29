@@ -18,6 +18,7 @@
 
 import { fetchBuffer, fetchJson } from "@main/utils/http";
 import { IpcEvents } from "@shared/IpcEvents";
+import { fetchWithForgeFallback, ForgeConfig, normalizeGitRemoteToUrl, ORDERED_FORGES } from "@shared/repo";
 import { VENCORD_USER_AGENT } from "@shared/vencordUserAgent";
 import { ipcMain } from "electron";
 import { writeFileSync } from "original-fs";
@@ -27,61 +28,82 @@ import gitRemote from "~git-remote";
 
 import { ASAR_FILE, serializeErrors, UpdateOutcome } from "./common";
 
-const API_BASE = `https://api.github.com/repos/${gitRemote}`;
-let PendingUpdate: string | null = null;
+let PendingUpdateUrls: string[] = [];
 
-async function githubGet<T = any>(endpoint: string) {
-    return fetchJson<T>(API_BASE + endpoint, {
-        headers: {
-            Accept: "application/vnd.github+json",
-            // "All API requests MUST include a valid User-Agent header.
-            // Requests with no User-Agent header will be rejected."
-            "User-Agent": VENCORD_USER_AGENT
-        }
-    });
+async function forgeGet<T = any>(forge: ForgeConfig, endpoint: string) {
+    const headers: Record<string, string> = {
+        Accept: forge.id === "github" ? "application/vnd.github+json" : "application/json",
+        "User-Agent": VENCORD_USER_AGENT
+    };
+
+    return fetchJson<T>(forge.apiBase + endpoint, { headers });
+}
+
+async function apiGetWithFallback<T = any>(endpoint: string) {
+    return fetchWithForgeFallback(forge => forgeGet<T>(forge, endpoint));
 }
 
 async function calculateGitChanges() {
     const isOutdated = await fetchUpdate();
     if (!isOutdated) return { changes: [], diverged: false };
 
-    const data = await githubGet(`/compare/${gitHash}...HEAD`);
+    const data = await apiGetWithFallback(`/compare/${gitHash}...HEAD`);
 
     return {
         diverged: false,
-        changes: data.commits.map((c: any) => ({
+        changes: (data.commits ?? []).map((c: any) => ({
             hash: c.sha,
             author: c.author?.login ?? c.commit?.author?.name ?? "Unknown Author",
-            message: c.commit.message.split("\n")[0]
+            message: (c.commit?.message ?? "").split("\n")[0]
         }))
     };
 }
 
 async function fetchUpdate() {
-    const data = await githubGet("/releases/latest");
+    const data = await apiGetWithFallback("/releases/latest");
 
-    const hash = data.name.slice(data.name.lastIndexOf(" ") + 1);
+    const releaseTitle: string = data.name || data.tag_name || "";
+    const hash = releaseTitle.slice(releaseTitle.lastIndexOf(" ") + 1);
     if (hash === gitHash)
         return false;
 
-    const asset = data.assets.find(a => a.name === ASAR_FILE);
-    PendingUpdate = asset.browser_download_url;
+    const assets: any[] = Array.isArray(data.assets) ? data.assets : [];
+    const asset = assets.find(a => a.name === ASAR_FILE);
+    if (!asset?.browser_download_url) return false;
+
+    const urls = [
+        asset.browser_download_url,
+        ...ORDERED_FORGES.map(f => `${f.releaseDownloadBase}${ASAR_FILE}`)
+    ];
+    PendingUpdateUrls = [...new Set(urls)];
 
     return true;
 }
 
 async function applyUpdate() {
-    if (!PendingUpdate) return true;
+    if (!PendingUpdateUrls.length) return true;
 
-    const data = await fetchBuffer(PendingUpdate);
+    let lastErr: unknown;
+    let data: Buffer | null = null;
+    for (const url of PendingUpdateUrls) {
+        try {
+            data = await fetchBuffer(url);
+            break;
+        } catch (err) {
+            lastErr = err;
+        }
+    }
+
+    if (!data) throw lastErr ?? new Error("Failed to download update");
+
     writeFileSync(__dirname, data, { flush: true });
 
-    PendingUpdate = null;
+    PendingUpdateUrls = [];
 
     return true;
 }
 
-ipcMain.handle(IpcEvents.GET_REPO, serializeErrors(() => `https://github.com/${gitRemote}`));
+ipcMain.handle(IpcEvents.GET_REPO, serializeErrors(() => normalizeGitRemoteToUrl(gitRemote)));
 ipcMain.handle(IpcEvents.GET_UPDATES, serializeErrors(calculateGitChanges));
 // there is no git tree to diverge from in standalone builds
 ipcMain.handle(IpcEvents.UPDATE, serializeErrors(async (): Promise<UpdateOutcome> => (await fetchUpdate() ? "updated" : "upToDate")));

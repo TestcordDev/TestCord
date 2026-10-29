@@ -104,16 +104,17 @@
 
 <body>
     <header class="header">
-        <img src="https://raw.githubusercontent.com/TestcordDev/TestCord/refs/heads/main/testcord-icon.svg"
+        <img src="https://codeberg.org/Testcord/TestCord/raw/branch/main/testcord-icon.svg"
+            onerror="if (!this.dataset.fallback) { this.dataset.fallback = '1'; this.src = 'https://raw.githubusercontent.com/TestcordDev/TestCord/refs/heads/main/testcord-icon.svg'; }"
             alt="Testcord" />
         <div class="header-text">
             <div class="header-top">
                 <h1>Testcord</h1>
                 <span class="version">
-                    <a href="https://github.com/TestcordDev/TestCord/releases/tag/v{{VERSION}}">
+                    <a href="https://codeberg.org/Testcord/TestCord/releases/tag/v{{VERSION}}">
                         v{{VERSION}}
                     </a>
-                    (<a href="https://github.com/TestcordDev/TestCord/commit/{{GIT_HASH}}">{{GIT_HASH}}</a>)
+                    (<a href="https://codeberg.org/Testcord/TestCord/commit/{{GIT_HASH}}">{{GIT_HASH}}</a>)
                 </span>
             </div>
             <p class="tagline">Less stable. More fun</p>
@@ -127,7 +128,7 @@
                 <a href="https://testcord.dev" target="_blank">Testcord Website</a>
             </li>
             <li>
-                <a href="https://github.com/TestcordDev/TestCord" target="_blank">Source Code</a>
+                <a href="https://codeberg.org/Testcord/TestCord" target="_blank">Source Code</a>
             </li>
             <li>
                 <a href="https://discord.gg/UjAbZCgXtB" target="_blank">Support Server</a>

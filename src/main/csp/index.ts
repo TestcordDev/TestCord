@@ -306,6 +306,7 @@ const patchCsp = (headers: PolicyMap) => {
 };
 
 const CorsPassthroughDomains = [
+    "codeberg.org",
     "api.groq.com",
     "api.openai.com",
     "badges.equicord.org",
