@@ -114,6 +114,7 @@ const TOKEN_GUARD_EXEMPT_HOSTS = [
     "api.groq.com",
     "api.anthropic.com",
     "generativelanguage.googleapis.com",
+    "codeberg.org",
     "api.github.com",
     "api.music.yandex.net"
 ];
@@ -267,6 +268,7 @@ class TrafficGuardEngine {
             title: "Optional Plugin Services",
             status: "Plugin Controlled",
             endpoints: [
+                "codeberg.org",
                 "api.github.com",
                 "translate-pa.googleapis.com",
                 "manti.vendicated.dev",

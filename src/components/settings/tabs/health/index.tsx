@@ -19,6 +19,7 @@ import { Heading, HeadingSecondary } from "@components/Heading";
 import { Link } from "@components/Link";
 import { Paragraph } from "@components/Paragraph";
 import { openPluginModal, SettingsTab, wrapTab } from "@components/settings";
+import { getRepoIssuesUrl, PRIMARY_FORGE } from "@shared/repo";
 import { buildIssueUrl, generateGitHubIssueBody } from "@utils/debugReport";
 import { redactDiagnosticValue } from "@utils/diagnosticRedaction";
 import { copyWithToast } from "@utils/discord";
@@ -1767,7 +1768,7 @@ function HealthTab() {
                 <div className="vc-health-tab-content">
                     <Paragraph color="text-subtle" className={Margins.bottom20}>
                         Discord's frequent updates can break individual plugins. If a plugin here
-                        looks broken, click <em>Report</em> to open a pre-filled bug report on <Link href="https://github.com/TestcordDev/TestCord/issues">GitHub</Link>.
+                        looks broken, click <em>Report</em> to open a pre-filled bug report on <Link href={getRepoIssuesUrl()}>{PRIMARY_FORGE.name}</Link>.
                     </Paragraph>
 
                     <DiscordUpdateBanner

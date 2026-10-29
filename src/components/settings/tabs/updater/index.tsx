@@ -26,6 +26,7 @@ import { Heading, HeadingSecondary } from "@components/Heading";
 import { Link } from "@components/Link";
 import { Paragraph } from "@components/Paragraph";
 import { SettingsTab, wrapTab } from "@components/settings/tabs/BaseTab";
+import { PRIMARY_FORGE } from "@shared/repo";
 import { Margins } from "@utils/margins";
 import { useAwaiter } from "@utils/react";
 import { getRepo, UpdateLogger } from "@utils/updater";
@@ -51,7 +52,7 @@ function EquibopSection() {
                 <HeadingSecondary>Tesktop & Testcord</HeadingSecondary>
                 <Paragraph>Tesktop and Testcord are two separate things. This updater is for Testcord.</Paragraph>
                 <Paragraph className={Margins.top8}>
-                    You receive separate popups for Tesktop updates. You can also manually update by installing the <Link href="https://github.com/TestcordDev/Testktop">latest version</Link>.
+                    You receive separate popups for Tesktop updates. You can also manually update by installing the <Link href={PRIMARY_FORGE.tesktopUrl}>latest version</Link>.
                 </Paragraph>
             </Card>
 
@@ -131,7 +132,7 @@ function Updater() {
 
             <Heading className={Margins.top20}>Repository</Heading>
             <Paragraph className={Margins.bottom8}>
-                This is the GitHub repository where Testcord fetches updates from.
+                This is the repository where Testcord fetches updates from.
             </Paragraph>
             <Paragraph color="text-subtle">
                 {repoPending

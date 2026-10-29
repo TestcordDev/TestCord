@@ -37,6 +37,50 @@
         }
     },
     {
+        "id": 8,
+        "action": {
+            "type": "modifyHeaders",
+            "responseHeaders": [
+                {
+                    "header": "content-type",
+                    "operation": "set",
+                    "value": "text/css"
+                }
+            ]
+        },
+        "condition": {
+            "resourceTypes": ["stylesheet"],
+            "urlFilter": "||codeberg.org^"
+        }
+    },
+    {
+        "id": 9,
+        "action": {
+            "type": "modifyHeaders",
+            "responseHeaders": [
+                {
+                    "header": "Access-Control-Allow-Origin",
+                    "operation": "set",
+                    "value": "*"
+                },
+                {
+                    "header": "Access-Control-Allow-Headers",
+                    "operation": "set",
+                    "value": "*"
+                },
+                {
+                    "header": "Access-Control-Allow-Methods",
+                    "operation": "set",
+                    "value": "GET, POST, PUT, DELETE, OPTIONS"
+                }
+            ]
+        },
+        "condition": {
+            "resourceTypes": ["xmlhttprequest"],
+            "urlFilter": "||codeberg.org^"
+        }
+    },
+    {
         "id": 3,
         "action": {
             "type": "modifyHeaders",

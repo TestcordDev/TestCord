@@ -10,6 +10,7 @@ import { useSettings } from "@api/Settings";
 import { Heading } from "@components/Heading";
 import { Link } from "@components/Link";
 import { Paragraph } from "@components/Paragraph";
+import { PRIMARY_FORGE } from "@shared/repo";
 import { EquicordDevsById, TestcordDevsById, VencordDevsById } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
 import { fetchUserProfile } from "@utils/discord";
@@ -56,7 +57,7 @@ function ContributorModal({ user, modalProps }: { user: User; modalProps: Render
             .sort((a, b) => Number(a.required ?? false) - Number(b.required ?? false));
     }, [user.id, user.username]);
 
-    const ContributedHyperLink = <Link href="https://github.com/TestcordDev/TestCord">contributed</Link>;
+    const ContributedHyperLink = <Link href={PRIMARY_FORGE.repoUrl}>contributed</Link>;
 
     const hasLinks = website || githubName;
 
