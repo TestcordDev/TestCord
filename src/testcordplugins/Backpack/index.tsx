@@ -13,7 +13,7 @@ import { TestcordDevs } from "@utils/constants";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import type { RenderModalProps } from "@vencord/discord-types";
-import { ChannelStore, Clickable, ContextMenuApi, Menu, openModal, Popout, React, SelectedChannelStore, useEffect, useRef, useState } from "@webpack/common";
+import { ChannelStore, Clickable, ContextMenuApi, Menu, openModal, Popout, React, ScrollerThin, SelectedChannelStore, useEffect, useRef, useState } from "@webpack/common";
 
 import backpackStyle from "./style.css?managed";
 
@@ -367,11 +367,14 @@ function openPreviewModal() {
     openModal(modalProps => (
         <ModalRoot {...modalProps} size={ModalSize.DYNAMIC}>
             <ModalHeader separator={false}>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", width: "100%" }}>
-                    <h2 style={{ fontSize: "18px", fontWeight: 700, margin: 0, flex: 1, color: "var(--header-primary)" }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
+                    <h2
+                        className="tc-backpack-modal-title"
+                        style={{ fontSize: "18px", fontWeight: 700, margin: 0, color: "var(--header-primary, var(--text-normal, #f2f3f5))" }}
+                    >
                         Backpack Preview
                     </h2>
-                    <ModalCloseButton onClick={modalProps.onClose} />
+                    <ModalCloseButton onClick={modalProps.onClose} className="tc-backpack-modal-close" />
                 </div>
             </ModalHeader>
             <ModalContent>
@@ -415,18 +418,21 @@ function BackpackReorderModal(props: RenderModalProps) {
     return (
         <ModalRoot {...props} size={ModalSize.DYNAMIC}>
             <ModalHeader separator={false}>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", width: "100%" }}>
-                    <h2 style={{ fontSize: "18px", fontWeight: 700, margin: 0, flex: 1, color: "var(--header-primary)" }}>
-                        Reorder Chat Bar Buttons
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
+                    <h2
+                        className="tc-backpack-modal-title"
+                        style={{ fontSize: "18px", fontWeight: 700, margin: 0, color: "var(--header-primary, var(--text-normal, #f2f3f5))" }}
+                    >
+                        Reorder Chat Bar Positions
                     </h2>
-                    <ModalCloseButton onClick={props.onClose} />
+                    <ModalCloseButton onClick={props.onClose} className="tc-backpack-modal-close" />
                 </div>
             </ModalHeader>
             <ModalContent>
                 <p style={{ color: "var(--text-muted)", fontSize: "14px", margin: "0 0 12px 0" }}>
                     Buttons at the top appear first (leftmost) in the chat bar and inside the backpack.
                 </p>
-                <div className="tc-backpack-reorder-list">
+                <ScrollerThin fade className="tc-backpack-reorder-list">
                     {buttons.map((id, index) => {
                         const data = ChatBarButtonMap.get(id);
                         const Icon = data?.icon;
@@ -435,7 +441,11 @@ function BackpackReorderModal(props: RenderModalProps) {
                             <div key={id} className="tc-backpack-reorder-row">
                                 <div className="tc-backpack-reorder-info">
                                     <span className="tc-backpack-reorder-index">{index + 1}</span>
-                                    {Icon && <Icon width={20} height={20} />}
+                                    {Icon && (
+                                        <span className="tc-backpack-reorder-icon">
+                                            <Icon width={20} height={20} />
+                                        </span>
+                                    )}
                                     <span className="tc-backpack-reorder-label">{id}</span>
                                     {isPacked && (
                                         <span className="tc-backpack-reorder-packed-tag">Packed</span>
@@ -462,15 +472,17 @@ function BackpackReorderModal(props: RenderModalProps) {
                             </div>
                         );
                     })}
-                </div>
+                </ScrollerThin>
             </ModalContent>
             <ModalFooter>
-                <Button variant="secondary" onClick={reset} style={{ marginRight: "auto" }}>
-                    Reset Order
-                </Button>
-                <Button variant="primary" onClick={props.onClose}>
-                    Done
-                </Button>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
+                    <Button variant="secondary" onClick={reset}>
+                        Reset Order
+                    </Button>
+                    <Button variant="primary" onClick={props.onClose}>
+                        Done
+                    </Button>
+                </div>
             </ModalFooter>
         </ModalRoot>
     );
