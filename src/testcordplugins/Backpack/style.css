@@ -26,6 +26,17 @@ body.tc-backpack-collapsed .vc-chatbar-button:not(:has(.tc-backpack-marker)) {
     text-align: center;
 }
 
+.tc-backpack-button-wrapper {
+    display: inline-flex !important;
+    align-items: center;
+}
+
+.tc-backpack-toolbar-wrapper,
+.tc-backpack-titlebar-wrapper {
+    display: inline-flex !important;
+    align-items: center;
+}
+
 .tc-backpack-popout {
     background: var(--background-surface-highest, var(--background-floating, var(--background-secondary, #2b2d31))) !important;
     background-color: var(--background-surface-highest, var(--background-floating, var(--background-secondary, #2b2d31))) !important;

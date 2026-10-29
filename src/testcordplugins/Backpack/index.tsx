@@ -662,10 +662,17 @@ const BackpackButton: ChatBarButtonFactory = props => {
     const count = (settings.store.packedButtons ?? []).length;
     const [popoutOpen, setPopoutOpen] = useState(false);
     const CurrentIcon = getBackpackIcon(iconType);
-    const buttonRef = useRef<HTMLDivElement>(null);
+    const buttonRef = useRef<HTMLElement>(null);
+    const setButtonRef = (node: HTMLElement | null) => {
+        if (node) buttonRef.current = node;
+    };
 
     return (
-        <div ref={buttonRef} style={{ display: "inline-flex", alignItems: "center" }}>
+        <div
+            ref={setButtonRef}
+            className="buttonWrapper tc-backpack-button-wrapper vc-chatbar-button"
+            style={{ display: "inline-flex", alignItems: "center" }}
+        >
             <Popout
                 targetElementRef={buttonRef}
                 shouldShow={popoutOpen}
@@ -687,6 +694,7 @@ const BackpackButton: ChatBarButtonFactory = props => {
             >
                 {(_, { isShown }) => (
                     <ChatBarButton
+                        buttonProps={{ innerRef: setButtonRef } as any}
                         tooltip={count > 0 ? `Backpack (${count} packed)` : "Backpack"}
                         onClick={() => setPopoutOpen(prev => !prev)}
                         onContextMenu={e => {
@@ -715,10 +723,17 @@ function HeaderBarBackpackComponent() {
     const count = (settings.store.packedButtons ?? []).length;
     const [popoutOpen, setPopoutOpen] = useState(false);
     const Icon = getBackpackIcon(iconType);
-    const buttonRef = useRef<HTMLDivElement>(null);
+    const buttonRef = useRef<HTMLElement>(null);
+    const setButtonRef = (node: HTMLElement | null) => {
+        if (node) buttonRef.current = node;
+    };
 
     return (
-        <div ref={buttonRef} style={{ display: "inline-flex", alignItems: "center" }}>
+        <div
+            ref={setButtonRef}
+            className="tc-backpack-toolbar-wrapper buttonWrapper"
+            style={{ display: "inline-flex", alignItems: "center" }}
+        >
             <Popout
                 targetElementRef={buttonRef}
                 shouldShow={popoutOpen}
@@ -763,10 +778,17 @@ function TitleBarBackpackComponent() {
     const count = (settings.store.packedButtons ?? []).length;
     const [popoutOpen, setPopoutOpen] = useState(false);
     const Icon = getBackpackIcon(iconType);
-    const buttonRef = useRef<HTMLDivElement>(null);
+    const buttonRef = useRef<HTMLElement>(null);
+    const setButtonRef = (node: HTMLElement | null) => {
+        if (node) buttonRef.current = node;
+    };
 
     return (
-        <div ref={buttonRef} style={{ display: "inline-flex", alignItems: "center" }}>
+        <div
+            ref={setButtonRef}
+            className="tc-backpack-titlebar-wrapper buttonWrapper"
+            style={{ display: "inline-flex", alignItems: "center" }}
+        >
             <Popout
                 targetElementRef={buttonRef}
                 shouldShow={popoutOpen}
@@ -787,6 +809,7 @@ function TitleBarBackpackComponent() {
             >
                 {(_, { isShown }) => (
                     <HeaderBarButton
+                        ref={buttonRef}
                         icon={Icon}
                         tooltip={count > 0 ? `Backpack (${count} packed)` : "Backpack"}
                         selected={popoutOpen || isShown}
