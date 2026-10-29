@@ -37,12 +37,12 @@ export const FORGES: Record<ForgeId, ForgeConfig> = {
         repoUrl: "https://codeberg.org/Testcord/TestCord",
         gitCloneUrl: "https://codeberg.org/Testcord/TestCord.git",
         apiBase: "https://codeberg.org/api/v1/repos/Testcord/TestCord",
-        rawBase: "https://codeberg.org/Testcord/TestCord/raw/branch/main",
+        rawBase: "https://codeberg.org/api/v1/repos/Testcord/TestCord/raw",
         tbadgesRepoSlug: "Testcord/tbadges",
         tbadgesRepoUrl: "https://codeberg.org/Testcord/tbadges",
         tbadgesGitCloneUrl: "https://codeberg.org/Testcord/tbadges.git",
         tbadgesApiBase: "https://codeberg.org/api/v1/repos/Testcord/tbadges",
-        tbadgesRawBase: "https://codeberg.org/Testcord/tbadges/raw/branch/main",
+        tbadgesRawBase: "https://codeberg.org/api/v1/repos/Testcord/tbadges/raw",
         tesktopUrl: "https://codeberg.org/Testcord/Tesktop",
         installerRepoUrl: "https://codeberg.org/Testcord/Testcordinstaller",
         releaseDownloadBase: "https://codeberg.org/Testcord/TestCord/releases/download/latest/",
@@ -174,7 +174,7 @@ export function getTbadgesRawUrls(relativePath: string, preferredRawBase?: strin
     return [...new Set(bases)].map(base => `${base.replace(/\/+$/, "")}/${cleanPath}`);
 }
 
-const TBADGES_URL_REGEX = /^https?:\/\/(?:raw\.githubusercontent\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:refs\/heads\/)?main|github\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:raw|blob)\/(?:refs\/heads\/)?main|codeberg\.org\/(?:Testcord|TestcordDev|x2b1)\/tbadges\/(?:raw|src)\/branch\/main)\/(.+)$/i;
+const TBADGES_URL_REGEX = /^https?:\/\/(?:raw\.githubusercontent\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:refs\/heads\/)?main|github\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:raw|blob)\/(?:refs\/heads\/)?main|codeberg\.org\/(?:api\/v1\/repos\/(?:Testcord|TestcordDev|x2b1)\/tbadges\/raw|(?:Testcord|TestcordDev|x2b1)\/tbadges\/(?:raw|src)\/branch\/main))\/(.+)$/i;
 
 export function extractTbadgesPath(badgeUrlOrFile: string): string | null {
     if (!badgeUrlOrFile) return null;
