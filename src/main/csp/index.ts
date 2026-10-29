@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { NativeSettings } from "@main/settings";
+import { NativeSettings, RendererSettings } from "@main/settings";
 import { session } from "electron";
 
 type PolicyMap = Record<string, string[]>;
@@ -15,6 +15,7 @@ export const CssSrc = ["style-src", "font-src"];
 export const ImageAndMediaSrc = [...ImageSrc, "media-src"];
 export const ImageAndCssSrc = [...ImageSrc, ...CssSrc];
 export const ImageScriptsAndCssSrc = [...ImageAndCssSrc, "script-src", "worker-src"];
+export const ImageMediaAndCssSrc = [...ImageAndMediaSrc, ...CssSrc];
 export const CSPSrc = ["style-src", "connect-src", "img-src", "frame-src", "font-src", "media-src", "worker-src"];
 
 // Plugins can whitelist their own domains by importing this object in their native.ts
@@ -25,10 +26,12 @@ export const CspPolicies: PolicyMap = {
     "http://127.0.0.1:*": ImageAndCssSrc,
     "localhost:*": ImageAndCssSrc,
     "127.0.0.1:*": ImageAndCssSrc,
+    "ws://localhost:*": ConnectSrc,
+    "ws://127.0.0.1:*": ConnectSrc,
 
     "*.github.io": ImageAndCssSrc, // GitHub pages, used by most themes
-    "github.com": ImageAndCssSrc, // GitHub content (stuff uploaded to markdown forms), used by most themes
-    "raw.githubusercontent.com": ImageAndCssSrc, // GitHub raw, used by some themes
+    "github.com": ImageMediaAndCssSrc, // GitHub content (stuff uploaded to markdown forms), used by most themes
+    "raw.githubusercontent.com": ImageMediaAndCssSrc, // GitHub raw, used by some themes
     "*.gitlab.io": ImageAndCssSrc, // GitLab pages, used by some themes
     "gitlab.com": ImageAndCssSrc, // GitLab raw, used by some themes
     "*.codeberg.page": ImageAndCssSrc, // Codeberg pages, used by some themes
@@ -37,14 +40,14 @@ export const CspPolicies: PolicyMap = {
     "*.githack.com": ImageAndCssSrc, // githack (namely raw.githack.com), used by some themes
     "jsdelivr.net": ImageAndCssSrc, // jsDelivr, used by very few themes
 
-    "fonts.googleapis.com": CssSrc, // Google Fonts, used by many themes
+    "fonts.googleapis.com": [...ConnectSrc, ...CssSrc], // Google Fonts, used by many themes
 
     "i.imgur.com": ImageSrc, // Imgur, used by some themes
     "i.ibb.co": ImageSrc, // ImgBB, used by some themes
     "i.pinimg.com": ImageSrc, // Pinterest, used by some themes
     "files.catbox.moe": ImageAndCssSrc, // Catbox, used by some themes
 
-    "cdn.discordapp.com": ImageAndCssSrc, // Discord CDN, used by Vencord and some themes to load media
+    "cdn.discordapp.com": ImageMediaAndCssSrc, // Discord CDN, used by Vencord and some themes to load media
     "media.discordapp.net": ImageSrc, // Discord media CDN, possible alternative to Discord CDN
 
     // CDNs used for some things by Vencord.
@@ -233,8 +236,29 @@ export const CspPolicies: PolicyMap = {
 
     // Media
     "www.myinstants.com": [...ConnectSrc, "media-src"],
-};
 
+    "*.equicord.org": ImageSrc,
+
+    "fonts.gstatic.com": [...ConnectSrc, ...CssSrc],
+    "static.klipy.com": ImageAndMediaSrc,
+    "avatars.githubusercontent.com": ImageSrc,
+    "*.scdn.co": ImageAndMediaSrc,
+    "*.sndcdn.com": ImageAndMediaSrc,
+    "*.mzstatic.com": ImageSrc,
+    "audio-ssl.itunes.apple.com": ImageAndMediaSrc,
+    "*.tidal.com": ImageAndMediaSrc,
+    "huggingface.co": ConnectSrc,
+    "*.huggingface.co": ConnectSrc,
+    "*.hf.co": ConnectSrc,
+    "shiggy.thororen.com": ImageSrc,
+
+    "gb.obamabot.me": ImageSrc,
+    "nekocord.dev": ImageSrc,
+    "paicord.llsc12.me": ImageSrc,
+    "file.coffee": ImageSrc,
+    "backend.aliucord.com": ImageSrc,
+    "sysspa.alyxia.dev": ImageSrc,
+};
 const findHeader = (headers: PolicyMap, headerName: Lowercase<string>) => {
     return Object.keys(headers).find(h => h.toLowerCase() === headerName);
 };
@@ -325,7 +349,30 @@ const CorsPassthroughDomains = [
     "translate.google.com",
 ];
 
+export function isHostAllowed(host: string, directives: string[]) {
+    return [...Object.entries(CspPolicies), ...Object.entries(NativeSettings.store.customCspRules)].some(([source, allowed]) =>
+        (source === host || source.startsWith("*.") && host.endsWith(source.slice(1)) || source.endsWith(":*") && host.startsWith(source.slice(0, -1)))
+        && directives.every(d => allowed.includes(d))
+    );
+}
+
+function migrateThemeLinks() {
+    if (NativeSettings.store.migratedThemeLinkCsp) return;
+
+    const { themeLinks = [], enabledThemeLinks = [] } = RendererSettings.store;
+    for (const link of new Set([...themeLinks, ...enabledThemeLinks])) {
+        const url = URL.parse(link.replace(/^@(light|dark) /, ""));
+        if (url?.protocol !== "https:") continue;
+
+        if (!isHostAllowed(url.host, ["style-src"])) NativeSettings.store.customCspRules[url.host] = ["style-src", "img-src", "font-src"];
+    }
+
+    NativeSettings.store.migratedThemeLinkCsp = true;
+}
+
 export function initCsp() {
+    migrateThemeLinks();
+
     session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
         const { responseHeaders, resourceType } = details;
         if (responseHeaders) {

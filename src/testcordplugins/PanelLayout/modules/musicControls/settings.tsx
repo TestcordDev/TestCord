@@ -5,11 +5,13 @@
  */
 
 import { disableStyle, enableStyle } from "@api/Styles";
-import { ButtonCompat } from "@components/Button";
+import { Button, ButtonCompat } from "@components/Button";
 import { FormSwitch } from "@components/FormSwitch";
 import { HeadingSecondary } from "@components/Heading";
+import { Notice } from "@components/Notice";
 import { Paragraph } from "@components/Paragraph";
 import { SettingsSection } from "@components/settings/tabs/plugins/components/Common";
+import { useCspPermission } from "@utils/csp";
 import { makeRange, OptionType } from "@utils/types";
 import { MaskedLink, Select, showToast, TextInput, Toasts } from "@webpack/common";
 
@@ -79,7 +81,8 @@ function SpicyLyricsSettings() {
 }
 
 function LyricsProviderSettings() {
-    const { lyricsProvider } = settings.use(["lyricsProvider"]);
+    const { lyricsProvider, spotifyLyricsApiUrl } = settings.use(["lyricsProvider", "spotifyLyricsApiUrl"]);
+    const [isLyricsServerAllowed, allowLyricsServer] = useCspPermission(spotifyLyricsApiUrl.trim(), ["connect-src"], "MusicControls");
 
     return (
         <>
@@ -117,6 +120,12 @@ function LyricsProviderSettings() {
                         maxLength={null}
                     />
                 </SettingsSection>
+            )}
+
+            {!isLyricsServerAllowed && settings.store.lyricsProvider === Provider.Spotify && (
+                <Notice variant="warning" action={<Button size="small" variant="secondary" onClick={allowLyricsServer}>Allow Host</Button>}>
+                    Connections to {URL.parse(spotifyLyricsApiUrl.trim())?.host} are blocked. Allow this host if you trust it, then restart Discord.
+                </Notice>
             )}
         </>
     );
