@@ -131,6 +131,11 @@ async function ensureBinary() {
         }
     }
 
+    if (existsSync(outputFile)) {
+        console.log("Using local installer binary...");
+        return outputFile;
+    }
+
     throw lastErr ?? new Error("Failed to download installer");
 }
 
@@ -139,7 +144,7 @@ const installerBin = await ensureBinary();
 console.log("Now running Installer...");
 
 const argStart = process.argv.indexOf("--");
-const args = argStart === -1 ? [] : process.argv.slice(argStart + 1);
+const args = argStart === -1 ? [] : process.argv.slice(argStart + 1).filter(a => a !== "--");
 
 try {
     execFileSync(installerBin, args, {

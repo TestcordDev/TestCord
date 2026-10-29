@@ -13,7 +13,7 @@ import { TestcordDevs } from "@utils/constants";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import type { RenderModalProps } from "@vencord/discord-types";
-import { ChannelStore, Clickable, ContextMenuApi, Menu, openModal, Popout, React, SelectedChannelStore, useRef, useState } from "@webpack/common";
+import { ChannelStore, Clickable, ContextMenuApi, Menu, openModal, Popout, React, SelectedChannelStore, useEffect, useRef, useState } from "@webpack/common";
 
 import backpackStyle from "./style.css?managed";
 
@@ -241,10 +241,14 @@ const TRAY_SETTINGS_KEYS = ["packedButtons", "showPackedCount", "iconType"] as c
 
 function BackpackPopoutTray({
     onClose,
-    chatBarProps
+    chatBarProps,
+    setPopoutRef,
+    updatePosition
 }: {
     onClose: () => void;
     chatBarProps?: any;
+    setPopoutRef?: (node: HTMLElement | null) => void;
+    updatePosition?: () => void;
 }) {
     const { packedButtons = [], showPackedCount, iconType = "backpack" } = settings.use(TRAY_SETTINGS_KEYS);
     const order = settings.store.buttonOrder ?? [];
@@ -259,8 +263,21 @@ function BackpackPopoutTray({
     const Icon = getBackpackIcon(iconType);
     const effectiveProps = chatBarProps ?? getFallbackChatBarProps();
 
+    useEffect(() => {
+        updatePosition?.();
+    }, [sortedPacked.length, updatePosition]);
+
     return (
-        <div className="tc-backpack-popout" onClick={e => e.stopPropagation()}>
+        <div
+            ref={setPopoutRef}
+            className="tc-backpack-popout"
+            style={{
+                backgroundColor: "var(--background-surface-highest, var(--background-floating, var(--background-secondary, #2b2d31)))",
+                boxShadow: "var(--elevation-high, 0 8px 16px rgba(0, 0, 0, 0.24))",
+                zIndex: 1000
+            }}
+            onClick={e => e.stopPropagation()}
+        >
             <div className="tc-backpack-popout-header">
                 <div className="tc-backpack-popout-title">
                     <Icon width={18} height={18} />
@@ -645,46 +662,39 @@ const BackpackButton: ChatBarButtonFactory = props => {
     const count = (settings.store.packedButtons ?? []).length;
     const [popoutOpen, setPopoutOpen] = useState(false);
     const CurrentIcon = getBackpackIcon(iconType);
-    const triggerRef = useRef<HTMLDivElement>(null);
+    const buttonRef = useRef<HTMLDivElement>(null);
 
     return (
-        <Popout
-            targetElementRef={triggerRef}
-            shouldShow={popoutOpen}
-            position="top"
-            align="right"
-            spacing={8}
-            onRequestClose={() => setPopoutOpen(false)}
-            renderPopout={() => (
-                <BackpackPopoutTray
-                    onClose={() => setPopoutOpen(false)}
-                    chatBarProps={props}
-                />
-            )}
-        >
-            {popoutProps => (
-                <div
-                    ref={triggerRef}
-                    style={{ display: "inline-flex" }}
-                    onKeyDown={popoutProps.onKeyDown}
-                    onMouseDown={popoutProps.onMouseDown}
-                >
+        <div ref={buttonRef} style={{ display: "inline-flex", alignItems: "center" }}>
+            <Popout
+                targetElementRef={buttonRef}
+                shouldShow={popoutOpen}
+                position="top"
+                align="center"
+                spacing={8}
+                animation={(Popout as any)?.Animation?.NONE ?? 0}
+                autoInvert
+                nudgeAlignIntoViewport
+                onRequestClose={() => setPopoutOpen(false)}
+                renderPopout={popoutProps => (
+                    <BackpackPopoutTray
+                        onClose={() => setPopoutOpen(false)}
+                        chatBarProps={props}
+                        setPopoutRef={popoutProps?.setPopoutRef}
+                        updatePosition={popoutProps?.updatePosition}
+                    />
+                )}
+            >
+                {(_, { isShown }) => (
                     <ChatBarButton
                         tooltip={count > 0 ? `Backpack (${count} packed)` : "Backpack"}
-                        onClick={e => {
-                            e.stopPropagation();
-                            setPopoutOpen(prev => !prev);
-                        }}
+                        onClick={() => setPopoutOpen(prev => !prev)}
                         onContextMenu={e => {
                             e.preventDefault();
                             e.stopPropagation();
                             ContextMenuApi.openContextMenu(e, () => (
                                 <BackpackOptionsMenu onOpenPreview={() => setPopoutOpen(true)} />
                             ));
-                        }}
-                        buttonProps={{
-                            "aria-controls": popoutProps["aria-controls"],
-                            "aria-expanded": popoutProps["aria-expanded"]
                         }}
                     >
                         <span className="tc-backpack-marker">
@@ -694,9 +704,9 @@ const BackpackButton: ChatBarButtonFactory = props => {
                             )}
                         </span>
                     </ChatBarButton>
-                </div>
-            )}
-        </Popout>
+                )}
+            </Popout>
+        </div>
     );
 };
 
@@ -705,32 +715,34 @@ function HeaderBarBackpackComponent() {
     const count = (settings.store.packedButtons ?? []).length;
     const [popoutOpen, setPopoutOpen] = useState(false);
     const Icon = getBackpackIcon(iconType);
-    const triggerRef = useRef<HTMLDivElement>(null);
+    const buttonRef = useRef<HTMLDivElement>(null);
 
     return (
-        <Popout
-            targetElementRef={triggerRef}
-            shouldShow={popoutOpen}
-            position="bottom"
-            align="right"
-            onRequestClose={() => setPopoutOpen(false)}
-            renderPopout={() => <BackpackPopoutTray onClose={() => setPopoutOpen(false)} />}
-        >
-            {popoutProps => (
-                <div
-                    ref={triggerRef}
-                    style={{ display: "inline-flex" }}
-                    onKeyDown={popoutProps.onKeyDown}
-                    onMouseDown={popoutProps.onMouseDown}
-                >
+        <div ref={buttonRef} style={{ display: "inline-flex", alignItems: "center" }}>
+            <Popout
+                targetElementRef={buttonRef}
+                shouldShow={popoutOpen}
+                position="bottom"
+                align="center"
+                spacing={8}
+                animation={(Popout as any)?.Animation?.NONE ?? 0}
+                autoInvert
+                nudgeAlignIntoViewport
+                onRequestClose={() => setPopoutOpen(false)}
+                renderPopout={popoutProps => (
+                    <BackpackPopoutTray
+                        onClose={() => setPopoutOpen(false)}
+                        setPopoutRef={popoutProps?.setPopoutRef}
+                        updatePosition={popoutProps?.updatePosition}
+                    />
+                )}
+            >
+                {(_, { isShown }) => (
                     <ChannelToolbarButton
                         icon={Icon}
                         tooltip={count > 0 ? `Backpack (${count} packed)` : "Backpack"}
-                        selected={popoutOpen}
-                        onClick={e => {
-                            e.stopPropagation();
-                            setPopoutOpen(prev => !prev);
-                        }}
+                        selected={popoutOpen || isShown}
+                        onClick={() => setPopoutOpen(prev => !prev)}
                         onContextMenu={e => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -739,12 +751,10 @@ function HeaderBarBackpackComponent() {
                             ));
                         }}
                         showBadge={showPackedCount && count > 0}
-                        aria-controls={popoutProps["aria-controls"]}
-                        aria-expanded={popoutProps["aria-expanded"]}
                     />
-                </div>
-            )}
-        </Popout>
+                )}
+            </Popout>
+        </div>
     );
 }
 
@@ -753,32 +763,34 @@ function TitleBarBackpackComponent() {
     const count = (settings.store.packedButtons ?? []).length;
     const [popoutOpen, setPopoutOpen] = useState(false);
     const Icon = getBackpackIcon(iconType);
-    const triggerRef = useRef<HTMLDivElement>(null);
+    const buttonRef = useRef<HTMLDivElement>(null);
 
     return (
-        <Popout
-            targetElementRef={triggerRef}
-            shouldShow={popoutOpen}
-            position="bottom"
-            align="right"
-            onRequestClose={() => setPopoutOpen(false)}
-            renderPopout={() => <BackpackPopoutTray onClose={() => setPopoutOpen(false)} />}
-        >
-            {popoutProps => (
-                <div
-                    ref={triggerRef}
-                    style={{ display: "inline-flex" }}
-                    onKeyDown={popoutProps.onKeyDown}
-                    onMouseDown={popoutProps.onMouseDown}
-                >
+        <div ref={buttonRef} style={{ display: "inline-flex", alignItems: "center" }}>
+            <Popout
+                targetElementRef={buttonRef}
+                shouldShow={popoutOpen}
+                position="bottom"
+                align="right"
+                spacing={8}
+                animation={(Popout as any)?.Animation?.NONE ?? 0}
+                autoInvert
+                nudgeAlignIntoViewport
+                onRequestClose={() => setPopoutOpen(false)}
+                renderPopout={popoutProps => (
+                    <BackpackPopoutTray
+                        onClose={() => setPopoutOpen(false)}
+                        setPopoutRef={popoutProps?.setPopoutRef}
+                        updatePosition={popoutProps?.updatePosition}
+                    />
+                )}
+            >
+                {(_, { isShown }) => (
                     <HeaderBarButton
                         icon={Icon}
                         tooltip={count > 0 ? `Backpack (${count} packed)` : "Backpack"}
-                        selected={popoutOpen}
-                        onClick={e => {
-                            e.stopPropagation();
-                            setPopoutOpen(prev => !prev);
-                        }}
+                        selected={popoutOpen || isShown}
+                        onClick={() => setPopoutOpen(prev => !prev)}
                         onContextMenu={e => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -786,12 +798,10 @@ function TitleBarBackpackComponent() {
                                 <BackpackOptionsMenu onOpenPreview={() => setPopoutOpen(true)} />
                             ));
                         }}
-                        aria-controls={popoutProps["aria-controls"]}
-                        aria-expanded={popoutProps["aria-expanded"]}
                     />
-                </div>
-            )}
-        </Popout>
+                )}
+            </Popout>
+        </div>
     );
 }
 
