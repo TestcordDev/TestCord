@@ -27,13 +27,22 @@ body.tc-backpack-collapsed .vc-chatbar-button:not(:has(.tc-backpack-marker)) {
 }
 
 .tc-backpack-popout {
-    background: var(--background-floating);
+    background: var(--background-surface-highest, var(--background-floating, var(--background-secondary, #2b2d31))) !important;
+    background-color: var(--background-surface-highest, var(--background-floating, var(--background-secondary, #2b2d31))) !important;
     border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
     border-radius: 8px;
     box-shadow: var(--elevation-high, 0 8px 16px rgba(0, 0, 0, 0.24));
     padding: 10px;
     min-width: 220px;
     max-width: 380px;
+    z-index: 1000;
+    opacity: 1 !important;
+    color: var(--text-normal, #dbdee1);
+    box-sizing: border-box;
+}
+
+.tc-backpack-popout .vc-chatbar-button {
+    display: flex !important;
 }
 
 .tc-backpack-popout-header {
@@ -51,7 +60,7 @@ body.tc-backpack-collapsed .vc-chatbar-button:not(:has(.tc-backpack-marker)) {
     gap: 6px;
     font-weight: 600;
     font-size: 13px;
-    color: var(--header-primary);
+    color: var(--header-primary, var(--text-normal, #f2f3f5));
 }
 
 .tc-backpack-badge-inline {
@@ -71,7 +80,7 @@ body.tc-backpack-collapsed .vc-chatbar-button:not(:has(.tc-backpack-marker)) {
 }
 
 .tc-backpack-header-btn {
-    color: var(--interactive-normal);
+    color: var(--interactive-normal, #b5bac1);
     cursor: pointer;
     display: flex;
     align-items: center;
@@ -82,8 +91,8 @@ body.tc-backpack-collapsed .vc-chatbar-button:not(:has(.tc-backpack-marker)) {
 }
 
 .tc-backpack-header-btn:hover {
-    color: var(--interactive-hover);
-    background: var(--background-modifier-hover);
+    color: var(--interactive-hover, #ffffff);
+    background: var(--background-modifier-hover, rgba(255, 255, 255, 0.07));
 }
 
 .tc-backpack-buttons-grid {
@@ -111,13 +120,13 @@ body.tc-backpack-collapsed .vc-chatbar-button:not(:has(.tc-backpack-marker)) {
 .tc-backpack-empty-title {
     font-size: 14px;
     font-weight: 600;
-    color: var(--header-primary);
+    color: var(--header-primary, var(--text-normal, #f2f3f5));
     margin: 0;
 }
 
 .tc-backpack-empty-sub {
     font-size: 12px;
-    color: var(--text-muted);
+    color: var(--text-muted, #949ba4);
     margin: 0 0 6px 0;
 }
 
@@ -135,7 +144,7 @@ body.tc-backpack-collapsed .vc-chatbar-button:not(:has(.tc-backpack-marker)) {
     align-items: center;
     justify-content: space-between;
     padding: 6px 10px;
-    background: var(--background-secondary-alt);
+    background: var(--background-secondary-alt, #1e1f22);
     border-radius: 6px;
 }
 
@@ -148,14 +157,14 @@ body.tc-backpack-collapsed .vc-chatbar-button:not(:has(.tc-backpack-marker)) {
 .tc-backpack-reorder-index {
     font-size: 12px;
     font-weight: 700;
-    color: var(--text-muted);
+    color: var(--text-muted, #949ba4);
     width: 18px;
 }
 
 .tc-backpack-reorder-label {
     font-size: 14px;
     font-weight: 500;
-    color: var(--header-primary);
+    color: var(--header-primary, var(--text-normal, #f2f3f5));
 }
 
 .tc-backpack-reorder-packed-tag {
