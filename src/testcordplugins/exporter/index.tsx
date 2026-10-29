@@ -17,6 +17,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import type { GuildMember, User } from "@vencord/discord-types";
 import { findStoreLazy } from "@webpack";
 import { Button, ChannelStore, ContextMenuApi, Forms, GuildMemberStore, GuildRoleStore, GuildStore, Menu, MessageStore, Modal, PresenceStore, React, ScrollerThin, Select, SelectedChannelStore, SelectedGuildStore, TabBar, Text, TextInput, Toasts, useEffect, useRef, UserProfileStore, UserStore, useState } from "@webpack/common";
+import { zipSync } from "fflate";
 
 const ChannelMemberStore = findStoreLazy("ChannelMemberStore") as {
     getProps(guildId?: string, channelId?: string): { groups: { count: number; id: string; }[]; };
@@ -70,6 +71,11 @@ export const settings = definePluginSettings({
     includeRoles: { type: OptionType.BOOLEAN, default: true, description: "Include user roles, role colors, and role permissions." },
     includeDeletedMessages: { type: OptionType.BOOLEAN, default: true, description: "Include deleted messages from local cache / MessageLogger." },
     includeMedia: { type: OptionType.BOOLEAN, default: true, description: "Include image/video/audio attachments." },
+    localAttachments: {
+        type: OptionType.BOOLEAN,
+        default: false,
+        description: "Download attachments locally into a folder alongside the export file instead of using remote links."
+    },
     includeEmbeds: { type: OptionType.BOOLEAN, default: true, description: "Include link embeds." },
     includeReactions: { type: OptionType.BOOLEAN, default: true, description: "Include message reactions and stickers." },
     includeBots: { type: OptionType.BOOLEAN, default: true, description: "Include bot accounts in member list exports." },
@@ -500,6 +506,95 @@ function getMediaType(url: string, ct: string): "image" | "video" | "audio" | "f
     return "file";
 }
 
+function sanitizeFilename(name: string): string {
+    const cleaned = name.replace(/[<>:"/\\|?*~#%&{}+]/g, "_").trim();
+    return cleaned.slice(0, 100) || "attachment";
+}
+
+function getUniqueFilename(filename: string, usedNames: Set<string>): string {
+    const safe = sanitizeFilename(filename);
+    if (!usedNames.has(safe)) {
+        usedNames.add(safe);
+        return safe;
+    }
+    const dotIndex = safe.lastIndexOf(".");
+    const base = dotIndex !== -1 ? safe.slice(0, dotIndex) : safe;
+    const ext = dotIndex !== -1 ? safe.slice(dotIndex) : "";
+    let counter = 2;
+    while (usedNames.has(`${base}_${counter}${ext}`)) {
+        counter++;
+    }
+    const unique = `${base}_${counter}${ext}`;
+    usedNames.add(unique);
+    return unique;
+}
+
+async function downloadAttachmentData(url: string, signal?: AbortSignal): Promise<Uint8Array | null> {
+    try {
+        const res = await fetch(url, { signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await res.arrayBuffer();
+        return new Uint8Array(buf);
+    } catch (e) {
+        console.warn("[Exporter] Failed to download attachment:", url, e);
+        return null;
+    }
+}
+
+async function processLocalAttachments(
+    msgs: RichMessage[],
+    channelPrefix: string,
+    setProgress: (msg: string) => void,
+    signal?: AbortSignal,
+    folderPrefix: string = "attachments"
+): Promise<{ processedMessages: RichMessage[]; zipFiles: Record<string, Uint8Array>; }> {
+    const zipFiles: Record<string, Uint8Array> = {};
+    const usedNames = new Set<string>();
+
+    const cloned = msgs.map(m => ({
+        ...m,
+        attachments: m.attachments.map(a => ({ ...a }))
+    }));
+
+    const items: Array<{ msgIdx: number; attIdx: number; url: string; filename: string; }> = [];
+    cloned.forEach((m, mIdx) => {
+        m.attachments.forEach((a, aIdx) => {
+            if (a.url) {
+                items.push({ msgIdx: mIdx, attIdx: aIdx, url: a.url, filename: a.filename });
+            }
+        });
+    });
+
+    if (items.length === 0) {
+        return { processedMessages: cloned, zipFiles };
+    }
+
+    let completed = 0;
+    const CONCURRENCY = 5;
+    let nextIndex = 0;
+
+    const workers = Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
+        while (nextIndex < items.length) {
+            if (signal?.aborted) return;
+            const current = nextIndex++;
+            const item = items[current];
+            const uniqueName = getUniqueFilename(item.filename, usedNames);
+            const localRelPath = `${folderPrefix}/${uniqueName}`;
+
+            setProgress(`${channelPrefix}Downloading attachment ${completed + 1}/${items.length}: ${item.filename}...`);
+            const data = await downloadAttachmentData(item.url, signal);
+            if (data && !signal?.aborted) {
+                zipFiles[localRelPath] = data;
+                cloned[item.msgIdx].attachments[item.attIdx].url = localRelPath;
+            }
+            completed++;
+        }
+    });
+
+    await Promise.all(workers);
+    return { processedMessages: cloned, zipFiles };
+}
+
 function formatSize(bytes: number) {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -565,7 +660,7 @@ function buildMessagesHtml(messages: RichMessage[], channelName: string): string
         const replyHtml = m.referencedMessage
             ? `<div class="reply"><b>${m.referencedMessage.authorName}</b>: ${escapeXml(m.referencedMessage.content)}</div>`
             : "";
-        const mediaHtml = settings.store.includeMedia ? m.attachments.map(a => {
+        const mediaHtml = m.attachments.length ? m.attachments.map(a => {
             const t_type = getMediaType(a.url, a.contentType);
             if (t_type === "image") return `<div class="media"><img src="${a.url}" alt="${escapeXml(a.filename)}" loading="lazy"><div class="media-name">${escapeXml(a.filename)} (${formatSize(a.size)})</div></div>`;
             if (t_type === "video") return `<div class="media"><video src="${a.url}" controls preload="none"></video><div class="media-name">${escapeXml(a.filename)}</div></div>`;
@@ -599,7 +694,7 @@ function buildMessagesTxt(messages: RichMessage[], channelName: string): string 
         const d = new Date(m.timestamp).toLocaleString();
         if (m.referencedMessage) lines.push(`  > [${m.referencedMessage.authorName}]: ${m.referencedMessage.content}`);
         lines.push(`[${d}]${m.editedAt ? " (edited)" : ""}${m.deleted ? " [DELETED]" : ""} ${m.authorName}: ${m.content}`);
-        if (settings.store.includeMedia) {
+        if (m.attachments.length) {
             for (const a of m.attachments) lines.push(`  [${getMediaType(a.url, a.contentType).toUpperCase()}] ${a.filename} (${formatSize(a.size)}) — ${a.url}`);
         }
         if (settings.store.includeEmbeds) {
@@ -620,7 +715,7 @@ function buildMessagesMd(messages: RichMessage[], channelName: string): string {
         if (m.referencedMessage) lines.push(`> **${m.referencedMessage.authorName}**: ${m.referencedMessage.content}`);
         lines.push(`**${m.authorName}** — *${d}*${m.editedAt ? " *(edited)*" : ""}${m.pinned ? " *[pinned]*" : ""}${m.deleted ? " **[DELETED]**" : ""}`);
         if (m.content) lines.push(m.content);
-        if (settings.store.includeMedia) {
+        if (m.attachments.length) {
             for (const a of m.attachments) lines.push(`[${a.filename}](${a.url}) *(${formatSize(a.size)})*`);
         }
         if (settings.store.includeEmbeds) {
@@ -695,7 +790,7 @@ function buildMessagesBbcode(messages: RichMessage[], channelName: string): stri
         const d = new Date(m.timestamp).toLocaleString();
         lines.push(`[b]${m.authorName}[/b] [color=#949ba4](${d})[/color]${m.deleted ? " [color=#f04747][DELETED][/color]" : ""}`);
         if (m.content) lines.push(m.content);
-        if (settings.store.includeMedia) {
+        if (m.attachments.length) {
             for (const a of m.attachments) {
                 if (getMediaType(a.url, a.contentType) === "image") lines.push(`[img]${a.url}[/img]`);
                 else lines.push(`[url=${a.url}]${a.filename}[/url] (${formatSize(a.size)})`);
@@ -846,11 +941,12 @@ function buildMembersBbcode(members: SerializedUser[], title: string): string {
     return lines.join("\n");
 }
 
-async function saveOrDownloadFile(content: string, filename: string, mime: string = "text/plain"): Promise<boolean> {
+async function saveOrDownloadFile(content: string | Uint8Array, filename: string, mime: string = "text/plain"): Promise<boolean> {
     const { DiscordNative } = (window as any);
+    const data = typeof content === "string" ? new TextEncoder().encode(content) : content;
+
     if (DiscordNative?.fileManager?.saveWithDialog) {
         try {
-            const data = new TextEncoder().encode(content);
             await DiscordNative.fileManager.saveWithDialog(data, filename);
         } catch (e) {
             console.error("[Exporter] saveWithDialog failed:", e);
@@ -858,7 +954,7 @@ async function saveOrDownloadFile(content: string, filename: string, mime: strin
         return true;
     }
 
-    const blob = new Blob([content], { type: mime });
+    const blob = new Blob([data as any], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -922,6 +1018,7 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
     const [includeProfileDetails, setIncludeProfileDetails] = useState(settings.store.includeProfileDetails);
     const [includeRoles, setIncludeRoles] = useState(settings.store.includeRoles);
     const [includeMedia, setIncludeMedia] = useState(settings.store.includeMedia);
+    const [localAttachments, setLocalAttachments] = useState(settings.store.localAttachments);
     const [includeEmbeds, setIncludeEmbeds] = useState(settings.store.includeEmbeds);
     const [includeReactions, setIncludeReactions] = useState(settings.store.includeReactions);
     const [includeDeletedMessages, setIncludeDeletedMessages] = useState(settings.store.includeDeletedMessages);
@@ -1077,24 +1174,48 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
                     if (!includeEmbeds) msgs = msgs.map(m => ({ ...m, embeds: [] }));
                     if (!includeReactions) msgs = msgs.map(m => ({ ...m, reactions: [], stickers: [] }));
 
-                    setProgress(`${channelPrefix}${msgs.length} messages — generating file...`);
+                    let exportMsgs = msgs;
+                    let zipEntries: Record<string, Uint8Array> | null = null;
+
+                    if (includeMedia && localAttachments) {
+                        const { processedMessages, zipFiles } = await processLocalAttachments(
+                            msgs,
+                            channelPrefix,
+                            setProgress,
+                            controller.signal,
+                            "attachments"
+                        );
+                        if (controller.signal.aborted) return;
+                        exportMsgs = processedMessages;
+                        zipEntries = zipFiles;
+                    }
+
+                    setProgress(`${channelPrefix}${exportMsgs.length} messages — generating file...`);
                     const safeName = ch.name.replace(/[^a-z0-9_-]/gi, "_").slice(0, 30) || "Export";
 
                     let content: string; let ext: string; let mime: string;
                     switch (format) {
-                        case "html": content = buildMessagesHtml(msgs, ch.name); ext = "html"; mime = "text/html"; break;
-                        case "txt": content = buildMessagesTxt(msgs, ch.name); ext = "txt"; mime = "text/plain"; break;
-                        case "md": content = buildMessagesMd(msgs, ch.name); ext = "md"; mime = "text/markdown"; break;
-                        case "json": content = buildMessagesJson(msgs, ch.name); ext = "json"; mime = "application/json"; break;
-                        case "jsonl": content = buildMessagesJsonl(msgs); ext = "jsonl"; mime = "application/x-ndjson"; break;
-                        case "csv": content = buildMessagesCsv(msgs); ext = "csv"; mime = "text/csv"; break;
-                        case "xml": content = buildMessagesXml(msgs, ch.name); ext = "xml"; mime = "application/xml"; break;
-                        case "yaml": content = buildMessagesYaml(msgs, ch.name); ext = "yaml"; mime = "text/yaml"; break;
-                        case "bbcode": content = buildMessagesBbcode(msgs, ch.name); ext = "txt"; mime = "text/plain"; break;
-                        default: content = buildMessagesHtml(msgs, ch.name); ext = "html"; mime = "text/html"; break;
+                        case "html": content = buildMessagesHtml(exportMsgs, ch.name); ext = "html"; mime = "text/html"; break;
+                        case "txt": content = buildMessagesTxt(exportMsgs, ch.name); ext = "txt"; mime = "text/plain"; break;
+                        case "md": content = buildMessagesMd(exportMsgs, ch.name); ext = "md"; mime = "text/markdown"; break;
+                        case "json": content = buildMessagesJson(exportMsgs, ch.name); ext = "json"; mime = "application/json"; break;
+                        case "jsonl": content = buildMessagesJsonl(exportMsgs); ext = "jsonl"; mime = "application/x-ndjson"; break;
+                        case "csv": content = buildMessagesCsv(exportMsgs); ext = "csv"; mime = "text/csv"; break;
+                        case "xml": content = buildMessagesXml(exportMsgs, ch.name); ext = "xml"; mime = "application/xml"; break;
+                        case "yaml": content = buildMessagesYaml(exportMsgs, ch.name); ext = "yaml"; mime = "text/yaml"; break;
+                        case "bbcode": content = buildMessagesBbcode(exportMsgs, ch.name); ext = "txt"; mime = "text/plain"; break;
+                        default: content = buildMessagesHtml(exportMsgs, ch.name); ext = "html"; mime = "text/html"; break;
                     }
 
-                    await saveOrDownloadFile(content, `Messages_${safeName}_${date}.${ext}`, mime);
+                    if (includeMedia && localAttachments) {
+                        const finalZip: Record<string, Uint8Array> = zipEntries ?? {};
+                        finalZip[`Messages_${safeName}_${date}.${ext}`] = new TextEncoder().encode(content);
+                        setProgress(`${channelPrefix}Packaging zip file...`);
+                        const zipped = zipSync(finalZip);
+                        await saveOrDownloadFile(zipped, `Messages_${safeName}_${date}.zip`, "application/zip");
+                    } else {
+                        await saveOrDownloadFile(content, `Messages_${safeName}_${date}.${ext}`, mime);
+                    }
                 }
             }
 
@@ -1141,6 +1262,25 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
                     allMessagesMap[ch.name] = msgs;
                 }
 
+                let allZipEntries: Record<string, Uint8Array> | null = null;
+                if (includeMedia && localAttachments) {
+                    allZipEntries = {};
+                    for (const [cName, chMsgs] of Object.entries(allMessagesMap)) {
+                        const safeChan = cName.replace(/[^a-z0-9_-]/gi, "_").slice(0, 20) || "chan";
+                        const prefix = `[${cName}] `;
+                        const { processedMessages, zipFiles } = await processLocalAttachments(
+                            chMsgs,
+                            prefix,
+                            setProgress,
+                            controller.signal,
+                            `attachments/${safeChan}`
+                        );
+                        if (controller.signal.aborted) return;
+                        allMessagesMap[cName] = processedMessages;
+                        Object.assign(allZipEntries, zipFiles);
+                    }
+                }
+
                 setProgress("Generating All-in-One export file...");
                 let content: string; let ext: string; let mime: string;
                 switch (format) {
@@ -1163,7 +1303,15 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
                         ext = "html"; mime = "text/html"; break;
                 }
 
-                await saveOrDownloadFile(content, `Exporter_AllInOne_${safeName}_${date}.${ext}`, mime);
+                if (includeMedia && localAttachments) {
+                    const finalZip: Record<string, Uint8Array> = allZipEntries ?? {};
+                    finalZip[`Exporter_AllInOne_${safeName}_${date}.${ext}`] = new TextEncoder().encode(content);
+                    setProgress("Packaging All-in-One zip file...");
+                    const zipped = zipSync(finalZip);
+                    await saveOrDownloadFile(zipped, `Exporter_AllInOne_${safeName}_${date}.zip`, "application/zip");
+                } else {
+                    await saveOrDownloadFile(content, `Exporter_AllInOne_${safeName}_${date}.${ext}`, mime);
+                }
             }
 
             if (!controller.signal.aborted) {
@@ -1454,6 +1602,12 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
                         onChange={setIncludeMedia}
                         title="Media Attachments"
                         description="Include image, video, and audio attachments"
+                    />
+                    <FormSwitch
+                        value={localAttachments}
+                        onChange={setLocalAttachments}
+                        title="Local Attachments"
+                        description="Download media files locally into an attachments folder instead of linking to Discord CDN"
                     />
                     <FormSwitch
                         value={includeEmbeds}
