@@ -680,7 +680,7 @@ export const settings = definePluginSettings({
     },
     enableCustomBadges: {
         type: OptionType.BOOLEAN,
-        description: "Enable custom testcord badges from tbadges GitHub repository",
+        description: "Enable custom testcord badges from tbadges repository",
         default: true,
     },
     pronounsBadge: {

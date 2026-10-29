@@ -44,7 +44,7 @@ const TESTCORD_ARTIST_BADGE = `data:image/png;base64,${testcordArtistIconBase64}
 
 // URLs for custom testcord badges (managed by /badge command)
 const TBADGES_JSON_URLS = getTbadgesRawUrls("badges.json");
-const TBADGES_REPO_URL = PRIMARY_FORGE.tbadgesRawBase;
+let activeTbadgesRawBase = PRIMARY_FORGE.tbadgesRawBase;
 
 function withImageFallbackProps(urls: string[], style: React.CSSProperties) {
     return {
@@ -61,6 +61,33 @@ function withImageFallbackProps(urls: string[], style: React.CSSProperties) {
             }
             : undefined
     };
+}
+
+function normalizeCustomBadgesMap(
+    raw: Record<string, any>,
+    preferredRawBase: string
+): Record<string, Array<Record<"tooltip" | "badge", string>>> {
+    if (!raw || typeof raw !== "object") return {};
+    const normalized: Record<string, Array<Record<"tooltip" | "badge", string>>> = {};
+    for (const [userId, userBadges] of Object.entries(raw)) {
+        const list = Array.isArray(userBadges)
+            ? userBadges
+            : userBadges && typeof userBadges === "object"
+                ? Object.values(userBadges)
+                : [];
+        normalized[userId] = list
+            .filter((b): b is { tooltip: string; badge: string; } => !!b && typeof b === "object")
+            .map(b => {
+                const urls = typeof b.badge === "string"
+                    ? getTbadgesAssetUrls(b.badge, preferredRawBase)
+                    : [];
+                return {
+                    ...b,
+                    badge: urls[0] ?? b.badge
+                };
+            });
+    }
+    return normalized;
 }
 
 const HEART_BADGE_ICON = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
@@ -209,11 +236,19 @@ async function loadBadges(url: string, noCache = false) {
     return await fetch(url, init).then(r => r.ok ? r.json() : {}).catch(() => ({}));
 }
 
-async function loadBadgesWithFallback(urls: string[], noCache = false) {
-    for (const url of urls) {
+async function loadTbadgesWithFallback(noCache = false) {
+    for (const url of TBADGES_JSON_URLS) {
         const data = await loadBadges(url, noCache);
         if (data && typeof data === "object" && Object.keys(data).length > 0) {
-            return data;
+            const resolvedBase = url.replace(/\/badges\.json$/, "");
+            if (resolvedBase !== activeTbadgesRawBase) {
+                activeTbadgesRawBase = resolvedBase;
+                TestcordAdminBadge.iconSrc = getTbadgesRawUrls("admnew.png", activeTbadgesRawBase)[0];
+                TestcordOwnerBadge.iconSrc = getTbadgesRawUrls("ownnew.png", activeTbadgesRawBase)[0];
+                TestcordDevBadge.iconSrc = getTbadgesRawUrls("devnew.png", activeTbadgesRawBase)[0];
+                DirectoryBadges = {};
+            }
+            return normalizeCustomBadgesMap(data, activeTbadgesRawBase);
         }
     }
     return {};
@@ -223,7 +258,7 @@ async function loadAllBadges(noCache = false) {
     const urls = [
         { key: "vencord", loader: () => loadBadges("https://badges.vencord.dev/badges.json", noCache) },
         { key: "equicord", loader: () => loadBadges("https://badge.equicord.org/badges.json", noCache) },
-        { key: "testcord", loader: () => loadBadgesWithFallback(TBADGES_JSON_URLS, noCache) }
+        { key: "testcord", loader: () => loadTbadgesWithFallback(noCache) }
     ];
 
     const results = await Promise.allSettled(urls.map(({ loader }) => loader()));
@@ -508,6 +543,8 @@ export default definePlugin({
 
     // Get custom testcord badges (managed by /badge command)
     getTestCordCustomBadges(userId: string) {
+        if ((Settings as any).plugins?.TestcordHelper?.enableCustomBadges === false) return [];
+
         const userBadges = TestcordCustomBadges[userId];
         if (!userBadges) return [];
 
@@ -524,12 +561,12 @@ export default definePlugin({
 
         return badgesArray.map(badge => {
             const assetUrls = typeof badge.badge === "string"
-                ? getTbadgesAssetUrls(badge.badge)
+                ? getTbadgesAssetUrls(badge.badge, activeTbadgesRawBase)
                 : [];
             const iconSrc = assetUrls[0]
                 ?? (typeof badge.badge === "string" && badge.badge.startsWith("http")
                     ? badge.badge
-                    : `${TBADGES_REPO_URL}/${badge.badge}`);
+                    : `${activeTbadgesRawBase}/${badge.badge}`);
 
             return {
                 id: `external_badge_${badge.badge}`,

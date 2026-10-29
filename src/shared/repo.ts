@@ -15,6 +15,10 @@ export interface ForgeConfig {
     gitCloneUrl: string;
     apiBase: string;
     rawBase: string;
+    tbadgesRepoSlug: string;
+    tbadgesRepoUrl: string;
+    tbadgesGitCloneUrl: string;
+    tbadgesApiBase: string;
     tbadgesRawBase: string;
     tesktopUrl: string;
     installerRepoUrl: string;
@@ -34,6 +38,10 @@ export const FORGES: Record<ForgeId, ForgeConfig> = {
         gitCloneUrl: "https://codeberg.org/Testcord/TestCord.git",
         apiBase: "https://codeberg.org/api/v1/repos/Testcord/TestCord",
         rawBase: "https://codeberg.org/Testcord/TestCord/raw/branch/main",
+        tbadgesRepoSlug: "Testcord/tbadges",
+        tbadgesRepoUrl: "https://codeberg.org/Testcord/tbadges",
+        tbadgesGitCloneUrl: "https://codeberg.org/Testcord/tbadges.git",
+        tbadgesApiBase: "https://codeberg.org/api/v1/repos/Testcord/tbadges",
         tbadgesRawBase: "https://codeberg.org/Testcord/tbadges/raw/branch/main",
         tesktopUrl: "https://codeberg.org/Testcord/Tesktop",
         installerRepoUrl: "https://codeberg.org/Testcord/Testcordinstaller",
@@ -51,6 +59,10 @@ export const FORGES: Record<ForgeId, ForgeConfig> = {
         gitCloneUrl: "https://github.com/TestcordDev/Testcord.git",
         apiBase: "https://api.github.com/repos/TestcordDev/TestCord",
         rawBase: "https://raw.githubusercontent.com/TestcordDev/TestCord/main",
+        tbadgesRepoSlug: "TestcordDev/tbadges",
+        tbadgesRepoUrl: "https://github.com/TestcordDev/tbadges",
+        tbadgesGitCloneUrl: "https://github.com/TestcordDev/tbadges.git",
+        tbadgesApiBase: "https://api.github.com/repos/TestcordDev/tbadges",
         tbadgesRawBase: "https://raw.githubusercontent.com/TestcordDev/tbadges/main",
         tesktopUrl: "https://github.com/TestcordDev/Testktop",
         installerRepoUrl: "https://github.com/TestcordDev/Testcordinstaller",
@@ -150,24 +162,35 @@ export function getRawAssetUrls(relativePath: string): string[] {
     return ORDERED_FORGES.map(f => `${f.rawBase}/${cleanPath}`);
 }
 
-export function getTbadgesRawUrls(relativePath: string): string[] {
+const LEGACY_TBADGES_RAW_BASE = "https://raw.githubusercontent.com/x2b1/tbadges/main";
+
+export function getTbadgesRawUrls(relativePath: string, preferredRawBase?: string): string[] {
     const cleanPath = relativePath.replace(/^\/+/, "");
-    return ORDERED_FORGES.map(f => `${f.tbadgesRawBase}/${cleanPath}`);
+    const bases = [
+        ...(preferredRawBase ? [preferredRawBase] : []),
+        ...ORDERED_FORGES.map(f => f.tbadgesRawBase),
+        LEGACY_TBADGES_RAW_BASE
+    ];
+    return [...new Set(bases)].map(base => `${base.replace(/\/+$/, "")}/${cleanPath}`);
 }
 
-const TBADGES_URL_REGEX = /^https?:\/\/(?:raw\.githubusercontent\.com\/(?:TestcordDev|x2b1)\/tbadges\/(?:refs\/heads\/)?main|codeberg\.org\/Testcord\/tbadges\/raw\/branch\/main)\/(.+)$/i;
+const TBADGES_URL_REGEX = /^https?:\/\/(?:raw\.githubusercontent\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:refs\/heads\/)?main|github\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:raw|blob)\/(?:refs\/heads\/)?main|codeberg\.org\/(?:Testcord|TestcordDev|x2b1)\/tbadges\/(?:raw|src)\/branch\/main)\/(.+)$/i;
 
-export function getTbadgesAssetUrls(badgeUrlOrFile: string): string[] {
-    if (!badgeUrlOrFile) return [];
+export function extractTbadgesPath(badgeUrlOrFile: string): string | null {
+    if (!badgeUrlOrFile) return null;
     if (!badgeUrlOrFile.startsWith("http://") && !badgeUrlOrFile.startsWith("https://")) {
-        return getTbadgesRawUrls(badgeUrlOrFile);
+        return badgeUrlOrFile.replace(/^\/+/, "");
     }
-
     const match = TBADGES_URL_REGEX.exec(badgeUrlOrFile);
-    if (match?.[1]) {
-        return getTbadgesRawUrls(match[1]);
-    }
+    return match?.[1] ? match[1].replace(/^\/+/, "") : null;
+}
 
+export function getTbadgesAssetUrls(badgeUrlOrFile: string, preferredRawBase?: string): string[] {
+    if (!badgeUrlOrFile) return [];
+    const relativePath = extractTbadgesPath(badgeUrlOrFile);
+    if (relativePath) {
+        return getTbadgesRawUrls(relativePath, preferredRawBase);
+    }
     return [badgeUrlOrFile];
 }
 
@@ -182,4 +205,3 @@ export async function fetchWithForgeFallback<T>(fn: (forge: ForgeConfig) => Prom
     }
     throw firstError ?? new Error("All configured repository sources failed");
 }
-

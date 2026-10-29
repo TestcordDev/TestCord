@@ -58,6 +58,7 @@ const DISCORD_DOMAINS = [
     "discordstatus.com",
     "equicord.org",
     "vencord.dev",
+    "codeberg.org",
     "github.com",
     "raw.githubusercontent.com",
     "cdn.jsdelivr.net",
