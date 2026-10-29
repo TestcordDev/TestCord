@@ -55,66 +55,35 @@ const fallbackOrdinal = (value: number) => {
     return `${value}${Math.floor(value % 100 / 10) === 1 ? "th" : lastDigit === 1 ? "st" : lastDigit === 2 ? "nd" : lastDigit === 3 ? "rd" : "th"}`;
 };
 
-// Moment stores string ordinal templates as `_ordinal` and exposes a
-// prototype `ordinal()` that does `this._ordinal.replace(...)`. When a locale
-// ends up with `_ordinal` undefined (e.g. ordinal deleted during merge), that
+// Moment stores string ordinal templates as `_ordinal` and exposes a shared
+// prototype `ordinal()` that does `this._ordinal.replace('%d', number)`. When a
+// locale ends up with `_ordinal` undefined (ordinal stored as a function that
+// shadows the prototype, or ordinal deleted during config merge), that
 // prototype method throws "Cannot read properties of undefined (reading
-// 'replace')" and crashes the whole view. Wrap every locale ordinal so a
-// missing/throwing ordinal falls back instead of crashing.
-const wrapOrdinal = (localeData: any) => {
-    if (!localeData || typeof localeData.ordinal !== "function") return localeData;
-    if (localeData.__testcordOrdinalWrapped) return localeData;
-    const original = localeData.ordinal;
-    localeData.ordinal = function (...args: any[]) {
-        try {
-            const result = original.apply(this, args);
-            if (result == null) return fallbackOrdinal(Number(args[0]));
-            return result;
-        } catch {
-            return fallbackOrdinal(Number(args[0]));
-        }
-    };
-    localeData.__testcordOrdinalWrapped = true;
-    return localeData;
-};
-
+// 'replace')" and crashes the whole view (Discord's useSubtitle / MMMM Do YYYY
+// path). Harden the prototype once — no per-locale wrapping, no try/catch on the
+// hot path — so a missing `_ordinal` falls back instead of throwing.
 waitFor(["parseTwoDigitYear"], moment => {
-    // Also harden the shared prototype so any locale instance is safe even if
-    // we never explicitly wrapped it.
     try {
         const proto = Object.getPrototypeOf(moment.localeData());
-        if (proto && typeof proto.ordinal === "function" && !proto.__testcordOrdinalWrapped) {
+        if (proto && typeof proto.ordinal === "function" && !proto.__testcordOrdinalHardened) {
             const originalProto = proto.ordinal;
-            proto.ordinal = function (...args: any[]) {
-                try {
-                    const result = originalProto.apply(this, args);
-                    if (result == null) return fallbackOrdinal(Number(args[0]));
-                    return result;
-                } catch {
-                    return fallbackOrdinal(Number(args[0]));
-                }
+            proto.ordinal = function (number: any, ...rest: any[]) {
+                if (this?._ordinal == null) return fallbackOrdinal(Number(number));
+                return originalProto.call(this, number, ...rest);
             };
-            proto.__testcordOrdinalWrapped = true;
+            proto.__testcordOrdinalHardened = true;
         }
     } catch {}
-
-    const ensureOrdinal = (localeData: any) => wrapOrdinal(localeData);
-
-    for (const locale of moment.locales?.() ?? []) ensureOrdinal(moment.localeData(locale));
 
     for (const method of ["defineLocale", "updateLocale"] as const) {
         const original = moment[method];
         if (typeof original !== "function") continue;
         moment[method] = function (locale: string, config: any, ...args: any[]) {
             if (config && config.ordinal == null) config = { ...config, ordinal: fallbackOrdinal };
-            return ensureOrdinal(original.call(this, locale, config, ...args));
+            return original.call(this, locale, config, ...args);
         };
     }
-
-    const originalLocaleData = moment.localeData;
-    moment.localeData = function (...args: any[]) {
-        return ensureOrdinal(originalLocaleData.apply(this, args));
-    };
 });
 
 export const useDrag = findByCodeLazy("useDrag::spec.begin was deprecated");
