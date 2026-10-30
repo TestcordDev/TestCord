@@ -12,7 +12,7 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import { EquicordDevs, TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import type { Channel, VoiceState } from "@vencord/discord-types";
-import { findByCodeLazy, findByProps, findByPropsLazy, findStore } from "@webpack";
+import { findByCodeLazy, findByProps, findStore, findStoreLazy } from "@webpack";
 import { ChannelStore, ContextMenuApi, MediaEngineStore, Menu, PermissionsBits, PermissionStore, React, SelectedChannelStore, useMemo, UserStore, VoiceActions } from "@webpack/common";
 
 import { type FakeVoicePreset, PRESET_KEYS, type PresetConfig,PresetIcon } from "./presets";
@@ -47,12 +47,7 @@ function notifyLiveStateChanged() {
     for (const listener of stateListeners) listener();
 }
 
-// Direct gateway socket access — fakeMuteDeafen's mechanism. The voiceStateSender
-// lookup syncFakeVoiceState used to rely on is fragile across Discord builds; when
-// its module shape shifts the lookup silently fails and fake mute/deafen never
-// broadcast. Patching the raw socket.send + re-broadcasting op-4 here does not
-// depend on that lookup.
-const wsModule = findByPropsLazy("getSocket");
+const wsModule = findStoreLazy("GatewayConnectionStore");
 const startStreamAction = findByCodeLazy('type:"STREAM_START"');
 const stopStreamAction = findByCodeLazy('type:"STREAM_STOP"');
 
@@ -60,7 +55,6 @@ const STREAM = 1n << 9n;
 const DEFAULT_VOICE_CONTEXT = "default";
 const WATCH_TOGETHER_APPLICATION_ID = "880218394199220334";
 
-let originalSocketSend: any;
 let micCutoffApplied = false;
 let selfMuteBeforeMicCutoff = false;
 let micCutoffTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -99,23 +93,16 @@ function getSelectedVoiceChannel() {
 }
 
 function syncFakeVoiceState() {
-    // Broadcast op-4 (voice state update) directly through the gateway socket so a
-    // setting flip actually re-sends state. The socket.send patch below stamps the
-    // faked self_mute/self_deaf/self_video onto it; here we keep the REAL mic/deaf
-    // from MediaEngineStore as the base so you still speak/hear while spoofed.
-    const socket = wsModule?.getSocket?.();
-    const channelId = SelectedChannelStore.getVoiceChannelId?.();
-    if (!socket || !channelId) return;
+    const channel = getSelectedVoiceChannel();
+    if (!channel) return;
 
-    const channel = ChannelStore.getChannel(channelId);
     try {
-        socket.send(4, {
-            guild_id: channel?.guild_id ?? null,
-            channel_id: channelId,
-            self_mute: MediaEngineStore.isSelfMute?.() ?? false,
-            self_deaf: MediaEngineStore.isSelfDeaf?.() ?? false,
-            self_video: MediaEngineStore.isVideoEnabled?.() ?? false,
-            flags: 0
+        wsModule.getSocket().voiceStateUpdate({
+            guildId: channel.guild_id ?? null,
+            channelId: channel.id,
+            selfMute: MediaEngineStore.isSelfMute(),
+            selfDeaf: MediaEngineStore.isSelfDeaf(),
+            selfVideo: MediaEngineStore.isVideoEnabled()
         });
     } catch (e) {
         console.error("[FakeVoicePremium] Failed to broadcast voice state update:", e);
@@ -808,22 +795,6 @@ export default definePlugin({
     ],
     FakeVoiceOptionToggleButton: ErrorBoundary.wrap(FakeVoiceOptionToggleButton, { noop: true }),
     start() {
-        // Patch the raw gateway socket.send so every op-4 (voice state update) gets
-        // the faked fields stamped on while `faked` is active — same mechanism as
-        // fakeMuteDeafen. This is the reliable path: it does not depend on the
-        // voiceStateSender module lookup that the old syncFakeVoiceState used.
-        const socket = wsModule?.getSocket?.();
-        if (socket && !originalSocketSend) {
-            originalSocketSend = socket.send;
-            socket.send = function (op: number, data: any, ...args: any[]) {
-                if (op === 4 && data && faked) {
-                    if (isSpoofed("fakeMute")) data.self_mute = true;
-                    if (isSpoofed("fakeDeafen")) data.self_deaf = true;
-                    if (isSpoofed("fakeCam")) data.self_video = true;
-                }
-                return originalSocketSend.apply(this, [op, data, ...args]);
-            };
-        }
         // Touching any of the states by hand (settings page, context menu, keybinds,
         // slash commands) hands the live spoof back to those settings, so a custom
         // button never leaves the UI claiming a combination that isn't in effect.
@@ -833,11 +804,6 @@ export default definePlugin({
         document.addEventListener("keydown", handleKeydown);
     },
     stop() {
-        const socket = wsModule?.getSocket?.();
-        if (socket && originalSocketSend) {
-            socket.send = originalSocketSend;
-            originalSocketSend = undefined;
-        }
         for (const key of PRESET_KEYS) {
             SettingsStore.removeChangeListener(`plugins.${settings.pluginName}.${key}`, clearCustomConfig);
         }
