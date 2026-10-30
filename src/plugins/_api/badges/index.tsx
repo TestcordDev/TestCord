@@ -15,7 +15,7 @@ import { getRawAssetUrls, getTbadgesAssetUrls, getTbadgesRawUrls, PRIMARY_FORGE 
 import { Devs } from "@utils/constants";
 import { copyWithToast, fetchUserProfile } from "@utils/discord";
 import { Logger } from "@utils/Logger";
-import { shouldShowContributorBadge, shouldShowEquicordContributorBadge, shouldShowTestcordAdminBadge, shouldShowTestcordContributorBadge } from "@utils/misc";
+import { shouldShowContributorBadge, shouldShowEquicordContributorBadge, shouldShowTestcordAdminBadge, shouldShowTestcordContributorBadge, isTestcordOG } from "@utils/misc";
 import { isTestcordArtist, isTestcordDeveloper, isTestcordOwner } from "@utils/testcordAdmins";
 import { ZWSP } from "@utils/text";
 import definePlugin from "@utils/types";
@@ -192,6 +192,23 @@ const TestcordArtistBadge: ProfileBadge = {
     iconSrc: TESTCORD_ARTIST_BADGE,
     position: BadgePosition.START,
     shouldShow: ({ userId }) => isTestcordArtist(userId),
+    props: {
+        style: {
+            borderRadius: "50%",
+            transform: "scale(0.9)"
+        }
+    },
+};
+
+const TestcordOGBadge: ProfileBadge = {
+    id: "testcord_og",
+    description: "OG",
+    name: "OG",
+    infoLabel: "OG",
+    rarity: BadgeRarity.MYTHIC,
+    iconSrc: TESTCORD_OWNER_BADGE,
+    position: BadgePosition.START,
+    shouldShow: ({ userId }) => isTestcordOG(userId),
     props: {
         style: {
             borderRadius: "50%",
@@ -433,7 +450,7 @@ export default definePlugin({
         }
     },
 
-    userProfileBadges: [ContributorBadge, EquicordContributorBadge, TestcordContributorBadge, TestcordUserBadge, TestcordAdminBadge, TestcordOwnerBadge, TestcordDevBadge, TestcordArtistBadge, UserPluginContributorBadge],
+    userProfileBadges: [ContributorBadge, EquicordContributorBadge, TestcordContributorBadge, TestcordUserBadge, TestcordAdminBadge, TestcordOwnerBadge, TestcordDevBadge, TestcordArtistBadge, TestcordOGBadge, UserPluginContributorBadge],
 
     async start() {
         setTimeout(() => ensurePronounsMarker(), 100);

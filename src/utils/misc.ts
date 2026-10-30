@@ -20,7 +20,7 @@ import { loadLazyChunks } from "@debug/loadLazyChunks";
 import { User } from "@vencord/discord-types";
 import { ChannelStore, GuildMemberStore, IconUtils } from "@webpack/common";
 
-import { EQUICORD_GUILD_ID, EQUICORD_HELPERS, EquicordDevsById, KNOWN_ISSUES_CHANNEL_ID, KNOWN_ISSUES_CHANNEL_IDS, SUPPORT_CHANNEL_ID, SUPPORT_CHANNEL_IDS, TESTCORD_GUILD_ID, TestcordDevsById, VencordDevsById } from "./constants";
+import { EQUICORD_GUILD_ID, EQUICORD_HELPERS, EquicordDevsById, KNOWN_ISSUES_CHANNEL_ID, KNOWN_ISSUES_CHANNEL_IDS, OG_CUTOFF, SUPPORT_CHANNEL_ID, SUPPORT_CHANNEL_IDS, TESTCORD_GUILD_ID, TestcordDevsById, VencordDevsById } from "./constants";
 import { TestcordAdminsById, TestcordArtistsById } from "./testcordAdmins";
 
 /**
@@ -174,5 +174,16 @@ export function getUserAvatarUrl(user: User, guildId?: string, canAnimate?: bool
 
 // this is all the way down here because i dont feel like dealing with conflicts
 export const pluralize = pluralise;
+
+/**
+ * Returns true if the user's stored Testcord join timestamp predates the OG cutoff.
+ * Based on stored join timestamp, not current date.
+ */
+export function isTestcordOG(userId: string): boolean {
+    const member = userId ? GuildMemberStore.getMember(TESTCORD_GUILD_ID, userId) : undefined;
+    const joinedAt = member?.joinedAt;
+    if (!joinedAt) return false;
+    return Date.parse(joinedAt) < OG_CUTOFF;
+}
 
 export { loadLazyChunks };

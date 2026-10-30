@@ -7,7 +7,7 @@
 import { ApplicationCommandInputType, sendBotMessage } from "@api/Commands";
 import { decoratorsFactories, MemberListDecoratorFactory } from "@api/MemberListDecorators";
 import { accessories, MessageAccessoryFactory } from "@api/MessageAccessories";
-import { decorationsFactories, MessageDecorationFactory } from "@api/MessageDecorations";
+import { addMessageDecoration, decorationsFactories, MessageDecorationFactory, removeMessageDecoration } from "@api/MessageDecorations";
 import { PluginHealth } from "@api/PluginHealth";
 import { isPluginEnabled, isPluginRequired, plugins as Plugins, pluginStartTimings, startPlugin, stopPlugin } from "@api/PluginManager";
 import { RuntimeInterposition, RuntimeInterpositionPriority } from "@api/RuntimeInterposition";
@@ -24,7 +24,7 @@ import { getRepoSourceUrl } from "@shared/repo";
 import { gitHashShort } from "@shared/vencordUserAgent";
 import { fetchUserProfile, openUserProfile } from "@utils/discord";
 import { Logger } from "@utils/Logger";
-import { sleep, tryOrElse } from "@utils/misc";
+import { sleep, tryOrElse, isTestcordOG } from "@utils/misc";
 import { isTestcordModified } from "@utils/testcordIcons";
 import { makeCodeblock, ZWSP } from "@utils/text";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
@@ -688,6 +688,11 @@ export const settings = definePluginSettings({
         description: "Show the Testcord badge by adding a hidden marker to your pronouns. Turn off to remove it.",
         default: true,
     },
+    enabledOGIcon: {
+        type: OptionType.BOOLEAN,
+        description: "Show the OG icon next to the username in chat for users who joined before 2027.",
+        default: true,
+    },
     CarefulNetwork: {
         type: OptionType.BOOLEAN,
         description: "Dedupe and briefly cache repeated Testcord plugin network requests.",
@@ -889,7 +894,7 @@ export const settings = definePluginSettings({
     splitPluginNames: {
         type: OptionType.BOOLEAN,
         description: "Split plugin names in the Plugins tab for readability (e.g., PanelLayout → Panel Layout). Disable to show raw names.",
-        default: true
+        default: true,
     }
 });
 
@@ -2036,6 +2041,19 @@ export default definePlugin({
         }).then(() => fetchUserProfile(selfId, {}, false)).catch(() => undefined);
     },
 
+    syncOGIcon() {
+        if (settings.store.enabledOGIcon) {
+            addMessageDecoration("og-icon", ({ message }: { message: any; }) => {
+                const userId = message?.author?.id;
+                if (!userId) return null;
+                if (!isTestcordOG(userId)) return null;
+                return <span className="og-icon" title="OG (joined before 2027)">⚔️</span>;
+            });
+        } else {
+            removeMessageDecoration("og-icon");
+        }
+    },
+
     start() {
         liveFixDesired = settings.store.liveFix;
         if (settings.store.fixDiscordCssExperimental) installFixDiscordCssExperimental();
@@ -2046,6 +2064,7 @@ export default definePlugin({
         }
         if (settings.store.debugMode) settings.store.debugMode = false;
         this.syncPronounsBadge();
+        this.syncOGIcon();
         if (settings.store.orchestrator || settings.store.messageCoalesce) {
             const p = Plugins.OrchestratorAPI;
             if (p && !p.started) {

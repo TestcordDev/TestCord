@@ -32,7 +32,7 @@ let PendingUpdateUrls: string[] = [];
 
 async function forgeGet<T = any>(forge: ForgeConfig, endpoint: string) {
     const headers: Record<string, string> = {
-        Accept: forge.id === "github" ? "application/vnd.github+json" : "application/json",
+        Accept: "application/json",
         "User-Agent": VENCORD_USER_AGENT
     };
 

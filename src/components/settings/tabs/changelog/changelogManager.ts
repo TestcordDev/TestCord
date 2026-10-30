@@ -72,7 +72,7 @@ function buildCompareEndpoints(repoUrl: string | null | undefined, fromHash: str
     }
 
     for (const forge of ORDERED_FORGES) {
-        addEndpoint(`${forge.apiBase}/compare/${fromHash}...${toHash}`, forge.id === "github");
+        addEndpoint(`${forge.apiBase}/compare/${fromHash}...${toHash}`, false);
     }
 
     return endpoints;

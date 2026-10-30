@@ -117,7 +117,7 @@ export function getRepoSourceUrl(folderPath: string, remote?: string | null): st
     const base = normalizeGitRemoteToUrl(remote);
     const cleanPath = folderPath.replace(/^\/+/, "");
     const isCodeberg = base.includes("codeberg.org");
-    const prefix = isCodeberg ? FORGES.codeberg.treePathPrefix : FORGES.github.treePathPrefix;
+    const prefix = isCodeberg ? FORGES.codeberg.treePathPrefix : FORGES.codeberg.treePathPrefix;
     return `${base}/${prefix}/${cleanPath}`;
 }
 

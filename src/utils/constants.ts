@@ -32,6 +32,11 @@ export const EQUIBOT_USER_ID = "1243063117852835941";
 export const TESTCORD_GUILD_ID = "1434211283317690502";
 export const KNOWN_ISSUES_CHANNEL_ID = "1173279886065029291";
 
+// OG badge: users who joined before this timestamp (2027-01-01T00:00:00Z)
+// are considered OG and receive Mythical rarity + OG flail badge.
+// Based on stored join timestamp, not current date.
+export const OG_CUTOFF = new Date("2027-01-01T00:00:00Z").getTime();
+
 // Vencord
 export const VC_SUPPORT_CHANNEL_ID = "1026515880080842772";
 export const VC_GUILD_ID = "1015060230222131221";
