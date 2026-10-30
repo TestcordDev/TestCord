@@ -286,6 +286,19 @@ export function BallIdentifier() {
                         onChange={setSearch}
                     />
                 </div>
+                <div style={{ width: "190px" }}>
+                    <Select
+                        options={[
+                            { label: "Sort: Rarity", value: "rarity" },
+                            { label: "Sort: Alphabetical", value: "alphabetical" },
+                            { label: "Sort: Fewest Colours", value: "fewestColors" }
+                        ]}
+                        isSelected={v => v === prefs.sort}
+                        select={v => setPrefs(p => ({ ...p, sort: v as SortType }))}
+                        serialize={v => String(v)}
+                        placeholder="Sort by"
+                    />
+                </div>
                 <label style={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -307,19 +320,6 @@ export function BallIdentifier() {
                         Wave 8 only
                     </span>
                 </label>
-                <div style={{ width: "190px" }}>
-                    <Select
-                        options={[
-                            { label: "Sort: Rarity", value: "rarity" },
-                            { label: "Sort: Alphabetical", value: "alphabetical" },
-                            { label: "Sort: Fewest Colours", value: "fewestColors" }
-                        ]}
-                        isSelected={v => v === prefs.sort}
-                        select={v => setPrefs(p => ({ ...p, sort: v as SortType }))}
-                        serialize={v => String(v)}
-                        placeholder="Sort by"
-                    />
-                </div>
             </div>
 
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "13px", fontWeight: 600, color: "var(--text-muted)" }}>
