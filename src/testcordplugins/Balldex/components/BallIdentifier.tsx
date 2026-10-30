@@ -183,11 +183,32 @@ export function BallIdentifier() {
                 background: "var(--background-secondary)",
                 border: "1px solid var(--background-modifier-accent)"
             }}>
-                <div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <div style={{
                         fontSize: "12px",
                         fontWeight: 700,
                         color: "var(--text-muted)",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.5px"
+                    }}>
+                        Filter by Features
+                    </div>
+                    {anyFilter && (
+                        <Button
+                            size="small"
+                            variant="link"
+                            onClick={clearFilters}
+                        >
+                            Reset filters
+                        </Button>
+                    )}
+                </div>
+
+                <div>
+                    <div style={{
+                        fontSize: "11px",
+                        fontWeight: 700,
+                        color: "var(--header-secondary)",
                         textTransform: "uppercase",
                         letterSpacing: "0.5px",
                         marginBottom: "8px"
@@ -209,9 +230,9 @@ export function BallIdentifier() {
 
                 <div>
                     <div style={{
-                        fontSize: "12px",
+                        fontSize: "11px",
                         fontWeight: 700,
-                        color: "var(--text-muted)",
+                        color: "var(--header-secondary)",
                         textTransform: "uppercase",
                         letterSpacing: "0.5px",
                         marginBottom: "8px"
@@ -233,9 +254,9 @@ export function BallIdentifier() {
 
                 <div>
                     <div style={{
-                        fontSize: "12px",
+                        fontSize: "11px",
                         fontWeight: 700,
-                        color: "var(--text-muted)",
+                        color: "var(--header-secondary)",
                         textTransform: "uppercase",
                         letterSpacing: "0.5px",
                         marginBottom: "8px"
@@ -254,34 +275,6 @@ export function BallIdentifier() {
                         ))}
                     </div>
                 </div>
-
-                <div style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    paddingTop: "12px",
-                    borderTop: "1px solid var(--background-modifier-accent)",
-                    flexWrap: "wrap",
-                    gap: "10px"
-                }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                        {React.createElement(Switch as any, {
-                            value: prefs.wave8Only,
-                            onChange: (v: boolean) => setPrefs(p => ({ ...p, wave8Only: v }))
-                        })}
-                        <span style={{ fontSize: "13px", color: "var(--text-normal)", fontWeight: 500 }}>
-                            Only show latest wave (wave 8) balls
-                        </span>
-                    </div>
-                    <Button
-                        size="small"
-                        variant="secondary"
-                        onClick={clearFilters}
-                        disabled={!anyFilter}
-                    >
-                        Clear Filters
-                    </Button>
-                </div>
             </div>
 
             <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
@@ -291,6 +284,25 @@ export function BallIdentifier() {
                         value={search}
                         onChange={setSearch}
                     />
+                </div>
+                <div style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    background: "var(--background-secondary)",
+                    padding: "0 12px",
+                    borderRadius: "4px",
+                    border: "1px solid var(--background-modifier-accent)",
+                    height: "40px",
+                    boxSizing: "border-box"
+                }}>
+                    {React.createElement(Switch as any, {
+                        value: prefs.wave8Only,
+                        onChange: (v: boolean) => setPrefs(p => ({ ...p, wave8Only: v }))
+                    })}
+                    <span style={{ fontSize: "13px", color: "var(--text-normal)", whiteSpace: "nowrap", userSelect: "none" }}>
+                        Wave 8 only
+                    </span>
                 </div>
                 <div style={{ width: "190px" }}>
                     <Select

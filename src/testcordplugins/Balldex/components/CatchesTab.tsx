@@ -79,12 +79,12 @@ export function CatchesTab() {
                     background: "var(--background-secondary)",
                     borderRadius: "8px",
                     padding: "14px 16px",
-                    border: "1px solid var(--background-modifier-accent)"
+                    border: "1px solid rgba(52, 211, 153, 0.4)"
                 }}>
-                    <div style={{ fontSize: "12px", color: "var(--text-muted)", textTransform: "uppercase", fontWeight: 700, letterSpacing: "0.5px" }}>
+                    <div style={{ fontSize: "12px", color: "#34d399", textTransform: "uppercase", fontWeight: 700, letterSpacing: "0.5px" }}>
                         Total Sniped
                     </div>
-                    <div style={{ fontSize: "24px", fontWeight: 700, color: "var(--header-primary)", marginTop: "4px" }}>
+                    <div style={{ fontSize: "24px", fontWeight: 700, color: "#34d399", marginTop: "4px" }}>
                         {stats.total}
                     </div>
                 </div>
