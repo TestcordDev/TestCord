@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { Button } from "@components/Button";
 import { ChannelStore, NavigationRouter, React, Select, TextInput, useEffect, useMemo, useState } from "@webpack/common";
 
 import { type CatchLog,clearCatches, getCatches, loadCatches, subscribe } from "../store";
@@ -148,8 +149,10 @@ export function CatchesTab() {
                         placeholder="Type Filter"
                     />
                 </div>
-                <button
-                    className="vc-btn-base vc-btn-small vc-settings-theme-links-reset"
+                <Button
+                    size="small"
+                    variant="dangerSecondary"
+                    disabled={catches.length === 0}
                     style={{ marginLeft: "auto" }}
                     onClick={() => {
                         if (confirm("Clear all sniped countryball history?")) {
@@ -158,7 +161,7 @@ export function CatchesTab() {
                     }}
                 >
                     Clear History
-                </button>
+                </Button>
             </div>
 
             {filtered.length === 0 ? (

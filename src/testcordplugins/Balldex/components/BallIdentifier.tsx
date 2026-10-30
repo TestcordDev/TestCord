@@ -5,10 +5,11 @@
  */
 
 import * as DataStore from "@api/DataStore";
+import { Button } from "@components/Button";
 import { copyWithToast } from "@utils/discord";
 import { React, Select, Switch, TextInput, useEffect, useMemo, useState } from "@webpack/common";
 
-import { type BallEntry,BALLS_DATA } from "../ballsData";
+import { type BallEntry, BALLS_DATA } from "../ballsData";
 
 const PREFS_KEY = "Balldex_identifier_prefs";
 
@@ -23,20 +24,32 @@ const COLOUR_FILTERS: Array<{ value: string; label: string; hex: string; }> = [
     { value: "purple", label: "Purple", hex: "#a833ff" }
 ];
 
-const SYMBOL_FILTERS: Array<{ value: string; label: string; glyph: string; }> = [
-    { value: "star", label: "Star(s)", glyph: "★" },
+const AnimalGlyph = () => (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style={{ display: "inline-block", verticalAlign: "middle" }}>
+        <path d="M12 10.5c-1.8 0-3.3 1.5-3.3 3.3 0 1.2.6 2.2 1.6 2.8.5.3 1.1.4 1.7.4s1.2-.1 1.7-.4c1-.6 1.6-1.6 1.6-2.8 0-1.8-1.5-3.3-3.3-3.3zM4.5 12c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm15 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zM7.5 6.5C6.7 6.5 6 7.2 6 8s.7 1.5 1.5 1.5S9 8.8 9 8s-.7-1.5-1.5-1.5zm9 0c-.8 0-1.5.7-1.5 1.5s.7 1.5 1.5 1.5S18 8.8 18 8s-.7-1.5-1.5-1.5z" />
+    </svg>
+);
+
+const ShieldGlyph = () => (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style={{ display: "inline-block", verticalAlign: "middle" }}>
+        <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z" />
+    </svg>
+);
+
+const SYMBOL_FILTERS: Array<{ value: string; label: string; glyph: React.ReactNode; }> = [
+    { value: "star", label: "Star", glyph: "★" },
     { value: "moon", label: "Moon", glyph: "☾" },
     { value: "sun", label: "Sun", glyph: "☀" },
-    { value: "animal", label: "Animal", glyph: "🐦" },
+    { value: "animal", label: "Animal", glyph: <AnimalGlyph /> },
     { value: "text", label: "Text", glyph: "A" },
-    { value: "shield", label: "Shield", glyph: "⛨" }
+    { value: "shield", label: "Shield", glyph: <ShieldGlyph /> }
 ];
 
-const FEATURE_FILTERS: Array<{ value: string; label: string; glyph: string; }> = [
-    { value: "horizontal", label: "Horizontal Stripe(s)", glyph: "▬" },
-    { value: "vertical", label: "Vertical Stripe(s)", glyph: "▮" },
-    { value: "diagonal", label: "Diagonal Stripe(s)", glyph: "✕" },
-    { value: "triangle", label: "Triangle(s)", glyph: "▲" },
+const FEATURE_FILTERS: Array<{ value: string; label: string; glyph: React.ReactNode; }> = [
+    { value: "horizontal", label: "Horizontal Stripe", glyph: "▬" },
+    { value: "vertical", label: "Vertical Stripe", glyph: "▮" },
+    { value: "diagonal", label: "Diagonal Stripe", glyph: "✕" },
+    { value: "triangle", label: "Triangle", glyph: "▲" },
     { value: "circle", label: "Circle", glyph: "●" }
 ];
 
@@ -44,7 +57,7 @@ type SortType = "rarity" | "alphabetical" | "fewestColors";
 
 const COLOUR_HEX: Record<string, string> = Object.fromEntries(COLOUR_FILTERS.map(c => [c.value, c.hex]));
 
-const SYMBOL_GLYPHS: Record<string, string> = Object.fromEntries(
+const SYMBOL_GLYPH_NODES: Record<string, React.ReactNode> = Object.fromEntries(
     [...SYMBOL_FILTERS, ...FEATURE_FILTERS].map(s => [s.value, s.glyph])
 );
 
@@ -157,95 +170,128 @@ export function BallIdentifier() {
         setSearch("");
     };
 
-    const anyFilter = activeColours.size + activeSymbols.size + activeFeatures.size > 0 || search.trim() !== "";
+    const anyFilter = activeColours.size + activeSymbols.size + activeFeatures.size > 0 || search.trim() !== "" || prefs.wave8Only;
 
     return (
-        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-            <div style={{ fontSize: "13px", color: "var(--text-muted)" }}>
-                Identify countryballs by their colours, symbols and features.
-            </div>
-
+        <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
             <div style={{
                 display: "flex",
                 flexDirection: "column",
-                gap: "10px",
-                padding: "14px 16px",
+                gap: "14px",
+                padding: "16px",
                 borderRadius: "8px",
                 background: "var(--background-secondary)",
                 border: "1px solid var(--background-modifier-accent)"
             }}>
-                <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase" }}>
-                    Colours
-                </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                    {COLOUR_FILTERS.map(c => (
-                        <FilterChip
-                            key={c.value}
-                            label={c.label}
-                            active={activeColours.has(c.value)}
-                            onClick={() => toggleSet(activeColours, c.value, setActiveColours)}
-                            dotHex={c.hex}
-                        />
-                    ))}
-                </div>
-
-                <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", marginTop: "4px" }}>
-                    Symbols
-                </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                    {SYMBOL_FILTERS.map(s => (
-                        <FilterChip
-                            key={s.value}
-                            label={s.label}
-                            glyph={s.glyph}
-                            active={activeSymbols.has(s.value)}
-                            onClick={() => toggleSet(activeSymbols, s.value, setActiveSymbols)}
-                        />
-                    ))}
-                </div>
-
-                <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", marginTop: "4px" }}>
-                    Geometric Features
-                </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                    {FEATURE_FILTERS.map(f => (
-                        <FilterChip
-                            key={f.value}
-                            label={f.label}
-                            glyph={f.glyph}
-                            active={activeFeatures.has(f.value)}
-                            onClick={() => toggleSet(activeFeatures, f.value, setActiveFeatures)}
-                        />
-                    ))}
-                </div>
-
-                <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap", marginTop: "4px" }}>
-                    {React.createElement(Switch as any, {
-                        value: prefs.wave8Only,
-                        onChange: (v: boolean) => setPrefs(p => ({ ...p, wave8Only: v }))
-                    })}
-                    <span style={{ fontSize: "13px" }}>Only show latest wave (wave 8) balls</span>
-                    <div style={{ flex: 1, minWidth: "180px" }}>
-                        <TextInput
-                            placeholder="Search by name..."
-                            value={search}
-                            onChange={setSearch}
-                        />
+                <div>
+                    <div style={{
+                        fontSize: "12px",
+                        fontWeight: 700,
+                        color: "var(--text-muted)",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.5px",
+                        marginBottom: "8px"
+                    }}>
+                        Colours
                     </div>
-                    <button
-                        className="vc-btn-base vc-btn-small vc-settings-theme-links-reset"
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                        {COLOUR_FILTERS.map(c => (
+                            <FilterChip
+                                key={c.value}
+                                label={c.label}
+                                active={activeColours.has(c.value)}
+                                onClick={() => toggleSet(activeColours, c.value, setActiveColours)}
+                                dotHex={c.hex}
+                            />
+                        ))}
+                    </div>
+                </div>
+
+                <div>
+                    <div style={{
+                        fontSize: "12px",
+                        fontWeight: 700,
+                        color: "var(--text-muted)",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.5px",
+                        marginBottom: "8px"
+                    }}>
+                        Symbols
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                        {SYMBOL_FILTERS.map(s => (
+                            <FilterChip
+                                key={s.value}
+                                label={s.label}
+                                glyph={s.glyph}
+                                active={activeSymbols.has(s.value)}
+                                onClick={() => toggleSet(activeSymbols, s.value, setActiveSymbols)}
+                            />
+                        ))}
+                    </div>
+                </div>
+
+                <div>
+                    <div style={{
+                        fontSize: "12px",
+                        fontWeight: 700,
+                        color: "var(--text-muted)",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.5px",
+                        marginBottom: "8px"
+                    }}>
+                        Geometric Features
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                        {FEATURE_FILTERS.map(f => (
+                            <FilterChip
+                                key={f.value}
+                                label={f.label}
+                                glyph={f.glyph}
+                                active={activeFeatures.has(f.value)}
+                                onClick={() => toggleSet(activeFeatures, f.value, setActiveFeatures)}
+                            />
+                        ))}
+                    </div>
+                </div>
+
+                <div style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    paddingTop: "12px",
+                    borderTop: "1px solid var(--background-modifier-accent)",
+                    flexWrap: "wrap",
+                    gap: "10px"
+                }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                        {React.createElement(Switch as any, {
+                            value: prefs.wave8Only,
+                            onChange: (v: boolean) => setPrefs(p => ({ ...p, wave8Only: v }))
+                        })}
+                        <span style={{ fontSize: "13px", color: "var(--text-normal)", fontWeight: 500 }}>
+                            Only show latest wave (wave 8) balls
+                        </span>
+                    </div>
+                    <Button
+                        size="small"
+                        variant="secondary"
                         onClick={clearFilters}
                         disabled={!anyFilter}
                     >
-                        Clear filters
-                    </button>
+                        Clear Filters
+                    </Button>
                 </div>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
-                <span style={{ fontSize: "13px", fontWeight: 600 }}>
-                    {filtered.length} ball{filtered.length === 1 ? "" : "s"}
-                </span>
+            <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
+                <div style={{ flex: 1 }}>
+                    <TextInput
+                        placeholder="Search countryballs by name..."
+                        value={search}
+                        onChange={setSearch}
+                    />
+                </div>
                 <div style={{ width: "190px" }}>
                     <Select
                         options={[
@@ -256,9 +302,15 @@ export function BallIdentifier() {
                         isSelected={v => v === prefs.sort}
                         select={v => setPrefs(p => ({ ...p, sort: v as SortType }))}
                         serialize={v => String(v)}
-                        placeholder="Sort"
+                        placeholder="Sort by"
                     />
                 </div>
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "13px", fontWeight: 600, color: "var(--text-muted)" }}>
+                <span>
+                    Showing {filtered.length} of {BALLS_DATA.length} countryballs
+                </span>
             </div>
 
             {filtered.length === 0 ? (
@@ -270,11 +322,11 @@ export function BallIdentifier() {
                     borderRadius: "8px",
                     border: "1px dashed var(--background-modifier-accent)"
                 }}>
-                    <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--header-secondary)", marginBottom: "6px" }}>
-                        No balls match these filters
+                    <div style={{ fontSize: "16px", fontWeight: 600, color: "var(--header-secondary)", marginBottom: "6px" }}>
+                        No countryballs match these filters
                     </div>
-                    <div style={{ fontSize: "12px" }}>
-                        Hints: try removing some filters to widen the search.
+                    <div style={{ fontSize: "13px" }}>
+                        Try removing some filters or searching with a different term.
                     </div>
                 </div>
             ) : (
@@ -292,12 +344,19 @@ export function BallIdentifier() {
                                 flexDirection: "column",
                                 alignItems: "center",
                                 gap: "4px",
-                                padding: "10px 8px",
+                                padding: "12px 8px",
                                 borderRadius: "8px",
                                 background: "var(--background-secondary)",
                                 border: "1px solid var(--background-modifier-accent)",
                                 cursor: "pointer",
-                                textAlign: "center"
+                                textAlign: "center",
+                                transition: "border-color 0.15s ease"
+                            }}
+                            onMouseEnter={e => {
+                                e.currentTarget.style.borderColor = "var(--brand-experiment, #5865f2)";
+                            }}
+                            onMouseLeave={e => {
+                                e.currentTarget.style.borderColor = "var(--background-modifier-accent)";
                             }}
                         >
                             <div style={{ height: "112px", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -314,7 +373,7 @@ export function BallIdentifier() {
                                     Artwork: {ball.artist}
                                 </div>
                             )}
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: "3px", justifyContent: "center", marginTop: "2px" }}>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", justifyContent: "center", marginTop: "4px" }}>
                                 {ball.colours?.map(c => (
                                     <span
                                         key={c}
@@ -330,8 +389,8 @@ export function BallIdentifier() {
                                     />
                                 ))}
                                 {ball.symbols?.map(s => (
-                                    <span key={s} title={s} style={{ fontSize: "12px", color: "var(--text-muted)" }}>
-                                        {SYMBOL_GLYPHS[s] ?? ""}
+                                    <span key={s} title={s} style={{ fontSize: "12px", color: "var(--text-muted)", display: "inline-flex", alignItems: "center" }}>
+                                        {SYMBOL_GLYPH_NODES[s] ?? ""}
                                     </span>
                                 ))}
                             </div>
@@ -349,21 +408,31 @@ export function BallIdentifier() {
 
 function FilterChip({ label, glyph, dotHex, active, onClick }: {
     label: string;
-    glyph?: string;
+    glyph?: React.ReactNode;
     dotHex?: string;
     active: boolean;
     onClick: () => void;
 }) {
     return (
         <button
-            className="vc-btn-base vc-btn-small vc-settings-theme-links-reset"
             onClick={onClick}
             style={{
-                opacity: active ? 1 : 0.5,
-                fontWeight: active ? 700 : 400,
+                background: active
+                    ? "var(--brand-experiment, #5865f2)"
+                    : "var(--background-secondary-alt, var(--background-tertiary))",
+                color: active ? "#ffffff" : "var(--text-normal)",
+                border: active
+                    ? "1px solid var(--brand-experiment, #5865f2)"
+                    : "1px solid var(--background-modifier-accent)",
+                borderRadius: "16px",
+                padding: "5px 12px",
+                fontSize: "12px",
+                fontWeight: active ? 600 : 500,
+                cursor: "pointer",
                 display: "inline-flex",
                 alignItems: "center",
-                gap: "6px"
+                gap: "6px",
+                transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease"
             }}
         >
             {dotHex && (
@@ -376,8 +445,8 @@ function FilterChip({ label, glyph, dotHex, active, onClick }: {
                     display: "inline-block"
                 }} />
             )}
-            {glyph && <span>{glyph}</span>}
-            {label}
+            {glyph && <span style={{ display: "inline-flex", alignItems: "center" }}>{glyph}</span>}
+            <span>{label}</span>
         </button>
     );
 }
