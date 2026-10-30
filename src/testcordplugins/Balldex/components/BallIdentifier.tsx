@@ -6,8 +6,9 @@
 
 import * as DataStore from "@api/DataStore";
 import { Button } from "@components/Button";
+import { Switch } from "@components/Switch";
 import { copyWithToast } from "@utils/discord";
-import { React, Select, Switch, TextInput, useEffect, useMemo, useState } from "@webpack/common";
+import { React, Select, TextInput, useEffect, useMemo, useState } from "@webpack/common";
 
 import { type BallEntry, BALLS_DATA } from "../ballsData";
 
@@ -285,25 +286,27 @@ export function BallIdentifier() {
                         onChange={setSearch}
                     />
                 </div>
-                <div style={{
-                    display: "flex",
+                <label style={{
+                    display: "inline-flex",
                     alignItems: "center",
-                    gap: "8px",
+                    gap: "10px",
                     background: "var(--background-secondary)",
                     padding: "0 12px",
                     borderRadius: "4px",
                     border: "1px solid var(--background-modifier-accent)",
                     height: "40px",
-                    boxSizing: "border-box"
+                    boxSizing: "border-box",
+                    cursor: "pointer",
+                    userSelect: "none"
                 }}>
-                    {React.createElement(Switch as any, {
-                        value: prefs.wave8Only,
-                        onChange: (v: boolean) => setPrefs(p => ({ ...p, wave8Only: v }))
-                    })}
-                    <span style={{ fontSize: "13px", color: "var(--text-normal)", whiteSpace: "nowrap", userSelect: "none" }}>
+                    <Switch
+                        checked={prefs.wave8Only}
+                        onChange={v => setPrefs(p => ({ ...p, wave8Only: v }))}
+                    />
+                    <span style={{ fontSize: "13px", color: "var(--text-normal)", whiteSpace: "nowrap" }}>
                         Wave 8 only
                     </span>
-                </div>
+                </label>
                 <div style={{ width: "190px" }}>
                     <Select
                         options={[
