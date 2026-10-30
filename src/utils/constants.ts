@@ -1531,8 +1531,7 @@ export const TestcordDevs = /* #__PURE__*/ Object.freeze({
     },
     soriita: {
         name: "soriita",
-        id: 1544366048889798709n,
-        github: "Mixiruri"
+        id: 1544366048889798709n
     },
     vampireslover: {
         name: "vampireslover",
@@ -1558,8 +1557,7 @@ export const TestcordDevs = /* #__PURE__*/ Object.freeze({
     },
     nnenaza: {
         name: "soriita",
-        id: 1544366048889798709n,
-        github: "Mixiruri"
+        id: 1544366048889798709n
     },
     neoarz: {
         name: "neoarz",
@@ -1591,8 +1589,7 @@ export const TestcordDevs = /* #__PURE__*/ Object.freeze({
     },
     mixi: {
         name: "soriita",
-        id: 1544366048889798709n,
-        github: "Mixiruri"
+        id: 1544366048889798709n
     },
     Leon135: {
         name: "Leon135",

@@ -2,7 +2,6 @@
 
 [![Release](https://img.shields.io/gitea/v/release/Testcord/TestCord?gitea_url=https%3A%2F%2Fcodeberg.org&label=Latest+Release&color=blue)](https://codeberg.org/Testcord/TestCord/releases)
 [![Discord](https://img.shields.io/discord/1434211283317690502?color=5865F2&label=Discord&logo=discord&logoColor=white)](https://discord.gg/EMDpkV57gW)
-[![CO-Owner](https://img.shields.io/badge/Owner-Mixiruri-ff69b4?logo=codeberg&logoColor=white)](https://codeberg.org/Mixiruri)
 [![Owner](https://img.shields.io/badge/Owner-x2b1-red?logo=codeberg&logoColor=white)](https://codeberg.org/x2b1)
 [![CO-Owner](https://img.shields.io/badge/Owner-dxrx99-orange?logo=codeberg&logoColor=white)](https://codeberg.org/dxrx99)
 

@@ -129,14 +129,6 @@ export default definePlugin({
                     Works seamlessly with <b style={{ color: "var(--header-primary, #fff)" }}>GifTransfer</b> —
                     import hundreds of GIFs without hitting Discord's limit.
                 </p>
-                <Link href="https://github.com/Mixiruri" style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                    <img
-                        src="https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png"
-                        alt="GitHub"
-                        style={{ width: 20, height: 20, borderRadius: "50%", verticalAlign: "middle" }}
-                    />
-                    <span>Mixiruri on GitHub</span>
-                </Link>
             </div>
         );
     },

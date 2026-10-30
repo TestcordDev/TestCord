@@ -287,24 +287,6 @@ function AboutComponent() {
             <p style={{ color: "var(--header-primary)", fontWeight: 500, marginBottom: "12px" }}>
                 Automatically blocks users based on the language they type using keyword detection.
             </p>
-            <div
-                style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "8px",
-                    cursor: "pointer",
-                    color: "var(--text-link)",
-                    fontWeight: 600,
-                }}
-                onClick={() => window.open("https://github.com/Mixiruri", "_blank")}
-            >
-                <img
-                    src="https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png"
-                    alt="GitHub"
-                    style={{ width: 20, height: 20, borderRadius: "50%" }}
-                />
-                Mixiruri on GitHub
-            </div>
         </div>
     );
 }

@@ -23,10 +23,6 @@ export const TestcordAdmins = Object.freeze({
         name: "nnenaza",
         id: 1485706082080002140n
     },
-    mixiruri: {
-        name: "mixiruri",
-        id: 1544366048889798709n
-    },
     xxx: {
         name: "xxx",
         id: 1491847142367822026n
@@ -63,10 +59,6 @@ export const TestcordOwners = Object.freeze({
         name: "nnenaza",
         id: 1485706082080002140n
     },
-    mixiruri: {
-        name: "mixiruri",
-        id: 1544366048889798709n
-    },
     xxx: {
         name: "xxx", // vro gota banned fr
         id: 1491847142367822026n
@@ -101,10 +93,6 @@ export const TestcordDevelopers = Object.freeze({
     nnenaza: {
         name: "nnenaza",
         id: 1485706082080002140n
-    },
-    mixiruri: {
-        name: "mixiruri",
-        id: 1544366048889798709n
     },
     xxx: {
         name: "xxx",
