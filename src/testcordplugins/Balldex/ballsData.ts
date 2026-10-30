@@ -4,35 +4,15 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/**
- * Ballsdex ball catalog.
- *
- * "hash" is a 128-bit perceptual hash (dHash) of the ball artwork, computed
- * from the artwork PNGs served by ballsdexutilities.app:
- * alpha flattened onto white, downsampled to a 9x9 grid of block-mean
- * luminance values, then compared horizontally and vertically (64 + 64 bits).
- * The runtime identifier uses the exact same procedure on freshly decoded
- * spawn images, so matched images land close to 0 distance.
- *
- * Metadata (colours/symbols/wave/artist) is sourced from the
- * Ballsdex Utilities ball database for the manual identifier filters.
- * Rarity values follow the Ballsdex Wiki rarity list (999 = n/a / event).
- * Artwork is not affiliated with the BallsDex Team.
- */
+// hash = 128-bit block-mean hash of the artwork (wave 999 rarity = n/a); keep in sync with the identifier
 export interface BallEntry {
     name: string;
-    /** 128-bit perceptual hash, hex (32 chars) */
     hash: string;
     rarity: number;
-    /** Art wave the ball belongs to (0 = original, 7/8 = newer waves) */
     wave: number;
-    /** Filename (without extension) used for artwork URLs on ballsdexutilities.app */
     filename: string;
-    /** Dominant colours of the artwork */
     colours: string[];
-    /** Symbols and geometric features of the artwork */
     symbols: string[];
-    /** Artwork artist credit */
     artist: string;
 }
 

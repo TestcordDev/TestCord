@@ -5,7 +5,6 @@
  */
 
 import * as DataStore from "@api/DataStore";
-import { wrapTab } from "@components/settings";
 import { copyWithToast } from "@utils/discord";
 import { React, Select, Switch, TextInput, useEffect, useMemo, useState } from "@webpack/common";
 
@@ -88,7 +87,7 @@ function loadDefaultPrefs(): Prefs {
     return { wave8Only: false, sort: "rarity" };
 }
 
-function BallIdentifier() {
+export function BallIdentifier() {
     const [prefs, setPrefs] = useState<Prefs>(loadDefaultPrefs);
     const [prefsLoaded, setPrefsLoaded] = useState(false);
     const [activeColours, setActiveColours] = useState<Set<string>>(new Set());
@@ -383,4 +382,4 @@ function FilterChip({ label, glyph, dotHex, active, onClick }: {
     );
 }
 
-export default wrapTab(BallIdentifier, "Ballsdex Identifier");
+export default BallIdentifier;

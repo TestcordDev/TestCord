@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { SettingsTab, wrapTab } from "@components/settings";
 import { ChannelStore, NavigationRouter, React, Select, TextInput, useEffect, useMemo, useState } from "@webpack/common";
 
 import { type CatchLog,clearCatches, getCatches, loadCatches, subscribe } from "../store";
@@ -18,7 +17,7 @@ const filterOptions = [
     { label: "Special Only", value: "special" }
 ];
 
-function CatchesTab() {
+export function CatchesTab() {
     const [catches, setCatches] = useState<CatchLog[]>(getCatches());
     const [filterType, setFilterType] = useState<FilterType>("all");
     const [searchQuery, setSearchQuery] = useState("");
@@ -68,7 +67,7 @@ function CatchesTab() {
     }, [catches, filterType, searchQuery]);
 
     return (
-        <SettingsTab>
+        <div>
             <div style={{
                 display: "grid",
                 gridTemplateColumns: "repeat(4, 1fr)",
@@ -305,8 +304,8 @@ function CatchesTab() {
                     ))}
                 </div>
             )}
-        </SettingsTab>
+        </div>
     );
 }
 
-export default wrapTab(CatchesTab, "Ballsdex Catches");
+export default CatchesTab;

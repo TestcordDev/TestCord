@@ -38,8 +38,7 @@ import { addCatch, loadCatches } from "./store";
 const logger = new Logger("Balldex");
 const Native = VencordNative.pluginHelpers.Balldex as PluginNative<typeof import("./native")> | undefined;
 
-const SETTINGS_KEY = "balldex_snipes";
-const IDENTIFIER_KEY = "balldex_identifier";
+const SETTINGS_KEY = "balldex";
 const BALLSDEX_BOT_ID = "999736048596816014";
 
 const KNOWN_DEX_BOT_IDS = new Set([
@@ -328,18 +327,12 @@ interface CatchFailInfo {
 type CatchResult = CatchSuccessInfo | CatchFailInfo;
 
 const CATCH_SUCCESS_PATTERNS = [
-    // "<@id> You caught **Ball**!" (default BallsDex wording, plus claimed variants)
     /(?:<@!?(\d{15,25})>?,?\s*)?(?:[Yy]ou\s+caught|caught|claimed)\s+(?:the\s+|a\s+|an\s+)?\*\*(.+?)\*\*!?/i,
-    // "<@id> **Ball** has joined your collection" style
     /(?:<@!?(\d{15,25})>?,?\s*)?\*\*(.+?)\*\*\s+(?:has joined|joined|was added to|has been added to)\s+(?:your|the)\s+collection/i,
-    // "**Ball** has been caught by <@id>" style
     /\*\*(.+?)\*\*\s+(?:has been|was|got)\s+caught by\s*<@!?(\d{15,25})>/i
 ];
 
 function resolveLocalCatchUserId(message: Message): string | undefined {
-    // Only attribute mention-less catch results to the local user when we
-    // recently auto-submitted a catch in that channel (otherwise the message
-    // could belong to someone else with mentions stripped).
     if (awaitingCatchModal?.channelId === message.channel_id) {
         return UserStore.getCurrentUser()?.id;
     }
@@ -357,7 +350,6 @@ function parseBalldexCatchResult(message: Message): CatchResult | null {
     }
 
     for (const text of texts) {
-        // ---- failure (Sorry/Wrong name/too slow/already caught) ----
         const firstMention = text.match(/<@!?(\d{15,25})>/);
         if (firstMention) {
             const tail = text
@@ -368,8 +360,6 @@ function parseBalldexCatchResult(message: Message): CatchResult | null {
             const failTest = /^(?:,\s*)?(?:Sorry,|Wrong\s+name!?|Wrong\s+answer!?|You were too slow!?)/.test(tail)
                 || /already\s+been\s+caught|was\s+caught\s+already|was\s+already\s+caught|I\s+was\s+already\s+caught/i.test(tail);
             if (failTest) {
-                // keep a readable reason, e.g. "Sorry, this countryball was caught already!"
-                // (excluding any trailing stats like `(#{ABCDEF, +0%/-20%})`)
                 const reason = tail
                     .split(/[(`]/)[0]
                     .replace(/^[,\s]+/, "")
@@ -382,7 +372,6 @@ function parseBalldexCatchResult(message: Message): CatchResult | null {
             }
         }
 
-        // ---- success ----
         for (let p = 0; p < CATCH_SUCCESS_PATTERNS.length; p++) {
             const match = text.match(CATCH_SUCCESS_PATTERNS[p]);
             if (!match) continue;
@@ -394,7 +383,7 @@ function parseBalldexCatchResult(message: Message): CatchResult | null {
             let userId = caughtByStyle ? match[2] : (match[1] && /^\d+$/.test(match[1]) ? match[1] : undefined);
             userId ??= text.match(/<@!?(\d{15,25})>/)?.[1];
             userId ??= resolveLocalCatchUserId(message);
-            if (!userId) continue; // unattributable result — don't log it
+            if (!userId) continue;
 
             const statsMatch = text.match(/#?[0-9A-F]+,\s*([+-]?\d+)%\/([+-]?\d+)%/i);
             const cardStats = statsMatch
@@ -489,8 +478,7 @@ async function fetchAndDecodeImage(imageUrl: string): Promise<ImageData | null> 
     const height = source instanceof ImageBitmap ? source.height : source.naturalHeight;
     if (!width || !height) return null;
 
-    // Decode at (bounded) natural size: the block-mean grid must be computed
-    // from the same pixels the reference hashes were computed from.
+    // decode at natural size so the block means match the reference hashes
     const scale = Math.min(1, 512 / Math.max(width, height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(width * scale));
@@ -501,11 +489,7 @@ async function fetchAndDecodeImage(imageUrl: string): Promise<ImageData | null> 
     return ctx.getImageData(0, 0, canvas.width, canvas.height);
 }
 
-/**
- * 128-bit perceptual hash: 9x9 grid of block-mean luminance (alpha flattened
- * onto white), compared horizontally and vertically (64 + 64 bits).
- * MUST stay in sync with the reference hashes in ballsData.ts.
- */
+/** 128-bit block-mean hash; must stay in sync with ballsData.ts */
 function computeBallHashFromImageData(imgData: ImageData): string {
     const { width, height, data } = imgData;
     const grid: number[][] = [];
@@ -1192,16 +1176,8 @@ export default definePlugin({
         if (!SettingsPlugin.customEntries.some(e => e.key === SETTINGS_KEY)) {
             SettingsPlugin.customEntries.push({
                 key: SETTINGS_KEY,
-                title: "Ballsdex Catches",
-                Component: require("./components/CatchesTab").default,
-                Icon: BalldexIcon
-            });
-        }
-        if (!SettingsPlugin.customEntries.some(e => e.key === IDENTIFIER_KEY)) {
-            SettingsPlugin.customEntries.push({
-                key: IDENTIFIER_KEY,
-                title: "Ballsdex Identifier",
-                Component: require("./components/BallIdentifier").default,
+                title: "Ballsdex",
+                Component: require("./components/BalldexPanel").default,
                 Icon: BalldexIcon
             });
         }
@@ -1218,8 +1194,7 @@ export default definePlugin({
         clearAwaitingModal();
         stopModalObserver();
         document.removeEventListener("click", onDocumentClick, true);
-        removeFromArray(SettingsPlugin.customEntries, e => e.key === SETTINGS_KEY);
-        removeFromArray(SettingsPlugin.customEntries, e => e.key === IDENTIFIER_KEY);
+        removeFromArray(SettingsPlugin.customEntries, e => e.key === SETTINGS_KEY || e.key === "balldex_snipes" || e.key === "balldex_identifier");
         blockedChannelToasts.clear();
     },
 
