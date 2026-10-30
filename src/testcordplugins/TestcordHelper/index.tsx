@@ -22,15 +22,17 @@ import { PluginCard } from "@components/settings/tabs/plugins/PluginCard";
 import { TooltipContainer } from "@components/TooltipContainer";
 import { getRepoSourceUrl } from "@shared/repo";
 import { gitHashShort } from "@shared/vencordUserAgent";
+import { TESTCORD_GUILD_ID } from "@utils/constants";
 import { fetchUserProfile, openUserProfile } from "@utils/discord";
 import { Logger } from "@utils/Logger";
-import { sleep, tryOrElse, isTestcordOG } from "@utils/misc";
+import { isTestcordOG,sleep, tryOrElse } from "@utils/misc";
+import { storeJoinTimestamp } from "@utils/ogBadge";
 import { isTestcordModified } from "@utils/testcordIcons";
 import { makeCodeblock, ZWSP } from "@utils/text";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { Message, User } from "@vencord/discord-types";
 import { wreq } from "@webpack";
-import { Avatar, Button, ChannelStore, ColorPicker, Constants, FluxDispatcher, MessageActions, RestAPI, SelectedChannelStore, showToast, TextInput, Toasts, Tooltip, useEffect, useMemo, UserProfileStore, UserStore, useStateFromStores } from "@webpack/common";
+import { Avatar, Button, ChannelStore, ColorPicker, Constants, FluxDispatcher, GuildMemberStore, GuildStore, MessageActions, RestAPI, SelectedChannelStore, showToast, TextInput, Toasts, Tooltip, useEffect, useMemo, UserProfileStore, UserStore, useStateFromStores } from "@webpack/common";
 import { patches as allPatches, patchTimings } from "@webpack/patcher";
 import { JSX } from "react";
 
@@ -692,6 +694,18 @@ export const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Show the OG icon next to the username in chat for users who joined before 2027.",
         default: true,
+        onChange(value) {
+            if (value) {
+                addMessageDecoration("og-icon", ({ message }: { message: any; }) => {
+                    const userId = message?.author?.id;
+                    if (!userId) return null;
+                    if (!isTestcordOG(userId)) return null;
+                    return <span className="og-icon" title="OG (joined before 2027)">⚔️</span>;
+                });
+            } else {
+                removeMessageDecoration("og-icon");
+            }
+        },
     },
     CarefulNetwork: {
         type: OptionType.BOOLEAN,
@@ -1968,6 +1982,19 @@ export default definePlugin({
             }
         },
     ],
+    flux: {
+        GUILD_MEMBER_ADD(event: { member?: { guildId?: string; userId?: string; joinedAt?: string } | null; user?: { id?: string }; userId?: string; guildId?: string; }) {
+            const member = event?.member;
+            const guildId = event?.guildId ?? member?.guildId;
+            const userId = event?.user?.id ?? event?.userId ?? member?.userId;
+            const joinedAt = member?.joinedAt;
+            if (!guildId || !userId || !joinedAt) return;
+            // Only track Testcord guild joins so the badge is based on the
+            // stored Testcord join timestamp.
+            if (guildId !== TESTCORD_GUILD_ID) return;
+            storeJoinTimestamp(userId, Date.parse(joinedAt));
+        },
+    },
     dependencies: ["MessageAccessoriesAPI", "MessageEventsAPI"],
 
     commands: [{
@@ -2054,6 +2081,21 @@ export default definePlugin({
         }
     },
 
+    /** Backfill stored join timestamps for all current members of the Testcord guild. */
+    backfillJoinTimestamps() {
+        if (!TESTCORD_GUILD_ID) return;
+        const guilds = GuildStore.getGuilds?.();
+        if (!guilds) return;
+        const members = GuildMemberStore.getMembers(TESTCORD_GUILD_ID);
+        if (!members) return;
+        for (const member of Object.values(members)) {
+            const userId = member?.userId;
+            const joinedAt = member?.joinedAt;
+            if (!userId || !joinedAt) continue;
+            storeJoinTimestamp(userId, Date.parse(joinedAt));
+        }
+    },
+
     start() {
         liveFixDesired = settings.store.liveFix;
         if (settings.store.fixDiscordCssExperimental) installFixDiscordCssExperimental();
@@ -2065,6 +2107,7 @@ export default definePlugin({
         if (settings.store.debugMode) settings.store.debugMode = false;
         this.syncPronounsBadge();
         this.syncOGIcon();
+        this.backfillJoinTimestamps();
         if (settings.store.orchestrator || settings.store.messageCoalesce) {
             const p = Plugins.OrchestratorAPI;
             if (p && !p.started) {
@@ -2152,5 +2195,6 @@ export default definePlugin({
             SettingsStore.removeChangeListener("plugins.TestcordHelper.pronounsBadge", this.pronounsBadgeListener);
             this.pronounsBadgeListener = null;
         }
+        removeMessageDecoration("og-icon");
     }
 });

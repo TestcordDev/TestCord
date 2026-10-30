@@ -1,12 +1,13 @@
-/* * Testcord OG badge / user join-timestamp utilities. * * Tracks when users joined (stored join timestamp) and exposes helpers to * determine whether a user qualifies for the OG badge (joined before 2027). * The badge is based on the stored join timestamp, not the current date. */
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 
 import { localStorage } from "./localStorage";
 
 /** Key used to persist per-user join timestamps in localStorage. */
 export const OG_JOIN_TIMESTAMPS_KEY = "tc_user_join_timestamps";
-
-/** Users who joined before 2027-01-01 qualify as OG. */
-export const OG_CUTOFF = new Date("2027-01-01T00:00:00Z").getTime();
 
 function readTimestamps(): Record<string, number> {
     try {
@@ -34,12 +35,6 @@ export function storeJoinTimestamp(userId: string, joinedAt: number): void {
     } catch {
         // localStorage unavailable — ignore.
     }
-}
-
-/** Whether the user joined before 2027 (qualifies for the OG badge). */
-export function isOgUser(userId: string): boolean {
-    const joinedAt = getJoinTimestamp(userId);
-    return joinedAt != null && joinedAt < OG_CUTOFF;
 }
 
 /** Return a copy of all stored join timestamps. */

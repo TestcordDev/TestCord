@@ -21,6 +21,7 @@ import { User } from "@vencord/discord-types";
 import { ChannelStore, GuildMemberStore, IconUtils } from "@webpack/common";
 
 import { EQUICORD_GUILD_ID, EQUICORD_HELPERS, EquicordDevsById, KNOWN_ISSUES_CHANNEL_ID, KNOWN_ISSUES_CHANNEL_IDS, OG_CUTOFF, SUPPORT_CHANNEL_ID, SUPPORT_CHANNEL_IDS, TESTCORD_GUILD_ID, TestcordDevsById, VencordDevsById } from "./constants";
+import { getJoinTimestamp } from "./ogBadge";
 import { TestcordAdminsById, TestcordArtistsById } from "./testcordAdmins";
 
 /**
@@ -180,10 +181,9 @@ export const pluralize = pluralise;
  * Based on stored join timestamp, not current date.
  */
 export function isTestcordOG(userId: string): boolean {
-    const member = userId ? GuildMemberStore.getMember(TESTCORD_GUILD_ID, userId) : undefined;
-    const joinedAt = member?.joinedAt;
-    if (!joinedAt) return false;
-    return Date.parse(joinedAt) < OG_CUTOFF;
+    if (!userId) return false;
+    const joinedAt = getJoinTimestamp(userId);
+    return joinedAt != null && joinedAt < OG_CUTOFF;
 }
 
 export { loadLazyChunks };
