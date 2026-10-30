@@ -64,11 +64,11 @@ export default definePlugin({
             find: ".SECONDS_30,label:",
             replacement: [
                 {
-                    match: /\[\{.{0,25}\i.\i.SECONDS_30.{0,500}\}\]/,
+                    match: /\[\{.{0,25}\i.\i.SECONDS_30.{0,500}?\}\]/,
                     replace: " $self.patchTimeslots($&)"
                 },
                 {
-                    match: /\[\{.{0,25}\i.\i.FPS_15.{0,500}\}\]/,
+                    match: /\[\{.{0,25}\i.\i.(?:FPS_15|FPS_30).{0,500}?\}\]/,
                     replace: " $self.patchFramerates($&)"
                 }
             ]

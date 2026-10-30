@@ -26,6 +26,17 @@ body.tc-backpack-collapsed .vc-chatbar-button:not(:has(.tc-backpack-marker)) {
     text-align: center;
 }
 
+.tc-backpack-button-wrapper {
+    display: inline-flex !important;
+    align-items: center;
+}
+
+.tc-backpack-toolbar-wrapper,
+.tc-backpack-titlebar-wrapper {
+    display: inline-flex !important;
+    align-items: center;
+}
+
 .tc-backpack-popout {
     background: var(--background-surface-highest, var(--background-floating, var(--background-secondary, #2b2d31))) !important;
     background-color: var(--background-surface-highest, var(--background-floating, var(--background-secondary, #2b2d31))) !important;
@@ -130,13 +141,93 @@ body.tc-backpack-collapsed .vc-chatbar-button:not(:has(.tc-backpack-marker)) {
     margin: 0 0 6px 0;
 }
 
+.tc-backpack-popout-body {
+    max-height: 320px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thin-thumb, rgba(255, 255, 255, 0.2)) transparent;
+}
+
+.tc-backpack-popout-body::-webkit-scrollbar {
+    width: 4px;
+}
+
+.tc-backpack-popout-body::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.tc-backpack-popout-body::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thin-thumb, rgba(255, 255, 255, 0.2));
+    border-radius: 2px;
+}
+
+.tc-backpack-popout-body::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+}
+
+.tc-backpack-modal-title {
+    font-size: 18px;
+    font-weight: 700;
+    margin: 0;
+    color: var(--header-primary, var(--text-normal, #f2f3f5)) !important;
+}
+
+.tc-backpack-modal-close {
+    color: var(--interactive-normal, #b5bac1);
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px;
+    border-radius: 4px;
+    transition: color 0.15s, background-color 0.15s;
+}
+
+.tc-backpack-modal-close:hover {
+    color: var(--interactive-hover, #ffffff);
+    background: var(--background-modifier-hover, rgba(255, 255, 255, 0.07));
+}
+
 .tc-backpack-reorder-list {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    max-height: 380px;
+    max-height: 420px;
+    min-width: 380px;
     overflow-y: auto;
-    padding-right: 4px;
+    overflow-x: hidden;
+    padding: 2px 6px 2px 0;
+    box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thin-thumb, rgba(255, 255, 255, 0.2)) transparent;
+}
+
+.tc-backpack-reorder-list::-webkit-scrollbar {
+    width: 6px;
+}
+
+.tc-backpack-reorder-list::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.tc-backpack-reorder-list::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thin-thumb, rgba(255, 255, 255, 0.2));
+    border-radius: 3px;
+}
+
+.tc-backpack-reorder-list::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thin-thumb-hover, rgba(255, 255, 255, 0.35));
+}
+
+.tc-backpack-reorder-list::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
 }
 
 .tc-backpack-reorder-row {
@@ -146,12 +237,37 @@ body.tc-backpack-collapsed .vc-chatbar-button:not(:has(.tc-backpack-marker)) {
     padding: 6px 10px;
     background: var(--background-secondary-alt, #1e1f22);
     border-radius: 6px;
+    color: var(--text-normal, #dbdee1);
 }
 
 .tc-backpack-reorder-info {
     display: flex;
     align-items: center;
     gap: 8px;
+    color: var(--interactive-normal, #b5bac1);
+}
+
+.tc-backpack-reorder-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--interactive-normal, #b5bac1) !important;
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+}
+
+.tc-backpack-reorder-icon svg {
+    color: var(--interactive-normal, #b5bac1) !important;
+    fill: currentColor !important;
+}
+
+.tc-backpack-reorder-row:hover .tc-backpack-reorder-icon {
+    color: var(--interactive-hover, #ffffff) !important;
+}
+
+.tc-backpack-reorder-row:hover .tc-backpack-reorder-icon svg {
+    color: var(--interactive-hover, #ffffff) !important;
 }
 
 .tc-backpack-reorder-index {
