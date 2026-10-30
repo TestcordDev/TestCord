@@ -18,6 +18,7 @@
 
 import "./styles.css";
 
+import { isPluginEnabled } from "@api/PluginManager";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Devs, EquicordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
@@ -51,6 +52,7 @@ export default definePlugin({
     patches: [
         {
             find: "#{intl::USER_PROFILE_ACCOUNT_POPOUT_BUTTON_A11Y_LABEL}",
+            predicate: () => !isPluginEnabled("PanelLayout"),
             replacement: {
                 // react.jsx)(AccountPanel, { ..., showTaglessAccountPanel: blah })
                 match: /(?<=\i\.jsxs?\)\()(\i),{(?=[^}]*?userTag:\i,occluded:)/,
@@ -60,6 +62,7 @@ export default definePlugin({
         },
         {
             find: ".PLAYER_DEVICES",
+            predicate: () => !isPluginEnabled("PanelLayout"),
             replacement: [{
                 // Adds POST and a Marker to the SpotifyAPI (so we can easily find it)
                 match: /get:(\i)\.bind\(null,(\i\.\i)\.get\)/,
@@ -74,6 +77,7 @@ export default definePlugin({
         },
         {
             find: 'repeat:"off"!==',
+            predicate: () => !isPluginEnabled("PanelLayout"),
             replacement: [
                 {
                     // Discord doesn't give you shuffle state and the repeat kind, only a boolean
@@ -114,11 +118,13 @@ export default definePlugin({
     },
 
     async start() {
+        if (isPluginEnabled("PanelLayout")) return;
         await migrateOldLyrics();
         toggleHoverControls(settings.store.hoverControls);
     },
 
     stop() {
+        if (isPluginEnabled("PanelLayout")) return;
         stopTidalLrcStore();
         stopTidalStore();
     },
