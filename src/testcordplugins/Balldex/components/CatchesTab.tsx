@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { SettingsTab, wrapTab } from "@components/settings";
+import { Button } from "@components/Button";
 import { ChannelStore, NavigationRouter, React, Select, TextInput, useEffect, useMemo, useState } from "@webpack/common";
 
 import { type CatchLog,clearCatches, getCatches, loadCatches, subscribe } from "../store";
@@ -18,7 +18,7 @@ const filterOptions = [
     { label: "Special Only", value: "special" }
 ];
 
-function CatchesTab() {
+export function CatchesTab() {
     const [catches, setCatches] = useState<CatchLog[]>(getCatches());
     const [filterType, setFilterType] = useState<FilterType>("all");
     const [searchQuery, setSearchQuery] = useState("");
@@ -68,7 +68,7 @@ function CatchesTab() {
     }, [catches, filterType, searchQuery]);
 
     return (
-        <SettingsTab>
+        <div>
             <div style={{
                 display: "grid",
                 gridTemplateColumns: "repeat(4, 1fr)",
@@ -79,12 +79,12 @@ function CatchesTab() {
                     background: "var(--background-secondary)",
                     borderRadius: "8px",
                     padding: "14px 16px",
-                    border: "1px solid var(--background-modifier-accent)"
+                    border: "1px solid rgba(52, 211, 153, 0.4)"
                 }}>
-                    <div style={{ fontSize: "12px", color: "var(--text-muted)", textTransform: "uppercase", fontWeight: 700, letterSpacing: "0.5px" }}>
+                    <div style={{ fontSize: "12px", color: "#34d399", textTransform: "uppercase", fontWeight: 700, letterSpacing: "0.5px" }}>
                         Total Sniped
                     </div>
-                    <div style={{ fontSize: "24px", fontWeight: 700, color: "var(--header-primary)", marginTop: "4px" }}>
+                    <div style={{ fontSize: "24px", fontWeight: 700, color: "#34d399", marginTop: "4px" }}>
                         {stats.total}
                     </div>
                 </div>
@@ -149,8 +149,10 @@ function CatchesTab() {
                         placeholder="Type Filter"
                     />
                 </div>
-                <button
-                    className="vc-btn-base vc-btn-small vc-settings-theme-links-reset"
+                <Button
+                    size="small"
+                    variant="dangerSecondary"
+                    disabled={catches.length === 0}
                     style={{ marginLeft: "auto" }}
                     onClick={() => {
                         if (confirm("Clear all sniped countryball history?")) {
@@ -159,7 +161,7 @@ function CatchesTab() {
                     }}
                 >
                     Clear History
-                </button>
+                </Button>
             </div>
 
             {filtered.length === 0 ? (
@@ -305,8 +307,8 @@ function CatchesTab() {
                     ))}
                 </div>
             )}
-        </SettingsTab>
+        </div>
     );
 }
 
-export default wrapTab(CatchesTab, "Ballsdex Catches");
+export default CatchesTab;

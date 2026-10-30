@@ -53,7 +53,6 @@ function paethPredictor(a: number, b: number, c: number): number {
 interface DecodedPNG {
     width: number;
     height: number;
-    /** RGBA */
     pixels: Buffer;
 }
 
@@ -163,11 +162,7 @@ function decodePNG(buffer: Buffer): DecodedPNG {
     return { width, height, pixels };
 }
 
-/**
- * 128-bit perceptual hash: 9x9 grid of block-mean luminance (alpha flattened
- * onto white), compared horizontally and vertically (64 + 64 bits).
- * MUST stay in sync with the reference hashes in ballsData.ts.
- */
+/** 128-bit block-mean hash; must stay in sync with ballsData.ts */
 function computeBallHash({ width, height, pixels }: DecodedPNG): string {
     const grid: number[][] = [];
 
