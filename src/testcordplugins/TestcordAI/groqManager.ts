@@ -5,21 +5,18 @@
  */
 
 /**
- * groqManager.ts — Shared API key + fetch manager
+ * groqManager.ts — Shared Groq API key + fetch manager
  *
  * Features:
- * - Reidverse AI: auto-register to get a free API key (stored in DataStore)
  * - groqFetch: native IPC fetch (bypasses CORS in Electron), falls back to fetch
- * - reidverseChat: OpenAI-compatible chat completions via Reidverse AI
- * - Legacy Groq key storage (kept for voiceDictation Whisper transcription)
+ * - groqChat: real Groq API chat completions (requires user API key)
+ * - Legacy Groq key storage (shared with voiceDictation Whisper transcription)
  */
 
 import { DataStore } from "@api/index";
 import { sleep } from "@utils/misc";
 
 import type { NativeGroqResponse } from "./native";
-
-const REIDVERSE_BASE = "https://reidverse-ai.up.railway.app";
 
 // ── Native IPC fetch (bypasses CORS in Electron) ─────────────────────────────
 
@@ -50,44 +47,25 @@ export async function groqFetch(url: string, method: string, headers: Record<str
     return fetch(url, { method, headers, body });
 }
 
-// ── DataStore Keys ─────────────────────────────────────────────────────────────
+// ── DataStore Keys ───────────────────────────────────────────────────────────
 
-const DS_REIDVERSE_KEY = "reidverse-ai-api-key";
 const DS_GROQ_KEY = "groq-shared-api-key";
 
-// ── Reidverse AI key management ───────────────────────────────────────────────
+// ── Lightweight queue ────────────────────────────────────────────────────────
 
-let _reidverseKeyPromise: Promise<string> | null = null;
+let queue = Promise.resolve();
+const MIN_DELAY_MS = 100;
 
-export async function getReidverseKey(): Promise<string> {
-    const key = await DataStore.get(DS_REIDVERSE_KEY) as string | null;
-    if (key?.trim()) return key.trim();
-    return registerReidverse();
+function enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const result = queue.then(() => fn());
+    queue = result.then(
+        () => sleep(MIN_DELAY_MS),
+        () => sleep(MIN_DELAY_MS),
+    );
+    return result;
 }
 
-async function registerReidverse(): Promise<string> {
-    if (_reidverseKeyPromise) return _reidverseKeyPromise;
-    _reidverseKeyPromise = _doRegister();
-    try {
-        return await _reidverseKeyPromise;
-    } finally {
-        _reidverseKeyPromise = null;
-    }
-}
-
-async function _doRegister(): Promise<string> {
-    const res = await groqFetch(`${REIDVERSE_BASE}/register`, "POST", {
-        "Content-Type": "application/json",
-    });
-    if (!res.ok) throw new Error(`Reidverse register failed: ${res.status}`);
-    const data = await res.json();
-    const key = data?.key;
-    if (typeof key !== "string" || !key.trim()) throw new Error("Reidverse register returned no key");
-    await DataStore.set(DS_REIDVERSE_KEY, key.trim());
-    return key.trim();
-}
-
-// ── Legacy Groq key (kept for voiceDictation Whisper) ─────────────────────────
+// ── Groq key management ──────────────────────────────────────────────────────
 
 let _settingsFallback: (() => string) | null = null;
 export function registerSettingsFallback(fn: () => string) {
@@ -108,76 +86,7 @@ export async function setGroqKey(key: string): Promise<void> {
     await DataStore.set(DS_GROQ_KEY, key.trim());
 }
 
-// ── Lightweight queue ─────────────────────────────────────────────────────────
-
-let queue = Promise.resolve();
-const MIN_DELAY_MS = 100;
-
-function enqueue<T>(fn: () => Promise<T>): Promise<T> {
-    const result = queue.then(() => fn());
-    queue = result.then(
-        () => sleep(MIN_DELAY_MS),
-        () => sleep(MIN_DELAY_MS),
-    );
-    return result;
-}
-
-// ── Reidverse AI chat ─────────────────────────────────────────────────────────
-
-export interface ReidverseChatMessage {
-    role: "system" | "user" | "assistant";
-    content: string | any[];
-}
-
-export interface ReidverseChatOptions {
-    messages: ReidverseChatMessage[];
-    model?: string;
-    temperature?: number;
-    maxTokens?: number;
-    maxRetries?: number;
-}
-
-export async function reidverseChat(opts: ReidverseChatOptions): Promise<string> {
-    return enqueue(() => _reidverseChat(opts));
-}
-
-async function _reidverseChat(opts: ReidverseChatOptions, attempt = 0): Promise<string> {
-    const { messages, model = "sakana-fugu-ultra", temperature = 0.7, maxTokens = 1000, maxRetries = 2 } = opts;
-
-    let key = await getReidverseKey();
-
-    const res = await groqFetch(`${REIDVERSE_BASE}/v1/chat/completions`, "POST", {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-    }, JSON.stringify({
-        model,
-        temperature,
-        max_tokens: maxTokens,
-        messages,
-    }));
-
-    if (res.status === 401 && attempt < maxRetries) {
-        await DataStore.del(DS_REIDVERSE_KEY);
-        key = await registerReidverse();
-        return _reidverseChat(opts, attempt + 1);
-    }
-
-    if (res.status === 429 && attempt < maxRetries) {
-        const retryAfter = parseInt(res.headers.get("retry-after") ?? "5", 10);
-        await sleep((isNaN(retryAfter) ? 5 : retryAfter) * 1000);
-        return _reidverseChat(opts, attempt + 1);
-    }
-
-    if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        throw new Error(`Reidverse API ${res.status}: ${body.slice(0, 200)}`);
-    }
-
-    const data = await res.json();
-    return data.choices?.[0]?.message?.content?.trim() ?? "(empty response)";
-}
-
-// ── Groq chat (real Groq API, requires user API key) ──────────────────────────
+// ── Groq chat (real Groq API, requires user API key) ─────────────────────────
 
 export interface GroqChatMessage {
     role: "system" | "user" | "assistant";
@@ -195,25 +104,47 @@ export interface GroqCallOptions {
 const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
 
 export async function groqChat(opts: GroqCallOptions): Promise<string> {
-    const { messages, apiKey, model = "llama-3.3-70b-versatile", temperature = 0.7, maxTokens = 1000 } = opts;
-    const key = apiKey.trim();
-    if (!key) throw new Error("Missing Groq API key. Add one in TestcordAI settings.");
+    return enqueue(async () => {
+        const { messages, apiKey, model = "llama-3.3-70b-versatile", temperature = 0.7, maxTokens = 1000 } = opts;
+        const key = apiKey.trim();
+        if (!key) throw new Error("Missing Groq API key. Add one in TestcordAI settings.");
 
-    const res = await groqFetch(GROQ_API_URL, "POST", {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-    }, JSON.stringify({
-        model,
-        temperature,
-        max_tokens: maxTokens,
-        messages,
-    }));
+        const res = await groqFetch(GROQ_API_URL, "POST", {
+            Authorization: `Bearer ${key}`,
+            "Content-Type": "application/json",
+        }, JSON.stringify({
+            model,
+            temperature,
+            max_tokens: maxTokens,
+            messages,
+        }));
 
-    if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        throw new Error(`Groq API ${res.status}: ${body.slice(0, 200)}`);
+        if (!res.ok) {
+            const body = await res.text().catch(() => "");
+            throw new Error(`Groq API ${res.status}: ${body.slice(0, 200)}`);
+        }
+
+        const data = await res.json();
+        return data.choices?.[0]?.message?.content?.trim() ?? "(empty response)";
+    });
+}
+
+export interface ReadProviderResponseOptions {
+    res: Response;
+    onError?: (status: number, body: string) => Error;
+}
+
+/** Reads a provider response, gracefully falling back to raw text on parse failure. */
+export async function readProviderResponse(res: Response): Promise<string> {
+    const text = await res.text();
+    try {
+        const data = JSON.parse(text);
+        return data.choices?.[0]?.message?.content?.trim()
+            ?? data.response
+            ?? data.content
+            ?? data.message
+            ?? text;
+    } catch {
+        return text || "(empty response)";
     }
-
-    const data = await res.json();
-    return data.choices?.[0]?.message?.content?.trim() ?? "(empty response)";
 }

@@ -646,7 +646,7 @@ export default definePlugin({
     },
 
     async start() {
-        // Read isEnabled from Equicord Settings
+        // Read isEnabled from Testcord Settings
         try {
             const S = (Vencord as any)?.Settings?.plugins?.FakePerm;
             isEnabled = S?.enabled === true;

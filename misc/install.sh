@@ -6,10 +6,8 @@ set -euo pipefail
 INSTALLER_PATH="$HOME/.testcord"
 CODEBERG_URL="https://codeberg.org/Testcord/TestCord/releases/download/latest/Linux_Testcord_installer-rel_cli"
 CODEBERG_API="https://codeberg.org/api/v1/repos/Testcord/TestCord/releases/tags/latest"
-GITHUB_URL="https://github.com/TestcordDev/TestCord/releases/latest/download/Linux_Testcord_installer-rel_cli"
-GITHUB_API="https://api.github.com/repos/TestcordDev/TestCord/releases/tags/latest"
-DOWNLOAD_URLS=("$CODEBERG_URL" "$GITHUB_URL")
-RELEASE_APIS=("$CODEBERG_API" "$GITHUB_API")
+DOWNLOAD_URLS=("$CODEBERG_URL")
+RELEASE_APIS=("$CODEBERG_API")
 PRIVILEGE_CMDS=("sudo" "doas")
 DEBUG=false
 LOG_FILE="$(dirname "$(realpath "$0")")/testcordinstalldebug.log"

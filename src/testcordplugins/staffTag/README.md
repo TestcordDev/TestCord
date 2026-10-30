@@ -2,7 +2,7 @@
 
 StaffTag adds a crown or text badge beside server owners, administrators, and members with moderation permissions. Badges appear in voice channels, the member list, and messages. TestCord and Equicord also support a badge in profiles. Hover over a badge to see its label.
 
-This is a source plugin for [TestCord](https://github.com/TestcordDev/TestCord), [Equicord](https://github.com/Equicord/Equicord), and [Vencord](https://github.com/Vendicated/Vencord). It does not need BetterDiscord or BDFDB.
+This is a source plugin for [TestCord](https://codeberg.org/Testcord/TestCord), [Equicord](https://github.com/Equicord/Equicord), and [Vencord](https://github.com/Vendicated/Vencord). It does not need BetterDiscord or BDFDB.
 
 ## Install
 

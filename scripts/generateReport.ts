@@ -212,7 +212,7 @@ async function printReport() {
         }
 
         const body = JSON.stringify({
-            username: "Equicord Reporter" + (CANARY ? " (Canary)" : ""),
+            username: "Testcord Reporter" + (CANARY ? " (Canary)" : ""),
             embeds
         });
 

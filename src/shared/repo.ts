@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-export type ForgeId = "codeberg" | "github";
+export type ForgeId = "codeberg";
 
 export interface ForgeConfig {
     id: ForgeId;
@@ -50,39 +50,14 @@ export const FORGES: Record<ForgeId, ForgeConfig> = {
         releaseApiTagLatest: "https://codeberg.org/api/v1/repos/Testcord/TestCord/releases/tags/latest",
         treePathPrefix: "src/branch/main"
     },
-    github: {
-        id: "github",
-        name: "GitHub",
-        host: "github.com",
-        repoSlug: "TestcordDev/TestCord",
-        repoUrl: "https://github.com/TestcordDev/TestCord",
-        gitCloneUrl: "https://github.com/TestcordDev/Testcord.git",
-        apiBase: "https://api.github.com/repos/TestcordDev/TestCord",
-        rawBase: "https://raw.githubusercontent.com/TestcordDev/TestCord/main",
-        tbadgesRepoSlug: "TestcordDev/tbadges",
-        tbadgesRepoUrl: "https://github.com/TestcordDev/tbadges",
-        tbadgesGitCloneUrl: "https://github.com/TestcordDev/tbadges.git",
-        tbadgesApiBase: "https://api.github.com/repos/TestcordDev/tbadges",
-        tbadgesRawBase: "https://raw.githubusercontent.com/TestcordDev/tbadges/main",
-        tesktopUrl: "https://github.com/TestcordDev/Testktop",
-        installerRepoUrl: "https://github.com/TestcordDev/Testcordinstaller",
-        releaseDownloadBase: "https://github.com/TestcordDev/TestCord/releases/latest/download/",
-        releaseApiLatest: "https://api.github.com/repos/TestcordDev/TestCord/releases/latest",
-        releaseApiTagLatest: "https://api.github.com/repos/TestcordDev/TestCord/releases/tags/latest",
-        treePathPrefix: "tree/main"
-    }
 };
 
-export const FORGE_ORDER: readonly ForgeId[] = ["codeberg", "github"];
+export const FORGE_ORDER: readonly ForgeId[] = ["codeberg"];
 
 export const ORDERED_FORGES: readonly ForgeConfig[] = FORGE_ORDER.map(id => FORGES[id]);
 export const PRIMARY_FORGE: ForgeConfig = ORDERED_FORGES[0];
-export const FALLBACK_FORGE: ForgeConfig = ORDERED_FORGES[1];
 
-const OFFICIAL_SLUGS = new Set([
-    "testcord/testcord",
-    "testcorddev/testcord"
-]);
+const OFFICIAL_SLUGS = new Set(["testcord/testcord"]);
 
 function cleanRemoteString(remote: string): string {
     return remote
@@ -162,14 +137,11 @@ export function getRawAssetUrls(relativePath: string): string[] {
     return ORDERED_FORGES.map(f => `${f.rawBase}/${cleanPath}`);
 }
 
-const LEGACY_TBADGES_RAW_BASE = "https://raw.githubusercontent.com/x2b1/tbadges/main";
-
 export function getTbadgesRawUrls(relativePath: string, preferredRawBase?: string): string[] {
     const cleanPath = relativePath.replace(/^\/+/, "");
     const bases = [
         ...(preferredRawBase ? [preferredRawBase] : []),
         ...ORDERED_FORGES.map(f => f.tbadgesRawBase),
-        LEGACY_TBADGES_RAW_BASE
     ];
     return [...new Set(bases)].map(base => `${base.replace(/\/+$/, "")}/${cleanPath}`);
 }

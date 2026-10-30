@@ -15,8 +15,8 @@ import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { ChannelStore, FluxDispatcher, Menu, React, RelationshipStore, RestAPI, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
 
-import { GROQ_MODEL_OPTIONS, PROVIDER_OPTIONS, REIDVERSE_MODEL_OPTIONS, testcordChat } from "./aiProvider";
-import { getReidverseKey } from "./groqManager";
+import { GROQ_MODEL_OPTIONS, PROVIDER_OPTIONS, discoverModels, resetModelDiscovery, testcordChat } from "./aiProvider";
+import { getGroqKey } from "./groqManager";
 
 // ── Settings ───────────────────────────────────────────────────────────────────
 
@@ -25,16 +25,8 @@ const settings = definePluginSettings({
         type: OptionType.SELECT,
         description: "AI Provider",
         options: PROVIDER_OPTIONS,
-        default: "reidverse",
+        default: "groq",
         restartNeeded: false,
-    },
-    model: {
-        type: OptionType.SELECT,
-        description: "Reidverse model",
-        options: REIDVERSE_MODEL_OPTIONS,
-        default: "sakana-fugu-ultra",
-        restartNeeded: false,
-        hidden: () => settings.store.provider !== "reidverse",
     },
     groqModel: {
         type: OptionType.SELECT,
@@ -64,6 +56,13 @@ const settings = definePluginSettings({
         default: 0.7,
         restartNeeded: false,
     },
+    discoveredModels: {
+        type: OptionType.STRING,
+        description: "Live-discovered models from subscription providers (Kilo Code, Cline). Read-only.",
+        default: "",
+        restartNeeded: false,
+        hidden: true,
+    },
 });
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -84,6 +83,67 @@ interface Message {
     pending?: boolean;
     error?: boolean;
     attachments?: Attachment[];
+}
+
+// ── Live model discovery panel ───────────────────────────────────────────────
+
+interface DiscoveredModelChoice {
+    label: string;
+    value: string;
+}
+
+async function fetchModelDiscovery(): Promise<DiscoveredModelChoice[]> {
+    return discoverModels();
+}
+
+function ModelDiscoveryPanel() {
+    const [models, setModels] = React.useState<DiscoveredModelChoice[]>([]);
+    const [loading, setLoading] = React.useState(false);
+    const [error, setError] = React.useState<string | null>(null);
+
+    const refresh = async () => {
+        setLoading(true);
+        setError(null);
+        try {
+            const fetched = await fetchModelDiscovery();
+            setModels(fetched);
+        } catch (e: any) {
+            setError(e?.message ?? "Model discovery failed");
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    React.useEffect(() => {
+        refresh();
+    }, []);
+
+    return (
+        <div style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "12px" }}>
+            <div style={{ fontWeight: "bold", fontSize: "15px" }}>Live Model Discovery</div>
+            <div style={{ fontSize: "13px", opacity: 0.8 }}>
+                Discovers live models from subscription providers (Kilo Code, Cline).
+                Providers that are unreachable are skipped gracefully — the rest still work.
+            </div>
+            <button
+                className="nai-send"
+                disabled={loading}
+                onClick={refresh}
+                style={{ alignSelf: "flex-start", padding: "6px 14px" }}
+            >
+                {loading ? "Refreshing…" : "Refresh model list"}
+            </button>
+            {error && <div style={{ color: "#f04747", fontSize: "13px" }}>⚠ {error}</div>}
+            <div style={{ fontSize: "13px" }}>
+                {models.length === 0 && !loading && !error && <em>No models discovered yet.</em>}
+                {models.map(m => (
+                    <div key={m.value} style={{ padding: "6px 0", borderBottom: "1px solid #2b2d31", fontSize: "13px" }}>
+                        {m.label} <span style={{ opacity: 0.5 }}>({m.value})</span>
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
 }
 
 const DS_KEY = "nightcord-ai-history";
@@ -761,7 +821,7 @@ function TestcordAINavButton({ selected }: { selected?: boolean; }) {
 export default definePlugin({
     id: "TestcordAI",
     name: "TestcordAI",
-    description: "AI Chat integrated in Discord with Reidverse AI or Groq. Replaces 'Shop' in the DM panel.",
+    description: "AI Chat integrated in Discord with Groq. Replaces 'Shop' in the DM panel.",
     tags: ["Chat", "Commands", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
     settings,
@@ -793,14 +853,9 @@ export default definePlugin({
         return <TestcordAINavButton selected={selected} />;
     },
 
-    start() {
-        // Auto-register with Reidverse AI in the background (no user action needed)
-        getReidverseKey().then(() => {
-            console.log("[TestcordAI] Reidverse AI key ready");
-        }).catch(e => {
-            console.debug("[TestcordAI] Reidverse AI auto-register unavailable:", e?.message ?? e);
-        });
+    settingsAboutComponent: ModelDiscoveryPanel,
 
+    start() {
         // DOM fallback system if the Webpack patch fails on this Discord version
         const findShopNavItem = (): HTMLElement | null => {
             const shop: HTMLElement | null =

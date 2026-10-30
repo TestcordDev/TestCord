@@ -12,16 +12,13 @@ import definePlugin, { OptionType } from "@utils/types";
 import type { Message } from "@vencord/discord-types";
 import { ChannelStore, Constants, RestAPI, SnowflakeUtils, UserStore } from "@webpack/common";
 
-import { HOMELANDER_MODEL_OPTIONS, LOCAL_PROVIDER_OPTIONS, SURF_MODEL_OPTIONS, SWISHAI_MODEL_OPTIONS, testcordChat } from "../TestcordAI/aiProvider";
+import { LOCAL_PROVIDER_OPTIONS, testcordChat } from "../TestcordAI/aiProvider";
 
 const settings = definePluginSettings({
     provider: {
         type: OptionType.SELECT,
         description: "AI provider to use for summarization",
-        options: [
-            ...LOCAL_PROVIDER_OPTIONS,
-            { label: "Nvidia NIM", value: "nvidia" },
-        ],
+        options: LOCAL_PROVIDER_OPTIONS,
         default: "testcord",
     },
     groqModel: {
@@ -29,39 +26,6 @@ const settings = definePluginSettings({
         description: "Groq model override",
         default: "llama-3.3-70b-versatile",
         hidden: () => settings.store.provider !== "groq",
-    },
-    homelanderModel: {
-        type: OptionType.SELECT,
-        description: "Homelander model",
-        options: HOMELANDER_MODEL_OPTIONS,
-        default: "openai/gpt-5.5",
-        hidden: () => settings.store.provider !== "homelander",
-    },
-    swishAiModel: {
-        type: OptionType.SELECT,
-        description: "SwishAI model",
-        options: SWISHAI_MODEL_OPTIONS,
-        default: "gpt-5.5",
-        hidden: () => settings.store.provider !== "swishai",
-    },
-    surfModel: {
-        type: OptionType.SELECT,
-        description: "Unlimited Surf model",
-        options: SURF_MODEL_OPTIONS,
-        default: "gateway-claude-opus-4-7",
-        hidden: () => settings.store.provider !== "unlimited-surf",
-    },
-    nvidiaApiKey: {
-        type: OptionType.STRING,
-        description: "Nvidia NIM API Key",
-        default: "",
-        hidden: () => settings.store.provider !== "nvidia",
-    },
-    nvidiaModel: {
-        type: OptionType.STRING,
-        description: "Nvidia model",
-        default: "meta/llama-3.3-70b-instruct",
-        hidden: () => settings.store.provider !== "nvidia",
     },
     temperature: {
         type: OptionType.SLIDER,
@@ -134,45 +98,10 @@ interface ChatMessage {
     content: string;
 }
 
-async function callNvidia(messages: ChatMessage[]): Promise<string> {
-    const apiKey = settings.store.nvidiaApiKey;
-    if (!apiKey) throw new Error("Nvidia NIM API key not configured in plugin settings.");
-
-    const model = settings.store.nvidiaModel || "meta/llama-3.3-70b-instruct";
-
-    const res = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-            "Authorization": `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-            model,
-            temperature: settings.store.temperature,
-            max_tokens: settings.store.maxTokens,
-            messages,
-        }),
-    });
-
-    if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        throw new Error(`Nvidia API ${res.status}: ${body.slice(0, 200)}`);
-    }
-
-    const data = await res.json();
-    return data.choices?.[0]?.message?.content?.trim() ?? "(empty response)";
-}
-
 async function summarize(messages: ChatMessage[]): Promise<string> {
-    const { provider } = settings.store;
-    if (provider === "nvidia") return callNvidia(messages);
-
     return testcordChat({
-        provider,
+        provider: settings.store.provider,
         groqModel: settings.store.groqModel,
-        homelanderModel: settings.store.homelanderModel,
-        swishAiModel: settings.store.swishAiModel,
-        surfModel: settings.store.surfModel,
         messages,
         temperature: settings.store.temperature,
         maxTokens: settings.store.maxTokens,

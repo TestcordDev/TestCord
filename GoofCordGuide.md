@@ -7,9 +7,9 @@ This guide does work on the following other Operating Systems: Linux and Windows
 1. Install [Goofcord](https://github.com/Milkshiift/GoofCord/releases)
 2. Go into Settings > Goofcord Settings > Assets
 3. Replace the External Asset named "Vencord" with the following:
-    - https://codeberg.org/Testcord/TestCord/releases/download/latest/browser.js (or https://github.com/TestcordDev/TestCord/releases/download/latest/browser.js)
+    - https://codeberg.org/Testcord/TestCord/releases/download/latest/browser.js
 4. Replace the External Asset named "VencordStyles" with the following:
-    - https://codeberg.org/Testcord/TestCord/releases/download/latest/browser.css (or https://github.com/TestcordDev/TestCord/releases/download/latest/browser.css)
+    - https://codeberg.org/Testcord/TestCord/releases/download/latest/browser.css
 
 Restart, and now you have Testcord!
 <hr>

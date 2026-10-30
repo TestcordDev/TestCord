@@ -108,6 +108,7 @@ export interface Settings {
     hideSnippetMarketplace?: boolean;
     useTestcordIcon: boolean;
     experimentalDataStoreExport: boolean;
+    separateSettingsByClient: boolean;
 }
 
 const DefaultSettings: Settings = {
@@ -159,6 +160,7 @@ const DefaultSettings: Settings = {
 
     ignoreResetWarning: false,
     experimentalDataStoreExport: false,
+    separateSettingsByClient: false,
 };
 
 const settings = !IS_REPORTER ? VencordNative.settings.get() : {} as Settings;

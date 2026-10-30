@@ -32,12 +32,6 @@ const SOURCES = [
         baseUrl: "https://codeberg.org/Testcord/TestCord/releases/download/latest/",
         releaseApi: "https://codeberg.org/api/v1/repos/Testcord/TestCord/releases/tags/latest",
         installerRepo: "https://codeberg.org/Testcord/Testcordinstaller"
-    },
-    {
-        id: "github",
-        baseUrl: "https://github.com/TestcordDev/TestCord/releases/latest/download/",
-        releaseApi: "https://api.github.com/repos/TestcordDev/TestCord/releases/tags/latest",
-        installerRepo: "https://github.com/TestcordDev/Testcordinstaller"
     }
 ];
 const USER_AGENT = "TestCord (https://codeberg.org/Testcord/TestCord)";
@@ -70,10 +64,7 @@ async function fetchAssetDigest(source, filename) {
     if (typeof digest === "string" && digest.startsWith("sha256:")) {
         return digest.slice("sha256:".length);
     }
-    if (source.id === "github") {
-        throw new Error(`Release has no sha256 digest for ${filename}, refusing to run an unverifiable binary`);
-    }
-    return null;
+    throw new Error(`Release has no sha256 digest for ${filename}, refusing to run an unverifiable binary`);
 }
 
 async function ensureBinary() {

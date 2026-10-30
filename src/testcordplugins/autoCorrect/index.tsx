@@ -12,7 +12,7 @@ import { sleep } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { React } from "@webpack/common";
 
-import { effectiveProviderRequiresGroqKey, HOMELANDER_MODEL_OPTIONS, LOCAL_PROVIDER_OPTIONS, SURF_MODEL_OPTIONS, SWISHAI_MODEL_OPTIONS, testcordChat } from "../TestcordAI/aiProvider";
+import { effectiveProviderRequiresGroqKey, LOCAL_PROVIDER_OPTIONS, testcordChat } from "../TestcordAI/aiProvider";
 import { getGroqKey } from "../TestcordAI/groqManager";
 
 const AUTO_CORRECT_TIMEOUT = 3000;
@@ -70,27 +70,6 @@ const settings = definePluginSettings({
         default: "llama-3.1-8b-instant",
         hidden: () => settings.store.provider !== "groq",
     },
-    homelanderModel: {
-        type: OptionType.SELECT,
-        description: "Homelander model",
-        options: HOMELANDER_MODEL_OPTIONS,
-        default: "openai/gpt-5.5",
-        hidden: () => settings.store.provider !== "homelander",
-    },
-    swishAiModel: {
-        type: OptionType.SELECT,
-        description: "SwishAI model",
-        options: SWISHAI_MODEL_OPTIONS,
-        default: "gpt-5.5",
-        hidden: () => settings.store.provider !== "swishai",
-    },
-    surfModel: {
-        type: OptionType.SELECT,
-        description: "Unlimited Surf model",
-        options: SURF_MODEL_OPTIONS,
-        default: "gateway-claude-opus-4-7",
-        hidden: () => settings.store.provider !== "unlimited-surf",
-    },
 });
 
 const LANG_PROMPTS: Record<string, string> = {
@@ -121,9 +100,6 @@ async function correctText(text: string): Promise<string> {
         const corrected = await testcordChat({
             provider: settings.store.provider,
             groqModel: settings.store.groqModel,
-            homelanderModel: settings.store.homelanderModel,
-            swishAiModel: settings.store.swishAiModel,
-            surfModel: settings.store.surfModel,
             messages: [
                 { role: "system", content: systemPrompt },
                 { role: "user", content: text },

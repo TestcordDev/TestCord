@@ -11,7 +11,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { ChannelStore, React,RestAPI, UserStore } from "@webpack/common";
 
-import { effectiveProviderRequiresGroqKey, HOMELANDER_MODEL_OPTIONS, LOCAL_PROVIDER_OPTIONS, SURF_MODEL_OPTIONS, SWISHAI_MODEL_OPTIONS, testcordChat } from "../TestcordAI/aiProvider";
+import { effectiveProviderRequiresGroqKey, LOCAL_PROVIDER_OPTIONS, testcordChat } from "../TestcordAI/aiProvider";
 import { getGroqKey } from "../TestcordAI/groqManager";
 
 const MessageStore = findByPropsLazy("getMessages");
@@ -77,27 +77,7 @@ const settings = definePluginSettings({
         default: "",
         hidden: () => settings.store.provider !== "groq",
     },
-    homelanderModel: {
-        type: OptionType.SELECT,
-        description: "Homelander model",
-        options: HOMELANDER_MODEL_OPTIONS,
-        default: "openai/gpt-5.5",
-        hidden: () => settings.store.provider !== "homelander",
-    },
-    swishAiModel: {
-        type: OptionType.SELECT,
-        description: "SwishAI model",
-        options: SWISHAI_MODEL_OPTIONS,
-        default: "gpt-5.5",
-        hidden: () => settings.store.provider !== "swishai",
-    },
-    surfModel: {
-        type: OptionType.SELECT,
-        description: "Unlimited Surf model",
-        options: SURF_MODEL_OPTIONS,
-        default: "gateway-claude-opus-4-7",
-        hidden: () => settings.store.provider !== "unlimited-surf",
-    },
+
     personalInfo: {
         type: OptionType.STRING,
         description: "Personal Information (Name, Age, Location, etc.)",
@@ -263,9 +243,6 @@ Reply naturally. ONLY RETURN THE TEXT OF YOUR REPLY.`;
         const reply = await testcordChat({
             provider: settings.store.provider,
             groqModel: settings.store.groqModel,
-            homelanderModel: settings.store.homelanderModel,
-            swishAiModel: settings.store.swishAiModel,
-            surfModel: settings.store.surfModel,
             messages: [
                 { role: "system", content: "You are an ultra-customizable AutoResponder for Discord." },
                 { role: "user", content: prompt }

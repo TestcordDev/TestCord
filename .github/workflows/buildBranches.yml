@@ -21,7 +21,7 @@ on:
 env:
     FORCE_COLOR: true
     GITHUB_TOKEN: ${{ secrets.ETOKEN }}
-    REPO: TestcordDev/TestCord-Builds
+    REPO: Testcord/TestCord-Builds
     USERNAME: GitHub-Actions
 
 permissions:
@@ -31,7 +31,7 @@ jobs:
     Build:
         name: Build TestCord
         runs-on: ubuntu-latest
-        if: github.repository == 'TestcordDev/TestCord'
+        if: github.repository == 'Testcord/TestCord'
 
         steps:
             - uses: actions/checkout@v6

@@ -11,7 +11,7 @@ import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { IconProps, OptionType } from "@utils/types";
 
-import { HOMELANDER_MODEL_OPTIONS, LOCAL_PROVIDER_OPTIONS, SURF_MODEL_OPTIONS, SWISHAI_MODEL_OPTIONS, testcordChat } from "../TestcordAI/aiProvider";
+import { LOCAL_PROVIDER_OPTIONS, testcordChat } from "../TestcordAI/aiProvider";
 
 const logger = new Logger("TsundereTalk");
 const TOGGLE_KEYS: Array<"rewriteEnabled"> = ["rewriteEnabled"];
@@ -49,27 +49,6 @@ const settings = definePluginSettings({
         default: "llama-3.1-8b-instant",
         hidden: () => settings.store.provider !== "groq",
     },
-    homelanderModel: {
-        type: OptionType.SELECT,
-        description: "Homelander model",
-        options: HOMELANDER_MODEL_OPTIONS,
-        default: "openai/gpt-5.5",
-        hidden: () => settings.store.provider !== "homelander",
-    },
-    swishAiModel: {
-        type: OptionType.SELECT,
-        description: "SwishAI model",
-        options: SWISHAI_MODEL_OPTIONS,
-        default: "gpt-5.5",
-        hidden: () => settings.store.provider !== "swishai",
-    },
-    surfModel: {
-        type: OptionType.SELECT,
-        description: "Unlimited Surf model",
-        options: SURF_MODEL_OPTIONS,
-        default: "gateway-claude-opus-4-7",
-        hidden: () => settings.store.provider !== "unlimited-surf",
-    },
 });
 
 const INTENSITY_PROMPTS: Record<string, string> = {
@@ -91,9 +70,6 @@ async function rewriteMessage(systemPrompt: string, text: string) {
     return testcordChat({
         provider: settings.store.provider,
         groqModel: settings.store.groqModel,
-        homelanderModel: settings.store.homelanderModel,
-        swishAiModel: settings.store.swishAiModel,
-        surfModel: settings.store.surfModel,
         messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: text },

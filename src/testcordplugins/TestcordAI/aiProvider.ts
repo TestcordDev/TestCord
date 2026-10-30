@@ -6,48 +6,13 @@
 
 import { Settings } from "@api/Settings";
 
-import { getReidverseKey, groqChat, reidverseChat } from "./groqManager";
+import { groqChat, groqFetch } from "./groqManager";
 
-export const REIDVERSE_BASE = "https://reidverse-ai.up.railway.app";
-
-export const REIDVERSE_MODEL_OPTIONS = [
-    { label: "Sakana Fugu Ultra", value: "sakana-fugu-ultra", default: true },
-    { label: "Sakana Fugu", value: "sakana-fugu" },
-    { label: "Sakana Namazu", value: "sakana-namazu" },
-    { label: "Claude Sonnet 5", value: "claude-sonnet-5" },
-    { label: "Claude Sonnet 4.6", value: "claude-sonnet-4-6" },
-    { label: "GPT-5.1", value: "gpt-5-1" },
-    { label: "Gemini 3.1 Pro", value: "gemini-3-1-pro" },
-    { label: "Gemini 3 Flash", value: "gemini-3-flash" },
-    { label: "Gemini 2.5 Flash", value: "gemini-2.5-flash" },
-    { label: "Grok 4.3", value: "grok-4-3" },
-    { label: "Grok 4", value: "grok-4" },
-    { label: "DeepSeek V4 Pro", value: "deepseek-v4-pro" },
-    { label: "DeepSeek V4 Flash", value: "deepseek-v4-flash" },
-    { label: "Qwen 3 Max", value: "qwen-3-max" },
-    { label: "Qwen 3.5", value: "qwen-3-5" },
-    { label: "Kimi K2.6", value: "kimi-k2-6" },
-    { label: "Kimi K2", value: "deepinfra-kimi-k2" },
-    { label: "Nemotron 3 Ultra 550B", value: "nemotron-3-ultra-550b" },
-    { label: "Nemotron 3 Super 120B", value: "nemotron-3-super-120b" },
-    { label: "GPT-OSS 120B", value: "gpt-oss-120b" },
-    { label: "Cerebras GPT-OSS 120B", value: "cerebras-gpt-oss-120b" },
-    { label: "Cerebras GLM 4.7", value: "cerebras-glm-4-7" },
-    { label: "Cerebras Gemma 4 31B", value: "cerebras-gemma-4-31b" },
-    { label: "Cohere Command A", value: "cohere-command-a" },
-    { label: "Groq Llama 3.3 70B", value: "groq-llama-3-3-70b" },
-    { label: "Mistral Small", value: "mistral-small" },
-    { label: "Zhipu GLM 4.5 Flash", value: "zhipu-glm-4-5-flash" },
-] as const;
-
-export const GROQ_MODEL_OPTIONS = [
-    { label: "Llama 3.3 70B Versatile", value: "llama-3.3-70b-versatile", default: true },
-    { label: "Llama 3.1 8B Instant", value: "llama-3.1-8b-instant" },
-    { label: "Gemma 2 9B", value: "gemma2-9b-it" },
-] as const;
+// ── Provider registry ────────────────────────────────────────────────────────
+// Groq is the only kept provider. The free proxy providers (Reidverse AI,
+// Homelander, SwishAI, Unlimited Surf) are removed as dead/non-functional.
 
 export const PROVIDER_OPTIONS = [
-    { label: "Reidverse AI (free)", value: "reidverse" },
     { label: "Groq (API key)", value: "groq" },
 ] as const;
 
@@ -56,12 +21,13 @@ export const LOCAL_PROVIDER_OPTIONS = [
     ...PROVIDER_OPTIONS,
 ] as const;
 
-export const HOMELANDER_MODEL_OPTIONS = REIDVERSE_MODEL_OPTIONS;
-export const SURF_MODEL_OPTIONS = REIDVERSE_MODEL_OPTIONS;
-export const SWISHAI_MODEL_OPTIONS = REIDVERSE_MODEL_OPTIONS;
+export const GROQ_MODEL_OPTIONS = [
+    { label: "Llama 3.3 70B Versatile", value: "llama-3.3-70b-versatile", default: true },
+    { label: "Llama 3.1 8B Instant", value: "llama-3.1-8b-instant" },
+    { label: "Gemma 2 9B", value: "gemma2-9b-it" },
+] as const;
 
-export type Provider = typeof PROVIDER_OPTIONS[number]["value"];
-export type LocalProvider = typeof LOCAL_PROVIDER_OPTIONS[number]["value"];
+// ── Types ────────────────────────────────────────────────────────────────────
 
 export interface ChatMessage {
     role: "system" | "user" | "assistant";
@@ -70,50 +36,153 @@ export interface ChatMessage {
 
 export interface TestcordChatOptions {
     messages: ChatMessage[];
-    provider?: LocalProvider | string;
+    provider?: string;
     groqModel?: string;
-    homelanderModel?: string;
-    swishAiModel?: string;
-    surfModel?: string;
     temperature?: number;
     maxTokens?: number;
     forceModel?: string;
 }
 
 interface TestcordAISettings {
-    provider?: Provider;
+    provider?: string;
     model?: string;
     groqModel?: string;
     groqApiKey?: string;
     temperature?: number;
 }
 
-export async function readProviderResponse(res: Response): Promise<string> {
-    const text = await res.text();
-    try {
-        const data = JSON.parse(text);
-        return data.choices?.[0]?.message?.content?.trim()
-            ?? data.response
-            ?? data.content
-            ?? data.message
-            ?? text;
-    } catch {
-        return text || "(empty response)";
-    }
+// ── Live model discovery (subscription providers) ────────────────────────────
+
+const KILO_MODELS_URL = "https://app.kilo.ai/config.json";
+const CLINE_MODELS_URL = "https://api.cline.bot/api/v1/models";
+
+interface DiscoveredModel {
+    id: string;
+    name?: string;
+    contextWindow?: number;
+    supportsImages?: boolean;
+    inputPrice?: number;
+    outputPrice?: number;
+    free?: boolean;
 }
 
-export function resolveProviderOptions(opts: TestcordChatOptions): { provider: string; model: string; groqModel: string; groqApiKey: string; temperature?: number; } {
+interface ModelSource {
+    label: string;
+    fetch: () => Promise<DiscoveredModel[]>;
+}
+
+async function fetchKiloModels(): Promise<DiscoveredModel[]> {
+    const res = await fetch(KILO_MODELS_URL, {
+        method: "GET",
+        headers: { "Content-Type": "application/json" },
+    });
+    if (!res.ok) throw new Error(`Kilo models ${res.status}`);
+    const data = await res.json();
+    const models: any[] = data?.models ?? data ?? [];
+    return models.map((m: any) => ({
+        id: m.id ?? m.name ?? "",
+        name: m.name ?? m.id ?? "",
+        contextWindow: m.context_window ?? m.contextWindow ?? m.maxTokens,
+        supportsImages: m.supports_images ?? m.supportsImages ?? false,
+        inputPrice: m.input_price ?? m.inputPrice,
+        outputPrice: m.output_price ?? m.outputPrice,
+        free: Boolean(m.free) || m.price === 0,
+    }));
+}
+
+async function fetchClineModels(): Promise<DiscoveredModel[]> {
+    const res = await fetch(CLINE_MODELS_URL, {
+        method: "GET",
+        headers: { "Content-Type": "application/json" },
+    });
+    if (!res.ok) throw new Error(`Cline models ${res.status}`);
+    const data = await res.json();
+    const models: any[] = data?.models ?? data ?? [];
+    return models.map((m: any) => ({
+        id: m.id ?? m.name ?? "",
+        name: m.name ?? m.id ?? "",
+        contextWindow: m.context_window ?? m.contextWindow ?? m.maxTokens,
+        supportsImages: m.supports_images ?? m.supportsImages ?? false,
+        inputPrice: m.input_price ?? m.inputPrice,
+        outputPrice: m.output_price ?? m.outputPrice,
+        free: m.free ?? false,
+    }));
+}
+
+const MODEL_SOURCES: ModelSource[] = [
+    { label: "Kilo Code", fetch: fetchKiloModels },
+    { label: "Cline", fetch: fetchClineModels },
+];
+
+let _discoveryCache: { models: DiscoveredModel[]; ts: number } | null = null;
+const DISCOVERY_TTL_MS = 5 * 60 * 1000;
+
+export interface DiscoveredModelChoice {
+    label: string;
+    value: string;
+}
+
+/** Discovers live models from subscription providers (Kilo Code, Cline). */
+export async function discoverModels(): Promise<DiscoveredModelChoice[]> {
+    const now = Date.now();
+    if (_discoveryCache && now - _discoveryCache.ts < DISCOVERY_TTL_MS) {
+        return _discoveryCache.models.map(m => ({ label: m.name || m.id, value: m.id }));
+    }
+
+    const results: DiscoveredModel[] = [];
+    await Promise.allSettled(MODEL_SOURCES.map(async (source) => {
+        try {
+            const found = await source.fetch();
+            results.push(...found);
+        } catch (e) {
+            console.warn(`[TestcordAI] model discovery failed for ${source.label}:`, e);
+        }
+    }));
+
+    // Deduplicate by id, keeping the first source that listed it.
+    const seen = new Set<string>();
+    const unique = results.filter(m => {
+        if (!m.id || seen.has(m.id)) return false;
+        seen.add(m.id);
+        return true;
+    });
+
+    const choices = unique.map(m => ({
+        label: `${m.name || m.id}${m.free ? " (free)" : ""}`,
+        value: m.id,
+    }));
+
+    _discoveryCache = { models: unique, ts: now };
+    return choices;
+}
+
+/** Clears the model discovery cache so the next call re-fetches. */
+export function resetModelDiscovery(): void {
+    _discoveryCache = null;
+}
+
+// ── Provider option resolution ───────────────────────────────────────────────
+
+export function resolveProviderOptions(opts: TestcordChatOptions): {
+    provider: string;
+    model: string;
+    groqModel: string;
+    groqApiKey: string;
+    temperature?: number;
+} {
     const testcord = Settings.plugins.TestcordAI as TestcordAISettings | undefined;
     const useTestcord = !opts.provider || opts.provider === "testcord";
-    const provider = useTestcord ? testcord?.provider ?? "reidverse" : opts.provider ?? "reidverse";
+    const provider = useTestcord ? testcord?.provider ?? "groq" : opts.provider ?? "groq";
     return {
         provider,
-        model: opts.forceModel ?? testcord?.model ?? "sakana-fugu-ultra",
+        model: opts.forceModel ?? testcord?.model ?? "",
         groqModel: useTestcord ? testcord?.groqModel ?? "llama-3.3-70b-versatile" : opts.groqModel ?? "llama-3.3-70b-versatile",
         groqApiKey: useTestcord ? testcord?.groqApiKey ?? "" : "",
         temperature: opts.temperature ?? (useTestcord ? testcord?.temperature : undefined),
     };
 }
+
+// ── Chat dispatch ────────────────────────────────────────────────────────────
 
 export async function testcordChat(opts: TestcordChatOptions): Promise<string> {
     const resolved = resolveProviderOptions(opts);
@@ -129,16 +198,14 @@ export async function testcordChat(opts: TestcordChatOptions): Promise<string> {
         });
     }
 
-    return reidverseChat({
-        messages: opts.messages,
-        model: resolved.model,
-        temperature,
-        maxTokens: opts.maxTokens,
-    });
+    throw new Error(`Unknown AI provider: ${resolved.provider}`);
 }
 
 export function effectiveProviderRequiresGroqKey(provider?: string): boolean {
     return resolveProviderOptions({ messages: [], provider }).provider === "groq";
 }
 
-export { getReidverseKey, reidverseChat };
+export type Provider = typeof PROVIDER_OPTIONS[number]["value"];
+
+export { groqChat, groqFetch };
+

@@ -1614,7 +1614,7 @@ stop() {
  * @author Testcord Team
  * @version 1.0.0
  * @description Simple CSS animations for Discord - works in browser context
- * @source https://github.com/TestcordDev/Testcord
+ * @source https://codeberg.org/Testcord/TestCord
  */
 
 module.exports = {

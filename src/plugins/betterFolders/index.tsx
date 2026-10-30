@@ -237,12 +237,12 @@ export default definePlugin({
     patches: [
         {
             find: '("guildsnav")',
-            predicate: () => settings.store.sidebar,
+            predicate: () => true,
             replacement: [
                 // Create the isBetterFolders and betterFoldersExpandedIds variables in the GuildsBar component
                 // Needed because we access this from a non-arrow closure so we can't use arguments[0]
                 {
-                    match: /\{disableAppDownload:\i=\i\.isPlatformEmbedded,isOverlay:.+?(?=}=\i)/,
+                    match: /let(?:\s*\i\s*,)*\s*\{[^{}]*disableAppDownload[^{}]*/,
                     replace: "$&,isBetterFolders,betterFoldersExpandedIds"
                 },
                 // Export the isBetterFolders and betterFoldersExpandedIds variable to the Guild List component
@@ -280,7 +280,7 @@ export default definePlugin({
         {
             // This is the parent folder component
             find: ".toggleGuildFolderExpand(",
-            predicate: () => settings.store.sidebar && settings.store.showFolderIcon !== FolderIconDisplay.Always,
+            predicate: () => true,
             replacement: [
                 {
                     // Modify the expanded state to instead return the list of expanded folders
@@ -299,7 +299,7 @@ export default definePlugin({
         },
         {
             find: ".FOLDER_ITEM_ANIMATION_DURATION),",
-            predicate: () => settings.store.sidebar,
+            predicate: () => true,
             replacement: [
                 // We use arguments[0] to access the isBetterFolders variable in this nested folder component (the parent exports all the props so we don't have to patch it)
 
@@ -337,7 +337,7 @@ export default definePlugin({
         },
         {
             find: "APPLICATION_LIBRARY,render:",
-            predicate: () => settings.store.sidebar,
+            predicate: () => true,
             group: true,
             replacement: [
                 {

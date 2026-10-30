@@ -51,7 +51,7 @@ type KeysOfType<Object, Type> = {
 }[keyof Object];
 
 function Switches() {
-    const settings = useSettings(["useQuickCss", "enableReactDevtools", "mainWindowFrameless", "frameless", "nativeTitleBar", "transparent", "winCtrlQ", "disableMinSize", "useTestcordIcon"]);
+    const settings = useSettings(["useQuickCss", "enableReactDevtools", "mainWindowFrameless", "frameless", "nativeTitleBar", "transparent", "winCtrlQ", "disableMinSize", "useTestcordIcon", "separateSettingsByClient"]);
     const { disableAnalytics } = NoTrack.settings.use(["disableAnalytics"]);
 
     const Switches = [
@@ -59,6 +59,12 @@ function Switches() {
             key: "useTestcordIcon",
             title: "Use TestCord Icon",
             description: "Replace the standard Discord logo icon with the custom TestCord icon.",
+        },
+        {
+            key: "separateSettingsByClient",
+            title: "Separate settings based on client",
+            description: "Store settings, plugins, and preferences in separate folders for Stable, PTB, and Canary so each client keeps its own configuration. Existing settings are copied on first enable and the change is reversible without deleting anything.",
+            restartRequired: true,
         },
         {
             key: "useQuickCss",
@@ -187,10 +193,10 @@ function EquicordSettings() {
                     subtitle="Thank you for donating!"
                     description={
                         isEquicordDonor(user?.id) && isVencordDonor(user?.id)
-                            ? "All Vencord users can see your Vencord donor badge, and Equicord users can see your Equicord donor badge. To change your Vencord donor badge, contact @vending.machine. For your Equicord donor badge, make a ticket in Equicord's server."
+                            ? "All Vencord users can see your Vencord donor badge, and Testcord users can see your Testcord donor badge. To change your Vencord donor badge, contact @vending.machine. For your Testcord donor badge, make a ticket in Testcord's server."
                             : isVencordDonor(user?.id)
                                 ? "All Vencord users can see your badge! You can manage your perks by messaging @vending.machine."
-                                : "All Equicord users can see your badge! You can manage your perks by making a ticket in Equicord's server."
+                                : "All Testcord users can see your badge! You can manage your perks by making a ticket in Testcord's server."
                     }
                     cardImage={VENNIE_DONATOR_IMAGE}
                     backgroundImage={DONOR_BACKGROUND_IMAGE}
@@ -275,7 +281,7 @@ function EquicordSettings() {
                     text="Discord Server"
                     action={() =>
                         VencordNative.native.openExternal(
-                            "https://discord.gg/KTNXyDTXGb",
+                            "https://discord.gg/UjAbZCgXtB",
                         )
                     }
                 />
@@ -308,7 +314,7 @@ function EquicordSettings() {
     );
 }
 
-export default wrapTab(EquicordSettings, "Equicord Settings");
+export default wrapTab(EquicordSettings, "Testcord Settings");
 
 export function isEquicordDonor(userId: string): boolean {
     const donorBadges = BadgeAPI.getEquicordDonorBadges(userId);
