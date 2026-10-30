@@ -39,6 +39,7 @@ const logger = new Logger("Balldex");
 const Native = VencordNative.pluginHelpers.Balldex as PluginNative<typeof import("./native")> | undefined;
 
 const SETTINGS_KEY = "balldex_snipes";
+const IDENTIFIER_KEY = "balldex_identifier";
 const BALLSDEX_BOT_ID = "999736048596816014";
 
 const KNOWN_DEX_BOT_IDS = new Set([
@@ -122,9 +123,9 @@ const settings = definePluginSettings({
     },
     identificationThreshold: {
         type: OptionType.SLIDER,
-        description: "Maximum difference distance to accept an image match (lower is stricter).",
-        markers: [5, 8, 12, 16, 20],
-        default: 12
+        description: "Maximum hash distance to accept an image match (lower is stricter).",
+        markers: [8, 16, 24, 32, 48],
+        default: 24
     },
     notifySpawn: {
         type: OptionType.BOOLEAN,
@@ -326,82 +327,88 @@ interface CatchFailInfo {
 
 type CatchResult = CatchSuccessInfo | CatchFailInfo;
 
+const CATCH_SUCCESS_PATTERNS = [
+    // "<@id> You caught **Ball**!" (default BallsDex wording, plus claimed variants)
+    /(?:<@!?(\d{15,25})>?,?\s*)?(?:[Yy]ou\s+caught|caught|claimed)\s+(?:the\s+|a\s+|an\s+)?\*\*(.+?)\*\*!?/i,
+    // "<@id> **Ball** has joined your collection" style
+    /(?:<@!?(\d{15,25})>?,?\s*)?\*\*(.+?)\*\*\s+(?:has joined|joined|was added to|has been added to)\s+(?:your|the)\s+collection/i,
+    // "**Ball** has been caught by <@id>" style
+    /\*\*(.+?)\*\*\s+(?:has been|was|got)\s+caught by\s*<@!?(\d{15,25})>/i
+];
+
+function resolveLocalCatchUserId(message: Message): string | undefined {
+    // Only attribute mention-less catch results to the local user when we
+    // recently auto-submitted a catch in that channel (otherwise the message
+    // could belong to someone else with mentions stripped).
+    if (awaitingCatchModal?.channelId === message.channel_id) {
+        return UserStore.getCurrentUser()?.id;
+    }
+    return undefined;
+}
+
 function parseBalldexCatchResult(message: Message): CatchResult | null {
     if (!isTrackedBot(message.author)) return null;
 
-    const content = message.content ?? "";
-
-    const failMatch = content.match(/<@!?(\d+)>,?\s*(Sorry,[^!\n]+!|Wrong\s+name!?|Wrong\s+answer!?|You were too slow!?|This\s+[^!\n]+already been caught!?|Incorrect\s+name!?|I was already caught!?|.*already caught!?)/i);
-    if (failMatch) {
-        return {
-            success: false,
-            userId: failMatch[1],
-            reason: failMatch[2].trim()
-        };
+    const texts: string[] = [];
+    if (typeof message.content === "string" && message.content) texts.push(message.content);
+    for (const embed of message.embeds ?? []) {
+        const text = `${embed.rawTitle ?? ""}\n${embed.rawDescription ?? ""}`;
+        if (text.trim()) texts.push(text);
     }
 
-    let successMatch = content.match(/<@!?(\d+)>,?\s*(?:[Yy]ou caught|caught|claimed)\s+\*\*(.+?)\*\*!?/i);
-    if (!successMatch) {
-        successMatch = content.match(/<@!?(\d+)>,?\s*\*\*(.+?)\*\*\s+(?:has joined|joined|was added to|has been added to)\s+your collection/i);
-    }
-    if (!successMatch) {
-        successMatch = content.match(/<@!?(\d+)>.*?(?:[Yy]ou caught|caught|claimed)\s+\*\*(.+?)\*\*!?/i);
-    }
-    if (!successMatch) {
-        successMatch = content.match(/(?:you caught|you got)\s+\*\*(.+?)\*\*.*?<@!?(\d+)>/i);
-    }
+    for (const text of texts) {
+        // ---- failure (Sorry/Wrong name/too slow/already caught) ----
+        const firstMention = text.match(/<@!?(\d{15,25})>/);
+        if (firstMention) {
+            const tail = text
+                .slice((text.indexOf(firstMention[0]) + firstMention[0].length))
+                .trim()
+                .replace(/[\n\r]+/g, " ");
 
-    if (successMatch) {
-        const isFirstDigits = /^\d+$/.test(successMatch[1]);
-        const userId = isFirstDigits ? successMatch[1] : successMatch[2];
-        const ballName = isFirstDigits ? successMatch[2] : successMatch[1];
-        const statsMatch = content.match(/`\((#[A-Z0-9]+,\s*[^)]+)\)`|\((#[A-Z0-9]+,\s*[^)]+)\)|`(#?[A-Z0-9]+,\s*[^`]+)`/i);
-        const cardStats = statsMatch ? (statsMatch[1] ?? statsMatch[2] ?? statsMatch[3]) : undefined;
-        return {
-            success: true,
-            userId,
-            ballName: ballName.trim(),
-            isShiny: content.includes("\u2728") || content.toLowerCase().includes("shiny"),
-            isSpecial: content.includes("Special card") || content.toLowerCase().includes("event"),
-            cardStats
-        };
-    }
-
-    if (message.embeds?.length) {
-        for (const embed of message.embeds) {
-            const text = `${embed.rawTitle ?? ""} ${embed.rawDescription ?? ""}`;
-
-            const embedFail = text.match(/<@!?(\d+)>,?\s*(Sorry,[^!\n]+!|Wrong\s+name!?|Wrong\s+answer!?|You were too slow!?|This\s+[^!\n]+already been caught!?|Incorrect\s+name!?|I was already caught!?|.*already caught!?)/i);
-            if (embedFail) {
+            const failTest = /^(?:,\s*)?(?:Sorry,|Wrong\s+name!?|Wrong\s+answer!?|You were too slow!?)/.test(tail)
+                || /already\s+been\s+caught|was\s+caught\s+already|was\s+already\s+caught|I\s+was\s+already\s+caught/i.test(tail);
+            if (failTest) {
+                // keep a readable reason, e.g. "Sorry, this countryball was caught already!"
+                // (excluding any trailing stats like `(#{ABCDEF, +0%/-20%})`)
+                const reason = tail
+                    .split(/[(`]/)[0]
+                    .replace(/^[,\s]+/, "")
+                    .trim() || tail.trim();
                 return {
                     success: false,
-                    userId: embedFail[1],
-                    reason: embedFail[2].trim()
+                    userId: firstMention[1],
+                    reason
                 };
             }
+        }
 
-            let embedSuccess = text.match(/<@!?(\d+)>,?\s*(?:[Yy]ou caught|caught|claimed)\s+\*\*(.+?)\*\*!?/i);
-            if (!embedSuccess) {
-                embedSuccess = text.match(/<@!?(\d+)>,?\s*\*\*(.+?)\*\*\s+(?:has joined|joined|was added to|has been added to)\s+your collection/i);
-            }
-            if (!embedSuccess) {
-                embedSuccess = text.match(/<@!?(\d+)>.*?(?:[Yy]ou caught|caught|claimed)\s+\*\*(.+?)\*\*!?/i);
-            }
-            if (embedSuccess) {
-                const isFirstDigits = /^\d+$/.test(embedSuccess[1]);
-                const userId = isFirstDigits ? embedSuccess[1] : embedSuccess[2];
-                const ballName = isFirstDigits ? embedSuccess[2] : embedSuccess[1];
-                const statsMatch = text.match(/`\((#[A-Z0-9]+,\s*[^)]+)\)`|\((#[A-Z0-9]+,\s*[^)]+)\)|`(#?[A-Z0-9]+,\s*[^`]+)`/i);
-                const cardStats = statsMatch ? (statsMatch[1] ?? statsMatch[2] ?? statsMatch[3]) : undefined;
-                return {
-                    success: true,
-                    userId,
-                    ballName: ballName.trim(),
-                    isShiny: text.includes("\u2728") || text.toLowerCase().includes("shiny"),
-                    isSpecial: text.includes("Special card") || text.toLowerCase().includes("event"),
-                    cardStats
-                };
-            }
+        // ---- success ----
+        for (let p = 0; p < CATCH_SUCCESS_PATTERNS.length; p++) {
+            const match = text.match(CATCH_SUCCESS_PATTERNS[p]);
+            if (!match) continue;
+
+            const caughtByStyle = p === 2;
+            const ballName = (caughtByStyle ? match[1] : match[2])?.trim();
+            if (!ballName) continue;
+
+            let userId = caughtByStyle ? match[2] : (match[1] && /^\d+$/.test(match[1]) ? match[1] : undefined);
+            userId ??= text.match(/<@!?(\d{15,25})>/)?.[1];
+            userId ??= resolveLocalCatchUserId(message);
+            if (!userId) continue; // unattributable result — don't log it
+
+            const statsMatch = text.match(/#?[0-9A-F]+,\s*([+-]?\d+)%\/([+-]?\d+)%/i);
+            const cardStats = statsMatch
+                ? `${statsMatch[0].replace(/[()]/g, "")}`.replace("%%", "%")
+                : undefined;
+
+            return {
+                success: true,
+                userId,
+                ballName,
+                isShiny: text.includes("\u2728") || text.toLowerCase().includes("shiny"),
+                isSpecial: text.includes("Special card") || text.toLowerCase().includes("event"),
+                cardStats
+            };
         }
     }
 
@@ -417,88 +424,113 @@ function isChannelAllowed(channelId: string): boolean {
     return true;
 }
 
+const blockedChannelToasts = new Set<string>();
+
 function canCatchInChannel(channelId: string): boolean {
     if (!isChannelAllowed(channelId)) return false;
     const channel = ChannelStore.getChannel(channelId);
     if (!channel) return false;
 
-    if (channel.guild_id && PermissionStore?.can) {
+    const check = (perm: bigint, label: string): boolean => {
         try {
-            if (PermissionsBits.VIEW_CHANNEL && !PermissionStore.can(PermissionsBits.VIEW_CHANNEL, channel)) {
+            if (PermissionStore?.can?.(perm, channel) === false) {
+                logger.info(`Blocked catching in ${channel.name ?? channelId}: missing ${label}.`);
+                if (!blockedChannelToasts.has(channelId)) {
+                    blockedChannelToasts.add(channelId);
+                    showToast(`Ballsdex: missing ${label} in #${channel.name ?? "channel"} — not catching.`, Toasts.Type.FAILURE);
+                }
                 return false;
             }
-            if (PermissionsBits.SEND_MESSAGES && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel)) {
-                return false;
-            }
-            if (PermissionsBits.USE_APPLICATION_COMMANDS && !PermissionStore.can(PermissionsBits.USE_APPLICATION_COMMANDS, channel)) {
-                return false;
-            }
+            return true;
         } catch {
             return true;
         }
+    };
+
+    if (channel.guild_id && PermissionStore?.can != null) {
+        if (PermissionsBits.VIEW_CHANNEL && !check(PermissionsBits.VIEW_CHANNEL, "view channel")) return false;
+        if (PermissionsBits.SEND_MESSAGES && !check(PermissionsBits.SEND_MESSAGES, "send messages")) return false;
+        if (PermissionsBits.USE_APPLICATION_COMMANDS && !check(PermissionsBits.USE_APPLICATION_COMMANDS, "use app commands")) return false;
     }
 
     return true;
 }
 
 async function fetchAndDecodeImage(imageUrl: string): Promise<ImageData | null> {
+    let source: ImageBitmap | HTMLImageElement | null = null;
+
     try {
         const res = await fetch(imageUrl);
         if (res.ok) {
-            const blob = await res.blob();
-            const bitmap = await createImageBitmap(blob);
-            const canvas = document.createElement("canvas");
-            canvas.width = 9;
-            canvas.height = 8;
-            const ctx = canvas.getContext("2d", { willReadFrequently: true });
-            if (ctx) {
-                ctx.drawImage(bitmap, 0, 0, 9, 8);
-                return ctx.getImageData(0, 0, 9, 8);
-            }
+            source = await createImageBitmap(await res.blob());
         }
     } catch (e) {
         logger.warn("createImageBitmap failed, trying Image element fallback:", e);
     }
 
-    try {
-        const img = new Image();
-        img.crossOrigin = "anonymous";
-        img.src = imageUrl;
-        await new Promise<void>((resolve, reject) => {
-            img.onload = () => resolve();
-            img.onerror = () => reject(new Error("Failed to load image"));
-        });
-        const canvas = document.createElement("canvas");
-        canvas.width = 9;
-        canvas.height = 8;
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        if (ctx) {
-            ctx.drawImage(img, 0, 0, 9, 8);
-            return ctx.getImageData(0, 0, 9, 8);
+    if (!source) {
+        try {
+            const img = new Image();
+            img.crossOrigin = "anonymous";
+            img.src = imageUrl;
+            await new Promise<void>((resolve, reject) => {
+                img.onload = () => resolve();
+                img.onerror = () => reject(new Error("Failed to load image"));
+            });
+            source = img;
+        } catch (err) {
+            logger.error("Failed to decode image in renderer:", err);
         }
-    } catch (err) {
-        logger.error("Failed to decode image in renderer:", err);
     }
 
-    return null;
+    if (!source) return null;
+
+    const width = source instanceof ImageBitmap ? source.width : source.naturalWidth;
+    const height = source instanceof ImageBitmap ? source.height : source.naturalHeight;
+    if (!width || !height) return null;
+
+    // Decode at (bounded) natural size: the block-mean grid must be computed
+    // from the same pixels the reference hashes were computed from.
+    const scale = Math.min(1, 512 / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(source as CanvasImageSource, 0, 0, canvas.width, canvas.height);
+    return ctx.getImageData(0, 0, canvas.width, canvas.height);
 }
 
-function computeDHashFromImageData(imgData: ImageData): string {
-    const { data } = imgData;
+/**
+ * 128-bit perceptual hash: 9x9 grid of block-mean luminance (alpha flattened
+ * onto white), compared horizontally and vertically (64 + 64 bits).
+ * MUST stay in sync with the reference hashes in ballsData.ts.
+ */
+function computeBallHashFromImageData(imgData: ImageData): string {
+    const { width, height, data } = imgData;
     const grid: number[][] = [];
-    for (let y = 0; y < 8; y++) {
-        const row: number[] = [];
-        for (let x = 0; x < 9; x++) {
-            const idx = (y * 9 + x) * 4;
-            const r = data[idx];
-            const g = data[idx + 1];
-            const b = data[idx + 2];
-            const a = data[idx + 3] / 255;
 
-            const gr = (r * a + 255 * (1 - a)) * 0.299 +
-                       (g * a + 255 * (1 - a)) * 0.587 +
-                       (b * a + 255 * (1 - a)) * 0.114;
-            row.push(gr);
+    for (let gy = 0; gy < 9; gy++) {
+        const row: number[] = [];
+        const y0 = Math.floor(gy * height / 9);
+        const y1 = Math.max(y0 + 1, Math.floor((gy + 1) * height / 9));
+
+        for (let gx = 0; gx < 9; gx++) {
+            const x0 = Math.floor(gx * width / 9);
+            const x1 = Math.max(x0 + 1, Math.floor((gx + 1) * width / 9));
+            let sum = 0, count = 0;
+            for (let y = y0; y < y1; y++) {
+                for (let x = x0; x < x1; x++) {
+                    const idx = (y * width + x) * 4;
+                    const a = data[idx + 3] / 255;
+                    const r = data[idx] * a + 255 * (1 - a);
+                    const g = data[idx + 1] * a + 255 * (1 - a);
+                    const b = data[idx + 2] * a + 255 * (1 - a);
+                    sum += r * 0.299 + g * 0.587 + b * 0.114;
+                    count++;
+                }
+            }
+            row.push(sum / count);
         }
         grid.push(row);
     }
@@ -509,9 +541,14 @@ function computeDHashFromImageData(imgData: ImageData): string {
             hash += grid[y][x] > grid[y][x + 1] ? "1" : "0";
         }
     }
+    for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+            hash += grid[y][x] > grid[y + 1][x] ? "1" : "0";
+        }
+    }
 
     let hex = "";
-    for (let i = 0; i < hash.length; i += 4) {
+    for (let i = 0; i < 128; i += 4) {
         hex += parseInt(hash.slice(i, i + 4), 2).toString(16);
     }
     return hex;
@@ -535,22 +572,27 @@ function hammingDistance(bin1: string, bin2: string): number {
     return dist;
 }
 
-function identifyBallFromImageData(imgData: ImageData): { name: string; rarity: number; distance: number; } | null {
-    const hashHex = computeDHashFromImageData(imgData);
-    const targetBin = hexToBin(hashHex);
-    let bestMatch: { name: string; rarity: number; distance: number; } | null = null;
+function identifyBallFromImageData(imgData: ImageData): { name: string; rarity: number; distance: number; runnerUp: number; } | null {
+    const hashBin = hexToBin(computeBallHashFromImageData(imgData));
+    let bestMatch: { name: string; rarity: number; distance: number; runnerUp: number; } | null = null;
     let minDistance = Infinity;
+    let runnerUp = Infinity;
 
     for (const ball of BALLS_DATA) {
         const ballBin = hexToBin(ball.hash);
-        const dist = hammingDistance(targetBin, ballBin);
+        const dist = hammingDistance(hashBin, ballBin);
         if (dist < minDistance) {
+            runnerUp = minDistance;
             minDistance = dist;
             bestMatch = {
                 name: ball.name,
                 rarity: ball.rarity,
-                distance: dist
+                distance: dist,
+                runnerUp: runnerUp
             };
+        } else if (dist < runnerUp) {
+            runnerUp = dist;
+            if (bestMatch) bestMatch.runnerUp = dist;
         }
     }
 
@@ -563,9 +605,12 @@ async function identifyBallFromUrl(imageUrl: string): Promise<{ name: string; ra
         const imgData = await fetchAndDecodeImage(imageUrl);
         if (imgData) {
             const match = identifyBallFromImageData(imgData);
-            const threshold = settings.store.identificationThreshold ?? 12;
+            const threshold = settings.store.identificationThreshold ?? 24;
             if (match && match.distance <= threshold) {
-                logger.info(`Renderer matched: ${match.name} (distance: ${match.distance}, rarity: #${match.rarity})`);
+                if (match.runnerUp - match.distance < 4) {
+                    logger.warn(`Ambiguous match: ${match.name} (distance: ${match.distance}) is close to another ball (distance: ${match.runnerUp})`);
+                }
+                logger.info(`Renderer matched: ${match.name} (distance: ${match.distance}, rarity: #${match.rarity}, runner-up: ${match.runnerUp})`);
                 return match;
             }
             if (match) {
@@ -579,7 +624,7 @@ async function identifyBallFromUrl(imageUrl: string): Promise<{ name: string; ra
     if (Native?.identifyBallFromUrl) {
         try {
             const res = await Native.identifyBallFromUrl(imageUrl);
-            const threshold = settings.store.identificationThreshold ?? 12;
+            const threshold = settings.store.identificationThreshold ?? 24;
             if (res?.success && res.name && (res.distance ?? 99) <= threshold) {
                 return { name: res.name, rarity: res.rarity, distance: res.distance };
             }
@@ -1152,6 +1197,14 @@ export default definePlugin({
                 Icon: BalldexIcon
             });
         }
+        if (!SettingsPlugin.customEntries.some(e => e.key === IDENTIFIER_KEY)) {
+            SettingsPlugin.customEntries.push({
+                key: IDENTIFIER_KEY,
+                title: "Ballsdex Identifier",
+                Component: require("./components/BallIdentifier").default,
+                Icon: BalldexIcon
+            });
+        }
         startModalObserver();
         document.addEventListener("click", onDocumentClick, true);
         tryAutoFillModal();
@@ -1166,6 +1219,8 @@ export default definePlugin({
         stopModalObserver();
         document.removeEventListener("click", onDocumentClick, true);
         removeFromArray(SettingsPlugin.customEntries, e => e.key === SETTINGS_KEY);
+        removeFromArray(SettingsPlugin.customEntries, e => e.key === IDENTIFIER_KEY);
+        blockedChannelToasts.clear();
     },
 
     flux: {
@@ -1180,6 +1235,7 @@ export default definePlugin({
 
             const ballName = getTargetBallName();
             if (!ballName) return;
+            if (modalPayload.channelId && !canCatchInChannel(modalPayload.channelId)) return;
 
             setAwaitingModal(modalPayload.channelId ?? "", "", ballName, 30000);
             void submitCatchModal(modalPayload, ballName);

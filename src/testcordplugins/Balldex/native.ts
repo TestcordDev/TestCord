@@ -14,6 +14,7 @@ export interface IdentifyResult {
     name?: string;
     rarity?: number;
     distance?: number;
+    runnerUp?: number;
     error?: string;
 }
 
@@ -39,12 +40,6 @@ function hexToBin(hex: string): string {
     return bin;
 }
 
-const precomputedBalls = BALLS_DATA.map(b => ({
-    name: b.name,
-    rarity: b.rarity,
-    bin: hexToBin(b.hash)
-}));
-
 function paethPredictor(a: number, b: number, c: number): number {
     const p = a + b - c;
     const pa = Math.abs(p - a);
@@ -55,16 +50,27 @@ function paethPredictor(a: number, b: number, c: number): number {
     return c;
 }
 
-function decodePNG(buffer: Buffer): { width: number; height: number; pixels: Buffer; } {
-    if (buffer.readUInt32BE(0) !== 0x89504E47) {
+interface DecodedPNG {
+    width: number;
+    height: number;
+    /** RGBA */
+    pixels: Buffer;
+}
+
+function decodePNG(buffer: Buffer): DecodedPNG {
+    if (buffer.readUInt32BE(0) !== 0x89504e47) {
         throw new Error("Invalid PNG signature");
     }
 
     let offset = 8;
     let width = 0;
     let height = 0;
+    let bitDepth = 0;
     let colorType = 0;
+    let interlace = 0;
     const idatChunks: Buffer[] = [];
+    let palette: Buffer | null = null;
+    let trns: Buffer | null = null;
 
     while (offset < buffer.length) {
         const length = buffer.readUInt32BE(offset);
@@ -74,7 +80,13 @@ function decodePNG(buffer: Buffer): { width: number; height: number; pixels: Buf
         if (type === "IHDR") {
             width = data.readUInt32BE(0);
             height = data.readUInt32BE(4);
+            bitDepth = data[8];
             colorType = data[9];
+            interlace = data[12];
+        } else if (type === "PLTE") {
+            palette = data;
+        } else if (type === "tRNS") {
+            trns = data;
         } else if (type === "IDAT") {
             idatChunks.push(data);
         } else if (type === "IEND") {
@@ -84,15 +96,35 @@ function decodePNG(buffer: Buffer): { width: number; height: number; pixels: Buf
         offset += 12 + length;
     }
 
+    if (interlace !== 0) throw new Error("Interlaced PNGs are not supported");
+    if (bitDepth !== 8) throw new Error(`Unsupported bit depth ${bitDepth}`);
+
+    const bpp = ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 } as Record<number, number>)[colorType];
+    if (bpp == null) throw new Error(`Unsupported color type ${colorType}`);
+
+    const stride = width * bpp;
     const compressed = Buffer.concat(idatChunks);
     const raw = zlib.inflateSync(compressed);
-
-    const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : 4;
-    const stride = 1 + width * bpp;
     const pixels = Buffer.alloc(width * height * 4);
 
-    const prevRow = Buffer.alloc(width * bpp);
-    const currRow = Buffer.alloc(width * bpp);
+    const readPixel = (row: Buffer, idx: number): [number, number, number, number] => {
+        switch (colorType) {
+            case 0: { const g = row[idx]; return [g, g, g, 255]; }
+            case 2: return [row[idx], row[idx + 1], row[idx + 2], 255];
+            case 3: {
+                const pi = row[idx];
+                if (!palette) return [0, 0, 0, 255];
+                const a = trns && pi < trns.length ? trns[pi] : 255;
+                return [palette[pi * 3], palette[pi * 3 + 1], palette[pi * 3 + 2], a];
+            }
+            case 4: { const g = row[idx]; return [g, g, g, row[idx + 1]]; }
+            case 6: return [row[idx], row[idx + 1], row[idx + 2], row[idx + 3]];
+            default: return [0, 0, 0, 255];
+        }
+    };
+
+    const prevRow = Buffer.alloc(stride);
+    const currRow = Buffer.alloc(stride);
 
     for (let y = 0; y < height; y++) {
         const filterType = raw[y * stride];
@@ -117,12 +149,12 @@ function decodePNG(buffer: Buffer): { width: number; height: number; pixels: Buf
         }
 
         for (let px = 0; px < width; px++) {
+            const [r, g, b, a] = readPixel(currRow, px * bpp);
             const outIdx = (y * width + px) * 4;
-            const inIdx = px * bpp;
-            pixels[outIdx] = currRow[inIdx];
-            pixels[outIdx + 1] = currRow[inIdx + 1];
-            pixels[outIdx + 2] = currRow[inIdx + 2];
-            pixels[outIdx + 3] = bpp === 4 ? currRow[inIdx + 3] : 255;
+            pixels[outIdx] = r;
+            pixels[outIdx + 1] = g;
+            pixels[outIdx + 2] = b;
+            pixels[outIdx + 3] = a;
         }
 
         currRow.copy(prevRow);
@@ -131,24 +163,35 @@ function decodePNG(buffer: Buffer): { width: number; height: number; pixels: Buf
     return { width, height, pixels };
 }
 
-function computeDHash(buffer: Buffer): string {
-    const { width, height, pixels } = decodePNG(buffer);
-
+/**
+ * 128-bit perceptual hash: 9x9 grid of block-mean luminance (alpha flattened
+ * onto white), compared horizontally and vertically (64 + 64 bits).
+ * MUST stay in sync with the reference hashes in ballsData.ts.
+ */
+function computeBallHash({ width, height, pixels }: DecodedPNG): string {
     const grid: number[][] = [];
-    for (let y = 0; y < 8; y++) {
+
+    for (let gy = 0; gy < 9; gy++) {
         const row: number[] = [];
-        const py = Math.floor((y + 0.5) * (height / 8));
-        for (let x = 0; x < 9; x++) {
-            const px = Math.floor((x + 0.5) * (width / 9));
-            const idx = (py * width + px) * 4;
-            const r = pixels[idx];
-            const g = pixels[idx + 1];
-            const b = pixels[idx + 2];
-            const a = pixels[idx + 3] / 255;
-            const gr = (r * a + 255 * (1 - a)) * 0.299 +
-                       (g * a + 255 * (1 - a)) * 0.587 +
-                       (b * a + 255 * (1 - a)) * 0.114;
-            row.push(gr);
+        const y0 = Math.floor(gy * height / 9);
+        const y1 = Math.max(y0 + 1, Math.floor((gy + 1) * height / 9));
+
+        for (let gx = 0; gx < 9; gx++) {
+            const x0 = Math.floor(gx * width / 9);
+            const x1 = Math.max(x0 + 1, Math.floor((gx + 1) * width / 9));
+            let sum = 0, count = 0;
+            for (let y = y0; y < y1; y++) {
+                for (let x = x0; x < x1; x++) {
+                    const idx = (y * width + x) * 4;
+                    const a = pixels[idx + 3] / 255;
+                    const r = pixels[idx] * a + 255 * (1 - a);
+                    const g = pixels[idx + 1] * a + 255 * (1 - a);
+                    const b = pixels[idx + 2] * a + 255 * (1 - a);
+                    sum += r * 0.299 + g * 0.587 + b * 0.114;
+                    count++;
+                }
+            }
+            row.push(sum / count);
         }
         grid.push(row);
     }
@@ -159,12 +202,22 @@ function computeDHash(buffer: Buffer): string {
             hash += grid[y][x] > grid[y][x + 1] ? "1" : "0";
         }
     }
-    return hash;
+    for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+            hash += grid[y][x] > grid[y + 1][x] ? "1" : "0";
+        }
+    }
+
+    let hex = "";
+    for (let i = 0; i < 128; i += 4) {
+        hex += parseInt(hash.slice(i, i + 4), 2).toString(16);
+    }
+    return hex;
 }
 
 function hammingDistance(h1: string, h2: string): number {
     let dist = 0;
-    for (let i = 0; i < h1.length; i++) {
+    for (let i = 0; i < Math.min(h1.length, h2.length); i++) {
         if (h1[i] !== h2[i]) dist++;
     }
     return dist;
@@ -189,26 +242,28 @@ export async function identifyBallFromUrl(
         }
 
         const arrayBuffer = await res.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
-        const hash = computeDHash(buffer);
+        const targetBin = hexToBin(computeBallHash(decodePNG(Buffer.from(arrayBuffer))));
 
-        let bestMatch: (typeof precomputedBalls)[0] | null = null;
-        let minDistance = Infinity;
+        let best: { name: string; rarity: number; dist: number; } | null = null;
+        let runnerUp = Infinity;
 
-        for (const ball of precomputedBalls) {
-            const dist = hammingDistance(hash, ball.bin);
-            if (dist < minDistance) {
-                minDistance = dist;
-                bestMatch = ball;
+        for (const ball of BALLS_DATA) {
+            const dist = hammingDistance(targetBin, hexToBin(ball.hash));
+            if (dist < (best?.dist ?? Infinity)) {
+                runnerUp = best?.dist ?? Infinity;
+                best = { name: ball.name, rarity: ball.rarity, dist };
+            } else if (dist < runnerUp) {
+                runnerUp = dist;
             }
         }
 
-        if (bestMatch) {
+        if (best) {
             return {
                 success: true,
-                name: bestMatch.name,
-                rarity: bestMatch.rarity,
-                distance: minDistance
+                name: best.name,
+                rarity: best.rarity,
+                distance: best.dist,
+                runnerUp
             };
         }
 
