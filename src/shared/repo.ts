@@ -37,7 +37,7 @@ export const FORGES: Record<ForgeId, ForgeConfig> = {
         repoUrl: "https://codeberg.org/Testcord/TestCord",
         gitCloneUrl: "https://codeberg.org/Testcord/TestCord.git",
         apiBase: "https://codeberg.org/api/v1/repos/Testcord/TestCord",
-        rawBase: "https://codeberg.org/api/v1/repos/Testcord/TestCord/raw",
+        rawBase: "https://codeberg.org/api/v1/repos/Testcord/TestCord/raw/dev2",
         tbadgesRepoSlug: "Testcord/tbadges",
         tbadgesRepoUrl: "https://codeberg.org/Testcord/tbadges",
         tbadgesGitCloneUrl: "https://codeberg.org/Testcord/tbadges.git",
@@ -162,14 +162,12 @@ export function getRawAssetUrls(relativePath: string): string[] {
     return ORDERED_FORGES.map(f => `${f.rawBase}/${cleanPath}`);
 }
 
-const LEGACY_TBADGES_RAW_BASE = "https://raw.githubusercontent.com/x2b1/tbadges/main";
 
 export function getTbadgesRawUrls(relativePath: string, preferredRawBase?: string): string[] {
     const cleanPath = relativePath.replace(/^\/+/, "");
     const bases = [
         ...(preferredRawBase ? [preferredRawBase] : []),
         ...ORDERED_FORGES.map(f => f.tbadgesRawBase),
-        LEGACY_TBADGES_RAW_BASE
     ];
     return [...new Set(bases)].map(base => `${base.replace(/\/+$/, "")}/${cleanPath}`);
 }
