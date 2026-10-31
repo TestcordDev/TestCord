@@ -40,7 +40,7 @@ function CheckBadge({ badge, author }: { badge: string; author: User; }): JSX.El
         case "EquicordDonor":
             return (
                 <span style={{ order: settings.store.EquicordDonorPosition }}>
-                    {badges.getEquicordDonorBadges(author.id)?.map(badge => (
+                    {badges.getTestcordDonorBadges(author.id)?.map(badge => (
                         <RoleIconComponent
                             key={author.id}
                             className={roleIcon}

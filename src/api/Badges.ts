@@ -212,7 +212,7 @@ export function _getBadges(args: BadgeUserArgs) {
     // when each produced its own array, so badge ids are unchanged.
     const offset = badges.length;
     const donorBadges = BadgeAPIPlugin.getDonorBadges(args.userId);
-    const equicordDonorBadges = BadgeAPIPlugin.getEquicordDonorBadges(args.userId);
+    const equicordDonorBadges = BadgeAPIPlugin.getTestcordDonorBadges(args.userId);
     const testcordCustomBadges = BadgeAPIPlugin.getTestCordCustomBadges(args.userId);
     const globalEnabled = isPluginEnabled(globalBadges.name);
     const globalBadgesForUser = globalEnabled ? globalBadges.getGlobalBadges(args.userId) : undefined;

@@ -317,7 +317,7 @@ function EquicordSettings() {
 export default wrapTab(EquicordSettings, "Testcord Settings");
 
 export function isEquicordDonor(userId: string): boolean {
-    const donorBadges = BadgeAPI.getEquicordDonorBadges(userId);
+    const donorBadges = BadgeAPI.getTestcordDonorBadges(userId);
     return GuildMemberStore.getMember(EQUICORD_GUILD_ID, userId)?.roles.includes(DONOR_ROLE_ID) || !!donorBadges;
 }
 
