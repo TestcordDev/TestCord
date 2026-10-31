@@ -9,8 +9,7 @@ import { Settings } from "@api/Settings";
 import { groqChat, groqFetch } from "./groqManager";
 
 // ── Provider registry ────────────────────────────────────────────────────────
-// Groq is the only kept provider. The free proxy providers (Reidverse AI,
-// Homelander, SwishAI, Unlimited Surf) are removed as dead/non-functional.
+// Groq is the kept provider. Kilo Code and Cline are added via live model discovery.
 
 export const PROVIDER_OPTIONS = [
     { label: "Groq (API key)", value: "groq" },
@@ -208,4 +207,3 @@ export function effectiveProviderRequiresGroqKey(provider?: string): boolean {
 export type Provider = typeof PROVIDER_OPTIONS[number]["value"];
 
 export { groqChat, groqFetch };
-
