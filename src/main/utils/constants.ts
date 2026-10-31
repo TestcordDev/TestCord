@@ -20,16 +20,13 @@ import { basename, isAbsolute, join, resolve } from "path";
 // ponytail: in esbuild bundles the esbuild define only injects `true`/`false`
 // for `IS_DEV`, never undefined. Check argv/env as a runtime fallback so
 // unbundled entrypoints also honor TESTCORD_DEV=1.
-export const IS_DEV: boolean =
-    globalThis.IS_DEV === true ||
-    process.env.TESTCORD_DEV === "1" ||
-    process.argv.includes("--dev");
-const suffix = IS_DEV ? "-dev" : "";
+
+const suffix = IS_DEV ? "dev" : "";
 
 export const GENERIC_DATA_DIR = process.env.TESTCORD_USER_DATA_DIR ?? process.env.EQUICORD_USER_DATA_DIR ?? (
     process.env.DISCORD_USER_DATA_DIR
-        ? join(process.env.DISCORD_USER_DATA_DIR, "..", `TestCordData${suffix}`)
-        : join(app.getPath("userData"), "..", `TestCord${suffix}`)
+        ? join(process.env.DISCORD_USER_DATA_DIR, "..", "TestCordData", suffix)
+        : join(app.getPath("userData"), "..", "TestCord", suffix)
 );
 
 export const releaseChannel = (): "stable" | "ptb" | "canary" | "development" => {

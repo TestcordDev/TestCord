@@ -186,7 +186,7 @@ if (!IS_VANILLA) {
         s.set("DANGEROUS_ENABLE_DEVTOOLS_ONLY_ENABLE_IF_YOU_KNOW_WHAT_YOURE_DOING", true);
     });
 
-    process.env.DATA_DIR = join(app.getPath("userData"), "..", IS_DEV ? "TestCorddev" : "TestCord");
+    process.env.DATA_DIR = join(app.getPath("userData"), "..", "TestCord", IS_DEV ? "dev" : "");
     // The setting is `default: false` and its description is "print a native stack trace
     // when Discord crashes", i.e. the toggle turns traces *on*. `=== true` is therefore
     // "off unless explicitly enabled". The previous `!== false` also turned them on for any
