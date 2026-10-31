@@ -5,7 +5,7 @@
 // @author          Testcord (https://codeberg.org/Testcord/TestCord)
 // @namespace       https://codeberg.org/Testcord/TestCord
 // @supportURL      https://codeberg.org/Testcord/TestCord
-// @icon            https://codeberg.org/Testcord/TestCord/raw/branch/main/browser/icon.png
+// @icon            https://codeberg.org/api/v1/repos/Testcord/TestCord/raw/browser/icon.png
 // @license         GPL-3.0
 // @match           *://*.discord.com/*
 // @grant           GM_xmlhttpRequest
