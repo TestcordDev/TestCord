@@ -612,6 +612,9 @@ export default definePlugin({
     },
 
     // Alias for backward compatibility
+    getTestcordDonorBadges: function (userId: string) {
+        return this.getEquicordDonorBadges(userId);
+    },
     getTestCordDonorBadges: function (userId: string) {
         return this.getEquicordDonorBadges(userId);
     }
