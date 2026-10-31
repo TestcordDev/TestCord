@@ -91,7 +91,7 @@ export function resolveDataDir(): string {
         ? join(process.env.TESTCORD_USER_DATA_DIR ?? process.env.EQUICORD_USER_DATA_DIR ??
             (process.env.DISCORD_USER_DATA_DIR
                 ? join(process.env.DISCORD_USER_DATA_DIR, "..")
-                : join(app.getPath("userData"), "..")), `TestCord${suffix}`)
+                : join(app.getPath("userData"), "..")), "TestCord", suffix)
         : GENERIC_DATA_DIR;
     const genericPrefs = readConfigPrefs(join(generic, "settings", "settings.json"));
 
