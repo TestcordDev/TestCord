@@ -6,7 +6,7 @@
 
 import "./fixDiscordBadgePadding.css";
 
-import { _getBadges, BadgePosition, BadgeRarity, BadgeUserArgs, DirectoryBadge, ProfileBadge } from "@api/Badges";
+import { _getBadges, BadgePosition, BadgeRarity, BadgeUserArgs, DirectoryBadge, ProfileBadge, normalizeBadges } from "@api/Badges";
 import { Settings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { CopyIcon, LinkIcon } from "@components/Icons";
@@ -220,7 +220,7 @@ const TestcordOGBadge: ProfileBadge = {
 const UserPluginContributorBadge: ProfileBadge = {
     id: "user_plugin_contributor_badge",
     description: "User Plugin Contributor",
-    infoLabel: "Testcord",
+    infoLabel: "Equicord",
     rarity: BadgeRarity.MYTHIC,
     iconSrc: "https://cdn.discordapp.com/emojis/1419345679729295420.webp?size=128",
     largeIconSrc: "https://cdn.discordapp.com/emojis/1419345679729295420.webp?size=512",
@@ -333,7 +333,7 @@ function toDirectoryBadge(b: ProfileBadge, userId: string): DirectoryBadge {
         badge_id: id,
         name: b.name ?? b.description ?? "",
         description: b.detail ?? b.description ?? b.name ?? "",
-        info_label: b.infoLabel ?? "Testcord",
+        info_label: b.infoLabel ?? "Equicord",
         rarity: b.rarity ?? BadgeRarity.COMMON,
         simple_icon_url: b.iconSrc!,
         complex_icon_static_url: b.largeIconSrc ?? b.iconSrc!,
@@ -383,7 +383,7 @@ export default definePlugin({
             find: "#{intl::PROFILE_USER_BADGES}",
             replacement: [
                 {
-                    match: /alt:" ",\s*"aria-hidden":!0,\s*src:.{0,50}(\i)\.iconSrc/,
+                    match: /alt:" ", "aria-hidden":!0, src:.{0,50}(\i).iconSrc/,
                     replace: "...$1.props,$&"
                 },
                 // Path with 2026-04-badge-discovery OFF
@@ -467,7 +467,20 @@ export default definePlugin({
     getBadges(profile: { userId: string; guildId: string; }) {
         if (!profile) return [];
         try {
-            return _getBadges(profile);
+            const apiBadges = _getBadges(profile);
+            // Include hardcoded Testcord badges (Admin, Owner, Dev, Artist, OG)
+            // declared in userProfileBadges, filtered by shouldShow for this user.
+            // Deduplicate against badges already returned by _getBadges (which
+            // also reads userProfileBadges registered via addProfileBadge).
+            const shown = new Set(apiBadges.map(b => b.description));
+            const ownBadges = normalizeBadges(
+                this.userProfileBadges.filter(
+                    b => (!b.shouldShow || b.shouldShow(profile)) && !shown.has(b.description)
+                ),
+                profile,
+                apiBadges.length
+            );
+            return [...apiBadges, ...ownBadges];
         } catch (e) {
             new Logger("BadgeAPI#getBadges").error(e);
             return [];

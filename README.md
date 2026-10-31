@@ -43,7 +43,7 @@ Testcord's included plugins can be found [here](https://Testcord.dev).
 shell:
 
 ```sh
-bash -c "$(curl -fsSL https://codeberg.org/Testcord/TestCord/raw/branch/main/misc/install.sh)"
+bash -c "$(curl -fsSL https://codeberg.org/api/v1/repos/Testcord/TestCord/raw/misc/install.sh)"
 ```
 
 ### Dependencies

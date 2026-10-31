@@ -133,9 +133,8 @@ function wrapBadgeComponent(component: ComponentType<any>) {
     return wrapped;
 }
 
-function normalizeBadges(rawBadges: unknown[] | undefined, args: BadgeUserArgs, offset = 0) {
-    return appendBadges([], rawBadges, args, offset);
-}
+export const normalizeBadges = (rawBadges: unknown[] | undefined, args: BadgeUserArgs, offset = 0) =>
+    appendBadges([], rawBadges, args, offset);
 
 /**
  * Same normalisation as {@link normalizeBadges}, but appended into a caller-owned

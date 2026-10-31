@@ -909,7 +909,32 @@ export const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Split plugin names in the Plugins tab for readability (e.g., PanelLayout → Panel Layout). Disable to show raw names.",
         default: true,
-    }
+    },
+    configFolder: {
+        type: OptionType.SELECT,
+        description: "Choose whether Testcord uses one shared config folder or separate folders per Discord client variant. Requires a restart.",
+        options: [
+            { label: "Shared (single TestCord folder)", value: "shared", default: true },
+            { label: "Per-client (testcord-stable, testcord-ptb, ...)", value: "per-client" },
+        ],
+        restartNeeded: true,
+    },
+    customConfigDir: {
+        type: OptionType.STRING,
+        description: "Optional custom config folder name. When set, it overrides the shared/per-client selection above. Requires a restart.",
+        default: "",
+        placeholder: "testcord-custom",
+        restartNeeded: true,
+        isValid(value: string) {
+            const name = value.trim();
+            if (!name) return true;
+            if (name.includes("\0")) return false;
+            if (name.split(/[\\/]/).some(part => part === ".." || part === "." || part === ""))
+                return "Folder names cannot contain path traversal segments (e.g. '..')";
+            if (name.length > 255) return "Folder name is too long";
+            return true;
+        },
+    },
 });
 
 function isPerformanceEnabled() {
