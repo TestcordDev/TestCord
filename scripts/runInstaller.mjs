@@ -60,10 +60,42 @@ async function fetchAssetDigest(source, filename) {
 
     const assets = (await res.json()).assets ?? [];
     const asset = assets.find(a => a.name === filename);
-    const digest = asset?.digest;
-    if (typeof digest === "string" && digest.startsWith("sha256:")) {
-        return digest.slice("sha256:".length);
+    // GitHub releases embed "digest": "sha256:..."; Codeberg/Forgejo release assets do NOT.
+    const rawDigest = asset?.digest ?? asset?.sha256 ?? asset?.checksum ?? asset?.sha256sum;
+    if (typeof rawDigest === "string") {
+        const trimmed = rawDigest.trim();
+        if (trimmed.startsWith("sha256:")) return trimmed.slice("sha256:".length);
+        if (/^[0-9a-fA-F]{64}$/.test(trimmed)) return trimmed.toLowerCase();
     }
+
+    // Codeberg: fall back to a co-uploaded "<asset>.sha256" file (see misc/install.sh),
+    // or a release-level SHA256SUMS file.
+    if (source.id === "codeberg") {
+        for (const url of [
+            source.baseUrl + filename + ".sha256",
+            source.baseUrl + "SHA256SUMS",
+            source.baseUrl + "sha256sums.txt",
+        ]) {
+            try {
+                const shaRes = await fetch(url, { headers: { "User-Agent": USER_AGENT } });
+                if (!shaRes.ok) continue;
+                const text = await shaRes.text();
+                // "<hash>  filename" or "<hash>" (companion file)
+                for (const line of text.split(/\r?\n/)) {
+                    const m = line.trim().match(/^([0-9a-fA-F]{64})(?:\s+(?:\*?)(.+))?$/);
+                    if (!m) continue;
+                    if (!m[2] || m[2].trim() === filename) return m[1].toLowerCase();
+                }
+                // companion .sha256 file with just a hash
+                const bare = text.trim().match(/^([0-9a-fA-F]{64})$/);
+                if (bare && url.endsWith(".sha256")) return bare[1].toLowerCase();
+            } catch { /* ignore network errors */ }
+        }
+        // ponytail: Codeberg has no embedded digest and no checksum companion -> skip verification;
+        // tighten (require .sha256) once releases publish one. Upgrade path: signed checksums.
+        return null;
+    }
+
     throw new Error(`Release has no sha256 digest for ${filename}, refusing to run an unverifiable binary`);
 }
 

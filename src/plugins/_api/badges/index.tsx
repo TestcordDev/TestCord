@@ -31,11 +31,11 @@ const EQUICORD_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/favicon.png";
 const TESTCORD_CONTRIBUTOR_BADGE_URLS = getRawAssetUrls("browser/icon.png");
 const TESTCORD_CONTRIBUTOR_BADGE = TESTCORD_CONTRIBUTOR_BADGE_URLS[0];
 const USERPLUGIN_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/icons/misc/userplugin.png";
-const TESTCORD_ADMIN_BADGE_URLS = getTbadgesRawUrls("admnew.png");
+const TESTCORD_ADMIN_BADGE_URLS = getTbadgesRawUrls("adm.png");
+const TESTCORD_OWNER_BADGE_URLS = getTbadgesRawUrls("owner.png");
+const TESTCORD_DEV_BADGE_URLS = getTbadgesRawUrls("dev.png");
 const TESTCORD_ADMIN_BADGE = TESTCORD_ADMIN_BADGE_URLS[0];
-const TESTCORD_OWNER_BADGE_URLS = getTbadgesRawUrls("ownnew.png");
 const TESTCORD_OWNER_BADGE = TESTCORD_OWNER_BADGE_URLS[0];
-const TESTCORD_DEV_BADGE_URLS = getTbadgesRawUrls("devnew.png");
 const TESTCORD_DEV_BADGE = TESTCORD_DEV_BADGE_URLS[0];
 const TESTCORD_ARTIST_BADGE_URLS = getRawAssetUrls("browser/TestcordArtist.png");
 const TESTCORD_ARTIST_BADGE_URL = TESTCORD_ARTIST_BADGE_URLS[0];
@@ -220,7 +220,7 @@ const TestcordOGBadge: ProfileBadge = {
 const UserPluginContributorBadge: ProfileBadge = {
     id: "user_plugin_contributor_badge",
     description: "User Plugin Contributor",
-    infoLabel: "Equicord",
+    infoLabel: "Testcord",
     rarity: BadgeRarity.MYTHIC,
     iconSrc: "https://cdn.discordapp.com/emojis/1419345679729295420.webp?size=128",
     largeIconSrc: "https://cdn.discordapp.com/emojis/1419345679729295420.webp?size=512",
@@ -260,9 +260,9 @@ async function loadTbadgesWithFallback(noCache = false) {
             const resolvedBase = url.replace(/\/badges\.json$/, "");
             if (resolvedBase !== activeTbadgesRawBase) {
                 activeTbadgesRawBase = resolvedBase;
-                TestcordAdminBadge.iconSrc = getTbadgesRawUrls("admnew.png", activeTbadgesRawBase)[0];
-                TestcordOwnerBadge.iconSrc = getTbadgesRawUrls("ownnew.png", activeTbadgesRawBase)[0];
-                TestcordDevBadge.iconSrc = getTbadgesRawUrls("devnew.png", activeTbadgesRawBase)[0];
+                TestcordAdminBadge.iconSrc = getTbadgesRawUrls("adm.png", activeTbadgesRawBase)[0];
+                TestcordOwnerBadge.iconSrc = getTbadgesRawUrls("owner.png", activeTbadgesRawBase)[0];
+                TestcordDevBadge.iconSrc = getTbadgesRawUrls("dev.png", activeTbadgesRawBase)[0];
                 DirectoryBadges = {};
             }
             return normalizeCustomBadgesMap(data, activeTbadgesRawBase);
@@ -333,7 +333,7 @@ function toDirectoryBadge(b: ProfileBadge, userId: string): DirectoryBadge {
         badge_id: id,
         name: b.name ?? b.description ?? "",
         description: b.detail ?? b.description ?? b.name ?? "",
-        info_label: b.infoLabel ?? "Equicord",
+        info_label: b.infoLabel ?? "Testcord",
         rarity: b.rarity ?? BadgeRarity.COMMON,
         simple_icon_url: b.iconSrc!,
         complex_icon_static_url: b.largeIconSrc ?? b.iconSrc!,

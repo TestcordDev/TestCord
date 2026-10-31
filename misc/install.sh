@@ -64,10 +64,18 @@ download_installer() {
 
     echo -e "${YELLOW}Verifying installer checksum...${NC}"
     local expected actual
-    expected=$(curl -s "$active_api" | awk -v asset="${active_url##*/}" '
+    local asset="${active_url##*/}"
+
+    # GitHub: use embedded digest field.
+    # Codeberg: digest field is always null; fall back to a co-uploaded .sha256 file.
+    expected=$(curl -s "$active_api" | awk -v asset="$asset" '
         $0 ~ "\"name\": \"" asset "\"," { found = 1 }
         found && /"digest": "sha256:/ { gsub(/.*"digest": "sha256:|",.*/, ""); print; exit }
     ')
+    if [ -z "$expected" ] && [[ "$active_api" == *codeberg.org* ]]; then
+        # ponytail: only handles .sha256 co-uploaded next to the binary; add GPG when needed
+        expected=$(curl -s "${active_url}.sha256" | awk '{ print $1 }')
+    fi
     if [ -n "$expected" ]; then
         actual=$(sha256sum "$INSTALLER_PATH" | cut -d" " -f1)
         if [ "$actual" != "$expected" ]; then
