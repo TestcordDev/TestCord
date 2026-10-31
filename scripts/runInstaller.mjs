@@ -29,8 +29,8 @@ import { fileURLToPath } from "url";
 const SOURCES = [
     {
         id: "codeberg",
-        baseUrl: "https://codeberg.org/Testcord/TestCord/releases/download/latest/",
-        releaseApi: "https://codeberg.org/api/v1/repos/Testcord/TestCord/releases/tags/latest",
+        baseUrl: "https://codeberg.org/Testcord/Testcordinstaller/releases/download/v0.1.0/",
+        releaseApi: "https://codeberg.org/api/v1/repos/Testcord/Testcordinstaller/releases/tags/v0.1.0",
         installerRepo: "https://codeberg.org/Testcord/Testcordinstaller"
     }
 ];
@@ -43,9 +43,9 @@ const ETAG_FILE = join(FILE_DIR, "etag.txt");
 function getFilename() {
     switch (process.platform) {
         case "win32":
-            return "Windows_Testcord_installer-rel_cli.exe";
+            return "testaller-windows-x64-cli.exe";
         case "linux":
-            return "Linux_Testcord_installer-rel_cli";
+            return "testaller-linux-x64-cli";
         default:
             throw new Error(
                 `No TestCord installer exists for ${process.platform}. ` +

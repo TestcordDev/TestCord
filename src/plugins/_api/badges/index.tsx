@@ -24,7 +24,7 @@ import testcordArtistIconBase64 from "file://../../../../browser/TestcordArtist.
 
 import Plugins, { PluginMeta } from "~plugins";
 
-import { EquicordTranslatorModal, TestCordDonorModal, VencordDonorModal } from "./modals";
+import { TestcordTranslatorModal, TestCordDonorModal, VencordDonorModal } from "./modals";
 
 const CONTRIBUTOR_BADGE = "https://cdn.discordapp.com/emojis/1092089799109775453.png?size=64";
 const EQUICORD_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/favicon.png";
@@ -108,8 +108,8 @@ const ContributorBadge: ProfileBadge = {
 
 const EquicordContributorBadge: ProfileBadge = {
     id: "equicord_contributor_badge",
-    description: "Equicord Contributor",
-    infoLabel: "Equicord",
+    description: "Testcord Contributor",
+    infoLabel: "Testcord",
     rarity: BadgeRarity.MYTHIC,
     iconSrc: "https://cdn.discordapp.com/emojis/1563740725726683167.webp?size=128",
     largeIconSrc: "https://cdn.discordapp.com/emojis/1563740725726683167.webp?size=512",
@@ -200,27 +200,35 @@ const TestcordArtistBadge: ProfileBadge = {
     },
 };
 
+const TESTCORD_OG_BADGE_URLS = [...new Set([...getTbadgesRawUrls("ogbadge.png"), ...getTbadgesRawUrls("owner.png")])];
+const TESTCORD_OG_BADGE = TESTCORD_OG_BADGE_URLS[0];
+
 const TestcordOGBadge: ProfileBadge = {
     id: "testcord_og",
     description: "OG",
     name: "OG",
     infoLabel: "OG",
     rarity: BadgeRarity.MYTHIC,
-    iconSrc: TESTCORD_OWNER_BADGE,
+    iconSrc: TESTCORD_OG_BADGE,
     position: BadgePosition.START,
-    shouldShow: ({ userId }) => isTestcordOG(userId),
-    props: {
-        style: {
-            borderRadius: "50%",
-            transform: "scale(0.9)"
-        }
+    // OG badge only for Testcord users (pronouns heart marker present) whose
+    // stored Testcord join timestamp is before 2027. Non-Testcord users must not
+    // get it even if a join timestamp leaked into localStorage.
+    shouldShow: ({ userId }) => {
+        const profile = UserProfileStore.getUserProfile(userId);
+        if (!profile?.pronouns?.includes(ZWSP)) return false;
+        return isTestcordOG(userId);
     },
+    props: withImageFallbackProps(TESTCORD_OG_BADGE_URLS, {
+        borderRadius: "50%",
+        transform: "scale(0.9)"
+    }),
 };
 
 const UserPluginContributorBadge: ProfileBadge = {
     id: "user_plugin_contributor_badge",
     description: "User Plugin Contributor",
-    infoLabel: "Equicord",
+    infoLabel: "Testcord",
     rarity: BadgeRarity.MYTHIC,
     iconSrc: "https://cdn.discordapp.com/emojis/1419345679729295420.webp?size=128",
     largeIconSrc: "https://cdn.discordapp.com/emojis/1419345679729295420.webp?size=512",
@@ -333,7 +341,7 @@ function toDirectoryBadge(b: ProfileBadge, userId: string): DirectoryBadge {
         badge_id: id,
         name: b.name ?? b.description ?? "",
         description: b.detail ?? b.description ?? b.name ?? "",
-        info_label: b.infoLabel ?? "Equicord",
+        info_label: b.infoLabel ?? "Testcord",
         rarity: b.rarity ?? BadgeRarity.COMMON,
         simple_icon_url: b.iconSrc!,
         complex_icon_static_url: b.largeIconSrc ?? b.iconSrc!,
@@ -474,9 +482,16 @@ export default definePlugin({
             // also reads userProfileBadges registered via addProfileBadge).
             const shown = new Set(apiBadges.map(b => b.description));
             const ownBadges = normalizeBadges(
-                this.userProfileBadges.filter(
-                    b => (!b.shouldShow || b.shouldShow(profile)) && !shown.has(b.description)
-                ),
+                this.userProfileBadges.filter(b => {
+                    if (shown.has(b.description)) return false;
+                    if (!b.shouldShow) return true;
+                    try {
+                        return !!b.shouldShow(profile);
+                    } catch (e) {
+                        new Logger("BadgeAPI#getBadges").error("shouldShow threw for badge", b.id, e);
+                        return false;
+                    }
+                }),
                 profile,
                 apiBadges.length
             );
@@ -553,7 +568,7 @@ export default definePlugin({
             iconSrc: badge.badge,
             description: badge.tooltip,
             name: badge.tooltip,
-            infoLabel: "Equicord Donor",
+            infoLabel: "Testcord Donor",
             rarity: BadgeRarity.MYTHIC,
             position: BadgePosition.START,
             props: {
@@ -566,7 +581,7 @@ export default definePlugin({
                 ContextMenuApi.openContextMenu(event, () => <BadgeContextMenu badge={badge} />);
             },
             onClick() {
-                return badge.tooltip === "Equicord Translator" ? EquicordTranslatorModal() : TestCordDonorModal();
+                return badge.tooltip === "Testcord Translator" ? TestcordTranslatorModal() : TestCordDonorModal();
             },
         } satisfies ProfileBadge));
     },
