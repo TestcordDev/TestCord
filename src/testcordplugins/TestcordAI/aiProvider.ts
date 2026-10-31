@@ -177,7 +177,7 @@ export function resolveProviderOptions(opts: TestcordChatOptions): {
         provider,
         model: opts.forceModel ?? testcord?.model ?? "",
         groqModel: useTestcord ? testcord?.groqModel ?? "llama-3.3-70b-versatile" : opts.groqModel ?? "llama-3.3-70b-versatile",
-        groqApiKey: useTestcord ? testcord?.groqApiKey ?? "" : "",
+        groqApiKey: useTestcord ? (testcord?.groqApiKey ?? "") : "",
         temperature: opts.temperature ?? (useTestcord ? testcord?.temperature : undefined),
     };
 }
