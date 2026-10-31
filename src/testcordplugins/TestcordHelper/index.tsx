@@ -27,6 +27,7 @@ import { fetchUserProfile, openUserProfile } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { isTestcordOG,sleep, tryOrElse } from "@utils/misc";
 import { storeJoinTimestamp } from "@utils/ogBadge";
+import { getInstallDateMarker, hasInstallDateMarker } from "@utils/installDate";
 import { isTestcordModified } from "@utils/testcordIcons";
 import { makeCodeblock, ZWSP } from "@utils/text";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
@@ -2083,8 +2084,9 @@ export default definePlugin({
 
         if (hasMarker === wantMarker) return;
 
+        const dateMarker = getInstallDateMarker(current);
         const next = wantMarker
-            ? `${current ?? ""}${ZWSP}`
+            ? `${current ?? ""}${ZWSP}${dateMarker}`
             : current?.replaceAll(ZWSP, "");
 
         RestAPI.patch({
@@ -2121,6 +2123,25 @@ export default definePlugin({
         }
     },
 
+    /**
+     * Write our own Testcord install date into the pronouns marker (once).
+     * If the marker already exists, leave it untouched so we never erase a
+     * date recorded on a previous install.
+     */
+    storeSelfInstallDate() {
+        const selfId = UserStore.getCurrentUser()?.id;
+        if (!selfId) return;
+        const profile = UserProfileStore.getUserProfile(selfId);
+        const current: string | undefined = profile?.pronouns;
+        if (hasInstallDateMarker(current)) return;
+        const dateMarker = getInstallDateMarker(current);
+        const next = `${current ?? ""}${dateMarker}`;
+        RestAPI.patch({
+            url: Constants.Endpoints.USER_PROFILE("@me"),
+            body: { pronouns: next }
+        }).catch(() => undefined);
+    },
+
     start() {
         liveFixDesired = settings.store.liveFix;
         if (settings.store.fixDiscordCssExperimental) installFixDiscordCssExperimental();
@@ -2133,6 +2154,7 @@ export default definePlugin({
         this.syncPronounsBadge();
         this.syncOGIcon();
         this.backfillJoinTimestamps();
+        this.storeSelfInstallDate();
         if (settings.store.orchestrator || settings.store.messageCoalesce) {
             const p = Plugins.OrchestratorAPI;
             if (p && !p.started) {

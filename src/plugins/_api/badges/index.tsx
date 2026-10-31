@@ -200,7 +200,7 @@ const TestcordArtistBadge: ProfileBadge = {
     },
 };
 
-const TESTCORD_OG_BADGE_URLS = [...new Set([...getTbadgesRawUrls("ogbadge.png"), ...getTbadgesRawUrls("owner.png")])];
+const TESTCORD_OG_BADGE_URLS = getTbadgesRawUrls("ogbadge.png");
 const TESTCORD_OG_BADGE = TESTCORD_OG_BADGE_URLS[0];
 
 const TestcordOGBadge: ProfileBadge = {

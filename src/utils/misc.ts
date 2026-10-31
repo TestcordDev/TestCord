@@ -22,6 +22,9 @@ import { ChannelStore, GuildMemberStore, IconUtils } from "@webpack/common";
 
 import { EQUICORD_GUILD_ID, EQUICORD_HELPERS, EquicordDevsById, KNOWN_ISSUES_CHANNEL_ID, KNOWN_ISSUES_CHANNEL_IDS, OG_CUTOFF, SUPPORT_CHANNEL_ID, SUPPORT_CHANNEL_IDS, TESTCORD_GUILD_ID, TestcordDevsById, VencordDevsById } from "./constants";
 import { getJoinTimestamp } from "./ogBadge";
+import { getInstallDate } from "./installDate";
+import { UserProfileStore } from "@webpack/common";
+import { ZWSP } from "./text";
 import { TestcordAdminsById, TestcordArtistsById } from "./testcordAdmins";
 
 /**
@@ -182,7 +185,20 @@ export const pluralize = pluralise;
  */
 export function isTestcordOG(userId: string): boolean {
     if (!userId) return false;
-    const joinedAt = getJoinTimestamp(userId);
+    // Prefer the install-date marker embedded in the user's pronouns (stamped
+    // on first Testcord install). Fall back to the stored guild-join timestamp
+    // for older users who never got stamped.
+    let joinedAt: number | undefined;
+    try {
+        const profile = UserProfileStore.getUserProfile?.(userId);
+        const pronouns = profile?.pronouns;
+        if (pronouns?.includes(ZWSP)) {
+            joinedAt = getInstallDate(pronouns);
+        }
+    } catch {
+        // ignore
+    }
+    if (joinedAt == null) joinedAt = getJoinTimestamp(userId);
     return joinedAt != null && joinedAt < OG_CUTOFF;
 }
 
