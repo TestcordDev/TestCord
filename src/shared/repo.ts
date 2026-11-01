@@ -162,7 +162,6 @@ export function getRawAssetUrls(relativePath: string): string[] {
     return ORDERED_FORGES.map(f => `${f.rawBase}/${cleanPath}`);
 }
 
-
 export function getTbadgesRawUrls(relativePath: string, preferredRawBase?: string): string[] {
     const cleanPath = relativePath.replace(/^\/+/, "");
     const bases = [

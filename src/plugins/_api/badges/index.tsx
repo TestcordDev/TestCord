@@ -6,7 +6,7 @@
 
 import "./fixDiscordBadgePadding.css";
 
-import { _getBadges, BadgePosition, BadgeRarity, BadgeUserArgs, DirectoryBadge, ProfileBadge, normalizeBadges } from "@api/Badges";
+import { _getBadges, BadgePosition, BadgeRarity, BadgeUserArgs, DirectoryBadge, normalizeBadges,ProfileBadge } from "@api/Badges";
 import { Settings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { CopyIcon, LinkIcon } from "@components/Icons";
@@ -24,7 +24,7 @@ import testcordArtistIconBase64 from "file://../../../../browser/TestcordArtist.
 
 import Plugins, { PluginMeta } from "~plugins";
 
-import { TestcordTranslatorModal, TestCordDonorModal, VencordDonorModal } from "./modals";
+import { TestCordDonorModal, TestcordTranslatorModal, VencordDonorModal } from "./modals";
 
 const CONTRIBUTOR_BADGE = "https://cdn.discordapp.com/emojis/1092089799109775453.png?size=64";
 const EQUICORD_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/favicon.png";

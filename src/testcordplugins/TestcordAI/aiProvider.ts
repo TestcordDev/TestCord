@@ -129,7 +129,7 @@ export async function discoverModels(): Promise<DiscoveredModelChoice[]> {
     }
 
     const results: DiscoveredModel[] = [];
-    await Promise.allSettled(MODEL_SOURCES.map(async (source) => {
+    await Promise.allSettled(MODEL_SOURCES.map(async source => {
         try {
             const found = await source.fetch();
             results.push(...found);

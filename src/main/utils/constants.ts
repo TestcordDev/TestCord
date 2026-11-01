@@ -1,18 +1,11 @@
 /*
- * Vencord, a modification for Discord's desktop app
- * Copyright (c) 2022 Vendicated and contributors
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <https://www.gnu.org/licenses/>.
-*/
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 
 import { app } from "electron";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { cpSync, existsSync, readFileSync } from "fs";
 import { basename, isAbsolute, join, resolve } from "path";
 
 // Dev builds use a dedicated TestCord-dev dir that never reads or writes the
@@ -129,7 +122,7 @@ export function resolveDataDir(): string {
             cpSync(generic, finalPerClientDir, { recursive: true });
             console.log(`[Testcord] Migrated config from ${generic} to ${finalPerClientDir}`);
         } catch (err) {
-            console.error(`[Testcord] Failed to migrate config into per-client dir:`, err);
+            console.error("[Testcord] Failed to migrate config into per-client dir:", err);
         }
     }
     return finalPerClientDir;

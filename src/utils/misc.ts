@@ -18,14 +18,13 @@
 
 import { loadLazyChunks } from "@debug/loadLazyChunks";
 import { User } from "@vencord/discord-types";
-import { ChannelStore, GuildMemberStore, IconUtils } from "@webpack/common";
+import { ChannelStore, GuildMemberStore, IconUtils, UserProfileStore } from "@webpack/common";
 
 import { EQUICORD_GUILD_ID, EQUICORD_HELPERS, EquicordDevsById, KNOWN_ISSUES_CHANNEL_ID, KNOWN_ISSUES_CHANNEL_IDS, OG_CUTOFF, SUPPORT_CHANNEL_ID, SUPPORT_CHANNEL_IDS, TESTCORD_GUILD_ID, TestcordDevsById, VencordDevsById } from "./constants";
-import { getJoinTimestamp } from "./ogBadge";
 import { getInstallDate } from "./installDate";
-import { UserProfileStore } from "@webpack/common";
-import { ZWSP } from "./text";
+import { getJoinTimestamp } from "./ogBadge";
 import { TestcordAdminsById, TestcordArtistsById } from "./testcordAdmins";
+import { ZWSP } from "./text";
 
 /**
  * Calls .join(" ") on the arguments
