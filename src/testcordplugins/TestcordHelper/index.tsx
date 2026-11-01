@@ -688,7 +688,7 @@ export const settings = definePluginSettings({
     },
     pronounsBadge: {
         type: OptionType.BOOLEAN,
-        description: "Show the Testcord badge by adding a hidden marker to your pronouns. Turn off to remove it.",
+        description: "Show the Testcord badge by adding an invisible marker to your pronouns. Turn off to remove it. Never replaces your pronouns.",
         default: true,
     },
     enabledOGIcon: {
@@ -2066,6 +2066,10 @@ export default definePlugin({
         );
     },
 
+    /**
+     * syncPronounsBadge: append or strip the invisible Testcord marker in pronouns.
+     * The marker is ZWSP padding that never replaces the user's actual pronouns.
+     */
     async syncPronounsBadge() {
         const selfId = UserStore.getCurrentUser()?.id;
         if (!selfId) return;
@@ -2124,9 +2128,10 @@ export default definePlugin({
     },
 
     /**
-     * Write our own Testcord install date into the pronouns marker (once).
-     * If the marker already exists, leave it untouched so we never erase a
-     * date recorded on a previous install.
+     * Ensure the install-date marker is present in our own pronouns (once).
+     * The marker is invisible ZWSP padding, so it never changes what the user
+     * sees; it just lets the OG badge key off "when they installed Testcord".
+     * Never strips user pronouns.
      */
     storeSelfInstallDate() {
         const selfId = UserStore.getCurrentUser()?.id;
@@ -2135,10 +2140,10 @@ export default definePlugin({
         const current: string | undefined = profile?.pronouns;
         if (hasInstallDateMarker(current)) return;
         const dateMarker = getInstallDateMarker(current);
-        const next = `${current ?? ""}${dateMarker}`;
+        if (!dateMarker) return;
         RestAPI.patch({
             url: Constants.Endpoints.USER_PROFILE("@me"),
-            body: { pronouns: next }
+            body: { pronouns: `${current ?? ""}${dateMarker}` }
         }).catch(() => undefined);
     },
 
