@@ -28,7 +28,11 @@ body {
 .vc-titlebar-drag [tabindex],
 .vc-titlebar-drag [class*="clickable"],
 .vc-titlebar-drag [class*="winButton"],
-.vc-titlebar-drag [class*="winButtons"] {
+.vc-titlebar-drag [class*="winButtons"],
+.vc-titlebar-drag input,
+.vc-titlebar-drag textarea,
+.vc-titlebar-drag [contenteditable="true"],
+.vc-titlebar-drag [role="textbox"] {
     -webkit-app-region: no-drag !important;
     app-region: no-drag !important;
 }
