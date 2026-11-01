@@ -9,27 +9,50 @@ import { ZWSP } from "@utils/text";
 /**
  * Invisible install-date marker embedded in the user's pronouns.
  *
- * Format: ZWSP + "TCI:" + base36 ms-timestamp + ZWSP. The ZWSP padding makes
- * the whole token invisible in Discord's UI so it does not change what the
- * user sees, but is machine-readable so OG logic can key off "when they
- * installed Testcord" instead of "when they joined the Discord guild"
- * (which they may never do).
+ * The marker is FULLY invisible: the timestamp is encoded as runs of
+ * zero-width characters (ZWJ U+200D) separated by ZWNJ (U+200C), so nothing
+ * is ever visible in Discord's UI. Prefix/suffix are ZWNJ so the marker is
+ * disjoint from the single-ZWSP heart-badge marker and never interferes with
+ * it (and never gets stripped by the heart-badge toggle).
  *
- * Stamped exactly once (first install). `getInstallDateMarker` returns ""
- * when a marker is already present so we never rewrite or erase it.
+ * Stamped exactly once (first install). `getInstallDateMarker` returns "" when
+ * a marker is already present so we never rewrite or erase it, and it never
+ * touches the user's actual pronouns (it is appended, not replaced).
  */
 
-const MARKER_PREFIX = `${ZWSP}TCI:`;
-const MARKER_SUFFIX = ZWSP;
+const ZWNJ = "\u200c";
+const ZWJ = "\u200d";
+
+/** Back-compat regex for the old visible "TCI:base36" marker. */
+const OLD_MARKER_RE = new RegExp(`${ZWSP}TCI:([0-9a-z]+)${ZWSP}`);
 
 /**
  * Extract the install timestamp (ms) from a pronouns string, if present.
+ * Supports both the new invisible marker and the legacy visible one.
  */
 export function getInstallDate(pronouns?: string): number | undefined {
-    if (!pronouns?.includes("TCI:")) return undefined;
-    const m = new RegExp(`${ZWSP}TCI:([0-9a-z]+)${ZWSP}`).exec(pronouns);
-    if (!m?.[1]) return undefined;
-    const ts = parseInt(m[1], 36);
+    if (!pronouns) return undefined;
+
+    // Legacy visible marker: ZWSP + "TCI:" + base36 + ZWSP
+    if (pronouns.includes("TCI:")) {
+        const m = OLD_MARKER_RE.exec(pronouns);
+        if (m?.[1]) {
+            const ts = parseInt(m[1], 36);
+            if (Number.isFinite(ts)) return ts;
+        }
+    }
+
+    // New invisible marker: ZWNJ + runs of ZWJ separated by ZWNJ + ZWNJ
+    const m = /(\u200c)([\u200d\u200c]+)\u200c/.exec(pronouns);
+    if (!m?.[2]) return undefined;
+    const parts = m[2].split(ZWNJ);
+    if (parts.length === 0) return undefined;
+    const digits: string[] = [];
+    for (const part of parts) {
+        if (!part || part.length > 36 || !/^\u200d+$/.test(part)) return undefined;
+        digits.push((part.length - 1).toString(36));
+    }
+    const ts = parseInt(digits.join(""), 36);
     return Number.isFinite(ts) ? ts : undefined;
 }
 
@@ -41,9 +64,11 @@ export function hasInstallDateMarker(pronouns?: string): boolean {
 /**
  * Return the install-date marker to append to pronouns.
  * Returns "" if a marker already exists (never stamp twice).
- * Otherwise returns the marker carrying the current time.
+ * Otherwise returns a fully invisible marker carrying the current time.
  */
 export function getInstallDateMarker(pronouns?: string): string {
     if (hasInstallDateMarker(pronouns)) return "";
-    return `${MARKER_PREFIX}${Date.now().toString(36)}${MARKER_SUFFIX}`;
+    const ts = Date.now().toString(36);
+    const runs = ts.split("").map(ch => ZWJ.repeat(parseInt(ch, 36) + 1));
+    return `${ZWNJ}${runs.join(ZWNJ)}${ZWNJ}`;
 }
