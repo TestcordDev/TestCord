@@ -19,9 +19,9 @@
 import "./checkNodeVersion.js";
 
 import { execFileSync } from "child_process";
-import { chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
-import { homedir } from "os";
+import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
+import { createInterface } from "readline";
 import { Readable } from "stream";
 import { finished } from "stream/promises";
 import { fileURLToPath } from "url";
@@ -30,92 +30,219 @@ const USER_AGENT = "TestCord (https://codeberg.org/Testcord/Testcord)";
 
 const BASE_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FILE_DIR = join(BASE_DIR, "dist", "Installer");
+const ETAG_FILE = join(FILE_DIR, "etag.txt");
 
-function getFilename() {
+function byArch(files) {
+    return files[process.arch] ?? files.default;
+}
+
+function getCandidateFilenames() {
     switch (process.platform) {
         case "win32":
-            return "Windows_Testcord_installer-rel_cli.exe";
+            return byArch({
+                arm64: ["testaller-windows-arm64-cli.exe"],
+                ia32: ["testaller-windows-x86-cli.exe"],
+                default: ["testaller-windows-x64-cli.exe"]
+            });
         case "linux":
-            return "Linux_Testcord_installer-rel_cli";
+            return byArch({
+                default: ["testaller-linux-x64-cli"]
+            });
+        case "darwin":
+            return byArch({
+                arm64: ["testaller-macos-arm64-cli"],
+                default: ["testaller-macos-x64-cli"]
+            });
         default:
             throw new Error(
                 `No TestCord installer exists for ${process.platform}. ` +
-                "Use the GoofCord method (see GoofCordGuide.md) or build the installer from https://github.com/TestcordDev/Testcordinstaller"
+                "Use the GoofCord method (see GoofCordGuide.md) or build the installer from https://codeberg.org/Testcord/Testcordinstaller"
             );
     }
 }
 
+async function resolveInstallerInfo() {
+    if (process.env.TESTCORD_INSTALLER_URL) {
+        const url = process.env.TESTCORD_INSTALLER_URL;
+        const filename = url.split("/").pop().split("?")[0] || getCandidateFilenames()[0];
+        return { filename, downloadUrl: url };
+    }
+
+    const candidates = getCandidateFilenames();
+
+    // Fetch latest release metadata from Codeberg
+    try {
+        const res = await fetch("https://codeberg.org/api/v1/repos/Testcord/Testcordinstaller/releases/latest", {
+            headers: { "User-Agent": USER_AGENT }
+        });
+        if (res.ok) {
+            const data = await res.json();
+            for (const name of candidates) {
+                const asset = data.assets?.find(a => a.name === name);
+                if (asset?.browser_download_url) {
+                    return {
+                        filename: asset.name,
+                        downloadUrl: asset.browser_download_url,
+                        size: asset.size
+                    };
+                }
+            }
+        }
+    } catch { }
+
+    // Fallback to direct release download URL
+    const filename = candidates[0];
+    return {
+        filename,
+        downloadUrl: `https://codeberg.org/Testcord/Testcordinstaller/releases/download/v0.1.0/${filename}`
+    };
+}
+
 async function ensureBinary() {
-    const filename = getFilename();
+    const info = await resolveInstallerInfo();
+    const filename = info.filename;
     const outputFile = join(FILE_DIR, filename);
 
     mkdirSync(FILE_DIR, { recursive: true });
 
-    // 1. If already in dist/Installer, use it directly
-    if (existsSync(outputFile)) {
+    const cachedEtag = existsSync(outputFile) && existsSync(ETAG_FILE)
+        ? readFileSync(ETAG_FILE, "utf-8")
+        : null;
+
+    console.log("Downloading " + filename + " from web...");
+
+    const res = await fetch(info.downloadUrl, {
+        headers: {
+            "User-Agent": USER_AGENT,
+            ...(cachedEtag ? { "If-None-Match": cachedEtag } : {})
+        }
+    });
+
+    if (res.status === 304 || (cachedEtag && res.headers.get("etag") === cachedEtag)) {
+        console.log("Up to date, not redownloading!");
         return outputFile;
     }
+    if (!res.ok)
+        throw new Error(`Failed to download installer from ${info.downloadUrl}: ${res.status} ${res.statusText}`);
 
-    // 2. Check user's Downloads folder
-    const userDownloads = join(homedir(), "Downloads", filename);
-    if (existsSync(userDownloads)) {
-        console.log(`Found ${filename} in Downloads, copying to ${FILE_DIR}...`);
-        copyFileSync(userDownloads, outputFile);
-        return outputFile;
-    }
+    const body = Readable.fromWeb(res.body);
+    await finished(body.pipe(createWriteStream(outputFile, {
+        mode: 0o755,
+        autoClose: true
+    })));
 
-    // 3. Download from remote URL if configured or GitHub releases
-    const downloadUrls = [
-        process.env.TESTCORD_INSTALLER_URL,
-        `https://github.com/TestcordDev/TestCord/releases/download/latest/${filename}`,
-        `https://github.com/TestcordDev/Testcordinstaller/releases/download/latest/${filename}`
-    ].filter(Boolean);
-
-    console.log("Downloading " + filename);
-
-    let lastError = null;
-    for (const url of downloadUrls) {
+    if (process.platform !== "win32") {
         try {
-            const res = await fetch(url, {
-                headers: {
-                    "User-Agent": USER_AGENT,
-                    ...(process.env.GITHUB_TOKEN ? { "Authorization": `token ${process.env.GITHUB_TOKEN}` } : {})
-                }
-            });
+            chmodSync(outputFile, 0o755);
+        } catch { }
+    }
 
-            if (!res.ok) {
-                lastError = new Error(`Failed to download installer from ${url}: ${res.status} ${res.statusText}`);
-                continue;
-            }
-
-            const body = Readable.fromWeb(res.body);
-            await finished(body.pipe(createWriteStream(outputFile, {
-                mode: 0o755,
-                autoClose: true
-            })));
-
-            if (process.platform !== "win32") {
-                try {
-                    chmodSync(outputFile, 0o755);
-                } catch { }
-            }
-
-            console.log("Finished downloading!");
-            return outputFile;
-        } catch (err) {
-            lastError = err;
+    if (info.size && typeof info.size === "number") {
+        const stats = statSync(outputFile);
+        if (stats.size !== info.size) {
+            console.warn(`Warning: Downloaded file size (${stats.size}) differs from expected (${info.size})`);
         }
     }
 
-    throw lastError || new Error(`Failed to acquire ${filename}. Please place it in ${FILE_DIR} or ~/Downloads`);
+    if (res.headers.get("etag")) {
+        writeFileSync(ETAG_FILE, res.headers.get("etag"));
+    }
+
+    console.log("Finished downloading!");
+
+    return outputFile;
+}
+
+function findWindowsDiscords() {
+    const localAppData = process.env.LOCALAPPDATA;
+    if (!localAppData) return [];
+
+    const branches = ["Discord", "DiscordCanary", "DiscordPTB", "DiscordDevelopment"];
+    const found = [];
+
+    for (const branch of branches) {
+        const dir = join(localAppData, branch);
+        if (!existsSync(dir)) continue;
+
+        try {
+            const entries = readdirSync(dir, { withFileTypes: true });
+            const appDirs = entries
+                .filter(e => e.isDirectory() && e.name.startsWith("app-"))
+                .map(e => e.name)
+                .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+
+            if (appDirs.length > 0) {
+                const appPath = join(dir, appDirs[0]);
+                if (existsSync(join(appPath, "resources"))) {
+                    found.push({ branch, path: appPath });
+                }
+            }
+        } catch { }
+    }
+
+    return found;
+}
+
+async function resolveDiscordLocation(args) {
+    if (args.includes("--location") || args.includes("-location")) {
+        return;
+    }
+
+    if (process.platform !== "win32") {
+        return;
+    }
+
+    const discords = findWindowsDiscords();
+    if (discords.length === 0) {
+        return;
+    }
+
+    const branchIdx = args.findIndex(a => a === "--branch" || a === "-b" || a === "-branch");
+    if (branchIdx !== -1 && args[branchIdx + 1]) {
+        const target = args[branchIdx + 1].toLowerCase();
+        const match = discords.find(d => d.branch.toLowerCase().includes(target));
+        if (match) {
+            args.splice(branchIdx, 2);
+            args.push("--location", match.path);
+            return;
+        }
+    }
+
+    if (discords.length === 1 || !process.stdin.isTTY) {
+        if (branchIdx !== -1) {
+            args.splice(branchIdx, 2);
+        }
+        args.push("--location", discords[0].path);
+        return;
+    }
+
+    console.log("\nDetected Discord installations:");
+    discords.forEach((d, i) => console.log(`  [${i + 1}] ${d.branch} (${d.path})`));
+
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await new Promise(resolve => {
+        rl.question(`Select installation [1-${discords.length}] (default 1): `, ans => {
+            rl.close();
+            resolve(ans.trim());
+        });
+    });
+
+    if (branchIdx !== -1) {
+        args.splice(branchIdx, 2);
+    }
+    const chosenIdx = parseInt(answer, 10) - 1;
+    const selected = (chosenIdx >= 0 && chosenIdx < discords.length) ? discords[chosenIdx] : discords[0];
+    args.push("--location", selected.path);
 }
 
 const installerBin = await ensureBinary();
 
-console.log("Now running Installer...");
-
 const argStart = process.argv.indexOf("--");
-const args = argStart === -1 ? [] : process.argv.slice(argStart + 1);
+const args = argStart === -1 ? [] : process.argv.slice(argStart + 1).filter(a => a !== "--");
+
+await resolveDiscordLocation(args);
+
+console.log("Now running Installer...");
 
 try {
     execFileSync(installerBin, args, {

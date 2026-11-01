@@ -4,8 +4,8 @@ set -euo pipefail
 
 # Configuration
 INSTALLER_PATH="$HOME/.testcord"
-CODEBERG_URL="https://codeberg.org/Testcord/TestCord/releases/download/latest/Linux_Testcord_installer-rel_cli"
-CODEBERG_API="https://codeberg.org/api/v1/repos/Testcord/TestCord/releases/tags/latest"
+CODEBERG_URL="https://codeberg.org/Testcord/Testcordinstaller/releases/download/v0.1.0/testaller-linux-x64-cli"
+CODEBERG_API="https://codeberg.org/api/v1/repos/Testcord/Testcordinstaller/releases/latest"
 DOWNLOAD_URLS=("$CODEBERG_URL")
 RELEASE_APIS=("$CODEBERG_API")
 PRIVILEGE_CMDS=("sudo" "doas")
