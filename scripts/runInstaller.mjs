@@ -101,10 +101,17 @@ async function fetchAssetDigest(source, filename) {
 
 async function ensureBinary() {
     const filename = getFilename();
+    const outputFile = join(FILE_DIR, filename);
+
+    // Prefer a locally built installer binary when present (dev workflow): avoids
+    // clobbering a freshly built testaller with a stale Codeberg release asset.
+    if (existsSync(outputFile)) {
+        return outputFile;
+    }
+
     console.log("Downloading " + filename);
 
     mkdirSync(FILE_DIR, { recursive: true });
-    const outputFile = join(FILE_DIR, filename);
     const etag = existsSync(outputFile) && existsSync(ETAG_FILE)
         ? readFileSync(ETAG_FILE, "utf-8")
         : null;
