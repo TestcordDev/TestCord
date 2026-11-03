@@ -16,11 +16,10 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { generateTextCss } from "@components/BaseText";
 import { generateMarginCss } from "@components/margins";
-import { classNameFactory as _classNameFactory, classNameToSelector } from "@utils/css";
+import { generateTextCss } from "@components/Text";
+import { classNameFactory as _classNameFactory, classNameToSelector, createAndAppendStyle } from "@utils/css";
 import { removeFromArray } from "@utils/misc";
-
 // Backwards compat for Vesktop
 /** @deprecated Import this from `@utils/css` instead */
 export const classNameFactory = _classNameFactory;

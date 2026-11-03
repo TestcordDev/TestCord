@@ -73,6 +73,8 @@ function SpotifyActivityToggleButton({ iconForeground, hideTooltips, nameplate }
 
     if (!isLoaded || !spotifyId || location !== "PANEL" && isPluginEnabled(testcordToolbox.name)) return null;
 
+    const spotifyAccountId = spotifyId;
+
     return (
         <UserAreaButton
             className="button__201d5 wrapper__201d5"
@@ -87,7 +89,7 @@ function SpotifyActivityToggleButton({ iconForeground, hideTooltips, nameplate }
                 forceUpdate?.();
 
                 await RestAPI.patch({
-                    url: Constants.Endpoints.CONNECTION("spotify", spotifyId),
+                    url: Constants.Endpoints.CONNECTION("spotify", spotifyAccountId),
                     body: { show_activity: showActivity },
                 });
             }}
@@ -128,6 +130,8 @@ export default definePlugin({
 
         if (!spotifyId || location !== "TOOLBOX") return null;
 
+        const spotifyAccountId = spotifyId;
+
         return (
             <Menu.MenuItem
                 id="spotify-activity-toggle-toolbox"
@@ -136,7 +140,7 @@ export default definePlugin({
                     showActivity = !showActivity;
 
                     await RestAPI.patch({
-                        url: Constants.Endpoints.CONNECTION("spotify", spotifyId),
+                        url: Constants.Endpoints.CONNECTION("spotify", spotifyAccountId),
                         body: { show_activity: showActivity },
                     });
                 }}

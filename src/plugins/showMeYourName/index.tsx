@@ -782,13 +782,8 @@ function renderUsername(
     const isReaction = isReactionsTooltip || isReactionsPopout;
     const isVoice = type === "voiceChannel";
 
-    const config = hookless ? settings.store : settings.use(SETTINGS_KEYS);
-    const { messages, replies, mentions, typingIndicator, memberList, searchAutocomplete, styleDirectMessagesMessages, profilePopout, reactions, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages, discriminators, truncateAllNamesWithStreamerMode, removeDuplicates, ignoreEffects, ignoreFonts, animateEffects, includedNames, customNameColor, friendNameColor, nicknameColor, displayNameColor, usernameColor, nameSeparator } = config;
-
-    // Subscribed renders refresh on the local signal instead of the old hidden
-    // setting toggle. Skipped when hookless: those paths never display hover
-    // effects, and some run outside React render where hooks are illegal.
-    // hookless is constant per call site, so the hook count stays stable.
+    const config = hookless ? settings.store : settings.use(["messages", "replies", "mentions", "typingIndicator", "memberList", "searchAutocomplete", "styleDirectMessagesList", "styleDirectMessagesMessages", "styleFriendsList", "styleActiveNow", "profilePopout", "reactions", "voiceChannels", "friendNameOnlyInDirectMessages", "customNameOnlyInDirectMessages", "discriminators", "hideDefaultAtSign", "truncateAllNamesWithStreamerMode", "removeDuplicates", "ignoreEffects", "ignoreFonts", "animateEffects", "alwaysAnimateEffects", "gradientGlow", "includedNames", "customNameColor", "friendNameColor", "nicknameColor", "displayNameColor", "usernameColor", "nameSeparator", "triggerNameRerender"]);
+    const { messages, replies, mentions, typingIndicator, memberList, searchAutocomplete, styleDirectMessagesMessages, profilePopout, reactions, voiceChannels, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages, discriminators, truncateAllNamesWithStreamerMode, removeDuplicates, ignoreEffects, ignoreFonts, animateEffects, includedNames, customNameColor, friendNameColor, nicknameColor, displayNameColor, usernameColor, nameSeparator, triggerNameRerender } = config;
     if (!hookless) useNameRefreshSignal();
 
     const channel = channelId ? ChannelStore.getChannel(channelId) || null : null;
@@ -961,7 +956,25 @@ function renderUsername(
     fourth && (fourth.wrapped = fourthValueWrapped);
     fifth && (fifth.wrapped = fifthValueWrapped);
 
-    if (!username) {
+    if (isMessage && !messages) {
+        return [null, null, null];
+    } else if (isReply && !replies) {
+        return [null, null, null];
+    } else if (isMention && !mentions) {
+        return [null, null, null];
+    } else if (isTyping && !typingIndicator) {
+        return [null, null, null];
+    } else if (isMember && !memberList) {
+        return [null, null, null];
+    } else if (isAutocomplete && !searchAutocomplete) {
+        return [null, null, null];
+    } else if (isProfile && !profilePopout) {
+        return [null, null, null];
+    } else if (isReaction && !reactions) {
+        return [null, null, null];
+    } else if (isVoice && !voiceChannels) {
+        return [null, null, null];
+    } else if (!author || !username) {
         return [null, null, null];
     }
 

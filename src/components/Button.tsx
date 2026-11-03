@@ -8,7 +8,6 @@ import "./Button.css";
 
 import { classNameFactory } from "@utils/css";
 import { classes } from "@utils/misc";
-import type { Button as DiscordButton } from "@vencord/discord-types";
 import type { ComponentPropsWithRef } from "react";
 
 import { OpenExternalIcon } from "./Icons";
@@ -31,7 +30,13 @@ export type LinkButtonProps = ComponentPropsWithRef<"a"> & {
     variant?: ButtonVariant;
 };
 
-export function Button({ variant = "primary", size = "medium", children, className, ...restProps }: ButtonProps) {
+export function Button({ variant = "primary", size = "medium", children, className, ...restProps }: ButtonProps & { look?: string; color?: string }) {
+    // Legacy @components consumers pass look/color instead of variant — route them through ButtonCompat.
+    const legacy = restProps as { look?: string; color?: string };
+    if (legacy.look != null || legacy.color != null) {
+        return <ButtonCompat {...({ variant, size, ...legacy, children, className } as any)} />;
+    }
+
     return (
         <button data-mana-component="button" className={classes(btnCls("base", variant, size), className)} {...restProps}>
             {children}
@@ -61,9 +66,8 @@ export function TextButton({ variant = "primary", className, ...restProps }: Tex
     );
 }
 
-// #region Old compability
-
-export const ButtonCompat: DiscordButton = function ButtonCompat({ look, color = "BRAND", size = "medium", ...restProps }) {
+// Compat for legacy consumers. Ponytail: delete once ported to Button.
+export const ButtonCompat: any = function ButtonCompat({ look, color = "BRAND", size = "medium", ...restProps }) {
     return look === "LINK"
         ? <TextButton variant={TextButtonPropsColorMapping[color]} {...restProps as TextButtonProps} />
         : <Button variant={ButtonColorMapping[color]} size={size as ButtonSize} {...restProps as ButtonProps} />;
@@ -119,4 +123,10 @@ ButtonCompat.Sizes = {
     MIN: "min"
 } as const;
 
-// #endregion
+// Legacy statics kept on Button for old @components consumers. Ponytail: drop when ported to variant=.
+// eslint-disable-next-line @typescript-eslint/no-namespace
+export namespace Button {
+    export const Looks = ButtonCompat.Looks;
+    export const Colors = ButtonCompat.Colors;
+    export const Sizes = ButtonCompat.Sizes;
+}

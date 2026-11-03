@@ -16,8 +16,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { React, useEffect, useMemo, useReducer, useState } from "@webpack/common";
-import type { ActionDispatch, ReactNode } from "react";
+import { FluxDispatcher, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "@webpack/common";
+import type { ActionDispatch, CSSProperties, DependencyList, ReactNode, RefCallback } from "react";
 
 import { checkIntersecting } from "./misc";
 
@@ -80,13 +80,13 @@ function observeShared(element: Element, cb: (entry: IntersectionObserverEntry) 
  * @returns [refCallback, isIntersecting]
  */
 export const useIntersection = (intersectOnly = false): [
-    refCallback: React.RefCallback<Element>,
+    refCallback: RefCallback<Element>,
     isIntersecting: boolean,
 ] => {
-    const unobserveRef = React.useRef<(() => void) | null>(null);
+    const unobserveRef = useRef<(() => void) | null>(null);
     const [isIntersecting, setIntersecting] = useState(false);
 
-    const refCallback = React.useCallback((element: Element | null) => {
+    const refCallback = useCallback((element: Element | null) => {
         unobserveRef.current?.();
         unobserveRef.current = null;
 
@@ -113,7 +113,7 @@ export const useIntersection = (intersectOnly = false): [
         unobserveRef.current = observeShared(element, onEntry);
     }, [intersectOnly]);
 
-    React.useEffect(() => () => {
+    useEffect(() => () => {
         unobserveRef.current?.();
         unobserveRef.current = null;
     }, []);
@@ -205,8 +205,8 @@ interface TimerOpts {
 // their callbacks to ~1/min anyway, but it still wakes the renderer once a minute
 // for nothing. Suspend on `visibilitychange` and resume on the way back, so a
 // backgrounded window is genuinely idle instead of merely throttled.
-function useVisibleTimer(callback: () => void, interval: number, deps: React.DependencyList) {
-    const callbackRef = React.useRef(callback);
+function useVisibleTimer(callback: () => void, interval: number, deps: DependencyList) {
+    const callbackRef = useRef(callback);
     callbackRef.current = callback;
 
     useEffect(() => {
@@ -272,7 +272,19 @@ export function useFixedTimer({ interval = 1000, initialTime }: FixedTimerOpts) 
 
 export function useCleanupEffect(
     effect: () => void,
-    deps?: React.DependencyList
+    deps?: DependencyList
 ): void {
     useEffect(() => effect, deps);
+}
+
+export function useFluxSubscription(event: string, cb: (...args: any[]) => void) {
+    const cbRef = useRef(cb);
+    cbRef.current = cb;
+
+    useEffect(() => {
+        const handler = (...args: any[]) => cbRef.current(...args);
+
+        FluxDispatcher.subscribe(event, handler);
+        return () => FluxDispatcher.unsubscribe(event, handler);
+    }, [event]);
 }

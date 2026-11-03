@@ -47,6 +47,7 @@ declare global {
     export var VERSION: string;
     export var BUILD_TIMESTAMP: number;
     export var __DEV__: boolean;
+    export var DESKTOP_MONACO_EDITOR_URL: string;
 
     export var VencordNative: typeof import("./VencordNative").default;
     export var Vencord: typeof import("./Vencord");

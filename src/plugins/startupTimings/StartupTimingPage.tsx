@@ -9,8 +9,9 @@ import "./StartupTimingPage.css";
 import { Button } from "@components/Button";
 import { Card } from "@components/Card";
 import ErrorBoundary from "@components/ErrorBoundary";
-import { HeadingSecondary } from "@components/Heading";
+import { HeadingSecondary } from "@components/LegacyHeading";
 import { Paragraph } from "@components/Paragraph";
+
 import { findByPropsLazy } from "@webpack";
 import { React, Select, TextInput, Toasts, useMemo, useState } from "@webpack/common";
 
@@ -97,6 +98,7 @@ function Stat({ value, label }: { value: string; label: string; }) {
             <span className="vc-startup-stat-value">{value}</span>
             <span className="vc-startup-stat-label">{label}</span>
         </Card>
+
     );
 }
 
@@ -195,6 +197,7 @@ function TimingSection({ title, logs, subtitle }: { title: string; logs: Log[]; 
                     ? <div className="vc-startup-empty"><Paragraph color="text-subtle">No events match “{query}”.</Paragraph></div>
                     : visible.map(r => <TimingRow key={r.index} row={r} />)}
             </Card>
+
         </section>
     );
 }

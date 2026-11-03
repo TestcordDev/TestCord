@@ -300,9 +300,11 @@ export const find = traceFunction("find", function find(filter: FilterFn, { isIn
 
     for (const key in cache) {
         const mod = cache[key];
+
         if (!mod?.loaded) continue;
         const { exports } = mod;
         if (exports == null) continue;
+
 
         if (filter(exports)) {
             return isWaitFor ? [exports, key] : exports;
@@ -332,9 +334,11 @@ export function findAll(filter: FilterFn, { topLevelOnly = false }: { topLevelOn
     const ret = [] as any[];
     for (const key in cache) {
         const mod = cache[key];
+
         if (!mod?.loaded) continue;
         const { exports } = mod;
         if (exports == null) continue;
+
 
         if (filter(exports))
             ret.push(exports);
@@ -383,9 +387,11 @@ export const findBulk = traceFunction("findBulk", function findBulk(...filterFns
     outer:
     for (const key in cache) {
         const mod = cache[key];
+
         if (!mod?.loaded) continue;
         const { exports } = mod;
         if (exports == null) continue;
+
 
         for (let j = 0; j < length; j++) {
             const filter = filters[j];

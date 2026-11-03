@@ -4,6 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { BaseText } from "@components/BaseText";
+import { Card } from "@components/Card";
+import { Heading } from "@components/Heading";
+import { Paragraph } from "@components/Paragraph";
 import { SettingsTab, wrapTab } from "@components/settings";
 import { classNameFactory } from "@utils/css";
 import { copyWithToast, openUserProfile } from "@utils/discord";
@@ -42,6 +46,7 @@ function UserCard({ user, sourceName }: { user: IStorageUser; sourceName?: strin
                                 {user.extra?.isOwner && <span className={cl("owner-badge")}>owner</span>}
                             </span>
                         )}
+
                     </Tooltip>
                     <span className={cl("user-handle")}>{handle}</span>
                     <ClickableId id={user.id} />
