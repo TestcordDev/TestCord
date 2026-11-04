@@ -76,12 +76,38 @@ waitFor(["parseTwoDigitYear"], moment => {
         }
     } catch {}
 
+    // `localeData()` returns locale instances whose *own* `ordinal` property can
+    // end up non-callable (locale config merge edge cases, external locale
+    // definitions), and eval'd moment format closures call
+    // `this.localeData().ordinal(n)` — a broken own property throws
+    // "localeData.ordinal is not a function" even with a hardened prototype.
+    // Ensure every locale object handed out has a callable `ordinal`; one
+    // typeof check per call, assignment only when broken.
+    const ensureOrdinal = (locale: any) => {
+        if (locale && typeof locale.ordinal !== "function") locale.ordinal = fallbackOrdinal;
+        return locale;
+    };
+
     for (const method of ["defineLocale", "updateLocale"] as const) {
         const original = moment[method];
         if (typeof original !== "function") continue;
         moment[method] = function (locale: string, config: any, ...args: any[]) {
             if (config && config.ordinal == null) config = { ...config, ordinal: fallbackOrdinal };
-            return original.call(this, locale, config, ...args);
+            return ensureOrdinal(original.call(this, locale, config, ...args));
+        };
+    }
+
+    const originalLocaleData = moment.localeData;
+    if (typeof originalLocaleData === "function") {
+        moment.localeData = function (...args: any[]) {
+            return ensureOrdinal(originalLocaleData.apply(this, args));
+        };
+    }
+
+    const origInstanceLocaleData = (moment as any).fn?.localeData;
+    if (typeof origInstanceLocaleData === "function") {
+        (moment as any).fn.localeData = function (...args: any[]) {
+            return ensureOrdinal(origInstanceLocaleData.apply(this, args));
         };
     }
 });
