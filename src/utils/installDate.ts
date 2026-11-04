@@ -72,3 +72,35 @@ export function getInstallDateMarker(pronouns?: string): string {
     const runs = ts.split("").map(ch => ZWJ.repeat(parseInt(ch, 36) + 1));
     return `${ZWNJ}${runs.join(ZWNJ)}${ZWNJ}`;
 }
+
+/** Regex matching an install-date marker: a ZWNJ-delimited run of ZWJ/ZWNJ. */
+const DATE_MARKER_RE = /(\u200c)([\u200d\u200c]+)\u200c/;
+
+/** Return the existing install-date marker substring, or "" if none. */
+export function extractInstallDateMarker(pronouns?: string): string {
+    if (!pronouns) return "";
+    const m = DATE_MARKER_RE.exec(pronouns);
+    return m ? m[0] : "";
+}
+
+/** Remove every install-date marker from a string. */
+export function stripInstallDateMarkers(s: string): string {
+    return s.replace(new RegExp(DATE_MARKER_RE.source, "g"), "");
+}
+
+/**
+ * Build the desired pronouns string: the user's real (visible) pronouns, then
+ * (optionally) the invisible heart marker (ZWSP), then the invisible
+ * install-date marker. Markers are always APPENDED at the end, so the user's
+ * real pronouns are never overwritten. The install-date marker is stamped
+ * exactly once (preserved verbatim when present); the heart marker follows
+ * `wantHeart`. Fully invisible — no visible glyphs are ever introduced.
+ * Idempotent: re-running on an already-correct string returns it unchanged.
+ */
+export function buildPronounsWithMarkers(currentPronouns: string | undefined, wantHeart: boolean): string {
+    const real = stripInstallDateMarkers((currentPronouns ?? "").replaceAll(ZWSP, ""));
+    const dateMarker = hasInstallDateMarker(currentPronouns)
+        ? extractInstallDateMarker(currentPronouns)
+        : getInstallDateMarker(currentPronouns);
+    return real + (wantHeart ? ZWSP : "") + dateMarker;
+}

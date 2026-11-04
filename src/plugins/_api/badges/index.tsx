@@ -12,6 +12,7 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import { CopyIcon, LinkIcon } from "@components/Icons";
 import { openContributorModal } from "@components/settings/tabs";
 import { getRawAssetUrls, getTbadgesAssetUrls, getTbadgesRawUrls, PRIMARY_FORGE } from "@shared/repo";
+import { buildPronounsWithMarkers } from "@utils/installDate";
 import { Devs } from "@utils/constants";
 import { copyWithToast, fetchUserProfile } from "@utils/discord";
 import { Logger } from "@utils/Logger";
@@ -31,9 +32,9 @@ const EQUICORD_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/favicon.png";
 const TESTCORD_CONTRIBUTOR_BADGE_URLS = getRawAssetUrls("browser/icon.png");
 const TESTCORD_CONTRIBUTOR_BADGE = TESTCORD_CONTRIBUTOR_BADGE_URLS[0];
 const USERPLUGIN_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/icons/misc/userplugin.png";
-const TESTCORD_ADMIN_BADGE_URLS = getTbadgesRawUrls("adm.png");
-const TESTCORD_OWNER_BADGE_URLS = getTbadgesRawUrls("owner.png");
-const TESTCORD_DEV_BADGE_URLS = getTbadgesRawUrls("dev.png");
+const TESTCORD_ADMIN_BADGE_URLS = getTbadgesRawUrls("admnew.png");
+const TESTCORD_OWNER_BADGE_URLS = getTbadgesRawUrls("ownnew.png");
+const TESTCORD_DEV_BADGE_URLS = getTbadgesRawUrls("devnew.png");
 const TESTCORD_ADMIN_BADGE = TESTCORD_ADMIN_BADGE_URLS[0];
 const TESTCORD_OWNER_BADGE = TESTCORD_OWNER_BADGE_URLS[0];
 const TESTCORD_DEV_BADGE = TESTCORD_DEV_BADGE_URLS[0];
@@ -274,9 +275,9 @@ async function loadTbadgesWithFallback(noCache = false) {
             const resolvedBase = url.replace(/\/badges\.json$/, "");
             if (resolvedBase !== activeTbadgesRawBase) {
                 activeTbadgesRawBase = resolvedBase;
-                TestcordAdminBadge.iconSrc = getTbadgesRawUrls("adm.png", activeTbadgesRawBase)[0];
-                TestcordOwnerBadge.iconSrc = getTbadgesRawUrls("owner.png", activeTbadgesRawBase)[0];
-                TestcordDevBadge.iconSrc = getTbadgesRawUrls("dev.png", activeTbadgesRawBase)[0];
+                TestcordAdminBadge.iconSrc = getTbadgesRawUrls("admnew.png", activeTbadgesRawBase)[0];
+                TestcordOwnerBadge.iconSrc = getTbadgesRawUrls("ownnew.png", activeTbadgesRawBase)[0];
+                TestcordDevBadge.iconSrc = getTbadgesRawUrls("devnew.png", activeTbadgesRawBase)[0];
                 DirectoryBadges = {};
             }
             return normalizeCustomBadgesMap(data, activeTbadgesRawBase);
@@ -321,20 +322,20 @@ async function ensurePronounsMarker() {
     const selfId = UserStore.getCurrentUser()?.id;
     if (!selfId) return;
 
-    if (UserProfileStore.getUserProfile(selfId)?.pronouns?.includes(ZWSP)) return;
-
     try {
-        const { body } = await RestAPI.get({ url: Constants.Endpoints.USER_PROFILE(selfId) });
-        const pronouns: string | undefined = body?.user_profile?.pronouns ?? body?.pronouns;
-        if (pronouns?.includes(ZWSP)) return;
+        const profile = UserProfileStore.getUserProfile(selfId)
+            ?? await fetchUserProfile(selfId, {}, false).catch(() => undefined);
+        if (!profile) return;
+        const current: string | undefined = profile.pronouns;
+        const desired = buildPronounsWithMarkers(current, true);
+        if (current === desired) return;
 
-        const { body: updated } = await RestAPI.patch({
+        await RestAPI.patch({
             url: Constants.Endpoints.USER_PROFILE("@me"),
-            body: { pronouns: `${pronouns ?? ""}${ZWSP}` }
+            body: { pronouns: desired }
         });
-
         await fetchUserProfile(selfId, {}, false);
-        badgeLogger.debug("Appended Testcord marker to pronouns", updated);
+        badgeLogger.debug("Appended Testcord marker to pronouns");
     } catch (e) {
         badgeLogger.error("Failed to add Testcord marker to pronouns", e);
     }

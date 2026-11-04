@@ -24,12 +24,12 @@ import { getRepoSourceUrl } from "@shared/repo";
 import { gitHashShort } from "@shared/vencordUserAgent";
 import { TESTCORD_GUILD_ID } from "@utils/constants";
 import { fetchUserProfile, openUserProfile } from "@utils/discord";
-import { getInstallDateMarker, hasInstallDateMarker } from "@utils/installDate";
+import { buildPronounsWithMarkers } from "@utils/installDate";
 import { Logger } from "@utils/Logger";
 import { isTestcordOG,sleep, tryOrElse } from "@utils/misc";
 import { storeJoinTimestamp } from "@utils/ogBadge";
 import { isTestcordModified } from "@utils/testcordIcons";
-import { makeCodeblock, ZWSP } from "@utils/text";
+import { makeCodeblock } from "@utils/text";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { Message, User } from "@vencord/discord-types";
 import { wreq } from "@webpack";
@@ -2067,35 +2067,31 @@ export default definePlugin({
     },
 
     /**
-     * syncPronounsBadge: append or strip the invisible Testcord marker in pronouns.
-     * The marker is ZWSP padding that never replaces the user's actual pronouns.
+     * syncPronounsBadge: ensure the invisible Testcord markers are present in
+     * our own pronouns. The user's real pronouns are always preserved and the
+     * markers are appended at the end (heart marker, then install-date marker),
+     * never replacing anything. Runs on every startup, so a missing marker is
+     * re-added on the next restart; when everything is already present the
+     * string is unchanged and no API call is made.
      */
     async syncPronounsBadge() {
         const selfId = UserStore.getCurrentUser()?.id;
         if (!selfId) return;
 
         // The profile store is empty right after boot, so fetch it before
-        // deciding whether to write: writing blind would re-apply the marker
-        // (and refetch the profile) on every startup even when it already
-        // exists server-side.
+        // computing the desired pronouns: writing blind would drop the user's
+        // real pronouns and re-stamp on every startup.
         const profile = UserProfileStore.getUserProfile(selfId)
             ?? await fetchUserProfile(selfId, {}, false).catch(() => undefined);
         if (!profile) return;
 
         const current: string | undefined = profile.pronouns;
-        const hasMarker = current?.includes(ZWSP) ?? false;
-        const wantMarker = settings.store.pronounsBadge;
-
-        if (hasMarker === wantMarker) return;
-
-        const dateMarker = getInstallDateMarker(current);
-        const next = wantMarker
-            ? `${current ?? ""}${ZWSP}${dateMarker}`
-            : current?.replaceAll(ZWSP, "");
+        const desired = buildPronounsWithMarkers(current, settings.store.pronounsBadge);
+        if (current === desired) return;
 
         RestAPI.patch({
             url: Constants.Endpoints.USER_PROFILE("@me"),
-            body: { pronouns: next }
+            body: { pronouns: desired }
         }).then(() => fetchUserProfile(selfId, {}, false)).catch(() => undefined);
     },
 
@@ -2127,26 +2123,6 @@ export default definePlugin({
         }
     },
 
-    /**
-     * Ensure the install-date marker is present in our own pronouns (once).
-     * The marker is invisible ZWSP padding, so it never changes what the user
-     * sees; it just lets the OG badge key off "when they installed Testcord".
-     * Never strips user pronouns.
-     */
-    storeSelfInstallDate() {
-        const selfId = UserStore.getCurrentUser()?.id;
-        if (!selfId) return;
-        const profile = UserProfileStore.getUserProfile(selfId);
-        const current: string | undefined = profile?.pronouns;
-        if (hasInstallDateMarker(current)) return;
-        const dateMarker = getInstallDateMarker(current);
-        if (!dateMarker) return;
-        RestAPI.patch({
-            url: Constants.Endpoints.USER_PROFILE("@me"),
-            body: { pronouns: `${current ?? ""}${dateMarker}` }
-        }).catch(() => undefined);
-    },
-
     start() {
         liveFixDesired = settings.store.liveFix;
         if (settings.store.fixDiscordCssExperimental) installFixDiscordCssExperimental();
@@ -2159,7 +2135,6 @@ export default definePlugin({
         this.syncPronounsBadge();
         this.syncOGIcon();
         this.backfillJoinTimestamps();
-        this.storeSelfInstallDate();
         if (settings.store.orchestrator || settings.store.messageCoalesce) {
             const p = Plugins.OrchestratorAPI;
             if (p && !p.started) {
