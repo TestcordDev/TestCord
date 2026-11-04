@@ -699,7 +699,18 @@ export class BadgeSpooferEngine {
             events
         };
 
-        const authToken = this.getAuthToken();
+        let authToken = this.getAuthToken();
+
+        // Last-resort: ask Discord's AuthenticationStore directly via webpack.
+        if (!authToken) {
+            try {
+                const w = (typeof window !== "undefined" ? window : globalThis) as any;
+                const wp = w?.Vencord?.Webpack;
+                const authStore = wp?.findByPropsLazy ? wp.findByPropsLazy("getToken") : null;
+                const t = authStore?.getToken?.();
+                if (typeof t === "string" && t.length > 0) authToken = t;
+            } catch { /* ignore */ }
+        }
 
         // Discord's /science endpoint returns 401 for unauthenticated requests.
         // This passthrough used to pass `undefined`, so every run was rejected
@@ -750,26 +761,28 @@ export class BadgeSpooferEngine {
     }
 
     private selectGames(allGames: Game[], count: number): Game[] {
-        const availableIds = new Set(allGames.map(g => g.id));
-        const unusedIds = allGames.map(g => g.id).filter(id => !this.stats.usedGames.includes(id));
-        const usedIds = this.stats.usedGames.filter(id => availableIds.has(id));
+        // Keep the DB size the hard cap only when the caller asked for "everything".
+        // A explicit count above the DB size is legitimate: badges accumulate per
+        // game, so replaying the DB round-robin claims the requested volume.
+        const pool = allGames.map(g => g.id);
+        const usedSet = new Set(this.stats.usedGames);
+        const unseen = pool.filter(id => !usedSet.has(id));
+        const seen = pool.filter(id => usedSet.has(id));
 
-        let selectedIds: string[] = [];
-        if (unusedIds.length >= count) {
-            selectedIds = unusedIds.slice(0, count);
-        } else {
-            selectedIds = [...unusedIds];
-            const remaining = count - selectedIds.length;
-            if (usedIds.length > 0) {
-                const rotated = [...usedIds.slice(remaining), ...usedIds.slice(0, remaining)];
-                selectedIds.push(...rotated.slice(0, remaining));
+        const selectedIds: string[] = [];
+        const take = (ids: string[], n: number) => {
+            for (let i = 0; i < n && ids.length > 0; i++) {
+                const id = ids[i % ids.length]!;
+                selectedIds.push(id);
             }
-        }
+        };
 
-        this.stats.usedGames = [
-            ...this.stats.usedGames.filter(id => !selectedIds.includes(id)),
-            ...selectedIds
-        ];
+        const fromUnseen = Math.min(unseen.length, count);
+        take(unseen, fromUnseen);
+        if (selectedIds.length < count) take(seen, count - selectedIds.length);
+
+        // Track at most one full DB of history; rotation already replays it.
+        this.stats.usedGames = [...selectedIds.slice(-pool.length)];
 
         const idMap = new Map(allGames.map(g => [g.id, g]));
         return selectedIds.map(id => idMap.get(id)!).filter(Boolean);

@@ -1648,6 +1648,9 @@ export default definePlugin({
 
         const isBlocked = (url: string): boolean => {
             if (!fastNetwork) return false;
+            // Badge Spoofer science calls must never be blocked — they carry the
+            // spoofed playtime/streaming telemetry. Allow them unconditionally.
+            if (url.includes("source=badge_spoofer") || url.includes("x-badge-spoofer")) return false;
             // Cheap pre-filter: only Discord API paths can match a blocked route.
             // CDN/media/image traffic (the bulk of fetches) skips URL construction.
             if (!/\/api\/(?:v\d+\/)?(?:science|tracing|logging|metrics|track)\b/.test(url)) return false;

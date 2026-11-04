@@ -82,15 +82,22 @@ function initFirewall() {
     const blockedStrings = useCustom ? splitList(store.blockedStrings, DEFAULT_BLOCKED_STRINGS) : DEFAULT_BLOCKED_STRINGS;
     const allowedStrings = useCustom ? splitList(store.allowedStrings, DEFAULT_ALLOWED_STRINGS) : DEFAULT_ALLOWED_STRINGS;
 
+    const allowRegex = allowedStrings.length ? new RegExp(allowedStrings.join("|"), "i") : null;
+
     if (blocklist.length && blocklist[0] !== "") {
-        session.defaultSession.webRequest.onBeforeRequest({ urls: blocklist }, (_details, callback) => {
+        session.defaultSession.webRequest.onBeforeRequest({ urls: blocklist }, (details, callback) => {
+            // Whitelist wins over the blocklist so Badge Spoofer science events
+            // aren't cancelled mid-flight. Only this plugin's traffic matches,
+            // real telemetry still gets blocked.
+            if (allowRegex && allowRegex.test(details.url)) {
+                log("firewall allow:", details.url);
+                return callback({ cancel: false });
+            }
             callback({ cancel: true });
         });
     }
 
     const blockRegex = blockedStrings.length ? new RegExp(blockedStrings.join("|"), "i") : null;
-    const allowRegex = allowedStrings.length ? new RegExp(allowedStrings.join("|"), "i") : null;
-
     // ⚠️ Electron only allows ONE listener per webRequest event.
     // We combine the firewall's substring filter with anti-tracking header
     // mutation in the same onBeforeSendHeaders call below.
@@ -271,6 +278,9 @@ const REQUEST_INTERCEPTOR_SCRIPT = `
 
     const shouldBlock = (url) => {
         if (typeof url !== "string") return false;
+        // Badge Spoofer science events are intentionally spoofed telemetry, not
+        // real tracking. Never intercept them.
+        if (url.includes("source=badge_spoofer") || url.includes("x-badge-spoofer")) return false;
         return blockedPatterns.some(p => p.test(url));
     };
 
