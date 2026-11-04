@@ -50,8 +50,11 @@ function initLibdiscoreCache() {
     if (libdiscoreInitAttempted) return;
     libdiscoreInitAttempted = true;
     try {
+        // findByCode throws in dev builds when the module is absent; a missing
+        // libdiscore wasm is not fatal, so swallow it rather than crashing the
+        // plugin that called findStore.
         const getLibdiscore = findByCode("libdiscoreWasm is not initialized");
-        cachedLibdiscoreExports = getLibdiscore();
+        cachedLibdiscoreExports = getLibdiscore?.();
     } catch {
         cachedLibdiscoreExports = null;
     }
@@ -123,7 +126,7 @@ export const filters = {
         return filter;
     },
     byStoreName: (name: StoreNameFilter): FilterFn => m =>
-        m.constructor?.displayName === name,
+        m?.getName?.() === name || m?.constructor?.displayName === name,
 
     componentByCode: (...code: CodeFilter): FilterFn => {
         const byCodeFilter = filters.byCode(...code);

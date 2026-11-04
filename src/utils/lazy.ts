@@ -83,6 +83,12 @@ for (const method of [
                 case "deleteProperty":
                 case "preventExtensions":
                     return false;
+                case "construct":
+                    // A construct trap MUST return an object. Returning undefined
+                    // throws "'construct' on proxy: trap returned non-object", which
+                    // propagates out of new-calls (message class construction) and
+                    // resets the gateway socket. An empty object is a safe no-op.
+                    return {};
                 default:
                     return undefined;
             }
