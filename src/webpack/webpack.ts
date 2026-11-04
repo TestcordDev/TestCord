@@ -304,19 +304,16 @@ export const find = traceFunction("find", function find(filter: FilterFn, { isIn
     for (const key in cache) {
         const mod = cache[key];
 
-        if (!mod?.loaded) continue;
-        const { exports } = mod;
-        if (exports == null) continue;
+        if (mod == null || mod.loaded === false || mod.exports == null) continue;
 
-
-        if (filter(exports)) {
-            return isWaitFor ? [exports, key] : exports;
+        if (filter(mod.exports)) {
+            return isWaitFor ? [mod.exports, key] : mod.exports;
         }
 
-        if (typeof exports !== "object" || topLevelOnly) continue;
+        if (typeof mod.exports !== "object" || topLevelOnly) continue;
 
-        for (const nestedMod in exports) {
-            const nested = exports[nestedMod];
+        for (const nestedMod in mod.exports) {
+            const nested = mod.exports[nestedMod];
             if (nested && filter(nested)) {
                 return isWaitFor ? [nested, key] : nested;
             }
@@ -338,19 +335,16 @@ export function findAll(filter: FilterFn, { topLevelOnly = false }: { topLevelOn
     for (const key in cache) {
         const mod = cache[key];
 
-        if (!mod?.loaded) continue;
-        const { exports } = mod;
-        if (exports == null) continue;
+        if (mod == null || mod.loaded === false || mod.exports == null) continue;
 
+        if (filter(mod.exports))
+            ret.push(mod.exports);
 
-        if (filter(exports))
-            ret.push(exports);
-
-        if (typeof exports !== "object" || topLevelOnly)
+        if (typeof mod.exports !== "object" || topLevelOnly)
             continue;
 
-        for (const nestedMod in exports) {
-            const nested = exports[nestedMod];
+        for (const nestedMod in mod.exports) {
+            const nested = mod.exports[nestedMod];
             if (nested && filter(nested)) ret.push(nested);
         }
     }
@@ -391,9 +385,8 @@ export const findBulk = traceFunction("findBulk", function findBulk(...filterFns
     for (const key in cache) {
         const mod = cache[key];
 
-        if (!mod?.loaded) continue;
+        if (mod == null || mod.loaded === false || mod.exports == null) continue;
         const { exports } = mod;
-        if (exports == null) continue;
 
 
         for (let j = 0; j < length; j++) {
