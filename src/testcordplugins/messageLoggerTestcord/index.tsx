@@ -1177,7 +1177,7 @@ export default definePlugin({
         try {
             const Internal: any = getMessageStoreInternal();
             const channelId = data.channelId ?? data.channel_id;
-            const cache = Internal?.get?.(channelId) ?? Internal?.getOrCreate?.(channelId);
+            const cache = Internal.get?.(channelId) ?? Internal.getOrCreate?.(channelId);
             if (!cache) return false;
             const singleId = data.id ?? data.messageId;
             const ids: string[] = isBulk ? (data.ids ?? []) : [singleId];

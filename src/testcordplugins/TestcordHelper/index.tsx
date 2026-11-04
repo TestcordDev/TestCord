@@ -2081,9 +2081,7 @@ export default definePlugin({
         // The profile store is empty right after boot, so fetch it before
         // computing the desired pronouns: writing blind would drop the user's
         // real pronouns and re-stamp on every startup.
-        if (typeof UserProfileStore?.getUserProfile !== "function"
-            && typeof fetchUserProfile !== "function") return;
-        const profile = UserProfileStore?.getUserProfile?.(selfId)
+        const profile = UserProfileStore.getUserProfile(selfId)
             ?? await fetchUserProfile(selfId, {}, false).catch(() => undefined);
         if (!profile) return;
 

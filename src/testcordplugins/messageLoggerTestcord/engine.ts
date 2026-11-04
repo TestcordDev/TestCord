@@ -7,10 +7,9 @@
 import { showNotification } from "@api/Notifications";
 import { Logger } from "@utils/Logger";
 import type { Channel, Message, MessageJSON } from "@vencord/discord-types";
-import { ChannelStore, FluxDispatcher, MessageStore, SelectedChannelStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
+import { ChannelStore, FluxDispatcher, lodash, MessageStore, SelectedChannelStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
 import { applyBatch, clearLogs, clearUnprotectedLogs, getAllHistoryForChannel, getChannelLogsAfter, getDatabase, getGuildLogs, getLogById, repairEditedRecords, runMaintenance, stripUncloneable } from "./db";
-import { deepClone } from "./utils";
 import { invalidateMessageClassCache } from "./render";
 import { ensureAttachmentSaved, pruneSavedAttachments } from "./saveImage";
 import { settings } from "./settings";
@@ -50,7 +49,7 @@ function hasToJS(message: SnapshotMessage): message is (Message | LoggedMessage)
 
 function snapshotMessage(message: SnapshotMessage): LoggedMessage {
     const raw = hasToJS(message) ? message.toJS() : message;
-    const copy = deepClone(raw) as LoggedMessage;
+    const copy = lodash.cloneDeep(raw) as LoggedMessage;
     const rawAny = raw as any;
     const copyAny = copy as any;
     const { timestamp } = copy;
@@ -77,7 +76,7 @@ function snapshotMessage(message: SnapshotMessage): LoggedMessage {
     delete copy.__messageloggerDiffKey;
     delete copy.__messageloggerAggregated;
     delete copy.__messageloggerLastAppliedKey;
-    // deepClone drops nested functions and cycles (StructuredClone-safe), unlike cloneDeep which
+    // The cloneDeep above copies nested functions by reference rather than dropping them,
     // and IndexedDB's structured clone rejects them, which fails the whole transaction and
     // loses every record batched with it. This runs here because `copy` is ours alone:
     // see stripUncloneable for why it must not run anywhere shared.
@@ -295,7 +294,7 @@ export function clearEditHistoryCache(id: string) {
     // future auto-embed updates that would otherwise re-queue the DB history.
     const existing = recentMessages.get(id) ?? channelMessageCache.get(id);
     if (existing) {
-        const cleared = deepClone(existing);
+        const cleared = lodash.cloneDeep(existing);
         cleared.editHistory = [];
         recentMessages.set(id, cleared);
         channelMessageCache.set(id, cleared);
@@ -437,12 +436,12 @@ export function preserveRemovedMedia(payload: MessageUpdatePayload) {
                         if (embedHasBody(match)) continue;
                         if (old.description && !match.description) { match.description = old.description; hasMergedMiddle = true; }
                         if (old.title && !match.title) { match.title = old.title; hasMergedMiddle = true; }
-                        if (Array.isArray(old.fields) && old.fields.length && (!Array.isArray(match.fields) || !match.fields.length)) { match.fields = deepClone(old.fields); hasMergedMiddle = true; }
-                        if (old.author && !match.author) { match.author = deepClone(old.author); hasMergedMiddle = true; }
-                        if (old.footer?.text && !match.footer?.text) { match.footer = deepClone(old.footer); hasMergedMiddle = true; }
-                        if (old.provider && !match.provider) { match.provider = deepClone(old.provider); hasMergedMiddle = true; }
-                        if (old.image?.url && !match.image?.url) { match.image = deepClone(old.image); hasMergedMiddle = true; }
-                        if (old.thumbnail?.url && !match.thumbnail?.url) { match.thumbnail = deepClone(old.thumbnail); hasMergedMiddle = true; }
+                        if (Array.isArray(old.fields) && old.fields.length && (!Array.isArray(match.fields) || !match.fields.length)) { match.fields = lodash.cloneDeep(old.fields); hasMergedMiddle = true; }
+                        if (old.author && !match.author) { match.author = lodash.cloneDeep(old.author); hasMergedMiddle = true; }
+                        if (old.footer?.text && !match.footer?.text) { match.footer = lodash.cloneDeep(old.footer); hasMergedMiddle = true; }
+                        if (old.provider && !match.provider) { match.provider = lodash.cloneDeep(old.provider); hasMergedMiddle = true; }
+                        if (old.image?.url && !match.image?.url) { match.image = lodash.cloneDeep(old.image); hasMergedMiddle = true; }
+                        if (old.thumbnail?.url && !match.thumbnail?.url) { match.thumbnail = lodash.cloneDeep(old.thumbnail); hasMergedMiddle = true; }
                     }
                     const seen = new Set(incomingEmbeds.map(embedFingerprint));
                     // Pure removal (e.g. stripped preview) restores the missing embeds. A fresh
@@ -774,11 +773,11 @@ function toEditRecord(previous: LoggedMessage): EditRecord {
     };
     // Webhook and embed-only messages put everything but the text outside content, so a
     // revision that stored text alone read back as the same empty stub every time.
-    if (previous.embeds?.length) record.embeds = deepClone(previous.embeds);
-    if (previous.attachments?.length) record.attachments = deepClone(previous.attachments);
-    if (source.components?.length) record.components = deepClone(source.components);
-    if (source.stickerItems?.length) record.stickerItems = deepClone(source.stickerItems);
-    if (source.poll) record.poll = deepClone(source.poll);
+    if (previous.embeds?.length) record.embeds = lodash.cloneDeep(previous.embeds);
+    if (previous.attachments?.length) record.attachments = lodash.cloneDeep(previous.attachments);
+    if (source.components?.length) record.components = lodash.cloneDeep(source.components);
+    if (source.stickerItems?.length) record.stickerItems = lodash.cloneDeep(source.stickerItems);
+    if (source.poll) record.poll = lodash.cloneDeep(source.poll);
     if (source.flags != null) record.flags = source.flags;
     const webhookId = source.webhookId ?? source.webhook_id;
     if (webhookId != null) record.webhookId = webhookId;
@@ -871,7 +870,7 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
         if (isEditHistoryTempCleared(payload.message.id)) return;
         // No real edit: either nothing changed, or just an auto embed (link unfurl) without edited_timestamp
         if (embedsChanged || attachmentsChanged || componentsChanged) {
-            const updated = deepClone(previous);
+            const updated = lodash.cloneDeep(previous);
             if (incomingEmbeds) (updated as any).embeds = incomingEmbeds;
             if (incomingAttachments) (updated as any).attachments = incomingAttachments;
             if (incomingComponents) (updated as any).components = incomingComponents;
@@ -893,7 +892,7 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
         return;
     }
 
-    const message = deepClone(previous);
+    const message = lodash.cloneDeep(previous);
     // Assign payload fields but don't clobber content/embeds/attachments when payload didn't include them.
     // Every value is taken as a plain copy: Discord hangs helper functions off messages
     // and their media, structured clone rejects a single one of them, and one rejects the
@@ -929,7 +928,7 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
         message.editHistory = message.editHistory.slice(-1);
     }
     // Belt and braces for a message that was cached before this path took plain copies:
-    // deepClone drops nested functions, so a revision inherited from the
+    // cloneDeep copies nested functions by reference, so a revision inherited from the
     // cache can still carry one. Safe to strip here because everything in `message` is
     // ours alone, which is the same condition snapshotMessage relies on.
     stripUncloneable(message, new WeakSet());
@@ -992,7 +991,7 @@ async function saveDeletedMessage(payload: MessageDeletePayload) {
 
     const source = (cachedMessage ?? storedMessage ?? dbFallback!) as unknown as MessageJSON;
     const message = dbFallback && !cachedMessage && !storedMessage
-        ? deepClone(dbFallback)
+        ? lodash.cloneDeep(dbFallback)
         : snapshotMessage(source);
     (message as any).guildId = guildId ?? (message as any).guildId;
     message.guildId = payload.guildId ?? message.guildId;

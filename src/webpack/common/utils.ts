@@ -121,7 +121,7 @@ export const { match, P }: { match: typeof TSPattern["match"], P: typeof TSPatte
     P: filters.byProps("when")
 });
 
-export const lodash: typeof import("lodash") = findByPropsLazy("debounce", "cloneDeep", "pick");
+export const lodash: typeof import("lodash") = findByPropsLazy("debounce", "cloneDeep");
 
 export const i18n = mapMangledModuleLazy(['defaultLocale:"en-US"', /initialLocale:\i/], {
     t: m => m?.[Symbol.toStringTag] === "IntlMessagesProxy",
