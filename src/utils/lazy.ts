@@ -57,8 +57,38 @@ for (const method of [
     "set",
     "setPrototypeOf"
 ]) {
-    handler[method] =
-        (target: any, ...args: any[]) => Reflect[method](target[SYM_LAZY_GET](), ...args);
+    handler[method] = (target: any, ...args: any[]) => {
+        // A lazy factory can legitimately fail to resolve (Discord shuffles its
+        // modules every update). Callers still apply/set through the proxy, and
+        // reflecting into null threw "Function.prototype.apply was called on null"
+        // plus "Reflect.set called on non-object", taking the render down. Degrade
+        // to a harmless no-op instead.
+        const value = target[SYM_LAZY_GET]();
+        if (value == null) {
+            switch (method) {
+                case "getOwnPropertyDescriptor":
+                    return undefined;
+                case "ownKeys":
+                    return [];
+                case "getPrototypeOf":
+                    return Reflect.getPrototypeOf(target);
+                case "isExtensible":
+                    return true;
+                case "setPrototypeOf":
+                    return true;
+                case "has":
+                    return false;
+                case "set":
+                case "defineProperty":
+                case "deleteProperty":
+                case "preventExtensions":
+                    return false;
+                default:
+                    return undefined;
+            }
+        }
+        return Reflect[method](value, ...args);
+    };
 }
 
 handler.ownKeys = target => {
@@ -75,7 +105,10 @@ handler.getOwnPropertyDescriptor = (target, p) => {
     if (typeof p === "string" && unconfigurable.includes(p))
         return Reflect.getOwnPropertyDescriptor(target, p);
 
-    const descriptor = Reflect.getOwnPropertyDescriptor(target[SYM_LAZY_GET](), p);
+    const resolved = target[SYM_LAZY_GET]();
+    if (resolved == null) return undefined;
+
+    const descriptor = Reflect.getOwnPropertyDescriptor(resolved, p);
 
     if (descriptor) Object.defineProperty(target, p, descriptor);
     return descriptor;

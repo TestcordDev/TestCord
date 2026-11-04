@@ -571,7 +571,7 @@ export function findStore(name: StoreNameFilter) {
     let res = fluxStores[name] as any;
     if (res == null) {
         const { Flux } = require("./common") as typeof import("./common");
-        for (const store of Flux.Store.getAll?.() ?? []) {
+        for (const store of Flux.Store?.getAll?.() ?? []) {
             const storeName = store.getName();
 
             if (storeName === name) {

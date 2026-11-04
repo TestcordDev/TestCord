@@ -2081,7 +2081,7 @@ export default definePlugin({
         // The profile store is empty right after boot, so fetch it before
         // computing the desired pronouns: writing blind would drop the user's
         // real pronouns and re-stamp on every startup.
-        const profile = UserProfileStore.getUserProfile(selfId)
+        const profile = UserProfileStore?.getUserProfile?.(selfId)
             ?? await fetchUserProfile(selfId, {}, false).catch(() => undefined);
         if (!profile) return;
 
@@ -2089,7 +2089,7 @@ export default definePlugin({
         const desired = buildPronounsWithMarkers(current, settings.store.pronounsBadge);
         if (current === desired) return;
 
-        RestAPI.patch({
+        RestAPI?.patch?.({
             url: Constants.Endpoints.USER_PROFILE("@me"),
             body: { pronouns: desired }
         }).then(() => fetchUserProfile(selfId, {}, false)).catch(() => undefined);
