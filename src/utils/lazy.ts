@@ -82,7 +82,11 @@ for (const method of [
                 case "defineProperty":
                 case "deleteProperty":
                 case "preventExtensions":
-                    return false;
+                    // A mutation trap returning falsish makes the Proxy throw
+                    // ("'set' on proxy: trap returned falsish"). Acknowledge the
+                    // write silently instead of crashing the plugin start/render
+                    // that triggered it.
+                    return true;
                 case "construct":
                     // A construct trap MUST return an object. Returning undefined
                     // throws "'construct' on proxy: trap returned non-object", which
