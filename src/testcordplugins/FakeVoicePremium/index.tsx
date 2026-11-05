@@ -715,7 +715,7 @@ export default definePlugin({
         {
             find: "handleOpenActivityPopout",
             replacement: {
-                match: /\i\.open\(\i\.\i\.ACTIVITY_POPOUT,.{0,200}?defaultHeight:\d+\}\)/,
+                match: /\i\.ho\(\i\.\i\.ACTIVITY_POPOUT,.{0,200}?defaultHeight:\d+\}\)/,
                 replace: "$self.shouldOpenEmbeddedActivity()&&$&"
             }
         },

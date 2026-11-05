@@ -144,14 +144,6 @@ export default definePlugin({
             ],
             predicate: () => settings.store.disableFade
         },
-        { // Disable initial and exit delay for settings menu
-            find: "headerId:void 0,headerIdIsManaged:!1",
-            replacement: {
-                match: /let (\i)=300/,
-                replace: "let $1=0"
-            },
-            predicate: () => settings.store.disableFade
-        },
         { // Load menu TOC eagerly
             find: "handleOpenSettingsContextMenu=",
             replacement: {

@@ -77,9 +77,9 @@ export default definePlugin({
     authors: [EquicordDevs.Z1xus],
     patches: [
         {
-            find: "#{intl::USER_PROFILE_MUTUAL_GUILD_GO_TO_SERVER_A11Y_LABEL}",
+            find: "Ce2iXp",
             replacement: {
-                match: /(?<=\{delay:\i\.\i,children:\i\}\)\}\))(?=\]\}\))/,
+                match: /className:g\.nM/,
                 replace: ",$self.MemberDetails(arguments[0])"
             }
         }

@@ -35,7 +35,7 @@ export default definePlugin({
             find: "UserProfileModalV2EditingPanel",
             replacement: [
                 {
-                    match: /function (\i)\(\i\)\{let\{user:.{0,100}("UserProfileModalV2EditingPanel")/,
+                    match: /useIsUserProfileModalV2PremiumTryItOut/,
                     replace: "$self.setNewCustomizationSection($1);$&"
                 }
             ]

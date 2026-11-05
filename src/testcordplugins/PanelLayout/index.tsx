@@ -976,6 +976,13 @@ function buildCustomCSS(): string {
         .panels__5e434 {
             display: flex !important;
             flex-direction: column !important;
+            justify-content: flex-start !important;
+        }
+        section[class*="panels_"] > [class*="mask_"] {
+            position: absolute !important;
+            inset: 0 !important;
+            z-index: 0 !important;
+            pointer-events: none !important;
         }
     `);
 
