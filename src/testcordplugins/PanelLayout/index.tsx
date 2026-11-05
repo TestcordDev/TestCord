@@ -1011,8 +1011,7 @@ function buildCustomCSS(): string {
                 `);
             } else if (item.type === "account-panel") {
                 lines.push(`
-                    section[class*="panels_"] > ${S.panelContainer},
-                    section[class*="panels_"] > [class*="container__37e49"] {
+                    section[class*="panels_"] > [class*="container_"] {
                         order: ${orderVal} !important;
                         ${hiddenStyle}
                     }

@@ -17,18 +17,18 @@ export const S = {
     previewButton: ".buttonPreview",
     previewButtonOn: ".previewButtonOn",
     previewButtonOff: ".previewButtonOff",
-    panelContainer: ".container__37e49",
-    panelButtons: ".buttons__37e49",
+    panelContainer: "section[class*=\"panels_\"] > [class*=\"container_\"]",
+    panelButtons: "section[class*=\"panels_\"] > [class*=\"container_\"] > [class*=\"buttons_\"]",
     panelButton: ".button__201d5",
-    audioParent: ".audioButtonParent__5e764",
-    chevron: ".buttonChevron__5e764",
+    audioParent: "[class*=\"audioButtonParent_\"]",
+    chevron: "[class*=\"buttonChevron_\"]",
     callContainer: ".container_e131a9",
     callControls: ".actionButtons_e131a9",
     callButton: ".button_e131a9",
     voiceStatus: ".rtcConnectionStatus__06d62",
     pingIcon: ".clickablePing__06d62",
     disconnect: ".voiceButtonsContainer_e131a9",
-    accountWrapper: ".accountPopoutButtonWrapper__37e49",
+    accountWrapper: "[class*=\"accountPopoutButtonWrapper_\"]",
 };
 
 export const TOGGLE_LABELS: Record<string, string[]> = {
