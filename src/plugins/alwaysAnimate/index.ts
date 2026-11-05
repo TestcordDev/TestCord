@@ -147,8 +147,8 @@ export default definePlugin({
             find: ".MINI_PREVIEW,[",
             predicate: () => settings.store.nameplates,
             replacement: {
-                match: /animate:\i,loop:/,
-                replace: "animate:true,loop:true,_loop:"
+                match: /animate:\i,loop:!0===\i&&!0===\i/,
+                replace: "animate:!0,loop:!0"
             },
         },
         {

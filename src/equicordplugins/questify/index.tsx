@@ -213,7 +213,7 @@ export default definePlugin({
         },
         {
             // Hides Quests tab in the Discovery page.
-            find: "GLOBAL_DISCOVERY_SIDEBAR},",
+            find: "DISCOVERY_SIDEBAR,questContent:",
             predicate: () => getQuestifySettings().disableQuestsEverything || getQuestifySettings().disableRelocationNotices,
             replacement: [
                 {

@@ -159,7 +159,7 @@ class AudioPlayerWrapper implements AudioPlayerInterface {
     set audio(value: string) { this.internalPlayer.preprocessDataOriginal.audio = value; this.internalPlayer.processAudio(); }
 
     get volume(): number { return this.internalPlayer._volume * 100; }
-    set volume(value: number) { this.internalPlayer.preprocessDataOriginal.volume = Math.max(0, Math.min(1, value / 100)); this.internalPlayer.processAudio(); }
+    set volume(value: number) { if (!Number.isFinite(value)) return; this.internalPlayer.preprocessDataOriginal.volume = Math.max(0, Math.min(1, value / 100)); this.internalPlayer.processAudio(); }
 
     get speed(): number { return this.internalPlayer._speed; }
     set speed(value: number) { this.internalPlayer.preprocessDataOriginal.speed = Math.max(0.0625, Math.min(16, value)); this.internalPlayer.processAudio(); }

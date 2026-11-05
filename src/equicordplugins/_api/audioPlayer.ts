@@ -85,7 +85,7 @@ export default definePlugin({
             // Pass undefined for options in default Discord calls to the audio constructor.
             find: "SoundUtils",
             replacement: {
-                match: /return new (\i)\((.{0,50}?)(?=}function)/,
+                match: /return new (\i)\((.{0,50}?)(?=\})/,
                 replace: "return new $1(undefined,$2"
             }
         },
@@ -145,7 +145,7 @@ export default definePlugin({
         player.audio = player.preprocessDataCurrent.audio;
         player.name = player.preprocessDataCurrent.audio;
         player.type = identifyAudioType(player.preprocessDataCurrent.audio);
-        player._volume = Math.max(0, Math.min(1, player.preprocessDataCurrent.volume));
+        player._volume = Number.isFinite(player.preprocessDataCurrent.volume) ? Math.max(0, Math.min(1, player.preprocessDataCurrent.volume)) : 1;
         player._speed = Math.max(0.0625, Math.min(16, player.preprocessDataCurrent.speed));
 
         if (player.preprocessDataCurrent.audio !== player.preprocessDataPrevious?.audio) {
@@ -155,7 +155,7 @@ export default definePlugin({
 
         if (player.preprocessDataCurrent.volume !== player.preprocessDataPrevious?.volume) {
             player._audio?.then(audio => {
-                audio.volume = player._volume;
+                if (Number.isFinite(player._volume)) audio.volume = player._volume;
             });
         }
 
@@ -177,8 +177,8 @@ export default definePlugin({
         player.preprocessDataOriginal = {
             audio: audio,
             type: identifyAudioType(audio),
-            volume: Math.max(0, Math.min(1, (internalVolume || (options.volume ? options.volume / 100 : 1)))),
-            speed: Math.max(0.0625, Math.min(16, options.speed ?? 1)),
+            volume: Math.max(0, Math.min(1, Number.isFinite(internalVolume || (options.volume ? options.volume / 100 : 1)) ? (internalVolume || (options.volume ? options.volume / 100 : 1)) : 1)),
+            speed: Math.max(0.0625, Math.min(16, Number.isFinite(options.speed ?? 1) ? (options.speed ?? 1) : 1)),
         };
 
         player.audio = player.preprocessDataOriginal.audio;

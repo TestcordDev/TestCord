@@ -41,18 +41,18 @@ body {
    The old markTitlebar JS (with broad [class*="title_"] selector) could add
    vc-titlebar-drag to the sidebar. This CSS override ensures the sidebar
    and all its descendants have no-drag, even if the class is present. */
-.sidebar__5e434,
-.sidebar__5e434 *,
-.sidebar__5e434.vc-titlebar-drag,
-.sidebar__5e434.vc-titlebar-drag *,
+[class*="sidebar__"],
+[class*="sidebar__"] *,
+[class*="sidebar__"].vc-titlebar-drag,
+[class*="sidebar__"].vc-titlebar-drag *,
 [class*="guilds__"],
 [class*="guilds__"] *,
 [class*="guilds__"].vc-titlebar-drag,
 [class*="guilds__"].vc-titlebar-drag *,
-.stack_dbd263,
-.stack_dbd263 *,
-.tree_ef3116,
-.tree_ef3116 * {
+[class*="stack_"],
+[class*="stack_"] *,
+[class*="tree_"],
+[class*="tree_"] * {
     -webkit-app-region: no-drag !important;
     app-region: no-drag !important;
 }

@@ -398,7 +398,7 @@ export default definePlugin({
             find: "#{intl::PROFILE_USER_BADGES}",
             replacement: [
                 {
-                    match: /alt:" ", "aria-hidden":!0, src:.{0,50}(\i).iconSrc/,
+                    match: /alt:" ","aria-hidden":!0,src:.{0,50}(\i).iconSrc/,
                     replace: "...$1.props,$&"
                 },
                 // Path with 2026-04-badge-discovery OFF

@@ -17,8 +17,8 @@ export default definePlugin({
         {
             find: "ApplicationLauncherCommand=3",
             replacement: {
-                match: /(let \i=)\i\(\d+\)\.CS1\+500/,
-                replace: "$1Number.MAX_SAFE_INTEGER"
+                match: /\.length>4500&&\(c=c\.substr\(0,4500\)\)/,
+                replace: ".length>Number.MAX_SAFE_INTEGER&&(c=c.substr(0,Number.MAX_SAFE_INTEGER))"
             }
         }
     ]
