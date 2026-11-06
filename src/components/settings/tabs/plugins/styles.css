@@ -381,6 +381,41 @@
     width: 100%;
 }
 
+.vc-plugins-tag-filter-toggle {
+    height: 40px;
+    min-height: 40px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    border: 1px solid var(--input-border-default, #343439);
+    border-radius: var(--radius-sm, 8px);
+    background-color: var(--input-background-default, #1c1c20);
+    color: var(--input-text-default, var(--text-default));
+    font-size: 16px;
+    line-height: 1.25;
+    font-weight: 400;
+    font-family: var(--font-primary);
+    cursor: pointer;
+    transition: border-color 0.1s ease, background-color 0.1s ease;
+    user-select: none;
+    outline: none;
+    width: 100%;
+}
+
+.vc-plugins-tag-filter-toggle:hover {
+    border-color: var(--input-border-hover, #343439);
+}
+
+.vc-plugins-tag-filter-toggle:active,
+.vc-plugins-tag-filter-toggle:focus-visible,
+.vc-plugins-tag-filter-toggle-open,
+.vc-plugins-tag-filter-toggle-active {
+    outline: 2px solid var(--input-border-active, #5865f2);
+    outline-offset: -2px;
+}
+
 .vc-plugins-tag-filter-caret-icon {
     flex-shrink: 0;
     display: inline-block;

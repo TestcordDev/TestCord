@@ -194,11 +194,11 @@ export default definePlugin({
 
         // ─── Timestamp markdown <t:unix:t> — hover tooltip ────────────────────
         {
-            find: ".MINUTE],[45*",
+            find: "let{node:",
             predicate: () => !isPluginEnabled("CustomTimestamps"),
             replacement: [
                 {
-                    match: /(?<=function \i\(\i\)\{)(?=let\{node:\i)/,
+                    match: /(?<=function(?:\s+\i)?\(\i\)\{)(?=let\{node:\i)/,
                     replace: "$self.useGlobalTick();",
                 },
                 {

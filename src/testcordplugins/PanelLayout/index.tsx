@@ -270,10 +270,9 @@ function cssVal(val: string): string {
 function getBtnSelector(canonical: string): string {
     const label = cssVal(canonical);
     return [
-        `html body ${S.panelContainer} ${S.panelButtons} > [data-deracul-label=${label}]`,
-        `html body div${S.panelContainer} ${S.panelButtons} > [data-deracul-label=${label}]`,
+        `html body ${S.panelButtons} > [data-deracul-label=${label}]`,
+        `html body ${S.panelButtons} [data-deracul-label=${label}]`,
         `html body ${S.panelContainer} [data-deracul-label=${label}]`,
-        `html body div${S.panelContainer} [data-deracul-label=${label}]`,
         `html body ${S.callControls} > [data-deracul-label=${label}]`,
         `html body ${S.callControls} [data-deracul-label=${label}]`,
     ].join(", ");
@@ -758,10 +757,10 @@ function buildCSS(): string {
                     order: 30000 !important; flex: 1 1 auto !important; min-width: 0 !important; margin-right: auto !important;
                 }
                 ${S.panelButtons} { display: contents !important; }
-                ${S.panelButtons} > *:not(${S.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button) {
+                ${S.panelButtons} > :where(*:not(${S.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button)) {
                     order: 10000; justify-content: center !important; align-items: center !important; flex: ${flexSize} !important;
                 }
-                ${S.panelButtons} > *:not(${S.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button) > button {
+                ${S.panelButtons} > :where(*:not(${S.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button)) > button {
                     width: 100% !important; display: flex !important; justify-content: center !important; align-items: center !important;
                 }
                 ${S.panelButtons} > ${S.audioParent},
@@ -1134,9 +1133,9 @@ function buildCustomCSS(): string {
             background-color: transparent !important;
         }
 
-        settings.store.showDrawerLabel
+        ${settings.store.showDrawerLabel
             ? "\n        .vc-panel-collapse-button {\n            display: flex !important;\n            align-items: center !important;\n            gap: 6px !important;\n        }\n        .vc-drawer-label {\n            font-weight: 700 !important;\n            font-size: 10px !important;\n            color: var(--text-muted, #8e9397) !important;\n            text-transform: uppercase !important;\n            letter-spacing: 0.4px !important;\n            white-space: nowrap !important;\n        }"
-            : ""
+            : ""}
     `);
 
     return lines.join("\n");

@@ -7,6 +7,7 @@
 import { IconsDef } from "@equicordplugins/iconViewer/types";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
+import { wreq } from "@webpack";
 
 export let iconsModule: IconsDef;
 
@@ -19,14 +20,40 @@ export default definePlugin({
 
     patches: [
         {
-            find: "AngleBracketsIcon",
+            find: "AngleBracketsIcon.web.tsx",
             replacement: {
-                match: /var [\s\S]*?f=(n\(387758\))[\s\S]*?;/,
-                replace: "$self.iconsModule($1);$&"
+                match: /var (\i)=\{"\.\//,
+                replace: "var $1=$self.iconsModule({"
             }
         }
     ],
-    iconsModule(value: IconsDef) {
-        iconsModule = value;
+    iconsModule(map: Record<string, [string, number[]]>) {
+        const iconIds: Record<string, string> = {};
+        for (const [key, val] of Object.entries(map)) {
+            const match = /^\.\/(\w+)\.web\.tsx$/.exec(key);
+            if (match && val?.[0]) {
+                iconIds[match[1]] = val[0];
+            }
+        }
+        iconsModule = new Proxy({} as IconsDef, {
+            get(_, prop: string) {
+                const id = iconIds[prop];
+                if (!id || !wreq?.m?.[id]) return undefined;
+                return wreq(id as any)?.[prop];
+            },
+            ownKeys() {
+                return Object.keys(iconIds).filter(k => Boolean(wreq?.m?.[iconIds[k]]));
+            },
+            getOwnPropertyDescriptor(_, prop: string) {
+                const id = iconIds[prop];
+                if (!id || !wreq?.m?.[id]) return undefined;
+                return {
+                    enumerable: true,
+                    configurable: true,
+                    value: wreq(id as any)?.[prop]
+                };
+            }
+        });
+        return map;
     },
 });

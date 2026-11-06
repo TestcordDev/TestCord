@@ -116,7 +116,7 @@ function applyPluginBulk(plugins: Plugin[], enabled: boolean, markRestartNeeded:
     return changed;
 }
 
-function ReloadRequiredCard({ required, enabledPlugins, resetCheckAndDo }: { required: boolean; enabledPlugins: string[]; resetCheckAndDo: () => void; }) {
+function ReloadRequiredCard({ required }: { required: boolean; }) {
     return (
         <Card className={classes(cl("info-card"), required && "vc-warning-card")}>
             <div className={cl("info-card-content")}>
@@ -141,18 +141,6 @@ function ReloadRequiredCard({ required, enabledPlugins, resetCheckAndDo }: { req
                         Restart
                     </Button>
                 </div>
-            )}
-            {enabledPlugins.length > 0 && !required && (
-                <Button
-                    variant="dangerPrimary"
-                    size="small"
-                    className={"vc-modal-align-reset"}
-                    onClick={() => {
-                        return openWarningModal(null, undefined, false, enabledPlugins.length, resetCheckAndDo);
-                    }}
-                >
-                    Disable All Plugins
-                </Button>
             )}
         </Card>
     );
@@ -650,7 +638,7 @@ function PluginSettings() {
 
     return (
         <SettingsTab>
-            <ReloadRequiredCard required={changes.hasChanges} enabledPlugins={enabledPlugins} resetCheckAndDo={resetCheckAndDo} />
+            <ReloadRequiredCard required={changes.hasChanges} />
 
             <div className={cl("stats-container")}>
                 <StockPluginsCard
@@ -711,19 +699,10 @@ function PluginSettings() {
                     <button
                         type="button"
                         className={classes(
-                            "wrapper__72c38 selectField__0edde",
-                            tagsOpen && (cl("tag-filter-toggle-open") + " isFocused__0edde"),
+                            cl("tag-filter-toggle"),
+                            tagsOpen && cl("tag-filter-toggle-open"),
                             searchValue.tags.length > 0 && cl("tag-filter-toggle-active")
                         )}
-                        style={{
-                            height: "40px",
-                            minHeight: "40px",
-                            alignItems: "center",
-                            padding: "0 12px",
-                            display: "flex",
-                            justifyContent: "space-between",
-                            fontSize: "16px"
-                        }}
                         onClick={() => setTagsOpen(open => !open)}
                         aria-expanded={tagsOpen}
                     >
