@@ -23,21 +23,6 @@
     -webkit-app-region: drag;
 }
 
-body:has([role="menu"]),
-body:has([role="dialog"]),
-body:has([class*="layerContainer_"] > div:not(:empty)),
-body:has([class*="layerContainer"] > div:not(:empty)),
-body:has([class*="popout_"]),
-body:has([class*="popout"]),
-#app-mount:has([role="menu"]),
-#app-mount:has([role="dialog"]),
-#app-mount:has([class*="layerContainer"] > div:not(:empty)) {
-    .tc-chrometabs-container,
-    .tc-chrometabs-container-titlebar {
-        -webkit-app-region: no-drag !important;
-    }
-}
-
 [class*="notice"] + .tc-chrometabs-container {
     z-index: 1;
     height: var(--tc-tab-height);
@@ -374,7 +359,8 @@ body:has([class*="popout"]),
 
 
 
-[class*="leading_"]:has(.tc-chrometabs-container-titlebar) {
+.tc-chrometabs-leading-host,
+[class*="leading_"]:has(> .tc-chrometabs-container-titlebar) {
     flex: 1 1 auto !important;
     min-width: 0 !important;
     max-width: calc(100% - 130px) !important;
@@ -383,7 +369,9 @@ body:has([class*="popout"]),
     overflow: hidden !important;
 }
 
-[class*="leading_"]:has(.tc-chrometabs-container-titlebar) + [class*="title_"] {
+.tc-chrometabs-bar-host > [class*="title_"],
+.tc-chrometabs-leading-host + [class*="title_"],
+[class*="leading_"]:has(> .tc-chrometabs-container-titlebar) + [class*="title_"] {
     display: none !important;
 }
 

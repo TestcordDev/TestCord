@@ -194,7 +194,7 @@ export default definePlugin({
 
         // ─── Timestamp markdown <t:unix:t> — hover tooltip ────────────────────
         {
-            find: "let{node:",
+            find: ".full,ariaHidden:!0",
             predicate: () => !isPluginEnabled("CustomTimestamps"),
             replacement: [
                 {
