@@ -978,22 +978,11 @@ function buildCustomCSS(): string {
             flex-direction: column !important;
             justify-content: flex-start !important;
         }
-        section[class*="panels_"] > [class*="mask_"] {
-            position: absolute !important;
-            inset: 0 !important;
-            z-index: 0 !important;
-            pointer-events: none !important;
-        }
-        /* Quest bar: push below music player instead of overlapping */
-        section[class*="panels_"]:has(> [class*="container_"][class*="containerQuestBarVisible_"]) {
-            padding-top: 155px !important;
-        }
-        section[class*="panels_"] > [class*="mask_"] > [class*="wrapper_"] {
-            position: absolute !important;
-            top: 0 !important;
-            left: 0 !important;
-            right: 0 !important;
-            z-index: 20 !important;
+        /* The quest bar (.mask_ with Discord's native margin-top:-100vh / padding-top:100vh
+           flow trick) MUST stay position:static — forcing it absolute breaks its
+           containing block and makes the banner overlap the panel module. */
+        section[class*="panels_"] > [class*="mask_"] [class*="wrapper_"] {
+            z-index: 2 !important;
         }
     `);
 
