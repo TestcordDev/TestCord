@@ -19,7 +19,7 @@
 import "./checkNodeVersion.js";
 
 import { execFileSync } from "child_process";
-import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
+import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { createInterface } from "readline";
 import { Readable } from "stream";
@@ -235,12 +235,58 @@ async function resolveDiscordLocation(args) {
     args.push("--location", selected.path);
 }
 
+function closeDiscord(installPath) {
+    if (process.platform === "win32") {
+        const branches = ["Discord", "DiscordCanary", "DiscordPTB", "DiscordDevelopment"];
+        for (const branch of branches) {
+            if (!installPath || installPath.toLowerCase().includes(branch.toLowerCase())) {
+                try {
+                    execFileSync("taskkill", ["/F", "/IM", `${branch}.exe`], { stdio: "ignore" });
+                } catch { }
+            }
+        }
+    } else if (process.platform === "linux") {
+        try {
+            execFileSync("killall", ["-9", "Discord", "DiscordCanary", "DiscordPTB", "DiscordDevelopment"], { stdio: "ignore" });
+        } catch { }
+    }
+}
+
+function sanitizeDiscordInstall(installPath) {
+    if (!installPath) return;
+    closeDiscord(installPath);
+
+    const resourcesDir = join(installPath, "resources");
+    if (!existsSync(resourcesDir)) return;
+
+    const appAsar = join(resourcesDir, "app.asar");
+    const backupAsar = join(resourcesDir, "_app.asar");
+
+    try {
+        if (existsSync(appAsar) && statSync(appAsar).isDirectory()) {
+            console.log(`Detected legacy directory '${appAsar}'. Restoring backup before patching...`);
+            rmSync(appAsar, { recursive: true, force: true });
+            if (existsSync(backupAsar)) {
+                renameSync(backupAsar, appAsar);
+                console.log("Restored original app.asar from backup!");
+            }
+        }
+    } catch (e) {
+        console.warn("Failed to sanitize app.asar:", e.message);
+    }
+}
+
 const installerBin = await ensureBinary();
 
 const argStart = process.argv.indexOf("--");
 const args = argStart === -1 ? [] : process.argv.slice(argStart + 1).filter(a => a !== "--");
 
 await resolveDiscordLocation(args);
+
+const locIdx = args.indexOf("--location");
+if (locIdx !== -1 && args[locIdx + 1]) {
+    sanitizeDiscordInstall(args[locIdx + 1]);
+}
 
 console.log("Now running Installer...");
 
