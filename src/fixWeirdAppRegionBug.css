@@ -17,7 +17,9 @@ body {
 /* trailing spans the full titlebar width — must be drag for dragging to work */
 .vc-titlebar-drag [class*="trailing_"],
 .vc-titlebar-drag .backForwardButtons,
-.vc-titlebar-drag [class*="title_"] {
+.vc-titlebar-drag [class*="title_"],
+.vc-titlebar-drag [class*="leading_"],
+.vc-titlebar-drag [class*="title_"] * {
     -webkit-app-region: drag !important;
     app-region: drag !important;
 }
