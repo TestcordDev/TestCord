@@ -116,7 +116,7 @@ function applyPluginBulk(plugins: Plugin[], enabled: boolean, markRestartNeeded:
     return changed;
 }
 
-function ReloadRequiredCard({ required, enabledPlugins, resetCheckAndDo }: { required: boolean; enabledPlugins: string[]; resetCheckAndDo: () => void; }) {
+function ReloadRequiredCard({ required, enabledPlugins, disableAll }: { required: boolean; enabledPlugins: string[]; disableAll: () => void; }) {
     return (
         <Card className={classes(cl("info-card"), required && "vc-warning-card")}>
             <div className={cl("info-card-content")}>
@@ -141,18 +141,6 @@ function ReloadRequiredCard({ required, enabledPlugins, resetCheckAndDo }: { req
                         Restart
                     </Button>
                 </div>
-            )}
-            {enabledPlugins.length > 0 && !required && (
-                <Button
-                    variant="dangerPrimary"
-                    size="small"
-                    className={"vc-modal-align-reset"}
-                    onClick={() => {
-                        return openWarningModal(null, undefined, false, enabledPlugins.length, resetCheckAndDo);
-                    }}
-                >
-                    Disable All Plugins
-                </Button>
             )}
         </Card>
     );
@@ -650,7 +638,7 @@ function PluginSettings() {
 
     return (
         <SettingsTab>
-            <ReloadRequiredCard required={changes.hasChanges} enabledPlugins={enabledPlugins} resetCheckAndDo={resetCheckAndDo} />
+            <ReloadRequiredCard required={changes.hasChanges} enabledPlugins={enabledPlugins} disableAll={() => openWarningModal(null, undefined, false, enabledPlugins.length, resetCheckAndDo)} />
 
             <div className={cl("stats-container")}>
                 <StockPluginsCard
@@ -708,43 +696,17 @@ function PluginSettings() {
                         closeOnSelect={true}
                         placeholder="Filter by Type"
                     />
-                    <button
-                        type="button"
-                        className={classes(
-                            "wrapper__72c38 selectField__0edde",
-                            tagsOpen && (cl("tag-filter-toggle-open") + " isFocused__0edde"),
-                            searchValue.tags.length > 0 && cl("tag-filter-toggle-active")
-                        )}
-                        style={{
-                            height: "40px",
-                            minHeight: "40px",
-                            alignItems: "center",
-                            padding: "0 12px",
-                            display: "flex",
-                            justifyContent: "space-between",
-                            fontSize: "16px"
+                    <Select
+                        options={PluginTags.map(tag => ({ label: tag, value: tag }))}
+                        serialize={String}
+                        select={value => {
+                            const tags = (Array.isArray(value) ? value : [value]).filter(Boolean) as PluginTag[];
+                            setSearchValue(prev => ({ ...prev, tags }));
                         }}
-                        onClick={() => setTagsOpen(open => !open)}
-                        aria-expanded={tagsOpen}
-                    >
-                        <span>
-                            Tags{searchValue.tags.length > 0 ? ` (${searchValue.tags.length})` : ""}
-                        </span>
-                        <svg
-                            className={classes(cl("tag-filter-caret-icon"), tagsOpen && cl("tag-filter-caret-open"))}
-                            width="16"
-                            height="16"
-                            viewBox="0 0 16 16"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                        >
-                            <path d="M1.5 5.5L8 12L14.5 5.5" />
-                        </svg>
-                    </button>
+                        isSelected={v => Array.isArray(v) ? v.some(t => searchValue.tags.includes(t)) : searchValue.tags.includes(v)}
+                        placeholder="Filter by Tags"
+                        closeOnSelect={false}
+                    />
                     <SearchableSelect
                         options={[{ label: "All Authors", value: "" }, ...authorOptions]}
                         value={searchValue.author}

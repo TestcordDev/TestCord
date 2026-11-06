@@ -20,14 +20,13 @@
 import "./styles.css";
 
 import { definePluginSettings, Settings } from "@api/Settings";
-import { BaseText } from "@components/BaseText";
 import { Button } from "@components/Button";
 import { Divider } from "@components/Divider";
 import { Flex } from "@components/Flex";
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
-import { buildNsTag, resolveNameColors } from "@testcordplugins/NameStyleChanger";
 import { Text } from "@components/Text";
+import { buildNsTag, resolveNameColors } from "@testcordplugins/NameStyleChanger";
 import { Devs } from "@utils/constants";
 import { copyWithToast, fetchUserProfile } from "@utils/discord";
 import { Margins } from "@utils/margins";
@@ -61,7 +60,6 @@ function appendNameStyleTag(message: string): string {
         return message;
     }
 }
-
 
 function encode(primary: number, accent: number): string {
     const message = appendNameStyleTag(

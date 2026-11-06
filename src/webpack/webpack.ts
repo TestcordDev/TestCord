@@ -388,7 +388,6 @@ export const findBulk = traceFunction("findBulk", function findBulk(...filterFns
         if (mod == null || mod.loaded === false || mod.exports == null) continue;
         const { exports } = mod;
 
-
         for (let j = 0; j < length; j++) {
             const filter = filters[j];
             // Already done

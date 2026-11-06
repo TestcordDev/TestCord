@@ -36,6 +36,7 @@ import {
     getPanelLayoutPlainSettings,
     getUserAreaOrder,
     getVisibleGameOrRpc,
+    hasClassPrefix,
     initModuleManager,
     LocalActivityStore,
     makeDevBanner,
@@ -269,6 +270,10 @@ function cssVal(val: string): string {
 
 function getBtnSelector(canonical: string): string {
     const label = cssVal(canonical);
+    // The data-deracul-label attribute is injected by the 1Hz observer, so it can
+    // lag a freshly mounted button (or be missing entirely when a plugin renders
+    // its button outside the scanned containers). The aria-label fallbacks make
+    // hide/reorder/keybind work regardless of whether injection ran yet.
     return [
         `html body ${S.panelContainer} ${S.panelButtons} > [data-deracul-label=${label}]`,
         `html body div${S.panelContainer} ${S.panelButtons} > [data-deracul-label=${label}]`,
@@ -276,6 +281,8 @@ function getBtnSelector(canonical: string): string {
         `html body div${S.panelContainer} [data-deracul-label=${label}]`,
         `html body ${S.callControls} > [data-deracul-label=${label}]`,
         `html body ${S.callControls} [data-deracul-label=${label}]`,
+        `html body section[class*="panels_"] ${S.panelButtons} [aria-label=${label}]`,
+        `html body section[class*="panels_"] ${S.callControls} [aria-label=${label}]`,
     ].join(", ");
 }
 
@@ -325,7 +332,7 @@ function isBtnActive(label: string): boolean | null {
     if (ariaPressed === "true") return true;
     if (ariaPressed === "false") return false;
 
-    if (el.classList.contains("plateMuted__67645") || scope.classList.contains("plateMuted__67645")) return true;
+    if (hasClassPrefix(el, "plateMuted__") || hasClassPrefix(scope, "plateMuted__")) return true;
 
     return null;
 }
@@ -822,7 +829,7 @@ function buildCSS(): string {
     }
 
     if (st.iconSize !== 20) {
-        lines.push(`${S.panelButtons} ${S.panelButton} svg, ${S.panelButtons} ${S.panelButton} .lottieIcon__5eb9b { width: ${st.iconSize}px !important; height: ${st.iconSize}px !important; }`);
+        lines.push(`${S.panelButtons} ${S.panelButton} svg, ${S.panelButtons} ${S.panelButton} [class*="lottieIcon_"] { width: ${st.iconSize}px !important; height: ${st.iconSize}px !important; }`);
     }
     if (st.buttonContainerSize !== 32) {
         lines.push(`
@@ -831,7 +838,7 @@ function buildCSS(): string {
                 min-width: unset !important; min-height: unset !important; padding: 0 !important;
                 display: flex !important; align-items: center !important; justify-content: center !important;
             }
-            ${S.panelButtons} ${S.panelButton} .contents__201d5 { display: flex !important; align-items: center !important; justify-content: center !important; }
+            ${S.panelButtons} ${S.panelButton} [class*="contents_"] { display: flex !important; align-items: center !important; justify-content: center !important; }
         `);
     }
 
@@ -888,7 +895,7 @@ function buildCSS(): string {
     }
 
     if ((st.buttonStyle === "outlineold" || st.buttonStyle === "outlined") && st.hoverEffect === "glow") {
-        lines.push(`${S.panelButtons} ${S.panelButton}.plated__67645:not(.plateMuted__67645) { background: transparent !important }`);
+        lines.push(`${S.panelButtons} ${S.panelButton}[class*="plated__"]:not([class*="plateMuted__"]) { background: transparent !important }`);
     }
 
     if (st.buttonStyle === "outlineold" || st.buttonStyle === "outlined") {
@@ -901,7 +908,7 @@ function buildCSS(): string {
     if (st.hidePingIcon) lines.push(`${S.pingIcon} { display: none !important; }`);
     if (st.callCompact) {
         lines.push(`${S.callControls} ${S.callButton}[type="button"] { min-width: unset !important; padding: 4px 8px !important; flex: unset !important; }`);
-        lines.push(`${S.callControls} ${S.callButton}[type="button"] .lottieIcon__5eb9b, ${S.callControls} ${S.callButton} svg { width: 18px !important; height: 18px !important; }`);
+        lines.push(`${S.callControls} ${S.callButton}[type="button"] [class*="lottieIcon_"], ${S.callControls} ${S.callButton} svg { width: 18px !important; height: 18px !important; }`);
     }
     if (st.hideUserPanelButton) lines.push(`${getBtnSelector("Panel Layout")} { display: none !important; }`);
 

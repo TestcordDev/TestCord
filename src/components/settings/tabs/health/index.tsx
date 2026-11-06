@@ -422,7 +422,7 @@ function buildMinReport(excludeConflicts = false, excludeSourceChanges = false):
     lines.push("", "Broken Plugins:");
 
     for (const [name, entry] of all) {
-        let patchFailures = entry.patchFailures;
+        let { patchFailures } = entry;
         if (excludeConflicts) patchFailures = patchFailures.filter(f => f.kind !== "conflict");
         if (excludeSourceChanges) patchFailures = patchFailures.filter(f => f.kind !== "codeChanged");
 
@@ -686,7 +686,7 @@ function PluginHealthCard({ name, entry, expanded, onToggle, filter, conflictsHi
             if (!entry) {
                 await navigator.clipboard.writeText(name);
             } else {
-                let patchFailures = entry.patchFailures;
+                let { patchFailures } = entry;
                 if (conflictsHidden) patchFailures = patchFailures.filter(f => f.kind !== "conflict");
                 if (ignoreSourceHealth) patchFailures = patchFailures.filter(f => f.kind !== "codeChanged");
                 const lines: string[] = [`### ${name}`];

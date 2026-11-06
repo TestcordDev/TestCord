@@ -18,7 +18,7 @@
 
 import { generateMarginCss } from "@components/margins";
 import { generateTextCss } from "@components/Text";
-import { classNameFactory as _classNameFactory, classNameToSelector, createAndAppendStyle } from "@utils/css";
+import { classNameFactory as _classNameFactory, classNameToSelector } from "@utils/css";
 import { removeFromArray } from "@utils/misc";
 // Backwards compat for Vesktop
 /** @deprecated Import this from `@utils/css` instead */
