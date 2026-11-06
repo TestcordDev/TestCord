@@ -24,6 +24,12 @@ body {
     app-region: drag !important;
 }
 
+/* leading_ and its children must be drag even under Discord's native no-drag rule */
+[class*="leading_"], [class*="leading_"] * {
+    -webkit-app-region: drag !important;
+    app-region: drag !important;
+}
+
 /* All interactive elements inside the titlebar must be clickable (no-drag) */
 .vc-titlebar-drag a,
 .vc-titlebar-drag button,
