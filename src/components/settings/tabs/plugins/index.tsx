@@ -258,7 +258,6 @@ function PluginSettings() {
     const hasUserPlugins = useMemo(() => !IS_STANDALONE && Object.values(PluginMeta).some(m => m.userPlugin), []);
 
     const [searchValue, setSearchValue] = useState<{ value: string; tags: PluginTag[]; status: number; author: string; }>({ value: "", tags: [] as PluginTag[], status: SearchStatus.ALL, author: "" });
-    const [tagsOpen, setTagsOpen] = useState(false);
     const [, forceBulkUpdate] = React.useReducer(x => x + 1, 0);
 
     useEffect(() => {
@@ -696,16 +695,13 @@ function PluginSettings() {
                         closeOnSelect={true}
                         placeholder="Filter by Type"
                     />
-                    <Select
+                    <SearchableSelect
                         options={PluginTags.map(tag => ({ label: tag, value: tag }))}
-                        serialize={String}
-                        select={value => {
-                            const tags = (Array.isArray(value) ? value : [value]).filter(Boolean) as PluginTag[];
-                            setSearchValue(prev => ({ ...prev, tags }));
-                        }}
-                        isSelected={v => Array.isArray(v) ? v.some(t => searchValue.tags.includes(t)) : searchValue.tags.includes(v)}
+                        value={searchValue.tags}
+                        onChange={value => setSearchValue(prev => ({ ...prev, tags: (Array.isArray(value) ? value : []) as PluginTag[] }))}
                         placeholder="Filter by Tags"
                         closeOnSelect={false}
+                        multi={true}
                     />
                     <SearchableSelect
                         options={[{ label: "All Authors", value: "" }, ...authorOptions]}
@@ -727,53 +723,6 @@ function PluginSettings() {
                     )}
                 </div>
             </ErrorBoundary>
-
-{tagsOpen && (
-                <div className={cl("tag-filter-panel")}>
-                    <div className={cl("tag-filter-grid")}>
-                        {PluginTags.map(tag => {
-                            const checked = searchValue.tags.includes(tag);
-                            return (
-                                <button
-                                    key={tag}
-                                    type="button"
-                                    role="checkbox"
-                                    aria-checked={checked}
-                                    className={classes(
-                                        cl("tag-filter-item"),
-                                        checked && cl("tag-filter-item-checked")
-                                    )}
-                                    onClick={() => setSearchValue(prev => ({
-                                        ...prev,
-                                        tags: checked ? prev.tags.filter(t => t !== tag) : [...prev.tags, tag]
-                                    }))}
-                                >
-                                    <span className={classes(cl("tag-checkbox"), checked && cl("tag-checkbox-checked"))}>
-                                        {checked && (
-                                            <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                                <polyline points="3 8.5 6.5 12 13 4" />
-                                            </svg>
-                                        )}
-                                    </span>
-                                    <span className={cl("tag-filter-name")}>{tag}</span>
-                                </button>
-                            );
-                        })}
-                    </div>
-                    {searchValue.tags.length > 0 && (
-                        <div className={cl("tag-filter-footer")}>
-                            <Button
-                                variant="secondary"
-                                size="small"
-                                className={cl("tag-filter-clear")}
-                                onClick={() => setSearchValue(prev => ({ ...prev, tags: [] }))}
-                            >
-                                Clear tags
-                            </Button>
-                        </div>
-                    )}
-                </div>
-            )}
 
             <div className={cl("section-header")}>
                 <Heading tag="h4" className={classes(cl("section-heading"))}>

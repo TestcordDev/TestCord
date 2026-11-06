@@ -24,8 +24,17 @@ let observer: MutationObserver | null;
 
 const logger = new Logger("FixDiscordCss");
 
-/* Recursively walk a sheet's rules and delete any whose selector contains :has() */
-function stripSheet(sheet: CSSStyleSheet): number {
+/* Unconfined-descendant :has — i.e. :has( NOT starting with a combinator.
+   :has(> x), :has(+ x), :has(~ x) are confined to the element's own
+   children/siblings, so they don't force document-wide recalcs. */
+const UNCONFINED_HAS = /:has\(\s*(?![>+~])/;
+
+/* Recursively walk a sheet's rules and delete any whose selector contains :has().
+   stripAll=true (Discord's <link> sheets): remove every :has() rule.
+   stripAll=false (plugin <style> sheets): only remove :has() rules whose :has is
+   unconfined-descendant — a :has([class*="contentColumn"]) on a root container forces
+   a full-tree recalc on every DOM mutation; :has(> child) stays cheap. */
+function stripSheet(sheet: CSSStyleSheet, stripAll: boolean): number {
     let removed = 0;
 
     const walk = (owner: CSSStyleSheet | CSSGroupingRule, rules: CSSRuleList) => {
@@ -40,7 +49,7 @@ function stripSheet(sheet: CSSStyleSheet): number {
             } catch {
                 /* inaccessible rule — skip */
             }
-            if (selector && selector.includes(":has(")) {
+            if (selector && selector.includes(":has(") && (stripAll || UNCONFINED_HAS.test(selector))) {
                 /* Never strip rules that control window dragging — these are
                    needed for the titlebar to remain draggable when no overlay
                    (menu/dialog/popout) is open. Stripping them breaks dragging. */
@@ -77,8 +86,8 @@ function stripSheet(sheet: CSSStyleSheet): number {
     return removed;
 }
 
-function cleanSheet(sheet: CSSStyleSheet) {
-    const removed = stripSheet(sheet);
+function cleanSheet(sheet: CSSStyleSheet, stripAll: boolean) {
+    const removed = stripSheet(sheet, stripAll);
     if (removed > 0) {
         logger.info(`FixDiscordCss: removed ${removed} :has() rule(s) from a stylesheet`);
     }
@@ -92,21 +101,22 @@ function handleNode(node: Node) {
     if (element.matches('link[rel="stylesheet"]')) {
         const link = element as HTMLLinkElement;
         if (link.sheet) {
-            cleanSheet(link.sheet);
+            cleanSheet(link.sheet, true);
         } else {
             link.addEventListener(
                 "load",
                 () => {
-                    if (link.sheet) cleanSheet(link.sheet);
+                    if (link.sheet) cleanSheet(link.sheet, true);
                 },
                 { once: true }
             );
         }
+    } else if (element.matches('style')) {
+        /* Plugin-managed <style> sheets: strip only unconfined-descendant :has()
+           (keeps cheap :has(> child) rules intact). */
+        const sheet = element.sheet;
+        if (sheet) cleanSheet(sheet, false);
     }
-    /* Intentionally skip <style> elements — those include plugin-managed styles
-       (chromeTabs, channelTabs, etc.) whose :has() rules are needed for
-       window dragging and other functionality. Only Discord's own <link>
-       stylesheets are processed. */
 }
 
 export default definePlugin({
@@ -119,20 +129,24 @@ export default definePlugin({
     startAt: StartAt.DOMContentLoaded,
 
     start() {
-        /* Rescan every existing Discord-owned stylesheet once at start.
-           Only process sheets owned by <link> elements (Discord's own CSS),
-           not <style> elements (plugin-managed CSS). */
-        const sheets = Array.from(document.styleSheets).filter(sheet => {
-            const owner = (sheet as CSSStyleSheet).ownerNode as HTMLElement | null;
-            return owner?.tagName === "LINK";
-        });
+        /* Rescan every existing stylesheet once at start: Discord's <link> sheets get
+           every :has() rule stripped, plugin <style> sheets get only the unconfined
+           descendant ones. */
+        const sheets = Array.from(document.styleSheets)
+            .map(sheet => {
+                const owner = (sheet as CSSStyleSheet).ownerNode as HTMLElement | null;
+                if (owner?.tagName === "LINK") return { sheet, stripAll: true };
+                if (owner?.tagName === "STYLE") return { sheet, stripAll: false };
+                return null;
+            })
+            .filter((entry): entry is { sheet: CSSStyleSheet; stripAll: boolean; } => entry != null);
         let totalRemoved = 0;
         let next = 0;
         const scanNext = () => {
             while (next < sheets.length) {
-                const sheet = sheets[next++];
+                const { sheet, stripAll } = sheets[next++];
                 try {
-                    totalRemoved += stripSheet(sheet);
+                    totalRemoved += stripSheet(sheet, stripAll);
                 } catch {
                     /* sheet may be inaccessible (cross-origin) — skip */
                 }

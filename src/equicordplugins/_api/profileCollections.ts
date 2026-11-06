@@ -13,8 +13,11 @@ export default definePlugin({
     description: "API to add collections to the user profile panel like discords game collection.",
     authors: [Devs.thororen],
     patches: [
+        // user profile popout (clicking someone's profile in chat) — inject after
+        // Discord's widgets component. find must be the UserProfilePopout literal:
+        // the old `n?.widgets!=null&&...` broke when Discord minified variable names.
         {
-            find: "n?.widgets!=null&&n.widgets.length>0",
+            find: "UserProfilePopout",
             replacement: {
                 match: /user:\i,widgets:\i\?\.\i+,onOpenUserProfileModal:\i\}\)/,
                 replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections(arguments[0])",

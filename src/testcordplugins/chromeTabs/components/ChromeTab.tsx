@@ -270,7 +270,7 @@ export function ChromeTab({
         >
             <TabShape />
 
-            <Tooltip text={tooltipText}>
+            <Tooltip text={tooltipText} delay={300}>
                 {tooltipProps => (
                     <div className={cl("content")} {...tooltipProps}>
                         <TabLabel tab={tab} />

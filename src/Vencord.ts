@@ -369,20 +369,15 @@ document.addEventListener("DOMContentLoaded", () => {
     // etc. Match on the stable substrings to find the titlebar bar ancestor
     // that owns the window buttons.
     const markTitlebar = (root: ParentNode) => {
-        // Find window buttons area — Discord classes include winButtons_, buttons_, etc.
+        // Find window buttons area (Discord classes include winButtons_, winButton_, etc.).
+        // PanelLayout's buttons also match "buttons_" (substring games: "sidebar_" contains
+        // "bar_"), so stay narrow — never query [class*="buttons_"].
         const buttons = root.querySelectorAll
-            ? root.querySelectorAll('[class*="winButtons"], [class*="winButton"], [class*="buttons_"]')
+            ? root.querySelectorAll('[class*="winButtons_"], [class*="winButton_"]')
             : [];
         for (const wb of buttons) {
-            // Discord's Visual Refresh uses hashed classes like bar_c38106.
-            // Only match on bar_ — title_/titlebar_ are too broad and match vc-titlebar-drag
-            // itself, causing circular matches that put vc-titlebar-drag on the server list
-            // sidebar, making every server name draggable and unclickable.
-            // `bar_` is a substring of `sidebar_`/`guildsbar_`-style names, so a
-            // plain closest('[class*="bar_"]') lands on the sidebar itself and
-            // marks the whole server list as a drag region. Walk up manually and
-            // only accept an ancestor whose class list has a token that STARTS
-            // with "bar_" (never "sidebar_", "guildsbar_", etc.), and that is not
+            // Walk up manually and only accept an ancestor whose class list has a token that
+            // STARTS with "bar_" (never "sidebar_", "guildsbar_", etc.), and that is not
             // contained in any sidebar/guilds/stack/tree/channelList container.
             let cur: Element | null = wb.parentElement;
             let bar: Element | null = null;
@@ -400,6 +395,10 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     markTitlebar(document);
     const titlebarObserver = new MutationObserver(mutations => {
+        // Short-circuit: once the titlebar is marked and still connected, skip the
+        // querySelectorAll sweep on every DOM insertion.
+        const marked = document.querySelector(".vc-titlebar-drag");
+        if (marked?.isConnected) return;
         for (const m of mutations) for (const n of m.addedNodes) if (n.nodeType === 1) markTitlebar(n as ParentNode);
     });
     titlebarObserver.observe(document.body, { childList: true, subtree: true });

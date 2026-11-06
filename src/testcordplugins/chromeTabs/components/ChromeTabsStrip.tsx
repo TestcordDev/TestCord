@@ -71,6 +71,18 @@ export function ChromeTabsStrip({
     isHoveredRef.current = isHovered;
     const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+    const [overlayOpen, setOverlayOpen] = useState(false);
+    useEffect(() => {
+        if (!document.body) return;
+        const check = () => setOverlayOpen(!!document.querySelector(
+            '[role="menu"], [role="dialog"], [class*="layerContainer"] > div:not(:empty), [class*="popoutUp_"], [class*="popoutDown_"]'
+        ));
+        check();
+        const observer = new MutationObserver(check);
+        observer.observe(document.body, { childList: true, subtree: true });
+        return () => observer.disconnect();
+    }, []);
+
     const handleContainerMouseEnter = useCallback(() => {
         if (!collapsible) return;
         if (hoverTimeoutRef.current) {
@@ -352,7 +364,8 @@ export function ChromeTabsStrip({
                 titleBar && cl("container-titlebar"),
                 position && cl(`container-${position}`),
                 collapsible && cl("container-collapsible"),
-                isCollapsed && cl("container-collapsed")
+                isCollapsed && cl("container-collapsed"),
+                overlayOpen && "vc-tc-overlay-open"
             )}
             onMouseEnter={handleContainerMouseEnter}
             onMouseLeave={handleContainerMouseLeave}

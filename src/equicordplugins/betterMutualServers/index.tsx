@@ -79,8 +79,8 @@ export default definePlugin({
         {
             find: "v.t.Ce2iXp",
             replacement: {
-                match: /\i\.A,\{delay:300,children:\i\}\)/,
-                replace: "$&,$self.MemberDetails(arguments[0])"
+                match: "children:y})})]",
+                replace: "children:y})}),$self.MemberDetails(arguments[0])]"
             }
         }
     ],
