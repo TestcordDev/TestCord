@@ -16,7 +16,8 @@ body {
 
 /* trailing spans the full titlebar width — must be drag for dragging to work */
 .vc-titlebar-drag [class*="trailing_"],
-.vc-titlebar-drag .backForwardButtons {
+.vc-titlebar-drag .backForwardButtons,
+.vc-titlebar-drag [class*="title_"] {
     -webkit-app-region: drag !important;
     app-region: drag !important;
 }
@@ -41,18 +42,24 @@ body {
    The old markTitlebar JS (with broad [class*="title_"] selector) could add
    vc-titlebar-drag to the sidebar. This CSS override ensures the sidebar
    and all its descendants have no-drag, even if the class is present. */
-[class*="sidebar__"],
-[class*="sidebar__"] *,
-[class*="sidebar__"].vc-titlebar-drag,
-[class*="sidebar__"].vc-titlebar-drag *,
-[class*="guilds__"],
-[class*="guilds__"] *,
-[class*="guilds__"].vc-titlebar-drag,
-[class*="guilds__"].vc-titlebar-drag *,
+[class*="sidebar_"],
+[class*="sidebar_"] *,
+[class*="sidebar_"].vc-titlebar-drag,
+[class*="sidebar_"].vc-titlebar-drag *,
+[class*="guilds_"],
+[class*="guilds_"] *,
+[class*="guilds_"].vc-titlebar-drag,
+[class*="guilds_"].vc-titlebar-drag *,
 [class*="stack_"],
 [class*="stack_"] *,
 [class*="tree_"],
-[class*="tree_"] * {
+[class*="tree_"] *,
+[class*="channelList_"],
+[class*="channelList_"] *,
+[class*="friends_"],
+[class*="friends_"] *,
+[class*="scroller_"],
+[class*="scroller_"] * {
     -webkit-app-region: no-drag !important;
     app-region: no-drag !important;
 }

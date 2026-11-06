@@ -984,6 +984,17 @@ function buildCustomCSS(): string {
             z-index: 0 !important;
             pointer-events: none !important;
         }
+        /* Quest bar: push below music player instead of overlapping */
+        section[class*="panels_"]:has(> [class*="container_"][class*="containerQuestBarVisible_"]) {
+            padding-top: 155px !important;
+        }
+        section[class*="panels_"] > [class*="mask_"] > [class*="wrapper_"] {
+            position: absolute !important;
+            top: 0 !important;
+            left: 0 !important;
+            right: 0 !important;
+            z-index: 20 !important;
+        }
     `);
 
     try {

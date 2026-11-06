@@ -2092,7 +2092,7 @@ export default definePlugin({
         RestAPI?.patch?.({
             url: Constants.Endpoints.USER_PROFILE("@me"),
             body: { pronouns: desired }
-        }).then(() => fetchUserProfile(selfId, {}, false)).catch(() => undefined);
+        })?.then(() => fetchUserProfile(selfId, {}, false)).catch(() => undefined);
     },
 
     syncOGIcon() {
