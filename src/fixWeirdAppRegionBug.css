@@ -25,7 +25,8 @@ body {
 }
 
 /* leading_ and its children must be drag even under Discord's native no-drag rule */
-[class*="leading_"], [class*="leading_"] * {
+.vc-titlebar-drag [class*="leading_"],
+.vc-titlebar-drag [class*="leading_"] * {
     -webkit-app-region: drag !important;
     app-region: drag !important;
 }

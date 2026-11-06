@@ -378,7 +378,23 @@ document.addEventListener("DOMContentLoaded", () => {
             // Only match on bar_ — title_/titlebar_ are too broad and match vc-titlebar-drag
             // itself, causing circular matches that put vc-titlebar-drag on the server list
             // sidebar, making every server name draggable and unclickable.
-            const bar = wb.closest('[class*="bar_"]');
+            // `bar_` is a substring of `sidebar_`/`guildsbar_`-style names, so a
+            // plain closest('[class*="bar_"]') lands on the sidebar itself and
+            // marks the whole server list as a drag region. Walk up manually and
+            // only accept an ancestor whose class list has a token that STARTS
+            // with "bar_" (never "sidebar_", "guildsbar_", etc.), and that is not
+            // contained in any sidebar/guilds/stack/tree/channelList container.
+            let cur: Element | null = wb.parentElement;
+            let bar: Element | null = null;
+            while (cur && cur !== document.body) {
+                const isNoDragContainer = cur.classList && (
+                    [...cur.classList].some(c => /^(sidebar|guilds|stack|tree|channelList|friends|scroller)_/.test(c))
+                );
+                if (isNoDragContainer) { cur = null; break; }
+                const hasBarToken = cur.classList && [...cur.classList].some(c => /^bar_/.test(c));
+                if (hasBarToken) { bar = cur; break; }
+                cur = cur.parentElement;
+            }
             if (bar && !bar.classList.contains("vc-titlebar-drag")) bar.classList.add("vc-titlebar-drag");
         }
     };
