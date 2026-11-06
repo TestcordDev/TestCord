@@ -448,125 +448,309 @@ img[src*="/streams/"] {
     object-fit: fill !important;
 }
 
-/* Screen share picker (components/SharePicker.tsx), laid out like the desktop app's. */
-.vc-stream-enhancer-share-root.vc-stream-enhancer-share-root,
-.vc-stream-enhancer-camera-root.vc-stream-enhancer-camera-root {
-    width: min(1180px, 94vw);
-    max-width: none;
-    height: min(820px, 92vh);
-    max-height: none;
-    padding: 0;
-    overflow: visible;
+/* PanelLayout-style subtabs and scrollbar for StreamEnhancer modals */
+.vc-se-subtab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    margin-bottom: -1px;
+    cursor: pointer;
+    border-radius: 6px 6px 0 0;
+    border-bottom: 2px solid transparent;
+    background-color: transparent !important;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+    user-select: none;
+}
+
+.vc-se-subtab:hover {
+    background-color: var(--background-modifier-hover, var(--background-mod-subtle)) !important;
+}
+
+.vc-se-subtab.active,
+.vc-se-subtab.active:hover {
+    border-bottom: 2px solid var(--brand-experiment, var(--background-brand)) !important;
+    background-color: transparent !important;
+}
+
+.deracul-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thin-thumb, var(--background-modifier-accent)) transparent;
+}
+
+/* Screen share picker grid and tiles (components/SharePicker.tsx) */
+.vc-stream-enhancer-share-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    align-content: start;
+    gap: 16px;
+    padding: 4px 0;
+}
+
+.vc-stream-enhancer-share-empty {
+    grid-column: 1 / -1;
+    padding: 80px 0;
+    text-align: center;
+    color: var(--text-subtle, var(--text-muted));
+}
+
+.vc-stream-enhancer-share-tile {
+    min-width: 0;
+    background: var(--background-secondary-alt, var(--background-mod-subtle));
+    border: 1px solid var(--background-modifier-accent, var(--border-muted));
+    border-radius: 10px;
+    padding: 10px;
+    text-align: left;
+    cursor: pointer;
+    color: var(--text-default, var(--text-normal));
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.vc-stream-enhancer-share-tile:hover {
+    border-color: color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 60%, transparent);
+    background: var(--background-modifier-hover, var(--background-mod-normal));
+}
+
+.vc-stream-enhancer-share-tile-on,
+.vc-stream-enhancer-share-tile-on:hover {
+    border-color: var(--brand-experiment, var(--background-brand));
+    background: color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 12%, transparent);
+}
+
+.vc-stream-enhancer-share-thumb {
+    aspect-ratio: 16 / 9;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--background-base-lower, var(--background-tertiary));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.vc-stream-enhancer-share-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.vc-stream-enhancer-share-cam {
+    font-size: 32px;
+}
+
+.vc-stream-enhancer-share-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.vc-stream-enhancer-share-name span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.vc-stream-enhancer-share-icon {
+    width: 16px;
+    height: 16px;
+    flex: none;
+}
+
+.vc-stream-enhancer-share-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--background-secondary-alt, var(--background-mod-subtle));
+    border: 1px solid var(--background-modifier-accent, var(--border-muted));
+    padding: 6px 12px;
+    border-radius: 8px;
+    color: var(--text-default, var(--text-normal));
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.vc-stream-enhancer-share-summary:hover {
+    background: var(--background-modifier-hover, var(--background-mod-normal));
+    border-color: var(--brand-experiment, var(--background-brand));
+}
+
+.vc-stream-enhancer-share-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    background: var(--background-secondary-alt, var(--background-mod-subtle));
+    border: 1px solid var(--background-modifier-accent, var(--border-muted));
+    padding: 8px 10px;
+    border-radius: 8px;
+    color: var(--text-default, var(--text-normal));
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.vc-stream-enhancer-share-row:hover {
+    background: var(--background-modifier-hover, var(--background-mod-normal));
+    border-color: color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 50%, transparent);
+}
+
+.vc-stream-enhancer-share-row-on {
+    border-color: var(--brand-experiment, var(--background-brand));
+    background: color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 12%, transparent);
+    color: var(--text-strong);
+}
+
+.vc-stream-enhancer-share-row:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
+.vc-stream-enhancer-share-note {
+    margin-left: auto;
+    color: var(--text-subtle, var(--text-muted));
+    font-size: 12px;
+}
+
+.vc-stream-enhancer-share-summary .vc-stream-enhancer-share-note {
+    margin-left: 0;
+}
+
+.vc-stream-enhancer-share-radio {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid currentcolor;
+    box-sizing: border-box;
+    flex: none;
+}
+
+.vc-stream-enhancer-share-row-on .vc-stream-enhancer-share-radio {
+    border: 5px solid var(--brand-experiment, var(--background-brand));
+}
+
+.vc-stream-enhancer-camera-preview {
+    aspect-ratio: 16 / 9;
+    max-height: 260px;
+    align-self: center;
+    width: 100%;
+    border-radius: 8px;
+    border: 1px solid var(--background-modifier-accent, var(--border-muted));
+    overflow: hidden;
+    background: var(--background-base-lower, var(--background-tertiary));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-subtle, var(--text-muted));
+}
+
+.vc-stream-enhancer-camera-preview video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.vc-stream-enhancer-camera-preview-mirror video {
+    transform: scaleX(-1);
+}
+
+/* Segmented pills and warning callout */
+.vc-stream-enhancer-share-seg {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.vc-stream-enhancer-share-seg-item {
+    flex: 1 1 0;
+    min-width: 96px;
     display: flex;
     flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 8px 10px;
+    border: 1px solid var(--background-modifier-accent, var(--border-muted));
+    border-radius: 8px;
+    background: var(--background-secondary-alt, var(--background-mod-subtle));
+    color: var(--text-default, var(--text-normal));
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color .15s ease, background-color .15s ease, color .15s ease;
 }
-.vc-stream-enhancer-camera-root.vc-stream-enhancer-camera-root { width: min(760px, 94vw); height: min(680px, 90vh); }
-.vc-stream-enhancer-share-head { display: flex; align-items: center; padding: 24px 24px 8px; }
-.vc-stream-enhancer-share-title { flex: 1; margin: 0; font-size: 24px; font-weight: 700; color: var(--text-strong, var(--header-primary)); }
-.vc-stream-enhancer-share-close { background: none; border: 0; color: var(--interactive-text-default, var(--interactive-normal)); font-size: 16px; cursor: pointer; padding: 6px 8px; border-radius: 4px; }
-.vc-stream-enhancer-share-close:hover { color: var(--interactive-text-hover, var(--interactive-hover)); background: var(--interactive-background-hover, var(--background-modifier-hover)); }
-.vc-stream-enhancer-share-tabs { display: flex; justify-content: center; padding: 12px 24px 14px; border-bottom: 1px solid var(--border-subtle, var(--background-modifier-accent)); }
-/* Three equal tabs, so the selected pill and the hover bubble move between them with translateX alone. */
-.vc-stream-enhancer-share-tablist { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: min(600px, 100%); padding: 4px; box-sizing: border-box; }
-.vc-stream-enhancer-share-tab-selected, .vc-stream-enhancer-share-tab-bubble { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 3); border-radius: var(--radius-round, 999px); pointer-events: none; }
-.vc-stream-enhancer-share-tab-selected { background: var(--interactive-background-selected, var(--background-modifier-selected)); transition: transform 180ms cubic-bezier(.23, 1, .32, 1); }
-.vc-stream-enhancer-share-tab-bubble { background: var(--interactive-background-hover, var(--background-modifier-hover)); opacity: 0; transition: opacity 160ms cubic-bezier(.23, 1, .32, 1); }
-.vc-stream-enhancer-share-tab-bubble-on { opacity: 1; }
-.vc-stream-enhancer-share-tab-bubble-slide { transition: opacity 160ms cubic-bezier(.23, 1, .32, 1), transform 180ms cubic-bezier(.23, 1, .32, 1); }
-.vc-stream-enhancer-share-tablist:active .vc-stream-enhancer-share-tab-bubble { background: var(--interactive-background-active, var(--background-modifier-active)); }
-.vc-stream-enhancer-share-tab { position: relative; z-index: 1; background: none; border: 0; padding: 12px 20px; border-radius: var(--radius-round, 999px); color: var(--interactive-text-default, var(--interactive-normal)); font-size: 16px; font-weight: 600; line-height: 20px; white-space: nowrap; cursor: pointer; }
-.vc-stream-enhancer-share-tab:hover { color: var(--interactive-text-hover, var(--interactive-hover)); }
-.vc-stream-enhancer-share-tab-on, .vc-stream-enhancer-share-tab-on:hover { color: var(--interactive-text-active, var(--interactive-active)); }
-@media (prefers-reduced-motion: reduce) {
-    .vc-stream-enhancer-share-tab-selected, .vc-stream-enhancer-share-tab-bubble, .vc-stream-enhancer-share-tab-bubble-slide { transition: none; }
+
+.vc-stream-enhancer-share-seg-item:hover {
+    border-color: color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 60%, transparent);
+    background: var(--background-modifier-hover, var(--background-mod-normal));
 }
-.vc-stream-enhancer-share-tab:focus-visible, .vc-stream-enhancer-share-tile:focus-visible, .vc-stream-enhancer-share-row:focus-visible, .vc-stream-enhancer-share-summary:focus-visible { outline: 2px solid var(--border-focus, var(--brand-500)); outline-offset: 2px; }
-/* Two or three large previews per row, depending on window width. */
-.vc-stream-enhancer-share-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-content: start; gap: 22px 18px; padding: 20px 24px; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thin-thumb, var(--background-modifier-accent)) transparent; }
-.vc-stream-enhancer-share-empty { grid-column: 1 / -1; padding: 80px 0; text-align: center; color: var(--text-subtle, var(--text-muted)); }
-.vc-stream-enhancer-share-tile { min-width: 0; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: var(--text-default, var(--text-normal)); }
-.vc-stream-enhancer-share-thumb { aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: var(--background-base-lower, var(--background-tertiary)); display: flex; align-items: center; justify-content: center; outline: 2px solid transparent; outline-offset: 2px; transition: outline-color .12s; }
-.vc-stream-enhancer-share-thumb img { width: 100%; height: 100%; object-fit: contain; }
-.vc-stream-enhancer-share-cam { font-size: 32px; }
-.vc-stream-enhancer-share-tile:hover .vc-stream-enhancer-share-thumb { outline-color: var(--border-strong, var(--background-modifier-accent)); }
-.vc-stream-enhancer-share-tile-on .vc-stream-enhancer-share-thumb, .vc-stream-enhancer-share-tile-on:hover .vc-stream-enhancer-share-thumb { outline-color: var(--brand-500, var(--brand-experiment)); }
-.vc-stream-enhancer-share-name { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 14px; font-weight: 500; }
-.vc-stream-enhancer-share-name span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.vc-stream-enhancer-share-icon { width: 16px; height: 16px; flex: none; }
-.vc-stream-enhancer-share-foot { position: relative; flex: none; display: flex; align-items: center; gap: 8px; padding: 16px 24px; background: var(--modal-footer-background, var(--background-secondary)); border-radius: 0 0 var(--radius-md, 8px) var(--radius-md, 8px); }
-.vc-stream-enhancer-share-summary { display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 6px 10px; border-radius: 6px; color: var(--text-default, var(--text-normal)); font-size: 14px; font-weight: 500; cursor: pointer; }
-.vc-stream-enhancer-share-summary:hover { background: var(--interactive-background-hover, var(--background-modifier-hover)); }
-.vc-stream-enhancer-share-spacer { flex: 1; }
-.vc-stream-enhancer-share-cancel { background: none; border: 0; color: var(--text-default, var(--text-normal)); font-size: 14px; font-weight: 500; padding: 8px 14px; cursor: pointer; }
-.vc-stream-enhancer-share-cancel:hover { text-decoration: underline; }
-.vc-stream-enhancer-share-go { background: var(--button-filled-brand-background, var(--brand-500)); color: var(--button-filled-brand-text, var(--white, #fff)); border: 0; border-radius: 8px; padding: 9px 22px; font-size: 14px; font-weight: 600; cursor: pointer; }
-.vc-stream-enhancer-share-go:hover { background: var(--button-filled-brand-background-hover, var(--brand-560, var(--brand-500))); }
-.vc-stream-enhancer-share-go:disabled { opacity: .5; cursor: not-allowed; }
-.vc-stream-enhancer-share-row { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 8px; border-radius: 4px; color: var(--interactive-text-default, var(--interactive-normal)); font-size: 14px; text-align: left; cursor: pointer; }
-.vc-stream-enhancer-share-row:hover { background: var(--interactive-background-hover, var(--background-modifier-hover)); color: var(--interactive-text-hover, var(--interactive-hover)); }
-.vc-stream-enhancer-share-row-on { color: var(--interactive-text-active, var(--interactive-active)); }
-.vc-stream-enhancer-share-row:disabled { opacity: .5; cursor: not-allowed; }
-.vc-stream-enhancer-share-note { margin-left: auto; color: var(--text-subtle, var(--text-muted)); font-size: 12px; }
-.vc-stream-enhancer-share-summary .vc-stream-enhancer-share-note { margin-left: 0; }
-.vc-stream-enhancer-share-radio { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentcolor; box-sizing: border-box; flex: none; }
-.vc-stream-enhancer-share-row-on .vc-stream-enhancer-share-radio { border: 5px solid var(--brand-500, var(--brand-experiment)); }
-.vc-stream-enhancer-camera-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px 24px 20px; display: flex; flex-direction: column; gap: 16px; scroll-behavior: smooth; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thin-thumb, var(--background-modifier-accent)) transparent; }
-.vc-stream-enhancer-camera-preview { aspect-ratio: 16 / 9; max-height: 260px; align-self: center; width: 100%; border-radius: 8px; overflow: hidden; background: var(--background-base-lower, var(--background-tertiary)); display: flex; align-items: center; justify-content: center; color: var(--text-subtle, var(--text-muted)); }
-.vc-stream-enhancer-camera-preview video { width: 100%; height: 100%; object-fit: contain; }
-.vc-stream-enhancer-camera-preview-mirror video { transform: scaleX(-1); }
 
-/* Advanced Stream Settings and Video Settings in the HaloCord look (HaloUI kit rows and sections). */
-.vc-stream-enhancer-halo .hc-ui + .hc-ui { margin-top: 0; }
-.vc-stream-enhancer-share-field { flex-direction: column; align-items: stretch; gap: 10px; }
-.vc-stream-enhancer-share-field-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.vc-stream-enhancer-share-seg { display: flex; flex-wrap: wrap; gap: 6px; }
-.vc-stream-enhancer-share-seg-item { flex: 1 1 0; min-width: 96px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 10px; border: 1px solid var(--hc-row-border); border-radius: 9px; background: var(--hc-row-bg); color: var(--hc-text, var(--text-default, var(--text-normal))); font-size: 13px; font-weight: 600; cursor: pointer; transition: border-color .15s ease, background-color .15s ease; }
-.vc-stream-enhancer-share-seg-item:hover { border-color: color-mix(in srgb, var(--hc-accent) 35%, transparent); }
-.vc-stream-enhancer-share-seg-on, .vc-stream-enhancer-share-seg-on:hover { border-color: var(--hc-accent); background: color-mix(in srgb, var(--hc-accent) 14%, transparent); color: var(--hc-accent); }
-.vc-stream-enhancer-share-seg-item:disabled { opacity: .45; cursor: not-allowed; }
-.vc-stream-enhancer-share-seg-item:focus-visible { outline: 2px solid var(--hc-accent); outline-offset: 2px; }
-.vc-stream-enhancer-share-seg-note { font-size: 11px; font-weight: 500; color: var(--hc-text-muted, var(--text-muted)); }
-.vc-stream-enhancer-share-radios { display: flex; flex-direction: column; gap: 4px; }
-.vc-stream-enhancer-halo .vc-stream-enhancer-share-row { padding: 8px 10px; border: 1px solid transparent; border-radius: 9px; color: var(--hc-text, var(--text-default, var(--text-normal))); }
-.vc-stream-enhancer-halo .vc-stream-enhancer-share-row:hover { background: var(--hc-row-bg); border-color: var(--hc-row-border); }
-.vc-stream-enhancer-halo .vc-stream-enhancer-share-row-on { border-color: color-mix(in srgb, var(--hc-accent) 35%, transparent); background: color-mix(in srgb, var(--hc-accent) 8%, transparent); }
-.vc-stream-enhancer-halo .vc-stream-enhancer-share-row-on .vc-stream-enhancer-share-radio { border-color: var(--hc-accent); }
-.vc-stream-enhancer-halo .vc-stream-enhancer-share-note { color: var(--hc-text-muted, var(--text-muted)); }
-.vc-stream-enhancer-share-warn { margin: 0; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--status-warning, #f0b232) 35%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--status-warning, #f0b232) 10%, transparent); color: var(--status-warning, #f0b232); font-size: 12px; line-height: 1.5; }
-.vc-stream-enhancer-halo .vc-stream-enhancer-camera-preview { border: 1px solid var(--hc-row-border); border-radius: 11px; background: var(--hc-row-bg); }
-.vc-stream-enhancer-halo .vc-stream-enhancer-share-go { background: var(--hc-accent); color: var(--hc-accent-ink); }
-.vc-stream-enhancer-halo .vc-stream-enhancer-share-go:hover { background: var(--hc-accent-2); }
+.vc-stream-enhancer-share-seg-on,
+.vc-stream-enhancer-share-seg-on:hover {
+    border-color: var(--brand-experiment, var(--background-brand));
+    background: var(--brand-experiment, var(--background-brand));
+    color: #fff;
+}
 
-/* Discord-native parts of these two windows, restyled only while HaloCord theming is on. */
-html.hc-theming .vc-stream-enhancer-halo { background: var(--hc-window-bg, var(--modal-background, var(--background-base-low))); border: 1px solid var(--hc-panel-border); --switch-background-selected-default: var(--hc-accent); --switch-background-selected-hover: var(--hc-accent); --switch-border-selected-default: var(--hc-accent); --switch-border-selected-hover: var(--hc-accent); --switch-thumb-background-selected-default: var(--hc-accent-ink); --border-focus: var(--hc-accent); }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-foot { background: var(--hc-panel-bg); border-top: 1px solid var(--hc-panel-border); }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-title { color: var(--hc-text, var(--text-strong, var(--header-primary))); }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-camera-body { scrollbar-color: var(--hc-scroll-thumb, var(--hc-row-border)) transparent; }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-camera-body::-webkit-scrollbar { width: 8px; background: transparent; }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-camera-body::-webkit-scrollbar-track { background: transparent; }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-camera-body::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--hc-scroll-thumb, var(--hc-row-border)); }
-html.hc-theming .vc-stream-enhancer-halo [class*="barFill_"] { background: var(--hc-accent); }
-html.hc-theming .vc-stream-enhancer-halo [class*="grabber_"] { border-color: var(--hc-accent); }
-html.hc-theming .vc-stream-enhancer-halo [class*="selectField__"] { border-color: var(--hc-row-border); background: var(--hc-row-bg); }
-html.hc-theming .vc-stream-enhancer-halo .vc-form-switch-container { border-color: var(--hc-row-border); }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-tabs { border-bottom-color: var(--hc-panel-border, var(--border-subtle)); }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-tablist { gap: 8px; padding: 0; }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-tab-selected,
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-tab-bubble { display: none; }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-tab { padding: 10px 20px; border: 1px solid var(--hc-row-border, var(--border-subtle)); background: var(--hc-row-bg, var(--background-base-lower)); color: var(--hc-text-muted, var(--text-muted)); transition: border-color .15s ease, background-color .15s ease, color .15s ease; }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-tab:hover { border-color: var(--hc-accent, var(--brand-500)); color: var(--hc-text, var(--text-default)); }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-tab-on,
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-tab-on:hover { border-color: var(--hc-accent, var(--brand-500)); background: color-mix(in srgb, var(--hc-accent, var(--brand-500)) 14%, transparent); color: var(--hc-accent, var(--brand-500)); }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-tile { color: var(--hc-text, var(--text-default)); }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-thumb { border: 1px solid var(--hc-row-border, var(--border-subtle)); border-radius: 11px; background: var(--hc-row-bg, var(--background-base-lower)); outline: none; transition: border-color .15s ease, box-shadow .15s ease; }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-tile:hover .vc-stream-enhancer-share-thumb { border-color: var(--hc-accent, var(--brand-500)); }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-tile-on .vc-stream-enhancer-share-thumb { border-color: var(--hc-accent, var(--brand-500)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--hc-accent, var(--brand-500)) 22%, transparent); }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-tile:focus-visible { border-radius: 12px; }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-empty { color: var(--hc-text-muted, var(--text-muted)); }
-html.hc-theming .vc-stream-enhancer-halo .vc-stream-enhancer-share-grid { scrollbar-width: thin; scrollbar-color: var(--hc-scroll-thumb, var(--hc-row-border)) transparent; }
+.vc-stream-enhancer-share-seg-on .vc-stream-enhancer-share-seg-note {
+    color: rgba(255, 255, 255, 0.8);
+}
 
-/* Labelled pill switches (ToggleRow in components/StreamSettings.tsx); the Switch is the plugin list's. */
-.vc-stream-enhancer-share-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; padding: 8px; color: var(--interactive-text-default, var(--interactive-normal)); font-size: 14px; cursor: pointer; }
-.vc-stream-enhancer-share-toggle:hover { color: var(--interactive-text-hover, var(--interactive-hover)); }
-.vc-stream-enhancer-share-toggle-off, .vc-stream-enhancer-share-toggle-off:hover { color: var(--text-muted); cursor: not-allowed; }
-.vc-stream-enhancer-share-foot .vc-stream-enhancer-share-toggle { margin: 0 0 0 4px; padding: 8px 10px; color: var(--text-default, var(--text-normal)); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.vc-stream-enhancer-share-seg-item:disabled {
+    opacity: .45;
+    cursor: not-allowed;
+}
+
+.vc-stream-enhancer-share-seg-item:focus-visible {
+    outline: 2px solid var(--brand-experiment, var(--background-brand));
+    outline-offset: 2px;
+}
+
+.vc-stream-enhancer-share-seg-note {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+.vc-stream-enhancer-share-radios {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.vc-stream-enhancer-share-warn {
+    margin: 0;
+    padding: 9px 11px;
+    border: 1px solid color-mix(in srgb, var(--status-warning, #f0b232) 35%, transparent);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--status-warning, #f0b232) 10%, transparent);
+    color: var(--status-warning, #f0b232);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+/* Labelled pill switches (ToggleRow in components/StreamSettings.tsx) */
+.vc-stream-enhancer-share-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px;
+    color: var(--text-default, var(--text-normal));
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.vc-stream-enhancer-share-toggle:hover {
+    color: var(--interactive-text-hover, var(--interactive-hover));
+}
+
+.vc-stream-enhancer-share-toggle-off,
+.vc-stream-enhancer-share-toggle-off:hover {
+    color: var(--text-muted);
+    cursor: not-allowed;
+}

@@ -4,15 +4,18 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { BaseText } from "@components/BaseText";
 import { Button } from "@components/Button";
+import { Card } from "@components/Card";
 import { Divider } from "@components/Divider";
+import { Flex } from "@components/Flex";
 import { FormSwitch } from "@components/FormSwitch";
-import { Heading } from "@components/Heading";
+import { Paragraph } from "@components/Paragraph";
 import { classNameFactory } from "@utils/css";
 import type { SelectOption } from "@vencord/discord-types";
 import { findByCode, findByPropsLazy, findStoreLazy } from "@webpack";
 import { ContextMenuApi, Menu, Select, Slider, TextInput, Toasts, useEffect, useState, useStateFromStores } from "@webpack/common";
-import type { MouseEvent, ReactNode } from "react";
+import type { MouseEvent } from "react";
 
 import {
     applyStreamPreset,
@@ -22,6 +25,7 @@ import {
     isStreamCodecAvailable,
     normalizeConfig,
     refreshAvailableVideoCodecs,
+    SectionHeading,
     shouldOverrideStreamResolution,
     type StreamCodec,
     type StreamEnhancerConfig,
@@ -229,18 +233,6 @@ const setGoLiveNotifyFriends = (value: boolean) => {
     currentGoLiveDispatch?.({ type: "set_notify_friends", value });
 };
 
-function SettingsCard({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode; }) {
-    return (
-        <section className={cl("go-live-card")}>
-            <div className={cl("go-live-card-copy")}>
-                <Heading tag="h3" className={cl("go-live-card-title")}>{title}</Heading>
-                {subtitle && <div className={cl("go-live-card-subtitle")}>{subtitle}</div>}
-            </div>
-            {children}
-        </section>
-    );
-}
-
 function QuickPillButton({
     active,
     disabled,
@@ -257,6 +249,7 @@ function QuickPillButton({
             size="small"
             variant={active ? "primary" : "secondary"}
             className={cl("go-live-pill")}
+            style={active ? { backgroundColor: "#174b71", color: "#fff" } : undefined}
             disabled={disabled}
             onClick={onClick}
         >
@@ -284,12 +277,13 @@ function SliderField({
 }) {
     const choices = sliderChoices([...markers, value], min, max);
     const format = (position: number) => formatter?.(choiceAt(position, choices)) ?? String(choiceAt(position, choices));
+    const displayValue = formatter?.(value) ?? String(value);
     return (
-        <div className={cl("go-live-field")}>
-            <div className={cl("go-live-slider-label")}>
-                <span>{label}</span>
-                <span className={cl("go-live-slider-value")}>{formatter?.(value) ?? String(value)}</span>
-            </div>
+        <Flex flexDirection="column" gap={8} style={{ width: "100%" }}>
+            <Flex justifyContent="space-between">
+                <BaseText size="md" weight="medium" color="text-default">{label}</BaseText>
+                <BaseText size="sm" weight="semibold" color="text-muted">{displayValue}</BaseText>
+            </Flex>
             <Slider
                 key={`${label}-${value}`}
                 minValue={0}
@@ -302,7 +296,7 @@ function SliderField({
                 onMarkerRender={next => <span className="vc-stream-enhancer-slider-marker">{showChoiceLabel(next, choices.length) ? format(next) : ""}</span>}
                 onValueRender={format}
             />
-        </div>
+        </Flex>
     );
 }
 
@@ -385,118 +379,144 @@ function GoLiveQuickPanel({ selectedAudioSourceId }: { selectedAudioSourceId?: s
 
     return (
         <div className={cl("go-live-panel")}>
-            <div className={cl("go-live-hero")}>
-                <div className={cl("go-live-hero-copy")}>
-                    <Heading tag="h2" className={cl("go-live-hero-title")}>Go Live Setup</Heading>
-                    <div className={cl("go-live-hero-subtitle")}>Use the quick controls below to pick your audio source, resolution and frame rate before you start streaming.</div>
-                </div>
-            </div>
+            <Card variant="primary">
+                <Flex gap={12} alignItems="center">
+                    <div style={{
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                        width: "40px", height: "40px", borderRadius: "12px",
+                        background: "linear-gradient(160deg, color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 100%, white 12%), var(--brand-experiment, var(--background-brand)))",
+                        color: "white",
+                        flexShrink: 0,
+                    }}>
+                        <StreamEnhancerSourceIcon width={20} height={20} />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                        <BaseText size="lg" weight="semibold" color="text-strong" tag="h2">
+                            Go Live Setup
+                        </BaseText>
+                        <Paragraph style={{ color: "var(--text-muted)", fontSize: "13px", marginTop: "2px" }}>
+                            Use the quick controls below to pick your audio source, resolution, and frame rate before you start streaming.
+                        </Paragraph>
+                    </div>
+                </Flex>
+            </Card>
 
             <div className={cl("go-live-grid")}>
-                <SettingsCard title="Resolution" subtitle="Set the main stream size and frame rate first.">
-                    <div className={cl("go-live-toggle-grid")}>
-                        <FormSwitch value={normalized.streamTweaksEnabled} onChange={value => setConfig({ streamTweaksEnabled: value })} title="Override FPS and resolution" />
-                    </div>
-                    <Divider />
-                    <div className={cl("go-live-pill-row")}>
-                        {streamPresetButtons.map(([preset, label]) => (
-                            <QuickPillButton
-                                key={preset}
-                                label={label}
-                                onClick={() => applyConfig(applyStreamPreset(normalized, preset))}
-                            />
-                        ))}
-                    </div>
-                    <Divider />
-                    <div className={cl("go-live-field")}>
-                        <div className={cl("go-live-field-label")}>Resolution</div>
-                        <Select
-                            options={resolutionOptions}
-                            isSelected={value => value === selectedResolution}
-                            select={value => {
-                                const [width, height] = value.split(" x ").map(Number);
-                                if (!Number.isFinite(width) || !Number.isFinite(height)) return;
-                                setConfig({ streamWidth: width, streamHeight: height });
-                            }}
-                            serialize={value => value}
-                        />
-                    </div>
-                    <div className={cl("go-live-field-grid")}>
-                        <div className={cl("go-live-stat")}>
-                            <div className={cl("go-live-stat-label")}>FPS</div>
-                            <div className={cl("go-live-stat-value")}>{normalized.streamMaxFps}</div>
-                        </div>
-                        <div className={cl("go-live-stat")}>
-                            <div className={cl("go-live-stat-label")}>Video bitrate</div>
-                            <div className={cl("go-live-stat-value")}>{normalized.streamVideoBitrateKbps} kbps</div>
-                        </div>
-                    </div>
-                    <div className={cl("go-live-pill-row")}>
-                        {fpsOptions.map(fps => (
-                            <QuickPillButton
-                                key={fps}
-                                active={normalized.streamMaxFps === fps}
-                                label={`${fps} FPS`}
-                                onClick={() => setConfig({ streamMaxFps: fps })}
-                            />
-                        ))}
-                    </div>
-                </SettingsCard>
-
-                <SettingsCard title="Audio Source" subtitle="Choose which Discord input the current Go Live session should use.">
-                    {audioSourceOptions.length > 0 ? (
-                        <Select
-                            options={audioSourceOptions}
-                            isSelected={value => value === selectedAudioSourceId}
-                            select={value => currentGoLiveDispatch?.({ type: "set_audio_source", audioSourceId: String(value) })}
-                            serialize={value => value}
-                        />
-                    ) : (
-                        <div className={cl("go-live-empty-state")}>No audio inputs were available when the modal opened.</div>
-                    )}
-                    <Divider />
-                    <div className={cl("go-live-toggle-grid")}>
-                        <FormSwitch value={currentGoLiveNotifyFriends} onChange={setGoLiveNotifyFriends} title="Notify friends" />
-                    </div>
-                </SettingsCard>
-
-                <SettingsCard title="Stream Engine" subtitle="Control the parts that most affect clarity and stability.">
-                    <div className={cl("go-live-field")}>
-                        <div className={cl("go-live-field-label")}>Codec</div>
-                        <div className={cl("go-live-pill-row")}>
-                            {codecOptions.map(codec => (
-                                <QuickPillButton
-                                    key={codec}
-                                    active={normalized.streamCodec === codec}
-                                    disabled={!availableCodecs[codec]}
-                                    label={codec.toUpperCase()}
-                                    onClick={() => setConfig({ streamCodec: getSupportedStreamCodec(codec) })}
+                <Flex flexDirection="column" gap={12}>
+                    <SectionHeading>Resolution & Frame Rate</SectionHeading>
+                    <Card variant="primary">
+                        <Flex flexDirection="column" gap={12}>
+                            <FormSwitch value={normalized.streamTweaksEnabled} onChange={value => setConfig({ streamTweaksEnabled: value })} title="Override FPS and Resolution" />
+                            <div className={cl("go-live-pill-row")}>
+                                {streamPresetButtons.map(([preset, label]) => (
+                                    <QuickPillButton
+                                        key={preset}
+                                        label={label}
+                                        onClick={() => applyConfig(applyStreamPreset(normalized, preset))}
+                                    />
+                                ))}
+                            </div>
+                            <Divider />
+                            <Flex flexDirection="column" gap={8} style={{ width: "100%" }}>
+                                <BaseText size="md" weight="medium" color="text-default">Resolution</BaseText>
+                                <Select
+                                    options={resolutionOptions}
+                                    isSelected={value => value === selectedResolution}
+                                    select={value => {
+                                        const [width, height] = value.split(" x ").map(Number);
+                                        if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+                                        setConfig({ streamWidth: width, streamHeight: height });
+                                    }}
+                                    serialize={value => value}
+                                    closeOnSelect={true}
                                 />
-                            ))}
-                        </div>
-                    </div>
-                    <Divider />
-                    <div className={cl("go-live-field")}>
-                        <div className={cl("go-live-field-label")}>Video bitrate</div>
-                        <div className={cl("go-live-pill-row")}>
-                            {streamBitrateOptions.map(value => (
-                                <QuickPillButton
-                                    key={value}
-                                    active={normalized.streamVideoBitrateKbps === value}
-                                    label={`${value / 1000} Mbps`}
-                                    onClick={() => setConfig({ streamVideoBitrateKbps: value })}
-                                />
-                            ))}
-                        </div>
-                    </div>
-                    <div className={cl("go-live-toggle-grid")}>
-                        <FormSwitch value={normalized.streamHdrExperimentEnabled} onChange={value => setConfig({ streamHdrExperimentEnabled: value })} title="HDR Go Live experiment" />
-                        <FormSwitch value={normalized.streamHdrCaptureMode} onChange={value => setConfig({ streamHdrCaptureMode: value })} title="HDR capture mode" />
-                    </div>
-                </SettingsCard>
+                            </Flex>
+                            <div className={cl("go-live-field-grid")}>
+                                <div className={cl("go-live-stat")}>
+                                    <div className={cl("go-live-stat-label")}>FPS</div>
+                                    <div className={cl("go-live-stat-value")}>{normalized.streamMaxFps}</div>
+                                </div>
+                                <div className={cl("go-live-stat")}>
+                                    <div className={cl("go-live-stat-label")}>Video Bitrate</div>
+                                    <div className={cl("go-live-stat-value")}>{normalized.streamVideoBitrateKbps} kbps</div>
+                                </div>
+                            </div>
+                            <div className={cl("go-live-pill-row")}>
+                                {fpsOptions.map(fps => (
+                                    <QuickPillButton
+                                        key={fps}
+                                        active={normalized.streamMaxFps === fps}
+                                        label={`${fps} FPS`}
+                                        onClick={() => setConfig({ streamMaxFps: fps })}
+                                    />
+                                ))}
+                            </div>
+                        </Flex>
+                    </Card>
+                </Flex>
 
-                <SettingsCard title="Launch Defaults" subtitle="Choose where the Go Live picker should open before you pick a source.">
-                    <div className={cl("go-live-toggle-grid")}>
+                <Flex flexDirection="column" gap={12}>
+                    <SectionHeading>Audio Source</SectionHeading>
+                    <Card variant="primary">
+                        <Flex flexDirection="column" gap={12}>
+                            <Paragraph style={{ color: "var(--text-muted)", fontSize: "13px" }}>
+                                Choose which Discord input the current Go Live session should use.
+                            </Paragraph>
+                            {audioSourceOptions.length > 0 ? (
+                                <Select
+                                    options={audioSourceOptions}
+                                    isSelected={value => value === selectedAudioSourceId}
+                                    select={value => currentGoLiveDispatch?.({ type: "set_audio_source", audioSourceId: String(value) })}
+                                    serialize={value => value}
+                                    closeOnSelect={true}
+                                />
+                            ) : (
+                                <div className={cl("go-live-empty-state")}>No audio inputs were available when the modal opened.</div>
+                            )}
+                            <FormSwitch value={currentGoLiveNotifyFriends} onChange={setGoLiveNotifyFriends} title="Notify Friends" hideBorder />
+                        </Flex>
+                    </Card>
+
+                    <SectionHeading>Stream Engine</SectionHeading>
+                    <Card variant="primary">
+                        <Flex flexDirection="column" gap={12}>
+                            <Flex flexDirection="column" gap={8}>
+                                <BaseText size="md" weight="medium" color="text-default">Codec</BaseText>
+                                <div className={cl("go-live-pill-row")}>
+                                    {codecOptions.map(codec => (
+                                        <QuickPillButton
+                                            key={codec}
+                                            active={normalized.streamCodec === codec}
+                                            disabled={!availableCodecs[codec]}
+                                            label={codec.toUpperCase()}
+                                            onClick={() => setConfig({ streamCodec: getSupportedStreamCodec(codec) })}
+                                        />
+                                    ))}
+                                </div>
+                            </Flex>
+                            <Divider />
+                            <Flex flexDirection="column" gap={8}>
+                                <BaseText size="md" weight="medium" color="text-default">Video Bitrate</BaseText>
+                                <div className={cl("go-live-pill-row")}>
+                                    {streamBitrateOptions.map(value => (
+                                        <QuickPillButton
+                                            key={value}
+                                            active={normalized.streamVideoBitrateKbps === value}
+                                            label={`${value / 1000} Mbps`}
+                                            onClick={() => setConfig({ streamVideoBitrateKbps: value })}
+                                        />
+                                    ))}
+                                </div>
+                            </Flex>
+                            <FormSwitch value={normalized.streamHdrExperimentEnabled} onChange={value => setConfig({ streamHdrExperimentEnabled: value })} title="HDR Go Live Experiment" />
+                            <FormSwitch value={normalized.streamHdrCaptureMode} onChange={value => setConfig({ streamHdrCaptureMode: value })} title="HDR Capture Mode" hideBorder />
+                        </Flex>
+                    </Card>
+                </Flex>
+
+                <Flex flexDirection="column" gap={12}>
+                    <SectionHeading>Launch Defaults</SectionHeading>
+                    <Card variant="primary">
                         <FormSwitch
                             value={normalized.goLiveOpenStreamEnhancerByDefault}
                             onChange={value => setConfig({
@@ -525,86 +545,83 @@ function GoLiveQuickPanel({ selectedAudioSourceId }: { selectedAudioSourceId?: s
                             })}
                             title="Open on Camera Devices"
                             disabled={normalized.goLiveOpenEntireScreenByDefault || normalized.goLiveOpenStreamEnhancerByDefault}
+                            hideBorder
                         />
-                    </div>
-                </SettingsCard>
+                    </Card>
+                </Flex>
 
-                <SettingsCard title="Preview" subtitle="Keep preview behavior easy to understand and change.">
-                    <div className={cl("go-live-field-grid")}>
-                        <div className={cl("go-live-stat")}>
-                            <div className={cl("go-live-stat-label")}>Refresh</div>
-                            <div className={cl("go-live-stat-value")}>{normalized.previewRefreshIntervalSec}s</div>
-                        </div>
-                        <div className={cl("go-live-stat")}>
-                            <div className={cl("go-live-stat-label")}>JPEG quality</div>
-                            <div className={cl("go-live-stat-value")}>{normalized.previewJpegQualityPercent}%</div>
-                        </div>
-                    </div>
-                    <Divider />
-                    <div className={cl("go-live-toggle-grid")}>
-                        <FormSwitch value={normalized.previewTweaksEnabled} onChange={value => setConfig({ previewTweaksEnabled: value })} title="Enable preview tweaks" />
-                        <FormSwitch value={normalized.previewStretchFill} onChange={value => setConfig({ previewStretchFill: value })} title="Stretch preview to fill" />
-                        <FormSwitch value={normalized.previewUploadFilterEnabled} onChange={value => setConfig({ previewUploadFilterEnabled: value })} title="Enhance preview upload" />
-                    </div>
-                    <Divider />
-                    <div className={cl("go-live-field")}>
-                        <div className={cl("go-live-field-label")}>Custom preview URL</div>
-                        <TextInput
-                            value={customPreviewUrl}
-                            placeholder={defaultStreamEnhancerConfig.customPreviewUrl || "https://example.com/preview.png"}
-                            onChange={setCustomPreviewUrl}
-                            onBlur={() => setConfig({ customPreviewUrl })}
-                        />
-                    </div>
-                </SettingsCard>
-
+                <Flex flexDirection="column" gap={12}>
+                    <SectionHeading>Preview</SectionHeading>
+                    <Card variant="primary">
+                        <Flex flexDirection="column" gap={12}>
+                            <div className={cl("go-live-field-grid")}>
+                                <div className={cl("go-live-stat")}>
+                                    <div className={cl("go-live-stat-label")}>Refresh</div>
+                                    <div className={cl("go-live-stat-value")}>{normalized.previewRefreshIntervalSec}s</div>
+                                </div>
+                                <div className={cl("go-live-stat")}>
+                                    <div className={cl("go-live-stat-label")}>JPEG Quality</div>
+                                    <div className={cl("go-live-stat-value")}>{normalized.previewJpegQualityPercent}%</div>
+                                </div>
+                            </div>
+                            <FormSwitch value={normalized.previewTweaksEnabled} onChange={value => setConfig({ previewTweaksEnabled: value })} title="Enable Preview Tweaks" />
+                            <FormSwitch value={normalized.previewStretchFill} onChange={value => setConfig({ previewStretchFill: value })} title="Stretch Preview to Fill" />
+                            <FormSwitch value={normalized.previewUploadFilterEnabled} onChange={value => setConfig({ previewUploadFilterEnabled: value })} title="Enhance Preview Upload" />
+                            <Flex flexDirection="column" gap={8}>
+                                <BaseText size="md" weight="medium" color="text-default">Custom Preview URL</BaseText>
+                                <TextInput
+                                    value={customPreviewUrl}
+                                    placeholder={defaultStreamEnhancerConfig.customPreviewUrl || "https://example.com/preview.png"}
+                                    onChange={setCustomPreviewUrl}
+                                    onBlur={() => setConfig({ customPreviewUrl })}
+                                />
+                            </Flex>
+                        </Flex>
+                    </Card>
+                </Flex>
             </div>
 
-            <section className={cl("go-live-advanced")}>
-                <div className={cl("go-live-advanced-header")}>
-                    <div className={cl("go-live-card-copy")}>
-                        <Heading tag="h3" className={cl("go-live-card-title")}>Advanced</Heading>
-                        <div className={cl("go-live-card-subtitle")}>Extra controls for bitrate, network and preview behavior.</div>
-                    </div>
+            <Flex flexDirection="column" gap={12}>
+                <Flex justifyContent="space-between" alignItems="center">
+                    <SectionHeading>Advanced Fine Tuning</SectionHeading>
                     <Button
                         size="small"
-                        variant={showAdvanced ? "secondary" : "primary"}
-                        className={cl("go-live-advanced-button")}
+                        variant="secondary"
+                        style={{ backgroundColor: "#174b71", color: "#fff" }}
                         onClick={() => setShowAdvanced(value => !value)}
                     >
-                        {showAdvanced ? "Hide advanced" : "Show advanced"}
+                        {showAdvanced ? "Hide Advanced" : "Show Advanced"}
                     </Button>
-                </div>
+                </Flex>
 
                 {showAdvanced && (
                     <div className={cl("go-live-advanced-grid")}>
-                        <SettingsCard title="Stream Fine Tuning" subtitle="Dial in video behavior once your preset and resolution are set.">
-                            <SliderField label="Resolution scale" value={normalized.streamScalePercent} min={50} max={400} markers={[50, 75, 100, 125, 150, 200, 250, 300, 400]} onChange={value => setConfig({ streamScalePercent: value })} formatter={value => `${value}%`} />
-                            <SliderField label="Minimum video bitrate" value={normalized.streamMinVideoBitrateKbps} min={250} max={120000} markers={streamBitrateOptions} onChange={value => setConfig({ streamMinVideoBitrateKbps: value })} formatter={value => `${compactMarker(value)} kbps`} />
-                        </SettingsCard>
+                        <Card variant="primary">
+                            <Flex flexDirection="column" gap={12}>
+                                <BaseText size="md" weight="semibold" color="text-strong">Stream Fine Tuning</BaseText>
+                                <SliderField label="Resolution Scale" value={normalized.streamScalePercent} min={50} max={400} markers={[50, 75, 100, 125, 150, 200, 250, 300, 400]} onChange={value => setConfig({ streamScalePercent: value })} formatter={value => `${value}%`} />
+                                <SliderField label="Minimum Video Bitrate" value={normalized.streamMinVideoBitrateKbps} min={250} max={120000} markers={streamBitrateOptions} onChange={value => setConfig({ streamMinVideoBitrateKbps: value })} formatter={value => `${compactMarker(value)} kbps`} />
+                                <Divider />
+                                <FormSwitch value={qosEnabled} onChange={value => audioSettingsActionCreators.setQoS?.(value)} title="QoS Packets" hideBorder />
+                            </Flex>
+                        </Card>
 
-                        <SettingsCard title="Stream Network" subtitle="Discord's own network switches for streams.">
-                            <div className={cl("go-live-toggle-grid")}>
-                                <FormSwitch value={qosEnabled} onChange={value => audioSettingsActionCreators.setQoS?.(value)} title="QoS packets" />
-                            </div>
-                        </SettingsCard>
-
-                        <SettingsCard title="Preview Pipeline And Viewer" subtitle="Keep preview tuning and viewer behavior in one place.">
-                            <div className={cl("go-live-toggle-grid")}>
-                                <FormSwitch value={normalized.viewerResizeSliderEnabled} onChange={value => setConfig({ viewerResizeSliderEnabled: value })} title="Show resize slider in stream menu" />
-                            </div>
-                            <Divider />
-                            <SliderField label="Preview scale" value={normalized.previewScalePercent} min={80} max={160} markers={previewScaleMarkers} onChange={value => setConfig({ previewScalePercent: value })} formatter={value => `${value}%`} />
-                            <SliderField label="Preview saturation" value={normalized.previewSaturationPercent} min={50} max={200} markers={previewColorMarkers} onChange={value => setConfig({ previewSaturationPercent: value })} formatter={value => `${value}%`} />
-                            <SliderField label="Preview contrast" value={normalized.previewContrastPercent} min={50} max={200} markers={previewColorMarkers} onChange={value => setConfig({ previewContrastPercent: value })} formatter={value => `${value}%`} />
-                            <SliderField label="Upload width" value={normalized.previewUploadWidth} min={320} max={3840} markers={previewWidthMarkers} onChange={value => setConfig({ previewUploadWidth: value })} />
-                            <SliderField label="Upload height" value={normalized.previewUploadHeight} min={180} max={2160} markers={previewHeightMarkers} onChange={value => setConfig({ previewUploadHeight: value })} />
-                            <SliderField label="Retry interval" value={normalized.previewRetryIntervalSec} min={3} max={120} markers={previewRetryMarkers} onChange={value => setConfig({ previewRetryIntervalSec: value })} formatter={value => `${value}s`} />
-                            <SliderField label="Upload filter contrast" value={normalized.previewUploadFilterContrastPercent} min={50} max={200} markers={previewColorMarkers} onChange={value => setConfig({ previewUploadFilterContrastPercent: value })} formatter={value => `${value}%`} />
-                        </SettingsCard>
+                        <Card variant="primary">
+                            <Flex flexDirection="column" gap={12}>
+                                <BaseText size="md" weight="semibold" color="text-strong">Preview Pipeline & Viewer</BaseText>
+                                <FormSwitch value={normalized.viewerResizeSliderEnabled} onChange={value => setConfig({ viewerResizeSliderEnabled: value })} title="Show Resize Slider in Stream Menu" />
+                                <SliderField label="Preview Scale" value={normalized.previewScalePercent} min={80} max={160} markers={previewScaleMarkers} onChange={value => setConfig({ previewScalePercent: value })} formatter={value => `${value}%`} />
+                                <SliderField label="Preview Saturation" value={normalized.previewSaturationPercent} min={50} max={200} markers={previewColorMarkers} onChange={value => setConfig({ previewSaturationPercent: value })} formatter={value => `${value}%`} />
+                                <SliderField label="Preview Contrast" value={normalized.previewContrastPercent} min={50} max={200} markers={previewColorMarkers} onChange={value => setConfig({ previewContrastPercent: value })} formatter={value => `${value}%`} />
+                                <SliderField label="Upload Width" value={normalized.previewUploadWidth} min={320} max={3840} markers={previewWidthMarkers} onChange={value => setConfig({ previewUploadWidth: value })} />
+                                <SliderField label="Upload Height" value={normalized.previewUploadHeight} min={180} max={2160} markers={previewHeightMarkers} onChange={value => setConfig({ previewUploadHeight: value })} />
+                                <SliderField label="Retry Interval" value={normalized.previewRetryIntervalSec} min={3} max={120} markers={previewRetryMarkers} onChange={value => setConfig({ previewRetryIntervalSec: value })} formatter={value => `${value}s`} />
+                                <SliderField label="Upload Filter Contrast" value={normalized.previewUploadFilterContrastPercent} min={50} max={200} markers={previewColorMarkers} onChange={value => setConfig({ previewUploadFilterContrastPercent: value })} formatter={value => `${value}%`} />
+                            </Flex>
+                        </Card>
                     </div>
                 )}
-            </section>
+            </Flex>
         </div>
     );
 }

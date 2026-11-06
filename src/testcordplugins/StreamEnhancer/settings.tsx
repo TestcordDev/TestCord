@@ -6,12 +6,16 @@
 
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
+import { BaseText } from "@components/BaseText";
 import { Button } from "@components/Button";
+import { Card } from "@components/Card";
 import { Divider } from "@components/Divider";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { ErrorCard } from "@components/ErrorCard";
+import { Flex } from "@components/Flex";
 import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
+import { Paragraph } from "@components/Paragraph";
 import { classNameFactory } from "@utils/css";
 import { Logger } from "@utils/Logger";
 import { OptionType } from "@utils/types";
@@ -319,7 +323,7 @@ const toGoLiveFps = (fps: number): 5 | 15 | 30 | 60 => {
     return 60;
 };
 
-function sanitizePreviewUrl(value: string): string {
+export function sanitizePreviewUrl(value: string): string {
     const trimmed = value.trim();
     if (!trimmed) return "";
     if (trimmed.startsWith("data:image/")) return trimmed;
@@ -472,11 +476,11 @@ export const syncCurrentGoLiveSource = (config: StreamEnhancerConfig) => {
     });
 };
 
-function getActiveConflicts(): string[] {
+export function getActiveConflicts(): string[] {
     return conflictingPlugins.filter(name => isPluginEnabled(name));
 }
 
-function forceRefreshStreamPreview() {
+export function forceRefreshStreamPreview() {
     const currentUser = UserStore.getCurrentUser();
     const currentUserId = currentUser?.id != null ? String(currentUser.id) : null;
     if (!currentUserId) return;
@@ -526,7 +530,20 @@ function forceRefreshStreamPreview() {
     });
 }
 
-function NumberEditor({
+export function SectionHeading({ children }: { children: ReactNode; }) {
+    return (
+        <Flex alignItems="center" gap={8} style={{ marginTop: "4px" }}>
+            <div style={{
+                width: "3px", height: "13px", borderRadius: "2px",
+                background: "var(--brand-experiment, var(--background-brand))",
+                flexShrink: 0,
+            }} />
+            <Heading tag="h5" style={{ margin: 0 }}>{children}</Heading>
+        </Flex>
+    );
+}
+
+export function NumberEditor({
     label,
     value,
     min,
@@ -537,11 +554,13 @@ function NumberEditor({
 }: NumberEditorProps) {
     const choices = sliderChoices(markers, min, max);
     const format = (position: number) => markerFormatter?.(choiceAt(position, choices)) ?? String(choiceAt(position, choices));
+    const displayValue = markerFormatter?.(value) ?? String(value);
     return (
-        <div className={cl("control")}>
-            <div className={cl("label")}>
-                {label}: <span className={cl("label-value")}>{value}</span>
-            </div>
+        <Flex flexDirection="column" gap={8} style={{ width: "100%" }}>
+            <Flex justifyContent="space-between">
+                <BaseText size="md" weight="medium" color="text-default">{label}</BaseText>
+                <BaseText size="sm" weight="semibold" color="text-muted">{displayValue}</BaseText>
+            </Flex>
             <Slider
                 minValue={0}
                 maxValue={choices.length - 1}
@@ -553,16 +572,7 @@ function NumberEditor({
                 onMarkerRender={next => <span className="vc-stream-enhancer-slider-marker">{showChoiceLabel(next, choices.length) ? format(next) : ""}</span>}
                 onValueRender={format}
             />
-        </div>
-    );
-}
-
-function SettingsSection({ title, children }: SettingsSectionProps) {
-    return (
-        <div className={cl("group")}>
-            <Heading tag="h4" className={cl("section-title")}>{title}</Heading>
-            {children}
-        </div>
+        </Flex>
     );
 }
 
@@ -588,63 +598,108 @@ export function StreamEnhancerControlPanel() {
     };
 
     return (
-        <div className={cl("card")}>
-            <ErrorCard>
-                HaloCord's stream settings replace Discord's normal stream pipeline. Keep other stream tuning plugins off and restart Discord after changing them.
-                {conflicts.length > 0 ? ` Active conflicts: ${conflicts.join(", ")}.` : ""}
-            </ErrorCard>
+        <Flex flexDirection="column" gap={16} className={cl("card")}>
+            {conflicts.length > 0 && (
+                <ErrorCard>
+                    StreamEnhancer replaces Discord's normal stream pipeline. Keep other stream tuning plugins off and restart Discord after changing them.
+                    {` Active conflicts: ${conflicts.join(", ")}.`}
+                </ErrorCard>
+            )}
 
-            <SettingsSection title="Spoofed stream badge">
-                <div className={cl("label")}>Badge visibility</div>
-                <Select
-                    options={badgeVisibilityOptions}
-                    select={option => set("badgeVisibility", sanitizeBadgeVisibility(option))}
-                    isSelected={option => option === normalized.badgeVisibility}
-                    serialize={option => option}
-                />
-                <FormSwitch value={normalized.spoofBadgeEnabled} onChange={value => set("spoofBadgeEnabled", value)} title="Show spoofed resolution and FPS" />
-                <div>Changes your screen-share badge for you and viewers. Actual capture quality, bitrate, and camera settings stay the same. Start a new screen share after changing these values to update viewers.</div>
-                <NumberEditor label="Badge resolution" value={normalized.spoofBadgeHeight} min={144} max={maxBadgeHeight} markers={badgeResolutionPresets} markerFormatter={next => `${next}p`} onChange={next => { streamEnhancerSettings.store.config = normalizeConfig({ ...normalized, ...badgeSize(next) }); }} />
-                <NumberEditor label="Badge FPS" value={normalized.spoofBadgeFps} min={1} max={maxBadgeFps} markers={badgeFpsPresets} onChange={next => set("spoofBadgeFps", next)} />
-            </SettingsSection>
+            <SectionHeading>Spoofed Stream Badge</SectionHeading>
+            <Card variant="primary">
+                <Flex flexDirection="column" gap={12}>
+                    <Flex flexDirection="column" gap={8} style={{ width: "100%" }}>
+                        <BaseText size="md" weight="medium" color="text-default">Badge Visibility</BaseText>
+                        <Select
+                            options={badgeVisibilityOptions}
+                            select={option => set("badgeVisibility", sanitizeBadgeVisibility(option))}
+                            isSelected={option => option === normalized.badgeVisibility}
+                            serialize={option => option}
+                            closeOnSelect={true}
+                        />
+                    </Flex>
+                    <FormSwitch
+                        value={normalized.spoofBadgeEnabled}
+                        onChange={value => set("spoofBadgeEnabled", value)}
+                        title="Show Spoofed Resolution and FPS"
+                        description="Changes your screen-share badge for you and viewers. Actual capture quality, bitrate, and camera settings stay the same. Start a new screen share after changing these values to update viewers."
+                    />
+                    <NumberEditor label="Badge Resolution" value={normalized.spoofBadgeHeight} min={144} max={maxBadgeHeight} markers={badgeResolutionPresets} markerFormatter={next => `${next}p`} onChange={next => { streamEnhancerSettings.store.config = normalizeConfig({ ...normalized, ...badgeSize(next) }); }} />
+                    <NumberEditor label="Badge FPS" value={normalized.spoofBadgeFps} min={1} max={maxBadgeFps} markers={badgeFpsPresets} onChange={next => set("spoofBadgeFps", next)} />
+                </Flex>
+            </Card>
 
-            <SettingsSection title="Preview Controls">
-                <FormSwitch value={normalized.previewTweaksEnabled} onChange={value => set("previewTweaksEnabled", value)} title="Enable stream preview tweaks" />
-                <FormSwitch value={normalized.previewStretchFill} onChange={value => set("previewStretchFill", value)} title="Stretch custom preview to fill" />
-                <FormSwitch value={normalized.previewFlipX} onChange={value => set("previewFlipX", value)} title="Flip custom preview horizontally" />
-                <FormSwitch value={normalized.previewFlipY} onChange={value => set("previewFlipY", value)} title="Flip custom preview vertically" />
-                <NumberEditor label="Preview scale (%)" value={normalized.previewScalePercent} min={80} max={160} markers={[80, 90, 100, 110, 120, 140, 160]} onChange={next => set("previewScalePercent", next)} />
-                <NumberEditor label="Preview saturation (%)" value={normalized.previewSaturationPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} onChange={next => set("previewSaturationPercent", next)} />
-                <NumberEditor label="Preview contrast (%)" value={normalized.previewContrastPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} onChange={next => set("previewContrastPercent", next)} />
-                <Divider />
-                <Heading tag="h5" className={cl("section-subtitle")}>Upload pipeline</Heading>
-                <NumberEditor label="Preview upload width" value={normalized.previewUploadWidth} min={320} max={3840} markers={[640, 960, 1280, 1600, 1920, 2560, 3840]} onChange={next => set("previewUploadWidth", next)} />
-                <NumberEditor label="Preview upload height" value={normalized.previewUploadHeight} min={180} max={2160} markers={[360, 540, 720, 900, 1080, 1440, 2160]} onChange={next => set("previewUploadHeight", next)} />
-                <NumberEditor label="Preview JPEG quality (%)" value={normalized.previewJpegQualityPercent} min={10} max={100} markers={[10, 25, 40, 55, 70, 85, 100]} onChange={next => set("previewJpegQualityPercent", next)} />
-                <NumberEditor label="Preview refresh interval (sec)" value={normalized.previewRefreshIntervalSec} min={5} max={300} markers={[5, 15, 30, 60, 120, 300]} onChange={next => set("previewRefreshIntervalSec", next)} />
-                <NumberEditor label="Preview retry interval (sec)" value={normalized.previewRetryIntervalSec} min={3} max={120} markers={[3, 5, 10, 15, 30, 60, 120]} onChange={next => set("previewRetryIntervalSec", next)} />
-                <FormSwitch value={normalized.previewUploadFilterEnabled} onChange={value => set("previewUploadFilterEnabled", value)} title="Enable upload contrast and sharpness filter" />
-                <NumberEditor label="Upload filter contrast (%)" value={normalized.previewUploadFilterContrastPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} onChange={next => set("previewUploadFilterContrastPercent", next)} />
-                <Button size="small" variant="secondary" onClick={forceRefreshStreamPreview}>Force Refresh Preview</Button>
-                <Divider />
-                <Heading tag="h5" className={cl("section-subtitle")}>Custom stream preview image</Heading>
-                <div className={cl("note")}>{normalized.customPreviewFileName ? `Using file: ${normalized.customPreviewFileName}` : "No file chosen. The URL below is used if set."}</div>
-                <Button size="small" variant="secondary" onClick={() => chooseCustomPreviewFile(name => set("customPreviewFileName", name))}>Choose image file</Button>
-                <Button size="small" variant="secondary" onClick={() => clearChosenPreviewFile(() => set("customPreviewFileName", ""))}>Clear image file</Button>
-                <TextInput value={normalized.customPreviewUrl} placeholder="https://example.com/preview.png or data:image/..." onChange={value => set("customPreviewUrl", sanitizePreviewUrl(value))} />
-                <Button size="small" variant="secondary" onClick={() => set("customPreviewUrl", "")}>Clear Preview URL</Button>
-                <div className={cl("note")}>A chosen file takes priority over the URL. Some image hosts block the cross-origin load a URL needs, so a file always works. Changes apply live to outgoing media and stream previews.</div>
-            </SettingsSection>
+            <SectionHeading>Preview Appearance</SectionHeading>
+            <Card variant="primary">
+                <Flex flexDirection="column" gap={12}>
+                    <FormSwitch value={normalized.previewTweaksEnabled} onChange={value => set("previewTweaksEnabled", value)} title="Enable Stream Preview Tweaks" />
+                    <FormSwitch value={normalized.previewStretchFill} onChange={value => set("previewStretchFill", value)} title="Stretch Custom Preview to Fill" />
+                    <FormSwitch value={normalized.previewFlipX} onChange={value => set("previewFlipX", value)} title="Flip Custom Preview Horizontally" />
+                    <FormSwitch value={normalized.previewFlipY} onChange={value => set("previewFlipY", value)} title="Flip Custom Preview Vertically" />
+                    <NumberEditor label="Preview Scale" value={normalized.previewScalePercent} min={80} max={160} markers={[80, 90, 100, 110, 120, 140, 160]} markerFormatter={v => `${v}%`} onChange={next => set("previewScalePercent", next)} />
+                    <NumberEditor label="Preview Saturation" value={normalized.previewSaturationPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} markerFormatter={v => `${v}%`} onChange={next => set("previewSaturationPercent", next)} />
+                    <NumberEditor label="Preview Contrast" value={normalized.previewContrastPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} markerFormatter={v => `${v}%`} onChange={next => set("previewContrastPercent", next)} />
+                </Flex>
+            </Card>
 
-            <SettingsSection title="Viewer Controls">
+            <SectionHeading>Preview Upload Pipeline</SectionHeading>
+            <Card variant="primary">
+                <Flex flexDirection="column" gap={12}>
+                    <NumberEditor label="Preview Upload Width" value={normalized.previewUploadWidth} min={320} max={3840} markers={[640, 960, 1280, 1600, 1920, 2560, 3840]} markerFormatter={v => `${v}px`} onChange={next => set("previewUploadWidth", next)} />
+                    <NumberEditor label="Preview Upload Height" value={normalized.previewUploadHeight} min={180} max={2160} markers={[360, 540, 720, 900, 1080, 1440, 2160]} markerFormatter={v => `${v}px`} onChange={next => set("previewUploadHeight", next)} />
+                    <NumberEditor label="Preview JPEG Quality" value={normalized.previewJpegQualityPercent} min={10} max={100} markers={[10, 25, 40, 55, 70, 85, 100]} markerFormatter={v => `${v}%`} onChange={next => set("previewJpegQualityPercent", next)} />
+                    <NumberEditor label="Preview Refresh Interval" value={normalized.previewRefreshIntervalSec} min={5} max={300} markers={[5, 15, 30, 60, 120, 300]} markerFormatter={v => `${v}s`} onChange={next => set("previewRefreshIntervalSec", next)} />
+                    <NumberEditor label="Preview Retry Interval" value={normalized.previewRetryIntervalSec} min={3} max={120} markers={[3, 5, 10, 15, 30, 60, 120]} markerFormatter={v => `${v}s`} onChange={next => set("previewRetryIntervalSec", next)} />
+                    <FormSwitch value={normalized.previewUploadFilterEnabled} onChange={value => set("previewUploadFilterEnabled", value)} title="Enable Upload Contrast & Sharpness Filter" />
+                    <NumberEditor label="Upload Filter Contrast" value={normalized.previewUploadFilterContrastPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} markerFormatter={v => `${v}%`} onChange={next => set("previewUploadFilterContrastPercent", next)} />
+                    <Flex gap={8}>
+                        <Button size="small" variant="secondary" style={{ backgroundColor: "#174b71", color: "#fff" }} onClick={forceRefreshStreamPreview}>
+                            Force Refresh Preview
+                        </Button>
+                    </Flex>
+                </Flex>
+            </Card>
+
+            <SectionHeading>Custom Stream Preview Image</SectionHeading>
+            <Card variant="primary">
+                <Flex flexDirection="column" gap={10}>
+                    <Paragraph style={{ color: "var(--text-muted)", fontSize: "13px" }}>
+                        {normalized.customPreviewFileName ? `Using file: ${normalized.customPreviewFileName}` : "No file chosen. The URL below is used if set."}
+                    </Paragraph>
+                    <Flex gap={8} style={{ flexWrap: "wrap" }}>
+                        <Button size="small" variant="secondary" style={{ backgroundColor: "#174b71", color: "#fff" }} onClick={() => chooseCustomPreviewFile(name => set("customPreviewFileName", name))}>
+                            Choose Image File
+                        </Button>
+                        <Button size="small" variant="secondary" onClick={() => clearChosenPreviewFile(() => set("customPreviewFileName", ""))}>
+                            Clear Image File
+                        </Button>
+                    </Flex>
+                    <Divider />
+                    <BaseText size="md" weight="medium" color="text-default">Preview Image URL</BaseText>
+                    <TextInput value={normalized.customPreviewUrl} placeholder="https://example.com/preview.png or data:image/..." onChange={value => set("customPreviewUrl", sanitizePreviewUrl(value))} />
+                    <Flex gap={8}>
+                        <Button size="small" variant="secondary" onClick={() => set("customPreviewUrl", "")}>
+                            Clear Preview URL
+                        </Button>
+                    </Flex>
+                    <Paragraph style={{ color: "var(--text-muted)", fontSize: "12px" }}>
+                        A chosen file takes priority over the URL. Some image hosts block cross-origin loads, so a local file always works. Changes apply live to outgoing media and stream previews.
+                    </Paragraph>
+                </Flex>
+            </Card>
+
+            <SectionHeading>Viewer Controls</SectionHeading>
+            <Card variant="primary">
                 <FormSwitch
                     value={normalized.viewerResizeSliderEnabled}
                     onChange={value => set("viewerResizeSliderEnabled", value)}
-                    title="Show resize slider in stream menu"
-                    description="Adds a video size slider to the in-viewer stream menu."
+                    title="Show Resize Slider in Stream Menu"
+                    description="Adds a video size slider to the in-viewer stream context menu."
+                    hideBorder
                 />
-            </SettingsSection>
-        </div>
+            </Card>
+        </Flex>
     );
 }
 

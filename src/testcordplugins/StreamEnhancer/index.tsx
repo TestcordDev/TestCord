@@ -7,6 +7,7 @@
 import { addGlobalContextMenuPatch, removeGlobalContextMenuPatch } from "@api/ContextMenu";
 import { SettingsStore } from "@api/Settings";
 import { UserAreaButton, type UserAreaRenderProps } from "@api/UserArea";
+import { Button } from "@components/Button";
 import { ScreenshareIcon } from "@components/Icons";
 import { EquicordDevs, TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
@@ -47,10 +48,19 @@ const streamEnhancer = definePlugin({
     id: "StreamEnhancer",
     name: "StreamEnhancer",
     description: "Stream tuning, native camera previews, viewer controls, and optional spoofed stream badges. DavidHiFi fork.",
-    authors: [EquicordDevs.omaw, TestcordDevs.DavidHiFi],
+    authors: [EquicordDevs.omaw, TestcordDevs.DavidHiFi, TestcordDevs.sirphantom89],
     requiresRestart: true,
     managedStyle,
     settings: streamEnhancerSettings,
+    settingsAboutComponent: () => (
+        <Button
+            onClick={openStreamSettings}
+            size="small"
+            style={{ marginBottom: "16px" }}
+        >
+            Open Stream Enhancer Settings
+        </Button>
+    ),
     userAreaButton: { icon: ScreenshareIcon, render: StreamEnhancerButton },
     contextMenus: {
         "stream-context": streamContextPatch,
