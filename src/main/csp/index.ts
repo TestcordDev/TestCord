@@ -375,9 +375,12 @@ function migrateThemeLinks() {
 export function initCsp() {
     migrateThemeLinks();
 
-    session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
-        const { responseHeaders, resourceType } = details;
+    session.defaultSession.webRequest.onHeadersReceived(({ responseHeaders, resourceType, url }, cb) => {
         if (responseHeaders) {
+            if (url === DESKTOP_MONACO_EDITOR_URL) {
+                const header = findHeader(responseHeaders, "content-type") ?? "content-type";
+                responseHeaders[header] = ["text/html"];
+            }
             if (resourceType === "mainFrame")
                 patchCsp(responseHeaders);
 
@@ -394,7 +397,7 @@ export function initCsp() {
             // Only inject when the server didn't set its own — assigning over an existing
             // header under different casing yields duplicate values ("https://discord.com, *")
             // which browsers reject outright
-            if (CorsPassthroughDomains.some(d => details.url.startsWith(`https://${d}/`))) {
+            if (CorsPassthroughDomains.some(d => url.startsWith(`https://${d}/`))) {
                 const setIfMissing = (name: Lowercase<string>, value: string) => {
                     if (!findHeader(responseHeaders, name))
                         responseHeaders[name] = [value];

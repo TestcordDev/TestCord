@@ -9,8 +9,7 @@ import { Settings } from "@api/Settings";
 import { groqChat, groqFetch } from "./groqManager";
 
 // ── Provider registry ────────────────────────────────────────────────────────
-// Groq is the only kept provider. The free proxy providers (Reidverse AI,
-// Homelander, SwishAI, Unlimited Surf) are removed as dead/non-functional.
+// Groq is the kept provider. Kilo Code and Cline are added via live model discovery.
 
 export const PROVIDER_OPTIONS = [
     { label: "Groq (API key)", value: "groq" },
@@ -130,7 +129,7 @@ export async function discoverModels(): Promise<DiscoveredModelChoice[]> {
     }
 
     const results: DiscoveredModel[] = [];
-    await Promise.allSettled(MODEL_SOURCES.map(async (source) => {
+    await Promise.allSettled(MODEL_SOURCES.map(async source => {
         try {
             const found = await source.fetch();
             results.push(...found);
@@ -177,7 +176,7 @@ export function resolveProviderOptions(opts: TestcordChatOptions): {
         provider,
         model: opts.forceModel ?? testcord?.model ?? "",
         groqModel: useTestcord ? testcord?.groqModel ?? "llama-3.3-70b-versatile" : opts.groqModel ?? "llama-3.3-70b-versatile",
-        groqApiKey: useTestcord ? testcord?.groqApiKey ?? "" : "",
+        groqApiKey: useTestcord ? (testcord?.groqApiKey ?? "") : "",
         temperature: opts.temperature ?? (useTestcord ? testcord?.temperature : undefined),
     };
 }
@@ -208,4 +207,3 @@ export function effectiveProviderRequiresGroqKey(provider?: string): boolean {
 export type Provider = typeof PROVIDER_OPTIONS[number]["value"];
 
 export { groqChat, groqFetch };
-

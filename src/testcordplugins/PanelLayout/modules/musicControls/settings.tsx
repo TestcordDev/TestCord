@@ -5,7 +5,7 @@
  */
 
 import { disableStyle, enableStyle } from "@api/Styles";
-import { Button, ButtonCompat } from "@components/Button";
+import { Button, Button as ButtonCompat } from "@components/Button";
 import { FormSwitch } from "@components/FormSwitch";
 import { HeadingSecondary } from "@components/Heading";
 import { Notice } from "@components/Notice";

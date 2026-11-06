@@ -221,11 +221,14 @@ export default definePlugin({
             if (optimistic || !message?.channel_id) return;
             const payload = decodeGameMessage(message.content);
             if (!payload) return;
+            // ponytail: only walk a small recent window, not the whole channel history; add a game-id index (Map<gameId, messageId[]>) if same-game boards keep refreshing
             const cached = ((MessageStore.getMessages(message.channel_id) as any)?._array ?? (MessageStore.getMessages(message.channel_id) as any)?.toArray?.() ?? []) as Message[];
-            for (const m of cached) {
+            const recent = cached.slice(-50);
+            let refreshed = 0;
+            for (const m of recent) {
                 if (m.id === message.id) continue;
                 const p = decodeGameMessage(m.content);
-                if (p && p.g === payload.g) updateMessage(message.channel_id, m.id);
+                if (p && p.g === payload.g && ++refreshed < 10) updateMessage(message.channel_id, m.id);
             }
         }
     }

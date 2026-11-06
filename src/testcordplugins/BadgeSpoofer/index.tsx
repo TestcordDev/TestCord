@@ -92,8 +92,8 @@ export default definePlugin({
                     return;
                 }
 
-                const hours = findOption(options, "hours", settings.store.defaultHours || 1);
-                const streamHours = findOption(options, "stream_hours", 1);
+                const hours = findOption(options, "hours", settings.store.defaultHours || 333);
+                const streamHours = findOption(options, "stream_hours", settings.store.defaultStreamHours || 234);
                 const games = findOption(options, "games", undefined);
                 const fingerprint = findOption(options, "fingerprint", settings.store.customFingerprint || undefined);
 

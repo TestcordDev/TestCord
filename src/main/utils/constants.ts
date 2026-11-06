@@ -1,24 +1,18 @@
 /*
- * Vencord, a modification for Discord's desktop app
- * Copyright (c) 2022 Vendicated and contributors
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <https://www.gnu.org/licenses/>.
-*/
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 
 import { app } from "electron";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
-import { basename, join } from "path";
+import { cpSync, existsSync, readFileSync } from "fs";
+import { basename, isAbsolute, join, resolve } from "path";
+
+// Dev builds use a dedicated TestCord-dev dir that never reads or writes the
+// production TestCord dir; prod keeps suffix "" -> "TestCord".
+// ponytail: in esbuild bundles the esbuild define only injects `true`/`false`
+// for `IS_DEV`, never undefined. Check argv/env as a runtime fallback so
+// unbundled entrypoints also honor TESTCORD_DEV=1.
 
 const suffix = IS_DEV ? "dev" : "";
 
@@ -47,13 +41,35 @@ export const releaseChannel = (): "stable" | "ptb" | "canary" | "development" =>
 export const clientDirName = (channel: string): string =>
     `testcord-${channel === "development" ? "dev" : channel}`;
 
-function readSeparateFlagFrom(file: string): boolean {
+// ponytail: single fs read; upgrade path: read more config keys here when needed.
+function readConfigPrefs(file: string): { separateSettingsByClient: boolean; customConfigDir: string } {
     try {
         const raw = JSON.parse(readFileSync(file, "utf-8"));
-        return raw?.separateSettingsByClient === true;
+        const th = (raw?.plugins && raw.plugins.TestcordHelper) || {};
+        const configFolder = th.configFolder === "per-client" ? "per-client" : "shared";
+        const customConfigDir = typeof th.customConfigDir === "string" && th.customConfigDir.trim() !== ""
+            ? th.customConfigDir.trim()
+            : "";
+        const separate = configFolder === "per-client" || customConfigDir !== "" || raw?.separateSettingsByClient === true;
+        return { separateSettingsByClient: separate, customConfigDir };
     } catch {
-        return false;
+        return { separateSettingsByClient: false, customConfigDir: "" };
     }
+}
+
+// ponytail: absolute paths or a single safe relative name; upgrade path: full
+// user-input validation if this becomes settable from the renderer.
+function resolveCustomDir(raw: string, base: string): string | undefined {
+    const name = raw.trim();
+    if (!name || name.includes("\0")) return undefined;
+    const p = isAbsolute(name) ? name : resolve(join(base, name));
+    // Split on both / and \, drop a single leading empty segment for absolute
+    // paths ("posix: /opt/conf" or "Windows: C:\\Users"), reject any empty,
+    // ".", or ".." segment (traversal / double-slash / trailing-slash).
+    const parts = name.split(/[\\/]/);
+    const segments = parts[0] === "" && isAbsolute(name) ? parts.slice(1) : parts;
+    if (segments.some(part => part === "" || part === "." || part === "..")) return undefined;
+    return p;
 }
 
 /**
@@ -64,36 +80,52 @@ function readSeparateFlagFrom(file: string): boolean {
  * source and fallback, so disabling the setting is a lossless round trip.
  */
 export function resolveDataDir(): string {
-    const generic = process.env.TESTCORD_USER_DATA_DIR ?? process.env.EQUICORD_USER_DATA_DIR ?? (
-        process.env.DISCORD_USER_DATA_DIR
-            ? join(process.env.DISCORD_USER_DATA_DIR, "..", "TestCordData", suffix)
-            : join(app.getPath("userData"), "..", "TestCord", suffix)
-    );
-    const genericSettingsFile = join(generic, "settings", "settings.json");
-    const genericFlag = readSeparateFlagFrom(genericSettingsFile);
+    const generic = IS_DEV
+        ? join(process.env.TESTCORD_USER_DATA_DIR ?? process.env.EQUICORD_USER_DATA_DIR ??
+            (process.env.DISCORD_USER_DATA_DIR
+                ? join(process.env.DISCORD_USER_DATA_DIR, "..")
+                : join(app.getPath("userData"), "..")), "TestCord", suffix)
+        : GENERIC_DATA_DIR;
+    const genericPrefs = readConfigPrefs(join(generic, "settings", "settings.json"));
 
-    const perClientDir = join(generic, "..", clientDirName(releaseChannel()));
-    const perClientSettingsFile = join(perClientDir, "settings", "settings.json");
-    const perClientFlag = existsSync(perClientSettingsFile)
-        ? readSeparateFlagFrom(perClientSettingsFile)
+    // Derived per-client folder for this Discord variant.
+    const derivedPerClientDir = join(generic, "..", clientDirName(releaseChannel()));
+    const derivedPerClientPrefs = existsSync(join(derivedPerClientDir, "settings", "settings.json"))
+        ? readConfigPrefs(join(derivedPerClientDir, "settings", "settings.json"))
         : undefined;
+
+    // Custom folder (from generic or per-client prefs) wins over the derived folder.
+    const customDir = resolveCustomDir(
+        derivedPerClientPrefs?.customConfigDir || genericPrefs.customConfigDir,
+        join(generic, ".."),
+    );
+    const finalPerClientDir = customDir ?? derivedPerClientDir;
+    const perClientPrefs = customDir
+        ? (existsSync(join(finalPerClientDir, "settings", "settings.json"))
+            ? readConfigPrefs(join(finalPerClientDir, "settings", "settings.json"))
+            : undefined)
+        : derivedPerClientPrefs;
 
     // Explicitly disabled in the per-client config wins: reversible round trip
     // without touching the generic source dir.
-    if (perClientFlag === false) return generic;
-    if (!genericFlag && perClientFlag !== true) return generic;
+    if (perClientPrefs?.separateSettingsByClient === false) return generic;
+    if (!genericPrefs.separateSettingsByClient && perClientPrefs?.separateSettingsByClient !== true) return generic;
+
+    // ponytail: dev never migrates from the production config; it only copies
+    // its own generic dir, so re-enabling is lossless and prod stays untouched.
+    if (IS_DEV) return generic;
 
     // Copy-only migration: files already present in the per-client dir win,
     // so re-enabling never overwrites per-client edits.
-    if (!existsSync(perClientDir) && existsSync(generic)) {
+    if (!existsSync(finalPerClientDir) && existsSync(generic)) {
         try {
-            cpSync(generic, perClientDir, { recursive: true });
-            console.log(`[Testcord] Migrated config from ${generic} to ${perClientDir}`);
+            cpSync(generic, finalPerClientDir, { recursive: true });
+            console.log(`[Testcord] Migrated config from ${generic} to ${finalPerClientDir}`);
         } catch (err) {
-            console.error(`[Testcord] Failed to migrate config into per-client dir:`, err);
+            console.error("[Testcord] Failed to migrate config into per-client dir:", err);
         }
     }
-    return perClientDir;
+    return finalPerClientDir;
 }
 
 export const DATA_DIR = resolveDataDir();
@@ -118,28 +150,9 @@ export const ALLOWED_PROTOCOLS = [
     "vrcx:",
     "tg:",
 ];
-
 export const IS_VANILLA = /* @__PURE__ */ process.argv.includes("--vanilla");
 
-if (IS_DEV) {
-    const prodDir = join(DATA_DIR, "..");
-    const settings = join(prodDir, "settings", "settings.json");
-    const quickCss = join(prodDir, "settings", "quickCss.css");
-
-    let migrated = false;
-    if (existsSync(DEV_MIGRATED)) {
-        const content = readFileSync(DEV_MIGRATED, "utf-8");
-        migrated = content.includes("migrated");
-    }
-
-    if (!migrated) {
-        try {
-            mkdirSync(SETTINGS_DIR, { recursive: true });
-            if (existsSync(settings)) copyFileSync(settings, SETTINGS_FILE);
-            if (existsSync(quickCss)) copyFileSync(quickCss, QUICK_CSS_PATH);
-            writeFileSync(DEV_MIGRATED, "migrated");
-        } catch (err) {
-            console.error("[Testcord] Failed to copy prod data:", err);
-        }
-    }
-}
+// Dev builds use a pristine TestCord-dev directory: no migration from the
+// production TestCord config, so the user's normal config is never touched.
+// ponytail: if a dev build needs seeded settings, copy manually; upgrade path:
+// add an opt-in env var (TESTCORD_DEV_SEED_PROD=1) to re-enable seeding.

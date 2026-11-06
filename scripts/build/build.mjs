@@ -41,6 +41,7 @@ import {
     buildOrWatchAll,
     stringifyValues,
     IS_ANTI_CRASH_TEST,
+    getMonacoEditorCdnUrl,
 } from "./common.mjs";
 
 const defines = stringifyValues({
@@ -55,6 +56,7 @@ const defines = stringifyValues({
     IS_USERSCRIPT: false,
     VERSION,
     BUILD_TIMESTAMP,
+    DESKTOP_MONACO_EDITOR_URL: await getMonacoEditorCdnUrl(),
 });
 
 if (defines.IS_STANDALONE === "false") {

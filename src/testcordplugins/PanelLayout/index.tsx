@@ -976,6 +976,13 @@ function buildCustomCSS(): string {
         .panels__5e434 {
             display: flex !important;
             flex-direction: column !important;
+            justify-content: flex-start !important;
+        }
+        /* The quest bar (.mask_ with Discord's native margin-top:-100vh / padding-top:100vh
+           flow trick) MUST stay position:static — forcing it absolute breaks its
+           containing block and makes the banner overlap the panel module. */
+        section[class*="panels_"] > [class*="mask_"] [class*="wrapper_"] {
+            z-index: 2 !important;
         }
     `);
 
@@ -1004,8 +1011,7 @@ function buildCustomCSS(): string {
                 `);
             } else if (item.type === "account-panel") {
                 lines.push(`
-                    section[class*="panels_"] > ${S.panelContainer},
-                    section[class*="panels_"] > [class*="container__37e49"] {
+                    section[class*="panels_"] > [class*="container_"] {
                         order: ${orderVal} !important;
                         ${hiddenStyle}
                     }

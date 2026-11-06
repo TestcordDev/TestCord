@@ -38,8 +38,10 @@ function getErrorMessage(body: unknown, fallback: string) {
     if (!isRecord(body)) return fallback;
     if (typeof body.error === "string") return body.error;
     if (isRecord(body.error) && typeof body.error.message === "string") return body.error.message;
+    if (isRecord(body.error) && typeof body.error.code === "string") return body.error.code;
     if (typeof body.errorDescription === "string") return body.errorDescription;
     if (typeof body.msg === "string") return body.msg;
+    if (typeof body.message === "string") return body.message;
     return fallback;
 }
 
@@ -88,11 +90,25 @@ async function requestNoneCap(url: string, apiKey: string, signal: AbortSignal, 
 
 function parseSolve(data: unknown) {
     if (!isRecord(data)) throw new Error("NoneCap returned an invalid response.");
+    const payload = isRecord(data.data) ? data.data : data;
+    const solution = isRecord(payload.solution) ? payload.solution : isRecord(data.solution) ? data.solution : null;
+    const nestedToken = solution && typeof solution.token === "string" ? solution.token : null;
+    const rawStatus = typeof payload.status === "string" ? payload.status : typeof data.status === "string" ? data.status : null;
+    // Normalize status vocabulary across possible API variants.
+    const status = rawStatus === "processing" ? "solving"
+        : rawStatus === "completed" || rawStatus === "ready" || rawStatus === "success" ? "solved"
+        : rawStatus;
     return {
-        id: typeof data.id === "string" ? data.id : null,
-        status: typeof data.status === "string" ? data.status : null,
-        token: typeof data.token === "string" ? data.token : null,
-        error: getErrorMessage(data, "NoneCap could not solve the CAPTCHA.")
+        id: typeof payload.id === "string" ? payload.id
+            : typeof data.id === "string" ? data.id
+            : typeof payload.solve_id === "string" ? payload.solve_id
+            : typeof data.solve_id === "string" ? data.solve_id
+            : typeof payload.taskId === "string" ? payload.taskId
+            : typeof data.taskId === "string" ? data.taskId
+            : null,
+        status,
+        token: typeof payload.token === "string" ? payload.token : typeof data.token === "string" ? data.token : nestedToken,
+        error: getErrorMessage(payload, getErrorMessage(data, "NoneCap could not solve the CAPTCHA."))
     };
 }
 
@@ -198,16 +214,25 @@ async function solveWithNoneCap(apiKey: string, sitekey: string, rqdata: string 
         })
     ));
 
+    // The initial POST with ?wait=90 may itself return a terminal "solved" response; accept it directly.
+    const solveId = solve.id && solve.id.length <= 256 && !/[\r\n]/.test(solve.id) ? solve.id : null;
+
+    // Immediate failure detection.
+    if (solve.status === "failed" || solve.status === "cancelled" || solve.status === "expired") {
+        return { success: false, error: solve.error };
+    }
+
     while (solve.status === "pending" || solve.status === "solving") {
-        if (!solve.id || !/^solve_[a-zA-Z0-9_-]+$/.test(solve.id)) {
-            return { success: false, error: "NoneCap returned an invalid solve ID." };
-        }
+        if (!solveId) return { success: false, error: "NoneCap returned an invalid solve ID." };
         await sleep(2000, undefined, { signal });
         solve = parseSolve(await requestNoneCap(
-            `${NONECAP_SOLVES_URL}/${encodeURIComponent(solve.id)}`,
+            `${NONECAP_SOLVES_URL}/${encodeURIComponent(solveId)}`,
             apiKey,
             signal
         ));
+        if (solve.status === "failed" || solve.status === "cancelled" || solve.status === "expired") {
+            return { success: false, error: solve.error };
+        }
     }
 
     if (solve.status !== "solved" || !solve.token) {

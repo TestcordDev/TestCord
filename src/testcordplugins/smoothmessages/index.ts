@@ -32,12 +32,24 @@ class BoundedSet<T> {
         return this.set.has(item);
     }
 
+    get size() {
+        return this.set.size;
+    }
+
+    delete(item: T): boolean {
+        return this.set.delete(item);
+    }
+
+    *values(): IterableIterator<T> {
+        for (const v of this.set) yield v;
+    }
+
     clear() {
         this.set.clear();
     }
 }
 
-const pendingMessageIds = new Set<string>();
+const pendingMessageIds = new BoundedSet<string>(200);
 const animatedNonces = new BoundedSet<string>(200);
 const alreadyAnimatedIds = new BoundedSet<string>(200);
 
@@ -62,7 +74,7 @@ function animateElement(el: Element) {
 function matchesPending(el: Element): string | null {
     const dataId = el.getAttribute("data-list-item-id") ?? "";
     const domId = el.id ?? "";
-    for (const pendingId of pendingMessageIds) {
+    for (const pendingId of pendingMessageIds.values()) {
         if ((domId && domId.includes(pendingId)) || (dataId && dataId.includes(pendingId))) {
             return pendingId;
         }
@@ -104,7 +116,7 @@ function handleMutations(mutations: MutationRecord[]) {
             }
 
             if (el.childElementCount > 0) {
-                for (const pendingId of Array.from(pendingMessageIds)) {
+                for (const pendingId of Array.from(pendingMessageIds.values())) {
                     const child = el.querySelector?.(`[data-list-item-id*="${pendingId}"], [id*="${pendingId}"]`);
                     if (child) {
                         pendingMessageIds.delete(pendingId);

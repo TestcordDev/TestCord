@@ -15,7 +15,8 @@ import { Button } from "@components/Button";
 import { Card } from "@components/Card";
 import { CodeBlock } from "@components/CodeBlock";
 import { Divider } from "@components/Divider";
-import { Heading, HeadingSecondary } from "@components/Heading";
+import { Heading } from "@components/Heading";
+import { HeadingSecondary } from "@components/LegacyHeading";
 import { Link } from "@components/Link";
 import { Paragraph } from "@components/Paragraph";
 import { openPluginModal, SettingsTab, wrapTab } from "@components/settings";
@@ -403,6 +404,45 @@ function buildExportReport(excludeConflicts = false, excludeSourceChanges = fals
     return JSON.stringify(redactDiagnosticValue(report), null, 2);
 }
 
+function buildMinReport(excludeConflicts = false, excludeSourceChanges = false): string {
+    const all = PluginHealth.getAll();
+    const quarantined = PluginHealth.getQuarantinedPlugins();
+
+    const lines: string[] = [
+        "TestCord Minimal Health Report",
+        "",
+        "TestCord: " + VERSION,
+        "Discord Build: " + getBuildNumber() + " (" + window.GLOBAL_ENV.SENTRY_TAGS.buildId + ", " + window.GLOBAL_ENV.RELEASE_CHANNEL + ")",
+    ];
+
+    if (quarantined.length > 0) {
+        lines.push("", "Quarantined: " + quarantined.join(", "));
+    }
+
+    lines.push("", "Broken Plugins:");
+
+    for (const [name, entry] of all) {
+        let patchFailures = entry.patchFailures;
+        if (excludeConflicts) patchFailures = patchFailures.filter(f => f.kind !== "conflict");
+        if (excludeSourceChanges) patchFailures = patchFailures.filter(f => f.kind !== "codeChanged");
+
+        if (patchFailures.length === 0 && entry.runtimeErrors.length === 0) continue;
+
+        lines.push("", "### " + name);
+        for (const f of patchFailures) {
+            const parts = [`- [${f.kind}] find=${f.find}`];
+            if (f.match) parts.push(`match=${f.match}`);
+            if (f.moduleId) parts.push(`module=${f.moduleId}`);
+            lines.push(parts.join(" "));
+        }
+        for (const e of entry.runtimeErrors) {
+            lines.push(`- runtime: ${e.source}: ${e.error.split("\n")[0]}`);
+        }
+    }
+
+    return lines.join("\n");
+}
+
 function downloadExport(excludeConflicts = false, excludeSourceChanges = false) {
     try {
         const json = buildExportReport(excludeConflicts, excludeSourceChanges);
@@ -640,6 +680,44 @@ function PluginHealthCard({ name, entry, expanded, onToggle, filter, conflictsHi
         }
     };
 
+    const copyReportMin = async () => {
+        try {
+            const entry = PluginHealth.get(name);
+            if (!entry) {
+                await navigator.clipboard.writeText(name);
+            } else {
+                let patchFailures = entry.patchFailures;
+                if (conflictsHidden) patchFailures = patchFailures.filter(f => f.kind !== "conflict");
+                if (ignoreSourceHealth) patchFailures = patchFailures.filter(f => f.kind !== "codeChanged");
+                const lines: string[] = [`### ${name}`];
+                for (const f of patchFailures) {
+                    const parts = [`- [${f.kind}] find=${f.find}`];
+                    if (f.match) parts.push(`match=${f.match}`);
+                    if (f.moduleId) parts.push(`module=${f.moduleId}`);
+                    lines.push(parts.join(" "));
+                }
+                for (const e of entry.runtimeErrors) {
+                    lines.push(`- runtime: ${e.source}: ${e.error.split("\n")[0]}`);
+                }
+                await navigator.clipboard.writeText(lines.join("\n"));
+            }
+            Toasts.show({
+                id: Toasts.genId(),
+                type: Toasts.Type.SUCCESS,
+                message: "Minimal report copied",
+                options: { position: Toasts.Position.TOP }
+            });
+        } catch (e) {
+            Toasts.show({
+                id: Toasts.genId(),
+                type: Toasts.Type.FAILURE,
+                message: "Failed to copy",
+                options: { position: Toasts.Position.TOP }
+            });
+            console.error(e);
+        }
+    };
+
     const handleDismiss = () => {
         setDismissing(true);
         setTimeout(() => dismissEntry(name, filter, conflictsHidden, ignoreSourceHealth), 250);
@@ -676,6 +754,9 @@ function PluginHealthCard({ name, entry, expanded, onToggle, filter, conflictsHi
                     )}
                     <Button size="small" variant="secondary" onClick={copyReport}>
                         Copy
+                    </Button>
+                    <Button size="small" variant="secondary" onClick={copyReportMin}>
+                        Copy (min)
                     </Button>
                     <Button size="small" variant="primary" onClick={openReport}>
                         Report
@@ -1708,13 +1789,31 @@ function HealthTab() {
                         Tracks patch failures, runtime exceptions, memory footprint, Flux event overhead, and performance diagnostics.
                     </Paragraph>
                 </div>
-                <Button
-                    size="small"
-                    variant="primary"
-                    onClick={copyAllReports}
-                >
-                    Copy full report
-                </Button>
+                <div style={{ display: "flex", gap: "0.5rem" }}>
+                    <Button
+                        size="small"
+                        variant="secondary"
+                        onClick={() => {
+                            const text = buildMinReport(conflictsHidden, ignoreSourceHealth);
+                            void navigator.clipboard.writeText(text);
+                            Toasts.show({
+                                id: Toasts.genId(),
+                                type: Toasts.Type.SUCCESS,
+                                message: "Minimal report copied",
+                                options: { position: Toasts.Position.TOP }
+                            });
+                        }}
+                    >
+                        Copy (min)
+                    </Button>
+                    <Button
+                        size="small"
+                        variant="primary"
+                        onClick={copyAllReports}
+                    >
+                        Copy full report
+                    </Button>
+                </div>
             </div>
 
             {/* Native Sub-Navigation Header */}
@@ -1984,6 +2083,22 @@ function HealthTab() {
                                         onClick={copyAllReports}
                                     >
                                         Copy report
+                                    </Button>
+                                    <Button
+                                        size="small"
+                                        variant="secondary"
+                                        onClick={() => {
+                                            const text = buildMinReport(conflictsHidden, ignoreSourceHealth);
+                                            void navigator.clipboard.writeText(text);
+                                            Toasts.show({
+                                                id: Toasts.genId(),
+                                                type: Toasts.Type.SUCCESS,
+                                                message: "Minimal report copied",
+                                                options: { position: Toasts.Position.TOP }
+                                            });
+                                        }}
+                                    >
+                                        Copy (min)
                                     </Button>
                                     <Button
                                         size="small"

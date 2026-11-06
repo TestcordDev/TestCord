@@ -32,11 +32,11 @@ export default definePlugin({
             }
         },
         {
-            find: '("UserProfileModalV2EditingPanel")',
+            find: "UserProfileModalV2EditingPanel",
             replacement: [
                 {
-                    match: /function (\i)\(\i\)\{let\{user:.{0,100}("UserProfileModalV2EditingPanel")/,
-                    replace: "$self.setNewCustomizationSection($1);$&"
+                    match: /(?=function (\i)\(\i\)\{let\{[^}]{0,80}?showNitroIcon)/,
+                    replace: "$self.setNewCustomizationSection($1);"
                 }
             ]
         },

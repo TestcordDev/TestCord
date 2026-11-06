@@ -21,7 +21,7 @@ import { Logger } from "@utils/Logger";
 import { mergeDefaults } from "@utils/mergeDefaults";
 import { findPlugin } from "@utils/pluginIds";
 import { DefinedSettings, OptionType, SettingsChecks, SettingsDefinition } from "@utils/types";
-import { React, useEffect } from "@webpack/common";
+import { useEffect, useRef, useReducer } from "@webpack/common";
 
 import plugins from "~plugins";
 
@@ -56,6 +56,7 @@ export interface Settings {
     themeLinks: string[];
     mainWindowFrameless: boolean;
     frameless: boolean;
+    noRoundCorners: boolean;
     transparent: boolean;
     winCtrlQ: boolean;
     macosVibrancyStyle:
@@ -130,6 +131,7 @@ const DefaultSettings: Settings = {
     enableReactDevtools: false,
     mainWindowFrameless: false,
     frameless: false,
+    noRoundCorners: false,
     transparent: false,
     winCtrlQ: false,
     macosVibrancyStyle: undefined,
@@ -281,12 +283,12 @@ export const Settings = SettingsStore.store;
  */
 // TODO: Representing paths as essentially "string[].join('.')" wont allow dots in paths, change to "paths?: string[][]" later
 export function useSettings(paths?: readonly UseSettings<Settings>[]) {
-    const [, forceUpdate] = React.useReducer(() => ({}), {});
+    const [, forceUpdate] = useReducer(() => ({}), {});
 
     // Almost every call site passes a fresh array literal, so keying the effect on the
     // array identity tore down and rebuilt every listener on every single render. Key on
     // the contents instead and read the current paths through a ref.
-    const pathsRef = React.useRef(paths);
+    const pathsRef = useRef(paths);
     pathsRef.current = paths;
     const pathKey = paths ? paths.join("\0") : null;
 

@@ -129,7 +129,7 @@ export function TestCordDonorModal() {
     ));
 }
 
-export function EquicordTranslatorModal() {
+export function TestcordTranslatorModal() {
     openModal(props => (
         <ErrorBoundary noop onError={() => {
             props.onClose();
@@ -146,7 +146,7 @@ export function EquicordTranslatorModal() {
                         }}
                     >
                         <Flex justifyContent="center" alignItems="center" gap="0.5em">
-                            Equicord Translator
+                            Testcord Translator
                         </Flex>
                     </Heading>
                 }

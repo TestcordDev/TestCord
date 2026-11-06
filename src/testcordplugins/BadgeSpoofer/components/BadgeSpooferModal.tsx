@@ -13,8 +13,8 @@ import { HypeSquadPicker } from "../hypesquad";
 import type { SpoofJob, SpoofLog, SpoofProgress } from "../types";
 
 export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps }) {
-    const [hours, setHours] = useState("1");
-    const [streamHours, setStreamHours] = useState("1");
+    const [hours, setHours] = useState("333");
+    const [streamHours, setStreamHours] = useState("234");
     const [gameCount, setGameCount] = useState("");
     const [fingerprint, setFingerprint] = useState("");
     const [stats, setStats] = useState(() => badgeSpooferEngine.getStats());

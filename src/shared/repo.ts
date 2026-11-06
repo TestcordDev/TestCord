@@ -37,7 +37,7 @@ export const FORGES: Record<ForgeId, ForgeConfig> = {
         repoUrl: "https://codeberg.org/Testcord/TestCord",
         gitCloneUrl: "https://codeberg.org/Testcord/TestCord.git",
         apiBase: "https://codeberg.org/api/v1/repos/Testcord/TestCord",
-        rawBase: "https://codeberg.org/api/v1/repos/Testcord/TestCord/raw",
+        rawBase: "https://codeberg.org/api/v1/repos/Testcord/TestCord/raw/dev2",
         tbadgesRepoSlug: "Testcord/tbadges",
         tbadgesRepoUrl: "https://codeberg.org/Testcord/tbadges",
         tbadgesGitCloneUrl: "https://codeberg.org/Testcord/tbadges.git",
@@ -59,11 +59,11 @@ export const FORGES: Record<ForgeId, ForgeConfig> = {
         gitCloneUrl: "https://github.com/TestcordDev/Testcord.git",
         apiBase: "https://api.github.com/repos/TestcordDev/TestCord",
         rawBase: "https://raw.githubusercontent.com/TestcordDev/TestCord/main",
-        tbadgesRepoSlug: "TestcordDev/tbadges",
-        tbadgesRepoUrl: "https://github.com/TestcordDev/tbadges",
-        tbadgesGitCloneUrl: "https://github.com/TestcordDev/tbadges.git",
-        tbadgesApiBase: "https://api.github.com/repos/TestcordDev/tbadges",
-        tbadgesRawBase: "https://raw.githubusercontent.com/TestcordDev/tbadges/main",
+        tbadgesRepoSlug: "Testcord/tbadges",
+        tbadgesRepoUrl: "https://codeberg.org/Testcord/tbadges",
+        tbadgesGitCloneUrl: "https://codeberg.org/Testcord/tbadges.git",
+        tbadgesApiBase: "https://codeberg.org/api/v1/repos/Testcord/tbadges",
+        tbadgesRawBase: "https://codeberg.org/api/v1/repos/Testcord/tbadges/raw",
         tesktopUrl: "https://github.com/TestcordDev/Testktop",
         installerRepoUrl: "https://github.com/TestcordDev/Testcordinstaller",
         releaseDownloadBase: "https://github.com/TestcordDev/TestCord/releases/latest/download/",
@@ -162,14 +162,11 @@ export function getRawAssetUrls(relativePath: string): string[] {
     return ORDERED_FORGES.map(f => `${f.rawBase}/${cleanPath}`);
 }
 
-const LEGACY_TBADGES_RAW_BASE = "https://raw.githubusercontent.com/x2b1/tbadges/main";
-
 export function getTbadgesRawUrls(relativePath: string, preferredRawBase?: string): string[] {
     const cleanPath = relativePath.replace(/^\/+/, "");
     const bases = [
         ...(preferredRawBase ? [preferredRawBase] : []),
         ...ORDERED_FORGES.map(f => f.tbadgesRawBase),
-        LEGACY_TBADGES_RAW_BASE
     ];
     return [...new Set(bases)].map(base => `${base.replace(/\/+$/, "")}/${cleanPath}`);
 }

@@ -683,7 +683,7 @@ function persistHeld() {
         const held = Object.fromEntries(savedVolume);
         persistQueue = persistQueue.then(() => DataStore.set(HELD_KEY, held)).catch(e => logger.error("failed to save held volumes", e));
     }, PERSIST_DEBOUNCE_MS);
-    heldWrite();
+    heldWrite!();
 }
 
 async function saveIgnored() {

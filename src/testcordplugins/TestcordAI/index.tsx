@@ -15,8 +15,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { ChannelStore, FluxDispatcher, Menu, React, RelationshipStore, RestAPI, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
 
-import { GROQ_MODEL_OPTIONS, PROVIDER_OPTIONS, discoverModels, resetModelDiscovery, testcordChat } from "./aiProvider";
-import { getGroqKey } from "./groqManager";
+import { discoverModels, GROQ_MODEL_OPTIONS, PROVIDER_OPTIONS, testcordChat } from "./aiProvider";
 
 // ── Settings ───────────────────────────────────────────────────────────────────
 

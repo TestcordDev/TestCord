@@ -50,8 +50,11 @@ function initLibdiscoreCache() {
     if (libdiscoreInitAttempted) return;
     libdiscoreInitAttempted = true;
     try {
+        // findByCode throws in dev builds when the module is absent; a missing
+        // libdiscore wasm is not fatal, so swallow it rather than crashing the
+        // plugin that called findStore.
         const getLibdiscore = findByCode("libdiscoreWasm is not initialized");
-        cachedLibdiscoreExports = getLibdiscore();
+        cachedLibdiscoreExports = getLibdiscore?.();
     } catch {
         cachedLibdiscoreExports = null;
     }
@@ -123,7 +126,7 @@ export const filters = {
         return filter;
     },
     byStoreName: (name: StoreNameFilter): FilterFn => m =>
-        m.constructor?.displayName === name,
+        m?.getName?.() === name || m?.constructor?.displayName === name,
 
     componentByCode: (...code: CodeFilter): FilterFn => {
         const byCodeFilter = filters.byCode(...code);
@@ -300,18 +303,17 @@ export const find = traceFunction("find", function find(filter: FilterFn, { isIn
 
     for (const key in cache) {
         const mod = cache[key];
-        if (!mod?.loaded) continue;
-        const { exports } = mod;
-        if (exports == null) continue;
 
-        if (filter(exports)) {
-            return isWaitFor ? [exports, key] : exports;
+        if (mod == null || mod.loaded === false || mod.exports == null) continue;
+
+        if (filter(mod.exports)) {
+            return isWaitFor ? [mod.exports, key] : mod.exports;
         }
 
-        if (typeof exports !== "object" || topLevelOnly) continue;
+        if (typeof mod.exports !== "object" || topLevelOnly) continue;
 
-        for (const nestedMod in exports) {
-            const nested = exports[nestedMod];
+        for (const nestedMod in mod.exports) {
+            const nested = mod.exports[nestedMod];
             if (nested && filter(nested)) {
                 return isWaitFor ? [nested, key] : nested;
             }
@@ -332,18 +334,17 @@ export function findAll(filter: FilterFn, { topLevelOnly = false }: { topLevelOn
     const ret = [] as any[];
     for (const key in cache) {
         const mod = cache[key];
-        if (!mod?.loaded) continue;
-        const { exports } = mod;
-        if (exports == null) continue;
 
-        if (filter(exports))
-            ret.push(exports);
+        if (mod == null || mod.loaded === false || mod.exports == null) continue;
 
-        if (typeof exports !== "object" || topLevelOnly)
+        if (filter(mod.exports))
+            ret.push(mod.exports);
+
+        if (typeof mod.exports !== "object" || topLevelOnly)
             continue;
 
-        for (const nestedMod in exports) {
-            const nested = exports[nestedMod];
+        for (const nestedMod in mod.exports) {
+            const nested = mod.exports[nestedMod];
             if (nested && filter(nested)) ret.push(nested);
         }
     }
@@ -383,9 +384,10 @@ export const findBulk = traceFunction("findBulk", function findBulk(...filterFns
     outer:
     for (const key in cache) {
         const mod = cache[key];
-        if (!mod?.loaded) continue;
+
+        if (mod == null || mod.loaded === false || mod.exports == null) continue;
         const { exports } = mod;
-        if (exports == null) continue;
+
 
         for (let j = 0; j < length; j++) {
             const filter = filters[j];
@@ -565,7 +567,7 @@ export function findStore(name: StoreNameFilter) {
     let res = fluxStores[name] as any;
     if (res == null) {
         const { Flux } = require("./common") as typeof import("./common");
-        for (const store of Flux.Store.getAll?.() ?? []) {
+        for (const store of Flux.Store?.getAll?.() ?? []) {
             const storeName = store.getName();
 
             if (storeName === name) {

@@ -24,11 +24,12 @@ import { getRepoSourceUrl } from "@shared/repo";
 import { gitHashShort } from "@shared/vencordUserAgent";
 import { TESTCORD_GUILD_ID } from "@utils/constants";
 import { fetchUserProfile, openUserProfile } from "@utils/discord";
+import { buildPronounsWithMarkers } from "@utils/installDate";
 import { Logger } from "@utils/Logger";
 import { isTestcordOG,sleep, tryOrElse } from "@utils/misc";
 import { storeJoinTimestamp } from "@utils/ogBadge";
 import { isTestcordModified } from "@utils/testcordIcons";
-import { makeCodeblock, ZWSP } from "@utils/text";
+import { makeCodeblock } from "@utils/text";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { Message, User } from "@vencord/discord-types";
 import { wreq } from "@webpack";
@@ -687,7 +688,7 @@ export const settings = definePluginSettings({
     },
     pronounsBadge: {
         type: OptionType.BOOLEAN,
-        description: "Show the Testcord badge by adding a hidden marker to your pronouns. Turn off to remove it.",
+        description: "Show the Testcord badge by adding an invisible marker to your pronouns. Turn off to remove it. Never replaces your pronouns.",
         default: true,
     },
     enabledOGIcon: {
@@ -2065,32 +2066,33 @@ export default definePlugin({
         );
     },
 
+    /**
+     * syncPronounsBadge: ensure the invisible Testcord markers are present in
+     * our own pronouns. The user's real pronouns are always preserved and the
+     * markers are appended at the end (heart marker, then install-date marker),
+     * never replacing anything. Runs on every startup, so a missing marker is
+     * re-added on the next restart; when everything is already present the
+     * string is unchanged and no API call is made.
+     */
     async syncPronounsBadge() {
         const selfId = UserStore.getCurrentUser()?.id;
         if (!selfId) return;
 
         // The profile store is empty right after boot, so fetch it before
-        // deciding whether to write: writing blind would re-apply the marker
-        // (and refetch the profile) on every startup even when it already
-        // exists server-side.
-        const profile = UserProfileStore.getUserProfile(selfId)
+        // computing the desired pronouns: writing blind would drop the user's
+        // real pronouns and re-stamp on every startup.
+        const profile = UserProfileStore?.getUserProfile?.(selfId)
             ?? await fetchUserProfile(selfId, {}, false).catch(() => undefined);
         if (!profile) return;
 
         const current: string | undefined = profile.pronouns;
-        const hasMarker = current?.includes(ZWSP) ?? false;
-        const wantMarker = settings.store.pronounsBadge;
+        const desired = buildPronounsWithMarkers(current, settings.store.pronounsBadge);
+        if (current === desired) return;
 
-        if (hasMarker === wantMarker) return;
-
-        const next = wantMarker
-            ? `${current ?? ""}${ZWSP}`
-            : current?.replaceAll(ZWSP, "");
-
-        RestAPI.patch({
+        RestAPI?.patch?.({
             url: Constants.Endpoints.USER_PROFILE("@me"),
-            body: { pronouns: next }
-        }).then(() => fetchUserProfile(selfId, {}, false)).catch(() => undefined);
+            body: { pronouns: desired }
+        })?.then(() => fetchUserProfile(selfId, {}, false)).catch(() => undefined);
     },
 
     syncOGIcon() {

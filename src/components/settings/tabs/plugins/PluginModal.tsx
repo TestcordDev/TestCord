@@ -25,6 +25,7 @@ import { BaseText } from "@components/BaseText";
 import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
+import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
 import { gitRemote } from "@shared/vencordUserAgent";
 import { classNameFactory } from "@utils/css";
@@ -37,7 +38,7 @@ import { isTestcordModified } from "@utils/testcordIcons";
 import { OptionType, Plugin, PluginTag } from "@utils/types";
 import { RenderModalProps, User } from "@vencord/discord-types";
 import { findComponentByCodeLazy, findCssClassesLazy } from "@webpack";
-import { Clickable, FluxDispatcher, Modal, openModal, React, showToast, Text, Toasts, Tooltip, useEffect, useMemo, UserStore, UserUtils, useState } from "@webpack/common";
+import { Clickable, FluxDispatcher, Modal, openModal, React, showToast, Text, Toasts, Tooltip, useEffect, useMemo, UserStore, UserSummaryItem, UserUtils, useState } from "@webpack/common";
 import { Constructor } from "type-fest";
 
 import Plugins, { PluginMeta } from "~plugins";
@@ -291,9 +292,9 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                 </div>
             )}
             <div className={"vc-settings-modal-content"}>
-                <section className={cl("section")}>
-                    <Text variant="heading-lg/semibold" className={Margins.bottom8}>Authors</Text>
-                    <div className={cl("authors")}>
+                <section>
+                    <Heading tag="h3" className={classes(Margins.top8, Margins.bottom8)}>Authors</Heading>
+                    <div style={{ width: "fit-content" }}>
                         <ErrorBoundary noop>
                             {(authors.length ? authors : fallbackAuthors).map((user, index) => (
                                 <Clickable

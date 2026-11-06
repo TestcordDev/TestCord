@@ -94,7 +94,7 @@ if (!IS_VANILLA) {
                 return;
             }
 
-            const { frameless, mainWindowFrameless, nativeTitleBar, disableMinSize, transparent, macosVibrancyStyle, windowsMaterial } = settings;
+            const { frameless, mainWindowFrameless, nativeTitleBar, disableMinSize, noRoundCorners, transparent, macosVibrancyStyle, windowsMaterial } = settings;
 
             const original = options.webPreferences.preload;
             const isMainWindow = options.title === "Discord";
@@ -114,6 +114,10 @@ if (!IS_VANILLA) {
             if (disableMinSize) {
                 options.minWidth = 0;
                 options.minHeight = 0;
+            }
+
+            if (noRoundCorners) {
+                options.roundedCorners = false;
             }
 
             if (transparent) {
@@ -186,7 +190,7 @@ if (!IS_VANILLA) {
         s.set("DANGEROUS_ENABLE_DEVTOOLS_ONLY_ENABLE_IF_YOU_KNOW_WHAT_YOURE_DOING", true);
     });
 
-    process.env.DATA_DIR = join(app.getPath("userData"), "..", IS_DEV ? "TestCorddev" : "TestCord");
+    process.env.DATA_DIR = join(app.getPath("userData"), "..", "TestCord", IS_DEV ? "dev" : "");
     // The setting is `default: false` and its description is "print a native stack trace
     // when Discord crashes", i.e. the toggle turns traces *on*. `=== true` is therefore
     // "off unless explicitly enabled". The previous `!== false` also turned them on for any

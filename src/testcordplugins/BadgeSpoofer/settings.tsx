@@ -27,7 +27,12 @@ export const settings = definePluginSettings({
     defaultHours: {
         type: OptionType.NUMBER,
         description: "Default hours of playtime to spoof per game",
-        default: 1,
+        default: 333,
+    },
+    defaultStreamHours: {
+        type: OptionType.NUMBER,
+        description: "Default hours of streaming to spoof per game",
+        default: 234,
     },
     batchSize: {
         type: OptionType.NUMBER,

@@ -7,7 +7,7 @@
 import { initWs } from "@plugins/devCompanion.dev/initWs";
 import { Logger } from "@utils/Logger";
 import * as Webpack from "@webpack";
-import { getBuildNumber, patches, patchTimings } from "@webpack/patcher";
+import { patches } from "@webpack/patcher";
 
 import { loadLazyChunks } from "./loadLazyChunks";
 import { reporterData } from "./reporterData";
@@ -31,9 +31,23 @@ async function runReporter() {
     try {
         ReporterLogger.log("Starting test...");
 
-        await Webpack.onceReady;
-        await loadLazyChunks();
+        const { promise: loadLazyChunksDone, resolve: loadLazyChunksDoneResolve } = Promise.withResolvers<void>();
 
+        function startLoadingChunks() {
+            Webpack.factoryListeners.delete(startLoadingChunks);
+
+            // Factory listeners are first called as soon as WebpackRequire is initialized, while the Webpack runtime is still being set up.
+            // Things like wreq.u, wreq.e and wreq.f are only defined later in the same task, so wait for it to finish
+            setTimeout(() => {
+                // Stylesheets are not needed for testing, so skip loading them for every chunk
+                Webpack.wreq.f.css = () => { };
+
+                loadLazyChunks().then(loadLazyChunksDoneResolve);
+            }, 0);
+        }
+
+        Webpack.factoryListeners.add(startLoadingChunks);
+        await loadLazyChunksDone;
         // Manually require all modules to make sure all lazily required modules are patched
         for (const moduleId of Object.keys(Webpack.wreq.m)) {
             try {
@@ -43,7 +57,7 @@ async function runReporter() {
 
         if (IS_REPORTER && IS_WEB && !IS_VESKTOP && !IS_EQUIBOP) {
             console.log("[REPORTER_META]", {
-                buildNumber: getBuildNumber(),
+                buildNumber: window.GLOBAL_ENV.BUILD_NUMBER || -1,
                 buildHash: window.GLOBAL_ENV.SENTRY_TAGS.buildId
             });
         }
@@ -56,11 +70,12 @@ async function runReporter() {
             }
         }
 
-        for (const [plugin, moduleId, match, totalTime] of patchTimings) {
-            if (totalTime > 10) {
-                new Logger("WebpackPatcher").warn(`Patch by ${plugin} took ${Math.round(totalTime * 100) / 100}ms (Module id is ${String(moduleId)}): ${match}`);
-            }
-        }
+        // Slow patches reporting is disabled for now since it is too noisy
+        // for (const [plugin, moduleId, match, totalTime] of patchTimings) {
+        //     if (totalTime > 10) {
+        //         new Logger("WebpackPatcher").warn(`Patch by ${plugin} took ${Math.round(totalTime * 100) / 100}ms (Module id is ${String(moduleId)}): ${match}`);
+        //     }
+        // }
 
         for (const [searchType, args, stack] of Webpack.lazyWebpackSearchHistory) {
             let method = searchType;

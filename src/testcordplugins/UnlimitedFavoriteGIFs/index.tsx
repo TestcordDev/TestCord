@@ -7,7 +7,6 @@
 import { DataStore } from "@api/index";
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
-import { Link } from "@components/Link";
 import definePlugin, { OptionType } from "@utils/types";
 import { wreq } from "@webpack";
 import { showToast, Toasts } from "@webpack/common";

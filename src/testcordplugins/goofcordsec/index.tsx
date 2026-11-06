@@ -75,7 +75,7 @@ export const settings = definePluginSettings({
     },
     allowedStrings: {
         type: OptionType.STRING, restartNeeded: true,
-        default: ["videoplayback", "discord-attachments", "googleapis", "search", "api.spotify", "discord.com/assets/sentry."].join(", "),
+        default: ["source=badge_spoofer", "x-badge-spoofer", "videoplayback", "discord-attachments", "googleapis", "search", "api.spotify", "discord.com/assets/sentry."].join(", "),
         description: "Comma-separated substrings whitelisted — overrides the blocklist (regex syntax allowed).",
     },
 

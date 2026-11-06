@@ -26,7 +26,7 @@ import { Button } from "@components/Button";
 import { Card } from "@components/Card";
 import { Divider } from "@components/Divider";
 import ErrorBoundary from "@components/ErrorBoundary";
-import { HeadingTertiary } from "@components/Heading";
+import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
 import { SettingsTab } from "@components/settings";
 import { ChangeList } from "@utils/ChangeList";
@@ -116,20 +116,20 @@ function applyPluginBulk(plugins: Plugin[], enabled: boolean, markRestartNeeded:
     return changed;
 }
 
-function ReloadRequiredCard({ required }: { required: boolean; }) {
+function ReloadRequiredCard({ required, enabledPlugins, resetCheckAndDo }: { required: boolean; enabledPlugins: string[]; resetCheckAndDo: () => void; }) {
     return (
         <Card className={classes(cl("info-card"), required && "vc-warning-card")}>
             <div className={cl("info-card-content")}>
                 {required ? (
                     <>
-                        <HeadingTertiary>Restart required</HeadingTertiary>
+                        <Heading tag="h4">Restart required</Heading>
                         <Paragraph className={cl("dep-text")}>
                             Restart now to apply plugin and setting changes.
                         </Paragraph>
                     </>
                 ) : (
                     <>
-                        <HeadingTertiary>Plugin Management</HeadingTertiary>
+                        <Heading tag="h4">Plugin Management</Heading>
                         <Paragraph>Search, filter, enable, and configure plugins from one place.</Paragraph>
                         <Paragraph>Use the info button to view details, or the cog button to edit settings.</Paragraph>
                     </>
@@ -141,6 +141,18 @@ function ReloadRequiredCard({ required }: { required: boolean; }) {
                         Restart
                     </Button>
                 </div>
+            )}
+            {enabledPlugins.length > 0 && !required && (
+                <Button
+                    variant="dangerPrimary"
+                    size="small"
+                    className={"vc-modal-align-reset"}
+                    onClick={() => {
+                        return openWarningModal(null, undefined, false, enabledPlugins.length, resetCheckAndDo);
+                    }}
+                >
+                    Disable All Plugins
+                </Button>
             )}
         </Card>
     );
@@ -638,7 +650,7 @@ function PluginSettings() {
 
     return (
         <SettingsTab>
-            <ReloadRequiredCard required={changes.hasChanges} />
+            <ReloadRequiredCard required={changes.hasChanges} enabledPlugins={enabledPlugins} resetCheckAndDo={resetCheckAndDo} />
 
             <div className={cl("stats-container")}>
                 <StockPluginsCard
@@ -657,9 +669,9 @@ function PluginSettings() {
                 <UIElementsButton />
             </div>
 
-            <HeadingTertiary className={classes(Margins.top20, Margins.bottom8)}>
+            <Heading tag="h4" className={classes(Margins.top20, Margins.bottom8)}>
                 Filters
-            </HeadingTertiary>
+            </Heading>
 
             <ErrorBoundary noop>
                 <TextInput
@@ -754,7 +766,7 @@ function PluginSettings() {
                 </div>
             </ErrorBoundary>
 
-            {tagsOpen && (
+{tagsOpen && (
                 <div className={cl("tag-filter-panel")}>
                     <div className={cl("tag-filter-grid")}>
                         {PluginTags.map(tag => {
@@ -802,9 +814,9 @@ function PluginSettings() {
             )}
 
             <div className={cl("section-header")}>
-                <HeadingTertiary className={classes(cl("section-heading"))}>
+                <Heading tag="h4" className={classes(cl("section-heading"))}>
                     Plugins <span className={cl("match-count")}>({filteredPlugins.length})</span>
-                </HeadingTertiary>
+                </Heading>
                 <div className={cl("header-actions")}>
                     <Button
                         variant="secondary"
@@ -846,9 +858,9 @@ function PluginSettings() {
 
             <Divider className={Margins.top20} />
 
-            <HeadingTertiary className={classes(Margins.top20, Margins.bottom8)}>
+            <Heading tag="h4" className={classes(Margins.top20, Margins.bottom8)}>
                 Required Plugins
-            </HeadingTertiary>
+            </Heading>
 
             <div className={cl("grid")}>
                 {requiredPlugins.length
