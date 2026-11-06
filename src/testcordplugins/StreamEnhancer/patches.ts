@@ -8,6 +8,15 @@ import type { Patch } from "@utils/types";
 
 export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
     {
+        // Web build: the Share Screen button streams at once. Open the share picker first.
+        find: "getMediaEngine().getDesktopSource(",
+        predicate: () => !IS_DISCORD_DESKTOP,
+        replacement: {
+            match: /(\(0,\i\.\i\)\(\{preset:\i\.\i\.PRESET_CUSTOM,resolution:)(\i)\.height,frameRate:(\i\.\i\.FPS_30),soundshareEnabled:!0\}\),(\i\.\i\.getMediaEngine\(\)\.getDesktopSource)\(\2,!0\)(\.then\(\i=>\{\(0,\i\.\i\)\([^}]*\}\)\}\))/,
+            replace: "$self.openWebGoLive((mcSize,mcSound,mcFps)=>{$1mcSize.height,frameRate:mcFps,soundshareEnabled:mcSound}),$4(mcSize,mcSound)$5})"
+        }
+    },
+    {
         find: "ConnectionEventFramerateReducer",
         replacement: [
             {
@@ -36,13 +45,13 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
     {
         find: "getVideoQuality(e){let t=this.ladder.getResolution(e)",
         replacement: {
-            match: /return new a\(\{encode:\{\.\.\.t,framerate:\i\},capture:\{width:this\.options\.videoCapture\.width,height:this\.options\.videoCapture\.height,framerate:this\.options\.videoCapture\.framerate\}/,
-            replace: "return new a({encode:{...t,framerate:$self.getConfiguredStreamFps()},capture:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps()}",
+            match: /return new (\i)\(\{encode:\{\.\.\.t,framerate:\i\},capture:\{width:this\.options\.videoCapture\.width,height:this\.options\.videoCapture\.height,framerate:this\.options\.videoCapture\.framerate\}/,
+            replace: "return new $1({encode:{...t,framerate:$self.getConfiguredStreamFps()},capture:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps()}",
             noWarn: true
         }
     },
     {
-        find: "getDefaultGoliveQuality(){return new a({",
+        find: "getDefaultGoliveQuality(){",
         replacement: [
             {
                 match: /capture:\{width:1280,height:720,framerate:\i\.\i\}/,
@@ -55,13 +64,6 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
                 noWarn: true
             }
         ]
-    },
-    {
-        find: "canUseQuestOrbMultiplier:g",
-        replacement: {
-            match: /canUseQuestOrbMultiplier:\i/,
-            replace: "canUseQuestOrbMultiplier:!0"
-        }
     },
     {
         find: "\"canStreamWithSettings\"",
@@ -104,20 +106,6 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         replacement: {
             match: /(\i)\.width=512,\1\.height=288/,
             replace: "$1.width=$self.getPreviewUploadWidth(),$1.height=$self.getPreviewUploadHeight()"
-        }
-    },
-    {
-        find: "go-live-modal",
-        replacement: {
-            match: /onBeforeShowModal:(\i),onOneClickGoLive:(\i)/,
-            replace: "onBeforeShowModal:$1,onOneClickGoLive:$2,onContextMenu:e=>$self.openGoLiveButtonContextMenu(e,null)"
-        }
-    },
-    {
-        find: "r.t.fjBNo1):r.intl.string(r.t.uQn9B8)",
-        replacement: {
-            match: /onMouseLeave:(\i=>\{.{0,80}\}),\.\.\.(\i)\}/,
-            replace: "onMouseLeave:$1,onContextMenu:e=>$self.openGoLiveButtonContextMenu(e,null),...$2}"
         }
     },
     {
@@ -186,122 +174,10 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: "mediaEngineConnectionId=`WebRTC-",
-        replacement: {
-            match: /voiceBitrate=\i\.\i;/,
-            replace: "voiceBitrate=$self.getConfiguredMicBitrate();"
-        }
-    },
-    {
-        find: "UnifiedConnection(",
-        replacement: {
-            match: /setBitRate\((\i)\)\{/,
-            replace: "setBitRate($1){$1=$self.getConfiguredMicBitrate();"
-        }
-    },
-    {
-        find: "this.conn.setTransportOptions(this.getCodecOptions(",
-        replacement: {
-            match: /setVoiceBitRate\((\i)\)\{/,
-            replace: "setVoiceBitRate($1){$1=$self.getConfiguredMicBitrate();"
-        }
-    },
-    {
-        find: "this.conn.setTransportOptions(this.getCodecOptions(",
-        replacement: {
-            match: /(\i)===(\i)\.(\i)\.STREAM&&\((\i)\.channels=2\)/,
-            replace: "$self.applyMicCodecPreference($4,this.codecs,$1,$2.$3)"
-        }
-    },
-    {
-        find: "fmtp.push({config:",
-        replacement: {
-            match: /config:`minptime=10;useinbandfec=1;usedtx=\$\{\i\?"0":"1"\}`/,
-            replace: "config:$self.getMicOpusFmtpConfig()"
-        }
-    },
-    {
         find: "setDesktopEncodingOptions(",
         replacement: {
             match: /setDesktopEncodingOptions\((\i),(\i),(\i)\)\{/,
             replace: "setDesktopEncodingOptions($1,$2,$3){if(this.destroyed)return;$1=$self.getConfiguredStreamWidth($1);$2=$self.getConfiguredStreamHeight($2);$3=$self.getConfiguredStreamFps($3);"
-        }
-    },
-    {
-        find: "automaticGainControlConfig:this.automaticGainControl",
-        replacement: [
-            {
-                match: /builtInEchoCancellation:!0/,
-                replace: "builtInEchoCancellation:$self.getMicBuiltInEchoCancellationEnabled()"
-            },
-            {
-                match: /echoCancellation:this\.echoCancellation/,
-                replace: "echoCancellation:$self.getMicEchoCancellationEnabled()"
-            },
-            {
-                match: /noiseSuppression:this\.noiseSuppression/,
-                replace: "noiseSuppression:$self.getMicNoiseSuppressionEnabled()"
-            },
-            {
-                match: /automaticGainControl:this\.automaticGainControl\.enabled/,
-                replace: "automaticGainControl:$self.getMicAutoGainControlEnabled()"
-            },
-            {
-                match: /automaticGainControlConfig:this\.automaticGainControl/,
-                replace: "automaticGainControlConfig:$self.getMicTransportAutomaticGainControlConfig(this.automaticGainControl)"
-            },
-            {
-                match: /noiseCancellation:this\.noiseCancellation/,
-                replace: "noiseCancellation:$self.getMicNativeNoiseCancellationEnabled()"
-            },
-            {
-                match: /noiseCancellationDuringProcessing:this\.noiseCancellationDuringProcessing/,
-                replace: "noiseCancellationDuringProcessing:$self.getMicNativeNoiseCancellationEnabled()"
-            },
-        ]
-    },
-    {
-        find: "prioritySpeakerDucking",
-        replacement: [
-            {
-                match: /fec:!0/,
-                replace: "fec:$self.getMicFecEnabled()"
-            },
-            {
-                match: /packetLossRate:\.3/,
-                replace: "packetLossRate:$self.getMicPacketLossRate()"
-            },
-            {
-                match: /encodingVoiceBitRate:this\.voiceBitrate/,
-                replace: "encodingVoiceBitRate:$self.getConfiguredMicBitrate()"
-            },
-            {
-                match: /callBitRate:\i\.\i/,
-                replace: "callBitRate:$self.getConfiguredMicBitrate()"
-            },
-            {
-                match: /callMinBitRate:\i\.\i/,
-                replace: "callMinBitRate:$self.getConfiguredMicBitrate()"
-            },
-            {
-                match: /callMaxBitRate:\i\.\i/,
-                replace: "callMaxBitRate:$self.getConfiguredMicBitrate()"
-            }
-        ]
-    },
-    {
-        find: "noiseCancellationSupported:I,noiseCancellationEnableStats:D,vadDuringPreProcess:T",
-        replacement: {
-            match: /vadDuringPreProcess:T/,
-            replace: "$&",
-            noWarn: true
-        }
-    },
-    {
-        find: "this.vadUseKrisp=",
-        replacement: {
-            match: /this\.vadThreshold=(\i)\.vadThreshold.{0,120}this\.vadTrailing=\1\.vadTrailing/,
-            replace: "this.vadThreshold=$1.vadThreshold,this.vadAutoThreshold=$1.vadAutoThreshold,this.vadUseKrisp=$self.getMicNativeKrispEnabled(),this.vadLeading=$1.vadLeading,this.vadTrailing=$1.vadTrailing"
         }
     },
     {
@@ -319,17 +195,18 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: "AUDIO_VOLUME_CHANGE",
+        find: "case\"video\":(",
         replacement: {
-            match: /\{inputVolume:(\i)\((\i)\)\}\),(\i)\.setInputVolume\(\2\)/,
-            replace: "{inputVolume:$1($2,$self.getMaxMicInputVolume())}),$3.setInputVolume($2)"
+            match: /\((\i)\?\[(\i)\.UK\.H265,\2\.UK\.H264,\2\.UK\.VP8,\2\.UK\.VP9\]:\[\2\.UK\.H264,\2\.UK\.VP8,\2\.UK\.VP9\]\)\.forEach/,
+            replace: "$self.getPreferredVideoCodecOrder($2.UK,$1).forEach"
         }
     },
     {
-        find: "case\"video\":(t?[P.UK.H265",
+        // Chromium skips NVIDIA hardware H.264 for constrained baseline, so cameras and streams encoded in software.
+        find: "profile-level-id=42e01f",
         replacement: {
-            match: /\(\i\?\[(\i)\.UK\.H265,\1\.UK\.H264,\1\.UK\.VP8,\1\.UK\.VP9\]:\[\1\.UK\.H264,\1\.UK\.VP8,\1\.UK\.VP9\]\)\.forEach/,
-            replace: "$self.getPreferredVideoCodecOrder($1.UK,t).forEach"
+            match: "profile-level-id=42e01f",
+            replace: "profile-level-id=42001f"
         }
     },
     {
@@ -337,13 +214,6 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         replacement: {
             match: /setCodecs\((\i),(\i),(\i)\)\{/,
             replace: "setCodecs($1,$2,$3){$2=$self.getPreferredVideoCodecName($2,null!=$3);"
-        }
-    },
-    {
-        find: "videoCapture.width",
-        replacement: {
-            match: /width:this\.options\.videoCapture\.width,height:this\.options\.videoCapture\.height,framerate:this\.options\.videoCapture\.framerate/,
-            replace: "capture:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps()}"
         }
     },
     {
@@ -432,7 +302,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: "function T(e){return null==e.maxResolution",
+        find: "null==e.maxResolution||null==e.maxFrameRate?null:",
         replacement: {
             match: /maxFrameRate:(\i)\.maxFrameRate,maxResolution:(\i)\.maxResolution/,
             replace: "maxFrameRate:$self.coerceParticipantFrameRate($1.maxFrameRate),maxResolution:$self.coerceParticipantResolution($2.maxResolution)"
@@ -454,13 +324,6 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: "m.intl.string(m.t.XjXqzh):m.intl.formatToPlainString(m.t.TEOC0I",
-        replacement: {
-            match: /resolution:e\.height/,
-            replace: "resolution:$self.getDisplayResolutionForLabel(e)"
-        }
-    },
-    {
         find: "handleFullScreenChange",
         replacement: {
             // Discord now emits a tracking call inside the fullscreen button's onClick
@@ -475,7 +338,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: "showParticipants:S=!0,width:R,height:L,idle:O,mode:P,popoutType:M,awaitingRemoteSessionInfo:w,callContainerDimensions:U}=e;l.useEffect",
+        find: /showParticipants:\i=!0,width:\i,height:\i,idle:\i,mode:\i,popoutType:\i,awaitingRemoteSessionInfo:\i,callContainerDimensions:\i\}=e;/,
         replacement: {
             match: /showParticipants:(\i)=!0,width:(\i),height:(\i),idle:(\i),mode:(\i),popoutType:(\i),awaitingRemoteSessionInfo:(\i),callContainerDimensions:(\i)\}=e;/,
             replace: "showParticipants:$1=!0,width:$2,height:$3,idle:$4,mode:$5,popoutType:$6,awaitingRemoteSessionInfo:$7,callContainerDimensions:$8}=e;globalThis.vcShowParticipants=$self.useShowStreamParticipants($1);"
@@ -520,7 +383,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "#{intl::YCvOsO::raw}",
         replacement: [
             {
-                match: /let \i,\i,\i,\{participant:(\i).{0,220}?width:(\i).{0,190}?fit:(\i)=.{0,140}?controlsBottom:\i\}=e/,
+                match: /let (?:\i,)+\{participant:(\i).{0,220}?width:(\i).{0,190}?fit:(\i)=.{0,140}?controlsBottom:\i\}=e/,
                 replace: "$&,vcRenderedWidth=$self.useRenderedWidthFromProps({participant:$1},$2),vcState=$self.useRenderedStreamVideoState($1.id,$3)"
             },
             {
@@ -550,7 +413,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "REMOTE_VIDEO,paused:",
         replacement: [
             {
-                match: /function \i\(\i\)\{let\{participant:(\i),channel:\i,inCall:\i,width:\i,selected:\i,popoutType:\i,fit:(\i),onVideoResize:\i,blocked:\i,ignored:\i,noVideoRender:\i=!1.{0,120}\}=\i,/,
+                match: /function(?: \i)?\(\i\)\{let\{participant:(\i),channel:\i,inCall:\i,width:\i,selected:\i,popoutType:\i,fit:(\i),onVideoResize:\i,blocked:\i,ignored:\i,noVideoRender:\i=!1.{0,120}\}=\i,/,
                 replace: "$&vcState=$self.useRenderedStreamVideoState($1?.id,$2),"
             },
             {
@@ -589,7 +452,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         ]
     },
     {
-        find: "showParticipants:M=!0,className:w,width:U,height:D,layout:V,idle:k}=e,G=m.Ay",
+        find: /showParticipants:\i=!0,className:\i,width:\i,height:\i,layout:\i,idle:\i\}=e,\i=\i\.\i\.getVideoComponent\(\)/,
         replacement: [
             {
                 match: /showParticipants:(\i)=!0,className:(\i),width:(\i),height:(\i),layout:(\i),idle:(\i)\}=e,/,
@@ -604,7 +467,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
                 replace: "className:$self.getActionRowClassName($1()($2)),style:{bottom:$3.value},children:"
             },
             {
-                match: /className:(\i)\.Vx,style:\{([^{}]{0,180}?)\}(?=,children:\(0,\i\.jsx\)\(\i\.Ay)/,
+                match: /className:(\i)\.Vx,style:\{([^{}]{0,180}?)\}(?=,children:\(0,\i\.jsx\)\(\i\.\i,\{channel:)/,
                 replace: "className:$self.getParticipantsWrapperClassName($1.Vx),style:$self.getParticipantsWrapperStyle({$2})"
             }
         ]
@@ -647,6 +510,41 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         replacement: {
             match: /\((\i)\|\|(\i)\)&&\(0,(\i)\.jsx\)\((\i)\.(\i),/,
             replace: "e.showPreview!==!1&&($1||$2)&&(0,$3.jsx)($4.$5,"
+        }
+    },
+    // No mirrored camera (from EquiTweaks), checked at render time so the switch in Video Settings applies without a restart.
+    // Your own camera while the call is focused.
+    {
+        find: ".STATUS_WARNING_BACKGROUND})})",
+        replacement: {
+            match: /mirror:(\i)/,
+            replace: "mirror:$self.cameraMirror($1)"
+        }
+    },
+    // The camera popout while the call is not focused.
+    {
+        find: "this.handleReady})",
+        all: true,
+        replacement: {
+            match: /(\[\i\.\i\]:)(\i)/,
+            replace: "$1$self.cameraMirror($2)"
+        }
+    },
+    // The Preview Camera and Change Video Background popup.
+    {
+        find: ".PREVIEW_CAMERA_MODAL,",
+        replacement: {
+            match: /className:\i.\i,(?=children:\()/,
+            replace: "$&style:$self.cameraPreviewStyle(),"
+        }
+    },
+    // Discord pauses your own stream preview whenever the window loses focus and shows "paused this preview
+    // to save your resources", which reads as the share stalling. Keep the preview running.
+    {
+        find: "get pauseSelfStreamPreviewWhenUnfocused(){",
+        replacement: {
+            match: /(get pauseSelfStreamPreviewWhenUnfocused\(\)\{)return [^}]+/,
+            replace: "$1return!1"
         }
     },
 ];

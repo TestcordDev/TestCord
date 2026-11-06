@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { plugins } from "@api/PluginManager";
+import { addGlobalContextMenuPatch, removeGlobalContextMenuPatch } from "@api/ContextMenu";
+import { SettingsStore } from "@api/Settings";
 import { UserAreaButton, type UserAreaRenderProps } from "@api/UserArea";
 import { ScreenshareIcon } from "@components/Icons";
-import { openPluginModal } from "@components/settings";
 import { EquicordDevs, TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
@@ -18,33 +18,28 @@ import {
     renderGoLiveStreamEnhancePanel,
     syncGoLiveModalState,
 } from "./components/GoLiveSettingsModal";
+import { openSharePicker } from "./components/SharePicker";
+import { openStreamSettings } from "./components/StreamSettings";
 import { ViewerControls } from "./components/ViewerControls";
-import { streamContextPatch, userContextPatch } from "./contextMenus";
+import { mediaButtonMenuPatch, streamContextPatch, userContextPatch } from "./contextMenus";
 import { requestLocalPreview, setLocalPreviewChangeListener } from "./customPreviewImage";
-import {
-    installMicrophoneInterceptor,
-    prepareMicrophoneConstraints,
-    releaseMicrophoneStream,
-    uninstallMicrophoneInterceptor,
-    wrapMicrophoneStream
-} from "./microphone";
 import { streamEnhancerPatches } from "./patches";
 import { startPreviewSender, stopPreviewSender } from "./previewSender";
 import { getPreviewRefreshIntervalMs, getPreviewThumbnailDataUrl, refreshCustomPreview, shouldSpoofStreamPanelPreview, stopCustomPreviewLoader, streamEnhancerRuntime, streamEnhancerSettings } from "./settings";
+import { installShareCapture, uninstallShareCapture } from "./shareCapture";
 import * as streamState from "./state";
 import managedStyle from "./styles.css?managed";
 import type { StreamParticipant } from "./types";
-import { installOutgoingVideoFilterInterceptor, uninstallOutgoingVideoFilterInterceptor } from "./videoFilters";
 
 export function StreamEnhancerButton({ iconForeground, hideTooltips, nameplate }: UserAreaRenderProps) {
     const { showPanelButton } = streamEnhancerSettings.use(["showPanelButton"]);
     if (!showPanelButton) return null;
     return <UserAreaButton
         icon={<ScreenshareIcon className={iconForeground} />}
-        tooltipText={hideTooltips ? undefined : "Stream Enhancer"}
-        aria-label="Stream Enhancer"
+        tooltipText={hideTooltips ? undefined : "Stream Settings"}
+        aria-label="Stream Settings"
         plated={nameplate != null}
-        onClick={() => openPluginModal(plugins.StreamEnhancer)}
+        onClick={openStreamSettings}
     />;
 }
 
@@ -63,8 +58,15 @@ const streamEnhancer = definePlugin({
     },
     patches: streamEnhancerPatches,
     start() {
-        installMicrophoneInterceptor();
-        installOutgoingVideoFilterInterceptor();
+        // No mirrored camera moved here from EquiTweaks; carry the old choice over once.
+        const equiTweaks = SettingsStore.plain.plugins.EquiTweaks;
+        if (equiTweaks && Object.hasOwn(equiTweaks, "noMirroredCamera")) {
+            if (equiTweaks.noMirroredCamera) streamEnhancerSettings.store.noMirroredCamera = true;
+            delete equiTweaks.noMirroredCamera;
+            SettingsStore.markAsChanged();
+        }
+        installShareCapture();
+        addGlobalContextMenuPatch(mediaButtonMenuPatch);
         setLocalPreviewChangeListener(refreshCustomPreview);
         requestLocalPreview();
         startPreviewSender({
@@ -75,17 +77,24 @@ const streamEnhancer = definePlugin({
         streamState.startAutoWatch();
     },
     stop() {
-        uninstallOutgoingVideoFilterInterceptor();
-        uninstallMicrophoneInterceptor();
+        uninstallShareCapture();
+        removeGlobalContextMenuPatch(mediaButtonMenuPatch);
         stopCustomPreviewLoader();
         stopPreviewSender();
         streamState.stopStreamEnhancerState();
+    },
+    cameraMirror<T>(mirror: T) {
+        return streamEnhancerSettings.store.noMirroredCamera ? false : mirror;
+    },
+    cameraPreviewStyle() {
+        return streamEnhancerSettings.store.noMirroredCamera ? { transform: "scaleX(1)" } : undefined;
     },
     isMediaParticipant: streamState.isMediaParticipant,
     isStreamParticipant: streamState.isStreamParticipant,
     getGoLiveStreamEnhanceSourceOption,
     getGoLiveStreamEnhanceSourceType,
     openGoLiveButtonContextMenu,
+    openWebGoLive: openSharePicker,
     renderGoLiveStreamEnhancePanel,
     syncGoLiveModalState,
     renderViewerControls(participant: StreamParticipant, className?: string) {
@@ -129,9 +138,6 @@ const streamEnhancer = definePlugin({
     useRenderedStreamScaleVersion: streamState.useRenderedStreamScaleVersion,
     useRenderedStreamWidth: streamState.useRenderedStreamWidth,
     useRenderedWidthFromProps: streamState.useRenderedWidthFromProps,
-    prepareMicrophoneConstraints,
-    wrapMicrophoneStream,
-    releaseMicrophoneStream,
     ...streamEnhancerRuntime
 });
 
