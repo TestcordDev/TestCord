@@ -297,7 +297,7 @@ export default definePlugin({
             find: "openPrivateChannel=()=>{let{user:e}=this.props",
             predicate: () => settings.store.showFriendsSection,
             replacement: {
-                match: /subText:(\(\(0,(\i)\.jsx\)\((\i),\{[^}]*?user:(\i)[^}]*?\}\))(?=,hovered:\i)/,
+                match: /subText:(\(?0,(\i)\.jsx\)\((\i),\{[^}]*?user:(\i)[^}]*?\}\))(?=,hovered:\i)/,
                 replace: 'subText:(window.__typingUsers?.has($4.id)?(0,$2.jsx)("div",{children:"Typing in "+window.__typingUsers.get($4.id)}):$1)'
             }
         },

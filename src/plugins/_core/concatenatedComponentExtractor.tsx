@@ -35,8 +35,8 @@ export default definePlugin({
             find: "UserProfileModalV2EditingPanel",
             replacement: [
                 {
-                    match: /useIsUserProfileModalV2PremiumTryItOut/,
-                    replace: "$self.setNewCustomizationSection($1);$&"
+                    match: /(?=function (\i)\(\i\)\{let\{[^}]{0,80}?showNitroIcon)/,
+                    replace: "$self.setNewCustomizationSection($1);"
                 }
             ]
         },

@@ -101,7 +101,7 @@ export const activityBannerPatches = [
         find: "isForceShowSharingPopout",
         replacement: [
             {
-                match: /children:\[null!=(\i)\?\(0,(\i)\.jsx\)\((\i),{name:\1,applicationId:(\i)\?\.id}\):null,\(0,\2\.jsx\)\((\i),({isCurrentlyRunningGame:(\i),(?:gamePid:\i\?\.pid,)?onClickNotSharing:(\i)})\)]/,
+                match: /children:\[null!=(\i)\?\(0,(\i)\.jsx\)\((\i),{name:\1,applicationId:(\i)\?\.id}\):null,\(0,\2\.jsx\)\((\i),({isCurrentlyRunningGame:(\i),(?:gamePid:\i\?\.pid,)?onClickNotSharing:(\i),isSharingPopoutOpen:\i})\)]/,
                 replace: "children:$self.renderActivityInfo({name:$1,application:$4,isCurrentlyRunningGame:$7,onClickNotSharing:$8,TitleComponent:$3,defaultTitle:null!=$1?(0,$2.jsx)($3,{name:$1,applicationId:$4?.id}):null,defaultStatus:(0,$2.jsx)($5,$6)})"
             },
             {
@@ -117,8 +117,8 @@ export const activityBannerPatches = [
                 replace: "($self.saveRenderer($2),$1)?($self.markRenderedInEI(),$2($3,$4,{isGameRunning:!0}))"
             },
             {
-                match: /children:\[(\i),\(0,(\i)\.jsx\)\((\i),{stream:(\i),canGoLive:(\i),(?:canGoLiveActivity:\i,)?guildId:(\i),isStreaming:(\i),channel:(\i),canStream:(\i),runningGame:(\i),activity:(\i),application:(\i),/,
-                replace: "children:[$1,($7&&null!=$10?$self.renderStreamingGame($12,$10):null),(0,$2.jsx)($3,{stream:$4,canGoLive:$5,guildId:$6,isStreaming:$7,channel:$8,canStream:$9,runningGame:$10,activity:$11,application:$12,"
+                match: /children:\[(\i),\(0,(\i)\.jsx\)\((\i),{stream:(\i),canGoLive:(\i),(?:canGoLiveActivity:\i,)?isStreaming:(\i),channel:(\i),canStream:(\i),runningGame:(\i),activity:(\i),application:(\i),/,
+                replace: "children:[$1,($6&&null!=$9?$self.renderStreamingGame($11,$9):null),(0,$2.jsx)($3,{stream:$4,canGoLive:$5,isStreaming:$6,channel:$7,canStream:$8,runningGame:$9,activity:$10,application:$11,"
             }
         ]
     }

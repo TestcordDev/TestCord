@@ -79,8 +79,8 @@ export default definePlugin({
         {
             find: "Ce2iXp",
             replacement: {
-                match: /className:g\.nM/,
-                replace: ",$self.MemberDetails(arguments[0])"
+                match: /children:\i[}][)][}][)]/,
+                replace: "$&,$self.MemberDetails(arguments[0])"
             }
         }
     ],

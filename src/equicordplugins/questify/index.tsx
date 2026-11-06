@@ -217,8 +217,8 @@ export default definePlugin({
             predicate: () => getQuestifySettings().disableQuestsEverything || getQuestifySettings().disableRelocationNotices,
             replacement: [
                 {
-match: /GlobalDiscoveryTab\./g,
-                    replace: '$&'
+                    match: /(\(\i!==\i\.\i\.QUESTS)\|\|!\i\)/,
+                    replace: "$1)"
                 }
             ]
         },

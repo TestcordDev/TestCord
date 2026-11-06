@@ -25,8 +25,8 @@ export default definePlugin({
         {
             find: "MODAL_V2,onClose:",
             replacement: {
-                match: /MODAL_V2,onClose:/,
-                replace: "$1,Vencord.Api.ProfileSections.renderProfileSections({userId:$2,isSideBar:false})"
+                match: /(user:(\i+),displayProfile:\i+,nickname:\i+.*?MODAL_V2,onClose:.*?editingMode:\i+\}\))/,
+                replace: "$1,Vencord.Api.ProfileSections.renderProfileSections({userId:$2.id,isSideBar:false})"
             }
         }
     ]
