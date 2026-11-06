@@ -8,7 +8,7 @@ import { Button } from "@components/Button";
 import { Heading } from "@components/Heading";
 import { SettingsTab, wrapTab } from "@components/settings";
 import { TooltipContainer } from "@components/TooltipContainer";
-import { iconsModule } from "@equicordplugins/_core/concatenatedModules";
+import { iconsModule, subscribeIcons } from "@equicordplugins/_core/concatenatedModules";
 import { debounce } from "@shared/debounce";
 import { Margins } from "@utils/margins";
 import { classes } from "@utils/misc";
@@ -66,8 +66,13 @@ function IconsTab() {
     const [searchInput, setSearchInput] = useState("");
     const [search, setSearch] = useState("");
     const [searchByFunction, setSearchByFunction] = useState(false);
+    // iconsModule arrives asynchronously; re-render once it lands so the grid fills in.
+    const [, bump] = useState(0);
+    useEffect(() => subscribeIcons(() => bump(v => v + 1)), []);
 
-    const icons = useMemo(() => getIcons(), []);
+    // Not memoized: getIcons() returns the cached object once populated, and the
+    // subscribe above guarantees a re-render when it arrives.
+    const icons = getIcons();
 
     const debouncedSetSearch = useMemo(
         () => debounce((query: string) => setSearch(query), 150),

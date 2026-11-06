@@ -7,8 +7,17 @@
 import { IconsDef } from "@equicordplugins/iconViewer/types";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
+import { findModuleId, wreq } from "@webpack";
 
 export let iconsModule: IconsDef;
+
+const listeners = new Set<() => void>();
+
+/** Subscribe to icon-module availability so the settings tab can re-render once the async load lands. */
+export function subscribeIcons(listener: () => void) {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+}
 
 export default definePlugin({
     id: "ConcatenatedModules",
@@ -17,16 +26,26 @@ export default definePlugin({
     authors: [Devs.thororen],
     required: true,
 
-    patches: [
-        {
-            find: "AngleBracketsIcon",
-            replacement: {
-                match: /var [\s\S]*?f=(n\(387758\))[\s\S]*?;/,
-                replace: "$self.iconsModule($1);$&"
-            }
-        }
-    ],
-    iconsModule(value: IconsDef) {
+    // Nothing to patch: find the icon context module (the one whose webpack
+    // map keys are "./<Name>.web.tsx") and load every icon through it on startup.
+    start() {
+        let id: string | null = null;
+        try {
+            id = findModuleId('.web.tsx":');
+        } catch { /* anchor moved; leave icons empty rather than crash */ }
+        if (id == null) return;
+        void this.loadIcons(wreq(Number(id)));
+    },
+    async loadIcons(load: ((path: string) => Promise<IconsDef>) & { keys(): string[]; }) {
+        const icons = await Promise.all(load.keys().map(load));
+        this.setIconsModule(Object.assign({}, ...icons));
+    },
+    setIconsModule(value: IconsDef) {
         iconsModule = value;
+
+        // incase you dont want to use iconviewer you can do
+        // Vencord.Plugins.plugins.ConcatenatedModules.iconsModule instead for icons and viewing paths
+        this.iconsModule = value;
+        for (const listener of listeners) listener();
     },
 });
