@@ -134,65 +134,30 @@ function SharePicker({ modalProps, onStart }: { modalProps: RenderModalProps; on
     return (
         <Modal
             title={
-                <>
-                    <Flex gap={12} alignItems="center" style={{ width: "100%", paddingRight: "36px" }}>
-                        <div style={{
-                            display: "flex", alignItems: "center", justifyContent: "center",
-                            width: "40px", height: "40px", borderRadius: "12px",
-                            background: "linear-gradient(160deg, color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 100%, white 12%), var(--brand-experiment, var(--background-brand)))",
-                            color: "white",
-                            flexShrink: 0,
-                        }}>
-                            <SharePickerModalIcon />
-                        </div>
-                        <div style={{ flex: 1 }}>
-                            <BaseText size="lg" weight="semibold" color="text-strong" tag="h1">
-                                Screen Share
-                            </BaseText>
-                            <Paragraph style={{ color: "var(--text-muted)", fontSize: "13px", marginTop: "2px" }}>
-                                Choose an application window, entire screen, or capture device to start streaming.
-                            </Paragraph>
-                        </div>
-                    </Flex>
-
-                    <Flex
-                        gap={4}
-                        role="tablist"
-                        aria-label="What to share"
-                        onKeyDown={onTabKey}
-                        style={{ marginTop: "24px", borderBottom: "1px solid var(--background-modifier-accent, var(--border-muted))", width: "100%" }}
-                    >
-                        {pickerTabs.map((t, i) => {
-                            const Icon = PICKER_TAB_ICONS[t.value];
-                            const active = tab === t.value;
-                            return (
-                                <div
-                                    key={t.value}
-                                    ref={el => { tabRefs.current[i] = el; }}
-                                    id={tabId(t.value)}
-                                    role="tab"
-                                    aria-selected={active}
-                                    aria-controls={cl("panel")}
-                                    tabIndex={active ? 0 : -1}
-                                    onClick={() => choose(i)}
-                                    className={`vc-pl-subtab vc-se-subtab ${active ? "active" : ""}`}
-                                >
-                                    <span style={{ display: "flex", color: active ? "var(--brand-experiment, var(--background-brand))" : "var(--text-muted)", transition: "color 0.15s ease" }}>
-                                        <Icon />
-                                    </span>
-                                    <BaseText size="md" weight={active ? "semibold" : "medium"} color={active ? "text-strong" : "text-muted"}>
-                                        {t.label}
-                                    </BaseText>
-                                </div>
-                            );
-                        })}
-                    </Flex>
-                </>
+                <Flex gap={12} alignItems="center" style={{ width: "100%" }}>
+                    <div style={{
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                        width: "40px", height: "40px", borderRadius: "12px",
+                        background: "linear-gradient(160deg, color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 100%, white 12%), var(--brand-experiment, var(--background-brand)))",
+                        color: "white",
+                        flexShrink: 0,
+                    }}>
+                        <SharePickerModalIcon />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                        <BaseText size="lg" weight="semibold" color="text-strong" tag="h1">
+                            Screen Share
+                        </BaseText>
+                        <Paragraph style={{ color: "var(--text-muted)", fontSize: "13px", marginTop: "2px" }}>
+                            Choose an application window, entire screen, or capture device to start streaming.
+                        </Paragraph>
+                    </div>
+                </Flex>
             }
             actionBarInput={
                 <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
                     <Flex alignItems="center" gap={12}>
-                        <button className={cl("summary")} aria-label={`Stream settings: ${summary}`} onClick={openStreamSettings}>
+                        <button type="button" className={cl("summary")} aria-label={`Stream settings: ${summary}`} onClick={openStreamSettings}>
                             <GearIcon />
                             <span>{summary}</span>
                             {!opts.mute && opts.audio !== "default" && <span className={cl("note")}>{"\u00b7"} {audioName}</span>}
@@ -223,35 +188,70 @@ function SharePicker({ modalProps, onStart }: { modalProps: RenderModalProps; on
             {...modalProps}
             size="xl"
         >
-            <div
-                id={cl("panel")}
-                role="tabpanel"
-                aria-labelledby={tabId(tab)}
-                className="deracul-scrollbar"
-                style={{ height: `${MODAL_BODY_HEIGHT}px`, overflowY: "auto", paddingRight: "4px" }}
-            >
-                <div className={cl("grid")}>
-                    {sources == null && tab !== "devices" && <div className={cl("empty")}>Loading\u2026</div>}
-                    {(sources != null || tab === "devices") && !tiles.length && (
-                        <div className={cl("empty")}>
-                            {tab === "devices" ? "No cameras or capture devices found." : "Nothing to share here."}
-                        </div>
-                    )}
-                    {tiles.map(t => (
-                        <button
-                            key={t.id}
-                            className={cl("tile", picked === t.id && "tile-on")}
-                            onClick={() => shareInstant ? go(t.id) : setPicked(t.id)}
-                        >
-                            <div className={cl("thumb")}>
-                                {t.thumb ? <img src={t.thumb} alt="" /> : <span className={cl("cam")}>{"\ud83c\udfa5"}</span>}
+            <div className="vc-se-modal-root">
+                <div
+                    role="tablist"
+                    aria-label="What to share"
+                    onKeyDown={onTabKey}
+                    className="vc-se-subtab-bar"
+                >
+                    {pickerTabs.map((t, i) => {
+                        const Icon = PICKER_TAB_ICONS[t.value];
+                        const active = tab === t.value;
+                        return (
+                            <div
+                                key={t.value}
+                                ref={el => { tabRefs.current[i] = el; }}
+                                id={tabId(t.value)}
+                                role="tab"
+                                aria-selected={active}
+                                aria-controls={cl("panel")}
+                                tabIndex={active ? 0 : -1}
+                                onClick={() => choose(i)}
+                                className={`vc-pl-subtab vc-se-subtab ${active ? "active" : ""}`}
+                            >
+                                <span style={{ display: "flex", color: active ? "var(--brand-experiment, var(--background-brand))" : "var(--text-muted)", transition: "color 0.15s ease" }}>
+                                    <Icon />
+                                </span>
+                                <BaseText size="md" weight="medium" color={active ? "text-strong" : "text-muted"}>
+                                    {t.label}
+                                </BaseText>
                             </div>
-                            <div className={cl("name")}>
-                                {t.icon && <img className={cl("icon")} src={t.icon} alt="" />}
-                                <span>{t.name}</span>
+                        );
+                    })}
+                </div>
+
+                <div
+                    id={cl("panel")}
+                    role="tabpanel"
+                    aria-labelledby={tabId(tab)}
+                    className="deracul-scrollbar"
+                    style={{ height: `${MODAL_BODY_HEIGHT}px`, overflowY: "auto", paddingRight: "4px" }}
+                >
+                    <div className={cl("grid")}>
+                        {sources == null && tab !== "devices" && <div className={cl("empty")}>{"Loading\u2026"}</div>}
+                        {(sources != null || tab === "devices") && !tiles.length && (
+                            <div className={cl("empty")}>
+                                {tab === "devices" ? "No cameras or capture devices found." : "Nothing to share here."}
                             </div>
-                        </button>
-                    ))}
+                        )}
+                        {tiles.map(t => (
+                            <button
+                                key={t.id}
+                                type="button"
+                                className={cl("tile", picked === t.id && "tile-on")}
+                                onClick={() => shareInstant ? go(t.id) : setPicked(t.id)}
+                            >
+                                <div className={cl("thumb")}>
+                                    {t.thumb ? <img src={t.thumb} alt="" /> : <span className={cl("cam")}>{"\ud83c\udfa5"}</span>}
+                                </div>
+                                <div className={cl("name")}>
+                                    {t.icon && <img className={cl("icon")} src={t.icon} alt="" />}
+                                    <span>{t.name}</span>
+                                </div>
+                            </button>
+                        ))}
+                    </div>
                 </div>
             </div>
         </Modal>

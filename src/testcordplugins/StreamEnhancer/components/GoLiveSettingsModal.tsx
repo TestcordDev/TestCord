@@ -14,12 +14,13 @@ import { Paragraph } from "@components/Paragraph";
 import { classNameFactory } from "@utils/css";
 import type { SelectOption } from "@vencord/discord-types";
 import { findByCode, findByPropsLazy, findStoreLazy } from "@webpack";
-import { ContextMenuApi, Menu, Select, Slider, TextInput, Toasts, useEffect, useState, useStateFromStores } from "@webpack/common";
+import { ContextMenuApi, Menu, Select, Slider, TextInput, Toasts, useEffect, useRef, useState, useStateFromStores } from "@webpack/common";
 import type { MouseEvent } from "react";
 
 import {
     applyStreamPreset,
     defaultStreamEnhancerConfig,
+    getActiveStreamPreset,
     getDefaultGoLiveSourceTypeValue,
     getSupportedStreamCodec,
     isStreamCodecAvailable,
@@ -275,7 +276,13 @@ function SliderField({
     onChange: (value: number) => void;
     formatter?: (value: number) => string;
 }) {
-    const choices = sliderChoices([...markers, value], min, max);
+    const choices = sliderChoices([...markers], min, max);
+    const lastEmittedRef = useRef(value);
+    const revRef = useRef(0);
+    if (value !== lastEmittedRef.current) {
+        lastEmittedRef.current = value;
+        revRef.current += 1;
+    }
     const format = (position: number) => formatter?.(choiceAt(position, choices)) ?? String(choiceAt(position, choices));
     const displayValue = formatter?.(value) ?? String(value);
     return (
@@ -285,14 +292,18 @@ function SliderField({
                 <BaseText size="sm" weight="semibold" color="text-muted">{displayValue}</BaseText>
             </Flex>
             <Slider
-                key={`${label}-${value}`}
+                key={`${label}-${revRef.current}`}
                 minValue={0}
                 maxValue={choices.length - 1}
                 markers={choices.map((_, index) => index)}
                 initialValue={nearestChoice(value, choices)}
                 keyboardStep={1}
                 stickToMarkers={true}
-                onValueChange={next => onChange(choiceAt(next, choices))}
+                onValueChange={next => {
+                    const picked = choiceAt(next, choices);
+                    lastEmittedRef.current = picked;
+                    onChange(picked);
+                }}
                 onMarkerRender={next => <span className="vc-stream-enhancer-slider-marker">{showChoiceLabel(next, choices.length) ? format(next) : ""}</span>}
                 onValueRender={format}
             />
@@ -303,6 +314,7 @@ function SliderField({
 function GoLiveQuickPanel({ selectedAudioSourceId }: { selectedAudioSourceId?: string | null; }) {
     const { config } = streamEnhancerSettings.use(["config"]);
     const normalized = normalizeConfig(config);
+    const activePreset = getActiveStreamPreset(normalized);
     const [availableCodecs, setAvailableCodecs] = useState<Record<StreamCodec, boolean>>({
         auto: true,
         av1: false,
@@ -311,6 +323,8 @@ function GoLiveQuickPanel({ selectedAudioSourceId }: { selectedAudioSourceId?: s
     });
     const qosEnabled = useStateFromStores([mediaEngineStore], () => mediaEngineStore.getQoS?.() ?? false);
     const [audioSources, setAudioSources] = useState<GoLiveAudioSource[]>([]);
+    const [audioSourceId, setAudioSourceId] = useState<string | null>(selectedAudioSourceId ?? currentGoLiveAudioSourceId);
+    const [notifyFriends, setNotifyFriends] = useState<boolean>(currentGoLiveNotifyFriends);
     const [customPreviewUrl, setCustomPreviewUrl] = useState(normalized.customPreviewUrl);
     const [showAdvanced, setShowAdvanced] = useState(false);
     const selectedResolution = getResolutionValue(normalized);
@@ -333,6 +347,10 @@ function GoLiveQuickPanel({ selectedAudioSourceId }: { selectedAudioSourceId?: s
             syncCurrentGoLiveSource(updated);
         }
     };
+
+    useEffect(() => {
+        setAudioSourceId(selectedAudioSourceId ?? currentGoLiveAudioSourceId);
+    }, [selectedAudioSourceId]);
 
     useEffect(() => {
         void refreshAvailableVideoCodecs().then(() => {
@@ -411,6 +429,7 @@ function GoLiveQuickPanel({ selectedAudioSourceId }: { selectedAudioSourceId?: s
                                 {streamPresetButtons.map(([preset, label]) => (
                                     <QuickPillButton
                                         key={preset}
+                                        active={activePreset === preset}
                                         label={label}
                                         onClick={() => applyConfig(applyStreamPreset(normalized, preset))}
                                     />
@@ -465,15 +484,28 @@ function GoLiveQuickPanel({ selectedAudioSourceId }: { selectedAudioSourceId?: s
                             {audioSourceOptions.length > 0 ? (
                                 <Select
                                     options={audioSourceOptions}
-                                    isSelected={value => value === selectedAudioSourceId}
-                                    select={value => currentGoLiveDispatch?.({ type: "set_audio_source", audioSourceId: String(value) })}
+                                    isSelected={value => value === audioSourceId}
+                                    select={value => {
+                                        const id = String(value);
+                                        currentGoLiveAudioSourceId = id;
+                                        setAudioSourceId(id);
+                                        currentGoLiveDispatch?.({ type: "set_audio_source", audioSourceId: id });
+                                    }}
                                     serialize={value => value}
                                     closeOnSelect={true}
                                 />
                             ) : (
                                 <div className={cl("go-live-empty-state")}>No audio inputs were available when the modal opened.</div>
                             )}
-                            <FormSwitch value={currentGoLiveNotifyFriends} onChange={setGoLiveNotifyFriends} title="Notify Friends" hideBorder />
+                            <FormSwitch
+                                value={notifyFriends}
+                                onChange={value => {
+                                    setNotifyFriends(value);
+                                    setGoLiveNotifyFriends(value);
+                                }}
+                                title="Notify Friends"
+                                hideBorder
+                            />
                         </Flex>
                     </Card>
 
@@ -517,36 +549,38 @@ function GoLiveQuickPanel({ selectedAudioSourceId }: { selectedAudioSourceId?: s
                 <Flex flexDirection="column" gap={12}>
                     <SectionHeading>Launch Defaults</SectionHeading>
                     <Card variant="primary">
-                        <FormSwitch
-                            value={normalized.goLiveOpenStreamEnhancerByDefault}
-                            onChange={value => setConfig({
-                                goLiveOpenStreamEnhancerByDefault: value,
-                                goLiveOpenEntireScreenByDefault: value ? false : normalized.goLiveOpenEntireScreenByDefault,
-                                goLiveOpenCameraByDefault: value ? false : normalized.goLiveOpenCameraByDefault
-                            })}
-                            title="Open on Stream Enhancer"
-                        />
-                        <FormSwitch
-                            value={normalized.goLiveOpenEntireScreenByDefault}
-                            onChange={value => setConfig({
-                                goLiveOpenEntireScreenByDefault: value,
-                                goLiveOpenCameraByDefault: value ? false : normalized.goLiveOpenCameraByDefault,
-                                goLiveOpenStreamEnhancerByDefault: false
-                            })}
-                            title="Open on Entire Screen"
-                            disabled={normalized.goLiveOpenStreamEnhancerByDefault}
-                        />
-                        <FormSwitch
-                            value={normalized.goLiveOpenCameraByDefault}
-                            onChange={value => setConfig({
-                                goLiveOpenCameraByDefault: value,
-                                goLiveOpenEntireScreenByDefault: value ? false : normalized.goLiveOpenEntireScreenByDefault,
-                                goLiveOpenStreamEnhancerByDefault: false
-                            })}
-                            title="Open on Camera Devices"
-                            disabled={normalized.goLiveOpenEntireScreenByDefault || normalized.goLiveOpenStreamEnhancerByDefault}
-                            hideBorder
-                        />
+                        <Flex flexDirection="column" gap={12}>
+                            <FormSwitch
+                                value={normalized.goLiveOpenStreamEnhancerByDefault}
+                                onChange={value => setConfig({
+                                    goLiveOpenStreamEnhancerByDefault: value,
+                                    goLiveOpenEntireScreenByDefault: value ? false : normalized.goLiveOpenEntireScreenByDefault,
+                                    goLiveOpenCameraByDefault: value ? false : normalized.goLiveOpenCameraByDefault
+                                })}
+                                title="Open on Stream Enhancer"
+                            />
+                            <FormSwitch
+                                value={normalized.goLiveOpenEntireScreenByDefault}
+                                onChange={value => setConfig({
+                                    goLiveOpenEntireScreenByDefault: value,
+                                    goLiveOpenCameraByDefault: value ? false : normalized.goLiveOpenCameraByDefault,
+                                    goLiveOpenStreamEnhancerByDefault: false
+                                })}
+                                title="Open on Entire Screen"
+                                disabled={normalized.goLiveOpenStreamEnhancerByDefault}
+                            />
+                            <FormSwitch
+                                value={normalized.goLiveOpenCameraByDefault}
+                                onChange={value => setConfig({
+                                    goLiveOpenCameraByDefault: value,
+                                    goLiveOpenEntireScreenByDefault: value ? false : normalized.goLiveOpenEntireScreenByDefault,
+                                    goLiveOpenStreamEnhancerByDefault: false
+                                })}
+                                title="Open on Camera Devices"
+                                disabled={normalized.goLiveOpenEntireScreenByDefault || normalized.goLiveOpenStreamEnhancerByDefault}
+                                hideBorder
+                            />
+                        </Flex>
                     </Card>
                 </Flex>
 

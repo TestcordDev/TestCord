@@ -123,7 +123,7 @@ const CameraSettings = ErrorBoundary.wrap(function CameraSettings({ modalProps }
     return (
         <Modal
             title={
-                <Flex gap={12} alignItems="center" style={{ width: "100%", paddingRight: "36px" }}>
+                <Flex gap={12} alignItems="center" style={{ width: "100%" }}>
                     <div style={{
                         display: "flex", alignItems: "center", justifyContent: "center",
                         width: "40px", height: "40px", borderRadius: "12px",
@@ -133,7 +133,7 @@ const CameraSettings = ErrorBoundary.wrap(function CameraSettings({ modalProps }
                     }}>
                         <CameraModalIcon />
                     </div>
-                    <div style={{ flex: 1 }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
                         <BaseText size="lg" weight="semibold" color="text-strong" tag="h1">
                             Video Settings
                         </BaseText>
@@ -164,7 +164,7 @@ const CameraSettings = ErrorBoundary.wrap(function CameraSettings({ modalProps }
             {...modalProps}
             size="lg"
         >
-            <div className="deracul-scrollbar" style={{ height: `${MODAL_BODY_HEIGHT}px`, overflowY: "auto", paddingRight: "4px" }}>
+            <div className="vc-se-modal-root deracul-scrollbar" style={{ height: `${MODAL_BODY_HEIGHT}px`, overflowY: "auto", paddingRight: "4px" }}>
                 <Flex flexDirection="column" gap={16}>
                     <SectionHeading>Camera Device</SectionHeading>
                     <Card variant="primary">

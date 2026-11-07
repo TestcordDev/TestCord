@@ -16,8 +16,8 @@ import { Paragraph } from "@components/Paragraph";
 import { Switch } from "@components/Switch";
 import { classNameFactory } from "@utils/css";
 import type { RenderModalProps } from "@vencord/discord-types";
-import { Modal, openModalLazy, Select, Slider, TextInput, useEffect, useState } from "@webpack/common";
-import type { CSSProperties, ReactElement, ReactNode } from "react";
+import { Modal, openModalLazy, Select, Slider, useEffect, useRef, useState } from "@webpack/common";
+import type { CSSProperties, KeyboardEvent, ReactElement, ReactNode } from "react";
 
 import { badgeFpsPresets, badgeResolutionPresets, maxBadgeFps, maxBadgeHeight, sanitizeBadgeVisibility } from "../badge";
 import { applyLive, frameRates, heavyNote, isHeavy, loadSaved, type Mode, modeFor, modes, resolutions, type Saved } from "../quality";
@@ -29,14 +29,15 @@ import {
     defaultStreamEnhancerConfig,
     forceRefreshStreamPreview,
     getActiveConflicts,
+    getActiveStreamPreset,
     getSupportedStreamCodec,
     isStreamCodecAvailable,
     normalizeConfig,
     NumberEditor,
     type PickerTab,
     pickerTabs,
+    PreviewUrlEditor,
     refreshAvailableVideoCodecs,
-    sanitizePreviewUrl,
     SectionHeading,
     type StreamCodec,
     type StreamEnhancerConfig,
@@ -225,11 +226,17 @@ function PanRow({ pan, set, muted }: { pan: number; set: (pan: number) => void; 
     const [resets, setResets] = useState(0);
     const blocked = sharePanBlocker();
     const pct = Math.round(pan * 100);
+    const lastPctRef = useRef(pct);
+    const revRef = useRef(0);
+    if (pct !== lastPctRef.current) {
+        lastPctRef.current = pct;
+        revRef.current += 1;
+    }
     return (
         <Field title={`Pan: ${panText(pct)}`} side={blocked ? <StatusPill tone="warn">Off</StatusPill> : <StatusPill tone="good">Stereo on</StatusPill>}>
-            <div onDoubleClick={() => { if (blocked || muted) return; set(0); setResets(n => n + 1); }}>
+            <div onDoubleClick={() => { if (blocked || muted) return; lastPctRef.current = 0; set(0); setResets(n => n + 1); }}>
                 <Slider
-                    key={resets}
+                    key={`${resets}-${revRef.current}`}
                     disabled={!!blocked || muted}
                     minValue={0}
                     maxValue={panChoices.length - 1}
@@ -237,7 +244,11 @@ function PanRow({ pan, set, muted }: { pan: number; set: (pan: number) => void; 
                     initialValue={nearestChoice(pct, panChoices)}
                     keyboardStep={1}
                     stickToMarkers={true}
-                    onValueChange={i => set(choiceAt(i, panChoices) / 100)}
+                    onValueChange={i => {
+                        const nextPct = choiceAt(i, panChoices);
+                        lastPctRef.current = nextPct;
+                        set(nextPct / 100);
+                    }}
                     onMarkerRender={i => <span className="vc-stream-enhancer-slider-marker">{showChoiceLabel(i, panChoices.length) ? panText(choiceAt(i, panChoices)) : ""}</span>}
                     onValueRender={i => panText(choiceAt(i, panChoices))}
                 />
@@ -319,13 +330,17 @@ export function QualityPanel({ opts, set, inputs }: { opts: Saved; set: (next: P
     );
 }
 
+const streamTabId = (t: StreamTab) => `vc-stream-enhancer-settings-tab-${t}`;
+
 const StreamSettings = ErrorBoundary.wrap(function StreamSettings({ modalProps }: { modalProps: RenderModalProps; }) {
     const [tab, setTab] = useState<StreamTab>("quality");
     const [opts, setOpts] = useState<Saved>(loadSaved);
+    const tabRefs = useRef<Array<HTMLDivElement | null>>([]);
     const inputs = useAudioInputs();
     const { showPanelButton, pickerTab, shareInstant, config } = streamEnhancerSettings.use(["showPanelButton", "pickerTab", "shareInstant", "config"]);
     const normalized = normalizeConfig(config);
     const conflicts = getActiveConflicts();
+    const activePreset = getActiveStreamPreset(normalized);
     const [availableCodecs, setAvailableCodecs] = useState<Record<StreamCodec, boolean>>({
         auto: true,
         av1: false,
@@ -350,6 +365,19 @@ const StreamSettings = ErrorBoundary.wrap(function StreamSettings({ modalProps }
         applyLive(next);
     };
 
+    const syncSavedFromConfig = (nextCfg: StreamEnhancerConfig) => {
+        const hasResolution = resolutions.some(r => r.height === nextCfg.streamHeight);
+        const nextHeight = hasResolution ? nextCfg.streamHeight : opts.height;
+        if (hasResolution) {
+            streamEnhancerSettings.store.shareHeight = nextCfg.streamHeight;
+        }
+        setOpts(o => ({
+            ...o,
+            height: nextHeight,
+            fps: nextCfg.streamMaxFps
+        }));
+    };
+
     const setCfg = <K extends keyof StreamEnhancerConfig>(key: K, next: StreamEnhancerConfig[K]) => {
         const updated = normalizeConfig({ ...normalized, [key]: next });
         streamEnhancerSettings.store.config = updated;
@@ -363,6 +391,9 @@ const StreamSettings = ErrorBoundary.wrap(function StreamSettings({ modalProps }
         const updated = normalizeConfig({ ...normalized, ...next });
         streamEnhancerSettings.store.config = updated;
         for (const key of Object.keys(next)) syncCustomPreviewForKey(key);
+        if ("streamHeight" in next || "streamMaxFps" in next) {
+            syncSavedFromConfig(updated);
+        }
         if ("streamCodec" in next || "streamHeight" in next || "streamMaxFps" in next) {
             syncCurrentGoLiveSource(updated);
         }
@@ -402,52 +433,44 @@ const StreamSettings = ErrorBoundary.wrap(function StreamSettings({ modalProps }
         { id: "preview", label: "Preview" },
         { id: "general", label: "Picker & Viewer" },
     ];
+    const selectedTabIndex = tabsList.findIndex(t => t.id === tab);
+
+    const onTabKeyDown = (e: KeyboardEvent) => {
+        const last = tabsList.length - 1;
+        const next = {
+            ArrowRight: selectedTabIndex === last ? 0 : selectedTabIndex + 1,
+            ArrowLeft: selectedTabIndex === 0 ? last : selectedTabIndex - 1,
+            Home: 0,
+            End: last
+        }[e.key];
+        if (next == null) return;
+        e.preventDefault();
+        setTab(tabsList[next].id);
+        tabRefs.current[next]?.focus();
+    };
 
     return (
         <Modal
             title={
-                <>
-                    <Flex gap={12} alignItems="center" style={{ width: "100%", paddingRight: "36px" }}>
-                        <div style={{
-                            display: "flex", alignItems: "center", justifyContent: "center",
-                            width: "40px", height: "40px", borderRadius: "12px",
-                            background: "linear-gradient(160deg, color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 100%, white 12%), var(--brand-experiment, var(--background-brand)))",
-                            color: "white",
-                            flexShrink: 0,
-                        }}>
-                            <StreamEnhancerModalIcon />
-                        </div>
-                        <div style={{ flex: 1 }}>
-                            <BaseText size="lg" weight="semibold" color="text-strong" tag="h1">
-                                Stream Enhancer
-                            </BaseText>
-                            <Paragraph style={{ color: "var(--text-muted)", fontSize: "13px", marginTop: "2px" }}>
-                                Customize stream quality, audio routing, spoofed badges, previews, and viewer controls.
-                            </Paragraph>
-                        </div>
-                    </Flex>
-
-                    <Flex gap={4} style={{ marginTop: "24px", borderBottom: "1px solid var(--background-modifier-accent, var(--border-muted))", width: "100%" }}>
-                        {tabsList.map(t => {
-                            const Icon = TAB_ICONS[t.id];
-                            const active = tab === t.id;
-                            return (
-                                <div
-                                    key={t.id}
-                                    onClick={() => setTab(t.id)}
-                                    className={`vc-pl-subtab vc-se-subtab ${active ? "active" : ""}`}
-                                >
-                                    <span style={{ display: "flex", color: active ? "var(--brand-experiment, var(--background-brand))" : "var(--text-muted)", transition: "color 0.15s ease" }}>
-                                        <Icon />
-                                    </span>
-                                    <BaseText size="md" weight={active ? "semibold" : "medium"} color={active ? "text-strong" : "text-muted"}>
-                                        {t.label}
-                                    </BaseText>
-                                </div>
-                            );
-                        })}
-                    </Flex>
-                </>
+                <Flex gap={12} alignItems="center" style={{ width: "100%" }}>
+                    <div style={{
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                        width: "40px", height: "40px", borderRadius: "12px",
+                        background: "linear-gradient(160deg, color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 100%, white 12%), var(--brand-experiment, var(--background-brand)))",
+                        color: "white",
+                        flexShrink: 0,
+                    }}>
+                        <StreamEnhancerModalIcon />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                        <BaseText size="lg" weight="semibold" color="text-strong" tag="h1">
+                            Stream Enhancer
+                        </BaseText>
+                        <Paragraph style={{ color: "var(--text-muted)", fontSize: "13px", marginTop: "2px" }}>
+                            Customize stream quality, audio routing, spoofed badges, previews, and viewer controls.
+                        </Paragraph>
+                    </div>
+                </Flex>
             }
             actionBarInput={
                 <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "center" }}>
@@ -470,317 +493,348 @@ const StreamSettings = ErrorBoundary.wrap(function StreamSettings({ modalProps }
             {...modalProps}
             size="xl"
         >
-            <div className="deracul-scrollbar" style={{ height: `${MODAL_BODY_HEIGHT}px`, overflowY: "auto", paddingRight: "4px" }}>
-                <Flex flexDirection="column" gap={16}>
-                    {conflicts.length > 0 && (
-                        <ErrorCard>
-                            StreamEnhancer replaces Discord's normal stream pipeline. Keep other stream tuning plugins off and restart Discord after changing them.
-                            {` Active conflicts: ${conflicts.join(", ")}.`}
-                        </ErrorCard>
-                    )}
+            <div className="vc-se-modal-root">
+                <div
+                    role="tablist"
+                    aria-label="Stream Enhancer sections"
+                    onKeyDown={onTabKeyDown}
+                    className="vc-se-subtab-bar"
+                >
+                    {tabsList.map((t, i) => {
+                        const Icon = TAB_ICONS[t.id];
+                        const active = tab === t.id;
+                        return (
+                            <div
+                                key={t.id}
+                                ref={el => { tabRefs.current[i] = el; }}
+                                id={streamTabId(t.id)}
+                                role="tab"
+                                aria-selected={active}
+                                aria-controls="vc-stream-enhancer-settings-panel"
+                                tabIndex={active ? 0 : -1}
+                                onClick={() => setTab(t.id)}
+                                className={`vc-pl-subtab vc-se-subtab ${active ? "active" : ""}`}
+                            >
+                                <span style={{ display: "flex", color: active ? "var(--brand-experiment, var(--background-brand))" : "var(--text-muted)", transition: "color 0.15s ease" }}>
+                                    <Icon />
+                                </span>
+                                <BaseText size="md" weight="medium" color={active ? "text-strong" : "text-muted"}>
+                                    {t.label}
+                                </BaseText>
+                            </div>
+                        );
+                    })}
+                </div>
 
-                    {tab === "quality" && <>
-                        <SectionHeading>Stream Mode & Capture</SectionHeading>
-                        <Card variant="primary">
-                            <Flex flexDirection="column" gap={12}>
-                                <Field title="Stream Mode">
-                                    <Segmented label="Stream mode" choices={modeChoices} value={mode} onChange={pickMode} />
-                                </Field>
-                                <Field title="Screen Resolution">
-                                    <Segmented label="Screen resolution" choices={resolutionChoices} value={opts.height} onChange={height => set({ height })} />
-                                </Field>
-                                <Field title="Frame Rate" side={isHeavy(opts.height, opts.fps) && <StatusPill tone="warn">Heavy</StatusPill>}>
-                                    <Segmented label="Frame rate" choices={fpsChoices} value={opts.fps} onChange={fps => set({ fps })} />
-                                </Field>
-                                <Warn title="Heavy settings.">{heavyNote}</Warn>
-                            </Flex>
-                        </Card>
+                <div
+                    id="vc-stream-enhancer-settings-panel"
+                    role="tabpanel"
+                    aria-labelledby={streamTabId(tab)}
+                    className="deracul-scrollbar"
+                    style={{ height: `${MODAL_BODY_HEIGHT}px`, overflowY: "auto", paddingRight: "4px" }}
+                >
+                    <Flex flexDirection="column" gap={16}>
+                        {conflicts.length > 0 && (
+                            <ErrorCard>
+                                StreamEnhancer replaces Discord's normal stream pipeline. Keep other stream tuning plugins off and restart Discord after changing them.
+                                {` Active conflicts: ${conflicts.join(", ")}.`}
+                            </ErrorCard>
+                        )}
 
-                        <SectionHeading>Stream Engine & Encoding</SectionHeading>
-                        <Card variant="primary">
-                            <Flex flexDirection="column" gap={12}>
-                                <FormSwitch
-                                    title="Override FPS and Resolution"
-                                    description="Overrides Discord's stock capture and encode resolution/FPS limits with your configured values."
-                                    value={normalized.streamTweaksEnabled}
-                                    onChange={v => setCfg("streamTweaksEnabled", v)}
-                                />
-                                <Field title="Quality Presets">
-                                    <Flex gap={8} style={{ flexWrap: "wrap" }}>
-                                        {streamPresetButtons.map(([preset, label]) => (
-                                            <Button
-                                                key={preset}
-                                                size="small"
-                                                variant="secondary"
-                                                onClick={() => {
-                                                    const nextCfg = applyStreamPreset(normalized, preset);
-                                                    streamEnhancerSettings.store.config = nextCfg;
-                                                    syncCurrentGoLiveSource(nextCfg);
-                                                }}
-                                            >
-                                                {label}
-                                            </Button>
-                                        ))}
-                                    </Flex>
-                                </Field>
-                                <Field title="Custom Resolution Override">
-                                    <Select
-                                        options={resolutionOptions}
-                                        isSelected={value => value === selectedResolution}
-                                        select={value => {
-                                            const [width, height] = String(value).split(" x ").map(Number);
-                                            if (!Number.isFinite(width) || !Number.isFinite(height)) return;
-                                            updateConfig({ streamWidth: width, streamHeight: height });
+                        {tab === "quality" && <>
+                            <SectionHeading>Stream Mode & Capture</SectionHeading>
+                            <Card variant="primary">
+                                <Flex flexDirection="column" gap={12}>
+                                    <Field title="Stream Mode">
+                                        <Segmented label="Stream mode" choices={modeChoices} value={mode} onChange={pickMode} />
+                                    </Field>
+                                    <Field title="Screen Resolution">
+                                        <Segmented label="Screen resolution" choices={resolutionChoices} value={opts.height} onChange={height => set({ height })} />
+                                    </Field>
+                                    <Field title="Frame Rate" side={isHeavy(opts.height, opts.fps) && <StatusPill tone="warn">Heavy</StatusPill>}>
+                                        <Segmented label="Frame rate" choices={fpsChoices} value={opts.fps} onChange={fps => set({ fps })} />
+                                    </Field>
+                                    <Warn title="Heavy settings.">{heavyNote}</Warn>
+                                </Flex>
+                            </Card>
+
+                            <SectionHeading>Stream Engine & Encoding</SectionHeading>
+                            <Card variant="primary">
+                                <Flex flexDirection="column" gap={12}>
+                                    <FormSwitch
+                                        title="Override FPS and Resolution"
+                                        description="Overrides Discord's stock capture and encode resolution/FPS limits with your configured values."
+                                        value={normalized.streamTweaksEnabled}
+                                        onChange={v => setCfg("streamTweaksEnabled", v)}
+                                    />
+                                    <Field title="Quality Presets">
+                                        <Segmented
+                                            label="Quality presets"
+                                            choices={streamPresetButtons.map(([preset, label]) => ({ value: preset, label }))}
+                                            value={activePreset ?? undefined}
+                                            onChange={preset => {
+                                                const nextCfg = applyStreamPreset(normalized, preset);
+                                                streamEnhancerSettings.store.config = nextCfg;
+                                                syncSavedFromConfig(nextCfg);
+                                                syncCurrentGoLiveSource(nextCfg);
+                                            }}
+                                        />
+                                    </Field>
+                                    <Field title="Custom Resolution Override">
+                                        <Select
+                                            options={resolutionOptions}
+                                            isSelected={value => value === selectedResolution}
+                                            select={value => {
+                                                const [width, height] = String(value).split(" x ").map(Number);
+                                                if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+                                                updateConfig({ streamWidth: width, streamHeight: height });
+                                            }}
+                                            serialize={value => String(value)}
+                                            closeOnSelect={true}
+                                        />
+                                    </Field>
+                                    <Field title="Preferred Video Codec">
+                                        <Segmented<StreamCodec>
+                                            label="Preferred video codec"
+                                            choices={codecChoices.filter(c => availableCodecs[c.value])}
+                                            value={normalized.streamCodec as StreamCodec}
+                                            onChange={codec => setCfg("streamCodec", getSupportedStreamCodec(codec))}
+                                        />
+                                    </Field>
+                                    <NumberEditor
+                                        label="Target Video Bitrate"
+                                        value={normalized.streamVideoBitrateKbps}
+                                        min={250}
+                                        max={120000}
+                                        markers={bitrateMarkers}
+                                        markerFormatter={v => `${Math.round(v / 1000)} Mbps`}
+                                        onChange={v => setCfg("streamVideoBitrateKbps", v)}
+                                    />
+                                    <NumberEditor
+                                        label="Minimum Video Bitrate"
+                                        value={normalized.streamMinVideoBitrateKbps}
+                                        min={250}
+                                        max={120000}
+                                        markers={bitrateMarkers}
+                                        markerFormatter={v => `${Math.round(v / 1000)} Mbps`}
+                                        onChange={v => setCfg("streamMinVideoBitrateKbps", v)}
+                                    />
+                                    <NumberEditor
+                                        label="Resolution Scale"
+                                        value={normalized.streamScalePercent}
+                                        min={50}
+                                        max={400}
+                                        markers={[50, 75, 100, 125, 150, 200, 250, 300, 400]}
+                                        markerFormatter={v => `${v}%`}
+                                        onChange={v => setCfg("streamScalePercent", v)}
+                                    />
+                                    <FormSwitch
+                                        title="HDR Go Live Experiment"
+                                        description="Forces Discord's HDR Go Live capture experiment on."
+                                        value={normalized.streamHdrExperimentEnabled}
+                                        onChange={v => setCfg("streamHdrExperimentEnabled", v)}
+                                    />
+                                    <FormSwitch
+                                        title="HDR Capture Mode"
+                                        description="Enables HDR capture mode when supported by your display and capture source."
+                                        value={normalized.streamHdrCaptureMode}
+                                        onChange={v => setCfg("streamHdrCaptureMode", v)}
+                                        hideBorder
+                                    />
+                                </Flex>
+                            </Card>
+                        </>}
+
+                        {tab === "audio" && <>
+                            <SectionHeading>Stream Audio</SectionHeading>
+                            <Card variant="primary">
+                                <Flex flexDirection="column" gap={12}>
+                                    <FormSwitch
+                                        title="Mute Stream Audio"
+                                        description="Mutes outgoing desktop or application audio while screen sharing."
+                                        value={opts.mute}
+                                        onChange={mute => set({ mute })}
+                                    />
+                                    <Field title="Audio Source">
+                                        <AudioSource value={opts.audio} inputs={inputs} disabled={opts.mute} onChange={audio => set({ audio })} />
+                                    </Field>
+                                    <PanRow pan={opts.pan} set={pan => set({ pan })} muted={opts.mute} />
+                                </Flex>
+                            </Card>
+                        </>}
+
+                        {tab === "badge" && <>
+                            <SectionHeading>Spoofed Stream Badge</SectionHeading>
+                            <Card variant="primary">
+                                <Flex flexDirection="column" gap={12}>
+                                    <Field title="Badge Visibility">
+                                        <Select
+                                            options={badgeVisibilityOptions}
+                                            select={option => setCfg("badgeVisibility", sanitizeBadgeVisibility(option))}
+                                            isSelected={option => option === normalized.badgeVisibility}
+                                            serialize={option => String(option)}
+                                            closeOnSelect={true}
+                                        />
+                                    </Field>
+                                    <FormSwitch
+                                        value={normalized.spoofBadgeEnabled}
+                                        onChange={value => setCfg("spoofBadgeEnabled", value)}
+                                        title="Show Spoofed Resolution and FPS"
+                                        description="Changes your screen-share badge for you and viewers. Actual capture quality, bitrate, and camera settings stay the same. Start a new screen share after changing these values to update viewers."
+                                    />
+                                    <NumberEditor
+                                        label="Badge Resolution"
+                                        value={normalized.spoofBadgeHeight}
+                                        min={144}
+                                        max={maxBadgeHeight}
+                                        markers={badgeResolutionPresets}
+                                        markerFormatter={next => `${next}p`}
+                                        onChange={next => {
+                                            streamEnhancerSettings.store.config = normalizeConfig({ ...normalized, ...badgeSize(next) });
                                         }}
-                                        serialize={value => String(value)}
-                                        closeOnSelect={true}
                                     />
-                                </Field>
-                                <Field title="Preferred Video Codec">
-                                    <Segmented<StreamCodec>
-                                        label="Preferred video codec"
-                                        choices={codecChoices.filter(c => availableCodecs[c.value])}
-                                        value={normalized.streamCodec as StreamCodec}
-                                        onChange={codec => setCfg("streamCodec", getSupportedStreamCodec(codec))}
+                                    <NumberEditor
+                                        label="Badge FPS"
+                                        value={normalized.spoofBadgeFps}
+                                        min={1}
+                                        max={maxBadgeFps}
+                                        markers={badgeFpsPresets}
+                                        onChange={next => setCfg("spoofBadgeFps", next)}
                                     />
-                                </Field>
-                                <NumberEditor
-                                    label="Target Video Bitrate"
-                                    value={normalized.streamVideoBitrateKbps}
-                                    min={250}
-                                    max={120000}
-                                    markers={bitrateMarkers}
-                                    markerFormatter={v => `${Math.round(v / 1000)} Mbps`}
-                                    onChange={v => setCfg("streamVideoBitrateKbps", v)}
-                                />
-                                <NumberEditor
-                                    label="Minimum Video Bitrate"
-                                    value={normalized.streamMinVideoBitrateKbps}
-                                    min={250}
-                                    max={120000}
-                                    markers={bitrateMarkers}
-                                    markerFormatter={v => `${Math.round(v / 1000)} Mbps`}
-                                    onChange={v => setCfg("streamMinVideoBitrateKbps", v)}
-                                />
-                                <NumberEditor
-                                    label="Resolution Scale"
-                                    value={normalized.streamScalePercent}
-                                    min={50}
-                                    max={400}
-                                    markers={[50, 75, 100, 125, 150, 200, 250, 300, 400]}
-                                    markerFormatter={v => `${v}%`}
-                                    onChange={v => setCfg("streamScalePercent", v)}
-                                />
+                                </Flex>
+                            </Card>
+                        </>}
+
+                        {tab === "preview" && <>
+                            <SectionHeading>Preview Appearance</SectionHeading>
+                            <Card variant="primary">
+                                <Flex flexDirection="column" gap={12}>
+                                    <FormSwitch value={normalized.previewTweaksEnabled} onChange={value => setCfg("previewTweaksEnabled", value)} title="Enable Stream Preview Tweaks" />
+                                    <FormSwitch value={normalized.previewStretchFill} onChange={value => setCfg("previewStretchFill", value)} title="Stretch Custom Preview to Fill" />
+                                    <FormSwitch value={normalized.previewFlipX} onChange={value => setCfg("previewFlipX", value)} title="Flip Custom Preview Horizontally" />
+                                    <FormSwitch value={normalized.previewFlipY} onChange={value => setCfg("previewFlipY", value)} title="Flip Custom Preview Vertically" />
+                                    <NumberEditor label="Preview Scale" value={normalized.previewScalePercent} min={80} max={160} markers={[80, 90, 100, 110, 120, 140, 160]} markerFormatter={v => `${v}%`} onChange={next => setCfg("previewScalePercent", next)} />
+                                    <NumberEditor label="Preview Saturation" value={normalized.previewSaturationPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} markerFormatter={v => `${v}%`} onChange={next => setCfg("previewSaturationPercent", next)} />
+                                    <NumberEditor label="Preview Contrast" value={normalized.previewContrastPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} markerFormatter={v => `${v}%`} onChange={next => setCfg("previewContrastPercent", next)} />
+                                </Flex>
+                            </Card>
+
+                            <SectionHeading>Upload Pipeline</SectionHeading>
+                            <Card variant="primary">
+                                <Flex flexDirection="column" gap={12}>
+                                    <NumberEditor label="Preview Upload Width" value={normalized.previewUploadWidth} min={320} max={3840} markers={[640, 960, 1280, 1600, 1920, 2560, 3840]} markerFormatter={v => `${v}px`} onChange={next => setCfg("previewUploadWidth", next)} />
+                                    <NumberEditor label="Preview Upload Height" value={normalized.previewUploadHeight} min={180} max={2160} markers={[360, 540, 720, 900, 1080, 1440, 2160]} markerFormatter={v => `${v}px`} onChange={next => setCfg("previewUploadHeight", next)} />
+                                    <NumberEditor label="Preview JPEG Quality" value={normalized.previewJpegQualityPercent} min={10} max={100} markers={[10, 25, 40, 55, 70, 85, 100]} markerFormatter={v => `${v}%`} onChange={next => setCfg("previewJpegQualityPercent", next)} />
+                                    <NumberEditor label="Preview Refresh Interval" value={normalized.previewRefreshIntervalSec} min={5} max={300} markers={[5, 15, 30, 60, 120, 300]} markerFormatter={v => `${v}s`} onChange={next => setCfg("previewRefreshIntervalSec", next)} />
+                                    <NumberEditor label="Preview Retry Interval" value={normalized.previewRetryIntervalSec} min={3} max={120} markers={[3, 5, 10, 15, 30, 60, 120]} markerFormatter={v => `${v}s`} onChange={next => setCfg("previewRetryIntervalSec", next)} />
+                                    <FormSwitch value={normalized.previewUploadFilterEnabled} onChange={value => setCfg("previewUploadFilterEnabled", value)} title="Enable Upload Contrast & Sharpness Filter" />
+                                    <NumberEditor label="Upload Filter Contrast" value={normalized.previewUploadFilterContrastPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} markerFormatter={v => `${v}%`} onChange={next => setCfg("previewUploadFilterContrastPercent", next)} />
+                                    <Flex gap={8}>
+                                        <Button size="small" variant="secondary" style={{ backgroundColor: "#174b71", color: "#fff" }} onClick={forceRefreshStreamPreview}>
+                                            Force Refresh Preview
+                                        </Button>
+                                    </Flex>
+                                </Flex>
+                            </Card>
+
+                            <SectionHeading>Custom Stream Preview Image</SectionHeading>
+                            <Card variant="primary">
+                                <Flex flexDirection="column" gap={10}>
+                                    <Paragraph style={{ color: "var(--text-muted)", fontSize: "13px" }}>
+                                        {normalized.customPreviewFileName ? `Using file: ${normalized.customPreviewFileName}` : "No file chosen. The URL below is used if set."}
+                                    </Paragraph>
+                                    <Flex gap={8} style={{ flexWrap: "wrap" }}>
+                                        <Button size="small" variant="secondary" style={{ backgroundColor: "#174b71", color: "#fff" }} onClick={() => chooseCustomPreviewFile(name => setCfg("customPreviewFileName", name))}>
+                                            Choose Image File
+                                        </Button>
+                                        <Button size="small" variant="secondary" onClick={() => clearChosenPreviewFile(() => setCfg("customPreviewFileName", ""))}>
+                                            Clear Image File
+                                        </Button>
+                                    </Flex>
+                                    <Divider />
+                                    <PreviewUrlEditor value={normalized.customPreviewUrl} onChange={url => setCfg("customPreviewUrl", url)} />
+                                    <Paragraph style={{ color: "var(--text-muted)", fontSize: "12px" }}>
+                                        A chosen file takes priority over the URL. Some image hosts block cross-origin loads, so a local file always works. Changes apply live to outgoing media and stream previews.
+                                    </Paragraph>
+                                </Flex>
+                            </Card>
+                        </>}
+
+                        {tab === "general" && <>
+                            <SectionHeading>Share Picker & User Panel</SectionHeading>
+                            <Card variant="primary">
+                                <Flex flexDirection="column" gap={12}>
+                                    <Field title="Picker Opens On">
+                                        <Segmented label="Picker opens on" choices={pickerTabs} value={pickerTab as PickerTab} onChange={v => { streamEnhancerSettings.store.pickerTab = v; }} />
+                                    </Field>
+                                    <FormSwitch
+                                        title="Start Sharing on First Click"
+                                        description="Clicking a window or screen in the picker starts the stream immediately instead of waiting for Go Live."
+                                        value={shareInstant}
+                                        onChange={v => { streamEnhancerSettings.store.shareInstant = v; }}
+                                    />
+                                    <FormSwitch
+                                        title="Show Stream Settings Button in User Panel"
+                                        description="Displays the Stream Enhancer button in the bottom-left user area panel."
+                                        value={showPanelButton}
+                                        onChange={v => { streamEnhancerSettings.store.showPanelButton = v; }}
+                                        hideBorder
+                                    />
+                                </Flex>
+                            </Card>
+
+                            <SectionHeading>Go Live Launch Defaults</SectionHeading>
+                            <Card variant="primary">
+                                <Flex flexDirection="column" gap={12}>
+                                    <FormSwitch
+                                        value={normalized.goLiveOpenStreamEnhancerByDefault}
+                                        onChange={value => updateConfig({
+                                            goLiveOpenStreamEnhancerByDefault: value,
+                                            goLiveOpenEntireScreenByDefault: value ? false : normalized.goLiveOpenEntireScreenByDefault,
+                                            goLiveOpenCameraByDefault: value ? false : normalized.goLiveOpenCameraByDefault
+                                        })}
+                                        title="Open on Stream Enhancer Tab"
+                                        description="Opens Discord's Go Live modal directly on the Stream Enhancer quick setup panel."
+                                    />
+                                    <FormSwitch
+                                        value={normalized.goLiveOpenEntireScreenByDefault}
+                                        onChange={value => updateConfig({
+                                            goLiveOpenEntireScreenByDefault: value,
+                                            goLiveOpenCameraByDefault: value ? false : normalized.goLiveOpenCameraByDefault,
+                                            goLiveOpenStreamEnhancerByDefault: false
+                                        })}
+                                        title="Open on Entire Screen"
+                                        description="Selects the Entire Screen tab by default when opening Go Live."
+                                        disabled={normalized.goLiveOpenStreamEnhancerByDefault}
+                                    />
+                                    <FormSwitch
+                                        value={normalized.goLiveOpenCameraByDefault}
+                                        onChange={value => updateConfig({
+                                            goLiveOpenCameraByDefault: value,
+                                            goLiveOpenEntireScreenByDefault: value ? false : normalized.goLiveOpenEntireScreenByDefault,
+                                            goLiveOpenStreamEnhancerByDefault: false
+                                        })}
+                                        title="Open on Camera Devices"
+                                        description="Selects the Camera / Capture Devices tab by default when opening Go Live."
+                                        disabled={normalized.goLiveOpenEntireScreenByDefault || normalized.goLiveOpenStreamEnhancerByDefault}
+                                        hideBorder
+                                    />
+                                </Flex>
+                            </Card>
+
+                            <SectionHeading>Viewer Controls</SectionHeading>
+                            <Card variant="primary">
                                 <FormSwitch
-                                    title="HDR Go Live Experiment"
-                                    description="Forces Discord's HDR Go Live capture experiment on."
-                                    value={normalized.streamHdrExperimentEnabled}
-                                    onChange={v => setCfg("streamHdrExperimentEnabled", v)}
-                                />
-                                <FormSwitch
-                                    title="HDR Capture Mode"
-                                    description="Enables HDR capture mode when supported by your display and capture source."
-                                    value={normalized.streamHdrCaptureMode}
-                                    onChange={v => setCfg("streamHdrCaptureMode", v)}
+                                    value={normalized.viewerResizeSliderEnabled}
+                                    onChange={value => setCfg("viewerResizeSliderEnabled", value)}
+                                    title="Show Resize Slider in Stream Menu"
+                                    description="Adds a video size slider to the in-viewer stream context menu."
                                     hideBorder
                                 />
-                            </Flex>
-                        </Card>
-                    </>}
-
-                    {tab === "audio" && <>
-                        <SectionHeading>Stream Audio</SectionHeading>
-                        <Card variant="primary">
-                            <Flex flexDirection="column" gap={12}>
-                                <FormSwitch
-                                    title="Mute Stream Audio"
-                                    description="Mutes outgoing desktop or application audio while screen sharing."
-                                    value={opts.mute}
-                                    onChange={mute => set({ mute })}
-                                />
-                                <Field title="Audio Source">
-                                    <AudioSource value={opts.audio} inputs={inputs} disabled={opts.mute} onChange={audio => set({ audio })} />
-                                </Field>
-                                <PanRow pan={opts.pan} set={pan => set({ pan })} muted={opts.mute} />
-                            </Flex>
-                        </Card>
-                    </>}
-
-                    {tab === "badge" && <>
-                        <SectionHeading>Spoofed Stream Badge</SectionHeading>
-                        <Card variant="primary">
-                            <Flex flexDirection="column" gap={12}>
-                                <Field title="Badge Visibility">
-                                    <Select
-                                        options={badgeVisibilityOptions}
-                                        select={option => setCfg("badgeVisibility", sanitizeBadgeVisibility(option))}
-                                        isSelected={option => option === normalized.badgeVisibility}
-                                        serialize={option => String(option)}
-                                        closeOnSelect={true}
-                                    />
-                                </Field>
-                                <FormSwitch
-                                    value={normalized.spoofBadgeEnabled}
-                                    onChange={value => setCfg("spoofBadgeEnabled", value)}
-                                    title="Show Spoofed Resolution and FPS"
-                                    description="Changes your screen-share badge for you and viewers. Actual capture quality, bitrate, and camera settings stay the same. Start a new screen share after changing these values to update viewers."
-                                />
-                                <NumberEditor
-                                    label="Badge Resolution"
-                                    value={normalized.spoofBadgeHeight}
-                                    min={144}
-                                    max={maxBadgeHeight}
-                                    markers={badgeResolutionPresets}
-                                    markerFormatter={next => `${next}p`}
-                                    onChange={next => {
-                                        streamEnhancerSettings.store.config = normalizeConfig({ ...normalized, ...badgeSize(next) });
-                                    }}
-                                />
-                                <NumberEditor
-                                    label="Badge FPS"
-                                    value={normalized.spoofBadgeFps}
-                                    min={1}
-                                    max={maxBadgeFps}
-                                    markers={badgeFpsPresets}
-                                    onChange={next => setCfg("spoofBadgeFps", next)}
-                                />
-                            </Flex>
-                        </Card>
-                    </>}
-
-                    {tab === "preview" && <>
-                        <SectionHeading>Preview Appearance</SectionHeading>
-                        <Card variant="primary">
-                            <Flex flexDirection="column" gap={12}>
-                                <FormSwitch value={normalized.previewTweaksEnabled} onChange={value => setCfg("previewTweaksEnabled", value)} title="Enable Stream Preview Tweaks" />
-                                <FormSwitch value={normalized.previewStretchFill} onChange={value => setCfg("previewStretchFill", value)} title="Stretch Custom Preview to Fill" />
-                                <FormSwitch value={normalized.previewFlipX} onChange={value => setCfg("previewFlipX", value)} title="Flip Custom Preview Horizontally" />
-                                <FormSwitch value={normalized.previewFlipY} onChange={value => setCfg("previewFlipY", value)} title="Flip Custom Preview Vertically" />
-                                <NumberEditor label="Preview Scale" value={normalized.previewScalePercent} min={80} max={160} markers={[80, 90, 100, 110, 120, 140, 160]} markerFormatter={v => `${v}%`} onChange={next => setCfg("previewScalePercent", next)} />
-                                <NumberEditor label="Preview Saturation" value={normalized.previewSaturationPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} markerFormatter={v => `${v}%`} onChange={next => setCfg("previewSaturationPercent", next)} />
-                                <NumberEditor label="Preview Contrast" value={normalized.previewContrastPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} markerFormatter={v => `${v}%`} onChange={next => setCfg("previewContrastPercent", next)} />
-                            </Flex>
-                        </Card>
-
-                        <SectionHeading>Upload Pipeline</SectionHeading>
-                        <Card variant="primary">
-                            <Flex flexDirection="column" gap={12}>
-                                <NumberEditor label="Preview Upload Width" value={normalized.previewUploadWidth} min={320} max={3840} markers={[640, 960, 1280, 1600, 1920, 2560, 3840]} markerFormatter={v => `${v}px`} onChange={next => setCfg("previewUploadWidth", next)} />
-                                <NumberEditor label="Preview Upload Height" value={normalized.previewUploadHeight} min={180} max={2160} markers={[360, 540, 720, 900, 1080, 1440, 2160]} markerFormatter={v => `${v}px`} onChange={next => setCfg("previewUploadHeight", next)} />
-                                <NumberEditor label="Preview JPEG Quality" value={normalized.previewJpegQualityPercent} min={10} max={100} markers={[10, 25, 40, 55, 70, 85, 100]} markerFormatter={v => `${v}%`} onChange={next => setCfg("previewJpegQualityPercent", next)} />
-                                <NumberEditor label="Preview Refresh Interval" value={normalized.previewRefreshIntervalSec} min={5} max={300} markers={[5, 15, 30, 60, 120, 300]} markerFormatter={v => `${v}s`} onChange={next => setCfg("previewRefreshIntervalSec", next)} />
-                                <NumberEditor label="Preview Retry Interval" value={normalized.previewRetryIntervalSec} min={3} max={120} markers={[3, 5, 10, 15, 30, 60, 120]} markerFormatter={v => `${v}s`} onChange={next => setCfg("previewRetryIntervalSec", next)} />
-                                <FormSwitch value={normalized.previewUploadFilterEnabled} onChange={value => setCfg("previewUploadFilterEnabled", value)} title="Enable Upload Contrast & Sharpness Filter" />
-                                <NumberEditor label="Upload Filter Contrast" value={normalized.previewUploadFilterContrastPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} markerFormatter={v => `${v}%`} onChange={next => setCfg("previewUploadFilterContrastPercent", next)} />
-                                <Flex gap={8}>
-                                    <Button size="small" variant="secondary" style={{ backgroundColor: "#174b71", color: "#fff" }} onClick={forceRefreshStreamPreview}>
-                                        Force Refresh Preview
-                                    </Button>
-                                </Flex>
-                            </Flex>
-                        </Card>
-
-                        <SectionHeading>Custom Stream Preview Image</SectionHeading>
-                        <Card variant="primary">
-                            <Flex flexDirection="column" gap={10}>
-                                <Paragraph style={{ color: "var(--text-muted)", fontSize: "13px" }}>
-                                    {normalized.customPreviewFileName ? `Using file: ${normalized.customPreviewFileName}` : "No file chosen. The URL below is used if set."}
-                                </Paragraph>
-                                <Flex gap={8} style={{ flexWrap: "wrap" }}>
-                                    <Button size="small" variant="secondary" style={{ backgroundColor: "#174b71", color: "#fff" }} onClick={() => chooseCustomPreviewFile(name => setCfg("customPreviewFileName", name))}>
-                                        Choose Image File
-                                    </Button>
-                                    <Button size="small" variant="secondary" onClick={() => clearChosenPreviewFile(() => setCfg("customPreviewFileName", ""))}>
-                                        Clear Image File
-                                    </Button>
-                                </Flex>
-                                <Divider />
-                                <BaseText size="md" weight="medium" color="text-default">Preview Image URL</BaseText>
-                                <TextInput value={normalized.customPreviewUrl} placeholder="https://example.com/preview.png or data:image/..." onChange={value => setCfg("customPreviewUrl", sanitizePreviewUrl(value))} />
-                                <Flex gap={8}>
-                                    <Button size="small" variant="secondary" onClick={() => setCfg("customPreviewUrl", "")}>
-                                        Clear Preview URL
-                                    </Button>
-                                </Flex>
-                                <Paragraph style={{ color: "var(--text-muted)", fontSize: "12px" }}>
-                                    A chosen file takes priority over the URL. Some image hosts block cross-origin loads, so a local file always works. Changes apply live to outgoing media and stream previews.
-                                </Paragraph>
-                            </Flex>
-                        </Card>
-                    </>}
-
-                    {tab === "general" && <>
-                        <SectionHeading>Share Picker & User Panel</SectionHeading>
-                        <Card variant="primary">
-                            <Flex flexDirection="column" gap={12}>
-                                <Field title="Picker Opens On">
-                                    <Segmented label="Picker opens on" choices={pickerTabs} value={pickerTab as PickerTab} onChange={v => { streamEnhancerSettings.store.pickerTab = v; }} />
-                                </Field>
-                                <FormSwitch
-                                    title="Start Sharing on First Click"
-                                    description="Clicking a window or screen in the picker starts the stream immediately instead of waiting for Go Live."
-                                    value={shareInstant}
-                                    onChange={v => { streamEnhancerSettings.store.shareInstant = v; }}
-                                />
-                                <FormSwitch
-                                    title="Show Stream Settings Button in User Panel"
-                                    description="Displays the Stream Enhancer button in the bottom-left user area panel."
-                                    value={showPanelButton}
-                                    onChange={v => { streamEnhancerSettings.store.showPanelButton = v; }}
-                                    hideBorder
-                                />
-                            </Flex>
-                        </Card>
-
-                        <SectionHeading>Go Live Launch Defaults</SectionHeading>
-                        <Card variant="primary">
-                            <FormSwitch
-                                value={normalized.goLiveOpenStreamEnhancerByDefault}
-                                onChange={value => updateConfig({
-                                    goLiveOpenStreamEnhancerByDefault: value,
-                                    goLiveOpenEntireScreenByDefault: value ? false : normalized.goLiveOpenEntireScreenByDefault,
-                                    goLiveOpenCameraByDefault: value ? false : normalized.goLiveOpenCameraByDefault
-                                })}
-                                title="Open on Stream Enhancer Tab"
-                                description="Opens Discord's Go Live modal directly on the Stream Enhancer quick setup panel."
-                            />
-                            <FormSwitch
-                                value={normalized.goLiveOpenEntireScreenByDefault}
-                                onChange={value => updateConfig({
-                                    goLiveOpenEntireScreenByDefault: value,
-                                    goLiveOpenCameraByDefault: value ? false : normalized.goLiveOpenCameraByDefault,
-                                    goLiveOpenStreamEnhancerByDefault: false
-                                })}
-                                title="Open on Entire Screen"
-                                description="Selects the Entire Screen tab by default when opening Go Live."
-                                disabled={normalized.goLiveOpenStreamEnhancerByDefault}
-                            />
-                            <FormSwitch
-                                value={normalized.goLiveOpenCameraByDefault}
-                                onChange={value => updateConfig({
-                                    goLiveOpenCameraByDefault: value,
-                                    goLiveOpenEntireScreenByDefault: value ? false : normalized.goLiveOpenEntireScreenByDefault,
-                                    goLiveOpenStreamEnhancerByDefault: false
-                                })}
-                                title="Open on Camera Devices"
-                                description="Selects the Camera / Capture Devices tab by default when opening Go Live."
-                                disabled={normalized.goLiveOpenEntireScreenByDefault || normalized.goLiveOpenStreamEnhancerByDefault}
-                                hideBorder
-                            />
-                        </Card>
-
-                        <SectionHeading>Viewer Controls</SectionHeading>
-                        <Card variant="primary">
-                            <FormSwitch
-                                value={normalized.viewerResizeSliderEnabled}
-                                onChange={value => setCfg("viewerResizeSliderEnabled", value)}
-                                title="Show Resize Slider in Stream Menu"
-                                description="Adds a video size slider to the in-viewer stream context menu."
-                                hideBorder
-                            />
-                        </Card>
-                    </>}
-                </Flex>
+                            </Card>
+                        </>}
+                    </Flex>
+                </div>
             </div>
         </Modal>
     );

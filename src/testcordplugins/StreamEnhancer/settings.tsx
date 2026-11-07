@@ -21,7 +21,7 @@ import { Logger } from "@utils/Logger";
 import { OptionType } from "@utils/types";
 import type { SelectOption } from "@vencord/discord-types";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
-import { FluxDispatcher, Select, Slider, TextInput, Toasts, useLayoutEffect, useRef, UserStore } from "@webpack/common";
+import { FluxDispatcher, Select, Slider, TextInput, Toasts, useEffect, useLayoutEffect, useRef, UserStore, useState } from "@webpack/common";
 import type { ReactNode } from "react";
 
 import { advertiseBadge, badgeFps, badgeFpsPresets, badgeResolution, badgeResolutionPresets, maxBadgeFps, maxBadgeHeight, normalizeBadgeConfig, sanitizeBadgeVisibility } from "./badge";
@@ -30,7 +30,7 @@ import { previewCoverChanged } from "./previewSender";
 import { badgeSize, choiceAt, nearestChoice, showChoiceLabel, sliderChoices } from "./slider";
 
 export type StreamCodec = "auto" | "av1" | "vp9" | "h264";
-type StreamQualityPreset = "efficient" | "balanced" | "maxDetail" | "extreme" | "adaptiveMax";
+export type StreamQualityPreset = "efficient" | "balanced" | "maxDetail" | "extreme" | "adaptiveMax";
 type GoLiveSourceTypeLike = {
     CAMERA: string;
     SCREEN: string;
@@ -440,6 +440,24 @@ export function applyStreamPreset(config: StreamEnhancerConfig, preset: StreamQu
     }
 }
 
+export function getActiveStreamPreset(config: StreamEnhancerConfig): StreamQualityPreset | null {
+    for (const [preset] of streamPresetButtons) {
+        const expected = applyStreamPreset(config, preset);
+        if (
+            config.streamWidth === expected.streamWidth
+            && config.streamHeight === expected.streamHeight
+            && config.streamMaxFps === expected.streamMaxFps
+            && config.streamVideoBitrateKbps === expected.streamVideoBitrateKbps
+            && config.streamMinVideoBitrateKbps === expected.streamMinVideoBitrateKbps
+            && config.streamScalePercent === expected.streamScalePercent
+            && config.streamCodec === expected.streamCodec
+        ) {
+            return preset;
+        }
+    }
+    return null;
+}
+
 export const syncCurrentGoLiveSource = (config: StreamEnhancerConfig) => {
     if (!shouldOverrideStreamResolution()) return;
     void refreshAvailableVideoCodecs();
@@ -553,6 +571,12 @@ export function NumberEditor({
     markerFormatter
 }: NumberEditorProps) {
     const choices = sliderChoices(markers, min, max);
+    const lastEmittedRef = useRef(value);
+    const revRef = useRef(0);
+    if (value !== lastEmittedRef.current) {
+        lastEmittedRef.current = value;
+        revRef.current += 1;
+    }
     const format = (position: number) => markerFormatter?.(choiceAt(position, choices)) ?? String(choiceAt(position, choices));
     const displayValue = markerFormatter?.(value) ?? String(value);
     return (
@@ -562,17 +586,86 @@ export function NumberEditor({
                 <BaseText size="sm" weight="semibold" color="text-muted">{displayValue}</BaseText>
             </Flex>
             <Slider
+                key={`${label}-${revRef.current}`}
                 minValue={0}
                 maxValue={choices.length - 1}
                 markers={choices.map((_, index) => index)}
                 initialValue={nearestChoice(value, choices)}
                 keyboardStep={1}
                 stickToMarkers={true}
-                onValueChange={next => onChange(choiceAt(next, choices))}
+                onValueChange={next => {
+                    const picked = choiceAt(next, choices);
+                    lastEmittedRef.current = picked;
+                    onChange(picked);
+                }}
                 onMarkerRender={next => <span className="vc-stream-enhancer-slider-marker">{showChoiceLabel(next, choices.length) ? format(next) : ""}</span>}
                 onValueRender={format}
             />
         </Flex>
+    );
+}
+
+export function PreviewUrlEditor({
+    value,
+    onChange
+}: {
+    value: string;
+    onChange: (sanitizedUrl: string) => void;
+}) {
+    const [draft, setDraft] = useState(value);
+
+    useEffect(() => {
+        setDraft(value);
+    }, [value]);
+
+    const commit = (raw: string) => {
+        const sanitized = sanitizePreviewUrl(raw);
+        if (!raw.trim()) {
+            setDraft("");
+            onChange("");
+            return;
+        }
+        if (sanitized) {
+            setDraft(sanitized);
+            onChange(sanitized);
+        }
+    };
+
+    const isInvalidDraft = draft.trim().length > 0 && !sanitizePreviewUrl(draft);
+
+    return (
+        <>
+            <BaseText size="md" weight="medium" color="text-default">Preview Image URL</BaseText>
+            <TextInput
+                value={draft}
+                placeholder="https://example.com/preview.png or data:image/..."
+                onChange={next => {
+                    setDraft(next);
+                    if (!next.trim() || sanitizePreviewUrl(next)) {
+                        onChange(sanitizePreviewUrl(next));
+                    }
+                }}
+                onBlur={() => commit(draft)}
+            />
+            {isInvalidDraft && (
+                <Paragraph style={{ color: "var(--status-warning, #f0b232)", fontSize: "12px" }}>
+                    Enter a valid http://, https://, or data:image/... URL.
+                </Paragraph>
+            )}
+            <Flex gap={8}>
+                <Button
+                    size="small"
+                    variant="secondary"
+                    disabled={!draft && !value}
+                    onClick={() => {
+                        setDraft("");
+                        onChange("");
+                    }}
+                >
+                    Clear Preview URL
+                </Button>
+            </Flex>
+        </>
     );
 }
 
@@ -676,13 +769,7 @@ export function StreamEnhancerControlPanel() {
                         </Button>
                     </Flex>
                     <Divider />
-                    <BaseText size="md" weight="medium" color="text-default">Preview Image URL</BaseText>
-                    <TextInput value={normalized.customPreviewUrl} placeholder="https://example.com/preview.png or data:image/..." onChange={value => set("customPreviewUrl", sanitizePreviewUrl(value))} />
-                    <Flex gap={8}>
-                        <Button size="small" variant="secondary" onClick={() => set("customPreviewUrl", "")}>
-                            Clear Preview URL
-                        </Button>
-                    </Flex>
+                    <PreviewUrlEditor value={normalized.customPreviewUrl} onChange={url => set("customPreviewUrl", url)} />
                     <Paragraph style={{ color: "var(--text-muted)", fontSize: "12px" }}>
                         A chosen file takes priority over the URL. Some image hosts block cross-origin loads, so a local file always works. Changes apply live to outgoing media and stream previews.
                     </Paragraph>

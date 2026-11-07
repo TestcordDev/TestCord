@@ -37,8 +37,8 @@ export function StreamEnhancerButton({ iconForeground, hideTooltips, nameplate }
     if (!showPanelButton) return null;
     return <UserAreaButton
         icon={<ScreenshareIcon className={iconForeground} />}
-        tooltipText={hideTooltips ? undefined : "Stream Settings"}
-        aria-label="Stream Settings"
+        tooltipText={hideTooltips ? undefined : "Stream Enhancer"}
+        aria-label="Stream Enhancer"
         plated={nameplate != null}
         onClick={openStreamSettings}
     />;

@@ -449,8 +449,23 @@ img[src*="/streams/"] {
 }
 
 /* PanelLayout-style subtabs and scrollbar for StreamEnhancer modals */
-.vc-se-subtab {
+.vc-se-subtab-bar {
     display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--background-modifier-accent, var(--border-muted));
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.vc-se-subtab-bar::-webkit-scrollbar {
+    display: none;
+}
+
+.vc-se-subtab {
+    display: inline-flex;
     align-items: center;
     gap: 6px;
     padding: 8px 14px;
@@ -459,12 +474,19 @@ img[src*="/streams/"] {
     border-radius: 6px 6px 0 0;
     border-bottom: 2px solid transparent;
     background-color: transparent !important;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     user-select: none;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .vc-se-subtab:hover {
     background-color: var(--background-modifier-hover, var(--background-mod-subtle)) !important;
+}
+
+.vc-se-subtab:focus-visible {
+    outline: 2px solid var(--brand-experiment, var(--background-brand));
+    outline-offset: -2px;
 }
 
 .vc-se-subtab.active,
@@ -473,9 +495,34 @@ img[src*="/streams/"] {
     background-color: transparent !important;
 }
 
+/* Normalize FormSwitch spacing inside StreamEnhancer cards so flex gap handles vertical rhythm */
+:is(.vc-se-modal-root, .vc-stream-enhancer-settings-card, .vc-stream-enhancer-go-live-panel) .vc-form-switch-container {
+    margin-bottom: 0;
+    padding-bottom: 12px;
+}
+
+:is(.vc-se-modal-root, .vc-stream-enhancer-settings-card, .vc-stream-enhancer-go-live-panel) .vc-form-switch-no-border {
+    padding-bottom: 0;
+    margin-bottom: 0;
+}
+
 .deracul-scrollbar {
     scrollbar-width: thin;
     scrollbar-color: var(--scrollbar-thin-thumb, var(--background-modifier-accent)) transparent;
+}
+
+.deracul-scrollbar::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+.deracul-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.deracul-scrollbar::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thin-thumb, var(--background-modifier-accent));
+    border-radius: 999px;
 }
 
 /* Screen share picker grid and tiles (components/SharePicker.tsx) */
