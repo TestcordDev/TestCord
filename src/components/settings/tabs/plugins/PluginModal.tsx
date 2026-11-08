@@ -21,12 +21,12 @@ import "./PluginModal.css";
 import { generateId } from "@api/Commands";
 import { hasAnyVisibleSettings, isSettingHidden } from "@api/PluginManager";
 import { useSettings } from "@api/Settings";
-import { BaseText } from "@components/BaseText";
 import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
+import { Text } from "@components/Text";
 import { gitRemote } from "@shared/vencordUserAgent";
 import { classNameFactory } from "@utils/css";
 import { buildIssueUrl, generateGitHubIssueBody } from "@utils/debugReport";
@@ -51,7 +51,6 @@ import { FavoriteButton, GithubButton, WebsiteButton } from "./PluginModalButton
 const cl = classNameFactory("vc-plugin-modal-");
 
 const AvatarStyles = findCssClassesLazy("moreUsers", "avatar", "clickableAvatar");
-const CloseButton = findComponentByCodeLazy("CLOSE_BUTTON_LABEL");
 const ConfirmModal = findComponentByCodeLazy('parentComponent:"ConfirmModal"');
 const WarningIcon = findComponentByCodeLazy("3.15H3.29c-1.74");
 const UserRecord = proxyLazy(() => UserStore.getCurrentUser().constructor) as Constructor<User, [Partial<User>]>;
@@ -115,18 +114,21 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
     const [authors, setAuthors] = useState<User[]>([]);
 
     useEffect(() => {
-        let cancelled = false;
-        Promise.all(
-            (plugin.authors ?? []).filter(Boolean).slice(0, 6).map(user =>
-                user?.id
-                    ? UserUtils.getUser(String(user.id))
-                        .catch(() => makeDummyUser({ username: user?.name ?? "Unknown" }))
-                    : Promise.resolve(makeDummyUser({ username: user?.name ?? "Unknown" }))
-            )
-        ).then(resolved => {
-            if (!cancelled) setAuthors(resolved);
-        });
-        return () => { cancelled = true; };
+        (async () => {
+            for (const user of (plugin.authors ?? []).slice(0, 6)) {
+                try {
+                    const author = user?.id
+                        ? await UserUtils.getUser(String(user.id))
+                            .catch(() => makeDummyUser({ username: user?.name ?? "Unknown" }))
+                        : makeDummyUser({ username: user?.name ?? "Unknown" });
+
+                    setAuthors(a => [...a, author]);
+                } catch (e) {
+                    continue;
+                }
+            }
+        })();
+
     }, [plugin.authors]);
 
     function handleResetClick() {
@@ -224,7 +226,7 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
             size="lg"
             title={
                 <div className={cl("header")}>
-                    <BaseText tag="h1" weight="semibold" size="lg">{plugin.name.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/([a-z])([A-Z])/g, "$1 $2")}</BaseText>
+                    <Text tag="h1" weight="semibold" size="lg">{plugin.name.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/([a-z])([A-Z])/g, "$1 $2")}</Text>
                     {warning && (
                         <Tooltip text={warningTooltipText}>
                             {({ onMouseEnter, onMouseLeave }) => (
@@ -307,7 +309,7 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                                         src={user.getAvatarURL?.(void 0, 80, true)}
                                         alt={user.username}
                                     />
-                                    <BaseText size="sm" weight="semibold">{user.username}</BaseText>
+                                    <Text size="sm" weight="semibold">{user.username}</Text>
                                 </Clickable>
                             ))}
                             {plugin.authors.length > 6 && renderMoreUsers("more authors")}
@@ -315,8 +317,8 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                     </div>
                 </section>
 
-                <section className={cl("section")}>
-                    <BaseText size="lg" weight="semibold" color="text-strong" className={Margins.bottom8}>Settings</BaseText>
+                <section>
+                    <Text size="lg" weight="semibold" color="text-strong" className={classes(Margins.top16, Margins.bottom8)}>Settings</Text>
                     {renderSettings()}
                 </section>
             </div>

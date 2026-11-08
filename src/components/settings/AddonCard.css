@@ -51,7 +51,6 @@
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
-    /* stylelint-disable-next-line property-no-unknown */
     box-orient: vertical;
 }
 

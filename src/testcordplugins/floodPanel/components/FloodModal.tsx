@@ -130,7 +130,9 @@ export function FloodModal({ channel, rootProps, onRunningChange }: Props) {
             const file = input.files?.[0]; if (!file) return;
             const reader = new FileReader();
             reader.onload = e => {
-                const lines = (e.target?.result as string)
+                const result = e.target?.result;
+                if (typeof result !== "string") return;
+                const lines = result
                     .split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
                 if (lines.length > 0) {
                     setMessages(lines);

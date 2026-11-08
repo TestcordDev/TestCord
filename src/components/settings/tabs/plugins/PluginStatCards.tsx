@@ -6,7 +6,7 @@
 
 import "./styles.css";
 
-import { BaseText } from "@components/BaseText";
+import { Text } from "@components/Text";
 import { Tooltip } from "@webpack/common";
 
 export function StockPluginsCard({ totalStockPlugins, enabledStockPlugins, legacyCount, experimentalCount }) {
@@ -21,7 +21,7 @@ export function StockPluginsCard({ totalStockPlugins, enabledStockPlugins, legac
         >
             {tooltipProps => (
                 <span style={{ display: "inline", position: "relative" }}>
-                    <BaseText size="xl" weight="bold" {...tooltipProps}><span data-tc-total-plugins>{totalStockPlugins}</span></BaseText>
+                    <Text size="xl" weight="bold" {...tooltipProps}><span data-tc-total-plugins>{totalStockPlugins}</span></Text>
                 </span>
             )}
         </Tooltip>
@@ -31,12 +31,12 @@ export function StockPluginsCard({ totalStockPlugins, enabledStockPlugins, legac
         <div className="vc-plugin-stats vc-stockplugins-stats-card">
             <div className="vc-plugin-stats-card-container">
                 <div className="vc-plugin-stats-card-section">
-                    <BaseText size="md" weight="semibold">Enabled Plugins</BaseText>
-                    <BaseText size="xl" weight="bold">{enabledStockPlugins}</BaseText>
+                    <Text size="md" weight="semibold">Enabled Plugins</Text>
+                    <Text size="xl" weight="bold">{enabledStockPlugins}</Text>
                 </div>
                 <div className="vc-plugin-stats-card-divider"></div>
                 <div className="vc-plugin-stats-card-section">
-                    <BaseText size="md" weight="semibold">Total Plugins</BaseText>
+                    <Text size="md" weight="semibold">Total Plugins</Text>
                     {total}
                 </div>
             </div>
@@ -50,7 +50,7 @@ export function UserPluginsCard({ totalUserPlugins, enabledUserPlugins }) {
             <div className="vc-plugin-stats vc-stockplugins-stats-card">
                 <div className="vc-plugin-stats-card-container ">
                     <div className="vc-plugin-stats-card-section">
-                        <BaseText size="md" weight="semibold">Total User Plugins</BaseText>
+                        <Text size="md" weight="semibold">Total User Plugins</Text>
                         <Tooltip
                             text={
                                 <img
@@ -61,9 +61,9 @@ export function UserPluginsCard({ totalUserPlugins, enabledUserPlugins }) {
                         >
                             {tooltipProps => (
                                 <span style={{ display: "inline", position: "relative" }}>
-                                    <BaseText size="xl" weight="bold" {...tooltipProps}>
+                                    <Text size="xl" weight="bold" {...tooltipProps}>
                                         {totalUserPlugins}
-                                    </BaseText>
+                                    </Text>
                                 </span>
                             )}
                         </Tooltip>
@@ -76,13 +76,13 @@ export function UserPluginsCard({ totalUserPlugins, enabledUserPlugins }) {
             <div className="vc-plugin-stats vc-stockplugins-stats-card">
                 <div className="vc-plugin-stats-card-container">
                     <div className="vc-plugin-stats-card-section">
-                        <BaseText size="md" weight="semibold">Enabled User Plugins</BaseText>
-                        <BaseText size="xl" weight="bold">{enabledUserPlugins}</BaseText>
+                        <Text size="md" weight="semibold">Enabled User Plugins</Text>
+                        <Text size="xl" weight="bold">{enabledUserPlugins}</Text>
                     </div>
                     <div className="vc-plugin-stats-card-divider"></div>
                     <div className="vc-plugin-stats-card-section">
-                        <BaseText size="md" weight="semibold">Total User Plugins</BaseText>
-                        <BaseText size="xl" weight="bold">{totalUserPlugins}</BaseText>
+                        <Text size="md" weight="semibold">Total User Plugins</Text>
+                        <Text size="xl" weight="bold">{totalUserPlugins}</Text>
                     </div>
                 </div>
             </div>

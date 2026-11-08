@@ -37,6 +37,8 @@ export interface PlaybackSnapshot {
 let active: ActivePlayback | undefined;
 let lastCacheSync = 0;
 let voicePlaybackSpeed = 1;
+let mediaOriginChannelId: string | undefined;
+let mediaResumePosition: { src: string; position: number } | undefined;
 
 const NATIVE_END_TOLERANCE = 0.05;
 
@@ -296,4 +298,24 @@ export function handlePlaybackRateUpdate(speed: number) {
     updatePosition(current, playbackPosition(current));
     current.speed = speed;
     current.player.speed = speed;
+}
+export function prepareMediaPlay(src: string, audio: HTMLAudioElement | null) {
+    if (audio && active?.src === src && mediaResumePosition?.src === src && mediaResumePosition.position > 0) {
+        try { audio.currentTime = mediaResumePosition.position; } catch { }
+    }
+    if (active?.src === src) stopPlayback();
+    mediaOriginChannelId = SelectedChannelStore.getChannelId();
+}
+
+export function handleMediaUnmount(isAudio: boolean, src: string, playing: boolean, audio: HTMLAudioElement | null) {
+    if (!isAudio || !playing || !audio || !Number.isFinite(audio.currentTime)) return;
+
+    const current = createBackgroundPlayback(src, undefined, audio.currentTime);
+    current.channelId = mediaOriginChannelId ?? SelectedChannelStore.getChannelId();
+    current.attached = false;
+    current.paused = false;
+    current.duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : current.duration;
+    current.player.unmute();
+    current.player.play();
+    mediaResumePosition = { src, position: audio.currentTime };
 }
