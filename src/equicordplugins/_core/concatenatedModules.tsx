@@ -29,12 +29,22 @@ export default definePlugin({
     // Nothing to patch: find the icon context module (the one whose webpack
     // map keys are "./<Name>.web.tsx") and load every icon through it on startup.
     start() {
-        let id: string | null = null;
-        try {
-            id = findModuleId('.web.tsx":');
-        } catch { /* anchor moved; leave icons empty rather than crash */ }
-        if (id == null) return;
-        void this.loadIcons(wreq(Number(id)));
+        // `findModuleId` stringifies every webpack factory (15k+) looking for the
+        // anchor, which measured 114-135ms on the boot path. Run it once the client
+        // is idle instead: icons are only consumed by folder icons, forwards,
+        // IconViewer and the marketplace tab, all of which already handle
+        // `iconsModule` being absent.
+        const load = () => {
+            let id: string | null = null;
+            try {
+                id = findModuleId('.web.tsx":');
+            } catch { /* anchor moved; leave icons empty rather than crash */ }
+            if (id == null) return;
+            void this.loadIcons(wreq(Number(id)));
+        };
+
+        if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 3000 });
+        else setTimeout(load, 1000);
     },
     async loadIcons(load: ((path: string) => Promise<IconsDef>) & { keys(): string[]; }) {
         const icons = await Promise.all(load.keys().map(load));
