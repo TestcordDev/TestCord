@@ -6,18 +6,19 @@
 
 import { addProfileBadge, BadgePosition, type ProfileBadge, removeProfileBadge } from "@api/Badges";
 import { UserAreaButton, UserAreaRenderProps } from "@api/UserArea";
+import { getUserSettingLazy } from "@api/UserSettings";
 import BadgeAPIPlugin from "@plugins/_api/badges";
 import { TestcordDevs } from "@utils/constants";
 import { openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import type { User } from "@vencord/discord-types";
-import { ComponentDispatch, FluxDispatcher, IconUtils, PresenceStore, React, SnowflakeUtils, Tooltip, UsernameUtils, UserStore } from "@webpack/common";
+import { ComponentDispatch, FluxDispatcher, IconUtils, PresenceStore, React, SnowflakeUtils, UsernameUtils, UserStore } from "@webpack/common";
 
 let DecorationGridItem: React.ComponentType<any> | null = null;
 let DecorationGridDecoration: React.ComponentType<any> | null = null;
 let AvatarDecorationModalPreview: React.ComponentType<any> | null = null;
 
-import { getCachedTarget, getManualProfile, isActive, isCurrentUser, loadData, loadTarget, logger, makeDateInRange, restoreManualProfileIfNeeded, restoreStoredTarget, setEnabled, settings, subscribe } from "./data";
+import { GAME_TIME_TIERS, GAME_VARIETY_TIERS, getCachedTarget, getManualProfile, isActive, isCurrentUser, loadData, loadTarget, logger, makeDateInRange, restoreManualProfileIfNeeded, restoreStoredTarget, setEnabled, settings, STREAMING_TIERS, subscribe,type TieredBadge } from "./data";
 import { FakeUserProfileModal, setCapturedComponents } from "./modal";
 
 const FLAG_BADGES: { flag: number; image: string; description: string; }[] = [
@@ -37,12 +38,6 @@ const FLAG_BADGES: { flag: number; image: string; description: string; }[] = [
 
 const CONTENT_CDN = "https://cdn.discordapp.com/assets/content";
 
-interface TieredBadge {
-    name: string;
-    threshold: number;
-    icon: string;
-}
-
 const ACCOUNT_AGE_TIERS: TieredBadge[] = [
     { name: "Seed", threshold: 1, icon: `${CONTENT_CDN}/dda73966211a0c16533f8fcd9f1f27c27a628ef562927270e79df9b9c5e6cb12.svg` },
     { name: "Sprout", threshold: 2, icon: `${CONTENT_CDN}/74e1884f930b0d69986f92aeea77d3ff3d3d00c540f386b63e6ebb382d5e927d.svg` },
@@ -54,45 +49,6 @@ const ACCOUNT_AGE_TIERS: TieredBadge[] = [
     { name: "Bristlecone", threshold: 8, icon: `${CONTENT_CDN}/867feeff5acd481c80bae557c586718fb5390bbaaa1cbde55fae296a7884e799.svg` },
     { name: "Stromatolite", threshold: 9, icon: `${CONTENT_CDN}/a6f4c487be2aa012f41f1fba40e664f914ede9251f4b967d890ab5c065a29fb7.svg` },
     { name: "Primordial", threshold: 10, icon: `${CONTENT_CDN}/1d8caace0299b12bcc469c35ce927e838abd9c645a22fe7c556f4394e57fa79b.svg` }
-];
-
-const STREAMING_TIERS: TieredBadge[] = [
-    { name: "Newcomer", threshold: 1, icon: `${CONTENT_CDN}/c56b451e3bf04181182c2529e9bd3659e569ea80f582858090007f0752401b38.svg` },
-    { name: "Fledgling", threshold: 5, icon: `${CONTENT_CDN}/2e25ba794f6f371ea0f52eb2d3c8fb2b04094a56f388515e13a9bd6d7949a018.svg` },
-    { name: "Breakout", threshold: 20, icon: `${CONTENT_CDN}/4e847b4dca20fbf1c56d3a47cac3c9204f02113c9d5a270ebebdf12909c75848.svg` },
-    { name: "Standout", threshold: 75, icon: `${CONTENT_CDN}/27d0e6939f13dcf113243fc9eac642b15e9764ad891e06c5ed78d45a17678582.svg` },
-    { name: "Trendsetter", threshold: 150, icon: `${CONTENT_CDN}/af681483be2035f14b0f2bfe2e25a8944c97149172938888ca1008edbe037aad.svg` },
-    { name: "Headliner", threshold: 300, icon: `${CONTENT_CDN}/e69a0c86a476c9782ea1d3e7b5ba308eec3d9d6a3eae6ab8af3180f67d16b468.svg` },
-    { name: "Star", threshold: 500, icon: `${CONTENT_CDN}/06b6206db966635cf626651bdb94eacce5a23ab05dc7f600f7d31aa482b2058c.svg` },
-    { name: "Sensation", threshold: 1000, icon: `${CONTENT_CDN}/1a3b9120ecd64c342083c37980b225d29ebf4544da6ab546c9268f87904c9dfe.svg` },
-    { name: "Visionary", threshold: 2000, icon: `${CONTENT_CDN}/85f714b90ed3ceb1e00e1f2069bf3ebd564962fa940c92540061537a045e54ab.svg` },
-    { name: "Phenomenon", threshold: 5000, icon: `${CONTENT_CDN}/61331d04b7a9542b38bfa59583360c0b9b93c6496a04f99c0ab37fa1d83ec58a.svg` }
-];
-
-const GAME_TIME_TIERS: TieredBadge[] = [
-    { name: "Casual", threshold: 1, icon: `${CONTENT_CDN}/b75fcc4dd1c65dfd4169a203e21023453fd6fe853c9b5c1fd839781fda98e80d.svg` },
-    { name: "Recreational", threshold: 5, icon: `${CONTENT_CDN}/f0f32cb2a0003475e443b76a7a2baf454356953ecb84195c7a08c3ce2fd95b70.svg` },
-    { name: "Dedicated", threshold: 20, icon: `${CONTENT_CDN}/e0c82f41bcad94a2a52713800fbef7687d0d2c6a6066b09d5e5876156d086e1a.svg` },
-    { name: "Committed", threshold: 75, icon: `${CONTENT_CDN}/16f2aeb7465c99efce4d67d9333e3ddcf7435d6e60d2f5f93dc0c07bc7c5a69b.svg` },
-    { name: "Serious", threshold: 150, icon: `${CONTENT_CDN}/ba26e83fa68189b41837184e38706f41c288dd29ffba266035d1a5ad9adbae22.svg` },
-    { name: "Devoted", threshold: 300, icon: `${CONTENT_CDN}/851b194288f1913ece6c8d99976519e48210580d6f42d994f21e37801611ad54.svg` },
-    { name: "Seasoned", threshold: 500, icon: `${CONTENT_CDN}/8b10f5c0c30abbd521be5afc2e0dd4ec6da18bfbc689f06d93a51d06577cd84a.svg` },
-    { name: "Ironclad", threshold: 1000, icon: `${CONTENT_CDN}/d705628490898f2cc22d669cf8b415bc03fed1ddaf98a2a8cbd97442a509293c.svg` },
-    { name: "Unshakeable", threshold: 2000, icon: `${CONTENT_CDN}/2bddcbc9f9959dab805eb7196c8112ce9dc68b09766c8193ab499b1870e44ac7.svg` },
-    { name: "Eternal", threshold: 5000, icon: `${CONTENT_CDN}/457ce4e657f0ced23197891cc3d75b7de29cafa065cdb8cbb81060ac0e63b07f.svg` }
-];
-
-const GAME_VARIETY_TIERS: TieredBadge[] = [
-    { name: "Sampler", threshold: 2, icon: `${CONTENT_CDN}/ed18d5976c01a4ea19f5a13af08f0547582405cbe48b098b0822e352b8e0a822.svg` },
-    { name: "Dabbler", threshold: 5, icon: `${CONTENT_CDN}/e450d5279537db06ee47a104af520b884adaa7ffc3ef2627157526bf1c58e840.svg` },
-    { name: "Enthusiast", threshold: 10, icon: `${CONTENT_CDN}/158a9d91b8ca9e96d4afeee38cd640fc51483a8196edb9af0c26e44727acafae.svg` },
-    { name: "Ranger", threshold: 15, icon: `${CONTENT_CDN}/9e491942070007f64011ae4fc478926b96433698c07621fc43bafdd5efe83912.svg` },
-    { name: "Explorer", threshold: 20, icon: `${CONTENT_CDN}/e25fc55814262150e154ddb1a2b55fc5ed8ed5ba2ff1a22a33d4a41e651e370a.svg` },
-    { name: "Adventurer", threshold: 30, icon: `${CONTENT_CDN}/542d5277e0001ea738d5eb57b247dcab9ce6e0c29493d5892203f6258fde55b9.svg` },
-    { name: "Voyager", threshold: 40, icon: `${CONTENT_CDN}/082e693cb9ce98b81af618978d449409efc6522b061bc0eac6e88a949fd888c6.svg` },
-    { name: "Maverick", threshold: 60, icon: `${CONTENT_CDN}/6fc242e9e8259c471a5e4599cd09af5476e622a572ff235883173913bf506103.svg` },
-    { name: "Polymath", threshold: 80, icon: `${CONTENT_CDN}/be9a4d119b8e0d7fc1df7e5a12081332637cb9c978a90377cb9c930500b2fbe6.svg` },
-    { name: "Universalist", threshold: 100, icon: `${CONTENT_CDN}/fcc34d343451505c642f3397cec2669a2de3a4a410fb968f794b3a1a0dcd1728.svg` }
 ];
 
 const GIFTING_BADGES = [
@@ -111,127 +67,6 @@ function pickTier(tiers: TieredBadge[], value: number): TieredBadge {
         else break;
     }
     return selected;
-}
-
-function LeveledBadgeTooltip({ icon, title, tierName, body }: { icon: string; title: string; tierName: string; body: string; }) {
-    return (
-        <Tooltip
-            text={
-                <div style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    textAlign: "center",
-                    padding: "12px 16px",
-                    gap: 2,
-                    minWidth: 130,
-                }}>
-                    <img src={icon} alt="" style={{ width: 64, height: 64, objectFit: "contain", marginBottom: 6 }} />
-                    <div style={{ fontWeight: 700, fontSize: 14, color: "#fff", lineHeight: 1.3 }}>{title}</div>
-                    <div style={{ fontWeight: 400, fontSize: 13, color: "#fff", lineHeight: 1.2 }}>{tierName}</div>
-                    <div style={{ fontSize: 12, opacity: 0.7, marginTop: 2 }}>{body}</div>
-                </div>
-            }
-        >
-            {(tooltipProps: any) => (
-                <img
-                    {...tooltipProps}
-                    src={icon}
-                    alt={title}
-                    style={{ width: "22px", height: "22px", cursor: "pointer" }}
-                />
-            )}
-        </Tooltip>
-    );
-}
-
-const NITRO_TIER_NAMES = ["", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Emerald", "Ruby", "Opal"];
-
-function NitroBadgeTooltip({ icon, tierName, dateStr, premiumType }: { icon: string; tierName: string; dateStr: string; premiumType: number; }) {
-    const accentColor = premiumType === 1 ? "#2dc770" : "#a970ff";
-    return (
-        <Tooltip
-            text={
-                <div style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    textAlign: "center",
-                    padding: "12px 16px",
-                    gap: 2,
-                    position: "relative",
-                    overflow: "hidden",
-                    minWidth: 120,
-                }}>
-                    <div style={{
-                        position: "absolute",
-                        top: -20,
-                        left: -20,
-                        width: 60,
-                        height: 60,
-                        borderRadius: "50%",
-                        background: accentColor,
-                        opacity: 0.25,
-                        filter: "blur(16px)",
-                        pointerEvents: "none",
-                    }} />
-                    <div style={{
-                        position: "absolute",
-                        top: -20,
-                        right: -20,
-                        width: 60,
-                        height: 60,
-                        borderRadius: "50%",
-                        background: accentColor,
-                        opacity: 0.25,
-                        filter: "blur(16px)",
-                        pointerEvents: "none",
-                    }} />
-                    <img
-                        src={icon}
-                        alt=""
-                        style={{ width: 72, height: 72, objectFit: "contain", marginBottom: 6, position: "relative" }}
-                    />
-                    <div style={{
-                        fontWeight: 700,
-                        fontSize: 14,
-                        letterSpacing: "0.04em",
-                        lineHeight: 1.3,
-                        position: "relative",
-                        color: "#fff",
-                    }}>
-                        NITRO
-                    </div>
-                    {tierName && (
-                        <div style={{
-                            fontWeight: 400,
-                            fontSize: 13,
-                            lineHeight: 1.2,
-                            position: "relative",
-                            color: "#fff",
-                        }}>
-                            {tierName.toUpperCase()}
-                        </div>
-                    )}
-                    <div style={{ fontSize: 12, opacity: 0.7, position: "relative", marginTop: 2 }}>
-                        Subscriber since
-                    </div>
-                    <div style={{ fontSize: 12, opacity: 0.7, position: "relative" }}>
-                        {dateStr}
-                    </div>
-                </div>
-            }
-        >
-            {(tooltipProps: any) => (
-                <img
-                    {...tooltipProps}
-                    src={icon}
-                    alt="Nitro"
-                    style={{ borderRadius: "50%", width: "22px", height: "22px", cursor: "pointer" }}
-                />
-            )}
-        </Tooltip>
-    );
 }
 
 /** Extract the bare hash from a badge-icons CDN URL so Discord's internal renderer can build the URL itself. */
@@ -478,6 +313,30 @@ let originalGetApplicationActivity: typeof PresenceStore.getApplicationActivity 
 let storePatched = false;
 let utilsPatched = false;
 let presencePatched = false;
+let customStatusGetter: (() => any) | null = null;
+let customStatusHook: (() => any) | null = null;
+
+// Build a CUSTOM_STATUS (type 4) activity from the manual profile's fake status.
+function injectFakeStatus(activities: any[]): any[] {
+    if (settings.store.spoofStatus === false) return activities;
+    const manual = getCachedTarget()?.manualProfile;
+    if (!manual || (!manual.statusText && !manual.statusEmojiId && !manual.statusEmojiName)) return activities;
+    const list = Array.isArray(activities) ? activities : [];
+    if (list.some(a => a?.type === 4 && a?.name === "Custom Status" && a?.vcFakeUserProfile)) return list;
+    return [
+        {
+            type: 4,
+            name: "Custom Status",
+            state: manual.statusText || undefined,
+            emoji: (manual.statusEmojiId || manual.statusEmojiName)
+                ? { id: manual.statusEmojiId || null, name: manual.statusEmojiName || null, animated: manual.statusEmojiAnimated }
+                : null,
+            created_at: Date.now(),
+            vcFakeUserProfile: true,
+        },
+        ...list.filter(a => a?.type !== 4),
+    ];
+}
 
 function patchStore() {
     if (storePatched) return;
@@ -525,7 +384,16 @@ function patchUtils() {
             const manualAvatar = getManualAvatarDataUrl();
             if (manualAvatar) return manualAvatar;
             const t = getTargetUser();
-            if (t) return originalGetUserAvatarURL!.call(this, t, animated, size, format);
+            if (t) {
+                // No manual PFP uploaded — fall back to the real user's own avatar.
+                // Pairing our avatar hash with the fake target ID builds a broken CDN URL.
+                const manual = getCachedTarget()?.manualProfile;
+                if (manual && !manual.avatarDataUrl) {
+                    const me = UserStore.getCurrentUser();
+                    if (me) return originalGetUserAvatarURL!.call(this, me, animated, size, format);
+                }
+                return originalGetUserAvatarURL!.call(this, t, animated, size, format);
+            }
         }
         return originalGetUserAvatarURL!.call(this, user, animated, size, format);
     };
@@ -534,6 +402,13 @@ function patchUtils() {
         if (isActive() && params && isCurrentUser(params.id)) {
             const manualBanner = getManualBannerDataUrl();
             if (manualBanner) return manualBanner;
+            // No manual banner uploaded — fall back to the real user's own banner.
+            const manual = getCachedTarget()?.manualProfile;
+            if (manual && !manual.bannerDataUrl) {
+                const me = UserStore.getCurrentUser() as any;
+                if (me?.banner) return originalGetUserBannerURL!.call(this, { id: me.id, banner: me.banner, size: 600 });
+                return originalGetUserBannerURL!.call(this, params);
+            }
             const t = getTargetUser() as any;
             const targetBanner = params.banner ?? t?.banner ?? getTargetProfile()?.banner;
             if (t && targetBanner) {
@@ -652,25 +527,34 @@ function patchPresence() {
     };
 
     PresenceStore.getActivities = function (userId: string, guildId?: string): any {
-        if (isActive() && isCurrentUser(userId) && settings.store.spoofActivities) {
-            const target = getTargetUser();
-            if (target) return originalGetActivities!.call(this, target.id, guildId);
+        if (isActive() && isCurrentUser(userId)) {
+            if (settings.store.spoofActivities) {
+                const target = getTargetUser();
+                if (target) return injectFakeStatus(originalGetActivities!.call(this, target.id, guildId));
+            }
+            return injectFakeStatus(originalGetActivities!.call(this, userId, guildId));
         }
         return originalGetActivities!.call(this, userId, guildId);
     };
 
     PresenceStore.getPrimaryActivity = function (userId: string, guildId?: string): any {
-        if (isActive() && isCurrentUser(userId) && settings.store.spoofActivities) {
-            const target = getTargetUser();
-            if (target) return originalGetPrimaryActivity!.call(this, target.id, guildId);
+        if (isActive() && isCurrentUser(userId)) {
+            if (settings.store.spoofActivities) {
+                const target = getTargetUser();
+                if (target) return originalGetPrimaryActivity!.call(this, target.id, guildId);
+            }
+            return originalGetPrimaryActivity!.call(this, userId, guildId);
         }
         return originalGetPrimaryActivity!.call(this, userId, guildId);
     };
 
     PresenceStore.getUnfilteredActivities = function (userId: string, guildId?: string): any {
-        if (isActive() && isCurrentUser(userId) && settings.store.spoofActivities) {
-            const target = getTargetUser();
-            if (target) return originalGetUnfilteredActivities!.call(this, target.id, guildId);
+        if (isActive() && isCurrentUser(userId)) {
+            if (settings.store.spoofActivities) {
+                const target = getTargetUser();
+                if (target) return injectFakeStatus(originalGetUnfilteredActivities!.call(this, target.id, guildId));
+            }
+            return injectFakeStatus(originalGetUnfilteredActivities!.call(this, userId, guildId));
         }
         return originalGetUnfilteredActivities!.call(this, userId, guildId);
     };
@@ -692,6 +576,58 @@ function patchPresence() {
     };
 }
 
+function patchCustomStatus() {
+    const CustomStatus = getUserSettingLazy<{ text: string; emojiId: string; emojiName: string; }>("status", "customStatus");
+    if (!CustomStatus) return;
+    if (customStatusGetter) return; // already patched
+    customStatusGetter = CustomStatus.getSetting.bind(CustomStatus);
+    customStatusHook = CustomStatus.useSetting.bind(CustomStatus);
+
+    const buildFake = () => {
+        if (!isActive()) return null;
+        if (settings.store.spoofStatus === false) return null;
+        const manual = getCachedTarget()?.manualProfile;
+        if (!manual) return null;
+        const text = manual.statusText || "";
+        const emojiId = manual.statusEmojiId || "0";
+        const emojiName = manual.statusEmojiName || "";
+        const isCustom = !!manual.statusEmojiId;
+        const emojiNameForSetting = isCustom ? emojiName : "";
+        if (!text && !emojiName && !emojiId) return null;
+        return { text, emojiId, emojiName: emojiNameForSetting, createdAtMs: Date.now().toString(), expiresAtMs: "0" };
+    };
+
+    CustomStatus.getSetting = () => {
+        const fake = buildFake();
+        if (fake) return fake;
+        return customStatusGetter!();
+    };
+
+    CustomStatus.useSetting = (() => {
+        const orig = customStatusHook!;
+        return function () {
+            settings.use(["spoofStatus", "spoofActive", "targetId", "targetMode"]);
+            const realStatus = orig();
+            const fake = buildFake();
+            if (fake) {
+                const storeValue = realStatus ?? {};
+                // Return a fresh object every render so Discord's memoized components
+                // actually re-render with the fake status (same-ref returns are ignored).
+                return { ...storeValue, ...fake };
+            }
+            return realStatus;
+        };
+    })();
+}
+
+function unpatchCustomStatus() {
+    const CustomStatus = getUserSettingLazy<{ text: string; emojiId: string; emojiName: string; }>("status", "customStatus");
+    if (!CustomStatus) return;
+    if (customStatusGetter) CustomStatus.getSetting = customStatusGetter;
+    if (customStatusHook) CustomStatus.useSetting = customStatusHook;
+    customStatusGetter = null;
+    customStatusHook = null;
+}
 function unpatchPresence() {
     if (!presencePatched) return;
     if (originalGetStatus) PresenceStore.getStatus = originalGetStatus;
@@ -880,6 +816,7 @@ const dynamicBadge: ProfileBadge = {
             const NITRO_M = [1, 3, 6, 12, 24, 36, 60, 72];
             const nitroLevel = manual?.nitroLevel ?? -1;
             const icon = nitroLevel >= 0 && nitroLevel < NITRO_ICONS.length ? NITRO_ICONS[nitroLevel] : NITRO_ICONS[0];
+            const NITRO_TIER_NAMES = ["", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Emerald", "Ruby", "Opal"];
             const tierName = nitroLevel >= 0 && nitroLevel < NITRO_TIER_NAMES.length ? NITRO_TIER_NAMES[nitroLevel] : "";
             let dateStr = "";
             if (manual?.nitroLevel != null && manual.nitroLevel >= 0) {
@@ -892,21 +829,13 @@ const dynamicBadge: ProfileBadge = {
                 dateStr = `${month}/${day}/${String(year).slice(-2)}`;
             }
             const description = dateStr ? `NITRO ${tierName}\nSubscriber since ${dateStr}` : (tierName ? `NITRO ${tierName}` : "Discord Nitro");
-            const style = { borderRadius: "50%", width: "22px", height: "22px" };
+            const style = { width: "22px", height: "22px" };
             badges.push({
                 id: "fakeUserProfile-nitro",
                 description,
                 iconSrc: icon,
                 position: BadgePosition.END,
                 props: { style },
-                component: () => (
-                    <NitroBadgeTooltip
-                        icon={icon}
-                        tierName={tierName}
-                        dateStr={dateStr}
-                        premiumType={premium}
-                    />
-                ),
             });
         }
 
@@ -917,20 +846,11 @@ const dynamicBadge: ProfileBadge = {
                 : new Date(SnowflakeUtils.extractTimestamp(target.id));
             const years = Math.max(1, Math.floor((Date.now() - createdAt.getTime()) / (365.25 * 86_400_000)));
             const tier = pickTier(ACCOUNT_AGE_TIERS, years);
-            const obtainedAt = makeDateInRange(target.id, (years - 1) * 12, years * 12);
             badges.push({
                 id: "fakeUserProfile-account-age",
-                description: `Account Age ${tier.name}`,
+                description: `Account Age ${tier.name}\nSince ${createdAt.toLocaleDateString()}`,
                 iconSrc: tier.icon,
                 position: BadgePosition.END,
-                component: () => (
-                    <LeveledBadgeTooltip
-                        icon={tier.icon}
-                        title="Account Age"
-                        tierName={tier.name}
-                        body={`Since ${obtainedAt.toLocaleDateString()}`}
-                    />
-                ),
             });
         }
 
@@ -940,17 +860,9 @@ const dynamicBadge: ProfileBadge = {
             const tier = pickTier(GAME_TIME_TIERS, gameTimeHours);
             badges.push({
                 id: "fakeUserProfile-game-time",
-                description: `Game Time ${tier.name}`,
+                description: `Game Time ${tier.name}\n${Math.floor(gameTimeHours).toLocaleString()} hours played`,
                 iconSrc: tier.icon,
                 position: BadgePosition.END,
-                component: () => (
-                    <LeveledBadgeTooltip
-                        icon={tier.icon}
-                        title="Game Time"
-                        tierName={tier.name}
-                        body={`${Math.floor(gameTimeHours).toLocaleString()} hours played`}
-                    />
-                ),
             });
         }
 
@@ -960,17 +872,9 @@ const dynamicBadge: ProfileBadge = {
             const tier = pickTier(STREAMING_TIERS, streamHours);
             badges.push({
                 id: "fakeUserProfile-streaming",
-                description: `Streaming ${tier.name}`,
+                description: `Streaming ${tier.name}\n${Math.floor(streamHours).toLocaleString()} hours streamed`,
                 iconSrc: tier.icon,
                 position: BadgePosition.END,
-                component: () => (
-                    <LeveledBadgeTooltip
-                        icon={tier.icon}
-                        title="Streaming"
-                        tierName={tier.name}
-                        body={`${Math.floor(streamHours).toLocaleString()} hours streamed`}
-                    />
-                ),
             });
         }
 
@@ -980,17 +884,9 @@ const dynamicBadge: ProfileBadge = {
             const tier = pickTier(GAME_VARIETY_TIERS, gameVarietyCount);
             badges.push({
                 id: "fakeUserProfile-game-variety",
-                description: `Game Variety ${tier.name}`,
+                description: `Game Variety ${tier.name}\n${Math.floor(gameVarietyCount).toLocaleString()} games played`,
                 iconSrc: tier.icon,
                 position: BadgePosition.END,
-                component: () => (
-                    <LeveledBadgeTooltip
-                        icon={tier.icon}
-                        title="Game Variety"
-                        tierName={tier.name}
-                        body={`${Math.floor(gameVarietyCount).toLocaleString()} games played`}
-                    />
-                ),
             });
         }
 
@@ -1099,8 +995,7 @@ export default definePlugin({
     id: "FakeUserProfile",
     name: "FakeUserProfile",
     description: "Click a user area button to visually spoof your client as another Discord user. Avatar, banner, badges, bio, pronouns, decorations, activities, and outgoing messages all appear as them locally.",
-    tags: ["Customisation", "Privacy", "Fun", "legacy"],
-    legacy: true,
+    tags: ["Customisation", "Privacy", "Fun"],
     authors: [TestcordDevs.x2b],
     dependencies: ["UserAreaAPI", "BadgeAPI", "MessageEventsAPI"],
 
@@ -1118,6 +1013,7 @@ export default definePlugin({
         patchUtils();
         patchBadges();
         patchPresence();
+        patchCustomStatus();
 
         unsub = subscribe(syncSpoofState);
 
@@ -1145,6 +1041,7 @@ export default definePlugin({
         clearWrapCache();
         unpatchPresence();
         unpatchBadges();
+        unpatchCustomStatus();
         unpatchUtils();
         unpatchStore();
         removeProfileBadge(dynamicBadge);
@@ -1157,6 +1054,7 @@ export default definePlugin({
             if (settings.store.spoofActive && getCachedTarget()) {
                 syncSpoofState();
             }
+            patchCustomStatus();
         },
     },
 
@@ -1272,8 +1170,19 @@ export default definePlugin({
     wrapAvatar(original: any) {
         return (user: User, animated: boolean, size: number) => {
             if (isActive() && isCurrentUser(user?.id)) {
+                const manualAvatar = getManualAvatarDataUrl();
+                if (manualAvatar) return manualAvatar;
                 const t = getTargetUser();
-                if (t) return original(t, animated, size);
+                if (t) {
+                    // No manual PFP — render the real user's own avatar instead of a
+                    // broken CDN URL that pairs our avatar hash with the fake ID.
+                    const manual = getCachedTarget()?.manualProfile;
+                    if (manual && !manual.avatarDataUrl) {
+                        const me = UserStore.getCurrentUser();
+                        if (me) return original(me, animated, size);
+                    }
+                    return original(t, animated, size);
+                }
             }
             return original(user, animated, size);
         };
@@ -1374,6 +1283,8 @@ export default definePlugin({
         if (!isCurrentUser(id)) return undefined;
         const manualBanner = getManualBannerDataUrl();
         if (manualBanner) return manualBanner;
+        // Manual mode with no banner uploaded — let the real banner show through.
+        if (getCachedTarget()?.manual && !getCachedTarget()?.manualProfile?.bannerDataUrl) return undefined;
         const target = getTargetUser() as any;
         if (target?.banner) {
             const animated = target.banner.startsWith("a_");

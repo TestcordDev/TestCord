@@ -111,10 +111,10 @@ function handleNode(node: Node) {
                 { once: true }
             );
         }
-    } else if (element.matches('style')) {
+    } else if (element.matches("style")) {
         /* Plugin-managed <style> sheets: strip only unconfined-descendant :has()
            (keeps cheap :has(> child) rules intact). */
-        const sheet = element.sheet;
+        const { sheet } = element;
         if (sheet) cleanSheet(sheet, false);
     }
 }

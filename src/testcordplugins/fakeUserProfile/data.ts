@@ -19,6 +19,53 @@ const DS_ENABLED = "fakeUserProfile_enabled";
 const LS_KEY_DATA = "FakeUP_data";
 const LS_KEY_ENABLED = "FakeUP_enabled";
 
+const CONTENT_CDN = "https://cdn.discordapp.com/assets/content";
+
+export interface TieredBadge {
+    name: string;
+    threshold: number;
+    icon: string;
+}
+
+export const STREAMING_TIERS: TieredBadge[] = [
+    { name: "Newcomer", threshold: 1, icon: `${CONTENT_CDN}/c56b451e3bf04181182c2529e9bd3659e569ea80f582858090007f0752401b38.svg` },
+    { name: "Fledgling", threshold: 5, icon: `${CONTENT_CDN}/2e25ba794f6f371ea0f52eb2d3c8fb2b04094a56f388515e13a9bd6d7949a018.svg` },
+    { name: "Breakout", threshold: 20, icon: `${CONTENT_CDN}/4e847b4dca20fbf1c56d3a47cac3c9204f02113c9d5a270ebebdf12909c75848.svg` },
+    { name: "Standout", threshold: 75, icon: `${CONTENT_CDN}/27d0e6939f13dcf113243fc9eac642b15e9764ad891e06c5ed78d45a17678582.svg` },
+    { name: "Trendsetter", threshold: 150, icon: `${CONTENT_CDN}/af681483be2035f14b0f2bfe2e25a8944c97149172938888ca1008edbe037aad.svg` },
+    { name: "Headliner", threshold: 300, icon: `${CONTENT_CDN}/e69a0c86a476c9782ea1d3e7b5ba308eec3d9d6a3eae6ab8af3180f67d16b468.svg` },
+    { name: "Star", threshold: 500, icon: `${CONTENT_CDN}/06b6206db966635cf626651bdb94eacce5a23ab05dc7f600f7d31aa482b2058c.svg` },
+    { name: "Sensation", threshold: 1000, icon: `${CONTENT_CDN}/1a3b9120ecd64c342083c37980b225d29ebf4544da6ab546c9268f87904c9dfe.svg` },
+    { name: "Visionary", threshold: 2000, icon: `${CONTENT_CDN}/85f714b90ed3ceb1e00e1f2069bf3ebd564962fa940c92540061537a045e54ab.svg` },
+    { name: "Phenomenon", threshold: 5000, icon: `${CONTENT_CDN}/61331d04b7a9542b38bfa59583360c0b9b93c6496a04f99c0ab37fa1d83ec58a.svg` }
+];
+
+export const GAME_TIME_TIERS: TieredBadge[] = [
+    { name: "Casual", threshold: 1, icon: `${CONTENT_CDN}/b75fcc4dd1c65dfd4169a203e21023453fd6fe853c9b5c1fd839781fda98e80d.svg` },
+    { name: "Recreational", threshold: 5, icon: `${CONTENT_CDN}/f0f32cb2a0003475e443b76a7a2baf454356953ecb84195c7a08c3ce2fd95b70.svg` },
+    { name: "Dedicated", threshold: 20, icon: `${CONTENT_CDN}/e0c82f41bcad94a2a52713800fbef7687d0d2c6a6066b09d5e5876156d086e1a.svg` },
+    { name: "Committed", threshold: 75, icon: `${CONTENT_CDN}/16f2aeb7465c99efce4d67d9333e3ddcf7435d6e60d2f5f93dc0c07bc7c5a69b.svg` },
+    { name: "Serious", threshold: 150, icon: `${CONTENT_CDN}/ba26e83fa68189b41837184e38706f41c288dd29ffba266035d1a5ad9adbae22.svg` },
+    { name: "Devoted", threshold: 300, icon: `${CONTENT_CDN}/851b194288f1913ece6c8d99976519e48210580d6f42d994f21e37801611ad54.svg` },
+    { name: "Seasoned", threshold: 500, icon: `${CONTENT_CDN}/8b10f5c0c30abbd521be5afc2e0dd4ec6da18bfbc689f06d93a51d06577cd84a.svg` },
+    { name: "Ironclad", threshold: 1000, icon: `${CONTENT_CDN}/d705628490898f2cc22d669cf8b415bc03fed1ddaf98a2a8cbd97442a509293c.svg` },
+    { name: "Unshakeable", threshold: 2000, icon: `${CONTENT_CDN}/2bddcbc9f9959dab805eb7196c8112ce9dc68b09766c8193ab499b1870e44ac7.svg` },
+    { name: "Eternal", threshold: 5000, icon: `${CONTENT_CDN}/457ce4e657f0ced23197891cc3d75b7de29cafa065cdb8cbb81060ac0e63b07f.svg` }
+];
+
+export const GAME_VARIETY_TIERS: TieredBadge[] = [
+    { name: "Sampler", threshold: 2, icon: `${CONTENT_CDN}/ed18d5976c01a4ea19f5a13af08f0547582405cbe48b098b0822e352b8e0a822.svg` },
+    { name: "Dabbler", threshold: 5, icon: `${CONTENT_CDN}/e450d5279537db06ee47a104af520b884adaa7ffc3ef2627157526bf1c58e840.svg` },
+    { name: "Enthusiast", threshold: 10, icon: `${CONTENT_CDN}/158a9d91b8ca9e96d4afeee38cd640fc51483a8196edb9af0c26e44727acafae.svg` },
+    { name: "Ranger", threshold: 15, icon: `${CONTENT_CDN}/9e491942070007f64011ae4fc478926b96433698c07621fc43bafdd5efe83912.svg` },
+    { name: "Explorer", threshold: 20, icon: `${CONTENT_CDN}/e25fc55814262150e154ddb1a2b55fc5ed8ed5ba2ff1a22a33d4a41e651e370a.svg` },
+    { name: "Adventurer", threshold: 30, icon: `${CONTENT_CDN}/542d5277e0001ea738d5eb57b247dcab9ce6e0c29493d5892203f6258fde55b9.svg` },
+    { name: "Voyager", threshold: 40, icon: `${CONTENT_CDN}/082e693cb9ce98b81af618978d449409efc6522b061bc0eac6e88a949fd888c6.svg` },
+    { name: "Maverick", threshold: 60, icon: `${CONTENT_CDN}/6fc242e9e8259c471a5e4599cd09af5476e622a572ff235883173913bf506103.svg` },
+    { name: "Polymath", threshold: 80, icon: `${CONTENT_CDN}/be9a4d119b8e0d7fc1df7e5a12081332637cb9c978a90377cb9c930500b2fbe6.svg` },
+    { name: "Universalist", threshold: 100, icon: `${CONTENT_CDN}/fcc34d343451505c642f3397cec2669a2de3a4a410fb968f794b3a1a0dcd1728.svg` }
+];
+
 const COLLECTIBLES_CDN = "https://cdn.discordapp.com/media/v1/collectibles-shop";
 
 function buildProfileEffectConfig(profile: ManualProfileData): any {
@@ -100,6 +147,10 @@ export interface ManualProfileData {
     createdAt: string;
     email: string;
     phone: string;
+    statusText: string;
+    statusEmojiId: string;
+    statusEmojiName: string;
+    statusEmojiAnimated: boolean;
     customBadgeIds: string[];
     oldName: string;
     copiedUserId: string;
@@ -215,6 +266,10 @@ function getDefaultManualProfile(): ManualProfileData {
         createdAt: "",
         email: "",
         phone: "",
+        statusText: "",
+        statusEmojiId: "",
+        statusEmojiName: "",
+        statusEmojiAnimated: false,
         customBadgeIds: [],
         oldName: "",
         copiedUserId: "",
@@ -400,6 +455,9 @@ function createManualTarget(profile: ManualProfileData): CachedTarget {
             profileEffect: buildProfileEffectConfig(profile),
             profileEffectId: profile.profileEffectId || undefined,
             profileEffectExpiresAt: profile.profileEffectId ? null : undefined,
+            connectedAccounts: realProfile.connectedAccounts ?? undefined,
+            legacyApplications: realProfile.legacyApplications ?? undefined,
+            applicationRoleConnections: realProfile.applicationRoleConnections ?? undefined,
         },
         fetchedAt: Date.now(),
         manual: true,
@@ -544,6 +602,11 @@ export const settings = definePluginSettings({
     spoofActivities: {
         type: OptionType.BOOLEAN,
         description: "Mirror the target's connected accounts and game collection.",
+        default: true,
+    },
+    spoofStatus: {
+        type: OptionType.BOOLEAN,
+        description: "Show the manual profile's custom status (text + emoji) locally.",
         default: true,
     },
     spoofNameplate: {

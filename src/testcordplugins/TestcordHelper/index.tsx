@@ -102,6 +102,93 @@ function uninstallCrashGuards() {
     window.removeEventListener("unhandledrejection", crashRejectionHandler);
 }
 
+// Discord's Timestamp component formats message dates with Intl. Restored log
+// records (e.g. from MessageLogger) can carry invalid dates, and Intl throws
+// "RangeError: Invalid time value", killing the whole channel render. This
+// wraps the formatters so invalid dates render as "Invalid Date" instead of
+// crashing. Valid dates are untouched.
+let invalidDateGuardsInstalled = false;
+let origDtfFormatDesc: PropertyDescriptor | undefined;
+let origDtfFormatToPartsDesc: PropertyDescriptor | undefined;
+let origToLocaleString: typeof Date.prototype.toLocaleString | undefined;
+let origToLocaleDateString: typeof Date.prototype.toLocaleDateString | undefined;
+let origToLocaleTimeString: typeof Date.prototype.toLocaleTimeString | undefined;
+
+function isInvalidDate(this: Date) {
+    return !(this instanceof Date) || Number.isNaN(this.getTime());
+}
+
+// Intl.DateTimeFormat.prototype.format is an accessor returning a bound
+// formatter, so we re-wrap the getter rather than replacing the function.
+function installInvalidDateGuards(enabled: boolean) {
+    if (enabled) {
+        if (invalidDateGuardsInstalled) return;
+        invalidDateGuardsInstalled = true;
+
+        const dtfProto = (Intl as any).DateTimeFormat?.prototype;
+        origDtfFormatDesc = dtfProto && Object.getOwnPropertyDescriptor(dtfProto, "format");
+        if (origDtfFormatDesc?.get) {
+            const getBound = origDtfFormatDesc.get;
+            Object.defineProperty(dtfProto, "format", {
+                configurable: true,
+                enumerable: origDtfFormatDesc.enumerable,
+                get() {
+                    const bound = getBound.call(this);
+                    return (...args: any[]) => {
+                        try { return bound(...args); }
+                        catch (e) { if (e instanceof RangeError) return "Invalid Date"; throw e; }
+                    };
+                }
+            });
+        }
+
+        origDtfFormatToPartsDesc = dtfProto && Object.getOwnPropertyDescriptor(dtfProto, "formatToParts");
+        if (origDtfFormatToPartsDesc?.value) {
+            const orig = origDtfFormatToPartsDesc.value as (...a: any[]) => any;
+            Object.defineProperty(dtfProto, "formatToParts", {
+                configurable: true,
+                enumerable: origDtfFormatToPartsDesc.enumerable,
+                writable: true,
+                value(...args: any[]) {
+                    try { return orig.apply(this, args); }
+                    catch (e) { if (e instanceof RangeError) return [{ type: "literal", value: "Invalid Date" }]; throw e; }
+                }
+            });
+        }
+
+        origToLocaleString = Date.prototype.toLocaleString;
+        origToLocaleDateString = Date.prototype.toLocaleDateString;
+        origToLocaleTimeString = Date.prototype.toLocaleTimeString;
+        (Date.prototype as any).toLocaleString = function (this: Date, ...args: any[]) {
+            if (isInvalidDate.call(this)) return "Invalid Date";
+            try { return (origToLocaleString as any).apply(this, args); }
+            catch (e) { if (e instanceof RangeError) return "Invalid Date"; throw e; }
+        };
+        (Date.prototype as any).toLocaleDateString = function (this: Date, ...args: any[]) {
+            if (isInvalidDate.call(this)) return "Invalid Date";
+            try { return (origToLocaleDateString as any).apply(this, args); }
+            catch (e) { if (e instanceof RangeError) return "Invalid Date"; throw e; }
+        };
+        (Date.prototype as any).toLocaleTimeString = function (this: Date, ...args: any[]) {
+            if (isInvalidDate.call(this)) return "Invalid Date";
+            try { return (origToLocaleTimeString as any).apply(this, args); }
+            catch (e) { if (e instanceof RangeError) return "Invalid Date"; throw e; }
+        };
+        return;
+    }
+
+    if (!invalidDateGuardsInstalled) return;
+    invalidDateGuardsInstalled = false;
+    const dtfProto = (Intl as any).DateTimeFormat?.prototype;
+    if (dtfProto && origDtfFormatDesc) Object.defineProperty(dtfProto, "format", origDtfFormatDesc);
+    if (dtfProto && origDtfFormatToPartsDesc) Object.defineProperty(dtfProto, "formatToParts", origDtfFormatToPartsDesc);
+    if (origToLocaleString) Date.prototype.toLocaleString = origToLocaleString;
+    if (origToLocaleDateString) Date.prototype.toLocaleDateString = origToLocaleDateString;
+    if (origToLocaleTimeString) Date.prototype.toLocaleTimeString = origToLocaleTimeString;
+    origDtfFormatDesc = origDtfFormatToPartsDesc = undefined;
+    origToLocaleString = origToLocaleDateString = origToLocaleTimeString = undefined;
+}
+
 // Harmless Discord-internal errors that spam the console but don't affect functionality.
 // Install once on module load so they are suppressed even without preventCrashes enabled.
 (function installHarmlessErrorFilters() {
@@ -877,6 +964,14 @@ export const settings = definePluginSettings({
         onChange(value) {
             if (value) installCrashGuards();
             else uninstallCrashGuards();
+        }
+    },
+    guardInvalidDates: {
+        type: OptionType.BOOLEAN,
+        description: "Stop stale/invalid timestamps (e.g. restored message logs) from crashing Discord's timestamp renderer. Leaves valid dates unchanged. Applies live.",
+        default: true,
+        onChange(value) {
+            installInvalidDateGuards(value);
         }
     },
     debugMode: {
@@ -2127,6 +2222,7 @@ export default definePlugin({
         liveFixDesired = settings.store.liveFix;
         if (settings.store.fixDiscordCssExperimental) installFixDiscordCssExperimental();
         if (settings.store.preventCrashes) installCrashGuards();
+        installInvalidDateGuards(settings.store.guardInvalidDates !== false);
         if (settings.store.liveFix) {
             installConsoleCapture();
             void startLiveFixServer();
@@ -2203,6 +2299,7 @@ export default definePlugin({
         liveFixDesired = false;
         uninstallFixDiscordCssExperimental();
         uninstallCrashGuards();
+        installInvalidDateGuards(false);
         uninstallDebugInstrumentation();
         uninstallConsoleCapture();
         uninstallLoafRecorder();

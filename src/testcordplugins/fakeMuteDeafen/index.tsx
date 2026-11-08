@@ -13,6 +13,8 @@ import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { Menu, React, SelectedChannelStore, Toasts } from "@webpack/common";
 
+import { installFakeVoiceVisual, setFakeVoiceVisual, uninstallFakeVoiceVisual } from "../_fakeVoiceVisual/visualState";
+
 const wsModule = findByPropsLazy("getSocket");
 const ChannelStore = findByPropsLazy("getChannel", "getDMFromUserId");
 const MediaEngineStore = findByPropsLazy("isDeaf", "isMute");
@@ -76,6 +78,7 @@ let buttonRerender: (() => void) | null = null;
 
 function refreshVoiceState() {
     buttonRerender?.();
+    setFakeVoiceVisual({ mute: fakeVoiceState.selfMute, deaf: fakeVoiceState.selfDeaf, video: fakeVoiceState.selfVideo });
     if (!wsModule || !SelectedChannelStore || !ChannelStore || !MediaEngineStore) return;
 
     const socket = wsModule.getSocket();
@@ -347,6 +350,8 @@ export default definePlugin({
             SelectedChannelStore.addChangeListener(handleVoiceChannelChange);
         }
 
+        installFakeVoiceVisual();
+
         if (!isPluginEnabled("FakeVoicePremium")) {
             registerCommand({
                 inputType: ApplicationCommandInputType.BUILT_IN,
@@ -417,6 +422,8 @@ export default definePlugin({
         if (SelectedChannelStore?.removeChangeListener) {
             SelectedChannelStore.removeChangeListener(handleVoiceChannelChange);
         }
+
+        uninstallFakeVoiceVisual();
 
         if (commandsRegistered) {
             unregisterCommand("fakemute");

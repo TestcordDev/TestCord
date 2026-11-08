@@ -56,8 +56,6 @@ export const LEGACY_PLUGINS: string[] = [
     "CustomStreamQuality",
     "FakeProfile",
     "fakeProfile",
-    "FakeUserProfile",
-    "fakeUserProfile",
     "Force Mono",
     "forcemono",
     "ForceMono",
@@ -73,8 +71,6 @@ export const LEGACY_PLUGINS: string[] = [
 export const LEGACY_REPLACEMENTS: Record<string, string> = {
     "FakeProfile": "FakeUserSwitcher",
     "fakeprofile": "FakeUserSwitcher",
-    "FakeUserProfile": "FakeUserSwitcher",
-    "fakeuserprofile": "FakeUserSwitcher",
     "AntiStereo": "Force Mono",
     "antistereo": "Force Mono",
     "FakeMuteDeafen": "FakeVoicePremium",

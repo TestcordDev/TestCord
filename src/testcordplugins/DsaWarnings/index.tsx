@@ -68,7 +68,8 @@ function formatDate(value: string) {
 }
 
 function buildCordCatUrl(parsedId: string) {
-    return new URL(`${settings.store.cordCatApiBaseUrl}/${parsedId}`).toString();
+    // Public site, not the API host — browsers can't use api.cord.cat.
+    return `https://cord.cat/${parsedId}`;
 }
 
 function getCardTags(action: DsaAction) {
