@@ -469,7 +469,6 @@ function runFactoryWithWrap(patchedFactory: PatchedModuleFactory, moduleId: Prop
         return factoryReturn;
     }
 
-
     if (moduleListeners.size > 0) {
         for (const callback of moduleListeners) {
             try {

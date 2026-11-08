@@ -124,9 +124,9 @@ ButtonCompat.Sizes = {
 } as const;
 
 // Legacy statics kept on Button for old @components consumers. Ponytail: drop when ported to variant=.
-// eslint-disable-next-line @typescript-eslint/no-namespace
+
 export namespace Button {
-    export const Looks = ButtonCompat.Looks;
-    export const Colors = ButtonCompat.Colors;
-    export const Sizes = ButtonCompat.Sizes;
+    export const { Looks } = ButtonCompat;
+    export const { Colors } = ButtonCompat;
+    export const { Sizes } = ButtonCompat;
 }

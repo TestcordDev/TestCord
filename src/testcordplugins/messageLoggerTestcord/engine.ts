@@ -10,11 +10,11 @@ import type { Channel, Message, MessageJSON } from "@vencord/discord-types";
 import { ChannelStore, FluxDispatcher, MessageStore, SelectedChannelStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
 import { applyBatch, clearLogs, clearUnprotectedLogs, getAllHistoryForChannel, getChannelLogsAfter, getDatabase, getGuildLogs, getLogById, repairEditedRecords, runMaintenance, stripUncloneable } from "./db";
-import { deepClone } from "./utils";
 import { invalidateMessageClassCache } from "./render";
 import { ensureAttachmentSaved, pruneSavedAttachments } from "./saveImage";
 import { settings } from "./settings";
 import { EditRecord, LoggedMessage, LogRecord, LogStatus, MessageCreatePayload, MessageDeleteBulkPayload, MessageDeletePayload, MessageUpdatePayload } from "./types";
+import { deepClone } from "./utils";
 import { embedFingerprint, embedHasBody, withValidEmbedTimestamps } from "./utils";
 
 const log = new Logger("MessageLoggerTestcord");

@@ -324,7 +324,7 @@ function isBtnActive(label: string): boolean | null {
     if (ariaPressed === "true") return true;
     if (ariaPressed === "false") return false;
 
-    if ( el.matches("[class*=\"plateMuted_\"]") || scope.matches("[class*=\"plateMuted_\"]")) return true;
+    if (el.matches("[class*=\"plateMuted_\"]") || scope.matches("[class*=\"plateMuted_\"]")) return true;
 
     return null;
 }

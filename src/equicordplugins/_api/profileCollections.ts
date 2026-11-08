@@ -13,19 +13,20 @@ export default definePlugin({
     description: "API to add collections to the user profile panel like discords game collection.",
     authors: [Devs.thororen],
     patches: [
+        // user profile popout
         {
-            find: "n?.widgets!=null&&n.widgets.length>0",
+            find: '"UserProfilePopout"',
             replacement: {
-                match: /user:\i,widgets:\i\?\.\i+,onOpenUserProfileModal:\i\}\)/,
-                replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections(arguments[0])",
+                match: /user:(\i),widgets:(\i)\??\.widgets,onOpenUserProfileModal:\i\}\)/,
+                replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:false})",
             },
         },
         // user panel popout — inject after Discord's widgets component
         {
             find: '"UserProfileAccountPopout"',
             replacement: {
-                match: /onOpenUserProfileModal:\i\}\)(?=,)/,
-                replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:t,displayProfile:h,isSideBar:false})",
+                match: /user:(\i),widgets:(\i)\??\.widgets,onOpenUserProfileModal:\i\}\)/,
+                replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:false})",
             },
         },
         // dm sidebar

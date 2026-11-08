@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Text, TextProps, TextTag, TextSize, TextWeight } from "./Text";
+import { Text, TextProps, TextSize, TextTag, TextWeight } from "./Text";
 export * from "./Text";
 
 // #region Old compatibility

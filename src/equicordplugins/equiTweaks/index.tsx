@@ -15,8 +15,9 @@ import customRPC from "@plugins/customRPC";
 import { Devs, EquicordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { StandingState } from "@vencord/discord-types/enums";
-import { filters, find, findByCodeLazy } from "@webpack";
-import { ApplicationCommandIndexStore, Constants, ExpressionPickerStore, Menu, React, RestAPI, SafetyHubStore, SettingsRouter, UserGuildSettingsStore, UserStore, useStateFromStores, VoiceStateStore } from "@webpack/common";import { ComponentType } from "react";
+import { filters, find } from "@webpack";
+import { ApplicationCommandIndexStore, Constants, ExpressionPickerStore, Menu, React, RestAPI, SafetyHubStore, SettingsRouter, UserGuildSettingsStore, UserStore, useStateFromStores, VoiceStateStore } from "@webpack/common";
+import { ComponentType } from "react";
 
 migratePluginSettings("EquiTweaks", "EquicordHelper");
 migratePluginToSettings(true, "EquiTweaks", "NoBulletPoints", "noBulletPoints");

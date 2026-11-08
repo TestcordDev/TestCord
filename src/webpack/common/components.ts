@@ -29,7 +29,6 @@ import { filters, find, findCssClassesLazy, mapMangledCssClasses, mapMangledModu
 
 import { waitForComponent } from "./internal";
 
-
 export const Forms = {
     // TODO: Stop using this and use Heading/Paragraph directly
     FormTitle: Heading,
@@ -54,7 +53,6 @@ export const Text = TextCompat;
 export const Button = ButtonCompat;
 /** @deprecated Use FormSwitch from Vencord */
 export const Switch = FormSwitchCompat as never;
-
 
 export const Checkbox = waitForComponent<t.Checkbox>("Checkbox", filters.componentByCode('"data-toggleable-component":"checkbox'));
 

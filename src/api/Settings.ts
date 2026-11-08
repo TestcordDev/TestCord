@@ -21,7 +21,7 @@ import { Logger } from "@utils/Logger";
 import { mergeDefaults } from "@utils/mergeDefaults";
 import { findPlugin } from "@utils/pluginIds";
 import { DefinedSettings, OptionType, SettingsChecks, SettingsDefinition } from "@utils/types";
-import { useEffect, useRef, useReducer } from "@webpack/common";
+import { useEffect, useReducer,useRef } from "@webpack/common";
 
 import plugins from "~plugins";
 

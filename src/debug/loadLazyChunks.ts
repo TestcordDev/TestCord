@@ -6,7 +6,6 @@
 
 import { Logger } from "@utils/Logger";
 import { sleep } from "@utils/misc";
-
 import { ModuleFactory } from "@vencord/discord-types/webpack";
 import * as Webpack from "@webpack";
 import { wreq } from "@webpack";

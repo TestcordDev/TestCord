@@ -11,7 +11,6 @@ import { Card } from "@components/Card";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { HeadingSecondary } from "@components/LegacyHeading";
 import { Paragraph } from "@components/Paragraph";
-
 import { findByPropsLazy } from "@webpack";
 import { React, Select, TextInput, Toasts, useMemo, useState } from "@webpack/common";
 

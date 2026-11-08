@@ -17,7 +17,7 @@
 */
 
 import { FluxDispatcher, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "@webpack/common";
-import type { ActionDispatch, CSSProperties, DependencyList, ReactNode, RefCallback } from "react";
+import type { ActionDispatch, DependencyList, ReactNode, RefCallback } from "react";
 
 import { checkIntersecting } from "./misc";
 
