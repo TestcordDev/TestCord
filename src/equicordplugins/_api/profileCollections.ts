@@ -14,13 +14,21 @@ export default definePlugin({
     authors: [Devs.thororen],
     patches: [
         // user profile popout (clicking someone's profile in chat) — inject after
-        // Discord's widgets component. find must be the UserProfilePopout literal:
-        // the old `n?.widgets!=null&&...` broke when Discord minified variable names.
+        // Discord's widgets component. Only matches the module that renders this
+        // popout variant; the other one ("ConjureBotProfileFooter") is patched below.
         {
             find: "UserProfilePopout",
             replacement: {
                 match: /user:\i,widgets:\i\?\.\i+,onOpenUserProfileModal:\i\}\)/,
                 replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections(arguments[0])",
+            },
+        },
+        // second popout variant (has no widgets strip) — inject after the bio
+        {
+            find: "ConjureBotProfileFooter",
+            replacement: {
+                match: /\(0,\i\.jsx\)\(\i\.A,\{userId:(\i)\.id,userBio:(\i)\?\.bio,hidePersonalInformation:\i,onClose:\i\}\)/,
+                replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:false})",
             },
         },
         // user panel popout — inject after Discord's widgets component
