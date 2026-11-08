@@ -2087,7 +2087,7 @@ export default definePlugin({
 
         const current: string | undefined = profile.pronouns;
         const desired = buildPronounsWithMarkers(current, settings.store.pronounsBadge);
-        if (current === desired) return;
+        if (current === desired || desired.length > 40) return;
 
         RestAPI?.patch?.({
             url: Constants.Endpoints.USER_PROFILE("@me"),

@@ -102,5 +102,9 @@ export function buildPronounsWithMarkers(currentPronouns: string | undefined, wa
     const dateMarker = hasInstallDateMarker(currentPronouns)
         ? extractInstallDateMarker(currentPronouns)
         : getInstallDateMarker(currentPronouns);
-    return real + (wantHeart ? ZWSP : "") + dateMarker;
+    const desired = real + (wantHeart ? ZWSP : "") + dateMarker;
+    if (desired.length > 40) {
+        return currentPronouns ?? "";
+    }
+    return desired;
 }

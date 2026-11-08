@@ -21,7 +21,7 @@ import { Flex } from "@components/Flex";
 import { CopyIdIcon, InfoIcon, OwnerCrownIcon } from "@components/Icons";
 import { Paragraph } from "@components/Paragraph";
 import { buildExtraRoleContextMenuItems } from "@plugins/betterRoleContext";
-import { cl, getGuildPermissionSpecMap, loadGetGuildPermissionSpecMap } from "@plugins/permissionsViewer/utils";
+import { cl, getGuildPermissionSpecMap, getPermissionDescription, getPermissionTitle, loadGetGuildPermissionSpecMap } from "@plugins/permissionsViewer/utils";
 import { copyToClipboard } from "@utils/clipboard";
 import { getIntlMessage, getUniqueUsername } from "@utils/discord";
 import { Guild, RenderModalProps, Role, RoleOrUserPermission, UnicodeEmoji, User } from "@vencord/discord-types";
@@ -44,7 +44,13 @@ function getRoleIconSrc(role: Role) {
 }
 
 function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, header }: { permissions: Array<RoleOrUserPermission>; guild: Guild; modalProps: RenderModalProps; header: string; }) {
-    const guildPermissionSpecMap = useMemo(() => getGuildPermissionSpecMap(guild), [guild.id]);
+    const guildPermissionSpecMap = useMemo(() => {
+        try {
+            return getGuildPermissionSpecMap?.(guild);
+        } catch {
+            return undefined;
+        }
+    }, [guild.id]);
 
     useStateFromStores(
         [GuildMemberStore],
@@ -180,22 +186,22 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
 
                             if (overrideType === "default") return null;
 
+                            const title = getPermissionTitle(bit, guildPermissionSpecMap);
+                            const description = getPermissionDescription(bit, guildPermissionSpecMap);
+
                             return (
                                 <div key={bit} className={cl("modal-perms-item")}>
                                     <div className={cl("modal-perms-item-icon")}>
                                         {overrideType === "allowed" && <PermissionAllowedIcon />}
                                         {overrideType === "denied" && <PermissionDeniedIcon />}
                                     </div>
-                                    <Paragraph size="md">{guildPermissionSpecMap[String(bit)].title}</Paragraph>
+                                    <Paragraph size="md">{title}</Paragraph>
 
-                                    <Tooltip text={
-                                        (() => {
-                                            const { description } = guildPermissionSpecMap[String(bit)];
-                                            return typeof description === "function" ? i18n.intl.format(description, {}) : description;
-                                        })()
-                                    }>
-                                        {props => <InfoIcon {...props} />}
-                                    </Tooltip>
+                                    {description && (
+                                        <Tooltip text={description}>
+                                            {props => <InfoIcon {...props} />}
+                                        </Tooltip>
+                                    )}
                                 </div>
                             );
                         })}
@@ -285,7 +291,9 @@ const RolesAndUsersPermissions = ErrorBoundary.wrap(RolesAndUsersPermissionsComp
 
 export default function openRolesAndUsersPermissionsModal(permissions: Array<RoleOrUserPermission>, guild: Guild, header: string) {
     return openModalLazy(async () => {
-        await loadGetGuildPermissionSpecMap();
+        try {
+            await loadGetGuildPermissionSpecMap();
+        } catch {}
 
         return modalProps => (
             <RolesAndUsersPermissions

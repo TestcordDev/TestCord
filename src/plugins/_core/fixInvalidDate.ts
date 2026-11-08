@@ -28,16 +28,16 @@ export default definePlugin({
             find: "renderFooter(){let{autoPlayGif:",
             replacement: {
                 match: /renderFooter\(\)\{let\{autoPlayGif:(\i)\}=this\.props,\{footer:(\i),timestamp:(\i)\}=this\.props\.embed;/,
-                replace: 'renderFooter(){let{autoPlayGif:$1}=this.props,{footer:$2,timestamp:$3}=this.props.embed;$3=null!=$3&&(typeof $3.isValid!=="function"||$3.isValid())?$3:void 0;'
+                replace: 'renderFooter(){let{autoPlayGif:$1}=this.props,{footer:$2,timestamp:$3}=this.props.embed;$3=null!=$3&&(typeof $3.isValid==="function"?$3.isValid():!isNaN(new Date($3).getTime()))?$3:void 0;'
             }
         },
         // 3. DateUtils: prevent RangeError: Invalid time value when formatting invalid dates
         {
-            find: "Date string exceeds maximum length",
+            find: "createDateFormatter",
             replacement: [
                 {
                     match: /function (\i)\((\i)\)\{let (\i),(\i)=arguments\.length>1&&void 0!==arguments\[1\]&&arguments\[1\]/,
-                    replace: 'function $1($2){if(!$2||(typeof $2.isValid==="function"?!$2.isValid():isNaN(new Date($2).getTime())))return null;let $3,$4=arguments.length>1&&void 0!==arguments[1]&&arguments[1]'
+                    replace: 'function $1($2){if(!$2||(typeof $2.isValid==="function"?!$2.isValid():isNaN(new Date($2).getTime())))return"";let $3,$4=arguments.length>1&&void 0!==arguments[1]&&arguments[1]'
                 },
                 {
                     match: /function (\i)\((\i),(\i),(\i)\)\{let (\i)=(\i)\(\2\)\.locale\(\),/,
