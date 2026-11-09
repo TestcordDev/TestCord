@@ -524,6 +524,11 @@ export default definePlugin({
             );
 
             const { showEditDiffs, inlineEdits, separatedDiffs } = settings.use(["showEditDiffs", "inlineEdits", "separatedDiffs"]);
+            // Renderer patches re-run this on message updates; a channel switch or a
+            // cache eviction between dispatch and render leaves the store lookup
+            // returning undefined (crash: "Cannot read properties of undefined
+            // (reading 'editHistory')").
+            if (!message) return null;
             const history = message.editHistory ?? [];
             const useAggregatedDiff = inlineEdits && showEditDiffs && separatedDiffs && history.length > 0;
 

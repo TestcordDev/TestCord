@@ -230,7 +230,7 @@ async function processMessageFetch(response: FetchMessagesResponse) {
         for (const message of [...response.body, ...(response.body.extra ?? [])]) {
             if (isEditHistoryTempCleared(message.id)) continue;
             const record = historyMap.get(message.id);
-            if (!record?.message.editHistory?.length || !isEditHistoryNewer(record.message, message)) continue;
+            if (!record?.message?.editHistory?.length || !isEditHistoryNewer(record.message, message)) continue;
             message.editHistory = record.message.editHistory;
             try {
                 renderApi?.invalidateMessageClassCache(message.id);

@@ -84,11 +84,23 @@ waitFor(["parseTwoDigitYear"], moment => {
     // Ensure every locale object handed out has a callable `ordinal`; one
     // typeof check per call, assignment only when broken.
     const ensureOrdinal = (locale: any) => {
-        if (locale && typeof locale.ordinal !== "function") locale.ordinal = fallbackOrdinal;
+        // `moment.locale()` without args returns the abbr string — leave primitives alone.
+        if (!locale || typeof locale !== "object") return locale;
+        if (typeof locale.ordinal !== "function") locale.ordinal = fallbackOrdinal;
+        // Discord's DateUtils (formatDate) compiles `Function("d", "localeData", ...)`
+        // from `localeData()._config` and the generated body calls
+        // `localeData.ordinal(...)` for Mo/Do/wo/Qo. Its wrapper copies
+        // `_config.ordinal` verbatim, so a config whose `ordinal` key was dropped
+        // (moment's mergeConfigs deletes a null/undefined child prop) throws
+        // "localeData.ordinal is not a function" and takes the whole view down.
+        // Repairing the config here runs before DateUtils builds (and caches) a
+        // formatter, so a broken locale heals on first read instead of crashing.
+        const config = locale._config;
+        if (config && config.ordinal == null) config.ordinal = fallbackOrdinal;
         return locale;
     };
 
-    for (const method of ["defineLocale", "updateLocale"] as const) {
+    for (const method of ["defineLocale", "updateLocale", "locale"] as const) {
         const original = moment[method];
         if (typeof original !== "function") continue;
         moment[method] = function (locale: string, config: any, ...args: any[]) {
