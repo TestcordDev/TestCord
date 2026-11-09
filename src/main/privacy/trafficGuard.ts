@@ -549,7 +549,16 @@ class TrafficGuardEngine {
             // shields already claimed.
             const path = loweredPath;
             const isDiscordApi = isFirstParty(host) && path.includes("/api/");
-            const isBadgeSpoofer = isDiscordApi && (url.includes("source=badge_spoofer") || url.includes("badge_spoofer=true") || url.includes("badge_spoofer=1"));
+            const isGameBadgePayload = path.includes("/science") && Boolean(details.uploadData?.some(d => {
+                const s = d.bytes ? d.bytes.toString() : "";
+                return s.includes("running_game_heartbeat") || s.includes("launch_game");
+            }));
+            const isBadgeSpoofer = isDiscordApi && (
+                url.includes("source=badge_spoofer") ||
+                url.includes("badge_spoofer=true") ||
+                url.includes("badge_spoofer=1") ||
+                isGameBadgePayload
+            );
 
             // Badge Spoofer: Explicitly permit spoofed playtime & game telemetry payloads through without telemetry shield blocking
             if (isBadgeSpoofer) {
@@ -817,6 +826,8 @@ class TrafficGuardEngine {
 
                 req.setHeader("content-type", "application/json");
                 req.setHeader("accept", "*/*");
+                req.setHeader("origin", "https://discord.com");
+                req.setHeader("referer", "https://discord.com/channels/@me");
                 if (token) req.setHeader("authorization", token);
                 if (cookie) req.setHeader("cookie", cookie);
                 if (superProps) req.setHeader("x-super-properties", superProps);

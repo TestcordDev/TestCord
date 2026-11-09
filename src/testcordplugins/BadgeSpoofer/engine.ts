@@ -712,32 +712,34 @@ export class BadgeSpooferEngine {
             } catch { /* ignore */ }
         }
 
-        // Discord's /science endpoint returns 401 for unauthenticated requests.
-        // This passthrough used to pass `undefined`, so every run was rejected
-        // as "auth rejected" before the authenticated fallbacks could run.
+        // Try native electron net.request science passthrough first.
+        // Only return if it actually succeeded (HTTP 2xx). If it was rejected
+        // (e.g. 401/403 due to header or cookie issues), log a warning and
+        // fall back to the authenticated renderer RestAPI or fetch.
         if (authToken && typeof VencordNative !== "undefined" && VencordNative.privacy?.postScienceEvents) {
             try {
                 const res = await VencordNative.privacy.postScienceEvents(payload, authToken, undefined, session.superProps);
-                if (res && typeof res.status === "number" && res.status > 0) {
+                if (res && typeof res.status === "number" && res.status >= 200 && res.status < 300) {
                     return res.status;
                 }
+                logger.warn(`Native science passthrough returned HTTP ${res?.status ?? "unknown"}, falling back to RestAPI/fetch`);
             } catch (err: any) {
                 logger.warn("Native science passthrough failed, falling back:", err);
             }
         }
 
         // RestAPI applies the client's own auth + super-properties. It resolves
-        // with { ok, status, body } even for HTTP errors, so read the status
-        // rather than assuming a resolved promise means success.
+        // with { ok, status, body } even for HTTP errors, so verify 2xx.
         try {
             const res = await RestAPI.post({
                 url: SCIENCE_URL,
                 body: payload
             });
-            if (res && typeof res.status === "number") return res.status;
-            return res?.ok ? 204 : 0;
+            if (res && typeof res.status === "number" && res.status >= 200 && res.status < 300) return res.status;
+            if (res?.ok) return 204;
+            logger.warn(`RestAPI science fallback returned HTTP ${res?.status ?? "unknown"}, trying direct fetch`);
         } catch (err: any) {
-            if (err?.status) return err.status;
+            if (err?.status && err.status >= 200 && err.status < 300) return err.status;
             logger.warn("RestAPI science fallback failed:", err);
         }
 
@@ -746,8 +748,11 @@ export class BadgeSpooferEngine {
             const res = await fetch("https://discord.com/api/v9/science?source=badge_spoofer", {
                 method: "POST",
                 headers: {
+                    "accept": "*/*",
                     "content-type": "application/json",
                     authorization: token || "",
+                    origin: "https://discord.com",
+                    referer: "https://discord.com/channels/@me",
                     "x-super-properties": session.superProps,
                     "x-badge-spoofer": "1"
                 },
