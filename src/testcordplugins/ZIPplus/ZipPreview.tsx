@@ -5,7 +5,7 @@
  */
 
 import { FolderIcon } from "@components/Icons";
-import { React, useEffect, useState } from "@webpack/common";
+import { React, showToast, useEffect, useState } from "@webpack/common";
 
 import openFilePreview from "./FilePreview";
 import { unzipBlob, type ZipEntry } from "./unzip";
@@ -73,50 +73,67 @@ export default function ZipPreview({ blob, name, expanded: expandedProp, onExpan
         if (typeof expandedProp !== "boolean") setInternalExpanded(next);
     };
     const [tree, setTree] = useState<ZipTreeNode | null>(null);
+    const [error, setError] = useState<string | null>(null);
     const [zipName, setZipName] = useState<string | null>(name ?? null);
     const [zipSize, setZipSize] = useState<number | null>(null);
 
     useEffect(() => {
+        let mounted = true;
         (async () => {
-            setZipSize(blob.size);
-            if (!zipName) {
-                if (blob instanceof File) setZipName(blob.name);
-            }
-
-            const { entries, readEntry } = await unzipBlob(blob);
-            const root = createTreeNode("/", null);
-            for (const e of entries) {
-                if (e.isDirectory) continue;
-                const parts = e.name.split("/").filter(Boolean);
-                let cur = root;
-                for (let i = 0; i < parts.length - 1; i++) {
-                    const p = parts[i];
-                    cur.folders[p] ??= createTreeNode(`${cur.path}${p}/`, cur);
-                    cur = cur.folders[p];
+            try {
+                setError(null);
+                setZipSize(blob.size);
+                if (!zipName) {
+                    if (blob instanceof File) setZipName(blob.name);
                 }
-                cur.files[parts[parts.length - 1]] = { entry: e, read: () => readEntry(e) };
+
+                const { entries, readEntry } = await unzipBlob(blob);
+                if (!mounted) return;
+                const root = createTreeNode("/", null);
+                for (const e of entries) {
+                    if (e.isDirectory) continue;
+                    const parts = e.name.split("/").filter(Boolean);
+                    let cur = root;
+                    for (let i = 0; i < parts.length - 1; i++) {
+                        const p = parts[i];
+                        cur.folders[p] ??= createTreeNode(`${cur.path}${p}/`, cur);
+                        cur = cur.folders[p];
+                    }
+                    cur.files[parts[parts.length - 1]] = { entry: e, read: () => readEntry(e) };
+                }
+                setTree(root);
+            } catch (err) {
+                if (mounted) {
+                    setError(err instanceof Error ? err.message : "Failed to read zip archive");
+                }
             }
-            setTree(root);
         })();
+        return () => {
+            mounted = false;
+        };
     }, [blob]);
 
     async function openFile(name: string, file: { entry: ZipEntry; read: () => Promise<ArrayBuffer>; }) {
-        const ab = await file.read();
-        const ext = name.split(".").pop()?.toLowerCase() ?? "";
-        const mimeTypes: Record<string, string> = {
-            png: "image/png",
-            jpg: "image/jpeg",
-            jpeg: "image/jpeg",
-            gif: "image/gif",
-            webp: "image/webp",
-            avif: "image/avif",
-            svg: "image/svg+xml",
-            bmp: "image/bmp",
-            ico: "image/x-icon",
-        };
-        const mimeType = mimeTypes[ext] || "application/octet-stream";
-        const b = new Blob([ab], { type: mimeType });
-        openFilePreview(name, b, ab);
+        try {
+            const ab = await file.read();
+            const ext = name.split(".").pop()?.toLowerCase() ?? "";
+            const mimeTypes: Record<string, string> = {
+                png: "image/png",
+                jpg: "image/jpeg",
+                jpeg: "image/jpeg",
+                gif: "image/gif",
+                webp: "image/webp",
+                avif: "image/avif",
+                svg: "image/svg+xml",
+                bmp: "image/bmp",
+                ico: "image/x-icon",
+            };
+            const mimeType = mimeTypes[ext] || "application/octet-stream";
+            const b = new Blob([ab], { type: mimeType });
+            openFilePreview(name, b, ab);
+        } catch (err) {
+            showToast("Failed to preview file: " + (err instanceof Error ? err.message : String(err)));
+        }
     }
 
     return (
@@ -136,7 +153,11 @@ export default function ZipPreview({ blob, name, expanded: expandedProp, onExpan
                 </div>
 
                 <div className={"zp-zip-preview" + (expanded ? " expanded" : "")}>
-                    {tree ? (
+                    {error ? (
+                        <div className="zp-entry-row" style={{ cursor: "default", opacity: 0.8, color: "var(--text-danger, #f04747)" }}>
+                            <span className="zp-entry-name">{error}</span>
+                        </div>
+                    ) : tree ? (
                         <>
                             {tree.parent && (
                                 <div className="zp-path">
