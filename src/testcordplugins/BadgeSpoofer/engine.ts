@@ -463,6 +463,7 @@ export class BadgeSpooferEngine {
                 rtc_connection_id: rtcId,
                 media_session_id: mediaId,
                 client_app_state: "focused",
+                launch_signature: session.launchSignature,
                 client_send_timestamp: timestamp,
             }
         };
@@ -718,8 +719,19 @@ export class BadgeSpooferEngine {
         if (authToken && typeof VencordNative !== "undefined" && VencordNative.privacy?.postScienceEvents) {
             try {
                 const res = await VencordNative.privacy.postScienceEvents(payload, authToken, undefined, session.superProps);
+                // The main-process wrapper reports { status, body }. Depending on the
+                // Electron build the HTTP code lands in res.status or inside the
+                // stringified body; read both, or a 204 looks like a network failure.
                 if (res && typeof res.status === "number" && res.status > 0) {
                     return res.status;
+                }
+                if (res && typeof res.body === "string" && res.body) {
+                    try {
+                        const inner = JSON.parse(res.body);
+                        if (inner && typeof inner.status === "number" && inner.status > 0) {
+                            return inner.status;
+                        }
+                    } catch { /* non-JSON body */ }
                 }
             } catch (err: any) {
                 logger.warn("Native science passthrough failed, falling back:", err);
@@ -1007,6 +1019,17 @@ export class BadgeSpooferEngine {
                         break;
                     }
                     log("warn", `Rate limited [429] on batch ${batchIndex}. Backing off ${rateLimitRetries * 2.5}s...`);
+                    await sleep(2500 * rateLimitRetries);
+                    continue;
+                } else if (status === 503 || status === 502 || status === 504) {
+                    // Discord flaked on us; retrying the same batch keeps the run
+                    // alive instead of pausing it. Same budget as a 429.
+                    rateLimitRetries++;
+                    if (rateLimitRetries > 5) {
+                        log("warn", `Discord returned [${status}] too many times. Pausing the saved run.`);
+                        break;
+                    }
+                    log("warn", `Server error [${status}] on batch ${batchIndex}. Retrying (${rateLimitRetries}/5)...`);
                     await sleep(2500 * rateLimitRetries);
                     continue;
                 } else {

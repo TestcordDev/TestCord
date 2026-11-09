@@ -622,6 +622,16 @@ function scheduleFlush() {
     }, settings.store.batchDelayMs);
 }
 
+function upsertChannelMirror(map: Map<string, LogRecord[]>, record: LogRecord) {
+    // Keep the session mirror in sync without dropping it: dropping forced the
+    // next fetch to replay a full-channel DB cursor walk (the long-uptime lag).
+    const rows = map.get(record.channel_id);
+    if (!rows) return;
+    const index = rows.findIndex(row => row.message_id === record.message_id);
+    if (index >= 0) rows[index] = record;
+    else rows.push(record);
+}
+
 function queueRecord(message: LoggedMessage, status: LogStatus) {
     const pending = pendingWrites.get(message.id);
     const finalStatus = pending && STATUS_PRIORITY[pending.status] > STATUS_PRIORITY[status]
@@ -632,14 +642,20 @@ function queueRecord(message: LoggedMessage, status: LogStatus) {
     if (pendingHistory.length > messageHistory.length) message.editHistory = pendingHistory;
 
     pendingDeletes.delete(message.id);
-    pendingWrites.set(message.id, {
+    const record: LogRecord = {
         message_id: message.id,
         channel_id: message.channel_id,
         status: finalStatus,
         message,
         protected: pending?.protected,
         hidden: pending?.hidden
-    });
+    };
+    pendingWrites.set(message.id, record);
+    try {
+        if (record.channel_id) {
+            upsertChannelMirror(finalStatus === LogStatus.EDITED ? channelAllEdited : channelAllDeleted, record);
+        }
+    } catch { }
     invalidateLoggedCaches(message.id);
     scheduleFlush();
 }
