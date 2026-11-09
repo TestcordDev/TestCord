@@ -29,7 +29,7 @@ import { Paragraph } from "@components/Paragraph";
 import { openSettingsTabModal, UpdaterTab } from "@components/settings";
 import { platformName } from "@equicordplugins/equicordHelper/utils";
 import customIdle from "@plugins/customIdle";
-import { getRepoCommitUrl } from "@shared/repo";
+import { getRepoCommitUrl, isOfficialTestcordRepo } from "@shared/repo";
 import { gitHash, gitHashShort, gitRemote } from "@shared/vencordUserAgent";
 import { CONTRIB_ROLE_ID, Devs, DONOR_ROLE_ID, EQUICORD_GUILD_ID, EQUICORD_TEAM, SUPPORT_CHANNEL_ID, SUPPORT_CHANNEL_IDS, VC_CONTRIB_ROLE_ID, VC_DONOR_ROLE_ID, VC_GUILD_ID, VC_REGULAR_ROLE_ID, VENCORD_CONTRIB_ROLE_ID } from "@utils/constants";
 import { sendMessage } from "@utils/discord";
@@ -167,7 +167,7 @@ async function generateDebugInfoMessage() {
     const commonIssues = {
         "Activity Sharing Disabled": tryOrElse(() => !ShowCurrentGame.getSetting(), false),
         "Link Embeds Disabled": tryOrElse(() => !ShowEmbeds.getSetting(), false),
-        "TestCord DevBuild": !IS_STANDALONE,
+        "TestCord DevBuild": IS_DEV || (!IS_STANDALONE && !isOfficialTestcordRepo(gitRemote)),
         "Equibop DevBuild": IS_EQUIBOP && tryOrElse(() => VesktopNative.app.isDevBuild?.(), false),
         "Platform Spoofed": spoofInfo?.spoofed ?? false,
         ">2 Weeks Outdated": BUILD_TIMESTAMP < Date.now() - 12096e5,
@@ -482,7 +482,8 @@ export default definePlugin({
                 return;
             }
 
-            if (!IS_STANDALONE && !settings.store.dismissedDevBuildWarning) {
+            const isOfficialBuild = IS_STANDALONE || isOfficialTestcordRepo(gitRemote);
+            if (!isOfficialBuild && !settings.store.dismissedDevBuildWarning) {
                 openModal(props => <DevBuildConfirmModal {...props} />);
                 return;
             }

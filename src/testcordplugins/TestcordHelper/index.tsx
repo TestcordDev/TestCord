@@ -20,8 +20,8 @@ import { AddonCard } from "@components/settings";
 import { ExcludedReasons, PluginDependencyList } from "@components/settings/tabs/plugins";
 import { PluginCard } from "@components/settings/tabs/plugins/PluginCard";
 import { TooltipContainer } from "@components/TooltipContainer";
-import { getRepoSourceUrl } from "@shared/repo";
-import { gitHashShort } from "@shared/vencordUserAgent";
+import { getRepoSourceUrl, isOfficialTestcordRepo } from "@shared/repo";
+import { gitHashShort, gitRemote } from "@shared/vencordUserAgent";
 import { TESTCORD_GUILD_ID } from "@utils/constants";
 import { fetchUserProfile, openUserProfile } from "@utils/discord";
 import { buildPronounsWithMarkers } from "@utils/installDate";
@@ -1018,7 +1018,7 @@ async function buildDebugReport() {
     const flags = {
         "Activity Sharing Disabled": tryOrElse(() => !ShowCurrentGame.getSetting(), false),
         "Link Embeds Disabled": tryOrElse(() => !RenderEmbeds.getSetting(), false),
-        "TestCord DevBuild": !IS_STANDALONE,
+        "TestCord DevBuild": IS_DEV || (!IS_STANDALONE && !isOfficialTestcordRepo(gitRemote)),
         "Equibop DevBuild": IS_EQUIBOP && tryOrElse(() => VesktopNative.app.isDevBuild?.(), false),
         "Platform Spoofed": (IS_EQUIBOP && tryOrElse(() => VesktopNative.app.getPlatformSpoofInfo?.(), null)?.spoofed) ?? false,
         ">2 Weeks Outdated": (globalThis as any).BUILD_TIMESTAMP < Date.now() - 12096e5,

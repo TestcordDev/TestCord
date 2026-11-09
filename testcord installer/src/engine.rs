@@ -873,6 +873,7 @@ pub fn sync_and_build(r: &Reporter, base: &Path, source: &str) -> Result<PathBuf
     if run(r, "cmd", &["/C", "pnpm", "install", "--frozen-lockfile"], &repo).is_err() {
         r.log("Frozen lockfile install failed. Retrying with pnpm install...");
         run(r, "cmd", &["/C", "pnpm", "install"], &repo)?;
+        let _ = run(r, "git", &["checkout", "--", "pnpm-lock.yaml"], &repo);
     }
     r.progress(0.6);
 
@@ -881,6 +882,7 @@ pub fn sync_and_build(r: &Reporter, base: &Path, source: &str) -> Result<PathBuf
     if !patcher.is_file() {
         return Err(format!("The build finished, but {} is missing.", patcher.display()));
     }
+    let _ = run(r, "git", &["checkout", "--", "."], &repo);
     fs::write(&marker, &commit).map_err(|e| format!("Saving build state: {e}"))?;
     Ok(patcher)
 }
