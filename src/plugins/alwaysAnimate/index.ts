@@ -96,6 +96,7 @@ export default definePlugin({
     description: "Animates anything that can be animated",
     tags: ["Appearance", "Fun"],
     authors: [Devs.FieryFlames],
+    isModified: true,
     settings,
     patches: [
         {
@@ -135,7 +136,7 @@ export default definePlugin({
         },
         {
             // Gradient roles in member list
-            find: '="left",className:',
+            find: "dotAlignment:",
             predicate: () => !settings.store.excludeMemberList,
             replacement: {
                 match: /,animateGradient:/,
