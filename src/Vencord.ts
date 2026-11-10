@@ -220,8 +220,7 @@ function initTrayIpc() {
 
     VencordNative.tray.onRepair(async () => {
         try {
-            await update();
-            relaunch();
+            if (await update()) relaunch();
         } catch (err) {
             UpdateLogger.error("Failed to repair Equicord", err);
         }

@@ -1,0 +1,184 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import test, { TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+
+import * as repo from "../src/shared/repo.ts";
+import { loadNativeUpdater, temporaryDirectory } from "./updaterHarness.ts";
+
+const execute = promisify(execFile);
+const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "Updater Test",
+    GIT_AUTHOR_EMAIL: "updater@example.invalid",
+    GIT_COMMITTER_NAME: "Updater Test",
+    GIT_COMMITTER_EMAIL: "updater@example.invalid"
+};
+
+async function git(cwd: string, ...args: string[]) {
+    const result = await execute("git", ["-c", "commit.gpgsign=false", ...args], { cwd, env: gitEnv });
+    return result.stdout.trim();
+}
+
+async function fixture(t: TestContext, shallow = false) {
+    const root = await temporaryDirectory();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const remote = join(root, "remote");
+    const local = join(root, "local");
+    await mkdir(join(remote, "scripts/build"), { recursive: true });
+    await writeFile(join(remote, "scripts/build/build.mjs"), "export {};\n");
+    await writeFile(join(remote, "package.json"), '{"name":"fixture"}\n');
+    await git(remote, "init", "-b", "main");
+    await git(remote, "add", ".");
+    await git(remote, "commit", "-m", "Initial version");
+    const hash = await git(remote, "rev-parse", "HEAD");
+    await git(root, "clone", ...(shallow ? ["--depth=1"] : []), pathToFileURL(remote).href, local);
+    const commands: string[][] = [];
+    let buildAction: () => Promise<void> = async () => undefined;
+    const restart = (builtHash = hash) => loadNativeUpdater("git", join(local, "dist/desktop"), builtHash, {
+        "@shared/repo": repo,
+        child_process: {
+            execFile: Object.assign(() => undefined, {
+                [promisify.custom]: async (file: string, args: string[], opts: Record<string, unknown>) => {
+                    commands.push([file, ...args]);
+                    if (file === "git") return execute(file, args, opts);
+                    if (args.includes("build")) await buildAction();
+                    return { stdout: "", stderr: "" };
+                }
+            })
+        }
+    });
+    const updater = restart();
+    async function publish(branch = "main") {
+        if (branch !== "main") await git(remote, "checkout", "-b", branch);
+        await writeFile(join(remote, "package.json"), `{"name":"updated-${branch}"}\n`);
+        await git(remote, "add", ".");
+        await git(remote, "commit", "-m", `Update ${branch}`);
+        return git(remote, "rev-parse", "HEAD");
+    }
+    return { remote, local, hash, updater, commands, publish, restart, setBuild: (action: () => Promise<void>) => { buildAction = action; } };
+}
+
+test("source updates install dependencies before building and do not rebuild twice", async t => {
+    const f = await fixture(t);
+    const next = await f.publish();
+    await writeFile(join(f.local, "personal-notes.txt"), "Keep this file");
+    const result = await f.updater.update();
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    assert.equal(await git(f.local, "rev-parse", "HEAD"), next);
+    assert.equal(await readFile(join(f.local, "personal-notes.txt"), "utf8"), "Keep this file");
+    const subprocesses = f.commands.filter(([file]) => file !== "git");
+    assert.equal(subprocesses.length, 2);
+    assert.ok(subprocesses[0].includes("install"));
+    assert.ok(subprocesses[0].includes("--frozen-lockfile"));
+    assert.ok(subprocesses[1].includes("build"));
+    assert.ok((await f.updater.rebuild()).ok);
+    assert.equal(f.commands.filter(([file]) => file !== "git").length, 2);
+    const check = await f.updater.check();
+    assert.ok(check.ok);
+    assert.equal(check.value.changes.length, 0);
+});
+
+test("a failed build remains available and retries even after HEAD has advanced", async t => {
+    const f = await fixture(t);
+    const next = await f.publish();
+    f.setBuild(async () => { throw new Error("Build failed"); });
+    const failed = await f.updater.update();
+    assert.equal(failed.ok, false);
+    assert.equal(await git(f.local, "rev-parse", "HEAD"), next);
+    const check = await f.updater.check();
+    assert.ok(check.ok);
+    assert.ok(check.value.changes.length > 0);
+    f.setBuild(async () => undefined);
+    const retried = await f.updater.update();
+    assert.ok(retried.ok);
+    assert.equal(retried.value, "updated");
+    assert.equal(f.commands.filter(args => args.includes("build")).length, 2);
+});
+
+test("checks wait for the complete pull and build transaction", async t => {
+    const f = await fixture(t);
+    await f.publish();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    t.after(() => release.resolve());
+    f.setBuild(async () => {
+        entered.resolve();
+        await release.promise;
+    });
+    const update = f.updater.update();
+    await entered.promise;
+    const count = f.commands.length;
+    const check = f.updater.check();
+    await Promise.resolve();
+    assert.equal(f.commands.length, count);
+    release.resolve();
+    assert.ok((await update).ok);
+    const result = await check;
+    assert.ok(result.ok);
+    assert.equal(result.value.changes.length, 0);
+});
+
+test("a partially written build stays retryable after restarting on the new main bundle", async t => {
+    const f = await fixture(t);
+    const next = await f.publish();
+    f.setBuild(async () => { throw new Error("Renderer build failed after main was written"); });
+    assert.equal((await f.updater.update()).ok, false);
+    const restarted = f.restart(next);
+    const check = await restarted.check();
+    assert.ok(check.ok);
+    assert.ok(check.value.changes.length > 0);
+    f.setBuild(async () => undefined);
+    const result = await restarted.update();
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    await assert.rejects(readFile(join(f.local, "dist/.updater-pending-build")), { code: "ENOENT" });
+});
+
+test("a shallow single-branch install can switch to a newly fetched branch", async t => {
+    const f = await fixture(t, true);
+    const next = await f.publish("dev");
+    const check = await f.updater.check("dev");
+    assert.ok(check.ok);
+    assert.equal(check.value.diverged, false);
+    assert.ok(check.value.changes.length > 0);
+    const result = await f.updater.update("dev");
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    assert.equal(await git(f.local, "branch", "--show-current"), "dev");
+    assert.equal(await git(f.local, "rev-parse", "HEAD"), next);
+});
+
+test("missing branches fail instead of using stale refs or a different repository", async t => {
+    const f = await fixture(t);
+    await git(f.local, "update-ref", "refs/remotes/origin/dev2", f.hash);
+    const result = await f.updater.check("dev2");
+    assert.equal(result.ok, false);
+    assert.equal(await git(f.local, "rev-parse", "HEAD"), f.hash);
+    const fetches = f.commands.filter(args => args.includes("fetch"));
+    assert.equal(fetches.length, 1);
+    assert.ok(fetches[0].includes("origin"));
+    assert.ok(fetches[0].includes("+refs/heads/dev2:refs/remotes/origin/dev2"));
+});
+
+test("tracked local edits are preserved and reported as divergence", async t => {
+    const f = await fixture(t);
+    await f.publish();
+    await writeFile(join(f.local, "package.json"), "local edits\n");
+    const result = await f.updater.update();
+    assert.ok(result.ok);
+    assert.equal(result.value, "diverged");
+    assert.equal(await readFile(join(f.local, "package.json"), "utf8"), "local edits\n");
+    assert.equal(await git(f.local, "rev-parse", "HEAD"), f.hash);
+    assert.equal(f.commands.filter(([file]) => file !== "git").length, 0);
+});

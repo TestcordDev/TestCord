@@ -22,22 +22,28 @@ import { isOfficialTestcordRepo, normalizeGitRemoteToUrl, ORDERED_FORGES, PRIMAR
 import { execFile as cpExecFile } from "child_process";
 import { ipcMain } from "electron";
 import { existsSync } from "fs";
+import { mkdir, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import { promisify } from "util";
 
-import { serializeErrors, UpdateOutcome } from "./common";
+import gitHash from "~git-hash";
+
+import { serializeErrors, UpdateOutcome, withUpdateLock } from "./common";
 
 const ROOT_DIR = existsSync(join(__dirname, "../../scripts/build/build.mjs"))
     ? join(__dirname, "../../")
     : existsSync(join(__dirname, "../scripts/build/build.mjs"))
         ? join(__dirname, "..")
         : __dirname;
+const BUILD_PENDING_FILE = join(ROOT_DIR, "dist", ".updater-pending-build");
 
 const execFileRaw = promisify(cpExecFile);
 
 const isFlatpak = process.platform === "linux" && !!process.env.FLATPAK_ID;
 
-if (process.platform === "darwin") process.env.PATH = `/usr/local/bin:${process.env.PATH}`;
+if (process.platform === "darwin") process.env.PATH = `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`;
+
+let builtCommit = gitHash;
 
 /**
  * git output can be arbitrarily large (a long `git log`, or a `fetch` printing
@@ -45,45 +51,21 @@ if (process.platform === "darwin") process.env.PATH = `/usr/local/bin:${process.
  * *after* the command already succeeded. that turns a working update into a
  * spurious failure, so give it plenty of headroom.
  */
-const EXEC_OPTS = { cwd: ROOT_DIR, maxBuffer: 32 * 1024 * 1024 };
+const EXEC_OPTS = { cwd: ROOT_DIR, maxBuffer: 32 * 1024 * 1024, timeout: 120_000, windowsHide: true };
 
 function execFile(file: string, args: string[], opts: Record<string, unknown> = {}) {
     return execFileRaw(file, args, { ...EXEC_OPTS, ...opts });
 }
 
 function git(...args: string[]) {
-    if (isFlatpak) return execFile("flatpak-spawn", ["--host", "git", ...args]);
-    else return execFile("git", args);
-}
-
-/**
- * serialise every git/build operation.
- *
- * these all mutate the same working tree and the same `dist/` output, and they
- * are triggered from five independent places (startup check, a 30 minute
- * interval, the updater tab, the tray menu, and the crash handler). running
- * them concurrently produces `index.lock` contention, and worse, a `git reset`
- * landing in the middle of an esbuild run so the client compiles a
- * half-updated tree straight into the asar it is running from.
- */
-let queue: Promise<unknown> = Promise.resolve();
-function withLock<T>(fn: () => Promise<T>): Promise<T> {
-    const result = queue.then(fn, fn);
-    // keep the chain alive regardless of this operation's outcome
-    queue = result.then(
-        () => undefined,
-        () => undefined
-    );
-    return result;
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+    if (isFlatpak) return execFile("flatpak-spawn", ["--host", "--env=GIT_TERMINAL_PROMPT=0", "--env=GCM_INTERACTIVE=never", "git", ...args], { env });
+    return execFile("git", args, { env });
 }
 
 async function getCurrentBranch() {
-    try {
-        const res = await git("rev-parse", "--abbrev-ref", "HEAD");
-        return res.stdout.trim();
-    } catch {
-        return "main";
-    }
+    const res = await git("rev-parse", "--abbrev-ref", "HEAD");
+    return res.stdout.trim();
 }
 
 async function getOriginUrl() {
@@ -105,7 +87,7 @@ async function getRepo() {
     }
 }
 
-function extractBranch(branchOrEvent?: any, maybeBranch?: string) {
+function extractBranch(branchOrEvent?: unknown, maybeBranch?: string) {
     if (typeof branchOrEvent === "string" && branchOrEvent) return branchOrEvent;
     if (typeof maybeBranch === "string" && maybeBranch) return maybeBranch;
     return RendererSettings.store.updaterBranch ?? "main";
@@ -132,12 +114,8 @@ function parseCommits(stdout: string, decorate?: (message: string, i: number) =>
 
 /** true when the working tree has uncommitted changes. */
 async function isDirty() {
-    try {
-        const res = await git("status", "--porcelain");
-        return res.stdout.trim().length > 0;
-    } catch {
-        return false;
-    }
+    const res = await git("status", "--porcelain", "--untracked-files=no");
+    return res.stdout.trim().length > 0;
 }
 
 /**
@@ -146,44 +124,21 @@ async function isDirty() {
  * two is what made a failed check silently report a current version.
  */
 async function fetchBranch(branch: string) {
+    await git("check-ref-format", "--branch", branch);
     const originUrl = await getOriginUrl();
     const isOfficial = !originUrl || isOfficialTestcordRepo(originUrl);
-    let firstError: any;
+    let firstError: unknown;
 
-    if (!isOfficial) {
+    for (const remote of isOfficial ? ORDERED_FORGES.map(forge => forge.gitCloneUrl) : ["origin"]) {
         try {
-            await git("fetch", "origin", branch, "--prune");
+            await git("fetch", "--no-tags", remote, `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
             return;
         } catch (err) {
             firstError ??= err;
         }
     }
 
-    for (const forge of ORDERED_FORGES) {
-        try {
-            await git("fetch", forge.gitCloneUrl, `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
-            return;
-        } catch (err) {
-            firstError ??= err;
-        }
-    }
-
-    try {
-        await git("fetch", "origin", branch, "--prune");
-        return;
-    } catch (originErr: any) {
-        firstError ??= originErr;
-        try {
-            await git("fetch", "--all", "--prune");
-            return;
-        } catch {
-            const reason =
-                firstError?.stderr?.toString().trim() ||
-                firstError?.message ||
-                "network error";
-            throw new Error(`Could not reach the remote to check for updates: ${reason}`);
-        }
-    }
+    throw firstError ?? new Error(`Could not fetch the ${branch} branch.`);
 }
 
 async function remoteRefExists(branch: string) {
@@ -209,10 +164,10 @@ async function canFastForward(branch: string) {
     }
 }
 
-async function calculateGitChanges(branchOrEvent?: any, maybeBranch?: string) {
+async function calculateGitChanges(branchOrEvent?: unknown, maybeBranch?: string) {
     const branch = extractBranch(branchOrEvent, maybeBranch);
 
-    await withLock(() => fetchBranch(branch));
+    await fetchBranch(branch);
 
     if (!await remoteRefExists(branch))
         throw new Error(`The branch "${branch}" does not exist on the remote. Pick a different branch in the updater settings.`);
@@ -221,7 +176,8 @@ async function calculateGitChanges(branchOrEvent?: any, maybeBranch?: string) {
     const headCommit = (await git("rev-parse", "HEAD")).stdout.trim();
     const remoteCommit = (await git("rev-parse", `origin/${branch}`)).stdout.trim();
 
-    const upToDate = currentBranch === branch && headCommit === remoteCommit;
+    const needsBuild = existsSync(BUILD_PENDING_FILE) || !headCommit.startsWith(builtCommit);
+    const upToDate = currentBranch === branch && headCommit === remoteCommit && !needsBuild;
     if (upToDate) return { changes: [], diverged: false };
 
     // local commits the remote doesn't have, or uncommitted changes: a plain
@@ -238,12 +194,14 @@ async function calculateGitChanges(branchOrEvent?: any, maybeBranch?: string) {
 
     // switching branches: show the tip of the target
     // branch so the user can see what they would be moving to.
-    if (!changes.length && currentBranch !== branch) {
+    if (!changes.length && (currentBranch !== branch || needsBuild)) {
         try {
             const res = await git("log", "-n", "5", `origin/${branch}`, COMMIT_FORMAT);
             changes = parseCommits(res.stdout, (message, i) =>
                 i === 0
-                    ? `Switch to ${branch} branch (current: ${currentBranch}): ${message}`
+                    ? currentBranch !== branch
+                        ? `Switch to ${branch} branch (current: ${currentBranch}): ${message}`
+                        : `Rebuild the downloaded update: ${message}`
                     : message
             );
         } catch {
@@ -253,10 +211,10 @@ async function calculateGitChanges(branchOrEvent?: any, maybeBranch?: string) {
     return { changes, diverged };
 }
 
-async function pull(branchOrEvent?: any, maybeBranch?: string): Promise<UpdateOutcome> {
+async function pull(branchOrEvent?: unknown, maybeBranch?: string): Promise<UpdateOutcome> {
     const branch = extractBranch(branchOrEvent, maybeBranch);
 
-    return withLock(async () => {
+    return withUpdateLock(async () => {
         await fetchBranch(branch);
 
         if (!await remoteRefExists(branch))
@@ -272,6 +230,7 @@ async function pull(branchOrEvent?: any, maybeBranch?: string): Promise<UpdateOu
         if (currentBranch !== branch) {
             // no -f: the tree is already known to be clean and fast-forwardable
             await git("checkout", "-B", branch, `origin/${branch}`);
+            await build();
             return "updated" as const;
         }
 
@@ -284,14 +243,16 @@ async function pull(branchOrEvent?: any, maybeBranch?: string): Promise<UpdateOu
         await git("merge", "--ff-only", `origin/${branch}`);
 
         const headAfter = (await git("rev-parse", "HEAD")).stdout.trim();
-        return headBefore === headAfter ? "upToDate" : "updated";
+        if (headBefore === headAfter && headAfter.startsWith(builtCommit) && !existsSync(BUILD_PENDING_FILE)) return "upToDate";
+        await build();
+        return "updated";
     });
 }
 
-async function forcePull(branchOrEvent?: any, maybeBranch?: string) {
+async function forcePull(branchOrEvent?: unknown, maybeBranch?: string) {
     const branch = extractBranch(branchOrEvent, maybeBranch);
 
-    return withLock(async () => {
+    return withUpdateLock(async () => {
         await fetchBranch(branch);
 
         if (!await remoteRefExists(branch))
@@ -300,28 +261,31 @@ async function forcePull(branchOrEvent?: any, maybeBranch?: string) {
         await git("checkout", "-f", "-B", branch, `origin/${branch}`);
         await git("reset", "--hard", `origin/${branch}`);
         await git("clean", "-fd");
+        await build();
         return "updated" as const;
     });
 }
 
 async function build() {
-    return withLock(async () => {
-        const command = isFlatpak ? "flatpak-spawn" : "node";
-        const args = isFlatpak ? ["--host", "node", "scripts/build/build.mjs"] : ["scripts/build/build.mjs"];
+    const head = (await git("rev-parse", "HEAD")).stdout.trim();
+    await mkdir(join(ROOT_DIR, "dist"), { recursive: true });
+    await writeFile(BUILD_PENDING_FILE, head, { flush: true });
+    const pnpm = isFlatpak ? "flatpak-spawn" : process.platform === "win32" ? "cmd.exe" : "pnpm";
+    const prefix = isFlatpak ? ["--host", "--env=CI=true", "pnpm"] : process.platform === "win32" ? ["/d", "/s", "/c", "pnpm"] : [];
+    const opts = { timeout: 15 * 60_000, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, CI: "true" } };
+    await execFile(pnpm, [...prefix, "install", "--frozen-lockfile"], opts);
+    await execFile(pnpm, [...prefix, "build", ...(IS_DEV ? ["--dev"] : [])], opts);
 
-        if (IS_DEV) args.push("--dev");
-
-        // let this reject on a non-zero exit. the old code inspected stderr for
-        // a "Build failed" string that no build script emits, so it always
-        // reported success and a broken build looked like a good one.
-        await execFile(command, args, { maxBuffer: 64 * 1024 * 1024 });
-
-        return true;
-    });
+    await rm(BUILD_PENDING_FILE, { force: true });
+    builtCommit = head;
+    return true;
 }
 
 ipcMain.handle(IpcEvents.GET_REPO, serializeErrors(getRepo));
-ipcMain.handle(IpcEvents.GET_UPDATES, serializeErrors(calculateGitChanges));
+ipcMain.handle(IpcEvents.GET_UPDATES, serializeErrors((event: unknown, branch?: string) => withUpdateLock(() => calculateGitChanges(event, branch))));
 ipcMain.handle(IpcEvents.UPDATE, serializeErrors(pull));
 ipcMain.handle(IpcEvents.FORCE_UPDATE, serializeErrors(forcePull));
-ipcMain.handle(IpcEvents.BUILD, serializeErrors(build));
+ipcMain.handle(IpcEvents.BUILD, serializeErrors(() => withUpdateLock(async () => {
+    const head = (await git("rev-parse", "HEAD")).stdout.trim();
+    return (head.startsWith(builtCommit) && !existsSync(BUILD_PENDING_FILE)) || build();
+})));
