@@ -364,11 +364,11 @@ function applyCustomConfig(config: PresetConfig) {
 
 // Dropping the custom button hands the live state back to the saved settings.
 function clearCustomConfig() {
-    if (!customConfig) return;
-
-    customConfig = null;
+    if (customConfig) {
+        customConfig = null;
+        applyAndSync();
+    }
     notifyLiveStateChanged();
-    applyAndSync();
 }
 
 // Auto-mute-on-deafen (from fakeMuteDeafen): enabling fake deafen implies fake mute.
@@ -706,6 +706,27 @@ export default definePlugin({
             }
         },
         {
+            find: ".merge({selfMute:",
+            replacement: {
+                match: /(?<=return)\(0,\i\.\i\)\(\[[^\]]{1,150}\],.{0,300}?\)(?=\})/,
+                replace: " $self.useLocalVoiceState($&)"
+            }
+        },
+        {
+            find: "impersonateStore:",
+            replacement: {
+                match: /(?<=return)\(0,\i\.\i\)\(\[[^\]]{1,150}\],.{0,300}?\)(?=\})/,
+                replace: " $self.useLocalVoiceState($&)"
+            }
+        },
+        {
+            find: ".isSelfDeaf(),deaf:",
+            replacement: {
+                match: /(?<=return)\(0,\i\.\i\)\(\[[^\]]{1,150}\],.{0,300}?\)(?=\})/,
+                replace: " $self.useLocalVoiceState($&)"
+            }
+        },
+        {
             find: "OPEN_EMBEDDED_ACTIVITY,{location:",
             replacement: {
                 match: /\i\._\.dispatch\(\i\.\i\.OPEN_EMBEDDED_ACTIVITY,\{location:\i,applicationId:\i,/,
@@ -813,5 +834,15 @@ export default definePlugin({
     },
     shouldOpenEmbeddedActivity: () => !(faked && isSpoofed("fakeGame")),
     shouldOpenStreamPip: () => !(faked && fakeStreamActive),
+    useLocalVoiceState<T extends { selfMute?: boolean; selfDeaf?: boolean; }>(state: T): T {
+        const [, forceUpdate] = React.useReducer(value => value + 1, 0);
+        React.useEffect(() => subscribeLiveState(forceUpdate), []);
+
+        return {
+            ...state,
+            ...(state.selfMute === undefined ? {} : { selfMute: this.toggle(state.selfMute, "fakeMute") }),
+            ...(state.selfDeaf === undefined ? {} : { selfDeaf: this.toggle(state.selfDeaf, "fakeDeafen") })
+        };
+    },
     toggle: (value: boolean, key: keyof PresetConfig) => (faked ? isSpoofed(key) : value)
 });

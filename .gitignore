@@ -52,5 +52,6 @@ misc/scripts
 
 # local test harness
 tests/*
+!tests/fakeVoiceLocalState.test.ts
 !tests/updater*.test.ts
 !tests/updaterHarness.ts
