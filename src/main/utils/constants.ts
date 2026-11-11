@@ -88,8 +88,10 @@ export function resolveDataDir(): string {
         : GENERIC_DATA_DIR;
     const genericPrefs = readConfigPrefs(join(generic, "settings", "settings.json"));
 
-    // Derived per-client folder for this Discord variant.
-    const derivedPerClientDir = join(generic, "..", clientDirName(releaseChannel()));
+    // Client folders are siblings of TestCord; dev builds live inside each
+    // client's dev subdirectory rather than ignoring the per-client setting.
+    const clientBase = join(generic, "..", IS_DEV ? ".." : "");
+    const derivedPerClientDir = join(clientBase, clientDirName(releaseChannel()), suffix);
     const derivedPerClientPrefs = existsSync(join(derivedPerClientDir, "settings", "settings.json"))
         ? readConfigPrefs(join(derivedPerClientDir, "settings", "settings.json"))
         : undefined;
@@ -97,9 +99,9 @@ export function resolveDataDir(): string {
     // Custom folder (from generic or per-client prefs) wins over the derived folder.
     const customDir = resolveCustomDir(
         derivedPerClientPrefs?.customConfigDir || genericPrefs.customConfigDir,
-        join(generic, ".."),
+        clientBase,
     );
-    const finalPerClientDir = customDir ?? derivedPerClientDir;
+    const finalPerClientDir = customDir ? join(customDir, suffix) : derivedPerClientDir;
     const perClientPrefs = customDir
         ? (existsSync(join(finalPerClientDir, "settings", "settings.json"))
             ? readConfigPrefs(join(finalPerClientDir, "settings", "settings.json"))
@@ -111,15 +113,18 @@ export function resolveDataDir(): string {
     if (perClientPrefs?.separateSettingsByClient === false) return generic;
     if (!genericPrefs.separateSettingsByClient && perClientPrefs?.separateSettingsByClient !== true) return generic;
 
-    // ponytail: dev never migrates from the production config; it only copies
-    // its own generic dir, so re-enabling is lossless and prod stays untouched.
-    if (IS_DEV) return generic;
-
-    // Copy-only migration: files already present in the per-client dir win,
-    // so re-enabling never overwrites per-client edits.
+    // Copy only this build's generic config; production settings are never
+    // used as the migration source for a dev build.
+    // Files already present in the per-client dir win on re-enable.
     if (!existsSync(finalPerClientDir) && existsSync(generic)) {
         try {
             cpSync(generic, finalPerClientDir, { recursive: true });
+            // Presets live one level above the build-specific dir so they are
+            // shared across build flags; the plain dir copy misses them for dev
+            // builds, whose generic presets sit in TestCord/ not TestCord/dev/.
+            const presetsSource = join(generic, IS_DEV ? ".." : ".", "presets.json");
+            const presetsTarget = join(finalPerClientDir, IS_DEV ? ".." : ".", "presets.json");
+            if (!existsSync(presetsTarget) && existsSync(presetsSource)) cpSync(presetsSource, presetsTarget);
             console.log(`[Testcord] Migrated config from ${generic} to ${finalPerClientDir}`);
         } catch (err) {
             console.error("[Testcord] Failed to migrate config into per-client dir:", err);

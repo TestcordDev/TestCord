@@ -22,7 +22,7 @@ import { dirname, join } from "path";
 
 import { RendererSettings } from "./settings";
 import { patchTrayMenu } from "./trayMenu";
-import { IS_VANILLA } from "./utils/constants";
+import { DATA_DIR, IS_VANILLA } from "./utils/constants";
 import { patchWebRequestMultiplexer } from "./utils/webRequestMultiplexer";
 
 console.log("[Testcord] Starting up...");
@@ -190,7 +190,8 @@ if (!IS_VANILLA) {
         s.set("DANGEROUS_ENABLE_DEVTOOLS_ONLY_ENABLE_IF_YOU_KNOW_WHAT_YOURE_DOING", true);
     });
 
-    process.env.DATA_DIR = join(app.getPath("userData"), "..", "TestCord", IS_DEV ? "dev" : "");
+    // Use the resolved dir so per-client/custom config folders are honored here too
+    process.env.DATA_DIR = DATA_DIR;
     // The setting is `default: false` and its description is "print a native stack trace
     // when Discord crashes", i.e. the toggle turns traces *on*. `=== true` is therefore
     // "off unless explicitly enabled". The previous `!== false` also turned them on for any
