@@ -6,7 +6,7 @@
 
 import { app } from "electron";
 import { cpSync, existsSync, readFileSync } from "fs";
-import { basename, isAbsolute, join, resolve } from "path";
+import { basename, dirname, isAbsolute, join, resolve } from "path";
 
 // Dev builds use a dedicated TestCord-dev dir that never reads or writes the
 // production TestCord dir; prod keeps suffix "" -> "TestCord".
@@ -23,10 +23,31 @@ export const GENERIC_DATA_DIR = process.env.TESTCORD_USER_DATA_DIR ?? process.en
 );
 
 export const releaseChannel = (): "stable" | "ptb" | "canary" | "development" => {
-    // ponytail: env var first so CI/tests can pin the variant; fallback to the
-    // userData folder name Discord/Electron gives us (DiscordPTB -> ptb, etc.).
+    // ponytail: env var first so CI/tests can pin the variant.
     const env = process.env.TC_RELEASE_CHANNEL;
     if (env === "stable" || env === "ptb" || env === "canary" || env === "development") return env;
+
+    // The injected loader package.json is name "discord", and Discord's own
+    // bootstrap sets the real per-channel userData only after our injector has
+    // already resolved DATA_DIR — so userData would always read "discord".
+    // The host's resources/build_info.json sits next to the injected app.asar
+    // and carries the exact channel, so read it first.
+    try {
+        const resourcesDir = join(dirname(require.main?.filename ?? ""), "..");
+        const info = JSON.parse(readFileSync(join(resourcesDir, "build_info.json"), "utf-8"));
+        const ch = info?.releaseChannel;
+        if (ch === "stable" || ch === "ptb" || ch === "canary" || ch === "development") return ch;
+    } catch { /* browser builds / different loaders; fall through */ }
+
+    // Host install dir, e.g. ~/.config/discorddevelopment/app-1.0.1026/DiscordDevelopment
+    try {
+        const installLeaf = basename(dirname(dirname(process.execPath))).toLowerCase();
+        if (installLeaf.includes("canary")) return "canary";
+        if (installLeaf.includes("ptb")) return "ptb";
+        if (installLeaf.includes("development")) return "development";
+    } catch { /* fall through */ }
+
+    // Legacy fallback: userData leaf (correct once Discord has renamed it)
     try {
         const leaf = basename(app.getPath("userData")).toLowerCase();
         if (leaf.includes("canary")) return "canary";
