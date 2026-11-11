@@ -19,7 +19,7 @@ import { settings } from "./settings";
 export default definePlugin({
     id: "BadgeSpoofer",
     name: "BadgeSpoofer",
-    description: "Discord profile badge spoofer: Game Variety (Games Played), Game Time (Playtime), & Streaming (Hours Streamed) via /api/v9/science. Also switch your real HypeSquad house or leave HypeSquad.",
+    description: "Discord profile badge farmer: Game Variety (Games Played) & Game Time (Playtime) via Discord's own game telemetry pipeline. Also track your real Streaming hours and switch your real HypeSquad house.",
     authors: [TestcordDevs.sirphantom89],
     tags: ["Customisation", "Appearance", "Utility", "Commands"],
     settings,
@@ -49,24 +49,18 @@ export default definePlugin({
     commands: [
         {
             name: "badgespoof",
-            description: "Start spoofing playtime, streaming hours, and games-played for Discord badges",
+            description: "Farm playtime and games-played for the Discord Game Time and Game Variety badges",
             inputType: ApplicationCommandInputType.BUILT_IN,
             options: [
                 {
                     name: "hours",
-                    description: "Hours of playtime per game (e.g. 1, 10, 100)",
-                    type: ApplicationCommandOptionType.NUMBER,
-                    required: false,
-                },
-                {
-                    name: "stream_hours",
-                    description: "Hours of streaming per game (e.g. 1, 10, 100)",
+                    description: "Claimed playtime per game, capped at 24 (e.g. 1, 8, 24)",
                     type: ApplicationCommandOptionType.NUMBER,
                     required: false,
                 },
                 {
                     name: "games",
-                    description: "Number of games to spoof (leave blank for all available)",
+                    description: "Number of games to farm (leave blank for 25)",
                     type: ApplicationCommandOptionType.INTEGER,
                     required: false,
                 },
@@ -92,27 +86,25 @@ export default definePlugin({
                     return;
                 }
 
-                const hours = findOption(options, "hours", settings.store.defaultHours || 333);
-                const streamHours = findOption(options, "stream_hours", settings.store.defaultStreamHours || 234);
+                const hours = findOption(options, "hours", settings.store.defaultHours || 24);
                 const games = findOption(options, "games", undefined);
                 const fingerprint = findOption(options, "fingerprint", settings.store.customFingerprint || undefined);
 
                 sendBotMessage(channel.id, {
-                    content: `Starting Badge Spoofer: **${hours}h** play, **${streamHours}h** stream per game. Progress shows in toasts, or use \`/badgespoof-dashboard\`.`
+                    content: `Starting Badge Spoofer: **${games || 25}** games with up to **${hours}h** claimed play each. Check real progress with \`/badgespoof-status\`.`
                 });
 
                 Toasts.show({
                     id: Toasts.genId(),
-                    message: `Badge Spoofer launched (${hours}h play, ${streamHours}h stream)...`,
+                    message: `Badge Spoofer launched (${hours}h per game)...`,
                     type: Toasts.Type.MESSAGE
                 });
 
                 badgeSpooferEngine.startSpoofing({
                     hours,
-                    streamHours,
-                    count: games || 99999,
-                    batchSize: settings.store.batchSize || 50,
-                    batchDelay: settings.store.batchDelay || 300,
+                    count: games || 25,
+                    batchSize: settings.store.batchSize || 3,
+                    batchDelay: settings.store.batchDelay || 90_000,
                     fingerprint,
                     onProgress: progress => {
                         if (!progress.isRunning) {
@@ -162,7 +154,7 @@ export default definePlugin({
         },
         {
             name: "badgespoof-status",
-            description: "View current Discord Badge Spoofer stats and claimed history",
+            description: "View spoofer stats and your real Discord badge progress",
             inputType: ApplicationCommandInputType.BUILT_IN,
             execute: async (_, { channel }) => {
                 const stats = await badgeSpooferEngine.loadStats();
@@ -170,20 +162,36 @@ export default definePlugin({
                 const running = badgeSpooferEngine.getIsRunning();
                 const pending = badgeSpooferEngine.getPendingJob();
 
-                sendBotMessage(channel.id, {
-                    content: [
-                        "**Discord Badge Spoofer Status**",
-                        `• Running: ${running ? "Yes (Active)" : pending ? "Paused (resumes automatically)" : "Idle"}`,
-                        `• Saved Run: ${pending ? `${pending.nextIndex}/${pending.games.length} games (${pending.options.hours}h play, ${pending.options.streamHours}h stream each)` : "None"}`,
-                        `• Games: \`${stats.totalGamesClaimed.toLocaleString()}\``,
-                        `• Playtime: \`${Math.round(stats.totalHoursClaimed).toLocaleString()} hours\``,
-                        `• Streamed: \`${Math.round(stats.totalStreamHoursClaimed || 0).toLocaleString()} hours\``,
-                        `• Available in Database: \`${games.length.toLocaleString()} games\``,
-                        `• Executable Fingerprint: \`${stats.fingerprint ? "Configured" : "None"}\``,
+                let server: Awaited<ReturnType<typeof badgeSpooferEngine.fetchServerProgress>> | null = null;
+                try {
+                    server = await badgeSpooferEngine.fetchServerProgress();
+                } catch {
+                    server = null;
+                }
+
+                const lines = [
+                    "**Discord Badge Spoofer Status**",
+                    `• Running: ${running ? "Yes (Active)" : pending ? "Paused (resumes automatically)" : "Idle"}`,
+                    `• Saved Run: ${pending ? `${pending.nextIndex}/${pending.games.length} games (${pending.options.hours}h play each)` : "None"}`,
+                    `• Games sent: \`${stats.totalGamesClaimed.toLocaleString()}\``,
+                    `• Playtime claimed: \`${Math.round(stats.totalHoursClaimed).toLocaleString()} hours\``,
+                    `• Streamed (real, tracked): \`${stats.totalStreamHoursClaimed.toFixed(1)} hours\``,
+                    `• Available in Database: \`${games.length.toLocaleString()} games\``
+                ];
+
+                if (server) {
+                    lines.push(
                         "",
-                        "Badges update on Discord's backend within 1-2 days."
-                    ].join("\n")
-                });
+                        "**Server-credited progress**",
+                        `• Game Variety: \`${server.gameVarietyLabel ?? `${server.games} games`}\``,
+                        `• Game Time: \`${server.gameTimeLabel ?? `${server.hours} hours`}\``,
+                        `• Streaming: \`${server.streamingLabel ?? `${server.streamHours} hours`}\``
+                    );
+                } else {
+                    lines.push("", "Could not read server badge progress.");
+                }
+
+                sendBotMessage(channel.id, { content: lines.join("\n") });
             }
         },
         {
