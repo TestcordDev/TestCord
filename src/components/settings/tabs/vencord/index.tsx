@@ -5,7 +5,6 @@
  */
 
 import "./VencordTab.css";
-import { openPlayground } from "./playground";
 
 import { openNotificationLogModal } from "@api/Notifications/notificationLog";
 import { useSettings } from "@api/Settings";
