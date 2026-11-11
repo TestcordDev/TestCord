@@ -8,7 +8,7 @@ import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { classNameFactory } from "@utils/css";
 import type { RenderModalProps } from "@vencord/discord-types";
-import { Modal, openModal, showToast, TextInput, useEffect, useState } from "@webpack/common";
+import { Modal, openModal, showToast, useEffect, useState } from "@webpack/common";
 
 import type { ScheduledAttachment, ScheduledMessage } from "../types";
 import {
@@ -220,11 +220,11 @@ function ControlPanelInner({ rootProps, close, options }: { rootProps: RenderMod
                 {tab === "queue" ? (
                     <>
                         <div className={cl("toolbar")}>
-                            <TextInput
-                                className={cl("search")}
-                                inputClassName={cl("search-input")}
+                            <input
+                                type="text"
+                                className={cl("search-input")}
                                 value={query}
-                                onChange={setQuery}
+                                onChange={event => setQuery(event.currentTarget.value)}
                                 placeholder="Search message, server or channel…"
                             />
                             <div className={cl("segment")}>

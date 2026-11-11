@@ -5,7 +5,7 @@
  */
 
 import { classNameFactory } from "@utils/css";
-import { ChannelStore, GuildChannelStore, GuildStore, IconUtils, PermissionsBits, PermissionStore, TextInput, UserStore, useState } from "@webpack/common";
+import { ChannelStore, GuildChannelStore, GuildStore, IconUtils, PermissionsBits, PermissionStore, UserStore, useState } from "@webpack/common";
 
 const cl = classNameFactory("vc-ms-");
 const DM_GUILD = "dm";
@@ -74,7 +74,13 @@ export function DestinationPicker({ channelId, onSelect }: { channelId: string |
     return (
         <div className={cl("picker")}>
             <div className={cl("picker-col")}>
-                <TextInput value={guildQuery} onChange={setGuildQuery} placeholder="Filter servers…" className={cl("picker-search")} inputClassName={cl("picker-input")} />
+                <input
+                    type="text"
+                    className={cl("picker-input")}
+                    value={guildQuery}
+                    onChange={event => setGuildQuery(event.currentTarget.value)}
+                    placeholder="Filter servers…"
+                />
                 <div className={cl("picker-list")}>
                     {guilds.map(guild => (
                         <button
@@ -93,7 +99,13 @@ export function DestinationPicker({ channelId, onSelect }: { channelId: string |
             </div>
 
             <div className={cl("picker-col")}>
-                <TextInput value={channelQuery} onChange={setChannelQuery} placeholder="Filter channels…" className={cl("picker-search")} inputClassName={cl("picker-input")} />
+                <input
+                    type="text"
+                    className={cl("picker-input")}
+                    value={channelQuery}
+                    onChange={event => setChannelQuery(event.currentTarget.value)}
+                    placeholder="Filter channels…"
+                />
                 <div className={cl("picker-list")}>
                     {channels.map(channel => (
                         <button

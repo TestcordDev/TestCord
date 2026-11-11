@@ -48,12 +48,13 @@
     display: flex;
     width: 38px;
     height: 38px;
+    flex: none;
     align-items: center;
     justify-content: center;
-    color: #fff;
-    background: linear-gradient(140deg, var(--brand-500), color-mix(in srgb, var(--brand-500) 40%, #000));
-    border-radius: 11px;
-    box-shadow: 0 4px 14px color-mix(in srgb, var(--brand-500) 35%, transparent);
+    color: var(--text-strong);
+    background: var(--bg-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
 }
 
 .vc-ms-header-text {
@@ -118,34 +119,30 @@
     gap: 8px;
 }
 
-.vc-ms-search,
-.vc-ms-picker-search {
+.vc-ms-search-input,
+.vc-ms-picker-input {
+    box-sizing: border-box;
     min-width: 0;
     flex: 1;
-    color: var(--text-normal, var(--text-default));
-    background: var(--input-background-default, var(--input-background, var(--background-secondary))) !important;
-    border: 1px solid var(--background-modifier-accent, var(--border-subtle));
-    border-radius: 6px;
-    box-shadow: none;
+    width: 100%;
+    padding: 9px 10px;
+    color: var(--text-default);
+    background: var(--bg-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    font-family: var(--font-primary);
+    font-size: 13px;
+    outline: none;
+    transition: border-color 120ms ease;
 }
 
-.vc-ms-search-input,
-.vc-ms-picker-input,
-.vc-ms-search input,
-.vc-ms-picker-search input {
-    color: var(--text-normal, var(--text-default)) !important;
-    background: var(--input-background-default, var(--input-background, var(--background-secondary))) !important;
-}
-
-.vc-ms-search input::placeholder,
 .vc-ms-search-input::placeholder,
-.vc-ms-picker-search input::placeholder,
 .vc-ms-picker-input::placeholder {
     color: var(--text-muted);
 }
 
-.vc-ms-search:focus-within,
-.vc-ms-picker-search:focus-within {
+.vc-ms-search-input:focus,
+.vc-ms-picker-input:focus {
     border-color: var(--brand-500);
 }
 
