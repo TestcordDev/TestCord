@@ -85,7 +85,16 @@ def main():
     (work / "BUILD_INFO.txt").write_text(f"Build {SHA}\nsource: {os.environ.get('CI_PROJECT_URL')}/-/commit/{SHA}\n")
     git("add", "-A", cwd=work)
     git("commit", "-m", f"Build {TAG} {SHA[:9]}", cwd=work)
-    git("push", "--force", "origin", f"{BRANCH}:{BRANCH}", cwd=work)
+    # the host sits behind Cloudflare and intermittently answers 502/522
+    import time
+    for attempt in range(4):
+        try:
+            git("push", "--force", "origin", f"{BRANCH}:{BRANCH}", cwd=work)
+            break
+        except subprocess.CalledProcessError:
+            if attempt == 3:
+                raise
+            time.sleep(10)
 
     raw = f"{BUILDS_WEB}/-/raw/{BRANCH}/"
     links = [{"name": name, "url": raw + name, "direct_asset_url": raw + name, "link_type": "other"}
