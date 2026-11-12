@@ -74,6 +74,10 @@ export const CspPolicies: PolicyMap = {
     "icons.duckduckgo.com": ImageSrc, // DuckDuckGo Favicon API (Reverse Image Search)
 
     // Equicord & Spotify & CordCat APIs
+    "api.testcord.dev": ConnectSrc, // Zero-Snitch Encrypted Badges & Unified Testcord API
+    "themes.testcord.dev": ImageAndCssSrc, // Testcord CDN / badge & theme assets
+    "git.testcord.dev": ImageAndCssSrc, // Testcord GitLab raw assets
+    "testcord.dev": ImageAndCssSrc, // Testcord main site assets
     "badges.equicord.org": ImageAndCssSrc,
     "badge.equicord.org": ImageAndCssSrc, // badge images + badges.json (BadgeAPI)
     "obamabot.me": [...ConnectSrc, "img-src"], // third-party badge service (globalBadges)
