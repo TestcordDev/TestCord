@@ -72,7 +72,11 @@ def main():
     user = "oauth2" if PAT else "gitlab-ci-token"
     secret = PAT or JOB
     auth_url = BUILDS.replace("https://", f"https://{user}:{secret}@", 1)
-    subprocess.run(["git", "clone", "--no-checkout", auth_url, str(work)], check=True)
+    # No clone: each release is a fresh orphan branch, so pulling the whole
+    # builds history just adds a large, flaky download in front of every push.
+    work.mkdir()
+    git("init", cwd=work)
+    git("remote", "add", "origin", auth_url, cwd=work)
     git("config", "user.name", "testcord-ci", cwd=work)
     git("config", "user.email", "ci@testcord.dev", cwd=work)
     git("checkout", "--orphan", BRANCH, cwd=work)
