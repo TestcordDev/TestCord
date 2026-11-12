@@ -133,28 +133,36 @@ export function normalizeGitRemoteToUrl(remote?: string | null): string {
     return `https://${PRIMARY_FORGE.host}/${cleaned.replace(/^\/+/, "")}`;
 }
 
+function isGitLabUrl(url: string): boolean {
+    return url.includes("git.testcord.dev") || url.includes("gitlab.");
+}
+
 export function getRepoCommitUrl(hash: string, remote?: string | null): string {
     const base = normalizeGitRemoteToUrl(remote);
-    return `${base}/commit/${hash}`;
+    return isGitLabUrl(base) ? `${base}/-/commit/${hash}` : `${base}/commit/${hash}`;
 }
 
 export function getRepoSourceUrl(folderPath: string, remote?: string | null): string {
     const base = normalizeGitRemoteToUrl(remote);
     const cleanPath = folderPath.replace(/^\/+/, "");
-    const isCodeberg = base.includes("codeberg.org");
-    const prefix = isCodeberg ? FORGES.codeberg.treePathPrefix : FORGES.github.treePathPrefix;
+    const prefix = isGitLabUrl(base)
+        ? "-/tree/main"
+        : base.includes("codeberg.org")
+            ? FORGES.codeberg.treePathPrefix
+            : FORGES.github.treePathPrefix;
     return `${base}/${prefix}/${cleanPath}`;
 }
 
 export function getRepoIssuesUrl(remote?: string | null): string {
     const base = normalizeGitRemoteToUrl(remote);
-    return `${base}/issues`;
+    return isGitLabUrl(base) ? `${base}/-/issues` : `${base}/issues`;
 }
 
 export function getRepoNewIssueUrl(params?: URLSearchParams | string, remote?: string | null): string {
     const base = normalizeGitRemoteToUrl(remote);
     const query = params ? (typeof params === "string" ? params : params.toString()) : "";
-    return `${base}/issues/new${query ? `?${query}` : ""}`;
+    const path = isGitLabUrl(base) ? "-/issues/new" : "issues/new";
+    return `${base}/${path}${query ? `?${query}` : ""}`;
 }
 
 export function getRawAssetUrls(relativePath: string): string[] {

@@ -43,7 +43,7 @@ export type SettingsPluginUiElements = {
 export interface Settings {
     autoUpdate: boolean;
     autoUpdateNotification: boolean;
-    updaterBranch: "main" | "dev" | "dev2";
+    updaterBranch: "main" | "dev" | "dev2" | "x2b";
     useQuickCss: boolean;
     eagerPatches: boolean;
     enabledThemes: string[];

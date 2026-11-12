@@ -11,6 +11,7 @@ import { Flex } from "@components/Flex";
 import { Link } from "@components/Link";
 import { Paragraph } from "@components/Paragraph";
 import { Span } from "@components/Span";
+import { getRepoCommitUrl } from "@shared/repo";
 import { Margins } from "@utils/margins";
 import { relaunch } from "@utils/native";
 import { changes, checkForUpdates, forceUpdate, hasDiverged, isNewer, update, updateError } from "@utils/updater";
@@ -26,7 +27,7 @@ export interface CommonProps {
 
 export function HashLink({ repo, hash, disabled = false }: { repo: string, hash: string, disabled?: boolean; }) {
     return (
-        <Link href={`${repo}/commit/${hash}`} disabled={disabled}>
+        <Link href={getRepoCommitUrl(hash, repo)} disabled={disabled}>
             {hash.slice(0, 7)}
         </Link>
     );
