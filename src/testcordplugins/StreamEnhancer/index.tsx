@@ -29,7 +29,7 @@ import { startPreviewSender, stopPreviewSender } from "./previewSender";
 import { getPreviewRefreshIntervalMs, getPreviewThumbnailDataUrl, refreshCustomPreview, shouldSpoofStreamPanelPreview, stopCustomPreviewLoader, streamEnhancerRuntime, streamEnhancerSettings } from "./settings";
 import { installShareCapture, uninstallShareCapture } from "./shareCapture";
 import * as streamState from "./state";
-import managedStyle from "./styles.css?managed";
+import managedStyle from "./styles.css";
 import type { StreamParticipant } from "./types";
 
 export function StreamEnhancerButton({ iconForeground, hideTooltips, nameplate }: UserAreaRenderProps) {
