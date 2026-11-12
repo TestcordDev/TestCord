@@ -928,25 +928,15 @@ function buildCSS(): string {
 
     if (st.showUserAndStatus) {
         lines.push(`
-            */ [class*=avatarWrapper] [class*=nameTag] [class*=hovered]::before {
-                color: var(--text-muted);
-                content: "@";
-            }
+            .hoverRoll_Dq3ch1 .hovered_Dq3ch1,
+                .hoverRoll_Dq3ch1 .default_Dq3ch1 {
+                    opacity: 1 !important;
+                    transform: none !important;
+                }
 
-            [class*=avatarWrapper] [class*=nameTag] [class*=hovered]::after {
-                color: var(--text-muted);
-                font-family: var(--font-code) !important;
-            }
-
-            .container__37e49 .hovered__0263c,
-            .hoverRoll__0263c.forceHover__0263c:not(.disabled__0263c) .default__0263c {
-                opacity: 1 !important;
-                transform: none;
-            }
-
-            [class*=hoverRoll]:not([class*="rtcConnectionStatusConnected"])>[class*=default] {
-                margin-top: 15px;
-            }
+                [class*=hoverRoll]:not([class*="rtcConnectionStatusConnected"])>[class*=default] {
+                    margin-top: 15px;
+                }
         `);
     }
 
