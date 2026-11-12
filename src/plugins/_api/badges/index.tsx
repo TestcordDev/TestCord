@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -16,8 +16,7 @@ import { Devs } from "@utils/constants";
 import { copyWithToast, fetchUserProfile } from "@utils/discord";
 import { buildPronounsWithMarkers } from "@utils/installDate";
 import { Logger } from "@utils/Logger";
-import { isTestcordOG,shouldShowContributorBadge, shouldShowEquicordContributorBadge, shouldShowTestcordAdminBadge, shouldShowTestcordContributorBadge } from "@utils/misc";
-import { isTestcordArtist, isTestcordDeveloper, isTestcordOwner } from "@utils/testcordAdmins";
+import { isTestcordOG, shouldShowContributorBadge, shouldShowEquicordContributorBadge } from "@utils/misc";
 import { ZWSP } from "@utils/text";
 import definePlugin from "@utils/types";
 import { Constants, ContextMenuApi, Menu, RestAPI, showToast, UserProfileStore, UserStore } from "@webpack/common";
@@ -40,14 +39,7 @@ const EQUICORD_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/favicon.png";
 const TESTCORD_CONTRIBUTOR_BADGE_URLS = getRawAssetUrls("browser/icon.png");
 const TESTCORD_CONTRIBUTOR_BADGE = TESTCORD_CONTRIBUTOR_BADGE_URLS[0];
 const USERPLUGIN_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/icons/misc/userplugin.png";
-const TESTCORD_ADMIN_BADGE_URLS = getTbadgesRawUrls("adm.png");
-const TESTCORD_OWNER_BADGE_URLS = getTbadgesRawUrls("owner.png");
-const TESTCORD_DEV_BADGE_URLS = getTbadgesRawUrls("dev.png");
-const TESTCORD_ADMIN_BADGE = TESTCORD_ADMIN_BADGE_URLS[0];
-const TESTCORD_OWNER_BADGE = TESTCORD_OWNER_BADGE_URLS[0];
-const TESTCORD_DEV_BADGE = TESTCORD_DEV_BADGE_URLS[0];
 const TESTCORD_ARTIST_BADGE_URLS = getRawAssetUrls("browser/TestcordArtist.png");
-const TESTCORD_ARTIST_BADGE_URL = TESTCORD_ARTIST_BADGE_URLS[0];
 
 const TESTCORD_ARTIST_BADGE = `data:image/png;base64,${testcordArtistIconBase64}`;
 
@@ -104,19 +96,6 @@ const EquicordContributorBadge: ProfileBadge = {
     },
 };
 
-const TestcordContributorBadge: ProfileBadge = {
-    id: "testcord_contributor",
-    description: "Testcord Contributor",
-    iconSrc: TESTCORD_CONTRIBUTOR_BADGE,
-    position: BadgePosition.START,
-    shouldShow: ({ userId }) => shouldShowTestcordContributorBadge(userId),
-    onClick: (_, { userId }) => openContributorModal(UserStore.getUser(userId)),
-    props: withImageFallbackProps(TESTCORD_CONTRIBUTOR_BADGE_URLS, {
-        borderRadius: "50%",
-        transform: "scale(0.9)"
-    }),
-};
-
 const TestcordUserBadge: ProfileBadge = {
     id: "testcord_user",
     description: "Testcord User",
@@ -125,56 +104,6 @@ const TestcordUserBadge: ProfileBadge = {
     shouldShow: ({ userId }) => !!UserProfileStore.getUserProfile(userId)?.pronouns?.includes(ZWSP),
     props: {
         style: {
-            transform: "scale(0.9)"
-        }
-    },
-};
-
-const TestcordAdminBadge: ProfileBadge = {
-    id: "testcord_admin",
-    description: "Testcord Admin",
-    iconSrc: TESTCORD_ADMIN_BADGE,
-    position: BadgePosition.START,
-    shouldShow: ({ userId }) => shouldShowTestcordAdminBadge(userId),
-    props: withImageFallbackProps(TESTCORD_ADMIN_BADGE_URLS, {
-        borderRadius: "50%",
-        transform: "scale(0.9)"
-    }),
-};
-
-const TestcordOwnerBadge: ProfileBadge = {
-    id: "testcord_owner",
-    description: "Testcord Owner",
-    iconSrc: TESTCORD_OWNER_BADGE,
-    position: BadgePosition.START,
-    shouldShow: ({ userId }) => isTestcordOwner(userId),
-    props: withImageFallbackProps(TESTCORD_OWNER_BADGE_URLS, {
-        borderRadius: "50%",
-        transform: "scale(0.9)"
-    }),
-};
-
-const TestcordDevBadge: ProfileBadge = {
-    id: "testcord_developer",
-    description: "Testcord Dev",
-    iconSrc: TESTCORD_DEV_BADGE,
-    position: BadgePosition.START,
-    shouldShow: ({ userId }) => isTestcordDeveloper(userId),
-    props: withImageFallbackProps(TESTCORD_DEV_BADGE_URLS, {
-        borderRadius: "50%",
-        transform: "scale(0.9)"
-    }),
-};
-
-const TestcordArtistBadge: ProfileBadge = {
-    id: "testcord_artist",
-    description: "Testcord Artist",
-    iconSrc: TESTCORD_ARTIST_BADGE,
-    position: BadgePosition.START,
-    shouldShow: ({ userId }) => isTestcordArtist(userId),
-    props: {
-        style: {
-            borderRadius: "50%",
             transform: "scale(0.9)"
         }
     },
@@ -443,7 +372,7 @@ export default definePlugin({
         }
     },
 
-    userProfileBadges: [ContributorBadge, EquicordContributorBadge, TestcordContributorBadge, TestcordUserBadge, TestcordAdminBadge, TestcordOwnerBadge, TestcordDevBadge, TestcordArtistBadge, TestcordOGBadge, UserPluginContributorBadge],
+    userProfileBadges: [ContributorBadge, EquicordContributorBadge, TestcordUserBadge, TestcordOGBadge, UserPluginContributorBadge],
 
     async start() {
         bindEncryptedBadgesState(TestcordCustomBadges, () => {
@@ -617,17 +546,23 @@ export default definePlugin({
             }
         }
 
-        return badgesArray.map(badge => {
-            const assetUrls = typeof badge.badge === "string"
-                ? getTbadgesAssetUrls(badge.badge, activeTbadgesRawBase)
-                : [];
+        return badgesArray.map((badge, idx) => {
+            const isArtist = badge.tooltip === "Testcord Artist";
+            const isContributor = badge.tooltip === "Testcord Contributor";
+            const assetUrls = isArtist
+                ? [TESTCORD_ARTIST_BADGE, ...TESTCORD_ARTIST_BADGE_URLS]
+                : isContributor
+                    ? TESTCORD_CONTRIBUTOR_BADGE_URLS
+                    : typeof badge.badge === "string"
+                        ? getTbadgesAssetUrls(badge.badge, activeTbadgesRawBase)
+                        : [];
             const iconSrc = assetUrls[0]
                 ?? (typeof badge.badge === "string" && badge.badge.startsWith("http")
                     ? badge.badge
                     : `${activeTbadgesRawBase}/${badge.badge}`);
 
             return {
-                id: `external_badge_${badge.badge}`,
+                id: `external_badge_${idx}_${badge.badge}`,
                 iconSrc,
                 largeIconSrc: badge.largeIconSrc,
                 description: badge.tooltip,
@@ -638,6 +573,10 @@ export default definePlugin({
                 obtainedAt: badge.obtainedAt,
                 rarity: badge.rarity,
                 position: BadgePosition.START,
+                onClick: isContributor ? (_, { userId: uId }) => openContributorModal(UserStore.getUser(uId)) : undefined,
+                onContextMenu(event, badgeProps) {
+                    ContextMenuApi.openContextMenu(event, () => <BadgeContextMenu badge={badgeProps} />);
+                },
                 props: withImageFallbackProps(assetUrls, {
                     borderRadius: "50%",
                     transform: "scale(0.9)"
@@ -654,3 +593,5 @@ export default definePlugin({
         return this.getEquicordDonorBadges(userId);
     }
 });
+
+
