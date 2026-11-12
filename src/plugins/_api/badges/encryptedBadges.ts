@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -32,7 +32,7 @@ export const TESTCORD_BADGE_API_BASE = "https://api.testcord.dev";
 export const TESTCORD_BADGE_SERVER_PUB_KEY = "1blDvJtHjHg-C05br5Akhvf_XLOEUauRJV-xPePkV0w";
 export const TESTCORD_BADGE_ATTESTATION_KEY = "AYBBN1Ce-2RLhpPqY5VHhndcZ5EUT6U7mITfnXyZHN8";
 
-const CACHE_TTL_MS = 15 * 60 * 1000;
+const CACHE_TTL_MS = 60 * 1000;
 const MAX_CACHE_ENTRIES = 2000;
 const BATCH_DEBOUNCE_MS = 80;
 const CLIENT_RATE_BUDGET_PER_MIN = 24;
@@ -289,7 +289,6 @@ async function executeQueryBatch(
     );
     recordSuccess();
 
-    let discoveredAnyBadges = false;
     const returnedMap = decoded?.badges ?? {};
 
     for (const [blindToken, userId] of tokenToUserId.entries()) {
@@ -316,12 +315,9 @@ async function executeQueryBatch(
         }
 
         setCachedUserBadges(userId, decryptedList);
-        if (decryptedList.length > 0) {
-            discoveredAnyBadges = true;
-        }
     }
 
-    if (discoveredAnyBadges && updateListener) {
+    if (updateListener) {
         updateListener();
     }
     return true;
@@ -386,11 +382,13 @@ export function bindEncryptedBadgesState(
     updateListener = onBadgesDiscovered;
 }
 
-export function enqueueEncryptedBadgeLookup(userId: string): void {
+export function enqueueEncryptedBadgeLookup(userId: string, force = false): void {
     if (!isConfigured() || !isValidSnowflake(userId)) return;
     const cleanId = userId.trim();
-    const cached = decryptedCache.get(cleanId);
-    if (cached && Date.now() < cached.expiresAt) return;
+    if (!force) {
+        const cached = decryptedCache.get(cleanId);
+        if (cached && Date.now() < cached.expiresAt) return;
+    }
     if (pendingQueue.has(cleanId) || inFlightIds.has(cleanId)) return;
 
     pendingQueue.add(cleanId);
@@ -438,3 +436,4 @@ export function stopEncryptedBadges(): void {
     inFlightIds.clear();
     updateListener = null;
 }
+

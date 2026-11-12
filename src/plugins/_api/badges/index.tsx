@@ -367,7 +367,7 @@ export default definePlugin({
         },
         USER_PROFILE_MODAL_OPEN({ userId }: { userId?: string; }) {
             if (userId && (Settings as any).plugins?.TestcordHelper?.enableCustomBadges !== false) {
-                enqueueEncryptedBadgeLookup(userId);
+                enqueueEncryptedBadgeLookup(userId, true);
             }
         }
     },
@@ -593,5 +593,6 @@ export default definePlugin({
         return this.getEquicordDonorBadges(userId);
     }
 });
+
 
 
