@@ -95,7 +95,7 @@ function stop(e?: Event) {
 
 function tick() {
     if (!state.active || !state.scroller) return;
-    const scroller = state.scroller;
+    const { scroller } = state;
     const smooth = 1 - (settings.store.smoothness / 12);
     state.dirX += (state.targetX - state.dirX) * (1 - smooth);
     state.dirY += (state.targetY - state.dirY) * (1 - smooth);

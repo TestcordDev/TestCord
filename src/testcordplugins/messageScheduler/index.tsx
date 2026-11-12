@@ -181,7 +181,7 @@ export default definePlugin({
     authors: [TestcordDevs.x2b, Devs.prism],
     dependencies: ["ChatInputButtonAPI", "HeaderBarAPI", "MessageAccessoriesAPI", "MessageEventsAPI"],
     settings,
-    commands,
+    commands: commands,
     flux: {
         MESSAGE_REACTION_ADD: handleReactionEvent,
         MESSAGE_REACTION_REMOVE: handleReactionEvent,
