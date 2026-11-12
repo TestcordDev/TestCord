@@ -45,7 +45,8 @@ import {
     streamPresetButtons,
     streamResolutionOptions,
     syncCurrentGoLiveSource,
-    syncCustomPreviewForKey
+    syncCustomPreviewForKey,
+    useStreamEnhancerModalStyle
 } from "../settings";
 import { sharePanBlocker } from "../shareCapture";
 import { badgeSize, choiceAt, nearestChoice, showChoiceLabel } from "../slider";
@@ -333,6 +334,7 @@ export function QualityPanel({ opts, set, inputs }: { opts: Saved; set: (next: P
 const streamTabId = (t: StreamTab) => `vc-stream-enhancer-settings-tab-${t}`;
 
 const StreamSettings = ErrorBoundary.wrap(function StreamSettings({ modalProps }: { modalProps: RenderModalProps; }) {
+    useStreamEnhancerModalStyle();
     const [tab, setTab] = useState<StreamTab>("quality");
     const [opts, setOpts] = useState<Saved>(loadSaved);
     const tabRefs = useRef<Array<HTMLDivElement | null>>([]);

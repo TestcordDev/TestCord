@@ -29,7 +29,7 @@ import { startPreviewSender, stopPreviewSender } from "./previewSender";
 import { getPreviewRefreshIntervalMs, getPreviewThumbnailDataUrl, refreshCustomPreview, shouldSpoofStreamPanelPreview, stopCustomPreviewLoader, streamEnhancerRuntime, streamEnhancerSettings } from "./settings";
 import { installShareCapture, uninstallShareCapture } from "./shareCapture";
 import * as streamState from "./state";
-import managedStyle from "./styles.css";
+import managedStyle from "./styles.css?managed";
 import type { StreamParticipant } from "./types";
 
 export function StreamEnhancerButton({ iconForeground, hideTooltips, nameplate }: UserAreaRenderProps) {
@@ -49,6 +49,7 @@ const streamEnhancer = definePlugin({
     name: "StreamEnhancer",
     description: "Stream tuning, native camera previews, viewer controls, and optional spoofed stream badges. DavidHiFi fork.",
     authors: [EquicordDevs.omaw, TestcordDevs.DavidHiFi, TestcordDevs.sirphantom89],
+    dependencies: ["ContextMenuAPI", "UserAreaAPI"],
     requiresRestart: true,
     managedStyle,
     settings: streamEnhancerSettings,

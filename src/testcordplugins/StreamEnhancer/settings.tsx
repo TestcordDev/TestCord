@@ -6,6 +6,7 @@
 
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
+import { disableStyle, enableStyle, isStyleEnabled } from "@api/Styles";
 import { BaseText } from "@components/BaseText";
 import { Button } from "@components/Button";
 import { Card } from "@components/Card";
@@ -28,6 +29,7 @@ import { advertiseBadge, badgeFps, badgeFpsPresets, badgeResolution, badgeResolu
 import { clearLocalPreview, getLocalPreviewUrl, requestLocalPreview, saveLocalPreview } from "./customPreviewImage";
 import { previewCoverChanged } from "./previewSender";
 import { badgeSize, choiceAt, nearestChoice, showChoiceLabel, sliderChoices } from "./slider";
+import managedStyle from "./styles.css?managed";
 
 export type StreamCodec = "auto" | "av1" | "vp9" | "h264";
 export type StreamQualityPreset = "efficient" | "balanced" | "maxDetail" | "extreme" | "adaptiveMax";
@@ -676,7 +678,26 @@ export const pickerTabs: Array<{ label: string; value: PickerTab; }> = [
     { label: "Devices", value: "devices" }
 ];
 
+let modalStyleLocks = 0;
+let modalEnabledStyle = false;
+
+export function useStreamEnhancerModalStyle() {
+    useEffect(() => {
+        if (modalStyleLocks++ === 0) {
+            modalEnabledStyle = !isStyleEnabled(managedStyle);
+            if (modalEnabledStyle) enableStyle(managedStyle);
+        }
+        return () => {
+            if (--modalStyleLocks === 0 && modalEnabledStyle) {
+                modalEnabledStyle = false;
+                disableStyle(managedStyle);
+            }
+        };
+    }, []);
+}
+
 export function StreamEnhancerControlPanel() {
+    useStreamEnhancerModalStyle();
     const { config } = streamEnhancerSettings.use(["config"]);
     const normalized = normalizeConfig(config);
     const conflicts = getActiveConflicts();

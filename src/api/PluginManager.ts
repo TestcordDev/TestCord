@@ -682,6 +682,8 @@ export const initPluginManager = onlyOnce(function init() {
         settings[p].enabled = true;
     }
 
+    invalidatePluginEnabledCache();
+
     for (const p of pluginsValues) {
         if (p.settings) {
             p.settings.pluginName = getPluginId(p);
