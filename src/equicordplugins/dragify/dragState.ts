@@ -12,7 +12,6 @@ type DragSessionState = {
     activeGuildId: string | null;
     dragSourceIsInput: boolean;
     active: boolean;
-    lastDropAt: number;
     lastHandledDrop: { at: number; key: string; };
     lastDragEventAt: number;
     watchdogTimer: number | null;
@@ -27,7 +26,6 @@ const state: DragSessionState = {
     activeGuildId: null,
     dragSourceIsInput: false,
     active: false,
-    lastDropAt: 0,
     lastHandledDrop: { at: 0, key: "" },
     lastDragEventAt: 0,
     watchdogTimer: null,
@@ -64,14 +62,6 @@ export function isInputDragSource() {
 
 export function touchDrag() {
     state.lastDragEventAt = Date.now();
-}
-
-export function getLastDropAt() {
-    return state.lastDropAt;
-}
-
-export function markDrop() {
-    state.lastDropAt = Date.now();
 }
 
 export function shouldIgnoreDrop(key: string) {
