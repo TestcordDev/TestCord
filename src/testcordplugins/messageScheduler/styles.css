@@ -445,6 +445,30 @@
     padding-right: 6px;
 }
 
+.vc-ms-file-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 4px 8px;
+    color: var(--text-default);
+    background: var(--bg-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    overflow-wrap: anywhere;
+}
+
+.vc-ms-file-remove {
+    color: var(--text-muted);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+}
+
+.vc-ms-file-remove:focus-visible {
+    outline: 2px solid var(--brand-500);
+}
+
 .vc-ms-row {
     display: flex;
     align-items: center;

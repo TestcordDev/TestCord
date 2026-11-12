@@ -33,6 +33,8 @@ export interface ScheduledMessage {
     sending?: boolean;
     /** Stable across retries; cleared only after Discord confirms a send. */
     nonce?: string;
+    /** Persisted before POST; an interrupted delivery requires reconciliation. */
+    deliveryPending?: boolean;
     channelId: string;
     content: string;
     /** Next time this entry fires (unix ms) */
@@ -42,7 +44,7 @@ export interface ScheduledMessage {
     attachments?: ScheduledAttachment[];
     /** ms between sends. Undefined = one-shot */
     repeatInterval?: number;
-    /** Sends left after the current one. Undefined = infinite */
+    /** Sends still to perform, including the next one. Undefined = infinite. */
     repeatRemaining?: number;
     sentCount?: number;
 }

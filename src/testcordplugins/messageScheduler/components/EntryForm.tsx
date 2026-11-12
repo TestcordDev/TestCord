@@ -6,11 +6,12 @@
 
 import { Button } from "@components/Button";
 import { classNameFactory } from "@utils/css";
+import { chooseFile } from "@utils/web";
 import { findByPropsLazy } from "@webpack";
-import { DraftType, SelectedChannelStore, showToast, UploadManager, useState } from "@webpack/common";
+import { DraftType, SelectedChannelStore, showToast, UploadManager, UserStore, useState } from "@webpack/common";
 
 import type { ScheduledAttachment, ScheduledMessage } from "../types";
-import { addEntry, formatDateTime, formatDuration, getChannelDisplayInfo, updateEntry } from "../utils";
+import { addEntry, formatDateTime, formatDuration, getChannelDisplayInfo, MAX_ATTACHMENTS, readAttachments, updateEntry } from "../utils";
 import { DestinationPicker } from "./DestinationPicker";
 import { ErrorIcon } from "./Icons";
 
@@ -34,41 +35,53 @@ function toLocalInput(timestamp: number): string {
     return date.toISOString().slice(0, 16);
 }
 
-export function EntryForm({ initial, draft, clearComposer, onSaved, onCancel }: {
+export function EntryForm({ initial, draft, onSaved, onCancel }: {
     initial?: ScheduledMessage;
-    draft?: { channelId: string; content: string; attachments?: ScheduledAttachment[]; };
-    clearComposer?: boolean;
+    draft?: { channelId: string; content: string; attachments?: ScheduledAttachment[]; sourceChannelId?: string; };
     onSaved: () => void;
     onCancel: () => void;
 }) {
     const initialDelay = initial ? splitDuration(Math.max(UNIT_MS.s, initial.scheduledTime - Date.now())) : { value: 5, unit: "m" as Unit };
     const initialRepeat = initial?.repeatInterval ? splitDuration(initial.repeatInterval) : { value: 1, unit: "s" as Unit };
+    const limit = UserStore.getCurrentUser()?.premiumType === 2 ? 4000 : 2000;
 
     const [channelId, setChannelId] = useState<string | null>(initial?.channelId ?? draft?.channelId ?? SelectedChannelStore.getChannelId() ?? null);
     const [content, setContent] = useState(initial?.content ?? draft?.content ?? "");
-    const [mode, setMode] = useState<"delay" | "time">("delay");
+    const [mode, setMode] = useState<"delay" | "time">(initial ? "time" : "delay");
     const [delayValue, setDelayValue] = useState(String(initialDelay.value));
     const [delayUnit, setDelayUnit] = useState<Unit>(initialDelay.unit);
     const [dateTime, setDateTime] = useState(toLocalInput(initial?.scheduledTime ?? Date.now() + UNIT_MS.h));
     const [repeatEnabled, setRepeatEnabled] = useState(!!initial?.repeatInterval);
-    const [repeatValue, setRepeatValue] = useState(String(initialRepeat?.value ?? 1));
-    const [repeatUnit, setRepeatUnit] = useState<Unit>(initialRepeat?.unit ?? "s");
+    const [repeatValue, setRepeatValue] = useState(String(initialRepeat.value));
+    const [repeatUnit, setRepeatUnit] = useState<Unit>(initialRepeat.unit);
     const [repeatCount, setRepeatCount] = useState(initial?.repeatRemaining != null ? String(initial.repeatRemaining) : "");
+    const [files, setFiles] = useState<ScheduledAttachment[]>(() => initial ? initial.attachments ?? [] : draft?.attachments ?? []);
     const [error, setError] = useState("");
     const [saving, setSaving] = useState(false);
 
-    const attachments = initial?.attachments ?? draft?.attachments;
     const delayMs = Math.round(Number(delayValue) * UNIT_MS[delayUnit]);
     const repeatMs = Math.round(Number(repeatValue) * UNIT_MS[repeatUnit]);
     const scheduledTime = mode === "delay" ? Date.now() + delayMs : new Date(dateTime).getTime();
 
+    async function pickFiles() {
+        const file = await chooseFile("*/*");
+        if (!file) return;
+        if (files.length >= MAX_ATTACHMENTS) return setError(`Choose up to ${MAX_ATTACHMENTS} files`);
+        try {
+            setFiles([...files, ...await readAttachments([{ file, filename: file.name }])]);
+            setError("");
+        } catch (readError) {
+            setError(readError instanceof Error ? readError.message : "Could not read that file");
+        }
+    }
+
     async function submit() {
         if (!channelId) return setError("Pick a server and channel");
-        if (!content.trim() && !attachments?.length) return setError("Write a message");
+        if (!content.trim() && !files.length) return setError("Write a message or attach a file");
         if (!Number.isSafeInteger(scheduledTime) || scheduledTime <= Date.now()) return setError("Pick a future time");
         if (repeatEnabled && (!Number.isSafeInteger(repeatMs) || repeatMs < 1)) return setError("Choose a positive repeat interval");
         if (repeatEnabled && repeatCount.trim() !== "" && (!/^\d+$/.test(repeatCount) || Number(repeatCount) < 1)) return setError("Count must be a positive whole number");
-        if (content.length > 4000) return setError("Message must be under 4000 characters");
+        if (content.length > limit) return setError(`This account can send at most ${limit} characters`);
 
         setSaving(true);
         setError("");
@@ -76,7 +89,7 @@ export function EntryForm({ initial, draft, clearComposer, onSaved, onCancel }: 
             channelId,
             content,
             scheduledTime,
-            attachments,
+            attachments: files.length ? files : undefined,
             repeatInterval: repeatEnabled ? repeatMs : undefined,
             repeatRemaining: repeatEnabled && repeatCount.trim() !== "" ? Number(repeatCount) : undefined
         };
@@ -88,13 +101,15 @@ export function EntryForm({ initial, draft, clearComposer, onSaved, onCancel }: 
                 return;
             }
 
-            if (clearComposer) {
-                ComponentDispatch.dispatchToLastSubscribed("CLEAR_TEXT");
-                UploadManager.clearAll(channelId, DraftType.ChannelMessage);
+            if (!initial && draft?.sourceChannelId) {
+                if (draft.sourceChannelId === SelectedChannelStore.getChannelId()) ComponentDispatch.dispatchToLastSubscribed("CLEAR_TEXT");
+                UploadManager.clearAll(draft.sourceChannelId, DraftType.ChannelMessage);
             }
 
             showToast({ text: initial ? "Scheduled message updated" : "Message scheduled", variant: "success" });
             onSaved();
+        } catch (saveError) {
+            setError(saveError instanceof Error ? saveError.message : "Could not save");
         } finally {
             setSaving(false);
         }
@@ -125,12 +140,34 @@ export function EntryForm({ initial, draft, clearComposer, onSaved, onCancel }: 
                     onChange={event => setContent(event.currentTarget.value)}
                     placeholder="What should be sent?"
                     rows={4}
-                    maxLength={4000}
+                    maxLength={limit}
                 />
-                <span className={cl("hint")}>{content.length}/4000</span>
-                {!!attachments?.length && (
-                    <span className={cl("hint")}>{attachments.length} attachment(s) will be sent along with it</span>
+                <span className={cl("hint")}>{content.length}/{limit}</span>
+            </div>
+
+            <div className={cl("field")}>
+                <span className={cl("label")}>Files</span>
+                {!!files.length && (
+                    <div className={cl("row")}>
+                        {files.map((file, index) => (
+                            <span className={cl("file-chip")} key={`${file.filename}-${index}`}>
+                                {file.filename}
+                                <button
+                                    type="button"
+                                    className={cl("file-remove")}
+                                    title={`Remove ${file.filename}`}
+                                    onClick={() => setFiles(files.filter((_, position) => position !== index))}
+                                >
+                                    ×
+                                </button>
+                            </span>
+                        ))}
+                    </div>
                 )}
+                <div className={cl("row")}>
+                    <Button size="small" variant="secondary" onClick={pickFiles}>Attach a file</Button>
+                    <span className={cl("hint")}>Up to {MAX_ATTACHMENTS} files, under 24 MB combined</span>
+                </div>
             </div>
 
             <div className={cl("field")}>

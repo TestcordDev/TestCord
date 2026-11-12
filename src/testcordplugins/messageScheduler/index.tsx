@@ -11,38 +11,36 @@ import { HeaderBarButton } from "@api/HeaderBar";
 import type { MessageObject, SendMessageOptions } from "@api/MessageEvents";
 import { invalidatePluginEnabledCache, isPluginEnabled, plugins, stopPlugin } from "@api/PluginManager";
 import { migratePluginSettings, Settings } from "@api/Settings";
-import ErrorBoundary from "@components/ErrorBoundary";
 import { Devs, TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 import type { CommandArgument, CommandContext } from "@vencord/discord-types";
-import { ChannelStore, FluxDispatcher, PermissionsBits, PermissionStore, SelectedChannelStore, showToast } from "@webpack/common";
+import { ChannelStore, PermissionsBits, PermissionStore, SelectedChannelStore, showToast, UserStore } from "@webpack/common";
 
 import { isScheduleModeEnabled, ScheduledMessagesButton, setScheduleModeEnabled } from "./components/ChatBarButton";
-import { ControlPanel, openControlPanel } from "./components/ControlPanel";
+import { openControlPanel } from "./components/ControlPanel";
 import { CalendarIcon } from "./components/Icons";
 import { MessageAccessory } from "./components/MessageAccessory";
 import { settings } from "./settings";
-import type { FluxReactionEvent, ScheduledAttachment } from "./types";
+import type { FluxReactionEvent } from "./types";
 import {
     addEntry,
-    clearEntries,
-    getEntries,
+    forgetPhantom,
     getEntriesForChannel,
     handleReactionAdd,
     handleReactionRemove,
     isPhantomMessage,
     loadEntries,
+    onAccountChange,
     parseDuration,
     parseWhen,
+    readAttachments,
     recreatePhantoms,
     removeEntry,
     resyncPhantomReactions,
-    sendNow,
     setPaused,
     startScheduler,
-    stopScheduler,
-    updateEntry
+    stopScheduler
 } from "./utils";
 
 const logger = new Logger("MessageScheduler");
@@ -58,12 +56,6 @@ async function addSchedule(channelId: string, content: string, when: string, rep
     const scheduledTime = parseWhen(when);
     if (scheduledTime === null || !Number.isFinite(scheduledTime) || scheduledTime <= Date.now()) {
         return "Use a future delay like 30m or a clock time like 15:30.";
-    }
-    if (repeatInterval !== undefined && (!Number.isSafeInteger(repeatInterval) || repeatInterval < 1)) {
-        return "Repeat delay must be at least 1 millisecond.";
-    }
-    if (count !== undefined && (!Number.isSafeInteger(count) || count < 1)) {
-        return "Count must be a positive whole number.";
     }
 
     const result = await addEntry({
@@ -85,6 +77,14 @@ function handleReactionEvent(event: FluxReactionEvent): void {
     } else {
         setTimeout(() => resyncPhantomReactions(messageId, channelId), 50);
     }
+}
+
+let currentAccount: string | undefined;
+function syncAccount(): void {
+    const id = UserStore.getCurrentUser()?.id;
+    if (id === currentAccount) return;
+    currentAccount = id;
+    onAccountChange();
 }
 
 function openHeaderPanel() {
@@ -111,25 +111,26 @@ const commands = [
     },
     {
         name: "sendevery",
-        description: "Repeat the same message at the delay you choose.",
+        description: "Keep sending the same message at an interval.",
         inputType: ApplicationCommandInputType.BUILT_IN,
         options: [
             { name: "message", description: "The message to repeat.", type: ApplicationCommandOptionType.STRING, required: true },
-            { name: "delay", description: "Time between sends (30s, 5m, 1h).", type: ApplicationCommandOptionType.STRING, required: true },
+            { name: "time", description: "Time between sends (30s, 5m, 1h).", type: ApplicationCommandOptionType.STRING, required: true },
             { name: "start", description: "First send delay or clock time; defaults to the interval.", type: ApplicationCommandOptionType.STRING, required: false },
             { name: "count", description: "Total sends; omit to repeat until paused or cancelled.", type: ApplicationCommandOptionType.INTEGER, required: false }
         ],
         execute: async (args: CommandArgument[], ctx: CommandContext) => {
             const message = findOption<string>(args, "message");
-            const delayText = findOption<string>(args, "delay");
+            const timeText = findOption<string>(args, "time");
             const startText = findOption<string>(args, "start");
             const count = findOption<number>(args, "count");
-            if (!message || !delayText) return commandError(ctx.channel.id, "Provide a message and repeat delay.");
-            const delay = parseDuration(delayText);
-            if (delay === null || delay < 1) return commandError(ctx.channel.id, "Use a delay like 30s, 5m, or 1h.");
-            const error = await addSchedule(ctx.channel.id, message, startText ?? delayText, delay, count);
+            if (!message || !timeText) return commandError(ctx.channel.id, "Provide a message and an interval.");
+            const interval = parseDuration(timeText);
+            if (interval === null) return commandError(ctx.channel.id, "Use an interval like 30s, 5m, or 1h.");
+            if (count !== undefined && (!Number.isSafeInteger(count) || count < 1)) return commandError(ctx.channel.id, "Count must be a positive whole number.");
+            const error = await addSchedule(ctx.channel.id, message, startText ?? timeText, interval, count);
             if (error) return commandError(ctx.channel.id, error);
-            sendBotMessage(ctx.channel.id, { content: `✅ Repeating message scheduled every ${delayText}${count ? `, ${count} sends total` : ", until paused or cancelled"}.` });
+            sendBotMessage(ctx.channel.id, { content: `✅ Sending every ${timeText}${count ? `, ${count} times total` : ", until paused or cancelled"}.` });
         }
     },
     {
@@ -158,7 +159,7 @@ const commands = [
     },
     {
         name: "pause-scheduled",
-        description: "Pause a repeating message in this channel.",
+        description: "Pause or resume a repeating message in this channel.",
         inputType: ApplicationCommandInputType.BUILT_IN,
         options: [{ name: "index", description: "The number shown by /scheduled.", type: ApplicationCommandOptionType.INTEGER, required: true }],
         execute: async (args: CommandArgument[], ctx: CommandContext) => {
@@ -184,8 +185,19 @@ export default definePlugin({
     flux: {
         MESSAGE_REACTION_ADD: handleReactionEvent,
         MESSAGE_REACTION_REMOVE: handleReactionEvent,
+        MESSAGE_DELETE({ id }: { id: string; }) {
+            forgetPhantom(id);
+        },
+        MESSAGE_DELETE_BULK({ ids }: { ids?: string[]; }) {
+            for (const id of ids ?? []) forgetPhantom(id);
+        },
         CHANNEL_SELECT({ channelId }: { channelId: string; }) {
             recreatePhantoms(channelId);
+        },
+        CONNECTION_OPEN: syncAccount,
+        LOGOUT() {
+            currentAccount = undefined;
+            onAccountChange();
         }
     },
     chatBarButton: { icon: CalendarIcon, render: ScheduledMessagesButton },
@@ -196,45 +208,24 @@ export default definePlugin({
         replacement: { match: /this\.channel_id=(\i)\.channel_id,/, replace: "$&this.scheduledMessageData=$1.scheduledMessageData," }
     }],
     renderMessageAccessory: (props: Record<string, any>) => <MessageAccessory message={props.message} />,
-    onBeforeMessageSend(channelId: string, messageObj: MessageObject, options: SendMessageOptions) {
+    async onBeforeMessageSend(channelId: string, messageObj: MessageObject, options: SendMessageOptions) {
         if (!isScheduleModeEnabled) return;
-        if (!messageObj.content.trim() && !options.uploads?.length) return;
-
-        const channel = ChannelStore.getChannel(channelId);
-        const canSend = channel && (channel.isThread()
-            ? PermissionStore.can(PermissionsBits.SEND_MESSAGES_IN_THREADS, channel)
-            : PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel));
-        if (!canSend) {
-            showToast({ text: "You cannot send messages in this channel", variant: "critical" });
-            return { cancel: true };
-        }
-
-        setScheduleModeEnabled(false);
-        const uploads = options.uploads ?? [];
-        if (uploads.some(upload => upload.item.file.size > 24 * 1024 * 1024)) {
-            showToast({ text: "Each attachment must be under 24 MB", variant: "critical" });
-            return { cancel: true };
-        }
-
-        void Promise.all(uploads.map(upload => new Promise<ScheduledAttachment>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => {
-                if (typeof reader.result !== "string") return reject(new Error("Could not read attachment"));
-                resolve({ filename: upload.filename, type: upload.item.file.type, data: reader.result.split(",")[1] ?? "" });
-            };
-            reader.onerror = () => reject(reader.error ?? new Error("Could not read attachment"));
-            reader.readAsDataURL(upload.item.file);
-        }))).then(attachments => {
-            const total = attachments.reduce((size, attachment) => size + Math.ceil(attachment.data.length * 0.75), 0);
-            if (total > 24 * 1024 * 1024) {
-                showToast({ text: "Combined attachments must be under 24 MB", variant: "critical" });
-                return;
+        try {
+            const { content } = messageObj;
+            const uploads = options.uploads ?? [];
+            if (!content.trim() && !uploads.length) return { cancel: true };
+            const channel = ChannelStore.getChannel(channelId);
+            if (!channel || !channel.isPrivate() && !PermissionStore.can(channel.isThread() ? PermissionsBits.SEND_MESSAGES_IN_THREADS : PermissionsBits.SEND_MESSAGES, channel)) {
+                showToast({ text: "You cannot send messages in this channel", variant: "critical" });
+                return { cancel: true };
             }
-            openControlPanel({ tab: "form", draft: { channelId, content: messageObj.content, attachments }, clearComposer: true });
-        }).catch(error => {
-            logger.error("failed to prepare scheduled attachments", error);
-            showToast({ text: "Could not read attachments; the message was not scheduled", variant: "critical" });
-        });
+            const attachments = await readAttachments(uploads.map(upload => ({ file: upload.item.file, filename: upload.filename || upload.item.file.name })));
+            openControlPanel({ tab: "form", draft: { channelId, sourceChannelId: channelId, content, attachments } });
+            setScheduleModeEnabled(false);
+        } catch (error) {
+            logger.error("Could not prepare a scheduled message", error);
+            showToast({ text: error instanceof Error ? error.message : "Could not prepare that schedule. Your draft is unchanged.", variant: "critical" });
+        }
         return { cancel: true };
     },
     async start() {
@@ -247,6 +238,7 @@ export default definePlugin({
         await loadEntries();
         startScheduler();
         recreatePhantoms(SelectedChannelStore.getChannelId());
+        currentAccount = UserStore.getCurrentUser()?.id;
     },
     stop() {
         stopScheduler();

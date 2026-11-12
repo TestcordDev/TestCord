@@ -29,8 +29,8 @@ let generation = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let sequence = 0;
 const inFlight = new Set<string>();
+const sendingChannels = new Set<string>();
 const channelCooldowns = new Map<string, number>();
-const sentTimes = new Map<string, number[]>();
 const listeners = new Set<() => void>();
 const previewIds = new Map<string, string>();
 const previewTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -74,7 +74,8 @@ function validEntry(value: unknown): value is ScheduledMessage {
             reaction && reaction.emoji && typeof reaction.emoji.name === "string"
             && (reaction.emoji.id === null || typeof reaction.emoji.id === "string") && Number.isSafeInteger(reaction.count) && reaction.count > 0))
         && (entry.nextAttemptAt == null || Number.isFinite(entry.nextAttemptAt))
-        && (entry.nonce == null || typeof entry.nonce === "string");
+        && (entry.nonce == null || typeof entry.nonce === "string")
+        && (entry.deliveryPending == null || typeof entry.deliveryPending === "boolean");
 }
 
 export function loadEntries(): Promise<void> {
@@ -88,7 +89,11 @@ export function loadEntries(): Promise<void> {
             if (source !== undefined && !Array.isArray(source)) broken.push(source);
             for (const entry of Array.isArray(source) ? source : []) {
                 if (!validEntry(entry)) { broken.push(entry); continue; }
-                if (!queue.has(entry.id)) queue.set(entry.id, { ...entry, userId: entry.userId ?? UserStore.getCurrentUser()?.id, sending: false });
+                if (!queue.has(entry.id)) queue.set(entry.id, {
+                    ...entry,
+                    sending: false,
+                    ...entry.deliveryPending ? { paused: true, deliveryPending: undefined, lastError: "A send was interrupted by a restart. Check the channel before resuming." } : {}
+                });
             }
         }
         const next = [...queue.values()].sort((a, b) => a.scheduledTime - b.scheduledTime);
@@ -198,7 +203,7 @@ export interface EntryInput {
     repeatRemaining?: number;
     paused?: boolean;
 }
-function validate(input: EntryInput, ignoreId?: string): string | undefined {
+function validate(input: EntryInput): string | undefined {
     if (typeof input.channelId !== "string" || typeof input.content !== "string") return "Choose a channel and write a message.";
     const channel = ChannelStore.getChannel(input.channelId);
     if (!channel) return "Choose an available channel.";
@@ -212,8 +217,6 @@ function validate(input: EntryInput, ignoreId?: string): string | undefined {
     if (!channel.isPrivate() && input.attachments?.length && !PermissionStore.can(PermissionsBits.ATTACH_FILES, channel)) return "You cannot attach files in that channel.";
     if (input.repeatInterval != null && (!Number.isSafeInteger(input.repeatInterval) || input.repeatInterval < 1)) return "Choose a positive repeat delay.";
     if (input.repeatRemaining != null && (!Number.isSafeInteger(input.repeatRemaining) || input.repeatRemaining < 1)) return "Send count must be a positive whole number.";
-    const max = settings.store.maxMessagesPerMinute;
-    if (max > 0 && entries.filter(entry => entry.id !== ignoreId && entry.channelId === input.channelId && Math.floor(entry.scheduledTime / 60000) === Math.floor(input.scheduledTime / 60000)).length >= max) return `The limit of ${max} schedules for this channel and minute is reached.`;
 }
 
 export async function addEntry(input: EntryInput): Promise<{ ok: boolean; error?: string; entry?: ScheduledMessage; }> {
@@ -236,8 +239,8 @@ export async function updateEntry(id: string, patch: Partial<EntryInput>): Promi
         const entry = entries.find(item => item.id === id);
         if (!entry) return { ok: false, error: "Schedule no longer exists." };
         if (inFlight.has(id)) return { ok: false, error: "This message is being sent. Wait before editing it." };
-        const next = { ...entry, ...patch, nonce: undefined, nextAttemptAt: undefined, lastError: undefined };
-        const error = validate(next, id);
+        const next = { ...entry, ...patch, nonce: undefined, deliveryPending: undefined, nextAttemptAt: undefined, lastError: undefined };
+        const error = validate(next);
         if (error) return { ok: false, error };
         await changeQueue(current => ({ entries: current.map(item => item.id === id ? next : item), result: undefined }));
         deletePhantomMessage(id);
@@ -277,6 +280,42 @@ function previewId(entry: ScheduledMessage): string {
 }
 export function isPhantomMessage(messageId: string): boolean { return phantomMessageMap.has(messageId); }
 
+function videoPreview(dataUrl: string): Promise<{ width: number; height: number; previewUrl: string; } | null> {
+    return new Promise(resolve => {
+        const video = document.createElement("video");
+        video.preload = "metadata";
+        video.muted = true;
+        video.playsInline = true;
+        const timeout = setTimeout(() => { video.src = ""; resolve(null); }, 5000);
+        video.onerror = () => { clearTimeout(timeout); resolve(null); };
+        video.onseeked = () => {
+            clearTimeout(timeout);
+            const canvas = document.createElement("canvas");
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const context = canvas.getContext("2d");
+            if (!context) { video.src = ""; resolve(null); return; }
+            context.drawImage(video, 0, 0);
+            const size = Math.min(canvas.width, canvas.height) * 0.2;
+            context.fillStyle = "rgba(0, 0, 0, 0.6)";
+            context.beginPath();
+            context.arc(canvas.width / 2, canvas.height / 2, size, 0, Math.PI * 2);
+            context.fill();
+            context.fillStyle = "white";
+            context.beginPath();
+            context.moveTo(canvas.width / 2 - size * 0.3, canvas.height / 2 - size * 0.4);
+            context.lineTo(canvas.width / 2 - size * 0.3, canvas.height / 2 + size * 0.4);
+            context.lineTo(canvas.width / 2 + size * 0.5, canvas.height / 2);
+            context.closePath();
+            context.fill();
+            resolve({ width: video.videoWidth, height: video.videoHeight, previewUrl: canvas.toDataURL("image/png") });
+            video.src = "";
+        };
+        video.onloadeddata = () => { video.currentTime = 0; };
+        video.src = dataUrl;
+    });
+}
+
 async function phantomAttachments(attachments: ScheduledAttachment[]) {
     return Promise.all(attachments.map(async (attachment, index) => {
         const url = `data:${attachment.type};base64,${attachment.data}`;
@@ -290,8 +329,10 @@ async function phantomAttachments(attachments: ScheduledAttachment[]) {
                 image.src = url;
             });
             Object.assign(result, size);
+        } else if (attachment.type.startsWith("video/")) {
+            const preview = await videoPreview(url);
+            if (preview) Object.assign(result, { content_type: "image/png", url: preview.previewUrl, proxy_url: preview.previewUrl, width: preview.width, height: preview.height, filename: attachment.filename.replace(/\.[^.]+$/, "_preview.png") });
         }
-        // ponytail: video previews use Discord's own player; no frame-decoding loop.
         return result;
     }));
 }
@@ -380,8 +421,9 @@ export function startReactionInterception(): void {
     originalDel = RestAPI.del;
     const put = originalPut;
     const del = originalDel;
-    wrappedPut = request => local(request) ? Promise.resolve() : put.call(RestAPI, request);
-    wrappedDel = request => local(request) ? Promise.resolve() : del.call(RestAPI, request);
+    const localResponse = { ok: true, status: 204, body: null, headers: {}, text: "" };
+    wrappedPut = request => local(request) ? Promise.resolve(localResponse) : put.call(RestAPI, request);
+    wrappedDel = request => local(request) ? Promise.resolve(localResponse) : del.call(RestAPI, request);
     RestAPI.put = wrappedPut;
     RestAPI.del = wrappedDel;
 }
@@ -389,6 +431,28 @@ export function stopReactionInterception(): void {
     intercepting = false;
     if (RestAPI.put === wrappedPut && originalPut) RestAPI.put = originalPut;
     if (RestAPI.del === wrappedDel && originalDel) RestAPI.del = originalDel;
+}
+
+async function applyReactions(channelId: string, messageId: string, reactions: ScheduledReaction[]): Promise<void> {
+    for (const reaction of reactions) {
+        const emoji = reaction.emoji.id ? `${reaction.emoji.name}:${reaction.emoji.id}` : encodeURIComponent(reaction.emoji.name);
+        // ponytail: short bounded retry; a reaction is cosmetic and must never delay the next scheduled send.
+        for (let attempt = 0; attempt < 4; attempt++) {
+            try {
+                await RestAPI.put({ url: `/channels/${channelId}/messages/${messageId}/reactions/${emoji}/@me` });
+                break;
+            } catch (error) {
+                const { status, retryAfter } = errorInfo(error);
+                if (status === 429 || status === 404 || status === undefined) {
+                    if (attempt === 3) { logger.warn("Could not apply scheduled reaction", error); break; }
+                    await new Promise(resolve => setTimeout(resolve, (retryAfter ? retryAfter * 1000 : 1000 * (attempt + 1)) + (status === 404 ? 1000 : 250)));
+                    continue;
+                }
+                logger.warn("Could not apply scheduled reaction", error);
+                break;
+            }
+        }
+    }
 }
 
 function uploadAttachment(channelId: string, attachment: ScheduledAttachment): Promise<{ id: string; filename: string; uploaded_filename: string; }> {
@@ -428,57 +492,56 @@ export function noteSentMessage(channelId: string): void {
 export async function sendNow(id: string): Promise<boolean> { return runEntry(id, true); }
 async function runEntry(id: string, manual: boolean): Promise<boolean> {
     await loadEntries();
-    const entry = entries.find(item => item.id === id);
-    if (!entry || inFlight.has(id) || entry.userId !== UserStore.getCurrentUser()?.id) return false;
+    let entry = entries.find(item => item.id === id);
+    const userId = UserStore.getCurrentUser()?.id;
+    if (!entry || !userId || entry.deliveryPending || inFlight.has(id) || sendingChannels.has(entry.channelId) || entry.userId && entry.userId !== userId) return false;
     if (!manual && entry.paused || (entry.nextAttemptAt ?? 0) > Date.now() || (channelCooldowns.get(entry.channelId) ?? 0) > Date.now()) return false;
     inFlight.add(id);
+    sendingChannels.add(entry.channelId);
     emit();
     const myGeneration = generation;
+    let postStarted = false;
     try {
+        if (!entry.userId) {
+            await changeQueue(current => ({ entries: current.map(item => item.id === id ? { ...item, userId } : item), result: undefined }));
+            const bound = entries.find(item => item.id === id);
+            if (!bound || bound.userId !== UserStore.getCurrentUser()?.id || generation !== myGeneration) return false;
+            entry = bound;
+        }
         const channel = ChannelStore.getChannel(entry.channelId);
         if (!channel || !channel.isPrivate() && !PermissionStore.can(channel.isThread() ? PermissionsBits.SEND_MESSAGES_IN_THREADS : PermissionsBits.SEND_MESSAGES, channel)) throw { status: 403, message: "Channel unavailable or missing send permission." };
-        const max = settings.store.maxMessagesPerMinute;
-        const times = (sentTimes.get(entry.channelId) ?? []).filter(time => time > Date.now() - 60_000);
-        sentTimes.set(entry.channelId, times);
-        if (max > 0 && times.length >= max) throw { status: 429, body: { retry_after: (times[0] + 60_000 - Date.now()) / 1000, message: "Waiting for the scheduled message rate limit." } };
-        const attachments = await Promise.all((entry.attachments ?? []).map((attachment, index) => uploadAttachment(entry.channelId, attachment).then(result => ({ ...result, id: String(index) }))));
+        const { channelId } = entry;
+        const attachments = await Promise.all((entry.attachments ?? []).map((attachment, index) => uploadAttachment(channelId, attachment).then(result => ({ ...result, id: String(index) }))));
         const live = entries.find(item => item.id === id);
         if (generation !== myGeneration || !live || !manual && live.paused || live.userId !== UserStore.getCurrentUser()?.id) return false;
         const nonce = live.nonce ?? snowflake();
-        await changeQueue(current => ({ entries: current.map(item => item.id === id ? { ...item, nonce } : item), result: undefined }));
+        await changeQueue(current => ({ entries: current.map(item => item.id === id ? { ...item, nonce, deliveryPending: true } : item), result: undefined }));
         if (generation !== myGeneration || !entries.some(item => item.id === id)) return false;
         deletePhantomMessage(id);
+        postStarted = true;
         const response = await RestAPI.post({ url: Constants.Endpoints.MESSAGES(entry.channelId), retries: 0, body: { content: entry.content, nonce, enforce_nonce: true, ...(attachments.length ? { attachments } : {}) } });
         if (response?.ok === false) throw response;
         const messageId: string | undefined = response?.body?.id ?? response?.id;
         if (!messageId) throw { status: 400, message: "Discord did not confirm the send. Check the channel before retrying." };
         noteSentMessage(entry.channelId);
-        times.push(Date.now());
-        sentTimes.set(entry.channelId, times);
         const slowmode = channel.isPrivate() || PermissionStore.can(PermissionsBits.BYPASS_SLOWMODE, channel) ? 0 : channel.rateLimitPerUser ?? 0;
         try {
             await changeQueue(current => ({ entries: current.flatMap(item => {
                 if (item.id !== id) return [item];
                 const remaining = remainingSendsAfterSuccess(item.repeatRemaining);
                 if (!item.repeatInterval || remaining === 0) return [];
-                return [{ ...item, repeatRemaining: remaining, sentCount: (item.sentCount ?? 0) + 1, lastSentAt: Date.now(), nonce: undefined, nextAttemptAt: undefined, lastError: undefined, scheduledTime: nextRepeatTime(item.scheduledTime, Date.now(), item.repeatInterval, Date.now(), slowmode) }];
+                return [{ ...item, deliveryPending: undefined, repeatRemaining: remaining, sentCount: (item.sentCount ?? 0) + 1, lastSentAt: Date.now(), nonce: undefined, nextAttemptAt: undefined, lastError: undefined, scheduledTime: nextRepeatTime(item.scheduledTime, Date.now(), item.repeatInterval, Date.now(), slowmode) }];
             }), result: undefined }));
         } catch (error) {
             // ponytail: pause on a post-send disk failure; never auto-replay an uncertain delivery.
-            entries = entries.map(item => item.id === id ? { ...item, paused: true, lastError: "Message sent, but queue could not be saved. Check the channel before resuming." } : item);
+            entries = entries.map(item => item.id === id ? { ...item, paused: true, deliveryPending: undefined, lastError: "Message sent, but queue could not be saved. Check the channel before resuming." } : item);
             emit();
             logger.error("Could not persist confirmed send", error);
         }
         const next = entries.find(item => item.id === id);
         if (next && myGeneration === generation) void createPhantomMessage(next);
         // Reaction errors are separate from delivery; they cannot replay confirmed content.
-        for (const reaction of entry.reactions ?? []) {
-            if (generation !== myGeneration || entry.userId !== UserStore.getCurrentUser()?.id) break;
-            try {
-                const emoji = reaction.emoji.id ? `${reaction.emoji.name}:${reaction.emoji.id}` : encodeURIComponent(reaction.emoji.name);
-                await RestAPI.put({ url: `/channels/${entry.channelId}/messages/${messageId}/reactions/${emoji}/@me` });
-            } catch (error) { logger.warn("Could not apply scheduled reaction", error); }
-        }
+        if (myGeneration === generation && entry.userId === UserStore.getCurrentUser()?.id) await applyReactions(entry.channelId, messageId, entry.reactions ?? []);
         if (settings.store.showNotifications) showToast({ text: `Sent scheduled message to ${formatTarget(entry.channelId)}`, variant: "success" });
         return true;
     } catch (error) {
@@ -486,12 +549,19 @@ async function runEntry(id: string, manual: boolean): Promise<boolean> {
         const retry = Date.now() + (Number.isFinite(info.retryAfter) && (info.retryAfter ?? 0) > 0 ? (info.retryAfter ?? 0) * 1000 + 250 : RETRY_DELAY_MS);
         if (info.status === 429) channelCooldowns.set(entry.channelId, retry);
         try {
-            await changeQueue(current => ({ entries: current.map(item => item.id === id ? { ...item, lastError: info.message, nextAttemptAt: retry, paused: item.paused || [400, 401, 403, 404].includes(info.status ?? 0) } : item), result: undefined }));
-        } catch (saveError) { logger.error("Could not save delivery failure", saveError); }
+            const pending = postStarted && (info.status === undefined || info.status >= 500);
+            const pause = pending || [400, 401, 403, 404].includes(info.status ?? 0);
+            await changeQueue(current => ({ entries: current.map(item => item.id === id ? { ...item, deliveryPending: pending || undefined, lastError: info.message, nextAttemptAt: retry, paused: item.paused || pause } : item), result: undefined }));
+        } catch (saveError) {
+            entries = entries.map(item => item.id === id ? { ...item, lastError: info.message, nextAttemptAt: Math.max(item.nextAttemptAt ?? 0, retry), paused: item.paused || item.deliveryPending || [400, 401, 403, 404].includes(info.status ?? 0) } : item);
+            emit();
+            logger.error("Could not save delivery failure", saveError);
+        }
         if (settings.store.showNotifications) showToast({ text: `Scheduled message not sent: ${info.message}`, variant: "critical" });
         return false;
     } finally {
         inFlight.delete(id);
+        sendingChannels.delete(entry.channelId);
         emit();
         armTimer();
     }
@@ -501,13 +571,15 @@ function armTimer(): void {
     if (!running) return;
     if (timer !== undefined) clearTimeout(timer);
     const userId = UserStore.getCurrentUser()?.id;
-    const next = entries.filter(entry => !entry.paused && !inFlight.has(entry.id) && entry.userId === userId).map(sendAfter);
-    const delay = next.length ? Math.max(100, Math.min(30_000, Math.min(...next) - Date.now())) : 30_000;
+    const next = entries.filter(entry => !entry.paused && !entry.deliveryPending && !inFlight.has(entry.id) && !sendingChannels.has(entry.channelId) && userId && (!entry.userId || entry.userId === userId)).map(sendAfter);
+    const cap = Math.max(100, settings.store.checkIntervalSeconds * 1000);
+    const delay = next.length ? Math.max(100, Math.min(cap, Math.min(...next) - Date.now())) : cap;
     const myGeneration = generation;
     timer = setTimeout(() => {
         timer = undefined;
         if (myGeneration !== generation || !running) return;
-        const due = entries.filter(entry => !entry.paused && sendAfter(entry) <= Date.now()).map(entry => entry.id);
+        const liveUserId = UserStore.getCurrentUser()?.id;
+        const due = entries.filter(entry => !entry.paused && !entry.deliveryPending && !sendingChannels.has(entry.channelId) && liveUserId && (!entry.userId || entry.userId === liveUserId) && sendAfter(entry) <= Date.now()).map(entry => entry.id);
         void (async () => {
             for (const id of due) {
                 if (myGeneration !== generation || !running) break;
@@ -529,9 +601,39 @@ export function stopScheduler(): void {
     generation++;
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
-    for (const upload of uploads) upload.cancel();
-    stopReactionInterception();
+    try {
+        stopReactionInterception();
+        try { cleanupPhantoms(); } catch (error) { logger.warn("Could not clean up scheduled previews", error); }
+    } finally {
+        for (const upload of uploads) {
+            try { upload.cancel(); } catch (error) { logger.warn("Could not cancel an attachment upload", error); }
+        }
+        uploads.clear();
+        channelCooldowns.clear();
+        emit();
+    }
+}
+
+/** Drops channel-scoped state and previews when the signed-in account changes. */
+export function onAccountChange(): void {
+    generation++;
     cleanupPhantoms();
     channelCooldowns.clear();
-    sentTimes.clear();
+    for (const upload of uploads) {
+        try { upload.cancel(); } catch (error) { logger.warn("Could not cancel an attachment upload after account change", error); }
+    }
+    uploads.clear();
+    recreatePhantoms();
+    armTimer();
+}
+
+/** A preview deleted by Discord itself must stop suppressing reactions for that id. */
+export function forgetPhantom(messageId: string): void {
+    const data = phantomMessageMap.get(messageId);
+    if (!data) return;
+    phantomMessageMap.delete(messageId);
+    previewIds.delete(data.messageId);
+    const timeout = previewTimers.get(messageId);
+    if (timeout) clearTimeout(timeout);
+    previewTimers.delete(messageId);
 }

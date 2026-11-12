@@ -8,13 +8,6 @@ import { definePluginSettings } from "@api/Settings";
 import { OptionType } from "@utils/types";
 
 export const settings = definePluginSettings({
-    maxMessagesPerMinute: {
-        type: OptionType.SLIDER,
-        description: "Optional admission cap for one channel in one minute. Set to 0 for unlimited.",
-        markers: [0, 1, 2, 3, 5, 10],
-        default: 0,
-        stickToMarkers: true
-    },
     checkIntervalSeconds: {
         type: OptionType.SLIDER,
         description: "How often to check for due messages (seconds).",

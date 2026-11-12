@@ -5,7 +5,7 @@
  */
 
 import { classNameFactory } from "@utils/css";
-import { ChannelStore, GuildChannelStore, GuildStore, IconUtils, PermissionsBits, PermissionStore, UserStore, useState } from "@webpack/common";
+import { ChannelStore, GuildChannelStore, GuildStore, IconUtils, PermissionsBits, PermissionStore, useEffect, UserStore, useState } from "@webpack/common";
 
 const cl = classNameFactory("vc-ms-");
 const DM_GUILD = "dm";
@@ -66,6 +66,11 @@ export function DestinationPicker({ channelId, onSelect }: { channelId: string |
     );
     const [guildQuery, setGuildQuery] = useState("");
     const [channelQuery, setChannelQuery] = useState("");
+
+    useEffect(() => {
+        const selected = channelId ? ChannelStore.getChannel(channelId) : undefined;
+        setGuildId(selected && !selected.isPrivate() ? selected.guild_id : DM_GUILD);
+    }, [channelId]);
 
     const guilds = guildEntries().filter(guild => guild.name.toLowerCase().includes(guildQuery.toLowerCase()));
     const channels = (guildId === DM_GUILD ? dmEntries() : guildChannelEntries(guildId))

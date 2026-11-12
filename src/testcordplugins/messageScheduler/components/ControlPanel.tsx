@@ -35,9 +35,7 @@ export interface ControlPanelOptions {
     /** Tab to open on. Defaults to the queue. */
     tab?: "queue" | "form";
     /** Prefills the form (used by the chat bar schedule mode). */
-    draft?: { channelId: string; content: string; attachments?: ScheduledAttachment[]; };
-    /** Clears the chat composer once the draft has been scheduled. */
-    clearComposer?: boolean;
+    draft?: { channelId: string; content: string; attachments?: ScheduledAttachment[]; sourceChannelId?: string; };
 }
 
 function matches(entry: ScheduledMessage, query: string, filter: Filter): boolean {
@@ -159,6 +157,7 @@ function ControlPanelInner({ rootProps, close, options }: { rootProps: RenderMod
     const [entries, setEntries] = useState<ScheduledMessage[]>(getEntries);
     const [tab, setTab] = useState<"queue" | "form">(options.tab ?? "queue");
     const [editing, setEditing] = useState<ScheduledMessage | undefined>();
+    const [draft, setDraft] = useState(options.draft);
     const [query, setQuery] = useState("");
     const [filter, setFilter] = useState<Filter>("all");
     const [confirmClear, setConfirmClear] = useState(false);
@@ -210,6 +209,7 @@ function ControlPanelInner({ rootProps, close, options }: { rootProps: RenderMod
                         className={cl("tab", { active: tab === "form" })}
                         onClick={() => {
                             setEditing(undefined);
+                            setDraft(undefined);
                             setTab("form");
                         }}
                     >
@@ -242,9 +242,9 @@ function ControlPanelInner({ rootProps, close, options }: { rootProps: RenderMod
                             <Button
                                 size="small"
                                 variant={confirmClear ? "dangerPrimary" : "dangerSecondary"}
-                                onClick={() => {
+                                onClick={async () => {
                                     if (confirmClear) {
-                                        clearEntries();
+                                        if (!await clearEntries()) showToast({ text: "Could not clear schedules", variant: "critical" });
                                         setConfirmClear(false);
                                     } else {
                                         setConfirmClear(true);
@@ -281,14 +281,15 @@ function ControlPanelInner({ rootProps, close, options }: { rootProps: RenderMod
                     <EntryForm
                         key={editing?.id ?? "new"}
                         initial={editing}
-                        draft={options.draft}
-                        clearComposer={options.clearComposer}
+                        draft={editing ? undefined : draft}
                         onSaved={() => {
                             setEditing(undefined);
+                            setDraft(undefined);
                             setTab("queue");
                         }}
                         onCancel={() => {
                             setEditing(undefined);
+                            setDraft(undefined);
                             setTab("queue");
                         }}
                     />
