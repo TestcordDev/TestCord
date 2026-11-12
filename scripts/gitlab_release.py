@@ -105,6 +105,10 @@ def main():
     if code == 200:
         code, out = api("PUT", f"/releases/{TAG}", payload)
     else:
+        # A stale tag from an older release would otherwise be reused, leaving
+        # installers resolving the previous commit's hash.
+        if not os.environ.get("CI_COMMIT_TAG"):
+            api("DELETE", f"/repository/tags/{TAG}")
         payload["ref"] = SHA
         code, out = api("POST", "/releases", payload)
     if code not in (200, 201):
