@@ -70,9 +70,9 @@ build:
       - dist/release/
     expire_in: 14 days
 
-publish_package:
+release:
   stage: release
-  image: curlimages/curl:latest
+  image: python:3.12-slim
   needs:
     - job: build
       artifacts: true
@@ -83,14 +83,57 @@ publish_package:
     - if: $CI_COMMIT_TAG =~ /^v/
   script:
     - |
-      set -eu
-      VERSION="${CI_COMMIT_TAG:-latest}"
-      PKG_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/testcord/${VERSION}"
-      for file in dist/release/*; do
-        [ -f "$file" ] || continue
-        name=$(basename "$file")
-        curl --fail-with-body --silent --show-error \
-          --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-          --upload-file "$file" \
-          "${PKG_URL}/${name}"
-      done
+      python3 - <<'PY'
+      import json, os, urllib.request, urllib.error
+      base = f"{os.environ['CI_API_V4_URL']}/projects/{os.environ['CI_PROJECT_ID']}"
+      pat = os.environ.get("TESTCORD_RELEASE_TOKEN")
+      headers = {"PRIVATE-TOKEN": pat} if pat else {"JOB-TOKEN": os.environ["CI_JOB_TOKEN"]}
+      tag = os.environ.get("CI_COMMIT_TAG") or "latest"
+      sha = os.environ["CI_COMMIT_SHA"]
+
+      def req(method, path, data=None, raw=None):
+          body = raw if raw is not None else (json.dumps(data).encode() if data is not None else None)
+          h = dict(headers)
+          if raw is None:
+              h["Content-Type"] = "application/json"
+          r = urllib.request.Request(base + path, data=body, method=method, headers=h)
+          try:
+              with urllib.request.urlopen(r, timeout=300) as resp:
+                  return resp.status, resp.read()
+          except urllib.error.HTTPError as e:
+              return e.code, e.read()
+
+      names = []
+      for name in sorted(os.listdir("dist/release")):
+          path = os.path.join("dist/release", name)
+          if not os.path.isfile(path):
+              continue
+          with open(path, "rb") as f:
+              code, out = req("PUT", f"/packages/generic/testcord/{tag}/{name}", raw=f.read())
+          assert code in (200, 201), (name, code, out[:400])
+          names.append(name)
+
+      def link(n):
+          url = f"{base}/packages/generic/testcord/{tag}/{n}"
+          return {"name": n, "url": url, "direct_asset_url": url, "link_type": "package"}
+
+      payload = {
+          "tag_name": tag,
+          "name": f"Testcord {tag} {sha[:9]}",
+          "description": f"Automated build of {sha}",
+          "assets": {"links": [link(n) for n in names]},
+      }
+      code, _ = req("GET", f"/releases/{tag}")
+      if code == 200 and not os.environ.get("CI_COMMIT_TAG"):
+          # rolling "latest": move the tag too, so installers resolve the new commit
+          req("DELETE", f"/releases/{tag}")
+          req("DELETE", f"/repository/tags/{tag}")
+          code = 404
+      if code == 200:
+          code, out = req("PUT", f"/releases/{tag}", payload)
+      else:
+          payload["ref"] = sha
+          code, out = req("POST", "/releases", payload)
+      assert code in (200, 201), (code, out[:600])
+      print(f"Published release {tag} with {len(names)} assets")
+      PY
