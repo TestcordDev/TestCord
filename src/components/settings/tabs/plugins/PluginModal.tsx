@@ -294,7 +294,7 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
             <div className={"vc-settings-modal-content"}>
                 <section>
                     <Heading tag="h3" className={classes(Margins.top8, Margins.bottom8)}>Authors</Heading>
-                    <div style={{ width: "fit-content" }}>
+                    <div style={{ width: "fit-content" }} className={classes(cl("authors"), Margins.bottom8)}>
                         <ErrorBoundary noop>
                             {(authors.length ? authors : fallbackAuthors).map((user, index) => (
                                 <Clickable
