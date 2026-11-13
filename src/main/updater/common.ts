@@ -48,6 +48,14 @@ export interface UpdateCheckResult {
     diverged: boolean;
 }
 
+let updateQueue: Promise<unknown> = Promise.resolve();
+
+export function withUpdateLock<T>(action: () => Promise<T>): Promise<T> {
+    const result = updateQueue.then(action);
+    updateQueue = result.catch(() => undefined);
+    return result;
+}
+
 export function serializeErrors(func: (...args: any[]) => any) {
     return async function () {
         try {
