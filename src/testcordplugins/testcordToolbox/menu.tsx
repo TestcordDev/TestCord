@@ -9,6 +9,7 @@ import { isPluginEnabled, isSettingDisabled, isSettingHidden, plugins } from "@a
 import { Settings, useSettings } from "@api/Settings";
 import { openPluginModal, openSettingsTabModal, PluginsTab, ThemesTab } from "@components/settings";
 import type { UserThemeHeader } from "@main/themes";
+import { settings as TestcordHelperSettings, splitPluginsNamesSyntax } from "@testcordplugins/TestcordHelper";
 import { wordsFromCamel, wordsToTitle } from "@utils/text";
 import { themeFileToId } from "@utils/themeIds";
 import { OptionType, Plugin } from "@utils/types";
@@ -161,12 +162,12 @@ export function buildPluginMenuEntries(includeEmpty = false) {
                         <Menu.MenuItem
                             id={`${p.name}-menu`}
                             key={p.name}
-                            label={p.name}
+                            label={(TestcordHelperSettings?.store?.splitPluginNames ?? true) ? splitPluginsNamesSyntax(p.name) : p.name}
                             action={() => openPluginModal(p)}
                         >
                             {hasVisibleOptions && (
                                 <>
-                                    <Menu.MenuGroup label={p.name}>
+                                    <Menu.MenuGroup label={(TestcordHelperSettings?.store?.splitPluginNames ?? true) ? splitPluginsNamesSyntax(p.name) : p.name}>
                                         {options}
                                     </Menu.MenuGroup>
 

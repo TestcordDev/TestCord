@@ -28,6 +28,7 @@ import { Flex } from "@components/Flex";
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
 import { gitRemote } from "@shared/vencordUserAgent";
+import { settings as TestcordHelperSettings, splitPluginsNamesSyntax } from "@testcordplugins/TestcordHelper";
 import { classNameFactory } from "@utils/css";
 import { buildIssueUrl, generateGitHubIssueBody } from "@utils/debugReport";
 import { proxyLazy } from "@utils/lazy";
@@ -224,8 +225,7 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
             size="lg"
             title={
                 <div className={cl("header")}>
-                    <BaseText tag="h1" weight="semibold" size="lg">{plugin.name.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/([a-z])([A-Z])/g, "$1 $2")}</BaseText>
-                    {warning && (
+                    <BaseText tag="h1" weight="semibold" size="lg">{(TestcordHelperSettings?.store?.splitPluginNames ?? true) ? splitPluginsNamesSyntax(plugin.name) : plugin.name}</BaseText>                    {warning && (
                         <Tooltip text={warningTooltipText}>
                             {({ onMouseEnter, onMouseLeave }) => (
                                 <span

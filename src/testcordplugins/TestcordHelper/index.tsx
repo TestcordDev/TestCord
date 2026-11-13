@@ -666,6 +666,8 @@ function getMemoryUsage(): string {
     return `${round2(mem.usedJSHeapSize / MB)}MB used / ${round2(mem.totalJSHeapSize / MB)}MB total (limit: ${round2(mem.jsHeapSizeLimit / MB)}MB)`;
 }
 
+export const splitPluginsNamesSyntax = name => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z]{2,})/g, "$1 $2");
+
 export const settings = definePluginSettings({
     tcpAutocomplete: {
         type: OptionType.BOOLEAN,
