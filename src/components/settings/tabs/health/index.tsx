@@ -2481,7 +2481,7 @@ function HealthTab() {
                                                                     <strong>{snip.label}</strong>
                                                                     <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>{snip.surface}</span>
                                                                 </div>
-                                                                <CodeBlock content={snip.fn ? snip.fn() : snip.code} lang="tsx" />
+                                                                <CodeBlock content={snip.fn ? Function.prototype.toString.call(snip.fn) : snip.code} lang="tsx" />
                                                             </div>
                                                         ))}
                                                     </div>

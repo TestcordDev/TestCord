@@ -25,7 +25,7 @@ export interface SourceSnippet {
     surface: string;
     label: string;
     code: string;
-    fn?: (() => string) | undefined;
+    fn?: (...args: never[]) => unknown;
 }
 
 export type ProfileScope = "window" | "session";
@@ -290,7 +290,7 @@ export function rememberSourceSnippet(pluginName: string, surface: string, label
     const snippets = sourceSnippets.get(pluginName) ?? [];
     if (snippets.some(s => s.surface === surface && s.fn === source)) return;
 
-    const snippet: SourceSnippet = { surface, label, code: "", fn: source as () => string };
+    const snippet: SourceSnippet = { surface, label, code: "", fn: source as (...args: never[]) => unknown };
     snippets.push(snippet);
     if (snippets.length > 30) snippets.shift();
     sourceSnippets.set(pluginName, snippets);
