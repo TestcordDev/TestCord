@@ -1507,6 +1507,15 @@ export const EquicordDevs = Object.freeze({
 } satisfies Record<string, Dev>);
 
 export const TestcordDevs = /* #__PURE__*/ Object.freeze({
+    Maltsoup: {
+        name: "Maltsoup",
+        id: 757734679687463022n
+    },
+    visiuun: {
+        name: "visiuun",
+        id: 636585243846901802n,
+        github: "visiuun"
+    },
     DavidHiFi: {
         name: "DavidHiFi",
         id: 1553713171938938891n,
