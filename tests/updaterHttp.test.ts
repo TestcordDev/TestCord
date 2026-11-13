@@ -29,10 +29,17 @@ async function fixture(t: TestContext) {
     const target = join(root, "desktop.asar");
     await fs.writeFile(target, "original install");
     const requests: string[] = [];
+    const commits: { id: string; author_name: string; message: string; }[] = [];
+    const buildCommit = "c".repeat(40);
+    const assetUrl = "https://git.testcord.dev/testcord-devs/testcord-builds/-/raw/latest/desktop.asar";
+    const downloadUrl = assetUrl.replace("/raw/latest/", `/raw/${buildCommit}/`);
     const config = {
-        hashes: [nextHash, nextHash],
-        missing: new Set<number>(),
-        downloads: [archive, archive],
+        hash: nextHash,
+        releaseMissing: false,
+        download: archive,
+        assetUrl,
+        metadataSize: archive.length,
+        metadataDigest: createHash("sha256").update(archive).digest("hex"),
         compareFails: false,
         renameFails: false,
         title: "Testcord main"
@@ -43,26 +50,35 @@ async function fixture(t: TestContext) {
         "@main/utils/http": {
             fetchJson: async (url: string) => {
                 requests.push(url);
-                if (url.includes("/compare/")) {
+                assert.ok(url.startsWith(repo.TESTCORD_API_BASE));
+                if (url.includes("/repository/compare?")) {
                     if (config.compareFails) throw new Error("Comparison unavailable");
-                    return { commits: [] };
+                    return { commits };
                 }
-                const index = repo.ORDERED_FORGES.findIndex(forge => url.startsWith(forge.apiBase));
-                assert.ok(index >= 0);
-                if (config.missing.has(index)) throw new Error("Release unavailable");
+                if (config.releaseMissing) throw new Error("Release unavailable");
                 return {
-                    name: `${config.title} ${config.hashes[index]}`,
-                    assets: [{
+                    name: `${config.title} ${config.hash}`,
+                    assets: { links: [{
                         name: "desktop.asar",
-                        browser_download_url: `https://download.invalid/${index}`,
-                        size: archive.length,
-                        digest: `sha256:${createHash("sha256").update(archive).digest("hex")}`
-                    }]
+                        url: config.assetUrl,
+                        direct_asset_url: config.assetUrl
+                    }] }
                 };
+            },
+            checkedFetch: async (url: string, options: RequestInit) => {
+                requests.push(url);
+                assert.equal(options.method, "HEAD");
+                assert.equal(url, "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftestcord-builds/repository/files/desktop.asar?ref=latest");
+                return { headers: new Headers({
+                    "x-gitlab-size": String(config.metadataSize),
+                    "x-gitlab-content-sha256": config.metadataDigest,
+                    "x-gitlab-commit-id": buildCommit
+                }) };
             },
             fetchBuffer: async (url: string) => {
                 requests.push(url);
-                return config.downloads[Number(url.split("/").pop())];
+                assert.equal(url, downloadUrl);
+                return config.download;
             }
         },
         "original-fs": {
@@ -75,7 +91,7 @@ async function fixture(t: TestContext) {
             }
         }
     });
-    return { root, target, archive, requests, config, updater };
+    return { root, target, archive, requests, config, updater, downloadUrl, commits };
 }
 
 test("packaged updates remain available when the comparison is empty or unavailable", async t => {
@@ -87,7 +103,7 @@ test("packaged updates remain available when the comparison is empty or unavaila
         assert.equal(result.value.changes.length, 1);
         assert.equal(result.value.changes[0].hash, nextHash);
     }
-    assert.ok(f.requests.some(url => url.endsWith(`/compare/${oldHash}...${nextHash}`)));
+    assert.ok(f.requests.includes(`${repo.TESTCORD_API_BASE}/repository/compare?from=${oldHash}&to=${nextHash}&straight=true`));
     assert.equal(await fs.readFile(f.target, "utf8"), "original install");
 });
 
@@ -96,8 +112,8 @@ test("packaged branch selection uses its own release and installation is remembe
     const result = await f.updater.update("dev2");
     assert.ok(result.ok);
     assert.equal(result.value, "updated");
-    assert.ok(f.requests.some(url => url.endsWith("/releases/tags/dev2")));
-    assert.ok(!f.requests.some(url => url.endsWith("/releases/tags/latest")));
+    assert.ok(f.requests.some(url => url.endsWith("/releases/dev2")));
+    assert.ok(!f.requests.some(url => url.endsWith("/releases/latest")));
     assert.deepEqual(await fs.readFile(f.target), f.archive);
     const check = await f.updater.check("dev2");
     assert.ok(check.ok);
@@ -105,33 +121,32 @@ test("packaged branch selection uses its own release and installation is remembe
     const repeated = await f.updater.update("dev2");
     assert.ok(repeated.ok);
     assert.equal(repeated.value, "upToDate");
-    assert.equal(f.requests.filter(url => url.startsWith("https://download.invalid")).length, 1);
+    assert.equal(f.requests.filter(url => url === f.downloadUrl).length, 1);
 });
 
-test("a truncated download falls back only to a mirror of the same build", async t => {
+test("a truncated GitLab download preserves the current installation", async t => {
     const f = await fixture(t);
-    f.config.downloads[0] = f.archive.subarray(0, 16);
-    const result = await f.updater.update();
-    assert.ok(result.ok);
-    assert.deepEqual(await fs.readFile(f.target), f.archive);
-    assert.ok(f.requests.includes("https://download.invalid/1"));
-});
-
-test("a stale mirror cannot replace a failed download with a different version", async t => {
-    const f = await fixture(t);
-    f.config.downloads[0] = Buffer.from("Bad gateway");
-    f.config.hashes[1] = oldHash;
+    f.config.download = f.archive.subarray(0, 16);
     const result = await f.updater.update();
     assert.equal(result.ok, false);
     assert.equal(await fs.readFile(f.target, "utf8"), "original install");
-    assert.ok(!f.requests.includes("https://download.invalid/1"));
+    assert.ok(!f.requests.some(url => /codeberg\.org|api\.github\.com/.test(url)));
+});
+
+test("release assets outside Testcord GitLab cannot replace the installation", async t => {
+    const f = await fixture(t);
+    f.config.assetUrl = "https://other.invalid/testcord-devs/testcord-builds/-/raw/latest/desktop.asar";
+    const result = await f.updater.update();
+    assert.equal(result.ok, false);
+    assert.equal(await fs.readFile(f.target, "utf8"), "original install");
+    assert.ok(!f.requests.includes(f.downloadUrl));
 });
 
 test("checksum failures preserve the current installation", async t => {
     const f = await fixture(t);
     const corrupt = Buffer.from(f.archive);
     corrupt[corrupt.length - 1] ^= 1;
-    f.config.downloads = [corrupt, corrupt];
+    f.config.download = corrupt;
     const result = await f.updater.update();
     assert.equal(result.ok, false);
     assert.equal(await fs.readFile(f.target, "utf8"), "original install");
@@ -152,8 +167,35 @@ test("locked installations survive replacement failures and can be retried", asy
 
 test("unpublished branches report an error rather than claiming to be up to date", async t => {
     const f = await fixture(t);
-    f.config.missing = new Set([0, 1]);
+    f.config.releaseMissing = true;
     const check = await f.updater.check("dev");
     assert.equal(check.ok, false);
+    if (!check.ok) assert.match(check.error.message, /dev release on Testcord GitLab/);
     assert.equal(await fs.readFile(f.target, "utf8"), "original install");
+    assert.ok(!f.requests.some(url => /codeberg\.org|api\.github\.com/.test(url)));
+});
+
+test("missing GitLab integrity metadata blocks the download", async t => {
+    const f = await fixture(t);
+    f.config.metadataDigest = "";
+    const result = await f.updater.update();
+    assert.equal(result.ok, false);
+    assert.equal(await fs.readFile(f.target, "utf8"), "original install");
+    assert.ok(!f.requests.includes(f.downloadUrl));
+});
+
+test("GitLab release checks use the migrated repository", async t => {
+    const f = await fixture(t);
+    const check = await f.updater.check();
+    assert.ok(check.ok);
+    assert.equal(f.requests[0], "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftestcord/releases/latest");
+    assert.ok(!f.requests.some(url => /codeberg\.org|api\.github\.com/.test(url)));
+});
+
+test("GitLab comparisons provide the commit hash, author and first message line", async t => {
+    const f = await fixture(t);
+    f.commits.push({ id: nextHash, author_name: "Testcord", message: "Fix updater\nMore details" });
+    const check = await f.updater.check();
+    assert.ok(check.ok);
+    assert.deepEqual(Array.from(check.value.changes, commit => ({ ...commit })), [{ hash: nextHash, author: "Testcord", message: "Fix updater" }]);
 });

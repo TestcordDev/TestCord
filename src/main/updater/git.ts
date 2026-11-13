@@ -18,7 +18,7 @@
 
 import { RendererSettings } from "@main/settings";
 import { IpcEvents } from "@shared/IpcEvents";
-import { isOfficialTestcordRepo, normalizeGitRemoteToUrl, ORDERED_FORGES, PRIMARY_FORGE } from "@shared/repo";
+import { isOfficialTestcordRepo, normalizeGitRemoteToUrl, TESTCORD_REPO_URL } from "@shared/repo";
 import { execFile as cpExecFile } from "child_process";
 import { ipcMain } from "electron";
 import { existsSync } from "fs";
@@ -78,13 +78,7 @@ async function getOriginUrl() {
 }
 
 async function getRepo() {
-    try {
-        const raw = await getOriginUrl();
-        if (!raw) return PRIMARY_FORGE.repoUrl;
-        return normalizeGitRemoteToUrl(raw);
-    } catch {
-        return PRIMARY_FORGE.repoUrl;
-    }
+    return normalizeGitRemoteToUrl(await getOriginUrl());
 }
 
 function extractBranch(branchOrEvent?: unknown, maybeBranch?: string) {
@@ -127,18 +121,7 @@ async function fetchBranch(branch: string) {
     await git("check-ref-format", "--branch", branch);
     const originUrl = await getOriginUrl();
     const isOfficial = !originUrl || isOfficialTestcordRepo(originUrl);
-    let firstError: unknown;
-
-    for (const remote of isOfficial ? ORDERED_FORGES.map(forge => forge.gitCloneUrl) : ["origin"]) {
-        try {
-            await git("fetch", "--no-tags", remote, `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
-            return;
-        } catch (err) {
-            firstError ??= err;
-        }
-    }
-
-    throw firstError ?? new Error(`Could not fetch the ${branch} branch.`);
+    await git("fetch", "--no-tags", isOfficial ? `${TESTCORD_REPO_URL}.git` : "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
 }
 
 async function remoteRefExists(branch: string) {

@@ -34,6 +34,8 @@ export function loadModule<T>(file: string, dependencies: Record<string, unknown
         process,
         Buffer,
         Error,
+        URL,
+        URLSearchParams,
         AbortSignal,
         IS_VESKTOP: false,
         IS_EQUIBOP: false,

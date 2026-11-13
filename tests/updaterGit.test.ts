@@ -43,6 +43,7 @@ async function fixture(t: TestContext, shallow = false) {
     const hash = await git(remote, "rev-parse", "HEAD");
     await git(root, "clone", ...(shallow ? ["--depth=1"] : []), pathToFileURL(remote).href, local);
     const commands: string[][] = [];
+    let originUrl: string | undefined;
     let buildAction: () => Promise<void> = async () => undefined;
     const restart = (builtHash = hash) => loadNativeUpdater("git", join(local, "dist/desktop"), builtHash, {
         "@shared/repo": repo,
@@ -50,7 +51,11 @@ async function fixture(t: TestContext, shallow = false) {
             execFile: Object.assign(() => undefined, {
                 [promisify.custom]: async (file: string, args: string[], opts: Record<string, unknown>) => {
                     commands.push([file, ...args]);
-                    if (file === "git") return execute(file, args, opts);
+                    if (file === "git") {
+                        if (originUrl !== undefined && args[0] === "remote") return { stdout: originUrl, stderr: "" };
+                        if (originUrl !== undefined && args[0] === "fetch") return { stdout: "", stderr: "" };
+                        return execute(file, args, opts);
+                    }
                     if (args.includes("build")) await buildAction();
                     return { stdout: "", stderr: "" };
                 }
@@ -65,7 +70,7 @@ async function fixture(t: TestContext, shallow = false) {
         await git(remote, "commit", "-m", `Update ${branch}`);
         return git(remote, "rev-parse", "HEAD");
     }
-    return { remote, local, hash, updater, commands, publish, restart, setBuild: (action: () => Promise<void>) => { buildAction = action; } };
+    return { remote, local, hash, updater, commands, publish, restart, setBuild: (action: () => Promise<void>) => { buildAction = action; }, setOrigin: (url: string) => { originUrl = url; } };
 }
 
 test("source updates install dependencies before building and do not rebuild twice", async t => {
@@ -181,4 +186,30 @@ test("tracked local edits are preserved and reported as divergence", async t => 
     assert.equal(await readFile(join(f.local, "package.json"), "utf8"), "local edits\n");
     assert.equal(await git(f.local, "rev-parse", "HEAD"), f.hash);
     assert.equal(f.commands.filter(([file]) => file !== "git").length, 0);
+});
+
+test("official source installs fetch GitLab even with a legacy origin", async t => {
+    const f = await fixture(t);
+    for (const origin of [
+        "https://codeberg.org/Testcord/TestCord.git",
+        "git@github.com:TestcordDev/TestCord.git",
+        "https://git.testcord.dev/testcord-devs/testcord.git",
+        "http://localhost:8080/testcord-devs/testcord.git"
+    ]) {
+        f.setOrigin(origin);
+        const check = await f.updater.check();
+        assert.ok(check.ok);
+        const fetch = f.commands.filter(args => args.includes("fetch")).at(-1);
+        assert.ok(fetch);
+        assert.ok(fetch.includes("https://git.testcord.dev/testcord-devs/testcord.git"));
+        assert.ok(!fetch.some(arg => /codeberg\.org|github\.com/.test(arg)));
+    }
+});
+
+test("official repository and commit links point at GitLab", () => {
+    assert.equal(repo.normalizeGitRemoteToUrl(), "https://git.testcord.dev/testcord-devs/testcord");
+    assert.equal(repo.normalizeGitRemoteToUrl("https://codeberg.org/Testcord/TestCord.git"), repo.TESTCORD_REPO_URL);
+    assert.equal(repo.getRepoCommitUrl("123456789"), "https://git.testcord.dev/testcord-devs/testcord/-/commit/123456789");
+    assert.equal(repo.getRepoSourceUrl("src/utils/updater.ts"), "https://git.testcord.dev/testcord-devs/testcord/-/tree/main/src/utils/updater.ts");
+    assert.equal(repo.normalizeGitRemoteToUrl("https://github.com/custom/fork.git"), "https://github.com/custom/fork");
 });

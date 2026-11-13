@@ -6,6 +6,9 @@
 
 export type ForgeId = "codeberg" | "github";
 
+export const TESTCORD_REPO_URL = "https://git.testcord.dev/testcord-devs/testcord";
+export const TESTCORD_API_BASE = "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftestcord";
+
 export interface ForgeConfig {
     id: ForgeId;
     name: string;
@@ -81,7 +84,8 @@ export const FALLBACK_FORGE: ForgeConfig = ORDERED_FORGES[1];
 
 const OFFICIAL_SLUGS = new Set([
     "testcord/testcord",
-    "testcorddev/testcord"
+    "testcorddev/testcord",
+    "testcord-devs/testcord"
 ]);
 
 function cleanRemoteString(remote: string): string {
@@ -122,8 +126,7 @@ export function isOfficialTestcordRepo(remote?: string | null): boolean {
 }
 
 export function normalizeGitRemoteToUrl(remote?: string | null): string {
-    if (!remote) return PRIMARY_FORGE.repoUrl;
-    if (isOfficialTestcordRepo(remote)) return PRIMARY_FORGE.repoUrl;
+    if (!remote || isOfficialTestcordRepo(remote)) return TESTCORD_REPO_URL;
 
     const cleaned = cleanRemoteString(remote);
     if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
@@ -135,14 +138,14 @@ export function normalizeGitRemoteToUrl(remote?: string | null): string {
 
 export function getRepoCommitUrl(hash: string, remote?: string | null): string {
     const base = normalizeGitRemoteToUrl(remote);
-    return `${base}/commit/${hash}`;
+    return `${base}${base === TESTCORD_REPO_URL ? "/-" : ""}/commit/${hash}`;
 }
 
 export function getRepoSourceUrl(folderPath: string, remote?: string | null): string {
     const base = normalizeGitRemoteToUrl(remote);
     const cleanPath = folderPath.replace(/^\/+/, "");
     const isCodeberg = base.includes("codeberg.org");
-    const prefix = isCodeberg ? FORGES.codeberg.treePathPrefix : FORGES.github.treePathPrefix;
+    const prefix = base === TESTCORD_REPO_URL ? "-/tree/main" : isCodeberg ? FORGES.codeberg.treePathPrefix : FORGES.github.treePathPrefix;
     return `${base}/${prefix}/${cleanPath}`;
 }
 
@@ -189,16 +192,4 @@ export function getTbadgesAssetUrls(badgeUrlOrFile: string, preferredRawBase?: s
         return getTbadgesRawUrls(relativePath, preferredRawBase);
     }
     return [badgeUrlOrFile];
-}
-
-export async function fetchWithForgeFallback<T>(fn: (forge: ForgeConfig) => Promise<T>): Promise<T> {
-    let firstError: unknown;
-    for (const forge of ORDERED_FORGES) {
-        try {
-            return await fn(forge);
-        } catch (err) {
-            if (firstError === undefined) firstError = err;
-        }
-    }
-    throw firstError ?? new Error("All configured repository sources failed");
 }
