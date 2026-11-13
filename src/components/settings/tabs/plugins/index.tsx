@@ -466,16 +466,17 @@ function PluginSettings() {
 
             if (!pluginFilter(p, newPluginsSet)) continue;
 
-            const isRequired = p.required || p.isDependency || depMap[p.name]?.some(d => settings.plugins[d].enabled);
+            const isRequired = p.required || (!showApi && p.name.endsWith("API"));
             (isRequired ? required : filtered).push(p);
         }
         return { filteredPlugins: filtered, requiredPluginDefs: required };
-    }, [sortedPlugins, searchValue, newPluginsSet, depMap, settings.plugins, pluginFilter]);
+    }, [sortedPlugins, searchValue, newPluginsSet, settings.plugins, pluginFilter]);
 
     const requiredPlugins = useMemo(() => requiredPluginDefs.map(p => {
-        const tooltipText = p.required || !depMap[p.name]
+        const enabledDeps = depMap[p.name]?.filter(isPluginEnabled);
+        const tooltipText = p.required || !enabledDeps?.length
             ? "This plugin is required for Testcord to function."
-            : <PluginDependencyList deps={depMap[p.name]?.filter(d => settings.plugins[d].enabled)} />;
+            : <PluginDependencyList deps={enabledDeps} />;
 
         return (
             <Tooltip text={tooltipText} key={p.name}>
@@ -540,12 +541,12 @@ function PluginSettings() {
 
     // Code directly taken from supportHelper.tsx
     const { totalStockPlugins, totalUserPlugins, enabledStockPlugins, enabledUserPlugins, enabledPlugins, legacyPluginCount, experimentalPluginCount } = useMemo(() => {
-        const isApiPlugin = (plugin: string) => plugin.endsWith("API") || Plugins[plugin].required;
+        const isApiPlugin = (plugin: string) => !Plugins[plugin]?.name || plugin.endsWith("API") || Plugins[plugin].required || Plugins[plugin].hidden;
 
         const totalPlugins = Object.keys(Plugins).filter(p => !isApiPlugin(p));
-        const enabledPlugins = Object.keys(Plugins).filter(p => isPluginEnabled(p) && !isApiPlugin(p));
+        const enabledPlugins = totalPlugins.filter(isPluginEnabled);
 
-        const stockPluginNames = totalPlugins.filter(p => !PluginMeta[p].userPlugin && !Plugins[p].hidden);
+        const stockPluginNames = totalPlugins.filter(p => !PluginMeta[p].userPlugin);
         const totalStockPlugins = stockPluginNames.length;
         const totalUserPlugins = totalPlugins.filter(p => PluginMeta[p].userPlugin).length;
         const enabledStockPlugins = enabledPlugins.filter(p => !PluginMeta[p].userPlugin).length;
@@ -577,17 +578,43 @@ function PluginSettings() {
         }
     }, [isSentinelVisible, visibleCount, filteredPlugins.length, loadMore]);
 
-    const visiblePlugins = useMemo(() => filteredPlugins.slice(0, visibleCount).map(p => (
-        <PluginCard
-            onRestartNeeded={handleRestartNeeded}
-            disabled={false}
-            plugin={p}
-            isNew={newPluginsSet?.has(p.name)}
-            onTagClick={handleTagClick}
-            selectedTags={searchValue.tags}
-            key={p.name}
-        />
-    )), [filteredPlugins, visibleCount, newPluginsSet, handleRestartNeeded, handleTagClick, searchValue.tags]);
+    const visiblePlugins = useMemo(() => filteredPlugins.slice(0, visibleCount).map(p => {
+        const enabledDeps = depMap[p.name]?.filter(isPluginEnabled);
+        if (p.isDependency || enabledDeps?.length) {
+            const tooltipText = enabledDeps?.length
+                ? <PluginDependencyList deps={enabledDeps} />
+                : "This plugin is required by an enabled plugin.";
+
+            return (
+                <Tooltip text={tooltipText} key={p.name}>
+                    {({ onMouseLeave, onMouseEnter }) => (
+                        <PluginCard
+                            onMouseLeave={onMouseLeave}
+                            onMouseEnter={onMouseEnter}
+                            onRestartNeeded={handleRestartNeeded}
+                            disabled={true}
+                            plugin={p}
+                            isNew={newPluginsSet?.has(p.name)}
+                            onTagClick={handleTagClick}
+                            selectedTags={searchValue.tags}
+                        />
+                    )}
+                </Tooltip>
+            );
+        }
+
+        return (
+            <PluginCard
+                onRestartNeeded={handleRestartNeeded}
+                disabled={false}
+                plugin={p}
+                isNew={newPluginsSet?.has(p.name)}
+                onTagClick={handleTagClick}
+                selectedTags={searchValue.tags}
+                key={p.name}
+            />
+        );
+    }), [filteredPlugins, visibleCount, depMap, settings.plugins, newPluginsSet, handleRestartNeeded, handleTagClick, searchValue.tags]);
     const rawAuthorGithub = searchValue.author ? (authorOptions.find(a => a.value === searchValue.author)?.github || searchValue.author) : "";
     const authorGithub = rawAuthorGithub ? (rawAuthorGithub.startsWith("http") ? rawAuthorGithub : "https://github.com/" + rawAuthorGithub) : "";
 
@@ -595,7 +622,7 @@ function PluginSettings() {
         return sortedPlugins.filter(p =>
             !p.hidden &&
             !p.required &&
-            (!p.name.endsWith("API") || Boolean(p.settings?.def)) &&
+            !p.name.endsWith("API") &&
             !isPluginEnabled(p.name)
         );
     }, [sortedPlugins, settings.plugins]);

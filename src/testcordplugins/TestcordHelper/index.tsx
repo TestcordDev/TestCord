@@ -1084,7 +1084,7 @@ async function sendDebugReport() {
         await sendMessage(channelId, report);
     }
 
-    const isApi = (name: string) => name.endsWith("API") || plugins[name]?.required;
+    const isApi = (name: string) => name.endsWith("API") || plugins[name]?.required || plugins[name]?.hidden;
     const enabled = Object.keys(PluginMeta).filter(p => isPluginEnabled(p) && !isApi(p));
     const stock = enabled.filter(p => !PluginMeta[p].userPlugin).sort();
     const user = enabled.filter(p => PluginMeta[p].userPlugin).sort();

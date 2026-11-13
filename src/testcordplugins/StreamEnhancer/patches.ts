@@ -311,16 +311,16 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
     {
         find: /sendVideo\(\i,\i,\i,\i\)\{let \i=this\._socket;/,
         replacement: {
-            match: /this\._sentVideo&&(\i)\.video\((\i),(\i),(\i),(\i)\)/,
+            match: /this\._sentVideo&&(\i)\.video\((\i),(\i),(\i),(.{1,120}?)\)(?=\)\})/,
             replace: "this._sentVideo&&$1.video($2,$3,$4,$self.advertise(this,$5))"
         }
     },
     {
         find: '"useMaxQuality"',
         replacement: {
-            match: /(\i===\i\.user\.id\?)(\{maxFrameRate:)(\i)\.fps,maxResolution:(\(0,\i\.\i\)\("useMaxQuality",\i,\{[^{}]+\},\i\.fps\))(\})/,
+            match: /(\i===\i\.user\.id\?)(\{maxFrameRate:)(.{1,120}?),maxResolution:(.{1,150}?"useMaxQuality".{1,120}?)(\})(?=:\i\(\i\))/,
             // Closing brace is captured so the branch can evaluate to null when the badge is hidden.
-            replace: "$1($self.isBadgeVisible()?$2$self.badgeFps($self.getConfiguredStreamFps($3.fps)),maxResolution:$self.badgeResolution($4)$5:null)"
+            replace: "$1($self.isBadgeVisible()?$2$self.badgeFps($self.getConfiguredStreamFps($3)),maxResolution:$self.badgeResolution($4)$5:null)"
         }
     },
     {

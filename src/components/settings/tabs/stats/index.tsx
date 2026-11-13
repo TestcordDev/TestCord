@@ -21,10 +21,10 @@ import { React, showToast, Toasts } from "@webpack/common";
 
 import gitHash from "~git-hash";
 import gitRemote from "~git-remote";
-import { PluginMeta } from "~plugins";
+import Plugins, { PluginMeta } from "~plugins";
 
-// Same filter venfetch uses: API/required plugins aren't user-facing.
-const isApiPlugin = (plugin: Plugin) => plugin.name?.endsWith("API") || plugin.required;
+// Same filter venfetch uses: API/required/hidden plugins aren't user-facing.
+const isApiPlugin = (plugin: Plugin) => plugin.name?.endsWith("API") || plugin.required || plugin.hidden;
 
 // Hoisted so its identity is stable across renders — a fresh array literal would
 // make useSettings re-subscribe on every render.
@@ -76,7 +76,7 @@ function computeStats(): Stats {
     let totalPatches = 0;
     let nightcord = 0;
 
-    for (const plugin of Object.values(Vencord.Plugins.plugins)) {
+    for (const plugin of Object.values(Plugins)) {
         if (!plugin?.name || isApiPlugin(plugin)) continue;
 
         const on = isPluginEnabled(plugin.name);
@@ -225,7 +225,7 @@ function StatsTab() {
             ]} />
 
             <Paragraph className={Margins.top16} style={{ opacity: 0.6 }}>
-                Counts exclude API and required plugins. Category, capability, and author
+                Counts exclude API, required, and hidden plugins. Category, capability, and author
                 breakdowns count only currently-enabled plugins, so they update live as you
                 toggle plugins.
             </Paragraph>

@@ -20,7 +20,6 @@ import { HeadingSecondary } from "@components/LegacyHeading";
 import { Link } from "@components/Link";
 import { Paragraph } from "@components/Paragraph";
 import { openPluginModal, SettingsTab, wrapTab } from "@components/settings";
-import { getRepoIssuesUrl, PRIMARY_FORGE } from "@shared/repo";
 import { buildIssueUrl, generateGitHubIssueBody } from "@utils/debugReport";
 import { redactDiagnosticValue } from "@utils/diagnosticRedaction";
 import { copyWithToast } from "@utils/discord";
@@ -138,6 +137,10 @@ const DB_KEY_NOTICE_DISMISSED = "PluginHealthNoticeDismissed_v1";
 const DB_KEY_CONFLICTS_HIDDEN = "PluginHealthConflictsHidden_v1";
 const DB_KEY_IGNORE_SOURCE_HEALTH = "PluginHealth_IgnoreSourceHealth_v1";
 const DB_KEY_IGNORE_SOURCE_HISTORY = "PluginHealth_IgnoreSourceHistory_v1";
+
+function isCountedSessionPlugin(name: string): boolean {
+    return !name.endsWith("API") && !Plugins[name]?.required && !Plugins[name]?.hidden;
+}
 
 function filterEntry(entry: PluginHealthEntry, filter: FilterKey): boolean {
     if (filter === "all") return true;
@@ -886,6 +889,7 @@ function SessionRow({ session, isCurrent, ignoreSourceHistory }: { session: Sess
         .sort();
     const [expanded, setExpanded] = useState(false);
     const hasBroken = brokenNames.length > 0;
+    const enabledCount = (session.enabledPlugins ?? []).filter(isCountedSessionPlugin).length;
 
     return (
         <li>
@@ -903,7 +907,7 @@ function SessionRow({ session, isCurrent, ignoreSourceHistory }: { session: Sess
                     {isCurrent && <span className="vc-plugin-health-session-current"> (current)</span>}
                 </div>
                 <div className="vc-plugin-health-session-counts">
-                    {session.enabledPlugins?.length || 0} plugin{(session.enabledPlugins?.length || 0) === 1 ? "" : "s"} enabled
+                    {enabledCount} plugin{enabledCount === 1 ? "" : "s"} enabled
                     {" · "}
                     {hasBroken
                         ? `${brokenNames.length} broken`
@@ -1528,7 +1532,7 @@ function HealthTab() {
     }, [snapshot, searchQuery, filter, sort]);
 
     const enabledSet = useMemo(() => {
-        return new Set(PluginHealth.getCurrentSession().enabledPlugins.filter(name => !Plugins[name]?.required));
+        return new Set(PluginHealth.getCurrentSession().enabledPlugins.filter(isCountedSessionPlugin));
     }, [tick]);
 
     const totalEnabled = enabledSet.size;
@@ -1669,7 +1673,7 @@ function HealthTab() {
         // plugins never show up as "removed", and uninstalled user plugins
         // (no Plugins entry) still correctly do.
         const then = new Set(
-            (lastHealthy.enabledPlugins ?? []).filter(n => !Plugins[n]?.required)
+            (lastHealthy.enabledPlugins ?? []).filter(isCountedSessionPlugin)
         );
         const brokenNow = new Set(snapshot.map(([n]) => n));
         const added = Array.from(enabledSet).filter(n => !then.has(n)).sort();
@@ -1867,7 +1871,7 @@ function HealthTab() {
                 <div className="vc-health-tab-content">
                     <Paragraph color="text-subtle" className={Margins.bottom20}>
                         Discord's frequent updates can break individual plugins. If a plugin here
-                        looks broken, click <em>Report</em> to open a pre-filled bug report on <Link href={getRepoIssuesUrl()}>{PRIMARY_FORGE.name}</Link>.
+                        looks broken, click <em>Report</em> to open a pre-filled bug report on <Link href="https://git.testcord.dev/testcord-devs/testcord/-/issues">GitLab</Link>.
                     </Paragraph>
 
                     <DiscordUpdateBanner

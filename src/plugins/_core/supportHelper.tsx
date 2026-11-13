@@ -257,7 +257,7 @@ async function uploadPluginListFile(channelId: string, fileContent: string, file
 }
 
 function getEnabledPlugins() {
-    const isApiPlugin = (plugin: string) => plugin.endsWith("API") || plugins[plugin]?.required;
+    const isApiPlugin = (plugin: string) => plugin.endsWith("API") || plugins[plugin]?.required || plugins[plugin]?.hidden;
 
     const allEnabledPlugins = Object.keys(PluginMeta).filter(p => isPluginEnabled(p) && !isApiPlugin(p));
 
