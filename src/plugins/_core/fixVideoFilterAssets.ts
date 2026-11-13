@@ -25,7 +25,7 @@ export default definePlugin({
         },
         // 2. VideoBackgroundPicker: only fetch custom video filter assets if the user can use them, and safely catch rejections
         {
-            find: "VIDEO_BACKGROUND_CUSTOM_UPSELL",
+            find: "onAddBackgroundImage",
             replacement: {
                 match: /(\i)=(\i(?:\.\i)?)\.canUseCustomBackgrounds\((\i)\);(\i)\.useEffect\(\(\)=>\{\(0,(\i(?:\.\i)?)\)\(\)\},\[\]\);/,
                 replace: "$1=$2.canUseCustomBackgrounds($3);$4.useEffect(()=>{if($1){try{(0,$5)().catch?.(()=>{})}catch{}}},[$1]);"

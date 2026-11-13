@@ -80,7 +80,7 @@ export default definePlugin({
             find: "formatToPlainString(v.t.Ce2iXp",
             replacement: {
                 match: /children:\i[}][)][}][)]/,
-                replace: "$&,$self.MemberDetails(arguments[0])"
+                replace: "$&,React.createElement($self.MemberDetails, arguments[0])"
             }
         }
     ],
