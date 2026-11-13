@@ -52,6 +52,7 @@ misc/scripts
 
 # local test harness
 tests/*
+!tests/debugReportGitlab.test.ts
 !tests/fakeVoiceLocalState.test.ts
 !tests/updater*.test.ts
 !tests/updaterHarness.ts

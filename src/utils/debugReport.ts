@@ -218,7 +218,8 @@ export function generateGitHubIssueBody(options: DebugReportOptions = {}): strin
  */
 export function buildIssueUrl(title: string, body: string, _labels: string[] = []): string {
     const params = new URLSearchParams();
+    params.set("type", "Issue");
     params.set("issue[title]", title);
     params.set("issue[description]", body);
-    return `${TESTCORD_GITLAB_REPO}/-/issues/new?${params.toString()}`;
+    return `${TESTCORD_GITLAB_REPO}/-/work_items/new?${params.toString()}`;
 }

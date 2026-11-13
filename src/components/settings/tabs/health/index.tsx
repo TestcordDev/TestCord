@@ -11,13 +11,12 @@ import { type NetworkDomainSummary, NetworkMonitor } from "@api/NetworkMonitor";
 import { type PatchFailure, PluginHealth, type PluginHealthEntry, type RuntimeError, type SessionRecord, type StabilityScore } from "@api/PluginHealth";
 import { pluginStartTimings } from "@api/PluginManager";
 import { PluginProfileData, PluginProfiler, PROFILE_WINDOW_MS, ProfileScope } from "@api/PluginProfiler";
-import { Button } from "@components/Button";
+import { Button, TextButton } from "@components/Button";
 import { Card } from "@components/Card";
 import { CodeBlock } from "@components/CodeBlock";
 import { Divider } from "@components/Divider";
 import { Heading } from "@components/Heading";
 import { HeadingSecondary } from "@components/LegacyHeading";
-import { Link } from "@components/Link";
 import { Paragraph } from "@components/Paragraph";
 import { openPluginModal, SettingsTab, wrapTab } from "@components/settings";
 import { buildIssueUrl, generateGitHubIssueBody } from "@utils/debugReport";
@@ -1745,6 +1744,22 @@ function HealthTab() {
         });
     };
 
+    const openHealthReport = () => {
+        try {
+            const body = generateGitHubIssueBody({ excludeConflicts: conflictsHidden, excludeSourceChanges: ignoreSourceHealth });
+            const url = buildIssueUrl("Plugin health report", body, ["bug"]);
+            VencordNative.native.openExternal(url);
+        } catch (e) {
+            Toasts.show({
+                id: Toasts.genId(),
+                type: Toasts.Type.FAILURE,
+                message: "Failed to open the health report. See console for details.",
+                options: { position: Toasts.Position.TOP }
+            });
+            console.error(e);
+        }
+    };
+
     const copyAllReports = async () => {
         try {
             const json = buildExportReport(conflictsHidden, ignoreSourceHealth);
@@ -1871,7 +1886,7 @@ function HealthTab() {
                 <div className="vc-health-tab-content">
                     <Paragraph color="text-subtle" className={Margins.bottom20}>
                         Discord's frequent updates can break individual plugins. If a plugin here
-                        looks broken, click <em>Report</em> to open a pre-filled bug report on <Link href="https://git.testcord.dev/testcord-devs/testcord/-/issues">GitLab</Link>.
+                        looks broken, click <em>Report</em> to open a pre-filled bug report on <TextButton variant="link" onClick={openHealthReport}>GitLab</TextButton>.
                     </Paragraph>
 
                     <DiscordUpdateBanner
