@@ -56,6 +56,7 @@ export async function checkForUpdates(branch?: string) {
             changes = result.changes;
             isNewer = result.diverged;
             isOutdated = outdated;
+            if (IS_DISCORD_DESKTOP) VencordNative.tray.setUpdateState(outdated);
         }
         return outdated;
     });
@@ -77,6 +78,7 @@ async function finishUpdate(branch: string) {
     if (branch === Settings.updaterBranch) {
         isOutdated = false;
         isNewer = false;
+        if (IS_DISCORD_DESKTOP) VencordNative.tray.setUpdateState(false);
     }
     return true;
 }

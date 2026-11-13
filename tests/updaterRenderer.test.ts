@@ -14,9 +14,10 @@ import { loadModule } from "./updaterHarness.ts";
 const changes = [{ hash: "bbbbbbb", author: "Testcord", message: "New update" }];
 const ok = <T>(value: T) => ({ ok: true, value });
 
-function fixture() {
+function fixture(isDiscordDesktop = true) {
     const settings = { updaterBranch: "main" };
     const calls: string[] = [];
+    const trayStates: boolean[] = [];
     const native = {
         getUpdates: async (_branch: string) => ok<UpdateCheckResult>({ changes, diverged: false }),
         update: async (branch: string) => { calls.push(branch); return ok<UpdateOutcome>("updated"); },
@@ -28,8 +29,14 @@ function fixture() {
         "@api/Settings": { Settings: settings },
         "./Logger": { Logger: class { error() { } } },
         "./native": { relaunch: () => undefined }
-    }, { VencordNative: { updater: native } });
-    return { settings, calls, native, updater };
+    }, {
+        IS_DISCORD_DESKTOP: isDiscordDesktop,
+        VencordNative: {
+            updater: native,
+            ...(isDiscordDesktop ? { tray: { setUpdateState: (available: boolean) => trayStates.push(available) } } : {})
+        }
+    });
+    return { settings, calls, native, updater, trayStates };
 }
 
 test("update checks native state even without a previous renderer check", async () => {
@@ -45,6 +52,7 @@ test("failed builds stay retryable even when a legacy native updater reports upT
     f.native.rebuild = async () => ok(false);
     await assert.rejects(f.updater.update(), /could not be built/);
     assert.equal(f.updater.isOutdated, true);
+    assert.deepEqual(f.trayStates, [true]);
     assert.ok(f.updater.updateError);
     await f.updater.getRepo();
     assert.ok(f.updater.updateError);
@@ -68,6 +76,7 @@ test("a late check for the previous branch cannot overwrite current branch state
     assert.equal(f.updater.isOutdated, false);
     assert.equal(f.updater.isNewer, false);
     assert.equal(f.updater.changes.length, 0);
+    assert.deepEqual(f.trayStates, []);
 });
 
 test("transport failures surface and successful retries clear them", async () => {
@@ -86,4 +95,37 @@ test("declined updates do not rebuild or report success", async () => {
     assert.equal(await f.updater.update(), false);
     assert.equal(f.updater.hasDiverged(), true);
     assert.deepEqual(f.calls, []);
+});
+
+test("a current-version check clears the tray update indicator", async () => {
+    const f = fixture();
+    await f.updater.checkForUpdates();
+    f.native.getUpdates = async () => ok({ changes: [], diverged: false });
+    assert.equal(await f.updater.checkForUpdates(), false);
+    assert.deepEqual(f.trayStates, [true, false]);
+});
+
+test("successful updates clear the tray indicator without restarting", async () => {
+    for (const action of ["update", "forceUpdate"] as const) {
+        const f = fixture();
+        await f.updater.checkForUpdates();
+        assert.equal(await f.updater[action](), true);
+        assert.equal(f.updater.isOutdated, false);
+        assert.deepEqual(f.trayStates, [true, false]);
+    }
+});
+
+test("updating a different branch does not clear the selected branch indicator", async () => {
+    const f = fixture();
+    await f.updater.checkForUpdates();
+    await f.updater.update("dev");
+    assert.equal(f.updater.isOutdated, true);
+    assert.deepEqual(f.trayStates, [true]);
+});
+
+test("non-Discord clients do not access the Discord tray API", async () => {
+    const f = fixture(false);
+    await f.updater.checkForUpdates();
+    assert.equal(await f.updater.update(), true);
+    assert.deepEqual(f.trayStates, []);
 });

@@ -152,7 +152,6 @@ async function runUpdateCheck() {
 
     try {
         const isOutdated = await checkForUpdates();
-        if (IS_DISCORD_DESKTOP) VencordNative.tray.setUpdateState(isOutdated);
         if (!isOutdated) return;
 
         if (Settings.autoUpdate) {
@@ -205,7 +204,6 @@ function initTrayIpc() {
     VencordNative.tray.onCheckUpdates(async () => {
         try {
             const isOutdated = await checkForUpdates();
-            VencordNative.tray.setUpdateState(isOutdated);
 
             if (isOutdated) {
                 showNotice("A Testcord update is available!", "View Update", () => openSettingsTabModal(UpdaterTab!));
