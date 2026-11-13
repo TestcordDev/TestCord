@@ -42,7 +42,7 @@ import { promptToRestart } from "@utils/promptToRestart";
 import { useAwaiter, useCleanupEffect, useIntersection } from "@utils/react";
 import { isTestcordModified } from "@utils/testcordIcons";
 import { Plugin, PluginTag, PluginTags } from "@utils/types";
-import { Alerts, Parser, React, SearchableSelect, Select, showToast, TextInput, Toasts, Tooltip, useCallback, useEffect, useMemo, useRef, useState } from "@webpack/common";
+import { Alerts, Menu, Parser, React, SearchableSelect, Select, showToast, TextInput, Toasts, Tooltip, useCallback, useEffect, useMemo, useRef, useState } from "@webpack/common";
 
 import Plugins, { ExcludedPlugins, PluginMeta } from "~plugins";
 
@@ -745,51 +745,36 @@ function PluginSettings() {
                 </div>
             </ErrorBoundary>
 
-{tagsOpen && (
-                <div className={cl("tag-filter-panel")}>
-                    <div className={cl("tag-filter-grid")}>
+            {tagsOpen && (
+                <Menu.Menu navId={cl("tag-filter-panel")} className={cl("tag-filter-panel")} onClose={() => {}}>
+                    <Menu.MenuGroup>
                         {PluginTags.map(tag => {
                             const checked = searchValue.tags.includes(tag);
                             return (
-                                <button
+                                <Menu.MenuCheckboxItem
                                     key={tag}
-                                    type="button"
-                                    role="checkbox"
-                                    aria-checked={checked}
-                                    className={classes(
-                                        cl("tag-filter-item"),
-                                        checked && cl("tag-filter-item-checked")
-                                    )}
-                                    onClick={() => setSearchValue(prev => ({
+                                    id={`tag-filter-${tag}`}
+                                    label={tag}
+                                    checked={checked}
+                                    action={() => setSearchValue(prev => ({
                                         ...prev,
                                         tags: checked ? prev.tags.filter(t => t !== tag) : [...prev.tags, tag]
                                     }))}
-                                >
-                                    <span className={classes(cl("tag-checkbox"), checked && cl("tag-checkbox-checked"))}>
-                                        {checked && (
-                                            <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                                <polyline points="3 8.5 6.5 12 13 4" />
-                                            </svg>
-                                        )}
-                                    </span>
-                                    <span className={cl("tag-filter-name")}>{tag}</span>
-                                </button>
+                                />
                             );
                         })}
-                    </div>
+                    </Menu.MenuGroup>
                     {searchValue.tags.length > 0 && (
-                        <div className={cl("tag-filter-footer")}>
-                            <Button
-                                variant="secondary"
-                                size="small"
-                                className={cl("tag-filter-clear")}
-                                onClick={() => setSearchValue(prev => ({ ...prev, tags: [] }))}
-                            >
-                                Clear tags
-                            </Button>
-                        </div>
+                        <Menu.MenuGroup>
+                            <Menu.MenuItem
+                                id="tag-filter-clear"
+                                className="vc-btn-base"
+                                label="Clear tags"
+                                action={() => setSearchValue(prev => ({ ...prev, tags: [] }))}
+                            />
+                        </Menu.MenuGroup>
                     )}
-                </div>
+                </Menu.Menu>
             )}
 
             <div className={cl("section-header")}>
