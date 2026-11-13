@@ -27,6 +27,7 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
+import { getRepoSourceUrl } from "@shared/repo";
 import { gitRemote } from "@shared/vencordUserAgent";
 import { settings as TestcordHelperSettings, splitPluginsNamesSyntax } from "@testcordplugins/TestcordHelper";
 import { classNameFactory } from "@utils/css";
@@ -47,7 +48,7 @@ import Plugins, { PluginMeta } from "~plugins";
 import { OptionComponentMap } from "./components";
 import { openContributorModal } from "./ContributorModal";
 import { jumpToPlugin } from "./jumpToPlugin";
-import { FavoriteButton, GithubButton, WebsiteButton } from "./PluginModalButtons";
+import { FavoriteButton, WebsiteButton } from "./PluginModalButtons";
 
 const cl = classNameFactory("vc-plugin-modal-");
 
@@ -376,9 +377,9 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                                         text="Website"
                                         href={isEquicordPlugin ? `https://equicord.org/plugins/${plugin.name}` : `https://vencord.dev/plugins/${plugin.name}`}
                                     />
-                                    <GithubButton
+                                    <WebsiteButton
                                         text="Source Code"
-                                        href={`https://github.com/${gitRemote}/tree/main/${pluginMeta.folderName}`}
+                                        href={getRepoSourceUrl(pluginMeta.folderName, gitRemote)}
                                     />
                                 </div>
                             )}

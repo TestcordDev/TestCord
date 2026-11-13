@@ -211,5 +211,7 @@ test("official repository and commit links point at GitLab", () => {
     assert.equal(repo.normalizeGitRemoteToUrl("https://codeberg.org/Testcord/TestCord.git"), repo.TESTCORD_REPO_URL);
     assert.equal(repo.getRepoCommitUrl("123456789"), "https://git.testcord.dev/testcord-devs/testcord/-/commit/123456789");
     assert.equal(repo.getRepoSourceUrl("src/utils/updater.ts"), "https://git.testcord.dev/testcord-devs/testcord/-/tree/main/src/utils/updater.ts");
+    assert.equal(repo.getRepoSourceUrl("src/testcordplugins/TestcordHelper", "http://localhost:8080/testcord-devs/testcord.git"), "https://git.testcord.dev/testcord-devs/testcord/-/tree/main/src/testcordplugins/TestcordHelper");
+    assert.equal(repo.getRepoSourceUrl("src/plugins/example", "https://github.com/custom/fork.git"), "https://github.com/custom/fork/tree/main/src/plugins/example");
     assert.equal(repo.normalizeGitRemoteToUrl("https://github.com/custom/fork.git"), "https://github.com/custom/fork");
 });
