@@ -1,0 +1,315 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+.vc-sticky-panel {
+    display: flex;
+    min-height: 360px;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.vc-sticky-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    background: var(--background-secondary, #2b2d31);
+    border: 1px solid var(--background-modifier-accent, #404249);
+    border-radius: 8px;
+}
+
+.vc-sticky-tab {
+    flex: 1;
+    padding: 8px 12px;
+    color: var(--text-muted, #949ba4);
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.vc-sticky-tab:hover {
+    color: var(--text-normal, #dbdee1);
+    background: var(--background-modifier-hover, #35373c);
+}
+
+.vc-sticky-tab.vc-sticky-active {
+    color: var(--text-normal, #dbdee1);
+    background: var(--background-tertiary, #1e1f22);
+}
+
+.vc-sticky-toolbar {
+    display: flex;
+    gap: 8px;
+}
+
+.vc-sticky-list {
+    display: flex;
+    max-height: 480px;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+}
+
+.vc-sticky-card {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    padding: 12px;
+    background: var(--background-secondary, #2b2d31);
+    border: 1px solid var(--background-modifier-accent, #404249);
+    border-radius: 8px;
+}
+
+.vc-sticky-card:hover {
+    border-color: var(--background-modifier-selected, #4e5058);
+}
+
+.vc-sticky-card.vc-sticky-paused {
+    opacity: 0.82;
+}
+
+.vc-sticky-card-main {
+    min-width: 0;
+}
+
+.vc-sticky-card-head {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 6px;
+    color: var(--text-normal, #dbdee1);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.vc-sticky-card-server,
+.vc-sticky-card-channel {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-sticky-card-server {
+    color: var(--text-muted, #949ba4);
+}
+
+.vc-sticky-card-sep,
+.vc-sticky-meta-dot {
+    color: var(--text-muted, #949ba4);
+}
+
+.vc-sticky-badge {
+    margin-left: auto;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.vc-sticky-badge-active {
+    color: var(--text-positive, #23a559);
+    background: color-mix(in srgb, #23a559 14%, transparent);
+}
+
+.vc-sticky-badge-paused {
+    color: var(--text-warning, #f0b232);
+    background: color-mix(in srgb, #f0b232 14%, transparent);
+}
+
+.vc-sticky-badge-error {
+    color: var(--text-danger, #f23f42);
+    background: color-mix(in srgb, #f23f42 14%, transparent);
+}
+
+.vc-sticky-card-content {
+    display: -webkit-box;
+    max-height: 4.4em;
+    overflow: hidden;
+    color: var(--text-normal, #dbdee1);
+    font-size: 13px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+}
+
+.vc-sticky-card-meta,
+.vc-sticky-card-id,
+.vc-sticky-hint {
+    color: var(--text-muted, #949ba4);
+    font-size: 12px;
+}
+
+.vc-sticky-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.vc-sticky-meta-error,
+.vc-sticky-error {
+    color: var(--text-danger, #f23f42);
+}
+
+.vc-sticky-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.vc-sticky-icon-btn {
+    min-width: 32px;
+    padding: 5px 8px;
+    color: var(--text-muted, #949ba4);
+    background: transparent;
+    border: 1px solid var(--background-modifier-accent, #404249);
+    border-radius: 5px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.vc-sticky-icon-btn:hover,
+.vc-sticky-icon-btn.vc-sticky-active {
+    color: var(--text-normal, #dbdee1);
+    background: var(--background-modifier-hover, #35373c);
+}
+
+.vc-sticky-icon-btn:disabled {
+    cursor: default;
+    opacity: 0.5;
+}
+
+.vc-sticky-icon-btn.vc-sticky-icon-btn-danger {
+    color: var(--text-danger, #f23f42);
+}
+
+.vc-sticky-icon-btn.vc-sticky-icon-btn-danger.vc-sticky-confirming {
+    color: var(--white, #fff);
+    background: var(--button-danger-background, #da373c);
+    border-color: var(--button-danger-background, #da373c);
+}
+
+.vc-sticky-card-id {
+    overflow-wrap: anywhere;
+}
+
+.vc-sticky-form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.vc-sticky-field {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.vc-sticky-label {
+    color: var(--text-normal, #dbdee1);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.vc-sticky-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.vc-sticky-input,
+.vc-sticky-textarea {
+    box-sizing: border-box;
+    width: 100%;
+    color: var(--input-text-default, var(--text-normal, #dbdee1));
+    background: var(--input-background-default, var(--input-background, var(--background-tertiary, #1e1f22)));
+    border: 1px solid var(--input-border-default, var(--background-modifier-accent, #404249));
+    border-radius: 6px;
+    font: inherit;
+    font-size: 13px;
+    outline: none;
+}
+
+.vc-sticky-input {
+    min-width: 0;
+    padding: 8px 10px;
+}
+
+.vc-sticky-textarea {
+    min-height: 126px;
+    padding: 10px;
+    resize: vertical;
+    line-height: 1.45;
+}
+
+.vc-sticky-input::placeholder,
+.vc-sticky-textarea::placeholder {
+    color: var(--text-muted, #949ba4);
+}
+
+.vc-sticky-input:focus,
+.vc-sticky-textarea:focus {
+    border-color: var(--input-border-active, var(--brand-500, #5865f2));
+}
+
+.vc-sticky-input-narrow {
+    width: 100px;
+    flex: none;
+}
+
+.vc-sticky-form-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.vc-sticky-error,
+.vc-sticky-notice {
+    padding: 8px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+}
+
+.vc-sticky-error {
+    background: color-mix(in srgb, #f23f42 12%, transparent);
+}
+
+.vc-sticky-notice {
+    color: var(--text-warning, #f0b232);
+    background: color-mix(in srgb, #f0b232 12%, transparent);
+}
+
+.vc-sticky-empty {
+    display: flex;
+    min-height: 180px;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 12px;
+    color: var(--text-muted, #949ba4);
+    font-size: 13px;
+}
+
+.vc-sticky-settings {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+@media (max-width: 600px) {
+    .vc-sticky-form-footer {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+}
