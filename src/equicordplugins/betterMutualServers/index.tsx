@@ -77,7 +77,7 @@ export default definePlugin({
     authors: [EquicordDevs.Z1xus],
     patches: [
         {
-            find: "Ce2iXp",
+            find: "formatToPlainString(v.t.Ce2iXp",
             replacement: {
                 match: /children:\i[}][)][}][)]/,
                 replace: "$&,$self.MemberDetails(arguments[0])"
