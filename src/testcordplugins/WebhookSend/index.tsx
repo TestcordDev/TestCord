@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { HeaderBarButton } from "@api/HeaderBar";
 import { DataStore } from "@api/index";
 import { FormSwitch } from "@components/FormSwitch";
@@ -14,6 +12,8 @@ import { classNameFactory } from "@utils/css";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal, type RenderModalProps } from "@utils/modal";
 import definePlugin, { type PluginNative } from "@utils/types";
 import { Button, Forms, React, showToast, TabBar, TextArea, TextInput, Toasts, useEffect, useRef, useState } from "@webpack/common";
+
+import managedStyle from "./style.css?managed";
 
 const WEBHOOK_HISTORY_KEY = "WebhookSend_history";
 const MAX_HISTORY = 20;
@@ -508,7 +508,7 @@ function MentionsTab({ allowedMentionsJson, setAllowedMentionsJson }: {
     );
 }
 
-function SettingsTab({ threadName, setThreadName, threadId, setThreadId, appliedTags, setAppliedTags, flags, setFlags, withComponents, setWithComponents }: {
+function SettingsTab({ threadName, setThreadName, threadId, setThreadId, appliedTags, setAppliedTags, flags, setFlags, withComponents, setWithComponents, rawJsonOverride, setRawJsonOverride }: {
     threadName: string;
     setThreadName: (v: string) => void;
     threadId: string;
@@ -519,6 +519,8 @@ function SettingsTab({ threadName, setThreadName, threadId, setThreadId, applied
     setFlags: (v: number) => void;
     withComponents: boolean;
     setWithComponents: (v: boolean) => void;
+    rawJsonOverride: string;
+    setRawJsonOverride: (v: string) => void;
 }) {
     return (
         <div className={cl("tab-content")}>
@@ -565,6 +567,12 @@ function SettingsTab({ threadName, setThreadName, threadId, setThreadId, applied
             <Forms.FormText className={cl("mentions-hint")}>
                 Provide additional payload fields as JSON. These are merged with the form fields above.
             </Forms.FormText>
+            <TextArea
+                value={rawJsonOverride}
+                placeholder={'{"poll": {"question": {"text": "Yes or No?"}}}'}
+                rows={6}
+                onChange={setRawJsonOverride}
+            />
         </div>
     );
 }
@@ -645,7 +653,12 @@ function WebhookSendModal({ rootProps }: { rootProps: RenderModalProps; }) {
             return;
         }
 
-        if (!content.trim() && !embedsParsed?.length) {
+        if (rawOverride !== undefined && (typeof rawOverride !== "object" || rawOverride === null || Array.isArray(rawOverride))) {
+            showToast("Raw JSON override must be a JSON object.", Toasts.Type.FAILURE);
+            return;
+        }
+
+        if (!content.trim() && !embedsParsed?.length && (!rawOverride || Object.keys(rawOverride).length === 0)) {
             showToast("Add content or at least one embed.", Toasts.Type.FAILURE);
             return;
         }
@@ -711,7 +724,7 @@ function WebhookSendModal({ rootProps }: { rootProps: RenderModalProps; }) {
                 <ModalCloseButton onClick={rootProps.onClose} />
             </ModalHeader>
 
-            <ModalContent>
+            <ModalContent className={cl("modal-content")}>
                 {history.length > 0 && (
                     <div className={cl("history-section")}>
                         <Forms.FormTitle tag="h5" className={cl("history-title")}>Saved Webhooks</Forms.FormTitle>
@@ -804,6 +817,8 @@ function WebhookSendModal({ rootProps }: { rootProps: RenderModalProps; }) {
                         setFlags={setFlags}
                         withComponents={withComponents}
                         setWithComponents={setWithComponents}
+                        rawJsonOverride={rawJsonOverride}
+                        setRawJsonOverride={setRawJsonOverride}
                     />
                 )}
             </ModalContent>
@@ -836,6 +851,7 @@ export default definePlugin({
     description: "Send Discord webhooks from a tabbed modal with visual embed builder and saved history.",
     authors: [TestcordDevs.x2b],
     dependencies: ["HeaderBarAPI"],
+    managedStyle,
 
     headerBarButton: {
         icon: WebhookIcon,

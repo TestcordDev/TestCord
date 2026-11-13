@@ -18,6 +18,7 @@ import { Paragraph } from "@components/Paragraph";
 import { getTestcordIconColor, ICON_COLOR_FALLBACK } from "@testcordplugins/TestcordHelper/iconColors";
 import { TestcordDevs } from "@utils/constants";
 import { classNameToSelector } from "@utils/css";
+import { SYM_LAZY_CACHED } from "@utils/lazy";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 import type { RenderModalProps } from "@vencord/discord-types";
 import { findCssClassesLazy } from "@webpack";
@@ -33,6 +34,7 @@ import {
     getBtnLabelWithCallButtons,
     getCanonicalLabel,
     getDiscordIcon,
+    getExtraActivityStores,
     getPanelLayoutPlainSettings,
     getUserAreaOrder,
     getVisibleGameOrRpc,
@@ -54,8 +56,11 @@ import {
     SelfPresenceStore,
     setUserAccountAreaEnabled,
     SoundboardIconFallback,
+    SpotifyStore,
     stopModuleManager,
+    stopSpotifyLrcStore,
     subscribeModules,
+    toRgba,
 } from "./modules";
 import { SettingsGearIcon } from "./modules/icons";
 
@@ -301,8 +306,22 @@ function formatKeybind(e: KeyboardEvent): string {
     return parts.join("+");
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target.isContentEditable
+    ) {
+        return true;
+    }
+    return Boolean(target.closest('[contenteditable="true"], [role="textbox"]'));
+}
+
 function onGlobalKeydown(e: KeyboardEvent) {
-    if (!configsLoaded) return;
+    if (!configsLoaded || e.repeat) return;
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && isEditableTarget(e.target)) return;
     const combo = formatKeybind(e);
     for (const cfg of Object.values(buttonConfigs)) {
         if (cfg.keybind && cfg.keybind === combo) {
@@ -936,7 +955,7 @@ function buildCSS(): string {
 
     if (st.showUserAndStatus) {
         lines.push(`
-            */ [class*=avatarWrapper] [class*=nameTag] [class*=hovered]::before {
+            [class*=avatarWrapper] [class*=nameTag] [class*=hovered]::before {
                 color: var(--text-muted);
                 content: "@";
             }
@@ -1025,7 +1044,7 @@ function buildCustomCSS(): string {
                 `);
             } else if (item.type === "module" && item.moduleId) {
                 lines.push(`
-                    .vc-panel-module-item[data-module-id="${item.moduleId}"] {
+                    .vc-panel-module-item[data-module-id=${cssVal(item.moduleId)}] {
                         order: ${orderVal} !important;
                         ${hiddenStyle}
                     }
@@ -1052,29 +1071,29 @@ function buildCustomCSS(): string {
 
         if (cfg.colorfulActiveButton) {
             const baseColor = cfg.color || "#5865f2";
-            const alpha = Math.round(((cfg.opacity ?? 100) / 100) * 255).toString(16).padStart(2, "0");
-            const finalColor = `${baseColor.slice(0, 7)}${alpha}`;
+            const alpha = Math.max(0, Math.min(1, (cfg.opacity ?? 100) / 100));
+            const finalColor = toRgba(baseColor, alpha);
             const finalRadius = cfg.radius != null ? `${cfg.radius}px` : "10px";
-            const label = getCanonicalLabel(cfg.label);
+            const label = cssVal(getCanonicalLabel(cfg.label));
 
             lines.push(`
-                ${S.callControls} [data-deracul-label="${label}"] ${S.callButton}[type="button"]:not([aria-pressed="false"]):hover,
-                ${S.callControls} [data-deracul-label="${label}"] ${S.callButton}[type="button"]:not([aria-pressed="false"]),
-                ${S.panelButtons} ${S.panelButton}[data-deracul-label="${label}"]:not([aria-checked="false"]):hover,
-                ${S.panelButtons} ${S.panelButton}[data-deracul-label="${label}"]:not([aria-checked="false"]),
-                ${S.callControls} ${S.callButton}[data-deracul-label="${label}"]:not([aria-pressed="false"]):hover,
-                ${S.callControls} ${S.callButton}[data-deracul-label="${label}"]:not([aria-pressed="false"]),
-                ${S.panelButtons} ${S.panelButton}[aria-label="${label}"]:not([aria-checked="false"]):hover,
-                ${S.panelButtons} ${S.panelButton}[aria-label="${label}"]:not([aria-checked="false"]),
-                ${S.previewButtonOn}[data-deracul-label="${label}"]:hover,
-                ${S.previewButtonOn}[data-deracul-label="${label}"] {
+                ${S.callControls} [data-deracul-label=${label}] ${S.callButton}[type="button"]:not([aria-pressed="false"]):hover,
+                ${S.callControls} [data-deracul-label=${label}] ${S.callButton}[type="button"]:not([aria-pressed="false"]),
+                ${S.panelButtons} ${S.panelButton}[data-deracul-label=${label}]:not([aria-checked="false"]):hover,
+                ${S.panelButtons} ${S.panelButton}[data-deracul-label=${label}]:not([aria-checked="false"]),
+                ${S.callControls} ${S.callButton}[data-deracul-label=${label}]:not([aria-pressed="false"]):hover,
+                ${S.callControls} ${S.callButton}[data-deracul-label=${label}]:not([aria-pressed="false"]),
+                ${S.panelButtons} ${S.panelButton}[aria-label=${label}]:not([aria-checked="false"]):hover,
+                ${S.panelButtons} ${S.panelButton}[aria-label=${label}]:not([aria-checked="false"]),
+                ${S.previewButtonOn}[data-deracul-label=${label}]:hover,
+                ${S.previewButtonOn}[data-deracul-label=${label}] {
                     background-color: ${finalColor} !important;
                     color: white !important;
                     border-radius: ${finalRadius} !important;
                     border: none !important;
                 }
 
-                ${S.previewButtonOn}[data-deracul-label="${label}"] svg {
+                ${S.previewButtonOn}[data-deracul-label=${label}] svg {
                     fill: white !important;
                     color: white !important;
                 }
@@ -1083,23 +1102,23 @@ function buildCustomCSS(): string {
 
         if (cfg.colorfulInActiveButton) {
             const baseColor = cfg.colorOff || "#000000";
-            const alpha = Math.round(((cfg.opacityOff ?? 22) / 100) * 255).toString(16).padStart(2, "0");
-            const finalColor = `${baseColor.slice(0, 7)}${alpha}`;
-            const finalColorHovered = `${baseColor.slice(0, 7)}${alpha + 0.11}`;
+            const alpha = Math.max(0, Math.min(1, (cfg.opacityOff ?? 22) / 100));
+            const finalColor = toRgba(baseColor, alpha);
+            const finalColorHovered = toRgba(baseColor, Math.min(1, alpha + 0.11));
             const finalRadius = cfg.radiusOff != null ? `${cfg.radiusOff}px` : "10px";
-            const label = getCanonicalLabel(cfg.label);
+            const label = cssVal(getCanonicalLabel(cfg.label));
 
             lines.push(`
-                ${S.callControls} [data-deracul-label="${label}"] ${S.callButton}[aria-pressed="false"][type="button"]:hover,
-                ${S.callControls} [data-deracul-label="${label}"] ${S.callButton}[aria-pressed="false"][type="button"],
-                ${S.panelButtons} ${S.panelButton}[data-deracul-label="${label}"][aria-checked="false"]:hover,
-                ${S.panelButtons} ${S.panelButton}[data-deracul-label="${label}"][aria-checked="false"],
-                ${S.callControls} ${S.callButton}[data-deracul-label="${label}"][aria-pressed="false"]:hover,
-                ${S.callControls} ${S.callButton}[data-deracul-label="${label}"][aria-pressed="false"],
-                ${S.panelButtons} ${S.panelButton}[aria-label="${label}"][aria-checked="false"]:hover,
-                ${S.panelButtons} ${S.panelButton}[aria-label="${label}"][aria-checked="false"],
-                ${S.previewButtonOff}[data-deracul-label="${label}"]:hover,
-                ${S.previewButtonOff}[data-deracul-label="${label}"] {
+                ${S.callControls} [data-deracul-label=${label}] ${S.callButton}[aria-pressed="false"][type="button"]:hover,
+                ${S.callControls} [data-deracul-label=${label}] ${S.callButton}[aria-pressed="false"][type="button"],
+                ${S.panelButtons} ${S.panelButton}[data-deracul-label=${label}][aria-checked="false"]:hover,
+                ${S.panelButtons} ${S.panelButton}[data-deracul-label=${label}][aria-checked="false"],
+                ${S.callControls} ${S.callButton}[data-deracul-label=${label}][aria-pressed="false"]:hover,
+                ${S.callControls} ${S.callButton}[data-deracul-label=${label}][aria-pressed="false"],
+                ${S.panelButtons} ${S.panelButton}[aria-label=${label}][aria-checked="false"]:hover,
+                ${S.panelButtons} ${S.panelButton}[aria-label=${label}][aria-checked="false"],
+                ${S.previewButtonOff}[data-deracul-label=${label}]:hover,
+                ${S.previewButtonOff}[data-deracul-label=${label}] {
                     --custom-nameplate-neutral-hovered: ${finalColorHovered} !important;
                     --custom-nameplate-neutral: ${finalColor} !important;
                     background-color: ${finalColor} !important;
@@ -1107,7 +1126,7 @@ function buildCustomCSS(): string {
                     border: none !important;
                 }
 
-                ${S.previewButtonOff}[data-deracul-label="${label}"]:hover {
+                ${S.previewButtonOff}[data-deracul-label=${label}]:hover {
                     --custom-nameplate-neutral-hovered: ${finalColorHovered} !important;
                     --custom-nameplate-neutral: ${finalColor} !important;
                     background-color: ${finalColorHovered} !important;
@@ -1141,9 +1160,22 @@ function buildCustomCSS(): string {
             background-color: transparent !important;
         }
 
-        settings.store.showDrawerLabel
-            ? "\n        .vc-panel-collapse-button {\n            display: flex !important;\n            align-items: center !important;\n            gap: 6px !important;\n        }\n        .vc-drawer-label {\n            font-weight: 700 !important;\n            font-size: 10px !important;\n            color: var(--text-muted, #8e9397) !important;\n            text-transform: uppercase !important;\n            letter-spacing: 0.4px !important;\n            white-space: nowrap !important;\n        }"
-            : ""
+        ${settings.store.showDrawerLabel
+            ? `
+        .vc-panel-collapse-button {
+            display: flex !important;
+            align-items: center !important;
+            gap: 6px !important;
+        }
+        .vc-drawer-label {
+            font-weight: 700 !important;
+            font-size: 10px !important;
+            color: var(--text-muted, #8e9397) !important;
+            text-transform: uppercase !important;
+            letter-spacing: 0.4px !important;
+            white-space: nowrap !important;
+        }`
+            : ""}
     `);
 
     return lines.join("\n");
@@ -2570,9 +2602,8 @@ function CustomizationRowButton({
 
     const hasColorfulInactive = Boolean(cfg.colorfulInActiveButton);
     const baseColor = cfg.colorOff || "#000000";
-    const alphaVal = Math.round(((cfg.opacityOff ?? 22) / 100) * 255).toString(16).padStart(2, "0");
     const previewBg = hasColorfulInactive
-        ? `${baseColor.slice(0, 7)}${alphaVal}`
+        ? toRgba(baseColor, (cfg.opacityOff ?? 22) / 100)
         : undefined;
     const previewRadius = cfg.radiusOff != null
         ? `${cfg.radiusOff}px`
@@ -2931,7 +2962,7 @@ function SettingModalItem({
 
         if (typeof label === "string") {
             targetEl =
-                document.querySelector(`${S.panelContainer} [data-deracul-label="${label}"]`) ||
+                document.querySelector(`${S.panelContainer} [data-deracul-label=${cssVal(label)}]`) ||
                 document.querySelector(`${S.panelContainer} ${S.panelButton}`) ||
                 document.querySelector(S.panelButton);
         } else if (label && "current" in label) {
@@ -2957,14 +2988,15 @@ function SettingModalItem({
 
         if (!label) return;
 
+        const canonicalCss = cssVal(canonical);
         const buttonEl = document.querySelector<HTMLElement>(
-            `${S.panelContainer} [data-deracul-label="${canonical}"]`
+            `${S.panelContainer} [data-deracul-label=${canonicalCss}]`
         ) || document.querySelector<HTMLElement>(
-            `${S.panelContainer} ${S.panelButton}[data-deracul-label="${canonical}"]`
+            `${S.panelContainer} ${S.panelButton}[data-deracul-label=${canonicalCss}]`
         ) || document.querySelector<HTMLElement>(
-            `${S.callControls} ${S.callButton}[data-deracul-label="${canonical}"]`
+            `${S.callControls} ${S.callButton}[data-deracul-label=${canonicalCss}]`
         ) || document.querySelector<HTMLElement>(
-            `${S.callControls} [data-deracul-label="${canonical}"] ${S.callButton}`
+            `${S.callControls} [data-deracul-label=${canonicalCss}] ${S.callButton}`
         );
 
         if (!buttonEl) return;
@@ -2996,7 +3028,7 @@ function SettingModalItem({
         (cfg.radiusOff !== undefined && cfg.radiusOff !== 10) ||
         (cfg.colorfulActiveButton !== undefined && cfg.colorfulActiveButton !== false) ||
         (cfg.colorfulInActiveButton !== undefined && cfg.colorfulInActiveButton !== false) ||
-        (cfg.keybind !== null);
+        Boolean(cfg.keybind);
 
     return (
         <Modal
@@ -3560,8 +3592,11 @@ function PanelLayoutButton({ iconForeground, hideTooltips, nameplate }: UserArea
     );
 }
 
+const COLLAPSE_BUTTON_SETTINGS_KEYS = ["userPanelLayout", "pluginsCollapsed", "showDrawerLabel"] as const;
+let startGeneration = 0;
+
 function CollapseToggleButton({ iconForeground, hideTooltips, nameplate }: UserAreaRenderProps) {
-    const { userPanelLayout, pluginsCollapsed, showDrawerLabel } = settings.store;
+    const { userPanelLayout, pluginsCollapsed, showDrawerLabel } = settings.use(COLLAPSE_BUTTON_SETTINGS_KEYS);
     if (!userPanelLayout.startsWith("split_")) return null;
 
     const label = pluginsCollapsed ? "Show Plugin Panel" : "Hide Plugin Panel";
@@ -3630,10 +3665,11 @@ export default definePlugin({
 
     makeDevBanner,
 
-    LocalActivityStore,
-    SelfPresenceStore,
-    PresenceStore,
-    RunningGameStore,
+    get LocalActivityStore() { return LocalActivityStore; },
+    get SelfPresenceStore() { return SelfPresenceStore; },
+    get PresenceStore() { return PresenceStore; },
+    get RunningGameStore() { return RunningGameStore; },
+    getExtraActivityStores,
 
     saveRenderer,
     markRenderedInEI,
@@ -3655,7 +3691,9 @@ export default definePlugin({
     userAreaButton: { icon: PanelLayoutIcon, render: PanelLayoutButton },
 
     async start() {
+        const gen = ++startGeneration;
         await Promise.all([loadConfigs(), initModuleManager()]);
+        if (gen !== startGeneration) return;
         addUserAreaButton("panel-collapse-toggle", CollapseToggleButton, 50);
         apply();
         startObserver();
@@ -3665,10 +3703,13 @@ export default definePlugin({
         document.addEventListener("click", onGlobalClick, true);
     },
     stop() {
+        startGeneration++;
         removeUserAreaButton("panel-collapse-toggle");
         unsubscribeModules?.();
         unsubscribeModules = null;
         stopModuleManager();
+        SpotifyStore[SYM_LAZY_CACHED]?.stopResync();
+        stopSpotifyLrcStore();
         stopObserver();
         SettingsStore.removeChangeListener("plugins.TestcordHelper.userAreaButtonIconColor", apply);
         document.getElementById(STYLE_ID)?.remove();

@@ -64,7 +64,11 @@ async function closeDMWithDelay(
   });
 }
 
+let isClosingAllDMs = false;
+
 async function closeAllDMs() {
+  if (isClosingAllDMs) return;
+  isClosingAllDMs = true;
   try {
     // Get all private channels via PrivateChannelSortStore
     const privateChannelIds = PrivateChannelSortStore.getPrivateChannelIds();
@@ -87,9 +91,9 @@ async function closeAllDMs() {
       return;
     }
 
-    // Close DMs with a 50ms rate limit
+    // Close DMs with a constant 50ms delay per channel
     for (let i = 0; i < dmsToClose.length; i++) {
-      await closeDMWithDelay(dmsToClose[i], i * 50); // 50ms delay between each closure
+      await closeDMWithDelay(dmsToClose[i], 50);
       closedCount++;
     }
 
@@ -101,6 +105,8 @@ async function closeAllDMs() {
   } catch (error) {
     console.error("Error closing DMs:", error);
     showToast("❌ Error closing DMs", Toasts.Type.FAILURE);
+  } finally {
+    isClosingAllDMs = false;
   }
 }
 
@@ -162,6 +168,7 @@ export default definePlugin({
     "Closes all private DMs with one click with 50ms rate limit (preserves groups)",
     tags: ["Chat", "Utility"],
   authors: [TestcordDevs.x2b],
+  dependencies: ["ContextMenuAPI"],
 
   contextMenus: {
     "gdm-context": GroupDMContextMenuPatch,

@@ -4,12 +4,20 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { isPluginEnabled } from "@api/PluginManager";
 import { SYM_LAZY_CACHED } from "@utils/lazy";
 import { Logger } from "@utils/Logger";
 import { proxyLazyWebpack } from "@webpack";
 import { Flux, FluxDispatcher } from "@webpack/common";
 
+import { isModuleEnabled } from "../../state";
 import { settings } from "../settings";
+
+function isTidalWanted(): boolean {
+    return isPluginEnabled("PanelLayout")
+        && isModuleEnabled("music-controls")
+        && Boolean(settings.store.showTidalControls || settings.store.showTidalLyrics);
+}
 
 export interface Track {
     id: string;
@@ -51,7 +59,7 @@ function mapApiResponseToTrack(apiData: any): Track | null {
         url: track.url || null,
         album: track.album?.title || null,
         id: track.id?.toString() || "0",
-        vibrantColor: track.album.vibrantColor || null,
+        vibrantColor: track.album?.vibrantColor || null,
     };
 }
 
@@ -67,38 +75,73 @@ class TidalSocket {
     private reconnectDelay = 5_000;
 
     constructor(onChange: typeof this.onChange) {
-        this.reconnect();
         this.onChange = onChange;
+        if (isTidalWanted()) {
+            this.reconnect();
+        }
+    }
+
+    public start() {
+        this.destroyed = false;
+        this.reconnectDelay = 5_000;
+        this.reconnect();
     }
 
     public reconnect() {
-        if (this.ready || this.destroyed) return;
+        if (this.ready || this.destroyed || !isTidalWanted()) return;
+        if (this.socket && (this.socket.readyState === WebSocket.CONNECTING || this.socket.readyState === WebSocket.OPEN)) return;
         try {
             this.initWs();
         } catch (e) {
             logger.error("Failed to connect to Tidal WebSocket", e);
-            return;
+            this.scheduleReconnect();
         }
-        this.ready = true;
     }
 
     public close() {
         this.destroyed = true;
-        clearTimeout(this.reconnectTimeout);
+        this.ready = false;
+        this.clearReconnect();
         this.socket?.close();
+        this.socket = undefined;
+    }
+
+    private clearReconnect() {
+        if (this.reconnectTimeout === undefined) return;
+        clearTimeout(this.reconnectTimeout);
+        this.reconnectTimeout = undefined;
+    }
+
+    private scheduleReconnect() {
+        if (this.destroyed || !isTidalWanted()) return;
+        this.clearReconnect();
+        this.reconnectTimeout = setTimeout(() => {
+            this.reconnectTimeout = undefined;
+            this.reconnect();
+        }, this.reconnectDelay);
+        this.reconnectDelay = Math.min(this.reconnectDelay * 2, 300_000);
+    }
+
+    private send(payload: Record<string, unknown>) {
+        if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+        try {
+            this.socket.send(JSON.stringify(payload));
+        } catch (err) {
+            logger.error("Failed to send Tidal WebSocket action:", err);
+        }
     }
 
     get routes() {
         return {
-            "play": () => this.socket?.send(JSON.stringify({ action: "resume" })),
-            "pause": () => this.socket?.send(JSON.stringify({ action: "pause" })),
-            "toggle": () => this.socket?.send(JSON.stringify({ action: "toggle" })),
-            "previous": () => this.socket?.send(JSON.stringify({ action: "previous" })),
-            "next": () => this.socket?.send(JSON.stringify({ action: "next" })),
-            "seek": (seconds: number) => this.socket?.send(JSON.stringify({ action: "seek", time: seconds })),
-            "shuffle": (shuffle: boolean) => this.socket?.send(JSON.stringify({ action: "setShuffleMode", shuffle })),
-            "repeat": (mode: Repeat) => this.socket?.send(JSON.stringify({ action: "setRepeatMode", mode })),
-            "volume": (volume: number) => this.socket?.send(JSON.stringify({ action: "volume", volume })),
+            "play": () => this.send({ action: "resume" }),
+            "pause": () => this.send({ action: "pause" }),
+            "toggle": () => this.send({ action: "toggle" }),
+            "previous": () => this.send({ action: "previous" }),
+            "next": () => this.send({ action: "next" }),
+            "seek": (seconds: number) => this.send({ action: "seek", time: seconds }),
+            "shuffle": (shuffle: boolean) => this.send({ action: "setShuffleMode", shuffle }),
+            "repeat": (mode: Repeat) => this.send({ action: "setRepeatMode", mode }),
+            "volume": (volume: number) => this.send({ action: "volume", volume }),
         };
     }
 
@@ -107,29 +150,35 @@ class TidalSocket {
         if (!url) {
             return;
         }
-        this.socket = new WebSocket(url);
+        const previous = this.socket;
+        this.socket = undefined;
+        previous?.close();
 
-        this.socket.addEventListener("open", () => {
+        let socket: WebSocket;
+        try {
+            socket = new WebSocket(url);
+        } catch {
+            this.scheduleReconnect();
+            return;
+        }
+        this.socket = socket;
+
+        socket.addEventListener("open", () => {
+            if (this.socket !== socket) return;
             this.ready = true;
             this.reconnectDelay = 5_000;
-            this.socket?.send(JSON.stringify({ action: "subscribe", all: true, fields: ["currentTime"] }));
+            this.send({ action: "subscribe", all: true, fields: ["currentTime"] });
         });
 
-        this.socket.addEventListener("error", e => {
-            if (!this.ready && !this.destroyed) this.reconnectTimeout = setTimeout(() => this.reconnect(), 5_000);
-            this.onChange({ type: "update", all: true, fields: { playing: false, track: null, currentTime: 0, repeatMode: 0, shuffle: false, volume: 100 } });
-        });
-
-        this.socket.addEventListener("close", e => {
+        socket.addEventListener("close", () => {
+            if (this.socket !== socket) return;
+            this.socket = undefined;
             this.ready = false;
-            if (!this.destroyed) {
-                this.reconnectTimeout = setTimeout(() => this.reconnect(), this.reconnectDelay);
-                this.reconnectDelay = Math.min(this.reconnectDelay * 2, 300_000);
-            }
+            this.scheduleReconnect();
             this.onChange({ type: "update", all: true, fields: { playing: false, track: null, currentTime: 0, repeatMode: 0, shuffle: false, volume: 100 } });
         });
 
-        this.socket.addEventListener("message", e => {
+        socket.addEventListener("message", e => {
             let message: Message;
             try {
                 message = JSON.parse(e.data) as Message;
@@ -176,14 +225,20 @@ export const TidalStore = proxyLazyWebpack(() => {
                     store.track = { ...track };
                     store.position = (apiData.currentTime || 0);
                     if (track.vibrantColor) {
-                        if (this.playerElement) {
+                        if (this.playerElement && this.playerElement.isConnected) {
                             this.playerElement.style.setProperty("--eq-tdl-slider-gradient", `linear-gradient(to right, ${track.vibrantColor} 80%, #E5E5E5 100%)`);
                             this.playerElement.style.setProperty("--eq-tdl-slider-grabber", track.vibrantColor);
                         } else {
                             this.playerElement = document.querySelector("#eq-tdl-player");
-                            logger.info(this.playerElement ? "Player element found" : "Player element not found");
+                            if (this.playerElement) {
+                                this.playerElement.style.setProperty("--eq-tdl-slider-gradient", `linear-gradient(to right, ${track.vibrantColor} 80%, #E5E5E5 100%)`);
+                                this.playerElement.style.setProperty("--eq-tdl-slider-grabber", track.vibrantColor);
+                            }
                         }
                     }
+                } else if ("track" in apiData && !apiData.track) {
+                    store.track = null;
+                    store.mPosition = 0;
                 }
 
                 if (apiData.playing !== undefined) store.isPlaying = apiData.playing;
@@ -195,9 +250,20 @@ export const TidalStore = proxyLazyWebpack(() => {
             }
         });
 
-        public openExternal(path: string) {
-            VencordNative.native.openExternal(path.replace("http://www.tidal.com", "tidal://"));
+        public connect() {
+            if (!isTidalWanted()) return;
+            this.socket.start();
+        }
 
+        public openExternal(path: string) {
+            if (!path) return;
+            const normalized = path.replace(/^https?:\/\/(www\.)?tidal\.com/i, "tidal://");
+            try {
+                const parsed = new URL(normalized);
+                if (parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "tidal:") {
+                    VencordNative.native.openExternal(normalized);
+                }
+            } catch { }
         }
 
         set position(p: number) {
@@ -259,6 +325,12 @@ export const TidalStore = proxyLazyWebpack(() => {
 
         public destroy() {
             this.socket.close();
+            if (this.track !== null || this.isPlaying) {
+                this.track = null;
+                this.isPlaying = false;
+                this.mPosition = 0;
+                this.emitChange();
+            }
         }
     }
 

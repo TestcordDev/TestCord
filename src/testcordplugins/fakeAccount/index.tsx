@@ -12,18 +12,25 @@ import { findStoreLazy, waitFor } from "@webpack";
 import { FluxDispatcher, Menu, React, UserStore } from "@webpack/common";
 
 const UserProfileStore = findStoreLazy("UserProfileStore");
-const EmojiStore = findStoreLazy("EmojiStore");
 const DS_KEY = "fakeAccount_switcher";
 
 // ── Global State ────────────────────────────────────────────────────────────
 let fakeAccounts: any[] = [];
 let activeFakeId: string | null = null;
+const activeListeners = new Set<() => void>();
 let realUserSnapshot: any = null;
 let _store: any = null;
 let running = false;
 let emitChangeTimer: ReturnType<typeof setTimeout> | null = null;
 let _origGetUsers: (() => any[]) | null = null;
 let _origGetValidUsers: (() => any[]) | null = null;
+let _origGetHasLoggedInAccounts: (() => boolean) | null = null;
+
+function notifyActiveChange() {
+    for (const fn of activeListeners) {
+        try { fn(); } catch { }
+    }
+}
 
 // ── Store Validation ────────────────────────────────────────────────────
 // Critical Guard: waitFor("getUsers","getValidUsers","getHasLoggedInAccounts") can match
@@ -74,7 +81,8 @@ function patchStore() {
     if (!_store || _origGetUsers) return;
 
     _origGetUsers = _store.getUsers.bind(_store);
-    _origGetValidUsers = _store.getValidUsers?.bind(_store) ?? (() => []);
+    _origGetValidUsers = _store.getValidUsers?.bind(_store) ?? null;
+    _origGetHasLoggedInAccounts = _store.getHasLoggedInAccounts?.bind(_store) ?? null;
 
     _store.getUsers = () => {
         const real: any[] = _origGetUsers?.() ?? [];
@@ -93,24 +101,28 @@ function patchStore() {
         return [...real, ...extras];
     };
 
-    _store.getValidUsers = () => {
-        const real: any[] = _origGetValidUsers?.() ?? [];
-        const realIds = new Set(real.map((u: any) => u.id));
-        const extras = fakeAccounts
-            .filter(f => !realIds.has(f.id))
-            .map(f => ({
-                id: f.id,
-                username: f.username,
-                globalName: f.globalName ?? f.username,
-                discriminator: f.discriminator ?? "0",
-                avatar: f.avatar ?? null,
-                tokenStatus: 2,
-                pushSyncToken: null,
-            }));
-        return [...real, ...extras.filter(e => !realIds.has(e.id))];
-    };
+    if (typeof _store.getValidUsers === "function") {
+        _store.getValidUsers = () => {
+            const real: any[] = _origGetValidUsers?.() ?? [];
+            const realIds = new Set(real.map((u: any) => u.id));
+            const extras = fakeAccounts
+                .filter(f => !realIds.has(f.id))
+                .map(f => ({
+                    id: f.id,
+                    username: f.username,
+                    globalName: f.globalName ?? f.username,
+                    discriminator: f.discriminator ?? "0",
+                    avatar: f.avatar ?? null,
+                    tokenStatus: 2,
+                    pushSyncToken: null,
+                }));
+            return [...real, ...extras];
+        };
+    }
 
-    _store.getHasLoggedInAccounts = () => true;
+    if (typeof _store.getHasLoggedInAccounts === "function") {
+        _store.getHasLoggedInAccounts = () => fakeAccounts.length > 0 || (_origGetHasLoggedInAccounts?.() ?? false);
+    }
     console.log("[FakeAccount] Store patched ✅");
 }
 
@@ -118,8 +130,10 @@ function unpatchStore() {
     if (!_store || !_origGetUsers) return;
     _store.getUsers = _origGetUsers;
     if (_origGetValidUsers) _store.getValidUsers = _origGetValidUsers;
+    if (_origGetHasLoggedInAccounts) _store.getHasLoggedInAccounts = _origGetHasLoggedInAccounts;
     _origGetUsers = null;
     _origGetValidUsers = null;
+    _origGetHasLoggedInAccounts = null;
     _store.emitChange?.();
 }
 
@@ -144,6 +158,7 @@ function simulateSwitch(fake: any) {
     }
 
     activeFakeId = fake.id;
+    notifyActiveChange();
 
     FluxDispatcher.dispatch({
         type: "USER_UPDATE",
@@ -198,6 +213,7 @@ function restoreRealAccount() {
 
     activeFakeId = null;
     realUserSnapshot = null;
+    notifyActiveChange();
 
     // Force the bottom-left panel (AccountPanel) to re-render
     try {
@@ -293,8 +309,10 @@ function RestoreIcon() {
 function RestoreButton() {
     const [active, setActive] = React.useState(!!activeFakeId);
     React.useEffect(() => {
-        const t = setInterval(() => setActive(!!activeFakeId), 2000);
-        return () => clearInterval(t);
+        const listener = () => setActive(!!activeFakeId);
+        activeListeners.add(listener);
+        listener();
+        return () => { activeListeners.delete(listener); };
     }, []);
     if (!active) return null;
     return (
@@ -338,7 +356,7 @@ export default definePlugin({
     description: "Right-click → add a user to the switcher. Click in the switcher → your profile takes their appearance locally.",
     tags: ["Appearance", "Privacy", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
-    dependencies: ["HeaderBarAPI"],
+    dependencies: ["HeaderBarAPI", "ContextMenuAPI"],
 
     async start() {
         running = true;

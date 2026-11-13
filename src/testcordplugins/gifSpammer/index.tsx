@@ -14,12 +14,26 @@ import { UserSettingsProtoStore } from "@webpack/common";
 
 const logger = new Logger("GifSpammer");
 
+let pluginActive = false;
+let spamGeneration = 0;
+
 export default definePlugin({
     id: "GifSpammer",
     name: "GifSpammer",
     description: "Send all your favorite GIFs to the current channel with a 2 second delay between each.",
     tags: ["Media", "Fun"],
     authors: [TestcordDevs.nnenaza],
+    dependencies: ["CommandsAPI"],
+
+    start() {
+        pluginActive = true;
+        spamGeneration++;
+    },
+
+    stop() {
+        pluginActive = false;
+        spamGeneration++;
+    },
 
     commands: [
         {
@@ -35,6 +49,8 @@ export default definePlugin({
                 },
             ],
             execute: async (args, ctx) => {
+                if (!pluginActive) return;
+                const generation = ++spamGeneration;
                 const delayArg = args.find(arg => arg.name === "delay")?.value;
                 const delay = typeof delayArg === "number" ? delayArg : 2000;
 
@@ -44,18 +60,20 @@ export default definePlugin({
                     favs = Object.values(gifs).map(g => ({ url: (g as any).src, src: (g as any).src }));
                 } catch (e) {
                     logger.error("Failed to get favorites", e);
-                    sendBotMessage(ctx.channel.id, { content: "? Could not get your favorite GIFs." });
+                    sendBotMessage(ctx.channel.id, { content: "❌ Could not get your favorite GIFs." });
                     return;
                 }
 
                 if (!favs || favs.length === 0) {
-                    sendBotMessage(ctx.channel.id, { content: "? You have no favorite GIFs!" });
+                    sendBotMessage(ctx.channel.id, { content: "⚠️ You have no favorite GIFs!" });
                     return;
                 }
 
-                sendBotMessage(ctx.channel.id, { content: `?? Sending ${favs.length} GIFs with ${delay}ms delay...` });
+                sendBotMessage(ctx.channel.id, { content: `🚀 Sending ${favs.length} GIFs with ${delay}ms delay...` });
 
                 for (let i = 0; i < favs.length; i++) {
+                    if (!pluginActive || generation !== spamGeneration) return;
+
                     const gif = favs[i];
                     const url = gif.url ?? gif.src;
                     if (!url) continue;
@@ -71,7 +89,8 @@ export default definePlugin({
                     }
                 }
 
-                sendBotMessage(ctx.channel.id, { content: "? All GIFs sent!" });
+                if (!pluginActive || generation !== spamGeneration) return;
+                sendBotMessage(ctx.channel.id, { content: "✅ All GIFs sent!" });
             },
         },
     ],

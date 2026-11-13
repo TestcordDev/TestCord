@@ -4,16 +4,16 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ApplicationCommandInputType, registerCommand, sendBotMessage, unregisterCommand } from "@api/Commands";
-import { isPluginEnabled } from "@api/PluginManager";
-import { definePluginSettings } from "@api/Settings";
+import { ApplicationCommandInputType, commands as commandRegistry, registerCommand, sendBotMessage, unregisterCommand } from "@api/Commands";
+import { isPluginEnabled, plugins } from "@api/PluginManager";
+import { definePluginSettings, SettingsStore } from "@api/Settings";
 import { UserAreaButton, UserAreaRenderProps } from "@api/UserArea";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { Menu, React, SelectedChannelStore, Toasts } from "@webpack/common";
 
-import { installFakeVoiceVisual, setFakeVoiceVisual, uninstallFakeVoiceVisual } from "../_fakeVoiceVisual/visualState";
+import { installFakeVoiceVisual, isRealSelfDeaf, isRealSelfMute, setFakeVoiceVisual, uninstallFakeVoiceVisual } from "../_fakeVoiceVisual/visualState";
 
 const wsModule = findByPropsLazy("getSocket");
 const ChannelStore = findByPropsLazy("getChannel", "getDMFromUserId");
@@ -75,13 +75,69 @@ const fakeVoiceState = {
 };
 
 let buttonRerender: (() => void) | null = null;
+let pluginActive = false;
+let visualInstalled = false;
+const patchedSockets = new Map<any, (...args: any[]) => any>();
+const COMMAND_NAMES = ["fakemute", "fakedeafen", "fakedeafen_mute"] as const;
+
+function isDeferredToPremium(): boolean {
+    return isPluginEnabled("FakeVoicePremium") || Boolean(plugins.FakeVoicePremium?.started);
+}
+
+function ensureSocketPatched() {
+    if (!pluginActive || isDeferredToPremium()) return null;
+    const socket = wsModule?.getSocket?.();
+    if (!socket || typeof socket.send !== "function") return socket ?? null;
+
+    if (!patchedSockets.has(socket)) {
+        for (const [oldSocket, origSend] of patchedSockets) {
+            if (oldSocket !== socket) {
+                try {
+                    if (oldSocket.send === oldSocket.__fmdWrappedSend) {
+                        oldSocket.send = origSend;
+                    }
+                    delete oldSocket.__fmdWrappedSend;
+                } catch { }
+                patchedSockets.delete(oldSocket);
+            }
+        }
+
+        const origSend = socket.send;
+        const wrappedSend = function (this: any, op: number, data: any, ...args: any[]) {
+            if (pluginActive && !isDeferredToPremium() && op === 4 && data) {
+                if (fakeVoiceState.selfMute) data.self_mute = true;
+                if (fakeVoiceState.selfDeaf) data.self_deaf = true;
+                if (fakeVoiceState.selfVideo) data.self_video = true;
+            }
+            return origSend.apply(this, [op, data, ...args]);
+        };
+        socket.__fmdWrappedSend = wrappedSend;
+        patchedSockets.set(socket, origSend);
+        socket.send = wrappedSend;
+    }
+
+    return socket;
+}
+
+function restorePatchedSockets() {
+    for (const [socket, origSend] of patchedSockets) {
+        try {
+            if (socket.send === socket.__fmdWrappedSend) {
+                socket.send = origSend;
+            }
+            delete socket.__fmdWrappedSend;
+        } catch { }
+    }
+    patchedSockets.clear();
+}
 
 function refreshVoiceState() {
     buttonRerender?.();
+    if (isDeferredToPremium()) return;
     setFakeVoiceVisual({ mute: fakeVoiceState.selfMute, deaf: fakeVoiceState.selfDeaf, video: fakeVoiceState.selfVideo });
     if (!wsModule || !SelectedChannelStore || !ChannelStore || !MediaEngineStore) return;
 
-    const socket = wsModule.getSocket();
+    const socket = ensureSocketPatched() ?? wsModule.getSocket?.();
     const channelId = SelectedChannelStore.getVoiceChannelId?.();
     if (!socket || !channelId) return;
 
@@ -90,8 +146,8 @@ function refreshVoiceState() {
         socket.send(4, {
             guild_id: channel?.guild_id ?? null,
             channel_id: channelId,
-            self_mute: fakeVoiceState.selfMute || (MediaEngineStore.isMute?.() ?? false),
-            self_deaf: fakeVoiceState.selfDeaf || (MediaEngineStore.isDeaf?.() ?? false),
+            self_mute: fakeVoiceState.selfMute || isRealSelfMute(),
+            self_deaf: fakeVoiceState.selfDeaf || isRealSelfDeaf(),
             self_video: fakeVoiceState.selfVideo,
             flags: 0
         });
@@ -133,6 +189,7 @@ function matchesKeybind(event: KeyboardEvent, keybind: string) {
 }
 
 function handleKeydown(e: KeyboardEvent) {
+    if (isDeferredToPremium()) return;
     if (e.target && (
         (e.target as HTMLElement).tagName === "INPUT" ||
         (e.target as HTMLElement).tagName === "TEXTAREA" ||
@@ -174,6 +231,7 @@ function handleKeydown(e: KeyboardEvent) {
 }
 
 function FakeDeafenIcon({ className }: { className?: string; }) {
+    const maskId = React.useId();
     const enabled = fakeVoiceState.selfDeaf;
     const lineLength = 30;
     const lineStyle: React.CSSProperties = {
@@ -184,7 +242,7 @@ function FakeDeafenIcon({ className }: { className?: string; }) {
 
     return (
         <svg className={className} width="28" height="28" viewBox="0 0 32 32" fill="none">
-            <mask id="fakeMuteDeafenLine">
+            <mask id={maskId}>
                 <rect width="100%" height="100%" fill="#ffffff" />
                 <line
                     className="blackLine"
@@ -199,7 +257,7 @@ function FakeDeafenIcon({ className }: { className?: string; }) {
                 />
             </mask>
 
-            <g mask="url(#fakeMuteDeafenLine)">
+            <g mask={`url(#${maskId})`}>
                 <rect
                     x="6"
                     y="8"
@@ -256,6 +314,7 @@ function FakeDeafenIcon({ className }: { className?: string; }) {
 
 function FakeMuteDeafenButton({ iconForeground, hideTooltips, nameplate }: UserAreaRenderProps) {
     const [, forceUpdate] = React.useReducer(x => x + 1, 0);
+    const { userAreaButton } = settings.use(["userAreaButton"]);
 
     const handleClick = React.useCallback(() => {
         fakeVoiceState.selfDeaf = !fakeVoiceState.selfDeaf;
@@ -273,6 +332,8 @@ function FakeMuteDeafenButton({ iconForeground, hideTooltips, nameplate }: UserA
         buttonRerender = forceUpdate;
         return () => { buttonRerender = null; };
     }, []);
+
+    if (!userAreaButton || isDeferredToPremium()) return null;
 
     return (
         <UserAreaButton
@@ -293,7 +354,9 @@ function FakeMuteDeafenButton({ iconForeground, hideTooltips, nameplate }: UserA
 let lastVoiceChannelId: string | null = null;
 let refreshVoiceStateTimer: ReturnType<typeof setTimeout> | null = null;
 function handleVoiceChannelChange() {
+    if (isDeferredToPremium()) return;
     try {
+        ensureSocketPatched();
         const currentChannelId = SelectedChannelStore?.getVoiceChannelId?.();
         const previousChannelId = lastVoiceChannelId || null;
 
@@ -311,8 +374,91 @@ function handleVoiceChannelChange() {
     }
 }
 
-let originalSend: any;
-let commandsRegistered = false;
+function registerOwnedCommand(command: Parameters<typeof registerCommand>[0]) {
+    if (commandRegistry[command.name]?.plugin === "FakeMuteDeafen") return;
+    try {
+        registerCommand(command, "FakeMuteDeafen");
+    } catch (e) {
+        console.warn(`[FakeMuteDeafen] Skipping duplicate command ${command.name}:`, e);
+    }
+}
+
+function registerSlashCommands() {
+    if (isDeferredToPremium()) return;
+    registerOwnedCommand({
+        inputType: ApplicationCommandInputType.BUILT_IN,
+        name: "fakemute",
+        description: "Toggle fake mute",
+        execute: (_, ctx) => {
+            if (!settings.store.slashCommands) {
+                sendBotMessage(ctx.channel.id, { content: "Slash commands are disabled. Enable them in FakeMuteDeafen settings." });
+                return;
+            }
+            fakeVoiceState.selfMute = !fakeVoiceState.selfMute;
+            refreshVoiceState();
+            sendBotMessage(ctx.channel.id, { content: `🎤 Fake mute is now ${fakeVoiceState.selfMute ? "enabled" : "disabled"}.` });
+        }
+    });
+    registerOwnedCommand({
+        inputType: ApplicationCommandInputType.BUILT_IN,
+        name: "fakedeafen",
+        description: "Toggle fake deafen",
+        execute: (_, ctx) => {
+            if (!settings.store.slashCommands) {
+                sendBotMessage(ctx.channel.id, { content: "Slash commands are disabled. Enable them in FakeMuteDeafen settings." });
+                return;
+            }
+            fakeVoiceState.selfDeaf = !fakeVoiceState.selfDeaf;
+            if (settings.store.autoMute) fakeVoiceState.selfMute = fakeVoiceState.selfDeaf;
+            refreshVoiceState();
+            const muteNote = (fakeVoiceState.selfDeaf && settings.store.autoMute) ? " (+ fake mute)" : "";
+            sendBotMessage(ctx.channel.id, { content: `🔇 Fake deafen is now ${fakeVoiceState.selfDeaf ? "enabled" : "disabled"}${muteNote}.` });
+        }
+    });
+    registerOwnedCommand({
+        inputType: ApplicationCommandInputType.BUILT_IN,
+        name: "fakedeafen_mute",
+        description: "Toggle fake deafen and fake mute together",
+        execute: (_, ctx) => {
+            if (!settings.store.slashCommands) {
+                sendBotMessage(ctx.channel.id, { content: "Slash commands are disabled. Enable them in FakeMuteDeafen settings." });
+                return;
+            }
+            const next = !(fakeVoiceState.selfMute && fakeVoiceState.selfDeaf);
+            fakeVoiceState.selfMute = next;
+            fakeVoiceState.selfDeaf = next;
+            refreshVoiceState();
+            sendBotMessage(ctx.channel.id, { content: `👻 Fake mute and deafen are now ${next ? "enabled" : "disabled"}.` });
+        }
+    });
+}
+
+function unregisterSlashCommands() {
+    for (const name of COMMAND_NAMES) {
+        if (commandRegistry[name]?.plugin === "FakeMuteDeafen") unregisterCommand(name);
+    }
+}
+
+function syncPremiumDeferral() {
+    if (!pluginActive) return;
+    if (isDeferredToPremium()) {
+        unregisterSlashCommands();
+        restorePatchedSockets();
+        if (visualInstalled) {
+            uninstallFakeVoiceVisual();
+            visualInstalled = false;
+        }
+    } else {
+        if (!visualInstalled) {
+            installFakeVoiceVisual();
+            visualInstalled = true;
+        }
+        setFakeVoiceVisual({ mute: fakeVoiceState.selfMute, deaf: fakeVoiceState.selfDeaf, video: fakeVoiceState.selfVideo });
+        ensureSocketPatched();
+        registerSlashCommands();
+    }
+    buttonRerender?.();
+}
 
 export default definePlugin({
     id: "FakeMuteDeafen",
@@ -320,99 +466,43 @@ export default definePlugin({
     description: "Fake mute and deafen yourself. You can continue speaking and being heard during this time. Toggle via user area button, context menu, or keybinds.",
     tags: ["Voice", "Privacy"],
     authors: [TestcordDevs.x2b, TestcordDevs.dot, TestcordDevs.sirphantom89, TestcordDevs.hyyven],
-    dependencies: ["CommandsAPI"],
+    dependencies: ["CommandsAPI", "UserAreaAPI"],
     settings,
+    userAreaButton: {
+        icon: FakeDeafenIcon,
+        render: FakeMuteDeafenButton
+    },
+
+    flux: {
+        CONNECTION_OPEN() {
+            if (!pluginActive || isDeferredToPremium()) return;
+            ensureSocketPatched();
+            if (fakeVoiceState.selfMute || fakeVoiceState.selfDeaf || fakeVoiceState.selfVideo) {
+                refreshVoiceState();
+            }
+        },
+        VOICE_STATE_UPDATES() {
+            if (!pluginActive || isDeferredToPremium()) return;
+            ensureSocketPatched();
+        }
+    },
 
     start() {
-        const socket = wsModule?.getSocket?.();
-        if (socket && !originalSend) {
-            originalSend = socket.send;
-            socket.send = function (op: number, data: any, ...args: any[]) {
-                if (op === 4 && data) {
-                    if (fakeVoiceState.selfMute) data.self_mute = true;
-                    if (fakeVoiceState.selfDeaf) data.self_deaf = true;
-                    if (fakeVoiceState.selfVideo) data.self_video = true;
-                }
-                return originalSend.apply(this, [op, data, ...args]);
-            };
-        }
-
-        if (settings.store.userAreaButton) {
-            try {
-                (window as any).Vencord?.Api?.UserArea?.addUserAreaButton("fake-mute-deafen", FakeMuteDeafenButton);
-            } catch (e) {
-                console.warn("[FakeMuteDeafen] Failed to add user area button:", e);
-            }
-        }
+        pluginActive = true;
+        SettingsStore.addChangeListener("plugins.FakeVoicePremium.enabled", syncPremiumDeferral);
 
         document.addEventListener("keydown", handleKeydown);
         if (SelectedChannelStore?.addChangeListener) {
             SelectedChannelStore.addChangeListener(handleVoiceChannelChange);
         }
 
-        installFakeVoiceVisual();
-
-        if (!isPluginEnabled("FakeVoicePremium")) {
-            registerCommand({
-                inputType: ApplicationCommandInputType.BUILT_IN,
-                name: "fakemute",
-                description: "Toggle fake mute",
-                execute: (_, ctx) => {
-                    if (!settings.store.slashCommands) {
-                        sendBotMessage(ctx.channel.id, { content: "Slash commands are disabled. Enable them in FakeMuteDeafen settings." });
-                        return;
-                    }
-                    fakeVoiceState.selfMute = !fakeVoiceState.selfMute;
-                    refreshVoiceState();
-                    sendBotMessage(ctx.channel.id, { content: `🎤 Fake mute is now ${fakeVoiceState.selfMute ? "enabled" : "disabled"}.` });
-                }
-            }, "FakeMuteDeafen");
-            registerCommand({
-                inputType: ApplicationCommandInputType.BUILT_IN,
-                name: "fakedeafen",
-                description: "Toggle fake deafen",
-                execute: (_, ctx) => {
-                    if (!settings.store.slashCommands) {
-                        sendBotMessage(ctx.channel.id, { content: "Slash commands are disabled. Enable them in FakeMuteDeafen settings." });
-                        return;
-                    }
-                    fakeVoiceState.selfDeaf = !fakeVoiceState.selfDeaf;
-                    if (settings.store.autoMute) fakeVoiceState.selfMute = fakeVoiceState.selfDeaf;
-                    refreshVoiceState();
-                    const muteNote = (fakeVoiceState.selfDeaf && settings.store.autoMute) ? " (+ fake mute)" : "";
-                    sendBotMessage(ctx.channel.id, { content: `🔇 Fake deafen is now ${fakeVoiceState.selfDeaf ? "enabled" : "disabled"}${muteNote}.` });
-                }
-            }, "FakeMuteDeafen");
-            registerCommand({
-                inputType: ApplicationCommandInputType.BUILT_IN,
-                name: "fakedeafen_mute",
-                description: "Toggle fake deafen and fake mute together",
-                execute: (_, ctx) => {
-                    if (!settings.store.slashCommands) {
-                        sendBotMessage(ctx.channel.id, { content: "Slash commands are disabled. Enable them in FakeMuteDeafen settings." });
-                        return;
-                    }
-                    const next = !(fakeVoiceState.selfMute && fakeVoiceState.selfDeaf);
-                    fakeVoiceState.selfMute = next;
-                    fakeVoiceState.selfDeaf = next;
-                    refreshVoiceState();
-                    sendBotMessage(ctx.channel.id, { content: `👻 Fake mute and deafen are now ${next ? "enabled" : "disabled"}.` });
-                }
-            }, "FakeMuteDeafen");
-            commandsRegistered = true;
-        }
+        syncPremiumDeferral();
     },
 
     stop() {
-        const socket = wsModule?.getSocket?.();
-        if (socket && originalSend) {
-            socket.send = originalSend;
-            originalSend = undefined;
-        }
-
-        try {
-            (window as any).Vencord?.Api?.UserArea?.removeUserAreaButton("fake-mute-deafen");
-        } catch (e) { }
+        pluginActive = false;
+        SettingsStore.removeChangeListener("plugins.FakeVoicePremium.enabled", syncPremiumDeferral);
+        restorePatchedSockets();
 
         document.removeEventListener("keydown", handleKeydown);
         if (refreshVoiceStateTimer) {
@@ -423,25 +513,23 @@ export default definePlugin({
             SelectedChannelStore.removeChangeListener(handleVoiceChannelChange);
         }
 
-        uninstallFakeVoiceVisual();
-
-        if (commandsRegistered) {
-            unregisterCommand("fakemute");
-            unregisterCommand("fakedeafen");
-            unregisterCommand("fakedeafen_mute");
-            commandsRegistered = false;
+        if (visualInstalled) {
+            uninstallFakeVoiceVisual();
+            visualInstalled = false;
         }
+
+        unregisterSlashCommands();
     },
 
     contextMenus: {
         "audio-device-context"(children: any[], d: any) {
-            if (!settings.store.contextMenu) return;
+            if (!settings.store.contextMenu || isDeferredToPremium()) return;
 
             if (settings.store.combinedContextItem) {
                 children.push(
                     <Menu.MenuSeparator />,
                     <Menu.MenuCheckboxItem
-                        id="fake-mute-deafen-both"
+                        id="fmd-fake-mute-deafen-both"
                         label="Fake Mute & Deafen"
                         checked={fakeVoiceState.selfMute && fakeVoiceState.selfDeaf}
                         action={() => {
@@ -458,7 +546,7 @@ export default definePlugin({
                 children.push(
                     <Menu.MenuSeparator />,
                     <Menu.MenuCheckboxItem
-                        id="fake-mute"
+                        id="fmd-fake-mute"
                         label="Fake Mute"
                         checked={fakeVoiceState.selfMute}
                         action={() => {
@@ -473,7 +561,7 @@ export default definePlugin({
                 children.push(
                     <Menu.MenuSeparator />,
                     <Menu.MenuCheckboxItem
-                        id="fake-deafen"
+                        id="fmd-fake-deafen"
                         label="Fake Deafen"
                         checked={fakeVoiceState.selfDeaf}
                         action={() => {
@@ -488,12 +576,12 @@ export default definePlugin({
             }
         },
         "video-device-context"(children: any[]) {
-            if (!settings.store.contextMenu) return;
+            if (!settings.store.contextMenu || isDeferredToPremium()) return;
 
             children.push(
                 <Menu.MenuSeparator />,
                 <Menu.MenuCheckboxItem
-                    id="fake-video"
+                    id="fmd-fake-video"
                     label="Fake Camera"
                     checked={fakeVoiceState.selfVideo}
                     action={() => {

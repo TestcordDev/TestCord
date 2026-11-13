@@ -328,8 +328,8 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
     {
         find: "case\"video\":(t?[P.UK.H265",
         replacement: {
-            match: /\(\i\?\[(\i)\.UK\.H265,\1\.UK\.H264,\1\.UK\.VP8,\1\.UK\.VP9\]:\[\1\.UK\.H264,\1\.UK\.VP8,\1\.UK\.VP9\]\)\.forEach/,
-            replace: "$self.getPreferredVideoCodecOrder($1.UK,t).forEach"
+            match: /\((\i)\?\[(\i)\.UK\.H265,\2\.UK\.H264,\2\.UK\.VP8,\2\.UK\.VP9\]:\[\2\.UK\.H264,\2\.UK\.VP8,\2\.UK\.VP9\]\)\.forEach/,
+            replace: "$self.getPreferredVideoCodecOrder($2.UK,$1).forEach"
         }
     },
     {
@@ -343,7 +343,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "videoCapture.width",
         replacement: {
             match: /width:this\.options\.videoCapture\.width,height:this\.options\.videoCapture\.height,framerate:this\.options\.videoCapture\.framerate/,
-            replace: "capture:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps()}"
+            replace: "width:$self.getConfiguredStreamWidth(this.options?.videoCapture?.width),height:$self.getConfiguredStreamHeight(this.options?.videoCapture?.height),framerate:$self.getConfiguredStreamFps(this.options?.videoCapture?.framerate)"
         }
     },
     {
@@ -456,8 +456,8 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
     {
         find: "m.intl.string(m.t.XjXqzh):m.intl.formatToPlainString(m.t.TEOC0I",
         replacement: {
-            match: /resolution:e\.height/,
-            replace: "resolution:$self.getDisplayResolutionForLabel(e)"
+            match: /resolution:(\i)\.height/,
+            replace: "resolution:$self.getDisplayResolutionForLabel($1)"
         }
     },
     {
@@ -477,8 +477,8 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
     {
         find: "showParticipants:S=!0,width:R,height:L,idle:O,mode:P,popoutType:M,awaitingRemoteSessionInfo:w,callContainerDimensions:U}=e;l.useEffect",
         replacement: {
-            match: /showParticipants:(\i)=!0,width:(\i),height:(\i),idle:(\i),mode:(\i),popoutType:(\i),awaitingRemoteSessionInfo:(\i),callContainerDimensions:(\i)\}=e;/,
-            replace: "showParticipants:$1=!0,width:$2,height:$3,idle:$4,mode:$5,popoutType:$6,awaitingRemoteSessionInfo:$7,callContainerDimensions:$8}=e;globalThis.vcShowParticipants=$self.useShowStreamParticipants($1);"
+            match: /showParticipants:(\i)=!0,width:(\i),height:(\i),idle:(\i),mode:(\i),popoutType:(\i),awaitingRemoteSessionInfo:(\i),callContainerDimensions:(\i)\}=(\i);/,
+            replace: "showParticipants:$1=!0,width:$2,height:$3,idle:$4,mode:$5,popoutType:$6,awaitingRemoteSessionInfo:$7,callContainerDimensions:$8}=$9;globalThis.vcShowParticipants=$self.useShowStreamParticipants($1);"
         }
     },
     {
@@ -520,7 +520,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "#{intl::YCvOsO::raw}",
         replacement: [
             {
-                match: /let \i,\i,\i,\{participant:(\i).{0,220}?width:(\i).{0,190}?fit:(\i)=.{0,140}?controlsBottom:\i\}=e/,
+                match: /let \i,\i,\i,\{participant:(\i).{0,220}?width:(\i).{0,190}?fit:(\i)=.{0,140}?controlsBottom:\i\}=\i/,
                 replace: "$&,vcRenderedWidth=$self.useRenderedWidthFromProps({participant:$1},$2),vcState=$self.useRenderedStreamVideoState($1.id,$3)"
             },
             {
@@ -537,8 +537,8 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: ",{streamId:n,onResize:s,wrapperClassName:a}=t,{onActive:o}",
         replacement: [
             {
-                match: /,\{streamId:\i,onResize:\i,wrapperClassName:\i\}=t,/,
-                replace: "$&vcWrapperStyle=$self.getRenderedMediaWrapperStyle(t.style,t.wrapperStyle),"
+                match: /,\{streamId:\i,onResize:\i,wrapperClassName:\i\}=(\i),/,
+                replace: "$&vcWrapperStyle=$self.getRenderedMediaWrapperStyle($1.style,$1.wrapperStyle),"
             },
             {
                 match: /className:r\(\)\(\i\.iE,\i,\{[^}]*\}\)(?=,onMouseDown:\i,onMouseMove:\i,onMouseUp:\i,onMouseLeave:\i,onWheel:\i,onClick:\i)/,
@@ -551,7 +551,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         replacement: [
             {
                 match: /function \i\(\i\)\{let\{participant:(\i),channel:\i,inCall:\i,width:\i,selected:\i,popoutType:\i,fit:(\i),onVideoResize:\i,blocked:\i,ignored:\i,noVideoRender:\i=!1.{0,120}\}=\i,/,
-                replace: "$&vcState=$self.useRenderedStreamVideoState($1?.id,$2),"
+                replace: "$&vcStreamKey=$1?.id,vcState=$self.useRenderedStreamVideoState(vcStreamKey,$2),"
             },
             {
                 match: /\(0,\i\.jsx\)\(\i\.A,\{onResize:(\i),wrapperClassName:(\i!==\i\.\i\.CALL_TILE\?\i\.\i:void 0),/,
@@ -563,7 +563,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
             },
             {
                 match: /fit:\i,videoSpinnerContext:/,
-                replace: "fit:vcState.fit,style:vcState.style,wrapperStyle:vcState.wrapperStyle,streamKey:t.id,videoSpinnerContext:"
+                replace: "fit:vcState.fit,style:vcState.style,wrapperStyle:vcState.wrapperStyle,streamKey:vcStreamKey,videoSpinnerContext:"
             }
         ]
     },
@@ -592,8 +592,8 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "showParticipants:M=!0,className:w,width:U,height:D,layout:V,idle:k}=e,G=m.Ay",
         replacement: [
             {
-                match: /showParticipants:(\i)=!0,className:(\i),width:(\i),height:(\i),layout:(\i),idle:(\i)\}=e,/,
-                replace: "showParticipants:$1=!0,className:$2,width:$3,height:$4,layout:$5,idle:$6}=e,vcShowParticipants=globalThis.vcShowParticipants=$self.useShowStreamParticipants($1),vcSelectedRootClassName=$self.useSelectedRootClassName(),"
+                match: /showParticipants:(\i)=!0,className:(\i),width:(\i),height:(\i),layout:(\i),idle:(\i)\}=(\i),/,
+                replace: "showParticipants:$1=!0,className:$2,width:$3,height:$4,layout:$5,idle:$6}=$7,vcShowParticipants=globalThis.vcShowParticipants=$self.useShowStreamParticipants($1),vcSelectedRootClassName=$self.useSelectedRootClassName(),"
             },
             {
                 match: /className:(\i)\(\)\((\i)\.zr,(\i)\.tR,(\i)\),children:/,
@@ -633,12 +633,12 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "--custom-zoom-minimap-width",
         replacement: [
             {
-                match: /let\{mirror:(\i)=!1,streamId:(\i),paused:(\i)\}=e/,
-                replace: "let{mirror:$1=!1,streamId:$2,paused:$3,showPreview:re=!0,compactPreview:ce=!1}=e"
+                match: /let\{mirror:(\i)=!1,streamId:(\i),paused:(\i)\}=(\i)/,
+                replace: "let{mirror:$1=!1,streamId:$2,paused:$3,showPreview:vcShowPreview=!0,compactPreview:vcCompactPreview=!1}=$4"
             },
             {
                 match: /let (\i)=120\*Math\.min\((\i),32\/9\);return\{"--custom-zoom-minimap-width":`\$\{\1\}px`,"--custom-zoom-minimap-height":"120px"\}\},\[\2\]\)/,
-                replace: "let $1=(ce?80:120)*Math.min($2,32/9),minimapHeight=ce?\"80px\":\"120px\";return{\"--custom-zoom-minimap-width\":`${$1}px`,\"--custom-zoom-minimap-height\":minimapHeight}},[$2,ce])"
+                replace: "let $1=(vcCompactPreview?80:120)*Math.min($2,32/9),minimapHeight=vcCompactPreview?\"80px\":\"120px\";return{\"--custom-zoom-minimap-width\":`${$1}px`,\"--custom-zoom-minimap-height\":minimapHeight}},[$2,vcCompactPreview])"
             }
         ]
     },
@@ -646,7 +646,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "reportContainerResized:!1",
         replacement: {
             match: /\((\i)\|\|(\i)\)&&\(0,(\i)\.jsx\)\((\i)\.(\i),/,
-            replace: "e.showPreview!==!1&&($1||$2)&&(0,$3.jsx)($4.$5,"
+            replace: "(typeof vcShowPreview<\"u\"?vcShowPreview:arguments[0]?.showPreview!==!1)&&($1||$2)&&(0,$3.jsx)($4.$5,"
         }
     },
 ];

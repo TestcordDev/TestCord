@@ -5,6 +5,7 @@
  */
 
 import { Resolver } from "dns";
+import { isIP } from "net";
 
 export type DnsFamily = 4 | 6;
 
@@ -21,6 +22,7 @@ const DEFAULT_TIMEOUT_MS = 5000;
 const MAX_TIMEOUT_MS = 15000;
 const MAX_PRELOAD_HOSTNAMES = 100;
 const MAX_DNS_SERVERS = 5;
+const MAX_RESOLVER_CACHE = 32;
 
 const resolverCache = new Map<string, Resolver>();
 
@@ -28,10 +30,29 @@ function getErrorMessage(error: unknown) {
     return error instanceof Error ? error.message : String(error);
 }
 
+function isValidDnsServerEntry(entry: string): boolean {
+    if (!entry) return false;
+    const bracketMatch = entry.match(/^\[([^\]]+)\](?::(\d+))?$/);
+    if (bracketMatch) {
+        const port = bracketMatch[2] ? Number(bracketMatch[2]) : 53;
+        return isIP(bracketMatch[1]) === 6 && port >= 1 && port <= 65535;
+    }
+    if (isIP(entry) !== 0) return true;
+    const lastColon = entry.lastIndexOf(":");
+    if (lastColon > 0 && entry.indexOf(":") === lastColon) {
+        const host = entry.slice(0, lastColon);
+        const port = Number(entry.slice(lastColon + 1));
+        return isIP(host) === 4 && Number.isInteger(port) && port >= 1 && port <= 65535;
+    }
+    return false;
+}
+
 function normalizeServers(servers: string[]) {
+    if (!Array.isArray(servers)) return [];
     return servers
+        .filter((s): s is string => typeof s === "string")
         .map(server => server.trim())
-        .filter(Boolean)
+        .filter(isValidDnsServerEntry)
         .slice(0, MAX_DNS_SERVERS);
 }
 
@@ -46,6 +67,10 @@ function getResolver(servers: string[]) {
 
     const resolver = new Resolver();
     resolver.setServers(servers);
+    if (resolverCache.size >= MAX_RESOLVER_CACHE) {
+        const oldestKey = resolverCache.keys().next().value;
+        if (oldestKey !== undefined) resolverCache.delete(oldestKey);
+    }
     resolverCache.set(cacheKey, resolver);
     return resolver;
 }

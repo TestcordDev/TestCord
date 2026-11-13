@@ -9,7 +9,7 @@ import type { Activity, DiscordPlatform, OnlineStatus } from "@vencord/discord-t
 import { ActivityType } from "@vencord/discord-types/enums";
 import { PresenceStore, UserStore } from "@webpack/common";
 
-import { logStalkerEvent, settings, targets } from ".";
+import { logStalkerEvent, settings, targetSet } from ".";
 
 interface ActivitySnapshot {
     key: string;
@@ -153,19 +153,23 @@ const seedUser = (userId: string) => {
     lastClientStatuses.set(userId, formatClientStatus(PresenceStore.getClientStatus(userId)));
 };
 
-const pruneRemovedTargets = () => {
-    const targetSet = new Set(targets);
-
+export const syncTargets = (currentTargets: ReadonlySet<string>) => {
     for (const userId of lastActivities.keys()) {
-        if (!targetSet.has(userId)) lastActivities.delete(userId);
+        if (!currentTargets.has(userId)) lastActivities.delete(userId);
     }
 
     for (const userId of lastCustomStatuses.keys()) {
-        if (!targetSet.has(userId)) lastCustomStatuses.delete(userId);
+        if (!currentTargets.has(userId)) lastCustomStatuses.delete(userId);
     }
 
     for (const userId of lastClientStatuses.keys()) {
-        if (!targetSet.has(userId)) lastClientStatuses.delete(userId);
+        if (!currentTargets.has(userId)) lastClientStatuses.delete(userId);
+    }
+
+    for (const userId of currentTargets) {
+        if (!lastActivities.has(userId) || !lastCustomStatuses.has(userId) || !lastClientStatuses.has(userId)) {
+            seedUser(userId);
+        }
     }
 };
 
@@ -231,43 +235,35 @@ const handleClientStatus = (userId: string, currentClientStatus: string) => {
     });
 };
 
-const presenceChange = () => {
-    pruneRemovedTargets();
+export const handlePresenceUpdate = (userId: string) => {
+    if (!targetSet.has(userId)) return;
 
-    for (const userId of targets) {
-        const currentActivities = getActivityMap(userId);
-        const currentCustomStatus = getCustomStatus(userId);
-        const currentClientStatus = formatClientStatus(PresenceStore.getClientStatus(userId));
-
-        if (!lastActivities.has(userId) || !lastCustomStatuses.has(userId) || !lastClientStatuses.has(userId)) {
-            seedUser(userId);
-            continue;
-        }
-
-        handleActivities(userId, currentActivities);
-        handleCustomStatus(userId, currentCustomStatus);
-        handleClientStatus(userId, currentClientStatus);
-
-        lastActivities.set(userId, currentActivities);
-        lastCustomStatuses.set(userId, currentCustomStatus);
-        lastClientStatuses.set(userId, currentClientStatus);
+    if (!lastActivities.has(userId) || !lastCustomStatuses.has(userId) || !lastClientStatuses.has(userId)) {
+        seedUser(userId);
+        return;
     }
+
+    const currentActivities = getActivityMap(userId);
+    const currentCustomStatus = getCustomStatus(userId);
+    const currentClientStatus = formatClientStatus(PresenceStore.getClientStatus(userId));
+
+    handleActivities(userId, currentActivities);
+    handleCustomStatus(userId, currentCustomStatus);
+    handleClientStatus(userId, currentClientStatus);
+
+    lastActivities.set(userId, currentActivities);
+    lastCustomStatuses.set(userId, currentCustomStatus);
+    lastClientStatuses.set(userId, currentClientStatus);
 };
 
 export const init = () => {
     lastActivities = new Map();
     lastCustomStatuses = new Map();
     lastClientStatuses = new Map();
-
-    for (const userId of targets) {
-        seedUser(userId);
-    }
-
-    PresenceStore.addChangeListener(presenceChange);
+    syncTargets(targetSet);
 };
 
 export const deinit = () => {
-    PresenceStore.removeChangeListener(presenceChange);
     lastActivities.clear();
     lastCustomStatuses.clear();
     lastClientStatuses.clear();

@@ -14,6 +14,7 @@ const CORS_PROXY = "https://cors.keiran0.workers.dev?url=";
 interface ApiSource {
     name: string;
     endpoint: string;
+    nsfw: boolean;
     parse: (data: any) => string | null;
 }
 
@@ -21,11 +22,13 @@ const API_LIST: ApiSource[] = [
     {
         name: "PurrBot",
         endpoint: CORS_PROXY + encodeURIComponent("https://api.purrbot.site/v2/img/nsfw/yuri/gif"),
+        nsfw: true,
         parse: data => (data && data.error === false && typeof data.link === "string") ? data.link : null
     },
     {
         name: "Danbooru",
         endpoint: CORS_PROXY + encodeURIComponent("https://danbooru.donmai.us/posts.json?tags=yuri+solo+rating%3Ageneral&limit=20"),
+        nsfw: false,
         parse: data => {
             if (!Array.isArray(data) || data.length === 0) return null;
             const post = data[Math.floor(Math.random() * data.length)];
@@ -35,6 +38,7 @@ const API_LIST: ApiSource[] = [
     {
         name: "Safebooru",
         endpoint: CORS_PROXY + encodeURIComponent("https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=20&tags=yuri+solo"),
+        nsfw: false,
         parse: data => {
             if (!Array.isArray(data) || data.length === 0) return null;
             const post = data[Math.floor(Math.random() * data.length)];
@@ -44,6 +48,7 @@ const API_LIST: ApiSource[] = [
     {
         name: "XBooru",
         endpoint: CORS_PROXY + encodeURIComponent("https://xbooru.com/index.php?page=dapi&s=post&q=index&tags=yuri+solo&limit=20&json=1"),
+        nsfw: true,
         parse: data => {
             if (!Array.isArray(data) || data.length === 0) return null;
             const post = data[Math.floor(Math.random() * data.length)];
@@ -53,10 +58,13 @@ const API_LIST: ApiSource[] = [
     {
         name: "TBIB",
         endpoint: CORS_PROXY + encodeURIComponent("https://tbib.org/index.php?page=dapi&s=post&q=index&tags=yuri+solo&limit=20&json=1"),
+        nsfw: true,
         parse: data => {
             if (!Array.isArray(data) || data.length === 0) return null;
             const post = data[Math.floor(Math.random() * data.length)];
-            return post?.file_url ?? post?.sample_url ?? null;
+            return post?.directory && post?.image
+                ? `https://tbib.org/images/${post.directory}/${post.image}`
+                : (post?.file_url ?? post?.sample_url ?? null);
         }
     }
 ];
@@ -70,11 +78,16 @@ function shuffle<T>(arr: T[]): T[] {
     return a;
 }
 
-async function fetchYuri(): Promise<{ url: string; source: string; } | null> {
-    for (const api of shuffle(API_LIST)) {
+async function fetchYuri(preferSfw: boolean): Promise<{ url: string; source: string; nsfw: boolean; } | null> {
+    const ordered = preferSfw
+        ? [...shuffle(API_LIST.filter(a => !a.nsfw)), ...shuffle(API_LIST.filter(a => a.nsfw))]
+        : shuffle(API_LIST);
+
+    for (const api of ordered) {
         try {
             const res = await fetch(api.endpoint, {
-                headers: { Accept: "application/json" }
+                headers: { Accept: "application/json" },
+                signal: AbortSignal.timeout(10_000),
             });
             if (!res.ok) {
                 console.warn(`[Yuri] ${api.name} returned HTTP ${res.status}`);
@@ -82,7 +95,7 @@ async function fetchYuri(): Promise<{ url: string; source: string; } | null> {
             }
             const data = await res.json();
             const url = api.parse(data);
-            if (url) return { url, source: api.name };
+            if (url) return { url, source: api.name, nsfw: api.nsfw };
             console.warn(`[Yuri] ${api.name} returned no usable URL`);
         } catch (e) {
             console.error(`[Yuri] ${api.name} failed:`, e);
@@ -116,8 +129,9 @@ export default definePlugin({
             ],
             execute: async (args, ctx) => {
                 const mode = (findOption(args, "mode", "send") as string).toLowerCase();
+                const isNsfwChannel = Boolean(ctx.channel?.nsfw || ctx.channel?.isNSFW?.());
 
-                const result = await fetchYuri();
+                const result = await fetchYuri(mode === "send" && !isNsfwChannel);
                 if (!result) {
                     sendBotMessage(ctx.channel.id, {
                         content: "❌ Couldn't fetch a yuri picture — all APIs failed. Try again in a moment."
@@ -128,6 +142,13 @@ export default definePlugin({
                 if (mode === "preview") {
                     sendBotMessage(ctx.channel.id, {
                         content: `${result.url}\n-# Source: ${result.source}`
+                    });
+                    return;
+                }
+
+                if (!isNsfwChannel && result.nsfw) {
+                    sendBotMessage(ctx.channel.id, {
+                        content: `⚠️ This channel is not marked NSFW — showing preview only (from ${result.source}):\n${result.url}`
                     });
                     return;
                 }

@@ -44,6 +44,40 @@ function removeHideStyle() { /* intentionally removed */ }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+const MAX_TIMEOUT_MS = 2_147_483_647;
+const activeTimers = new Set<ReturnType<typeof setTimeout>>();
+
+function scheduleTrackedTimeout(fn: () => void, ms: number) {
+    const delay = Math.min(Math.max(0, ms), MAX_TIMEOUT_MS);
+    const id = setTimeout(() => {
+        activeTimers.delete(id);
+        fn();
+    }, delay);
+    activeTimers.add(id);
+    return id;
+}
+
+function clearTrackedTimeouts() {
+    for (const id of activeTimers) {
+        clearTimeout(id);
+    }
+    activeTimers.clear();
+}
+
+function restoreDomNicknames(userId?: string) {
+    if (typeof document === "undefined") return;
+    const selector = userId
+        ? `[data-user-id="${userId}"] [data-fp-original]`
+        : "[data-fp-original]";
+    document.querySelectorAll<HTMLElement>(selector).forEach(nickEl => {
+        if (nickEl.dataset.fpOriginal !== undefined) {
+            nickEl.textContent = nickEl.dataset.fpOriginal;
+            delete nickEl.dataset.fpOriginal;
+        }
+        delete nickEl.dataset.fpNick;
+    });
+}
+
 function fpHide(el: HTMLElement) {
     el.style.display = "none";
     el.setAttribute("data-fp-hidden", "true");
@@ -106,7 +140,7 @@ function hideMessageInDOM(messageId: string) {
     }
     if (!msgEl) return;
     fpHide(msgEl);
-    setTimeout(() => {
+    scheduleTrackedTimeout(() => {
         const parent = msgEl!.parentElement;
         if (!parent) return;
         const items = Array.from(parent.children) as HTMLElement[];
@@ -215,8 +249,12 @@ function RenameModal({ rootProps, user, guildId }: { rootProps: any; user: any; 
     const [nick, setNick] = React.useState<string>(fakeNicks.get(user.id) ?? member?.nick ?? user.username ?? "");
     function applyNick() {
         const trimmed = nick.trim();
-        if (trimmed) fakeNicks.set(user.id, trimmed);
-        else fakeNicks.delete(user.id);
+        if (trimmed) {
+            fakeNicks.set(user.id, trimmed);
+        } else {
+            fakeNicks.delete(user.id);
+            restoreDomNicknames(user.id);
+        }
         notifyMemberListChange();
         toast(`Nickname changed → ${trimmed || "(reset)"}`);
         rootProps.onClose();
@@ -382,7 +420,7 @@ function TimeoutModal({ rootProps, user }: { rootProps: any; user: any; }) {
                         disconnectedUsers.add(user.id);
                         notifyMemberListChange();
                         toast(`@${tag} timed out for ${d.label} (local)`);
-                        setTimeout(() => { disconnectedUsers.delete(user.id); notifyMemberListChange(); }, d.seconds * 1000);
+                        scheduleTrackedTimeout(() => { disconnectedUsers.delete(user.id); notifyMemberListChange(); }, d.seconds * 1000);
                         rootProps.onClose();
                     }} style={footerBtn("#5865f2") as any}>
                         Timeout
@@ -551,44 +589,45 @@ export default definePlugin({
     patches: [
         {
             find: "showCommunicationDisabledStyles",
-            predicate: () => isEnabled,
             replacement: {
-                match: /&&\i\.\i\.canManageUser\(\i\.\i\.MODERATE_MEMBERS,\i\.author,\i\)/,
-                replace: "",
+                match: /&&(\i\.\i\.canManageUser\(\i\.\i\.MODERATE_MEMBERS,\i\.author,\i\))/,
+                replace: "&&($self.isFakePermEnabled()||$1)",
             },
         },
         {
             find: "INVITES_DISABLED)||",
-            predicate: () => isEnabled,
             replacement: {
-                match: /\i\.\i\.can\(\i\.\i.MANAGE_GUILD,\i\)/,
-                replace: "true",
+                match: /\i\.\i\.can\(\i\.\i\.MANAGE_GUILD,\i\)/,
+                replace: "($self.isFakePermEnabled()||$&)",
             },
         },
         {
-            find: /,checkElevated:!1}\),\i\.\i\)}(?<=getCurrentUser\(\);return.+?)/,
-            predicate: () => isEnabled,
+            find: /,checkElevated:!1}\),\i\.\i\)}(?<=getCurrentUser\(\);return.{0,250}?)/,
             replacement: {
-                match: /return \i\.\i\(\i\.\i\(\{user:\i,context:\i,checkElevated:!1\}\),\i\.\i\)/,
-                replace: "return true",
+                match: /return (\i\.\i\(\i\.\i\(\{user:\i,context:\i,checkElevated:!1\}\),\i\.\i\))/,
+                replace: "return $self.isFakePermEnabled()||$1",
             }
         },
         // fixes a bug where Members page must be loaded to see highest role
         {
             find: "#{intl::GUILD_MEMBER_MOD_VIEW_HIGHEST_ROLE}),children:",
-            predicate: () => isEnabled,
             replacement: {
-                match: /(#{intl::GUILD_MEMBER_MOD_VIEW_HIGHEST_ROLE}.{0,80})role:\i(?<=\[\i\.roles,\i\.highestRoleId,(\i)\].+?)/,
-                replace: (_, rest, roles) => `${rest}role:$self.getHighestRole(arguments[0],${roles})`,
+                match: /(#{intl::GUILD_MEMBER_MOD_VIEW_HIGHEST_ROLE}.{0,80})role:(\i)(?<=\[\i\.roles,\i\.highestRoleId,(\i)\].{0,300}?)/,
+                replace: (_, rest, origRole, roles) => `${rest}role:$self.getHighestRole(arguments[0],${roles},${origRole})`,
             }
         }
     ],
 
-    getHighestRole({ member }: { member: any; }, roles: any[]): any | undefined {
+    isFakePermEnabled() {
+        return isEnabled;
+    },
+
+    getHighestRole({ member }: { member: any; }, roles: any[], origRole?: any): any | undefined {
+        if (!isEnabled) return origRole;
         try {
-            return roles.find(role => role.id === member.highestRoleId);
+            return roles.find(role => role.id === member.highestRoleId) ?? origRole;
         } catch {
-            return undefined;
+            return origRole;
         }
     },
 
@@ -601,6 +640,8 @@ export default definePlugin({
                 isEnabled = Boolean(v);
                 if (!isEnabled) {
                     destroyDomObserver();
+                    clearTrackedTimeouts();
+                    restoreDomNicknames();
                     // Full cleanup when disabling
                     document.querySelectorAll("[id^='fp-ibadge-']").forEach(el => el.remove());
                     document.querySelectorAll("[data-fp-hidden='true']").forEach(el => {
@@ -659,10 +700,11 @@ export default definePlugin({
         addContextMenuPatch("user-context", userContextPatch);
         addContextMenuPatch("message", messageContextPatch);
 
-        // Style scrollbar submenu
+        // Style scrollbar submenu (scoped strictly to FakePerm's Roles submenu)
+        document.getElementById("fakeperm-roles-style")?.remove();
         const style = document.createElement("style");
         style.id = "fakeperm-roles-style";
-        style.textContent = "[class*='submenu']::-webkit-scrollbar{display:none!important}[class*='submenu']{scrollbar-width:none!important} .fp-footer-fix { display: flex; gap: 8px; padding: 16px; }";
+        style.textContent = "[class*='submenu']:has([id*='fp-role-'])::-webkit-scrollbar{display:none!important}[class*='submenu']:has([id*='fp-role-']){scrollbar-width:none!important} .fp-footer-fix { display: flex; gap: 8px; padding: 16px; }";
         document.head.appendChild(style);
 
         // MutationObserver for DOM overrides — only active while enabled
@@ -671,6 +713,8 @@ export default definePlugin({
 
     stop() {
         destroyDomObserver();
+        clearTrackedTimeouts();
+        restoreDomNicknames();
         pluginSelf = null;
         removeHideStyle();
         removeContextMenuPatch("user-context", userContextPatch);

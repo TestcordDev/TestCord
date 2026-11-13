@@ -48,14 +48,14 @@ export const YMusicSyncStore = proxyLazyWebpack(() => {
         private active = false;
         private listenGeneration = 0;
         private appliedToken = "";
-        private appliedStationToken: string | null = null;
+        private appliedStationToken = "";
         private positionAnchorMs = 0;
         private positionAnchorAt = Date.now();
         private pendingSeekMs: number | null = null;
         private pendingSeekAt = 0;
 
         public get hasToken(): boolean {
-            return settings.store.oauthToken.trim().length > 0;
+            return Boolean(settings.store.oauthToken?.trim());
         }
 
         public get connectionState(): YnisonStatus["state"] {
@@ -112,7 +112,7 @@ export const YMusicSyncStore = proxyLazyWebpack(() => {
             }
 
             this.appliedToken = "";
-            this.appliedStationToken = null;
+            this.appliedStationToken = "";
             this.connected = false;
             this.hasPlayed = false;
             this.snapshot = null;
@@ -239,7 +239,7 @@ export const YMusicSyncStore = proxyLazyWebpack(() => {
             if (!Native || !this.active) return;
             const native = Native;
 
-            const token = settings.store.oauthToken.trim();
+            const token = settings.store.oauthToken?.trim() ?? "";
             if (token === this[appliedKey]) return;
             this[appliedKey] = token;
 
@@ -252,7 +252,7 @@ export const YMusicSyncStore = proxyLazyWebpack(() => {
         }
 
         public async rescanStations(): Promise<void> {
-            if (!Native) return;
+            if (!Native || !this.hasToken) return;
 
             try {
                 await Native.rescanStations();

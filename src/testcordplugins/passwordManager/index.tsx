@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { DataStore } from "@api/index";
 import { Flex } from "@components/Flex";
 import SettingsPlugin from "@plugins/_core/settings";
@@ -13,6 +11,8 @@ import { TestcordDevs } from "@utils/constants";
 import * as Modal from "@utils/modal";
 import definePlugin, { type IconProps } from "@utils/types";
 import { Button, React, Text, TextInput } from "@webpack/common";
+
+import managedStyle from "./styles.css?managed";
 
 function LockIcon({ height = 20, width = 20, className }: IconProps) {
     return (
@@ -35,52 +35,239 @@ interface PasswordEntry {
     twoFactorType?: "2fa_totp" | "2fa_hotp";
 }
 
-class PasswordManager {
-    public passwords: Record<string, PasswordEntry> = {};
-    private encryptionKey: CryptoKey | null = null;
-    private _masterHash: string | null = null;
+const DATA_KEY = "passwordManager.data";
+const LEGACY_ENTRIES_KEY = "passwordManager.entries";
+const LEGACY_HASH_KEY = "passwordManager.masterHash";
+const SALT_KEY = "passwordManager.salt";
+const VERIFIER_KEY = "passwordManager.verifier";
+const PBKDF2_ITERATIONS = 600_000;
+const VERIFIER_PLAINTEXT = "PasswordManager:v2:verified";
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-    get masterHash(): string | null {
-        return this._masterHash;
+function bytesToBase64(bytes: Uint8Array): string {
+    let binary = "";
+    for (let i = 0; i < bytes.length; i++) {
+        binary += String.fromCharCode(bytes[i]);
     }
+    return btoa(binary);
+}
 
-    async init() {
-        const storedHash = await DataStore.get("passwordManager.masterHash");
-        this._masterHash = storedHash || null;
-        const stored = await DataStore.get("passwordManager.data");
+function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+}
 
-        if (stored && this._masterHash) {
-            this.encryptionKey = await this.generateEncryptionKey(this._masterHash);
-            this.passwords = await this.decrypt(stored);
+function decodeBase32(secret: string): Uint8Array<ArrayBuffer> {
+    const cleaned = secret.replace(/[\s=-]+/g, "").toUpperCase();
+    if (!cleaned) throw new Error("Empty Base32 secret");
+
+    const output = new Uint8Array(Math.floor((cleaned.length * 5) / 8));
+    let buffer = 0;
+    let bitsLeft = 0;
+    let index = 0;
+
+    for (let i = 0; i < cleaned.length; i++) {
+        const val = BASE32_ALPHABET.indexOf(cleaned[i]);
+        if (val === -1) throw new Error("Invalid Base32 character");
+        buffer = (buffer << 5) | val;
+        bitsLeft += 5;
+        if (bitsLeft >= 8) {
+            bitsLeft -= 8;
+            output[index++] = (buffer >> bitsLeft) & 0xff;
         }
     }
 
+    return output;
+}
+
+function normalizePasswords(raw: unknown): Record<string, PasswordEntry> {
+    if (!raw || typeof raw !== "object") return {};
+    if (Array.isArray(raw)) {
+        const record: Record<string, PasswordEntry> = {};
+        for (const item of raw) {
+            if (item && typeof item === "object" && typeof (item as PasswordEntry).id === "string") {
+                record[(item as PasswordEntry).id] = item as PasswordEntry;
+            }
+        }
+        return record;
+    }
+    return { ...(raw as Record<string, PasswordEntry>) };
+}
+
+class PasswordManager {
+    public passwords: Record<string, PasswordEntry> = {};
+    private encryptionKey: CryptoKey | null = null;
+    private _hasMasterPassword = false;
+    private lockGeneration = 0;
+
+    get hasMasterPassword(): boolean {
+        return this._hasMasterPassword;
+    }
+
+    get isUnlocked(): boolean {
+        return this.encryptionKey !== null;
+    }
+
+    lock() {
+        this.lockGeneration++;
+        for (const key of Object.keys(this.passwords)) {
+            delete this.passwords[key];
+        }
+        this.passwords = {};
+        this.encryptionKey = null;
+    }
+
+    async init() {
+        this.lock();
+        const [salt, verifier, legacyHash] = await Promise.all([
+            DataStore.get<string>(SALT_KEY),
+            DataStore.get<string>(VERIFIER_KEY),
+            DataStore.get<string>(LEGACY_HASH_KEY)
+        ]);
+        this._hasMasterPassword = Boolean((salt && verifier) || legacyHash);
+    }
+
     async setMasterPassword(password: string) {
-        const encoder = new TextEncoder();
-        const passwordBuffer = encoder.encode(password);
-        const hashBuffer = await crypto.subtle.digest("SHA-256", passwordBuffer);
+        const generation = this.lockGeneration;
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const key = await this.deriveKey(password, salt);
+        const verifier = await this.encryptWithKey(key, { check: VERIFIER_PLAINTEXT });
+        const encryptedEntries = await this.encryptWithKey(key, this.passwords);
 
-        this._masterHash = Array.from(new Uint8Array(hashBuffer))
-            .map(b => b.toString(16).padStart(2, "0"))
-            .join("");
+        await DataStore.setMany([
+            [DATA_KEY, encryptedEntries],
+            [SALT_KEY, bytesToBase64(salt)],
+            [VERIFIER_KEY, verifier]
+        ]);
+        await DataStore.del(LEGACY_HASH_KEY);
+        await DataStore.del(LEGACY_ENTRIES_KEY);
 
-        await DataStore.set("passwordManager.masterHash", this._masterHash);
-        this.encryptionKey = await this.generateEncryptionKey(this._masterHash);
+        if (generation !== this.lockGeneration) return;
+        this.encryptionKey = key;
+        this._hasMasterPassword = true;
+    }
+
+    async unlock(password: string): Promise<boolean> {
+        const generation = this.lockGeneration;
+        const [saltB64, verifierB64] = await Promise.all([
+            DataStore.get<string>(SALT_KEY),
+            DataStore.get<string>(VERIFIER_KEY)
+        ]);
+
+        if (saltB64 && verifierB64) {
+            try {
+                const candidateKey = await this.deriveKey(password, base64ToBytes(saltB64));
+                const checkObj = await this.decryptWithKey(candidateKey, verifierB64);
+                if (checkObj?.check !== VERIFIER_PLAINTEXT) return false;
+
+                const stored = await DataStore.get<string>(DATA_KEY) ?? await DataStore.get<string>(LEGACY_ENTRIES_KEY);
+                const decrypted = stored ? await this.decryptWithKey(candidateKey, stored) : {};
+
+                if (generation !== this.lockGeneration) return false;
+                this.encryptionKey = candidateKey;
+                this.passwords = normalizePasswords(decrypted);
+                this._hasMasterPassword = true;
+                return true;
+            } catch {
+                return false;
+            }
+        }
+
+        const legacyHash = await DataStore.get<string>(LEGACY_HASH_KEY);
+        if (!legacyHash) return false;
+
+        const computedLegacyHash = await this.computeLegacySha256Hex(password);
+        if (computedLegacyHash.length !== legacyHash.length) return false;
+        let diff = 0;
+        for (let i = 0; i < computedLegacyHash.length; i++) {
+            diff |= computedLegacyHash.charCodeAt(i) ^ legacyHash.charCodeAt(i);
+        }
+        if (diff !== 0) return false;
+
+        try {
+            const legacyKey = await this.generateLegacyEncryptionKey(legacyHash);
+            const stored = await DataStore.get<string>(DATA_KEY) ?? await DataStore.get<string>(LEGACY_ENTRIES_KEY);
+            const migratedPasswords = stored
+                ? normalizePasswords(await this.decryptWithKey(legacyKey, stored))
+                : {};
+
+            const salt = crypto.getRandomValues(new Uint8Array(16));
+            const newKey = await this.deriveKey(password, salt);
+            const verifier = await this.encryptWithKey(newKey, { check: VERIFIER_PLAINTEXT });
+            const encryptedEntries = await this.encryptWithKey(newKey, migratedPasswords);
+
+            await DataStore.setMany([
+                [DATA_KEY, encryptedEntries],
+                [SALT_KEY, bytesToBase64(salt)],
+                [VERIFIER_KEY, verifier]
+            ]);
+            await DataStore.del(LEGACY_HASH_KEY);
+            await DataStore.del(LEGACY_ENTRIES_KEY);
+
+            if (generation !== this.lockGeneration) return false;
+            this.encryptionKey = newKey;
+            this.passwords = migratedPasswords;
+            this._hasMasterPassword = true;
+            return true;
+        } catch (err) {
+            console.error("[PasswordManager] Legacy migration failed:", err);
+            return false;
+        }
     }
 
     async verifyMasterPassword(password: string): Promise<boolean> {
-        const encoder = new TextEncoder();
-        const passwordBuffer = encoder.encode(password);
-        const hashBuffer = await crypto.subtle.digest("SHA-256", passwordBuffer);
-        const hash = Array.from(new Uint8Array(hashBuffer))
-            .map(b => b.toString(16).padStart(2, "0"))
-            .join("");
+        const [saltB64, verifierB64] = await Promise.all([
+            DataStore.get<string>(SALT_KEY),
+            DataStore.get<string>(VERIFIER_KEY)
+        ]);
+        if (!saltB64 || !verifierB64) return false;
 
-        return hash === this._masterHash;
+        try {
+            const candidateKey = await this.deriveKey(password, base64ToBytes(saltB64));
+            const checkObj = await this.decryptWithKey(candidateKey, verifierB64);
+            return checkObj?.check === VERIFIER_PLAINTEXT;
+        } catch {
+            return false;
+        }
     }
 
-    private async generateEncryptionKey(hash: string): Promise<CryptoKey> {
-        const hashBuffer = new Uint8Array(hash.match(/.{1,2}/g)!.map(byte => parseInt(byte, 16)));
+    private async deriveKey(password: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+        const keyMaterial = await crypto.subtle.importKey(
+            "raw",
+            new TextEncoder().encode(password),
+            "PBKDF2",
+            false,
+            ["deriveKey"]
+        );
+        return await crypto.subtle.deriveKey(
+            {
+                name: "PBKDF2",
+                salt,
+                iterations: PBKDF2_ITERATIONS,
+                hash: "SHA-256"
+            },
+            keyMaterial,
+            { name: "AES-GCM", length: 256 },
+            false,
+            ["encrypt", "decrypt"]
+        );
+    }
+
+    private async computeLegacySha256Hex(password: string): Promise<string> {
+        const hashBuffer = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(password));
+        return Array.from(new Uint8Array(hashBuffer))
+            .map(b => b.toString(16).padStart(2, "0"))
+            .join("");
+    }
+
+    private async generateLegacyEncryptionKey(hash: string): Promise<CryptoKey> {
+        const matches = hash.match(/.{1,2}/g);
+        if (!matches) throw new Error("Invalid legacy hash");
+        const hashBuffer = new Uint8Array(matches.map(byte => parseInt(byte, 16)));
         return await crypto.subtle.importKey(
             "raw",
             hashBuffer,
@@ -90,19 +277,13 @@ class PasswordManager {
         );
     }
 
-    private async encrypt(data: any): Promise<string> {
-        if (!this.encryptionKey) throw new Error("Encryption key not set");
-
+    private async encryptWithKey(key: CryptoKey, data: unknown): Promise<string> {
         const iv = crypto.getRandomValues(new Uint8Array(12));
-        const encoder = new TextEncoder();
-        const dataBuffer = encoder.encode(JSON.stringify(data));
+        const dataBuffer = new TextEncoder().encode(JSON.stringify(data));
 
         const encryptedBuffer = await crypto.subtle.encrypt(
-            {
-                name: "AES-GCM",
-                iv
-            },
-            this.encryptionKey,
+            { name: "AES-GCM", iv },
+            key,
             dataBuffer
         );
 
@@ -111,37 +292,31 @@ class PasswordManager {
         combined.set(iv);
         combined.set(encryptedArray, iv.length);
 
-        return btoa(String.fromCharCode(...combined));
+        return bytesToBase64(combined);
     }
 
-    private async decrypt(encryptedData: string): Promise<any> {
-        if (!this.encryptionKey) throw new Error("Encryption key not set");
-
-        const combined = new Uint8Array(
-            atob(encryptedData).split("").map(c => c.charCodeAt(0))
-        );
+    private async decryptWithKey(key: CryptoKey, encryptedData: string): Promise<any> {
+        const combined = base64ToBytes(encryptedData);
+        if (combined.length <= 12) throw new Error("Invalid ciphertext");
 
         const iv = combined.slice(0, 12);
         const encryptedArray = combined.slice(12);
 
         const decryptedBuffer = await crypto.subtle.decrypt(
-            {
-                name: "AES-GCM",
-                iv
-            },
-            this.encryptionKey,
+            { name: "AES-GCM", iv },
+            key,
             encryptedArray
         );
 
-        const decoder = new TextDecoder();
-        return JSON.parse(decoder.decode(decryptedBuffer));
+        return JSON.parse(new TextDecoder().decode(decryptedBuffer));
     }
 
     async save() {
-        await DataStore.set("passwordManager.data", await this.encrypt(this.passwords));
+        if (!this.encryptionKey) throw new Error("Password Manager is locked");
+        await DataStore.set(DATA_KEY, await this.encryptWithKey(this.encryptionKey, this.passwords));
     }
 
-    addPassword(entry: Omit<PasswordEntry, "id" | "createdAt" | "updatedAt">) {
+    async addPassword(entry: Omit<PasswordEntry, "id" | "createdAt" | "updatedAt">) {
         const id = crypto.randomUUID();
         const now = Date.now();
         this.passwords[id] = {
@@ -150,7 +325,20 @@ class PasswordManager {
             createdAt: now,
             updatedAt: now
         };
-        this.save();
+        await this.save();
+    }
+
+    async updatePassword(id: string, updates: Partial<Omit<PasswordEntry, "id" | "createdAt">>) {
+        const existing = this.passwords[id];
+        if (!existing) return;
+        this.passwords[id] = {
+            ...existing,
+            ...updates,
+            id,
+            createdAt: existing.createdAt,
+            updatedAt: Date.now()
+        };
+        await this.save();
     }
 
     async deletePassword(id: string, masterPassword: string): Promise<boolean> {
@@ -163,19 +351,18 @@ class PasswordManager {
         return true;
     }
 
-    async generateTOTPCode(secret: string): Promise<string> {
-        const epoch = Math.floor(Date.now() / 30000);
+    async generateTOTPCode(secret: string, step = Math.floor(Date.now() / 30000)): Promise<string> {
         const time = new ArrayBuffer(8);
         const view = new DataView(time);
-        view.setUint32(4, epoch, false);
+        view.setUint32(0, Math.floor(step / 0x100000000), false);
+        view.setUint32(4, step >>> 0, false);
 
         return await this.generateHOTP(secret, time);
     }
 
     private async generateHOTP(secret: string, counter: ArrayBuffer): Promise<string> {
         try {
-            const decodedSecret = atob(secret);
-            const secretBytes = new TextEncoder().encode(decodedSecret);
+            const secretBytes = decodeBase32(secret);
             const key = await crypto.subtle.importKey(
                 "raw",
                 secretBytes,
@@ -216,6 +403,7 @@ const AddPasswordModal = ({ manager, onClose, ...props }: Modal.ModalProps & {
     const [username, setUsername] = React.useState("");
     const [password, setPassword] = React.useState("");
     const [twoFactorSecret, setTwoFactorSecret] = React.useState("");
+    const [saving, setSaving] = React.useState(false);
 
     return (
         <Modal.ModalRoot {...props}>
@@ -252,7 +440,7 @@ const AddPasswordModal = ({ manager, onClose, ...props }: Modal.ModalProps & {
                 <div className="password-modal-section">
                     <Text variant="heading-sm/medium" style={{ marginBottom: "8px" }}>Two-Factor Authentication (Optional)</Text>
                     <TextInput
-                        placeholder="2FA Secret Key"
+                        placeholder="2FA Secret Key (Base32)"
                         value={twoFactorSecret}
                         onChange={e => setTwoFactorSecret(e)}
                     />
@@ -262,16 +450,21 @@ const AddPasswordModal = ({ manager, onClose, ...props }: Modal.ModalProps & {
                 <Flex justify={Flex.Justify.END as any} gap={10} {...({} as any)}>
                     <Button
                         color={Button.Colors.BRAND}
-                        disabled={!title || !username || !password}
-                        onClick={() => {
-                            manager.addPassword({
-                                title,
-                                username,
-                                password,
-                                twoFactorSecret: twoFactorSecret || undefined,
-                                twoFactorType: twoFactorSecret ? "2fa_totp" : undefined
-                            });
-                            onClose();
+                        disabled={!title || !username || !password || saving}
+                        onClick={async () => {
+                            setSaving(true);
+                            try {
+                                await manager.addPassword({
+                                    title,
+                                    username,
+                                    password,
+                                    twoFactorSecret: twoFactorSecret || undefined,
+                                    twoFactorType: twoFactorSecret ? "2fa_totp" : undefined
+                                });
+                                onClose();
+                            } finally {
+                                setSaving(false);
+                            }
                         }}
                     >
                         Save
@@ -518,22 +711,30 @@ const PasswordEntryComponent = ({ entry, manager, onDelete }: {
     onDelete: () => void;
 }) => {
     const [totpCode, setTotpCode] = React.useState<string>("");
+    const [totpRemaining, setTotpRemaining] = React.useState<number>(() => 30 - (Math.floor(Date.now() / 1000) % 30));
 
     React.useEffect(() => {
         if (entry.twoFactorSecret && entry.twoFactorType === "2fa_totp") {
             let cancelled = false;
+            let lastStep = -1;
             const updateCode = async () => {
-                const code = await manager.generateTOTPCode(entry.twoFactorSecret!);
+                const now = Date.now();
+                setTotpRemaining(30 - (Math.floor(now / 1000) % 30));
+                const step = Math.floor(now / 30000);
+                if (step === lastStep) return;
+                lastStep = step;
+                const code = await manager.generateTOTPCode(entry.twoFactorSecret!, step);
                 if (cancelled) return;
                 setTotpCode(code);
             };
-            updateCode();
-            const interval = setInterval(updateCode, 1000);
+            void updateCode();
+            const interval = setInterval(() => void updateCode(), 1000);
             return () => { cancelled = true; clearInterval(interval); };
         }
     }, [entry.twoFactorSecret, entry.twoFactorType, manager]);
 
     const copyToClipboard = async (text: string) => {
+        if (!manager.isUnlocked) return;
         try {
             await navigator.clipboard.writeText(text);
         } catch {
@@ -579,7 +780,7 @@ const PasswordEntryComponent = ({ entry, manager, onDelete }: {
                         size={Button.Sizes.SMALL}
                         onClick={() => copyToClipboard(totpCode)}
                     >
-                        2FA: {totpCode}
+                        2FA: {totpCode} ({totpRemaining}s)
                     </Button>
                 )}
                 <Button
@@ -606,20 +807,21 @@ const PasswordEntryComponent = ({ entry, manager, onDelete }: {
 
 class PasswordManagerUI {
     private manager: PasswordManager;
-    private hasMasterPassword: boolean;
     private forceUpdate: () => void;
 
     constructor(manager: PasswordManager) {
         this.manager = manager;
-        this.hasMasterPassword = Boolean(manager.masterHash);
         this.forceUpdate = () => { };
     }
 
     render = () => {
         const [, setUpdateKey] = React.useState({});
+        const [unlockPassword, setUnlockPassword] = React.useState("");
+        const [unlockError, setUnlockError] = React.useState("");
+        const [unlocking, setUnlocking] = React.useState(false);
         this.forceUpdate = () => setUpdateKey({});
 
-        if (!this.hasMasterPassword) {
+        if (!this.manager.hasMasterPassword) {
             return (
                 <div className="password-manager-container">
                     <Flex direction={Flex.Direction.VERTICAL as any} gap={10} {...({} as any)}>
@@ -632,7 +834,6 @@ class PasswordManagerUI {
                                         {...props}
                                         manager={this.manager}
                                         onSuccess={() => {
-                                            this.hasMasterPassword = Boolean(this.manager.masterHash);
                                             this.forceUpdate();
                                         }}
                                     />
@@ -646,26 +847,82 @@ class PasswordManagerUI {
             );
         }
 
+        if (!this.manager.isUnlocked) {
+            const handleUnlock = async () => {
+                if (!unlockPassword || unlocking) return;
+                setUnlocking(true);
+                setUnlockError("");
+                try {
+                    const ok = await this.manager.unlock(unlockPassword);
+                    if (ok) {
+                        setUnlockPassword("");
+                        this.forceUpdate();
+                    } else {
+                        setUnlockError("Incorrect master password");
+                    }
+                } finally {
+                    setUnlocking(false);
+                }
+            };
+
+            return (
+                <div className="password-manager-container">
+                    <Flex direction={Flex.Direction.VERTICAL as any} gap={10} {...({} as any)}>
+                        <Text variant="heading-lg/semibold">Password Manager Locked</Text>
+                        <Text>Enter your master password to unlock your saved passwords.</Text>
+                        <TextInput
+                            placeholder="Master Password"
+                            value={unlockPassword}
+                            onChange={e => setUnlockPassword(e)}
+                            onKeyDown={e => {
+                                if (e.key === "Enter") void handleUnlock();
+                            }}
+                            type="password"
+                        />
+                        {unlockError && <Text color="danger">{unlockError}</Text>}
+                        <Button
+                            color={Button.Colors.BRAND}
+                            disabled={!unlockPassword || unlocking}
+                            onClick={handleUnlock}
+                        >
+                            {unlocking ? "Unlocking..." : "Unlock"}
+                        </Button>
+                    </Flex>
+                </div>
+            );
+        }
+
         return (
             <div className="password-manager-container">
                 <Flex {...({ justify: Flex.Justify.BETWEEN as any, align: Flex.Align.CENTER as any } as any)}>
                     <Text variant="heading-lg/semibold">Password Manager</Text>
-                    <Button
-                        onClick={() => {
-                            Modal.openModal((props: any) => (
-                                <AddPasswordModal
-                                    {...props}
-                                    manager={this.manager}
-                                    onClose={() => {
-                                        props.onClose();
-                                        this.forceUpdate();
-                                    }}
-                                />
-                            ) as any);
-                        }}
-                    >
-                        Add Password
-                    </Button>
+                    <Flex gap={8} {...({} as any)}>
+                        <Button
+                            onClick={() => {
+                                Modal.openModal((props: any) => (
+                                    <AddPasswordModal
+                                        {...props}
+                                        manager={this.manager}
+                                        onClose={() => {
+                                            props.onClose();
+                                            this.forceUpdate();
+                                        }}
+                                    />
+                                ) as any);
+                            }}
+                        >
+                            Add Password
+                        </Button>
+                        <Button
+                            color={Button.Colors.PRIMARY}
+                            onClick={() => {
+                                this.manager.lock();
+                                this.forceUpdate();
+                            }}
+                        >
+                            Lock
+                        </Button>
+                    </Flex>
                 </Flex>
                 {Object.values(this.manager.passwords).map(entry => (
                     <PasswordEntryComponent
@@ -686,31 +943,44 @@ export default definePlugin({
     description: "Securely store and manage your passwords",
     tags: ["Privacy", "Utility"],
     authors: [TestcordDevs.x2b],
+    managedStyle,
 
+    stopped: false,
     passwordManager: null as PasswordManager | null,
     ui: null as PasswordManagerUI | null,
 
     async start() {
-        this.passwordManager = new PasswordManager();
-        await this.passwordManager.init();
-        this.ui = new PasswordManagerUI(this.passwordManager);
+        this.stopped = false;
+        const manager = new PasswordManager();
+        this.passwordManager = manager;
+        await manager.init();
+        if (this.stopped || !(this as any).started || this.passwordManager !== manager) {
+            manager.lock();
+            return;
+        }
+        this.ui = new PasswordManagerUI(manager);
 
-        const settingsPlugin = Vencord.Plugins.plugins.Settings as any;
-        if (settingsPlugin && settingsPlugin.customEntries) {
-            settingsPlugin.customEntries.push({
+        const { customEntries } = SettingsPlugin;
+        if (customEntries) {
+            const customEntry = {
                 key: "passwordManager",
                 title: "Password Manager",
-                Component: () => this.ui!.render(),
+                Component: () => this.ui?.render() ?? null,
                 Icon: LockIcon
-            });
+            };
+            const existingIndex = customEntries.findIndex(entry => entry.key === "passwordManager");
+            if (existingIndex !== -1) customEntries[existingIndex] = customEntry;
+            else customEntries.push(customEntry);
         }
     },
 
     stop() {
+        this.stopped = true;
         const { customEntries } = SettingsPlugin;
         const entry = customEntries.findIndex(entry => entry.key === "passwordManager");
         if (entry !== -1) customEntries.splice(entry, 1);
 
+        this.passwordManager?.lock();
         this.passwordManager = null;
         this.ui = null;
     }

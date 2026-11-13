@@ -20,11 +20,12 @@ import {
 } from "./components/GoLiveSettingsModal";
 import { ViewerControls } from "./components/ViewerControls";
 import { streamContextPatch, userContextPatch } from "./contextMenus";
-import { requestLocalPreview, setLocalPreviewChangeListener } from "./customPreviewImage";
+import { cleanupLocalPreview, requestLocalPreview, setLocalPreviewChangeListener } from "./customPreviewImage";
 import {
     installMicrophoneInterceptor,
     prepareMicrophoneConstraints,
     releaseMicrophoneStream,
+    setMicrophoneRuntimeActive,
     uninstallMicrophoneInterceptor,
     wrapMicrophoneStream
 } from "./microphone";
@@ -63,6 +64,8 @@ const streamEnhancer = definePlugin({
     },
     patches: streamEnhancerPatches,
     start() {
+        (globalThis as Record<string, unknown>).__vcStreamEnhancerFitDebug = streamState.debugStreamFitChain;
+        setMicrophoneRuntimeActive(true);
         installMicrophoneInterceptor();
         installOutgoingVideoFilterInterceptor();
         setLocalPreviewChangeListener(refreshCustomPreview);
@@ -75,9 +78,12 @@ const streamEnhancer = definePlugin({
         streamState.startAutoWatch();
     },
     stop() {
+        delete (globalThis as Record<string, unknown>).__vcStreamEnhancerFitDebug;
+        delete (globalThis as Record<string, unknown>).vcShowParticipants;
         uninstallOutgoingVideoFilterInterceptor();
         uninstallMicrophoneInterceptor();
         stopCustomPreviewLoader();
+        cleanupLocalPreview();
         stopPreviewSender();
         streamState.stopStreamEnhancerState();
     },
@@ -136,6 +142,3 @@ const streamEnhancer = definePlugin({
 });
 
 export default streamEnhancer;
-
-// Exposed for debugging from the Discord console: __vcStreamEnhancerFitDebug()
-(globalThis as Record<string, unknown>).__vcStreamEnhancerFitDebug = streamState.debugStreamFitChain;

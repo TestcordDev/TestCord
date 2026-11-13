@@ -274,7 +274,6 @@ async function fetchAllGoogleFonts(): Promise<GoogleFontMetadata[]> {
 }
 
 export function loadGoogleFont(fontFamily: string) {
-    currentFont = fontFamily;
     if (loadedFontFamilies.has(fontFamily)) return Promise.resolve();
 
     const loading = loadingFontFamilies.get(fontFamily);
@@ -309,6 +308,7 @@ export function FontSelector({ onSelect }: { onSelect: (font: GoogleFontMetadata
     const [selectedFont, setSelectedFont] = React.useState<string | null>(currentFont !== "Arial" ? currentFont : null);
 
     React.useEffect(() => {
+        void loadGoogleFont(currentFont);
         if (cachedFonts) return;
 
         void fetchAllGoogleFonts().then(fetchedFonts => {
@@ -346,14 +346,11 @@ export function FontSelector({ onSelect }: { onSelect: (font: GoogleFontMetadata
             select={handleSelect}
             isSelected={value => value === selectedFont}
             serialize={value => String(value)}
-            renderOptionLabel={(option: SelectOption) => {
-                loadGoogleFont(option.value);
-                return (
-                    <span style={{ fontFamily: `"${option.value}", sans-serif` }}>
-                        {option.label}
-                    </span>
-                );
-            }}
+            renderOptionLabel={(option: SelectOption) => (
+                <span style={{ fontFamily: `"${option.value}", sans-serif` }}>
+                    {option.label}
+                </span>
+            )}
         />
     );
 }
@@ -411,12 +408,6 @@ export default definePlugin({
             }
         }
     ],
-
-    start() {
-        void fetchAllGoogleFonts().catch(() => {});
-    },
-
-    stop() {},
 
     renderCaptionButton(instance: GifPickerItemInstance) {
         const props = instance?.props;

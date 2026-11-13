@@ -6,10 +6,13 @@
 
 import { Button } from "@components/Button";
 import { Divider } from "@components/Divider";
+import { FormSwitch } from "@components/FormSwitch";
 import { HeadingPrimary, HeadingSecondary } from "@components/Heading";
 import { Margins } from "@utils/margins";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalProps, ModalRoot } from "@utils/modal";
 import { RestAPI, SearchableSelect, useEffect, useMemo, useRef, useState } from "@webpack/common";
+
+import { settings } from "..";
 
 const DEFAULT_MESSAGES = [
     "t'as pute d'yemma",
@@ -61,35 +64,53 @@ function makeNonce(): string {
 export function FloodModal({ channel, rootProps, onRunningChange }: Props) {
     const [messages, setMessages] = useState<string[]>(DEFAULT_MESSAGES);
     const [fileName, setFileName] = useState<string | null>(null);
-    const [delayMs, setDelayMs] = useState("500");
-    const [shuffle, setShuffle] = useState(true);
+    const [delayMs, setDelayMs] = useState(() => String(settings.store.defaultDelay ?? 500));
+    const [shuffle, setShuffle] = useState(() => Boolean(settings.store.defaultShuffle ?? true));
     const [running, setRunning] = useState(false);
     const [status, setStatus] = useState("");
 
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const indexRef = useRef(0);
+    const sentCountRef = useRef(0);
     const runningRef = useRef(false);
+    const runIdRef = useRef(0);
+    const delayMsRef = useRef(delayMs);
+    const shuffleRef = useRef(shuffle);
+    const messagesRef = useRef(messages);
 
-    const delayOptions = useMemo(() => DELAY_OPTIONS, []);
+    delayMsRef.current = delayMs;
+    shuffleRef.current = shuffle;
+    messagesRef.current = messages;
+
+    const delayOptions = useMemo(() => {
+        const initial = String(settings.store.defaultDelay ?? 500);
+        if (DELAY_OPTIONS.some(o => o.value === initial)) return DELAY_OPTIONS;
+        return [{ label: `${initial}ms`, value: initial }, ...DELAY_OPTIONS];
+    }, []);
 
     useEffect(() => { onRunningChange(running); }, [running]);
     useEffect(() => {
         return () => {
+            runIdRef.current++;
             runningRef.current = false;
+            onRunningChange(false);
             if (timerRef.current) clearTimeout(timerRef.current);
         };
     }, []);
 
     function startFlood() {
-        if (runningRef.current || messages.length === 0) return;
+        if (runningRef.current || messagesRef.current.length === 0) return;
+        runIdRef.current++;
         runningRef.current = true;
         indexRef.current = 0;
+        sentCountRef.current = 0;
         setRunning(true);
         setStatus("En cours...");
         scheduleNext();
     }
 
     function stopFlood() {
+        runIdRef.current++;
         runningRef.current = false;
         if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
         setRunning(false);
@@ -97,29 +118,54 @@ export function FloodModal({ channel, rootProps, onRunningChange }: Props) {
     }
 
     function scheduleNext(extraDelay = 0) {
-        const ms = Number(delayMs);
+        const ms = Number(delayMsRef.current);
         const delay = Math.max(0, (ms > 0 ? ms : 50) + extraDelay);
-        timerRef.current = setTimeout(tick, delay);
+        const runId = runIdRef.current;
+        timerRef.current = setTimeout(() => tick(runId), delay);
     }
 
-    async function tick() {
-        if (!runningRef.current || messages.length === 0) { stopFlood(); return; }
-        const idx = shuffle
-            ? Math.floor(Math.random() * messages.length)
-            : indexRef.current % messages.length;
-        indexRef.current++;
+    async function tick(runId: number) {
+        const currentMessages = messagesRef.current;
+        if (runId !== runIdRef.current) return;
+        if (!runningRef.current || currentMessages.length === 0) { stopFlood(); return; }
+        const idx = shuffleRef.current
+            ? Math.floor(Math.random() * currentMessages.length)
+            : indexRef.current % currentMessages.length;
         try {
             const response = await RestAPI.post({
                 url: `/channels/${channel.id}/messages`,
-                body: { content: messages[idx], nonce: makeNonce(), tts: false }
+                body: { content: currentMessages[idx], nonce: makeNonce(), tts: false }
             });
-            if (response.status === 429) {
-                setStatus("Rate limited — waiting...");
-                if (runningRef.current) scheduleNext(1000);
+            if (runId !== runIdRef.current) return;
+            if (response?.status === 429) {
+                const waitMs = (Number((response.body as any)?.retry_after) || 1) * 1000;
+                setStatus(`Rate limited — waiting ${(waitMs / 1000).toFixed(1)}s...`);
+                if (runningRef.current) scheduleNext(waitMs);
                 return;
             }
-            setStatus(`Sent: ${++indexRef.current - 1}`);
-        } catch { setStatus("Network error..."); }
+            indexRef.current += 1;
+            sentCountRef.current += 1;
+            setStatus(`Sent: ${sentCountRef.current}`);
+        } catch (err: any) {
+            if (runId !== runIdRef.current) return;
+            const errStatus = err?.status ?? err?.httpStatus;
+            if (errStatus === 429) {
+                const waitMs = (Number(err?.body?.retry_after) || 1) * 1000;
+                setStatus(`Rate limited — waiting ${(waitMs / 1000).toFixed(1)}s...`);
+                if (runningRef.current) scheduleNext(waitMs);
+                return;
+            }
+            if (errStatus === 401 || errStatus === 403 || errStatus === 404) {
+                runningRef.current = false;
+                if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+                setRunning(false);
+                setStatus(`Stopped (HTTP ${errStatus})`);
+                return;
+            }
+            setStatus("Network error...");
+            if (runningRef.current) scheduleNext(1000);
+            return;
+        }
         if (runningRef.current) scheduleNext();
     }
 
@@ -179,6 +225,17 @@ export function FloodModal({ channel, rootProps, onRunningChange }: Props) {
                         maxVisibleItems={8}
                         closeOnSelect={true}
                         onChange={(v: string) => setDelayMs(v)}
+                    />
+                </div>
+
+                {/* Shuffle */}
+                <div className={Margins.bottom16}>
+                    <FormSwitch
+                        title="Shuffle messages"
+                        description="Randomize message order"
+                        value={shuffle}
+                        onChange={setShuffle}
+                        hideBorder
                     />
                 </div>
 

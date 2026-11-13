@@ -28,7 +28,7 @@ import {
 import { defaultRulesTemplate } from "./rulesTemplate";
 
 const Native = IS_DISCORD_DESKTOP
-    ? VencordNative.pluginHelpers.HyprTiles as PluginNative<typeof import("../native")>
+    ? VencordNative.pluginHelpers.HyprTiles as PluginNative<typeof import("../../hyprTiles/native")>
     : null;
 
 const DEFAULT_AUTO_LAYOUTS: AutoLayoutRule[] = [

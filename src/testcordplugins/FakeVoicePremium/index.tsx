@@ -15,8 +15,8 @@ import type { Channel, VoiceState } from "@vencord/discord-types";
 import { findByCodeLazy, findByProps, findStore, findStoreLazy } from "@webpack";
 import { ChannelStore, ContextMenuApi, MediaEngineStore, Menu, PermissionsBits, PermissionStore, React, SelectedChannelStore, useMemo, UserStore, VoiceActions } from "@webpack/common";
 
-import { installFakeVoiceVisual, setFakeVoiceVisual, uninstallFakeVoiceVisual } from "../_fakeVoiceVisual/visualState";
-import { type FakeVoicePreset, PRESET_KEYS, type PresetConfig,PresetIcon } from "./presets";
+import { installFakeVoiceVisual, isRealSelfMute, setFakeVoiceVisual, uninstallFakeVoiceVisual } from "../_fakeVoiceVisual/visualState";
+import { type FakeVoicePreset, PRESET_KEYS, type PresetConfig, PresetIcon } from "./presets";
 import { settings } from "./settings";
 
 const CONTEXT_MENU_KEYS = ["fakeMute", "fakeDeafen", "fakeStream", "fakeGame", "fakeCam", "cutMicTransmission"] as const;
@@ -107,7 +107,7 @@ function syncFakeVoiceState() {
     if (!channel) return;
 
     try {
-        wsModule.getSocket().voiceStateUpdate({
+        wsModule.getSocket()?.voiceStateUpdate?.({
             guildId: channel.guild_id ?? null,
             channelId: channel.id,
             selfMute: MediaEngineStore.isSelfMute(),
@@ -161,7 +161,7 @@ function hasFakeActivity(channelId: string) {
 
 function hasFakeStream() {
     const connectionStore = getStreamConnectionStore();
-    return connectionStore?.getAllActiveStreamKeys?.().length > 0;
+    return (connectionStore?.getAllActiveStreamKeys?.()?.length ?? 0) > 0;
 }
 
 function leaveActivity(channelId?: string) {
@@ -186,27 +186,27 @@ function leaveActivity(channelId?: string) {
 }
 
 function syncMicCutoff(enabled: boolean) {
-    const shouldCutMic = enabled && isSpoofed("cutMicTransmission") && getSelectedVoiceChannel();
+    const shouldCutMic = Boolean(enabled && isSpoofed("cutMicTransmission") && getSelectedVoiceChannel());
+    const realMuted = isRealSelfMute();
 
     if (!shouldCutMic) {
         if (!micCutoffApplied) return;
 
-        if (!selfMuteBeforeMicCutoff && MediaEngineStore.isSelfMute()) {
-            VoiceActions.setSelfMute(DEFAULT_VOICE_CONTEXT, false, false);
-        }
-
         micCutoffApplied = false;
+        const shouldUnmute = !selfMuteBeforeMicCutoff && realMuted;
         selfMuteBeforeMicCutoff = false;
+        if (shouldUnmute) VoiceActions.setSelfMute(DEFAULT_VOICE_CONTEXT, false, false);
         return;
     }
 
-    if (micCutoffApplied) return;
-
-    selfMuteBeforeMicCutoff = MediaEngineStore.isSelfMute();
-    if (!selfMuteBeforeMicCutoff) {
-        VoiceActions.setSelfMute(DEFAULT_VOICE_CONTEXT, true, false);
-        micCutoffApplied = true;
+    if (realMuted) {
+        if (!micCutoffApplied) selfMuteBeforeMicCutoff = true;
+        return;
     }
+
+    selfMuteBeforeMicCutoff = false;
+    micCutoffApplied = true;
+    VoiceActions.setSelfMute(DEFAULT_VOICE_CONTEXT, true, false);
 }
 
 function scheduleMicCutoffSync(enabled: boolean, delay = 0) {
@@ -224,6 +224,10 @@ function scheduleMicCutoffSync(enabled: boolean, delay = 0) {
     }, delay);
 }
 
+function handleMicCutoffChange() {
+    scheduleMicCutoffSync(faked);
+}
+
 async function startStream() {
     const ConnectionStore = getStreamConnectionStore();
 
@@ -231,9 +235,10 @@ async function startStream() {
     if (!selected) return;
 
     const channel = ChannelStore.getChannel(selected);
+    if (!channel) return;
 
     if (settings.store.fakeStream) {
-        startStreamAction(channel.guild_id, selected, {
+        startStreamAction(channel.guild_id ?? null, selected, {
             pid: null,
             sourceId: null,
             sourceName: null,
@@ -242,7 +247,7 @@ async function startStream() {
             previewDisabled: true
         });
     } else {
-        for (const streamKey of ConnectionStore.getAllActiveStreamKeys()) {
+        for (const streamKey of ConnectionStore?.getAllActiveStreamKeys?.() ?? []) {
             stopStreamAction(streamKey, { streamKey, appContext: "app" });
             break;
         }
@@ -250,6 +255,7 @@ async function startStream() {
 }
 
 function Icon({ className, enabled }: { className?: string; enabled?: boolean; }) {
+    const maskId = React.useId();
     const lineLength = 640;
 
     // Stable identity across renders so the user-area button doesn't
@@ -262,7 +268,7 @@ function Icon({ className, enabled }: { className?: string; enabled?: boolean; }
 
     return (
         <svg className={className} xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 512 512">
-            <mask id="FakeVoicePremiumLine">
+            <mask id={maskId}>
                 <rect width="100%" height="100%" fill="#ffffff" />
                 <line
                     className="blackLine"
@@ -278,7 +284,7 @@ function Icon({ className, enabled }: { className?: string; enabled?: boolean; }
             </mask>
 
             <path
-                mask="url(#FakeVoicePremiumLine)"
+                mask={`url(#${maskId})`}
                 fill={!enabled ? "var(--status-danger)" : "currentColor"}
                 d="M256 48C141.1 48 48 141.1 48 256v40c0 13.3-10.7 24-24 24s-24-10.7-24-24V256C0 114.6 114.6 0 256 0S512 114.6 512 256V400.1c0 48.6-39.4 88-88.1 88L313.6 488c-8.3 14.3-23.8 24-41.6 24H240c-26.5 0-48-21.5-48-48s21.5-48 48-48h32c17.8 0 33.3 9.7 41.6 24l110.4.1c22.1 0 40-17.9 40-40V256c0-114.9-93.1-208-208-208zM144 208h16c17.7 0 32 14.3 32 32V352c0 17.7-14.3 32-32 32H144c-35.3 0-64-28.7-64-64V272c0-35.3 28.7-64 64-64zm224 0c35.3 0 64 28.7 64 64v48c0 35.3-28.7 64-64 64H352c-17.7 0-32-14.3-32-32V240c0-17.7 14.3-32 32-32h16z"
             />
@@ -327,17 +333,23 @@ function setFakeVoiceEnabled(enabled: boolean) {
 
     if (!enabled && isSpoofed("fakeStream")) {
         const ConnectionStore = getStreamConnectionStore();
-        for (const streamKey of ConnectionStore.getAllActiveStreamKeys()) {
+        for (const streamKey of ConnectionStore?.getAllActiveStreamKeys?.() ?? []) {
             stopStreamAction(streamKey, { streamKey, appContext: "app" });
             break;
         }
+    }
+
+    if (!enabled) {
+        scheduleMicCutoffSync(false, 0);
     }
 
     if (isSpoofed("fakeMute") || isSpoofed("fakeDeafen") || isSpoofed("fakeCam")) {
         syncFakeVoiceState();
     }
 
-    scheduleMicCutoffSync(enabled, enabled ? 450 : 0);
+    if (enabled) {
+        scheduleMicCutoffSync(true, 450);
+    }
 }
 
 // --- Folded-in feature: ensure fake voice is active, then re-broadcast state ---
@@ -521,11 +533,14 @@ function renderFakeVoiceMenuItems(includeEnabledToggle = false, enabled = faked,
 
 function FakeVoiceOptionToggleButton({ iconForeground, hideTooltips, nameplate }: UserAreaRenderProps) {
     const [, forceUpdate] = React.useReducer(x => x + 1, 0);
+    const { userAreaButton } = settings.use(["userAreaButton"]);
 
     // Re-render so the button reflects `faked` after it changes via any control
     // (keybind, context menu, slash command). Event-driven: subscribe to the
     // single mutation point (setFakeVoiceEnabled) instead of polling.
     React.useEffect(() => { return subscribeLiveState(forceUpdate); }, []);
+
+    if (!userAreaButton) return null;
 
     return (
         <UserAreaButton
@@ -741,23 +756,29 @@ export default definePlugin({
     ],
     flux: {
         async VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
-            const myId = UserStore.getCurrentUser().id;
+            const myId = UserStore.getCurrentUser()?.id;
+            if (!myId) {
+                scheduleMicCutoffSync(false);
+                return;
+            }
+            const myVoiceState = voiceStates?.find(state => state.userId === myId);
+            scheduleMicCutoffSync(faked && myVoiceState?.channelId !== null);
+
             const selected = SelectedChannelStore.getVoiceChannelId();
             if (!selected) return;
             const channel = ChannelStore.getChannel(selected);
-            const myVoiceState = voiceStates.find(state => state.userId === myId && state.channelId === selected);
+            if (!channel) return;
+            const inSelectedChannel = myVoiceState?.channelId === selected;
 
-            scheduleMicCutoffSync(faked);
-
-            if (isSpoofed("fakeGame") && faked && myVoiceState && canUseFakeActivity(channel) && !hasFakeActivity(selected)) {
+            if (isSpoofed("fakeGame") && faked && inSelectedChannel && canUseFakeActivity(channel) && !hasFakeActivity(selected)) {
                 void startActivity(selected);
             }
 
-            if (isSpoofed("fakeStream") && faked && myVoiceState && PermissionStore.can(STREAM, channel)) {
+            if (isSpoofed("fakeStream") && faked && inSelectedChannel && PermissionStore.can(STREAM, channel)) {
                 fakeStreamActive = true;
 
                 if (!hasFakeStream()) {
-                    startStreamAction(channel.guild_id, selected, {
+                    startStreamAction(channel.guild_id ?? null, selected, {
                         pid: null,
                         sourceId: null,
                         sourceName: null,
@@ -812,13 +833,18 @@ export default definePlugin({
         for (const key of PRESET_KEYS) {
             SettingsStore.addChangeListener(`plugins.${settings.pluginName}.${key}`, clearCustomConfig);
         }
+        SettingsStore.addChangeListener(`plugins.${settings.pluginName}.cutMicTransmission`, handleMicCutoffChange);
+        MediaEngineStore.addChangeListener(handleMicCutoffChange);
         document.addEventListener("keydown", handleKeydown);
         installFakeVoiceVisual();
+        syncFakeVisual();
     },
     stop() {
         for (const key of PRESET_KEYS) {
             SettingsStore.removeChangeListener(`plugins.${settings.pluginName}.${key}`, clearCustomConfig);
         }
+        SettingsStore.removeChangeListener(`plugins.${settings.pluginName}.cutMicTransmission`, handleMicCutoffChange);
+        MediaEngineStore.removeChangeListener(handleMicCutoffChange);
         document.removeEventListener("keydown", handleKeydown);
         customConfig = null;
         setFakeVoiceEnabled(false);

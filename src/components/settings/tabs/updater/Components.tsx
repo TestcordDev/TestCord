@@ -61,26 +61,62 @@ export function Changes({ updates, repo, repoPending }: CommonProps & { updates:
     );
 }
 
+function confirmDiscardLocalChanges() {
+    return new Promise<boolean>(resolve => {
+        let settled = false;
+        const finish = (val: boolean) => {
+            if (settled) return;
+            settled = true;
+            resolve(val);
+        };
+        openModal(modalProps => (
+            <ConfirmModal
+                {...modalProps}
+                title="Discard local changes?"
+                subtitle="This resets your local Testcord files to the selected remote branch and removes untracked files before updating."
+                confirmText="Discard and Update"
+                cancelText="Cancel"
+                variant="primary"
+                onConfirm={() => finish(true)}
+                onCancel={() => finish(false)}
+            />
+        ), {
+            onCloseCallback: () => finish(false)
+        });
+    });
+}
+
+function promptRestartAfterUpdate() {
+    return new Promise<void>(resolve => {
+        let settled = false;
+        const finish = () => {
+            if (settled) return;
+            settled = true;
+            resolve();
+        };
+        openModal(modalProps => (
+            <ConfirmModal
+                {...modalProps}
+                title="Update Success!"
+                subtitle="Successfully updated. Restart now to apply the changes?"
+                confirmText="Restart"
+                cancelText="Not now!"
+                variant="primary"
+                onConfirm={() => {
+                    relaunch();
+                    finish();
+                }}
+                onCancel={finish}
+            />
+        ), {
+            onCloseCallback: finish
+        });
+    });
+}
+
 export function Newer(props: CommonProps) {
     const [isUpdating, setIsUpdating] = useState(false);
     const [isChecking, setIsChecking] = useState(false);
-
-    function confirmDiscardLocalChanges() {
-        return new Promise<boolean>(resolve => {
-            openModal(modalProps => (
-                <ConfirmModal
-                    {...modalProps}
-                    title="Discard local changes?"
-                    subtitle="This resets your local Testcord files to the selected remote branch and removes untracked files before updating."
-                    confirmText="Discard and Update"
-                    cancelText="Cancel"
-                    variant="primary"
-                    onConfirm={() => resolve(true)}
-                    onCancel={() => resolve(false)}
-                />
-            ));
-        });
-    }
 
     return (
         <>
@@ -107,23 +143,7 @@ export function Newer(props: CommonProps) {
                         if (!await confirmDiscardLocalChanges()) return;
 
                         if (await forceUpdate()) {
-                            await new Promise<void>(r => {
-                                openModal(modalProps => (
-                                    <ConfirmModal
-                                        {...modalProps}
-                                        title="Update Success!"
-                                        subtitle="Successfully updated. Restart now to apply the changes?"
-                                        confirmText="Restart"
-                                        cancelText="Not now!"
-                                        variant="primary"
-                                        onConfirm={() => {
-                                            relaunch();
-                                            r();
-                                        }}
-                                        onCancel={r}
-                                    />
-                                ));
-                            });
+                            await promptRestartAfterUpdate();
                         }
                     })}
                 >
@@ -160,23 +180,6 @@ export function Updatable(props: CommonProps) {
             setShowDiscardLocalChanges(true);
     }
 
-    function confirmDiscardLocalChanges() {
-        return new Promise<boolean>(resolve => {
-            openModal(modalProps => (
-                <ConfirmModal
-                    {...modalProps}
-                    title="Discard local changes?"
-                    subtitle="This resets your local Testcord files to the selected remote branch and removes untracked files before updating."
-                    confirmText="Discard and Update"
-                    cancelText="Cancel"
-                    variant="primary"
-                    onConfirm={() => resolve(true)}
-                    onCancel={() => resolve(false)}
-                />
-            ));
-        });
-    }
-
     return (
         <>
             <Flex className={Margins.bottom8} gap="8px">
@@ -193,7 +196,7 @@ export function Updatable(props: CommonProps) {
                             setShowDiscardLocalChanges(false);
                             setUpdates([]);
 
-showToast(
+                            showToast(
                                 hasDiverged() ? "Local copy has diverged from remote!" : "No updates found!",
                                 "message",
                                 { position: ToastPosition.BOTTOM }
@@ -216,23 +219,7 @@ showToast(
                                 setDiverged(false);
                                 setUpdates([]);
 
-                                await new Promise<void>(r => {
-                                    openModal(modalProps => (
-                                        <ConfirmModal
-                                            {...modalProps}
-                                            title="Update Success!"
-                                            subtitle="Successfully updated. Restart now to apply the changes?"
-                                            confirmText="Restart"
-                                            cancelText="Not now!"
-                                            variant="primary"
-                                            onConfirm={() => {
-                                                relaunch();
-                                                r();
-                                            }}
-                                            onCancel={r}
-                                        />
-                                    ));
-                                });
+                                await promptRestartAfterUpdate();
                                 return;
                             }
 
@@ -260,24 +247,7 @@ showToast(
                                 setDiverged(false);
                                 setUpdates([]);
 
-                                await new Promise<void>(r => {
-                                    openModal(modalProps => (
-                                        <ConfirmModal
-                                            {...modalProps}
-                                            title="Update Success!"
-                                            subtitle="Successfully updated. Restart now to apply the changes?"
-                                            confirmText="Restart"
-                                            cancelText="Not now!"
-                                            variant="primary"
-                                            onConfirm={() => {
-                                                relaunch();
-                                                r();
-                                            }}
-                                            onCancel={r}
-                                        />
-                                    ));
-
-                                });
+                                await promptRestartAfterUpdate();
                             }
                         })}
                     >

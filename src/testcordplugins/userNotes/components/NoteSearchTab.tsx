@@ -6,6 +6,7 @@
 
 import { createStore, del, entries, set } from "@api/DataStore";
 import { copyWithToast, openUserProfile } from "@utils/discord";
+import { sleep } from "@utils/misc";
 import { findByPropsLazy } from "@webpack";
 import {
     Avatar, Button, React, RelationshipStore, RestAPI, TextInput, Toasts, useCallback, useEffect, useMemo, useRef, UserProfileStore, UserStore, UserUtils,
@@ -167,12 +168,13 @@ export function NoteSearchTab() {
 
     // Populate missing profile cache
     useEffect(() => {
-        let isMounted = true;
+        let cancelled = false;
         const fetchProfiles = async () => {
             const newCache = new Map(userCache);
             let updated = false;
 
             for (const userId of notes.keys()) {
+                if (cancelled) break;
                 if (newCache.has(userId)) continue;
 
                 const storeUser = UserStore.getUser(userId);
@@ -185,6 +187,7 @@ export function NoteSearchTab() {
                 } else {
                     try {
                         const fetched = await UserUtils.getUser(userId);
+                        if (cancelled) break;
                         if (fetched) {
                             newCache.set(userId, {
                                 username: fetched.username,
@@ -192,21 +195,29 @@ export function NoteSearchTab() {
                             });
                             updated = true;
                         }
-                    } catch {}
+                    } catch (err: any) {
+                        const retryAfter = err?.body?.retry_after;
+                        if (typeof retryAfter === "number" && retryAfter > 0 && !cancelled) {
+                            await sleep(retryAfter * 1000 + 50);
+                        }
+                    }
+                    if (!cancelled) {
+                        await sleep(150);
+                    }
                 }
             }
 
-            if (isMounted && updated) {
+            if (!cancelled && updated) {
                 setUserCache(newCache);
             }
         };
 
         if (notes.size > 0) {
-            fetchProfiles();
+            void fetchProfiles();
         }
 
         return () => {
-            isMounted = false;
+            cancelled = true;
         };
     }, [notes]);
 

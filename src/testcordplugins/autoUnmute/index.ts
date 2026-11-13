@@ -5,8 +5,8 @@
  */
 
 import { TestcordDevs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
-import { findByPropsLazy, findStoreLazy } from "@webpack";
 import {
     ChannelStore,
     Constants,
@@ -14,11 +14,10 @@ import {
     PermissionStore,
     RestAPI,
     UserStore,
+    VoiceStateStore,
 } from "@webpack/common";
 
-// Retrieval of necessary stores and actions
-const VoiceStateStore = findStoreLazy("VoiceStateStore");
-const VoiceActions = findByPropsLazy("toggleSelfMute");
+const logger = new Logger("AutoUnmute");
 
 interface VoiceState {
     userId: string;
@@ -36,52 +35,105 @@ interface VoiceState {
     requestToSpeakTimestamp: string | null;
 }
 
-// Function to unmute a user via Discord API
-async function unmuteUserViaAPI(
-    userId: string,
-    guildId: string
-): Promise<void> {
-    try {
-        console.log(
-            `[AutoUnmute] Attempting to unmute via API for user ${userId} in server ${guildId}`
-        );
-
-        await RestAPI.patch({
-            url: Constants.Endpoints.GUILD_MEMBER(guildId, userId),
-            body: {
-                mute: false,
-            },
-        });
-
-        console.log(`[AutoUnmute] Unmute via API successful for user ${userId}`);
-    } catch (error) {
-        console.error("[AutoUnmute] Error during unmute via API:", error);
-        throw error;
-    }
+interface GuildUnmuteState {
+    inFlight: boolean;
+    cooldownUntil: number;
+    failures: number;
+    timer: ReturnType<typeof setTimeout> | null;
+    pendingBody: { mute?: false; deaf?: false; };
 }
 
-// Function to undeafen a user via Discord API
-async function undeafenUserViaAPI(
-    userId: string,
-    guildId: string
-): Promise<void> {
-    try {
-        console.log(
-            `[AutoUnmute] Attempting to undeafen via API for user ${userId} in server ${guildId}`
-        );
+const COOLDOWN_MS = 2000;
+const FORBIDDEN_BACKOFF_MS = 60_000;
+const guildStates = new Map<string, GuildUnmuteState>();
 
-        await RestAPI.patch({
-            url: Constants.Endpoints.GUILD_MEMBER(guildId, userId),
-            body: {
-                deaf: false,
-            },
-        });
-
-        console.log(`[AutoUnmute] Undeafen via API successful for user ${userId}`);
-    } catch (error) {
-        console.error("[AutoUnmute] Error during undeafen via API:", error);
-        throw error;
+function getGuildState(guildId: string): GuildUnmuteState {
+    let entry = guildStates.get(guildId);
+    if (!entry) {
+        entry = {
+            inFlight: false,
+            cooldownUntil: 0,
+            failures: 0,
+            timer: null,
+            pendingBody: {},
+        };
+        guildStates.set(guildId, entry);
     }
+    return entry;
+}
+
+function scheduleGuildPatch(guildId: string, body: { mute?: false; deaf?: false; }) {
+    const entry = getGuildState(guildId);
+    if (body.mute === false) entry.pendingBody.mute = false;
+    if (body.deaf === false) entry.pendingBody.deaf = false;
+
+    if (entry.inFlight || entry.timer !== null) return;
+
+    const delay = Math.max(100, entry.cooldownUntil - Date.now());
+    entry.timer = setTimeout(async () => {
+        entry.timer = null;
+
+        const currentUserId = UserStore.getCurrentUser()?.id;
+        if (!currentUserId || entry.inFlight) return;
+        if (Date.now() < entry.cooldownUntil) {
+            if (entry.pendingBody.mute === false || entry.pendingBody.deaf === false) {
+                scheduleGuildPatch(guildId, {});
+            }
+            return;
+        }
+
+        const liveState = VoiceStateStore.getVoiceStateForUser(currentUserId);
+        if (!liveState?.channelId || liveState.guildId !== guildId) {
+            entry.pendingBody = {};
+            return;
+        }
+
+        const patchBody: { mute?: false; deaf?: false; } = {};
+        if (entry.pendingBody.mute === false && liveState.mute && !liveState.selfMute) {
+            patchBody.mute = false;
+        }
+        if (entry.pendingBody.deaf === false && liveState.deaf && !liveState.selfDeaf) {
+            patchBody.deaf = false;
+        }
+        entry.pendingBody = {};
+
+        if (patchBody.mute === undefined && patchBody.deaf === undefined) return;
+
+        entry.inFlight = true;
+        try {
+            await RestAPI.patch({
+                url: Constants.Endpoints.GUILD_MEMBER(guildId, currentUserId),
+                body: patchBody,
+            });
+            entry.failures = 0;
+            entry.cooldownUntil = Date.now() + COOLDOWN_MS;
+        } catch (err: unknown) {
+            entry.failures++;
+            const e = err as { status?: number; httpStatus?: number; body?: { retry_after?: number; }; retry_after?: number; } | null;
+            const status = e?.status ?? e?.httpStatus;
+            if (status === 403 || status === 404) {
+                entry.cooldownUntil = Date.now() + FORBIDDEN_BACKOFF_MS;
+                entry.pendingBody = {};
+            } else {
+                if (status === 429) {
+                    const retrySec = Number(e?.body?.retry_after ?? e?.retry_after);
+                    const retryMs = Number.isFinite(retrySec) && retrySec > 0
+                        ? retrySec * 1000
+                        : Math.min(FORBIDDEN_BACKOFF_MS, 5000 * 2 ** (entry.failures - 1));
+                    entry.cooldownUntil = Date.now() + retryMs;
+                } else {
+                    entry.cooldownUntil = Date.now() + Math.min(FORBIDDEN_BACKOFF_MS, 3000 * 2 ** (entry.failures - 1));
+                }
+                entry.pendingBody = { ...patchBody, ...entry.pendingBody };
+            }
+            logger.warn(`Failed to clear server mute/deaf in guild ${guildId} (status ${status ?? "unknown"})`, err);
+        } finally {
+            entry.inFlight = false;
+            if (entry.pendingBody.mute === false || entry.pendingBody.deaf === false) {
+                scheduleGuildPatch(guildId, {});
+            }
+        }
+    }, delay);
 }
 
 export default definePlugin({
@@ -98,160 +150,39 @@ export default definePlugin({
         TestcordDevs.x2b
     ],
 
-    // Using the flux system to listen to voice events
     flux: {
         VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
-            // Security check for current user
-            const currentUser = UserStore.getCurrentUser();
-            if (!currentUser) {
-                console.warn("[AutoUnmute] Current user not available");
-                return;
-            }
+            const currentUserId = UserStore.getCurrentUser()?.id;
+            if (!currentUserId) return;
 
-            const currentUserId = currentUser.id;
-
-            // Process each voice state change
             for (const state of voiceStates) {
-                const { userId, channelId, guildId, mute, selfMute, deaf, selfDeaf } =
-                    state;
+                const { userId, channelId, guildId, mute, selfMute, deaf, selfDeaf } = state;
+                if (userId !== currentUserId || !channelId || !guildId) continue;
 
-                // Only interested in events for the current user
-                if (userId !== currentUserId) continue;
-
-                // Check if we're in a voice channel
-                if (!channelId || !guildId) continue;
-
-                // Check permissions
                 const channel = ChannelStore.getChannel(channelId);
-                if (!channel) {
-                    console.warn("[AutoUnmute] Channel not found");
-                    continue;
-                }
+                if (!channel) continue;
 
-                // Check if we were muted by the server (not by ourselves)
-                if (mute && !selfMute) {
-                    console.log(
-                        `[AutoUnmute] Server mute detected for user ${currentUserId} in channel ${channelId}`
-                    );
+                const wantUnmute = mute && !selfMute && PermissionStore.can(PermissionsBits.MUTE_MEMBERS, channel);
+                const wantUndeaf = deaf && !selfDeaf && PermissionStore.can(PermissionsBits.DEAFEN_MEMBERS, channel);
+                if (!wantUnmute && !wantUndeaf) continue;
 
-                    // Check if we have MUTE_MEMBERS permission
-                    const hasMutePermission = PermissionStore.can(
-                        PermissionsBits.MUTE_MEMBERS,
-                        channel
-                    );
-
-                    if (hasMutePermission) {
-                        console.log(
-                            "[AutoUnmute] MUTE_MEMBERS permission detected, automatic unmute via API in progress..."
-                        );
-
-                        // Automatically unmute via Discord API
-                        setTimeout(async () => {
-                            try {
-                                // Use Discord API to unmute via server
-                                await unmuteUserViaAPI(currentUserId, guildId);
-                                console.log(
-                                    "[AutoUnmute] Automatic unmute via API completed successfully"
-                                );
-                            } catch (error) {
-                                console.error(
-                                    "[AutoUnmute] Error during automatic unmute via API:",
-                                    error
-                                );
-
-                                // Fallback: try with toggleSelfMute if API fails
-                                try {
-                                    console.log(
-                                        "[AutoUnmute] Attempting fallback with toggleSelfMute..."
-                                    );
-                                    VoiceActions.toggleSelfMute();
-                                    console.log(
-                                        "[AutoUnmute] Automatic unmute via fallback completed successfully"
-                                    );
-                                } catch (fallbackError) {
-                                    console.error(
-                                        "[AutoUnmute] Error during fallback:",
-                                        fallbackError
-                                    );
-                                }
-                            }
-                        }, 100); // Small delay to avoid conflicts
-                    } else {
-                        console.log(
-                            "[AutoUnmute] No MUTE_MEMBERS permission, no automatic unmute"
-                        );
-                    }
-                }
-
-                // Check if we were deafened by the server (not by ourselves)
-                if (deaf && !selfDeaf) {
-                    console.log(
-                        `[AutoUnmute] Server deafen detected for user ${currentUserId} in channel ${channelId}`
-                    );
-
-                    // Check if we have DEAFEN_MEMBERS permission
-                    const hasDeafenPermission = PermissionStore.can(
-                        PermissionsBits.DEAFEN_MEMBERS,
-                        channel
-                    );
-
-                    if (hasDeafenPermission) {
-                        console.log(
-                            "[AutoUnmute] DEAFEN_MEMBERS permission detected, automatic undeafen via API in progress..."
-                        );
-
-                        // Automatically undeafen via Discord API
-                        setTimeout(async () => {
-                            try {
-                                // Use Discord API to undeafen via server
-                                await undeafenUserViaAPI(currentUserId, guildId);
-                                console.log(
-                                    "[AutoUnmute] Automatic undeafen via API completed successfully"
-                                );
-                            } catch (error) {
-                                console.error(
-                                    "[AutoUnmute] Error during automatic undeafen via API:",
-                                    error
-                                );
-
-                                // Fallback: try with toggleSelfDeaf if API fails
-                                try {
-                                    console.log(
-                                        "[AutoUnmute] Attempting fallback with toggleSelfDeaf..."
-                                    );
-                                    VoiceActions.toggleSelfDeaf();
-                                    console.log(
-                                        "[AutoUnmute] Automatic undeafen via fallback completed successfully"
-                                    );
-                                } catch (fallbackError) {
-                                    console.error(
-                                        "[AutoUnmute] Error during fallback:",
-                                        fallbackError
-                                    );
-                                }
-                            }
-                        }, 100); // Small delay to avoid conflicts
-                    } else {
-                        console.log(
-                            "[AutoUnmute] No DEAFEN_MEMBERS permission, no automatic undeafen"
-                        );
-                    }
-                }
+                scheduleGuildPatch(guildId, {
+                    ...(wantUnmute ? { mute: false } : null),
+                    ...(wantUndeaf ? { deaf: false } : null),
+                });
             }
         },
     },
 
     start() {
-        console.log("[AutoUnmute] AutoUnmute plugin initialized");
-
-        // Check that stores are available
-        if (!VoiceStateStore || !VoiceActions || !UserStore || !PermissionStore) {
-            console.error("[AutoUnmute] Error: Discord stores not available");
-            return;
-        }
+        logger.info("AutoUnmute plugin initialized");
     },
 
     stop() {
-        console.log("[AutoUnmute] AutoUnmute plugin stopped");
+        for (const entry of guildStates.values()) {
+            if (entry.timer !== null) clearTimeout(entry.timer);
+        }
+        guildStates.clear();
+        logger.info("AutoUnmute plugin stopped");
     },
 });

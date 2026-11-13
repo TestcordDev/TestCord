@@ -4,9 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { RendererSettings } from "@main/settings";
+import { DATA_DIR } from "@main/utils/constants";
+import { randomBytes } from "crypto";
 import { IpcMainInvokeEvent } from "electron";
-import { existsSync, readFileSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { mkdir, readFile, rename, unlink, writeFile } from "fs/promises";
 import { join } from "path";
 
 interface MirrorEntry {
@@ -17,13 +19,24 @@ interface MirrorEntry {
 
 type MirrorState = Record<string, MirrorEntry>;
 
-const MIRROR_FILE = join(tmpdir(), "testcord-rpc-mirror.json");
+const MIRROR_FILE = join(DATA_DIR, "rpc-mirror.json");
 const KEY_RE = /^[A-Za-z0-9:_-]{1,128}$/;
 const OWNER_RE = /^[A-Za-z0-9]{1,16}$/;
 const MAX_ACTIVITY_BYTES = 16 * 1024;
 const MAX_ENTRIES = 32;
 
 let memoryCache: MirrorState = {};
+let ioQueue: Promise<void> = Promise.resolve();
+
+function isPluginEnabled(): boolean {
+    return RendererSettings.store.plugins?.RpcMirror?.enabled === true;
+}
+
+function enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const next = ioQueue.then(task, task);
+    ioQueue = next.then(() => undefined, () => undefined);
+    return next;
+}
 
 function isEntry(value: unknown): value is MirrorEntry {
     return typeof value === "object" &&
@@ -42,10 +55,9 @@ function isOwner(value: unknown): value is string {
     return typeof value === "string" && OWNER_RE.test(value);
 }
 
-function readState(): MirrorState {
+async function readState(): Promise<MirrorState> {
     try {
-        if (!existsSync(MIRROR_FILE)) return { ...memoryCache };
-        const raw = readFileSync(MIRROR_FILE, "utf-8");
+        const raw = await readFile(MIRROR_FILE, "utf-8");
         if (!raw) return { ...memoryCache };
         const parsed: unknown = JSON.parse(raw);
         if (typeof parsed !== "object" || parsed === null) return { ...memoryCache };
@@ -63,17 +75,24 @@ function readState(): MirrorState {
     }
 }
 
-function writeState(state: MirrorState) {
+async function writeState(state: MirrorState): Promise<void> {
     memoryCache = { ...state };
+    const tmpFile = `${MIRROR_FILE}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
     try {
-        writeFileSync(MIRROR_FILE, JSON.stringify(state), "utf-8");
+        await mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
+        await writeFile(tmpFile, JSON.stringify(state), { encoding: "utf-8", mode: 0o600 });
+        await rename(tmpFile, MIRROR_FILE);
     } catch {
-        // Tmp file may be unavailable. Memory cache still shares across MultiInstance windows.
+        await unlink(tmpFile).catch(() => undefined);
     }
 }
 
-export function pushMirrorActivity(_event: IpcMainInvokeEvent, rawKey: unknown, rawActivityJson: unknown, rawOwner: unknown): { ok: boolean; } {
+export async function pushMirrorActivity(_event: IpcMainInvokeEvent, rawKey: unknown, rawActivityJson: unknown, rawOwner: unknown): Promise<{ ok: boolean; }> {
     if (!isKey(rawKey)) return { ok: false };
+    const enabled = isPluginEnabled();
+    if (!enabled && rawActivityJson !== null) {
+        return { ok: false };
+    }
     if (rawActivityJson !== null && !(typeof rawActivityJson === "string" && rawActivityJson.length <= MAX_ACTIVITY_BYTES)) {
         return { ok: false };
     }
@@ -89,17 +108,21 @@ export function pushMirrorActivity(_event: IpcMainInvokeEvent, rawKey: unknown, 
         if (typeof activity !== "object" || activity === null || Array.isArray(activity)) return { ok: false };
     }
 
-    const state = readState();
-    if (activity === null) {
-        delete state[rawKey];
-    } else {
-        if (!(rawKey in state) && Object.keys(state).length >= MAX_ENTRIES) return { ok: false };
-        state[rawKey] = { activity, updatedAt: Date.now(), owner };
-    }
-    writeState(state);
-    return { ok: true };
+    return enqueue(async () => {
+        const state = await readState();
+        if (activity === null) {
+            if (!(rawKey in state)) return { ok: true };
+            delete state[rawKey];
+        } else {
+            if (!(rawKey in state) && Object.keys(state).length >= MAX_ENTRIES) return { ok: false };
+            state[rawKey] = { activity, updatedAt: Date.now(), owner };
+        }
+        await writeState(state);
+        return { ok: true };
+    });
 }
 
-export function pullMirrorActivities(_event: IpcMainInvokeEvent): { entries: MirrorState; } {
-    return { entries: readState() };
+export async function pullMirrorActivities(_event: IpcMainInvokeEvent): Promise<{ entries: MirrorState; }> {
+    if (!isPluginEnabled()) return { entries: {} };
+    return enqueue(async () => ({ entries: await readState() }));
 }

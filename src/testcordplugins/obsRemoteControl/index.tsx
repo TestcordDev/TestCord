@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { Logger } from "@utils/Logger";
@@ -13,6 +11,7 @@ import { sleep } from "@utils/misc";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 
 import OBSWebSocket, { OBSWebSocketError } from "./obs-websocket-js/json";
+import managedStyle from "./styles.css?managed";
 import { isOBSRunning } from "./utils";
 
 const Native = VencordNative.pluginHelpers["OBS Remote Control"] as PluginNative<typeof import("./native")>;
@@ -90,6 +89,7 @@ export default definePlugin({
         id: 228825096360296448n
     }],
     settings,
+    managedStyle,
     flux: {
         VOICE_CHANNEL_SELECT: onVoiceChannelSelect
     },
@@ -110,7 +110,7 @@ async function onVoiceChannelSelect({ guildId, channelId, currentVoiceChannelId 
     let shouldStart = !IS_WEB && settings.store.startApp && settings.store.appPath.length > 0;
     if (shouldStart) {
         try {
-            shouldStart = await isOBSRunning();
+            shouldStart = !(await isOBSRunning());
         } catch (e) {
             logger.error("An error occurred while checking if OBS is running:", e, JSON.stringify(e));
             shouldStart = false;

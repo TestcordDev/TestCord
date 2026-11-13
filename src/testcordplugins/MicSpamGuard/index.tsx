@@ -90,6 +90,7 @@ const amplitudeToVolume: (volume: number) => number = findByCodeLazy("Math.log10
 let connection: VoiceConnection | null = null;
 let boundConnection: VoiceConnection | null = null;
 let intervalId: ReturnType<typeof setInterval> | undefined;
+let pluginStarted = false;
 let persistQueue = Promise.resolve();
 let heldWrite: { (): void; flush(): void; } | undefined;
 
@@ -837,11 +838,38 @@ function MicSpamGuardButton({ iconForeground, hideTooltips, nameplate }: UserAre
     );
 }
 
+function syncVoicePolling() {
+    if (!pluginStarted) return;
+
+    if (SelectedChannelStore.getVoiceChannelId()) {
+        if (intervalId === undefined) {
+            poll();
+            intervalId = setInterval(poll, POLL_MS);
+        }
+        return;
+    }
+
+    if (intervalId !== undefined) {
+        clearInterval(intervalId);
+        intervalId = undefined;
+    }
+    bindConnection(null);
+    connection = null;
+    unmuteAll("silent");
+    restoreAll("silent");
+    loudAt.clear();
+    lastTriggerAt.clear();
+    levels.clear();
+    levelAt.clear();
+    pausedDynamics.clear();
+}
+
 export default definePlugin({
     id: "MicSpamGuard",
     name: "MicSpamGuard",
     description: "Smoothly balances voice volumes and protects the call from sustained extreme loudness.",
     authors: [TestcordDevs.Kurtzon, TestcordDevs.DavidHiFi],
+    dependencies: ["UserAreaAPI"],
     tags: ["Voice", "Utility"],
     settings,
     settingsAboutComponent: GuardPanel,
@@ -851,7 +879,17 @@ export default definePlugin({
         render: MicSpamGuardButton
     },
 
+    flux: {
+        RTC_CONNECTION_STATE() {
+            syncVoicePolling();
+        },
+        VOICE_STATE_UPDATES() {
+            syncVoicePolling();
+        }
+    },
+
     async start() {
+        pluginStarted = true;
         try {
             if (!await DataStore.get(BALANCE_VERSION_KEY)) {
                 if (settings.store.dynamicMaxReduction > 18) {
@@ -868,7 +906,7 @@ export default definePlugin({
 
         try {
             const saved = await DataStore.get(IGNORED_KEY);
-            if (Array.isArray(saved)) {
+            if (Array.isArray(saved) && pluginStarted) {
                 for (const userId of saved) if (typeof userId === "string") ignored.add(userId);
             }
         } catch (e) {
@@ -887,10 +925,11 @@ export default definePlugin({
             logger.error("failed to restore held volumes", e);
         }
 
-        intervalId = setInterval(poll, POLL_MS);
+        syncVoicePolling();
     },
 
     stop() {
+        pluginStarted = false;
         clearNotices();
         if (intervalId !== undefined) {
             clearInterval(intervalId);
@@ -904,8 +943,12 @@ export default definePlugin({
 
         for (const userId of [...mutedByUs.keys()]) unmute(userId, "silent");
         mutedByUs.clear();
+        volumeHolds.clear();
         restoreAll("silent");
         turnedDown.clear();
+        ignored.clear();
+        savedVolume.clear();
+        pausedDynamics.clear();
         levels.clear();
         levelAt.clear();
         heldWrite?.flush();

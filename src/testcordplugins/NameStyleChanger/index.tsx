@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { definePluginSettings } from "@api/Settings";
 import { BaseText } from "@components/BaseText";
 import { Divider } from "@components/Divider";
@@ -21,6 +19,8 @@ import { classes } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { Button, ColorPicker, FluxDispatcher, Forms, GuildMemberStore, React, Select, TextInput, UserProfileStore, UserStore, useState } from "@webpack/common";
+
+import managedStyle from "./style.css?managed";
 
 const GOOGLE_FONTS_URL = "https://fonts.googleapis.com/css2?family=Cherry+Bomb+One&family=Chicle&family=MedievalSharp&family=MuseoModerno:wght@400;600;700&family=Nosifer&family=Pixelify+Sans:wght@400;600;700&family=Zilla+Slab:wght@400;600;700&display=swap";
 
@@ -372,7 +372,21 @@ let originalSmynGetActiveNowElement: typeof showMeYourName.getActiveNowNameEleme
 let fontLink: HTMLLinkElement | null = null;
 let cachedSelfId: string | null = null;
 let isStyling = false;
+let isPluginActive = false;
 let namePainter: ReturnType<typeof setInterval> | null = null;
+let hasPaintedElements = false;
+
+const NAME_CANDIDATE_SELECTOR = [
+    'span[class*="innerContainer_"]',
+    'span[class*="gradient_"]',
+    'span[class*="username_"]',
+    'div[class*="username_"]',
+    '[class*="nameTag"] [class*="panelTitle"]',
+    '[class*="nameTag"] span',
+    '[class*="headerText"] span',
+    '[class*="voiceUser"] span',
+    'a[class*="anchor"] span'
+].join(", ");
 
 function getCurrentUserId(): string | null {
     // Cached: this runs on every name render, and reading through the store
@@ -553,14 +567,32 @@ function reapplySelfStyles() {
 // through the same innerContainer_/gradient_ span, and it lightens the
 // gradient stops for contrast on the way in (our #0a0809 came out as #7a6071).
 // The lightening happens in its JS, so it has to be undone in the DOM.
+function clearPaintedNames() {
+    if (!hasPaintedElements && !document.querySelector("[data-ns-paint], [data-ns-paint-link]")) return;
+    for (const el of document.querySelectorAll<HTMLElement>("[data-ns-paint]")) {
+        delete el.dataset.nsPaint;
+        el.style.removeProperty("--ns-c1");
+        el.style.removeProperty("--ns-c2");
+        el.style.removeProperty("--ns-name-duration");
+    }
+    for (const el of document.querySelectorAll<HTMLElement>("[data-ns-paint-link]")) {
+        delete el.dataset.nsPaintLink;
+    }
+    hasPaintedElements = false;
+}
+
 function paintSelfName() {
-    if ((settings.store.effect || "solid") !== "gradient") return;
+    if (!isPluginActive) return;
+    if ((settings.store.effect || "solid") !== "gradient") {
+        if (hasPaintedElements) clearPaintedNames();
+        return;
+    }
 
     const me = originalGetCurrentUser ? originalGetCurrentUser.call(UserStore) : UserStore.getCurrentUser();
     // Display name only. The username is deliberately left alone so surfaces
     // that show it keep Discord's muted styling.
     const name = (me?.globalName || "").trim();
-    if (!name) return;
+    if (!name || !document.body) return;
 
     const { customColors, color1, color2 } = settings.store;
     const [c1, c2] = customColors
@@ -571,17 +603,24 @@ function paintSelfName() {
     const sig = `${h1}${h2}`;
     const duration = `${Math.max(1, 1.5 * (name.length / 12)).toFixed(2)}s`;
 
-    for (const el of document.body.querySelectorAll<HTMLElement>("*")) {
+    for (const el of document.body.querySelectorAll<HTMLElement>(NAME_CANDIDATE_SELECTOR)) {
         // Only the leaf that actually paints the glyphs.
-        if (el.querySelector("*")) continue;
-        // showMeYourName already renders these with the right colours.
-        if (el.closest(".smyn-container")) continue;
+        if (el.childElementCount > 0) continue;
+        // showMeYourName already renders these with the right colours; never touch editable inputs.
+        if (el.closest('.smyn-container, [contenteditable="true"]')) continue;
 
         const text = (el.textContent || "").trim();
-        if (!text.startsWith(name) || text.length > name.length + 8) continue;
+        if (text !== name) continue;
+
+        const parentLink = el.closest("a");
+        if (parentLink instanceof HTMLElement && parentLink.dataset.nsPaintLink !== "true") {
+            parentLink.dataset.nsPaintLink = "true";
+            hasPaintedElements = true;
+        }
 
         if (el.dataset.nsPaint === sig) continue;
         el.dataset.nsPaint = sig;
+        hasPaintedElements = true;
         // Colours live on the element so the stylesheet does not depend on the
         // root variables being current.
         el.style.setProperty("--ns-c1", h1);
@@ -590,25 +629,27 @@ function paintSelfName() {
     }
 }
 
-function startNamePainter() {
-    if (namePainter) return;
+function syncNamePainter() {
+    if (!isPluginActive || (settings.store.effect || "solid") !== "gradient") {
+        stopNamePainter();
+        return;
+    }
     paintSelfName();
-    namePainter = setInterval(paintSelfName, 700);
-}
-
-function stopNamePainter() {
-    if (!namePainter) return;
-    clearInterval(namePainter);
-    namePainter = null;
-    for (const el of document.querySelectorAll<HTMLElement>("[data-ns-paint]")) {
-        delete el.dataset.nsPaint;
-        el.style.removeProperty("--ns-c1");
-        el.style.removeProperty("--ns-c2");
-        el.style.removeProperty("--ns-name-duration");
+    if (!namePainter) {
+        namePainter = setInterval(paintSelfName, 1200);
     }
 }
 
+function stopNamePainter() {
+    if (namePainter) {
+        clearInterval(namePainter);
+        namePainter = null;
+    }
+    clearPaintedNames();
+}
+
 function notifyUpdate() {
+    if (!isPluginActive) return;
     syncRootVariables();
     const me = originalGetCurrentUser ? originalGetCurrentUser.call(UserStore) : UserStore.getCurrentUser();
     if (me) {
@@ -627,7 +668,7 @@ function notifyUpdate() {
         GuildMemberStore?.emitChange?.();
     } catch { }
 
-    paintSelfName();
+    syncNamePainter();
 }
 
 function SettingsAboutComponent() {
@@ -853,12 +894,14 @@ export default definePlugin({
     tags: ["Customisation", "Appearance"],
     authors: [TestcordDevs.x2b, TestcordDevs.sirphantom89],
     settings,
+    managedStyle,
     settingsAboutComponent: SettingsAboutComponent,
 
     start() {
+        isPluginActive = true;
         loadFonts();
         syncRootVariables();
-        startNamePainter();
+        syncNamePainter();
 
         if (typeof settings.store.color1 !== "number" || isNaN(settings.store.color1) || settings.store.color1 < 0) {
             settings.store.color1 = 0xff007f;
@@ -961,6 +1004,7 @@ export default definePlugin({
     },
 
     stop() {
+        isPluginActive = false;
         unloadFonts();
         stopNamePainter();
         document.documentElement.style.removeProperty("--ns-user-color-1");

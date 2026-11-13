@@ -5,6 +5,7 @@
  */
 
 import { addContextMenuPatch, findGroupChildrenByChildId, NavContextMenuPatchCallback, removeContextMenuPatch } from "@api/ContextMenu";
+import { updateMessage } from "@api/MessageUpdater";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
@@ -75,8 +76,29 @@ const settings = definePluginSettings({
     }
 });
 
-const originalMessages = new Map<string, string>();
+interface StoredTranslation {
+    original: string;
+    translated: string;
+    editedTimestamp: number | null;
+}
+
+const originalMessages = new Map<string, StoredTranslation>();
 const MAX_ORIGINAL_MESSAGES = 1000;
+
+function normalizeTimestamp(ts: unknown): number | null {
+    if (!ts) return null;
+    if (typeof ts === "number") return ts;
+    if (ts instanceof Date) return ts.getTime();
+    if (typeof ts === "string") {
+        const parsed = Date.parse(ts);
+        return Number.isNaN(parsed) ? null : parsed;
+    }
+    if (typeof (ts as any).valueOf === "function") {
+        const v = (ts as any).valueOf();
+        if (typeof v === "number" && !Number.isNaN(v)) return v;
+    }
+    return null;
+}
 
 function getTrackedIds(): string[] {
     return settings.store.trackedUsers.split(",").map(s => s.trim()).filter(Boolean);
@@ -124,26 +146,30 @@ async function googleTranslate(text: string): Promise<{ text: string; lang: stri
     }
 }
 
-async function translateAndReplace(message: Message) {
+async function translateAndReplace(message: Message & { edited_timestamp?: string | null; }) {
     if (!message?.content || !message?.author?.id) return;
     if (!isTracked(message.author.id)) return;
     if (originalMessages.has(message.id)) return;
 
-    const result = await googleTranslate(message.content);
+    const originalContent = message.content;
+    const editedTimestamp = normalizeTimestamp(message.edited_timestamp ?? message.editedTimestamp);
+    const result = await googleTranslate(originalContent);
     if (!result) return;
+
+    const stored = MessageStore.getMessage(message.channel_id, message.id);
+    if (!stored) return;
 
     if (originalMessages.size >= MAX_ORIGINAL_MESSAGES) {
         const oldest = originalMessages.keys().next().value;
         if (oldest !== undefined) originalMessages.delete(oldest);
     }
-    originalMessages.set(message.id, message.content);
+    originalMessages.set(message.id, {
+        original: originalContent,
+        translated: result.text,
+        editedTimestamp,
+    });
 
-    const stored = MessageStore.getMessage(message.channel_id, message.id);
-    if (!stored) return;
-
-    stored.content = result.text;
-    (stored as any).__translateOriginal = message.content;
-    MessageStore.emitChange();
+    updateMessage(message.channel_id, message.id, { content: result.text });
 }
 
 function handleMessageCreate({ message, optimistic }: { message: Message; optimistic: boolean; }) {
@@ -151,10 +177,24 @@ function handleMessageCreate({ message, optimistic }: { message: Message; optimi
     translateAndReplace(message);
 }
 
-function handleMessageUpdate({ message }: { message: Message; }) {
-    if (originalMessages.has(message.id)) {
+function handleMessageUpdate({ message }: { message: Message & { edited_timestamp?: string | null; }; }) {
+    if (!message?.id || !message?.channel_id) return;
+    const existing = originalMessages.get(message.id);
+    const incomingEditedTs = normalizeTimestamp(message.edited_timestamp ?? message.editedTimestamp);
+
+    if (existing) {
+        if (incomingEditedTs === null || incomingEditedTs === existing.editedTimestamp) {
+            const stored = MessageStore.getMessage(message.channel_id, message.id);
+            if (stored && stored.content !== existing.translated) {
+                updateMessage(message.channel_id, message.id, { content: existing.translated });
+            }
+            return;
+        }
         originalMessages.delete(message.id);
+    } else if (incomingEditedTs === null && message.content === undefined) {
+        return;
     }
+
     translateAndReplace(message);
 }
 
@@ -189,7 +229,7 @@ export default definePlugin({
 const userContextPatch: NavContextMenuPatchCallback = (children, props: { user: User; }) => {
     if (!props?.user) return;
     const userId = props.user.id;
-    if (userId === UserStore.getCurrentUser().id) return;
+    if (userId === UserStore.getCurrentUser()?.id) return;
 
     const tracked = isTracked(userId);
     const targetName = GoogleLanguages[settings.store.targetLanguage] ?? settings.store.targetLanguage;
@@ -226,10 +266,10 @@ const messageContextPatch: NavContextMenuPatchCallback = (children, props: { mes
                 id="translate-premium-original"
                 label="View Original Message"
                 action={() => {
-                    const original = originalMessages.get(props.message.id);
-                    if (original) {
+                    const entry = originalMessages.get(props.message.id);
+                    if (entry) {
                         Toasts.show({
-                            message: `Original: ${original}`,
+                            message: `Original: ${entry.original}`,
                             id: Toasts.genId(),
                             type: Toasts.Type.MESSAGE,
                         });

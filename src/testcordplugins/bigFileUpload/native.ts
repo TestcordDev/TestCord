@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { assertSafeUrl } from "@main/utils/safeFetch";
 import crypto from "crypto";
 import { BrowserWindow, dialog, WebContents } from "electron";
 import fs from "fs";
-import http from "http";
 import https from "https";
 import os from "os";
 import path from "path";
@@ -398,20 +398,78 @@ function updateLoggingLevel(level?: LoggingLevel) {
     currentLoggingLevel = level ?? "errors";
 }
 
+const registeredTempFiles = new Set<string>();
+const TRUSTED_DIALOG_PATH = Symbol("TRUSTED_DIALOG_PATH");
+type TrustedDialogPath = { readonly [TRUSTED_DIALOG_PATH]: string };
+
+function wrapTrustedDialogPath(filePath: string): TrustedDialogPath {
+    return { [TRUSTED_DIALOG_PATH]: path.resolve(filePath) };
+}
+
 /**
  * Save ArrayBuffer to temporary file (fallback when file.path not available)
  * Uses timestamp + random UUID to prevent collisions with concurrent uploads
  */
 async function saveTempFile(fileBuffer: ArrayBuffer, fileName: string): Promise<string> {
-    const tempDir = os.tmpdir();
+    const normalizedInput = typeof fileName === "string"
+        ? fileName.replace(/\0/g, "").replace(/\\/g, "/").trim()
+        : "";
+    const safeBaseName = path.basename(normalizedInput).trim();
+    if (!safeBaseName || safeBaseName === "." || safeBaseName === "..") {
+        throw new Error("Invalid file name for temporary upload");
+    }
+
+    const tempDir = path.resolve(os.tmpdir());
     // Use both timestamp and random string to prevent collision in concurrent uploads
     const uniqueId = `${Date.now()}-${crypto.randomBytes(8).toString("hex")}`;
-    const tempFileName = `vencord-upload-${uniqueId}-${fileName}`;
-    const tempPath = path.join(tempDir, tempFileName);
+    const tempFileName = `vencord-upload-${uniqueId}-${safeBaseName}`;
+    const tempPath = path.resolve(tempDir, tempFileName);
+    if (path.dirname(tempPath) !== tempDir) {
+        throw new Error("Invalid temporary file path");
+    }
 
-    await fs.promises.writeFile(tempPath, Buffer.from(fileBuffer));
+    await fs.promises.writeFile(tempPath, Buffer.from(fileBuffer), { mode: 0o600 });
+    registeredTempFiles.add(tempPath);
 
     return tempPath;
+}
+
+async function resolveUploadFilePath(
+    filePathOrBuffer: string | ArrayBuffer,
+    fileName: string
+): Promise<{ filePath: string; isTempFile: boolean }> {
+    if (
+        typeof filePathOrBuffer === "object" &&
+        filePathOrBuffer !== null &&
+        TRUSTED_DIALOG_PATH in (filePathOrBuffer as object)
+    ) {
+        return {
+            filePath: (filePathOrBuffer as unknown as TrustedDialogPath)[TRUSTED_DIALOG_PATH],
+            isTempFile: false
+        };
+    }
+
+    if (typeof filePathOrBuffer === "string") {
+        const resolved = path.resolve(filePathOrBuffer);
+        if (!registeredTempFiles.has(resolved)) {
+            throw new Error("Unauthorized local file path");
+        }
+        return { filePath: resolved, isTempFile: false };
+    }
+
+    if (filePathOrBuffer instanceof ArrayBuffer) {
+        const tempPath = await saveTempFile(filePathOrBuffer, fileName);
+        return { filePath: tempPath, isTempFile: true };
+    }
+
+    if (ArrayBuffer.isView(filePathOrBuffer)) {
+        const view = filePathOrBuffer as ArrayBufferView;
+        const slice = view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer;
+        const tempPath = await saveTempFile(slice, fileName);
+        return { filePath: tempPath, isTempFile: true };
+    }
+
+    throw new Error("Invalid file upload input");
 }
 
 /**
@@ -470,14 +528,16 @@ function cancelBackgroundRetries(retries: Array<{ uploadId: string }>, keepUploa
  * Delete temporary file
  */
 async function deleteTempFile(filePath: string): Promise<void> {
+    const resolved = path.resolve(filePath);
+    registeredTempFiles.delete(resolved);
     try {
-        await fs.promises.unlink(filePath);
-        nativeLog.debug(`[BigFileUpload] Temp file deleted: ${filePath}`);
+        await fs.promises.unlink(resolved);
+        nativeLog.debug(`[BigFileUpload] Temp file deleted: ${resolved}`);
     } catch (error) {
         // Log cleanup errors at debug level to help diagnose orphaned temp files
         // Don't throw - cleanup failure shouldn't break the upload flow
         const errorMsg = error instanceof Error ? error.message : String(error);
-        nativeLog.debug(`[BigFileUpload] Failed to delete temp file ${filePath}: ${errorMsg}`);
+        nativeLog.debug(`[BigFileUpload] Failed to delete temp file ${resolved}: ${errorMsg}`);
     }
 }
 
@@ -491,7 +551,7 @@ async function getGoFileUploadUrl(): Promise<string> {
  * Stream file upload using PUT request (for transfer.sh)
  * Streams file directly without multipart encoding
  */
-function streamFilePutUpload(
+async function streamFilePutUpload(
     url: string,
     filePath: string,
     fileName: string,
@@ -500,12 +560,16 @@ function streamFilePutUpload(
     uploadId?: string,
     timeout: number = 300000
 ): Promise<string> {
+    const urlObj = await assertSafeUrl(url);
+    if (uploadId && cancelledUploads.has(uploadId)) {
+        cancelledUploads.delete(uploadId);
+        throw new Error("Upload cancelled by user");
+    }
     let isCancelled = false;
 
     return new Promise((resolve, reject) => {
-        const urlObj = new URL(url);
-        const isHttps = urlObj.protocol === "https:";
-        const client = isHttps ? https : http;
+        const isHttps = true;
+        const client = https;
 
         // Verify file exists and get size
         if (!fs.existsSync(filePath)) {
@@ -819,7 +883,7 @@ function streamFilePutUpload(
  * Similar to streamFilePutUpload but with configurable method and content type
  * Used for ShareX-style binary uploads where the file is sent as raw request body
  */
-function streamFileBinaryCustom(
+async function streamFileBinaryCustom(
     url: string,
     filePath: string,
     fileName: string,
@@ -830,18 +894,16 @@ function streamFileBinaryCustom(
     uploadId?: string,
     timeout: number = 300000
 ): Promise<string> {
+    const urlObj = await assertSafeUrl(url);
+    if (uploadId && cancelledUploads.has(uploadId)) {
+        cancelledUploads.delete(uploadId);
+        throw new Error("Upload cancelled by user");
+    }
     let isCancelled = false;
 
     return new Promise((resolve, reject) => {
-        const urlObj = new URL(url);
-        const isHttps = urlObj.protocol === "https:";
-        const client = isHttps ? https : http;
-
-        // SSRF protection: reject private/reserved IPs
-        if (isPrivateOrReservedIP(urlObj.hostname)) {
-            reject(new Error(`Custom uploader: Blocked request to private/reserved IP: ${urlObj.hostname}`));
-            return;
-        }
+        const isHttps = true;
+        const client = https;
 
         // Verify file exists and get size
         if (!fs.existsSync(filePath)) {
@@ -1093,7 +1155,7 @@ function streamFileBinaryCustom(
  * Streams directly from the file's original location on disk
  * NO ArrayBuffer conversion needed - NO RAM limitation!
  */
-function streamFileUpload(
+async function streamFileUpload(
     url: string,
     filePath: string,
     fileName: string,
@@ -1105,14 +1167,18 @@ function streamFileUpload(
     uploadId?: string,
     timeout: number = 300000
 ): Promise<string> {
+    const urlObj = await assertSafeUrl(url);
+    if (uploadId && cancelledUploads.has(uploadId)) {
+        cancelledUploads.delete(uploadId);
+        throw new Error("Upload cancelled by user");
+    }
     // Track cancellation state outside Promise to allow cleanup function to modify it
     let isCancelled = false;
 
     return new Promise((resolve, reject) => {
         const boundary = `----WebKitFormBoundary${crypto.randomBytes(16).toString("hex")}`;
-        const urlObj = new URL(url);
-        const isHttps = urlObj.protocol === "https:";
-        const client = isHttps ? https : http;
+        const isHttps = true;
+        const client = https;
 
         // Verify file exists and get size
         if (!fs.existsSync(filePath)) {
@@ -1484,14 +1550,7 @@ export async function uploadFileToGofileNative(event: Electron.IpcMainInvokeEven
     let isTempFile = false;
 
     try {
-        // Check if we got a path string or ArrayBuffer
-        if (typeof filePathOrBuffer === "string") {
-            filePath = filePathOrBuffer;
-        } else {
-            // Fallback: Save ArrayBuffer to temp file
-            filePath = await saveTempFile(filePathOrBuffer, fileName);
-            isTempFile = true;
-        }
+        ({ filePath, isTempFile } = await resolveUploadFilePath(filePathOrBuffer, fileName));
 
         if (!filePath) {
             throw new Error("Failed to resolve file path for GoFile upload");
@@ -1543,12 +1602,8 @@ export async function uploadFileToCatboxNative(event: Electron.IpcMainInvokeEven
     let isTempFile = false;
 
     try {
-        if (typeof filePathOrBuffer === "string") {
-            filePath = filePathOrBuffer;
-        } else {
-            filePath = await saveTempFile(filePathOrBuffer, fileName);
-            isTempFile = true;
-        }
+        await assertSafeUrl(url, { allowedHosts: ["catbox.moe"] });
+        ({ filePath, isTempFile } = await resolveUploadFilePath(filePathOrBuffer, fileName));
 
         if (!filePath) {
             throw new Error("Failed to resolve file path for Catbox upload");
@@ -1599,12 +1654,7 @@ export async function uploadFileToLitterboxNative(event: Electron.IpcMainInvokeE
     let isTempFile = false;
 
     try {
-        if (typeof filePathOrBuffer === "string") {
-            filePath = filePathOrBuffer;
-        } else {
-            filePath = await saveTempFile(filePathOrBuffer, fileName);
-            isTempFile = true;
-        }
+        ({ filePath, isTempFile } = await resolveUploadFilePath(filePathOrBuffer, fileName));
 
         if (!filePath) {
             throw new Error("Failed to resolve file path for Litterbox upload");
@@ -1653,12 +1703,7 @@ export async function uploadFileToTransferShNative(event: Electron.IpcMainInvoke
     let isTempFile = false;
 
     try {
-        if (typeof filePathOrBuffer === "string") {
-            filePath = filePathOrBuffer;
-        } else {
-            filePath = await saveTempFile(filePathOrBuffer, fileName);
-            isTempFile = true;
-        }
+        ({ filePath, isTempFile } = await resolveUploadFilePath(filePathOrBuffer, fileName));
 
         if (!filePath) {
             throw new Error("Failed to resolve file path for transfer.sh upload");
@@ -1711,12 +1756,7 @@ export async function uploadFileToTempShNative(event: Electron.IpcMainInvokeEven
     let isTempFile = false;
 
     try {
-        if (typeof filePathOrBuffer === "string") {
-            filePath = filePathOrBuffer;
-        } else {
-            filePath = await saveTempFile(filePathOrBuffer, fileName);
-            isTempFile = true;
-        }
+        ({ filePath, isTempFile } = await resolveUploadFilePath(filePathOrBuffer, fileName));
 
         if (!filePath) {
             throw new Error("Failed to resolve file path for temp.sh upload");
@@ -1760,12 +1800,7 @@ export async function uploadFileToTmpFilesNative(event: Electron.IpcMainInvokeEv
     let isTempFile = false;
 
     try {
-        if (typeof filePathOrBuffer === "string") {
-            filePath = filePathOrBuffer;
-        } else {
-            filePath = await saveTempFile(filePathOrBuffer, fileName);
-            isTempFile = true;
-        }
+        ({ filePath, isTempFile } = await resolveUploadFilePath(filePathOrBuffer, fileName));
 
         if (!filePath) {
             throw new Error("Failed to resolve file path for tmpfiles.org upload");
@@ -1822,12 +1857,7 @@ export async function uploadFileToFilebinNative(event: Electron.IpcMainInvokeEve
     let isTempFile = false;
 
     try {
-        if (typeof filePathOrBuffer === "string") {
-            filePath = filePathOrBuffer;
-        } else {
-            filePath = await saveTempFile(filePathOrBuffer, fileName);
-            isTempFile = true;
-        }
+        ({ filePath, isTempFile } = await resolveUploadFilePath(filePathOrBuffer, fileName));
 
         if (!filePath) {
             throw new Error("Failed to resolve file path for filebin.net upload");
@@ -1876,12 +1906,7 @@ export async function uploadFileToBuzzheavierNative(event: Electron.IpcMainInvok
     let isTempFile = false;
 
     try {
-        if (typeof filePathOrBuffer === "string") {
-            filePath = filePathOrBuffer;
-        } else {
-            filePath = await saveTempFile(filePathOrBuffer, fileName);
-            isTempFile = true;
-        }
+        ({ filePath, isTempFile } = await resolveUploadFilePath(filePathOrBuffer, fileName));
 
         if (!filePath) {
             throw new Error("Failed to resolve file path for buzzheavier.com upload");
@@ -1935,12 +1960,7 @@ export async function uploadFileToFileIoNative(event: Electron.IpcMainInvokeEven
     let isTempFile = false;
 
     try {
-        if (typeof filePathOrBuffer === "string") {
-            filePath = filePathOrBuffer;
-        } else {
-            filePath = await saveTempFile(filePathOrBuffer, fileName);
-            isTempFile = true;
-        }
+        ({ filePath, isTempFile } = await resolveUploadFilePath(filePathOrBuffer, fileName));
 
         if (!filePath) {
             throw new Error("Failed to resolve file path for file.io upload");
@@ -1994,12 +2014,7 @@ export async function uploadFileTo0x0StNative(event: Electron.IpcMainInvokeEvent
     let isTempFile = false;
 
     try {
-        if (typeof filePathOrBuffer === "string") {
-            filePath = filePathOrBuffer;
-        } else {
-            filePath = await saveTempFile(filePathOrBuffer, fileName);
-            isTempFile = true;
-        }
+        ({ filePath, isTempFile } = await resolveUploadFilePath(filePathOrBuffer, fileName));
 
         if (!filePath) {
             throw new Error("Failed to resolve file path for 0x0.st upload");
@@ -2069,12 +2084,8 @@ export async function uploadFileCustomNative(
     const body = bodyType || "MultipartFormData";
 
     try {
-        if (typeof filePathOrBuffer === "string") {
-            filePath = filePathOrBuffer;
-        } else {
-            filePath = await saveTempFile(filePathOrBuffer, fileName);
-            isTempFile = true;
-        }
+        await assertSafeUrl(url);
+        ({ filePath, isTempFile } = await resolveUploadFilePath(filePathOrBuffer, fileName));
 
         if (!filePath) {
             throw new Error("Failed to resolve file path for custom upload");
@@ -2661,6 +2672,7 @@ export async function pickAndUploadFile(
     }
 
     const filePath = filePaths[0];
+    const trustedFilePath = wrapTrustedDialogPath(filePath) as unknown as string;
     const fileName = path.basename(filePath);
     const stats = await fs.promises.stat(filePath);
     const fileSize = stats.size;
@@ -2756,7 +2768,7 @@ export async function pickAndUploadFile(
                     nativeLog.debug("[BigFileUpload] Trying GoFile");
                     const gofileResult = await uploadFileToGofileNative(
                         event,
-                        filePath,
+                        trustedFilePath,
                         fileName,
                         uploaderSettings.gofileToken,
                         uploadId,
@@ -2781,7 +2793,7 @@ export async function pickAndUploadFile(
                     const catboxResult = await uploadFileToCatboxNative(
                         event,
                         "https://catbox.moe/user/api.php",
-                        filePath,
+                        trustedFilePath,
                         fileName,
                         "",
                         uploaderSettings.catboxUserHash || "",
@@ -2796,7 +2808,7 @@ export async function pickAndUploadFile(
                     nativeLog.debug("[BigFileUpload] Trying Litterbox");
                     const litterboxResult = await uploadFileToLitterboxNative(
                         event,
-                        filePath,
+                        trustedFilePath,
                         fileName,
                         "",
                         uploaderSettings.litterboxTime || "1h",
@@ -2811,7 +2823,7 @@ export async function pickAndUploadFile(
                     nativeLog.debug("[BigFileUpload] Trying temp.sh");
                     const tempShResult = await uploadFileToTempShNative(
                         event,
-                        filePath,
+                        trustedFilePath,
                         fileName,
                         uploadId,
                         uploaderSettings.uploadTimeout
@@ -2824,7 +2836,7 @@ export async function pickAndUploadFile(
                     nativeLog.debug("[BigFileUpload] Trying 0x0.st");
                     const zeroX0StResult = await uploadFileTo0x0StNative(
                         event,
-                        filePath,
+                        trustedFilePath,
                         fileName,
                         uploaderSettings.zeroX0Expires,
                         uploadId,
@@ -2838,7 +2850,7 @@ export async function pickAndUploadFile(
                     nativeLog.debug("[BigFileUpload] Trying tmpfiles.org");
                     const tmpFilesResult = await uploadFileToTmpFilesNative(
                         event,
-                        filePath,
+                        trustedFilePath,
                         fileName,
                         uploadId,
                         uploaderSettings.uploadTimeout
@@ -2851,7 +2863,7 @@ export async function pickAndUploadFile(
                     nativeLog.debug("[BigFileUpload] Trying filebin.net");
                     const filebinResult = await uploadFileToFilebinNative(
                         event,
-                        filePath,
+                        trustedFilePath,
                         fileName,
                         uploadId,
                         uploaderSettings.uploadTimeout
@@ -2864,7 +2876,7 @@ export async function pickAndUploadFile(
                     nativeLog.debug("[BigFileUpload] Trying buzzheavier.com");
                     const buzzheavierResult = await uploadFileToBuzzheavierNative(
                         event,
-                        filePath,
+                        trustedFilePath,
                         fileName,
                         uploadId,
                         uploaderSettings.uploadTimeout
@@ -2890,7 +2902,7 @@ export async function pickAndUploadFile(
                     const customResult = await uploadFileCustomNative(
                         event,
                         uploaderSettings.customUploaderRequestURL,
-                        filePath,
+                        trustedFilePath,
                         fileName,
                         "",
                         uploaderSettings.customUploaderFileFormName || "file",

@@ -12,7 +12,7 @@ import { Alerts } from "@webpack/common";
 
 import { SniperDir } from "./components/FolderSelectInput";
 
-const Native = VencordNative.pluginHelpers.ApiSniper as PluginNative<typeof import("./native")>;
+const Native = VencordNative?.pluginHelpers?.ApiSniper as PluginNative<typeof import("./native")> | undefined;
 
 export const settings = definePluginSettings({
     sniperDir: {
@@ -70,7 +70,7 @@ export const settings = definePluginSettings({
                         confirmText: "Clear",
                         cancelText: "Cancel",
                         onConfirm: async () => {
-                            await Native.clearSniperLogs();
+                            await Native?.clearSniperLogs();
                         },
                     })}
                 >
@@ -88,7 +88,7 @@ export const settings = definePluginSettings({
                 <Button
                     variant="primary"
                     onClick={async () => {
-                        await Native.openSniperFolder();
+                        await Native?.openSniperFolder();
                     }}
                 >
                     Open Sniper Folder

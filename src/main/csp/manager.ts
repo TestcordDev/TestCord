@@ -19,15 +19,16 @@ export function registerCspIpcHandlers() {
 }
 
 function validate(url: string, directives: string[]) {
+    if (typeof url !== "string" || !Array.isArray(directives) || directives.length === 0) return false;
+
     try {
         const { host } = new URL(url);
 
-        if (!/^(\*\.)?[\w-]+(\.[\w-]+)*(:\d+)?$/.test(host)) return false;
+        if (host === "__proto__" || !/^(\*\.)?[\w-]+(\.[\w-]+)*(:\d+)?$/.test(host)) return false;
     } catch {
         return false;
     }
 
-    if (directives.length === 0) return false;
     if (directives.some(d => !ImageAndCssSrc.includes(d))) return false;
 
     return true;
@@ -69,19 +70,22 @@ function getMessage(domain: string, directives: string[], isPlugin: boolean, cal
 }
 
 async function addCspRule(_: IpcMainInvokeEvent, url: string | string[], directives: string[], callerName: string): Promise<CspRequestResult> {
+    if (!Array.isArray(directives)) return "invalid";
+
     const urls = [url].flat();
     if (!urls.length || urls.some(u => !validate(u, directives))) {
         return "invalid";
     }
 
-    const domains = [...new Set(urls.map(u => new URL(u).host))].filter(d => !(d in NativeSettings.store.customCspRules));
+    const domains = [...new Set(urls.map(u => new URL(u).host))].filter(d => !Object.hasOwn(NativeSettings.store.customCspRules, d));
     if (!domains.length) {
         return "conflict";
     }
 
     const domain = domains.join(", ");
 
-    const isPlugin = !!RendererSettings.store.plugins?.[callerName]?.enabled;
+    const { plugins } = RendererSettings.store;
+    const isPlugin = typeof callerName === "string" && !!plugins && Object.hasOwn(plugins, callerName) && !!plugins[callerName]?.enabled;
     const { checkboxChecked, response } = await dialog.showMessageBox({
         ...getMessage(domain, directives, isPlugin, callerName),
         type: isPlugin ? "info" : "warning",
@@ -106,7 +110,7 @@ async function addCspRule(_: IpcMainInvokeEvent, url: string | string[], directi
 }
 
 function removeCspRule(_: IpcMainInvokeEvent, domain: string) {
-    if (domain in NativeSettings.store.customCspRules) {
+    if (typeof domain === "string" && Object.hasOwn(NativeSettings.store.customCspRules, domain)) {
         delete NativeSettings.store.customCspRules[domain];
         return true;
     }
@@ -115,6 +119,7 @@ function removeCspRule(_: IpcMainInvokeEvent, domain: string) {
 }
 
 function isDomainAllowed(_: IpcMainInvokeEvent, url: string, directives: string[]) {
+    if (typeof url !== "string" || !Array.isArray(directives)) return false;
     const domain = URL.parse(url)?.host;
     return !!domain && isHostAllowed(domain, directives);
 }

@@ -9,7 +9,6 @@ import { BrowserWindow, IpcMainInvokeEvent, net, session, shell } from "electron
 
 import type { NativeCordCatResult, NativeCordCatResultOk } from "./types";
 
-const CORS_PROXY = "https://cors.keiran0.workers.dev";
 const PARTITION = "persist:dsa-warnings";
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -17,6 +16,8 @@ const WINDOW_WIDTH = 1120;
 const WINDOW_HEIGHT = 860;
 
 let captchaWindow: BrowserWindow | null = null;
+let captchaWindowClosed: Promise<{ ok: boolean; }> | null = null;
+const cancelledCaptchaWindows = new WeakSet<BrowserWindow>();
 
 function getPluginSettings() {
     return RendererSettings.store.plugins?.DsaWarnings;
@@ -77,11 +78,16 @@ function focusWindow(window: BrowserWindow) {
 
 export async function openCaptchaWindow(_: IpcMainInvokeEvent, parsedId?: string) {
     if (captchaWindow && !captchaWindow.isDestroyed()) {
+        const pending = captchaWindowClosed;
         focusWindow(captchaWindow);
         if (parsedId) {
-            await captchaWindow.loadURL(buildBrowseUrl(parsedId));
+            try {
+                await captchaWindow.loadURL(buildBrowseUrl(parsedId));
+            } catch {
+                return { ok: false };
+            }
         }
-        return { ok: true };
+        return pending ?? { ok: true };
     }
 
     const parent = getMainWindow();
@@ -96,27 +102,45 @@ export async function openCaptchaWindow(_: IpcMainInvokeEvent, parsedId?: string
         show: false,
         webPreferences: {
             partition: PARTITION,
-            sandbox: false,
+            sandbox: true,
             contextIsolation: true
         }
     });
 
     captchaWindow = win;
-    win.on("closed", () => {
-        if (captchaWindow === win) captchaWindow = null;
+    captchaWindowClosed = new Promise<{ ok: boolean; }>(resolve => {
+        win.once("closed", () => {
+            if (captchaWindow === win) {
+                captchaWindow = null;
+                captchaWindowClosed = null;
+            }
+            resolve({ ok: !cancelledCaptchaWindows.has(win) });
+        });
     });
+    win.once("ready-to-show", () => focusWindow(win));
 
     win.webContents.setWindowOpenHandler(({ url }) => {
         if (isSafeExternalUrl(url)) void shell.openExternal(url);
         return { action: "deny" };
     });
 
-    await win.loadURL(buildBrowseUrl(parsedId));
-    win.once("ready-to-show", () => focusWindow(win));
+    try {
+        await win.loadURL(buildBrowseUrl(parsedId));
+    } catch {
+        if (!win.isDestroyed()) win.close();
+        return { ok: false };
+    }
 
-    return await new Promise<{ ok: boolean; }>(resolve => {
-        win.once("closed", () => resolve({ ok: true }));
-    });
+    return captchaWindowClosed ?? { ok: false };
+}
+
+export function closeCaptchaWindow(_?: IpcMainInvokeEvent) {
+    if (captchaWindow && !captchaWindow.isDestroyed()) {
+        cancelledCaptchaWindows.add(captchaWindow);
+        captchaWindow.close();
+    }
+    captchaWindow = null;
+    return { ok: true };
 }
 
 async function tryDirectFetch(url: string, headers: Record<string, string>): Promise<NativeCordCatResultOk> {
@@ -135,20 +159,6 @@ async function tryDirectFetch(url: string, headers: Record<string, string>): Pro
 
 async function tryNodeFetch(url: string, headers: Record<string, string>): Promise<NativeCordCatResultOk> {
     const response = await fetch(url, {
-        headers,
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-    });
-
-    return {
-        ok: true,
-        status: response.status,
-        body: await readCappedText(response)
-    };
-}
-
-async function tryProxiedFetch(targetUrl: string, headers: Record<string, string>): Promise<NativeCordCatResultOk> {
-    const proxiedUrl = `${CORS_PROXY}?url=${encodeURIComponent(targetUrl)}`;
-    const response = await fetch(proxiedUrl, {
         headers,
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
     });
@@ -192,12 +202,6 @@ export async function fetchCordCatQuery(_: IpcMainInvokeEvent, parsedId: string)
     if (nodeResult) {
         if (isUsableResponse(nodeResult)) return nodeResult;
         if (nodeResult.status === 401 || nodeResult.status === 403) lastAuthStatus = nodeResult.status;
-    }
-
-    const proxiedResult = await tryProxiedFetch(url, headers).catch(() => null);
-    if (proxiedResult) {
-        if (isUsableResponse(proxiedResult)) return proxiedResult;
-        if (proxiedResult.status === 401 || proxiedResult.status === 403) lastAuthStatus = proxiedResult.status;
     }
 
     if (lastAuthStatus != null) {

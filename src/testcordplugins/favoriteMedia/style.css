@@ -1,4 +1,4 @@
 /* stylelint-disable selector-class-pattern */
-.originalLink-Azwuo9:not([href$="gif"]) + div + div > .gifTag-1TvtGO {
+[class*="originalLink_"]:not([href$="gif"]) + div + div > [class*="gifTag_"] {
     display: none;
 }

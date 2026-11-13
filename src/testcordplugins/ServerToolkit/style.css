@@ -801,7 +801,7 @@
    ============================================================ */
 /* Neutralize the mana wrapper so it draws no box and lets the input
    fill its full width. */
-.guild-toolkit-modal *:has(> input.gt-input) {
+.guild-toolkit-modal div:has(> input.gt-input) {
     display: block !important;
     width: 100% !important;
     max-width: 100% !important;
@@ -964,7 +964,7 @@
     font-style: italic;
 }
 
-button[class*="closeButton"] {
+.guild-toolkit-modal button[class*="closeButton"] {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -973,11 +973,11 @@ button[class*="closeButton"] {
     transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-button[class*="closeButton"]:hover {
+.guild-toolkit-modal button[class*="closeButton"]:hover {
     background-color: var(--background-modifier-hover);
 }
 
-button[class*="closeButton"]:active {
+.guild-toolkit-modal button[class*="closeButton"]:active {
     background-color: var(--background-modifier-active);
 }
 

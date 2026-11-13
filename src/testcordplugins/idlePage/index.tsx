@@ -4,13 +4,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { LazyComponent } from "@utils/lazyReact";
 import { closeModal, Modals, openModalLazy } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
+
+import managedStyle from "./style.css?managed";
 
 export const ModalRootdiv = LazyComponent(() => (Modals as any).ModalRoot);
 export const settings = definePluginSettings({
@@ -37,7 +37,9 @@ export const settings = definePluginSettings({
     }
 }
 );
-let c = 0;
+let clickCount = 0;
+let clickWindowStart = 0;
+
 function openThing() {
     openModalLazy(async () => {
         return () => (
@@ -57,6 +59,7 @@ function openThing() {
 }
 export default definePlugin({
     settings,
+    managedStyle,
     flux: {
         IDLE: () => {
             if (settings.store.onIdle)
@@ -69,41 +72,32 @@ export default definePlugin({
     tags: ["Appearance", "Customisation"],
     patches: [
         {
-            find: ".Messages.DISCODO_DISABLED",
+            find: "#{intl::DISCODO_DISABLED}",
             predicate() {
                 return settings.store.onHomeClick;
             },
             replacement: {
-                match: /onClick:\(\)=>{/,
+                match: /onClick:(?:function)?\(\)(?:=>)?\{(?=.{0,300}"discodo")/,
                 replace: "$&$self.startIdle();"
             }
         }
     ],
 
     authors: [TestcordDevs.x2b],
-    interval: undefined as ReturnType<typeof setInterval> | undefined,
-    start() {
-        if (settings.store.onHomeClick)
-            this.interval = setInterval(() => c = 0, 1000);
-    },
     stop() {
-        clearInterval(this.interval);
-        this.interval = undefined;
+        clickCount = 0;
+        clickWindowStart = 0;
     },
     startIdle() {
-        c++;
-        if (c === 3) {
-            c = 0;
+        const now = Date.now();
+        if (now - clickWindowStart > 1000) {
+            clickCount = 0;
+            clickWindowStart = now;
+        }
+        if (++clickCount >= 3) {
+            clickCount = 0;
+            clickWindowStart = 0;
             openThing();
         }
-    },
-    commands: [
-        {
-            name: "test",
-            description: "test command",
-            execute() {
-                openThing();
-            }
-        }
-    ]
+    }
 });

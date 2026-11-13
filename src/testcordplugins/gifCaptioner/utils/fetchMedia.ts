@@ -6,15 +6,6 @@
 
 import type { PluginNative } from "@utils/types";
 
-const CORS_PROXIES = [
-    "https://corsproxy.io/?url=",
-];
-
-const DISCORD_MEDIA_SUFFIXES = [
-    "discordapp.com",
-    "discordapp.net",
-];
-
 const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 15000;
 
@@ -30,10 +21,6 @@ interface FetchResult {
     contentType: string;
 }
 
-function withProxy(base: string, url: string) {
-    return base + encodeURIComponent(url);
-}
-
 function normalizeBuffer(data: Uint8Array): ArrayBuffer {
     if (data.byteOffset === 0 && data.byteLength === data.buffer.byteLength) return data.buffer as ArrayBuffer;
     return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
@@ -41,10 +28,6 @@ function normalizeBuffer(data: Uint8Array): ArrayBuffer {
 
 function normalizeUrl(url: string) {
     return url.startsWith("//") ? `https:${url}` : url;
-}
-
-function isDiscordMediaHost(host: string) {
-    return DISCORD_MEDIA_SUFFIXES.some(suffix => host.endsWith(suffix));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -88,15 +71,7 @@ function getNative(): NativeGifCaptioner | null {
     if (IS_WEB || !VencordNative?.pluginHelpers) return null;
 
     const helpers = VencordNative.pluginHelpers as Record<string, unknown>;
-    const direct = getNativeModule(helpers.GifCaptioner);
-    if (direct) return direct;
-
-    for (const candidate of Object.values(helpers)) {
-        const native = getNativeModule(candidate);
-        if (native) return native;
-    }
-
-    return null;
+    return getNativeModule(helpers.GifCaptioner);
 }
 
 async function fetchNative(url: string): Promise<FetchResult | null> {
@@ -118,35 +93,7 @@ async function fetchNative(url: string): Promise<FetchResult | null> {
 
 async function fetchSingle(url: string): Promise<FetchResult | null> {
     const normalizedUrl = normalizeUrl(url);
-    const native = await fetchNative(normalizedUrl);
-    if (native) return native;
-
-    let host = "";
-    try {
-        host = new URL(normalizedUrl).host;
-    } catch { }
-
-    const shouldProxyFirst = !!host && !isDiscordMediaHost(host);
-
-    const tryDirect = () => tryFetch(normalizedUrl);
-    const tryProxies = async () => {
-        for (const proxy of CORS_PROXIES) {
-            const proxied = await tryFetch(withProxy(proxy, normalizedUrl));
-            if (proxied) return proxied;
-        }
-
-        return null;
-    };
-
-    if (shouldProxyFirst) {
-        const proxied = await tryProxies();
-        if (proxied) return proxied;
-    }
-
-    const direct = await tryDirect();
-    if (direct) return direct;
-
-    return await tryProxies();
+    return await fetchNative(normalizedUrl) ?? tryFetch(normalizedUrl);
 }
 
 export async function fetchMedia(

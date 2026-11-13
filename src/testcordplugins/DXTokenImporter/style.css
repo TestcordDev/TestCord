@@ -1,5 +1,5 @@
 .vc-dxtokenimporter-modal,
-[role="dialog"]:has(> .vc-dxtokenimporter-content) {
+.vc-dxtokenimporter-modal[role="dialog"]:has(.vc-dxtokenimporter-content) {
     width: min(660px, 95vw) !important;
     max-width: 660px !important;
     min-width: min(660px, 95vw) !important;
@@ -589,7 +589,7 @@ textarea.vc-dxtokenimporter-textarea:focus {
     to { opacity: 1; transform: scale(1) rotate(0deg); }
 }
 
-.vc-dxtokenimporter-close-btn,
+.vc-dxtokenimporter-modal .vc-dxtokenimporter-close-btn,
 .vc-dxtokenimporter-modal button[class*="closeButton"] {
     display: flex;
     align-items: center;

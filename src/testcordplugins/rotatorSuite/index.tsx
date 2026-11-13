@@ -220,8 +220,10 @@ async function bcrPickNextColor(): Promise<string> {
     return bcrRandomHex();
 }
 async function bcrApplyColor(hex: string): Promise<void> {
+    if (!pluginActive) return;
     const p = (async () => {
         try {
+            if (!pluginActive) return;
             await RestAPI.patch({ url: "/users/@me", body: { banner_color: hex } });
             if (!pluginActive) return;
             bcrCurrentColor = hex; bcrOnColorApplied?.(hex);
@@ -242,8 +244,8 @@ function bcrStartRotator(immediate = false) {
     bcrRandomBatch = []; bcrSeqBatch = []; bcrUsedFavs = []; bcrGradientState = null; bcrMonoBaseHue = null; bcrSeqBaseHue = 0; bcrShadeStep = 0; bcrShadeDir = 1;
     if (immediate) void bcrRotateNext(); else bcrRotatorTimer = setTimeout(bcrRotateNext, Math.max(1, settings.store.bannerIntervalSeconds ?? BCR_DEFAULT_S) * 1000);
 }
-function bcrStopRotator() { if (bcrRotatorTimer) { clearTimeout(bcrRotatorTimer); bcrRotatorTimer = null; } void bcrSaveData(); }
-const bcrSaveData = (): Promise<void> => DataStore.set(BCR_SK, { favorites: bcrFavorites, usedFavs: bcrUsedFavs, wasRunning: bcrRotatorTimer !== null, currentColor: bcrCurrentColor } as BcrStoreData);
+function bcrStopRotator(persistState = true) { if (bcrRotatorTimer) { clearTimeout(bcrRotatorTimer); bcrRotatorTimer = null; } if (persistState && storeHydrated) void bcrSaveData(); }
+const bcrSaveData = (): Promise<void> => storeHydrated ? DataStore.set(BCR_SK, { favorites: bcrFavorites, usedFavs: bcrUsedFavs, wasRunning: bcrRotatorTimer !== null, currentColor: bcrCurrentColor } as BcrStoreData) : Promise.resolve();
 
 const BCR_MODES: { id: BcrCycleMode; emoji: string; label: string; desc: string; needsBase?: boolean; needsHueR?: boolean }[] = [
     { id: "full_random", emoji: "🎲", label: "Full Random", desc: "Any hex, 32-batch no repeats" },
@@ -370,6 +372,9 @@ let globalSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let lastGlobalNickApply = 0;
 const GLOBAL_NICK_MIN_MS = 429000;
 let pluginActive = false;
+let currentRunId = 0;
+let storeHydrated = false;
+let hydrationPromise: Promise<void> | null = null;
 let voiceCheckInterval: ReturnType<typeof setInterval> | null = null;
 let lastVoiceGuildId: string | null = null;
 let cachedVoiceStateStore: any = null;
@@ -410,8 +415,9 @@ let closeBannerEnabled = false;
 let closeBannerColor = "#111214";
 
 const saveCloseConfig = () => {
+    if (!storeHydrated) return;
     const cfg = { closeStatusEnabled, closeStatusText, closeStatusEmoji, closeStatusType, closeClanEnabled, closeClanId, closeBannerEnabled, closeBannerColor };
-    DataStore.set(RS_CLOSE_SK, cfg);
+    void DataStore.set(RS_CLOSE_SK, cfg);
     try { localStorage.setItem(RS_CLOSE_LS, JSON.stringify(cfg)); } catch {}
 };
 
@@ -557,15 +563,18 @@ function fireCloseBanner(): void {
     });
 }
 
-const saveData = () => DataStore.set(SK, {
-    createdAt: storeCreatedAt, globalNicks,
-    guilds: guilds.map(g => { const { lastNickVal: _, ...rest } = g as any; return rest; }),
-    bioEntries, pronounsList, statusEntries, statusPresets, clanIds,
-    statusSeqIdx, clanSeqIdx, bioSeqIdx, prSeqIdx,
-    statusLastVal, clanLastVal, bioLastVal, prLastVal,
-    globalNickEntries, globalNickSeqIdx, globalNickLastVal,
-    globalGuildPronouns, clanServerNames,
-} as StoreData);
+const saveData = (): Promise<void> => {
+    if (!storeHydrated) return Promise.resolve();
+    return DataStore.set(SK, {
+        createdAt: storeCreatedAt, globalNicks,
+        guilds: guilds.map(g => { const { lastNickVal: _, ...rest } = g as any; return rest; }),
+        bioEntries, pronounsList, statusEntries, statusPresets, clanIds,
+        statusSeqIdx, clanSeqIdx, bioSeqIdx, prSeqIdx,
+        statusLastVal, clanLastVal, bioLastVal, prLastVal,
+        globalNickEntries, globalNickSeqIdx, globalNickLastVal,
+        globalGuildPronouns, clanServerNames,
+    } as StoreData);
+};
 
 function parseList(raw: string): string[] { return raw.split("§").map(s => s.trim()).filter(Boolean); }
 function reorder<T>(arr: T[], from: number, to: number): T[] {
@@ -610,6 +619,7 @@ function nicksForGuild(g: GuildEntry): string[] {
 }
 
 async function applyNick(guildId: string, nick: string): Promise<number | null> {
+    if (!pluginActive) return null;
     try {
         await RestAPI.patch({ url: `/guilds/${guildId}/members/@me`, body: { nick } });
         if (settings.store.enableLogs) console.log(`[RS/Nick] [${guildId}] -> "${nick}"`);
@@ -627,6 +637,7 @@ async function applyNick(guildId: string, nick: string): Promise<number | null> 
 }
 
 function scheduleNickTick(g: GuildEntry, ms: number) {
+    if (!pluginActive) return;
     nickTimers.set(g.id, setTimeout(async () => {
         if (!pluginActive || !g.enabled || !settings.store.nickEnabled || !nickTimers.has(g.id)) return;
         if (g.voiceActivated && settings.store.voiceActivateEnabled && !settings.store.voiceActivateGlobal) {
@@ -654,6 +665,7 @@ function scheduleNickTick(g: GuildEntry, ms: number) {
     }, ms));
 }
 function startNickGuild(g: GuildEntry) {
+    if (!pluginActive) return;
     if (!nickTimers.has(g.id) && !settings.store.globalSync && settings.store.nickEnabled)
         scheduleNickTick(g, getMs(settings.store.nickIntervalSeconds));
 }
@@ -685,6 +697,7 @@ function pronounsForGuild(g: GuildEntry): string[] {
 }
 
 function scheduleGuildPronounsTick(g: GuildEntry, ms: number) {
+    if (!pluginActive) return;
     const tid = setTimeout(async () => {
         if (guildPronounsTimers.get(g.id) !== tid) return;
         guildPronounsTimers.delete(g.id);
@@ -704,6 +717,7 @@ function scheduleGuildPronounsTick(g: GuildEntry, ms: number) {
     guildPronounsTimers.set(g.id, tid);
 }
 function startGuildPronouns(g: GuildEntry) {
+    if (!pluginActive) return;
     if (!guildPronounsTimers.has(g.id) && !settings.store.globalSync && g.guildPronounsEnabled && settings.store.serverPronounsEnabled && pronounsForGuild(g).length > 0)
         scheduleGuildPronounsTick(g, getMs(settings.store.serverPronounsIntervalSeconds));
 }
@@ -747,17 +761,84 @@ function parseDiscordEmoji(input: string): Pick<StatusEntry, "text" | "emojiName
 
 function statusKey(e: StatusEntry): string { return `${e.emojiId ?? ""}|${e.emojiName ?? ""}|${e.text}`; }
 
-const RS_EVAL = "eval ";
+const RS_LEGACY_PREFIX = "eval ";
+const DYNAMIC_TOKEN_RESOLVERS: Record<string, () => string> = {
+    "hh:mm:ss": () => {
+        const d = new Date();
+        const pad = (n: number) => String(n).padStart(2, "0");
+        return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    },
+    "hh:mm": () => {
+        const d = new Date();
+        const pad = (n: number) => String(n).padStart(2, "0");
+        return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    },
+    "time12": () => new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+    "time": () => new Date().toLocaleTimeString(),
+    "hour": () => `${new Date().getHours()}:00`,
+    "date": () => new Date().toLocaleDateString(),
+    "dd/mm/yyyy": () => {
+        const d = new Date();
+        return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+    },
+    "day_full": () => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date().getDay()],
+    "day": () => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date().getDay()],
+    "datetime": () => new Date().toLocaleString(),
+    "month": () => ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][new Date().getMonth()],
+    "clock": () => ["🕛", "🕐", "🕑", "🕒", "🕓", "🕔", "🕕", "🕖", "🕗", "🕘", "🕙", "🕚"][new Date().getHours() % 12],
+    "moon": () => ["🌑", "🌒", "🌓", "🌔", "🌕", "🌖", "🌗", "🌘"][Math.floor(new Date().getDate() / 3.75) % 8],
+    "day_emoji": () => ["☀️", "🌙", "🌙", "🌙", "☀️", "☀️", "☀️"][new Date().getDay()],
+    "ampm_emoji": () => new Date().getHours() < 12 ? "🌅" : "🌆",
+    "rand100": () => String(Math.floor(Math.random() * 100) + 1),
+    "coin": () => Math.random() < 0.5 ? "heads" : "tails",
+    "dice": () => ["⚀", "⚁", "⚂", "⚃", "⚄", "⚅"][Math.floor(Math.random() * 6)],
+    "color": () => "#" + Math.floor(Math.random() * 0xFFFFFF).toString(16).padStart(6, "0"),
+    "mem": () => `${Math.round(((performance as any).memory?.usedJSHeapSize ?? 0) / 1048576)}MB`,
+    "ts": () => String(Date.now()),
+    "iso_time": () => new Date().toISOString().slice(11, 19),
+    "utc": () => {
+        const off = new Date().getTimezoneOffset();
+        return `UTC${off > 0 ? "-" : "+"}${Math.abs(off / 60)}`;
+    },
+};
+
+const LEGACY_STATIC_SNIPPETS: Record<string, string> = {
+    "eval let f=t=>(t<10?'0':'')+t,d=new Date();`${f(d.getHours())}:${f(d.getMinutes())}:${f(d.getSeconds())}`": "{{hh:mm:ss}}",
+    "eval let f=t=>(t<10?'0':'')+t,d=new Date();`${f(d.getHours())}:${f(d.getMinutes())}`": "{{hh:mm}}",
+    "eval new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})": "{{time12}}",
+    "eval new Date().toLocaleTimeString()": "{{time}}",
+    "eval new Date().getHours()+':00'": "{{hour}}",
+    "eval new Date().toLocaleDateString()": "{{date}}",
+    "eval let d=new Date();`${d.getDate()}/${d.getMonth()+1}/${d.getFullYear()}`": "{{dd/mm/yyyy}}",
+    "eval ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date().getDay()]": "{{day_full}}",
+    "eval ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date().getDay()]": "{{day}}",
+    "eval new Date().toLocaleString()": "{{datetime}}",
+    "eval ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][new Date().getMonth()]": "{{month}}",
+    "eval ['🕛','🕐','🕑','🕒','🕓','🕔','🕕','🕖','🕗','🕘','🕙','🕚'][new Date().getHours()%12]": "{{clock}}",
+    "eval ['🌑','🌒','🌓','🌔','🌕','🌖','🌗','🌘'][Math.floor(new Date().getDate()/3.75)%8]": "{{moon}}",
+    "eval ['☀️','🌙','🌙','🌙','☀️','☀️','☀️'][new Date().getDay()]": "{{day_emoji}}",
+    "eval new Date().getHours()<12?'🌅':'🌆'": "{{ampm_emoji}}",
+    "eval Math.floor(Math.random()*100)+1": "{{rand100}}",
+    "eval Math.random()<.5?'heads':'tails'": "{{coin}}",
+    "eval ['⚀','⚁','⚂','⚃','⚄','⚅'][Math.floor(Math.random()*6)]": "{{dice}}",
+    "eval '#'+Math.floor(Math.random()*0xFFFFFF).toString(16).padStart(6,'0')": "{{color}}",
+    "eval Math.round(performance.memory?.usedJSHeapSize/1048576||0)+'MB'": "{{mem}}",
+    "eval Date.now()": "{{ts}}",
+    "eval new Date().toISOString().slice(11,19)": "{{iso_time}}",
+    "eval 'UTC'+(new Date().getTimezoneOffset()>0?'-':'+')+Math.abs(new Date().getTimezoneOffset()/60)": "{{utc}}",
+};
+
+function hasDynamicTokens(value: string | null | undefined): boolean {
+    if (!value) return false;
+    return value in LEGACY_STATIC_SNIPPETS || /\{\{[a-z0-9_/:]+\}\}/i.test(value);
+}
+
 async function resolveField(value: string): Promise<string> {
-    if (!value.startsWith(RS_EVAL)) return value;
-    try {
-        const _eval = globalThis.eval;
-        const result = _eval(value.slice(RS_EVAL.length));
-        return String(result ?? "");
-    } catch (e: any) {
-        if (settings.store.enableLogs) console.error("[RS/eval]", e?.message ?? e);
-        return "";
-    }
+    const mapped = LEGACY_STATIC_SNIPPETS[value] ?? (value.startsWith(RS_LEGACY_PREFIX) ? value.slice(RS_LEGACY_PREFIX.length) : value);
+    return mapped.replace(/\{\{([a-z0-9_/:]+)\}\}/gi, (match, rawKey: string) => {
+        const resolver = DYNAMIC_TOKEN_RESOLVERS[rawKey.toLowerCase()];
+        return resolver ? resolver() : match;
+    });
 }
 async function resolveStatusEntry(entry: StatusEntry): Promise<StatusEntry> {
     const [text, emojiName] = await Promise.all([
@@ -771,6 +852,7 @@ const CustomStatusSetting = getUserSettingLazy<{ text: string; emojiId: string; 
 const PresenceSetting = getUserSettingLazy<string>("status", "status");
 
 async function applyStatus(entry: StatusEntry, retries = 3): Promise<void> {
+    if (!pluginActive) return;
     const clearMs = entry.clearAfter ?? 0;
     const expiresAtMs = clearMs > 0 ? String(Date.now() + clearMs) : "0";
     const expiresAtIso = clearMs > 0 ? new Date(Date.now() + clearMs).toISOString() : null;
@@ -828,15 +910,15 @@ function getActiveStatusPool(): StatusEntry[] {
     } catch { return statusEntries; }
 }
 
-function isEvalEntry(e: StatusEntry): boolean {
-    return !!(e.text?.startsWith("eval ") || e.emojiName?.startsWith("eval "));
+function isDynamicStatusEntry(e: StatusEntry): boolean {
+    return hasDynamicTokens(e.text) || hasDynamicTokens(e.emojiName);
 }
 
 function tickStatus() {
-    if (!settings.store.statusEnabled) return;
+    if (!pluginActive || !settings.store.statusEnabled) return;
     const pool = getActiveStatusPool();
     if (!pool.length) return;
-    if (pool.length === 1 && isEvalEntry(pool[0])) {
+    if (pool.length === 1 && isDynamicStatusEntry(pool[0])) {
         resolveStatusEntry(pool[0]).then(resolved => applyStatus(resolved));
         return;
     }
@@ -846,7 +928,7 @@ function tickStatus() {
 }
 
 function scheduleStatusLoop() {
-    if (statusTimer !== null) return;
+    if (!pluginActive || statusTimer !== null) return;
     statusTimer = setTimeout(() => {
         statusTimer = null;
         if (!pluginActive || settings.store.globalSync) return;
@@ -868,6 +950,7 @@ function getActiveClanIds(): string[] {
 }
 
 async function applyClan(id: string, retries = 4, signal?: AbortSignal): Promise<void> {
+    if (!pluginActive) return;
     const token = getToken(); if (!token) return;
     for (let attempt = 0; attempt < retries; attempt++) {
         if (signal?.aborted) return;
@@ -917,7 +1000,7 @@ function tickClan() {
 }
 
 function scheduleClanLoop() {
-    if (clanTimer !== null) return;
+    if (!pluginActive || clanTimer !== null) return;
     clanTimer = setTimeout(() => {
         clanTimer = null;
         if (!pluginActive || isManualStop || wasInvisible) return;
@@ -931,6 +1014,7 @@ function stopClanTimer() {
 }
 
 async function patchProfile(body: Record<string, string>) {
+    if (!pluginActive) return;
     try {
         await RestAPI.patch({ url: "/users/@me/profile", body });
         if (settings.store.enableLogs) console.log("[RS/Profile] ->", body);
@@ -963,6 +1047,7 @@ async function applyGlobalNick(displayName: string, retries = 3): Promise<void> 
 }
 
 async function applyGuildPronoun(guildId: string, pronouns: string): Promise<void> {
+    if (!pluginActive) return;
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             await RestAPI.patch({ url: `/users/@me/guilds/${guildId}/profile`, body: { pronouns } });
@@ -994,7 +1079,7 @@ function tickBio() {
     if (val) patchProfile({ bio: val });
 }
 function scheduleBioLoop() {
-    if (bioTimer !== null) return;
+    if (!pluginActive || bioTimer !== null) return;
     bioTimer = setTimeout(() => {
         bioTimer = null;
         if (!pluginActive || settings.store.globalSync) return;
@@ -1013,7 +1098,7 @@ function tickPronouns() {
     if (val) patchProfile({ pronouns: val });
 }
 function schedulePronounsLoop() {
-    if (pronounsTimer !== null) return;
+    if (!pluginActive || pronounsTimer !== null) return;
     pronounsTimer = setTimeout(() => {
         pronounsTimer = null;
         if (!pluginActive || settings.store.globalSync) return;
@@ -1033,7 +1118,7 @@ function tickGlobalNick() {
     if (val) applyGlobalNick(val);
 }
 function scheduleGlobalNickLoop() {
-    if (globalNickTimer !== null) return;
+    if (!pluginActive || globalNickTimer !== null) return;
     const ms = Math.max(429000, getMs(settings.store.globalNickIntervalSeconds));
     globalNickTimer = setTimeout(() => {
         globalNickTimer = null;
@@ -1044,10 +1129,10 @@ function scheduleGlobalNickLoop() {
 }
 function stopGlobalNickTimer() { if (globalNickTimer) { clearTimeout(globalNickTimer); globalNickTimer = null; } }
 
-function globalTick() { tickStatus(); tickBio(); tickPronouns(); tickGlobalNick(); tickAllNicks(); tickAllGuildPronouns(); saveData(); }
+function globalTick() { if (!pluginActive) return; tickStatus(); tickBio(); tickPronouns(); tickGlobalNick(); tickAllNicks(); tickAllGuildPronouns(); saveData(); }
 
 function scheduleGlobalLoop() {
-    if (globalSyncTimer !== null) return;
+    if (!pluginActive || globalSyncTimer !== null) return;
     globalSyncTimer = setTimeout(() => {
         globalSyncTimer = null;
         if (!pluginActive || !settings.store.globalSync) return;
@@ -1098,7 +1183,7 @@ function onVoiceLeave(prevGuildId: string | null) {
 }
 
 function startVoiceWatcher() {
-    if (voiceCheckInterval !== null) return;
+    if (!pluginActive || voiceCheckInterval !== null) return;
     lastVoiceGuildId = getMyVoiceGuildId();
     if (lastVoiceGuildId) onVoiceJoin(lastVoiceGuildId);
     voiceCheckInterval = setInterval(() => {
@@ -1117,11 +1202,11 @@ function stopVoiceWatcher() {
     lastVoiceGuildId = null;
 }
 
-function stopAllRotators() {
+function stopAllRotators(persistBannerState = true) {
     stopAllNicks(); stopAllGuildPronouns();
     stopStatusTimer(); stopClanTimer();
     stopBioTimer(); stopPronounsTimer(); stopGlobalNickTimer();
-    stopGlobalTimer(); stopVoiceWatcher(); bcrStopRotator(); arStopRotator();
+    stopGlobalTimer(); stopVoiceWatcher(); bcrStopRotator(persistBannerState); arStopRotator();
 }
 
 function startAllRotators() {
@@ -1155,6 +1240,10 @@ function formatStopDuration(ms: number): string {
 }
 
 function doGlobalStop(durationMs: number | null) {
+    if (!pluginActive) {
+        Toasts.show({ message: "Enable Rotator Suite first", type: Toasts.Type.FAILURE, id: Toasts.genId() });
+        return;
+    }
     isManualStop = true;
     stopAllRotators();
     void applyOnCloseAll();
@@ -1176,7 +1265,8 @@ function doGlobalResume() {
     isManualStop = false;
     if (globalStopTimer) { clearTimeout(globalStopTimer); globalStopTimer = null; }
     globalStopEndTime = null;
-    if (pluginActive) startAllRotators();
+    if (!pluginActive) return;
+    startAllRotators();
     Toasts.show({ message: "All Rotators resumed", type: Toasts.Type.SUCCESS, id: Toasts.genId() });
 }
 
@@ -1190,7 +1280,7 @@ function getMyCurrentStatus(): string {
 }
 
 function startInvisibleWatcher() {
-    if (invisibleWatchInterval !== null) return;
+    if (!pluginActive || invisibleWatchInterval !== null) return;
     wasInvisible = getMyCurrentStatus() === "invisible";
     invisibleWatchInterval = setInterval(() => {
         if (!pluginActive || !settings.store.stopOnInvisible) return;
@@ -1215,7 +1305,7 @@ function stopInvisibleWatcher() {
 
 function startNitroWatcher() {
     stopNitroWatcher();
-    if (!settings.store.bannerNitroCheck) return;
+    if (!pluginActive || !settings.store.bannerNitroCheck) return;
     let bcrWasStopped = false;
     const check = () => {
         if (!pluginActive || !settings.store.bannerNitroCheck) return;
@@ -1242,7 +1332,7 @@ function startNitroWatcher() {
 
 function startAvatarNitroWatcher() {
     stopAvatarNitroWatcher();
-    if (!settings.store.avatarNitroCheck) return;
+    if (!pluginActive || !settings.store.avatarNitroCheck) return;
     const check = () => {
         if (!pluginActive || !settings.store.avatarNitroCheck) return;
         const excl = arGetExcluded();
@@ -1622,51 +1712,51 @@ function getEmojiUrl(id: string, animated?: boolean): string {
     return `https://cdn.discordapp.com/emojis/${id}.${animated ? "gif" : "png"}`;
 }
 
-const EVAL_SNIPPETS: { cat: string; items: [string, string][] }[] = [
+const DYNAMIC_SNIPPETS: { cat: string; items: [string, string][] }[] = [
     { cat: "🕐 Time", items: [
-        ["HH:MM:SS", "eval let f=t=>(t<10?'0':'')+t,d=new Date();`${f(d.getHours())}:${f(d.getMinutes())}:${f(d.getSeconds())}`"],
-        ["HH:MM", "eval let f=t=>(t<10?'0':'')+t,d=new Date();`${f(d.getHours())}:${f(d.getMinutes())}`"],
-        ["H:MM am/pm", "eval new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})"],
-        ["Full time", "eval new Date().toLocaleTimeString()"],
-        ["Hour :00", "eval new Date().getHours()+':00'"],
+        ["HH:MM:SS", "{{hh:mm:ss}}"],
+        ["HH:MM", "{{hh:mm}}"],
+        ["H:MM am/pm", "{{time12}}"],
+        ["Full time", "{{time}}"],
+        ["Hour :00", "{{hour}}"],
     ] },
     { cat: "📅 Date", items: [
-        ["Short date", "eval new Date().toLocaleDateString()"],
-        ["DD/MM/YYYY", "eval let d=new Date();`${d.getDate()}/${d.getMonth()+1}/${d.getFullYear()}`"],
-        ["Day name", "eval ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date().getDay()]"],
-        ["Day short", "eval ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date().getDay()]"],
-        ["Date+Time", "eval new Date().toLocaleString()"],
-        ["Month name", "eval ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][new Date().getMonth()]"],
+        ["Short date", "{{date}}"],
+        ["DD/MM/YYYY", "{{dd/mm/yyyy}}"],
+        ["Day name", "{{day_full}}"],
+        ["Day short", "{{day}}"],
+        ["Date+Time", "{{datetime}}"],
+        ["Month name", "{{month}}"],
     ] },
     { cat: "🕛 Emoji clock", items: [
-        ["Clock emoji", "eval ['🕛','🕐','🕑','🕒','🕓','🕔','🕕','🕖','🕗','🕘','🕙','🕚'][new Date().getHours()%12]"],
-        ["Moon phase", "eval ['🌑','🌒','🌓','🌔','🌕','🌖','🌗','🌘'][Math.floor(new Date().getDate()/3.75)%8]"],
-        ["Day emoji", "eval ['☀️','🌙','🌙','🌙','☀️','☀️','☀️'][new Date().getDay()]"],
-        ["AM/PM emoji", "eval new Date().getHours()<12?'🌅':'🌆'"],
+        ["Clock emoji", "{{clock}}"],
+        ["Moon phase", "{{moon}}"],
+        ["Day emoji", "{{day_emoji}}"],
+        ["AM/PM emoji", "{{ampm_emoji}}"],
     ] },
     { cat: "🎲 Fun", items: [
-        ["Random 1-100", "eval Math.floor(Math.random()*100)+1"],
-        ["Coin flip", "eval Math.random()<.5?'heads':'tails'"],
-        ["Dice 🎲", "eval ['⚀','⚁','⚂','⚃','⚄','⚅'][Math.floor(Math.random()*6)]"],
-        ["Random color", "eval '#'+Math.floor(Math.random()*0xFFFFFF).toString(16).padStart(6,'0')"],
+        ["Random 1-100", "{{rand100}}"],
+        ["Coin flip", "{{coin}}"],
+        ["Dice 🎲", "{{dice}}"],
+        ["Random color", "{{color}}"],
     ] },
     { cat: "📊 System", items: [
-        ["Memory MB", "eval Math.round(performance.memory?.usedJSHeapSize/1048576||0)+'MB'"],
-        ["Timestamp", "eval Date.now()"],
-        ["ISO time", "eval new Date().toISOString().slice(11,19)"],
-        ["UTC offset", "eval 'UTC'+(new Date().getTimezoneOffset()>0?'-':'+')+Math.abs(new Date().getTimezoneOffset()/60)"],
+        ["Memory MB", "{{mem}}"],
+        ["Timestamp", "{{ts}}"],
+        ["ISO time", "{{iso_time}}"],
+        ["UTC offset", "{{utc}}"],
     ] },
 ];
 
-const EVAL_TOKENS: { label: string; code: string; pad: boolean }[] = [
-    { label: "HH:MM:SS", code: "${f(d.getHours())}:${f(d.getMinutes())}:${f(d.getSeconds())}", pad: true },
-    { label: "HH:MM", code: "${f(d.getHours())}:${f(d.getMinutes())}", pad: true },
-    { label: "H:MM am/pm", code: "${new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}", pad: false },
-    { label: "Day name", code: "${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date().getDay()]}", pad: false },
-    { label: "DD/MM/YYYY", code: "${new Date().toLocaleDateString()}", pad: false },
-    { label: "Clock emoji", code: "${['🕛','🕐','🕑','🕒','🕓','🕔','🕕','🕖','🕗','🕘','🕙','🕚'][new Date().getHours()%12]}", pad: false },
-    { label: "Random 1-100", code: "${Math.floor(Math.random()*100)+1}", pad: false },
-    { label: "Dice 🎲", code: "${['⚀','⚁','⚂','⚃','⚄','⚅'][Math.floor(Math.random()*6)]}", pad: false },
+const DYNAMIC_TOKENS: { label: string; code: string }[] = [
+    { label: "HH:MM:SS", code: "{{hh:mm:ss}}" },
+    { label: "HH:MM", code: "{{hh:mm}}" },
+    { label: "H:MM am/pm", code: "{{time12}}" },
+    { label: "Day name", code: "{{day}}" },
+    { label: "DD/MM/YYYY", code: "{{date}}" },
+    { label: "Clock emoji", code: "{{clock}}" },
+    { label: "Random 1-100", code: "{{rand100}}" },
+    { label: "Dice 🎲", code: "{{dice}}" },
 ];
 
 function EvalSnippetPanel({ setDraft }: { setDraft: (v: string) => void }) {
@@ -1677,12 +1767,8 @@ function EvalSnippetPanel({ setDraft }: { setDraft: (v: string) => void }) {
     const [bRight, setBRight] = React.useState("");
 
     const buildExpr = () => {
-        const tok = EVAL_TOKENS[bToken];
-        const l = bLeft, r = bRight;
-        if (tok.pad) {
-            return `eval let f=t=>(t<10?'0':'')+t,d=new Date();\`${l}${tok.code}${r}\``;
-        }
-        return `eval \`${l}${tok.code}${r}\``;
+        const tok = DYNAMIC_TOKENS[bToken];
+        return `${bLeft}${tok.code}${bRight}`;
     };
 
     const btnStyle = (active: boolean): React.CSSProperties => ({
@@ -1695,12 +1781,12 @@ function EvalSnippetPanel({ setDraft }: { setDraft: (v: string) => void }) {
     return (
         <div>
             <div style={{ display: "flex", flexWrap: "wrap" as const, gap: 2, marginBottom: 5 }}>
-                {EVAL_SNIPPETS.map((s, ci) => (
+                {DYNAMIC_SNIPPETS.map((s, ci) => (
                     <button key={s.cat} style={btnStyle(cat === ci)} onClick={() => setCat(ci)}>{s.cat}</button>
                 ))}
             </div>
             <div style={{ display: "flex", flexWrap: "wrap" as const, gap: 2 }}>
-                {EVAL_SNIPPETS[cat].items.map(([label, snippet]) => (
+                {DYNAMIC_SNIPPETS[cat].items.map(([label, snippet]) => (
                     <button key={label} title={snippet} onClick={() => setDraft(snippet)}
                         style={{ display: "inline-flex", alignItems: "center", margin: "2px 2px 2px 0", padding: "2px 8px", borderRadius: 5, border: "1px solid rgba(255,167,38,.3)", background: "rgba(255,167,38,.1)", color: "#faa61a", cursor: "pointer", fontSize: 10, fontWeight: 600, outline: "none" }}>
                         {label}
@@ -1722,7 +1808,7 @@ function EvalSnippetPanel({ setDraft }: { setDraft: (v: string) => void }) {
                                 style={{ flex: 1, minWidth: 80, background: "rgba(10,0,30,.7)", border: "1px solid rgba(255,167,38,.3)", borderRadius: 5, color: "#f0eaff", fontSize: 11, padding: "3px 7px", outline: "none", fontFamily: "monospace" }} />
                             <select value={bToken} onChange={e => setBToken(Number(e.target.value))}
                                 style={{ background: "rgba(10,0,30,.85)", border: "1px solid rgba(255,167,38,.4)", borderRadius: 5, color: "#ffa726", fontSize: 11, padding: "3px 6px", outline: "none" }}>
-                                {EVAL_TOKENS.map((t, i) => <option key={t.label} value={i}>{t.label}</option>)}
+                                {DYNAMIC_TOKENS.map((t, i) => <option key={t.label} value={i}>{t.label}</option>)}
                             </select>
                             <input value={bRight} onChange={e => setBRight(e.target.value)} placeholder="text after..."
                                 style={{ flex: 1, minWidth: 80, background: "rgba(10,0,30,.7)", border: "1px solid rgba(255,167,38,.3)", borderRadius: 5, color: "#f0eaff", fontSize: 11, padding: "3px 7px", outline: "none", fontFamily: "monospace" }} />
@@ -1917,6 +2003,22 @@ function OnCloseStatusPanel({ forceUpdate }: { forceUpdate: () => void }) {
     );
 }
 
+function PresetRow({ preset, initialClearAfterMs, onApply }: { preset: StatusPreset; initialClearAfterMs: number; onApply: (presetName: string, ms: number) => void }) {
+    const [rawMin, setRawMin] = React.useState(initialClearAfterMs > 0 ? String(Math.round(initialClearAfterMs / 60000)) : "");
+    const commit = () => onApply(preset.name, minutesToMs(rawMin));
+    return (
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: "#ce93d8", minWidth: 80, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{preset.name}</span>
+            <input value={rawMin} onChange={e => setRawMin(e.target.value)} onBlur={commit}
+                onKeyDown={(e: React.KeyboardEvent) => { if (e.key === "Enter") commit(); }}
+                placeholder="0 = never"
+                style={{ width: 72, background: "rgba(10,0,30,.7)", border: "1px solid rgba(124,77,255,.3)", borderRadius: 5, color: "#f0eaff", fontSize: 11, padding: "2px 6px", outline: "none", fontFamily: "monospace" }} />
+            <span style={{ fontSize: 11, color: "#757575" }}>min</span>
+            <button className="rs-btn" style={{ background: "rgba(124,77,255,.25)", fontSize: 10, padding: "2px 9px" }} onClick={commit}>Apply all</button>
+        </div>
+    );
+}
+
 function StatusTab({ forceUpdate }: { forceUpdate: () => void }) {
     const [draft, setDraft] = React.useState("");
     const [draftStatusType, setDraftStatusType] = React.useState<StatusType>("online");
@@ -2024,10 +2126,10 @@ function StatusTab({ forceUpdate }: { forceUpdate: () => void }) {
                 onKeyDown={(e: React.KeyboardEvent) => { if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); add(); } }} />
             <div style={{ margin: "4px 0 6px", padding: "7px 10px", borderRadius: 7, border: "1px solid rgba(255,167,38,.22)", background: "rgba(255,167,38,.04)", userSelect: "text" as const }}>
                 <div style={{ fontSize: 10, fontWeight: 800, color: "#faa61a", marginBottom: 4, letterSpacing: ".5px", textTransform: "uppercase" as const }}>
-                    ⚡ eval prefix - dynamic JS
+                    ⚡ Dynamic placeholders
                 </div>
                 <div style={{ fontSize: 10, color: "#9e9e9e", marginBottom: 5 }}>
-                    Prefix with <span style={{ fontFamily: "monospace", background: "rgba(255,167,38,.2)", padding: "0px 5px", borderRadius: 3, color: "#ffd580", userSelect: "all" as const, letterSpacing: 1 }}>eval&nbsp;</span> to evaluate JS live. Click snippet to insert:
+                    Use safe <span style={{ fontFamily: "monospace", background: "rgba(255,167,38,.2)", padding: "0px 5px", borderRadius: 3, color: "#ffd580", userSelect: "all" as const }}>{"{{token}}"}</span> placeholders for live time/date/emoji values. Click snippet to insert:
                 </div>
                 <EvalSnippetPanel setDraft={setDraft} />
             </div>
@@ -2076,22 +2178,14 @@ function StatusTab({ forceUpdate }: { forceUpdate: () => void }) {
             {presets.length > 0 && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 3, marginBottom: 6, padding: "6px 8px", border: "1px solid rgba(124,77,255,.18)", borderRadius: 7, background: "rgba(10,0,25,.4)" }}>
                     <span style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase" as const, letterSpacing: ".6px", color: C.hint, marginBottom: 2 }}>Bulk clear after (per preset)</span>
-                    {presets.map(p => {
-                        const cur = list.find(e => e.preset === p.name)?.clearAfter ?? 0;
-                        const [rawMin, setRawMin] = React.useState(cur > 0 ? String(Math.round(cur / 60000)) : "");
-                        const commit = () => applyPresetClearAfter(p.name, minutesToMs(rawMin));
-                        return (
-                            <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                <span style={{ fontSize: 11, fontWeight: 700, color: "#ce93d8", minWidth: 80, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
-                                <input value={rawMin} onChange={e => setRawMin(e.target.value)} onBlur={commit}
-                                    onKeyDown={(e: React.KeyboardEvent) => { if (e.key === "Enter") commit(); }}
-                                    placeholder="0 = never"
-                                    style={{ width: 72, background: "rgba(10,0,30,.7)", border: "1px solid rgba(124,77,255,.3)", borderRadius: 5, color: "#f0eaff", fontSize: 11, padding: "2px 6px", outline: "none", fontFamily: "monospace" }} />
-                                <span style={{ fontSize: 11, color: "#757575" }}>min</span>
-                                <button className="rs-btn" style={{ background: "rgba(124,77,255,.25)", fontSize: 10, padding: "2px 9px" }} onClick={commit}>Apply all</button>
-                            </div>
-                        );
-                    })}
+                    {presets.map(p => (
+                        <PresetRow
+                            key={p.id}
+                            preset={p}
+                            initialClearAfterMs={list.find(e => e.preset === p.name)?.clearAfter ?? 0}
+                            onApply={applyPresetClearAfter}
+                        />
+                    ))}
                 </div>
             )}
             <div className="rs-add-preset-row">
@@ -2149,8 +2243,8 @@ function StatusTab({ forceUpdate }: { forceUpdate: () => void }) {
                                 <span className="rs-item-text" style={{ flex: 1 }} onClick={() => startEdit(i)}>
                                     {entry.text || <em style={{ color: "#4a3a6a" }}>(emoji only)</em>}
                                 </span>
-                                {(entry.text?.startsWith("eval ") || entry.emojiName?.startsWith("eval ")) && (
-                                    <span style={{ fontSize: 9, padding: "1px 5px", borderRadius: 6, background: "rgba(255,167,38,.15)", color: "#ffa726", fontWeight: 800, border: "1px solid rgba(255,167,38,.3)", flexShrink: 0 }}>EVAL</span>
+                                {isDynamicStatusEntry(entry) && (
+                                    <span style={{ fontSize: 9, padding: "1px 5px", borderRadius: 6, background: "rgba(255,167,38,.15)", color: "#ffa726", fontWeight: 800, border: "1px solid rgba(255,167,38,.3)", flexShrink: 0 }}>DYN</span>
                                 )}
                                 <span className="rs-entry-status-dot" style={{ background: dot }} title={entry.status ?? "online"} />
                                 {entry.clearAfter && entry.clearAfter > 0 && (
@@ -2682,7 +2776,7 @@ function ProfileTab({ forceUpdate }: { forceUpdate: () => void }) {
     );
 }
 
-const arSaveData = (): Promise<void> => DataStore.set(AR_SK, { avatars: arAvatars, seqIndex: arSeqIndex, shuffleQueue: arShuffleQueue } as ArStoreData);
+const arSaveData = (): Promise<void> => storeHydrated ? DataStore.set(AR_SK, { avatars: arAvatars, seqIndex: arSeqIndex, shuffleQueue: arShuffleQueue } as ArStoreData) : Promise.resolve();
 
 function arGetExcluded(): string[] {
     return settings.store.avatarExcludedExtensions.split(",").map((s: string) => s.trim().toLowerCase()).filter(Boolean);
@@ -2836,6 +2930,7 @@ function arHasCrop(cp: CropParams | undefined): boolean {
 }
 
 async function arApplyAvatar(entry: AvatarEntry): Promise<void> {
+    if (!pluginActive) return;
     try {
         const isGif = arIsGif(entry.data);
         if (isGif) {
@@ -3432,7 +3527,7 @@ function AvatarTab({ forceUpdate }: { forceUpdate: () => void }) {
     const toggleEnabled = () => {
         const next = !running;
         settings.store.avatarEnabled = next;
-        if (next && activeCount > 0) {
+        if (pluginActive && next && activeCount > 0) {
             if (settings.store.avatarNitroCheck) startAvatarNitroWatcher();
             arStartRotator(false); setRunning(true);
         } else {
@@ -4551,7 +4646,7 @@ function DataTab({ forceUpdate }: { forceUpdate: () => void }) {
                 <PanelToggle label="Console Logs" description="Print all rotator activity and errors to the browser console (F12)" value={settings.store.enableLogs}
                     onChange={v => { settings.store.enableLogs = v; }} />
                 <PanelToggle label="Stop When Invisible" description="Automatically pause all rotators when your status is set to Invisible (resumes on visible)" value={settings.store.stopOnInvisible}
-                    onChange={v => { settings.store.stopOnInvisible = v; if (v) startInvisibleWatcher(); else stopInvisibleWatcher(); forceUpdate(); }} />
+                    onChange={v => { settings.store.stopOnInvisible = v; if (pluginActive) { if (v) startInvisibleWatcher(); else stopInvisibleWatcher(); } forceUpdate(); }} />
                 {activeLabels.length > 0 && (
                     <div style={{ fontSize: 11, color: "#9e9e9e", marginTop: 8 }}>
                         Active: <b style={{ color: C.enabled }}>{activeLabels.join(" · ")}</b>
@@ -4796,8 +4891,8 @@ function BannerTab({ forceUpdate }: { forceUpdate: () => void }) {
     const PRESET_S = [30, 60, 120, 300, 600, 1800, 3600];
 
     const commitFavs = async (nf: string[]) => { bcrFavorites = nf; setFavs([...nf]); bcrUsedFavs = bcrUsedFavs.filter(c => nf.includes(c)); await bcrSaveData(); };
-    const handleModeChange = (m: BcrCycleMode) => { setMode(m); (settings.store as any).bannerMode = m; bcrRandomBatch = []; bcrSeqBatch = []; bcrUsedFavs = []; bcrGradientState = null; bcrMonoBaseHue = null; bcrSeqBaseHue = 0; bcrShadeStep = 0; bcrShadeDir = 1; if (running) { bcrStopRotator(); bcrRotatorTimer = setTimeout(bcrRotateNext, Math.max(1, settings.store.bannerIntervalSeconds ?? BCR_DEFAULT_S) * 1000); setRunning(true); } };
-    const handleSecBlur = (raw: string) => { const v = Math.max(5, parseInt(raw) || BCR_DEFAULT_S); setSec(v); setSecStr(String(v)); (settings.store as any).bannerIntervalSeconds = v; if (running) { if (bcrRotatorTimer) clearTimeout(bcrRotatorTimer); bcrRotatorTimer = setTimeout(bcrRotateNext, v * 1000); } };
+    const handleModeChange = (m: BcrCycleMode) => { setMode(m); (settings.store as any).bannerMode = m; bcrRandomBatch = []; bcrSeqBatch = []; bcrUsedFavs = []; bcrGradientState = null; bcrMonoBaseHue = null; bcrSeqBaseHue = 0; bcrShadeStep = 0; bcrShadeDir = 1; if (running && pluginActive) { bcrStopRotator(); bcrSchedule(); setRunning(true); } };
+    const handleSecBlur = (raw: string) => { const v = Math.max(5, parseInt(raw) || BCR_DEFAULT_S); setSec(v); setSecStr(String(v)); (settings.store as any).bannerIntervalSeconds = v; if (running && pluginActive) { bcrSchedule(); } };
     const handleHueRChange = (v: number) => { setHueR(v); (settings.store as any).bannerHueRadius = v; bcrRandomBatch = []; };
     const handleBaseChange = (hex: string) => { setBase(hex); (settings.store as any).bannerCustomBaseColor = hex; bcrRandomBatch = []; bcrSeqBatch = []; bcrMonoBaseHue = null; bcrShadeStep = 0; bcrShadeDir = 1; };
     const handleToggle = () => {
@@ -4805,13 +4900,16 @@ function BannerTab({ forceUpdate }: { forceUpdate: () => void }) {
             bcrStopRotator(); (settings.store as any).bannerEnabled = false; setRunning(false);
             if (settings.store.bannerNitroCheck) stopNitroWatcher();
         } else {
-            bcrStartRotator(true); (settings.store as any).bannerEnabled = true; setRunning(true);
-            if (settings.store.bannerNitroCheck) startNitroWatcher();
+            (settings.store as any).bannerEnabled = true;
+            if (pluginActive) {
+                bcrStartRotator(true); setRunning(true);
+                if (settings.store.bannerNitroCheck) startNitroWatcher();
+            }
         }
         forceUpdate();
     };
-    const applyNow = async () => { if (applying || !bcrIsValidHex(preview)) return; setApplying(true); await bcrApplyColor(preview); setApplying(false); };
-    const skipNow = async () => { const color = await bcrPickNextColor(); setPreview(color); await bcrApplyColor(color); if (running) { if (bcrRotatorTimer) clearTimeout(bcrRotatorTimer); bcrRotatorTimer = setTimeout(bcrRotateNext, Math.max(1, sec) * 1000); } };
+    const applyNow = async () => { if (!pluginActive || applying || !bcrIsValidHex(preview)) return; setApplying(true); await bcrApplyColor(preview); setApplying(false); };
+    const skipNow = async () => { if (!pluginActive) return; const color = await bcrPickNextColor(); setPreview(color); await bcrApplyColor(color); if (running && pluginActive) { bcrSchedule(); } };
 
     const prevLower = preview.toLowerCase();
     const curMode = BCR_MODES.find(m => m.id === mode);
@@ -4899,7 +4997,7 @@ function BannerTab({ forceUpdate }: { forceUpdate: () => void }) {
                     <BcrHr />
                     <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 1, color: "var(--text-muted)", textTransform: "uppercase" }}>Interval</div>
                     <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                        {PRESET_S.map(p => { const label = p < 60 ? `${p}s` : p < 3600 ? `${p / 60}m` : `${p / 3600}h`; const active = sec === p; return <button key={p} onClick={() => { setSec(p); setSecStr(String(p)); (settings.store as any).bannerIntervalSeconds = p; if (running) { if (bcrRotatorTimer) clearTimeout(bcrRotatorTimer); bcrRotatorTimer = setTimeout(bcrRotateNext, p * 1000); } }} style={{ padding: "3px 8px", borderRadius: 5, fontSize: 10, fontWeight: 600, cursor: "pointer", outline: "none", border: `1px solid ${active ? "rgba(192,132,252,.55)" : "rgba(255,255,255,.07)"}`, background: active ? "rgba(192,132,252,.18)" : "rgba(255,255,255,.03)", color: active ? "#c084fc" : "var(--text-muted)", userSelect: "none" }}>{label}</button>; })}
+                        {PRESET_S.map(p => { const label = p < 60 ? `${p}s` : p < 3600 ? `${p / 60}m` : `${p / 3600}h`; const active = sec === p; return <button key={p} onClick={() => { setSec(p); setSecStr(String(p)); (settings.store as any).bannerIntervalSeconds = p; if (running && pluginActive) { bcrSchedule(); } }} style={{ padding: "3px 8px", borderRadius: 5, fontSize: 10, fontWeight: 600, cursor: "pointer", outline: "none", border: `1px solid ${active ? "rgba(192,132,252,.55)" : "rgba(255,255,255,.07)"}`, background: active ? "rgba(192,132,252,.18)" : "rgba(255,255,255,.03)", color: active ? "#c084fc" : "var(--text-muted)", userSelect: "none" }}>{label}</button>; })}
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
                         <input type="number" min={5} value={secStr} onChange={e => setSecStr(e.target.value)} onBlur={e => handleSecBlur(e.target.value)} onKeyDown={e => e.key === "Enter" && handleSecBlur((e.target as HTMLInputElement).value)} style={{ width: 62, background: "rgba(0,0,0,.4)", border: "1px solid rgba(255,255,255,.1)", borderRadius: 5, color: "#f0e6ff", fontSize: 12, padding: "4px 7px", outline: "none" }} />
@@ -4925,8 +5023,10 @@ function BannerTab({ forceUpdate }: { forceUpdate: () => void }) {
                             <BcrToggle value={!!settings.store.bannerNitroCheck} onChange={() => {
                                 const n = !settings.store.bannerNitroCheck;
                                 (settings.store as any).bannerNitroCheck = n;
-                                if (n) { startNitroWatcher(); }
-                                else { stopNitroWatcher(); }
+                                if (pluginActive) {
+                                    if (n) startNitroWatcher();
+                                    else stopNitroWatcher();
+                                }
                                 forceUpdate();
                             }} />
                         </div>
@@ -4954,14 +5054,139 @@ function BannerTab({ forceUpdate }: { forceUpdate: () => void }) {
     );
 }
 
+interface HydratedSnapshot {
+    bcrWasRunning: boolean;
+}
+
+async function hydrateFromStore(expectedRunId?: number): Promise<HydratedSnapshot> {
+    const defaults: StoreData = {
+        createdAt: new Date().toISOString(), globalNicks: [], guilds: [], bioEntries: [],
+        pronounsList: "", statusEntries: [], statusPresets: [],
+        clanIds: [], statusSeqIdx: 0, clanSeqIdx: 0, bioSeqIdx: 0, prSeqIdx: 0,
+        globalNickEntries: [], globalNickSeqIdx: 0,
+        globalGuildPronouns: [],
+    };
+
+    const [rawStored, rawArStored, rawBcrStored, rawCloseStored] = await Promise.all([
+        DataStore.get<StoreData>(SK),
+        DataStore.get<ArStoreData>(AR_SK),
+        DataStore.get<BcrStoreData>(BCR_SK),
+        DataStore.get<Record<string, any>>(RS_CLOSE_SK),
+    ]);
+
+    if (expectedRunId !== undefined && (expectedRunId !== currentRunId || !pluginActive)) {
+        return { bcrWasRunning: false };
+    }
+
+    const stored: StoreData = rawStored ?? defaults;
+    storeCreatedAt = stored.createdAt ?? defaults.createdAt;
+    globalNicks = stored.globalNicks ?? [];
+    guilds = (stored.guilds ?? []).map((g: any) => ({
+        ...g,
+        nickMode: g.nickMode ?? (g.useGlobal ? "global" : "custom") as NickMode,
+        lastNickVal: null,
+        guildPronouns: g.guildPronouns ?? [],
+        guildPronounsEnabled: g.guildPronounsEnabled ?? false,
+        guildPronounsSeqIdx: g.guildPronounsSeqIdx ?? 0,
+        guildPronounsLastVal: g.guildPronounsLastVal ?? null,
+        guildPronounsMode: g.guildPronounsMode ?? "custom" as NickMode,
+        voiceActivated: g.voiceActivated ?? false,
+        nickVoiceEnabled: g.nickVoiceEnabled ?? g.enabled,
+        pronounsVoiceEnabled: g.pronounsVoiceEnabled ?? g.guildPronounsEnabled,
+    }));
+    bioEntries = stored.bioEntries ?? [];
+    pronounsList = stored.pronounsList ?? "";
+    if (Array.isArray((stored as any).statusEntries)) {
+        statusEntries = (stored as any).statusEntries;
+    } else if (typeof (stored as any).statuses === "string") {
+        statusEntries = parseLegacyStatuses((stored as any).statuses);
+    } else {
+        statusEntries = [];
+    }
+    statusPresets = Array.isArray((stored as any).statusPresets) ? (stored as any).statusPresets : [];
+    clanIds = stored.clanIds ?? [];
+    clanServerNames = (stored as any).clanServerNames ?? {};
+    statusSeqIdx = stored.statusSeqIdx ?? 0;
+    clanSeqIdx = stored.clanSeqIdx ?? 0;
+    bioSeqIdx = stored.bioSeqIdx ?? 0;
+    prSeqIdx = stored.prSeqIdx ?? 0;
+    statusLastVal = (stored as any).statusLastVal ?? null;
+    clanLastVal = (stored as any).clanLastVal ?? null;
+    bioLastVal = (stored as any).bioLastVal ?? null;
+    prLastVal = (stored as any).prLastVal ?? null;
+    globalNickEntries = (stored as any).globalNickEntries ?? [];
+    globalNickSeqIdx = (stored as any).globalNickSeqIdx ?? 0;
+    globalNickLastVal = (stored as any).globalNickLastVal ?? null;
+    globalGuildPronouns = (stored as any).globalGuildPronouns ?? [];
+
+    syncGuildsFromDiscord();
+
+    const arStored: ArStoreData = rawArStored ?? { avatars: [], seqIndex: 0, shuffleQueue: [] };
+    arAvatars = arStored.avatars ?? [];
+    arSeqIndex = arStored.seqIndex ?? 0;
+    arShuffleQueue = arStored.shuffleQueue ?? [];
+
+    const bcrStored: BcrStoreData = rawBcrStored ?? { favorites: [], usedFavs: [], wasRunning: false, currentColor: null };
+    bcrFavorites = bcrStored.favorites ?? [];
+    bcrUsedFavs = bcrStored.usedFavs ?? [];
+    bcrCurrentColor = bcrStored.currentColor ?? null;
+
+    const closeStored = rawCloseStored ?? {};
+    closeStatusEnabled = closeStored.closeStatusEnabled ?? false;
+    closeStatusText = closeStored.closeStatusText ?? "";
+    closeStatusEmoji = closeStored.closeStatusEmoji ?? "";
+    closeStatusType = closeStored.closeStatusType ?? "auto";
+    closeClanEnabled = closeStored.closeClanEnabled ?? false;
+    closeClanId = closeStored.closeClanId ?? "";
+    closeBannerEnabled = closeStored.closeBannerEnabled ?? false;
+    closeBannerColor = closeStored.closeBannerColor ?? "#111214";
+
+    storeHydrated = true;
+    return { bcrWasRunning: Boolean(bcrStored.wasRunning) };
+}
+
+function ensureDataLoaded(): Promise<void> {
+    if (storeHydrated) return Promise.resolve();
+    if (!hydrationPromise) {
+        hydrationPromise = hydrateFromStore()
+            .then(() => {})
+            .finally(() => { hydrationPromise = null; });
+    }
+    return hydrationPromise;
+}
+
 function RotatorSuiteModal({ modalProps }: { modalProps: RenderModalProps }) {
     const forceUpdate = useForceUpdater();
     const [tab, setTab] = React.useState<TabId>("status");
-    const [notActive] = React.useState(!pluginActive);
+    const [loadingStore, setLoadingStore] = React.useState(!storeHydrated);
+    const notActive = !pluginActive;
 
     React.useEffect(() => {
+        let mounted = true;
+        const injectedWhileDisabled = !pluginActive && !document.getElementById("rs-css");
+        if (!document.getElementById("rs-css")) injectCSS();
+        if (!storeHydrated) {
+            void ensureDataLoaded().then(() => {
+                if (!mounted) return;
+                setLoadingStore(false);
+                forceUpdate();
+            });
+        }
         const id = setInterval(forceUpdate, 1000);
-        return () => clearInterval(id);
+        return () => {
+            mounted = false;
+            clearInterval(id);
+            if (!pluginActive) {
+                stopAllRotators(false);
+                stopInvisibleWatcher();
+                stopNitroWatcher();
+                stopAvatarNitroWatcher();
+                bcrOnColorApplied = null;
+                if (injectedWhileDisabled) {
+                    document.getElementById("rs-css")?.remove();
+                }
+            }
+        };
     }, []);
 
     const tabs: { id: TabId; label: string; color: string }[] = [
@@ -5013,13 +5238,19 @@ function RotatorSuiteModal({ modalProps }: { modalProps: RenderModalProps }) {
                             onClick={() => setTab(t.id)}>{t.label}</button>
                     ))}
                 </div>
-                {tab === "status" && <StatusTab forceUpdate={forceUpdate} />}
-                {tab === "clan" && <ClanTab forceUpdate={forceUpdate} />}
-                {tab === "profile" && <ProfileTab forceUpdate={forceUpdate} />}
-                {tab === "avatar" && <AvatarTab forceUpdate={forceUpdate} />}
-                {tab === "colorbanner" && <BannerTab forceUpdate={forceUpdate} />}
-                {tab === "servers" && <NicksTab forceUpdate={forceUpdate} />}
-                {tab === "data" && <DataTab forceUpdate={forceUpdate} />}
+                {loadingStore ? (
+                    <div className="rs-empty" style={{ padding: "18px 0", textAlign: "center" }}>Loading saved Rotator Suite data…</div>
+                ) : (
+                    <>
+                        {tab === "status" && <StatusTab forceUpdate={forceUpdate} />}
+                        {tab === "clan" && <ClanTab forceUpdate={forceUpdate} />}
+                        {tab === "profile" && <ProfileTab forceUpdate={forceUpdate} />}
+                        {tab === "avatar" && <AvatarTab forceUpdate={forceUpdate} />}
+                        {tab === "colorbanner" && <BannerTab forceUpdate={forceUpdate} />}
+                        {tab === "servers" && <NicksTab forceUpdate={forceUpdate} />}
+                        {tab === "data" && <DataTab forceUpdate={forceUpdate} />}
+                    </>
+                )}
             </ModalContent>
 
             <ModalFooter>
@@ -5161,6 +5392,7 @@ export default definePlugin({
     ),
 
     async start() {
+        const runId = ++currentRunId;
         injectCSS();
         if (!(window as any)._rsCloseReg) {
             window.addEventListener("beforeunload", rsBeforeUnloadHandler);
@@ -5170,78 +5402,21 @@ export default definePlugin({
         statusLastVal = null; clanLastVal = null; bioLastVal = null; prLastVal = null;
         pluginActive = true;
 
-        const defaults: StoreData = {
-            createdAt: new Date().toISOString(), globalNicks: [], guilds: [], bioEntries: [],
-            pronounsList: "", statusEntries: [], statusPresets: [],
-            clanIds: [], statusSeqIdx: 0, clanSeqIdx: 0, bioSeqIdx: 0, prSeqIdx: 0,
-            globalNickEntries: [], globalNickSeqIdx: 0,
-            globalGuildPronouns: [],
-        };
+        const { bcrWasRunning } = await hydrateFromStore(runId);
+        if (runId !== currentRunId || !pluginActive) return;
 
-        const stored: StoreData = (await DataStore.get(SK)) ?? defaults;
-        storeCreatedAt = stored.createdAt ?? defaults.createdAt;
-        globalNicks = stored.globalNicks ?? [];
-        guilds = (stored.guilds ?? []).map((g: any) => ({
-            ...g,
-            nickMode: g.nickMode ?? (g.useGlobal ? "global" : "custom") as NickMode,
-            lastNickVal: null,
-            guildPronouns: g.guildPronouns ?? [],
-            guildPronounsEnabled: g.guildPronounsEnabled ?? false,
-            guildPronounsSeqIdx: g.guildPronounsSeqIdx ?? 0,
-            guildPronounsLastVal: g.guildPronounsLastVal ?? null,
-            guildPronounsMode: g.guildPronounsMode ?? "custom" as NickMode,
-            voiceActivated: g.voiceActivated ?? false,
-            nickVoiceEnabled: g.nickVoiceEnabled ?? g.enabled,
-            pronounsVoiceEnabled: g.pronounsVoiceEnabled ?? g.guildPronounsEnabled,
-        }));
-        bioEntries = stored.bioEntries ?? [];
-        pronounsList = stored.pronounsList ?? "";
-        if (Array.isArray((stored as any).statusEntries)) {
-            statusEntries = (stored as any).statusEntries;
-        } else if (typeof (stored as any).statuses === "string") {
-            statusEntries = parseLegacyStatuses((stored as any).statuses);
-        }
-        statusPresets = Array.isArray((stored as any).statusPresets) ? (stored as any).statusPresets : [];
-        clanIds = stored.clanIds ?? [];
-        clanServerNames = (stored as any).clanServerNames ?? {};
-        statusSeqIdx = stored.statusSeqIdx ?? 0;
-        clanSeqIdx = stored.clanSeqIdx ?? 0;
-        bioSeqIdx = stored.bioSeqIdx ?? 0;
-        prSeqIdx = stored.prSeqIdx ?? 0;
-        statusLastVal = (stored as any).statusLastVal ?? null;
-        clanLastVal = (stored as any).clanLastVal ?? null;
-        bioLastVal = (stored as any).bioLastVal ?? null;
-        prLastVal = (stored as any).prLastVal ?? null;
-        globalNickEntries = (stored as any).globalNickEntries ?? [];
-        globalNickSeqIdx = (stored as any).globalNickSeqIdx ?? 0;
-        globalNickLastVal = (stored as any).globalNickLastVal ?? null;
-        globalGuildPronouns = (stored as any).globalGuildPronouns ?? [];
-
-        syncGuildsFromDiscord();
         await saveData();
+        if (runId !== currentRunId || !pluginActive) return;
 
-        const arStored: ArStoreData = (await DataStore.get(AR_SK)) ?? { avatars: [], seqIndex: 0, shuffleQueue: [] };
-        arAvatars = arStored.avatars ?? [];
-        arSeqIndex = arStored.seqIndex ?? 0;
-        arShuffleQueue = arStored.shuffleQueue ?? [];
+        try {
+            localStorage.setItem(RS_CLOSE_LS, JSON.stringify({
+                closeStatusEnabled, closeStatusText, closeStatusEmoji, closeStatusType,
+                closeClanEnabled, closeClanId, closeBannerEnabled, closeBannerColor,
+            }));
+        } catch {}
+
         if (settings.store.avatarEnabled && arGetActive().length) arStartRotator(false);
-
-        const bcrStored: BcrStoreData = (await DataStore.get(BCR_SK)) ?? { favorites: [], usedFavs: [], wasRunning: false, currentColor: null };
-        bcrFavorites = bcrStored.favorites ?? [];
-        bcrUsedFavs = bcrStored.usedFavs ?? [];
-        bcrCurrentColor = bcrStored.currentColor ?? null;
-        if (bcrStored.wasRunning || settings.store.bannerEnabled) bcrStartRotator(false);
-
-        const closeStored = (await DataStore.get(RS_CLOSE_SK)) ?? {};
-        closeStatusEnabled = closeStored.closeStatusEnabled ?? false;
-        closeStatusText = closeStored.closeStatusText ?? "";
-        closeStatusEmoji = closeStored.closeStatusEmoji ?? "";
-        closeStatusType = closeStored.closeStatusType ?? "auto";
-        closeClanEnabled = closeStored.closeClanEnabled ?? false;
-        closeClanId = closeStored.closeClanId ?? "";
-        closeBannerEnabled = closeStored.closeBannerEnabled ?? false;
-        closeBannerColor = closeStored.closeBannerColor ?? "#111214";
-        try { localStorage.setItem(RS_CLOSE_LS, JSON.stringify({ closeStatusEnabled, closeStatusText, closeStatusEmoji, closeStatusType, closeClanEnabled, closeClanId, closeBannerEnabled, closeBannerColor })); } catch {}
+        if (bcrWasRunning || settings.store.bannerEnabled) bcrStartRotator(false);
 
         Vencord.Api.UserArea.addUserAreaButton("rotator-suite", RSUserAreaButton);
 
@@ -5255,6 +5430,7 @@ export default definePlugin({
     },
 
     stop() {
+        currentRunId++;
         pluginActive = false;
         lastGlobalNickApply = 0;
         cachedToken = null; cachedGuildStore = null; cachedVoiceStateStore = null; cachedChannelStore = null;
@@ -5265,8 +5441,10 @@ export default definePlugin({
         stopInvisibleWatcher();
         stopNitroWatcher();
         stopAvatarNitroWatcher();
-        stopAllRotators();
+        stopAllRotators(false);
         clearSleepTimers();
+        storeHydrated = false;
+        hydrationPromise = null;
         arAvatars = []; arSeqIndex = 0; arShuffleQueue = [];
         bcrFavorites = []; bcrUsedFavs = []; bcrRandomBatch = []; bcrSeqBatch = [];
         bcrCachedHue = null; bcrGradientState = null; bcrMonoBaseHue = null;

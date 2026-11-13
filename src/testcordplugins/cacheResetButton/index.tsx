@@ -10,33 +10,14 @@ import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { findAll } from "@webpack";
 import {
-    ActiveJoinedThreadsStore,
-    ApplicationCommandIndexStore,
-    ApplicationStore,
-    ApplicationStreamingStore,
     ApplicationStreamPreviewStore,
-    DraftStore,
-    EditMessageStore,
-    EmojiStore,
-    ExperimentStore,
     InviteStore,
     MessageCache,
     MessageStore,
-    NotificationSettingsStore,
-    PendingReplyStore,
-    PresenceStore,
-    QuestStore,
-    RunningGameStore,
+    React,
     showToast,
-    SoundboardStore,
-    SpellCheckStore,
-    SpotifyStore,
-    StickersStore,
     Toasts,
     TypingStore,
-    UploadAttachmentStore,
-    UserAffinitiesStore,
-    UserGuildSettingsStore,
     UserProfileStore,
 } from "@webpack/common";
 
@@ -68,16 +49,6 @@ function clearStoreCache(name: string, store: any, cleared: string[]): void {
     } catch { }
 }
 
-function clearMapCache(name: string, store: any, mapKey: string, cleared: string[]): void {
-    try {
-        const map = store[mapKey];
-        if (map instanceof Map) {
-            map.clear();
-            cleared.push(name);
-        }
-    } catch { }
-}
-
 function clearCaches(): string[] {
     const cleared: string[] = [];
 
@@ -91,31 +62,10 @@ function clearCaches(): string[] {
         cleared.push("Message cache");
     } catch { }
 
-    clearStoreCache("Drafts", DraftStore, cleared);
-    clearStoreCache("Edits", EditMessageStore, cleared);
-    clearStoreCache("Replies", PendingReplyStore, cleared);
     clearStoreCache("Typing", TypingStore, cleared);
-    clearStoreCache("Emojis", EmojiStore, cleared);
-    clearStoreCache("Stickers", StickersStore, cleared);
-    clearStoreCache("Commands", ApplicationCommandIndexStore, cleared);
-    clearStoreCache("Apps", ApplicationStore, cleared);
     clearStoreCache("Profiles", UserProfileStore, cleared);
     clearStoreCache("Invites", InviteStore, cleared);
-    clearStoreCache("Quests", QuestStore, cleared);
-    clearStoreCache("Experiments", ExperimentStore, cleared);
-    clearStoreCache("Soundboard", SoundboardStore, cleared);
-    clearStoreCache("Spellcheck", SpellCheckStore, cleared);
-    clearStoreCache("Games", RunningGameStore, cleared);
-    clearStoreCache("Uploads", UploadAttachmentStore, cleared);
-    clearStoreCache("Threads", ActiveJoinedThreadsStore, cleared);
-    clearStoreCache("Streaming", ApplicationStreamingStore, cleared);
     clearStoreCache("Stream previews", ApplicationStreamPreviewStore, cleared);
-    clearStoreCache("Guild settings", UserGuildSettingsStore, cleared);
-    clearStoreCache("Notifications", NotificationSettingsStore, cleared);
-    clearStoreCache("Spotify", SpotifyStore, cleared);
-    clearStoreCache("Affinities", UserAffinitiesStore, cleared);
-
-    clearMapCache("Presence", PresenceStore, "_presences", cleared);
 
     if (typeof (window as any).gc === "function") {
         try {
@@ -142,12 +92,10 @@ function applyBoost(): string[] {
             "[class*=\"messageListItem_\"] { contain: layout style; }",
             "[class*=\"chatContent_\"] { contain: style layout; }",
             "[class*=\"messageContent_\"], [class*=\"markup_\"] { text-rendering: optimizeSpeed; }",
-            "[style*=\"will-change\"], [class*=\"scroller_\"], [class*=\"messageListItem_\"] { will-change: auto !important; }",
-            "[class*=\"backdrop_\"], [class*=\"layer_\"], [class*=\"popout_\"], [class*=\"modal_\"] { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }",
-            "*, *::before, *::after { animation-duration: 0.001ms !important; animation-delay: 0ms !important; transition-duration: 0.001ms !important; transition-delay: 0ms !important; }",
+            "[class*=\"backdrop_\"], [class*=\"popout_\"], [class*=\"modal_\"] { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }",
         ].join("\n");
         document.head.appendChild(boostStyleEl);
-        applied.push("CSS (containment, will-change, blur, animations)");
+        applied.push("CSS (containment, blur)");
     }
 
     if (springs.length === 0) {
@@ -192,9 +140,18 @@ function removeBoost(): void {
 }
 
 function CacheResetButton() {
+    const [boostActive, setBoostActive] = React.useState(() => boostStyleEl !== null);
+
     const handleClick = () => {
+        if (boostStyleEl) {
+            removeBoost();
+            setBoostActive(false);
+            showToast("Performance Boost disabled; animations restored.", Toasts.Type.MESSAGE);
+            return;
+        }
         const cleared = clearCaches();
         const boosted = applyBoost();
+        setBoostActive(true);
         const parts: string[] = [];
         if (cleared.length > 0) parts.push(`Cleared: ${cleared.join(", ")}`);
         if (boosted.length > 0) parts.push(`Boosted: ${boosted.join(", ")}`);
@@ -207,7 +164,8 @@ function CacheResetButton() {
     return (
         <ChannelToolbarButton
             icon={CacheIcon}
-            tooltip="Performance Boost"
+            selected={boostActive}
+            tooltip={boostActive ? "Disable Performance Boost" : "Performance Boost"}
             onClick={handleClick}
         />
     );

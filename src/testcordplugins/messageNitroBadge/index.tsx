@@ -4,12 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { FluxDispatcher as Flux, Forms } from "@webpack/common";
+
+import managedStyle from "./style.css?managed";
 
 const options = {
     type: "EXPERIMENT_OVERRIDE_BUCKET" as const,
@@ -34,6 +34,7 @@ export default definePlugin({
     description: "Enables the Social Proofing Message Nitro Badge experiment",
     tags: ["Chat", "Customisation"],
     authors: [TestcordDevs.x2b],
+    managedStyle,
     settings,
     dependencies: ["Experiments"],
 

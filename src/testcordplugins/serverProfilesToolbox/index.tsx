@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { copyToClipboard } from "@utils/clipboard";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
@@ -20,6 +18,8 @@ import {
     UserProfileStore,
     UserStore
 } from "@webpack/common";
+
+import managedStyle from "./styles.css?managed";
 
 const SummaryItem = findComponentByCodeLazy("borderType", "showBorder", "hideDivider");
 
@@ -102,10 +102,12 @@ export default definePlugin({
     authors: [TestcordDevs.x2b, TestcordDevs.nnenaza],
     description: "Adds a copy/paste/reset button to the server profiles editor",
     tags: ["Utility", "Servers"],
+    managedStyle,
 
     patchServerProfiles(guild: Guild) {
         const guildId = guild.id;
         const currentUser = UserStore.getCurrentUser();
+        if (!currentUser) return null;
         const premiumType = currentUser.premiumType ?? 0;
 
         const copy = () => {

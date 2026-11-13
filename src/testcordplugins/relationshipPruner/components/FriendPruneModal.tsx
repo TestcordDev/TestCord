@@ -45,25 +45,26 @@ function UserInfoComponent(props) {
 }
 
 export function FriendPruneModal(props) {
-
-    const friends = RelationshipStore.getFriendIDs().map(e => UserStore.getUser(e));
+    const [friends] = useState(() =>
+        RelationshipStore.getFriendIDs()
+            .map(e => UserStore.getUser(e))
+            .filter((u): u is NonNullable<typeof u> => Boolean(u))
+    );
 
     const [index, setIndex] = useState(0);
+    const currentFriend = friends[index];
 
-    function ProcessNext(shouldLeave)
-    {
-        if(shouldLeave)
-        {
-            // not sure if the second paramater matters
-            removeRelationship(friends[index].id, { location: "ContextMenu" });
+    function ProcessNext(shouldLeave: boolean) {
+        if (!currentFriend) {
+            props.onClose();
+            return;
         }
-        if(friends[index + 1])
-        {
+        if (shouldLeave) {
+            removeRelationship(currentFriend.id, { location: "ContextMenu" });
+        }
+        if (friends[index + 1]) {
             setIndex(index + 1);
-
-        }
-        else
-        {
+        } else {
             props.onClose();
         }
     }
@@ -72,16 +73,22 @@ export function FriendPruneModal(props) {
         <ModalRoot {...props} size={ModalSize.MEDIUM}>
             <ModalHeader separator={false}>
                 <Text color="header-primary" variant="heading-lg/semibold" tag="h1" style={{ flexGrow: 1 }}>
-                    Friend Prune ({index + 1}/{friends.length})
+                    Friend Prune ({currentFriend ? index + 1 : 0}/{friends.length})
                 </Text>
                 <ModalCloseButton onClick={props.onClose} />
             </ModalHeader>
             <ModalContent scrollbarType="none">
-                <UserInfoComponent user={friends[index]}/>
-                <div className={cl("buttongroup")}>
-                    <Button onClick={() => ProcessNext(false)} color={Button.Colors.GREEN}>Keep</Button>
-                    <Button onClick={() => ProcessNext(true)} color={Button.Colors.RED}>Unfriend</Button>
-                </div>
+                {currentFriend ? (
+                    <>
+                        <UserInfoComponent user={currentFriend} />
+                        <div className={cl("buttongroup")}>
+                            <Button onClick={() => ProcessNext(false)} color={Button.Colors.GREEN}>Keep</Button>
+                            <Button onClick={() => ProcessNext(true)} color={Button.Colors.RED}>Unfriend</Button>
+                        </div>
+                    </>
+                ) : (
+                    <Text color="header-primary" variant="heading-md/normal">No friends to prune.</Text>
+                )}
             </ModalContent>
         </ModalRoot>
     );

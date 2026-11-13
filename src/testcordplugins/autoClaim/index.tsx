@@ -11,18 +11,17 @@ import { TestcordDevs } from "@utils/constants";
 import { classes } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { User } from "@vencord/discord-types";
-import { findByCodeLazy, findByPropsLazy,findStoreLazy } from "@webpack";
-import { Button, ChannelStore, Menu, React, RestAPI, Toasts, Tooltip, UserStore } from "@webpack/common";
+import { findStoreLazy } from "@webpack";
+import { Button, ChannelStore, Menu, PermissionsBits, React, RestAPI, Toasts, Tooltip, UserStore } from "@webpack/common";
 
 export const cl = classNameFactory("vc-voice-channel-log-");
-const createBotMessage = findByCodeLazy('username:"Clyde"');
 const VoiceStateStore = findStoreLazy("VoiceStateStore");
-const sessionStore = findByPropsLazy("getSessionId");
 
 const currentVcOwners: Map<string, string> = new Map();
 let pluginActive = false;
 let pluginGeneration = 0;
 const pendingTimeouts = new Set<ReturnType<typeof setTimeout>>();
+const claimRequestStates = new Map<string, { blocked: boolean; retryUntil: number; }>();
 
 function scheduleTimeout(callback: () => void, ms: number) {
     const timeout = setTimeout(() => {
@@ -64,10 +63,17 @@ interface VoiceState {
 }
 
 function toBigIntSafe(value: any): bigint {
-    if (typeof value === "bigint") return value;
-    if (typeof value === "number") return BigInt(value);
-    if (typeof value === "string") return BigInt(value.replace(/n$/, "").trim());
-    throw new Error(`cannot convert ${value} to bigint`);
+    try {
+        if (typeof value === "bigint") return value;
+        if (typeof value === "number") return BigInt(Math.trunc(value));
+        if (typeof value === "string") {
+            const trimmed = value.replace(/n$/, "").trim();
+            return trimmed ? BigInt(trimmed) : 0n;
+        }
+    } catch {
+        // Ignore malformed permission values
+    }
+    return 0n;
 }
 
 function isCustomVoiceChannel(channelId: string): boolean {
@@ -81,28 +87,20 @@ function isCustomVoiceChannel(channelId: string): boolean {
 
     // Check if what remains matches "VC [number]"
     const vcPattern = /^VC\s+\d+$/;
-    const isDefaultVc = vcPattern.test(cleanedName);
-
-    console.log(`Channel ${channelId} name: "${channelName}"`);
-    console.log(`Cleaned name: "${cleanedName}"`);
-    console.log(`VC pattern test: ${isDefaultVc}`);
-    console.log(`isCustomVoiceChannel returning: ${!isDefaultVc}`);
-
-    return !isDefaultVc;
+    return !vcPattern.test(cleanedName);
 }
 
 function detectVcOwner(channelId: string): string | null {
     const channel = ChannelStore.getChannel(channelId);
     if (!channel || !channel.permissionOverwrites) return null;
 
-    const permRequirement = "1049600n";
+    const ownerPermMask = PermissionsBits.MANAGE_CHANNELS | PermissionsBits.MOVE_MEMBERS;
 
     for (const [id, overwrite] of Object.entries(channel.permissionOverwrites)) {
         try {
             const { allow, type } = overwrite as any;
-            if (type === 1 && allow) {
-                if (toBigIntSafe(allow) === toBigIntSafe(permRequirement)) {
-                    console.log(`Detected VC owner: ${id} in channel ${channelId}`);
+            if (type === 1 && allow != null) {
+                if ((toBigIntSafe(allow) & ownerPermMask) !== 0n) {
                     return id;
                 }
             }
@@ -118,29 +116,17 @@ function isOwnerInChannel(channelId: string, ownerId: string): boolean {
     const voiceStates = VoiceStateStore.getVoiceStatesForChannel(channelId);
     if (!voiceStates) return false;
 
-    return Object.keys(voiceStates).includes(ownerId);
+    return Object.prototype.hasOwnProperty.call(voiceStates, ownerId);
 }
 
 function updateVcOwnerTracking(channelId: string) {
     if (!channelId) return;
 
-    const previousOwner = currentVcOwners.get(channelId);
     const newOwner = detectVcOwner(channelId);
-
     if (newOwner) {
-        if (previousOwner !== newOwner) {
-            console.log(`VC ownership changed in channel ${channelId}: ${previousOwner || "none"} -> ${newOwner}`);
-            if (previousOwner) {
-                console.log(`Detected VC transfer from ${previousOwner} to ${newOwner}`);
-            }
-        }
         currentVcOwners.set(channelId, newOwner);
-        console.log(`Tracking VC owner ${newOwner} for channel ${channelId}`);
     } else {
-        if (previousOwner) {
-            console.log(`No VC owner detected for channel ${channelId} (previously ${previousOwner})`);
-            currentVcOwners.delete(channelId);
-        }
+        currentVcOwners.delete(channelId);
     }
 }
 
@@ -149,12 +135,15 @@ function isGuildAllowed(guildId: string): boolean {
     return allowedGuilds.includes(guildId);
 }
 
-function attemptClaim(channelId: string, reason: string, isManual: boolean = false) {
+function attemptClaim(channelId: string, _reason: string, isManual: boolean = false) {
     const generation = pluginGeneration;
-    if (!isManual && !settings.store.autoClaimEnabled) return;
+    if (!pluginActive || (!isManual && !settings.store.autoClaimEnabled)) return;
+
+    const requestState = claimRequestStates.get(channelId) ?? { blocked: false, retryUntil: 0 };
+    claimRequestStates.set(channelId, requestState);
+    if (requestState.blocked || Date.now() < requestState.retryUntil) return;
 
     if (!isCustomVoiceChannel(channelId)) {
-        console.log(`Skipping claim for channel ${channelId} - not a custom VC`);
         if (isManual) {
             Toasts.show({
                 message: "Cannot claim default server voice channels",
@@ -169,11 +158,11 @@ function attemptClaim(channelId: string, reason: string, isManual: boolean = fal
     }
 
     // Check if client is already the owner
-    const clientUserId = UserStore.getCurrentUser().id;
+    const clientUserId = UserStore.getCurrentUser()?.id;
+    if (!clientUserId || VoiceStateStore.getVoiceStateForUser(clientUserId)?.channelId !== channelId) return;
     const currentOwner = detectVcOwner(channelId);
 
     if (currentOwner === clientUserId) {
-        console.log(`Skipping claim - client is already the owner of channel ${channelId}`);
         if (isManual) {
             Toasts.show({
                 message: "You already own this voice channel!",
@@ -187,8 +176,6 @@ function attemptClaim(channelId: string, reason: string, isManual: boolean = fal
         return;
     }
 
-    console.log(`${reason} - Attempting to claim channel ${channelId}`);
-
     RestAPI.post({
         url: `/channels/${channelId}/messages`,
         body: {
@@ -197,8 +184,7 @@ function attemptClaim(channelId: string, reason: string, isManual: boolean = fal
         }
     }).then(() => {
         if (!pluginActive || generation !== pluginGeneration) return;
-        console.log(`Successfully ${isManual ? "manually" : "auto-"}claimed channel ${channelId}`);
-
+        claimRequestStates.delete(channelId);
         currentVcOwners.set(channelId, clientUserId);
 
         Toasts.show({
@@ -211,9 +197,16 @@ function attemptClaim(channelId: string, reason: string, isManual: boolean = fal
         });
     }).catch(error => {
         if (!pluginActive || generation !== pluginGeneration) return;
+        const status = error?.status ?? error?.httpStatus;
+        if (status === 403 || status === 404) {
+            requestState.blocked = true;
+        } else if (status === 429) {
+            const retryAfter = Number(error?.body?.retry_after ?? error?.headers?.["retry-after"]);
+            requestState.retryUntil = Date.now() + (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 5000);
+        }
         console.error("Failed to claim channel:", error);
         Toasts.show({
-            message: `Failed to claim channel: ${error.message}`,
+            message: `Failed to claim channel: ${error?.message ?? "Unknown error"}`,
             id: isManual ? "manual-claim-error" : "auto-claim-error",
             type: Toasts.Type.FAILURE,
             options: {
@@ -223,55 +216,32 @@ function attemptClaim(channelId: string, reason: string, isManual: boolean = fal
     });
 }
 
-function startOwnershipMonitoring() {
-    return setInterval(() => {
-        const clientUserId = UserStore.getCurrentUser().id;
-        const clientChannelId = VoiceStateStore.getVoiceStateForUser(clientUserId)?.channelId;
-
-        if (clientChannelId && currentVcOwners.has(clientChannelId)) {
-            const channel = ChannelStore.getChannel(clientChannelId);
-            if (channel && channel.guild_id && isGuildAllowed(channel.guild_id) && isCustomVoiceChannel(clientChannelId)) {
-                updateVcOwnerTracking(clientChannelId);
-            }
-        }
-    }, 5000);
-}
-
 let ownershipMonitorInterval: NodeJS.Timeout | null = null;
 
 function autoDetectVcOwnerOnJoin(channelId: string, guildId: string) {
     if (!channelId || !guildId || !isGuildAllowed(guildId)) return;
-
-    if (!isCustomVoiceChannel(channelId)) {
-        console.log(`Skipping auto-detection for channel ${channelId} - not a custom VC`);
-        return;
-    }
+    if (!isCustomVoiceChannel(channelId)) return;
 
     scheduleTimeout(() => {
+        const clientUserId = UserStore.getCurrentUser()?.id;
+        if (!clientUserId) return;
+
         updateVcOwnerTracking(channelId);
         const owner = currentVcOwners.get(channelId);
-        const clientUserId = UserStore.getCurrentUser().id;
 
         if (owner === clientUserId) {
-            console.log(`Client is already the VC owner for channel ${channelId}`);
-            return; // Early return - don't attempt any claims
+            return;
         }
 
         if (owner && owner !== clientUserId) {
             const ownerInChannel = isOwnerInChannel(channelId, owner);
 
             if (!ownerInChannel && settings.store.claimOnJoinUnowned && settings.store.autoClaimEnabled) {
-                console.log(`VC owner ${owner} not present in channel ${channelId}, attempting auto-claim`);
                 attemptClaim(channelId, "VC owner not present when joined");
-            } else if (ownerInChannel) {
-                console.log(`Auto-detected and tracking VC owner: ${owner} in channel ${channelId} (owner present)`);
             }
         } else if (!owner) {
             if (settings.store.claimOnJoinUnowned && settings.store.autoClaimEnabled) {
-                console.log(`No VC owner detected for channel ${channelId}, attempting auto-claim`);
                 attemptClaim(channelId, "No VC owner detected when joined");
-            } else {
-                console.log(`No VC owner detected for channel ${channelId}`);
             }
         }
     }, 1500);
@@ -279,23 +249,26 @@ function autoDetectVcOwnerOnJoin(channelId: string, guildId: string) {
 
 function makeContextMenuPatch(): NavContextMenuPatchCallback {
     return (children, props) => {
-        if (!props) return;
+        const targetId = props?.user?.id;
+        if (!targetId) return;
         if (settings.store.autoClaimEnabled) return;
-        const claim = MenuItem(props.user.id);
+        const claim = MenuItem(targetId);
         if (!claim) return;
         children.splice(-1, 0, <Menu.MenuGroup>{claim}</Menu.MenuGroup>);
     };
 }
 
 function MenuItem(id: string) {
-    if (UserStore.getCurrentUser().id === id) return;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!currentUserId || currentUserId === id) return;
 
     return (
         <Menu.MenuItem
             id="manual-claim-vc"
             label="Claim Voice Channel"
             action={async () => {
-                const currentChannelId = VoiceStateStore.getVoiceStateForUser(UserStore.getCurrentUser().id)?.channelId;
+                const uid = UserStore.getCurrentUser()?.id;
+                const currentChannelId = uid ? VoiceStateStore.getVoiceStateForUser(uid)?.channelId : undefined;
                 if (currentChannelId) {
                     updateVcOwnerTracking(currentChannelId);
                     attemptClaim(currentChannelId, "Manual claim requested", true);
@@ -344,6 +317,8 @@ export default definePlugin({
     start() {
         pluginActive = true;
         pluginGeneration++;
+        const uid = UserStore.getCurrentUser()?.id;
+        clientOldChannelId = uid ? VoiceStateStore.getVoiceStateForUser(uid)?.channelId : undefined;
         if (ownershipMonitorInterval) {
             clearInterval(ownershipMonitorInterval);
             ownershipMonitorInterval = null;
@@ -353,14 +328,15 @@ export default definePlugin({
     stop() {
         pluginActive = false;
         pluginGeneration++;
+        clientOldChannelId = undefined;
         if (ownershipMonitorInterval) {
             clearInterval(ownershipMonitorInterval);
             ownershipMonitorInterval = null;
-            console.log("Stopped VC ownership monitoring");
         }
         for (const timeout of pendingTimeouts) clearTimeout(timeout);
         pendingTimeouts.clear();
         currentVcOwners.clear();
+        claimRequestStates.clear();
     },
 
     contextMenus: {
@@ -371,8 +347,8 @@ export default definePlugin({
         {
             find: "\"invite-button\"",
             replacement: {
-                match: /(\i\.Fragment,{children:)(\i\i)/,
-                replace: "$1[$self.renderClaimButton(),...$2]"
+                match: /(\i\.Fragment,\{children:)(\i)/,
+                replace: "$1[].concat($self.renderClaimButton(),$2)"
             }
         },
     ],
@@ -389,7 +365,8 @@ export default definePlugin({
                         size={"25"}
                         className={"vc-manual-claim-btn"}
                         onClick={() => {
-                            const currentChannelId = VoiceStateStore.getVoiceStateForUser(UserStore.getCurrentUser().id)?.channelId;
+                            const uid = UserStore.getCurrentUser()?.id;
+                            const currentChannelId = uid ? VoiceStateStore.getVoiceStateForUser(uid)?.channelId : undefined;
                             if (currentChannelId) {
                                 updateVcOwnerTracking(currentChannelId);
                                 attemptClaim(currentChannelId, "Manual claim from toolbar", true);
@@ -414,11 +391,12 @@ export default definePlugin({
 
     flux: {
         VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
-            const clientUserId = UserStore.getCurrentUser().id;
+            const clientUserId = UserStore.getCurrentUser()?.id;
+            if (!clientUserId || !Array.isArray(voiceStates)) return;
 
             voiceStates.forEach(state => {
+                if (!state) return;
                 const { userId, channelId, guildId } = state;
-                const user = UserStore.getUser(userId) as User & { globalName: string; };
                 let { oldChannelId } = state;
 
                 // Handle client's own voice state changes
@@ -434,19 +412,16 @@ export default definePlugin({
                     // Client left a channel completely
                     if (oldChannelId && !channelId) {
                         currentVcOwners.delete(oldChannelId);
-                        console.log(`Cleaned up tracking for channel ${oldChannelId} - client left`);
 
-                        if (!channelId && ownershipMonitorInterval) {
+                        if (ownershipMonitorInterval) {
                             clearInterval(ownershipMonitorInterval);
                             ownershipMonitorInterval = null;
-                            console.log("Stopped VC ownership monitoring - left all VCs");
                         }
                     }
 
                     // Client switched channels
                     if (oldChannelId && channelId) {
                         currentVcOwners.delete(oldChannelId);
-                        console.log(`Cleaned up tracking for channel ${oldChannelId} - client switched VCs`);
                     }
                 }
 
@@ -461,20 +436,17 @@ export default definePlugin({
 
                     // Check if this was the tracked owner leaving
                     if (trackedOwner && trackedOwner === userId) {
-                        console.log(`VC owner ${userId} left channel ${oldChannelId}`);
-
                         if (clientCurrentChannel === oldChannelId && guildId && isGuildAllowed(guildId) && isCustomVoiceChannel(oldChannelId)) {
-                            console.log("Client is still in the custom VC after owner left, attempting auto-claim");
-
                             // Clear the old owner from tracking
                             currentVcOwners.delete(oldChannelId);
 
                             // Check if client is already the new owner before attempting claim
                             scheduleTimeout(() => {
+                                const uid = UserStore.getCurrentUser()?.id;
+                                if (!uid) return;
                                 const newOwner = detectVcOwner(oldChannelId);
-                                if (newOwner === clientUserId) {
-                                    console.log("Client is already the new owner, no claim needed");
-                                    currentVcOwners.set(oldChannelId, clientUserId);
+                                if (newOwner === uid) {
+                                    currentVcOwners.set(oldChannelId, uid);
                                     return;
                                 }
                                 attemptClaim(oldChannelId, "Original VC owner left");
@@ -482,15 +454,15 @@ export default definePlugin({
 
                             // Fallback attempt
                             scheduleTimeout(() => {
+                                const uid = UserStore.getCurrentUser()?.id;
+                                if (!uid) return;
                                 const newOwner = detectVcOwner(oldChannelId);
-                                if (newOwner === clientUserId) {
-                                    console.log("Client became owner naturally, updating tracking");
-                                    currentVcOwners.set(oldChannelId, clientUserId);
+                                if (newOwner === uid) {
+                                    currentVcOwners.set(oldChannelId, uid);
                                     return;
                                 }
                                 // Only attempt if we still don't have an owner tracked
                                 if (!currentVcOwners.has(oldChannelId)) {
-                                    console.log("Fallback attempt - no owner detected after delay");
                                     attemptClaim(oldChannelId, "Fallback claim after owner left");
                                 }
                             }, 3000);
@@ -508,12 +480,10 @@ export default definePlugin({
 
                             // If there's no owner now and someone just left, attempt to claim
                             if (!newOwner && settings.store.autoClaimOnTransfer && settings.store.autoClaimEnabled) {
-                                console.log(`No owner after user ${userId} left channel ${oldChannelId}, attempting auto-claim`);
                                 attemptClaim(oldChannelId, "Auto-claim after user left - no owner detected");
                             }
                             // If ownership transferred to someone else who just left
                             else if (newOwner && newOwner !== previousOwner && !isOwnerInChannel(oldChannelId, newOwner) && settings.store.autoClaimOnTransfer) {
-                                console.log(`New owner ${newOwner} not in channel ${oldChannelId}, attempting auto-claim`);
                                 attemptClaim(oldChannelId, "Auto-claim - transferred owner not present");
                             }
                         }, 1500);
@@ -527,7 +497,6 @@ export default definePlugin({
                     if (clientCurrentChannel === channelId && guildId && isGuildAllowed(guildId) && isCustomVoiceChannel(channelId)) {
                         scheduleTimeout(() => {
                             updateVcOwnerTracking(channelId);
-                            console.log(`Refreshed VC owner tracking for channel ${channelId} - new user joined`);
                         }, 1000);
                     }
                 }

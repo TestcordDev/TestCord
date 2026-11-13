@@ -9,7 +9,7 @@ import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, Head
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
 import { findStoreLazy } from "@webpack";
-import { React, RestAPI, useState } from "@webpack/common";
+import { ChannelStore, React, RestAPI } from "@webpack/common";
 
 // ── Stores ─────────────────────────────────────────────────────────────────────
 
@@ -105,9 +105,20 @@ const settings = definePluginSettings({
 
 // ── Internal state ──────────────────────────────────────────────────────────────
 
+const MAX_LAST_REPLIED = 2000;
 const lastReplied = new Map<string, number>();
 const pendingReplies = new Set<ReturnType<typeof setTimeout>>();
 let sequentialIndex = 0;
+
+function recordLastReplied(userId: string, timestamp = Date.now()) {
+    lastReplied.delete(userId);
+    lastReplied.set(userId, timestamp);
+    while (lastReplied.size > MAX_LAST_REPLIED) {
+        const oldest = lastReplied.keys().next().value;
+        if (oldest === undefined) break;
+        lastReplied.delete(oldest);
+    }
+}
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -132,11 +143,12 @@ function pickMessage(): string {
 function shouldReply(message: any, currentUserId: string): boolean {
     if (!settings.store.active) return false;
     if (message.author?.id === currentUserId) return false;
-    if (settings.store.ignoreBots && message.author?.bot) return false;
+    if (message.author?.bot || message.webhook_id) return false;
 
     // Reply only in private DMs (channel_type 1 = private 1:1 DM)
     // channel_type 0 = server channel, 2 = voice, 3 = DM group, etc.
-    if (message.channel_type !== 1) return false;
+    const channelType = message.channel_type ?? ChannelStore.getChannel(message.channel_id)?.type;
+    if (channelType !== 1) return false;
 
     // Dismiss messages that are replies (someone replying to you)
     if (message.message_reference) return false;
@@ -158,11 +170,13 @@ function shouldReply(message: any, currentUserId: string): boolean {
 }
 
 async function sendAutoReply(message: any) {
+    if (!settings.store.active) return;
+
     const channelId: string = message.channel_id;
     let text = pickMessage();
     if (settings.store.replyWithMention) text = `<@${message.author?.id}> ${text}`;
 
-    lastReplied.set(message.author?.id, Date.now());
+    if (message.author?.id) recordLastReplied(message.author.id);
 
     const body: any = { content: text, tts: false, flags: 0 };
 
@@ -210,15 +224,12 @@ function AutoReplyIcon({ active, height = 20, width = 20, className }: {
 // ── Chat Bar Button ────────────────────────────────────────────────────────────
 
 const AutoReplyButton: ChatBarButtonFactory = ({ isMainChat }) => {
-    const [active, setActive] = useState(settings.store.active);
+    const { active } = settings.use(["active"]);
 
     if (!isMainChat || settings.store.location !== "chatbar") return null;
 
     function toggle() {
-        // Session toggle only — does not persist between restarts
-        settings.store.active = !settings.store.active;
-        setActive(settings.store.active);
-        // DO NOT write to settings.store.active directly if you want it to be persistent
+        settings.store.active = !active;
     }
 
     const tooltip = active
@@ -257,12 +268,13 @@ export default definePlugin({
             if (!currentUser) return;
 
             if (shouldReply(message, currentUser.id)) {
-                const minDelay = settings.store.minDelayMs ?? 300;
+                recordLastReplied(message.author.id);
+                const minDelay = Math.max(0, settings.store.minDelayMs ?? 300);
                 const maxDelay = Math.max(settings.store.maxDelayMs ?? 1500, minDelay);
                 const delay = minDelay + Math.random() * (maxDelay - minDelay);
                 const timeout = setTimeout(() => {
                     pendingReplies.delete(timeout);
-                    sendAutoReply(message);
+                    void sendAutoReply(message).catch(e => console.error("[AutoReply] Error:", e));
                 }, delay);
                 pendingReplies.add(timeout);
             }
@@ -272,21 +284,27 @@ export default definePlugin({
     start() {
         const { location } = settings.store;
         if (location === "headerbar") {
-            addHeaderBarButton("AutoReply", () => (
-                <HeaderBarButton
-                    icon={() => <AutoReplyIcon active={settings.store.active} />}
-                    tooltip={`AutoReply: ${settings.store.active ? "ON" : "OFF"}`}
-                    onClick={() => { settings.store.active = !settings.store.active; }}
-                />
-            ), 5);
+            addHeaderBarButton("AutoReply", () => {
+                const { active } = settings.use(["active"]);
+                return (
+                    <HeaderBarButton
+                        icon={() => <AutoReplyIcon active={active} />}
+                        tooltip={`AutoReply: ${active ? "ON" : "OFF"}`}
+                        onClick={() => { settings.store.active = !active; }}
+                    />
+                );
+            }, 5);
         } else if (location === "channeltoolbar") {
-            addChannelToolbarButton("AutoReply", () => (
-                <ChannelToolbarButton
-                    icon={() => <AutoReplyIcon active={settings.store.active} />}
-                    tooltip={`AutoReply: ${settings.store.active ? "ON" : "OFF"}`}
-                    onClick={() => { settings.store.active = !settings.store.active; }}
-                />
-            ), 5);
+            addChannelToolbarButton("AutoReply", () => {
+                const { active } = settings.use(["active"]);
+                return (
+                    <ChannelToolbarButton
+                        icon={() => <AutoReplyIcon active={active} />}
+                        tooltip={`AutoReply: ${active ? "ON" : "OFF"}`}
+                        onClick={() => { settings.store.active = !active; }}
+                    />
+                );
+            }, 5);
         }
     },
 

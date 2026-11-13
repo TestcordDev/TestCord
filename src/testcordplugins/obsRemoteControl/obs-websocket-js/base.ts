@@ -47,6 +47,7 @@ export abstract class BaseOBSWebSocket extends EventEmitter<MapValueToArgsArray<
 
 	protected _identified = false;
 	protected internalListeners = new EventEmitter();
+	protected pendingRejects = new Set<(error: OBSWebSocketError) => void>();
 	protected socket?: WebSocket;
 	protected abstract protocol: string;
 
@@ -120,6 +121,7 @@ export abstract class BaseOBSWebSocket extends EventEmitter<MapValueToArgsArray<
 	 */
 	async reidentify(data: OutgoingMessageTypes[WebSocketOpCode.Reidentify]) {
 		const identifiedPromise = this.internalEventPromise<IncomingMessageTypes[WebSocketOpCode.Identified]>(`op:${WebSocketOpCode.Identified}`);
+		identifiedPromise.catch(() => {});
 		await this.message(WebSocketOpCode.Reidentify, data);
 		return identifiedPromise;
 	}
@@ -133,6 +135,7 @@ export abstract class BaseOBSWebSocket extends EventEmitter<MapValueToArgsArray<
 	async call<Type extends keyof OBSRequestTypes>(requestType: Type, requestData?: OBSRequestTypes[Type]): Promise<OBSResponseTypes[Type]> {
 		const requestId = BaseOBSWebSocket.generateMessageId();
 		const responsePromise = this.internalEventPromise<ResponseMessage<Type>>(`res:${requestId}`);
+		responsePromise.catch(() => {});
 		await this.message(WebSocketOpCode.Request, {
 			requestId,
 			requestType,
@@ -158,6 +161,7 @@ export abstract class BaseOBSWebSocket extends EventEmitter<MapValueToArgsArray<
 	async callBatch(requests: RequestBatchRequest[], options: RequestBatchOptions = {}): Promise<ResponseMessage[]> {
 		const requestId = BaseOBSWebSocket.generateMessageId();
 		const responsePromise = this.internalEventPromise<ResponseBatchMessage>(`res:${requestId}`);
+		responsePromise.catch(() => {});
 
 		await this.message(WebSocketOpCode.RequestBatch, {
 			requestId,
@@ -172,19 +176,25 @@ export abstract class BaseOBSWebSocket extends EventEmitter<MapValueToArgsArray<
 	/**
 	 * Cleanup from socket disconnection
 	 */
-	protected cleanup() {
-		if (!this.socket) {
+	protected cleanup(error = new OBSWebSocketError(-1, "Connection closed")) {
+		if (!this.socket && this.pendingRejects.size === 0) {
 			return;
 		}
 
-		this.socket.onopen = null;
-		this.socket.onmessage = null;
-		this.socket.onerror = null;
-		this.socket.onclose = null;
-		this.socket = undefined;
+		if (this.socket) {
+			this.socket.onopen = null;
+			this.socket.onmessage = null;
+			this.socket.onerror = null;
+			this.socket.onclose = null;
+			this.socket = undefined;
+		}
 		this._identified = false;
 
-		// Cleanup leftovers
+		// Reject any in-flight request/handshake promises before clearing listeners
+		for (const reject of this.pendingRejects) {
+			reject(error);
+		}
+		this.pendingRejects.clear();
 		this.internalListeners.clear();
 	}
 
@@ -198,6 +208,7 @@ export abstract class BaseOBSWebSocket extends EventEmitter<MapValueToArgsArray<
 	protected async createConnection(url: string) {
 		const connectionOpenedPromise = this.internalEventPromise("ConnectionOpened");
 		const helloPromise = this.internalEventPromise<IncomingMessageTypes[WebSocketOpCode.Hello]>(`op:${WebSocketOpCode.Hello}`);
+		helloPromise.catch(() => {});
 
 		this.socket = new WebSocket(url, this.protocol);
 		this.socket.onopen = this.onOpen.bind(this);
@@ -248,6 +259,7 @@ export abstract class BaseOBSWebSocket extends EventEmitter<MapValueToArgsArray<
 		}
 
 		const identifiedPromise = this.internalEventPromise<IncomingMessageTypes[WebSocketOpCode.Identified]>(`op:${WebSocketOpCode.Identified}`);
+		identifiedPromise.catch(() => {});
 		await this.message(WebSocketOpCode.Identify, data);
 		const identified = await identifiedPromise;
 		this._identified = true;
@@ -292,8 +304,23 @@ export abstract class BaseOBSWebSocket extends EventEmitter<MapValueToArgsArray<
 	 * @returns Event data
 	 */
 	protected async internalEventPromise<ReturnVal = unknown>(event: string): Promise<ReturnVal> {
-		return new Promise(resolve => {
-			this.internalListeners.once(event, resolve as any);
+		if (event === "ConnectionClosed" || event === "ConnectionError") {
+			return new Promise(resolve => {
+				this.internalListeners.once(event, resolve as any);
+			});
+		}
+
+		return new Promise<ReturnVal>((resolve, reject) => {
+			const onEvent = (val: unknown) => {
+				this.pendingRejects.delete(onReject);
+				resolve(val as ReturnVal);
+			};
+			const onReject = (err: OBSWebSocketError) => {
+				this.internalListeners.off(event, onEvent);
+				reject(err);
+			};
+			this.pendingRejects.add(onReject);
+			this.internalListeners.once(event, onEvent);
 		});
 	}
 
@@ -366,11 +393,11 @@ export abstract class BaseOBSWebSocket extends EventEmitter<MapValueToArgsArray<
 	 * @param e Event
 	 */
 	protected onClose(e: CloseEvent) {
-		const error = new OBSWebSocketError(e.code, e.reason);
+		const error = new OBSWebSocketError(e.code, e.reason || "Connection closed");
 
 		(this as any).emit("ConnectionClosed", error);
 		this.internalListeners.emit("ConnectionClosed", error);
-		this.cleanup();
+		this.cleanup(error);
 	}
 
 	/**

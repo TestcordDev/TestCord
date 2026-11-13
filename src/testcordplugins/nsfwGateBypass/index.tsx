@@ -33,7 +33,7 @@ export default definePlugin({
             find(filters.byProps(...props), { isIndirect: true }) as Record<string, any> | null;
 
         const UserStore = safeFindByProps("getCurrentUser");
-        const InviteStore = safeFindByProps("getInvite", "resolveInvite");
+        const InviteStore = safeFindByProps("getInvite", "resolveInvite") ?? safeFindByProps("getInvite", "getInvites");
         const StageStore = safeFindByProps("isStageSpeakerAllowed");
 
         const restores: Array<() => void> = (this as any)._patchRestores = [];
@@ -104,29 +104,45 @@ export default definePlugin({
         if (StageStore) {
             const origIsStageSpeakerAllowed = StageStore.isStageSpeakerAllowed;
             const origGetStageSpeakerVerificationStatus = StageStore.getStageSpeakerVerificationStatus;
-            StageStore.isStageSpeakerAllowed = () => true;
-            StageStore.getStageSpeakerVerificationStatus = () => ({ verified: true });
+            const allowSpeaker = () => true;
+            const verifiedStatus = () => ({ verified: true });
+            StageStore.isStageSpeakerAllowed = allowSpeaker;
+            StageStore.getStageSpeakerVerificationStatus = verifiedStatus;
             restores.push(() => {
-                StageStore.isStageSpeakerAllowed = origIsStageSpeakerAllowed;
-                StageStore.getStageSpeakerVerificationStatus = origGetStageSpeakerVerificationStatus;
+                if (StageStore.isStageSpeakerAllowed === allowSpeaker) {
+                    StageStore.isStageSpeakerAllowed = origIsStageSpeakerAllowed;
+                }
+                if (StageStore.getStageSpeakerVerificationStatus === verifiedStatus) {
+                    StageStore.getStageSpeakerVerificationStatus = origGetStageSpeakerVerificationStatus;
+                }
             });
         }
 
         if (InviteStore) {
             const originalGetInvite = InviteStore.getInvite;
-            restores.push(() => { InviteStore.getInvite = originalGetInvite; });
-            InviteStore.getInvite = function(...args: any[]) {
+            const wrappedGetInvite = function(this: unknown, ...args: unknown[]) {
                 const invite = originalGetInvite.apply(this, args);
-                if (invite) {
-                    invite.is_minimum_age_verified = true;
-                    invite.state = "RESOLVED";
-                    if (invite.guild) {
-                        invite.guild.nsfw = false;
-                        invite.guild.nsfw_level = 0;
-                    }
-                }
-                return invite;
+                if (!invite || typeof invite !== "object") return invite;
+
+                const clonedGuild = invite.guild && typeof invite.guild === "object"
+                    ? Object.assign(Object.create(Object.getPrototypeOf(invite.guild)), invite.guild, {
+                        nsfw: false,
+                        nsfw_level: 0
+                    })
+                    : invite.guild;
+
+                return Object.assign(Object.create(Object.getPrototypeOf(invite)), invite, {
+                    is_minimum_age_verified: true,
+                    state: invite.state === "RESOLVING" ? invite.state : "RESOLVED",
+                    guild: clonedGuild
+                });
             };
+            InviteStore.getInvite = wrappedGetInvite;
+            restores.push(() => {
+                if (InviteStore.getInvite === wrappedGetInvite) {
+                    InviteStore.getInvite = originalGetInvite;
+                }
+            });
         }
 
         const ChannelNSFW = safeFindByProps("isNSFW");

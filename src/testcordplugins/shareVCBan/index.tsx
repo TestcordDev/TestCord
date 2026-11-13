@@ -132,10 +132,6 @@ class ShareBanManager {
     private isProcessing = false;
     private queueProcessor: NodeJS.Timeout | null = null;
 
-    constructor() {
-        this.startQueueProcessor();
-    }
-
     public addAuthorizedUser(userId: string, username: string, grantedBy: string): boolean {
         if (userId === UserStore.getCurrentUser()?.id) {
             console.log("Cannot authorize yourself!");
@@ -233,26 +229,30 @@ class ShareBanManager {
         });
     }
 
-    private startQueueProcessor() {
+    public startQueueProcessor() {
+        if (this.queueProcessor) return;
+
         this.queueProcessor = setInterval(async () => {
             if (this.isProcessing || this.commandQueue.length === 0) return;
 
             this.isProcessing = true;
+            try {
+                while (this.commandQueue.length > 0 && this.queueProcessor) {
+                    const cmd = this.commandQueue.shift()!;
 
-            while (this.commandQueue.length > 0) {
-                const cmd = this.commandQueue.shift()!;
+                    try {
+                        await this.sendCommand(cmd.channelId, cmd.command);
+                        console.log(`📤 Executed command: "${cmd.command}"`);
+                    } catch (error) {
+                        console.error("❌ Failed to execute command:", error);
+                    }
 
-                try {
-                    await this.sendCommand(cmd.channelId, cmd.command);
-                    console.log(`📤 Executed command: "${cmd.command}"`);
-                } catch (error) {
-                    console.error("❌ Failed to execute command:", error);
+                    if (!this.queueProcessor) break;
+                    await sleep(cmd.delay + Math.random() * 500 + 200);
                 }
-
-                await sleep(cmd.delay + Math.random() * 500 + 200);
+            } finally {
+                this.isProcessing = false;
             }
-
-            this.isProcessing = false;
         }, 100);
     }
 
@@ -398,6 +398,7 @@ export default definePlugin({
     },
 
     start() {
+        shareBanManager.startQueueProcessor();
         FluxDispatcher.subscribe("MESSAGE_CREATE", handleMessageCreate);
         console.log("plugin started successfully");
         console.log(`scanning for "${settings.store.commandPrefix} <user_id>" commands`);

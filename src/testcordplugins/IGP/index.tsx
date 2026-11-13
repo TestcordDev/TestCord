@@ -74,10 +74,27 @@ function DecryptMessageIcon() {
 }
 
 function formatKey(key: string): string {
-    const start: string = key.match(/-----.*?-----/g)?.at(0)?.toString()!;
-    const end: string = key.match(/-----.*?-----/g)?.pop()?.toString()!;
+    if (!key) return "";
+    const normalized = normalizeSingleLineKey(key.replace(/\r\n?/g, "\n"));
+    const match = normalized.match(/^(-----BEGIN PGP [^-]+-----)\n([\s\S]*?)\n?(-----END PGP [^-]+-----)$/);
+    if (!match) return normalized;
 
-    return start + key.replace(start, "").replace(end, "").replaceAll(" ", "\n") + end;
+    const [, header, rawBody, footer] = match;
+    const lines = rawBody.split("\n");
+    let i = 0;
+    while (i < lines.length && /^[A-Za-z0-9-]+:\s/.test(lines[i].trim())) {
+        i++;
+    }
+    const armorHeaders = lines.slice(0, i).map(l => l.trim());
+    const bodyLines = lines
+        .slice(i)
+        .map(l => l.trim())
+        .filter(Boolean)
+        .flatMap(l => l.split(/\s+/));
+    if (!bodyLines.length) return normalized;
+
+    const headerSection = armorHeaders.length ? `${header}\n${armorHeaders.join("\n")}` : header;
+    return `${headerSection}\n\n${bodyLines.join("\n")}\n${footer}`;
 }
 
 function normalizeSingleLineKey(key: string): string {
@@ -150,52 +167,21 @@ function normalizeSingleLineKey(key: string): string {
 let openpgp: any = null;
 let openpgpLoaded = false;
 let openpgpLoadPromise: Promise<void> | null = null;
-const injectedScripts: HTMLScriptElement[] = [];
 const logger = new Logger("VGP");
 
 async function loadOpenPGP(): Promise<void> {
-    if (openpgpLoaded) return;
+    if (openpgpLoaded && openpgp) return;
     if (openpgpLoadPromise) return openpgpLoadPromise;
 
-    openpgpLoadPromise = new Promise((resolve, reject) => {
-        // First try to load from unpkg
-        const script = document.createElement("script");
-        script.src = "https://unpkg.com/openpgp@5.11.3/dist/openpgp.min.js";
-        script.onload = () => {
-            const loadedOpenpgp = (window as any).openpgp;
-            if (!loadedOpenpgp) {
-                reject(new Error("OpenPGP.js loaded but global object not available"));
-                return;
-            }
-            openpgp = loadedOpenpgp;
-            openpgpLoaded = true;
-            logger.info("OpenPGP.js loaded from CDN");
-            resolve();
-        };
-        script.onerror = async () => {
-            logger.warn("Failed to load from unpkg, trying jsDelivr...");
-            // Fallback to jsDelivr CDN
-            const script2 = document.createElement("script");
-            script2.src = "https://cdn.jsdelivr.net/npm/openpgp@5.11.3/dist/openpgp.min.js";
-            script2.onload = () => {
-                const loadedOpenpgp = (window as any).openpgp;
-                if (!loadedOpenpgp) {
-                    reject(new Error("OpenPGP.js loaded but global object not available"));
-                    return;
-                }
-                openpgp = loadedOpenpgp;
-                openpgpLoaded = true;
-                logger.info("OpenPGP.js loaded from jsDelivr CDN");
-                resolve();
-            };
-            script2.onerror = () => {
-                reject(new Error("Failed to load OpenPGP.js from both CDNs"));
-            };
-            injectedScripts.push(script2);
-            document.head.appendChild(script2);
-        };
-        injectedScripts.push(script);
-        document.head.appendChild(script);
+    openpgpLoadPromise = (async () => {
+        // @ts-ignore bundled ESM module
+        const mod = await import("./openpgp.min.mjs");
+        openpgp = mod;
+        openpgpLoaded = true;
+        logger.info("OpenPGP.js loaded from local bundle");
+    })().catch(err => {
+        openpgpLoadPromise = null;
+        throw err;
     });
 
     return openpgpLoadPromise;
@@ -216,7 +202,7 @@ async function ensureOpenPGP() {
 
 // Normalize keys before processing to handle single-line inputs
 export function preprocessKey(key: string): string {
-    return normalizeSingleLineKey(key);
+    return formatKey(key);
 }
 
 // Key Generation Functionality
@@ -412,7 +398,7 @@ async function searchKeyserver(query: string, keyserver: KeyserverName = "OPENPG
     }
 }
 
-async function decryptMessage(message: string, authorId: string): Promise<any> {
+async function decryptMessage(message: string, authorId?: string): Promise<any> {
     await ensureOpenPGP();
     const pgp = requireOpenPGP();
 
@@ -464,24 +450,25 @@ async function decryptMessage(message: string, authorId: string): Promise<any> {
     }
 
     let verificationKeyArmored: string = "";
+    const currentUserId = UserStore.getCurrentUser()?.id;
 
     // If the author is the current user, use the user's public key for verification
-    if (authorId === UserStore.getCurrentUser().id) {
+    if (authorId && currentUserId && authorId === currentUserId) {
         verificationKeyArmored = formatKey(settings.store.pgpPublicKey);
     } else {
         // First check our key manager for the sender's key
-        const senderId = ChannelStore.getChannel(SelectedChannelStore.getChannelId()).recipients[0];
-        const keyFromManager = keyManager.getPublicKeyForUser(senderId);
+        const senderId = authorId || ChannelStore.getChannel(SelectedChannelStore.getChannelId())?.recipients?.[0];
+        const keyFromManager = senderId ? keyManager.getPublicKeyForUser(senderId) : null;
         if (keyFromManager) {
-            verificationKeyArmored = keyFromManager;
-        } else {
+            verificationKeyArmored = formatKey(keyFromManager);
+        } else if (senderId) {
             // Fall back to the legacy DataStore approach
             try {
                 const dataStorageKeys = await DataStore.get("gpgPublicKeys");
                 if (dataStorageKeys) {
                     const publicKeys = JSON.parse(dataStorageKeys);
                     if (publicKeys[senderId]) {
-                        verificationKeyArmored = publicKeys[senderId];
+                        verificationKeyArmored = formatKey(publicKeys[senderId]);
                     }
                 }
             } catch (e) {
@@ -491,7 +478,14 @@ async function decryptMessage(message: string, authorId: string): Promise<any> {
         }
     }
 
-    const verificationKey = await pgp.readKey({ armoredKey: verificationKeyArmored });
+    let verificationKey: any;
+    if (verificationKeyArmored) {
+        try {
+            verificationKey = await pgp.readKey({ armoredKey: verificationKeyArmored });
+        } catch {
+            verificationKey = undefined;
+        }
+    }
 
     let decrypted;
     try {
@@ -500,7 +494,7 @@ async function decryptMessage(message: string, authorId: string): Promise<any> {
             decryptionKeys: [private_key],
             // Set to false to see the message anyways, but will show the key not verified warning
             expectSigned: false,
-            verificationKeys: [verificationKey]
+            ...(verificationKey ? { verificationKeys: [verificationKey] } : {})
         });
     } catch (e) {
         showToast("Cannot decrypt message: check your private key", Toasts.Type.FAILURE);
@@ -702,7 +696,7 @@ export default definePlugin({
     description: "Illegalcord PGP encryption",
     authors: [{ name: "irritably", id: 928787166916640838n }],
     tags: ["Privacy"],
-    dependencies: ["HeaderBarAPI"],
+    dependencies: ["HeaderBarAPI", "ChatInputButtonAPI", "MessagePopoverAPI", "CommandsAPI"],
     settings,
 
     chatBarButton: {
@@ -735,26 +729,21 @@ export default definePlugin({
     stop() {
         removeHeaderBarButton("IGP");
         removeChannelToolbarButton("IGP");
-        for (const script of injectedScripts) {
-            try { script.remove(); } catch { }
-        }
-        injectedScripts.length = 0;
         openpgp = null;
         openpgpLoaded = false;
         openpgpLoadPromise = null;
-        try { delete (window as any).openpgp; } catch { }
     },
 
-    GPG_REGEX: /-----BEGIN PGP MESSAGE-----[A-Za-z0-9+/=\r\n]+?-----END PGP MESSAGE-----/g,
+    GPG_REGEX: /-----BEGIN PGP MESSAGE-----[\s\S]+?-----END PGP MESSAGE-----/,
     renderMessagePopoverButton(message) {
-        return this.GPG_REGEX.test(message?.content) ?
+        return message?.content && this.GPG_REGEX.test(message.content) ?
             {
                 label: "Decrypt Message",
                 icon: this.decryptMessageIcon,
                 message: message,
                 channel: ChannelStore.getChannel(message.channel_id),
                 onClick: async () => {
-                    const decrypted = await decryptMessage(message.content, message.author.id);
+                    const decrypted = await decryptMessage(message.content, message.author?.id);
                     buildDecryptModal(decrypted.data, decrypted.verified);
                 }
             }
@@ -830,7 +819,8 @@ export default definePlugin({
                                 return { content: "❌ Missing required options for encrypt" };
                             }
 
-                            const userId = (userOpt as any).id;
+                            const userId = typeof userOpt === "string" ? userOpt : (userOpt as any)?.id;
+                            if (!userId) return { content: "❌ Invalid user option" };
                             const publicKey = keyManager.getPublicKeyForUser(userId);
                             if (!publicKey) return { content: "❌ No public key for this user. Use `/pgp import` to add their key." };
 
@@ -845,7 +835,7 @@ export default definePlugin({
                                 return { content: "❌ Message parameter is required for decrypt" };
                             }
 
-                            const result = await decryptMessage(messageOpt, UserStore.getCurrentUser().id);
+                            const result = await decryptMessage(messageOpt, UserStore.getCurrentUser()?.id);
                             return { content: `🔓${result.verified ? " ✅" : ""}\n${result.data}` };
                         }
 
@@ -917,8 +907,8 @@ export default definePlugin({
                                 return { content: "❌ Missing required options for import" };
                             }
 
-                            // Type assertion since we know user options have an id property
-                            const userId = (userValue as any).id;
+                            const userId = typeof userValue === "string" ? userValue : (userValue as any)?.id;
+                            if (!userId) return { content: "❌ Invalid user option" };
                             const key = preprocessKey(keyValue);
 
                             try {

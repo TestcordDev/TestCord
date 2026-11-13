@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { classNameFactory } from "@api/Styles";
 import { TestcordDevs } from "@utils/constants";
 import { classes } from "@utils/misc";
@@ -13,6 +11,8 @@ import { useForceUpdater } from "@utils/react";
 import definePlugin from "@utils/types";
 import { findComponentByCodeLazy } from "@webpack";
 import { React, UploadManager, useDrag, useDrop } from "@webpack/common";
+
+import managedStyle from "./style.css?managed";
 
 const AttachmentItem = findComponentByCodeLazy(/channelId:\i,draftType:\i,upload:\i,/);
 const ItemType = "DND_ATTACHMENT";
@@ -140,6 +140,7 @@ export default definePlugin({
     description: "Allows you to reorder attachments before sending them",
     authors: [{ name: "Suffocate", id: 772601756776923187n }, TestcordDevs.sirphantom89],
     tags: ["Accessibility"],
+    managedStyle,
     patches: [
         {
             find: ')("attachments",',

@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -18,8 +16,12 @@ import definePlugin, { OptionType } from "@utils/types";
 import type { User } from "@vencord/discord-types";
 import { Button, ChannelActionCreators, ChannelStore, Constants, Menu, React, RestAPI, Text, useEffect, UserStore, useState } from "@webpack/common";
 
+import managedStyle from "./style.css?managed";
+
 const cl = classNameFactory("vc-purgedms-");
 const logger = new Logger("PurgeDMs");
+const activePurgeAborters = new Set<() => void>();
+let pluginRunning = false;
 
 // message types the API will actually let you delete (default + reply)
 const DELETABLE_TYPES = new Set([0, 19]);
@@ -58,16 +60,25 @@ interface RawMessage {
     attachments?: unknown[];
 }
 
-async function fetchBatch(channelId: string, before?: string): Promise<RawMessage[]> {
+function getRetryDelayMs(e: any): number {
+    const retryAfter = Number(e?.body?.retry_after);
+    if (Number.isFinite(retryAfter) && retryAfter > 0) {
+        return Math.ceil(retryAfter * 1000) + 100;
+    }
+    return 1000;
+}
+
+async function fetchBatch(channelId: string, before: string | undefined, alive: () => boolean): Promise<RawMessage[]> {
     const base = Constants.Endpoints.MESSAGES(channelId);
     const url = `${base}?limit=100${before ? `&before=${before}` : ""}`;
     for (let attempt = 0; attempt < 6; attempt++) {
+        if (!alive()) return [];
         try {
             const res = await RestAPI.get({ url });
             return res.body ?? [];
         } catch (e: any) {
-            const retry = e?.body?.retry_after;
-            if (e?.status === 429 && retry) { await sleep(retry * 1000 + 100); continue; }
+            if (!alive()) return [];
+            if (e?.status === 429) { await sleep(getRetryDelayMs(e)); continue; }
             logger.error("fetchBatch failed", e);
             return [];
         }
@@ -75,15 +86,16 @@ async function fetchBatch(channelId: string, before?: string): Promise<RawMessag
     return [];
 }
 
-async function deleteOne(channelId: string, id: string): Promise<boolean> {
+async function deleteOne(channelId: string, id: string, alive: () => boolean): Promise<boolean> {
     const url = Constants.Endpoints.MESSAGE(channelId, id);
     for (let attempt = 0; attempt < 6; attempt++) {
+        if (!alive()) return false;
         try {
             await RestAPI.del({ url });
             return true;
         } catch (e: any) {
-            const retry = e?.body?.retry_after;
-            if (e?.status === 429 && retry) { await sleep(retry * 1000 + 100); continue; }
+            if (!alive()) return false;
+            if (e?.status === 429) { await sleep(getRetryDelayMs(e)); continue; }
             if (e?.status === 404) return false; // already gone
             logger.error("delete failed", id, e);
             return false;
@@ -102,16 +114,19 @@ interface PurgeCallbacks {
 }
 
 async function runPurge(userId: string, cb: PurgeCallbacks) {
+    const me = UserStore.getCurrentUser();
+    if (!me?.id) { cb.onStatus("error"); return; }
+
     const channelId = await getDMChannelId(userId);
     if (!channelId) { cb.onStatus("error"); return; }
+    if (!cb.alive()) { cb.onStatus("stopped"); return; }
 
-    const me = UserStore.getCurrentUser();
     let before: string | undefined;
     cb.onStatus("running");
 
     // walk newest to oldest. snowflake cursor is stable even as we delete.
     while (cb.alive()) {
-        const batch = await fetchBatch(channelId, before);
+        const batch = await fetchBatch(channelId, before, cb.alive);
         if (!batch.length) break;
         before = batch[batch.length - 1].id;
         cb.onScan(batch.length);
@@ -119,9 +134,10 @@ async function runPurge(userId: string, cb: PurgeCallbacks) {
         const mine = batch.filter(m => m.author?.id === me.id && DELETABLE_TYPES.has(m.type));
         for (const m of mine) {
             if (!cb.alive()) break;
-            const ok = await deleteOne(channelId, m.id);
+            const ok = await deleteOne(channelId, m.id, cb.alive);
             cb.onKill(m, ok);
-            await sleep(settings.store.deleteDelayMs);
+            if (!cb.alive()) break;
+            await sleep(Math.max(50, settings.store.deleteDelayMs));
         }
     }
 
@@ -145,8 +161,13 @@ function PurgeModal({ rootProps, user }: { rootProps: RenderModalProps; user: Us
     useEffect(() => {
         if (!armed) return;
         aliveRef.current = true;
-        runPurge(user.id, {
-            alive: () => aliveRef.current,
+        const abort = () => {
+            aliveRef.current = false;
+            setState("stopped");
+        };
+        activePurgeAborters.add(abort);
+        void runPurge(user.id, {
+            alive: () => aliveRef.current && pluginRunning,
             onStatus: setState,
             onScan: n => setScanned(s => s + n),
             onKill: (m, ok) => {
@@ -155,9 +176,14 @@ function PurgeModal({ rootProps, user }: { rootProps: RenderModalProps; user: Us
                     || (m.attachments?.length ? `[${m.attachments.length} attachment(s)]` : "[embed / empty]");
                 setLines(prev => [{ id: m.id, content, ok }, ...prev].slice(0, 250));
             }
+        }).finally(() => {
+            activePurgeAborters.delete(abort);
         });
-        return () => { aliveRef.current = false; };
-    }, [armed]);
+        return () => {
+            aliveRef.current = false;
+            activePurgeAborters.delete(abort);
+        };
+    }, [armed, user.id]);
 
     const stop = () => { aliveRef.current = false; setState("stopped"); };
 
@@ -273,8 +299,17 @@ export default definePlugin({
     description: "Right-click a user and delete every message you ever sent them, with a live feed of each deletion.",
     authors: [TestcordDevs.x2b],
     tags: ["Chat", "Utility", "Privacy"],
+    managedStyle,
     settings,
     contextMenus: {
         "user-context": userContextPatch
+    },
+    start() {
+        pluginRunning = true;
+    },
+    stop() {
+        pluginRunning = false;
+        for (const abort of activePurgeAborters) abort();
+        activePurgeAborters.clear();
     }
 });

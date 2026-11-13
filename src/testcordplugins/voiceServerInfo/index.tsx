@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { ApplicationCommandInputType, sendBotMessage } from "@api/Commands";
 import { HeaderBarButton } from "@api/HeaderBar";
 import { showNotification } from "@api/Notifications";
@@ -16,6 +14,7 @@ import definePlugin, { OptionType, type PluginNative } from "@utils/types";
 import type { CommandArgument, CommandContext } from "@vencord/discord-types";
 import { openModal, RTCConnectionStore } from "@webpack/common";
 
+import managedStyle from "./style.css?managed";
 import { getLocation, type IPInfo, VoiceServerIcon, type VoiceServerInfo, VoiceServerModal } from "./VoiceServerModal";
 
 const Native = VencordNative.pluginHelpers.VoiceServerInfo as PluginNative<typeof import("./native")>;
@@ -206,6 +205,7 @@ export default definePlugin({
     tags: ["Voice", "Utility"],
     dependencies: ["HeaderBarAPI"],
     settings,
+    managedStyle,
     headerBarButton: {
         icon: VoiceServerIcon,
         render: () => <SafeVoiceServerButton />,

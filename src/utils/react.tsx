@@ -90,7 +90,10 @@ export const useIntersection = (intersectOnly = false): [
         unobserveRef.current?.();
         unobserveRef.current = null;
 
-        if (!element) return;
+        if (!element) {
+            if (!intersectOnly) setIntersecting(false);
+            return;
+        }
 
         if (checkIntersecting(element)) {
             setIntersecting(true);
@@ -210,6 +213,8 @@ function useVisibleTimer(callback: () => void, interval: number, deps: Dependenc
     callbackRef.current = callback;
 
     useEffect(() => {
+        if (!Number.isFinite(interval) || interval <= 0) return;
+
         let id: ReturnType<typeof setInterval> | null = null;
 
         const start = () => {

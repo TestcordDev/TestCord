@@ -28,12 +28,36 @@ export function promisifyRequest<T = undefined>(
 }
 
 export function createStore(dbName: string, storeName: string): UseStore {
-    const request = indexedDB.open(dbName);
-    request.onupgradeneeded = () => request.result.createObjectStore(storeName);
-    const dbp = promisifyRequest(request);
+    let dbp: Promise<IDBDatabase> | undefined;
+
+    const getDb = () => {
+        if (!dbp) {
+            const request = indexedDB.open(dbName);
+            request.onupgradeneeded = () => {
+                if (!request.result.objectStoreNames.contains(storeName)) {
+                    request.result.createObjectStore(storeName);
+                }
+            };
+            dbp = promisifyRequest(request).then(
+                db => {
+                    db.onclose = () => { dbp = undefined; };
+                    db.onversionchange = () => {
+                        db.close();
+                        dbp = undefined;
+                    };
+                    return db;
+                },
+                err => {
+                    dbp = undefined;
+                    throw err;
+                }
+            );
+        }
+        return dbp;
+    };
 
     return (txMode, callback) =>
-        dbp.then(db =>
+        getDb().then(db =>
             callback(db.transaction(storeName, txMode).objectStore(storeName)),
         );
 }
@@ -134,7 +158,8 @@ export function update<T = any>(
             // If I try to chain promises, the transaction closes in browsers
             // that use a promise polyfill (IE10/11).
             new Promise((resolve, reject) => {
-                store.get(key).onsuccess = function () {
+                const getReq = store.get(key);
+                getReq.onsuccess = function () {
                     try {
                         store.put(updater(this.result), key);
                         resolve(promisifyRequest(store.transaction));
@@ -142,6 +167,7 @@ export function update<T = any>(
                         reject(err);
                     }
                 };
+                getReq.onerror = () => reject(getReq.error);
             }),
     );
 }
@@ -268,11 +294,9 @@ export function entries<KeyType extends IDBValidKey, ValueType = any>(
 
         const items: [KeyType, ValueType][] = [];
 
-        return customStore("readonly", store =>
-            eachCursor(store, cursor =>
-                items.push([cursor.key as KeyType, cursor.value]),
-            ).then(() => items),
-        );
+        return eachCursor(store, cursor =>
+            items.push([cursor.key as KeyType, cursor.value]),
+        ).then(() => items);
     });
 }
 

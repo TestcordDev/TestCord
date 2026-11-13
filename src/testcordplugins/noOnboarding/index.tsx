@@ -55,10 +55,10 @@ export default definePlugin({
             // onboarding condition as true), which shows as a black screen — so we also
             // kick off the bypass here, which clears the impersonation state the parent
             // gate reads and lets the real channel view take over.
-            find: "getOnboardingPromptsForOnboarding(t)),",
+            find: /getOnboardingPromptsForOnboarding\(\i\)\),/,
             replacement: {
-                match: /function ec\(e\)\{/,
-                replace: "function ec(e){if($self.shouldSkip(e.guildId)){$self.autoBypass(e.guildId);return null;}"
+                match: /(function \i\((\i)\)\{)(?=let\{guildId:\i\}=\2,.{0,120}?getOnboardingPromptsForOnboarding)/,
+                replace: "$1if($self.shouldSkip($2.guildId)){$self.autoBypass($2.guildId);return null;}"
             }
         }
     ],
@@ -108,6 +108,7 @@ export default definePlugin({
     stop() {
         if (this._gj) FluxDispatcher.unsubscribe("GUILD_JOIN", this._gj);
         this._gj = null;
+        this._autoBypassed.clear();
     },
 
     bypassOnboard(guild_id: string) {

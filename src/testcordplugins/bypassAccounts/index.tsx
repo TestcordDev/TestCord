@@ -264,15 +264,22 @@ class FileTokenEncryption {
         combined.set(iv, salt.length);
         combined.set(new Uint8Array(encrypted), salt.length + iv.length);
 
-        return btoa(String.fromCharCode(...combined));
+        let binary = "";
+        const chunkSize = 8192;
+        for (let i = 0; i < combined.length; i += chunkSize) {
+            binary += String.fromCharCode(...combined.subarray(i, i + chunkSize));
+        }
+        return btoa(binary);
     }
 
     static async decryptAccountData(encryptedData: string, passphrase: string): Promise<any> {
         const decoder = new TextDecoder();
 
-        const combined = new Uint8Array(
-            atob(encryptedData).split("").map(char => char.charCodeAt(0))
-        );
+        const binary = atob(encryptedData);
+        const combined = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+            combined[i] = binary.charCodeAt(i);
+        }
 
         const salt = combined.slice(0, this.SALT_LENGTH);
         const iv = combined.slice(this.SALT_LENGTH, this.SALT_LENGTH + this.IV_LENGTH);
@@ -379,26 +386,48 @@ class FileAccountManager {
     static setPassphrase(passphrase: string): void {
         this.currentPassphrase = passphrase;
     }
+
+    static clear(): void {
+        this.accounts.clear();
+        this.currentFilePath = null;
+        this.currentPassphrase = null;
+    }
+}
+
+let loginTimeout: ReturnType<typeof setTimeout> | null = null;
+let isSwitcherModalOpen = false;
+
+function clearLoginTimer() {
+    if (loginTimeout !== null) {
+        clearTimeout(loginTimeout);
+        loginTimeout = null;
+    }
+}
+
+function writeTokenToLocalStorage(token: string) {
+    const iframe = document.createElement("iframe");
+    iframe.style.display = "none";
+    document.body.appendChild(iframe);
+    try {
+        if (iframe.contentWindow) {
+            iframe.contentWindow.localStorage.token = JSON.stringify(token);
+        }
+    } catch (error) {
+        console.warn("iframe localStorage access failed:", error);
+    } finally {
+        iframe.remove();
+    }
 }
 
 function loginWithToken(token: string) {
-    const loginInterval = setInterval(() => {
-        const iframe = document.createElement("iframe");
-        document.body.appendChild(iframe);
-        if (iframe.contentWindow) {
-            try {
-                iframe.contentWindow.localStorage.token = `"${token}"`;
-            } catch (error) {
-                console.warn("iframe localStorage access failed:", error);
-            }
-        }
-        document.body.removeChild(iframe);
-    }, 50);
+    clearLoginTimer();
+    writeTokenToLocalStorage(token);
 
-    setTimeout(() => {
-        clearInterval(loginInterval);
+    loginTimeout = setTimeout(() => {
+        loginTimeout = null;
+        writeTokenToLocalStorage(token);
         location.reload();
-    }, 2500);
+    }, 250);
 }
 
 function LoadAccountsModal(modalProps: any & { onAccountsLoaded: () => void; }) {
@@ -626,13 +655,31 @@ function CreateAccountsFileModal(modalProps: any & { onFileCreated: () => void; 
     );
 }
 
+function openAccountSwitcherModal() {
+    if (isSwitcherModalOpen) return;
+    isSwitcherModalOpen = true;
+    openModal(
+        modalProps => <AccountSwitcherModal {...modalProps} />,
+        {
+            modalKey: "bypass-accounts-switcher",
+            onCloseCallback: () => {
+                isSwitcherModalOpen = false;
+            },
+        }
+    );
+}
+
 function AccountSwitcherModal(modalProps: any) {
     const [accounts, setAccounts] = React.useState<Array<{ id: string; username: string; token: string; isActive: boolean; }>>([]);
     const [isLoading, setIsLoading] = React.useState(false);
     const currentUser = UserStore.getCurrentUser();
 
     React.useEffect(() => {
+        isSwitcherModalOpen = true;
         loadAccounts();
+        return () => {
+            isSwitcherModalOpen = false;
+        };
     }, []);
 
     const loadAccounts = () => {
@@ -678,7 +725,7 @@ function AccountSwitcherModal(modalProps: any) {
         modalProps.onClose();
         openModal(props => (
             <LoadAccountsModal {...props} onAccountsLoaded={() => {
-                setTimeout(() => openModal(newProps => <AccountSwitcherModal {...newProps} />), 100);
+                setTimeout(openAccountSwitcherModal, 100);
             }} />
         ));
     };
@@ -687,7 +734,7 @@ function AccountSwitcherModal(modalProps: any) {
         modalProps.onClose();
         openModal(props => (
             <AddAccountModal {...props} onAccountAdded={() => {
-                setTimeout(() => openModal(newProps => <AccountSwitcherModal {...newProps} />), 100);
+                setTimeout(openAccountSwitcherModal, 100);
             }} />
         ));
     };
@@ -696,7 +743,7 @@ function AccountSwitcherModal(modalProps: any) {
         modalProps.onClose();
         openModal(props => (
             <CreateAccountsFileModal {...props} onFileCreated={() => {
-                setTimeout(() => openModal(newProps => <AccountSwitcherModal {...newProps} />), 100);
+                setTimeout(openAccountSwitcherModal, 100);
             }} />
         ));
     };
@@ -806,6 +853,23 @@ const settings = definePluginSettings({
     }
 });
 
+function handleQuickSwitch(event: KeyboardEvent) {
+    if (!settings.store.enableQuickSwitch || event.repeat || isSwitcherModalOpen) return;
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.key.toLowerCase() !== "g") return;
+
+    const { target } = event;
+    if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+    ) {
+        return;
+    }
+
+    event.preventDefault();
+    openAccountSwitcherModal();
+}
+
 export default definePlugin({
     id: "BypassAccounts",
     name: "BypassAccounts",
@@ -814,23 +878,16 @@ export default definePlugin({
     authors: [TestcordDevs.dot],
     settings,
 
-    async start() {
-        if (settings.store.enableQuickSwitch) {
-            document.addEventListener("keydown", this.handleQuickSwitch);
-        }
+    start() {
+        document.addEventListener("keydown", handleQuickSwitch);
     },
 
     stop() {
-        document.removeEventListener("keydown", this.handleQuickSwitch);
+        document.removeEventListener("keydown", handleQuickSwitch);
+        clearLoginTimer();
+        isSwitcherModalOpen = false;
+        FileAccountManager.clear();
     },
 
-    handleQuickSwitch(event: KeyboardEvent) {
-        if (event.altKey && event.key === "g") {
-            event.preventDefault();
-
-            openModal(modalProps => (
-                <AccountSwitcherModal {...modalProps} />
-            ));
-        }
-    }
+    handleQuickSwitch,
 });

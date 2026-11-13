@@ -11,7 +11,6 @@
     border-radius: 16px;
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
     z-index: 999999;
-    will-change: top, left; /* Optimisation pour le mouvement */
     color: #f1f5f9;
     font-family: 'Inter', 'Roboto', sans-serif;
     overflow: hidden;

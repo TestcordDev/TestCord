@@ -8,7 +8,7 @@ import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType,PluginSettingComponentProps } from "@utils/types";
 import { findComponentByCodeLazy } from "@webpack";
-import { Button, Toasts, useEffect, useState } from "@webpack/common";
+import { Button, Toasts, useEffect, useRef, useState } from "@webpack/common";
 // two lines because formatting removes the two spaces at the end of the line
 /**
  * shortcut: keys & mods in a string, joined by "+"
@@ -81,19 +81,25 @@ function KeymapElement(props: PluginSettingComponentProps) {
         }
     </>;
 }
+let hasWarnedMissingKeybind = false;
 function isMatch(ev: KeyboardEvent) {
-    const s: KeyBind = settings.store.keymap;
-    if (!s || Object.entries(s).length === 0) {
-        Toasts.show({
-            id: Toasts.genId(),
-            message: "(CtrlEnterSave) Set your keybind in settings",
-            type: Toasts.Type.FAILURE,
-            options: {
-                position: Toasts.Position.TOP,
-                duration: 2000
-            }
-        });
+    const s: KeyBind | undefined = settings.store.keymap;
+    if (!s || !s.key || Object.entries(s).length === 0) {
+        if (!hasWarnedMissingKeybind) {
+            hasWarnedMissingKeybind = true;
+            Toasts.show({
+                id: Toasts.genId(),
+                message: "(CtrlEnterSave) Set your keybind in settings",
+                type: Toasts.Type.FAILURE,
+                options: {
+                    position: Toasts.Position.TOP,
+                    duration: 2000
+                }
+            });
+        }
+        return false;
     }
+    hasWarnedMissingKeybind = false;
     return ev.altKey === s.alt
         && ev.key === s.key
         && ev.ctrlKey === s.ctrl
@@ -118,25 +124,27 @@ export default definePlugin({
         {
             find: ".SETTINGS_NOTICE_MESSAGE",
             replacement: {
-                match: /onSave:(\i).*?children:\[/,
+                match: /onSave:(\i).{0,150}?children:\[/,
                 replace: "$&$self.KeyListener($1),"
             }
         }
     ],
 
     KeyListener(onClickFunc: () => void) {
+        const onClickRef = useRef(onClickFunc);
+        onClickRef.current = onClickFunc;
         useEffect(() => {
             function eventListener(ev: KeyboardEvent) {
                 if (isMatch(ev)) {
                     ev.stopImmediatePropagation();
-                    onClickFunc();
+                    onClickRef.current();
                 }
             }
             document.addEventListener("keydown", eventListener);
             return () => {
                 document.removeEventListener("keydown", eventListener);
             };
-        });
+        }, []);
         return <></>;
     }
 });

@@ -63,8 +63,8 @@ if (!IS_VANILLA) {
         }
     }
 
-    // Repatch after host updates on Windows and Linux
-    if (process.platform === "win32" || process.platform === "linux") {
+    // Repatch Squirrel sibling directories after host updates on Windows
+    if (process.platform === "win32") {
         require("./persistAfterDiscordUpdates");
     }
 
@@ -98,7 +98,8 @@ if (!IS_VANILLA) {
 
             const original = options.webPreferences.preload;
             const isMainWindow = options.title === "Discord";
-            options.webPreferences.preload = join(__dirname, "preload.js");
+            const ourPreload = join(__dirname, "preload.js");
+            options.webPreferences.preload = ourPreload;
             options.webPreferences.sandbox = false;
             // work around discord unloading when in background
             options.webPreferences.backgroundThrottling = false;
@@ -135,7 +136,9 @@ if (!IS_VANILLA) {
 
             options.webPreferences.devTools = true;
 
-            process.env.DISCORD_PRELOAD = original;
+            if (original !== ourPreload) {
+                process.env.DISCORD_PRELOAD = original;
+            }
 
             super(options);
 

@@ -23,7 +23,7 @@ export default definePlugin({
             replacement: [
                 {
                     match: /{reactions:(\i),/,
-                    replace: "{reactions:$1.sort((a,b)=>b.count-a.count),",
+                    replace: "{reactions:$1.slice().sort((a,b)=>b.count-a.count),",
                 },
             ],
         },

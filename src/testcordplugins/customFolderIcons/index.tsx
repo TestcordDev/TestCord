@@ -20,10 +20,10 @@ export default definePlugin({
     authors: [EquicordDevs.sadan, TestcordDevs.x2b],
     patches: [
         {
-            find: ".expandedFolderIconWrapper",
+            find: "#{intl::GUILD_FOLDER_TOOLTIP_A11Y_LABEL}",
             replacement: {
-                match: /(return.{0,80}expandedFolderIconWrapper.*,)(\(0,..jsxs\)\(.*]}\))/,
-                replace: "$1$self.shouldReplace(arguments[0])?$self.replace(arguments[0]):$2"
+                match: /(\(0,\i\.jsx\)\(\i,\{folderNode:(\i),hovered:\i,sorting:\i\}\))/,
+                replace: "($self.shouldReplace({folderNode:$2})?$self.replace({folderNode:$2}):$1)"
             }
         }
     ],

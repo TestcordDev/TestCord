@@ -41,10 +41,16 @@ export default definePlugin({
     patches: [
         {
             find: "_doIdentify(){",
-            replacement: {
-                match: /(\[IDENTIFY\].*?let.{0,5}=\{)/,
-                replace: "$1...$self.getIdentifyOverrides(),"
-            }
+            replacement: [
+                {
+                    match: /window\._ws=null,null!=\i/,
+                    replace: "false"
+                },
+                {
+                    match: /(\[IDENTIFY\].{0,300}?,properties:)(\i)/,
+                    replace: "$1{...$2,...$self.getIdentifyOverrides()}"
+                }
+            ]
         }
     ],
 
@@ -65,12 +71,7 @@ export default definePlugin({
         switch (os) {
             case "windows":
                 return {
-                    properties: {
-                        os: "Windows",
-                        browser: "Chrome",
-                        device: "",
-                        system_locale: "en-US"
-                    },
+                    os: "Windows",
                     os_version: "10.0.22631",
                     browser_user_agent:
                         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -80,12 +81,7 @@ export default definePlugin({
 
             case "macos":
                 return {
-                    properties: {
-                        os: "Mac OS X",
-                        browser: "Chrome",
-                        device: "",
-                        system_locale: "en-US"
-                    },
+                    os: "Mac OS X",
                     os_version: "13.6.1",
                     browser_user_agent:
                         "Mozilla/5.0 (Macintosh; Intel Mac OS X 13_6_1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -96,12 +92,7 @@ export default definePlugin({
             case "linux":
             default:
                 return {
-                    properties: {
-                        os: "Linux",
-                        browser: "Chrome",
-                        device: "",
-                        system_locale: "en-US"
-                    },
+                    os: "Linux",
                     os_version: "6.6.0",
                     browser_user_agent:
                         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",

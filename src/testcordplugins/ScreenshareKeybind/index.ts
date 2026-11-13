@@ -36,17 +36,20 @@ export default definePlugin({
         }
     ],
     async trigger() {
-        var selected = SelectedChannelStore.getVoiceChannelId();
+        const selected = SelectedChannelStore.getVoiceChannelId();
         if (!selected) return;
-        var channel = ChannelStore.getChannel(selected);
-        var source = await getDesktopSources(getMediaEngine.getMediaEngine(), ["screen"], null);
-        startStream(channel.guild_id, selected, {
-            "pid": null,
-            "sourceId": source.id,
-            "sourceName": source.name,
-            "audioSourceId": null,
-            "sound": true,
-            "previewDisabled": false
+        const channel = ChannelStore.getChannel(selected);
+        if (!channel) return;
+        const sources = await getDesktopSources(getMediaEngine.getMediaEngine(), ["screen"], null);
+        if (!sources?.length || !sources[0]?.id) return;
+        const source = sources[0];
+        startStream(channel.guild_id ?? null, selected, {
+            pid: null,
+            sourceId: source.id,
+            sourceName: source.name,
+            audioSourceId: null,
+            sound: true,
+            previewDisabled: false
         });
     }
 });

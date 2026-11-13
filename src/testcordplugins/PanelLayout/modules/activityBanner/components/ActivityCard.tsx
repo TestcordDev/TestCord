@@ -61,7 +61,7 @@ function isSongActivity(act: Activity): boolean {
 
 export function getUserActivities(): Activity[] {
     const currentUser = UserStore.getCurrentUser();
-    const selfPres: Activity[] = SelfPresenceStore?.getActivities?.(currentUser?.id) ?? [];
+    const selfPres: Activity[] = SelfPresenceStore?.getActivities?.() ?? [];
     const localActs: Activity[] = LocalActivityStore?.getActivities?.() ?? [];
     const presenceActs: Activity[] = currentUser ? (PresenceStore?.getActivities?.(currentUser.id) ?? []) : [];
 
@@ -82,6 +82,7 @@ export function getUserActivities(): Activity[] {
 
     const visibleGame = RunningGameStore?.getVisibleGame?.();
     if (visibleGame && !(musicControlsOn && visibleGame.name?.toLowerCase() === "spotify")) {
+        const gameStart = (visibleGame as { start?: number; }).start ?? visibleGame.lastLaunched;
         const gameIdx = unique.findIndex(a =>
             (visibleGame.id && a.application_id === visibleGame.id) ||
             a.name?.toLowerCase() === visibleGame.name?.toLowerCase()
@@ -94,7 +95,7 @@ export function getUserActivities(): Activity[] {
                 type: 0,
                 name: visibleGame.name,
                 application_id: visibleGame.id,
-                timestamps: visibleGame.start ? { start: visibleGame.start } : undefined
+                timestamps: gameStart ? { start: gameStart } : undefined
             } as Activity);
         }
     }
@@ -161,7 +162,7 @@ export function ActivityIcon({
     IconComponent,
     defaultIcon
 }: Partial<ActivityIconProps> = {}) {
-    const activities = useStateFromStores([LocalActivityStore, SelfPresenceStore, PresenceStore, RunningGameStore], getUserActivities);
+    const activities = useStateFromStores([LocalActivityStore, SelfPresenceStore, PresenceStore, RunningGameStore].filter(Boolean), getUserActivities);
     const [carouselIndex, stepCarousel] = useCarouselIndex(activities.length);
 
     if (activities.length === 0) {
@@ -243,18 +244,19 @@ export function ActivityInfo({
     defaultTitle,
     defaultStatus
 }: Partial<ActivityInfoProps> = {}) {
-    const activities = useStateFromStores([LocalActivityStore, SelfPresenceStore, PresenceStore, RunningGameStore], getUserActivities);
-    const visibleGame = useStateFromStores([RunningGameStore], () => RunningGameStore?.getVisibleGame?.());
+    const activities = useStateFromStores([LocalActivityStore, SelfPresenceStore, PresenceStore, RunningGameStore].filter(Boolean), getUserActivities);
+    const visibleGame = useStateFromStores([RunningGameStore].filter(Boolean), () => RunningGameStore?.getVisibleGame?.());
     // Subscribes to carousel changes so the text updates when the switcher is used
     const [carouselIndex] = useCarouselIndex(activities.length);
 
     const currentActivity = activities[carouselIndex] ?? activities[0];
     const data = currentActivity ? resolveActivityData(currentActivity) : undefined;
-    const hasTimestamps = Boolean(data?.timestamps?.start || data?.timestamps?.end || visibleGame?.start);
+    const visibleGameStart = (visibleGame as { start?: number; } | null | undefined)?.start ?? visibleGame?.lastLaunched;
+    const hasTimestamps = Boolean(data?.timestamps?.start || data?.timestamps?.end || visibleGameStart);
     useTimerTick(hasTimestamps);
 
     if (!data) {
-        const gameElapsed = visibleGame?.start ? formatDuration(visibleGame.start) : undefined;
+        const gameElapsed = visibleGameStart ? formatDuration(visibleGameStart) : undefined;
         return (
             <>
                 <div className="vc-actbanner-header-row">
@@ -275,7 +277,7 @@ export function ActivityInfo({
     const isRunningGame = Boolean(name && currentActivity.name?.toLowerCase() === name.toLowerCase());
     const formattedTime = (data.timestamps?.start || data.timestamps?.end)
         ? formatDuration(data.timestamps.start, data.timestamps.end)
-        : (isRunningGame && visibleGame?.start ? formatDuration(visibleGame.start) : undefined);
+        : (isRunningGame && visibleGameStart ? formatDuration(visibleGameStart) : undefined);
 
     const titleElement = TitleComponent ? (
         <TitleComponent name={currentActivity.name} applicationId={currentActivity.application_id} />

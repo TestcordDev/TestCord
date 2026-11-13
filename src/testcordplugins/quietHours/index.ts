@@ -31,8 +31,7 @@ function inQuietHours(): boolean {
     return start <= end ? (h >= start && h < end) : (h >= start || h < end);
 }
 
-let soundModule: any = null;
-let originalPlaySound: any = null;
+let restorePlaySound: (() => void) | null = null;
 
 export default definePlugin({
     id: "QuietHours",
@@ -43,18 +42,27 @@ export default definePlugin({
     settings,
 
     start() {
+        this.stop();
         try {
-            soundModule = findByProps("playSound", "createSound");
-            if (!soundModule?.playSound) {
+            const mod = findByProps("playSound", "createSound") as { playSound?: (...args: unknown[]) => unknown; } | undefined;
+            if (typeof mod?.playSound !== "function") {
                 // Discord moved these; without this the feature just silently stops
                 // muting sounds and there is nothing to grep for.
                 logger.warn("Could not find the sound module; sound muting is inactive this session.");
                 return;
             }
-            originalPlaySound = soundModule.playSound;
-            soundModule.playSound = function (...args: any[]) {
-                if (inQuietHours()) return;
-                return originalPlaySound.apply(soundModule, args);
+            const orig = mod.playSound;
+            let active = true;
+            const wrapped = function (this: unknown, ...args: unknown[]) {
+                if (active && inQuietHours()) return;
+                return orig.apply(this ?? mod, args);
+            };
+            mod.playSound = wrapped;
+            restorePlaySound = () => {
+                active = false;
+                if (mod.playSound === wrapped) {
+                    mod.playSound = orig;
+                }
             };
         } catch (e) {
             logger.error("Failed to hook playSound", e);
@@ -62,8 +70,7 @@ export default definePlugin({
     },
 
     stop() {
-        if (soundModule && originalPlaySound) soundModule.playSound = originalPlaySound;
-        soundModule = null;
-        originalPlaySound = null;
+        restorePlaySound?.();
+        restorePlaySound = null;
     }
 });

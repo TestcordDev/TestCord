@@ -4,23 +4,85 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { playAudio } from "@api/AudioPlayer";
+import { DataStore } from "@api/index";
 import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { BaseText } from "@components/BaseText";
 import { Flex } from "@components/Flex";
 import { TestcordDevs } from "@utils/constants";
 import {
+    ModalCloseButton,
     ModalContent,
     ModalFooter,
+    ModalHeader,
     ModalProps,
+    ModalRoot,
+    ModalSize,
     openModal,
 } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { findComponentByCodeLazy } from "@webpack";
-import { Button, Modal, React, useRef, useState } from "@webpack/common";
+import { Button, React, useEffect, useRef, useState } from "@webpack/common";
+import soundboardIconBase64 from "file://./icone.webp?base64";
+
+import managedStyle from "./style.css?managed";
+
+const CUSTOM_SOUNDS_KEY = "SoundboardPro_customSounds";
+const SOUNDBOARD_ICON_SRC = `data:image/webp;base64,${soundboardIconBase64}`;
+const activeBlobUrls = new Set<string>();
+let cachedCustomSounds: Sound[] | null = null;
+
+function createTrackedBlobUrl(data: ArrayBuffer, mimeType?: string): string {
+    const blob = new Blob([data], { type: mimeType || "audio/mpeg" });
+    const url = URL.createObjectURL(blob);
+    activeBlobUrls.add(url);
+    return url;
+}
+
+function revokeAllBlobUrls() {
+    for (const url of activeBlobUrls) {
+        try {
+            URL.revokeObjectURL(url);
+        } catch { }
+    }
+    activeBlobUrls.clear();
+    cachedCustomSounds = null;
+}
+
+async function loadCustomSounds(): Promise<Sound[]> {
+    if (cachedCustomSounds) return cachedCustomSounds;
+    try {
+        const stored: Sound[] = (await DataStore.get(CUSTOM_SOUNDS_KEY)) ?? [];
+        cachedCustomSounds = stored.map(s => {
+            if (s.fileData) {
+                return {
+                    ...s,
+                    url: createTrackedBlobUrl(s.fileData, s.fileType),
+                };
+            }
+            return s;
+        });
+        return cachedCustomSounds;
+    } catch {
+        cachedCustomSounds = [];
+        return [];
+    }
+}
+
+async function saveCustomSounds(customSounds: Sound[]): Promise<void> {
+    cachedCustomSounds = customSounds;
+    const serializable = customSounds.map(s => (
+        s.fileData
+            ? { ...s, url: "" }
+            : s
+    ));
+    try {
+        await DataStore.set(CUSTOM_SOUNDS_KEY, serializable);
+    } catch (error) {
+        console.error("[SoundboardPro] Failed to persist custom sounds:", error);
+    }
+}
 
 // Types for sounds
 interface Sound {
@@ -337,11 +399,16 @@ async function playSound(sound: Sound) {
     let success = false;
 
     try {
-        // Check if it's a local file (blob URL)
-        const isLocalFile = sound.url?.startsWith("blob:") || false;
+        // Ensure local file sounds with stored ArrayBuffer always have a live Blob URL
+        if (sound.fileData && (!sound.url || !sound.url.startsWith("blob:") || !activeBlobUrls.has(sound.url))) {
+            sound.url = createTrackedBlobUrl(sound.fileData, sound.fileType);
+        }
 
-        if (isLocalFile && sound.url && !settings.store.forceDiscordAPI) {
-            // For local files, try Discord API first, then native fallback
+        // Check if it's a local file (blob URL or stored fileData)
+        const isLocalFile = Boolean(sound.url?.startsWith("blob:") || sound.fileData);
+
+        if (isLocalFile && sound.url) {
+            // playLocalAudioFileInDiscord tries Discord's AudioPlayer API first and falls back to native Audio
             console.log("[SoundboardPro] Playing a local file:", sound.name);
             success = await playLocalAudioFileInDiscord(
                 sound.url,
@@ -363,7 +430,7 @@ async function playSound(sound: Sound) {
                     );
                 } catch (error) {
                     console.error("[SoundboardPro] Discord API error (forced):", error);
-                    success = false;
+                    success = await playUrlSound(sound);
                 }
             } else {
                 // Normal logic based on mode
@@ -382,7 +449,7 @@ async function playSound(sound: Sound) {
                                 success = true;
                             } catch (error) {
                                 console.error("[SoundboardPro] Discord API error:", error);
-                                success = false;
+                                success = await playUrlSound(sound);
                             }
                         }
                         break;
@@ -397,10 +464,10 @@ async function playSound(sound: Sound) {
                                 success = true;
                             } catch (error) {
                                 console.error(
-                                    "[SoundboardPro] Discord API error, synthetic fallback:",
+                                    "[SoundboardPro] Discord API error, trying WebAudio/synthetic fallback:",
                                     error
                                 );
-                                success = playSyntheticSound(sound);
+                                success = (await playUrlSound(sound)) || playSyntheticSound(sound);
                             }
                         } else {
                             success = playSyntheticSound(sound);
@@ -441,16 +508,31 @@ async function playSound(sound: Sound) {
 
 // Component for the soundboard interface
 function SoundboardModal({ modalProps }: { modalProps: ModalProps; }) {
-    const [sounds, setSounds] = useState<Sound[]>(DEFAULT_SOUNDS);
+    const [sounds, setSounds] = useState<Sound[]>(() => [...DEFAULT_SOUNDS, ...(cachedCustomSounds ?? [])]);
     const [isPlaying, setIsPlaying] = useState<string | null>(null);
     const [customSoundUrl, setCustomSoundUrl] = useState("");
     const [customSoundName, setCustomSoundName] = useState("");
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const playResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    useEffect(() => {
+        let active = true;
+        void loadCustomSounds().then(custom => {
+            if (active && custom.length > 0) {
+                setSounds([...DEFAULT_SOUNDS, ...custom]);
+            }
+        });
+        return () => {
+            active = false;
+            if (playResetTimerRef.current) clearTimeout(playResetTimerRef.current);
+        };
+    }, []);
 
     const handlePlaySound = async (sound: Sound) => {
         setIsPlaying(sound.id);
         await playSound(sound);
-        setTimeout(() => setIsPlaying(null), 1000);
+        if (playResetTimerRef.current) clearTimeout(playResetTimerRef.current);
+        playResetTimerRef.current = setTimeout(() => setIsPlaying(null), 1000);
     };
 
     // Function to add a custom sound via URL
@@ -459,15 +541,19 @@ function SoundboardModal({ modalProps }: { modalProps: ModalProps; }) {
 
         const newSound: Sound = {
             id: `custom_${Date.now()}`,
-            name: customSoundName,
+            name: customSoundName.trim(),
             emoji: "🎵",
-            url: customSoundUrl,
+            url: customSoundUrl.trim(),
             frequency: 440, // Default value
             duration: 1.0,
             type: "sine",
         };
 
-        setSounds([...sounds, newSound]);
+        setSounds(prev => {
+            const next = [...prev, newSound];
+            void saveCustomSounds(next.filter(s => s.id.startsWith("custom_") || s.id.startsWith("file_")));
+            return next;
+        });
         setCustomSoundUrl("");
         setCustomSoundName("");
 
@@ -506,7 +592,8 @@ function SoundboardModal({ modalProps }: { modalProps: ModalProps; }) {
         );
 
         // Check that it's an audio file
-        if (!file.type.startsWith("audio/")) {
+        const hasAudioExt = /\.(mp3|wav|ogg|m4a|flac|aac|opus|webm)$/i.test(file.name);
+        if (!file.type.startsWith("audio/") && !hasAudioExt) {
             console.log("[SoundboardPro] Unsupported file type:", file.type);
             showNotification({
                 title: "🔊 Soundboard Pro",
@@ -518,25 +605,31 @@ function SoundboardModal({ modalProps }: { modalProps: ModalProps; }) {
 
         // Extract filename without extension
         const fileName = file.name.replace(/\.[^/.]+$/, "");
+        const mimeType = file.type || "audio/mpeg";
 
-        // Convert file to ArrayBuffer for storage
+        // Convert file to ArrayBuffer for storage and create tracked Blob URL for playback
         const reader = new FileReader();
         reader.onload = e => {
             const arrayBuffer = e.target?.result as ArrayBuffer;
             if (arrayBuffer) {
+                const blobUrl = createTrackedBlobUrl(arrayBuffer, mimeType);
                 const newSound: Sound = {
                     id: `file_${Date.now()}`,
                     name: fileName,
                     emoji: "🎵",
-                    url: "", // No URL for local files
+                    url: blobUrl,
                     frequency: 440,
                     duration: 1.0,
                     type: "sine",
-                    fileData: arrayBuffer, // Store file data
-                    fileType: file.type,
+                    fileData: arrayBuffer,
+                    fileType: mimeType,
                 };
 
-                setSounds([...sounds, newSound]);
+                setSounds(prev => {
+                    const next = [...prev, newSound];
+                    void saveCustomSounds(next.filter(s => s.id.startsWith("custom_") || s.id.startsWith("file_")));
+                    return next;
+                });
 
                 showNotification({
                     title: "🔊 Soundboard Pro",
@@ -554,7 +647,13 @@ function SoundboardModal({ modalProps }: { modalProps: ModalProps; }) {
     };
 
     return (
-        <Modal {...modalProps} size="lg" title="🔊 Soundboard Pro - Permission Bypass">
+        <ModalRoot {...modalProps} size={ModalSize.LARGE} className="vc-soundboard-pro-modal">
+            <ModalHeader>
+                <BaseText size="lg" weight="semibold" style={{ flex: 1 }}>
+                    🔊 Soundboard Pro - Permission Bypass
+                </BaseText>
+                <ModalCloseButton onClick={modalProps.onClose} />
+            </ModalHeader>
             <ModalContent>
                 <BaseText
                     size="md"
@@ -723,7 +822,7 @@ function SoundboardModal({ modalProps }: { modalProps: ModalProps; }) {
                     }, "Close")
                 )}
             </ModalFooter>
-        </Modal>
+        </ModalRoot>
     );
 }
 
@@ -744,10 +843,10 @@ const PanelButton = findComponentByCodeLazy(".NONE,disabled:", ".PANEL_BUTTON");
 function SoundboardIcon() {
     return (
         <img
-            src="./src/bashplugins/soundboardPro/icone.webp"
+            src={SOUNDBOARD_ICON_SRC}
             alt="Soundboard Pro"
-            width="28"
-            height="28"
+            width="20"
+            height="20"
             style={{
                 borderRadius: "4px",
                 objectFit: "cover",
@@ -822,6 +921,8 @@ export default definePlugin({
         "Advanced soundboard with real sounds and synthetic sounds. Plays sounds directly in Discord voice channel.",
     tags: ["Voice", "Utility"],
     authors: [TestcordDevs.x2b],
+    dependencies: ["AudioPlayerAPI"],
+    managedStyle,
     settings,
     settingsAboutComponent: SettingsComponent,
 
@@ -829,7 +930,7 @@ export default definePlugin({
         {
             find: "#{intl::ACCOUNT_SPEAKING_WHILE_MUTED}",
             replacement: {
-                match: /(?:className:\i\.buttons,.{0,50})?children:\[/,
+                match: /className:\i\.buttons,.{0,100}children:\[/,
                 replace: "$&$self.SoundboardButton(),",
             },
         },
@@ -837,12 +938,14 @@ export default definePlugin({
     SoundboardButton,
 
     start() {
+        void loadCustomSounds();
         console.log(
             "[SoundboardPro] Plugin started - Merged version with patch"
         );
     },
 
     stop() {
+        revokeAllBlobUrls();
         console.log("[SoundboardPro] Plugin stopped");
     },
 });

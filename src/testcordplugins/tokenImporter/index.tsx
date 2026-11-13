@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { addHeaderBarButton, HeaderBarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { DataStore } from "@api/index";
 import { definePluginSettings } from "@api/Settings";
@@ -17,9 +15,32 @@ import { findByProps } from "@webpack";
 import { Forms, React, showToast, Toasts, useCallback, useEffect, useMemo, useRef, useState } from "@webpack/common";
 
 import { t } from "../autoTranslateNightcord";
+import managedStyle from "./styles.css?managed";
 
 const Native = VencordNative.pluginHelpers.TokenImporter as PluginNative<typeof import("./native")>;
 const STORE_KEY = "TokenImporter_accounts";
+let pluginStarted = false;
+
+function isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable || Boolean(target.closest("[contenteditable='true']"));
+}
+
+function handleQuickSwitchKeydown(event: KeyboardEvent) {
+    if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === "g") {
+        if (isEditableTarget(event.target)) return;
+        event.preventDefault();
+        openModal(props => <TokenModal rootProps={props} />);
+    }
+}
+
+function syncQuickSwitchListener(enabled = settings.store.enableQuickSwitch) {
+    document.removeEventListener("keydown", handleQuickSwitchKeydown);
+    if (pluginStarted && enabled) {
+        document.addEventListener("keydown", handleQuickSwitchKeydown);
+    }
+}
 
 const settings = definePluginSettings({
     autoScanOnStartup: {
@@ -56,13 +77,16 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Enable an Alt+G hotkey to quickly open the account switcher.",
         default: false,
+        onChange(value: boolean) {
+            syncQuickSwitchListener(value);
+        },
     },
     importDestination: {
         type: OptionType.SELECT,
         description: "Where bulk-imported tokens are saved. TokenImporter is this plugin's own encrypted store; Login Manager is the TokenLoginManager vault.",
         options: [
-            { label: "Both", value: "both", default: true },
-            { label: "TokenImporter only", value: "importer" },
+            { label: "TokenImporter only", value: "importer", default: true },
+            { label: "Both", value: "both" },
             { label: "Login Manager only", value: "loginManager" },
         ],
     },
@@ -71,13 +95,13 @@ const settings = definePluginSettings({
 // Routes parsed tokens into the TokenLoginManager vault, mirroring the original
 // ImportMultiTokens behavior so that import path is preserved losslessly. Guarded
 // so a missing or disabled TokenLoginManager plugin fails softly.
-function routeToLoginManager(accounts: Array<{ username: string; token: string; }>): { ok: boolean; reason?: string; } {
+async function routeToLoginManager(accounts: Array<{ username: string; token: string; }>): Promise<{ ok: boolean; reason?: string; }> {
     const plugin = Vencord.Plugins.plugins.TokenLoginManager as any;
     if (!plugin) return { ok: false, reason: "TokenLoginManager plugin not found" };
     if (!Vencord.Plugins.isPluginEnabled("TokenLoginManager")) return { ok: false, reason: "TokenLoginManager is disabled" };
     const manager = plugin.tokenLoginManager;
     if (!manager) return { ok: false, reason: "TokenLoginManager not initialized" };
-    for (const { username, token } of accounts) manager.addAccount({ username, token });
+    for (const { username, token } of accounts) await manager.addAccount({ username, token });
     return { ok: true };
 }
 
@@ -209,12 +233,13 @@ function switchToAccount(token: string, userId?: string) {
         }
 
         if (settings.store.useLocalStorageBypass) {
-            window.localStorage.setItem("token", `"${token}"`);
+            const serialized = JSON.stringify(token);
+            window.localStorage.setItem("token", serialized);
             const iframe = document.createElement("iframe");
             iframe.style.display = "none";
             document.body.appendChild(iframe);
             try {
-                (iframe as any).contentWindow.localStorage.token = `"${token}"`;
+                (iframe as any).contentWindow.localStorage.token = serialized;
             } catch { }
             document.body.removeChild(iframe);
         }
@@ -467,7 +492,7 @@ function TokenModal({ rootProps }: { rootProps: any; }) {
                 if (result.valid && result.user) {
                     const u = result.user;
                     const av = getAvatarUrl(u.id, u.avatar);
-                    const saveLocally = (destOverride ?? settings.store.importDestination ?? "both") !== "loginManager";
+                    const saveLocally = (destOverride ?? settings.store.importDestination ?? "importer") !== "loginManager";
                     if (saveLocally && !existing.find(a => a.id === u.id)) {
                         existing.push({ id: u.id, token: tokens[i], username: u.global_name || u.username, discriminator: u.discriminator ?? "0", avatar: av });
                         await saveAccounts(existing);
@@ -485,9 +510,9 @@ function TokenModal({ rootProps }: { rootProps: any; }) {
             setResults([...updated]);
             await sleep(200);
         }
-        const dest = destOverride ?? settings.store.importDestination ?? "both";
+        const dest = destOverride ?? settings.store.importDestination ?? "importer";
         if (dest !== "importer" && validForRouting.length) {
-            const routed = routeToLoginManager(validForRouting);
+            const routed = await routeToLoginManager(validForRouting);
             if (!routed.ok) showToast(`Login Manager import skipped: ${routed.reason}`, Toasts.Type.FAILURE);
             else showToast(`Sent ${validForRouting.length} account(s) to Login Manager`, Toasts.Type.SUCCESS);
         }
@@ -788,21 +813,16 @@ export default definePlugin({
     authors: [{ name: "Nightcord", id: 0n }, TestcordDevs.x2b, TestcordDevs.sirphantom89],
     dependencies: ["HeaderBarAPI"],
     settings,
+    managedStyle,
     settingsAboutComponent: TokenImporterAbout,
     _injectTimer: null as ReturnType<typeof setTimeout> | null,
     _started: false,
-    handleQuickSwitch(event: KeyboardEvent) {
-        if (event.altKey && event.key === "g") {
-            event.preventDefault();
-            openModal(props => <TokenModal rootProps={props} />);
-        }
-    },
+    handleQuickSwitch: handleQuickSwitchKeydown,
     async start() {
         this._started = true;
+        pluginStarted = true;
         addHeaderBarButton("nightcord-token-importer", () => <TokenImporterButton />, 10);
-        if (settings.store.enableQuickSwitch) {
-            document.addEventListener("keydown", this.handleQuickSwitch);
-        }
+        syncQuickSwitchListener();
         try {
             const existing = await getAccounts();
             if (!this._started) return;
@@ -874,8 +894,9 @@ export default definePlugin({
     },
     stop() {
         this._started = false;
+        pluginStarted = false;
         if (this._injectTimer) { clearTimeout(this._injectTimer); this._injectTimer = null; }
-        document.removeEventListener("keydown", this.handleQuickSwitch);
+        document.removeEventListener("keydown", handleQuickSwitchKeydown);
         removeHeaderBarButton("nightcord-token-importer");
         if (tokenModulePatched) {
             try {

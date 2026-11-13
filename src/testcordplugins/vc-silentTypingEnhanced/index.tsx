@@ -132,6 +132,34 @@ const SilentTypingToggle: any = ({ isMainChat, channel }: any) => {
     );
 };
 
+function SilentTypingHeaderBarButton() {
+    const { isEnabled, showIcon } = settings.use(["isEnabled", "showIcon"]);
+    if (!showIcon) return null;
+
+    return (
+        <HeaderBarButton
+            icon={SilentTypingIcon}
+            selected={isEnabled}
+            tooltip={isEnabled ? "Silent Typing: ON" : "Silent Typing: OFF"}
+            onClick={() => { settings.store.isEnabled = !settings.store.isEnabled; }}
+        />
+    );
+}
+
+function SilentTypingChannelToolbarButton() {
+    const { isEnabled, showIcon } = settings.use(["isEnabled", "showIcon"]);
+    if (!showIcon) return null;
+
+    return (
+        <ChannelToolbarButton
+            icon={SilentTypingIcon}
+            selected={isEnabled}
+            tooltip={isEnabled ? "Silent Typing: ON" : "Silent Typing: OFF"}
+            onClick={() => { settings.store.isEnabled = !settings.store.isEnabled; }}
+        />
+    );
+}
+
 function getDisabledChannelsList(list = settings.store.disabledFor) {
     try {
         return list.split(",").map(x => x.trim()).filter(Boolean);
@@ -164,7 +192,7 @@ export default definePlugin({
         {
             find: '.dispatch({type:"TYPING_START_LOCAL"',
             replacement: {
-                match: /startTyping\(\i\){.+?},stop/,
+                match: /startTyping\(\i\)\{.{1,250}?\},stop/,
                 replace: "startTyping:$self.startTyping,stop"
             }
         },
@@ -203,21 +231,9 @@ export default definePlugin({
     start() {
         const { location } = settings.store;
         if (location === "headerbar") {
-            addHeaderBarButton("SilentTyping", () => (
-                <HeaderBarButton
-                    icon={SilentTypingIcon}
-                    tooltip={settings.store.isEnabled ? "Silent Typing: ON" : "Silent Typing: OFF"}
-                    onClick={() => { settings.store.isEnabled = !settings.store.isEnabled; }}
-                />
-            ), 5);
+            addHeaderBarButton("SilentTyping", SilentTypingHeaderBarButton, 5);
         } else if (location === "channeltoolbar") {
-            addChannelToolbarButton("SilentTyping", () => (
-                <ChannelToolbarButton
-                    icon={SilentTypingIcon}
-                    tooltip={settings.store.isEnabled ? "Silent Typing: ON" : "Silent Typing: OFF"}
-                    onClick={() => { settings.store.isEnabled = !settings.store.isEnabled; }}
-                />
-            ), 5);
+            addChannelToolbarButton("SilentTyping", SilentTypingChannelToolbarButton, 5);
         }
     },
 

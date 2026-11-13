@@ -580,7 +580,6 @@ export default definePlugin({
 
                     statistics.successfulResolutions++;
                     log.info(`Rewrote ${url.hostname} to ${address}.`);
-                    showPluginToast(`Resolved ${url.hostname} through ${getProviderName()}.`, Toasts.Type.SUCCESS);
 
                     return originalFetch.call(window, rewrittenInput, init);
                 } catch (error) {
@@ -659,6 +658,7 @@ export default definePlugin({
 
                 fetchPatched = null;
                 dnsCache.clear();
+                try { void VencordNative?.privacy?.setDnsEnabled?.(false)?.catch?.(() => { }); } catch { }
                 if (!isActive) {
                     log.warn("Plugin is not active.");
                     return;

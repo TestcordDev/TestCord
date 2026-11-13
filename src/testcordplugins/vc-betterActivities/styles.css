@@ -19,12 +19,10 @@
     border-radius: 50%;
 }
 
-[class*="tooltip_"]:has(.vc-bactivities-activity-tooltip) {
-    max-width: 280px;
-}
-
 .vc-bactivities-activity-tooltip {
-    margin: -5px;
+    max-width: 280px;
+    padding: 1px;
+    box-sizing: border-box;
 }
 
 .vc-bactivities-caret-left,

@@ -20,7 +20,7 @@ import "./checkNodeVersion.js";
 
 import { execFileSync, execSync } from "child_process";
 import { createHash } from "crypto";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync, cpSync, rmSync } from "fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { Readable } from "stream";
 import { finished } from "stream/promises";
@@ -118,6 +118,7 @@ async function ensureBinary() {
 
     let lastErr;
     for (const source of SOURCES) {
+        const partFile = `${outputFile}.${process.pid}.part`;
         try {
             const headers = { "User-Agent": USER_AGENT };
             if (etag) headers["If-None-Match"] = etag;
@@ -134,7 +135,7 @@ async function ensureBinary() {
 
             // WHY DOES NODE FETCH RETURN A WEB STREAM OH MY GOD
             const body = Readable.fromWeb(res.body);
-            await finished(body.pipe(createWriteStream(outputFile, {
+            await finished(body.pipe(createWriteStream(partFile, {
                 mode: 0o755,
                 autoClose: true
             })));
@@ -142,12 +143,14 @@ async function ensureBinary() {
             console.log("Verifying checksum...");
             const expected = await fetchAssetDigest(source, filename);
             if (expected) {
-                const actual = createHash("sha256").update(readFileSync(outputFile)).digest("hex");
+                const actual = createHash("sha256").update(readFileSync(partFile)).digest("hex");
                 if (actual !== expected) {
-                    rmSync(outputFile);
+                    rmSync(partFile, { force: true });
                     throw new Error(`Checksum mismatch for ${filename} (expected ${expected}, got ${actual}). Not running it - try again.`);
                 }
             }
+
+            renameSync(partFile, outputFile);
 
             // Only cache the etag once the file has actually been verified
             const responseEtag = res.headers.get("etag");
@@ -157,6 +160,7 @@ async function ensureBinary() {
 
             return outputFile;
         } catch (err) {
+            rmSync(partFile, { force: true });
             lastErr ??= err;
         }
     }
@@ -189,6 +193,7 @@ try {
             EQUICORD_DEV_INSTALL: "1"
         }
     });
-} catch {
+} catch (err) {
     console.error("Something went wrong. Please check the logs above.");
+    process.exitCode = typeof err?.status === "number" && err.status !== 0 ? err.status : 1;
 }

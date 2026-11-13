@@ -28,6 +28,38 @@ function promptRestart() {
     });
 }
 
+let syncRuntimeMode: ((enabled: boolean) => void) | null = null;
+let syncLoadMonitor: ((enabled: boolean) => void) | null = null;
+
+export function setRuntimeCallbacks(
+    onModeChange: ((enabled: boolean) => void) | null,
+    onLoadMonitorChange: ((enabled: boolean) => void) | null
+) {
+    syncRuntimeMode = onModeChange;
+    syncLoadMonitor = onLoadMonitorChange;
+}
+
+export function handleAutoHighLoadChange(value: boolean) {
+    syncLoadMonitor?.(value);
+}
+
+/** Restores any saved plugin snapshot and clears pluginSaved. Returns true if plugins were restored. */
+export function restoreSavedPlugins(shouldPromptRestart = false): boolean {
+    const raw = settings.store.pluginSaved;
+    if (!raw) return false;
+    let parsed: unknown = [];
+    try { parsed = JSON.parse(raw); } catch { parsed = []; }
+    const saved = Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+    if (saved.length > 0) {
+        exitPerformanceMode(saved);
+    }
+    settings.store.pluginSaved = "";
+    if (shouldPromptRestart && saved.length > 0) {
+        promptRestart();
+    }
+    return saved.length > 0;
+}
+
 /**
  * Handler for gameMode setting changes — triggered automatically via onChange in setting definition.
  */
@@ -38,13 +70,11 @@ export function handleGameModeChange(value: boolean) {
             settings.store.pluginSaved = JSON.stringify(enterPerformanceMode(parseKeep(settings.store.pluginKeep)));
             promptRestart();
         }
-    } else if (settings.store.pluginSaved) {
+        syncRuntimeMode?.(true);
+    } else {
         // Exiting performance mode: restore previously enabled plugins.
-        let saved: string[] = [];
-        try { saved = JSON.parse(settings.store.pluginSaved || "[]"); } catch { /* ignore */ }
-        exitPerformanceMode(saved);
-        settings.store.pluginSaved = "";
-        promptRestart();
+        restoreSavedPlugins(true);
+        syncRuntimeMode?.(false);
     }
 }
 

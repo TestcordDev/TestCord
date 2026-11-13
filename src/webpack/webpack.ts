@@ -17,7 +17,7 @@
 */
 
 import { traceFunction } from "@debug/Tracer";
-import { makeLazy, proxyLazy } from "@utils/lazy";
+import { proxyLazy } from "@utils/lazy";
 import { LazyComponent } from "@utils/lazyReact";
 import { Logger } from "@utils/Logger";
 import { canonicalizeMatch } from "@utils/patches";
@@ -44,19 +44,17 @@ export let cache: WebpackRequire["c"];
 export const fluxStores: Record<string, FluxStore> = {};
 
 let cachedLibdiscoreExports: Record<string, any> | null = null;
-let libdiscoreInitAttempted = false;
 
 function initLibdiscoreCache() {
-    if (libdiscoreInitAttempted) return;
-    libdiscoreInitAttempted = true;
+    if (cachedLibdiscoreExports != null) return;
     try {
-        // findByCode throws in dev builds when the module is absent; a missing
-        // libdiscore wasm is not fatal, so swallow it rather than crashing the
-        // plugin that called findStore.
-        const getLibdiscore = findByCode("libdiscoreWasm is not initialized");
-        cachedLibdiscoreExports = getLibdiscore?.();
+        // Do not latch null when called before libdiscore WASM initializes;
+        // use indirect find so early boot misses do not log/throw in dev builds.
+        const getLibdiscore = find(filters.byCode("libdiscoreWasm is not initialized"), { isIndirect: true });
+        const exports = getLibdiscore?.();
+        if (exports != null) cachedLibdiscoreExports = exports;
     } catch {
-        cachedLibdiscoreExports = null;
+        // WASM not ready yet; retry on subsequent findStore calls
     }
 }
 
@@ -153,9 +151,16 @@ export const filters = {
         const regexes = classes.map(makeClassNameRegex);
 
         return (m: any) => {
-            if (typeof m !== "object") return false;
+            if (m == null || typeof m !== "object") return false;
 
-            const values = Object.values(m);
+            // Some exports might have not been initialized yet due to circular imports, so try catch it.
+            let values: unknown[];
+            try {
+                values = Object.values(m);
+            } catch {
+                return false;
+            }
+
             return regexes.every(cls => values.some(v => typeof v === "string" && cls.test(v)));
         };
     }
@@ -313,7 +318,12 @@ export const find = traceFunction("find", function find(filter: FilterFn, { isIn
         if (typeof mod.exports !== "object" || topLevelOnly) continue;
 
         for (const nestedMod in mod.exports) {
-            const nested = mod.exports[nestedMod];
+            let nested: any;
+            try {
+                nested = mod.exports[nestedMod];
+            } catch {
+                continue;
+            }
             if (nested && filter(nested)) {
                 return isWaitFor ? [nested, key] : nested;
             }
@@ -344,7 +354,12 @@ export function findAll(filter: FilterFn, { topLevelOnly = false }: { topLevelOn
             continue;
 
         for (const nestedMod in mod.exports) {
-            const nested = mod.exports[nestedMod];
+            let nested: any;
+            try {
+                nested = mod.exports[nestedMod];
+            } catch {
+                continue;
+            }
             if (nested && filter(nested)) ret.push(nested);
         }
     }
@@ -373,7 +388,7 @@ export const findBulk = traceFunction("findBulk", function findBulk(...filterFns
         if (IS_DEV) {
             throw new Error("bulk called with only one filter. Use find");
         }
-        return find(filterFns[0]);
+        return [find(filterFns[0])];
     }
 
     const filters = filterFns as Array<FilterFn | undefined>;
@@ -397,19 +412,24 @@ export const findBulk = traceFunction("findBulk", function findBulk(...filterFns
                 results[j] = exports;
                 filters[j] = undefined;
                 if (++found === length) break outer;
-                break;
+                continue;
             }
 
             if (typeof exports !== "object")
                 continue;
 
             for (const nestedMod in exports) {
-                const nested = exports[nestedMod];
+                let nested: any;
+                try {
+                    nested = exports[nestedMod];
+                } catch {
+                    continue;
+                }
                 if (nested && filter(nested)) {
                     results[j] = nested;
                     filters[j] = undefined;
                     if (++found === length) break outer;
-                    continue outer;
+                    break;
                 }
             }
         }
@@ -592,6 +612,7 @@ export function findStore(name: StoreNameFilter) {
 
         if (res == null) {
             res = find(filters.byStoreName(name), { isIndirect: true });
+            if (res != null) fluxStores[name] = res;
         }
     }
 
@@ -739,7 +760,12 @@ export const mapMangledModule = traceFunction("mapMangledModule", function mapMa
     const keys = getAllPropertyNames(mod, includeBlacklistedExports);
     outer:
     for (const key of keys) {
-        const member = mod[key];
+        let member: any;
+        try {
+            member = mod[key];
+        } catch {
+            continue;
+        }
         for (const newName in mappers) {
             // if the current mapper matches this module
             if (mappers[newName](member)) {
@@ -761,8 +787,12 @@ export function mapMangledModuleLazy<S extends string>(code: string | RegExp | C
     return proxyLazy(() => mapMangledModule(code, mappers, includeBlacklistedExports));
 }
 
-export const DefaultExtractAndLoadChunksRegex = /(?:(?:Promise\.all\(\[)?((?:\i\.e\("?[^)]+?"?\),?)+?)(?:\]\))?|Promise\.resolve\(\))\.then\(\i\.bind\(\i,"?([^)]+?)"?\)\)/;
-export const ChunkIdsRegex = /\("([^"]+?)"\)/g;
+export const DefaultExtractAndLoadChunksRegex = /(?:(?:Promise\.all\(\[)?((?:\i\.e\("?[^)]+?"?\),?)+?)(?:\]\))?|Promise\.resolve\(\))\.then\(\i(?:\.\i)?\.bind\(\i,"?([^),]+?)"?(?:,[^)]+?)?\)\)/;
+export const ChunkIdsRegex = /\((?:"([^"]+?)"|([\de]+?))\)/g;
+
+export function parseChunkIds(rawChunkIds: string): Array<string | number> {
+    return Array.from(rawChunkIds.matchAll(ChunkIdsRegex), m => m[1] ?? Number(m[2]));
+}
 
 /**
  * Extract and load chunks using their entry point
@@ -814,12 +844,9 @@ export async function extractAndLoadChunks(code: CodeFilter, matcher = DefaultEx
     const entryPoint = Number.isNaN(numEntryPoint) ? entryPointId : String(numEntryPoint);
 
     if (rawChunkIds) {
-        const chunkIds = Array.from(rawChunkIds.matchAll(ChunkIdsRegex)).map(m => {
-            const numChunkId = Number(m[1]);
-            return Number.isNaN(numChunkId) ? m[1] : String(numChunkId);
-        });
+        const chunkIds = parseChunkIds(rawChunkIds);
 
-        await Promise.all(chunkIds.map(id => wreq.e(id)));
+        await Promise.all(chunkIds.map(id => wreq.e(id as any)));
     }
 
     if (wreq.m[entryPoint] == null) {
@@ -840,7 +867,7 @@ export async function extractAndLoadChunks(code: CodeFilter, matcher = DefaultEx
 /**
  * This is just a wrapper around {@link extractAndLoadChunks} to make our reporter test for your webpack finds.
  *
- * Extract and load chunks using their entry point
+ * Extract and loadChunks using their entry point
  * @param code An array of all the code the module factory containing the lazy chunk loading must include
  * @param matcher A RegExp that returns the chunk ids array as the first capture group and the entry point id as the second. Defaults to a matcher that captures the first lazy chunk loading found in the module factory
  * @returns A function that returns a promise that resolves with a boolean whether the chunks were loaded, on first call
@@ -848,7 +875,20 @@ export async function extractAndLoadChunks(code: CodeFilter, matcher = DefaultEx
 export function extractAndLoadChunksLazy(code: CodeFilter, matcher = DefaultExtractAndLoadChunksRegex) {
     if (IS_REPORTER) lazyWebpackSearchHistory.push(["extractAndLoadChunks", [code, matcher], new Error().stack]);
 
-    return makeLazy(() => extractAndLoadChunks(code, matcher));
+    let pendingOrLoaded: Promise<boolean> | null = null;
+    return () => {
+        pendingOrLoaded ??= extractAndLoadChunks(code, matcher).then(
+            loaded => {
+                if (!loaded) pendingOrLoaded = null;
+                return loaded;
+            },
+            err => {
+                pendingOrLoaded = null;
+                throw err;
+            }
+        );
+        return pendingOrLoaded;
+    };
 }
 
 /**

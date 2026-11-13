@@ -12,7 +12,6 @@ import {
     set,
     setMany,
 } from "@api/DataStore";
-import { Settings } from "@api/Settings";
 import { sleep } from "@utils/misc";
 import { UserUtils, useState } from "@webpack/common";
 
@@ -20,17 +19,14 @@ const NotesStore = createStore("UserNotesData", "UserNotesStore");
 
 export const usersNotes = new Map<string, string>();
 
-const cacheUsersNotes = async () => {
-    entries(NotesStore).then(usersNotesDB => {
+export const cacheUsersNotes = async () => {
+    try {
+        const usersNotesDB = await entries(NotesStore);
         usersNotesDB.forEach(([userId, userNotes]) => {
             usersNotes.set(userId as string, userNotes);
         });
-    });
+    } catch { }
 };
-
-// Settings is initialized before the plugins bundle evaluates; the plugin
-// registry itself is not, so read the enabled state from Settings directly.
-if (Settings.plugins.UserNotes?.enabled !== false) cacheUsersNotes();
 
 export const getUserNotes = (userId: string): string | undefined => {
     return usersNotes.get(userId);
@@ -95,8 +91,8 @@ export const setupStates = ({
     setRunning,
     setCacheStatus,
 }: {
-    setRunning: ReturnType<typeof useState<any>>[1],
-    setCacheStatus: ReturnType<typeof useState<any>>[1],
+    setRunning?: ReturnType<typeof useState<any>>[1],
+    setCacheStatus?: ReturnType<typeof useState<any>>[1],
 }) => {
     states.setRunning = setRunning;
     states.setCacheStatus = setCacheStatus;

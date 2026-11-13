@@ -8,14 +8,11 @@ import { DataStore } from "@api/index";
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
-import { wreq } from "@webpack";
-import { showToast, Toasts } from "@webpack/common";
+import { Button, showToast, Toasts } from "@webpack/common";
 
 const LOCAL_FAVS_KEY = "UnlimitedFavoriteGIFs_localFavs";
-const LIMIT_RE = /\.toBinary\(t\)\.length>\d+/;
 
 function log(...args: any[]) { console.log("[UnlimitedFavoriteGIFs]", ...args); }
-function warn(...args: any[]) { console.warn("[UnlimitedFavoriteGIFs]", ...args); }
 
 async function getLocalFavs(): Promise<any[]> {
     return (await DataStore.get(LOCAL_FAVS_KEY)) ?? [];
@@ -25,89 +22,37 @@ async function saveLocalFavs(list: any[]): Promise<void> {
     await DataStore.set(LOCAL_FAVS_KEY, list);
 }
 
-function gifKey(gif: any): string {
-    if (typeof gif === "string") return gif;
-    return gif?.url ?? gif?.src ?? JSON.stringify(gif);
-}
-
 const settings = definePluginSettings({
     exportFavs: {
         type: OptionType.COMPONENT,
         description: "Export local favorites to clipboard as JSON",
-        component: () => {
-            const { Button } = require("@webpack/common");
-            return (
-                <Button onClick={async () => {
-                    const favs = await getLocalFavs();
-                    if (!favs.length) {
-                        showToast("No local favorites to export.", Toasts.Type.FAILURE);
-                        return;
-                    }
-                    navigator.clipboard.writeText(JSON.stringify(favs, null, 2));
-                    showToast(`Copied ${favs.length} favorites to clipboard.`, Toasts.Type.SUCCESS);
-                }}>
-                    Export Local Favorites (JSON)
-                </Button>
-            );
-        }
+        component: () => (
+            <Button onClick={async () => {
+                const favs = await getLocalFavs();
+                if (!favs.length) {
+                    showToast("No local favorites to export.", Toasts.Type.FAILURE);
+                    return;
+                }
+                navigator.clipboard.writeText(JSON.stringify(favs, null, 2));
+                showToast(`Copied ${favs.length} favorites to clipboard.`, Toasts.Type.SUCCESS);
+            }}>
+                Export Local Favorites (JSON)
+            </Button>
+        )
     },
     clearLocalFavs: {
         type: OptionType.COMPONENT,
         description: "Clear all locally saved favorites",
-        component: () => {
-            const { Button } = require("@webpack/common");
-            return (
-                <Button color={Button.Colors.RED} onClick={async () => {
-                    await saveLocalFavs([]);
-                    showToast("Local favorites cleared.", Toasts.Type.SUCCESS);
-                }}>
-                    Clear Local Favorites
-                </Button>
-            );
-        }
+        component: () => (
+            <Button color={Button.Colors.RED} onClick={async () => {
+                await saveLocalFavs([]);
+                showToast("Local favorites cleared.", Toasts.Type.SUCCESS);
+            }}>
+                Clear Local Favorites
+            </Button>
+        )
     }
 });
-
-// Patch the addFavoriteGif function directly at runtime
-function applyRuntimePatch() {
-    try {
-        const webpackReq = wreq ?? (window as any).Vencord?.Webpack?.wreq;
-        if (!webpackReq?.m) return false;
-
-        for (const key of Object.keys(webpackReq.m)) {
-            const src = webpackReq.m[key]?.toString?.();
-            if (!src || !src.includes("+XYXtZ")) continue;
-
-            if (src.includes("Number.MAX_SAFE_INTEGER")) {
-                log("Limit already lifted on module", key);
-                return true;
-            }
-
-            if (!LIMIT_RE.test(src)) continue;
-
-            const patched = src.replace(LIMIT_RE, ".toBinary(t).length>Number.MAX_SAFE_INTEGER");
-            if (patched === src) {
-                log("Limit already lifted on module", key);
-                return true;
-            }
-
-            const isArrow = patched.startsWith("(");
-            const wrapped = "0," + (isArrow ? "" : "function") + patched.slice(patched.indexOf("("));
-            webpackReq.m[key] = (0, eval)(wrapped);
-
-            delete webpackReq.c[key];
-            webpackReq(key);
-
-            log("Runtime patch applied to module", key);
-            return true;
-        }
-        log("Module not found for runtime patch, relying on webpack patch");
-        return false;
-    } catch (e) {
-        warn("Runtime patch failed:", e);
-        return false;
-    }
-}
 
 export default definePlugin({
     id: "UnlimitedFavoriteGIFs",
@@ -146,7 +91,6 @@ export default definePlugin({
     async start() {
         log("Plugin started.");
         log(`Local favs in DataStore: ${(await getLocalFavs()).length}`);
-        applyRuntimePatch();
     },
 
     stop() {

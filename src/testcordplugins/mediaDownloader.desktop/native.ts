@@ -4,11 +4,54 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ChildProcessWithoutNullStreams, execFileSync, spawn } from "child_process";
+import { RendererSettings } from "@main/settings";
+import { DATA_DIR } from "@main/utils/constants";
+import { assertSafeUrl } from "@main/utils/safeFetch";
+import { ChildProcessWithoutNullStreams, execFile, spawn } from "child_process";
 import { IpcMainInvokeEvent } from "electron";
 import * as fs from "fs";
 import os from "os";
 import path from "path";
+
+const FALLBACK_DIR = path.join(DATA_DIR, "MediaDownloader");
+
+function isPluginEnabled() {
+    return RendererSettings.store.plugins?.MediaDownloader?.enabled === true;
+}
+
+function execFileAsync(file: string, args: string[], timeoutMs = 15_000): Promise<string> {
+    return new Promise((resolvePromise, reject) => {
+        execFile(file, args, { timeout: timeoutMs, windowsHide: true }, (err, stdout) => {
+            if (err) reject(err);
+            else resolvePromise(stdout.toString());
+        });
+    });
+}
+
+async function validateDownloadUrl(rawUrl: unknown): Promise<string> {
+    if (typeof rawUrl !== "string") throw new Error("Invalid URL.");
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.startsWith("-") || /[\0\r\n]/.test(trimmed)) {
+        throw new Error("Invalid URL.");
+    }
+
+    let parsed: URL;
+    try {
+        parsed = new URL(trimmed);
+    } catch {
+        throw new Error("Invalid URL.");
+    }
+
+    if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || !parsed.hostname) {
+        throw new Error("Only http and https URLs are allowed.");
+    }
+
+    const probeUrl = new URL(parsed.toString());
+    probeUrl.protocol = "https:";
+    await assertSafeUrl(probeUrl.toString());
+
+    return parsed.toString();
+}
 
 type Format = "video" | "audio" | "gif";
 type DownloadOptions = {
@@ -62,13 +105,18 @@ function validateCustomArgs(tool: string, args: string[] | undefined) {
     }
 }
 
-const getdir = () => workdir ?? process.cwd();
+const getdir = () => {
+    if (workdir) return workdir;
+    fs.mkdirSync(FALLBACK_DIR, { recursive: true });
+    return FALLBACK_DIR;
+};
 const p = (file: string) => path.join(getdir(), file);
 const cleanVideoFiles = () => {
-    if (!workdir) return;
-    fs.readdirSync(workdir)
+    const dir = workdir ?? (fs.existsSync(FALLBACK_DIR) ? FALLBACK_DIR : null);
+    if (!dir) return;
+    fs.readdirSync(dir)
         .filter(f => f.startsWith("download.") || f.startsWith("remux."))
-        .forEach(f => fs.unlinkSync(p(f)));
+        .forEach(f => fs.unlinkSync(path.join(dir, f)));
 };
 const appendOut = (data: string) => ( // Makes carriage return (\r) work
     (stdout_global += data), (stdout_global = stdout_global.replace(/^.*\r([^\n])/gm, "$1")));
@@ -85,19 +133,31 @@ function ytdlp(args: string[]): Promise<string> {
     let errorMsg = "";
 
     return new Promise<string>((resolve, reject) => {
-        ytdlpProcess = spawn("yt-dlp", args, {
+        let settled = false;
+        const proc = spawn("yt-dlp", args, {
             cwd: getdir(),
         });
+        ytdlpProcess = proc;
 
-        ytdlpProcess.stdout.on("data", data => appendOut(data));
-        ytdlpProcess.stderr.on("data", data => {
+        proc.stdout.on("data", data => appendOut(data));
+        proc.stderr.on("data", data => {
             appendOut(data);
             error(`yt-dlp encountered an error: ${data}`);
             errorMsg += data;
         });
-        ytdlpProcess.on("exit", code => {
-            ytdlpProcess = null;
-            code === 0 ? resolve(stdout_global) : reject(new Error(errorMsg || `yt-dlp exited with code ${code}`));
+        proc.on("error", err => {
+            if (ytdlpProcess === proc) ytdlpProcess = null;
+            if (!settled) {
+                settled = true;
+                reject(err);
+            }
+        });
+        proc.on("exit", code => {
+            if (ytdlpProcess === proc) ytdlpProcess = null;
+            if (!settled) {
+                settled = true;
+                code === 0 ? resolve(stdout_global) : reject(new Error(errorMsg || `yt-dlp exited with code ${code}`));
+            }
         });
     });
 }
@@ -106,28 +166,41 @@ function ffmpeg(args: string[]): Promise<string> {
     let errorMsg = "";
 
     return new Promise<string>((resolve, reject) => {
-        ffmpegProcess = spawn("ffmpeg", args, {
+        let settled = false;
+        const proc = spawn("ffmpeg", args, {
             cwd: getdir(),
         });
+        ffmpegProcess = proc;
 
-        ffmpegProcess.stdout.on("data", data => appendOut(data));
-        ffmpegProcess.stderr.on("data", data => {
+        proc.stdout.on("data", data => appendOut(data));
+        proc.stderr.on("data", data => {
             appendOut(data);
             error(`ffmpeg encountered an error: ${data}`);
             errorMsg += data;
         });
-        ffmpegProcess.on("exit", code => {
-            ffmpegProcess = null;
-            code === 0 ? resolve(stdout_global) : reject(new Error(errorMsg || `ffmpeg exited with code ${code}`));
+        proc.on("error", err => {
+            if (ffmpegProcess === proc) ffmpegProcess = null;
+            if (!settled) {
+                settled = true;
+                reject(err);
+            }
+        });
+        proc.on("exit", code => {
+            if (ffmpegProcess === proc) ffmpegProcess = null;
+            if (!settled) {
+                settled = true;
+                code === 0 ? resolve(stdout_global) : reject(new Error(errorMsg || `ffmpeg exited with code ${code}`));
+            }
         });
     });
 
 }
 
 export async function start(_: IpcMainInvokeEvent) {
+    if (!isPluginEnabled()) return "";
     // Always a fresh dir under tmpdir: this path is rmSync'd in stop(),
     // so it must never be renderer- or user-controllable
-    workdir = fs.mkdtempSync(path.join(os.tmpdir(), "vencord_mediaDownloader_"));
+    workdir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "vencord_mediaDownloader_"));
     log("Using workdir: ", workdir);
     return workdir;
 }
@@ -135,28 +208,23 @@ export async function stop(_: IpcMainInvokeEvent) {
     killActiveProcesses();
     if (workdir) {
         log("Cleaning up workdir");
-        fs.rmSync(workdir, { recursive: true });
+        await fs.promises.rm(workdir, { recursive: true, force: true });
         workdir = null;
     }
 }
 
-async function metadata(options: DownloadOptions) {
-    try {
-        stdout_global = "";
-        const output = await ytdlp(["-J", options.url, "--no-warnings"]);
-        const metadata = JSON.parse(output);
+async function metadata(options: DownloadOptions, safeUrl: string) {
+    stdout_global = "";
+    const output = await ytdlp(["-J", "--no-warnings", "--", safeUrl]);
+    const metadata = JSON.parse(output);
 
-        if (metadata.is_live) throw new Error("Live streams are not supported.");
-        if (typeof metadata.duration === "number" && metadata.duration > MAX_DOWNLOAD_DURATION_SECONDS) {
-            throw new Error("Media is too long to download safely.");
-        }
-
-        stdout_global = "";
-        return { videoTitle: `${metadata.title || "video"} (${metadata.id})` };
-
-    } catch (err) {
-        throw err;
+    if (metadata.is_live) throw new Error("Live streams are not supported.");
+    if (typeof metadata.duration === "number" && metadata.duration > MAX_DOWNLOAD_DURATION_SECONDS) {
+        throw new Error("Media is too long to download safely.");
     }
+
+    stdout_global = "";
+    return { videoTitle: `${metadata.title || "video"} (${metadata.id})` };
 }
 
 function genFormat({ videoTitle }: { videoTitle: string; }, { maxFileSize, format }: DownloadOptions) {
@@ -200,7 +268,7 @@ function genFormat({ videoTitle }: { videoTitle: string; }, { maxFileSize, forma
     log(`Based on: format=${format}, maxFileSize=${maxFileSize}, ffmpegAvailable=${ffmpegAvailable}`);
     return { format: format_string, videoTitle };
 }
-async function download({ format, videoTitle }: { format: string; videoTitle: string; }, { ytdlpArgs, url, format: usrFormat }: DownloadOptions) {
+async function download({ format, videoTitle }: { format: string; videoTitle: string; }, { ytdlpArgs, format: usrFormat }: DownloadOptions, safeUrl: string) {
     cleanVideoFiles();
     validateCustomArgs("yt-dlp", ytdlpArgs);
     const baseArgs = ["-f", format, "-o", "download.%(ext)s", "--force-overwrites", "-I", "1"];
@@ -213,11 +281,12 @@ async function download({ format, videoTitle }: { format: string; videoTitle: st
         : [];
     const customArgs = ytdlpArgs?.filter(Boolean) || [];
     try {
-        await ytdlp([url, ...baseArgs, ...remuxArgs, ...customArgs]);
+        await ytdlp([...baseArgs, ...remuxArgs, ...customArgs, "--", safeUrl]);
     } catch (err) {
         console.error("Error during yt-dlp execution:", err);
     }
-    const file = fs.readdirSync(getdir()).find(f => f.startsWith("download."));
+    const files = await fs.promises.readdir(getdir());
+    const file = files.find(f => f.startsWith("download."));
     if (!file) throw "No video file was found!";
     return { file, videoTitle };
 }
@@ -231,7 +300,7 @@ async function remux({ file, videoTitle }: { file: string; videoTitle: string; }
     // 3. The user provided custom ffmpeg arguments
     // 4. The target format is gif
     const acceptableFormats = ["mp3", "mp4", "webm"];
-    const fileSize = fs.statSync(p(file)).size;
+    const fileSize = (await fs.promises.stat(p(file))).size;
     const customArgs = ffmpegArgs?.filter(Boolean) || [];
     validateCustomArgs("ffmpeg", customArgs);
 
@@ -243,7 +312,8 @@ async function remux({ file, videoTitle }: { file: string; videoTitle: string; }
     if (isFormatAcceptable && isFileSizeAcceptable && !hasCustomArgs && !isGif && !isAudio)
         return log("Skipping remux, file type and size are good, and no ffmpeg arguments were specified."), { file, videoTitle, extension: sourceExtension };
 
-    const duration = parseFloat(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", p(file)]).toString());
+    const durationOut = await execFileAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "--", p(file)]);
+    const duration = parseFloat(durationOut);
     if (isNaN(duration)) throw "Failed to get video duration.";
     if (format === "gif" && duration > MAX_GIF_DURATION_SECONDS) throw "Media is too long to convert to GIF safely.";
     // ffmpeg tends to go above the target size, so I'm setting it to 7/8
@@ -295,13 +365,15 @@ async function remux({ file, videoTitle }: { file: string; videoTitle: string; }
     await ffmpeg([...baseArgs, ...customArgs, `remux.${ext}`]);
     return { file: `remux.${ext}`, videoTitle, extension: ext };
 }
-function upload({ file, videoTitle, extension }: { file: string; videoTitle: string; extension: string | undefined; }, maxFileSize?: number) {
+async function upload({ file, videoTitle, extension }: { file: string; videoTitle: string; extension: string | undefined; }, maxFileSize?: number) {
     if (!extension) throw "Invalid extension.";
-    const fileSize = fs.statSync(p(file)).size;
-    const sizeLimit = maxFileSize ?? MAX_RETURN_BYTES;
+    const filePath = p(file);
+    const fileSize = (await fs.promises.stat(filePath)).size;
+    const sizeLimit = Math.min(typeof maxFileSize === "number" && maxFileSize > 0 ? maxFileSize : MAX_RETURN_BYTES, MAX_RETURN_BYTES);
     if (fileSize > sizeLimit) throw "Downloaded file is too large to return safely.";
 
-    const buffer = fs.readFileSync(p(file));
+    const buffer = await fs.promises.readFile(filePath);
+    if (buffer.byteLength > sizeLimit) throw "Downloaded file is too large to return safely.";
     return { buffer, title: `${videoTitle}.${extension}` };
 }
 export async function execute(
@@ -315,47 +387,52 @@ export async function execute(
     error: string;
     logs: string;
 }> {
+    if (!isPluginEnabled()) return { error: "MediaDownloader plugin is disabled.", logs: "" };
     logs_global = "";
     try {
-        const videoMetadata = await metadata(opt);
+        const safeUrl = await validateDownloadUrl(opt?.url);
+        const videoMetadata = await metadata(opt, safeUrl);
         const videoFormat = genFormat(videoMetadata, opt);
-        const videoDownload = await download(videoFormat, opt);
+        const videoDownload = await download(videoFormat, opt, safeUrl);
         const videoRemux = await remux(videoDownload, opt);
-        const videoUpload = upload(videoRemux, opt.maxFileSize);
+        const videoUpload = await upload(videoRemux, opt.maxFileSize);
         return { logs: logs_global, ...videoUpload };
     } catch (e: any) {
         return { error: e.toString(), logs: logs_global };
     }
 }
 
-export function checkffmpeg(_?: IpcMainInvokeEvent) {
+export async function checkffmpeg(_?: IpcMainInvokeEvent) {
+    if (!isPluginEnabled()) return false;
     try {
-        execFileSync("ffmpeg", ["-version"]);
-        execFileSync("ffprobe", ["-version"]);
+        await execFileAsync("ffmpeg", ["-version"]);
+        await execFileAsync("ffprobe", ["-version"]);
         ffmpegAvailable = true;
         return true;
-    } catch (e) {
+    } catch {
         ffmpegAvailable = false;
         return false;
     }
 }
 export async function checkytdlp(_?: IpcMainInvokeEvent) {
+    if (!isPluginEnabled()) return false;
     try {
-        execFileSync("yt-dlp", ["--version"]);
+        await execFileAsync("yt-dlp", ["--version"]);
         ytdlpAvailable = true;
         return true;
-    } catch (e) {
+    } catch {
         ytdlpAvailable = false;
         return false;
     }
 }
 
 export async function interrupt(_: IpcMainInvokeEvent) {
+    if (!isPluginEnabled()) return;
     log("Interrupting...");
     killActiveProcesses();
     cleanVideoFiles();
 }
 
-export const getStdout = () => stdout_global;
-export const isYtdlpAvailable = () => ytdlpAvailable;
-export const isFfmpegAvailable = () => ffmpegAvailable;
+export const getStdout = () => (isPluginEnabled() ? stdout_global : "");
+export const isYtdlpAvailable = () => (isPluginEnabled() ? ytdlpAvailable : false);
+export const isFfmpegAvailable = () => (isPluginEnabled() ? ffmpegAvailable : false);

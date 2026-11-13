@@ -23,28 +23,32 @@ export default definePlugin({
         lastRightPressTime = Date.now();
     },
     pointerUpEventHandler(e: PointerEvent) {
-        let target = e.target as HTMLElement | null;
-        if (!target || e.button !== 2) return;
+        if (e.button !== 2) return;
         if (Date.now() - lastRightPressTime < 120) return;
-        let parent = target.parentElement;
-        try {
-            while (parent && !parent?.classList.contains(classes.menu)) {
-                parent = parent.parentElement;
-            }
-        } catch (err) { return console.error(err); }
-        if (parent) {
-            while (target && !target?.click) {
-                target = target?.parentElement;
-            }
-            target?.click();
+        if (!(e.target instanceof Element) || !classes?.menu) return;
+
+        const menuEl = e.target.closest(`.${classes.menu}`);
+        if (!menuEl) return;
+
+        const item = e.target.closest('[role^="menuitem"]') as HTMLElement | null;
+        if (!item || !menuEl.contains(item)) return;
+        if (
+            item.getAttribute("aria-disabled") === "true" ||
+            item.hasAttribute("disabled") ||
+            item.getAttribute("aria-haspopup") === "true" ||
+            item.getAttribute("aria-expanded") !== null ||
+            (classes.submenu && item.querySelector(`.${classes.submenu}`))
+        ) {
+            return;
         }
+        item.click();
     },
     start() {
-        document.body.addEventListener("pointerdown", this.pointerDownEventHandler);
-        document.body.addEventListener("pointerup", this.pointerUpEventHandler);
+        document.addEventListener("pointerdown", this.pointerDownEventHandler);
+        document.addEventListener("pointerup", this.pointerUpEventHandler);
     },
     stop() {
-        document.body.removeEventListener("pointerdown", this.pointerDownEventHandler);
-        document.body.removeEventListener("pointerup", this.pointerUpEventHandler);
+        document.removeEventListener("pointerdown", this.pointerDownEventHandler);
+        document.removeEventListener("pointerup", this.pointerUpEventHandler);
     }
 });

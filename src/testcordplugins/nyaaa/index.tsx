@@ -304,24 +304,24 @@ export default definePlugin({
     },
 
     onBeforeMessageSend(_, msg) {
+        if (!settings.store.nyaaMode) return;
         if (typeof msg.content !== "string" || !msg.content.trim()) return;
         const named = makeName(msg.content);
         if (named) {
             msg.content = named;
             return;
         }
-        if (!settings.store.nyaaMode) return;
         msg.content = transformOutgoing(msg.content);
     },
 
     onBeforeMessageEdit(_cid, _mid, msg) {
+        if (!settings.store.nyaaMode || !settings.store.edits) return;
         if (typeof msg.content !== "string" || !msg.content.trim()) return;
         const named = makeName(msg.content);
         if (named) {
             msg.content = named;
             return;
         }
-        if (!settings.store.nyaaMode || !settings.store.edits) return;
         msg.content = transformOutgoing(msg.content);
     }
 });

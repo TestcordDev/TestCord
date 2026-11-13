@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { RendererSettings } from "@main/settings";
 import { IpcMainInvokeEvent } from "electron";
 
 export interface FetchResult {
@@ -22,10 +23,17 @@ const ALLOWED_ORIGINS = [
 const MAX_SIZE = 50 * 1024 * 1024; // 50MB
 const FETCH_TIMEOUT_MS = 15000;
 
+function isEnabled(): boolean {
+    return (RendererSettings.store.plugins as Record<string, { enabled?: boolean }> | undefined)?.MetadataScanner?.enabled === true;
+}
+
 export async function fetchAttachment(
     _event: IpcMainInvokeEvent,
     url: unknown
 ): Promise<FetchResult> {
+    if (!isEnabled()) {
+        return { success: false, error: "Plugin is disabled" };
+    }
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     try {
         if (typeof url !== "string") {
@@ -39,7 +47,7 @@ export async function fetchAttachment(
             return { success: false, error: "Invalid URL format" };
         }
 
-        if (!ALLOWED_ORIGINS.some(allowed => parsedUrl.origin === allowed || url.startsWith(allowed))) {
+        if (!ALLOWED_ORIGINS.includes(parsedUrl.origin)) {
             return { success: false, error: "Domain not allowed" };
         }
 
@@ -50,7 +58,7 @@ export async function fetchAttachment(
         const controller = new AbortController();
         timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
-        const res = await fetch(url, { signal: controller.signal });
+        const res = await fetch(parsedUrl.toString(), { signal: controller.signal, redirect: "error" });
 
         if (!res.ok) {
             clearTimeout(timeoutId);

@@ -6,6 +6,7 @@
 
 import { DataStore } from "@api/index";
 import { definePluginSettings } from "@api/Settings";
+import { styleMap } from "@api/Styles";
 import { UserAreaButton, UserAreaRenderProps } from "@api/UserArea";
 import { getUserSettingLazy } from "@api/UserSettings";
 import { EquicordDevs, TestcordDevs } from "@utils/constants";
@@ -132,6 +133,7 @@ async function disableLoopback(silent = false) {
 }
 
 function MicLoopbackIcon({ active, className }: { active: boolean; className?: string; }) {
+    const maskId = React.useId();
     const lineLength = 30;
     const lineStyle: React.CSSProperties = {
         strokeDasharray: lineLength,
@@ -141,7 +143,7 @@ function MicLoopbackIcon({ active, className }: { active: boolean; className?: s
 
     return (
         <svg className={className} width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden>
-            <mask id="BetterUserToolsMicLoopbackLine">
+            <mask id={maskId}>
                 <rect width="100%" height="100%" fill="#ffffff" />
                 <line
                     className="blackLine"
@@ -156,7 +158,7 @@ function MicLoopbackIcon({ active, className }: { active: boolean; className?: s
                 />
             </mask>
 
-            <g mask="url(#BetterUserToolsMicLoopbackLine)">
+            <g mask={`url(#${maskId})`}>
                 <rect
                     x="9"
                     y="4"
@@ -228,6 +230,7 @@ function MicLoopbackButton({ iconForeground, hideTooltips, nameplate }: UserArea
 }
 
 function RadarIcon({ active, className }: { active: boolean; className?: string; }) {
+    const maskId = React.useId();
     const lineLength = 30;
     const lineStyle: React.CSSProperties = {
         strokeDasharray: lineLength,
@@ -248,7 +251,7 @@ function RadarIcon({ active, className }: { active: boolean; className?: string;
             strokeLinejoin="round"
             aria-hidden
         >
-            <mask id="BetterUserToolsRadarLine">
+            <mask id={maskId}>
                 <rect width="100%" height="100%" fill="#ffffff" />
                 <line
                     className="blackLine"
@@ -263,7 +266,7 @@ function RadarIcon({ active, className }: { active: boolean; className?: string;
                 />
             </mask>
 
-            <g mask="url(#BetterUserToolsRadarLine)">
+            <g mask={`url(#${maskId})`}>
                 <path stroke="none" d="M0 0h24v24H0z" fill="none" />
                 <path d="M11.291 11.295a1 1 0 0 0 .709 1.705v8c2.488 0 4.74 -1.01 6.37 -2.642m1.675 -2.319a8.962 8.962 0 0 0 .955 -4.039h-5" />
                 <path d="M16 9a5 5 0 0 0 -5.063 -1.88m-2.466 1.347a5 5 0 0 0 .53 7.535" />
@@ -308,14 +311,14 @@ async function applyOtrEnable() {
     await persistOtrState();
 }
 
-async function applyOtrDisable() {
+async function applyOtrDisable(persist = true) {
     if (!ShowCurrentGame || !StatusSetting) return;
     const tasks: Array<Promise<unknown>> = [];
     tasks.push(ShowCurrentGame.updateSetting(otrState.prevShowCurrentGame ?? true));
     if (otrState.prevStatus) tasks.push(StatusSetting.updateSetting(otrState.prevStatus));
-    otrState.enabled = false;
+    if (persist) otrState.enabled = false;
     await Promise.all(tasks);
-    await persistOtrState();
+    if (persist) await persistOtrState();
 }
 
 function OffTheRadarButton({ iconForeground, hideTooltips, nameplate }: UserAreaRenderProps) {
@@ -359,9 +362,14 @@ function renderOffTheRadarButton({ iconForeground, hideTooltips, nameplate }: Us
     return offTheRadarButton ? <OffTheRadarButton iconForeground={iconForeground} hideTooltips={hideTooltips} nameplate={nameplate} /> : null;
 }
 
-const styles = `
-.vc-betterusertools-btn { color: var(--interactive-normal); }
-`;
+const styles = "BetterUserTools";
+styleMap.set(styles, {
+    name: styles,
+    source: ".vc-betterusertools-btn { color: var(--interactive-normal); }",
+    classNames: {},
+    enabled: false,
+    compiled: "",
+});
 
 export default definePlugin({
     id: "BetterUserTools",
@@ -369,9 +377,9 @@ export default definePlugin({
     description: "Adds mic test shortcut button and off-the-radar button to the user panel, both are toggles. MicTest Simply lets you test your mic without entering the settings page. OffTheRadar Enables idle status and hides activity while enabled. just added before equicord, if the original gets added to equicord I will delete this one.",
     tags: ["Utility", "Customisation", "Shortcuts"],
     authors: [EquicordDevs.Benjii, TestcordDevs.x2b, TestcordDevs.nnenaza],
-    dependencies: ["UserSettingsAPI"],
+    dependencies: ["UserSettingsAPI", "UserAreaAPI"],
     settings,
-    styles,
+    managedStyle: styles,
 
     async start() {
         await loadOtrState();
@@ -387,7 +395,7 @@ export default definePlugin({
         selfDeafenedByPlugin = false;
         missingModuleNotified = false;
 
-        if (otrState.enabled) void applyOtrDisable();
+        if (otrState.enabled) void applyOtrDisable(false);
 
         Vencord.Api.UserArea.removeUserAreaButton("better-user-tools-mic-loopback");
         Vencord.Api.UserArea.removeUserAreaButton("better-user-tools-off-the-radar");

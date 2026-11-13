@@ -133,6 +133,8 @@ function registerSubCommands(cmd: VencordCommand, plugin: string) {
 }
 
 function unregisterSubCommands(cmd: VencordCommand): boolean {
+    if (!BUILT_IN) return false;
+
     const results = BUILT_IN
         .filter(c => c.rootCommand === cmd)
         .map(c => unregisterCommand(c.name));
@@ -173,19 +175,21 @@ export function registerCommand<C extends VencordCommand>(command: C, plugin: st
     BUILT_IN.push(command);
 }
 
-export function unregisterCommand(name: string, isSubCommands = false) {
+export function unregisterCommand(name: string, _isSubCommands = false) {
     const cmd = commands[name];
     if (cmd && isSubCommandParent(cmd)) {
         delete commands[name];
         return unregisterSubCommands(cmd);
     }
 
+    delete commands[name];
+    if (!BUILT_IN) return false;
+
     const idx = BUILT_IN.findIndex(c => c.name === name);
     if (idx === -1)
         return false;
 
     BUILT_IN.splice(idx, 1);
-    delete commands[name];
 
     return true;
 }

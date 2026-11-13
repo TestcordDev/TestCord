@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { safeFetch } from "@main/utils/safeFetch";
 import { createHash } from "crypto";
 import { IpcMainInvokeEvent } from "electron";
 
@@ -45,7 +46,7 @@ export async function traceUrl(_: IpcMainInvokeEvent, url: string) {
             php: generateHoneypotToken()
         });
 
-        const res = await fetch("https://wheregoes.com/trace/", {
+        const res = await safeFetch("https://wheregoes.com/trace/", {
             method: "POST",
             headers: {
                 "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
@@ -63,7 +64,7 @@ export async function traceUrl(_: IpcMainInvokeEvent, url: string) {
                 "user-agent": UA
             },
             body: body.toString(),
-            redirect: "follow"
+            signal: AbortSignal.timeout(15_000)
         });
 
         const html = await res.text();

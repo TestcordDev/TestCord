@@ -6,7 +6,7 @@
 
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
-import { FluxDispatcher, showToast, Toasts } from "@webpack/common";
+import { FluxDispatcher, showToast, Toasts, UserStore } from "@webpack/common";
 
 const logger = new Logger("FixScreenshare");
 
@@ -22,15 +22,31 @@ let suppressReload = false;
 let streaming = false;
 let inVoiceChannel = false;
 
+function disarmVoiceSuppression() {
+    inVoiceChannel = false;
+    streaming = false;
+    clearTimeout(suppressTimer);
+    suppressReload = false;
+}
+
 const onVoiceChannelSelect = ({ channelId }: { channelId: string | null }) => {
     if (channelId) {
         inVoiceChannel = true;
         armSuppress();
     } else {
-        inVoiceChannel = false;
-        if (!streaming) {
-            clearTimeout(suppressTimer);
-            suppressTimer = setTimeout(() => suppressReload = false, 5000);
+        disarmVoiceSuppression();
+    }
+};
+
+const onVoiceStateUpdates = ({ voiceStates }: { voiceStates?: Array<{ userId?: string; channelId?: string | null; }>; }) => {
+    const myId = UserStore.getCurrentUser()?.id;
+    if (!myId || !Array.isArray(voiceStates)) return;
+    for (const state of voiceStates) {
+        if (state.userId !== myId) continue;
+        if (state.channelId) {
+            inVoiceChannel = true;
+        } else {
+            disarmVoiceSuppression();
         }
     }
 };
@@ -48,7 +64,21 @@ const onStreamStop = () => {
     }
 };
 
-const onRtcConnectionState = () => {
+const onRtcConnectionState = (event?: { state?: string; context?: string; }) => {
+    if (event?.state === "DISCONNECTED") {
+        if (!event.context || event.context === "default") {
+            disarmVoiceSuppression();
+            return;
+        }
+        if (event.context === "stream") {
+            streaming = false;
+            if (!inVoiceChannel) {
+                clearTimeout(suppressTimer);
+                suppressReload = false;
+            }
+            return;
+        }
+    }
     armSuppress();
 };
 
@@ -75,7 +105,7 @@ function isMediaErrorMsg(msg: string) {
         || msg.includes("MediaStream")
         || msg.includes("setVideoCapturerSource")
         || msg.includes("reconfigure")
-        || msg.includes("ICE")
+        || /\bICE\b/.test(msg)
         || msg.includes("AVError")
         || msg.includes("NoiseCanceller")
         || msg.includes("screenshare")
@@ -135,6 +165,7 @@ export default definePlugin({
         } catch { }
 
         FluxDispatcher.subscribe("VOICE_CHANNEL_SELECT", onVoiceChannelSelect);
+        FluxDispatcher.subscribe("VOICE_STATE_UPDATES", onVoiceStateUpdates);
         FluxDispatcher.subscribe("STREAM_START", onStreamStart);
         FluxDispatcher.subscribe("STREAM_STOP", onStreamStop);
         FluxDispatcher.subscribe("RTC_CONNECTION_STATE", onRtcConnectionState);
@@ -209,6 +240,7 @@ export default definePlugin({
 
     stop() {
         FluxDispatcher.unsubscribe("VOICE_CHANNEL_SELECT", onVoiceChannelSelect);
+        FluxDispatcher.unsubscribe("VOICE_STATE_UPDATES", onVoiceStateUpdates);
         FluxDispatcher.unsubscribe("STREAM_START", onStreamStart);
         FluxDispatcher.unsubscribe("STREAM_STOP", onStreamStop);
         FluxDispatcher.unsubscribe("RTC_CONNECTION_STATE", onRtcConnectionState);

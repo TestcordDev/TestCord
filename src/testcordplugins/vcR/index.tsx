@@ -136,10 +136,11 @@ export default definePlugin({
 });
 
 async function executeVoiceChannelAction(guildId: string, channelId: string, duration: number, rejoin: number, delay: number, randomDelay: number, amount: number) {
+    const sockets = amount > 0 ? webSockets.slice(0, amount) : webSockets;
     if (randomDelay <= 1) {
         if (shouldStop) return;
         console.log("executing method 1");
-        for (const socket of webSockets) {
+        for (const socket of sockets) {
             const joinPayload = {
                 op: 4,
                 d: {
@@ -150,11 +151,11 @@ async function executeVoiceChannelAction(guildId: string, channelId: string, dur
                 },
             };
             if (shouldStop) return;
-            socket.send(JSON.stringify(joinPayload));
+            if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(joinPayload));
             console.log(guildId, channelId, duration, rejoin);
         }
         await sleep(duration + 50);
-        for (const socket of webSockets) {
+        for (const socket of sockets) {
             const leavePayload = {
                 op: 4,
                 d: {
@@ -165,11 +166,11 @@ async function executeVoiceChannelAction(guildId: string, channelId: string, dur
                 }
             };
             await sleep(50);
-            socket.send(JSON.stringify(leavePayload));
+            if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(leavePayload));
         }
     } else {
         console.log("executing method 2");
-        for (const socket of webSockets) {
+        for (const socket of sockets) {
             if (shouldStop) return;
 
             const joinPayload = {
@@ -182,7 +183,7 @@ async function executeVoiceChannelAction(guildId: string, channelId: string, dur
                 }
             };
 
-            socket.send(JSON.stringify(joinPayload));
+            if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(joinPayload));
             console.log(guildId, channelId, duration, rejoin);
             await sleep(duration + 50);
 
@@ -196,7 +197,7 @@ async function executeVoiceChannelAction(guildId: string, channelId: string, dur
                 }
             };
 
-            socket.send(JSON.stringify(leavePayload));
+            if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(leavePayload));
             await sleep(randomDelay);
         }
 
@@ -223,8 +224,8 @@ function initializeWebSockets() {
     }
     currentTokens.forEach((token, index) => {
         const existingSocket = webSockets[index];
-        if (existingSocket && existingSocket.readyState === WebSocket.OPEN) {
-            return;
+        if (existingSocket && (existingSocket.readyState === WebSocket.CONNECTING || existingSocket.readyState === WebSocket.OPEN)) {
+            existingSocket.close();
         }
         const socket = new WebSocket(DISCORD_GATEWAY);
         const heartbeatInterval = { id: null as null | NodeJS.Timeout };
@@ -267,7 +268,7 @@ function initializeWebSockets() {
                     }
                 };
                 if (shouldStop) return;
-                socket.send(JSON.stringify(identifyPayload));
+                if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(identifyPayload));
             }
             if (op === 11) {
                 if (shouldStop) return;
@@ -318,9 +319,11 @@ function VCRaperModal(props) {
     const forceStop = () => { stopExecution(); };
 
     React.useEffect(() => {
-        connectWebSockets();
-        loadTokensFromStorage();
         shouldStop = false;
+        void (async () => {
+            await loadTokensFromStorage();
+            if (!shouldStop) connectWebSockets();
+        })();
         return closeWebSockets;
     }, []);
 
@@ -735,7 +738,7 @@ function createVCMenuItem(guildId: string, id?: string) {
 
 function createContextMenuPatch(): NavContextMenuPatchCallback {
     return (children, props) => {
-        if (!props) return;
+        if (!props?.guild?.id || !props?.channel?.id) return;
         const menuGroup = findGroupChildrenByChildId(["mark-channel-read"], children);
         const menuItem = createVCMenuItem(props.guild.id, props.channel.id);
         if (!menuItem) return;

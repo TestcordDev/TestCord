@@ -20,7 +20,7 @@ import { classNameFactory, disableStyle, enableStyle } from "@api/Styles";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import { classes } from "@utils/misc";
-import { closeModal, ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalProps, ModalRoot, ModalSize, openModal } from "@utils/modal";
+import { closeModal, ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal, type RenderModalProps } from "@utils/modal";
 import definePlugin from "@utils/types";
 import { Button, Forms, showToast, Toasts, useEffect, useState } from "@webpack/common";
 
@@ -28,7 +28,7 @@ import style from "./style.css?managed";
 
 function runCode(code: string) {
     try {
-        const output = Function(`return () => {${code}}`)()();
+        const output = Function(`return () => {\n${code}\n}`)()();
 
         showToast(`${output}`, Toasts.Type.SUCCESS);
     } catch (e) {
@@ -40,7 +40,7 @@ function runCode(code: string) {
 
 const cl = classNameFactory("vc-ric-");
 
-function EditCodeModal({ rootProps, close, value }: { rootProps: ModalProps, close(): void; value: string; }) {
+function EditCodeModal({ rootProps, close, value }: { rootProps: RenderModalProps, close(): void; value: string; }) {
     const [code, setCode] = useState(value);
 
     return (
@@ -85,27 +85,37 @@ function EditCode() {
     );
 }
 
+let shiftHeld = false;
+const shiftSubscribers = new Set<(held: boolean) => void>();
+
+function updateShift(held: boolean) {
+    if (shiftHeld === held) return;
+    shiftHeld = held;
+    for (const notify of shiftSubscribers) {
+        notify(held);
+    }
+}
+
+function handleKeyDown(event: KeyboardEvent) {
+    if (event.key === "Shift") updateShift(true);
+}
+
+function handleKeyUp(event: KeyboardEvent) {
+    if (event.key === "Shift" || (shiftHeld && !event.shiftKey)) updateShift(false);
+}
+
+function handleWindowBlur() {
+    updateShift(false);
+}
+
 function RunIcon({ className, text }: { className?: string; text: string; }) {
-    const [shift, setShift] = useState(false);
+    const [shift, setShift] = useState(shiftHeld);
 
     useEffect(() => {
-        const handleKeyUp = (event: KeyboardEvent) => {
-            if (event.key === "Shift") {
-                try { setShift(false); } catch {}
-            }
-        };
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === "Shift") {
-                try { setShift(true); } catch {}
-            }
-        };
-
-        document.addEventListener("keyup", handleKeyUp);
-        document.addEventListener("keydown", handleKeyDown);
-
+        setShift(shiftHeld);
+        shiftSubscribers.add(setShift);
         return () => {
-            document.removeEventListener("keyup", handleKeyUp);
-            document.removeEventListener("keydown", handleKeyDown);
+            shiftSubscribers.delete(setShift);
         };
     }, []);
 
@@ -116,11 +126,11 @@ function RunIcon({ className, text }: { className?: string; text: string; }) {
                 height={16}
                 width={16}
                 className={classes(classNameFactory("vc-run-in-console-")("icon"), className)}
-                onClick={() => {
-                    if (shift) {
+                onClick={e => {
+                    if (e.shiftKey || shift) {
                         const key = openModal(props => (
                             <EditCodeModal
-                                rootProps={props as any as any}
+                                rootProps={props}
                                 close={() => closeModal(key)}
                                 value={text}
                             />
@@ -132,15 +142,6 @@ function RunIcon({ className, text }: { className?: string; text: string; }) {
             </svg>
         </div>
     );
-}
-
-function replaceIcon(icon: Function) {
-    const svg = document.querySelector(".vc-run-in-console-icon");
-
-    if (!svg) return;
-
-    svg.firstChild?.remove();
-    svg.appendChild(icon());
 }
 
 export default definePlugin({
@@ -164,8 +165,15 @@ export default definePlugin({
     RunIcon,
     start() {
         enableStyle(style);
+        document.addEventListener("keydown", handleKeyDown);
+        document.addEventListener("keyup", handleKeyUp);
+        window.addEventListener("blur", handleWindowBlur);
     },
     stop() {
         disableStyle(style);
+        document.removeEventListener("keydown", handleKeyDown);
+        document.removeEventListener("keyup", handleKeyUp);
+        window.removeEventListener("blur", handleWindowBlur);
+        updateShift(false);
     },
 });

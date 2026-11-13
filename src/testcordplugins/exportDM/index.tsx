@@ -4,17 +4,16 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { addHeaderBarButton, HeaderBarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { TestcordRequestCoordinator } from "@api/index";
 import { sleep } from "@utils/misc";
 import { ModalCloseButton, ModalContent, ModalHeader, ModalRoot, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import { findStoreLazy } from "@webpack";
-import { Forms, React, useEffect, useState } from "@webpack/common";
+import { Forms, React, useEffect, useRef, useState } from "@webpack/common";
 
 import { t } from "../autoTranslateNightcord";
+import managedStyle from "./styles.css?managed";
 
 const ChannelStore = findStoreLazy("ChannelStore");
 const UserStore = findStoreLazy("UserStore");
@@ -86,13 +85,14 @@ async function getDeletedMessagesFromIDB(channelId: string): Promise<any[]> {
     }
 }
 
-async function fetchAllMessages(channelId: string, token: string, onProgress: (n: number) => void): Promise<RichMessage[]> {
+async function fetchAllMessages(channelId: string, token: string, onProgress: (n: number) => void, signal?: AbortSignal): Promise<RichMessage[]> {
     const messageMap = new Map<string, RichMessage>();
     let beforeId: string | null = null;
     let count = 0;
     const MAX_PAGE_RETRIES = 3;
 
     while (true) {
+        if (signal?.aborted) break;
         const batch = await TestcordRequestCoordinator.request<unknown[]>({
             key: `discord:messages:${channelId}:before:${beforeId ?? ""}:limit:100`,
             ttlMs: 30_000,
@@ -101,7 +101,7 @@ async function fetchAllMessages(channelId: string, token: string, onProgress: (n
                 // See the note in exporter: returning [] on a non-OK response ended the
                 // pagination loop as if history ran out, silently truncating the export.
                 for (let attempt = 0; ; attempt++) {
-                    const res = await fetch(url, { headers: { Authorization: token } });
+                    const res = await fetch(url, { headers: { Authorization: token }, signal });
                     if (res.ok) {
                         const body = await res.json() as unknown;
                         return Array.isArray(body) ? body : [];
@@ -312,43 +312,73 @@ function buildMd(messages: RichMessage[], channelName: string): string {
     return lines.join("\n");
 }
 
+function escapeHtml(val: unknown): string {
+    return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function safeHttpUrl(raw: unknown): string {
+    const s = String(raw ?? "").trim();
+    if (!s) return "";
+    try {
+        const parsed = new URL(s);
+        if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+            return escapeHtml(parsed.href);
+        }
+    } catch { }
+    return "";
+}
+
 function buildHtml(messages: RichMessage[], channelName: string): string {
     const rows = messages.map(m => {
-        const d = new Date(m.timestamp).toLocaleString();
-        const edited = m.editedAt ? `<span class="edited">${t("(edited)")}</span>` : "";
-        const pinned = m.pinned ? `<span class="pin">${t("[pinned]")}</span>` : "";
-        const avatarUrl = m.authorAvatar
-            ? `https://cdn.discordapp.com/avatars/${m.authorId}/${m.authorAvatar}.webp?size=32`
-            : `https://cdn.discordapp.com/embed/avatars/${Math.abs(parseInt(m.authorId.slice(-4), 16)) % 5}.png`;
+        const d = escapeHtml(new Date(m.timestamp).toLocaleString());
+        const edited = m.editedAt ? `<span class="edited">${escapeHtml(t("(edited)"))}</span>` : "";
+        const pinned = m.pinned ? `<span class="pin">${escapeHtml(t("[pinned]"))}</span>` : "";
+        const rawAvatarUrl = m.authorAvatar
+            ? `https://cdn.discordapp.com/avatars/${encodeURIComponent(m.authorId)}/${encodeURIComponent(m.authorAvatar)}.webp?size=32`
+            : `https://cdn.discordapp.com/embed/avatars/${Math.abs(parseInt(String(m.authorId ?? "0").slice(-4), 16) || 0) % 5}.png`;
+        const avatarUrl = safeHttpUrl(rawAvatarUrl);
         const replyHtml = m.referencedMessage
-            ? `<div class="reply"><b>${m.referencedMessage.authorName}</b>: ${m.referencedMessage.content.replace(/</g, "&lt;")}</div>`
+            ? `<div class="reply"><b>${escapeHtml(m.referencedMessage.authorName)}</b>: ${escapeHtml(m.referencedMessage.content)}</div>`
             : "";
         const mediaHtml = m.attachments.map(a => {
+            const safeUrl = safeHttpUrl(a.url);
+            const safeFilename = escapeHtml(a.filename);
+            if (!safeUrl) {
+                return `<div class="attachment"><span>${safeFilename}</span> <span class="size">${escapeHtml(formatSize(a.size))}</span></div>`;
+            }
             const t_type = getMediaType(a.url, a.contentType);
-            if (t_type === "image") return `<div class="media"><img src="${a.url}" alt="${a.filename}" loading="lazy"><div class="media-name">${a.filename} (${formatSize(a.size)})</div></div>`;
-            if (t_type === "video") return `<div class="media"><video src="${a.url}" controls preload="none"></video><div class="media-name">${a.filename}</div></div>`;
-            if (t_type === "audio") return `<div class="media"><audio src="${a.url}" controls></audio><div class="media-name">${a.filename}</div></div>`;
-            return `<div class="attachment"><a href="${a.url}" target="_blank">${a.filename}</a> <span class="size">${formatSize(a.size)}</span></div>`;
+            if (t_type === "image") return `<div class="media"><img src="${safeUrl}" alt="${safeFilename}" loading="lazy"><div class="media-name">${safeFilename} (${escapeHtml(formatSize(a.size))})</div></div>`;
+            if (t_type === "video") return `<div class="media"><video src="${safeUrl}" controls preload="none"></video><div class="media-name">${safeFilename}</div></div>`;
+            if (t_type === "audio") return `<div class="media"><audio src="${safeUrl}" controls></audio><div class="media-name">${safeFilename}</div></div>`;
+            return `<div class="attachment"><a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeFilename}</a> <span class="size">${escapeHtml(formatSize(a.size))}</span></div>`;
         }).join("");
         const embedHtml = m.embeds.map(e => {
             let html = "<div class=\"embed\">";
-            if (e.title) html += `<div class="embed-title">${e.title.replace(/</g, "&lt;")}</div>`;
-            if (e.description) html += `<div class="embed-desc">${e.description.slice(0, 300).replace(/</g, "&lt;")}</div>`;
-            if (e.image) html += `<img src="${e.image}" class="embed-img" loading="lazy">`;
-            if (e.url) html += `<a href="${e.url}" target="_blank" class="embed-url">${e.url}</a>`;
+            if (e.title) html += `<div class="embed-title">${escapeHtml(e.title)}</div>`;
+            if (e.description) html += `<div class="embed-desc">${escapeHtml(e.description.slice(0, 300))}</div>`;
+            const safeImg = safeHttpUrl(e.image);
+            if (safeImg) html += `<img src="${safeImg}" class="embed-img" loading="lazy">`;
+            const safeUrl = safeHttpUrl(e.url);
+            if (safeUrl) html += `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="embed-url">${escapeHtml(e.url)}</a>`;
             return html + "</div>";
         }).join("");
-        const stickerHtml = m.stickers.map(s => `<span class="sticker">${s.name}</span>`).join("");
+        const stickerHtml = m.stickers.map(s => `<span class="sticker">${escapeHtml(s.name)}</span>`).join("");
         const reactHtml = m.reactions.length
-            ? `<div class="reactions">${m.reactions.map(r => `<span class="reaction">${r.emoji} ${r.count}</span>`).join("")}</div>` : "";
-        const content = m.content ? `<div class="content">${m.content.replace(/</g, "&lt;").replace(/\n/g, "<br>")}</div>` : "";
+            ? `<div class="reactions">${m.reactions.map(r => `<span class="reaction">${escapeHtml(r.emoji)} ${Number(r.count) || 0}</span>`).join("")}</div>` : "";
+        const content = m.content ? `<div class="content">${escapeHtml(m.content).replace(/\n/g, "<br>")}</div>` : "";
         const msgClass = m.deleted ? "msg deleted" : "msg";
-        return `<div class="${msgClass}">${replyHtml}<div class="msg-header"><img src="${avatarUrl}" class="avatar"><span class="author">${m.authorName}</span><span class="ts">${d}</span>${edited}${pinned}</div>${content}${mediaHtml}${embedHtml}${stickerHtml}${reactHtml}</div>`;
+        return `<div class="${msgClass}">${replyHtml}<div class="msg-header">${avatarUrl ? `<img src="${avatarUrl}" class="avatar">` : ""}<span class="author">${escapeHtml(m.authorName)}</span><span class="ts">${d}</span>${edited}${pinned}</div>${content}${mediaHtml}${embedHtml}${stickerHtml}${reactHtml}</div>`;
     }).join("");
 
-    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${t("Export DMs")} — ${channelName}</title>
-<style>*{box-sizing:border-box;margin:0;padding:0}body{background:#1e1f22;color:#dbdee1;font-ffriendly:system-ui,sans-serif;padding:20px;max-width:900px;margin:0 auto}h1{color:#5865f2;margin-bottom:4px}.meta{color:#949ba4;font-size:13px;margin-bottom:24px}.msg.deleted{background-color:rgba(240,71,71,0.1);border-left:2px solid #f04747}.msg{padding:10px 12px;border-radius:4px;margin-bottom:2px}.msg:hover{background:rgba(255,255,255,0.04)}.msg-header{display:flex;align-items:center;gap:8px;margin-bottom:4px}.avatar{width:32px;height:32px;border-radius:50%}.author{font-weight:700;color:#f2f3f5;font-size:14px}.ts{font-size:11px;color:#949ba4;margin-left:4px}.edited,.pin{font-size:10px;color:#949ba4;margin-left:4px}.reply{font-size:12px;color:#949ba4;padding:4px 8px;border-left:3px solid #4f545c;margin-bottom:6px;background:rgba(255,255,255,0.03)}.content{font-size:14px;line-height:1.5;color:#dbdee1;white-space:pre-wrap;word-break:break-word;margin-bottom:4px}.media{margin:6px 0}.media img,.media video{max-width:400px;max-height:300px;border-radius:8px;display:block}.media-name{font-size:11px;color:#949ba4;margin-top:2px}.attachment{padding:6px 10px;background:rgba(0,0,0,0.2);border-radius:4px;margin:4px 0;display:inline-block}.attachment a{color:#00aff4;text-decoration:none}.embed{border-left:4px solid #5865f2;background:rgba(255,255,255,0.04);border-radius:0 4px 4px 0;padding:8px 12px;margin:6px 0}.embed-title{font-weight:700;color:#00aff4;margin-bottom:4px}.embed-desc{font-size:13px;color:#dbdee1}.embed-img{max-width:300px;border-radius:4px;margin-top:6px}.embed-url{font-size:12px;color:#00aff4;display:block;margin-top:4px;text-decoration:none}.sticker{font-size:12px;color:#b5bac1;background:rgba(255,255,255,0.06);border-radius:4px;padding:2px 6px;margin:2px}.reactions{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.reaction{background:rgba(255,255,255,0.08);border-radius:8px;padding:2px 8px;font-size:12px}audio{width:300px;margin-top:4px}</style>
-</head><body><h1>${channelName}</h1><p class="meta">${t("Exported on")} ${new Date().toLocaleString()} · ${messages.length} ${t("messages")}</p>${rows}</body></html>`;
+    const safeChannelName = escapeHtml(channelName);
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${escapeHtml(t("Export DMs"))} — ${safeChannelName}</title>
+<style>*{box-sizing:border-box;margin:0;padding:0}body{background:#1e1f22;color:#dbdee1;font-family:system-ui,sans-serif;padding:20px;max-width:900px;margin:0 auto}h1{color:#5865f2;margin-bottom:4px}.meta{color:#949ba4;font-size:13px;margin-bottom:24px}.msg.deleted{background-color:rgba(240,71,71,0.1);border-left:2px solid #f04747}.msg{padding:10px 12px;border-radius:4px;margin-bottom:2px}.msg:hover{background:rgba(255,255,255,0.04)}.msg-header{display:flex;align-items:center;gap:8px;margin-bottom:4px}.avatar{width:32px;height:32px;border-radius:50%}.author{font-weight:700;color:#f2f3f5;font-size:14px}.ts{font-size:11px;color:#949ba4;margin-left:4px}.edited,.pin{font-size:10px;color:#949ba4;margin-left:4px}.reply{font-size:12px;color:#949ba4;padding:4px 8px;border-left:3px solid #4f545c;margin-bottom:6px;background:rgba(255,255,255,0.03)}.content{font-size:14px;line-height:1.5;color:#dbdee1;white-space:pre-wrap;word-break:break-word;margin-bottom:4px}.media{margin:6px 0}.media img,.media video{max-width:400px;max-height:300px;border-radius:8px;display:block}.media-name{font-size:11px;color:#949ba4;margin-top:2px}.attachment{padding:6px 10px;background:rgba(0,0,0,0.2);border-radius:4px;margin:4px 0;display:inline-block}.attachment a{color:#00aff4;text-decoration:none}.embed{border-left:4px solid #5865f2;background:rgba(255,255,255,0.04);border-radius:0 4px 4px 0;padding:8px 12px;margin:6px 0}.embed-title{font-weight:700;color:#00aff4;margin-bottom:4px}.embed-desc{font-size:13px;color:#dbdee1}.embed-img{max-width:300px;border-radius:4px;margin-top:6px}.embed-url{font-size:12px;color:#00aff4;display:block;margin-top:4px;text-decoration:none}.sticker{font-size:12px;color:#b5bac1;background:rgba(255,255,255,0.06);border-radius:4px;padding:2px 6px;margin:2px}.reactions{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.reaction{background:rgba(255,255,255,0.08);border-radius:8px;padding:2px 8px;font-size:12px}audio{width:300px;margin-top:4px}</style>
+</head><body><h1>${safeChannelName}</h1><p class="meta">${escapeHtml(t("Exported on"))} ${escapeHtml(new Date().toLocaleString())} · ${messages.length} ${escapeHtml(t("messages"))}</p>${rows}</body></html>`;
 }
 
 function downloadFile(content: string, filename: string, mime: string) {
@@ -368,6 +398,8 @@ function SearchIcon() {
     );
 }
 
+let activeExportAbort: AbortController | null = null;
+
 // ── Modal ─────────────────────────────────────────────────────────────────
 function ExportDMModal({ rootProps }: { rootProps: any; }) {
     const [channels, setChannels] = useState<any[]>([]);
@@ -379,6 +411,9 @@ function ExportDMModal({ rootProps }: { rootProps: any; }) {
     const [includeEmbeds, setIncludeEmbeds] = useState(true);
     const [includeReactions, setIncludeReactions] = useState(true);
     const [search, setSearch] = useState("");
+    const abortRef = useRef<AbortController | null>(null);
+
+    useEffect(() => () => { abortRef.current?.abort(); }, []);
 
     useEffect(() => {
         try {
@@ -394,6 +429,13 @@ function ExportDMModal({ rootProps }: { rootProps: any; }) {
                         name = user?.globalName ?? user?.username ?? c.recipients[0];
                         avatar = user?.avatar ?? null;
                         userId = c.recipients[0];
+                    } else if (!name && c.type === 3 && c.recipients?.length) {
+                        name = c.recipients
+                            .map((id: string) => {
+                                const user = UserStore.getUser?.(id);
+                                return user?.globalName ?? user?.username ?? id;
+                            })
+                            .join(", ");
                     }
                     return { id: c.id, type: c.type, name, icon: c.icon ?? null, recipientId: userId, avatar };
                 });
@@ -406,10 +448,16 @@ function ExportDMModal({ rootProps }: { rootProps: any; }) {
         const token = getToken();
         if (!token) { setStatus("error"); setProgress(t("Token not found")); return; }
 
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+        activeExportAbort = controller;
+
         setStatus("fetching");
         const selectedChannels = channels.filter(c => selected.has(c.id));
 
         for (let i = 0; i < selectedChannels.length; i++) {
+            if (controller.signal.aborted) return;
             const ch = selectedChannels[i];
             const channelPrefix = `[${i + 1}/${selected.size}] ${ch.name}: `;
 
@@ -419,12 +467,14 @@ function ExportDMModal({ rootProps }: { rootProps: any; }) {
             // "fetching" with the export button permanently disabled.
             let msgs: RichMessage[];
             try {
-                msgs = await fetchAllMessages(ch.id, token, n => setProgress(`${channelPrefix}${t("Fetching:")} ${n} ${t("messages")}...`));
+                msgs = await fetchAllMessages(ch.id, token, n => setProgress(`${channelPrefix}${t("Fetching:")} ${n} ${t("messages")}...`), controller.signal);
             } catch (e: any) {
+                if (controller.signal.aborted) return;
                 setStatus("error");
                 setProgress(`${channelPrefix}${t("Failed:")} ${e?.message ?? e}`);
                 return;
             }
+            if (controller.signal.aborted) return;
 
             if (!includeMedia) msgs = msgs.map(m => ({ ...m, attachments: [] }));
             if (!includeEmbeds) msgs = msgs.map(m => ({ ...m, embeds: [] }));
@@ -589,7 +639,12 @@ export default definePlugin({
     tags: ["Media", "Utility", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
     dependencies: ["HeaderBarAPI"],
+    managedStyle,
 
     start() { addHeaderBarButton("nightcord-export-dm", () => <ExportButton />, 4); },
-    stop() { removeHeaderBarButton("nightcord-export-dm"); },
+    stop() {
+        activeExportAbort?.abort();
+        activeExportAbort = null;
+        removeHeaderBarButton("nightcord-export-dm");
+    },
 });

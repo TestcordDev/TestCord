@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { ShieldIcon } from "@components/Icons";
 import { TestcordDevs } from "@utils/constants";
 import { fetchUserProfile } from "@utils/discord";
@@ -16,7 +14,8 @@ import type { User, UserProfile } from "@vencord/discord-types";
 import { Menu, SnowflakeUtils, UserProfileStore, UserStore } from "@webpack/common";
 
 import { DisguiseModal } from "./DisguiseModal";
-import { Disguise, getDisguise, settings } from "./settings";
+import { Disguise, getDisguise, registerDisguiseChangeHandler, settings } from "./settings";
+import managedStyle from "./style.css?managed";
 
 interface AvatarTarget {
     id: string;
@@ -55,6 +54,73 @@ const mergedProfiles = new WeakMap<UserProfile, { from: UserProfile | null; merg
 const fetchedTemplates = new Set<string>();
 const filteredFeeds = new WeakMap<ContentFeed, ContentFeed>();
 const filteredEntries = new WeakMap<ActivityEntry[], ActivityEntry[]>();
+
+interface UserSnapshot {
+    username: string;
+    globalName: User["globalName"];
+    discriminator: string;
+    avatar: User["avatar"];
+    guildMemberAvatars: User["guildMemberAvatars"];
+    banner: User["banner"];
+    primaryGuild: User["primaryGuild"];
+    collectibles: User["collectibles"];
+    displayNameStyles: User["displayNameStyles"];
+    avatarDecorationData: User["avatarDecorationData"];
+    avatarDecoration: unknown;
+    createdAtDesc?: PropertyDescriptor;
+}
+
+const originalUsers = new WeakMap<User, UserSnapshot>();
+const disguisedUserIds = new Set<string>();
+
+function snapshotUser(user: User) {
+    if (originalUsers.has(user)) return;
+    originalUsers.set(user, {
+        username: user.username,
+        globalName: user.globalName,
+        discriminator: user.discriminator,
+        avatar: user.avatar,
+        guildMemberAvatars: { ...user.guildMemberAvatars },
+        banner: user.banner,
+        primaryGuild: user.primaryGuild,
+        collectibles: user.collectibles,
+        displayNameStyles: user.displayNameStyles,
+        avatarDecorationData: user.avatarDecorationData,
+        avatarDecoration: Reflect.get(user, "avatarDecoration"),
+        createdAtDesc: Object.getOwnPropertyDescriptor(user, "createdAt")
+    });
+}
+
+function restoreUserInstance(user: User) {
+    const snap = originalUsers.get(user);
+    if (!snap) return;
+    user.username = snap.username;
+    user.globalName = snap.globalName;
+    user.discriminator = snap.discriminator;
+    user.avatar = snap.avatar;
+    user.guildMemberAvatars = snap.guildMemberAvatars;
+    user.banner = snap.banner;
+    user.primaryGuild = snap.primaryGuild;
+    user.collectibles = snap.collectibles;
+    user.displayNameStyles = snap.displayNameStyles;
+    user.avatarDecorationData = snap.avatarDecorationData;
+    Reflect.set(user, "avatarDecoration", snap.avatarDecoration);
+    if (snap.createdAtDesc) {
+        Object.defineProperty(user, "createdAt", snap.createdAtDesc);
+    } else {
+        Reflect.deleteProperty(user, "createdAt");
+    }
+    originalUsers.delete(user);
+}
+
+function restoreDisguisedUser(userId: string) {
+    disguisedUserIds.delete(userId);
+    const user = UserStore.getUser(userId);
+    if (user) {
+        restoreUserInstance(user);
+        (UserStore as any).emitChange?.();
+    }
+}
 
 const BLANK_PROFILE = {
     bio: "",
@@ -123,6 +189,7 @@ export default definePlugin({
     experimental: true,
     tags: ["Privacy", "Appearance"],
     settings,
+    managedStyle,
 
     contextMenus: {
         "user-context": userContextPatch,
@@ -163,11 +230,11 @@ export default definePlugin({
             find: 'displayName="UserProfileStore"',
             replacement: [
                 {
-                    match: /(?<=getUserProfile\(\i\)\{return )(.+?)(?=\})/,
+                    match: /(?<=getUserProfile\(\i\)\{return )([^}]{1,150})(?=\})/,
                     replace: "$self.profileHook($1)"
                 },
                 {
-                    match: /(?<=getGuildMemberProfile\(\i,\i\)\{return )(.+?)(?=\})/,
+                    match: /(?<=getGuildMemberProfile\(\i,\i\)\{return )([^}]{1,150})(?=\})/,
                     replace: "$self.guildProfileHook(arguments[0],$1)"
                 }
             ]
@@ -299,10 +366,42 @@ export default definePlugin({
         return filtered;
     },
 
+    start() {
+        registerDisguiseChangeHandler(userId => {
+            const disguise = getDisguise(userId);
+            if (!disguise) {
+                restoreDisguisedUser(userId);
+                return;
+            }
+            const user = UserStore.getUser(userId);
+            if (user) {
+                this.applyDisguise(user);
+                (UserStore as any).emitChange?.();
+            }
+        });
+        for (const userId of Object.keys(settings.plain.disguises ?? {})) {
+            const user = UserStore.getUser(userId);
+            if (user) this.applyDisguise(user);
+        }
+    },
+
+    stop() {
+        registerDisguiseChangeHandler(null);
+        for (const userId of Array.from(disguisedUserIds)) {
+            restoreDisguisedUser(userId);
+        }
+        disguisedUserIds.clear();
+        fetchedTemplates.clear();
+    },
+
     applyDisguise(user: User) {
         try {
+            if (!user?.id) return;
             const disguise = getDisguise(user.id);
             if (!disguise) return;
+
+            snapshotUser(user);
+            disguisedUserIds.add(user.id);
 
             const template = UserStore.getUser(disguise.templateId);
 
@@ -334,6 +433,7 @@ export default definePlugin({
 
     avatarSourceHook<T>(original: (user: AvatarTarget, ...args: unknown[]) => T) {
         return (user: AvatarTarget, ...args: unknown[]) => {
+            if (!user?.id) return original(user, ...args);
             const disguise = getDisguise(user.id);
             return original(disguise ? standIn(disguise) : user, ...args);
         };
@@ -341,14 +441,16 @@ export default definePlugin({
 
     memberAvatarHook<T>(original: (config: MemberAvatarConfig) => T) {
         return (config: MemberAvatarConfig) => {
+            if (!config?.userId) return original(config);
             const disguise = getDisguise(config.userId);
-            if (!disguise) return original(config);
-            return avatarURL(standIn(disguise), config.canAnimate, config.size);
+            if (!disguise || !avatarURL) return original(config);
+            return avatarURL(standIn(disguise), config.canAnimate, config.size) as unknown as T;
         };
     },
 
     bannerHook<T>(original: (config: BannerConfig) => T) {
         return (config: BannerConfig) => {
+            if (!config?.id) return original(config);
             const disguise = getDisguise(config.id);
             if (!disguise) return original(config);
             return original({ ...config, id: disguise.templateId, banner: config.banner ?? disguise.banner });

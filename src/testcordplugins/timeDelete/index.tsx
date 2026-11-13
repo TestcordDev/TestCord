@@ -71,15 +71,17 @@ function TimeDeleteIcon({ height = 20, width = 20, className, color = "currentCo
 
 const TIME_DELETE_KEYS = ["isActive"] as const;
 
-function TimeDeleteButton() {
-    const { isActive } = settings.use(TIME_DELETE_KEYS);
-
-    const ButtonIcon = (props: IconProps & { color?: string; }) => (
+function ButtonIcon(props: IconProps & { color?: string; }) {
+    return (
         <TimeDeleteIcon
             {...props}
-            color={isActive ? ACTIVE_ICON_COLOR : props.color}
+            color={settings.store.isActive ? ACTIVE_ICON_COLOR : props.color}
         />
     );
+}
+
+function TimeDeleteButton() {
+    const { isActive } = settings.use(TIME_DELETE_KEYS);
 
     return (
         <HeaderBarButton

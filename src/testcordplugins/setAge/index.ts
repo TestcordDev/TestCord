@@ -14,12 +14,29 @@ const AgeVerificationStatus = {
     ADULT: 3
 } as const;
 
+let pluginStarted = false;
+let capturedUserId: string | null = null;
+let originalAgeVerificationStatus: unknown;
+let originalNsfwAllowed: boolean | null | undefined;
+let didModifyAgeStatus = false;
+let didModifyNsfwAllowed = false;
+
+function captureOriginalUserState(user: any) {
+    if (!user || capturedUserId === user.id) return;
+    capturedUserId = user.id;
+    originalAgeVerificationStatus = user.ageVerificationStatus;
+    originalNsfwAllowed = user.nsfwAllowed;
+    didModifyAgeStatus = false;
+    didModifyNsfwAllowed = false;
+}
+
 const settings = definePluginSettings({
     teen: {
         description: "Set the teen age group instead of adult",
         type: OptionType.BOOLEAN,
         default: false,
         onChange(newValue: boolean) {
+            if (!pluginStarted) return;
             apply();
             showToast(`Age group set to ${newValue ? "teen" : "adult"}`, Toasts.Type.SUCCESS);
         }
@@ -32,9 +49,15 @@ const settings = definePluginSettings({
 });
 
 function setAgeGroup() {
-    const status = settings.plain.teen ? AgeVerificationStatus.TEEN : AgeVerificationStatus.ADULT;
-    if (UserStore.getCurrentUser()?.ageVerificationStatus === status) return;
+    if (!pluginStarted) return;
+    const user = UserStore.getCurrentUser();
+    if (!user) return;
+    captureOriginalUserState(user);
 
+    const status = settings.plain.teen ? AgeVerificationStatus.TEEN : AgeVerificationStatus.ADULT;
+    if (user.ageVerificationStatus === status) return;
+
+    didModifyAgeStatus = true;
     // CLOSE_AGE_VERIFICATION_MODAL is only honoured while the current user is
     // pending, and INITIATE_AGE_VERIFICATION is what puts them in that state.
     FluxDispatcher.dispatch({ type: "INITIATE_AGE_VERIFICATION" });
@@ -42,11 +65,14 @@ function setAgeGroup() {
 }
 
 function allowNsfwChannels() {
-    if (!settings.plain.allowNsfwChannels) return;
+    if (!pluginStarted || !settings.plain.allowNsfwChannels) return;
 
     const user = UserStore.getCurrentUser();
-    if (!user || user.nsfwAllowed === true) return;
+    if (!user) return;
+    captureOriginalUserState(user);
+    if (user.nsfwAllowed === true) return;
 
+    didModifyNsfwAllowed = true;
     // nsfwAllowed is what the age restricted channel gate actually reads, not
     // ageVerificationStatus. The user object is immutable, so it has to go back
     // through the store's map for listeners to pick it up.
@@ -60,8 +86,38 @@ function allowNsfwChannels() {
 }
 
 function apply() {
+    if (!pluginStarted) return;
     setAgeGroup();
     allowNsfwChannels();
+}
+
+function restoreUserState() {
+    let user = UserStore.getCurrentUser() as any;
+    if (user && capturedUserId === user.id) {
+        if (didModifyAgeStatus && typeof originalAgeVerificationStatus === "number") {
+            FluxDispatcher.dispatch({ type: "INITIATE_AGE_VERIFICATION" });
+            FluxDispatcher.dispatch({ type: "CLOSE_AGE_VERIFICATION_MODAL", status: originalAgeVerificationStatus });
+            user = UserStore.getCurrentUser() as any;
+        }
+
+        let updatedUser = user;
+        if (didModifyAgeStatus && updatedUser && updatedUser.ageVerificationStatus !== originalAgeVerificationStatus && typeof updatedUser.set === "function") {
+            updatedUser = updatedUser.set("ageVerificationStatus", originalAgeVerificationStatus);
+        }
+        if (didModifyNsfwAllowed && updatedUser && updatedUser.nsfwAllowed !== originalNsfwAllowed && typeof updatedUser.set === "function") {
+            updatedUser = updatedUser.set("nsfwAllowed", originalNsfwAllowed);
+        }
+        if (updatedUser && updatedUser !== user) {
+            UserStore.getUsers()[updatedUser.id] = updatedUser;
+            UserStore.emitChange();
+        }
+    }
+
+    capturedUserId = null;
+    originalAgeVerificationStatus = undefined;
+    originalNsfwAllowed = undefined;
+    didModifyAgeStatus = false;
+    didModifyNsfwAllowed = false;
 }
 
 export default definePlugin({
@@ -73,7 +129,13 @@ export default definePlugin({
     settings,
 
     start() {
+        pluginStarted = true;
         apply();
+    },
+
+    stop() {
+        pluginStarted = false;
+        restoreUserState();
     },
 
     flux: {

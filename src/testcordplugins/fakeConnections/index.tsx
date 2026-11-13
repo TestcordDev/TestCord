@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { get as dsGet, set as dsSet } from "@api/DataStore";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
@@ -13,6 +11,8 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByCodeLazy, findByPropsLazy, findComponentByCodeLazy } from "@webpack";
 import { React, SearchableSelect, showToast, TextInput, Toasts, UserStore } from "@webpack/common";
+
+import managedStyle from "./styles.css?managed";
 
 const useLegacyPlatformType: (t: string) => string = findByCodeLazy(".TWITTER_LEGACY:");
 const platforms: { get(t: string): { icon: { lightSVG: string; darkSVG: string; }; }; } = findByPropsLazy("isSupported", "getByUrl");
@@ -78,10 +78,21 @@ function getPlatformIcon(type: string, theme: string): string | null {
     } catch { return null; }
 }
 
+function getSafeHref(rawUrl: string): string | null {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return null;
+    try {
+        const parsed = new URL(trimmed);
+        return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : null;
+    } catch {
+        return null;
+    }
+}
+
 function ConnectionRow({ connection, theme }: { connection: FakeConnection; theme: string; }) {
     const iconSrc = getPlatformIcon(connection.type, theme);
     const textColor = settings.store.textColor === "black" ? "rgba(0,0,0,0.85)" : "#ffffff";
-    const hasLink = connection.url.trim().length > 0;
+    const safeHref = getSafeHref(connection.url);
 
     const inner = (
         <div className="vc-fc-account-name">
@@ -112,10 +123,10 @@ function ConnectionRow({ connection, theme }: { connection: FakeConnection; them
                 }
             </div>
 
-            {hasLink
+            {safeHref
                 ? <a
                     className="vc-fc-link"
-                    href={connection.url}
+                    href={safeHref}
                     target="_blank"
                     rel="noreferrer noopener"
                     style={{ textDecoration: "none", cursor: "pointer", flex: 1, minWidth: 0 }}
@@ -321,6 +332,7 @@ export default definePlugin({
     tags: ["Appearance", "Customisation"],
     dependencies: ["ProfileSectionsAPI"],
     settings,
+    managedStyle,
 
     renderProfileSection: {
         render: ConnectionsSection,
@@ -329,5 +341,10 @@ export default definePlugin({
 
     async start() {
         await loadConnections();
+    },
+
+    stop() {
+        _cache = [];
+        _cacheLoaded = false;
     },
 });

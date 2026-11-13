@@ -8,7 +8,7 @@ import * as DataStore from "@api/DataStore";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, GuildMemberStore, GuildStore, IconUtils, NavigationRouter, ReadStateStore, SelectedChannelStore, SelectedGuildStore, UserStore } from "@webpack/common";
+import { ChannelStore, GuildMemberStore, GuildStore, IconUtils, NavigationRouter, ReadStateStore, SelectedChannelStore, SelectedGuildStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
 interface ChannelSelectEvent {
     channelId: string | null;
@@ -33,6 +33,7 @@ interface MessageCreateEvent {
 }
 
 const MAX_RECENTS = 25;
+const SAVE_RECENTS_DEBOUNCE_MS = 500;
 const STARRED_DATA_KEY = "RecentChannelSwitcher_starredLocations";
 const RECENTS_DATA_KEY = "RecentChannelSwitcher_recentLocations";
 
@@ -77,13 +78,16 @@ let overlay: HTMLDivElement | null = null;
 let switcherCandidates: RecentLocation[] = [];
 let selectedIndex = 0;
 let cancelSwitch = false;
+let stopped = true;
+let saveRecentsTimer: ReturnType<typeof setTimeout> | null = null;
+const removeTimers = new Set<ReturnType<typeof setTimeout>>();
 
 function normalizeGuildId(guildId: string | null | undefined) {
     return guildId ?? "@me";
 }
 
 function rememberLocation(guildId: string | null | undefined, channelId: string | null | undefined) {
-    if (!channelId) return;
+    if (stopped || !channelId) return;
 
     const next = {
         guildId: normalizeGuildId(guildId),
@@ -110,9 +114,27 @@ function saveStarredLocations() {
     void DataStore.set(STARRED_DATA_KEY, starredLocations);
 }
 
-function saveRecents() {
+function flushSaveRecents() {
+    if (saveRecentsTimer === null) return;
+    clearTimeout(saveRecentsTimer);
+    saveRecentsTimer = null;
     if (!settings.store.persistRecents) return;
-    void DataStore.set(RECENTS_DATA_KEY, recents);
+    void DataStore.set(RECENTS_DATA_KEY, [...recents]);
+}
+
+function saveRecents() {
+    if (saveRecentsTimer !== null) {
+        clearTimeout(saveRecentsTimer);
+    }
+    if (!settings.store.persistRecents) {
+        saveRecentsTimer = null;
+        return;
+    }
+    saveRecentsTimer = setTimeout(() => {
+        saveRecentsTimer = null;
+        if (stopped || !settings.store.persistRecents) return;
+        void DataStore.set(RECENTS_DATA_KEY, [...recents]);
+    }, SAVE_RECENTS_DEBOUNCE_MS);
 }
 
 function toggleStarred(location: RecentLocation) {
@@ -210,24 +232,43 @@ function getMentionCount(location: RecentLocation) {
     return ReadStateStore.getMentionCount?.(location.channelId) ?? 0;
 }
 
-function messageMentionsCurrentUser(message: NonNullable<MessageCreateEvent["message"]>) {
+function messageMentionsCurrentUser(message: NonNullable<MessageCreateEvent["message"]>, channelId: string) {
     const currentUserId = UserStore.getCurrentUser()?.id;
     if (!currentUserId || message.author?.id === currentUserId) return false;
 
-    if (message.mentioned) return true;
-    if (message.mentions?.some(user => user.id === currentUserId)) return true;
-    if (message.mention_everyone) return true;
+    if (message.mentions?.length && message.mentions.some(user => user.id === currentUserId)) return true;
+    if (message.mentioned && !message.mention_everyone && !message.mention_roles?.length) return true;
+    if (!message.mention_everyone && !message.mention_roles?.length) return false;
 
-    const guildId = message.guild_id;
-    if (!guildId || !message.mention_roles?.length) return false;
+    const guildId = message.guild_id ?? (ChannelStore.getChannel(channelId) as any)?.guild_id ?? null;
+    if (!guildId) {
+        return Boolean(message.mention_everyone) && !UserGuildSettingsStore.isChannelMuted(null, channelId);
+    }
 
-    const roles = GuildMemberStore.getMember(guildId, currentUserId)?.roles ?? [];
-    return message.mention_roles.some(roleId => roles.includes(roleId));
+    const isMuted = UserGuildSettingsStore.isGuildOrCategoryOrChannelMuted?.(guildId, channelId) ?? (
+        UserGuildSettingsStore.isMuted(guildId) ||
+        UserGuildSettingsStore.isChannelMuted(guildId, channelId) ||
+        UserGuildSettingsStore.isCategoryMuted(guildId, channelId)
+    );
+    if (isMuted) return false;
+
+    if (message.mention_everyone && !UserGuildSettingsStore.isSuppressEveryoneEnabled(guildId)) {
+        return true;
+    }
+
+    if (message.mention_roles?.length && !UserGuildSettingsStore.isSuppressRolesEnabled(guildId)) {
+        const roles = GuildMemberStore.getMember(guildId, currentUserId)?.roles;
+        if (roles?.length && message.mention_roles.some(roleId => roles.includes(roleId))) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 function rememberMentionedChannel({ message }: MessageCreateEvent) {
-    if (!settings.store.addMentionedChannels || !message?.channel_id) return;
-    if (!messageMentionsCurrentUser(message)) return;
+    if (stopped || !settings.store.addMentionedChannels || !message?.channel_id) return;
+    if (!messageMentionsCurrentUser(message, message.channel_id)) return;
 
     const channel = ChannelStore.getChannel(message.channel_id) as any;
     rememberLocation(message.guild_id ?? channel?.guild_id ?? null, message.channel_id);
@@ -271,12 +312,15 @@ function animateRemoveLocation(card: HTMLDivElement, location: RecentLocation) {
     card.style.opacity = "0";
     card.style.transform = "translateX(14px) scale(.96)";
 
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+        removeTimers.delete(timer);
+        if (stopped) return;
         removeLocation(location);
         if (!overlay) return;
         if (!switcherCandidates.length) removeOverlay();
         else renderOverlay();
     }, 140);
+    removeTimers.add(timer);
 }
 
 const SCROLLBAR_STYLE_ID = "RecentChannelSwitcher_scrollbarStyle";
@@ -578,6 +622,10 @@ function onKeyUp(event: KeyboardEvent) {
     finishSwitcher();
 }
 
+function onWindowBlur() {
+    cancelSwitcher();
+}
+
 export default definePlugin({
     id: "RecentChannelSwitcher",
     name: "RecentChannelSwitcher",
@@ -587,9 +635,14 @@ export default definePlugin({
     settings,
 
     async start() {
-        starredLocations = await DataStore.get<RecentLocation[]>(STARRED_DATA_KEY) ?? [];
+        stopped = false;
+        const storedStarred = await DataStore.get<RecentLocation[]>(STARRED_DATA_KEY) ?? [];
+        if (stopped) return;
+        starredLocations = storedStarred;
+
         if (settings.store.persistRecents) {
             const stored = await DataStore.get<RecentLocation[]>(RECENTS_DATA_KEY) ?? [];
+            if (stopped) return;
             recents = stored.slice(0, settings.store.maxRecentChannels);
         } else {
             recents = [];
@@ -598,11 +651,19 @@ export default definePlugin({
         rememberLocation(SelectedGuildStore.getGuildId(), SelectedChannelStore.getChannelId());
         window.addEventListener("keydown", onKeyDown, true);
         window.addEventListener("keyup", onKeyUp, true);
+        window.addEventListener("blur", onWindowBlur);
     },
 
     stop() {
+        stopped = true;
+        for (const timer of removeTimers) {
+            clearTimeout(timer);
+        }
+        removeTimers.clear();
+        flushSaveRecents();
         window.removeEventListener("keydown", onKeyDown, true);
         window.removeEventListener("keyup", onKeyUp, true);
+        window.removeEventListener("blur", onWindowBlur);
         removeOverlay();
         document.getElementById(SCROLLBAR_STYLE_ID)?.remove();
         recents = [];

@@ -12,7 +12,14 @@ import { Constants, RestAPI, UserStore } from "@webpack/common";
 const LINK_REGEX = /https?:\/\/[^\s<>"{}|\\^`[\]]+/g;
 const CACHE_PREFIX = "deepsearch-cache-";
 const CACHE_MAX_AGE = 1000 * 60 * 10;
+const CACHE_MAX_ENTRIES = 30;
 const QUERY_KEY = "deepsearch-last-query";
+
+const searchCache = new Map<string, { results: SearchResult[]; timestamp: number; }>();
+
+export function clearSearchCache(): void {
+    searchCache.clear();
+}
 
 export interface FilterState {
     authorId: string | null;
@@ -171,25 +178,25 @@ function getCacheKey(targetId: string, content: string, filters: FilterState): s
     return CACHE_PREFIX + targetId + "-" + content.toLowerCase().trim() + "-" + filterStr;
 }
 
-async function getCachedResults(key: string): Promise<SearchResult[] | null> {
-    try {
-        const cached = await DataStore.get(key) as { results: SearchResult[]; timestamp: number; } | undefined;
-        if (!cached) return null;
-        if (Date.now() - cached.timestamp > CACHE_MAX_AGE) {
-            await DataStore.del(key);
-            return null;
-        }
-        return cached.results;
-    } catch {
+function getCachedResults(key: string): SearchResult[] | null {
+    const cached = searchCache.get(key);
+    if (!cached) return null;
+    if (Date.now() - cached.timestamp > CACHE_MAX_AGE) {
+        searchCache.delete(key);
         return null;
     }
+    searchCache.delete(key);
+    searchCache.set(key, cached);
+    return cached.results;
 }
 
-async function setCachedResults(key: string, results: SearchResult[]): Promise<void> {
-    try {
-        await DataStore.set(key, { results, timestamp: Date.now() });
-    } catch {
-        // ignore cache write errors
+function setCachedResults(key: string, results: SearchResult[]): void {
+    searchCache.delete(key);
+    searchCache.set(key, { results, timestamp: Date.now() });
+    while (searchCache.size > CACHE_MAX_ENTRIES) {
+        const oldest = searchCache.keys().next().value;
+        if (oldest === undefined) break;
+        searchCache.delete(oldest);
     }
 }
 
@@ -225,7 +232,7 @@ export async function deepSearch(
     if (signal?.aborted) return [];
     const targetId = target.guildId || target.channelId || "global";
     const cacheKey = getCacheKey(targetId, content, filters);
-    const cached = await getCachedResults(cacheKey);
+    const cached = getCachedResults(cacheKey);
     if (signal?.aborted) return [];
     if (cached) return cached;
 
@@ -240,8 +247,8 @@ export async function deepSearch(
     const results: SearchResult[] = [];
     const seen = new Set<string>();
     let offset = 0;
+    let retries = 0;
     const pageSize = 25;
-    const hasClientSideFilters = filters.hasAttachments || filters.hasEmbeds || filters.isPinned || filters.linkDomain || filters.linkContains || filters.excludeKeywords || filters.excludeDomains || filters.dateFrom || filters.dateTo;
 
     while (results.length < limit && offset < 5000) {
         if (signal?.aborted) break;
@@ -253,6 +260,7 @@ export async function deepSearch(
                 query,
                 retries: 2
             }) as { body?: { messages?: Message[][]; total_results?: number; }; };
+            retries = 0;
 
             const { body } = response;
             if (signal?.aborted) break;
@@ -295,18 +303,19 @@ export async function deepSearch(
             offset += pageSize;
         } catch (e: any) {
             if (signal?.aborted) break;
-            if (e?.status === 429) {
-                await sleep(1000);
+            if (e?.status === 429 && retries < 3) {
+                retries++;
+                const retryAfterSec = Number(e?.body?.retry_after);
+                const delayMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+                    ? Math.ceil(retryAfterSec * 1000)
+                    : 1000 * (2 ** (retries - 1));
+                await sleep(delayMs);
                 continue;
             }
             break;
         }
     }
 
-    if (hasClientSideFilters && results.length > 0) {
-        // already filtered in the loop
-    }
-
-    if (!signal?.aborted) await setCachedResults(cacheKey, results);
+    if (!signal?.aborted) setCachedResults(cacheKey, results);
     return results;
 }

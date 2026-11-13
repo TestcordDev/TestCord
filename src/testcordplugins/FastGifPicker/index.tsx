@@ -26,7 +26,6 @@ const LOAD_SLOT_TIMEOUT_MS = 12000;
 const RETRY_DELAY_MS = 650;
 const STATS_REFRESH_MS = 1000;
 const TRANSPARENT_IMAGE_SRC = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
-const RETRY_PARAM = "fast_gif_retry";
 const GIF_EXTENSION_RE = /\.gif(?:$|[?#])/i;
 
 type PreviewMode = "webp" | "static" | "hover" | "original";
@@ -80,6 +79,7 @@ interface LoadQueueEntry {
 
 const previewUrlCache = new Map<string, string>();
 const loadedPreviewUrls = new Set<string>();
+const failedPreviewUrls = new Set<string>();
 const previewLoadListeners = new Map<string, Set<() => void>>();
 const backgroundPreloadQueued = new Set<string>();
 const backgroundPreloadQueue: string[] = [];
@@ -123,8 +123,18 @@ let discordMediaHosts: Set<string> | undefined;
 function clearCaches() {
     previewUrlCache.clear();
     loadedPreviewUrls.clear();
+    failedPreviewUrls.clear();
     backgroundPreloadQueued.clear();
     backgroundPreloadQueue.length = 0;
+}
+
+function rememberFailedUrl(src: string) {
+    if (!src) return;
+    failedPreviewUrls.add(src);
+    if (failedPreviewUrls.size > PREVIEW_CACHE_LIMIT) {
+        const oldest = failedPreviewUrls.values().next().value;
+        if (oldest) failedPreviewUrls.delete(oldest);
+    }
 }
 
 function bumpStat(stat: keyof FastGifStats, by = 1) {
@@ -253,6 +263,11 @@ export default definePlugin({
         }
 
         loadQueue.length = 0;
+        for (const img of backgroundPreloadImages) {
+            img.onload = null;
+            img.onerror = null;
+            img.src = "";
+        }
         backgroundPreloadImages.clear();
     },
 
@@ -381,7 +396,8 @@ function OptimizedGifImage({ element }: { element: GifReactElement; }) {
     const props = element.props as GifImageProps;
     const { onError, onLoad, onMouseEnter, onMouseLeave, src } = props;
     const originalSrc = typeof src === "string" ? src : "";
-    const previewMode = getPreviewMode();
+    const { previewMode: configuredPreviewMode } = settings.use(["previewMode"]);
+    const previewMode = (configuredPreviewMode as PreviewMode | undefined) ?? "webp";
     const hoverMode = previewMode === "hover";
     const [canLoad, setCanLoad] = useState(false);
     const [attempt, setAttempt] = useState(0);
@@ -395,7 +411,7 @@ function OptimizedGifImage({ element }: { element: GifReactElement; }) {
         () => useOriginal ? originalSrc : getPreviewSrc(originalSrc, effectivePreviewMode),
         [originalSrc, useOriginal, effectivePreviewMode]
     );
-    const imageSrc = canLoad ? getRetrySrc(baseSrc, attempt) : TRANSPARENT_IMAGE_SRC;
+    const imageSrc = canLoad ? baseSrc : TRANSPARENT_IMAGE_SRC;
 
     useEffect(() => {
         recordSeenPreview(originalSrc);
@@ -405,6 +421,11 @@ function OptimizedGifImage({ element }: { element: GifReactElement; }) {
 
     useEffect(() => {
         setCanLoad(false);
+
+        if (failedPreviewUrls.has(baseSrc)) {
+            setCanLoad(true);
+            return () => releaseRef.current?.();
+        }
 
         if (settings.store.rememberLoadedPreviews && loadedPreviewUrls.has(baseSrc)) {
             bumpStat("cacheHits");
@@ -455,12 +476,14 @@ function OptimizedGifImage({ element }: { element: GifReactElement; }) {
                 return;
             }
 
-            if (attempt >= getRetryCount()) {
+            if (failedPreviewUrls.has(baseSrc) || attempt >= getRetryCount()) {
+                rememberFailedUrl(baseSrc);
                 onError?.(event);
                 return;
             }
 
             bumpStat("retryAttempts");
+            setCanLoad(false);
             retryTimerRef.current = setTimeout(() => {
                 setAttempt(value => value + 1);
             }, RETRY_DELAY_MS);
@@ -468,6 +491,7 @@ function OptimizedGifImage({ element }: { element: GifReactElement; }) {
         onLoad: (event: SyntheticEvent<HTMLElement>) => {
             if (imageSrc === TRANSPARENT_IMAGE_SRC) return;
 
+            failedPreviewUrls.delete(baseSrc);
             bumpStat("loadedPreviews");
             rememberLoadedUrl(baseSrc);
             releaseLoadSlot(releaseRef);
@@ -721,18 +745,6 @@ function makePreviewSrc(src: string, mode: PreviewMode) {
     }
 }
 
-function getRetrySrc(src: string, attempt: number) {
-    if (!attempt) return src;
-
-    try {
-        const url = new URL(src);
-        url.searchParams.set(RETRY_PARAM, attempt.toString());
-        return url.toString();
-    } catch {
-        return `${src}${src.includes("?") ? "&" : "?"}${RETRY_PARAM}=${attempt}`;
-    }
-}
-
 function shouldOptimizeSrc(src: string) {
     if (src.startsWith("data:") || src.startsWith("blob:")) return false;
 
@@ -755,7 +767,7 @@ function isDiscordMediaHost(hostname: string) {
 function getDiscordMediaHosts() {
     if (discordMediaHosts) return discordMediaHosts;
 
-    const { CDN_HOST, IMAGE_PROXY_ENDPOINTS, MEDIA_PROXY_ENDPOINT } = window.GLOBAL_ENV;
+    const { CDN_HOST, IMAGE_PROXY_ENDPOINTS, MEDIA_PROXY_ENDPOINT } = window.GLOBAL_ENV ?? {};
 
     discordMediaHosts = new Set();
     addEndpointHost(discordMediaHosts, CDN_HOST);

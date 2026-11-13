@@ -4,14 +4,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { TestcordDevs } from "@utils/constants";
 import { classes } from "@utils/misc";
 import definePlugin from "@utils/types";
 import { React, Tooltip, useMemo } from "@webpack/common";
 
-import { useKatex } from "./katexLoader";
+import { removeKatexStyle, useKatex } from "./katexLoader";
+import managedStyle from "./style.css?managed";
 
 export default definePlugin({
     id: "TeX",
@@ -19,6 +18,7 @@ export default definePlugin({
     description: "Typesets math in messages, written as `$x$` or `$$x$$`.",
     tags: ["Chat", "Utility"],
     authors: [TestcordDevs.x2b],
+    managedStyle,
 
     patches: [
         {
@@ -29,6 +29,10 @@ export default definePlugin({
             },
         },
     ],
+
+    stop() {
+        removeKatexStyle();
+    },
 
     render({ content }) {
         const displayMatch = /^\$\$(.*)\$\$$/.exec(content);
@@ -64,12 +68,12 @@ function Latex({ katex, formula, displayMode, delim }) {
 }
 
 function LatexError({ formula, delim, error }) {
-    const { rawMessage, position, length } = error;
+    const { rawMessage, message, position = 0, length = formula.length } = error;
     const pre = formula.slice(0, position);
     const mid = formula.slice(position, position + length);
     const suf = formula.slice(position + length);
     return (
-        <Tooltip text={rawMessage}>
+        <Tooltip text={rawMessage ?? message}>
             {({ onMouseLeave, onMouseEnter }) => (
                 <LatexPlaceholder
                     onMouseLeave={onMouseLeave}

@@ -16,8 +16,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import "./styles.css";
-
 import { HeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings, migratePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
@@ -25,6 +23,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { Popout, useRef, useState } from "@webpack/common";
 
 import { ToolboxMenu } from "./menu";
+import managedStyle from "./styles.css?managed";
 
 export const settings = definePluginSettings({
     showPluginMenu: {
@@ -85,6 +84,7 @@ export default definePlugin({
     authors: [Devs.Ven, Devs.AutumnVN],
     dependencies: ["HeaderBarAPI"],
     settings,
+    managedStyle,
     headerBarButton: {
         icon: Icon,
         render: VencordPopoutButton,

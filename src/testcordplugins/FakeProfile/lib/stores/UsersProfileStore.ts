@@ -16,6 +16,7 @@ import { FETCH_COOLDOWN } from "../constants";
 
 const USERS_CACHE_MAX = 1000;
 const FETCH_QUEUE_MAX = 250;
+let badgeGeneration = 0;
 
 interface UserData {
     profileEffectId?: string;
@@ -44,6 +45,7 @@ interface UsersDecorationsState {
     fetchProfileEffects: () => Promise<void>;
     fetchDecorations: () => Promise<void>;
     fetchBadges: () => Promise<void>;
+    clearBadges: () => void;
 }
 
 function pruneUsers(users: Map<string, UserData | null>) {
@@ -71,6 +73,7 @@ export const useUsersProfileStore = proxyLazy(() => zustandCreate((set: any, get
     addedBadges: [],
     decorationsFetched: false,
     fetchBadges: debounce(async () => {
+        const generation = ++badgeGeneration;
         if (!settings.store.enableCustomBadges) return;
 
         const { addedBadges } = get();
@@ -79,6 +82,7 @@ export const useUsersProfileStore = proxyLazy(() => zustandCreate((set: any, get
 
         try {
             const fetchedBadges = await getBadges();
+            if (generation !== badgeGeneration || !settings.store.enableCustomBadges) return;
             if (!fetchedBadges || typeof fetchedBadges !== "object" || Array.isArray(fetchedBadges)) return;
 
             const newBadges = new Map(
@@ -117,6 +121,15 @@ export const useUsersProfileStore = proxyLazy(() => zustandCreate((set: any, get
             console.error("[FakeProfile] Failed to fetch badges:", e);
         }
     }),
+    clearBadges() {
+        badgeGeneration++;
+        const { addedBadges } = get();
+        addedBadges.forEach((badge: any) => removeProfileBadge(badge));
+        set({
+            badges: new Map(),
+            addedBadges: [],
+        });
+    },
     fetchProfileEffects: debounce(async () => {
         try {
             const fetchedProfileEffects = await getEffects();

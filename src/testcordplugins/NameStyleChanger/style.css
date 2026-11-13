@@ -61,8 +61,8 @@
  * and the line survives; the anchor itself has to be neutralised. The
  * duplicated attribute plus the :hover variant outrank Discord's own rule.
  */
-a:has([data-ns-paint][data-ns-paint]),
-a:has([data-ns-paint][data-ns-paint]):hover {
+a[data-ns-paint-link][data-ns-paint-link],
+a[data-ns-paint-link][data-ns-paint-link]:hover {
     text-decoration: none !important;
 }
 

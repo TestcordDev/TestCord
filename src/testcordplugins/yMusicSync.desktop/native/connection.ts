@@ -15,7 +15,7 @@ import {
     REDIRECTOR_TIMEOUT_MS,
     REDIRECTOR_URL
 } from "./constants";
-import { deviceInfo, isSelfDevice, newVersion } from "./device";
+import { deviceInfo, ensureDeviceId, isSelfDevice, newVersion } from "./device";
 import { emitSnapshot, emitStatus, enqueue } from "./events";
 import { mapStateToSnapshot } from "./mapping";
 import { errorMessage, log, queueConnectionOperation, state } from "./state";
@@ -259,6 +259,9 @@ export async function openConnection(): Promise<void> {
     emitStatus("connecting");
 
     try {
+        await ensureDeviceId();
+        if (generation !== state.connectionGeneration) return;
+
         const redirect = await resolveHub();
         if (generation !== state.connectionGeneration) return;
 

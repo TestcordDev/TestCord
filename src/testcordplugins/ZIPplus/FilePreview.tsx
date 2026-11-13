@@ -122,8 +122,9 @@ function TextFileModal({ name, blob, buffer, transitionState, onClose }: TextFil
     };
 
     return (
-        <Modal transitionState={transitionState} onClose={onClose} size="lg" title={name}>
-            <ModalContent style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "12px" }}>
+        <div className="zp-code-modal">
+            <Modal transitionState={transitionState} onClose={onClose} size="lg" title={name}>
+                <ModalContent style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "12px" }}>
                 <div style={{
                     display: "flex",
                     justifyContent: "flex-end",
@@ -193,8 +194,9 @@ function TextFileModal({ name, blob, buffer, transitionState, onClose }: TextFil
                         Cannot preview this binary file
                     </div>
                 )}
-            </ModalContent>
-        </Modal>
+                </ModalContent>
+            </Modal>
+        </div>
     );
 }
 

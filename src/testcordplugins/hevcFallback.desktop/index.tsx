@@ -17,6 +17,32 @@ const STUCK_CHECK_DELAY_MS = 2500;
 
 const handled = new WeakSet<HTMLVideoElement>();
 const blobUrls = new Set<string>();
+const videoBlobMap = new Map<HTMLVideoElement, string>();
+const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+let unmountObserver: MutationObserver | null = null;
+let pluginActive = false;
+
+function revokeVideoBlob(video: HTMLVideoElement, url?: string) {
+    const targetUrl = url ?? videoBlobMap.get(video);
+    if (!targetUrl) return;
+    if (videoBlobMap.get(video) === targetUrl) videoBlobMap.delete(video);
+    if (blobUrls.delete(targetUrl)) {
+        URL.revokeObjectURL(targetUrl);
+    }
+}
+
+function ensureUnmountObserver() {
+    if (unmountObserver || !document.body) return;
+    unmountObserver = new MutationObserver(() => {
+        if (!videoBlobMap.size) return;
+        for (const [video, url] of videoBlobMap) {
+            if (!video.isConnected || video.src !== url) {
+                revokeVideoBlob(video, url);
+            }
+        }
+    });
+    unmountObserver.observe(document.body, { attributes: true, attributeFilter: ["src"], childList: true, subtree: true });
+}
 
 async function convert(video: HTMLVideoElement) {
     const src = video.currentSrc || video.src;
@@ -34,16 +60,20 @@ async function convert(video: HTMLVideoElement) {
     }
 
     const result = await Native.makePlayable(src, buffer);
-    if (result.status === "supported") return;
+    if (!pluginActive || result.status === "supported") return;
 
     if (result.status !== "transcoded") {
-        logger.warn(`Cannot convert video (${result.status}); opening externally`);
-        VencordNative.native.openExternal(src);
+        logger.warn(`Cannot convert video (${result.status})`);
         return;
     }
 
+    if (!video.isConnected) return;
+
+    revokeVideoBlob(video);
     const blobUrl = URL.createObjectURL(new Blob([result.data], { type: "video/mp4" }));
     blobUrls.add(blobUrl);
+    videoBlobMap.set(video, blobUrl);
+    ensureUnmountObserver();
 
     const time = video.currentTime;
     const wasPlaying = !video.paused;
@@ -61,8 +91,9 @@ function onPlay(event: Event) {
     const video = event.target;
     if (!(video instanceof HTMLVideoElement) || handled.has(video)) return;
 
-    setTimeout(() => {
-        if (handled.has(video) || video.paused || video.ended || video.readyState < 3) return;
+    const timer = setTimeout(() => {
+        pendingTimers.delete(timer);
+        if (!pluginActive || handled.has(video) || !video.isConnected || video.paused || video.ended || video.readyState < 3) return;
 
         const frames = video.getVideoPlaybackQuality?.().totalVideoFrames;
         if (typeof frames === "number") {
@@ -74,6 +105,7 @@ function onPlay(event: Event) {
         handled.add(video);
         void convert(video);
     }, STUCK_CHECK_DELAY_MS);
+    pendingTimers.add(timer);
 }
 
 export default definePlugin({
@@ -83,10 +115,17 @@ export default definePlugin({
     tags: ["Media", "Utility"],
     authors: [TestcordDevs.x2b],
     start() {
+        pluginActive = true;
         document.addEventListener("play", onPlay, true);
     },
     stop() {
+        pluginActive = false;
         document.removeEventListener("play", onPlay, true);
+        for (const timer of pendingTimers) clearTimeout(timer);
+        pendingTimers.clear();
+        unmountObserver?.disconnect();
+        unmountObserver = null;
+        videoBlobMap.clear();
         for (const url of blobUrls) URL.revokeObjectURL(url);
         blobUrls.clear();
         void Native.clearCache();

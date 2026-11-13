@@ -179,15 +179,17 @@ export default definePlugin({
 
     flux: {
         async STREAM_CREATE({ streamKey }: StreamCreateEvent) {
+            const myId = UserStore.getCurrentUser()?.id;
             const parsed = parseStreamKey(streamKey);
-            if (!parsed || parsed.userId !== UserStore.getCurrentUser().id) return;
+            if (!myId || !parsed || parsed.userId !== myId) return;
 
             const image = await getSavedPreview();
             if (image) startSendingPreview(image);
         },
         STREAM_DELETE({ streamKey }: StreamDeleteEvent) {
+            const myId = UserStore.getCurrentUser()?.id;
             const parsed = parseStreamKey(streamKey);
-            if (!parsed || parsed.userId !== UserStore.getCurrentUser().id) return;
+            if (!myId || !parsed || parsed.userId !== myId) return;
 
             stopSendingPreview();
         }

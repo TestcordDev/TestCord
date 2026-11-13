@@ -14,12 +14,15 @@ import definePlugin, { OptionType } from "@utils/types";
 import { User } from "@vencord/discord-types";
 import { SnowflakeUtils, Tooltip, UserStore } from "@webpack/common";
 
-const checkUser = (user: User, indType: string) => {
+type IndicatorType = "badges" | "decorators" | "decorations";
+
+const checkUser = (user: User | undefined, indType: IndicatorType) => {
     if (!user || user.bot) return null;
-    if (!settings.store[indType]) return null;
+    const { plain } = settings;
+    if (!plain[indType]) return null;
 
     const diff = Math.floor((Date.now() - SnowflakeUtils.extractTimestamp(user.id)) / 86400000);
-    if (settings.store.days <= diff) return null;
+    if (plain.days <= diff) return null;
 
     const tooltip = `Account created ${diff} days ago`;
     return <Tooltip text={tooltip}>
@@ -64,6 +67,7 @@ export default definePlugin({
     name: "NewUserIndicator",
     description: "Adds a indicator if users account is created recently",
     tags: ["Friends", "Utility"],
+    dependencies: ["BadgeAPI", "MemberListDecoratorsAPI", "MessageDecorationsAPI"],
     authors: [TestcordDevs.x2b],
     patches: [],
     settings,
@@ -71,7 +75,7 @@ export default definePlugin({
         addProfileBadge(badge);
         addMessageDecoration("newuser-indicator", props =>
             <ErrorBoundary noop>
-                {checkUser(props.message.author, "decorations")}
+                {checkUser(props.message?.author, "decorations")}
             </ErrorBoundary>
         );
         addMemberListDecorator("newuser-indicator", props =>

@@ -5,7 +5,6 @@
  */
 
 import { showNotification } from "@api/Notifications";
-import { RuntimeInterposition, RuntimeInterpositionPriority } from "@api/RuntimeInterposition";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { identity } from "@utils/misc";
@@ -20,6 +19,7 @@ import {
 } from "@webpack/common";
 
 const configModule = findByPropsLazy("getOutputVolume");
+const AudioDeviceModule = findByPropsLazy("getInputDevices", "getOutputDevices");
 
 const settings = definePluginSettings({
     // Audio mixer settings
@@ -124,6 +124,26 @@ function clearVirtualAudioElement() {
     virtualAudioElement = null;
 }
 
+function closeAudioContextSafe(ctx: AudioContext | null) {
+    if (!ctx) return;
+    if (ctx.state !== "closed") {
+        ctx.close().catch(() => {});
+    }
+}
+
+function handleSetInputDevice(action: { id?: string; }) {
+    if (action?.id === "virtual-audio-center") {
+        console.log("AudioCenter: Virtual device selected");
+        if (
+            !mixerState.isActive &&
+            selectedPrimaryDevice &&
+            selectedSecondaryDevice
+        ) {
+            void startAudioMixing();
+        }
+    }
+}
+
 // Function to inject virtual device into Discord
 function injectVirtualDevice() {
     try {
@@ -155,8 +175,6 @@ function injectVirtualDevice() {
                     "virtual-audio-center": virtualDevice,
                 };
 
-                console.log("AudioCenter: Virtual device added to Discord list");
-
                 return devicesWithVirtual;
             };
 
@@ -169,32 +187,11 @@ function injectVirtualDevice() {
             );
         }
 
-        // Intercept Discord dispatcher to handle virtual device selection
-        _patchRestores.push(RuntimeInterposition.register({
-            owner: "AudioCenter",
-            hook: "fluxDispatch",
-            priority: RuntimeInterpositionPriority.BEHAVIOR,
-            wrap: next => async action => {
-                // If it's a virtual input device selection
-                if (
-                    action.type === "AUDIO_SET_INPUT_DEVICE" &&
-                    action.id === "virtual-audio-center"
-                ) {
-                    console.log("AudioCenter: Virtual device selected");
-
-                    // Start mixing if not already active
-                    if (
-                        !mixerState.isActive &&
-                        selectedPrimaryDevice &&
-                        selectedSecondaryDevice
-                    ) {
-                        startAudioMixing();
-                    }
-                }
-
-                return next.call(FluxDispatcher, action);
-            }
-        }));
+        // Subscribe to AUDIO_SET_INPUT_DEVICE to handle virtual device selection
+        FluxDispatcher.subscribe("AUDIO_SET_INPUT_DEVICE", handleSetInputDevice);
+        _patchRestores.push(() => {
+            FluxDispatcher.unsubscribe("AUDIO_SET_INPUT_DEVICE", handleSetInputDevice);
+        });
 
         // Add necessary patches
         patchDiscordComponents();
@@ -214,14 +211,6 @@ function patchDiscordComponents() {
     try {
         console.log("AudioCenter: Patching Discord components...");
 
-        // Use a more direct approach by intercepting Discord modules
-        const { findByPropsLazy } = Vencord.Webpack;
-
-        // Find the module that contains device management functions
-        const AudioDeviceModule = findByPropsLazy(
-            "getInputDevices",
-            "getOutputDevices"
-        );
         if (AudioDeviceModule) {
             // Intercept getInputDevices if not already done
             if (
@@ -464,9 +453,15 @@ async function createAudioMixer(
     primaryDeviceId: string,
     secondaryDeviceId: string
 ) {
+    let primaryStream: MediaStream | null = null;
+    let secondaryStream: MediaStream | null = null;
+
     try {
         console.log("AudioCenter: Starting mixer creation...");
 
+        if (virtualOutputDevice.audioContext) {
+            stopVirtualOutputDevice();
+        }
         await createVirtualInputDevice();
 
         if (!virtualOutputDevice.isActive || !virtualOutputDevice.audioContext) {
@@ -484,7 +479,7 @@ async function createAudioMixer(
         console.log("AudioCenter: Gain nodes created");
 
         console.log("AudioCenter: Requesting access to audio devices...");
-        const primaryStream = await navigator.mediaDevices.getUserMedia({
+        primaryStream = await navigator.mediaDevices.getUserMedia({
             audio: {
                 deviceId: primaryDeviceId,
                 echoCancellation: false,
@@ -494,7 +489,7 @@ async function createAudioMixer(
         });
         console.log("AudioCenter: Primary stream obtained:", primaryStream);
 
-        const secondaryStream = await navigator.mediaDevices.getUserMedia({
+        secondaryStream = await navigator.mediaDevices.getUserMedia({
             audio: {
                 deviceId: secondaryDeviceId,
                 echoCancellation: false,
@@ -539,6 +534,9 @@ async function createAudioMixer(
             mixedStream: virtualOutputDevice.destination!.stream,
         };
     } catch (error) {
+        primaryStream?.getTracks().forEach(track => track.stop());
+        secondaryStream?.getTracks().forEach(track => track.stop());
+        stopVirtualOutputDevice();
         console.error("AudioCenter: Error creating mixer:", error);
         throw error;
     }
@@ -602,9 +600,9 @@ async function startAudioMixing() {
 }
 
 // Function to stop mixing
-function stopAudioMixing() {
+function stopAudioMixing(silent = false) {
     if (!mixerState.isActive) {
-        if (settings.store.showNotifications) {
+        if (!silent && settings.store.showNotifications) {
             showNotification({
                 title: "AudioCenter",
                 body: "Audio mixing is not active",
@@ -621,12 +619,7 @@ function stopAudioMixing() {
             mixerState.secondaryStream.getTracks().forEach(track => track.stop());
         }
 
-        if (mixerState.audioContext) {
-            mixerState.audioContext.close();
-        }
-
-        stopVirtualOutputDevice();
-
+        const mixerCtx = mixerState.audioContext;
         mixerState = {
             isActive: false,
             audioContext: null,
@@ -638,7 +631,13 @@ function stopAudioMixing() {
             mixedStream: null,
         };
 
-        if (settings.store.showNotifications) {
+        if (mixerCtx && mixerCtx !== virtualOutputDevice.audioContext) {
+            closeAudioContextSafe(mixerCtx);
+        }
+
+        stopVirtualOutputDevice();
+
+        if (!silent && settings.store.showNotifications) {
             showNotification({
                 title: "AudioCenter",
                 body: "Audio mixing stopped",
@@ -653,9 +652,7 @@ function stopAudioMixing() {
 function stopVirtualOutputDevice() {
     try {
         clearVirtualAudioElement();
-        if (virtualOutputDevice.audioContext) {
-            virtualOutputDevice.audioContext.close();
-        }
+        const virtualCtx = virtualOutputDevice.audioContext;
 
         virtualOutputDevice = {
             id: "audioCenter-virtual-output",
@@ -665,6 +662,8 @@ function stopVirtualOutputDevice() {
             destination: null,
             gainNode: null,
         };
+
+        closeAudioContextSafe(virtualCtx);
 
         console.log("AudioCenter: Virtual device stopped");
     } catch (error) {
@@ -787,7 +786,7 @@ async function runFullDiagnostic() {
             console.log("- Gain node created successfully");
             console.log("- Gain value:", testGain.gain.value);
 
-            testContext.close();
+            closeAudioContextSafe(testContext);
             console.log("- Test context closed");
         } catch (error) {
             console.error("- Error testing audio context:", error);
@@ -990,48 +989,17 @@ function StatusDisplay() {
     );
 }
 
-export default definePlugin({
-    id: "AudioCenter",
-    name: "AudioCenter",
-    description:
-        "Complete audio center: mixing, virtual device, limiting and diagnostics",
-    tags: ["Voice", "Utility"],
-    authors: [TestcordDevs.x2b],
-    settings,
+function AudioCenterAboutPanel() {
+    const [isMixing, setIsMixing] = React.useState(mixerState.isActive);
 
-    settingsAboutComponent: () => (
-        <div>
-            <h3>AudioCenter</h3>
-            <p>
-                Complete audio center that combines all audio features into one plugin.
-            </p>
-            <p>
-                <strong>Features:</strong>
-            </p>
-            <ul>
-                <li>
-                    🎵 <strong>Audio Mixer</strong> : Mixes two audio sources in real time
-                </li>
-                <li>
-                    🔊 <strong>Virtual Device</strong> : Creates a virtual output device
-                </li>
-                <li>
-                    🔍 <strong>Diagnostics</strong> : Built-in diagnostic tool
-                </li>
-            </ul>
-            <p>
-                <strong>Advantages:</strong>
-            </p>
-            <ul>
-                <li>Everything centralized in one plugin</li>
-                <li>Unified and intuitive interface</li>
-                <li>Detailed logs for debugging</li>
-                <li>Compatible with all audio devices</li>
-            </ul>
-        </div>
-    ),
+    React.useEffect(() => {
+        const interval = setInterval(() => {
+            setIsMixing(mixerState.isActive);
+        }, 500);
+        return () => clearInterval(interval);
+    }, []);
 
-    settingsPanel: () => (
+    return (
         <div style={{ padding: "20px" }}>
             <h2 style={{ marginBottom: "20px" }}>AudioCenter</h2>
             <p style={{ marginBottom: "20px", color: "#b9bbbe" }}>
@@ -1046,30 +1014,36 @@ export default definePlugin({
                 <Forms.FormTitle>Mixer Controls</Forms.FormTitle>
                 <div style={{ display: "flex", gap: "10px", marginTop: "10px" }}>
                     <Button
-                        onClick={startAudioMixing}
-                        disabled={mixerState.isActive}
+                        onClick={async () => {
+                            await startAudioMixing();
+                            setIsMixing(mixerState.isActive);
+                        }}
+                        disabled={isMixing}
                         style={{
                             padding: "8px 16px",
-                            backgroundColor: mixerState.isActive ? "#ccc" : "#5865f2",
+                            backgroundColor: isMixing ? "#ccc" : "#5865f2",
                             color: "white",
                             border: "none",
                             borderRadius: "4px",
-                            cursor: mixerState.isActive ? "not-allowed" : "pointer",
+                            cursor: isMixing ? "not-allowed" : "pointer",
                         }}
                     >
                         Start Mixing
                     </Button>
 
                     <Button
-                        onClick={stopAudioMixing}
-                        disabled={!mixerState.isActive}
+                        onClick={() => {
+                            stopAudioMixing();
+                            setIsMixing(mixerState.isActive);
+                        }}
+                        disabled={!isMixing}
                         style={{
                             padding: "8px 16px",
-                            backgroundColor: !mixerState.isActive ? "#ccc" : "#ed4245",
+                            backgroundColor: !isMixing ? "#ccc" : "#ed4245",
                             color: "white",
                             border: "none",
                             borderRadius: "4px",
-                            cursor: !mixerState.isActive ? "not-allowed" : "pointer",
+                            cursor: !isMixing ? "not-allowed" : "pointer",
                         }}
                     >
                         Stop Mixing
@@ -1118,7 +1092,19 @@ export default definePlugin({
                 </ol>
             </div>
         </div>
-    ),
+    );
+}
+
+export default definePlugin({
+    id: "AudioCenter",
+    name: "AudioCenter",
+    description:
+        "Complete audio center: mixing, virtual device, limiting and diagnostics",
+    tags: ["Voice", "Utility"],
+    authors: [TestcordDevs.x2b],
+    settings,
+
+    settingsAboutComponent: AudioCenterAboutPanel,
 
     start() {
         console.log("AudioCenter: Plugin started");
@@ -1181,7 +1167,7 @@ export default definePlugin({
     },
 
     stop() {
-        stopAudioMixing();
+        stopAudioMixing(true);
         stopVirtualOutputDevice();
         while (_patchRestores.length) {
             const restore = _patchRestores.pop();

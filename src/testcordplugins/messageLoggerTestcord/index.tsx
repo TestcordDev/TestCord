@@ -25,6 +25,7 @@ import {
     channelAllEdited,
     channelSnapshotVersions,
     clearAllLogs,
+    clearChannelMirrors,
     clearTempClearedEdits,
     flushQueuedLogs,
     forgetChannelSnapshots,
@@ -46,6 +47,8 @@ import {
     reconcileDeletedInWindow,
     rememberLiveMessages,
     runMaintenanceNow,
+    setChannelDeletedMirror,
+    setChannelEditedMirror,
     shouldIgnore,
     snapshotVersion,
     startEngine,
@@ -116,6 +119,7 @@ let renderApi: typeof import("./render");
 const mergedMessageCache = mergedMessageCacheRef;
 const mergedEditTimestamps = mergedEditTimestampsRef;
 let oldGetMessage: typeof MessageStore.getMessage | null = null;
+let oldFocusMessage: ((...args: any[]) => any) | null = null;
 
 function OpenLogsButton() {
     const { showLogsButton } = settings.use(HEADER_SETTINGS);
@@ -154,8 +158,8 @@ async function processMessageFetch(response: FetchMessagesResponse) {
                 if (!isCurrentSnapshot(channelId, version)) return;
                 records = loadedRecords;
                 history = loadedHistory;
-                channelAllDeleted.set(channelId, records);
-                channelAllEdited.set(channelId, history);
+                setChannelDeletedMirror(channelId, records);
+                setChannelEditedMirror(channelId, history);
             }
             const visible = visibleDeletedRecords(channelId);
             if (visible.length) {
@@ -177,7 +181,7 @@ async function processMessageFetch(response: FetchMessagesResponse) {
         if (!allDeleted) {
             allDeleted = await getChannelLogsAfter(channelId, new Date(0).toISOString());
             if (!isCurrentSnapshot(channelId, version)) return;
-            channelAllDeleted.set(channelId, allDeleted);
+            setChannelDeletedMirror(channelId, allDeleted);
         }
         const newestMessage = response.body[0];
         const newestTs = typeof newestMessage.timestamp === "string" ? newestMessage.timestamp : new Date(String(newestMessage.timestamp)).toISOString();
@@ -199,9 +203,10 @@ async function processMessageFetch(response: FetchMessagesResponse) {
             restoreLoggedAttachments(combined);
             response.body.extra = combined.map(record => record.message).filter(isValidMessage);
         }
-        const history = channelAllEdited.get(channelId) ?? await getAllHistoryForChannel(channelId);
+        const existingHistory = channelAllEdited.get(channelId);
+        const history = existingHistory ?? await getAllHistoryForChannel(channelId);
         if (!isCurrentSnapshot(channelId, version)) return;
-        channelAllEdited.set(channelId, history);
+        if (!existingHistory) setChannelEditedMirror(channelId, history);
         cacheHistoryRecords(channelId, history);
 
         // A MESSAGE_DELETE only reaches us for channels this client is subscribed to, so a
@@ -543,8 +548,8 @@ async function hydrateChannel(channelId: string) {
     ]);
     if (!isCurrentSnapshot(channelId, version)) return;
 
-    channelAllDeleted.set(channelId, deleted);
-    channelAllEdited.set(channelId, history);
+    setChannelDeletedMirror(channelId, deleted);
+    setChannelEditedMirror(channelId, history);
     const visible = visibleDeletedRecords(channelId);
     try { cacheChannelMessages(visible); } catch { }
     restoreLoggedAttachments(visible);
@@ -563,7 +568,7 @@ async function loadMoreDeletedLogs() {
         try {
             all = await getChannelLogsAfter(channelId, new Date(0).toISOString());
         } catch { all = []; }
-        channelAllDeleted.set(channelId, all);
+        setChannelDeletedMirror(channelId, all);
     }
     if (!all.length) {
         showToast("No deleted logs in this channel.", Toasts.Type.MESSAGE);
@@ -792,12 +797,26 @@ function snapshotForDelete(channelId: string | undefined, messageId: string | un
             const live: any = MessageStore.getMessage(channelId, messageId);
             if (live) {
                 try { rememberLiveMessages([live]); } catch { }
-                snap = getCachedLoggedMessage(messageId) ?? live;
+                snap = getCachedLoggedMessage(messageId);
             }
         }
         return snap;
     } catch {
         return undefined;
+    }
+}
+
+function shouldSkipFocusMessage(opts: any): boolean {
+    if (!opts || typeof opts !== "object") return false;
+    const messageId: string | undefined = opts.messageId ?? opts.id ?? opts.message?.id;
+    if (!messageId) return false;
+    if (opts.message?.deleted || getCachedLoggedMessage(messageId)?.deleted) return true;
+    const channelId: string | undefined = opts.channelId ?? opts.channel_id ?? opts.message?.channel_id;
+    if (!channelId) return false;
+    try {
+        return Boolean((MessageStore.getMessage(channelId, messageId) as any)?.deleted);
+    } catch {
+        return false;
     }
 }
 
@@ -1052,16 +1071,18 @@ export default definePlugin({
         },
         // dont fetch messages for deleted logged messages when jumping
         {
-            find: "Using PollReferenceMessageContext without",
+            find: "MessageActionCreators",
+            noWarn: true,
             replacement: {
-                match: /(?:\i\.)?\i\.(?:default\.)?focusMessage\(/,
-                replace: "!(arguments[0]?.message?.deleted || arguments[0]?.message?.editHistory?.length > 0) && $&"
+                match: /focusMessage\((\i)\)\{/,
+                replace: "$&if($self.shouldSkipFocusMessage($1))return;",
+                noWarn: true
             }
         },
         // fix saved videos failing to play back from blob: urls (readyState stuck LOADING)
         {
             find: ".handleImageLoad)",
-            predicate: () => !isPluginEnabled("MessageLogger"),
+            predicate: () => !isPluginEnabled("MessageLoggerEnhanced"),
             replacement: {
                 match: /(componentDidMount\(\)\{)(let\{readyState:\i\}=this\.state;if\(\i===)([\w.$]+)\.LOADING/,
                 replace: "$1if(this.props?.src?.startsWith('blob:') && this.props?.item?.type === 'VIDEO')return this.setState({readyState: $3.READY});$2$3.LOADING"
@@ -1086,6 +1107,7 @@ export default definePlugin({
     mergeLoadedMessages,
     maybeStripAntilogNonce,
     preserveRemovedMedia,
+    shouldSkipFocusMessage,
 
     flux: {
         MESSAGE_CREATE: onFluxMessageCreate as (payload: MessageCreatePayload) => void,
@@ -1267,6 +1289,21 @@ export default definePlugin({
         addChannelToolbarButton("testcord-ml-load-more", () => <LoadMoreButton />, 6);
         addChannelToolbarButton("testcord-ml-reload", () => <ReloadLogsButton />, 5);
 
+        try {
+            const actions = MessageActions as any;
+            if (typeof actions?.focusMessage === "function") {
+                const desc = Object.getOwnPropertyDescriptor(actions, "focusMessage");
+                if (!desc || desc.writable || typeof desc.set === "function") {
+                    const orig = actions.focusMessage;
+                    oldFocusMessage = orig;
+                    actions.focusMessage = function (this: unknown, opts: any, ...rest: any[]) {
+                        if (shouldSkipFocusMessage(opts)) return;
+                        return orig.call(this, opts, ...rest);
+                    };
+                }
+            }
+        } catch { }
+
         oldGetMessage = MessageStore.getMessage;
         MessageStore.getMessage = (channelId: string, messageId: string) => {
             // Respect temporary per-session hide of edit history (context menu → Delete History Temporary)
@@ -1424,14 +1461,19 @@ export default definePlugin({
         removeChannelToolbarButton("testcord-ml-load-more");
         removeChannelToolbarButton("testcord-ml-reload");
         stopEngine();
+        if (oldFocusMessage) {
+            try {
+                (MessageActions as any).focusMessage = oldFocusMessage;
+            } catch { }
+            oldFocusMessage = null;
+        }
         if (oldGetMessage) {
             MessageStore.getMessage = oldGetMessage;
             oldGetMessage = null;
         }
         mergedMessageCache.clear();
         mergedEditTimestamps.clear();
-        channelAllDeleted.clear();
-        channelAllEdited.clear();
+        clearChannelMirrors();
         channelSnapshotVersions.clear();
         channelFetchInFlight.clear();
         channelReloadInFlight.clear();

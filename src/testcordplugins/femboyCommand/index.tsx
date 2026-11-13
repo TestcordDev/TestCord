@@ -10,71 +10,75 @@ import definePlugin from "@utils/types";
 import { MessageActions } from "@webpack/common";
 
 const CORS_PROXY = "https://cors.keiran0.workers.dev?url=";
+const DISCORD_EPOCH = 1420070400000n;
 
 interface ApiSource {
     name: string;
-    endpoint: string;
-    parse: (data: any) => string | null;
+    endpoint: (nsfw: boolean) => string;
+    parse: (data: any, nsfw: boolean) => string | null;
+}
+
+function pickPost(data: any, nsfw: boolean): any {
+    if (!Array.isArray(data) || data.length === 0) return null;
+    const pool = nsfw
+        ? data
+        : data.filter(p => p?.rating === "s" || p.rating === "safe" || p.rating === "g" || p.rating === "general");
+    if (pool.length === 0) return null;
+    return pool[Math.floor(Math.random() * pool.length)];
 }
 
 const API_LIST: ApiSource[] = [
     {
         name: "Danbooru",
-        endpoint: CORS_PROXY + encodeURIComponent("https://danbooru.donmai.us/posts.json?tags=trap+solo+rating%3Ageneral&limit=20"),
-        parse: data => {
-            if (!Array.isArray(data) || data.length === 0) return null;
-            const post = data[Math.floor(Math.random() * data.length)];
+        endpoint: () => CORS_PROXY + encodeURIComponent("https://danbooru.donmai.us/posts.json?tags=trap+solo+rating:general&limit=20"),
+        parse: (data, nsfw) => {
+            const post = pickPost(data, nsfw);
             return post?.file_url ?? post?.large_file_url ?? null;
         }
     },
     {
         name: "Safebooru",
-        endpoint: CORS_PROXY + encodeURIComponent("https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=20&tags=trap+solo"),
-        parse: data => {
-            if (!Array.isArray(data) || data.length === 0) return null;
-            const post = data[Math.floor(Math.random() * data.length)];
+        endpoint: nsfw => CORS_PROXY + encodeURIComponent(`https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=20&tags=trap+solo${nsfw ? "" : "+rating:safe"}`),
+        parse: (data, nsfw) => {
+            const post = pickPost(data, nsfw);
             return post?.file_url ?? post?.sample_url ?? null;
         }
     },
     {
         name: "XBooru",
-        endpoint: CORS_PROXY + encodeURIComponent("https://xbooru.com/index.php?page=dapi&s=post&q=index&tags=trap+solo&limit=20&json=1"),
-        parse: data => {
-            if (!Array.isArray(data) || data.length === 0) return null;
-            const post = data[Math.floor(Math.random() * data.length)];
+        endpoint: nsfw => CORS_PROXY + encodeURIComponent(`https://xbooru.com/index.php?page=dapi&s=post&q=index&tags=trap+solo${nsfw ? "" : "+rating:safe"}&limit=20&json=1`),
+        parse: (data, nsfw) => {
+            const post = pickPost(data, nsfw);
             return post?.file_url ?? post?.sample_url ?? null;
         }
     },
     {
         name: "TBIB",
-        endpoint: CORS_PROXY + encodeURIComponent("https://tbib.org/index.php?page=dapi&s=post&q=index&tags=trap+solo&limit=20&json=1"),
-        parse: data => {
-            if (!Array.isArray(data) || data.length === 0) return null;
-            const post = data[Math.floor(Math.random() * data.length)];
+        endpoint: nsfw => CORS_PROXY + encodeURIComponent(`https://tbib.org/index.php?page=dapi&s=post&q=index&tags=trap+solo${nsfw ? "" : "+rating:safe"}&limit=20&json=1`),
+        parse: (data, nsfw) => {
+            const post = pickPost(data, nsfw);
             return post?.file_url ?? post?.sample_url ?? null;
         }
     },
     {
         name: "Konachan",
-        endpoint: CORS_PROXY + encodeURIComponent("https://konachan.com/post.json?tags=trap&limit=20"),
-        parse: data => {
-            if (!Array.isArray(data) || data.length === 0) return null;
-            const post = data[Math.floor(Math.random() * data.length)];
+        endpoint: nsfw => CORS_PROXY + encodeURIComponent(`https://konachan.com/post.json?tags=trap${nsfw ? "" : "+rating:safe"}&limit=20`),
+        parse: (data, nsfw) => {
+            const post = pickPost(data, nsfw);
             return post?.file_url ?? post?.sample_url ?? null;
         }
     },
     {
         name: "Yande.re",
-        endpoint: CORS_PROXY + encodeURIComponent("https://yande.re/post.json?tags=trap&limit=20"),
-        parse: data => {
-            if (!Array.isArray(data) || data.length === 0) return null;
-            const post = data[Math.floor(Math.random() * data.length)];
+        endpoint: nsfw => CORS_PROXY + encodeURIComponent(`https://yande.re/post.json?tags=trap${nsfw ? "" : "+rating:safe"}&limit=20`),
+        parse: (data, nsfw) => {
+            const post = pickPost(data, nsfw);
             return post?.file_url ?? post?.sample_url ?? null;
         }
     },
     {
         name: "FemboyFinder",
-        endpoint: CORS_PROXY + encodeURIComponent("https://femboyfinder.firestreaker2.gq/api/femboy"),
+        endpoint: () => CORS_PROXY + encodeURIComponent("https://femboyfinder.firestreaker2.gq/api/femboy"),
         parse: data => (data && data.error === false && typeof data.url === "string") ? data.url : null
     }
 ];
@@ -88,18 +92,20 @@ function shuffle<T>(arr: T[]): T[] {
     return a;
 }
 
-async function fetchFemboy(): Promise<{ url: string; source: string; } | null> {
-    for (const api of shuffle(API_LIST)) {
+async function fetchFemboy(nsfw: boolean): Promise<{ url: string; source: string; } | null> {
+    const sources = nsfw ? API_LIST : API_LIST.filter(api => api.name !== "FemboyFinder");
+    for (const api of shuffle(sources)) {
         try {
-            const res = await fetch(api.endpoint, {
-                headers: { Accept: "application/json" }
+            const res = await fetch(api.endpoint(nsfw), {
+                headers: { Accept: "application/json" },
+                signal: AbortSignal.timeout(10_000)
             });
             if (!res.ok) {
                 console.warn(`[FemboyCommand] ${api.name} returned HTTP ${res.status}`);
                 continue;
             }
             const data = await res.json();
-            const url = api.parse(data);
+            const url = api.parse(data, nsfw);
             if (url) return { url, source: api.name };
             console.warn(`[FemboyCommand] ${api.name} returned no usable URL`);
         } catch (e) {
@@ -115,6 +121,7 @@ export default definePlugin({
     description: "Sends a random femboy picture via /femboy. Uses 7 APIs with random order and automatic fallback.",
     authors: [TestcordDevs.x2b],
     tags: ["Commands", "Utility"],
+    dependencies: ["CommandsAPI"],
     commands: [
         {
             name: "femboy",
@@ -134,8 +141,9 @@ export default definePlugin({
             ],
             execute: async (args, ctx) => {
                 const mode = (findOption(args, "mode", "send") as string).toLowerCase();
+                const isNsfw = Boolean(ctx.channel?.nsfw || (typeof (ctx.channel as any)?.isNSFW === "function" && (ctx.channel as any).isNSFW()));
 
-                const result = await fetchFemboy();
+                const result = await fetchFemboy(isNsfw);
                 if (!result) {
                     sendBotMessage(ctx.channel.id, {
                         content: "❌ Couldn't fetch a femboy picture — all APIs failed. Try again in a moment."
@@ -156,7 +164,7 @@ export default definePlugin({
                         invalidEmojis: [],
                         validNonShortcutEmojis: []
                     }, undefined, {
-                        nonce: (Date.now() * 4194304).toString()
+                        nonce: ((BigInt(Date.now()) - DISCORD_EPOCH) << 22n).toString()
                     });
                 } catch (e) {
                     console.error("[FemboyCommand] Failed to send message:", e);

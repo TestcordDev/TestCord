@@ -119,6 +119,13 @@ export const settings = definePluginSettings({
     webRtcLeakPrevent: {
         type: OptionType.BOOLEAN, default: true,
         description: "Force WebRTC ICE policy to relay-only so Discord cannot discover your real IP during voice calls.",
+        onChange(enabled: boolean) {
+            if (enabled) {
+                try { patchWebRtc(); } catch (e) { logger.error("WebRTC patch failed:", e); }
+            } else {
+                unpatchWebRtc();
+            }
+        },
     },
 
     // ── Message encryption (renderer) ─────────────────────────────────
@@ -151,9 +158,12 @@ export const settings = definePluginSettings({
 // ────────────────────────────────────────────────────────────────── webrtc
 
 interface RTCPeerConnectionWithWebKit { webkitRTCPeerConnection?: typeof RTCPeerConnection; }
-let originalRTC: { name: string; ctor: typeof RTCPeerConnection; }[] = [];
+let webRtcActive = false;
+let originalRTC: { name: string; original: typeof RTCPeerConnection; patched: typeof RTCPeerConnection; }[] = [];
 
 function patchWebRtc() {
+    webRtcActive = true;
+    if (originalRTC.length) return;
     const conns: { name: string; ctor: typeof RTCPeerConnection; }[] = [];
     if (typeof RTCPeerConnection !== "undefined")
         conns.push({ name: "RTCPeerConnection", ctor: RTCPeerConnection });
@@ -161,18 +171,18 @@ function patchWebRtc() {
     if (typeof win.webkitRTCPeerConnection !== "undefined")
         conns.push({ name: "webkitRTCPeerConnection", ctor: win.webkitRTCPeerConnection! });
     if (!conns.length) return;
-    originalRTC = conns;
 
     for (const { name, ctor } of conns) {
         const Patched = class extends ctor {
             constructor(config?: RTCConfiguration) {
-                super({ ...config, iceTransportPolicy: "relay" });
+                super(webRtcActive && settings.store.webRtcLeakPrevent ? { ...config, iceTransportPolicy: "relay" } : config);
             }
             setConfiguration(config: RTCConfiguration): void {
-                super.setConfiguration({ ...config, iceTransportPolicy: "relay" });
+                super.setConfiguration(webRtcActive && settings.store.webRtcLeakPrevent ? { ...config, iceTransportPolicy: "relay" } : config);
             }
         } as typeof RTCPeerConnection;
 
+        originalRTC.push({ name, original: ctor, patched: Patched });
         if (name === "webkitRTCPeerConnection") win.webkitRTCPeerConnection = Patched;
         else window.RTCPeerConnection = Patched;
     }
@@ -180,11 +190,15 @@ function patchWebRtc() {
 }
 
 function unpatchWebRtc() {
+    webRtcActive = false;
     if (!originalRTC.length) return;
     const win = window as Window & RTCPeerConnectionWithWebKit;
-    for (const { name, ctor } of originalRTC) {
-        if (name === "webkitRTCPeerConnection") win.webkitRTCPeerConnection = ctor;
-        else window.RTCPeerConnection = ctor;
+    for (const { name, original, patched } of originalRTC) {
+        if (name === "webkitRTCPeerConnection") {
+            if (win.webkitRTCPeerConnection === patched) win.webkitRTCPeerConnection = original;
+        } else if (window.RTCPeerConnection === patched) {
+            window.RTCPeerConnection = original;
+        }
     }
     originalRTC = [];
 }
@@ -265,11 +279,33 @@ const onSend: MessageSendListener = async (_channelId, msg) => {
     }
 };
 
+const HeaderEncryptionButton = () => {
+    const { encryptionActive } = settings.use(["encryptionActive"]);
+    return (
+        <HeaderBarButton
+            icon={encryptionActive ? LockIcon : LockUnlockedIcon}
+            tooltip={encryptionActive ? "Encryption ON" : "Encryption OFF"}
+            onClick={() => { settings.store.encryptionActive = !encryptionActive; }}
+        />
+    );
+};
+
+const ToolbarEncryptionButton = () => {
+    const { encryptionActive } = settings.use(["encryptionActive"]);
+    return (
+        <ChannelToolbarButton
+            icon={encryptionActive ? LockIcon : LockUnlockedIcon}
+            tooltip={encryptionActive ? "Encryption ON" : "Encryption OFF"}
+            onClick={() => { settings.store.encryptionActive = !encryptionActive; }}
+        />
+    );
+};
+
 function onMessageCreate(event: { message: any; }) {
     if (!settings.store.autoDecrypt || !settings.store.messageEncryption) return;
     const m = event.message;
     if (!m?.content || typeof m.content !== "string") return;
-    if (!m.content.includes(settings.store.encryptionMark)) return;
+    if (m.content.startsWith(settings.store.encryptionMark)) return;
     if (!INV_REGEX.test(m.content)) return;
     const decrypted = tryDecrypt(m.content);
     if (!decrypted) return;
@@ -312,21 +348,9 @@ export default definePlugin({
 
         const { location } = settings.store;
         if (settings.store.messageEncryption && location === "headerbar") {
-            addHeaderBarButton("GoofcordSecurity", () => (
-                <HeaderBarButton
-                    icon={() => settings.store.encryptionActive ? <LockIcon /> : <LockUnlockedIcon />}
-                    tooltip={settings.store.encryptionActive ? "Encryption ON" : "Encryption OFF"}
-                    onClick={() => { settings.store.encryptionActive = !settings.store.encryptionActive; }}
-                />
-            ), 5);
+            addHeaderBarButton("GoofcordSecurity", HeaderEncryptionButton, 5);
         } else if (settings.store.messageEncryption && location === "channeltoolbar") {
-            addChannelToolbarButton("GoofcordSecurity", () => (
-                <ChannelToolbarButton
-                    icon={() => settings.store.encryptionActive ? <LockIcon /> : <LockUnlockedIcon />}
-                    tooltip={settings.store.encryptionActive ? "Encryption ON" : "Encryption OFF"}
-                    onClick={() => { settings.store.encryptionActive = !settings.store.encryptionActive; }}
-                />
-            ), 5);
+            addChannelToolbarButton("GoofcordSecurity", ToolbarEncryptionButton, 5);
         }
     },
 

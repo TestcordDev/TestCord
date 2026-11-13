@@ -6,24 +6,7 @@
 
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
-
-function getToken(): string | null {
-    try {
-        const id = Math.random().toString();
-        const arr = webpackChunkdiscord_app.push([[id], {}, req => req.c]) as any[];
-
-        const token = Object.values(arr)
-            .find((m: any) =>
-                // @ts-ignore dynamic
-                m?.exports?.default?.getToken !== undefined
-            )?.exports.default.getToken();
-
-        return token || null;
-    } catch (err) {
-        console.error("[Clan Switcher] Failed to extract token:", err);
-        return null;
-    }
-}
+import { RestAPI } from "@webpack/common";
 
 const settings = definePluginSettings({
     clans: {
@@ -33,12 +16,13 @@ const settings = definePluginSettings({
     },
     intervalSeconds: {
         type: OptionType.NUMBER,
-        default: 5,
-        description: "Interval between clan join attempts (in seconds)"
+        default: 10,
+        description: "Interval between clan join attempts (in seconds, min 5)"
     }
 });
 
-let loop: ReturnType<typeof setInterval> | null = null;
+let loopTimeout: ReturnType<typeof setTimeout> | null = null;
+let running = false;
 
 export default definePlugin({
     id: "ClanSwitcher",
@@ -49,64 +33,67 @@ export default definePlugin({
     settings,
 
     start() {
-		const token = getToken();
-		console.log("[Clan Switcher] Using extracted token.");
-
         const clanList = settings.store.clans
             .split(",")
             .map(c => c.trim())
-            .filter(Boolean);
+            .filter(c => /^\d{17,20}$/.test(c));
 
-        const interval = Math.max(1, settings.store.intervalSeconds || 5) * 1000;
-
-        if (!token || clanList.length === 0) {
-            console.warn("[Clan Switcher] Token or clans not configured.");
+        if (clanList.length === 0) {
+            console.warn("[Clan Switcher] No valid clan guild IDs configured.");
             return;
         }
 
+        running = true;
         let index = 0;
 
-        loop = setInterval(() => {
+        const step = async () => {
+            if (!running) return;
+            const baseIntervalMs = Math.max(5, settings.store.intervalSeconds || 10) * 1000;
             const clanId = clanList[index % clanList.length];
             index++;
 
-			fetch("https://discord.com/api/v9/users/@me/clan", {
-				method: "PUT",
-				headers: {
-					"authority": "discord.com",
-					"accept": "*/*",
-					"accept-language": "en-US",
-					"authorization": token, // Keep this dynamic
-					"cache-control": "no-cache",
-					"content-type": "application/json",
-					"cookie": "__dcfduid=generic_dcfduid; __sdcfduid=generic_sdcfduid; __cfruid=generic_cfruid; _cfuvid=generic_cfuvid",
-					"origin": "https://discord.com",
-					"pragma": "no-cache",
-					"referer": "https://discord.com/channels/@me",
-					"sec-ch-ua": '"Not.A/Brand";v="8", "Chromium";v="114", "Microsoft Edge";v="114"',
-					"sec-ch-ua-mobile": "?0",
-					"sec-ch-ua-platform": '"Windows"',
-					"sec-fetch-dest": "empty",
-					"sec-fetch-mode": "cors",
-					"sec-fetch-site": "same-origin",
-					"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36",
-					"x-debug-options": "bugReporterEnabled",
-					"x-discord-locale": "en-US",
-					"x-discord-timezone": "UTC",
-					"x-super-properties": "eyJvcyI6IkdlbmVyaWMiLCJicm93c2VyIjoiR2VuZXJpYyIsImRldmljZSI6IkdlbmVyaWMiLCJzeXN0ZW1fbG9jYWxlIjoiZW4tVVMifQ=="
-				},
-				body: JSON.stringify({
-					identity_enabled: true,
-					identity_guild_id: clanId
-				})
-			}).catch(err => console.error("[Clan Switcher] Error:", err));
-        }, interval);
+            let nextDelayMs = baseIntervalMs;
+            try {
+                await RestAPI.put({
+                    url: "/users/@me/clan",
+                    body: {
+                        identity_enabled: true,
+                        identity_guild_id: clanId
+                    }
+                });
+            } catch (err: any) {
+                const status = err?.status ?? err?.httpStatus;
+                if (status === 401 || status === 403) {
+                    console.warn("[Clan Switcher] Stopping due to authorization failure:", status);
+                    running = false;
+                    return;
+                }
+                if (status === 429) {
+                    const retryAfter = Number(err?.body?.retry_after ?? err?.headers?.["retry-after"]) || 10;
+                    nextDelayMs = Math.max(baseIntervalMs, Math.ceil(retryAfter * 1000) + 500);
+                } else {
+                    console.error("[Clan Switcher] Error:", err);
+                    nextDelayMs = Math.max(baseIntervalMs, 10_000);
+                }
+            }
+
+            if (running) {
+                loopTimeout = setTimeout(() => {
+                    void step();
+                }, nextDelayMs);
+            }
+        };
+
+        loopTimeout = setTimeout(() => {
+            void step();
+        }, Math.max(5, settings.store.intervalSeconds || 10) * 1000);
     },
 
     stop() {
-        if (loop) {
-            clearInterval(loop);
-            loop = null;
+        running = false;
+        if (loopTimeout) {
+            clearTimeout(loopTimeout);
+            loopTimeout = null;
             console.log("[Clan Switcher] Stopped.");
         }
     }

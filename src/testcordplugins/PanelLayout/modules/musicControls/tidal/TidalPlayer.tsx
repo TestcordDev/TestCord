@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Settings } from "@api/Settings";
 import { BaseText } from "@components/BaseText";
 import { Flex } from "@components/Flex";
 import { ImageIcon, LinkIcon, OpenExternalIcon } from "@components/Icons";
@@ -14,6 +13,7 @@ import { copyWithToast, openImageModal } from "@utils/discord";
 import { classes } from "@utils/misc";
 import { ContextMenuApi, FluxDispatcher, Menu, React, useEffect, useState, useStateFromStores } from "@webpack/common";
 
+import { settings } from "../settings";
 import { usePlayerStyle } from "../usePlayerStyle";
 import { type PlayerState, type Repeat, TidalStore } from "./TidalStore";
 import tidalStyles from "./tidalStyles.css?managed";
@@ -104,7 +104,9 @@ function makeContextMenu(name: string, path: string) {
 function Controls() {
     const [isPlaying, shuffle, repeat] = useStateFromStores(
         [TidalStore],
-        () => [TidalStore.isPlaying, TidalStore.shuffle, TidalStore.repeat]
+        () => [TidalStore.isPlaying, TidalStore.shuffle, TidalStore.repeat],
+        null,
+        (prev, next) => prev?.[0] === next?.[0] && prev?.[1] === next?.[1] && prev?.[2] === next?.[2]
     );
 
     const [nextRepeat, repeatClassName] = (() => {
@@ -112,7 +114,7 @@ function Controls() {
             case 0: return [1, "repeat-off"] as const;
             case 1: return [2, "repeat-context"] as const;
             case 2: return [0, "repeat-track"] as const;
-            default: throw new Error(`Invalid repeat state ${repeat}`);
+            default: return [0, "repeat-off"] as const;
         }
     })();
 
@@ -126,7 +128,7 @@ function Controls() {
                 <Shuffle />
             </Button>
             <Button onClick={() => {
-                Settings.plugins.MusicControls?.previousButtonRestartsTrack && TidalStore.position > 3000 ? TidalStore.seek(0) : TidalStore.previous();
+                settings.store.previousButtonRestartsTrack && TidalStore.position > 3000 ? TidalStore.seek(0) : TidalStore.previous();
             }
             }>
                 <SkipPrev />
@@ -157,7 +159,9 @@ function TdlSeekBar() {
 
     const [storePosition, isPlaying] = useStateFromStores(
         [TidalStore],
-        () => [TidalStore.mPosition, TidalStore.isPlaying]
+        () => [TidalStore.mPosition, TidalStore.isPlaying],
+        null,
+        (prev, next) => prev?.[0] === next?.[0] && prev?.[1] === next?.[1]
     );
 
     const [position, setPosition] = useState<number>(storePosition);
@@ -326,6 +330,8 @@ function Info({ track }: { track: NonNullable<PlayerState["track"]>; }) {
 
 export function TidalPlayer() {
     usePlayerStyle(tidalStyles);
+
+    useEffect(() => { TidalStore.connect(); }, []);
 
     const track = useStateFromStores(
         [TidalStore],

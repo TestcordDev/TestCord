@@ -582,7 +582,7 @@ export async function search(
     // First pages always include a fresh variation feed, so only follow-up
     // pages (fixed cursors) are cached; identical requests in flight are shared.
     const cursor = toBookmarkList(bookmarks);
-    const cacheKey = cursor.length ? JSON.stringify([mediaFilter, target, cursor,
+    const cacheKey = cursor.length ? JSON.stringify([cleanQuery, mediaFilter, target, cursor,
         createHash("sha256").update(safeExtras.pinterestCookie ?? "").digest("hex")]) : "";
     const cached = cacheKey ? cacheGet(cacheKey) : null;
     if (cached) return cached;

@@ -28,6 +28,7 @@ const RULES_KEY = "AutoReplyContent_rules";
 const MIGRATED_KEY = "AutoReplyContent_migrated";
 const PROCESSED_MESSAGE_TTL_MS = 5 * 60_000;
 const MAX_PROCESSED_MESSAGE_IDS = 10_000;
+const MAX_TRACKED_ENTRIES = 2_000;
 const MAX_DISCORD_MESSAGE_LENGTH = 2_000;
 
 let rules: ReplyRule[] = [];
@@ -71,7 +72,18 @@ async function loadRules(): Promise<ReplyRule[]> {
     return migrated;
 }
 
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
+    map.delete(key);
+    map.set(key, value);
+    while (map.size > maxEntries) {
+        const oldestKey = map.keys().next().value;
+        if (oldestKey === undefined) break;
+        map.delete(oldestKey);
+    }
+}
+
 function matchesTrigger(content: string, trigger: string, caseInsensitive: boolean): boolean {
+    if (!trigger) return false;
     const text = caseInsensitive ? content.toLowerCase() : content;
     const chunks = (caseInsensitive ? trigger.toLowerCase() : trigger).split("*");
 
@@ -86,7 +98,8 @@ function matchesTrigger(content: string, trigger: string, caseInsensitive: boole
         cursor = at + chunk.length;
     }
 
-    return text.endsWith(chunks[chunks.length - 1]);
+    const tail = chunks[chunks.length - 1];
+    return text.length - tail.length >= cursor && text.endsWith(tail);
 }
 
 function parseLines(value: string): string[] {
@@ -381,8 +394,8 @@ export default definePlugin({
     },
 
     flux: {
-        MESSAGE_CREATE({ message }: any) {
-            if (!isPluginRunning) return;
+        MESSAGE_CREATE({ message, optimistic }: { message: any; optimistic?: boolean; }) {
+            if (!isPluginRunning || optimistic) return;
 
             const {
                 channelId,
@@ -404,7 +417,7 @@ export default definePlugin({
             if (!message.id || typeof message.id !== "string") return;
             if (hasProcessedMessage(message.id, Date.now())) return;
             if (!message.author?.id) return;
-            if (!triggerOnBotMessages && message.author?.bot) return;
+            if (!triggerOnBotMessages && (message.author?.bot || message.webhook_id)) return;
 
             const currentUserId = UserStore?.getCurrentUser?.()?.id;
             if (!triggerOnSelfMessages && currentUserId && message.author.id === currentUserId) return;
@@ -420,7 +433,7 @@ export default definePlugin({
             if (trimmedChannelId) allowedChannels.add(trimmedChannelId);
             if (allowedChannels.size > 0 && !allowedChannels.has(message.channel_id)) return;
 
-            lastMessageIds.set(message.channel_id, message.id);
+            setBoundedMap(lastMessageIds, message.channel_id, message.id, MAX_TRACKED_ENTRIES);
 
             const rule = rules.find(rule => matchesTrigger(message.content, rule.trigger.trim(), caseInsensitive));
             const responses = rule ? parseLines(rule.reply) : [];
@@ -455,12 +468,8 @@ export default definePlugin({
                     return;
                 }
 
-                userCooldowns.set(message.author.id, now);
-                if (userCooldowns.size > 1000) {
-                    const keys = Array.from(userCooldowns.keys()).slice(0, 200);
-                    for (const k of keys) userCooldowns.delete(k);
-                }
-                channelCooldowns.set(message.channel_id, now);
+                setBoundedMap(userCooldowns, message.author.id, now, MAX_TRACKED_ENTRIES);
+                setBoundedMap(channelCooldowns, message.channel_id, now, MAX_TRACKED_ENTRIES);
                 pruneRateLimitEntries(now);
                 sentReplyTimestamps.push(now);
             }, safeDelayMs);

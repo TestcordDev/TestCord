@@ -47,25 +47,44 @@ export function SoundboardIconFallback({ width = 16, height = 16, ...props }: an
     );
 }
 
-export function getDiscordIcon(names: string[], FallbackComponent?: React.ComponentType<any>): React.ComponentType<any> {
-    return (props: any) => {
-        // 1. Try Discord's concatenated icons module (where all Discord icons reside)
-        if (iconsModule) {
-            for (const name of names) {
-                const Icon = (iconsModule as any)[name];
-                if (Icon && typeof Icon === "function") {
-                    return <Icon {...props} />;
-                }
+const resolvedDiscordIconCache = new Map<string, React.ComponentType<any> | null>();
+
+function resolveDiscordIcon(names: string[]): React.ComponentType<any> | null {
+    // 1. Try Discord's concatenated icons module first (O(1))
+    if (iconsModule) {
+        for (const name of names) {
+            const Icon = (iconsModule as any)[name];
+            if (Icon && typeof Icon === "function") {
+                resolvedDiscordIconCache.set(name, Icon);
+                return Icon;
             }
         }
-        // 2. Try webpack search safely
-        for (const name of names) {
-            try {
-                const found = (find(filters.byProps(name), { isIndirect: true }) as any)?.[name];
-                if (found && typeof found === "function") {
-                    return React.createElement(found, props);
-                }
-            } catch { }
+    }
+    // 2. Check memoized cache / webpack search at most once per icon name
+    for (const name of names) {
+        if (resolvedDiscordIconCache.has(name)) {
+            const cached = resolvedDiscordIconCache.get(name)!;
+            if (cached) return cached;
+            continue;
+        }
+        let foundIcon: React.ComponentType<any> | null = null;
+        try {
+            const found = (find(filters.byProps(name), { isIndirect: true }) as any)?.[name];
+            if (found && typeof found === "function") {
+                foundIcon = found;
+            }
+        } catch { }
+        resolvedDiscordIconCache.set(name, foundIcon);
+        if (foundIcon) return foundIcon;
+    }
+    return null;
+}
+
+export function getDiscordIcon(names: string[], FallbackComponent?: React.ComponentType<any>): React.ComponentType<any> {
+    return (props: any) => {
+        const Icon = resolveDiscordIcon(names);
+        if (Icon) {
+            return <Icon {...props} />;
         }
         // 3. High-quality SVG fallback
         if (FallbackComponent) {
@@ -84,11 +103,12 @@ const ScreenArrowIcon = getDiscordIcon(["ScreenArrowIcon", "ScreenshareIcon", "S
 const AppsIcon = getDiscordIcon(["AppsIcon", "ActivitiesIcon"], FallbackAppsIcon);
 const SoundboardIcon = getDiscordIcon(["SoundboardIcon"], SoundboardIconFallback);
 const PhoneHangUpIcon = getDiscordIcon(["PhoneHangUpIcon", "PhoneIcon", "DisconnectIcon"], PhoneHangUpIconFallback);
-const DeafenIcon = getDiscordIcon(["Deafen"], PhoneHangUpIconFallback);
-const MuteIcon = getDiscordIcon(["Mute"], PhoneHangUpIconFallback);
+const DeafenIcon = getDiscordIcon(["HeadphonesIcon", "Deafen"], PhoneHangUpIconFallback);
+const MuteIcon = getDiscordIcon(["MicrophoneIcon", "Mute"], PhoneHangUpIconFallback);
 
 import { ActivityIcon, ActivityInfo, PresenceStore } from "../activityBanner";
 import { getBtnItems } from "../buttonDetection";
+import { toRgba } from "../colorPicker";
 import {
     ChevronDownIcon,
     CodeIcon,
@@ -653,7 +673,7 @@ function LivePreviewBlock({
     pluginSettings?: any;
     isLast?: boolean;
 }) {
-    const borderBottom = isLast ? "none" : "1px solid var(--border - subtle, rgba(255, 255, 255, 0.06))";
+    const borderBottom = isLast ? "none" : "1px solid var(--border-subtle, rgba(255, 255, 255, 0.06))";
 
     let content: React.ReactNode = null;
     switch (item.type) {
@@ -890,8 +910,7 @@ function ActionButtonsRow({ pluginSettings }: { pluginSettings?: any; }) {
 
         let bg = "var(--custom-nameplate-neutral, var(--background-modifier-hover, rgba(255, 255, 255, 0.08)))";
         if (cfg?.colorfulInActiveButton && cfg?.colorOff) {
-            const alpha = Math.round(((cfg.opacityOff ?? 22) / 100) * 255).toString(16).padStart(2, "0");
-            bg = `${cfg.colorOff.slice(0, 7)}${alpha}`;
+            bg = toRgba(cfg.colorOff, (cfg.opacityOff ?? 22) / 100);
         }
 
         return { backgroundColor: bg, borderRadius: radius };

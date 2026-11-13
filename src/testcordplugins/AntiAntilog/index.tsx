@@ -128,10 +128,22 @@ function preserveRemovedMedia(action: MessageUpdateAction) {
         const old = MessageStore.getMessage(newMsg.channel_id, newMsg.id) as IncomingMessage | undefined;
         if (!old) return;
 
+        const me = UserStore.getCurrentUser()?.id;
+        if (!settings.store.includeOwnMessages && me && (newMsg.author?.id ?? old.author?.id) === me) return;
+
         let updated: IncomingMessage | null = null;
         const ensureClone = () => {
             if (!updated) updated = { ...newMsg };
             return updated;
+        };
+
+        const sanitizeEmbed = (embed: any) => {
+            if (!embed || typeof embed !== "object") return embed;
+            const copy = { ...embed };
+            if (copy.timestamp != null && Number.isNaN(Date.parse(String(copy.timestamp)))) {
+                delete copy.timestamp;
+            }
+            return copy;
         };
 
         if (settings.store.preserveRemovedEmbeds) {
@@ -164,33 +176,42 @@ function preserveRemovedMedia(action: MessageUpdateAction) {
                     removed = oldEmbeds;
                     baseEmbeds = incomingEmbeds ?? [];
                 } else if (incomingEmbeds !== undefined) {
-                    const incomingByUrl = new Map<string, any>();
-                    for (const e of incomingEmbeds) if (e?.url) incomingByUrl.set(e.url, e);
-                    let hasMergedMiddle = false;
-                    for (const old of oldEmbeds) {
-                        if (!old?.url) continue;
-                        const match: any = incomingByUrl.get(old.url);
-                        if (!match) continue;
-                        if (old.description && !match.description) { match.description = old.description; hasMergedMiddle = true; }
-                        if (old.title && !match.title) { match.title = old.title; hasMergedMiddle = true; }
-                        if (Array.isArray(old.fields) && old.fields.length && (!Array.isArray(match.fields) || !match.fields.length)) { match.fields = old.fields; hasMergedMiddle = true; }
-                        if (old.author && !match.author) { match.author = old.author; hasMergedMiddle = true; }
-                        if (old.footer?.text && !match.footer?.text) { match.footer = old.footer; hasMergedMiddle = true; }
-                        if (old.provider && !match.provider) { match.provider = old.provider; hasMergedMiddle = true; }
+                    const mergedIncoming = [...incomingEmbeds];
+                    const incomingIndexByUrl = new Map<string, number>();
+                    for (let i = 0; i < mergedIncoming.length; i++) {
+                        const e = mergedIncoming[i];
+                        if (e?.url) incomingIndexByUrl.set(e.url, i);
                     }
-                    const seen = new Set(incomingEmbeds.map(stableFp));
+                    let hasMergedMiddle = false;
+                    for (const oldEmbed of oldEmbeds) {
+                        if (!oldEmbed?.url) continue;
+                        const idx = incomingIndexByUrl.get(oldEmbed.url);
+                        if (idx === undefined) continue;
+                        const match: any = mergedIncoming[idx];
+                        if (!match) continue;
+                        let cloned: any = null;
+                        const ensureMatchClone = () => (cloned ??= { ...match });
+                        if (oldEmbed.description && !match.description) { ensureMatchClone().description = oldEmbed.description; hasMergedMiddle = true; }
+                        if (oldEmbed.title && !match.title) { ensureMatchClone().title = oldEmbed.title; hasMergedMiddle = true; }
+                        if (Array.isArray(oldEmbed.fields) && oldEmbed.fields.length && (!Array.isArray(match.fields) || !match.fields.length)) { ensureMatchClone().fields = oldEmbed.fields; hasMergedMiddle = true; }
+                        if (oldEmbed.author && !match.author) { ensureMatchClone().author = oldEmbed.author; hasMergedMiddle = true; }
+                        if (oldEmbed.footer?.text && !match.footer?.text) { ensureMatchClone().footer = oldEmbed.footer; hasMergedMiddle = true; }
+                        if (oldEmbed.provider && !match.provider) { ensureMatchClone().provider = oldEmbed.provider; hasMergedMiddle = true; }
+                        if (cloned) mergedIncoming[idx] = cloned;
+                    }
+                    const seen = new Set(mergedIncoming.map(stableFp));
                     removed = oldEmbeds.filter(e => !seen.has(stableFp(e)));
-                    baseEmbeds = incomingEmbeds;
+                    baseEmbeds = mergedIncoming;
                     if (hasMergedMiddle && removed.length === 0) {
                         const target = ensureClone();
-                        target.embeds = [...baseEmbeds];
+                        target.embeds = baseEmbeds.map(sanitizeEmbed);
                         if (settings.store.logActivity) logger.info(`Restored middle content for ${newMsg.channel_id}/${newMsg.id} (same URL).`);
                     }
                 }
 
                 if (removed.length > 0) {
                     const target = ensureClone();
-                    target.embeds = [...baseEmbeds, ...removed];
+                    target.embeds = [...baseEmbeds, ...removed].map(sanitizeEmbed);
                     if (nowSuppressed) {
                         target.flags = incomingFlags & ~SUPPRESS_EMBEDS;
                     }

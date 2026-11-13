@@ -6,7 +6,7 @@
 
 // Note: Auto-translated
 
-import { plugins } from "@api/PluginManager";
+import { getEffectivePluginSettingsKey, isPluginEnabled, plugins } from "@api/PluginManager";
 import { Settings } from "@api/Settings";
 
 // Essential plugins that are never disabled
@@ -15,7 +15,8 @@ const TESTCORD_ESSENTIALS = ["PerformanceBoost"];
 /** Determines if a plugin is essential and should not be disabled in performance mode. */
 export function isEssentialPlugin(name: string): boolean {
     const p = (plugins as Record<string, { required?: boolean; isDependency?: boolean; }>)[name];
-    return !!(p?.required || p?.isDependency) || TESTCORD_ESSENTIALS.includes(name);
+    const key = getEffectivePluginSettingsKey(name);
+    return !!(p?.required || p?.isDependency) || TESTCORD_ESSENTIALS.includes(name) || TESTCORD_ESSENTIALS.includes(key);
 }
 
 /** Returns all togglable (non-essential) plugin names. */
@@ -25,7 +26,7 @@ export function togglablePlugins(): string[] {
 
 /** Returns currently enabled togglable plugins. */
 export function enabledTogglablePlugins(): string[] {
-    return togglablePlugins().filter(n => Settings.plugins[n]?.enabled);
+    return togglablePlugins().filter(n => isPluginEnabled(n));
 }
 
 /** Parses comma-separated keep list. */
@@ -40,12 +41,12 @@ export function enterPerformanceMode(keep: string[]): string[] {
     const keepSet = new Set(keep);
     const wasEnabled: string[] = [];
     for (const name of Object.keys(plugins)) {
-        if (isEssentialPlugin(name)) continue;
-        const s = Settings.plugins[name];
-        if (!s) continue;
-        if (s.enabled) wasEnabled.push(name);
-        if (keepSet.has(name)) continue;
-        s.enabled = false;
+        if (isEssentialPlugin(name) || !isPluginEnabled(name)) continue;
+        const key = getEffectivePluginSettingsKey(name);
+        wasEnabled.push(name);
+        if (keepSet.has(name) || keepSet.has(key)) continue;
+        const s = Settings.plugins[key];
+        if (s) s.enabled = false;
     }
     return wasEnabled;
 }
@@ -53,7 +54,9 @@ export function enterPerformanceMode(keep: string[]): string[] {
 /** Exits performance mode: re-enables previously saved plugins. */
 export function exitPerformanceMode(saved: string[]): void {
     for (const name of saved) {
-        const s = Settings.plugins[name];
+        if (isEssentialPlugin(name)) continue;
+        const key = getEffectivePluginSettingsKey(name);
+        const s = Settings.plugins[key];
         if (s) s.enabled = true;
     }
 }

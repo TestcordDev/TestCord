@@ -93,7 +93,7 @@ export default definePlugin({
             replacement: [
                 // Override message author role color
                 {
-                    match: /(?<=let{author:\i,message:)(\i)(.*?)(?<=colorStrings:\i,colorRoleName:\i}=)(\i)/,
+                    match: /(?<=let{author:\i,message:)(\i)(.{0,250}?)(?<=colorStrings:\i,colorRoleName:\i}=)(\i)/,
                     replace: "$1$2$self.getColorsForMessages($1,$3)"
                 },
                 // Always enable gradient roles
@@ -108,7 +108,7 @@ export default definePlugin({
             replacement: [
                 // Override member list role color
                 {
-                    match: /(?<=let{colorRoleName.*?colorString:(\i).*?roleColorStrings:(\i).*?user:(\i).*?}=\i;)/,
+                    match: /(?<=let{colorRoleName.{0,250}?colorString:(\i).{0,250}?roleColorStrings:(\i).{0,250}?user:(\i).{0,250}?}=\i;)/,
                     replace: "let{colorString:_$1,roleColorStrings:_$2}=$self.getColorsForMemberList($3,$1,$2);$1=_$1;$2=_$2;"
                 }
             ]
@@ -119,7 +119,7 @@ export default definePlugin({
             replacement: [
                 // Override reply role color, uses getColorsForMessage since the keys are the same
                 {
-                    match: /(?<=message:(\i).*?colorString:(\i).*?,(\i)=\(0,\i\.\i\)\(\i,\i\)),/,
+                    match: /(?<=message:(\i).{0,250}?colorString:(\i).{0,250}?,(\i)=\(0,\i\.\i\)\(\i,\i\)),/,
                     replace: ";let{colorString:_$2,colorStrings:_$3}=$self.getColorsForMessages($1,{colorString:$2,colorStrings:$3});$2=_$2;$3=_$3;let "
                 }
             ]
@@ -129,7 +129,7 @@ export default definePlugin({
             replacement: [
                 // Override color in guild member search
                 {
-                    match: /(?<=let{member:(\i),user:(\i).*(\i)=\(0,.*?colorStrings\);)/,
+                    match: /(?<=let{member:(\i),user:(\i).{0,250}?(\i)=\(0,.{0,250}?colorStrings\);)/,
                     replace: "$1=$self.getColorsForMemberSearch($2,$1);$3=$1.colorStrings;"
                 }
             ]
@@ -137,9 +137,11 @@ export default definePlugin({
     ],
 
     getColorsForMessages(message: any, old: Author): Author {
+        const myId = UserStore.getCurrentUser()?.id;
         if (
-            message.author.id !== UserStore.getCurrentUser().id
-            || (settings.store.dmsOnly && old.guildId)
+            !myId
+            || message?.author?.id !== myId
+            || (settings.store.dmsOnly && old?.guildId)
         ) {
             return old;
         }
@@ -156,7 +158,8 @@ export default definePlugin({
     },
 
     getColorsForMemberList(user: any, colorString: string, old: any) {
-        if (user.id !== UserStore.getCurrentUser().id || settings.store.dmsOnly) {
+        const myId = UserStore.getCurrentUser()?.id;
+        if (!myId || user?.id !== myId || settings.store.dmsOnly) {
             return {
                 colorString,
                 roleColorStrings: old

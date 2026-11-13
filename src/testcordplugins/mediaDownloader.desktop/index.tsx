@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { definePluginSettings } from "@api/Settings";
 import { Divider } from "@components/Divider";
@@ -20,6 +18,7 @@ import { Channel } from "@vencord/discord-types";
 import { Button, DraftType, FluxDispatcher, UploadHandler, UploadManager, UserStore } from "@webpack/common";
 
 import { DependencyModal } from "./DependencyModal";
+import managedStyle from "./style.css?managed";
 
 type ButtonComponent = {
     customId?: string;
@@ -41,7 +40,9 @@ const Native = VencordNative.pluginHelpers.MediaDownloader as PluginNative<typeo
 const logger = new Logger("MediaDownloader", "#ff0b01");
 
 const maxFileSize = () => {
-    const premiumType = (UserStore.getCurrentUser().premiumType ?? 0);
+    const currentUser = UserStore.getCurrentUser();
+    if (!currentUser?.id) return 25000000;
+    const premiumType = currentUser.premiumType ?? 0;
     if (premiumType === 2) return 500000000; // Nitro 500MB
     if (premiumType === 1 || premiumType === 3) return 50000000; // Classic || Basic 50MB
     return 25000000; // Base 25MB
@@ -132,7 +133,8 @@ function sendFfmpegWarning(channelId: string) {
 
 // Mostly taken from viewRaw and betterSessions plugins.
 async function openDependencyModal() {
-    const key = openModal((props: any) => (
+    let key = "";
+    key = openModal((props: any) => (
         <ErrorBoundary>
             <DependencyModal props={props} options={{
                 key,
@@ -200,7 +202,9 @@ export default definePlugin({
     description: "Download and send videos with from YouTube, Twitter, Reddit and more.",
     tags: ["Media", "Utility"],
     authors: [TestcordDevs.x2b],
+    dependencies: ["CommandsAPI"],
     reporterTestable: ReporterTestable.Patches,
+    managedStyle,
     settings,
     commands: [{
         inputType: ApplicationCommandInputType.BUILT_IN,
@@ -333,7 +337,7 @@ async function download(channel: Channel, {
 
     const { buffer, title } = data;
     UploadManager.clearAll(channel.id, DraftType.SlashCommand);
-    const file = new File([buffer as any], title, { type: mimetype(title.split(".")[1] ?? "") });
+    const file = new File([buffer as any], title, { type: mimetype(title.split(".").pop() ?? "") });
     // See petpet
     setTimeout(() => UploadHandler.promptToUpload([file], channel, DraftType.ChannelMessage), 10);
 }

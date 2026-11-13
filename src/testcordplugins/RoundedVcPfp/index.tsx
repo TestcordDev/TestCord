@@ -80,36 +80,56 @@ function glowFilter(color: string): string | undefined {
 const bannerFetchAttempts = new Map<string, number>();
 const bannerFetchQueue: string[] = [];
 let bannerFetchRunning = false;
+let isPluginActive = true;
+let bannerQueueEpoch = 0;
+let bannerDelayTimer: ReturnType<typeof setTimeout> | null = null;
+let bannerDelayResolve: (() => void) | null = null;
 const bannerRetryTimers = new Set<ReturnType<typeof setTimeout>>();
 
 async function runBannerFetchQueue() {
-    if (bannerFetchRunning) return;
+    if (!isPluginActive || bannerFetchRunning) return;
     bannerFetchRunning = true;
-    while (bannerFetchQueue.length) {
-        const userId = bannerFetchQueue.shift()!;
-        try {
-            await fetchUserProfile(userId, undefined, false);
-        } catch {
-            const attempts = (bannerFetchAttempts.get(userId) ?? 0) + 1;
-            bannerFetchAttempts.set(userId, attempts);
-            if (attempts < 4) {
-                const retry = setTimeout(() => {
-                    bannerRetryTimers.delete(retry);
-                    bannerFetchQueue.push(userId);
-                    void runBannerFetchQueue();
-                }, 5000 * attempts);
-                bannerRetryTimers.add(retry);
+    const epoch = bannerQueueEpoch;
+    try {
+        while (isPluginActive && epoch === bannerQueueEpoch && bannerFetchQueue.length) {
+            const userId = bannerFetchQueue.shift()!;
+            try {
+                await fetchUserProfile(userId, undefined, false);
+            } catch {
+                if (!isPluginActive || epoch !== bannerQueueEpoch) break;
+                const attempts = (bannerFetchAttempts.get(userId) ?? 0) + 1;
+                bannerFetchAttempts.set(userId, attempts);
+                if (attempts < 4) {
+                    const retry = setTimeout(() => {
+                        bannerRetryTimers.delete(retry);
+                        if (!isPluginActive || epoch !== bannerQueueEpoch) return;
+                        bannerFetchQueue.push(userId);
+                        void runBannerFetchQueue();
+                    }, 5000 * attempts);
+                    bannerRetryTimers.add(retry);
+                }
             }
+            if (!isPluginActive || epoch !== bannerQueueEpoch) break;
+            await new Promise<void>(resolve => {
+                bannerDelayResolve = resolve;
+                bannerDelayTimer = setTimeout(() => {
+                    bannerDelayTimer = null;
+                    bannerDelayResolve = null;
+                    resolve();
+                }, 300);
+            });
         }
-        await new Promise(resolve => setTimeout(resolve, 300));
+    } finally {
+        if (epoch === bannerQueueEpoch) {
+            bannerFetchRunning = false;
+        }
     }
-    bannerFetchRunning = false;
 }
 
 function getProfileBannerUrl(userId: string): string | undefined {
     const banner = UserProfileStore.getUserProfile(userId)?.banner ?? UserStore.getUser(userId)?.banner;
     if (!banner) {
-        if (!bannerFetchAttempts.has(userId)) {
+        if (isPluginActive && !bannerFetchAttempts.has(userId)) {
             bannerFetchAttempts.set(userId, 0);
             bannerFetchQueue.push(userId);
             void runBannerFetchQueue();
@@ -231,15 +251,30 @@ export default definePlugin({
     managedStyle: style,
 
     start() {
+        isPluginActive = true;
+        bannerQueueEpoch++;
         window.addEventListener("testcord-vu-audio-change", onAudioActivityChange);
     },
 
     stop() {
+        isPluginActive = false;
+        bannerQueueEpoch++;
         window.removeEventListener("testcord-vu-audio-change", onAudioActivityChange);
         for (const timer of bannerRetryTimers) clearTimeout(timer);
         bannerRetryTimers.clear();
+        if (bannerDelayTimer !== null) {
+            clearTimeout(bannerDelayTimer);
+            bannerDelayTimer = null;
+        }
+        if (bannerDelayResolve) {
+            const resolve = bannerDelayResolve;
+            bannerDelayResolve = null;
+            resolve();
+        }
         bannerFetchQueue.length = 0;
         bannerFetchAttempts.clear();
+        bannerFetchRunning = false;
+        audioActivityListeners.clear();
     },
 
     patches: [

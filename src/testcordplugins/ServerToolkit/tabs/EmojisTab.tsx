@@ -6,7 +6,7 @@
 
 import { copyWithToast } from "@utils/discord";
 import { Guild } from "@vencord/discord-types";
-import { EmojiStore, Forms, React, Text, useMemo } from "@webpack/common";
+import { EmojiStore, Forms, React, StickersStore, Text, useMemo } from "@webpack/common";
 
 export function EmojisTab({ guild }: { guild: Guild; }) {
     const emojis = useMemo(() => {
@@ -17,7 +17,7 @@ export function EmojisTab({ guild }: { guild: Guild; }) {
     }, [guild.id]);
 
     const stickers = useMemo(() => {
-        return (guild as any).stickers ?? [];
+        return StickersStore.getStickersByGuildId(guild.id) ?? [];
     }, [guild.id]);
 
     const animated = emojis.filter((e: any) => e.animated);

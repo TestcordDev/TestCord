@@ -38,6 +38,7 @@ export default definePlugin({
     },
     stop() {
         document.removeEventListener("click", burst);
+        document.querySelectorAll(".mc-sparkle").forEach(el => el.remove());
         disableStyle(style);
     }
 });

@@ -9,6 +9,7 @@ import {
     BadgePosition,
     removeProfileBadge
 } from "@api/Badges";
+import { addMemberListDecorator, removeMemberListDecorator } from "@api/MemberListDecorators";
 import { addMessageDecoration, removeMessageDecoration } from "@api/MessageDecorations";
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -20,12 +21,12 @@ import { getBadges, RelationshipIndicator } from "./utils";
 const indicatorLocations = {
     list: {
         description: "In the member list",
-        onEnable: () => addMessageDecoration("friend-indicator-list", props =>
+        onEnable: () => addMemberListDecorator("friend-indicator-list", props =>
             <ErrorBoundary noop>
                 <RelationshipIndicator user={props.user} />
             </ErrorBoundary>
         ),
-        onDisable: () => removeMessageDecoration("friend-indicator-list")
+        onDisable: () => removeMemberListDecorator("friend-indicator-list")
     },
     badges: {
         description: "In user profiles, as badges",
@@ -66,6 +67,7 @@ export default definePlugin({
     id: "RelationshipIndicators",
     name: "RelationshipIndicators",
     authors: [TestcordDevs.x2b],
+    dependencies: ["BadgeAPI", "MemberListDecoratorsAPI", "MessageDecorationsAPI"],
     settings,
     description: "Adds icons to indicate relationships with users.",
     tags: ["Friends", "Utility"],
@@ -75,8 +77,8 @@ export default definePlugin({
         });
     },
     stop() {
-        Object.entries(indicatorLocations).forEach(([key, value]) => {
-            if (settings.store[key]) value.onDisable();
+        Object.values(indicatorLocations).forEach(value => {
+            value.onDisable();
         });
     },
 });

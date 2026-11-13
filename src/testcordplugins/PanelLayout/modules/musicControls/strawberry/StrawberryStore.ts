@@ -4,13 +4,21 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { isPluginEnabled } from "@api/PluginManager";
 import { SYM_LAZY_CACHED } from "@utils/lazy";
 import { Logger } from "@utils/Logger";
 import type { PluginNative } from "@utils/types";
 import { proxyLazyWebpack } from "@webpack";
 import { Flux, FluxDispatcher } from "@webpack/common";
 
+import { isModuleEnabled } from "../../state";
 import { settings } from "../settings";
+
+function isStrawberryWanted(): boolean {
+    return isPluginEnabled("PanelLayout")
+        && isModuleEnabled("music-controls")
+        && Boolean(settings.store.showStrawberryControls || settings.store.showStrawberryLyrics);
+}
 
 export interface StrawberryTrack {
     id: string;
@@ -180,7 +188,9 @@ export const StrawberryStore = proxyLazyWebpack(() => {
         public volume = 100;
         public playerElement: HTMLElement | null = null;
 
-        private pollInterval: ReturnType<typeof setInterval> | null = null;
+        private pollTimeout: ReturnType<typeof setTimeout> | null = null;
+        private visibilityHandler: (() => void) | null = null;
+        private missCount = 0;
         public socket: StrawberrySocket | null = null;
         private connectStarted = false;
 
@@ -201,9 +211,9 @@ export const StrawberryStore = proxyLazyWebpack(() => {
          */
         public connect() {
             if (this.connectStarted) return;
-            const wanted = settings.store.showStrawberryControls || settings.store.showStrawberryLyrics;
-            if (!wanted) return;
+            if (!isStrawberryWanted()) return;
             this.connectStarted = true;
+            this.missCount = 0;
 
             // Initialize WebSocket bridge if enabled or in auto mode
             const mode = settings.store.strawberryConnectionMode || "auto";
@@ -216,6 +226,15 @@ export const StrawberryStore = proxyLazyWebpack(() => {
             // Start native poller if on Desktop and mode supports it
             if (mode === "native" || mode === "auto" || mode === "http") {
                 this.startPoller();
+            }
+        }
+
+        private clearTrackIfPresent() {
+            if (this.track !== null || this.isPlaying) {
+                this.track = null;
+                this.isPlaying = false;
+                this.mPosition = 0;
+                this.emitChange();
             }
         }
 
@@ -233,6 +252,9 @@ export const StrawberryStore = proxyLazyWebpack(() => {
                         elapsedSeconds: data.currentTime || 0,
                     };
                     this.position = data.currentTime || 0;
+                } else if ("track" in data && !data.track) {
+                    this.track = null;
+                    this.mPosition = 0;
                 }
                 if (data.playing !== undefined) this.isPlaying = Boolean(data.playing);
                 if (data.repeatMode !== undefined) this.repeat = data.repeatMode;
@@ -241,28 +263,47 @@ export const StrawberryStore = proxyLazyWebpack(() => {
                 this.emitChange();
             } else if (message.playing !== undefined || message.title || message.track) {
                 const trackData = message.track || message;
-                this.track = {
-                    id: String(trackData.id || `${trackData.title}-${trackData.artist}`),
-                    name: trackData.title || trackData.name || "Unknown Title",
-                    artist: trackData.artist || "Unknown Artist",
-                    album: trackData.album || null,
-                    imageSrc: trackData.coverUrl || trackData.imageSrc || null,
-                    songDuration: trackData.duration || trackData.length || 0,
-                    elapsedSeconds: trackData.currentTime || trackData.position || 0,
-                };
+                if (trackData && (trackData.title || trackData.name)) {
+                    this.track = {
+                        id: String(trackData.id || `${trackData.title}-${trackData.artist}`),
+                        name: trackData.title || trackData.name || "Unknown Title",
+                        artist: trackData.artist || "Unknown Artist",
+                        album: trackData.album || null,
+                        imageSrc: trackData.coverUrl || trackData.imageSrc || null,
+                        songDuration: trackData.duration || trackData.length || 0,
+                        elapsedSeconds: trackData.currentTime || trackData.position || 0,
+                    };
+                }
                 if (message.playing !== undefined) this.isPlaying = Boolean(message.playing);
                 this.emitChange();
             }
         }
 
         private startPoller() {
-            if (this.pollInterval) return;
+            if (this.pollTimeout || this.visibilityHandler) return;
+
+            const scheduleNext = (delayMs: number) => {
+                if (!this.connectStarted || document.hidden) return;
+                if (this.pollTimeout) clearTimeout(this.pollTimeout);
+                this.pollTimeout = setTimeout(() => {
+                    this.pollTimeout = null;
+                    void poll();
+                }, delayMs);
+            };
 
             const poll = async () => {
+                if (!this.connectStarted || !isStrawberryWanted()) {
+                    this.destroy();
+                    return;
+                }
+                if (document.hidden) return;
+
                 const mode = settings.store.strawberryConnectionMode || "auto";
 
                 // If WebSocket is active and receiving events, we don't need heavy native polling
                 if (this.socket?.ready && mode === "auto") {
+                    this.missCount = 0;
+                    scheduleNext(5000);
                     return;
                 }
 
@@ -273,18 +314,25 @@ export const StrawberryStore = proxyLazyWebpack(() => {
                         const res = await fetch(`${httpUrl}/status`, { signal: AbortSignal.timeout(1500) });
                         if (res.ok) {
                             const data = await res.json();
+                            this.missCount = 0;
                             this.handleSocketMessage(data);
+                            scheduleNext(this.isPlaying ? 1500 : 3000);
                             return;
                         }
                     } catch { }
+                    this.missCount = Math.min(this.missCount + 1, 5);
+                    this.clearTrackIfPresent();
+                    scheduleNext(Math.min(1500 * (2 ** this.missCount), 30_000));
+                    return;
                 }
 
                 // Native IPC polling via PanelLayout native helper
                 if (typeof (Native as any)?.getStrawberryState === "function") {
                     try {
-                        const customPath = settings.store.strawberryBinaryPath;
-                        const state = await (Native as any).getStrawberryState(customPath);
+                        const state = await (Native as any).getStrawberryState();
+                        if (!this.connectStarted) return;
                         if (state && state.running) {
+                            this.missCount = 0;
                             if (state.track) {
                                 this.track = {
                                     id: state.track.id,
@@ -298,19 +346,44 @@ export const StrawberryStore = proxyLazyWebpack(() => {
                                 };
                                 this.mPosition = state.position || 0;
                                 this.start = Date.now();
+                            } else {
+                                this.track = null;
+                                this.mPosition = 0;
                             }
                             this.isPlaying = Boolean(state.isPlaying);
                             if (typeof state.volume === "number") this.volume = state.volume;
                             this.emitChange();
+                            scheduleNext(this.isPlaying ? 1500 : 3000);
+                            return;
                         }
+                        this.missCount = Math.min(this.missCount + 1, 5);
+                        this.clearTrackIfPresent();
+                        scheduleNext(Math.min(1500 * (2 ** this.missCount), 30_000));
+                        return;
                     } catch (err) {
                         logger.error("Failed to query native Strawberry state:", err);
+                        this.missCount = Math.min(this.missCount + 1, 5);
+                        scheduleNext(Math.min(1500 * (2 ** this.missCount), 30_000));
+                        return;
                     }
                 }
             };
 
-            void poll();
-            this.pollInterval = setInterval(poll, 1500);
+            this.visibilityHandler = () => {
+                if (document.hidden) {
+                    if (this.pollTimeout) {
+                        clearTimeout(this.pollTimeout);
+                        this.pollTimeout = null;
+                    }
+                } else if (this.connectStarted && !this.pollTimeout) {
+                    void poll();
+                }
+            };
+            document.addEventListener("visibilitychange", this.visibilityHandler);
+
+            if (!document.hidden) {
+                void poll();
+            }
         }
 
         set position(p: number) {
@@ -327,16 +400,20 @@ export const StrawberryStore = proxyLazyWebpack(() => {
         }
 
         public openExternal(path?: string) {
-            if (path) {
-                VencordNative.native.openExternal(path);
-            }
+            if (!path) return;
+            try {
+                const parsed = new URL(path);
+                if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+                    VencordNative.native.openExternal(parsed.href);
+                }
+            } catch { }
         }
 
         public previous() {
             if (this.socket?.ready) {
                 this.socket.routes.previous();
             } else if (typeof (Native as any)?.sendStrawberryCommand === "function") {
-                (Native as any).sendStrawberryCommand("previous", undefined, settings.store.strawberryBinaryPath);
+                (Native as any).sendStrawberryCommand("previous");
             }
         }
 
@@ -344,7 +421,7 @@ export const StrawberryStore = proxyLazyWebpack(() => {
             if (this.socket?.ready) {
                 this.socket.routes.next();
             } else if (typeof (Native as any)?.sendStrawberryCommand === "function") {
-                (Native as any).sendStrawberryCommand("next", undefined, settings.store.strawberryBinaryPath);
+                (Native as any).sendStrawberryCommand("next");
             }
         }
 
@@ -352,7 +429,7 @@ export const StrawberryStore = proxyLazyWebpack(() => {
             if (this.socket?.ready) {
                 this.socket.routes[playing ? "play" : "pause"]();
             } else if (typeof (Native as any)?.sendStrawberryCommand === "function") {
-                (Native as any).sendStrawberryCommand(playing ? "play" : "pause", undefined, settings.store.strawberryBinaryPath);
+                (Native as any).sendStrawberryCommand(playing ? "play" : "pause");
             }
             this.isPlaying = playing;
             this.start = Date.now();
@@ -363,7 +440,7 @@ export const StrawberryStore = proxyLazyWebpack(() => {
             if (this.socket?.ready) {
                 this.socket.routes.toggle();
             } else if (typeof (Native as any)?.sendStrawberryCommand === "function") {
-                (Native as any).sendStrawberryCommand("toggle", undefined, settings.store.strawberryBinaryPath);
+                (Native as any).sendStrawberryCommand("toggle");
             }
             this.isPlaying = !this.isPlaying;
             this.start = Date.now();
@@ -375,7 +452,7 @@ export const StrawberryStore = proxyLazyWebpack(() => {
             if (this.socket?.ready) {
                 this.socket.routes.seek(seconds);
             } else if (typeof (Native as any)?.sendStrawberryCommand === "function") {
-                (Native as any).sendStrawberryCommand("seek", seconds, settings.store.strawberryBinaryPath);
+                (Native as any).sendStrawberryCommand("seek", seconds);
             }
             this.mPosition = ms;
             this.start = Date.now();
@@ -387,7 +464,7 @@ export const StrawberryStore = proxyLazyWebpack(() => {
             if (this.socket?.ready) {
                 this.socket.routes.volume(volume);
             } else if (typeof (Native as any)?.sendStrawberryCommand === "function") {
-                (Native as any).sendStrawberryCommand("volume", volume, settings.store.strawberryBinaryPath);
+                (Native as any).sendStrawberryCommand("volume", volume);
             }
             this.volume = volume;
             this.emitChange();
@@ -410,12 +487,19 @@ export const StrawberryStore = proxyLazyWebpack(() => {
         }
 
         public destroy() {
-            if (this.pollInterval) {
-                clearInterval(this.pollInterval);
-                this.pollInterval = null;
+            this.connectStarted = false;
+            this.missCount = 0;
+            if (this.visibilityHandler) {
+                document.removeEventListener("visibilitychange", this.visibilityHandler);
+                this.visibilityHandler = null;
+            }
+            if (this.pollTimeout) {
+                clearTimeout(this.pollTimeout);
+                this.pollTimeout = null;
             }
             this.socket?.close();
             this.socket = null;
+            this.clearTrackIfPresent();
         }
     }
 

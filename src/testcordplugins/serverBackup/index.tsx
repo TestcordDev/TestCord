@@ -22,6 +22,13 @@ import {
     Toasts,
 } from "@webpack/common";
 
+interface BackupOverwrite {
+    id: string;
+    type: number;
+    allow: string;
+    deny: string;
+}
+
 interface BackupRole {
     name: string;
     color: number;
@@ -39,7 +46,7 @@ interface BackupChannel {
     nsfw: boolean;
     parent_id?: string;
     position: number;
-    permission_overwrites: any[];
+    permission_overwrites: BackupOverwrite[];
     id: string;
     rate_limit_per_user?: number;
     bitrate?: number;
@@ -58,6 +65,53 @@ interface ServerBackup {
 
 const BACKUP_STORE_KEY = "ServerBackup_Backups";
 
+function normalizeOverwrite(
+    overwrite: any,
+    roleMapping?: Record<string, string>,
+    sourceGuildId?: string,
+    targetGuildId?: string
+): BackupOverwrite {
+    const rawId = String(overwrite?.id ?? "");
+    const mappedId = roleMapping?.[rawId]
+        || (sourceGuildId && targetGuildId && rawId === sourceGuildId ? targetGuildId : rawId);
+
+    return {
+        id: mappedId,
+        type: Number(overwrite?.type ?? 0),
+        allow: String(overwrite?.allow ?? "0"),
+        deny: String(overwrite?.deny ?? "0"),
+    };
+}
+
+function buildChannelCreateBody(
+    channel: BackupChannel,
+    permissionOverwrites: BackupOverwrite[],
+    parentId: string | null
+) {
+    if (channel.type === 4) {
+        return {
+            name: String(channel.name),
+            type: 4,
+            permission_overwrites: permissionOverwrites,
+        };
+    }
+
+    const channelBody: Record<string, unknown> = {
+        name: String(channel.name),
+        type: Number(channel.type),
+        permission_overwrites: permissionOverwrites,
+        parent_id: parentId,
+    };
+
+    if (channel.topic) channelBody.topic = String(channel.topic);
+    if (channel.nsfw !== undefined) channelBody.nsfw = Boolean(channel.nsfw);
+    if (channel.rate_limit_per_user) channelBody.rate_limit_per_user = Number(channel.rate_limit_per_user);
+    if (channel.bitrate) channelBody.bitrate = Number(channel.bitrate);
+    if (channel.user_limit) channelBody.user_limit = Number(channel.user_limit);
+
+    return channelBody;
+}
+
 // Function to backup a server
 async function backupServer(guildId: string): Promise<string> {
     try {
@@ -69,15 +123,15 @@ async function backupServer(guildId: string): Promise<string> {
         // Get roles
         const roles = GuildRoleStore.getSortedRoles(guildId);
         const backupRoles: BackupRole[] = roles
-            .filter((role: any) => role.name !== "@everyone")
+            .filter((role: any) => role.id !== guildId && role.name !== "@everyone")
             .map((role: any) => ({
-                name: role.name,
-                color: role.color,
-                hoist: role.hoist,
-                permissions: role.permissions,
-                mentionable: role.mentionable,
-                position: role.position,
-                id: role.id,
+                name: String(role.name ?? ""),
+                color: Number(role.color ?? 0),
+                hoist: Boolean(role.hoist),
+                permissions: String(role.permissions ?? "0"),
+                mentionable: Boolean(role.mentionable),
+                position: Number(role.position ?? 0),
+                id: String(role.id),
             }));
 
         // Get ALL channels (text, voice, categories, etc.)
@@ -85,39 +139,42 @@ async function backupServer(guildId: string): Promise<string> {
         const backupChannels: BackupChannel[] = [];
 
         // Iterate through all server channels
-        for (const [channelId, channelData] of Object.entries(allChannels)) {
+        for (const [, channelData] of Object.entries(allChannels)) {
             if (channelData && channelData.guild_id === guildId) {
-                // Convert permissionOverwrites from Record to Array
+                // Convert permissionOverwrites from Record to serializable Array (no BigInts)
                 const permOverwrites = channelData.permissionOverwrites
-                    ? Object.values(channelData.permissionOverwrites)
+                    ? Object.values(channelData.permissionOverwrites).map(ov => normalizeOverwrite(ov))
                     : [];
 
                 backupChannels.push({
-                    name: channelData.name,
-                    type: channelData.type,
-                    topic: channelData.topic,
-                    nsfw: channelData.nsfw,
-                    parent_id: channelData.parent_id,
-                    position: channelData.position,
+                    name: String(channelData.name ?? ""),
+                    type: Number(channelData.type),
+                    topic: channelData.topic ? String(channelData.topic) : undefined,
+                    nsfw: Boolean(channelData.nsfw),
+                    parent_id: channelData.parent_id ? String(channelData.parent_id) : undefined,
+                    position: Number(channelData.position ?? 0),
                     permission_overwrites: permOverwrites,
-                    id: channelData.id,
-                    rate_limit_per_user: channelData.rateLimitPerUser,
-                    bitrate: channelData.bitrate,
-                    user_limit: channelData.userLimit,
+                    id: String(channelData.id),
+                    rate_limit_per_user: channelData.rateLimitPerUser ? Number(channelData.rateLimitPerUser) : undefined,
+                    bitrate: channelData.bitrate ? Number(channelData.bitrate) : undefined,
+                    user_limit: channelData.userLimit ? Number(channelData.userLimit) : undefined,
                 });
             }
         }
 
         // Create the backup
         const backup: ServerBackup = {
-            id: guildId,
-            name: guild.name,
-            icon: guild.icon,
-            description: guild.description,
+            id: String(guildId),
+            name: String(guild.name),
+            icon: guild.icon ?? undefined,
+            description: guild.description ?? undefined,
             roles: backupRoles,
             channels: backupChannels,
             timestamp: Date.now(),
         };
+
+        // Verify JSON serializability up front so no BigInt ever enters DataStore
+        JSON.stringify(backup);
 
         // Save to DataStore
         const backups =
@@ -154,6 +211,52 @@ async function restoreServer(
         }
 
         const backup = backups[backupKey];
+        if (!Array.isArray(backup.roles) || !Array.isArray(backup.channels)) {
+            throw new Error("Backup data is corrupted (missing roles or channels array)");
+        }
+
+        // Pre-normalize and JSON.stringify-verify ALL role and channel payloads BEFORE deleting anything!
+        const preparedRoles = backup.roles.map((role, idx) => {
+            if (!role || typeof role.name !== "string" || !role.name.trim()) {
+                throw new Error(`Invalid role at index ${idx} in backup`);
+            }
+            const payload = {
+                name: String(role.name),
+                permissions: String(role.permissions ?? "0"),
+                color: Number(role.color ?? 0),
+                hoist: Boolean(role.hoist),
+                mentionable: Boolean(role.mentionable),
+            };
+            JSON.stringify(payload);
+            return { oldId: String(role.id), payload };
+        });
+
+        const normalizedChannels: BackupChannel[] = backup.channels.map((ch, idx) => {
+            if (!ch || typeof ch.name !== "string" || !ch.name.trim() || typeof ch.type !== "number") {
+                throw new Error(`Invalid channel at index ${idx} in backup`);
+            }
+            const overwrites = Array.isArray(ch.permission_overwrites)
+                ? ch.permission_overwrites.map(ov => normalizeOverwrite(ov))
+                : [];
+            const normalized: BackupChannel = {
+                name: String(ch.name),
+                type: Number(ch.type),
+                topic: ch.topic ? String(ch.topic) : undefined,
+                nsfw: Boolean(ch.nsfw),
+                parent_id: ch.parent_id ? String(ch.parent_id) : undefined,
+                position: Number(ch.position ?? 0),
+                permission_overwrites: overwrites,
+                id: String(ch.id),
+                rate_limit_per_user: ch.rate_limit_per_user ? Number(ch.rate_limit_per_user) : undefined,
+                bitrate: ch.bitrate ? Number(ch.bitrate) : undefined,
+                user_limit: ch.user_limit ? Number(ch.user_limit) : undefined,
+            };
+            JSON.stringify(buildChannelCreateBody(normalized, overwrites, normalized.parent_id ?? null));
+            return normalized;
+        });
+
+        const categories = normalizedChannels.filter(c => c.type === 4);
+        const otherChannels = normalizedChannels.filter(c => c.type !== 4);
 
         // STEP 1: Delete all existing channels
         const existingChannels =
@@ -203,53 +306,41 @@ async function restoreServer(
 
         // STEP 3: Create new roles
         const roleMapping: Record<string, string> = {};
-        for (const role of backup.roles) {
+        for (const { oldId, payload } of preparedRoles) {
             try {
                 const { body } = await RestAPI.post({
                     url: `/guilds/${targetGuildId}/roles`,
-                    body: {
-                        name: role.name,
-                        permissions: role.permissions,
-                        color: role.color,
-                        hoist: role.hoist,
-                        mentionable: role.mentionable,
-                    },
+                    body: payload,
                 });
-                roleMapping[role.id] = body.id;
+                roleMapping[oldId] = String(body.id);
                 // Delay to avoid rate limit
                 await sleep(500);
             } catch (error) {
                 console.error(
-                    `[ServerBackup] Error creating role ${role.name}:`,
+                    `[ServerBackup] Error creating role ${payload.name}:`,
                     error
                 );
             }
         }
 
         // Create channels (categories first, then others)
-        const categories = backup.channels.filter(c => c.type === 4);
-        const otherChannels = backup.channels.filter(c => c.type !== 4);
         const channelMapping: Record<string, string> = {};
 
         // Create categories first
         for (const channel of categories) {
             try {
                 const permissionOverwrites = channel.permission_overwrites.map(
-                    (overwrite: any) => ({
-                        ...overwrite,
-                        id: roleMapping[overwrite.id] || overwrite.id,
-                    })
+                    overwrite => normalizeOverwrite(overwrite, roleMapping, backup.id, targetGuildId)
                 );
+
+                const categoryBody = buildChannelCreateBody(channel, permissionOverwrites, null);
+                JSON.stringify(categoryBody);
 
                 const { body } = await RestAPI.post({
                     url: `/guilds/${targetGuildId}/channels`,
-                    body: {
-                        name: channel.name,
-                        type: channel.type,
-                        permission_overwrites: permissionOverwrites,
-                    },
+                    body: categoryBody,
                 });
-                channelMapping[channel.id] = body.id;
+                channelMapping[channel.id] = String(body.id);
                 await sleep(500);
             } catch (error) {
                 console.error(
@@ -263,31 +354,18 @@ async function restoreServer(
         for (const channel of otherChannels) {
             try {
                 const permissionOverwrites = channel.permission_overwrites.map(
-                    (overwrite: any) => ({
-                        ...overwrite,
-                        id: roleMapping[overwrite.id] || overwrite.id,
-                    })
+                    overwrite => normalizeOverwrite(overwrite, roleMapping, backup.id, targetGuildId)
                 );
 
-                const channelBody: any = {
-                    name: channel.name,
-                    type: channel.type,
-                    permission_overwrites: permissionOverwrites,
-                    parent_id: channelMapping[channel.parent_id!] || null,
-                };
-
-                if (channel.topic) channelBody.topic = channel.topic;
-                if (channel.nsfw !== undefined) channelBody.nsfw = channel.nsfw;
-                if (channel.rate_limit_per_user)
-                    channelBody.rate_limit_per_user = channel.rate_limit_per_user;
-                if (channel.bitrate) channelBody.bitrate = channel.bitrate;
-                if (channel.user_limit) channelBody.user_limit = channel.user_limit;
+                const parentId = (channel.parent_id && channelMapping[channel.parent_id]) || null;
+                const channelBody = buildChannelCreateBody(channel, permissionOverwrites, parentId);
+                JSON.stringify(channelBody);
 
                 const { body } = await RestAPI.post({
                     url: `/guilds/${targetGuildId}/channels`,
                     body: channelBody,
                 });
-                channelMapping[channel.id] = body.id;
+                channelMapping[channel.id] = String(body.id);
                 await sleep(500);
             } catch (error) {
                 console.error(

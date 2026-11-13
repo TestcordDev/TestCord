@@ -237,7 +237,7 @@ function AccountsTab({ refreshKey, bump }: { refreshKey: number; bump: () => voi
     void refreshKey;
     const [profiles, setProfiles] = useState<OwoProfile[]>(runtime.profiles);
     const [name, setName] = useState("");
-    const [token, setToken] = useState("");
+    const [userIdInput, setUserIdInput] = useState("");
     const [channels, setChannels] = useState("");
     const [bulk, setBulk] = useState("");
 
@@ -248,18 +248,17 @@ function AccountsTab({ refreshKey, bump }: { refreshKey: number; bump: () => voi
     }
 
     async function add(): Promise<void> {
-        const clean = token.trim();
-        if (!clean) return;
+        const uid = decodeTokenUserId(userIdInput);
+        if (!uid) return;
         await upsertProfile({
             id: newProfileId(),
             name: name.trim() || `Account ${profiles.length + 1}`,
-            token: clean,
-            userId: decodeTokenUserId(clean),
+            userId: uid,
             channels: parseChannelList(channels),
             enabled: true
         });
         setName("");
-        setToken("");
+        setUserIdInput("");
         setChannels("");
         await reload();
     }
@@ -270,13 +269,13 @@ function AccountsTab({ refreshKey, bump }: { refreshKey: number; bump: () => voi
         const next = [...profiles];
         for (const line of lines) {
             const parts = line.split("|").map(p => p.trim());
-            const tok = (parts.length > 1 ? parts[1] : parts[0]) ?? "";
-            if (!tok) continue;
+            const rawId = (parts.length > 1 ? parts[1] : parts[0]) ?? "";
+            const uid = decodeTokenUserId(rawId);
+            if (!uid) continue;
             next.push({
                 id: newProfileId(),
                 name: parts.length > 1 ? (parts[0] || `Account ${next.length + 1}`) : `Account ${next.length + 1}`,
-                token: tok,
-                userId: decodeTokenUserId(tok),
+                userId: uid,
                 channels: parseChannelList(parts[2] ?? ""),
                 enabled: true
             });
@@ -289,11 +288,11 @@ function AccountsTab({ refreshKey, bump }: { refreshKey: number; bump: () => voi
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <Forms.FormText>
-                Multi account profiles. Only the profile matching your current login grinds here. Extra tokens stay saved and activate when you switch accounts.
+                Multi account profiles. Only the profile matching your current login grinds here. Extra profiles stay saved by user ID and activate when you switch accounts.
             </Forms.FormText>
             {profiles.map(p => {
                 const active = runtime.activeProfile?.id === p.id;
-                const title = `${p.name}${p.userId === "" ? " (id unknown)" : ""}${active ? " (grinding)" : ""}`;
+                const title = `${p.name}${p.userId === "" ? " (id unknown)" : ` (${p.userId})`}${active ? " (grinding)" : ""}`;
                 return (
                     <Section
                         key={p.id}
@@ -329,18 +328,18 @@ function AccountsTab({ refreshKey, bump }: { refreshKey: number; bump: () => voi
             })}
             <Section title="Add profile" defaultOpen={false}>
                 <TextInput value={name} onChange={setName} placeholder="Name (optional)" />
-                <TextInput value={token} onChange={setToken} placeholder="Token" />
+                <TextInput value={userIdInput} onChange={setUserIdInput} placeholder="Discord User ID" />
                 <TextInput value={channels} onChange={setChannels} placeholder="Channel IDs, comma separated" />
                 <Button color={Button.Colors.BRAND} onClick={() => { void add(); }}>Add profile</Button>
             </Section>
             <Section title="Bulk import and export" defaultOpen={false}>
-                <Forms.FormText>One per line: token or name | token | channels</Forms.FormText>
-                <TextInput value={bulk} onChange={setBulk} placeholder={"token...\nalt | token... | 123, 456"} />
+                <Forms.FormText>One per line: userId or name | userId | channels</Forms.FormText>
+                <TextInput value={bulk} onChange={setBulk} placeholder={"123456789012345678\nalt | 123456789012345678 | 123, 456"} />
                 <div style={{ display: "flex", gap: 8 }}>
                     <Button color={Button.Colors.PRIMARY} onClick={() => { void importBulk(); }}>Import</Button>
                     <Button
                         color={Button.Colors.PRIMARY}
-                        onClick={() => copyWithToast(JSON.stringify(profiles.map(p => ({ name: p.name, token: p.token, channels: p.channels, enabled: p.enabled })), null, 2))}
+                        onClick={() => copyWithToast(JSON.stringify(profiles.map(p => ({ name: p.name, userId: p.userId, channels: p.channels, enabled: p.enabled })), null, 2))}
                     >
                         Export
                     </Button>

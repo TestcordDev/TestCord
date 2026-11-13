@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption } from "@api/Commands";
+import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { addHeaderBarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { SettingsStore } from "@api/Settings";
@@ -120,7 +120,7 @@ export default definePlugin({
     name: "HyprTiles",
     description: "Hyprland-style tiled workspaces for Discord channels, DMs, and threads.",
     authors: [EquicordDevs.benjii],
-    dependencies: ["ContextMenuAPI", "HeaderBarAPI"],
+    dependencies: ["ContextMenuAPI", "HeaderBarAPI", "CommandsAPI"],
     tags: ["Customisation", "Appearance"],
 
     managedStyle,
@@ -128,54 +128,74 @@ export default definePlugin({
 
     commands: [
         {
-            name: "hyprtiles reload rules",
-            description: "Reload the HyprTiles rules file.",
-            inputType: ApplicationCommandInputType.BUILT_IN,
-            execute: async () => ({
-                content: (await reloadHyprTilesRules(false)).ok
-                    ? "HyprTiles rules reloaded."
-                    : "HyprTiles rules reload failed."
-            })
-        },
-        {
-            name: "hyprtiles toggle scratchpad",
-            description: "Toggle a named HyprTiles scratchpad.",
+            name: "hyprtiles",
+            description: "Manage HyprTiles workspaces, rules, and layouts.",
             inputType: ApplicationCommandInputType.BUILT_IN,
             options: [
                 {
-                    name: "id",
-                    description: "Scratchpad id",
-                    type: ApplicationCommandOptionType.STRING,
-                    required: true,
-                }
-            ],
-            execute: opts => ({
-                content: toggleScratchpadById(findOption(opts, "id", "")) ? "Scratchpad toggled." : "Scratchpad not available."
-            })
-        },
-        {
-            name: "hyprtiles send to group",
-            description: "Send the focused tile into an existing named tab group.",
-            inputType: ApplicationCommandInputType.BUILT_IN,
-            options: [
+                    name: "reload-rules",
+                    description: "Reload the HyprTiles rules file.",
+                    type: ApplicationCommandOptionType.SUB_COMMAND,
+                },
                 {
-                    name: "name",
-                    description: "Tab group name",
-                    type: ApplicationCommandOptionType.STRING,
-                    required: true,
+                    name: "toggle-scratchpad",
+                    description: "Toggle a named HyprTiles scratchpad.",
+                    type: ApplicationCommandOptionType.SUB_COMMAND,
+                    options: [
+                        {
+                            name: "id",
+                            description: "Scratchpad id",
+                            type: ApplicationCommandOptionType.STRING,
+                            required: true,
+                        }
+                    ],
+                },
+                {
+                    name: "send-to-group",
+                    description: "Send the focused tile into an existing named tab group.",
+                    type: ApplicationCommandOptionType.SUB_COMMAND,
+                    options: [
+                        {
+                            name: "name",
+                            description: "Tab group name",
+                            type: ApplicationCommandOptionType.STRING,
+                            required: true,
+                        }
+                    ],
+                },
+                {
+                    name: "toggle-auto-layout",
+                    description: "Toggle auto layout for the active workspace.",
+                    type: ApplicationCommandOptionType.SUB_COMMAND,
                 }
             ],
-            execute: opts => ({
-                content: sendFocusedToNamedGroup(findOption(opts, "name", "")) ? "Focused tile sent to tab group." : "Named tab group not found."
-            })
-        },
-        {
-            name: "hyprtiles toggle auto layout",
-            description: "Toggle auto layout for the active workspace.",
-            inputType: ApplicationCommandInputType.BUILT_IN,
-            execute: () => ({
-                content: toggleAutoLayoutMode() ? "HyprTiles auto layout toggled." : "Unable to toggle auto layout."
-            })
+            execute: async (args, ctx) => {
+                const sub = args[0];
+                let content = "Unknown HyprTiles subcommand.";
+                switch (sub?.name) {
+                    case "reload-rules":
+                        content = (await reloadHyprTilesRules(false)).ok
+                            ? "HyprTiles rules reloaded."
+                            : "HyprTiles rules reload failed.";
+                        break;
+                    case "toggle-scratchpad":
+                        content = toggleScratchpadById(findOption(sub.options, "id", ""))
+                            ? "Scratchpad toggled."
+                            : "Scratchpad not available.";
+                        break;
+                    case "send-to-group":
+                        content = sendFocusedToNamedGroup(findOption(sub.options, "name", ""))
+                            ? "Focused tile sent to tab group."
+                            : "Named tab group not found.";
+                        break;
+                    case "toggle-auto-layout":
+                        content = toggleAutoLayoutMode()
+                            ? "HyprTiles auto layout toggled."
+                            : "Unable to toggle auto layout.";
+                        break;
+                }
+                sendBotMessage(ctx.channel.id, { content });
+            }
         }
     ],
 

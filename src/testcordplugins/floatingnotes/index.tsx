@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { createStore, del, entries, get, set } from "@api/DataStore";
 import { ChannelToolbarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
@@ -17,9 +15,31 @@ import definePlugin, { OptionType, type PluginSettingComponentProps } from "@uti
 import { ChannelStore, Clickable, GuildStore, ReactDOM, SelectedChannelStore, SelectedGuildStore, ThemeStore, useEffect, useRef, useState, useStateFromStores } from "@webpack/common";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, SVGProps } from "react";
 
+import managedStyle from "./style.css?managed";
+
 const NotesStore = createStore("FloatingNotes", "notes");
 const notesCache = new Map<string, string>();
+const dirtyNotes = new Map<string, string>();
+const activeSaveTimers = new Set<number>();
+let pluginStarted = false;
 const cl = classNameFactory("vc-floatingnotes-");
+
+function writeNoteToStore(target: string, value: string) {
+    dirtyNotes.delete(target);
+    if (pluginStarted) notesCache.set(target, value);
+    if (value.trim() === "") del(target, NotesStore).catch(() => undefined);
+    else set(target, value, NotesStore).catch(() => undefined);
+}
+
+function flushAllDirtyNotes() {
+    for (const timer of activeSaveTimers) window.clearTimeout(timer);
+    activeSaveTimers.clear();
+    for (const [target, value] of dirtyNotes) {
+        if (value.trim() === "") del(target, NotesStore).catch(() => undefined);
+        else set(target, value, NotesStore).catch(() => undefined);
+    }
+    dirtyNotes.clear();
+}
 
 export const settings = definePluginSettings({
     guildNotesPerServer: {
@@ -251,12 +271,30 @@ function FloatingNotesWindow() {
     const dragState = useRef<{ startX: number; startY: number; origX: number; origY: number; pointerId: number; } | null>(null);
     const resizeState = useRef<{ startX: number; startY: number; origW: number; origH: number; pointerId: number; } | null>(null);
     const saveTimer = useRef<number | undefined>(undefined);
+    const pendingSave = useRef<{ key: string; value: string; } | null>(null);
+
+    function flushPendingSave() {
+        if (saveTimer.current !== undefined) {
+            window.clearTimeout(saveTimer.current);
+            activeSaveTimers.delete(saveTimer.current);
+            saveTimer.current = undefined;
+        }
+        if (pendingSave.current) {
+            const { key: target, value } = pendingSave.current;
+            pendingSave.current = null;
+            if (dirtyNotes.has(target)) writeNoteToStore(target, value);
+        }
+    }
 
     useEffect(() => {
         return () => {
-            if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current);
+            flushPendingSave();
         };
     }, []);
+
+    useEffect(() => {
+        if (!open) flushPendingSave();
+    }, [open]);
 
     useEffect(() => {
         if (!key) return;
@@ -269,9 +307,9 @@ function FloatingNotesWindow() {
             setText("");
             setDirty(false);
             get<string>(key, NotesStore).then(value => {
-                if (cancelled) return;
+                if (cancelled || dirtyNotes.has(key) || notesCache.has(key)) return;
                 const next = typeof value === "string" ? value : "";
-                notesCache.set(key, next);
+                if (pluginStarted) notesCache.set(key, next);
                 setText(next);
             }).catch(() => undefined);
         }
@@ -299,27 +337,37 @@ function FloatingNotesWindow() {
     const activeKey: string = key;
 
     function persist(value: string, target: string) {
-        notesCache.set(target, value);
-        if (value.trim() === "") del(target, NotesStore).catch(() => undefined);
-        else set(target, value, NotesStore).catch(() => undefined);
+        writeNoteToStore(target, value);
         setDirty(false);
     }
 
     function handleChange(value: string) {
+        if (pendingSave.current && pendingSave.current.key !== activeKey) {
+            flushPendingSave();
+        }
         setText(value);
         setDirty(true);
         notesCache.set(activeKey, value);
-        if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current);
+        dirtyNotes.set(activeKey, value);
+        pendingSave.current = { key: activeKey, value };
+        if (saveTimer.current !== undefined) {
+            window.clearTimeout(saveTimer.current);
+            activeSaveTimers.delete(saveTimer.current);
+        }
         const target = activeKey;
         const snapshot = value;
-        saveTimer.current = window.setTimeout(() => persist(snapshot, target), 400);
+        const timer = window.setTimeout(() => {
+            activeSaveTimers.delete(timer);
+            if (saveTimer.current === timer) saveTimer.current = undefined;
+            if (pendingSave.current?.key === target) pendingSave.current = null;
+            persist(snapshot, target);
+        }, 400);
+        saveTimer.current = timer;
+        activeSaveTimers.add(timer);
     }
 
     function handleBlur() {
-        if (saveTimer.current !== undefined) {
-            window.clearTimeout(saveTimer.current);
-            saveTimer.current = undefined;
-        }
+        flushPendingSave();
         if (dirty) persist(text, activeKey);
     }
 
@@ -486,6 +534,7 @@ export default definePlugin({
     tags: ["Utility", "Organisation"],
     dependencies: ["HeaderBarAPI"],
     settings,
+    managedStyle,
 
     headerBarButton: {
         location: "channeltoolbar",
@@ -495,16 +544,20 @@ export default definePlugin({
     },
 
     start() {
+        pluginStarted = true;
         if (typeof settings.store.open !== "boolean") settings.store.open = true;
         if (typeof settings.store.collapsed !== "boolean") settings.store.collapsed = false;
         entries<string>(NotesStore).then(rows => {
+            if (!pluginStarted) return;
             rows.forEach(([k, v]) => {
-                if (typeof k === "string" && typeof v === "string") notesCache.set(k, v);
+                if (typeof k === "string" && typeof v === "string" && !dirtyNotes.has(k) && !notesCache.has(k)) notesCache.set(k, v);
             });
         }).catch(() => undefined);
     },
 
     stop() {
+        pluginStarted = false;
+        flushAllDirtyNotes();
         notesCache.clear();
     }
 });

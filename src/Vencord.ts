@@ -68,7 +68,10 @@ if (IS_REPORTER) {
 }
 
 async function syncSettings() {
-    const hasCloudAuth = await dsGet("Vencord_cloudSecret");
+    const cloudSecret = await dsGet<Record<string, string> | string>("Vencord_cloudSecret");
+    const hasCloudAuth = typeof cloudSecret === "string"
+        ? cloudSecret.length > 0
+        : cloudSecret != null && Object.keys(cloudSecret).length > 0;
     if (!hasCloudAuth) {
         if (Settings.cloud.authenticated) {
             // User switched to an account that isn't connected to cloud
@@ -81,23 +84,6 @@ async function syncSettings() {
             // Disable cloud sync globally
             Settings.cloud.authenticated = false;
         }
-        return;
-    }
-
-    // pre-check for local shared settings
-    if (
-        Settings.cloud.authenticated &&
-        !hasCloudAuth // this has been enabled due to local settings share or some other bug
-    ) {
-        // show a notification letting them know and tell them how to fix it
-        showNotification({
-            title: "Cloud Integrations",
-            body: "We've noticed you have cloud integrations enabled in another client! Due to limitations, you will " +
-                "need to re-authenticate to continue using them. Click here to go to the settings page to do so!",
-            color: "var(--yellow-360)",
-            onClick: () => SettingsRouter.openUserSettings("testcord_cloud_panel"),
-            noPersist: true
-        });
         return;
     }
 
@@ -354,41 +340,55 @@ document.addEventListener("DOMContentLoaded", () => {
 
     enableStyle(fixWeirdAppRegionBugStyles);
     // Mark the titlebar so CSS can make it draggable without expensive :has().
-    // Discord's Visual Refresh uses hashed classes like title_c38106, bar_c38106,
-    // etc. Match on the stable substrings to find the titlebar bar ancestor
-    // that owns the window buttons.
-    const markTitlebar = (root: ParentNode) => {
-        // Find window buttons area (Discord classes include winButtons_, winButton_, etc.).
-        // PanelLayout's buttons also match "buttons_" (substring games: "sidebar_" contains
-        // "bar_"), so stay narrow — never query [class*="buttons_"].
-        const buttons = root.querySelectorAll
-            ? root.querySelectorAll('[class*="winButtons_"], [class*="winButton_"]')
-            : [];
-        for (const wb of buttons) {
-            // Walk up manually and only accept an ancestor whose class list has a token that
-            // STARTS with "bar_" (never "sidebar_", "guildsbar_", etc.), and that is not
-            // contained in any sidebar/guilds/stack/tree/channelList container.
-            let cur: Element | null = wb.parentElement;
-            let bar: Element | null = null;
-            while (cur && cur !== document.body) {
-                const isNoDragContainer = cur.classList && (
-                    [...cur.classList].some(c => /^(sidebar|guilds|stack|tree|channelList|friends|scroller)_/.test(c))
-                );
-                if (isNoDragContainer) { cur = null; break; }
-                const hasBarToken = cur.classList && [...cur.classList].some(c => /^bar_/.test(c));
-                if (hasBarToken) { bar = cur; break; }
-                cur = cur.parentElement;
+    // Skip on web and on Linux native OS frames where frameless is disabled and
+    // Discord never renders winButtons_ / winButton_.
+    const isLinuxNativeFrame = IS_DISCORD_DESKTOP
+        && navigator.userAgent.includes("Linux")
+        && !Settings.frameless
+        && !Settings.mainWindowFrameless;
+
+    if (!IS_WEB && !isLinuxNativeFrame) {
+        let markedBar: Element | null = null;
+        const markTitlebar = (root: ParentNode) => {
+            // Find window buttons area (Discord classes include winButtons_, winButton_, etc.).
+            // PanelLayout's buttons also match "buttons_" (substring games: "sidebar_" contains
+            // "bar_"), so stay narrow — never query [class*="buttons_"].
+            const buttons = root.querySelectorAll
+                ? root.querySelectorAll('[class*="winButtons_"], [class*="winButton_"]')
+                : [];
+            for (const wb of buttons) {
+                // Walk up manually and only accept an ancestor whose class list has a token that
+                // STARTS with "bar_" (never "sidebar_", "guildsbar_", etc.), and that is not
+                // contained in any sidebar/guilds/stack/tree/channelList container.
+                let cur: Element | null = wb.parentElement;
+                let bar: Element | null = null;
+                while (cur && cur !== document.body) {
+                    const isNoDragContainer = cur.classList && (
+                        [...cur.classList].some(c => /^(sidebar|guilds|stack|tree|channelList|friends|scroller)_/.test(c))
+                    );
+                    if (isNoDragContainer) { cur = null; break; }
+                    const hasBarToken = cur.classList && [...cur.classList].some(c => /^bar_/.test(c));
+                    if (hasBarToken) { bar = cur; break; }
+                    cur = cur.parentElement;
+                }
+                if (bar) {
+                    if (!bar.classList.contains("vc-titlebar-drag")) bar.classList.add("vc-titlebar-drag");
+                    markedBar = bar;
+                }
             }
-            if (bar && !bar.classList.contains("vc-titlebar-drag")) bar.classList.add("vc-titlebar-drag");
-        }
-    };
-    markTitlebar(document);
-    const titlebarObserver = new MutationObserver(mutations => {
-        // Short-circuit: once the titlebar is marked and still connected, skip the
-        // querySelectorAll sweep on every DOM insertion.
-        const marked = document.querySelector(".vc-titlebar-drag");
-        if (marked?.isConnected) return;
-        for (const m of mutations) for (const n of m.addedNodes) if (n.nodeType === 1) markTitlebar(n as ParentNode);
-    });
-    titlebarObserver.observe(document.body, { childList: true, subtree: true });
+        };
+        markTitlebar(document);
+        const titlebarObserver = new MutationObserver(mutations => {
+            // Short-circuit: once the titlebar is marked and still connected, skip the
+            // querySelectorAll sweep on every DOM insertion.
+            if (markedBar?.isConnected) return;
+            for (const m of mutations) for (const n of m.addedNodes) if (n.nodeType === 1) markTitlebar(n as ParentNode);
+        });
+        titlebarObserver.observe(document.body, { childList: true, subtree: true });
+        onceReady.then(() => {
+            setTimeout(() => {
+                if (!markedBar) titlebarObserver.disconnect();
+            }, 10_000);
+        });
+    }
 }, { once: true });

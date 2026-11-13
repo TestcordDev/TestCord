@@ -30,15 +30,23 @@ export const settings = definePluginSettings({
     }
 });
 
+let onDisguiseChanged: ((userId: string) => void) | null = null;
+
+export function registerDisguiseChangeHandler(handler: ((userId: string) => void) | null) {
+    onDisguiseChanged = handler;
+}
+
 export function getDisguise(userId: string): Disguise | undefined {
     return settings.plain.disguises?.[userId];
 }
 
 export function setDisguise(userId: string, disguise: Disguise) {
     settings.store.disguises = { ...settings.store.disguises, [userId]: disguise };
+    onDisguiseChanged?.(userId);
 }
 
 export function removeDisguise(userId: string) {
     const { [userId]: _removed, ...rest } = settings.store.disguises;
     settings.store.disguises = rest;
+    onDisguiseChanged?.(userId);
 }

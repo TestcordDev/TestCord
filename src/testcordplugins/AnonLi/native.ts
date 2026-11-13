@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { assertSafeUrl, readCappedText, safeFetch } from "@main/utils/safeFetch";
 import { createCipheriv, randomBytes } from "crypto";
 import type { IpcMainInvokeEvent } from "electron";
 
@@ -12,6 +13,9 @@ type UploadDropResult = { success: true; url: string; } | { success: false; erro
 const API_BASE = "https://anon.li/api/v1";
 const SHARE_BASE = "https://anon.li/d";
 const FILENAME_IV_INDEX = 0xFFFFFFFF;
+const API_TIMEOUT_MS = 30_000;
+const UPLOAD_TIMEOUT_MS = 5 * 60 * 1000;
+const DROP_ID_RE = /^[\w-]+$/;
 
 function clamp(value: number, min: number, max: number) {
     return Math.min(max, Math.max(min, value));
@@ -100,7 +104,7 @@ function getApiError(response: unknown) {
 }
 
 async function readJson(response: Response) {
-    const text = await response.text();
+    const text = await readCappedText(response);
     if (!text) return {};
 
     try {
@@ -111,13 +115,15 @@ async function readJson(response: Response) {
 }
 
 async function requestJson(url: string, apiKey: string, body: Record<string, unknown>, method = "POST") {
-    const response = await fetch(url, {
+    const response = await safeFetch(url, {
+        allowedHosts: ["anon.li"],
         method,
         headers: {
             Authorization: `Bearer ${apiKey}`,
             "Content-Type": "application/json"
         },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(API_TIMEOUT_MS)
     });
     const json = await readJson(response);
 
@@ -176,7 +182,7 @@ export async function uploadDrop(
 
         const drop = await requestJson(`${API_BASE}/drop`, normalizedApiKey, createBody);
         const dropId = getDropId(drop);
-        if (!dropId) return { success: false, error: "Anon.li did not return a drop id." };
+        if (!dropId || !DROP_ID_RE.test(dropId)) return { success: false, error: "Anon.li did not return a valid drop id." };
 
         const file = await requestJson(
             `${API_BASE}/drop/${encodeURIComponent(dropId)}/file`,
@@ -187,9 +193,11 @@ export async function uploadDrop(
         const uploadUrl = getUploadUrl(file);
         if (!fileId || !uploadUrl) return { success: false, error: "Anon.li did not return an upload URL." };
 
-        const uploadResponse = await fetch(uploadUrl, {
+        await assertSafeUrl(uploadUrl);
+        const uploadResponse = await safeFetch(uploadUrl, {
             method: "PUT",
-            body: encryptedData
+            body: new Uint8Array(encryptedData),
+            signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
         });
         const etag = uploadResponse.headers.get("ETag");
 

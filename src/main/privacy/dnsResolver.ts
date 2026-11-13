@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { assertSafeUrl } from "@main/utils/safeFetch";
 import { app, net } from "electron";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
@@ -43,6 +44,9 @@ export const DNS_PROVIDERS: Record<string, DnsProviderConfig> = {
     "OpenDNS FamilyShield": { doh: "https://doh.familyshield.opendns.com/dns-query", fallback: "208.67.222.123", dot: "familyshield.opendns.com" }
 };
 
+const BUILT_IN_DOH_URLS = new Set(Object.values(DNS_PROVIDERS).map(p => p.doh));
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export interface DnsCacheEntry {
     hostname: string;
     ip: string;
@@ -72,16 +76,6 @@ class DnsResolverEngine {
     private appliedDns = false;
     private lastApplyError: string | null = null;
 
-    constructor() {
-        this.loadSettings();
-        this.addLog("info", `Encrypted DNS Resolver initialized. Opt-in: ${this.dnsEnabled ? "enabled" : "disabled"} (provider: ${this.selectedProviderName}).`);
-        if (app.isReady()) {
-            this.applySafely();
-        } else {
-            app.whenReady().then(() => this.applySafely());
-        }
-    }
-
     private applySafely(): void {
         void this.applyToElectronSession().catch(() => { });
     }
@@ -90,6 +84,7 @@ class DnsResolverEngine {
         if (this.isInitialized) return;
         this.isInitialized = true;
         this.loadSettings();
+        this.addLog("info", `Encrypted DNS Resolver initialized. Opt-in: ${this.dnsEnabled ? "enabled" : "disabled"} (provider: ${this.selectedProviderName}).`);
 
         if (app.isReady()) {
             this.applySafely();
@@ -161,11 +156,24 @@ class DnsResolverEngine {
         try {
             if (existsSync(PRIVACY_SETTINGS_FILE)) {
                 const data = JSON.parse(readFileSync(PRIVACY_SETTINGS_FILE, "utf-8"));
-                if (data.selectedProviderName) {
+                if (typeof data.selectedProviderName === "string" && !FORBIDDEN_KEYS.has(data.selectedProviderName)) {
                     this.selectedProviderName = data.selectedProviderName;
                 }
-                if (data.customEndpoints) {
-                    this.customEndpoints = data.customEndpoints;
+                if (data.customEndpoints && typeof data.customEndpoints === "object") {
+                    const clean: Record<string, DnsProviderConfig> = {};
+                    for (const [k, v] of Object.entries(data.customEndpoints as Record<string, any>)) {
+                        if (FORBIDDEN_KEYS.has(k) || !v || typeof v.doh !== "string") continue;
+                        try {
+                            const parsed = new URL(v.doh);
+                            if (parsed.protocol !== "https:") continue;
+                            clean[k] = {
+                                doh: parsed.toString(),
+                                fallback: typeof v.fallback === "string" && v.fallback ? v.fallback : "1.1.1.1",
+                                ...(typeof v.dot === "string" ? { dot: v.dot } : {})
+                            };
+                        } catch { }
+                    }
+                    this.customEndpoints = clean;
                 }
                 if (typeof data.dnsEnabled === "boolean") {
                     this.dnsEnabled = data.dnsEnabled;
@@ -256,7 +264,7 @@ class DnsResolverEngine {
 
     public async setSelectedProvider(name: string): Promise<boolean> {
         const providers = this.getAllProviders();
-        if (!providers[name]) return false;
+        if (typeof name !== "string" || FORBIDDEN_KEYS.has(name) || !Object.hasOwn(providers, name)) return false;
 
         this.selectedProviderName = name;
         this.saveSettings();
@@ -265,12 +273,22 @@ class DnsResolverEngine {
     }
 
     public async addCustomEndpoint(name: string, doh: string, fallback: string): Promise<boolean> {
-        if (!name || !doh) return false;
+        const trimmedName = typeof name === "string" ? name.trim() : "";
+        if (!trimmedName || FORBIDDEN_KEYS.has(trimmedName) || typeof doh !== "string" || !doh.trim()) return false;
 
-        this.customEndpoints[name] = { doh, fallback: fallback || "1.1.1.1" };
-        this.selectedProviderName = name;
+        let validatedUrl: URL;
+        try {
+            validatedUrl = await assertSafeUrl(doh.trim());
+        } catch (e: any) {
+            this.addLog("error", `Rejected unsafe custom DoH URL (${doh}): ${e?.message || e}`);
+            return false;
+        }
+
+        const normalizedDoh = validatedUrl.toString();
+        this.customEndpoints[trimmedName] = { doh: normalizedDoh, fallback: fallback || "1.1.1.1" };
+        this.selectedProviderName = trimmedName;
         this.saveSettings();
-        this.addLog("success", `Custom DNS endpoint added & selected: ${name} (${doh})`);
+        this.addLog("success", `Custom DNS endpoint added & selected: ${trimmedName} (${normalizedDoh})`);
         return this.dnsEnabled ? await this.applyToElectronSession() : false;
     }
 
@@ -299,10 +317,11 @@ class DnsResolverEngine {
     private async pingEndpoint(dohUrl: string): Promise<number> {
         const start = Date.now();
         try {
+            const targetUrl = BUILT_IN_DOH_URLS.has(dohUrl) ? dohUrl : (await assertSafeUrl(dohUrl)).toString();
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 1500);
 
-            const res = await net.fetch(dohUrl, {
+            const res = await net.fetch(targetUrl, {
                 method: "HEAD",
                 signal: controller.signal
             }).catch(() => null);
@@ -360,24 +379,29 @@ class DnsResolverEngine {
     }
 
     private async queryDoH(dohUrl: string, hostname: string, timeoutMs: number): Promise<string | null> {
-        const url = `${dohUrl}?name=${encodeURIComponent(hostname)}&type=A`;
+        const parsedUrl = BUILT_IN_DOH_URLS.has(dohUrl) ? new URL(dohUrl) : await assertSafeUrl(dohUrl);
+        parsedUrl.searchParams.set("name", hostname);
+        parsedUrl.searchParams.set("type", "A");
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-        const res = await net.fetch(url, {
-            headers: { "Accept": "application/dns-json" },
-            signal: controller.signal
-        });
-        clearTimeout(timeoutId);
+        try {
+            const res = await net.fetch(parsedUrl.toString(), {
+                headers: { "Accept": "application/dns-json" },
+                signal: controller.signal
+            });
 
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json() as { Answer?: Array<{ data: string; }>; };
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json() as { Answer?: Array<{ data: string; }>; };
 
-        if (data.Answer && data.Answer.length > 0) {
-            const ipRecord = data.Answer.find(a => /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(a.data));
-            if (ipRecord) return ipRecord.data;
+            if (data.Answer && data.Answer.length > 0) {
+                const ipRecord = data.Answer.find(a => /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(a.data));
+                if (ipRecord) return ipRecord.data;
+            }
+            return null;
+        } finally {
+            clearTimeout(timeoutId);
         }
-        return null;
     }
 
     private buildDnsQuery(hostname: string): Buffer {

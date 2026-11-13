@@ -31,7 +31,7 @@ export default definePlugin({
         {
             find: '?"PRESS_WATCH_ON_CRUNCHYROLL_BUTTON"',
             replacement: {
-                match: /(?=onClick)(?=.*index:(\i))/,
+                match: /(?=onClick)(?=.{0,100}?index:(\i))/,
                 replace: "onContextMenu: $self.makeContextMenu(arguments[0], $1),"
             }
         }
@@ -40,11 +40,16 @@ export default definePlugin({
     makeContextMenu(props: MakeContextMenuProps, index: number) {
         return async () => {
             try {
-                const { button_urls } = await getMetadataFromApi(props.activity, props.user.id);
-                if (!button_urls[index]) {
+                const userId = props?.user?.id;
+                if (!userId || !props?.activity) {
+                    throw new Error("Missing activity or user");
+                }
+                const metadata = await getMetadataFromApi(props.activity, userId);
+                const url = metadata?.button_urls?.[index];
+                if (!url) {
                     throw new Error("button_urls does not contain index");
                 }
-                await copyToClipboard(button_urls[index]);
+                await copyToClipboard(url);
                 Toasts.show({
                     id: Toasts.genId(),
                     message: "Copied URL",

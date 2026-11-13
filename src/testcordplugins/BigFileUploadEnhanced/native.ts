@@ -4,8 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { assertSafeUrl } from "@main/utils/safeFetch";
-import { net } from "electron";
+import { assertSafeUrl, safeFetch } from "@main/utils/safeFetch";
 
 type GofileServersResponse = {
     status?: string;
@@ -15,36 +14,8 @@ type GofileServersResponse = {
 };
 
 const UPLOAD_TIMEOUT_MS = 5 * 60 * 1000;
-
-function formatFetchError(err: unknown) {
-    if (err instanceof Error) {
-        const { cause } = (err as any);
-        const causeStr = cause
-            ? (cause instanceof Error ? cause.message : String(cause))
-            : "";
-        return `${err.name}: ${err.message}${causeStr ? ` (cause: ${causeStr})` : ""}`;
-    }
-    return String(err);
-}
-
-async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS);
-    const requestInit = { ...init, signal: controller.signal };
-    try {
-        // Prefer Electron's network stack (proxy / cert store etc.)
-        return await net.fetch(url, requestInit);
-    } catch (errNet) {
-        try {
-            // Fallback to Node's fetch if net.fetch fails for some reason.
-            return await fetch(url, requestInit);
-        } catch (errNode) {
-            throw new Error(`fetch failed for ${url}: ${formatFetchError(errNet)} | ${formatFetchError(errNode)}`);
-        }
-    } finally {
-        clearTimeout(timeout);
-    }
-}
+const API_TIMEOUT_MS = 15 * 1000;
+const SAFE_SERVER_NAME_RE = /^[a-z0-9-]+$/i;
 
 function isHttpUrl(input: string) {
     try {
@@ -57,15 +28,20 @@ function isHttpUrl(input: string) {
 
 async function pickGofileServer(): Promise<string> {
     try {
-        const res = await safeFetch("https://api.gofile.io/servers");
+        const res = await safeFetch("https://api.gofile.io/servers", {
+            allowedHosts: ["gofile.io"],
+            signal: AbortSignal.timeout(API_TIMEOUT_MS),
+        });
         const json = (await res.json()) as GofileServersResponse;
 
-        const servers = json?.data?.servers?.map(s => s?.name).filter(Boolean) as string[] | undefined;
+        const servers = json?.data?.servers
+            ?.map(s => s?.name)
+            .filter((name): name is string => Boolean(name && SAFE_SERVER_NAME_RE.test(name)));
         if (servers && servers.length > 0) {
             return servers[Math.floor(Math.random() * servers.length)];
         }
-    } catch (e) {
-        console.warn("[BigFileUpload] GoFile server fetch failed, using fallback.");
+    } catch {
+        console.warn("[BigFileUploadEnhanced] GoFile server fetch failed, using fallback.");
     }
 
     // Fallback to a reliable default server if API fails or returns empty
@@ -85,8 +61,20 @@ export async function uploadFileToGofileNative(_, fileBuffer: ArrayBuffer, fileN
     const formData = buildFileFormData(fileBuffer, fileName, fileType);
     if (token) formData.append("token", token);
 
-    const response = await safeFetch(url, { method: "POST", body: formData });
-    const result = await response.json().catch(() => null) as any;
+    const response = await safeFetch(url, {
+        method: "POST",
+        body: formData,
+        allowedHosts: ["gofile.io"],
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    });
+    const text = await response.text();
+    let result: any = null;
+    try {
+        result = JSON.parse(text);
+    } catch {
+        result = null;
+    }
+
     if (!response.ok) {
         const msg = result?.message ? ` (${String(result.message)})` : "";
         throw new Error(`GoFile: HTTP ${response.status}${msg}`);
@@ -99,7 +87,6 @@ export async function uploadFileToGofileNative(_, fileBuffer: ArrayBuffer, fileN
     }
 
     // Fallback: try response as text URL
-    const text = await response.text();
     const trimmed = text.trim();
     if (isHttpUrl(trimmed)) {
         return trimmed;
@@ -116,7 +103,12 @@ export async function uploadFileToCatboxNative(_, fileBuffer: ArrayBuffer, fileN
     formData.append("fileToUpload", new File([fileBuffer], fileName, { type: fileType || "application/octet-stream" }));
     if (userHash) formData.append("userhash", userHash);
 
-    const response = await safeFetch(url, { method: "POST", body: formData });
+    const response = await safeFetch(url, {
+        method: "POST",
+        body: formData,
+        allowedHosts: ["catbox.moe"],
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    });
     const result = await response.text();
     const trimmed = result.trim();
     if (!response.ok) throw new Error(`Catbox: HTTP ${response.status}`);
@@ -132,7 +124,12 @@ export async function uploadFileToLitterboxNative(_, fileBuffer: ArrayBuffer, fi
     formData.append("fileToUpload", new File([fileBuffer], fileName, { type: fileType || "application/octet-stream" }));
     formData.append("time", time);
 
-    const response = await safeFetch(url, { method: "POST", body: formData });
+    const response = await safeFetch(url, {
+        method: "POST",
+        body: formData,
+        allowedHosts: ["catbox.moe"],
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    });
     const result = await response.text();
     const trimmed = result.trim();
     if (!response.ok) throw new Error(`Litterbox: HTTP ${response.status}`);
@@ -147,7 +144,12 @@ export async function uploadFileToFilefastNative(_, fileBuffer: ArrayBuffer, fil
     formData.append("files[]", new File([fileBuffer], fileName, { type: fileType || "application/octet-stream" }));
     if (token) formData.append("token", token);
 
-    const response = await safeFetch(url, { method: "POST", body: formData });
+    const response = await safeFetch(url, {
+        method: "POST",
+        body: formData,
+        allowedHosts: ["file.fast"],
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    });
     const result = await response.json().catch(() => null) as any;
 
     if (!response.ok || result?.success !== true) {
@@ -204,6 +206,7 @@ export async function uploadFileCustomNative(
         method: "POST",
         body: formData,
         headers: new Headers(headersObj),
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
     });
 
     if (!uploadResponse.ok)
@@ -214,6 +217,10 @@ export async function uploadFileCustomNative(
         let current: any = json;
         for (const key of urlPath ?? []) {
             if (!key) continue;
+            if (key === "__proto__" || key === "constructor" || key === "prototype") {
+                current = undefined;
+                break;
+            }
             current = current?.[key];
         }
         if (typeof current !== "string" || !isHttpUrl(current))

@@ -122,6 +122,11 @@ export async function readdTarget(group: GroupConfig, userId: string, reason: st
         log(group, `${nameOf(userId)} ${reason}: no longer on the target list`, "warn");
         return false;
     }
+    if (current.readdLimit > 0 && (current.readds?.[userId] ?? 0) >= current.readdLimit) {
+        giveUp(group.id, userId);
+        log(group, `${nameOf(userId)} ${reason} and hit the re-add limit, leaving them out`, "warn");
+        return false;
+    }
 
     const { added, failed } = await addMembers(group.id, [userId], settings.store.memberSize, settings.store.addDelay);
     if (!added) {
@@ -129,20 +134,20 @@ export async function readdTarget(group: GroupConfig, userId: string, reason: st
         return false;
     }
 
-    const count = bumpReaddCount(current, userId);
-    if (current.readdLimit > 0 && count > current.readdLimit) {
+    const count = bumpReaddCount(group.id, userId);
+    if (current.readdLimit > 0 && count >= current.readdLimit) {
         giveUp(group.id, userId);
-        log(group, `${nameOf(userId)} ${reason} and hit the re-add limit, leaving them out`, "warn");
-        return true;
     }
 
     log(group, `${reason}: put ${nameOf(userId)} back in`, "action");
     return true;
 }
 
-function bumpReaddCount(group: GroupConfig, userId: string): number {
-    const readds = { ...group.readds, [userId]: (group.readds?.[userId] ?? 0) + 1 };
-    GctrapStore.getState().upsertGroup({ ...group, readds });
+function bumpReaddCount(groupId: string, userId: string): number {
+    const latest = GctrapStore.getState().getGroup(groupId);
+    if (!latest) return 0;
+    const readds = { ...latest.readds, [userId]: (latest.readds?.[userId] ?? 0) + 1 };
+    GctrapStore.getState().upsertGroup({ ...latest, readds });
     return readds[userId];
 }
 

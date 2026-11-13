@@ -6,7 +6,6 @@
 
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
-import { sleep } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
 import { Menu, RestAPI, SelectedChannelStore, Toasts, UserStore } from "@webpack/common";
@@ -49,6 +48,7 @@ interface VoiceState {
 
 let lastChannelId: string | null = null;
 let isHandlingAction = false;
+let cooldownTimer: ReturnType<typeof setTimeout> | null = null;
 let lastMoveTimestamp = 0;
 let pinnedChannelId: string | null = null; // Store pinned channel ID
 const debounceTime = 3000;
@@ -82,16 +82,28 @@ const settings = definePluginSettings({
     },
 });
 
-async function addCooldown() {
-    isHandlingAction = true;
-    await sleep(settings.store.cooldown * 1000);
+function clearCooldown() {
+    if (cooldownTimer !== null) {
+        clearTimeout(cooldownTimer);
+        cooldownTimer = null;
+    }
     isHandlingAction = false;
+}
+
+function addCooldown() {
+    clearCooldown();
+    isHandlingAction = true;
+    cooldownTimer = setTimeout(() => {
+        cooldownTimer = null;
+        isHandlingAction = false;
+    }, settings.store.cooldown * 1000);
 }
 
 function handleVoiceStateUpdate(voiceStates: VoiceState[]) {
     if (isHandlingAction) return;
 
-    const myId = UserStore.getCurrentUser().id;
+    const myId = UserStore.getCurrentUser()?.id;
+    if (!myId) return;
     const myVoiceState = voiceStates.find(state => state.userId === myId);
 
     if (!myVoiceState && lastChannelId) {
@@ -104,13 +116,13 @@ function handleVoiceStateUpdate(voiceStates: VoiceState[]) {
 
             if (!isAlreadyInChannel && pinnedChannelId === lastChannelId) {
                 lastMoveTimestamp = now;
+                addCooldown();
                 ChannelActions.selectVoiceChannel(lastChannelId);
                 Toasts.show({
                     message: "You've been reconnected",
                     id: Toasts.genId(),
                     type: Toasts.Type.SUCCESS,
                 });
-                addCooldown();
             }
         }
         return;
@@ -118,8 +130,25 @@ function handleVoiceStateUpdate(voiceStates: VoiceState[]) {
 
     if (!myVoiceState) return;
 
+    if (!myVoiceState.channelId) {
+        if (pinnedChannelId && settings.store.reconnect) {
+            lastMoveTimestamp = Date.now();
+            addCooldown();
+            ChannelActions.selectVoiceChannel(pinnedChannelId);
+            Toasts.show({
+                message: "You've been reconnected",
+                id: Toasts.genId(),
+                type: Toasts.Type.SUCCESS,
+            });
+        }
+        return;
+    }
+
     // Ensure you stay in the pinned channel
     if (settings.store.moveToPinned && pinnedChannelId && myVoiceState.channelId !== pinnedChannelId) {
+        lastChannelId = pinnedChannelId;
+        lastMoveTimestamp = Date.now();
+        addCooldown();
         ChannelActions.selectVoiceChannel(pinnedChannelId);
         Toasts.show({
             message: "You were moved back",
@@ -224,7 +253,9 @@ export default definePlugin({
     },
 
     stop() {
+        clearCooldown();
         lastChannelId = null;
         pinnedChannelId = null;
+        lastMoveTimestamp = 0;
     },
 });

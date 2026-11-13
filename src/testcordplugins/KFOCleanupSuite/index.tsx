@@ -8,13 +8,25 @@
 import {
     ApplicationCommandInputType,
     ApplicationCommandOptionType,
+    findOption,
     sendBotMessage,
 } from "@api/Commands";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { sleep } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
-import { RestAPI, UserStore } from "@webpack/common";
+import { PermissionsBits, PermissionStore, RestAPI, UserStore } from "@webpack/common";
+
+const SNOWFLAKE_RE = /^\d{1,20}$/;
+
+function isValidSnowflake(value: unknown): value is string {
+    return typeof value === "string" && SNOWFLAKE_RE.test(value.trim());
+}
+
+function canManageMessages(channel: any): boolean {
+    if (!channel?.guild_id) return false;
+    return PermissionStore.can(PermissionsBits.MANAGE_MESSAGES, channel);
+}
 
 const settings = definePluginSettings({
     // General search and delete settings
@@ -165,7 +177,35 @@ function isMedia(msg: any): boolean {
 
 async function runCleanup(ctx: any, mode: CleanMode, extra?: { fromId?: string; toId?: string; }) {
     const channelId = ctx.channel.id;
-    const state = { running: true, count: 0, start: Date.now() };
+    const myId = UserStore.getCurrentUser()?.id;
+    if (!myId) return;
+
+    const fromId = extra?.fromId?.trim();
+    const toId = extra?.toId?.trim();
+    if (mode === "between" && (!isValidSnowflake(fromId) || !isValidSnowflake(toId))) {
+        sendBotMessage(channelId, {
+            content: "❌ Invalid message ID(s). Please provide numeric Discord message IDs.",
+        });
+        return;
+    }
+
+    const state = getDeleteState(channelId);
+    if (state.running) {
+        sendBotMessage(channelId, {
+            content: `⏳ Delete operation in progress, deleted so far: ${state.count} messages.`,
+        });
+        return;
+    }
+
+    state.running = true;
+    state.count = 0;
+    state.start = Date.now();
+
+    const guildId = getGuildId(ctx);
+    const canDeleteOthers = canManageMessages(ctx.channel);
+    const rangeMin = mode === "between" && fromId && toId ? (BigInt(fromId) < BigInt(toId) ? BigInt(fromId) : BigInt(toId)) : 0n;
+    const rangeMax = mode === "between" && fromId && toId ? (BigInt(fromId) > BigInt(toId) ? BigInt(fromId) : BigInt(toId)) : 0n;
+    const deletedIds = new Set<string>();
 
     sendBotMessage(channelId, {
         content:
@@ -186,10 +226,16 @@ async function runCleanup(ctx: any, mode: CleanMode, extra?: { fromId?: string; 
             if (maxTotal > 0 && state.count >= maxTotal) break;
 
             await sleep(settings.store.searchDelay);
+            if (!state.running) break;
 
             let msgs: any[];
             try {
-                msgs = await searchMessages(channelId, undefined, undefined, offset);
+                msgs = await searchMessages(
+                    channelId,
+                    canDeleteOthers ? undefined : myId,
+                    guildId ?? undefined,
+                    offset
+                );
             } catch (e: any) {
                 console.error("[Cleanup] SEARCH ERROR", e);
                 sendBotMessage(channelId, {
@@ -205,11 +251,16 @@ async function runCleanup(ctx: any, mode: CleanMode, extra?: { fromId?: string; 
             }
 
             empty = 0;
+            const batch = msgs.slice(0, settings.store.maxBatch);
+            let deletedInBatch = 0;
 
-            for (const msg of msgs.slice(0, settings.store.maxBatch)) {
+            for (const msg of batch) {
                 if (!state.running) break;
                 if (maxTotal > 0 && state.count >= maxTotal) break;
 
+                if (msg.channel_id !== channelId) continue;
+                if (deletedIds.has(msg.id)) continue;
+                if (!canDeleteOthers && msg.author?.id !== myId) continue;
                 if (isOld(msg)) continue;
                 if (isFromProtected(msg)) continue;
                 if (isFromIgnoredBot(msg)) continue;
@@ -221,27 +272,20 @@ async function runCleanup(ctx: any, mode: CleanMode, extra?: { fromId?: string; 
                 } else if (mode === "media") {
                     shouldDelete = isMedia(msg);
                 } else if (mode === "between") {
-                    const fromId = extra?.fromId;
-                    const toId = extra?.toId;
-                    if (!fromId || !toId) continue;
-
-                    if (msg.id === fromId || msg.id === toId) {
-                        shouldDelete = true;
-                    } else {
-                        const idNum = BigInt(msg.id);
-                        const a = BigInt(fromId);
-                        const b = BigInt(toId);
-                        const min = a < b ? a : b;
-                        const max = a > b ? a : b;
-                        shouldDelete = idNum > min && idNum < max;
-                    }
+                    if (!fromId || !toId || !isValidSnowflake(String(msg.id))) continue;
+                    const idNum = BigInt(String(msg.id).trim());
+                    shouldDelete = idNum >= rangeMin && idNum <= rangeMax;
                 }
 
                 if (!shouldDelete) continue;
 
                 await sleep(settings.store.deleteDelay);
+                if (!state.running) break;
+
                 try {
                     await deleteOne(channelId, msg.id);
+                    deletedIds.add(msg.id);
+                    deletedInBatch++;
                     state.count++;
                 } catch (e: any) {
                     console.error("[Cleanup] DELETE ERROR", e);
@@ -254,7 +298,7 @@ async function runCleanup(ctx: any, mode: CleanMode, extra?: { fromId?: string; 
                 }
             }
 
-            offset += 25;
+            offset += Math.max(0, batch.length - deletedInBatch);
         }
 
         const elapsed = Math.round((Date.now() - state.start) / 1000);
@@ -264,11 +308,16 @@ async function runCleanup(ctx: any, mode: CleanMode, extra?: { fromId?: string; 
     } catch (e: any) {
         console.error("[Cleanup] RUN ERROR", e);
         sendBotMessage(channelId, { content: `❌ Error during cleanup: ${e?.message ?? e}` });
+    } finally {
+        state.running = false;
     }
 }
 
 async function runDelete(ctx: any, mode: DeleteMode) {
     const channelId = ctx.channel.id;
+    const myId = UserStore.getCurrentUser()?.id;
+    if (!myId) return;
+
     const guildId = getGuildId(ctx);
     const state = getDeleteState(channelId);
 
@@ -282,6 +331,9 @@ async function runDelete(ctx: any, mode: DeleteMode) {
     state.running = true;
     state.count = 0;
     state.start = Date.now();
+
+    const canDeleteOthers = mode === "all" && canManageMessages(ctx.channel);
+    const deletedIds = new Set<string>();
 
     sendBotMessage(channelId, {
         content:
@@ -301,13 +353,14 @@ async function runDelete(ctx: any, mode: DeleteMode) {
             if (maxTotal > 0 && state.count >= maxTotal) break;
 
             await sleep(settings.store.searchDelay);
+            if (!state.running) break;
 
             let msgs: any[];
             try {
                 msgs = await searchMessages(
                     channelId,
-                    mode === "mine" ? UserStore.getCurrentUser().id : undefined,
-                    guildId as any,
+                    canDeleteOthers ? undefined : myId,
+                    guildId ?? undefined,
                     offset
                 );
             } catch (e: any) {
@@ -325,18 +378,24 @@ async function runDelete(ctx: any, mode: DeleteMode) {
             }
 
             emptyCount = 0;
+            const batch = msgs.slice(0, settings.store.maxBatch);
+            let deletedInBatch = 0;
 
-            for (const msg of msgs.slice(0, settings.store.maxBatch)) {
+            for (const msg of batch) {
                 if (!state.running) break;
                 if (maxTotal > 0 && state.count >= maxTotal) break;
 
                 if (msg.channel_id !== channelId) continue;
-                if (mode === "mine" && msg.author?.id !== UserStore.getCurrentUser().id) continue;
+                if (deletedIds.has(msg.id)) continue;
+                if (!canDeleteOthers && msg.author?.id !== myId) continue;
 
                 await sleep(settings.store.deleteDelay);
+                if (!state.running) break;
 
                 try {
                     await deleteOne(channelId, msg.id);
+                    deletedIds.add(msg.id);
+                    deletedInBatch++;
                     state.count++;
 
                     if (step > 0 && state.count % step === 0) {
@@ -364,7 +423,7 @@ async function runDelete(ctx: any, mode: DeleteMode) {
                 }
             }
 
-            offset += 25;
+            offset += Math.max(0, batch.length - deletedInBatch);
         }
 
         const elapsed = Math.round((Date.now() - state.start) / 1000);
@@ -404,7 +463,13 @@ export default definePlugin({
     description: "Delete your messages or all messages + cleanup spam, media, and messages between two points",
     tags: ["Utility", "Developers"],
     authors: [TestcordDevs.SirPhantom89,],
+    dependencies: ["CommandsAPI"],
     settings,
+    stop() {
+        for (const state of Object.values(deleteStates)) {
+            state.running = false;
+        }
+    },
     commands: [
         // Regular delete commands
         {
@@ -458,8 +523,8 @@ export default definePlugin({
                 },
             ],
             execute: (opts, ctx) => {
-                const fromId = String(opts[0].value);
-                const toId = String(opts[1].value);
+                const fromId = findOption<string>(opts, "from", "");
+                const toId = findOption<string>(opts, "to", "");
                 return runCleanup(ctx, "between", { fromId, toId });
             },
         },

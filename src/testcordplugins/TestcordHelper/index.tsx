@@ -37,7 +37,7 @@ import { Avatar, Button, ChannelStore, ColorPicker, Constants, FluxDispatcher, G
 import { patches as allPatches, patchTimings } from "@webpack/patcher";
 import { JSX } from "react";
 
-import { wrapFluxHandlers } from "../orchestratorAPI";
+import { trackFluxHandlerWrapper, wrapFluxHandlers } from "../orchestratorAPI";
 
 const NativeHelper = VencordNative.pluginHelpers.TestcordHelper as PluginNative<typeof import("./native")>;
 
@@ -297,8 +297,8 @@ function buildHandlerPluginMap() {
     }
 }
 
-/** Per-plugin milliseconds spent inside the dispatch currently on the stack. */
-const currentDispatchCost = new Map<string, number>();
+/** Per-plugin milliseconds spent inside each active dispatch frame on the stack. */
+const dispatchCostStack: Array<Map<string, number>> = [];
 
 function wrapHandlerTiming(handler: (...args: any[]) => void): (...args: any[]) => void {
     const wrapped = function (this: any, ...args: any[]) {
@@ -311,17 +311,22 @@ function wrapHandlerTiming(handler: (...args: any[]) => void): (...args: any[]) 
         if (!debugInstrumentationActive) return handler.apply(this, args);
 
         const t0 = performance.now();
-        handler.apply(this, args);
-        const dt = performance.now() - t0;
-        const plugin = handlerPluginMap.get(handler) ?? "unknown";
-        const stat = pluginDispatchStats.get(plugin) ?? { count: 0, totalMs: 0, maxMs: 0 };
-        stat.count++;
-        stat.totalMs += dt;
-        stat.maxMs = Math.max(stat.maxMs, dt);
-        pluginDispatchStats.set(plugin, stat);
-        currentDispatchCost.set(plugin, (currentDispatchCost.get(plugin) ?? 0) + dt);
+        try {
+            return handler.apply(this, args);
+        } finally {
+            const dt = performance.now() - t0;
+            const plugin = handlerPluginMap.get(handler) ?? "unknown";
+            const stat = pluginDispatchStats.get(plugin) ?? { count: 0, totalMs: 0, maxMs: 0 };
+            stat.count++;
+            stat.totalMs += dt;
+            stat.maxMs = Math.max(stat.maxMs, dt);
+            pluginDispatchStats.set(plugin, stat);
+            const activeCost = dispatchCostStack[dispatchCostStack.length - 1];
+            if (activeCost) activeCost.set(plugin, (activeCost.get(plugin) ?? 0) + dt);
+        }
     };
     handlerWrappers.set(handler, wrapped);
+    trackFluxHandlerWrapper(handler, wrapped);
     return wrapped;
 }
 
@@ -330,8 +335,8 @@ function wrapHandlerTiming(handler: (...args: any[]) => void): (...args: any[]) 
  * instead blamed all 36 MESSAGE_CREATE subscribers for time that is mostly Discord's own
  * stores and React, which sent several perf investigations after the wrong plugin.
  */
-function describeDispatchBlame(type: string, totalMs: number) {
-    if (currentDispatchCost.size === 0) {
+function describeDispatchBlame(type: string, totalMs: number, costMap: Map<string, number>) {
+    if (costMap.size === 0) {
         const subscribed = getPluginsForEvent(type);
         return {
             plugins: subscribed,
@@ -341,10 +346,10 @@ function describeDispatchBlame(type: string, totalMs: number) {
         };
     }
 
-    const measured = [...currentDispatchCost.entries()]
+    const measured = [...costMap.entries()]
         .filter(([, ms]) => ms >= 0.5)
         .sort((a, b) => b[1] - a[1]);
-    const pluginMs = [...currentDispatchCost.values()].reduce((a, b) => a + b, 0);
+    const pluginMs = [...costMap.values()].reduce((a, b) => a + b, 0);
     const top = measured.slice(0, 5).map(([name, ms]) => `${name} ${ms.toFixed(1)}ms`);
 
     return {
@@ -497,10 +502,17 @@ function installDebugInstrumentation() {
         wrap: next => {
             origDispatch = next as (payload: any) => void;
             return function (payload: any) {
-                currentDispatchCost.clear();
+                const costMap = new Map<string, number>();
+                dispatchCostStack.push(costMap);
                 const t0 = performance.now();
-                const result = next.call(FluxDispatcher, payload);
-                const dt = performance.now() - t0;
+                let result: any;
+                let dt = 0;
+                try {
+                    result = next.call(FluxDispatcher, payload);
+                } finally {
+                    dt = performance.now() - t0;
+                    dispatchCostStack.pop();
+                }
 
                 const stat = dispatchStats.get(payload.type) ?? { count: 0, totalMs: 0, maxMs: 0 };
                 stat.count++;
@@ -509,7 +521,7 @@ function installDebugInstrumentation() {
                 dispatchStats.set(payload.type, stat);
 
                 if (dt > SLOW_DISPATCH_MS) {
-                    const blame = describeDispatchBlame(payload.type, dt);
+                    const blame = describeDispatchBlame(payload.type, dt, costMap);
                     recentSlowEvents.push({ at: Date.now(), type: payload.type, ms: Math.round(dt * 10) / 10, plugins: blame.plugins });
                     if (recentSlowEvents.length > RECENT_EVENTS_LIMIT) recentSlowEvents.shift();
                     console.warn(`%c[TestcordHelper] Slow dispatch: %c${payload.type}%c took ${dt.toFixed(1)}ms${blame.text}`, "color: #ff4f4f;", "color: #ffaa00; font-weight: bold;", "color: inherit;");
@@ -587,7 +599,7 @@ function uninstallDebugInstrumentation() {
     dispatchStats.clear();
     pluginDispatchStats.clear();
     recentSlowEvents.length = 0;
-    currentDispatchCost.clear();
+    dispatchCostStack.length = 0;
     handlerPluginMap.clear();
     handlerWrappers.clear();
     channelSwitchStart = 0;
@@ -678,10 +690,18 @@ const MB = 1024 * 1024;
 
 // Second word is optional and only kept when the resolver claims it, so trailing
 // prose ("tcp:AntiDelete later") is never swallowed into the link.
-const PLUGIN_PATTERN = /(?:testcordplugin|tcp|vencordplugin|vcp|equicordplugin|eqp|plugins?|plg?|testcordmodified|tcm):([^\s,;\n]+(?:\s+[^\s,;\n]+)?)/gi;
-const PLUGIN_MATCH_PATTERN = /(testcordplugin|tcp|vencordplugin|vcp|equicordplugin|eqp|plugins?|plg?|testcordmodified|tcm):([^\s,;\n]+(?:\s+[^\s,;\n]+)?)/i;
+const PLUGIN_PREFIX_SOURCE = "testcordplugin|tcp|vencordplugin|vcp|equicordplugin|eqp|plugins?|plg|testcordmodified|tcm";
+const PLUGIN_WORD_SOURCE = `(?!https?:\\/\\/|(?:${PLUGIN_PREFIX_SOURCE}|dcp):|[\\\`[<])[^\\s,;\\n\\\`]+`;
+const PLUGIN_PATTERN = new RegExp(`(?:^|(?<=\\s))(?:${PLUGIN_PREFIX_SOURCE}):(${PLUGIN_WORD_SOURCE}(?:\\s+${PLUGIN_WORD_SOURCE})?)`, "gi");
+const PLUGIN_MATCH_PATTERN = new RegExp(`^(${PLUGIN_PREFIX_SOURCE}):([\\s\\S]+)$`, "i");
 const PLUGIN_LINK_PATTERN = /\[([^\]]+)]\(<?https:\/\/(?:github\.com\/TestcordDev\/Testcord\/tree\/main|codeberg\.org\/Testcord\/TestCord\/(?:src\/branch|tree)\/main)\/src\/(?:plugins|equicordplugins|testcordplugins)\/[^>)]+>?\)/gi;
-const PLUGIN_CARD_MARKER_PATTERN = /(?:testcordplugin|tcp|vencordplugin|vcp|equicordplugin|eqp|plugins?|plg?|testcordmodified|tcm):|(?:github\.com\/TestcordDev\/Testcord\/tree\/main|codeberg\.org\/Testcord\/TestCord\/(?:src\/branch|tree)\/main)\/src\/(?:plugins|equicordplugins|testcordplugins)\//i;
+const PLUGIN_CARD_MARKER_PATTERN = new RegExp(`(?:^|(?<=\\s))(?:${PLUGIN_PREFIX_SOURCE}):|(?:github\\.com\\/TestcordDev\\/Testcord\\/tree\\/main|codeberg\\.org\\/Testcord\\/TestCord\\/(?:src\\/branch|tree)\\/main)\\/src\\/(?:plugins|equicordplugins|testcordplugins)\\/`, "i");
+const PLUGIN_CODE_PATTERN = /```[\s\S]*?```|``[\s\S]*?``|`[^`]+`/g;
+const PLUGIN_REPLACE_PATTERN = new RegExp(
+    "```[\\s\\S]*?```|``[\\s\\S]*?``|`[^`]+`|\\[(?:\\\\.|[^\\]\\n])*\\]\\((?:<[^>\\n]*>|[^)\\s]+|\\([^)\\s]*\\))*\\)|<?https?:\\/\\/\\S+|" +
+    `(?:^|(?<=\\s))(${PLUGIN_PREFIX_SOURCE}):(${PLUGIN_WORD_SOURCE}(?:\\s+${PLUGIN_WORD_SOURCE})?)`,
+    "gi"
+);
 const PLUGIN_RESOLVE_CACHE_LIMIT = 500;
 const pluginResolveCache = new Map<string, ResolvedPlugin | null>();
 const USER_PATTERN = /dcp:([^\s,;\n]+)/gi;
@@ -1316,19 +1336,20 @@ function resolvePluginName(search: string, prefix?: string): ResolvedPlugin | un
 function resolvePluginNameCached(search: string, prefix?: string): ResolvedPlugin | undefined {
     const categoryFolders = getCategoryFolders(prefix);
     const allData = getPluginSearchData();
-    const words = search.trim().replace(/[.!?)]*$/, "").split(/\s+/);
+    const words = search.trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return undefined;
 
     const findInData = (data: PluginSearchEntry[]) => {
         for (let i = words.length; i > 0; i--) {
-            const query = words.slice(0, i).join(" ").toLowerCase();
+            const query = words.slice(0, i).join(" ").replace(/[.!?)]*$/, "").toLowerCase();
             const normalizedQuery = query.replace(/\s+/g, "");
+            if (!normalizedQuery) continue;
 
             const pluginName = data.find(p => p.normalized === normalizedQuery)?.name
                 ?? data.find(p => p.normalized.startsWith(normalizedQuery))?.name
                 ?? data.find(p => p.acronym.includes(normalizedQuery))?.name
                 ?? data.find(p => p.normalized.includes(normalizedQuery))?.name
-                ?? data.find(p => p.searchTerms?.some(t => t.includes(query)))?.name
-                ?? data.find(p => p.description?.includes(query))?.name;
+                ?? data.find(p => p.searchTerms?.some(t => t.includes(query)))?.name;
 
             if (pluginName) return { name: pluginName, words: i };
         }
@@ -1350,7 +1371,8 @@ function resolvePluginNameCached(search: string, prefix?: string): ResolvedPlugi
 }
 
 function getPluginLink(pluginName: string) {
-    return getRepoSourceUrl(PluginMeta[pluginName].folderName);
+    const folderName = PluginMeta[pluginName]?.folderName;
+    return folderName ? getRepoSourceUrl(folderName) : undefined;
 }
 
 function getDisplayName(user: User) {
@@ -1519,17 +1541,27 @@ function ChatProfileCard({ user }: { user: User; }) {
 }
 
 function replacePluginAliases(content: string) {
-    return content.replace(PLUGIN_PATTERN, match => {
-        const [, prefix, query] = PLUGIN_MATCH_PATTERN.exec(match) ?? [];
-        const resolved = query ? resolvePluginName(query, prefix) : undefined;
+    return content.replace(PLUGIN_REPLACE_PATTERN, (match, prefix?: string, query?: string) => {
+        if (!prefix || !query) return match;
 
+        const resolved = resolvePluginName(query, prefix);
         if (!resolved) return match;
 
-        const consumed = query.split(/\s+/).slice(0, resolved.words).join(" ");
-        const trailing = consumed.match(/[.!?)]*$/)?.[0] ?? "";
-        const rest = query.slice(consumed.length);
+        const link = getPluginLink(resolved.name);
+        if (!link) return match;
 
-        return `[${resolved.name}](<${getPluginLink(resolved.name)}>)${trailing}${rest}`;
+        let endIdx = query.length;
+        const wordRe = /\S+/g;
+        for (let i = 0; i < resolved.words; i++) {
+            const tok = wordRe.exec(query);
+            if (!tok) break;
+            endIdx = tok.index + tok[0].length;
+        }
+        const consumed = query.slice(0, endIdx);
+        const trailing = consumed.match(/[.!?)]*$/)?.[0] ?? "";
+        const rest = query.slice(endIdx);
+
+        return `[${resolved.name}](<${link}>)${trailing}${rest}`;
     });
 }
 
@@ -1552,7 +1584,8 @@ function replaceAliases(content: string) {
 
 const PluginCards = ErrorBoundary.wrap(function PluginCards({ message }: { message: Message; }) {
     if (isPerformanceEnabled() && settings.store.performanceDisablePluginCards) return null;
-    if (!PLUGIN_CARD_MARKER_PATTERN.test(message.content)) return null;
+    const content = message.content.replace(PLUGIN_CODE_PATTERN, match => " ".repeat(match.length));
+    if (!PLUGIN_CARD_MARKER_PATTERN.test(content)) return null;
 
     const seenPlugins = new Set<string>();
     const pluginCards: JSX.Element[] = [];
@@ -1560,7 +1593,7 @@ const PluginCards = ErrorBoundary.wrap(function PluginCards({ message }: { messa
     PLUGIN_PATTERN.lastIndex = 0;
 
     let match;
-    while ((match = PLUGIN_PATTERN.exec(message.content)) !== null) {
+    while ((match = PLUGIN_PATTERN.exec(content)) !== null) {
         const [, prefix, pluginNameFromMessage] = PLUGIN_MATCH_PATTERN.exec(match[0]) ?? [];
         const actualPluginName = pluginNameFromMessage ? resolvePluginName(pluginNameFromMessage, prefix)?.name : undefined;
         const pluginName = actualPluginName || pluginNameFromMessage;
@@ -1578,7 +1611,7 @@ const PluginCards = ErrorBoundary.wrap(function PluginCards({ message }: { messa
 
     PLUGIN_LINK_PATTERN.lastIndex = 0;
 
-    while ((match = PLUGIN_LINK_PATTERN.exec(message.content)) !== null) {
+    while ((match = PLUGIN_LINK_PATTERN.exec(content)) !== null) {
         const pluginNameFromMessage = match[1]?.trim();
         const actualPluginName = pluginNameFromMessage ? resolvePluginName(pluginNameFromMessage)?.name : undefined;
         const pluginName = actualPluginName || pluginNameFromMessage;
@@ -2233,28 +2266,41 @@ export default definePlugin({
         this.backfillJoinTimestamps();
         if (settings.store.orchestrator || settings.store.messageCoalesce) {
             const p = Plugins.OrchestratorAPI;
-            if (p && !p.started) {
+            if (p) {
+                const wasEnabled = isPluginEnabled("OrchestratorAPI");
                 Settings.plugins.OrchestratorAPI ??= {} as any;
-                Settings.plugins.OrchestratorAPI.enabled = true;
-                if (settings.store.messageCoalesce) {
-                    Settings.plugins.OrchestratorAPI.messageCoalesce = true;
+                const orch = Settings.plugins.OrchestratorAPI;
+                if (orch.enabled !== true) orch.enabled = true;
+                if (settings.store.messageCoalesce && orch.messageCoalesce !== true) {
+                    orch.messageCoalesce = true;
                 }
-                startPlugin(p);
+                if (!wasEnabled && !p.started) {
+                    startPlugin(p);
+                }
             }
         }
         if (settings.store.bigChatMode) {
             const p = Plugins.TestcordOptimizer;
-            if (p && !p.started) {
+            if (p) {
+                const wasEnabled = isPluginEnabled("TestcordOptimizer");
                 Settings.plugins.TestcordOptimizer ??= {} as any;
-                Settings.plugins.TestcordOptimizer.enabled = true;
-                Settings.plugins.TestcordOptimizer.freezeMemberList = true;
-                Settings.plugins.TestcordOptimizer.forcePassiveListeners = true;
-                Settings.plugins.TestcordOptimizer.disableUnreadBadges = true;
-                Settings.plugins.TestcordOptimizer.optimizeChatInput = true;
-                Settings.plugins.TestcordOptimizer.optimizeLargeAttachments = true;
-                Settings.plugins.TestcordOptimizer.containAttachmentImages = true;
-                Settings.plugins.TestcordOptimizer.disableSpringAnimations = true;
-                startPlugin(p);
+                const opt = Settings.plugins.TestcordOptimizer;
+                const bigChatKeys = [
+                    "enabled",
+                    "freezeMemberList",
+                    "forcePassiveListeners",
+                    "disableUnreadBadges",
+                    "optimizeChatInput",
+                    "optimizeLargeAttachments",
+                    "containAttachmentImages",
+                    "disableSpringAnimations",
+                ] as const;
+                for (const key of bigChatKeys) {
+                    if (opt[key] !== true) opt[key] = true;
+                }
+                if (!wasEnabled && !p.started) {
+                    startPlugin(p);
+                }
             }
         }
         hotkeyHandler = (e: KeyboardEvent) => {

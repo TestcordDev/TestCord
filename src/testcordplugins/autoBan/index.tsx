@@ -10,14 +10,60 @@ import { TestcordDevs } from "@utils/constants";
 import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize,openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { findStoreLazy } from "@webpack";
-import { Button, ChannelStore, FluxDispatcher, Forms, GuildMemberStore,GuildStore, Menu, React, RestAPI, TextInput, Toasts, UserStore } from "@webpack/common";
+import { Button, ChannelStore, FluxDispatcher, Forms, GuildMemberStore, GuildRoleStore, GuildStore, Menu, React, RestAPI, TextInput, Toasts, UserStore } from "@webpack/common";
 
 const VoiceStateStore = findStoreLazy("VoiceStateStore");
+const SNOWFLAKE_RE = /^\d{17,20}$/;
+
+function isValidSnowflake(id: unknown): id is string {
+    return typeof id === "string" && SNOWFLAKE_RE.test(id);
+}
+
 let isCurrentlyVcOwner = false;
 let currentVcChannel: string | null = null;
 let currentVcGuild: string | null = null;
 let pluginActive = false;
+let vcOwnershipInterval: ReturnType<typeof setInterval> | null = null;
 const pendingTimeouts = new Set<ReturnType<typeof setTimeout>>();
+const voiceCommandStates = new Map<string, { blocked: boolean; retryUntil: number; }>();
+
+function startVcOwnershipInterval() {
+    if (!pluginActive || vcOwnershipInterval) return;
+    vcOwnershipInterval = setInterval(checkVcOwnershipStatus, 1500);
+}
+
+function stopVcOwnershipInterval() {
+    if (vcOwnershipInterval) {
+        clearInterval(vcOwnershipInterval);
+        vcOwnershipInterval = null;
+    }
+}
+
+function sendVoiceBanCommand(channelId: string, userId: string) {
+    if (!pluginActive || !isValidSnowflake(channelId) || !isValidSnowflake(userId)) return;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!currentUserId || VoiceStateStore.getVoiceStateForUser(currentUserId)?.channelId !== channelId) return;
+
+    const requestState = voiceCommandStates.get(channelId) ?? { blocked: false, retryUntil: 0 };
+    voiceCommandStates.set(channelId, requestState);
+    if (requestState.blocked || Date.now() < requestState.retryUntil) return;
+
+    RestAPI.post({
+        url: `/channels/${channelId}/messages`,
+        body: { content: `!voice-ban ${userId}`, nonce: String(Math.floor(Math.random() * 10000000000000)) }
+    }).then(() => {
+        voiceCommandStates.delete(channelId);
+    }).catch(err => {
+        const status = err?.status ?? err?.httpStatus;
+        if (status === 403 || status === 404) {
+            requestState.blocked = true;
+        } else if (status === 429) {
+            const retryAfter = Number(err?.body?.retry_after ?? err?.headers?.["retry-after"]);
+            requestState.retryUntil = Date.now() + (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 5000);
+        }
+        console.error("[AutoBan] Failed to send voice-ban command:", err);
+    });
+}
 
 function scheduleTimeout(callback: () => void, ms: number) {
     const timeout = setTimeout(() => {
@@ -56,17 +102,24 @@ const settings = definePluginSettings({
 });
 
 function toBigIntSafe(value: any): bigint {
-    if (typeof value === "bigint") return value;
-    if (typeof value === "number") return BigInt(value);
-    if (typeof value === "string") return BigInt(value.replace(/n$/, "").trim());
-    return BigInt(0);
+    try {
+        if (typeof value === "bigint") return value;
+        if (typeof value === "number") return BigInt(Math.trunc(value));
+        if (typeof value === "string") {
+            const trimmed = value.replace(/n$/, "").trim();
+            return trimmed ? BigInt(trimmed) : 0n;
+        }
+    } catch {
+        // Ignore invalid values
+    }
+    return 0n;
 }
 
 function isValidJson(data: string): any[] {
     try {
         const parsed = JSON.parse(data);
         return Array.isArray(parsed) ? parsed : [];
-    } catch (e) {
+    } catch {
         return [];
     }
 }
@@ -75,7 +128,8 @@ function isValidJson(data: string): any[] {
 function isVoiceChannelOwner(guildId: string, channelId: string): boolean {
     if (!guildId || !channelId) return false;
 
-    const currentUserId = UserStore.getCurrentUser().id;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!currentUserId) return false;
 
     try {
         // Method 1: Check vcOwnerDetector plugin flag
@@ -131,8 +185,9 @@ function isVoiceChannelOwner(guildId: string, channelId: string): boolean {
 
         const member = GuildMemberStore.getMember(guildId, currentUserId);
         if (member?.roles) {
+            const roles = GuildRoleStore.getRolesSnapshot(guildId) ?? {};
             for (const roleId of member.roles) {
-                const role = (guild as any)?.roles?.[roleId];
+                const role = roles[roleId];
                 if (role?.permissions) {
                     const rolePerms = toBigIntSafe(role.permissions);
                     if ((rolePerms & 0x8n) === 0x8n) return true;
@@ -148,7 +203,8 @@ function isVoiceChannelOwner(guildId: string, channelId: string): boolean {
 }
 
 function forceCheckVcOwnership(guildId?: string, channelId?: string): boolean {
-    const currentUserId = UserStore.getCurrentUser().id;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!currentUserId) return false;
 
     if (!guildId || !channelId) {
         const currentVoiceState = VoiceStateStore.getVoiceStateForUser(currentUserId);
@@ -171,7 +227,8 @@ function forceCheckVcOwnership(guildId?: string, channelId?: string): boolean {
 }
 
 function checkVcOwnershipStatus() {
-    const currentUserId = UserStore.getCurrentUser().id;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!currentUserId) return;
     const currentVoiceState = VoiceStateStore.getVoiceStateForUser(currentUserId);
 
     if (!currentVoiceState?.channelId) {
@@ -180,6 +237,7 @@ function checkVcOwnershipStatus() {
             currentVcChannel = null;
             currentVcGuild = null;
         }
+        stopVcOwnershipInterval();
         return;
     }
 
@@ -207,13 +265,15 @@ function checkVcOwnershipStatus() {
 }
 
 function getAllUsersInVc(channelId: string): string[] {
-    const currentUserId = UserStore.getCurrentUser().id;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!currentUserId) return [];
     const voiceStates = VoiceStateStore.getVoiceStatesForChannel(channelId) ?? {};
     return Object.keys(voiceStates).filter(userId => userId !== currentUserId);
 }
 
 function getAllUsersInCurrentVc(): string[] {
-    const currentUserId = UserStore.getCurrentUser().id;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!currentUserId) return [];
     const currentVoiceState = VoiceStateStore.getVoiceStateForUser(currentUserId);
 
     if (!currentVoiceState?.channelId) return [];
@@ -223,7 +283,7 @@ function getAllUsersInCurrentVc(): string[] {
 }
 
 function banAllUsersInCurrentVc(): void {
-    const usersInVc = getAllUsersInCurrentVc();
+    const usersInVc = getAllUsersInCurrentVc().filter(isValidSnowflake);
     if (usersInVc.length === 0) {
         Toasts.show({
             message: "No other users in current VC",
@@ -233,7 +293,7 @@ function banAllUsersInCurrentVc(): void {
         return;
     }
 
-    const currentBannedUsers = settings.store.users.split("/").filter(item => item !== "");
+    const currentBannedUsers = settings.store.users.split("/").filter(isValidSnowflake);
     const newUsers = usersInVc.filter(userId => !currentBannedUsers.includes(userId));
 
     if (newUsers.length === 0) {
@@ -254,7 +314,8 @@ function banAllUsersInCurrentVc(): void {
         options: { position: Toasts.Position.BOTTOM }
     });
 
-    const currentUserId = UserStore.getCurrentUser().id;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!currentUserId) return;
     const currentVoiceState = VoiceStateStore.getVoiceStateForUser(currentUserId);
     if (currentVoiceState?.channelId) {
         const channel = ChannelStore.getChannel(currentVoiceState.channelId);
@@ -268,11 +329,11 @@ function banAllUsersInCurrentVc(): void {
 
 function makeUserContextMenuPatch(): NavContextMenuPatchCallback {
     return (children, props) => {
-        if (!props) return;
-        const { id } = props.user;
-        if (UserStore.getCurrentUser().id === id) return;
+        const id = props?.user?.id;
+        const currentUserId = UserStore.getCurrentUser()?.id;
+        if (!isValidSnowflake(id) || !currentUserId || currentUserId === id) return;
 
-        const isChecked = settings.store.users.split("/").filter(item => item !== "").includes(id);
+        const isChecked = settings.store.users.split("/").filter(isValidSnowflake).includes(id);
         children.splice(-1, 0,
             <Menu.MenuGroup>
                 <Menu.MenuCheckboxItem
@@ -280,8 +341,8 @@ function makeUserContextMenuPatch(): NavContextMenuPatchCallback {
                     label="Auto-Ban"
                     checked={isChecked}
                     action={async () => {
-                        openModal(props => <EncModals {...props} userId={id} />);
-                        const updatedList = [...settings.store.users.split("/").filter(item => item !== "")];
+                        openModal(modalProps => <EncModals {...modalProps} userId={id} />);
+                        const updatedList = [...settings.store.users.split("/").filter(isValidSnowflake)];
                         const index = updatedList.indexOf(id);
                         const wasAdded = index === -1;
 
@@ -319,7 +380,8 @@ function makeChannelContextMenuPatch(): NavContextMenuPatchCallback {
 }
 
 function BulkAutoBanSubmenu() {
-    const currentUserId = UserStore.getCurrentUser().id;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!currentUserId) return null;
     const currentVoiceState = VoiceStateStore.getVoiceStateForUser(currentUserId);
 
     if (!currentVoiceState?.channelId) return null;
@@ -351,8 +413,10 @@ function BulkAutoBanSubmenu() {
     );
 }
 
-function banninguser(id) {
-    const currentUserId = UserStore.getCurrentUser().id;
+function banninguser(id: string) {
+    if (!isValidSnowflake(id)) return;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!currentUserId) return;
     let channelId: string | null = null;
     let guildId: string | null = null;
 
@@ -409,26 +473,25 @@ function banninguser(id) {
         options: { position: Toasts.Position.BOTTOM }
     });
 
+    const targetChannelId = channelId;
     scheduleTimeout(() => {
-        RestAPI.post({
-            url: `/channels/${channelId}/messages`,
-            body: { content: `!voice-ban ${id}`, nonce: (Math.floor(Math.random() * 10000000000000)) }
-        });
+        sendVoiceBanCommand(targetChannelId, id);
     }, settings.store.autoBanDelay * 1000);
 }
 
 function checkExistingUsersInVC(channelId: string) {
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!currentUserId) return;
     const voiceStates = VoiceStateStore.getVoiceStatesForChannel(channelId) ?? {};
-    const bannedUsers = settings.store.users.split("/").filter(item => item !== "");
-    const currentUserId = UserStore.getCurrentUser().id;
+    const bannedUsers = settings.store.users.split("/").filter(isValidSnowflake);
 
-    if (!Object.keys(voiceStates).includes(currentUserId)) return;
+    if (!Object.prototype.hasOwnProperty.call(voiceStates, currentUserId)) return;
 
     const channel = ChannelStore.getChannel(channelId);
     if (!channel?.guild_id || !forceCheckVcOwnership(channel.guild_id, channelId)) return;
 
     Object.keys(voiceStates).forEach((userId, index) => {
-        if (userId === currentUserId || !bannedUsers.includes(userId)) return;
+        if (userId === currentUserId || !isValidSnowflake(userId) || !bannedUsers.includes(userId)) return;
 
         Toasts.show({
             message: `Auto banning existing User ${userId}`,
@@ -437,10 +500,7 @@ function checkExistingUsersInVC(channelId: string) {
         });
 
         scheduleTimeout(() => {
-            RestAPI.post({
-                url: `/channels/${channelId}/messages`,
-                body: { content: `!voice-ban ${userId}`, nonce: (Math.floor(Math.random() * 10000000000000)) }
-            });
+            sendVoiceBanCommand(channelId, userId);
         }, (index + 1) * settings.store.autoBanDelay * 1000);
     });
 }
@@ -469,10 +529,16 @@ function EncModals(props) {
                 <Button
                     color={Button.Colors.GREEN}
                     onClick={() => {
-                        const updatedReasons = currentReasons.filter(entry => !entry.startsWith(`${userId}/`));
-                        updatedReasons.push(`${userId}/${reason}`);
-                        settings.store.store = updatedReasons.join(".");
-                        settings.store.users = settings.store.users.includes(userId) ? settings.store.users : `${settings.store.users}/${userId}`;
+                        if (isValidSnowflake(userId)) {
+                            const updatedReasons = currentReasons.filter(entry => !entry.startsWith(`${userId}/`));
+                            updatedReasons.push(`${userId}/${reason}`);
+                            settings.store.store = updatedReasons.join(".");
+                            const currentList = settings.store.users.split("/").filter(isValidSnowflake);
+                            if (!currentList.includes(userId)) {
+                                currentList.push(userId);
+                            }
+                            settings.store.users = currentList.join("/");
+                        }
                         props.onClose();
                     }}
                 >
@@ -504,81 +570,98 @@ export default definePlugin({
     start() {
         pluginActive = true;
         FluxDispatcher.subscribe("VOICE_STATE_UPDATES", cb);
-        this.vcOwnershipInterval = setInterval(checkVcOwnershipStatus, 1500);
+        const uid = UserStore.getCurrentUser()?.id;
+        if (uid && VoiceStateStore.getVoiceStateForUser(uid)?.channelId) {
+            startVcOwnershipInterval();
+        }
         scheduleTimeout(() => {
-            checkVcOwnershipStatus();
-            forceCheckVcOwnership();
+            const currentId = UserStore.getCurrentUser()?.id;
+            if (currentId && VoiceStateStore.getVoiceStateForUser(currentId)?.channelId) {
+                startVcOwnershipInterval();
+                checkVcOwnershipStatus();
+                forceCheckVcOwnership();
+            }
         }, 1000);
     },
 
     stop() {
         pluginActive = false;
         FluxDispatcher.unsubscribe("VOICE_STATE_UPDATES", cb);
-        if (this.vcOwnershipInterval) {
-            clearInterval(this.vcOwnershipInterval);
-        }
+        stopVcOwnershipInterval();
+        isCurrentlyVcOwner = false;
+        currentVcChannel = null;
+        currentVcGuild = null;
         for (const timeout of pendingTimeouts) clearTimeout(timeout);
         pendingTimeouts.clear();
+        voiceCommandStates.clear();
     }
 });
 
-const cb = async e => {
-    const state = e.voiceStates[0];
-    if (!state?.channelId) return;
+const cb = (e: { voiceStates?: any[]; }) => {
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!currentUserId) return;
 
-    const currentUserId = UserStore.getCurrentUser().id;
-    const Cvcstates = VoiceStateStore.getVoiceStatesForChannel(state?.channelId) ?? {};
+    for (const state of e?.voiceStates ?? []) {
+        if (!state) continue;
 
-    // Handle current user VC changes
-    if (state.userId === currentUserId) {
-        if (state?.channelId !== state?.oldChannelId && state?.channelId) {
-            scheduleTimeout(() => {
-                const channel = ChannelStore.getChannel(state.channelId);
-                if (channel?.guild_id) {
-                    forceCheckVcOwnership(channel.guild_id, state.channelId);
-                    checkExistingUsersInVC(state.channelId);
-                }
-            }, 750);
+        // Handle current user VC changes (including disconnect BEFORE !state.channelId continue!)
+        if (state.userId === currentUserId) {
+            if (!state.channelId) {
+                isCurrentlyVcOwner = false;
+                currentVcChannel = null;
+                currentVcGuild = null;
+                stopVcOwnershipInterval();
+                continue;
+            }
+
+            startVcOwnershipInterval();
+
+            if (state.channelId !== state.oldChannelId) {
+                const joinedChannelId = state.channelId;
+                scheduleTimeout(() => {
+                    const channel = ChannelStore.getChannel(joinedChannelId);
+                    if (channel?.guild_id) {
+                        forceCheckVcOwnership(channel.guild_id, joinedChannelId);
+                        checkExistingUsersInVC(joinedChannelId);
+                    }
+                }, 750);
+            }
+            continue;
         }
 
-        if (!state?.channelId && state?.oldChannelId) {
-            isCurrentlyVcOwner = false;
-            currentVcChannel = null;
-            currentVcGuild = null;
-        }
-        return;
-    }
+        if (!state.channelId) continue;
+        if (state.channelId === state.oldChannelId) continue;
 
-    // Handle other users joining
-    if (state?.channelId === state?.oldChannelId) return;
-    if (!Object.keys(Cvcstates).includes(currentUserId)) return;
+        const cvcStates = VoiceStateStore.getVoiceStatesForChannel(state.channelId) ?? {};
+        if (!Object.prototype.hasOwnProperty.call(cvcStates, currentUserId)) continue;
 
-    if (state?.channelId && settings.store.users.split("/").filter(item => item !== "").includes(state.userId)) {
-        const channel = ChannelStore.getChannel(state.channelId);
-        if (!channel?.guild_id) return;
+        const bannedUsers = settings.store.users.split("/").filter(isValidSnowflake);
+        if (isValidSnowflake(state.userId) && bannedUsers.includes(state.userId)) {
+            const channel = ChannelStore.getChannel(state.channelId);
+            if (!channel?.guild_id) continue;
 
-        const isOwner = forceCheckVcOwnership(channel.guild_id, state.channelId);
+            const isOwner = forceCheckVcOwnership(channel.guild_id, state.channelId);
 
-        if (!isOwner) {
+            if (!isOwner) {
+                Toasts.show({
+                    message: `Not the VC owner - ${state.userId} already on auto-ban list`,
+                    type: Toasts.Type.MESSAGE,
+                    options: { position: Toasts.Position.BOTTOM }
+                });
+                continue;
+            }
+
             Toasts.show({
-                message: `Not the VC owner - ${state.userId} already on auto-ban list`,
-                type: Toasts.Type.MESSAGE,
+                message: `Auto banning User ${state.userId}`,
+                type: Toasts.Type.FAILURE,
                 options: { position: Toasts.Position.BOTTOM }
             });
-            return;
+
+            const targetChannelId = state.channelId;
+            const targetUserId = state.userId;
+            scheduleTimeout(() => {
+                sendVoiceBanCommand(targetChannelId, targetUserId);
+            }, settings.store.autoBanDelay * 1000);
         }
-
-        Toasts.show({
-            message: `Auto banning User ${state.userId}`,
-            type: Toasts.Type.FAILURE,
-            options: { position: Toasts.Position.BOTTOM }
-        });
-
-        scheduleTimeout(() => {
-            RestAPI.post({
-                url: `/channels/${state.channelId}/messages`,
-                body: { content: `!voice-ban ${state.userId}`, nonce: (Math.floor(Math.random() * 10000000000000)) }
-            });
-        }, settings.store.autoBanDelay * 1000);
     }
 };

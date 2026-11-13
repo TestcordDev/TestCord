@@ -99,7 +99,8 @@ export function registerPrivacyIpcHandlers() {
     });
 
     ipcMain.handle(IpcEvents.PRIVACY_INCREMENT_COUNTER, (_, key: any, amount?: number) => {
-        trafficGuard.incrementCounter(key, amount);
+        const safeAmount = Number.isFinite(amount) ? Math.max(1, Math.min(100, Math.floor(amount!))) : 1;
+        trafficGuard.incrementCounter(key, safeAmount);
         return trafficGuard.getCounters();
     });
 

@@ -15,6 +15,7 @@ import { Message, RenderModalProps } from "@vencord/discord-types";
 import { Button, ChannelStore, Menu, MessageActions, React, showToast, Text } from "@webpack/common";
 
 const KEY = "Testcord_Reminders";
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 interface Reminder {
     id: string;
@@ -26,14 +27,41 @@ interface Reminder {
 }
 
 let reminders: Reminder[] = [];
-let timer: ReturnType<typeof setInterval> | null = null;
+let timer: ReturnType<typeof setTimeout> | null = null;
+let active = false;
+let runGeneration = 0;
+let saveChain: Promise<void> = Promise.resolve();
 
-async function load() {
-    reminders = (await get<Reminder[]>(KEY)) ?? [];
+function save(): Promise<void> {
+    const snapshot = [...reminders];
+    saveChain = saveChain.then(() => set(KEY, snapshot)).catch(err => {
+        console.error("[MessageReminders] Failed to save reminders:", err);
+    });
+    return saveChain;
 }
 
-async function save() {
-    await set(KEY, reminders);
+function clearTimer() {
+    if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+    }
+}
+
+function scheduleNext() {
+    clearTimer();
+    if (!active || reminders.length === 0) return;
+
+    let earliest = Infinity;
+    for (const r of reminders) {
+        if (r.remindAt < earliest) earliest = r.remindAt;
+    }
+    if (!Number.isFinite(earliest)) return;
+
+    const delay = Math.min(Math.max(0, earliest - Date.now()), MAX_TIMEOUT_MS);
+    timer = setTimeout(() => {
+        timer = null;
+        void checkDue();
+    }, delay);
 }
 
 function atHour(hour: number, dayOffset = 0) {
@@ -59,6 +87,7 @@ async function addReminder(msg: Message, remindAt: number) {
         content: (msg.content || "").slice(0, 140),
         remindAt
     }];
+    scheduleNext();
     await save();
     showToast(`Reminder set for ${new Date(remindAt).toLocaleString()}.`, "success");
 }
@@ -72,21 +101,42 @@ function fire(r: Reminder) {
 }
 
 async function checkDue() {
+    if (!active) return;
     const now = Date.now();
     const due = reminders.filter(r => r.remindAt <= now);
-    if (!due.length) return;
-    reminders = reminders.filter(r => r.remindAt > now);
-    await save();
-    due.forEach(fire);
+    if (due.length > 0) {
+        reminders = reminders.filter(r => r.remindAt > now);
+        await save();
+        if (!active) return;
+        due.forEach(fire);
+    }
+    scheduleNext();
+}
+
+async function initReminders(gen: number) {
+    try {
+        const stored = (await get<Reminder[]>(KEY)) ?? [];
+        if (!active || gen !== runGeneration) return;
+        if (reminders.length > 0) {
+            const existingIds = new Set(reminders.map(r => r.id));
+            reminders = [...stored.filter(r => !existingIds.has(r.id)), ...reminders];
+        } else {
+            reminders = stored;
+        }
+        await checkDue();
+    } catch (err) {
+        console.error("[MessageReminders] Failed to initialize reminders:", err);
+    }
 }
 
 function RemindersModal({ rootProps }: { rootProps: RenderModalProps; }) {
     const [list, setList] = React.useState<Reminder[]>([...reminders].sort((a, b) => a.remindAt - b.remindAt));
 
-    function cancel(id: string) {
+    async function cancel(id: string) {
         reminders = reminders.filter(r => r.id !== id);
-        save();
+        scheduleNext();
         setList([...reminders].sort((a, b) => a.remindAt - b.remindAt));
+        await save();
     }
 
     return (
@@ -126,6 +176,7 @@ export default definePlugin({
     description: "Right-click a message to be reminded about it later. A notification brings you right back to it.",
     authors: [TestcordDevs.sirphantom89],
     tags: ["Utility", "Chat"],
+    dependencies: ["ContextMenuAPI"],
 
     contextMenus: {
         "message"(children, { message }: { message: Message; }) {
@@ -152,17 +203,16 @@ export default definePlugin({
         }
     },
 
-    async start() {
-        await load();
-        await checkDue();
-        timer = setInterval(checkDue, 30_000);
+    start() {
+        active = true;
+        const gen = ++runGeneration;
+        void initReminders(gen);
     },
 
     stop() {
-        if (timer) {
-            clearInterval(timer);
-            timer = null;
-        }
+        active = false;
+        runGeneration++;
+        clearTimer();
         reminders = [];
     }
 });

@@ -23,7 +23,7 @@ export function makeLazy<T>(factory: () => T, attempts = 5): () => T {
     return () => {
         if (!resolved && attempts > tries++) {
             cache = factory();
-            if (cache !== undefined) {
+            if (cache != null) {
                 resolved = true;
             } else if (attempts === tries) {
                 resolved = true;

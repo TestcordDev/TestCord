@@ -9,18 +9,31 @@ import { Devs } from "@utils/constants";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import { Message } from "@vencord/discord-types";
-import { findByPropsLazy } from "@webpack";
 import { Button, FluxDispatcher, Forms, Menu, TextArea, useState } from "@webpack/common";
 
-const MessageStore = findByPropsLazy("getMessage", "getMessages");
-const MessageActions = findByPropsLazy("deleteMessage");
-const PermissionStore = findByPropsLazy("can", "getGuildPermissions");
-
+const MAX_LOCAL_ITEMS = 500;
 const localEdits = new Map<string, string>();
 const localDeletes = new Set<string>();
 
-let originalDeleteMessage: any;
-let originalCan: any;
+function setLocalEdit(key: string, value: string) {
+    localEdits.delete(key);
+    localEdits.set(key, value);
+    while (localEdits.size > MAX_LOCAL_ITEMS) {
+        const oldest = localEdits.keys().next().value;
+        if (oldest === undefined) break;
+        localEdits.delete(oldest);
+    }
+}
+
+function addLocalDelete(key: string) {
+    localDeletes.delete(key);
+    localDeletes.add(key);
+    while (localDeletes.size > MAX_LOCAL_ITEMS) {
+        const oldest = localDeletes.values().next().value;
+        if (oldest === undefined) break;
+        localDeletes.delete(oldest);
+    }
+}
 
 function getLocalEdit(channelId: string, messageId: string) {
     const key = `${channelId}-${messageId}`;
@@ -57,7 +70,7 @@ function EditModal({ message, modalProps }: { message: Message; modalProps: any;
                 <Button
                     onClick={() => {
                         console.log(`[LocalMessageEditor] Editing message ${message.id} to: "${content}"`);
-                        localEdits.set(key, content);
+                        setLocalEdit(key, content);
 
                         // Direct DOM manipulation - find and update the message element
                         const selectors = [
@@ -94,6 +107,14 @@ function EditModal({ message, modalProps }: { message: Message; modalProps: any;
                             console.warn(`[LocalMessageEditor] Could not find message ${message.id} in DOM, stored for later`);
                         }
 
+                        FluxDispatcher.dispatch({
+                            type: "MESSAGE_UPDATE",
+                            message: {
+                                id: message.id,
+                                channel_id: message.channel_id
+                            }
+                        });
+
                         console.log("[LocalMessageEditor] Message edited locally");
                         modalProps.onClose();
                     }}
@@ -123,19 +144,41 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
 
     const insertIndex = group.findIndex(c => c?.props?.id === "copy-text") + 1;
 
-    group.splice(insertIndex, 0,
+    const items = [
         <Menu.MenuItem
+            key="vc-local-edit"
             id="vc-local-edit"
             label={hasLocalEdit ? "Edit Again (Local Demo)" : "Edit Message (Local Demo)"}
             action={() => {
                 openModal(props => <EditModal message={message} modalProps={props} />);
             }}
         />
-    );
+    ];
+
+    if (!hasLocalDelete) {
+        items.push(
+            <Menu.MenuItem
+                key="vc-local-delete"
+                id="vc-local-delete"
+                label="Delete Message (Local Demo)"
+                color="danger"
+                action={() => {
+                    console.log(`[LocalMessageEditor] Deleting message ${message.id}`);
+                    addLocalDelete(key);
+                    FluxDispatcher.dispatch({
+                        type: "MESSAGE_DELETE",
+                        id: message.id,
+                        channelId: message.channel_id
+                    });
+                }}
+            />
+        );
+    }
 
     if (hasLocalEdit || hasLocalDelete) {
-        group.splice(insertIndex + 1, 0,
+        items.push(
             <Menu.MenuItem
+                key="vc-local-restore"
                 id="vc-local-restore"
                 label="Restore Original Message"
                 action={() => {
@@ -156,6 +199,8 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
             />
         );
     }
+
+    group.splice(insertIndex, 0, ...items);
 };
 
 export default definePlugin({
@@ -164,6 +209,7 @@ export default definePlugin({
     description: "Edit and delete any message locally to demonstrate Discord security vulnerabilities",
     tags: ["Chat", "Utility"],
     authors: [(Devs as any).nobody],
+    dependencies: ["ContextMenuAPI"],
 
     patches: [
         {
@@ -198,53 +244,12 @@ export default definePlugin({
     },
 
     start() {
-        console.log("[LocalMessageEditor] Starting plugin...");
-
-        if (PermissionStore?.can) {
-            originalCan = PermissionStore.can;
-            PermissionStore.can = function () {
-                return true;
-            };
-            console.log("[LocalMessageEditor] Permissions overridden");
-        }
-
-        if (MessageActions?.deleteMessage) {
-            originalDeleteMessage = MessageActions.deleteMessage;
-            MessageActions.deleteMessage = function (channelId: string, messageId: string) {
-                const key = `${channelId}-${messageId}`;
-
-                console.log(`[LocalMessageEditor] Deleting message ${messageId}`);
-
-                localDeletes.add(key);
-
-                FluxDispatcher.dispatch({
-                    type: "MESSAGE_DELETE",
-                    id: messageId,
-                    channelId: channelId
-                });
-
-                console.log("[LocalMessageEditor] Delete saved locally");
-                return Promise.resolve();
-            };
-            console.log("[LocalMessageEditor] Delete intercepted");
-        }
-
         console.log("[LocalMessageEditor] Plugin started!");
     },
 
     stop() {
-        console.log("[LocalMessageEditor] Stopping...");
-
-        if (originalCan && PermissionStore) {
-            PermissionStore.can = originalCan;
-        }
-        if (originalDeleteMessage && MessageActions) {
-            MessageActions.deleteMessage = originalDeleteMessage;
-        }
-
         localEdits.clear();
         localDeletes.clear();
-
         console.log("[LocalMessageEditor] Stopped");
     }
 

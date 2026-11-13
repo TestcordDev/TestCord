@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
 import type { Channel, User } from "@vencord/discord-types";
@@ -15,6 +13,7 @@ import { ChannelActionCreators, ChannelActions, ChannelStore, UserProfileStore, 
 import { openBlockedWarningModal } from "./BlockedWarningModal";
 import { DetectBlockBadge } from "./DetectBlockBadge";
 import { clearDetectionState, detectBlockedUsers, primeClear } from "./detection";
+import managedStyle from "./styles.css?managed";
 
 interface VoiceState {
     userId: string;
@@ -105,7 +104,7 @@ function getVoiceCandidateUserIds(channelId: string) {
     const states = VoiceStateStore.getVoiceStatesForChannel(channelId) as Record<string, VoiceState> | null;
     if (!states) return [];
 
-    const currentUserId = UserStore.getCurrentUser().id;
+    const currentUserId = UserStore.getCurrentUser()?.id;
     return Object.values(states)
         .map(state => state.userId)
         .filter(userId => userId && userId !== currentUserId);
@@ -312,6 +311,8 @@ async function maybeWarnForGroupChannel(channelId: string) {
 }
 
 let originalSelectVoiceChannel: typeof VoiceChannelActions.selectVoiceChannel | null = null;
+let patchedSelectVoiceChannel: typeof VoiceChannelActions.selectVoiceChannel | null = null;
+let pluginRunning = false;
 
 export default definePlugin({
     id: "DetectBlock",
@@ -323,15 +324,18 @@ export default definePlugin({
     ],
     tags: ["Privacy", "Utility"],
     settings,
+    managedStyle,
     flux: {
         USER_PROFILE_FETCH_SUCCESS({ userProfile }: { userProfile: { user: User; user_profile: unknown | null; }; }) {
-            const userId = userProfile.user.id;
+            const userId = userProfile?.user?.id;
+            if (!userId) return;
             if (userProfile.user_profile != null && UserProfileStore.getUserProfile(userId) != null) {
                 primeClear(userId);
             }
         },
         VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
-            const currentUserId = UserStore.getCurrentUser().id;
+            const currentUserId = UserStore.getCurrentUser()?.id;
+            if (!currentUserId) return;
             const myState = VoiceStateStore.getVoiceStateForUser(currentUserId);
             if (!myState?.channelId) {
                 warnedVoiceKeys.clear();
@@ -359,25 +363,31 @@ export default definePlugin({
     },
     start() {
         activeGeneration++;
-        originalSelectVoiceChannel ??= VoiceChannelActions.selectVoiceChannel;
-        VoiceChannelActions.selectVoiceChannel = (function selectVoiceChannel(channelId: string | null) {
-            const selectVoiceChannel = originalSelectVoiceChannel;
-            if (!selectVoiceChannel) return;
-            if (channelId == null) {
-                return selectVoiceChannel.call(VoiceChannelActions, channelId);
+        pluginRunning = true;
+        const orig = VoiceChannelActions.selectVoiceChannel;
+        originalSelectVoiceChannel = orig;
+        const wrapper = (function selectVoiceChannel(channelId: string | null) {
+            if (!orig) return;
+            if (!pluginRunning || channelId == null) {
+                return orig.call(VoiceChannelActions, channelId);
             }
 
             latestVoiceJoinAttempt++;
             return maybeWarnBeforeVoiceJoin(channelId, () => {
-                selectVoiceChannel.call(VoiceChannelActions, channelId);
+                orig.call(VoiceChannelActions, channelId);
             });
         }) as typeof VoiceChannelActions.selectVoiceChannel;
+        patchedSelectVoiceChannel = wrapper;
+        VoiceChannelActions.selectVoiceChannel = wrapper;
     },
     stop() {
         activeGeneration++;
-        if (originalSelectVoiceChannel) {
+        pluginRunning = false;
+        if (originalSelectVoiceChannel && VoiceChannelActions.selectVoiceChannel === patchedSelectVoiceChannel) {
             VoiceChannelActions.selectVoiceChannel = originalSelectVoiceChannel;
         }
+        originalSelectVoiceChannel = null;
+        patchedSelectVoiceChannel = null;
 
         warnedVoiceKeys.clear();
         warnedGroupChannels.clear();

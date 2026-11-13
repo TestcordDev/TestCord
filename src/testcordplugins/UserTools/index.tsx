@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { HeaderBarIcon } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
@@ -32,6 +30,8 @@ import {
     VoiceStateStore
 } from "@webpack/common";
 import type { PropsWithChildren, ReactNode, SVGProps } from "react";
+
+import managedStyle from "./style.css?managed";
 
 interface BaseIconProps extends IconProps {
     viewBox: string;
@@ -271,6 +271,7 @@ function disableUserTools(userId: string, currentGuildId?: string) {
 }
 
 function ActiveUsersSubMenu({ guildId }: { guildId?: string; }) {
+    settings.use(["userActions"]);
     const activeUsers = getActiveUsers();
 
     if (activeUsers.length === 0) {
@@ -331,102 +332,92 @@ function ActiveUsersSubMenu({ guildId }: { guildId?: string; }) {
 }
 
 function ActiveUsersModal({ modalProps }: { modalProps: ModalProps; }) {
+    settings.use(["userActions"]);
     const activeUsers = getActiveUsers();
 
     return (
-        <Modal {...modalProps} size="md" title="Active Users">
-            <ModalContent>
-                {activeUsers.length === 0 ? (
-                    <div style={{
-                        display: "flex",
-                        justifyContent: "center",
-                        alignItems: "center",
-                        height: "100px",
-                        color: "var(--text-muted)"
-                    }}>
-                        No active users
-                    </div>
-                ) : (
-                    <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "8px" }}>
-                        {activeUsers.map(({ userId, actions }) => {
-                            const user = UserStore.getUser(userId);
-                            if (!user) return null;
+        <div className="vc-user-tools-modal">
+            <Modal {...modalProps} className={classes(modalProps.className, "vc-user-tools-modal")} size="md" title="Active Users">
+                <ModalContent>
+                    {activeUsers.length === 0 ? (
+                        <div style={{
+                            display: "flex",
+                            justifyContent: "center",
+                            alignItems: "center",
+                            height: "100px",
+                            color: "var(--text-muted)"
+                        }}>
+                            No active users
+                        </div>
+                    ) : (
+                        <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "8px" }}>
+                            {activeUsers.map(({ userId, actions }) => {
+                                const user = UserStore.getUser(userId);
+                                if (!user) return null;
 
-                            const displayName = (user as any).globalName || user.username;
+                                const displayName = (user as any).globalName || user.username;
 
-                            const actionLabels: string[] = [];
-                            if (actions.disconnect) actionLabels.push("Disconnect");
-                            if (actions.mute) actionLabels.push("Mute");
-                            if (actions.deafen) actionLabels.push("Deafen");
+                                const actionLabels: string[] = [];
+                                if (actions.disconnect) actionLabels.push("Disconnect");
+                                if (actions.mute) actionLabels.push("Mute");
+                                if (actions.deafen) actionLabels.push("Deafen");
 
-                            return (
-                                <div
-                                    key={userId}
-                                    style={{
-                                        display: "flex",
-                                        alignItems: "center",
-                                        gap: "8px",
-                                        padding: "8px",
-                                        borderRadius: "4px",
-                                        backgroundColor: "var(--background-secondary)",
-                                    }}
-                                >
-                                    <Avatar
-                                        src={user.getAvatarURL(null, 40, false)}
-                                        size="SIZE_40"
-                                    />
-                                    <div style={{ flex: 1 }}>
-                                        <div style={{ fontWeight: 500 }}>
-                                            {displayName}
-                                        </div>
-                                        {actionLabels.length > 0 && (
-                                            <div style={{
-                                                fontSize: "12px",
-                                                color: "var(--text-muted)"
-                                            }}>
-                                                {actionLabels.join(", ")}
-                                            </div>
-                                        )}
-                                    </div>
-                                    <Button
-                                        size={Button.Sizes.SMALL}
-                                        color={Button.Colors.RED}
-                                        onClick={() => {
-                                            disableUserTools(userId);
+                                return (
+                                    <div
+                                        key={userId}
+                                        style={{
+                                            display: "flex",
+                                            alignItems: "center",
+                                            gap: "8px",
+                                            padding: "8px",
+                                            borderRadius: "4px",
+                                            backgroundColor: "var(--background-secondary)",
                                         }}
                                     >
-                                        Disable
-                                    </Button>
-                                </div>
-                            );
-                        })}
-                    </div>
-                )}
-            </ModalContent>
-        </Modal>
+                                        <Avatar
+                                            src={user.getAvatarURL(null, 40, false)}
+                                            size="SIZE_40"
+                                        />
+                                        <div style={{ flex: 1 }}>
+                                            <div style={{ fontWeight: 500 }}>
+                                                {displayName}
+                                            </div>
+                                            {actionLabels.length > 0 && (
+                                                <div style={{
+                                                    fontSize: "12px",
+                                                    color: "var(--text-muted)"
+                                                }}>
+                                                    {actionLabels.join(", ")}
+                                                </div>
+                                            )}
+                                        </div>
+                                        <Button
+                                            size={Button.Sizes.SMALL}
+                                            color={Button.Colors.RED}
+                                            onClick={() => {
+                                                disableUserTools(userId);
+                                            }}
+                                        >
+                                            Disable
+                                        </Button>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+                </ModalContent>
+            </Modal>
+        </div>
     );
 }
 
-async function openUserToolsModal() {
+function openUserToolsModal() {
     // If modal is already open, close it first
     if (currentModalKey) {
         closeModal(currentModalKey);
         currentModalKey = null;
     }
 
-    // If desktop, open in separate window instead of modal
-    if (IS_DISCORD_DESKTOP) {
-        try {
-            const { ipcRenderer }: any = await import("electron");
-            await ipcRenderer.invoke("OPEN_USER_TOOLS_WINDOW");
-            return; // Don't open modal in main window
-        } catch (e) {
-            console.error("Failed to open user tools window:", e);
-            // Fall through to open modal as fallback
-        }
-    }
-
-    // Open new modal (web or fallback)
     currentModalKey = openModal((props: any) => (
         <ActiveUsersModal
             modalProps={{
@@ -441,7 +432,7 @@ async function openUserToolsModal() {
 }
 
 const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: UserContextProps) => {
-    if (!user || user.id === UserStore.getCurrentUser().id) return;
+    if (!user || user.id === UserStore.getCurrentUser()?.id) return;
     if (!guildId) return; // Only work in guilds
 
     const allActions = getAllUserActions();
@@ -534,6 +525,7 @@ export default definePlugin({
     authors: [TestcordDevs.x2b],
 
     settings,
+    managedStyle,
 
     patches: [
         {
@@ -601,6 +593,7 @@ export default definePlugin({
     },
 
     UserToolsIndicator() {
+        settings.use(["userActions"]);
         try {
             const allActions = getParsedUserActions();
             const activeUsers = Object.keys(allActions).filter(userId => {

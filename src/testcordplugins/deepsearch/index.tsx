@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { ChannelToolbarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
@@ -13,7 +11,9 @@ import { openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { useState } from "@webpack/common";
 
+import { clearSearchCache } from "./search";
 import { DeepSearchModal } from "./SearchModal";
+import managedStyle from "./styles.css?managed";
 
 function SearchIcon(props: React.SVGProps<SVGSVGElement>) {
     return (
@@ -73,11 +73,15 @@ export default definePlugin({
     authors: [TestcordDevs.x2b],
     tags: ["Chat", "Utility"],
     settings,
+    managedStyle,
     dependencies: ["HeaderBarAPI"],
     headerBarButton: {
         icon: SearchIcon,
         render: DeepSearchButton,
         priority: 50,
         location: "channeltoolbar"
+    },
+    stop() {
+        clearSearchCache();
     }
 });

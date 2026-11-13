@@ -87,6 +87,14 @@ function DmUserTag({ id, onRemove }: { id: string; onRemove: (id: string) => voi
 function WhitelistModal({ modalProps }: { modalProps: any; }) {
     const [wl, setWl] = React.useState<string[]>(getWhitelist());
     const [query, setQuery] = React.useState("");
+    const [isRunning, setIsRunning] = React.useState(false);
+    const cancelledRef = React.useRef(false);
+
+    React.useEffect(() => {
+        return () => {
+            cancelledRef.current = true;
+        };
+    }, []);
 
     const dms = ChannelStore.getSortedPrivateChannels().filter(c => c.isDM?.());
     const items = React.useMemo(() => {
@@ -103,6 +111,7 @@ function WhitelistModal({ modalProps }: { modalProps: any; }) {
     }, [dms, query, wl]);
 
     async function start() {
+        if (isRunning) return;
         setWhitelist(wl);
         const whitelist = new Set(wl);
 
@@ -114,18 +123,37 @@ function WhitelistModal({ modalProps }: { modalProps: any; }) {
             return;
         }
 
+        setIsRunning(true);
         Toasts.show({ id: Toasts.genId(), type: Toasts.Type.MESSAGE, message: `Closing ${toClose.length} DMs...` });
         let ok = 0, fail = 0;
         for (const ch of toClose) {
+            if (cancelledRef.current) break;
             try {
                 await RestAPI.del({ url: `/channels/${ch.id}` });
                 ok++;
-            } catch {
-                fail++;
+                await new Promise(r => setTimeout(r, 150));
+            } catch (err: any) {
+                if (err?.status === 429) {
+                    const retryAfter = Number(err?.body?.retry_after ?? err?.headers?.["retry-after"]) || 2;
+                    await new Promise(r => setTimeout(r, Math.ceil(retryAfter * 1000) + 250));
+                    if (cancelledRef.current) break;
+                    try {
+                        await RestAPI.del({ url: `/channels/${ch.id}` });
+                        ok++;
+                        continue;
+                    } catch {
+                        fail++;
+                    }
+                } else {
+                    fail++;
+                }
             }
         }
-        Toasts.show({ id: Toasts.genId(), type: fail ? Toasts.Type.FAILURE : Toasts.Type.SUCCESS, message: `Done. Closed ${ok}${fail ? `, failed ${fail}` : ""}.` });
-        modalProps.onClose();
+        if (!cancelledRef.current) {
+            setIsRunning(false);
+            Toasts.show({ id: Toasts.genId(), type: fail ? Toasts.Type.FAILURE : Toasts.Type.SUCCESS, message: `Done. Closed ${ok}${fail ? `, failed ${fail}` : ""}.` });
+            modalProps.onClose();
+        }
     }
 
     return (
@@ -267,11 +295,12 @@ function WhitelistModal({ modalProps }: { modalProps: any; }) {
                     <Button
                         color={Button.Colors.RED}
                         onClick={start}
+                        disabled={isRunning}
                         style={{
                             background: "var(--button-danger-background)",
                             color: "var(--white-500)"
                         }}
-                    >Start</Button>
+                    >{isRunning ? "Closing..." : "Start"}</Button>
                 </div>
             </ModalFooter>
         </ModalRoot>
@@ -284,7 +313,7 @@ export default definePlugin({
     description: "Adds an × button near DM UI to close all 1:1 DMs except whitelist.",
     tags: ["Chat", "Utility"],
     authors: [TestcordDevs.x2b],
-    dependencies: ["HeaderBarAPI"],
+    dependencies: ["HeaderBarAPI", "ChatInputButtonAPI"],
     settings,
     chatBarButton: {
         icon: (() => (

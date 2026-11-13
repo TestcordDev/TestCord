@@ -16,6 +16,7 @@ import {
     React,
     RelationshipStore,
     UserStore,
+    useStateFromStores,
     VoiceStateStore
 } from "@webpack/common";
 
@@ -82,6 +83,23 @@ function FollowUserModal({ modalProps }: { modalProps: RenderModalProps; }) {
     const { followUserId, followedUsername, showNonFriendsInVoice, pinnedUserIds } = settings.use(["followUserId", "followedUsername", "showNonFriendsInVoice", "pinnedUserIds"]);
     const currentUser = UserStore.getCurrentUser();
 
+    const voiceStateSnapshot = useStateFromStores([VoiceStateStore], () => {
+        try {
+            const parts: string[] = [];
+            const states = VoiceStateStore.getAllVoiceStates();
+            for (const users of Object.values(states)) {
+                for (const state of Object.values(users)) {
+                    if (state?.channelId && state.userId) {
+                        parts.push(`${state.userId}:${state.channelId}`);
+                    }
+                }
+            }
+            return parts.sort().join(",");
+        } catch {
+            return "";
+        }
+    });
+
     const friendsInVoice = React.useMemo<FriendInVoice[]>(() => {
         const friends: FriendInVoice[] = [];
         const friendIds = RelationshipStore.getFriendIDs();
@@ -102,7 +120,7 @@ function FollowUserModal({ modalProps }: { modalProps: RenderModalProps; }) {
             });
         }
         return friends;
-    }, [currentUser, followUserId]);
+    }, [currentUser, followUserId, voiceStateSnapshot]);
 
     const nonFriendsInVoice = React.useMemo<FriendInVoice[]>(() => {
         if (!showNonFriendsInVoice) return [];
@@ -124,7 +142,7 @@ function FollowUserModal({ modalProps }: { modalProps: RenderModalProps; }) {
             });
         }
         return result;
-    }, [currentUser, followUserId, showNonFriendsInVoice]);
+    }, [currentUser, followUserId, showNonFriendsInVoice, voiceStateSnapshot]);
 
     const pinnedUsers = React.useMemo<PinnedUser[]>(() => {
         const result: PinnedUser[] = [];
@@ -143,7 +161,7 @@ function FollowUserModal({ modalProps }: { modalProps: RenderModalProps; }) {
             });
         }
         return result;
-    }, [currentUser, followUserId, pinnedUserIds]);
+    }, [currentUser, followUserId, pinnedUserIds, voiceStateSnapshot]);
 
     const followedVoiceState = followUserId ? VoiceStateStore.getVoiceStateForUser(followUserId) : null;
     const followedChannel = followedVoiceState?.channelId ? ChannelStore.getChannel(followedVoiceState.channelId) : null;
@@ -194,7 +212,7 @@ function FollowUserModal({ modalProps }: { modalProps: RenderModalProps; }) {
                                 <UserAvatar userId={followUserId} size="SIZE_48" />
                                 <div style={{ flex: 1, minWidth: 0 }}>
                                     <div style={{ fontSize: "16px", fontWeight: 700, color: "#ffffff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                        {UserStore.getUser(followUserId)?.username ?? followedUsername ?? followUserId}
+                                        {UserStore.getUser(followUserId)?.username || followedUsername || followUserId}
                                     </div>
                                     <div style={{ fontSize: "13px", color: "#ffffff", marginTop: "4px" }}>
                                         {followedChannel
@@ -471,7 +489,7 @@ function PanelButton({ iconForeground, hideTooltips, nameplate }: UserAreaRender
     if (!showPanelButton) return null;
 
     const isFollowing = !!followUserId;
-    const name = (followUserId && UserStore.getUser(followUserId)?.username) || followedUsername;
+    const name = (followUserId && UserStore.getUser(followUserId)?.username) || followedUsername || followUserId;
 
     return (
         <UserAreaButton

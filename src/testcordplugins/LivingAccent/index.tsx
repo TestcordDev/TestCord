@@ -32,9 +32,16 @@ const settings = definePluginSettings({
 let styleNode: HTMLStyleElement | null = null;
 let current: Accent | null = null;
 let fadeTimer: ReturnType<typeof setInterval> | null = null;
+let pauseGraceTimer: ReturnType<typeof setTimeout> | null = null;
 let pausedSince = 0;
 let lastImage: string | null = null;
 const cache = new Map<string, Accent>();
+
+function clearPauseGrace() {
+    if (pauseGraceTimer === null) return;
+    clearTimeout(pauseGraceTimer);
+    pauseGraceTimer = null;
+}
 
 function css(accent: Accent) {
     const base = `
@@ -144,23 +151,35 @@ async function accentFor(url: string): Promise<Accent | null> {
 }
 
 async function update() {
+    if (!styleNode) return;
     const { track } = SpotifyStore;
     const playing = SpotifyStore.isPlaying && SpotifyStore.device?.is_active;
 
     if (!track || !playing) {
         if (!pausedSince) pausedSince = Date.now();
-        if (Date.now() - pausedSince >= PAUSE_GRACE_MS && current) fadeTo(null);
+        const elapsed = Date.now() - pausedSince;
+        if (elapsed >= PAUSE_GRACE_MS) {
+            clearPauseGrace();
+            lastImage = null;
+            if (current) fadeTo(null);
+        } else if (current && pauseGraceTimer === null) {
+            pauseGraceTimer = setTimeout(() => {
+                pauseGraceTimer = null;
+                void update();
+            }, PAUSE_GRACE_MS - elapsed);
+        }
         return;
     }
 
     pausedSince = 0;
+    clearPauseGrace();
 
     const url = track.album?.image?.url;
     if (!url || url === lastImage) return;
     lastImage = url;
 
     const accent = await accentFor(url);
-    if (accent && lastImage === url) fadeTo(accent);
+    if (accent && styleNode && lastImage === url) fadeTo(accent);
 }
 
 export default definePlugin({
@@ -173,17 +192,18 @@ export default definePlugin({
 
     flux: {
         SPOTIFY_PLAYER_STATE() {
-            update();
+            void update();
         }
     },
 
     start() {
         styleNode = createAndAppendStyle("tc-living-accent", managedStyleRootNode);
-        update();
+        void update();
     },
 
     stop() {
         stopFade();
+        clearPauseGrace();
         styleNode?.remove();
         styleNode = null;
         current = null;

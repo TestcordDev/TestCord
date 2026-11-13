@@ -17,6 +17,7 @@ import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalProps, M
 import definePlugin, { OptionType } from "@utils/types";
 import { findComponentByCodeLazy } from "@webpack";
 import {
+    Alerts,
     Button,
     Constants,
     DisplayProfileUtils,
@@ -165,6 +166,12 @@ async function uploadEmojiToGuild(guildId: string, emoji: ParsedEmoji): Promise<
     }
 }
 
+function stripMissingEmojis(bio: string, missing: ParsedEmoji[]): string {
+    let result = bio;
+    for (const e of missing) result = result.split(e.full).join("");
+    return result.replace(/[ \t]+\n/g, "\n").trim();
+}
+
 /** Opens a modal to pick a guild, uploads missing emojis, returns remapped bio. */
 function resolveEmojisInBio(bio: string): Promise<string> {
     return new Promise(resolve => {
@@ -180,34 +187,50 @@ function resolveEmojisInBio(bio: string): Promise<string> {
             return;
         }
 
+        let settled = false;
+        let confirming = false;
+        const finish = (value: string) => {
+            if (settled) return;
+            settled = true;
+            resolve(value);
+        };
+
         openModal(props => (
             <EmojiGuildPickerModal
                 modalProps={props as any}
                 missingEmojis={missing}
                 onConfirm={async (guildId: string | null) => {
-                    if (!guildId) {
-                        // User skipped — strip missing emojis from bio
-                        let result = bio;
-                        for (const e of missing) result = result.split(e.full).join("");
-                        resolve(result.replace(/[ \t]+\n/g, "\n").trim());
-                        return;
-                    }
-
-                    let result = bio;
-                    for (const e of missing) {
-                        const newId = await uploadEmojiToGuild(guildId, e);
-                        if (newId) {
-                            const prefix = e.animated ? "a" : "";
-                            result = result.split(e.full).join(`<${prefix}:${e.name}:${newId}>`);
-                        } else {
-                            // Upload failed — strip that emoji
-                            result = result.split(e.full).join("");
+                    if (settled || confirming) return;
+                    confirming = true;
+                    try {
+                        if (!guildId) {
+                            finish(stripMissingEmojis(bio, missing));
+                            return;
                         }
+
+                        let result = bio;
+                        for (const e of missing) {
+                            const newId = await uploadEmojiToGuild(guildId, e);
+                            if (newId) {
+                                const prefix = e.animated ? "a" : "";
+                                result = result.split(e.full).join(`<${prefix}:${e.name}:${newId}>`);
+                            } else {
+                                // Upload failed — strip that emoji
+                                result = result.split(e.full).join("");
+                            }
+                        }
+                        finish(result.replace(/[ \t]+\n/g, "\n").trim());
+                    } catch (err) {
+                        logger.error("Failed to resolve emojis in bio", err);
+                        finish(stripMissingEmojis(bio, missing));
                     }
-                    resolve(result.replace(/[ \t]+\n/g, "\n").trim());
                 }}
             />
-        ));
+        ), {
+            onCloseCallback: () => {
+                if (!confirming) finish(stripMissingEmojis(bio, missing));
+            }
+        });
     });
 }
 
@@ -216,7 +239,7 @@ function resolveEmojisInBio(bio: string): Promise<string> {
 function EmojiGuildPickerModal({ modalProps, missingEmojis, onConfirm }: {
     modalProps: ModalProps;
     missingEmojis: ParsedEmoji[];
-    onConfirm: (guildId: string | null) => void;
+    onConfirm: (guildId: string | null) => void | Promise<void>;
 }) {
     const guilds = getManageableGuilds();
     const [selectedGuildId, setSelectedGuildId] = useState<string>(guilds[0]?.id ?? "");
@@ -225,13 +248,14 @@ function EmojiGuildPickerModal({ modalProps, missingEmojis, onConfirm }: {
     async function handleUpload() {
         if (!selectedGuildId || busy) return;
         setBusy(true);
+        const pending = onConfirm(selectedGuildId);
         modalProps.onClose();
-        await onConfirm(selectedGuildId);
+        await pending;
     }
 
     function handleSkip() {
+        void onConfirm(null);
         modalProps.onClose();
-        onConfirm(null);
     }
 
     const emojiList = missingEmojis.map(e => `${e.animated ? "(animated) " : ""}:${e.name}:`).join(", ");
@@ -318,8 +342,45 @@ function hasNitro() {
     return premium >= 1;
 }
 
-function setPendingChange(payload: Record<string, unknown>) {
-    FluxDispatcher.dispatch({ type: "USER_PROFILE_SETTINGS_SET_PENDING_CHANGES", ...payload });
+function getPendingImageAsset(imageUri: string, description: string) {
+    return {
+        assetOrigin: "NEW_ASSET" as const,
+        imageUri,
+        description
+    };
+}
+
+function setPendingChange(payload: Record<string, unknown>, guildId?: string) {
+    FluxDispatcher.dispatch({
+        type: "USER_PROFILE_SETTINGS_SET_PENDING_CHANGES",
+        ...(guildId ? { guildId } : {}),
+        ...payload
+    });
+}
+
+function confirmAction(options: {
+    title: string;
+    body: string;
+    confirmText: string;
+    cancelText?: string;
+}): Promise<boolean> {
+    return new Promise(resolve => {
+        let settled = false;
+        const finish = (confirmed: boolean) => {
+            if (settled) return;
+            settled = true;
+            resolve(confirmed);
+        };
+        Alerts.show({
+            title: options.title,
+            body: options.body,
+            confirmText: options.confirmText,
+            cancelText: options.cancelText ?? "Skip",
+            onConfirm: () => finish(true),
+            onCancel: () => finish(false),
+            onCloseCallback: () => finish(false)
+        });
+    });
 }
 
 function getCustomStatusActivity(userId: string): CustomStatusActivity | undefined {
@@ -339,9 +400,9 @@ function resolveTargetUserId(input: string): string | null {
     let matchId: string | null = null;
     UserStore.forEach(u => {
         if (
-            u.username.toLowerCase() === lower
+            u.username?.toLowerCase() === lower
             || u.globalName?.toLowerCase() === lower
-            || u.tag.toLowerCase() === lower
+            || u.tag?.toLowerCase() === lower
         ) {
             matchId = u.id;
             return false;
@@ -352,12 +413,12 @@ function resolveTargetUserId(input: string): string | null {
 
 // ─── Guild auto-join ──────────────────────────────────────────────────────────
 
-async function tryAutoJoinGuild(guildId: string): Promise<void> {
+async function tryAutoJoinGuild(guildId: string, purpose: "server profile" | "clan tag"): Promise<boolean> {
     // Already a member?
-    if (GuildStore.getGuild(guildId)) return;
+    if (GuildStore.getGuild(guildId)) return true;
 
     let inviteCode: string | null = null;
-    let guildName = "the server";
+    let guildName = "this server";
 
     // Try vanity URL first — works for most public servers
     try {
@@ -366,35 +427,36 @@ async function tryAutoJoinGuild(guildId: string): Promise<void> {
     } catch { /* no vanity */ }
 
     // Try guild preview for discoverable servers
-    if (!inviteCode) {
-        try {
-            const previewRes = await RestAPI.get({ url: `/guilds/${guildId}/preview` });
-            if (previewRes?.body) {
-                guildName = previewRes.body.name ?? guildName;
-                if (previewRes.body.vanity_url_code) inviteCode = previewRes.body.vanity_url_code;
-            }
-        } catch { /* not discoverable */ }
-    }
+    try {
+        const previewRes = await RestAPI.get({ url: `/guilds/${guildId}/preview` });
+        if (previewRes?.body) {
+            guildName = previewRes.body.name ?? guildName;
+            if (!inviteCode && previewRes.body.vanity_url_code) inviteCode = previewRes.body.vanity_url_code;
+        }
+    } catch { /* not discoverable */ }
 
     if (!inviteCode) {
-        showToast("Server is private — can't auto-join.", Toasts.Type.MESSAGE);
-        return;
+        showToast("Server is private — can't join.", Toasts.Type.MESSAGE);
+        return false;
     }
+
+    const confirmed = await confirmAction({
+        title: "Join Third-Party Server?",
+        body: `Would you like to join "${guildName}" (discord.gg/${inviteCode}) to copy its ${purpose}? Declining will keep the rest of your copied profile changes.`,
+        confirmText: "Join Server",
+        cancelText: "Decline"
+    });
+    if (!confirmed) return false;
 
     try {
-        const joinRes = await RestAPI.post({ url: `/invites/${inviteCode}`, body: {} });
+        const joinRes = await RestAPI.post({ url: `/invites/${encodeURIComponent(inviteCode)}`, body: {} });
         guildName = joinRes?.body?.guild?.name ?? guildName;
-
-        // Set the guild as primary clan (shows the tag on profile)
-        try {
-            await RestAPI.patch({ url: "/users/@me", body: { primary_guild: guildId } });
-            showToast(`Joined ${guildName} and set clan tag!`, Toasts.Type.SUCCESS);
-        } catch {
-            showToast(`Joined ${guildName}! (Could not set clan tag automatically)`, Toasts.Type.SUCCESS);
-        }
+        showToast(`Joined ${guildName}!`, Toasts.Type.SUCCESS);
+        return true;
     } catch (err) {
         logger.error("Failed to join guild", guildId, err);
         showToast("Could not join the server (may be private).", Toasts.Type.MESSAGE);
+        return false;
     }
 }
 
@@ -425,13 +487,13 @@ async function copyServerProfile(
     let dispatched = 0;
     const gm = rawProfile.guild_member;
 
-    // Nick → display name
+    // Nick → server nickname
     const nick = gm?.nick ?? targetUser.globalName;
     if (nick) {
-        setPendingChange({ pendingGlobalName: nick });
+        setPendingChange({ pendingNickname: nick }, guildId);
         dispatched++;
     } else if (clear) {
-        setPendingChange({ pendingGlobalName: "" });
+        setPendingChange({ pendingNickname: "" }, guildId);
     }
 
     // Bio
@@ -439,10 +501,10 @@ async function copyServerProfile(
     if (rawBio) {
         let bioToSet = nitro ? rawBio : rawBio.replace(CUSTOM_EMOJI_RE, "").replace(/[ \t]+\n/g, "\n").trim();
         if (nitro) bioToSet = await resolveEmojisInBio(bioToSet);
-        setPendingChange({ pendingBio: bioToSet });
+        setPendingChange({ pendingBio: bioToSet }, guildId);
         dispatched++;
     } else if (clear) {
-        setPendingChange({ pendingBio: "" });
+        setPendingChange({ pendingBio: "" }, guildId);
     }
 
     // Avatar (guild-specific or global fallback)
@@ -451,14 +513,14 @@ async function copyServerProfile(
         const url = `https://cdn.discordapp.com/guilds/${guildId}/users/${targetId}/avatars/${guildAvatar}.${guildAvatar.startsWith("a_") ? "gif" : "png"}?size=512`;
         const dataUri = await urlToDataUri(url);
         if (dataUri) {
-            setPendingChange({ pendingAvatar: { assetOrigin: "NEW_ASSET", imageUri: dataUri, description: `server-profile-copy-${targetId}` } });
+            setPendingChange({ pendingAvatar: getPendingImageAsset(dataUri, `server-profile-copy-${targetId}`) }, guildId);
             dispatched++;
         }
     } else if (targetUser.avatar) {
         const url = IconUtils.getUserAvatarURL(targetUser, nitro, 512);
         const dataUri = url ? await urlToDataUri(url) : null;
         if (dataUri) {
-            setPendingChange({ pendingAvatar: { assetOrigin: "NEW_ASSET", imageUri: dataUri, description: `profile-copy-${targetId}` } });
+            setPendingChange({ pendingAvatar: getPendingImageAsset(dataUri, `profile-copy-${targetId}`) }, guildId);
             dispatched++;
         }
     }
@@ -469,7 +531,10 @@ async function copyServerProfile(
         if (guildBanner) {
             const url = `https://cdn.discordapp.com/guilds/${guildId}/users/${targetId}/banners/${guildBanner}.${guildBanner.startsWith("a_") ? "gif" : "png"}?size=1024`;
             const dataUri = await urlToDataUri(url);
-            if (dataUri) { setPendingChange({ pendingBanner: dataUri }); dispatched++; }
+            if (dataUri) {
+                setPendingChange({ pendingBanner: getPendingImageAsset(dataUri, `server-profile-banner-${targetId}`) }, guildId);
+                dispatched++;
+            }
         } else {
             const profile = await fetchUserProfile(targetId, undefined, false).catch(() => null);
             if (profile?.banner) {
@@ -477,15 +542,18 @@ async function copyServerProfile(
                 const url = display?.getBannerURL({ canAnimate: true, size: 1024 })
                     ?? IconUtils.getUserBannerURL({ id: targetUser.id, banner: profile.banner, canAnimate: true, size: 1024 });
                 const dataUri = url ? await urlToDataUri(url) : null;
-                if (dataUri) { setPendingChange({ pendingBanner: dataUri }); dispatched++; }
+                if (dataUri) {
+                    setPendingChange({ pendingBanner: getPendingImageAsset(dataUri, `profile-banner-${targetId}`) }, guildId);
+                    dispatched++;
+                }
             } else if (clear) {
-                setPendingChange({ pendingBanner: null });
+                setPendingChange({ pendingBanner: null }, guildId);
             }
         }
     }
 
-    // Auto-join guild
-    await tryAutoJoinGuild(guildId);
+    // Prompt before joining any unjoined server
+    await tryAutoJoinGuild(guildId, "server profile");
 
     if (dispatched === 0) {
         showToast("Nothing to copy from that server profile.", Toasts.Type.MESSAGE);
@@ -631,11 +699,7 @@ export async function copyProfileFromId(targetId: string, guildId?: string) {
         const dataUri = url ? await urlToDataUri(url) : null;
         if (dataUri) {
             setPendingChange({
-                pendingAvatar: {
-                    assetOrigin: "NEW_ASSET",
-                    imageUri: dataUri,
-                    description: `profile-copy-${targetUser.id}`
-                }
+                pendingAvatar: getPendingImageAsset(dataUri, `profile-copy-${targetUser.id}`)
             });
             dispatched++;
         }
@@ -648,38 +712,49 @@ export async function copyProfileFromId(targetId: string, guildId?: string) {
             ?? IconUtils.getUserBannerURL({ id: targetUser.id, banner: profile.banner, canAnimate: true, size: 1024 });
         const dataUri = url ? await urlToDataUri(url) : null;
         if (dataUri) {
-            setPendingChange({ pendingBanner: dataUri });
+            setPendingChange({
+                pendingBanner: getPendingImageAsset(dataUri, `profile-banner-${targetUser.id}`)
+            });
             dispatched++;
         }
     } else if (nitro && clear) {
         setPendingChange({ pendingBanner: null });
     }
 
-    // Custom status
+    // Custom status (applies immediately rather than via Save — ask confirmation first)
     const status = getCustomStatusActivity(targetId);
+    let statusApplied = false;
     if (status?.state || status?.emoji) {
         const { emoji } = status;
         const useCustomEmoji = nitro && !!emoji?.id;
-        CustomStatusSetting.updateSetting({
-            text: status.state ?? "",
-            emojiId: useCustomEmoji && emoji?.id ? emoji.id : "0",
-            emojiName: emoji?.name ?? "",
-            expiresAtMs: "0",
-            createdAtMs: String(Date.now())
+        const statusPreview = [emoji?.name ? `:${emoji.name}:` : "", status.state ?? ""].filter(Boolean).join(" ");
+        const applyStatus = await confirmAction({
+            title: "Apply Custom Status?",
+            body: `Set your live custom status to "${statusPreview}" right now? Declining will still copy the rest of the profile.`,
+            confirmText: "Apply Status",
+            cancelText: "Skip"
         });
-        dispatched++;
+        if (applyStatus) {
+            await CustomStatusSetting.updateSetting({
+                text: status.state ?? "",
+                emojiId: useCustomEmoji && emoji?.id ? emoji.id : "0",
+                emojiName: emoji?.name ?? "",
+                expiresAtMs: "0",
+                createdAtMs: String(Date.now())
+            });
+            statusApplied = true;
+        }
     }
 
-    // Clan tag
+    // Clan tag (staged via pendingPrimaryGuildId so Save applies it; invite join requires confirmation)
     const clan = (rawProfile as any)?.user?.clan ?? (rawProfile as any)?.user?.primary_guild;
     const clanGuildId = (rawProfile as any)?.user?.clan?.identity_guild_id ?? clan?.identity_guild_id;
     if (clanGuildId) {
         try {
-            await tryAutoJoinGuild(clanGuildId);
-            // tryAutoJoinGuild already sets primary_guild on join.
-            // If already a member, just set the tag directly.
-            if (GuildStore.getGuild(clanGuildId)) {
-                await RestAPI.patch({ url: "/users/@me", body: { primary_guild: clanGuildId } });
+            const joinedOrMember = await tryAutoJoinGuild(clanGuildId, "clan tag");
+            if (joinedOrMember || GuildStore.getGuild(clanGuildId)) {
+                setPendingChange({ pendingPrimaryGuildId: clanGuildId });
+                dispatched++;
             }
         } catch (err) {
             logger.error("Failed to copy clan", err);
@@ -692,7 +767,7 @@ export async function copyProfileFromId(targetId: string, guildId?: string) {
         widgetsCopied = await copyGameWidgets(targetId, rawProfile);
     }
 
-    if (dispatched === 0 && !widgetsCopied) {
+    if (dispatched === 0 && !widgetsCopied && !statusApplied) {
         showToast("Nothing to copy from that profile.", Toasts.Type.MESSAGE);
         return;
     }
@@ -701,7 +776,7 @@ export async function copyProfileFromId(targetId: string, guildId?: string) {
     if (dispatched > 0) {
         showToast(`Copied profile from ${targetUser.username}. Click Save to apply.${widgetSuffix}`, Toasts.Type.SUCCESS);
     } else {
-        showToast(`Copied game widgets from ${targetUser.username}.`, Toasts.Type.SUCCESS);
+        showToast(`Copied profile settings from ${targetUser.username}.`, Toasts.Type.SUCCESS);
     }
 }
 
@@ -859,6 +934,7 @@ export default definePlugin({
     description: "Adds a button to the profile editor and a right-click menu option to copy another user's profile (avatar, banner, bio, theme colors, name styles, profile effect, status, optional game widgets). Missing emojis in bios can be uploaded to a server of your choice.",
     tags: ["Utility", "Customisation"],
     authors: [TestcordDevs.x2b, TestcordDevs.nnenaza],
+    dependencies: ["UserSettingsAPI"],
     settings,
 
     CopySection: ErrorBoundary.wrap(CopySection, { noop: true }),

@@ -4,42 +4,27 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { DATA_DIR } from "@main/utils/constants";
 import { safeFetch } from "@main/utils/safeFetch";
 import { exec, execFile } from "child_process";
 import { type IpcMainInvokeEvent, shell } from "electron";
 import { existsSync, mkdirSync } from "fs";
-import { mkdir, readdir, readFile, unlink, writeFile } from "fs/promises";
-import { basename, join, resolve } from "path";
+import { mkdir, readdir, readFile, stat, unlink, writeFile } from "fs/promises";
+import { extname, join, resolve, sep } from "path";
+import { fileURLToPath } from "url";
 import { promisify } from "util";
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
-function getRepoRootDir(): string {
-    const candidates = [
-        join(__dirname, "../.."),
-        join(__dirname, ".."),
-        process.cwd()
-    ];
-    for (const c of candidates) {
-        if (existsSync(join(c, "package.json")) && existsSync(join(c, "src"))) {
-            return c;
-        }
-    }
-    return ["desktop", "equibop"].includes(basename(__dirname))
-        ? join(__dirname, "../..")
-        : join(__dirname, "..");
-}
-
 function getUserModulesDir(): string {
-    const root = getRepoRootDir();
-    const primary = join(root, "src", "testcordplugins", "PanelLayout", "usermodules");
-    if (!existsSync(primary)) {
+    const dir = join(DATA_DIR, "PanelLayout", "usermodules");
+    if (!existsSync(dir)) {
         try {
-            mkdirSync(primary, { recursive: true });
+            mkdirSync(dir, { recursive: true });
         } catch { }
     }
-    return primary;
+    return dir;
 }
 
 function sanitizeId(id: string): string {
@@ -49,9 +34,9 @@ function sanitizeId(id: string): string {
 function getSafeFilePath(id: string, baseDir: string): string | null {
     const safeId = sanitizeId(id);
     if (!safeId) return null;
-    const resolvedPath = resolve(join(baseDir, `${safeId}.json`));
     const normalizedBase = resolve(baseDir);
-    if (!resolvedPath.startsWith(normalizedBase)) {
+    const resolvedPath = resolve(normalizedBase, `${safeId}.json`);
+    if (!resolvedPath.startsWith(normalizedBase + sep)) {
         return null;
     }
     return resolvedPath;
@@ -144,7 +129,10 @@ export async function openUserModulesFolder(
     try {
         const baseDir = getUserModulesDir();
         await mkdir(baseDir, { recursive: true });
-        await shell.openPath(baseDir);
+        const openError = await shell.openPath(baseDir);
+        if (openError) {
+            return { success: false, error: openError };
+        }
         return { success: true };
     } catch (e: any) {
         return { success: false, error: e?.message || "Failed to open user modules folder" };
@@ -153,13 +141,8 @@ export async function openUserModulesFolder(
 
 let cachedStrawberryBinary: string | null = null;
 
-function findStrawberryBinary(customPath?: string): string | null {
-    if (customPath && customPath.trim()) {
-        const trimmed = customPath.trim();
-        if (existsSync(trimmed)) return trimmed;
-    }
-
-    if (cachedStrawberryBinary && existsSync(cachedStrawberryBinary)) {
+function findStrawberryBinary(): string | null {
+    if (cachedStrawberryBinary && (cachedStrawberryBinary === "strawberry.exe" || existsSync(cachedStrawberryBinary))) {
         return cachedStrawberryBinary;
     }
 
@@ -180,11 +163,53 @@ function findStrawberryBinary(customPath?: string): string | null {
                 return candidate;
             }
         }
-    } else {
-        cachedStrawberryBinary = "strawberry";
-        return "strawberry";
     }
     return null;
+}
+
+const ALLOWED_ART_MIME: Record<string, string> = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
+    ".avif": "image/avif",
+};
+const MAX_ART_BYTES = 5 * 1024 * 1024;
+let cachedArtDataUrl: { path: string; mtimeMs: number; size: number; dataUrl: string; } | null = null;
+
+async function resolveSafeArtUrl(rawArtUrl: string | null): Promise<string | null> {
+    if (!rawArtUrl) return null;
+    if (/^https?:\/\//i.test(rawArtUrl)) return rawArtUrl;
+    if (!rawArtUrl.startsWith("file://")) return null;
+
+    try {
+        const localPath = fileURLToPath(rawArtUrl);
+        const mime = ALLOWED_ART_MIME[extname(localPath).toLowerCase()];
+        if (!mime) return null;
+
+        const st = await stat(localPath);
+        if (!st.isFile() || st.size <= 0 || st.size > MAX_ART_BYTES) return null;
+
+        if (
+            cachedArtDataUrl &&
+            cachedArtDataUrl.path === localPath &&
+            cachedArtDataUrl.mtimeMs === st.mtimeMs &&
+            cachedArtDataUrl.size === st.size
+        ) {
+            return cachedArtDataUrl.dataUrl;
+        }
+
+        const buffer = await readFile(localPath);
+        if (buffer.byteLength > MAX_ART_BYTES) return null;
+
+        const dataUrl = `data:${mime};base64,${buffer.toString("base64")}`;
+        cachedArtDataUrl = { path: localPath, mtimeMs: st.mtimeMs, size: st.size, dataUrl };
+        return dataUrl;
+    } catch {
+        return null;
+    }
 }
 
 export interface StrawberryNativeState {
@@ -204,9 +229,20 @@ export interface StrawberryNativeState {
     volume: number;
 }
 
+const PLAYERCTL_SEP = "\x1f";
+const PLAYERCTL_FORMAT = [
+    "{{status}}",
+    "{{position}}",
+    "{{mpris:length}}",
+    "{{volume}}",
+    "{{mpris:artUrl}}",
+    "{{xesam:title}}",
+    "{{xesam:artist}}",
+    "{{xesam:album}}",
+].join(PLAYERCTL_SEP);
+
 export async function getStrawberryState(
-    _: IpcMainInvokeEvent,
-    customBinaryPath?: string
+    _: IpcMainInvokeEvent
 ): Promise<StrawberryNativeState> {
     const defaultState: StrawberryNativeState = {
         running: false,
@@ -219,31 +255,38 @@ export async function getStrawberryState(
     try {
         if (process.platform === "linux") {
             try {
-                const { stdout } = await execAsync(
-                    "playerctl -p strawberry metadata --format \"{{status}};;;{{xesam:title}};;;{{xesam:artist}};;;{{xesam:album}};;;{{mpris:artUrl}};;;{{position}};;;{{mpris:length}};;;{{volume}}\" 2>/dev/null"
+                const { stdout } = await execFileAsync(
+                    "playerctl",
+                    ["-p", "strawberry", "metadata", "--format", PLAYERCTL_FORMAT],
+                    { timeout: 3000 }
                 );
-                const parts = stdout.trim().split(";;;");
+                const line = stdout.replace(/\r?\n$/, "");
+                if (!line) return defaultState;
+                const parts = line.split(PLAYERCTL_SEP);
                 if (parts.length >= 8) {
-                    const status = parts[0]?.trim();
-                    const title = parts[1]?.trim() || "Unknown Title";
-                    const artist = parts[2]?.trim() || "Unknown Artist";
-                    const album = parts[3]?.trim() || "";
-                    let artUrl = parts[4]?.trim() || null;
-                    const positionMicros = parseInt(parts[5] || "0", 10);
-                    const lengthMicros = parseInt(parts[6] || "0", 10);
-                    const volFloat = parseFloat(parts[7] || "1");
+                    const status = parts[0]?.trim() || "";
+                    const positionMicros = parseInt(parts[1] || "0", 10);
+                    const lengthMicros = parseInt(parts[2] || "0", 10);
+                    const volFloat = parseFloat(parts[3] || "1");
+                    const rawArtUrl = parts[4]?.trim() || null;
+                    const title = parts[5]?.trim() || "";
+                    const artist = parts[6]?.trim() || "";
+                    const album = parts[7]?.trim() || "";
 
-                    if (artUrl?.startsWith("file://")) {
-                        const localPath = decodeURIComponent(artUrl.replace(/^file:\/\//, ""));
-                        if (existsSync(localPath)) {
-                            try {
-                                const buffer = await readFile(localPath);
-                                const ext = localPath.endsWith(".png") ? "png" : "jpeg";
-                                artUrl = `data:image/${ext};base64,${buffer.toString("base64")}`;
-                            } catch { }
-                        }
+                    const isStopped = status.toLowerCase() === "stopped" && !title;
+                    if (isStopped) {
+                        return {
+                            running: true,
+                            isPlaying: false,
+                            track: null,
+                            position: 0,
+                            volume: Number.isFinite(volFloat) ? Math.round(volFloat * 100) : 100,
+                        };
                     }
 
+                    const artUrl = await resolveSafeArtUrl(rawArtUrl);
+                    const resolvedTitle = title || "Unknown Title";
+                    const resolvedArtist = artist || "Unknown Artist";
                     const isPlaying = status.toLowerCase() === "playing";
                     const durationSec = lengthMicros > 0 ? Math.round(lengthMicros / 1000000) : 0;
                     const elapsedSec = positionMicros > 0 ? Math.round(positionMicros / 1000000) : 0;
@@ -252,9 +295,9 @@ export async function getStrawberryState(
                         running: true,
                         isPlaying,
                         track: {
-                            id: `${title}-${artist}`,
-                            name: title,
-                            artist,
+                            id: `${resolvedTitle}-${resolvedArtist}`,
+                            name: resolvedTitle,
+                            artist: resolvedArtist,
                             album,
                             imageSrc: artUrl,
                             songDuration: durationSec,
@@ -262,7 +305,7 @@ export async function getStrawberryState(
                             url: null,
                         },
                         position: elapsedSec * 1000,
-                        volume: Math.round(volFloat * 100),
+                        volume: Number.isFinite(volFloat) ? Math.round(volFloat * 100) : 100,
                     };
                 }
             } catch { }
@@ -326,8 +369,7 @@ export async function getStrawberryState(
 export async function sendStrawberryCommand(
     _: IpcMainInvokeEvent,
     action: string,
-    arg?: any,
-    customBinaryPath?: string
+    arg?: any
 ): Promise<{ success: boolean; error?: string; }> {
     try {
         if (process.platform === "linux") {
@@ -341,24 +383,22 @@ export async function sendStrawberryCommand(
             };
 
             if (actionMap[action]) {
-                try {
-                    await execAsync(`playerctl -p strawberry ${actionMap[action]}`);
-                    return { success: true };
-                } catch { }
-            } else if (action === "seek" && typeof arg === "number") {
-                try {
-                    await execAsync(`playerctl -p strawberry position ${arg}`);
-                    return { success: true };
-                } catch { }
-            } else if (action === "volume" && typeof arg === "number") {
-                try {
-                    await execAsync(`playerctl -p strawberry volume ${arg / 100}`);
-                    return { success: true };
-                } catch { }
+                await execFileAsync("playerctl", ["-p", "strawberry", actionMap[action]], { timeout: 3000 });
+                return { success: true };
             }
+            if (action === "seek" && typeof arg === "number" && Number.isFinite(arg)) {
+                await execFileAsync("playerctl", ["-p", "strawberry", "position", String(Math.max(0, arg))], { timeout: 3000 });
+                return { success: true };
+            }
+            if (action === "volume" && typeof arg === "number" && Number.isFinite(arg)) {
+                const clamped = Math.max(0, Math.min(1, arg / 100));
+                await execFileAsync("playerctl", ["-p", "strawberry", "volume", String(clamped)], { timeout: 3000 });
+                return { success: true };
+            }
+            return { success: false, error: `Unsupported action: ${action}` };
         }
 
-        const binary = findStrawberryBinary(customBinaryPath);
+        const binary = findStrawberryBinary();
         if (!binary) {
             return { success: false, error: "Strawberry executable not found" };
         }
@@ -384,12 +424,12 @@ export async function sendStrawberryCommand(
                 cliArgs = ["-r"];
                 break;
             case "seek":
-                if (typeof arg === "number") {
-                    cliArgs = ["--seek-to", String(Math.round(arg))];
+                if (typeof arg === "number" && Number.isFinite(arg)) {
+                    cliArgs = ["--seek-to", String(Math.max(0, Math.round(arg)))];
                 }
                 break;
             case "volume":
-                if (typeof arg === "number") {
+                if (typeof arg === "number" && Number.isFinite(arg)) {
                     cliArgs = ["-v", String(Math.max(0, Math.min(100, Math.round(arg))))];
                 }
                 break;
@@ -398,7 +438,7 @@ export async function sendStrawberryCommand(
         }
 
         if (cliArgs.length > 0) {
-            await execFileAsync(binary, cliArgs);
+            await execFileAsync(binary, cliArgs, { timeout: 3000 });
             return { success: true };
         }
 

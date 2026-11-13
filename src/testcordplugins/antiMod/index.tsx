@@ -8,7 +8,7 @@ import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { GuildMember, Role } from "@vencord/discord-types";
 import { findStoreLazy } from "@webpack";
-import { FluxDispatcher, GuildMemberStore, GuildRoleStore, Toasts, UserStore } from "@webpack/common";
+import { FluxDispatcher, GuildMemberStore, GuildRoleStore, GuildStore, Toasts, UserStore } from "@webpack/common";
 
 const VoiceStateStore = findStoreLazy("VoiceStateStore");
 
@@ -22,7 +22,14 @@ export default definePlugin({
     tags: ["Privacy", "Utility"],
     authors: [TestcordDevs.dot],
     start() { FluxDispatcher.subscribe("VOICE_STATE_UPDATES", cb); },
-    stop() { FluxDispatcher.unsubscribe("VOICE_STATE_UPDATES", cb); }
+    stop() {
+        FluxDispatcher.unsubscribe("VOICE_STATE_UPDATES", cb);
+        if (audioElement) {
+            audioElement.pause();
+            audioElement.src = "";
+            audioElement = null;
+        }
+    }
 });
 
 const avoidPermission: bigint[] = [
@@ -39,40 +46,50 @@ const avoidPermission: bigint[] = [
     (BigInt(1) << 4n),
 ];
 
-const cb = async (e: any) => {
-    const state = e.voiceStates?.[0] ?? e.voiceStates;
-    if (!state?.channelId || !state?.guildId) return;
-    if (state.userId === UserStore.getCurrentUser()?.id || !state.userId) return;
-    if (state?.channelId === state?.oldChannelId) return;
+const cb = (e: { voiceStates?: any[]; }) => {
+    const myId = UserStore.getCurrentUser()?.id;
+    if (!myId) return;
 
-    const channelVoiceStates = VoiceStateStore?.getVoiceStatesForChannel?.(state?.channelId) ?? {};
-    if (!Object.prototype.hasOwnProperty.call(channelVoiceStates, UserStore.getCurrentUser()?.id)) return;
-    const member = GuildMemberStore.getMember(state.guildId, state.userId!);
-    if (!member) return;
+    const alertedUsers = new Set<string>();
 
-    const roles = getSortedRoles(state.guildId, member)
-        .map(role => ({
-            type: 0,
-            ...role
-        }));
-    for (const role of roles) {
-        for (const permission of avoidPermission) {
-            if ((BigInt(role.permissions) & permission) === permission) {
-                Toasts.show({
-                    message: `MOD ALERT  ${state.userId} detected`,
-                    id: "Vc-permissions",
-                    type: Toasts.Type.FAILURE,
-                    options: {
-                        position: Toasts.Position.BOTTOM,
-                    }
-                });
-                audio();
+    for (const state of e?.voiceStates ?? []) {
+        if (!state?.channelId || !state?.guildId || !state.userId) continue;
+        if (state.userId === myId || alertedUsers.has(state.userId)) continue;
+        if (state.channelId === state.oldChannelId) continue;
 
-                break;
+        const channelVoiceStates = VoiceStateStore?.getVoiceStatesForChannel?.(state.channelId) ?? {};
+        if (!Object.prototype.hasOwnProperty.call(channelVoiceStates, myId)) continue;
+
+        const guild = GuildStore.getGuild(state.guildId);
+        let isMod = guild?.ownerId === state.userId;
+
+        if (!isMod) {
+            const member = GuildMemberStore.getMember(state.guildId, state.userId);
+            if (!member) continue;
+
+            const roles = getSortedRoles(state.guildId, member);
+            for (const role of roles) {
+                const perms = BigInt(role.permissions);
+                if (avoidPermission.some(permission => (perms & permission) === permission)) {
+                    isMod = true;
+                    break;
+                }
             }
         }
-    }
 
+        if (isMod) {
+            alertedUsers.add(state.userId);
+            Toasts.show({
+                message: `MOD ALERT  ${state.userId} detected`,
+                id: "Vc-permissions",
+                type: Toasts.Type.FAILURE,
+                options: {
+                    position: Toasts.Position.BOTTOM,
+                }
+            });
+            audio();
+        }
+    }
 };
 
 function getSortedRoles(guildId: string, member: GuildMember): Role[] {

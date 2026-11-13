@@ -15,6 +15,7 @@ on:
                 options:
                     - main
                     - dev
+                    - dev2
                     - translation
                 default: "dev"
 
@@ -31,7 +32,7 @@ jobs:
     Build:
         name: Build TestCord
         runs-on: ubuntu-latest
-        if: github.repository == 'Testcord/TestCord'
+        if: github.repository == 'TestcordDev/TestCord' || github.repository == 'Testcord/TestCord'
 
         steps:
             - uses: actions/checkout@v6

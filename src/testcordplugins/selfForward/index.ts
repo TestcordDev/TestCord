@@ -16,8 +16,8 @@ export default definePlugin({
         {
             find: ".getChannelHistory(),",
             replacement: [{
-                match: /\i.id\]/,
-                replace: "]"
+                match: /\[\i\.id\]/,
+                replace: "[]"
             }]
         }
     ]

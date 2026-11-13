@@ -4,9 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { RendererSettings } from "@main/settings";
 import { ChildProcessWithoutNullStreams, execFile, spawn } from "child_process";
 import { IpcMainInvokeEvent } from "electron";
-import * as fs from "fs";
+import * as fsp from "fs/promises";
 import os from "os";
 import path from "path";
 import { promisify } from "util";
@@ -22,145 +23,176 @@ type DownloadOptions = {
 };
 
 type RunContext = {
+    jobDir: string;
     stdout: string;
     logs: string;
 };
-
-let workdir: string | null = null;
 
 let ytdlpAvailable = false;
 let denoAvailable = false;
 let ffmpegAvailable = false;
 
-let ytdlpProcess: ChildProcessWithoutNullStreams | null = null;
-let ffmpegProcess: ChildProcessWithoutNullStreams | null = null;
-
-let lastStdout = "";
+const activeProcesses = new Set<ChildProcessWithoutNullStreams>();
+const activeJobDirs = new Set<string>();
+let latestProgressStdout = "";
 
 const MAX_DOWNLOAD_DURATION_SECONDS = 30 * 60;
 const MAX_RETURN_BYTES = 500 * 1024 * 1024;
 
-const getdir = () => workdir ?? process.cwd();
-const p = (file: string) => path.join(getdir(), file);
-const cleanVideoFiles = () => {
-    if (!workdir) return;
-    fs.readdirSync(workdir)
-        .filter(f => f !== "." && f !== "..")
-        .forEach(f => fs.unlinkSync(p(f)));
-};
-const appendOut = (ctx: RunContext, data: string) => {
+function validateUrl(rawUrl: string): string {
+    if (typeof rawUrl !== "string") throw new Error("Invalid URL.");
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.startsWith("-")) {
+        throw new Error("Invalid URL.");
+    }
+    let parsed: URL;
+    try {
+        parsed = new URL(trimmed);
+    } catch {
+        throw new Error("Invalid URL.");
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        throw new Error("Only http and https URLs are supported.");
+    }
+    return parsed.toString();
+}
+
+async function resolveBaseDir(): Promise<string> {
+    const raw = RendererSettings.store.plugins?.YTdownloader?.downloadFolder;
+    const configured = typeof raw === "string" ? raw.trim() : "";
+    if (configured && path.isAbsolute(configured)) {
+        try {
+            const st = await fsp.stat(configured);
+            if (st.isDirectory()) return configured;
+        } catch {
+            // Fall back to system temp directory if configured path is unavailable
+        }
+    }
+    return os.tmpdir();
+}
+
+const appendProgress = (ctx: RunContext, data: string) => {
     ctx.stdout += data;
     ctx.stdout = ctx.stdout.replace(/^.*\r([^\n])/gm, "$1");
-    lastStdout = ctx.stdout;
+    latestProgressStdout = ctx.stdout;
 };
+
 const log = (ctx: RunContext, ...data: string[]) => {
     console.log(`[Plugin:YTdownloader] ${data.join(" ")}`);
     ctx.logs += `[Plugin:YTdownloader] ${data.join(" ")}\n`;
 };
+
 const error = (...data: string[]) => console.error(`[Plugin:YTdownloader] [ERROR] ${data.join(" ")}`);
 
-function killActiveProcesses() {
-    ytdlpProcess?.kill();
-    ffmpegProcess?.kill();
+function killYtdlp() {
+    for (const proc of activeProcesses) {
+        try {
+            proc.kill();
+        } catch { }
+    }
+    activeProcesses.clear();
 }
 
-function ytdlp(ctx: RunContext, args: string[]): Promise<string> {
-    log(ctx, `Executing yt-dlp with args: ["${args.map(a => a.replace('"', '\\"')).join('", "')}"]`);
+function ytdlp(ctx: RunContext, args: string[], trackProgress = true): Promise<string> {
+    log(ctx, `Executing yt-dlp with args: ["${args.map(a => a.replaceAll('"', '\\"')).join('", "')}"]`);
+    let stdout = "";
     let errorMsg = "";
 
     return new Promise<string>((resolve, reject) => {
-        ytdlpProcess = spawn("yt-dlp", args, {
-            cwd: getdir(),
+        const proc = spawn("yt-dlp", args, {
+            cwd: ctx.jobDir,
         });
+        activeProcesses.add(proc);
 
-        ytdlpProcess.stdout.on("data", data => appendOut(ctx, data));
-        ytdlpProcess.stderr.on("data", data => {
-            appendOut(ctx, data);
-            error(`yt-dlp encountered an error: ${data}`);
-            errorMsg += data;
+        proc.stdout.on("data", data => {
+            const chunk = data.toString();
+            stdout += chunk;
+            if (trackProgress) appendProgress(ctx, chunk);
         });
-        ytdlpProcess.on("error", err => {
-            ytdlpProcess = null;
+        proc.stderr.on("data", data => {
+            const chunk = data.toString();
+            if (trackProgress) appendProgress(ctx, chunk);
+            error(`yt-dlp encountered an error: ${chunk}`);
+            errorMsg += chunk;
+        });
+        proc.on("error", err => {
+            activeProcesses.delete(proc);
             reject(err instanceof Error ? err : new Error(String(err)));
         });
-        ytdlpProcess.on("exit", code => {
-            ytdlpProcess = null;
-            code === 0 ? resolve(ctx.stdout) : reject(new Error(errorMsg || `yt-dlp exited with code ${code}`));
+        proc.on("close", code => {
+            activeProcesses.delete(proc);
+            code === 0 ? resolve(stdout) : reject(new Error(errorMsg || `yt-dlp exited with code ${code}`));
         });
     });
 }
 
 function ffmpeg(ctx: RunContext, args: string[]): Promise<string> {
-    log(ctx, `Executing ffmpeg with args: ["${args.map(a => a.replace('"', '\\"')).join('", "')}"]`);
+    log(ctx, `Executing ffmpeg with args: ["${args.map(a => a.replaceAll('"', '\\"')).join('", "')}"]`);
+    let stdout = "";
     let errorMsg = "";
 
     return new Promise<string>((resolve, reject) => {
-        ffmpegProcess = spawn("ffmpeg", args, {
-            cwd: getdir(),
+        const proc = spawn("ffmpeg", args, {
+            cwd: ctx.jobDir,
         });
+        activeProcesses.add(proc);
 
-        ffmpegProcess.stdout.on("data", data => appendOut(ctx, data));
-        ffmpegProcess.stderr.on("data", data => {
-            appendOut(ctx, data);
-            error(`ffmpeg encountered an error: ${data}`);
-            errorMsg += data;
+        proc.stdout.on("data", data => {
+            const chunk = data.toString();
+            stdout += chunk;
+            appendProgress(ctx, chunk);
         });
-        ffmpegProcess.on("error", err => {
-            ffmpegProcess = null;
+        proc.stderr.on("data", data => {
+            const chunk = data.toString();
+            appendProgress(ctx, chunk);
+            error(`ffmpeg encountered an error: ${chunk}`);
+            errorMsg += chunk;
+        });
+        proc.on("error", err => {
+            activeProcesses.delete(proc);
             reject(err instanceof Error ? err : new Error(String(err)));
         });
-        ffmpegProcess.on("exit", code => {
-            ffmpegProcess = null;
-            code === 0 ? resolve(ctx.stdout) : reject(new Error(errorMsg || `ffmpeg exited with code ${code}`));
+        proc.on("close", code => {
+            activeProcesses.delete(proc);
+            code === 0 ? resolve(stdout) : reject(new Error(errorMsg || `ffmpeg exited with code ${code}`));
         });
     });
 }
 
 export async function start(_: IpcMainInvokeEvent) {
-    // Always a fresh dir under tmpdir: this path is rmSync'd in stop(),
-    // so it must never be renderer- or user-controllable
-    workdir = fs.mkdtempSync(path.join(os.tmpdir(), "vencord_YTdownloader_"));
-    console.log(`[Plugin:YTdownloader] Using workdir: ${workdir}`);
-    return workdir;
+    return resolveBaseDir();
 }
 
 export async function stop(_: IpcMainInvokeEvent) {
-    killActiveProcesses();
-    if (workdir) {
-        console.log("[Plugin:YTdownloader] Cleaning up workdir");
-        fs.rmSync(workdir, { recursive: true });
-        workdir = null;
-    }
+    killYtdlp();
+    const dirs = [...activeJobDirs];
+    activeJobDirs.clear();
+    await Promise.all(dirs.map(dir => fsp.rm(dir, { recursive: true, force: true }).catch(() => { })));
 }
 
 async function metadata(ctx: RunContext, options: DownloadOptions) {
-    ctx.stdout = "";
-    const output = await ytdlp(ctx, ["-J", options.url, "--no-warnings"]);
-    const metadata = JSON.parse(output);
+    const validatedUrl = validateUrl(options.url);
+    const output = await ytdlp(ctx, ["-J", "--no-warnings", "--", validatedUrl], false);
+    const parsed = JSON.parse(output);
 
-    if (metadata.is_live) throw new Error("Live streams are not supported.");
-    if (typeof metadata.duration === "number" && metadata.duration > MAX_DOWNLOAD_DURATION_SECONDS) {
+    if (parsed.is_live) throw new Error("Live streams are not supported.");
+    if (typeof parsed.duration === "number" && parsed.duration > MAX_DOWNLOAD_DURATION_SECONDS) {
         throw new Error("Media is too long to download safely.");
     }
 
-    ctx.stdout = "";
-    return { videoTitle: metadata.title || "video" };
+    return { videoTitle: parsed.title || "video" };
 }
 
 function genFormat(ctx: RunContext, { videoTitle }: { videoTitle: string; }, { format, quality }: DownloadOptions) {
     let format_string = "";
 
-    // Default qualities
     const videoHeight = quality && !isNaN(parseInt(quality)) ? parseInt(quality) : 1080;
     const audioBitrate = quality && !isNaN(parseInt(quality)) ? parseInt(quality) : 320;
 
     if (format === "audio") {
-        // Audio format string: prefer higher bitrate audio
         format_string = "bestaudio[abr>=320]/bestaudio[abr>=256]/bestaudio[abr>=192]/bestaudio[abr>=128]/bestaudio/best";
         log(ctx, `Audio format selected. Target bitrate: ${audioBitrate}k`);
     } else {
-        // Video format string: best video up to height + best audio
-        // If ffmpeg is available, we can merge video+audio, otherwise we prefer single file
         if (ffmpegAvailable) {
             format_string = `bestvideo[height<=${videoHeight}]+bestaudio/best[height<=${videoHeight}]`;
         } else {
@@ -174,13 +206,12 @@ function genFormat(ctx: RunContext, { videoTitle }: { videoTitle: string; }, { f
 }
 
 async function download(ctx: RunContext, { format, videoTitle }: { format: string; videoTitle: string; }, { url, format: usrFormat, audioBitrate }: DownloadOptions & { audioBitrate?: number; }) {
-    cleanVideoFiles();
+    const validatedUrl = validateUrl(url);
     const baseArgs = ["-f", format, "-o", "download.%(ext)s", "--force-overwrites", "-I", "1"];
 
     const customArgs: string[] = [];
 
     if (usrFormat === "audio") {
-        // Extract to mp3. If ffmpeg is missing, this might fail or download original format
         if (ffmpegAvailable) {
             customArgs.push("--extract-audio", "--audio-format", "mp3", "--audio-quality", `${audioBitrate}K`);
         } else {
@@ -189,46 +220,46 @@ async function download(ctx: RunContext, { format, videoTitle }: { format: strin
     }
 
     try {
-        await ytdlp(ctx, [url, ...baseArgs, ...customArgs]);
+        await ytdlp(ctx, [...baseArgs, ...customArgs, "--", validatedUrl]);
     } catch (err) {
         console.error("Error during yt-dlp execution:", err);
         throw err;
     }
 
-    const file = fs.readdirSync(getdir()).find(f => f.startsWith("download."));
+    const entries = await fsp.readdir(ctx.jobDir);
+    const file = entries.find(f => f.startsWith("download."));
     if (!file) throw new Error("No video file was found!");
     return { file, videoTitle };
 }
 
 async function remux(ctx: RunContext, { file, videoTitle }: { file: string; videoTitle: string; }, { format, maxFileSize }: DownloadOptions) {
     const sourceExtension = file.split(".").pop();
-    if (!ffmpegAvailable) return log(ctx, "Skipping remux, ffmpeg is unavailable."), { file, videoTitle, extension: sourceExtension };
+    if (!ffmpegAvailable) {
+        log(ctx, "Skipping remux, ffmpeg is unavailable.");
+        return { file, videoTitle, extension: sourceExtension };
+    }
 
-    // Discord likes mp4 and webm
     const acceptableFormats = ["mp4", "webm", "mp3"];
-    const fileSize = fs.statSync(p(file)).size;
+    const filePath = path.join(ctx.jobDir, file);
+    const fileSize = (await fsp.stat(filePath)).size;
 
     const isFormatAcceptable = acceptableFormats.includes(sourceExtension ?? "");
-    const isFileSizeAcceptable = (!maxFileSize || fileSize <= maxFileSize);
+    const isFileSizeAcceptable = !maxFileSize || fileSize <= maxFileSize;
 
-    // If audio, we already converted it in the download step via yt-dlp if possible
-    // If video, we ensure it's mp4
     if (isFormatAcceptable && isFileSizeAcceptable && format === "audio") {
         return { file, videoTitle, extension: sourceExtension };
     }
 
     if (format === "video" && (!isFormatAcceptable || !isFileSizeAcceptable)) {
-        const { stdout } = await execFileAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", p(file)]);
+        const { stdout } = await execFileAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", filePath]);
         const duration = parseFloat(stdout.toString());
         if (isNaN(duration)) throw new Error("Failed to get video duration.");
 
-        // Target size calculation (reduce slightly to be safe)
         const targetBits = maxFileSize ? (maxFileSize * 0.9) : 50000000;
         const kilobits = ~~(targetBits / duration);
 
-        // Re-encode to mp4 if not acceptable
         const ext = "mp4";
-        const baseArgs = ["-i", p(file), "-c:v", "libx264", "-c:a", "aac", "-b:a", "192k", "-b:v", `${kilobits}k`, "-maxrate", `${kilobits}k`, "-bufsize", "1M", "-movflags", "+faststart", "-y", `remux.${ext}`];
+        const baseArgs = ["-i", filePath, "-c:v", "libx264", "-c:a", "aac", "-b:a", "192k", "-b:v", `${kilobits}k`, "-maxrate", `${kilobits}k`, "-bufsize", "1M", "-movflags", "+faststart", "-y", `remux.${ext}`];
 
         await ffmpeg(ctx, baseArgs);
         return { file: `remux.${ext}`, videoTitle, extension: ext };
@@ -237,13 +268,14 @@ async function remux(ctx: RunContext, { file, videoTitle }: { file: string; vide
     return { file, videoTitle, extension: sourceExtension };
 }
 
-function upload({ file, videoTitle, extension }: { file: string; videoTitle: string; extension: string | undefined; }, maxFileSize?: number) {
+async function upload(ctx: RunContext, { file, videoTitle, extension }: { file: string; videoTitle: string; extension: string | undefined; }, maxFileSize?: number) {
     if (!extension) throw new Error("Invalid extension.");
-    const fileSize = fs.statSync(p(file)).size;
+    const filePath = path.join(ctx.jobDir, file);
+    const fileSize = (await fsp.stat(filePath)).size;
     const sizeLimit = maxFileSize ?? MAX_RETURN_BYTES;
     if (fileSize > sizeLimit) throw new Error("Downloaded file is too large to return safely.");
 
-    const buffer = fs.readFileSync(p(file));
+    const buffer = await fsp.readFile(filePath);
     return { buffer, title: `${videoTitle}.${extension}` };
 }
 
@@ -258,17 +290,25 @@ export async function execute(
     error: string;
     logs: string;
 }> {
-    const ctx: RunContext = { stdout: "", logs: "" };
+    const baseDir = await resolveBaseDir();
+    const jobDir = await fsp.mkdtemp(path.join(baseDir, "vencord_YTdownloader_"));
+    activeJobDirs.add(jobDir);
+    const ctx: RunContext = { jobDir, stdout: "", logs: "" };
+    latestProgressStdout = "";
+
     try {
         const videoMetadata = await metadata(ctx, opt);
         const videoFormat = genFormat(ctx, videoMetadata, opt);
         const videoDownload = await download(ctx, videoFormat, opt);
         const videoRemux = await remux(ctx, videoDownload, opt);
-        const videoUpload = upload(videoRemux, opt.maxFileSize);
+        const videoUpload = await upload(ctx, videoRemux, opt.maxFileSize);
         return { logs: ctx.logs, ...videoUpload };
     } catch (e: unknown) {
         const message = e instanceof Error ? e.message : String(e);
         return { error: message, logs: ctx.logs };
+    } finally {
+        activeJobDirs.delete(jobDir);
+        await fsp.rm(jobDir, { recursive: true, force: true }).catch(() => { });
     }
 }
 
@@ -308,11 +348,10 @@ export async function checkdeno(_?: IpcMainInvokeEvent) {
 
 export async function interrupt(_: IpcMainInvokeEvent) {
     console.log("[Plugin:YTdownloader] Interrupting...");
-    killActiveProcesses();
-    cleanVideoFiles();
+    killYtdlp();
 }
 
-export const getStdout = () => lastStdout;
+export const getStdout = () => latestProgressStdout;
 export const isYtdlpAvailable = () => ytdlpAvailable;
 export const isFfmpegAvailable = () => ffmpegAvailable;
 export const isDenoAvailable = () => denoAvailable;

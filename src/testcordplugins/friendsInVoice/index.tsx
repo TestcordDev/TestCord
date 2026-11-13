@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { findGroupChildrenByChildId } from "@api/ContextMenu";
 import { HeaderBarButton } from "@api/HeaderBar";
 import { DataStore } from "@api/index";
@@ -18,6 +16,8 @@ import { isArabicMode, t } from "@utils/testcordI18n";
 import { ModalContent, ModalHeader, ModalRoot, openModal } from "@utils/testcordModals";
 import definePlugin, { OptionType } from "@utils/types";
 import { Avatar, ChannelActions, ChannelStore, FluxDispatcher, GuildMemberStore, GuildStore, IconUtils, Menu, PermissionsBits, PermissionStore, React, RelationshipStore, ScrollerThin, Text, UserStore, useStateFromStores, VoiceStateStore } from "@webpack/common";
+
+import managedStyle from "./style.css?managed";
 
 const cl = classNameFactory("vc-fiv-");
 const STORE_KEY = "FriendsInVoice_watched";
@@ -137,18 +137,7 @@ function collectEntries(): Entry[] {
     const friends: string[] = RelationshipStore.getFriendIDs() ?? [];
     const interesting = new Set<string>([...watched, ...(settings.store.showAllFriends ? friends : [])]);
 
-    if (settings.store.showAllFriends) {
-        const allStates = VoiceStateStore.getAllVoiceStates();
-        for (const guildStates of Object.values(allStates ?? {})) {
-            for (const userId in guildStates) {
-                const channelId = guildStates[userId]?.channelId;
-                if (interesting.has(userId) && channelId) channelIds.set(userId, channelId);
-            }
-        }
-    }
-
     for (const userId of interesting) {
-        if (channelIds.has(userId)) continue;
         const channelId = VoiceStateStore.getVoiceStateForUser(userId)?.channelId;
         if (channelId) channelIds.set(userId, channelId);
     }
@@ -318,6 +307,7 @@ export default definePlugin({
     enabledByDefault: false,
     dependencies: ["HeaderBarAPI", "ContextMenuAPI"],
     settings,
+    managedStyle,
     headerBarButton: {
         icon: PeopleIcon,
         render: () => <WrappedButton />

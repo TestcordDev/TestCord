@@ -38,8 +38,7 @@ const popoutOpenAttempts = 10;
 const popoutOpenDelayMs = 50;
 const autoWatchRetryDelayMs = 100;
 const autoWatchCooldownMs = 3000;
-const autoWatchPollDurationMs = 10000;
-const autoWatchPollIntervalMs = 1000;
+const autoWatchJoinSettleDelayMs = 500;
 const autoWatchStoreKey = "StreamEnhancer_autoWatchUserIds";
 const autoFocusStoreKey = "StreamEnhancer_autoFocusUserIds";
 const autoWatchPreferencesStoreKey = "StreamEnhancer_autoWatchPreferences";
@@ -88,10 +87,14 @@ let hideControlsUntilHover = false;
 let autoWatchAllStreamsOnJoin = false;
 let autoWatchRetryTimeout: ReturnType<typeof setTimeout> | null = null;
 let autoWatchPollTimeout: ReturnType<typeof setTimeout> | null = null;
+let autoWatchActive = false;
+let autoWatchGeneration = 0;
 let persistAutoWatchPreferencesTimeout: ReturnType<typeof setTimeout> | null = null;
 // True from the first change until its save lands. A reload in that window would read the
 // stored value, which is older than memory, and wipe the change.
 let autoWatchPreferencesDirty = false;
+let autoWatchPreferencesLoaded = false;
+let autoWatchPreferencesLoadPromise: Promise<void> | null = null;
 
 export const renderedStreamScaleStore = proxyLazy(() => {
     const { Store } = Flux;
@@ -312,31 +315,46 @@ const schedulePersistAutoWatchPreferences = () => {
 };
 
 export const loadAutoWatchPreferences = async () => {
-    if (autoWatchPreferencesDirty) return;
+    if (autoWatchPreferencesLoaded || autoWatchPreferencesDirty) return;
+    if (autoWatchPreferencesLoadPromise != null) return autoWatchPreferencesLoadPromise;
 
-    const storedPreferences = await DataStore.get<StoredAutoWatchPreferences>(autoWatchPreferencesStoreKey);
-    let savedAutoWatchUserIds: unknown = storedPreferences?.autoWatchUserIds;
-    let savedAutoFocusUserIds: unknown = storedPreferences?.autoFocusUserIds;
-    let savedAutoWatchAllStreamsOnJoin: unknown = storedPreferences?.autoWatchAllStreamsOnJoin;
+    autoWatchPreferencesLoadPromise = (async () => {
+        const storedPreferences = await DataStore.get<StoredAutoWatchPreferences>(autoWatchPreferencesStoreKey);
+        if (autoWatchPreferencesDirty) return;
 
-    if (savedAutoWatchUserIds == null && savedAutoFocusUserIds == null && savedAutoWatchAllStreamsOnJoin == null) {
-        [savedAutoWatchUserIds, savedAutoFocusUserIds, savedAutoWatchAllStreamsOnJoin] = await Promise.all([
-            DataStore.get<string[]>(autoWatchStoreKey),
-            DataStore.get<string[]>(autoFocusStoreKey),
-            DataStore.get<boolean>(autoWatchAllStreamsOnJoinStoreKey)
-        ]);
-    }
+        let savedAutoWatchUserIds: unknown = storedPreferences?.autoWatchUserIds;
+        let savedAutoFocusUserIds: unknown = storedPreferences?.autoFocusUserIds;
+        let savedAutoWatchAllStreamsOnJoin: unknown = storedPreferences?.autoWatchAllStreamsOnJoin;
 
-    autoWatchUserIds.clear();
-    autoFocusUserIds.clear();
+        if (savedAutoWatchUserIds == null && savedAutoFocusUserIds == null && savedAutoWatchAllStreamsOnJoin == null) {
+            [savedAutoWatchUserIds, savedAutoFocusUserIds, savedAutoWatchAllStreamsOnJoin] = await Promise.all([
+                DataStore.get<string[]>(autoWatchStoreKey),
+                DataStore.get<string[]>(autoFocusStoreKey),
+                DataStore.get<boolean>(autoWatchAllStreamsOnJoinStoreKey)
+            ]);
+        }
 
-    sanitizeStoredUserIds(savedAutoWatchUserIds).forEach(userId => autoWatchUserIds.add(userId));
-    sanitizeStoredUserIds(savedAutoFocusUserIds).forEach(userId => autoFocusUserIds.add(userId));
-    autoWatchAllStreamsOnJoin = savedAutoWatchAllStreamsOnJoin === true;
-    renderedStreamScaleStore.updateAutoWatchAllStreamsOnJoin(autoWatchAllStreamsOnJoin);
+        if (autoWatchPreferencesDirty) return;
+
+        autoWatchUserIds.clear();
+        autoFocusUserIds.clear();
+
+        sanitizeStoredUserIds(savedAutoWatchUserIds).forEach(userId => autoWatchUserIds.add(userId));
+        sanitizeStoredUserIds(savedAutoFocusUserIds).forEach(userId => autoFocusUserIds.add(userId));
+        const nextAutoWatchAll = savedAutoWatchAllStreamsOnJoin === true;
+        autoWatchPreferencesLoaded = true;
+        if (autoWatchAllStreamsOnJoin !== nextAutoWatchAll) {
+            renderedStreamScaleStore.updateAutoWatchAllStreamsOnJoin(nextAutoWatchAll);
+        }
+    })().finally(() => {
+        autoWatchPreferencesLoadPromise = null;
+    });
+
+    return autoWatchPreferencesLoadPromise;
 };
 
 const setAutoWatchPreferencesForUser = (userId: string, options: { watch: boolean; focus: boolean; }) => {
+    autoWatchPreferencesLoaded = true;
     if (options.watch) autoWatchUserIds.add(userId);
     else autoWatchUserIds.delete(userId);
 
@@ -359,6 +377,7 @@ export const setAutoFocusEnabledForUser = (userId: string, enabled: boolean) => 
 };
 
 export const setAutoWatchAllStreamsOnJoinEnabled = (enabled: boolean) => {
+    autoWatchPreferencesLoaded = true;
     if (autoWatchAllStreamsOnJoin === enabled) return;
 
     autoWatchAllStreamsOnJoin = enabled;
@@ -447,7 +466,12 @@ const autoWatchActiveStreamsInCurrentChannel = () => {
     }
 };
 
+const hasConfiguredAutoWatch = () => (
+    autoWatchAllStreamsOnJoin || autoWatchUserIds.size > 0 || autoFocusUserIds.size > 0
+);
+
 const autoWatchConfiguredStreams = () => {
+    if (!hasConfiguredAutoWatch()) return;
     autoWatchActiveStreamsInCurrentChannel();
 
     const configuredUserIds = new Set<string>([...autoWatchUserIds, ...autoFocusUserIds]);
@@ -455,23 +479,29 @@ const autoWatchConfiguredStreams = () => {
 };
 
 const scheduleAutoWatchConfiguredStreams = () => {
+    if (!autoWatchActive) return;
+    if (autoWatchPreferencesLoaded && !hasConfiguredAutoWatch()) return;
     if (autoWatchRetryTimeout != null) clearTimeout(autoWatchRetryTimeout);
 
+    const generation = autoWatchGeneration;
     autoWatchRetryTimeout = setTimeout(() => {
         autoWatchRetryTimeout = null;
-        void loadAutoWatchPreferences().then(autoWatchConfiguredStreams);
+        void loadAutoWatchPreferences().then(() => {
+            if (autoWatchActive && generation === autoWatchGeneration) autoWatchConfiguredStreams();
+        });
     }, autoWatchRetryDelayMs);
 };
 
 export const handleRtcStreamConnection = (payload: StreamRtcConnectionVideoPayload | StreamRtcConnectionStatePayload) => {
-    if (payload.context !== "stream") return;
+    if (!autoWatchActive || payload.context !== "stream") return;
+    if (autoWatchPreferencesLoaded && !hasConfiguredAutoWatch()) return;
 
     const userId = payload.type === "RTC_CONNECTION_VIDEO"
         ? payload.userId ?? null
         : getUserIdFromStreamKey(payload.streamKey);
 
     autoWatchConfiguredStream(userId);
-    pollAutoWatchConfiguredStreams();
+    scheduleAutoWatchConfiguredStreams();
 };
 
 const clearAutoWatchPoll = () => {
@@ -481,39 +511,55 @@ const clearAutoWatchPoll = () => {
     autoWatchPollTimeout = null;
 };
 
-export const pollAutoWatchConfiguredStreams = (deadline = Date.now() + autoWatchPollDurationMs) => {
+const syncFullscreenRootClass = () => {
+    if (typeof document === "undefined") return;
+    document.documentElement.classList.toggle("vc-stream-enhancer-fullscreen", document.fullscreenElement != null);
+};
+
+export const pollAutoWatchConfiguredStreams = () => {
+    if (!autoWatchActive) return;
     clearAutoWatchPoll();
 
+    const generation = autoWatchGeneration;
     void loadAutoWatchPreferences().then(() => {
+        if (!autoWatchActive || generation !== autoWatchGeneration || !hasConfiguredAutoWatch()) return;
         autoWatchConfiguredStreams();
-
-        if (Date.now() >= deadline) return;
 
         autoWatchPollTimeout = setTimeout(() => {
             autoWatchPollTimeout = null;
-            pollAutoWatchConfiguredStreams(deadline);
-        }, autoWatchPollIntervalMs);
+            if (autoWatchActive && generation === autoWatchGeneration) autoWatchConfiguredStreams();
+        }, autoWatchJoinSettleDelayMs);
     });
 };
 
 export const startAutoWatch = () => {
+    autoWatchGeneration++;
+    autoWatchActive = true;
+    if (typeof document !== "undefined") {
+        syncFullscreenRootClass();
+        document.addEventListener("fullscreenchange", syncFullscreenRootClass);
+    }
     applicationStreamingStore?.addChangeListener?.(scheduleAutoWatchConfiguredStreams);
     channelRtcStore?.addChangeListener?.(scheduleAutoWatchConfiguredStreams);
     FluxDispatcher.subscribe("RTC_CONNECTION_VIDEO", handleRtcStreamConnection);
     FluxDispatcher.subscribe("RTC_CONNECTION_STATE", handleRtcStreamConnection);
     FluxDispatcher.subscribe("STREAM_CREATE", scheduleAutoWatchConfiguredStreams);
-    FluxDispatcher.subscribe("VOICE_CHANNEL_SELECT", scheduleAutoWatchConfiguredStreams);
     FluxDispatcher.subscribe("VOICE_CHANNEL_SELECT", pollAutoWatchConfiguredStreams);
     pollAutoWatchConfiguredStreams();
 };
 
 export const stopAutoWatch = () => {
+    autoWatchGeneration++;
+    autoWatchActive = false;
+    if (typeof document !== "undefined") {
+        document.removeEventListener("fullscreenchange", syncFullscreenRootClass);
+        document.documentElement.classList.remove("vc-stream-enhancer-fullscreen");
+    }
     applicationStreamingStore?.removeChangeListener?.(scheduleAutoWatchConfiguredStreams);
     channelRtcStore?.removeChangeListener?.(scheduleAutoWatchConfiguredStreams);
     FluxDispatcher.unsubscribe("RTC_CONNECTION_VIDEO", handleRtcStreamConnection);
     FluxDispatcher.unsubscribe("RTC_CONNECTION_STATE", handleRtcStreamConnection);
     FluxDispatcher.unsubscribe("STREAM_CREATE", scheduleAutoWatchConfiguredStreams);
-    FluxDispatcher.unsubscribe("VOICE_CHANNEL_SELECT", scheduleAutoWatchConfiguredStreams);
     FluxDispatcher.unsubscribe("VOICE_CHANNEL_SELECT", pollAutoWatchConfiguredStreams);
 
     if (autoWatchRetryTimeout != null) {
@@ -524,7 +570,9 @@ export const stopAutoWatch = () => {
     if (persistAutoWatchPreferencesTimeout != null) {
         clearTimeout(persistAutoWatchPreferencesTimeout);
         persistAutoWatchPreferencesTimeout = null;
-        void persistAutoWatchPreferences();
+        void persistAutoWatchPreferences().finally(() => {
+            autoWatchPreferencesDirty = false;
+        });
     }
 
     clearAutoWatchPoll();
@@ -817,8 +865,7 @@ export const applyStreamFitToDom = (streamKey?: string | null) => {
     if (!hasStreamKey(streamKey)) return;
 
     runGuardedApply(() => applyStreamFitToVideo(streamKey));
-
-    if (streamFitTargets.size > 0) ensureSharedFitObserver();
+    syncFitWatchers();
 };
 
 const SCALE_STYLE_PROPS = ["transform", "transform-origin"] as const;
@@ -870,22 +917,92 @@ const applyStreamScaleToVideo = (streamKey: string) => {
 export const applyStreamScaleToDom = (streamKey?: string | null) => {
     if (!hasStreamKey(streamKey)) return;
     runGuardedApply(() => applyStreamScaleToVideo(streamKey));
-
-    if (streamFitTargets.size > 0) ensureSharedFitObserver();
+    syncFitWatchers();
 };
 
-// One shared document observer instead of one per stream. Discord recreates the
-// <video> whenever stream quality changes, which drops any inline style we set,
-// so re-apply on DOM mutations. Registered streams are pruned when their controls
-// unmount, so this cannot grow unbounded.
+// Scoped DOM/media watcher active ONLY while at least one watched stream has a
+// non-default fit or scale override. Observes childList changes on the call stage
+// container (without attribute observation) plus fullscreenchange/loadedmetadata.
 let sharedFitObserver: MutationObserver | null = null;
+let observedFitRoot: Node | null = null;
+let fitListenersAttached = false;
 let fitRefreshAt = 0;
 let fitRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+let fitFrameHandle = 0;
+
+function hasCustomFitOrScaleForStream(streamKey: string): boolean {
+    if (getRenderedStreamFitMode(streamKey) !== "contain") return true;
+    if (getRenderedStreamScale(streamKey) !== defaultRenderedStreamScale) return true;
+    if ((renderedVideoWidths.get(streamKey) ?? defaultRenderedVideoWidth) !== defaultRenderedVideoWidth) return true;
+    if ((renderedVideoHeights.get(streamKey) ?? defaultRenderedVideoHeight) !== defaultRenderedVideoHeight) return true;
+    return activeFitOverrides.has(streamKey) || activeScaleOverrides.has(streamKey);
+}
+
+function hasAnyActiveCustomFitOrScale(): boolean {
+    for (const streamKey of streamFitTargets) {
+        if (hasCustomFitOrScaleForStream(streamKey)) return true;
+    }
+    return false;
+}
+
+function findCallStageRootForAnchor(anchor: HTMLElement): HTMLElement {
+    let node: HTMLElement = anchor;
+    for (let depth = 0; depth < 8; depth++) {
+        const parent = node.parentElement;
+        if (!parent || parent === document.body || parent === document.documentElement) break;
+        node = parent;
+    }
+    return node;
+}
+
+function resolveFitObserveRoot(): Node | null {
+    if (typeof document === "undefined") return null;
+    let commonRoot: HTMLElement | null = null;
+    for (const streamKey of streamFitTargets) {
+        if (!hasCustomFitOrScaleForStream(streamKey)) continue;
+        const anchor = streamFitAnchors.get(streamKey);
+        if (!anchor?.isConnected) continue;
+        const candidate = findCallStageRootForAnchor(anchor);
+        if (!commonRoot) {
+            commonRoot = candidate;
+            continue;
+        }
+        let cursor: HTMLElement | null = commonRoot;
+        while (cursor && !cursor.contains(candidate)) {
+            cursor = cursor.parentElement;
+        }
+        commonRoot = cursor;
+        if (!commonRoot) return null;
+    }
+    return commonRoot;
+}
+
+function teardownFitWatchers() {
+    if (fitRefreshTimer !== undefined) {
+        clearTimeout(fitRefreshTimer);
+        fitRefreshTimer = undefined;
+    }
+    if (fitFrameHandle) {
+        cancelAnimationFrame(fitFrameHandle);
+        fitFrameHandle = 0;
+    }
+    fitFrameRefreshQueued = false;
+    sharedFitObserver?.disconnect();
+    sharedFitObserver = null;
+    observedFitRoot = null;
+    if (fitListenersAttached && typeof document !== "undefined") {
+        document.removeEventListener("fullscreenchange", scheduleDebouncedFitRefresh);
+        document.removeEventListener("loadedmetadata", handleFitVideoMetadata, true);
+        fitListenersAttached = false;
+    }
+}
 
 function queueFitRefresh() {
+    if (fitFrameRefreshQueued) return;
     fitFrameRefreshQueued = true;
 
-    requestAnimationFrame(() => {
+    fitFrameHandle = requestAnimationFrame(() => {
+        fitFrameHandle = 0;
         fitFrameRefreshQueued = false;
         if (applyingStreamStyles) return;
 
@@ -899,41 +1016,69 @@ function queueFitRefresh() {
             applyingStreamStyles = false;
         }
 
-        if (streamFitTargets.size === 0) {
-            if (fitRefreshTimer !== undefined) { clearTimeout(fitRefreshTimer); fitRefreshTimer = undefined; }
-            sharedFitObserver?.disconnect();
-            sharedFitObserver = null;
-        }
+        syncFitWatchers();
     });
 }
 
-function ensureSharedFitObserver() {
-    if (sharedFitObserver || typeof MutationObserver === "undefined") return;
-
-    sharedFitObserver = new MutationObserver(() => {
-        if (applyingStreamStyles || fitFrameRefreshQueued) return;
-        const since = Date.now() - fitRefreshAt;
-        if (since < 250) {
-            if (fitRefreshTimer === undefined) {
-                fitRefreshTimer = setTimeout(() => {
-                    fitRefreshTimer = undefined;
-                    if (streamFitTargets.size === 0) return;
-                    fitRefreshAt = Date.now();
-                    queueFitRefresh();
-                }, 250 - since);
-            }
-            return;
+function scheduleDebouncedFitRefresh() {
+    if (applyingStreamStyles || fitFrameRefreshQueued) return;
+    const since = Date.now() - fitRefreshAt;
+    if (since < 250) {
+        if (fitRefreshTimer === undefined) {
+            fitRefreshTimer = setTimeout(() => {
+                fitRefreshTimer = undefined;
+                if (!hasAnyActiveCustomFitOrScale()) {
+                    teardownFitWatchers();
+                    return;
+                }
+                fitRefreshAt = Date.now();
+                queueFitRefresh();
+            }, 250 - since);
         }
-        fitRefreshAt = Date.now();
-        queueFitRefresh();
-    });
+        return;
+    }
+    fitRefreshAt = Date.now();
+    queueFitRefresh();
+}
 
-    sharedFitObserver.observe(document.body, {
-        attributes: true,
-        attributeFilter: ["class", "style"],
-        childList: true,
-        subtree: true
-    });
+function handleFitVideoMetadata(event: Event) {
+    if (event.target instanceof HTMLVideoElement) {
+        scheduleDebouncedFitRefresh();
+    }
+}
+
+function syncFitWatchers() {
+    if (!hasAnyActiveCustomFitOrScale()) {
+        teardownFitWatchers();
+        return;
+    }
+
+    if (!fitListenersAttached && typeof document !== "undefined") {
+        document.addEventListener("fullscreenchange", scheduleDebouncedFitRefresh);
+        document.addEventListener("loadedmetadata", handleFitVideoMetadata, true);
+        fitListenersAttached = true;
+    }
+
+    if (typeof MutationObserver === "undefined") return;
+    const nextRoot = resolveFitObserveRoot();
+    if (!nextRoot) {
+        sharedFitObserver?.disconnect();
+        observedFitRoot = null;
+        return;
+    }
+
+    if (!sharedFitObserver) {
+        sharedFitObserver = new MutationObserver(scheduleDebouncedFitRefresh);
+    }
+
+    if (observedFitRoot !== nextRoot || !(observedFitRoot as Element)?.isConnected) {
+        sharedFitObserver.disconnect();
+        sharedFitObserver.observe(nextRoot, {
+            childList: true,
+            subtree: true
+        });
+        observedFitRoot = nextRoot;
+    }
 }
 
 export const setStreamFitAnchor = (streamKey: string | null | undefined, element: HTMLElement | null) => {
@@ -955,6 +1100,7 @@ export const setStreamFitAnchor = (streamKey: string | null | undefined, element
         streamFitTargets.delete(streamKey);
         restoreStreamFit(streamKey);
         restoreStreamScale(streamKey);
+        syncFitWatchers();
     }
 };
 
@@ -1053,6 +1199,7 @@ export const setRenderedVideoWidth = (participant: StreamParticipant | null | un
 
     const nextWidth = Math.min(maxRenderedVideoSizePercent, Math.max(minRenderedVideoSizePercent, Number(width.toFixed(0))));
     renderedStreamScaleStore.updateVideoWidth(streamKey, nextWidth);
+    applyStreamScaleToDom(streamKey);
 };
 
 export const setRenderedVideoHeight = (participant: StreamParticipant | null | undefined, height: number) => {
@@ -1061,6 +1208,7 @@ export const setRenderedVideoHeight = (participant: StreamParticipant | null | u
 
     const nextHeight = Math.min(maxRenderedVideoSizePercent, Math.max(minRenderedVideoSizePercent, Number(height.toFixed(0))));
     renderedStreamScaleStore.updateVideoHeight(streamKey, nextHeight);
+    applyStreamScaleToDom(streamKey);
 };
 
 export const setRenderedVideoTintColor = (participant: StreamParticipant | null | undefined, color: number) => {
@@ -1090,6 +1238,8 @@ export const resetRenderedParticipant = (participant: StreamParticipant | null |
     if (!streamKey) return;
 
     renderedStreamScaleStore.resetParticipant(streamKey);
+    applyStreamFitToDom(streamKey);
+    applyStreamScaleToDom(streamKey);
 };
 
 export const useRenderedStreamWidth = (participant: StreamParticipant | null | undefined, width: number) => {
@@ -1538,9 +1688,7 @@ export const resetRenderedStreamMenuState = (participant: StreamParticipant | nu
 };
 
 const clearStreamFitAnchors = () => {
-    if (fitRefreshTimer !== undefined) { clearTimeout(fitRefreshTimer); fitRefreshTimer = undefined; }
-    sharedFitObserver?.disconnect();
-    sharedFitObserver = null;
+    teardownFitWatchers();
 
     for (const streamKey of [...activeFitOverrides.keys()]) restoreStreamFit(streamKey);
     for (const streamKey of [...activeScaleOverrides.keys()]) restoreStreamScale(streamKey);

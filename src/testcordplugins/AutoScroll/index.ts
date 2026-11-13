@@ -50,37 +50,46 @@ const state = {
     active: false
 };
 
+const INTERACTIVE_ROLES = new Set(["button", "menuitem", "tab", "switch", "checkbox"]);
+
 function scale(v: number) {
-    return v / (21 - settings.store.speed);
+    return v / Math.max(1, 21 - settings.store.speed);
+}
+
+function getParentOrHost(el: Element): Element | null {
+    if (el.parentElement) return el.parentElement;
+    const root = el.getRootNode?.();
+    return root instanceof ShadowRoot ? root.host : null;
 }
 
 function findScrollable(start: Element | null): HTMLElement | null {
     let el: Element | null = start;
     while (el && el !== document.body && el !== document.documentElement) {
-        if ((el as any).host) { el = (el as any).host; continue; }
         const s = getComputedStyle(el);
         const canY = (s.overflowY === "auto" || s.overflowY === "scroll") && el.scrollHeight > el.clientHeight;
         const canX = (s.overflowX === "auto" || s.overflowX === "scroll") && el.scrollWidth > el.clientWidth;
         if (canY || canX) return el as HTMLElement;
-        el = el.parentElement;
+        el = getParentOrHost(el);
     }
     return null;
 }
 
 function isInteractive(start: Element | null): boolean {
     let el: Element | null = start;
-    while (el && el !== document.body) {
+    while (el && el !== document.body && el !== document.documentElement) {
+        if (el.getAttribute("contenteditable") === "true") return true;
+        const role = el.getAttribute("role");
+        if (role && INTERACTIVE_ROLES.has(role)) return true;
+
+        const tag = el.localName;
+        if (tag === "a" && (el.hasAttribute("href") || Boolean((el as HTMLAnchorElement).href))) return true;
         if (el instanceof HTMLElement) {
             if (el.isContentEditable) return true;
-            const tag = el.localName;
-            if (tag === "a" && (el as HTMLAnchorElement).href) return true;
-            if (tag === "textarea" || tag === "input") {
-                const i = el as HTMLInputElement;
-                if (!i.disabled && !i.readOnly) return true;
+            if (tag === "button" || tag === "select" || tag === "textarea" || tag === "input") {
+                if (!(el as HTMLInputElement).disabled) return true;
             }
         }
-        if ((el as any).host) el = (el as any).host;
-        else el = el.parentElement;
+        el = getParentOrHost(el);
     }
     return false;
 }
@@ -95,29 +104,54 @@ function stop(e?: Event) {
 
 function tick() {
     if (!state.active || !state.scroller) return;
+    if (!state.scroller.isConnected) {
+        endScroll();
+        return;
+    }
+
     const { scroller } = state;
     const smooth = 1 - (settings.store.smoothness / 12);
     state.dirX += (state.targetX - state.dirX) * (1 - smooth);
     state.dirY += (state.targetY - state.dirY) * (1 - smooth);
 
-    const maxY = scroller.scrollHeight - scroller.clientHeight;
-    const maxX = scroller.scrollWidth - scroller.clientWidth;
-    state.scrollY = Math.max(0, Math.min(maxY, state.scrollY + state.dirY));
-    if (!settings.store.onlyVertical) {
-        state.scrollX = Math.max(0, Math.min(maxX, state.scrollX + state.dirX));
+    if (state.targetX === 0 && Math.abs(state.dirX) < 0.05) state.dirX = 0;
+    if (state.targetY === 0 && Math.abs(state.dirY) < 0.05) state.dirY = 0;
+
+    if (state.dirY !== 0) {
+        const maxY = scroller.scrollHeight - scroller.clientHeight;
+        state.scrollY = Math.max(0, Math.min(maxY, state.scrollY + state.dirY));
+        scroller.scrollTop = state.scrollY;
     }
-    scroller.scrollTop = state.scrollY;
-    if (!settings.store.onlyVertical) scroller.scrollLeft = state.scrollX;
+
+    if (!settings.store.onlyVertical && state.dirX !== 0) {
+        const maxX = scroller.scrollWidth - scroller.clientWidth;
+        state.scrollX = Math.max(0, Math.min(maxX, state.scrollX + state.dirX));
+        scroller.scrollLeft = state.scrollX;
+    }
 
     raf = requestAnimationFrame(tick);
 }
 
+function onKeyDown(e: KeyboardEvent) {
+    if (e.key === "Escape" && state.active) {
+        stop(e);
+        endScroll();
+    }
+}
+
+function onBlur() {
+    if (state.active) endScroll();
+}
+
 function endScroll() {
     state.active = false;
+    state.scroller = null;
     if (raf != null) cancelAnimationFrame(raf);
     raf = null;
     window.removeEventListener("mousemove", onMove, true);
     window.removeEventListener("wheel", stop, true);
+    window.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("blur", onBlur);
     if (overlay) overlay.style.display = "none";
     document.body.style.cursor = "";
 }
@@ -185,10 +219,13 @@ function onDown(e: MouseEvent) {
 
     window.addEventListener("mousemove", onMove, true);
     window.addEventListener("wheel", stop, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", onBlur);
     raf = requestAnimationFrame(tick);
 }
 
 export default definePlugin({
+    id: "AutoScroll",
     name: "AutoScroll",
     description: "Middle-click (or Ctrl+Left-click) autoscroll. Click again to stop. Also stops middle-click from pasting.",
     tags: ["Appearance", "Utility", "Accessibility"],

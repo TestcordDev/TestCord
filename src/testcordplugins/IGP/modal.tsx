@@ -22,28 +22,26 @@ const localStorageKeysString = "gpgPublicKeys";
 
 function Modal(props: ModalProps) {
     // If the user already entered the public key for the recipient he doesn't have to insert it again...
-    let recipientId;
-    try {
-        recipientId = ChannelStore.getChannel(SelectedChannelStore.getChannelId()).recipients[0];
-    } catch (e) {
-        showToast("Cannot find the recipient id of the message", Toasts.Type.FAILURE);
-        throw e;
-    }
+    const recipients = ChannelStore.getChannel(SelectedChannelStore.getChannelId())?.recipients;
+    const recipientId = recipients?.length === 1 ? recipients[0] : "";
     const [pKey, setPKey] = React.useState("");
     const [message, setMessage] = React.useState("");
     const [publicKeyDictChange, setPublicKeyDictChange] = React.useState(false);
-    const [publicKeys, setPublicKeys] = React.useState({});
+    const [publicKeys, setPublicKeys] = React.useState<Record<string, string>>({});
 
     // Execute this code only one time
     useEffect(() => {
+        if (!recipientId) {
+            showToast("Cannot find the recipient id of the message", Toasts.Type.FAILURE);
+        }
         DataStore.get(localStorageKeysString).then(dataStorageKeys => {
             if (dataStorageKeys != null) {
                 const parsedKeys = JSON.parse(dataStorageKeys);
                 const updatedKeys = { ...publicKeys, ...parsedKeys };
                 setPublicKeys(updatedKeys);
 
-                const recipientKey = updatedKeys[recipientId];
-                setPKey(recipientKey);
+                const recipientKey = recipientId ? updatedKeys[recipientId] : "";
+                if (recipientKey) setPKey(recipientKey);
             }
         });
     }, []);
@@ -66,8 +64,10 @@ function Modal(props: ModalProps) {
                 <TextArea
                     value={pKey}
                     onChange={(e: string) => {
-                        setPublicKeys({ ...publicKeys, [recipientId]: e });
-                        setPublicKeyDictChange(true);
+                        if (recipientId) {
+                            setPublicKeys({ ...publicKeys, [recipientId]: e });
+                            setPublicKeyDictChange(true);
+                        }
                         setPKey(e);
                     }}
                 />
@@ -75,17 +75,15 @@ function Modal(props: ModalProps) {
             <ModalFooter>
                 <Button
                     color={Button.Colors.GREEN}
-                    onClick={() => {
-
+                    onClick={async () => {
                         try {
-                            encrypt(message, pKey).then(encryptedMessage => {
-                                if (publicKeyDictChange) {
-                                    DataStore.set(localStorageKeysString, JSON.stringify(publicKeys));
-                                }
+                            const encryptedMessage = await encrypt(message, pKey);
+                            if (publicKeyDictChange && recipientId) {
+                                await DataStore.set(localStorageKeysString, JSON.stringify(publicKeys));
+                            }
 
-                                insertTextIntoChatInputBox(encryptedMessage);
-                                props.onClose();
-                            });
+                            insertTextIntoChatInputBox(encryptedMessage);
+                            props.onClose();
                         } catch {
                             props.onClose();
                         }

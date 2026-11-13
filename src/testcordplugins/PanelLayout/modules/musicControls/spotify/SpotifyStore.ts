@@ -18,6 +18,7 @@
 
 import { isPluginEnabled } from "@api/PluginManager";
 import OpenInAppPlugin from "@plugins/openInApp";
+import { SYM_LAZY_CACHED } from "@utils/lazy";
 import { findByProps, findByPropsLazy, proxyLazyWebpack } from "@webpack";
 import { Flux, FluxDispatcher } from "@webpack/common";
 
@@ -118,7 +119,9 @@ export const SpotifyStore = proxyLazyWebpack(() => {
 
             this._resyncing = true;
             try {
-                const { socket } = SpotifySocket.getActiveSocketAndDevice();
+                const active = SpotifySocket?.getActiveSocketAndDevice?.();
+                const socket = active?.socket;
+                if (!socket?.accessToken) return;
                 const sentAt = Date.now();
                 const res = await SpotifyAPI.get(socket.accountId, socket.accessToken, { url: API_BASE });
                 const receivedAt = Date.now();
@@ -134,6 +137,8 @@ export const SpotifyStore = proxyLazyWebpack(() => {
                     this.position = actual;
                     this.emitChange();
                 }
+            } catch {
+                // Ignore transient resync network/socket failures
             } finally {
                 this._resyncing = false;
             }
@@ -162,11 +167,11 @@ export const SpotifyStore = proxyLazyWebpack(() => {
         }
 
         prev() {
-            this._req("post", "/previous");
+            this._req("post", "/previous").catch(() => { });
         }
 
         next() {
-            this._req("post", "/next");
+            this._req("post", "/next").catch(() => { });
         }
 
         setVolume(percent: number) {
@@ -178,17 +183,17 @@ export const SpotifyStore = proxyLazyWebpack(() => {
             }).then(() => {
                 this.volume = percent;
                 this.emitChange();
-            });
+            }).catch(() => { });
         }
 
         setPlaying(playing: boolean) {
-            this._req("put", playing ? "/play" : "/pause");
+            this._req("put", playing ? "/play" : "/pause").catch(() => { });
         }
 
         setRepeat(state: Repeat) {
             this._req("put", "/repeat", {
                 query: { state }
-            });
+            }).catch(() => { });
         }
 
         setShuffle(state: boolean) {
@@ -197,7 +202,7 @@ export const SpotifyStore = proxyLazyWebpack(() => {
             }).then(() => {
                 this.shuffle = state;
                 this.emitChange();
-            });
+            }).catch(() => { });
         }
 
         seek(ms: number) {
@@ -255,7 +260,12 @@ export const SpotifyStore = proxyLazyWebpack(() => {
             if (this.device?.is_active)
                 (data.query ??= {}).device_id = this.device.id;
 
-            const { socket } = SpotifySocket.getActiveSocketAndDevice();
+            const active = SpotifySocket?.getActiveSocketAndDevice?.();
+            const socket = active?.socket;
+            if (!socket?.accessToken) {
+                return Promise.reject(new Error("No active Spotify socket"));
+            }
+
             return SpotifyAPI[method](socket.accountId, socket.accessToken, {
                 url: API_BASE + route,
                 ...data
@@ -280,10 +290,14 @@ export const SpotifyStore = proxyLazyWebpack(() => {
             store.emitChange();
         },
         SPOTIFY_SET_DEVICES({ devices }: { devices: Device[]; }) {
-            store.device = devices.find(d => d.is_active) ?? devices[0] ?? null;
+            store.device = devices?.find(d => d.is_active) ?? devices?.[0] ?? null;
             store.emitChange();
         }
     });
 
     return store;
 });
+
+export function stopSpotifyStore() {
+    SpotifyStore[SYM_LAZY_CACHED]?.stopResync();
+}

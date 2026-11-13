@@ -6,7 +6,6 @@
 
 import { addMessageAccessory, removeMessageAccessory } from "@api/MessageAccessories";
 import { definePluginSettings } from "@api/Settings";
-import { getUserSettingLazy } from "@api/UserSettings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
@@ -15,7 +14,6 @@ import { React, Text } from "@webpack/common";
 
 import { knownHosts } from "./knownHosts";
 import { knownVideoIds } from "./knownVideoIDs";
-const MessageDisplayCompact = getUserSettingLazy("textAndImages", "messageDisplayCompact")!;
 
 const settings = definePluginSettings({
     customLinks: {
@@ -35,7 +33,7 @@ const settings = definePluginSettings({
 function isPotentialRickroll(url: string): boolean {
     try {
         const parsedUrl = new URL(url);
-        const hostname = parsedUrl.hostname.replace("www.", "");
+        const hostname = parsedUrl.hostname.replace(/^(www|m|music)\./, "");
 
         const customLinks = settings.store.customLinks.split(",").map(s => s.trim()).filter(Boolean);
         const customVideoIDs = settings.store.customVideoIds.split(",").map(s => s.trim()).filter(Boolean);
@@ -94,6 +92,7 @@ function extractUrls(content: string): string[] {
 }
 
 function RickrollWarningAccessory({ message }: { message: Message; }) {
+    if (typeof message?.content !== "string") return null;
     const urls = extractUrls(message.content);
     if (urls.length === 0) return null;
 
@@ -102,7 +101,7 @@ function RickrollWarningAccessory({ message }: { message: Message; }) {
         if (isPotentialRickroll(url) || isCustom) {
             return (
                 <ErrorBoundary>
-                    <RickrollWarning message={message} isCustom={isCustom} />
+                    <RickrollWarning isCustom={isCustom} />
                 </ErrorBoundary>
             );
         }
@@ -121,7 +120,7 @@ function isCustomRickroll(url: string): boolean {
             return true;
         }
 
-        const hostname = parsedUrl.hostname.replace("www.", "");
+        const hostname = parsedUrl.hostname.replace(/^(www|m|music)\./, "");
         if (hostname === "youtube.com" || hostname === "youtu.be") {
             let videoID = "";
             if (hostname === "youtube.com") {
@@ -140,15 +139,12 @@ function isCustomRickroll(url: string): boolean {
     return false;
 }
 
-function RickrollWarning({ message, isCustom }: { message: Message; isCustom: boolean; }) {
-    const compact = MessageDisplayCompact.useSetting();
-
+function RickrollWarning({ isCustom }: { isCustom: boolean; }) {
     return (
         <div>
             <Text color="text-danger" variant="text-xs/semibold">
                 ⚠️ This link is {isCustom ? "matching one of your filters for rickrolls." : "a known rickroll."}
             </Text>
-
         </div>
     );
 }
@@ -159,7 +155,7 @@ export default definePlugin({
     description: "Warns you of potential Rickrolls in messages, including masked links (supports custom rules)",
     tags: ["Fun", "Utility"],
     authors: [TestcordDevs.x2b],
-    dependencies: ["MessageAccessoriesAPI", "UserSettingsAPI"],
+    dependencies: ["MessageAccessoriesAPI"],
 
     settings,
 

@@ -65,6 +65,32 @@ export function isValidHex(v: string): boolean {
     return /^#?[0-9a-fA-F]{6}$/.test(v.trim());
 }
 
+export function toRgba(color: string, alpha: number): string {
+    const a = Math.max(0, Math.min(1, Number.isFinite(alpha) ? alpha : 1));
+    const trimmed = (color || "").trim();
+    const rgbMatch = trimmed.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*[, ]\s*(\d+(?:\.\d+)?)\s*[, ]\s*(\d+(?:\.\d+)?)/i);
+    if (rgbMatch) {
+        const r = Math.max(0, Math.min(255, Math.round(Number(rgbMatch[1]))));
+        const g = Math.max(0, Math.min(255, Math.round(Number(rgbMatch[2]))));
+        const b = Math.max(0, Math.min(255, Math.round(Number(rgbMatch[3]))));
+        return `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(3))})`;
+    }
+    const hex = trimmed.replace(/^#/, "");
+    if (/^[0-9a-fA-F]{3,4}$/.test(hex)) {
+        const r = parseInt(hex[0] + hex[0], 16);
+        const g = parseInt(hex[1] + hex[1], 16);
+        const b = parseInt(hex[2] + hex[2], 16);
+        return `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(3))})`;
+    }
+    if (/^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(hex)) {
+        const r = parseInt(hex.slice(0, 2), 16);
+        const g = parseInt(hex.slice(2, 4), 16);
+        const b = parseInt(hex.slice(4, 6), 16);
+        return `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(3))})`;
+    }
+    return `color-mix(in srgb, ${trimmed || "#000000"} ${Math.round(a * 100)}%, transparent)`;
+}
+
 export function applyColorAlpha(color: string, transparency: number): string {
     const t = Math.max(0, Math.min(100, Number(transparency) || 0));
     if (t === 100) return "transparent";

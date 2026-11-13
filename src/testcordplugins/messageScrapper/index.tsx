@@ -15,7 +15,7 @@ import { closeModal, ModalCloseButton, ModalContent, ModalFooter, ModalHeader, M
 import { showItemInFolder } from "@utils/native";
 import definePlugin, { OptionType } from "@utils/types";
 import { Message } from "@vencord/discord-types";
-import { Button, ChannelStore, Constants, ContextMenuApi, GuildStore, Menu, React, RelationshipStore, RestAPI, Toasts, UserStore } from "@webpack/common";
+import { Button, ChannelStore, Constants, ContextMenuApi, GuildChannelStore, GuildStore, Menu, React, RelationshipStore, RestAPI, Toasts, UserStore } from "@webpack/common";
 
 type DeletedLogItem = {
     channelId: string;
@@ -108,7 +108,7 @@ async function fetchAllMessages(channelId: string, throttleMs = 250, onProgress?
     const result: Message[] = [] as any;
     let before: string | undefined = undefined;
 
-    while (true) {
+    while (!shouldStopProcess) {
         const batch = await TestcordRequestCoordinator.request<Message[]>({
             key: `discord:messages:${channelId}:before:${before ?? ""}:limit:100`,
             ttlMs: 30_000,
@@ -432,9 +432,12 @@ function ProgressModal({ modalProps, onClose, progressRef, onStop }: { modalProp
 
 function WhitelistModal({ modalProps }: { modalProps: ModalProps; }) {
     const [query, setQuery] = React.useState("");
-    const [wl, setWl] = React.useState<string[]>([]);
-    const [mode, setMode] = React.useState<WhitelistMode>(null);
-    const [selectedGuilds, setSelectedGuilds] = React.useState<string[]>([]);
+    const [wl, setWl] = React.useState<string[]>(() => getWhitelist());
+    const [mode, setMode] = React.useState<WhitelistMode>(() => {
+        const saved = settings.store.whitelistMode;
+        return saved === "dm" || saved === "server" ? saved : null;
+    });
+    const [selectedGuilds, setSelectedGuilds] = React.useState<string[]>(() => uniq(parseCsv(settings.store.selectedGuilds)));
     const progressRef = React.useRef<any>(null);
     const [isRunning, setIsRunning] = React.useState(false);
 
@@ -514,7 +517,11 @@ function WhitelistModal({ modalProps }: { modalProps: ModalProps; }) {
         ));
 
         const progress = progressRef.current;
-        if (!progress) return;
+        if (!progress) {
+            isProcessRunning = false;
+            setIsRunning(false);
+            return;
+        }
 
         // Build target channel list
         const targets: any[] = [];
@@ -530,11 +537,12 @@ function WhitelistModal({ modalProps }: { modalProps: ModalProps; }) {
         } else if (mode === "server") {
             if (selectedGuilds.length === 0) {
                 progress.addLog("⚠️ No servers selected!", "error");
+                isProcessRunning = false;
+                setIsRunning(false);
                 progress.finish();
                 return;
             }
 
-            const { GuildChannelStore } = await import("@webpack/common");
             for (const guildId of selectedGuilds) {
                 const info: any = GuildChannelStore.getChannels?.(guildId);
                 const selectable = info?.SELECTABLE || [];
@@ -549,23 +557,28 @@ function WhitelistModal({ modalProps }: { modalProps: ModalProps; }) {
 
         if (!targets.length) {
             progress.addLog("⚠️ No channels to process.", "error");
+            isProcessRunning = false;
+            setIsRunning(false);
             progress.finish();
             return;
         }
 
         progress.addLog(`📋 Processing ${targets.length} channels...`, "info");
 
-        // Count total messages first
+        // Count total messages once and reuse fetched batches
         let totalMsgCount = 0;
+        const channelMessagesToDelete = new Map<string, Message[]>();
         progress.addLog("🔍 Counting messages...", "info");
 
         for (const ch of targets) {
+            if (shouldStopProcess) break;
             try {
-                const messages = await fetchAllMessages(ch.id, 250, count => {
-                    // Update progress during counting
-                });
+                const messages = await fetchAllMessages(ch.id, 250);
                 const toDelete = messages.filter((m: any) => m?.author?.id === myId);
-                totalMsgCount += toDelete.length;
+                if (toDelete.length > 0) {
+                    channelMessagesToDelete.set(ch.id, toDelete);
+                    totalMsgCount += toDelete.length;
+                }
             } catch (e) {
                 progress.addLog(`❌ Failed to count messages in channel ${ch.id}: ${e}`, "error");
             }
@@ -574,8 +587,11 @@ function WhitelistModal({ modalProps }: { modalProps: ModalProps; }) {
         progress.setTotalMessages(totalMsgCount);
         progress.addLog(`✅ Found ${totalMsgCount} messages to delete`, "success");
 
-        if (totalMsgCount === 0) {
+        if (totalMsgCount === 0 || shouldStopProcess) {
+            isProcessRunning = false;
+            setIsRunning(false);
             progress.finish();
+            shouldStopProcess = false;
             return;
         }
 
@@ -594,9 +610,10 @@ function WhitelistModal({ modalProps }: { modalProps: ModalProps; }) {
                 break;
             }
 
+            const toDelete = channelMessagesToDelete.get(ch.id);
+            if (!toDelete?.length) continue;
+
             try {
-                const messages = await fetchAllMessages(ch.id, 250);
-                const toDelete = messages.filter((m: any) => m?.author?.id === myId);
 
                 for (const m of toDelete) {
                     if (shouldStopProcess) {
@@ -684,7 +701,7 @@ function WhitelistModal({ modalProps }: { modalProps: ModalProps; }) {
 
         const filename = `delete-log-${runId}.json`;
         try {
-            if ((window as any).IS_DISCORD_DESKTOP) {
+            if (IS_DISCORD_DESKTOP) {
                 const data = new TextEncoder().encode(JSON.stringify(body, null, 2));
                 const savedPath = await (window as any).DiscordNative.fileManager.saveWithDialog(data, filename, "application/json");
                 if (savedPath) {
@@ -940,31 +957,18 @@ function WhitelistModal({ modalProps }: { modalProps: ModalProps; }) {
     );
 }
 
-async function openMessageScrapperModal() {
+function openMessageScrapperModal() {
     // If modal is already open, close it first
     if (currentModalKey) {
         closeModal(currentModalKey);
         currentModalKey = null;
     }
 
-    // Reset process state
-    isProcessRunning = false;
-    shouldStopProcess = false;
-    currentProgressRef = null;
-
-    // If desktop, open in separate window instead of modal
-    if (IS_DISCORD_DESKTOP) {
-        try {
-            const { ipcRenderer } = await import("electron");
-            await (ipcRenderer as any).invoke("OPEN_MESSAGE_SCRAPPER_WINDOW");
-            return; // Don't open modal in main window
-        } catch (e) {
-            console.error("Failed to open message scrapper window:", e);
-            // Fall through to open modal as fallback
-        }
+    if (!isProcessRunning) {
+        shouldStopProcess = false;
+        currentProgressRef = null;
     }
 
-    // Open new modal (web or fallback)
     currentModalKey = openModal((props: any) => (
         <WhitelistModal
             modalProps={{
@@ -1003,7 +1007,7 @@ export default definePlugin({
     description: "Delete your own messages in DMs or servers with a beautiful progress interface. Logs each run to JSON.",
     tags: ["Chat", "Utility"],
     authors: [TestcordDevs.x2b],
-    dependencies: ["HeaderBarAPI"],
+    dependencies: ["HeaderBarAPI", "ChatInputButtonAPI"],
     settings,
     start() {
         window.addEventListener("vencord:openMessageScrapper", handleOpenMessageScrapper);
@@ -1035,6 +1039,8 @@ export default definePlugin({
         }
     },
     stop() {
+        shouldStopProcess = true;
+        isProcessRunning = false;
         window.removeEventListener("vencord:openMessageScrapper", handleOpenMessageScrapper);
         removeHeaderBarButton("MessagesScrapper");
         removeChannelToolbarButton("MessagesScrapper");

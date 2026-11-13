@@ -15,28 +15,42 @@ import { Logger } from "@utils/Logger";
 import { removeFromArray } from "@utils/misc";
 import { escapeRegExp } from "@utils/text";
 import definePlugin, { OptionType } from "@utils/types";
-import { filters, find, findAll, findByPropsLazy, proxyLazyWebpack } from "@webpack";
+import { filters, find, findAll, findByPropsLazy } from "@webpack";
 import { FluxDispatcher, MessageStore, SelectedChannelStore, showToast, Toasts, useEffect, useRef, useState } from "@webpack/common";
 
 import { migrateOptimizerSettings } from "./migration";
 
 const logger = new Logger("TestcordOptimizer");
 
-// Resolve each class token independently. Discord splits CSS modules across
-// builds (e.g. messageListItem in one module, messageContent in another), so a
-// single-module lookup silently fails for groups whose tokens stopped sharing a module.
+// Resolve each class token independently and lazily. Never permanently cache
+// undefined when lazy webpack chunks are not yet loaded; use a brief miss
+// cooldown so repeated lookups during DOM bursts do not rescan webpack.
 function findCssClassesLazy<S extends string>(...classes: S[]): Record<S, string | undefined> {
-    return proxyLazyWebpack(() => {
-        const res = {} as Record<S, string | undefined>;
-        for (const cls of classes) {
-            const mod = find(filters.byClassNames(cls), { isIndirect: true, topLevelOnly: true });
-            if (!mod) continue;
-            const re = new RegExp(`(?<=^|\\s)${escapeRegExp(cls)}(?:_\\S*)?(?=$|\\s)`);
-            const val = Object.values(mod).find(v => typeof v === "string" && re.test(v));
-            if (typeof val === "string") res[cls] = val;
+    const allowed = new Set<string>(classes);
+    const cache = new Map<string, string>();
+    const missUntil = new Map<string, number>();
+    return new Proxy({} as Record<S, string | undefined>, {
+        get(_target, prop) {
+            if (typeof prop !== "string" || !allowed.has(prop)) return undefined;
+            const hit = cache.get(prop);
+            if (hit !== undefined) return hit;
+            const now = Date.now();
+            const retryAt = missUntil.get(prop);
+            if (retryAt !== undefined && now < retryAt) return undefined;
+            const mod = find(filters.byClassNames(prop), { isIndirect: true, topLevelOnly: true });
+            if (mod) {
+                const re = new RegExp(`(?<=^|\\s)${escapeRegExp(prop)}(?:_\\S*)?(?=$|\\s)`);
+                const val = Object.values(mod).find(v => typeof v === "string" && re.test(v));
+                if (typeof val === "string" && val) {
+                    cache.set(prop, val);
+                    missUntil.delete(prop);
+                    return val;
+                }
+            }
+            missUntil.set(prop, now + 2_000);
+            return undefined;
         }
-        return res;
-    }) as Record<S, string | undefined>;
+    });
 }
 
 const THROTTLED_CLASS_TOKENS = ["activity", "subText", "botText", "clanTag"] as const;
@@ -82,7 +96,6 @@ const EffectsClasses = findCssClassesLazy("effects", "effectsWrapper", "messageE
 const EffectClasses = findCssClassesLazy("effect");
 const EffectsCanvasClasses = findCssClassesLazy("effectsCanvas");
 const ProfileEffectClasses = findCssClassesLazy("profileEffects", "profileEffect");
-const ProfileClasses = findCssClassesLazy("profile");
 const ForumClasses = findCssClassesLazy("mainCard");
 const SearchClasses = findCssClassesLazy("searchResult");
 const LayerClasses = findCssClassesLazy("layer", "animating");
@@ -128,6 +141,33 @@ function joinSel(...selectors: Array<string | undefined>): string {
     return selectors.filter((c): c is string => !!c).join(", ");
 }
 
+function tagSel(tag: string, cls: string | undefined): string {
+    const s = sel(cls);
+    return s ? `${tag}${s}` : "";
+}
+
+function andSel(...clses: Array<string | undefined>): string {
+    const parts: string[] = [];
+    for (const c of clses) {
+        const s = sel(c);
+        if (!s) return "";
+        parts.push(s);
+    }
+    return parts.join("");
+}
+
+function childSel(parent: string | undefined, child: string | undefined): string {
+    const p = sel(parent);
+    const c = sel(child);
+    return p && c ? `${p} > ${c}` : "";
+}
+
+function descSel(ancestor: string | undefined, descendant: string | undefined): string {
+    const a = sel(ancestor);
+    const d = sel(descendant);
+    return a && d ? `${a} ${d}` : "";
+}
+
 function ruleFor(selectors: string, body: string): string | null {
     const valid = selectors.split(",").map(s => s.trim()).filter(Boolean);
     if (!valid.length) return null;
@@ -148,7 +188,9 @@ function chatImageSelector(): string {
 }
 
 function avatarImgSelector(): string {
-    return joinSel(`img${sel(AvatarClasses.avatar)}`, `${sel(MemberClasses.member)} img`);
+    const av = tagSel("img", AvatarClasses.avatar);
+    const mem = sel(MemberClasses.member);
+    return joinSel(av, mem ? `${mem} img` : undefined);
 }
 
 function avatarClosestSelector(): string {
@@ -1075,22 +1117,6 @@ export default definePlugin({
 
     patches: [
         {
-            // Disabled: measured via LoAF profiling. Rewriting flushSync to async
-            // setState delays tooltip mounting, which users perceive as laggy tooltips.
-            find: "this.state.shouldShowTooltip!==",
-            predicate: () => false,
-            replacement: [
-                {
-                    match: /\i\.flushSync\(\(\)=>\{this\.setState\(\{shouldShowTooltip:(\i)\}\)\}\)/,
-                    replace: (_m, p) => `this.__open=${p},this.setState({shouldShowTooltip:${p}})`
-                },
-                {
-                    match: /this\.state\.shouldShowTooltip!==(\i)/,
-                    replace: "this.__open!==$1"
-                }
-            ]
-        },
-        {
             find: /\i\.\i\.getAppSpinnerSources\(\)/,
             predicate: () => settings.store.killLoadingSpinner,
             replacement: {
@@ -1102,8 +1128,8 @@ export default definePlugin({
             find: "\"SpriteCanvas-module_spriteCanvasHidden",
             predicate: () => settings.store.killConfettiCanvas,
             replacement: {
-                match: /,\i\.createElement\("canvas",\{.+?\)\}\)/,
-                replace: ""
+                match: /(?:\(0,\i\.jsxs?\)|\i\.createElement)\("canvas",\{(?:[^{}]|\{[^{}]*\})*ref:(?:[^{}]|\{[^{}]*\})*\}\)/,
+                replace: "null"
             }
         },
         {
@@ -1155,6 +1181,8 @@ export default definePlugin({
     springs: [] as SpringMod[],
     networkCache: new Map<string, CacheEntry>(),
     networkCacheOrder: [] as string[],
+    networkCacheBytes: 0,
+    networkPreconnectLinks: [] as HTMLLinkElement[],
     pendingRafReduction: new Map<number, { raf?: number; timeout?: ReturnType<typeof setTimeout>; }>(),
     nextRafReductionId: 1,
     cacheCleanupTimer: null as ReturnType<typeof setInterval> | null,
@@ -1379,6 +1407,7 @@ export default definePlugin({
 
         this.networkCache.clear();
         this.networkCacheOrder.length = 0;
+        this.networkCacheBytes = 0;
 
         resetCacheLimits();
     },
@@ -1631,12 +1660,21 @@ export default definePlugin({
         const cacheMs = settings.store.networkCacheMinutes * 60 * 1000;
         const maxEntries = Math.max(10, settings.store.networkCacheMaxEntries | 0);
         const maxBytes = maxEntries * 512 * 1024;
-        let cacheBytes = 0;
         const lowQuality = settings.store.forceLowImageQuality;
         const cache = this.networkCache;
         const order = this.networkCacheOrder;
+        const self = this;
         const isImage = (url: string) => /\.(png|jpe?g|webp)(?:$|[?#])/i.test(url);
         const isDiscordCdn = (url: string) => /(?:cdn|media)\.discord(?:app)?\.(?:com|net)/.test(url);
+        const hasSensitiveHeaders = (h?: HeadersInit): boolean => {
+            if (!h) return false;
+            if (h instanceof Headers) return h.has("authorization") || h.has("range");
+            if (Array.isArray(h)) return h.some(([k]) => /^(?:authorization|range)$/i.test(k));
+            for (const k of Object.keys(h)) {
+                if (/^(?:authorization|range)$/i.test(k)) return true;
+            }
+            return false;
+        };
 
         const blockedPaths = [
             /\/api\/v\d+\/science\b/,
@@ -1696,12 +1734,24 @@ export default definePlugin({
             if (idx !== -1) order.splice(idx, 1);
             order.push(key);
         };
+        const deleteEntry = (key: string) => {
+            const entry = cache.get(key);
+            if (entry) {
+                self.networkCacheBytes = Math.max(0, self.networkCacheBytes - entry.bytes);
+                cache.delete(key);
+            }
+            const idx = order.indexOf(key);
+            if (idx !== -1) order.splice(idx, 1);
+        };
         const evict = () => {
-            while (order.length > maxEntries || cacheBytes > maxBytes) {
+            while (order.length > maxEntries || self.networkCacheBytes > maxBytes) {
                 const k = order.shift();
                 if (!k) return;
-                cacheBytes -= cache.get(k)?.bytes ?? 0;
-                cache.delete(k);
+                const entry = cache.get(k);
+                if (entry) {
+                    self.networkCacheBytes = Math.max(0, self.networkCacheBytes - entry.bytes);
+                    cache.delete(k);
+                }
             }
         };
 
@@ -1712,66 +1762,71 @@ export default definePlugin({
             hook: "fetch",
             priority: RuntimeInterpositionPriority.BEHAVIOR,
             wrap: originalFetch => function patched(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-            const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+                const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 
-            if (isBlocked(rawUrl)) {
-                return Promise.resolve(new Response("", { status: 204, headers: { "content-type": "application/json" } }));
-            }
-
-            const finalUrl = rewriteSize(rawUrl);
-            const method = init?.method?.toUpperCase() ?? (input instanceof Request ? input.method.toUpperCase() : "GET");
-            const isGet = method === "GET";
-            const useCache = cacheEnabled && isGet && isImage(finalUrl);
-            // One key computation per request instead of one per branch.
-            const cacheKey = useCache || (fastNetwork && isGet) ? normalizeCacheKey(finalUrl) : null;
-
-            if (useCache && cacheKey) {
-                const hit = cache.get(cacheKey);
-                if (hit && Date.now() - hit.timestamp < cacheMs) {
-                    touch(cacheKey);
-                    return Promise.resolve(hit.response.clone());
+                if (isBlocked(rawUrl)) {
+                    return Promise.resolve(new Response("", { status: 204, headers: { "content-type": "application/json" } }));
                 }
-                if (hit) {
-                    cacheBytes -= hit.bytes;
-                    cache.delete(cacheKey);
-                    const idx = order.indexOf(cacheKey);
-                    if (idx !== -1) order.splice(idx, 1);
-                }
-            }
 
-            if (fastNetwork && isGet && cacheKey) {
-                const existing = inflight.get(cacheKey);
-                if (existing) return existing.then(r => r.clone());
-            }
+                const finalUrl = rewriteSize(rawUrl);
+                const method = init?.method?.toUpperCase() ?? (input instanceof Request ? input.method.toUpperCase() : "GET");
+                const isGet = method === "GET";
+                const hasSignal = Boolean(init?.signal) || (input instanceof Request && Boolean(input.signal?.aborted));
+                const hasAuthOrRange = hasSensitiveHeaders(init?.headers)
+                    || (!init?.headers && input instanceof Request && hasSensitiveHeaders(input.headers));
+                const useCache = cacheEnabled && isGet && !hasAuthOrRange && isImage(finalUrl);
+                const canDedupe = fastNetwork && isGet && !(input instanceof Request) && !hasSignal && !hasAuthOrRange;
+                // One key computation per request instead of one per branch.
+                const cacheKey = useCache || canDedupe ? normalizeCacheKey(finalUrl) : null;
 
-            const target: RequestInfo | URL = finalUrl !== rawUrl
-                ? (typeof input === "string" ? finalUrl : new Request(finalUrl, input instanceof Request ? input : undefined))
-                : input;
-
-            const promise = originalFetch(target, init).then(res => {
-                if (cacheKey) inflight.delete(cacheKey);
-                if (useCache && res.ok) {
-                    const bytes = Number(res.headers.get("content-length")) || 0;
-                    if (bytes > 0 && bytes <= maxBytes && cacheKey) {
-                        const old = cache.get(cacheKey);
-                        if (old) cacheBytes -= old.bytes;
-                        cache.set(cacheKey, { response: res.clone(), timestamp: Date.now(), bytes });
-                        cacheBytes += bytes;
+                if (useCache && cacheKey) {
+                    const hit = cache.get(cacheKey);
+                    if (hit && Date.now() - hit.timestamp < cacheMs) {
                         touch(cacheKey);
-                        evict();
+                        return Promise.resolve(hit.response.clone());
                     }
+                    if (hit) deleteEntry(cacheKey);
                 }
-                return res;
-            });
 
-            if (cacheKey) {
-                // Rejections must clear the slot too, or the first failed image
-                // request permanently dedupes that URL into a dead promise.
-                inflight.set(cacheKey, promise);
-                promise.catch(() => inflight.delete(cacheKey));
-            }
+                if (canDedupe && cacheKey) {
+                    const existing = inflight.get(cacheKey);
+                    if (existing) return existing.then(r => r.clone());
+                }
 
-                return promise;
+                const target: RequestInfo | URL = finalUrl !== rawUrl
+                    ? (typeof input === "string" ? finalUrl : new Request(finalUrl, input instanceof Request ? input : undefined))
+                    : input;
+
+                // Keep basePromise's Response unread so every caller (including Caller 1)
+                // receives an independent .clone() without locking the shared body stream.
+                const basePromise = originalFetch(target, init).then(
+                    res => {
+                        if (canDedupe && cacheKey) inflight.delete(cacheKey);
+                        if (useCache && cacheKey && res.status === 200) {
+                            const bytes = Number(res.headers.get("content-length")) || 0;
+                            if (bytes > 0 && bytes <= maxBytes) {
+                                const old = cache.get(cacheKey);
+                                if (old) self.networkCacheBytes = Math.max(0, self.networkCacheBytes - old.bytes);
+                                cache.set(cacheKey, { response: res.clone(), timestamp: Date.now(), bytes });
+                                self.networkCacheBytes += bytes;
+                                touch(cacheKey);
+                                evict();
+                            }
+                        }
+                        return res;
+                    },
+                    err => {
+                        if (canDedupe && cacheKey) inflight.delete(cacheKey);
+                        throw err;
+                    }
+                );
+
+                if (canDedupe && cacheKey) {
+                    inflight.set(cacheKey, basePromise);
+                    return basePromise.then(r => r.clone());
+                }
+
+                return useCache ? basePromise.then(r => r.clone()) : basePromise;
             }
         });
 
@@ -1784,6 +1839,7 @@ export default definePlugin({
                     link.href = href;
                     link.crossOrigin = "anonymous";
                     document.head.appendChild(link);
+                    this.networkPreconnectLinks.push(link);
                 }
             }
         }
@@ -1793,10 +1849,7 @@ export default definePlugin({
                 const now = Date.now();
                 for (const [k, v] of cache) {
                     if (now - v.timestamp > cacheMs) {
-                        cacheBytes -= v.bytes;
-                        cache.delete(k);
-                        const idx = order.indexOf(k);
-                        if (idx !== -1) order.splice(idx, 1);
+                        deleteEntry(k);
                     }
                 }
             }, Math.max(60_000, cacheMs / 2));
@@ -1810,6 +1863,11 @@ export default definePlugin({
             clearInterval(this.cacheCleanupTimer);
             this.cacheCleanupTimer = null;
         }
+        for (const link of this.networkPreconnectLinks) link.remove();
+        this.networkPreconnectLinks.length = 0;
+        this.networkCache.clear();
+        this.networkCacheOrder.length = 0;
+        this.networkCacheBytes = 0;
     },
 
     installSpringSkip() {
@@ -1850,7 +1908,13 @@ export default definePlugin({
                         const half = Math.floor(this.networkCacheOrder.length / 2);
                         for (let i = 0; i < half; i++) {
                             const k = this.networkCacheOrder.shift();
-                            if (k) this.networkCache.delete(k);
+                            if (k) {
+                                const entry = this.networkCache.get(k);
+                                if (entry) {
+                                    this.networkCacheBytes = Math.max(0, this.networkCacheBytes - entry.bytes);
+                                    this.networkCache.delete(k);
+                                }
+                            }
                         }
                     }
                     if (settings.store.verboseLogging) {
@@ -2177,8 +2241,11 @@ export default definePlugin({
     },
 
     installLazyImages() {
-        const chatSel = chatImageSelector();
-        const isChatImage = (img: HTMLImageElement) => chatSel ? img.closest(chatSel) !== null : false;
+        let chatSel = chatImageSelector();
+        const isChatImage = (img: HTMLImageElement) => {
+            if (!chatSel) chatSel = chatImageSelector();
+            return chatSel ? img.closest(chatSel) !== null : false;
+        };
         const apply = (img: HTMLImageElement) => {
             if (img.dataset.opLazy === "1") return;
             img.dataset.opLazy = "1";
@@ -2281,8 +2348,11 @@ export default definePlugin({
     },
 
     installImageDecodingOptimization() {
-        const chatSel = chatImageSelector();
-        const isChatImage = (img: HTMLImageElement) => chatSel ? img.closest(chatSel) !== null : false;
+        let chatSel = chatImageSelector();
+        const isChatImage = (img: HTMLImageElement) => {
+            if (!chatSel) chatSel = chatImageSelector();
+            return chatSel ? img.closest(chatSel) !== null : false;
+        };
         const apply = (img: HTMLImageElement) => {
             if (img.dataset.opDecoding === "1") return;
             img.dataset.opDecoding = "1";
@@ -2341,8 +2411,7 @@ export default definePlugin({
             push(ruleFor(sel(MessageClasses.messageListItem), "contain: style"));
         }
         if (settings.store.suppressEmbedPreviews) {
-            const embedSel = sel(EmbedClasses.embed);
-            if (embedSel) push(ruleFor(`article${embedSel}`, "display: none !important"));
+            push(ruleFor(tagSel("article", EmbedClasses.embed), "display: none !important"));
             push(ruleFor(orSel(EmbedClasses.embedWrapper, EmbedClasses.embedFull, EmbedClasses.embedInner), "display: none !important"));
         }
 
@@ -2354,28 +2423,39 @@ export default definePlugin({
             );
         }
         if (settings.store.containMemberList) {
-            push(ruleFor(`${sel(MemberClasses.members)} > ${sel(MemberClasses.member)}`, "content-visibility: auto; contain-intrinsic-size: 48px"));
-            push(ruleFor(`${sel(MemberClasses.members)} > ${sel(MemberClasses.membersGroup)}`, "content-visibility: auto; contain-intrinsic-size: 32px"));
+            push(ruleFor(childSel(MemberClasses.members, MemberClasses.member), "content-visibility: auto; contain-intrinsic-size: 48px"));
+            push(ruleFor(childSel(MemberClasses.members, MemberClasses.membersGroup), "content-visibility: auto; contain-intrinsic-size: 32px"));
         }
         if (settings.store.containServerList) {
-            push(ruleFor(`${sel(GuildClasses.guilds)} > ${sel(GuildClasses.listItem)}`, "content-visibility: auto; contain-intrinsic-size: 48px"));
+            push(ruleFor(childSel(GuildClasses.guilds, GuildClasses.listItem), "content-visibility: auto; contain-intrinsic-size: 48px"));
         }
         if (settings.store.hideVoicePanel) {
             push(ruleFor(orSel(VoicePanelClasses.voicePanel, VoicePanelClasses.voiceCall), "display: none !important"));
             push(ruleFor(sel(VoicePanelClasses.chatToasts), "display: none !important"));
         }
         if (settings.store.hideActivityPanel) {
-            push(ruleFor(`${sel(PanelClasses.activityPanel)}, ${sel(PanelClasses.nowPlaying)}${sel(PanelClasses.panel)}, ${sel(PanelClasses.whatsNew)}${sel(PanelClasses.panel)}`, "display: none !important"));
+            push(ruleFor(joinSel(
+                sel(PanelClasses.activityPanel),
+                andSel(PanelClasses.nowPlaying, PanelClasses.panel),
+                andSel(PanelClasses.whatsNew, PanelClasses.panel)
+            ), "display: none !important"));
         }
         if (settings.store.hideServerBanner) {
             push(ruleFor(orSel(BannerClasses.bannerImage, BannerClasses.bannerImg), "display: none !important"));
             push(ruleFor(sel(BannerClasses.animatedBanner), "display: none !important"));
         }
         if (settings.store.hideAvatarDecorations) {
-            push(ruleFor(`${orSel(AvatarClasses.avatarDecoration, ProfileEffectClasses.profileEffect)}, img${sel(DecorationClasses.decoration)}, video[src*="decorations"]`, "display: none !important"));
+            push(ruleFor(joinSel(
+                orSel(AvatarClasses.avatarDecoration, ProfileEffectClasses.profileEffect),
+                tagSel("img", DecorationClasses.decoration),
+                'video[src*="decorations"]'
+            ), "display: none !important"));
         }
         if (settings.store.suppressProfileEffects) {
-            push(ruleFor(`${orSel(ProfileEffectClasses.profileEffects, ProfileClasses.profile)}, ${sel(ProfileEffectClasses.profileEffect)}${sel(ProfileClasses.profile)}, video${sel(EffectClasses.effect)}`, "display: none !important"));
+            push(ruleFor(joinSel(
+                orSel(ProfileEffectClasses.profileEffects, ProfileEffectClasses.profileEffect),
+                tagSel("video", EffectClasses.effect)
+            ), "display: none !important"));
         }
         if (settings.store.hideServerBoosting) {
             push(ruleFor(orSel(BoostClasses.boostBar, BoostClasses.boostedGuild), "display: none !important"));
@@ -2392,13 +2472,23 @@ export default definePlugin({
             push(ruleFor(orSel(OnboardingClasses.onboarding, OnboardingClasses.onboardingStep), "display: none !important"));
         }
         if (settings.store.hideSoundboardButton) {
-            push(ruleFor(`${orSel(SoundboardClasses.soundButton, SoundboardClasses.soundboardButton)}, button[aria-label*="Soundboard"]`, "display: none !important"));
+            push(ruleFor(joinSel(
+                orSel(SoundboardClasses.soundButton, SoundboardClasses.soundboardButton),
+                'button[aria-label*="Soundboard"]'
+            ), "display: none !important"));
         }
         if (settings.store.hideGiftButton) {
-            push(ruleFor(`button[aria-label*="Send a gift"], button[aria-label*="Gift"], ${orSel(GiftClasses.giftButton, GiftClasses.trinketsDecoration)}`, "display: none !important"));
+            push(ruleFor(joinSel(
+                'button[aria-label*="Send a gift"]',
+                'button[aria-label*="Gift"]',
+                orSel(GiftClasses.giftButton, GiftClasses.trinketsDecoration)
+            ), "display: none !important"));
         }
         if (settings.store.hideStickerButton) {
-            push(ruleFor(`button[aria-label*="Sticker"], ${sel(StickerClasses.stickerButton)}`, "display: none !important"));
+            push(ruleFor(joinSel(
+                'button[aria-label*="Sticker"]',
+                sel(StickerClasses.stickerButton)
+            ), "display: none !important"));
         }
         if (settings.store.suppressChannelAnimations) {
             push(ruleFor(sel(DmChannelClasses.channel), "animation-duration: 0.001ms !important; transition-duration: 0.001ms !important"));
@@ -2406,18 +2496,31 @@ export default definePlugin({
         }
         if (settings.store.suppressUnreadBadgeAnimations) {
             push(ruleFor(sel(UnreadClasses.unread), "animation: none !important"));
-            push(ruleFor(`${sel(BadgeClasses.badge)}:not(${sel(MentionClasses.mention)})`, "animation: none !important; transition: none !important"));
+            const badge = sel(BadgeClasses.badge);
+            const mention = sel(MentionClasses.mention);
+            if (badge) {
+                push(ruleFor(mention ? `${badge}:not(${mention})` : badge, "animation: none !important; transition: none !important"));
+            }
         }
         if (settings.store.suppressMentionBadgeAnimations) {
             push(ruleFor(orSel(MentionClasses.mention, MentionClasses.badgePulse), "animation: none !important"));
         }
         if (settings.store.suppressStickerAnimation) {
-            push(ruleFor(`${sel(StickerClasses.sticker)}${sel(StickerAssetClasses.asset)} video`, "display: none !important"));
-            push(ruleFor(`${sel(StickerClasses.sticker)}${sel(StickerAssetClasses.asset)} img[src*="gif"]`, "content-visibility: hidden !important"));
-            push(ruleFor(`${sel(StickerClasses.stickerResults)} video`, "display: none !important"));
+            const stickerAsset = andSel(StickerClasses.sticker, StickerAssetClasses.asset);
+            if (stickerAsset) {
+                push(ruleFor(`${stickerAsset} video`, "display: none !important"));
+                push(ruleFor(`${stickerAsset} img[src*="gif"]`, "content-visibility: hidden !important"));
+            }
+            const stickerResults = sel(StickerClasses.stickerResults);
+            if (stickerResults) {
+                push(ruleFor(`${stickerResults} video`, "display: none !important"));
+            }
         }
         if (settings.store.suppressEmbedAutoLoad) {
-            push(ruleFor(`article${sel(EmbedClasses.embed)} img:not(.emoji)`, "content-visibility: hidden"));
+            const embedArticle = tagSel("article", EmbedClasses.embed);
+            if (embedArticle) {
+                push(ruleFor(`${embedArticle} img:not(.emoji)`, "content-visibility: auto"));
+            }
         }
         if (settings.store.containForumPosts) {
             push(ruleFor(sel(ForumClasses.mainCard), "content-visibility: auto; contain-intrinsic-size: 200px"));
@@ -2427,14 +2530,14 @@ export default definePlugin({
         }
         if (settings.store.killMessageEffects) {
             push(ruleFor(orSel(EffectsClasses.effectsWrapper, EffectsClasses.effects, EffectsClasses.messageEffects), "display: none !important"));
-            push(ruleFor(`canvas${sel(EffectsCanvasClasses.effectsCanvas)}`, "display: none !important"));
+            push(ruleFor(tagSel("canvas", EffectsCanvasClasses.effectsCanvas), "display: none !important"));
         }
 
         if (settings.store.containDmList) {
-            push(ruleFor(`${sel(DmClasses.privateChannels)} ${sel(DmChannelClasses.channel)}`, "contain: style paint"));
+            push(ruleFor(descSel(DmClasses.privateChannels, DmChannelClasses.channel), "contain: style paint"));
         }
         if (settings.store.containEmbeds) {
-            push(ruleFor(`article${sel(EmbedClasses.embed)}`, "contain: style paint"));
+            push(ruleFor(tagSel("article", EmbedClasses.embed), "contain: style paint"));
         }
         if (settings.store.optimizeToasts) {
             push(ruleFor(sel(ToastClasses.toast), "animation: none !important; transition: none !important"));
@@ -2469,47 +2572,70 @@ export default definePlugin({
         }
         if (settings.store.suppressModalAnimations) {
             push(ruleFor(sel(ModalClasses.modal), "animation: none !important; transition: none !important"));
-            push(ruleFor(`${sel(LayerClasses.layer)}${sel(LayerClasses.animating)}`, "animation: none !important; transition: none !important"));
+            push(ruleFor(andSel(LayerClasses.layer, LayerClasses.animating), "animation: none !important; transition: none !important"));
         }
         if (settings.store.suppressScrollbarAnimations) {
-            push(ruleFor(`${sel(ScrollerClasses.scroller)}::-webkit-scrollbar-thumb`, "transition: none !important; animation: none !important"));
+            const scroller = sel(ScrollerClasses.scroller);
+            if (scroller) {
+                push(ruleFor(`${scroller}::-webkit-scrollbar-thumb`, "transition: none !important; animation: none !important"));
+            }
         }
         if (settings.store.suppressDiscoveryAnimations) {
             push(ruleFor(sel(DiscoveryClasses.discovery), "animation-duration: 0.001ms !important; animation-delay: 0ms !important; transition-duration: 0.001ms !important; transition-delay: 0ms !important"));
         }
         if (settings.store.containGuildList) {
-            push(ruleFor(`${sel(GuildClasses.guilds)} ${sel(GuildItemClasses.guild)}`, "content-visibility: auto; contain-intrinsic-size: 48px"));
+            push(ruleFor(descSel(GuildClasses.guilds, GuildItemClasses.guild), "content-visibility: auto; contain-intrinsic-size: 48px"));
         }
         if (settings.store.suppressContextMenuAnimations) {
             push(ruleFor(sel(MenuClasses.menu), "animation: none !important; transition: none !important"));
             push(ruleFor(sel(MenuClasses.contextMenu), "animation: none !important"));
         }
         if (settings.store.disableCanvasEffects) {
-            push(ruleFor(joinSel(`canvas${sel(EffectsClasses.effects)}`, `canvas${sel(CanvasEffectClasses.particles)}`, `canvas${sel(CanvasEffectClasses.confetti)}`, `canvas${sel(CanvasEffectClasses.sparkle)}`, `canvas${sel(CanvasEffectClasses.spriteCanvas)}`), "display: none !important"));
+            push(ruleFor(joinSel(
+                tagSel("canvas", EffectsClasses.effects),
+                tagSel("canvas", CanvasEffectClasses.particles),
+                tagSel("canvas", CanvasEffectClasses.confetti),
+                tagSel("canvas", CanvasEffectClasses.sparkle),
+                tagSel("canvas", CanvasEffectClasses.spriteCanvas)
+            ), "display: none !important"));
         }
 
         if (settings.store.optimizeChatInput) {
             const cta = sel(ChannelTextAreaClasses.channelTextArea);
             if (cta) {
                 const sc = sel(ChannelTextAreaClasses.scrollableContainer);
-                push(ruleFor(`${cta}, ${sc}${cta}`, "contain: style"));
-                push(ruleFor(`${cta} ${sel(ChannelTextAreaClasses.slateContainer)}, ${cta} ${sel(ChannelTextAreaClasses.textArea)}`, "contain: style"));
+                const slate = sel(ChannelTextAreaClasses.slateContainer);
+                const ta = sel(ChannelTextAreaClasses.textArea);
+                push(ruleFor(joinSel(cta, sc ? `${sc}${cta}` : undefined), "contain: style"));
+                push(ruleFor(joinSel(slate ? `${cta} ${slate}` : undefined, ta ? `${cta} ${ta}` : undefined), "contain: style"));
                 push(ruleFor(`${cta} *, ${cta} *::before, ${cta} *::after`, "transition: none !important; animation: none !important"));
             }
             rules.push("[data-slate-editor] { contain: style; }");
-            push(ruleFor(orSel(AutocompleteClasses.autocomplete, AutocompleteClasses.autocompleteInner, AutocompleteClasses.autocompleteRow, AutocompleteClasses.applicationCommand) + ", [role=\"listbox\"]", "contain: none !important; content-visibility: visible !important"));
+            push(ruleFor(joinSel(
+                orSel(AutocompleteClasses.autocomplete, AutocompleteClasses.autocompleteInner, AutocompleteClasses.autocompleteRow, AutocompleteClasses.applicationCommand),
+                '[role="listbox"]'
+            ), "contain: none !important; content-visibility: visible !important"));
         }
         if (settings.store.optimizeLargeAttachments) {
             push(ruleFor(orSel(AttachmentClasses.messageAttachment, AttachmentClasses.nonMediaAttachment, AttachmentClasses.fileNameLink), "contain: style"));
             const mli = sel(MessageClasses.messageListItem);
             if (mli) {
-                push(ruleFor(`${mli} pre, ${mli} ${sel(CodeClasses.codeContainer)}, ${mli} ${sel(CodeClasses.hljs)}`, "contain: style"));
+                const cc = sel(CodeClasses.codeContainer);
+                const hl = sel(CodeClasses.hljs);
+                push(ruleFor(joinSel(`${mli} pre`, cc ? `${mli} ${cc}` : undefined, hl ? `${mli} ${hl}` : undefined), "contain: style"));
             }
             push(ruleFor(orSel(AttachmentClasses.textPreview, AttachmentClasses.codeActionsCodeBlock), "contain: style"));
         }
         if (settings.store.containAttachmentImages) {
-            push(ruleFor(joinSel(sel(AttachmentImageClasses.imageContainer), sel(AttachmentImageClasses.mosaicItem), `${sel(AttachmentImageClasses.clickableWrapper)}${sel(AttachmentImageClasses.imageZoom)}`), "contain: style"));
-            push(ruleFor(joinSel(sel(AttachmentImageClasses.mosaic), `${sel(AttachmentImageClasses.gridContainer)}${sel(AttachmentWrapClasses.attachment)}`), "contain: style"));
+            push(ruleFor(joinSel(
+                sel(AttachmentImageClasses.imageContainer),
+                sel(AttachmentImageClasses.mosaicItem),
+                andSel(AttachmentImageClasses.clickableWrapper, AttachmentImageClasses.imageZoom)
+            ), "contain: style"));
+            push(ruleFor(joinSel(
+                sel(AttachmentImageClasses.mosaic),
+                andSel(AttachmentImageClasses.gridContainer, AttachmentWrapClasses.attachment)
+            ), "contain: style"));
         }
 
         if (!rules.length) return;
@@ -2725,10 +2851,12 @@ export default definePlugin({
 
     installCompositingLayers() {
         const rules: string[] = [];
-        const sc = `${sel(ScrollerClasses.scroller)}${sel(ScrollingContainerClasses.content)}`;
+        const sc = andSel(ScrollerClasses.scroller, ScrollingContainerClasses.content);
         if (sc) rules.push(`${sc}{contain:content}`);
-        if (GuildClasses.guilds) rules.push(`${sel(GuildClasses.guilds)}{contain:layout}`);
-        if (MemberClasses.membersWrap) rules.push(`${sel(MemberClasses.membersWrap)}{contain:layout}`);
+        const guilds = sel(GuildClasses.guilds);
+        if (guilds) rules.push(`${guilds}{contain:layout}`);
+        const membersWrap = sel(MemberClasses.membersWrap);
+        if (membersWrap) rules.push(`${membersWrap}{contain:layout}`);
         if (!rules.length) return;
         this.compositingStyleEl = document.createElement("style");
         this.compositingStyleEl.id = "op-compositing";
@@ -3006,16 +3134,23 @@ export default definePlugin({
     },
 
     installAnimatedAvatarOptimizer() {
-        const avatarSel = avatarImgSelector();
-        const closestSel = avatarClosestSelector();
-        const isAvatar = (img: HTMLImageElement) => (avatarSel ? img.matches(avatarSel) : false) || (closestSel ? img.closest(closestSel) !== null : false);
+        let avatarSel = avatarImgSelector();
+        let closestSel = avatarClosestSelector();
+        const refreshSelectors = () => {
+            if (!avatarSel) avatarSel = avatarImgSelector();
+            if (!closestSel) closestSel = avatarClosestSelector();
+        };
+        const isAvatar = (img: HTMLImageElement) => {
+            refreshSelectors();
+            return (avatarSel ? img.matches(avatarSel) : false) || (closestSel ? img.closest(closestSel) !== null : false);
+        };
         const freeze = (img: HTMLImageElement) => {
             if (img.dataset.opAvFrozen === "1") return;
             const src = img.src || img.currentSrc;
             if (!src || !/\/(?:a_|[0-9]+\.gif)/.test(src)) return;
             if (!isAvatar(img)) return;
             img.dataset.opAvFrozen = "1";
-            const staticSrc = src.replace(/\.gif(?:\?.*)?$/, ".png").replace(/\?size=\d+/, "?size=80");
+            const staticSrc = src.replace(/\.gif(?=$|[?#])/, ".png").replace(/([?&])size=\d+/, "$1size=80");
             const originalSrc = src;
             img.src = staticSrc;
             const onEnter = () => { img.src = originalSrc; };
@@ -3031,6 +3166,8 @@ export default definePlugin({
         if (avatarSel) document.querySelectorAll<HTMLImageElement>(avatarSel).forEach(freeze);
 
         const callback = (records: MutationRecord[]) => {
+            refreshSelectors();
+            if (!avatarSel && !closestSel) return;
             for (const r of records) {
                 for (const node of r.addedNodes) {
                     if (!(node instanceof Element)) continue;
@@ -3065,9 +3202,16 @@ export default definePlugin({
     },
 
     installAvatarQualityReducer() {
-        const avatarSel = avatarImgSelector();
-        const closestSel = avatarClosestSelector();
-        const isAvatar = (img: HTMLImageElement) => (avatarSel ? img.matches(avatarSel) : false) || (closestSel ? img.closest(closestSel) !== null : false);
+        let avatarSel = avatarImgSelector();
+        let closestSel = avatarClosestSelector();
+        const refreshSelectors = () => {
+            if (!avatarSel) avatarSel = avatarImgSelector();
+            if (!closestSel) closestSel = avatarClosestSelector();
+        };
+        const isAvatar = (img: HTMLImageElement) => {
+            refreshSelectors();
+            return (avatarSel ? img.matches(avatarSel) : false) || (closestSel ? img.closest(closestSel) !== null : false);
+        };
         const rewrite = (img: HTMLImageElement) => {
             if (img.dataset.opAvQuality === "1") return;
             const src = img.src || img.currentSrc;
@@ -3085,6 +3229,8 @@ export default definePlugin({
         if (avatarSel) document.querySelectorAll<HTMLImageElement>(avatarSel).forEach(rewrite);
 
         const callback = (records: MutationRecord[]) => {
+            refreshSelectors();
+            if (!avatarSel && !closestSel) return;
             for (const r of records) {
                 for (const node of r.addedNodes) {
                     if (!(node instanceof Element)) continue;
@@ -3307,16 +3453,16 @@ export default definePlugin({
         const reactionCount = sel(ReactionClasses.reactionCount);
         if (!msg || !reaction || !reactionBtn) return;
         const base = `${msg} ${reaction}${reactionBtn}`;
-        const css = `
-${base}{background:none!important;border:none!important;padding:2px 4px!important;min-width:unset!important}
-${base}:hover{background:none!important}
-${msg} ${reactionCount}{font-size:11px!important;font-weight:400!important}
-${base} img,${base} .emoji{width:14px!important;height:14px!important}
-${base}:not(:hover){opacity:.6}
-`;
+        const rules = [
+            `${base}{background:none!important;border:none!important;padding:2px 4px!important;min-width:unset!important}`,
+            `${base}:hover{background:none!important}`,
+            `${base} img,${base} .emoji{width:14px!important;height:14px!important}`,
+            `${base}:not(:hover){opacity:.6}`
+        ];
+        if (reactionCount) rules.push(`${msg} ${reactionCount}{font-size:11px!important;font-weight:400!important}`);
         this.reactionStyleEl = document.createElement("style");
         this.reactionStyleEl.id = "op-simplify-reactions";
-        this.reactionStyleEl.textContent = css;
+        this.reactionStyleEl.textContent = rules.join("\n");
         document.head.appendChild(this.reactionStyleEl);
     },
 
@@ -3361,8 +3507,10 @@ ${base}:not(:hover){opacity:.6}
 
     installCanvasSuppressor() {
         const rules: string[] = [];
-        if (CanvasEffectClasses.spriteCanvas) rules.push(`canvas${sel(CanvasEffectClasses.spriteCanvas)}{display:none!important}`);
-        if (EffectsClasses.effects) rules.push(`canvas${sel(EffectsClasses.effects)}{display:none!important}`);
+        const sprite = tagSel("canvas", CanvasEffectClasses.spriteCanvas);
+        if (sprite) rules.push(`${sprite}{display:none!important}`);
+        const effects = tagSel("canvas", EffectsClasses.effects);
+        if (effects) rules.push(`${effects}{display:none!important}`);
         rules.push("canvas[id*=\"confetti\"]{display:none!important}");
         this.canvasSuppressEl = document.createElement("style");
         this.canvasSuppressEl.id = "op-kill-canvas";
@@ -3559,20 +3707,27 @@ ${base}:not(:hover){opacity:.6}
             version: MemberListStore.getMemberListVersion(guildId),
             members: MemberListStore.getMemberListSections(guildId)
         }));
-        const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+        const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
         useEffect(() => {
-            const read = () => setState({
-                version: MemberListStore.getMemberListVersion(guildId),
-                members: MemberListStore.getMemberListSections(guildId)
-            });
+            const read = () => {
+                const version = MemberListStore.getMemberListVersion(guildId);
+                const members = MemberListStore.getMemberListSections(guildId);
+                setState(prev => (prev.version === version && prev.members === members ? prev : { version, members }));
+            };
+            read();
             const onChange = () => {
-                if (timer.current !== undefined) clearTimeout(timer.current);
-                timer.current = setTimeout(read, settings.store.memberListThrottleMs);
+                if (timer.current !== undefined) return;
+                timer.current = setTimeout(() => {
+                    timer.current = undefined;
+                    read();
+                }, settings.store.memberListThrottleMs);
             };
             MemberListStore.addChangeListener(onChange);
             return () => {
-                if (timer.current !== undefined) clearTimeout(timer.current);
-                timer.current = undefined;
+                if (timer.current !== undefined) {
+                    clearTimeout(timer.current);
+                    timer.current = undefined;
+                }
                 MemberListStore.removeChangeListener(onChange);
             };
         }, [guildId]);

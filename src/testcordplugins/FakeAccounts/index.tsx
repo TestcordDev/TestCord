@@ -73,6 +73,21 @@ function parseAvatar(input: string): string | null {
 const _originals: Record<string, any> = {};
 let _fakeSessionActive = false;
 let _fakeSessionUser: FakeAccount | null = null;
+let _modalOpen = false;
+
+function getDefaultAvatarIndex(id: string): number {
+    try {
+        return Math.abs(Number((BigInt(id) >> 22n) % 6n));
+    } catch {
+        return 0;
+    }
+}
+
+function emitSessionStores() {
+    for (const store of [UserStore, AuthStore, GuildFolderStore, GuildStore, ChannelStore, RelationshipStore]) {
+        try { store?.emitChange?.(); } catch { }
+    }
+}
 
 function buildUserObject(acc: FakeAccount): any {
     if (!UserClass) {
@@ -165,6 +180,8 @@ export function activateFakeSession(acc: FakeAccount) {
     _originals.getRelationshipType = RelationshipStore.getRelationshipType.bind(RelationshipStore);
     RelationshipStore.getRelationshipType = () => 0;
 
+    emitSessionStores();
+
     Toasts.show({
         message: `Switched to ${acc.username}`,
         id: "fakeaccount-switch",
@@ -198,6 +215,8 @@ export function deactivateFakeSession() {
     _fakeSessionActive = false;
     _fakeSessionUser = null;
 
+    emitSessionStores();
+
     Toasts.show({
         message: "Switched back to real account",
         id: "fakeaccount-restore",
@@ -214,6 +233,11 @@ function FakeAccountModal({ modalProps }: { modalProps: RenderModalProps; }) {
     const [loading, setLoading] = React.useState(false);
     const [tab, setTab] = React.useState<"id" | "manual">("id");
     const [activeId, setActiveId] = React.useState<string | null>(_fakeSessionUser?.id ?? null);
+
+    React.useEffect(() => {
+        _modalOpen = true;
+        return () => { _modalOpen = false; };
+    }, []);
 
     const updateAccounts = (newAccounts: FakeAccount[]) => {
         setAccounts(newAccounts);
@@ -247,7 +271,7 @@ function FakeAccountModal({ modalProps }: { modalProps: RenderModalProps; }) {
 
     const addManual = () => {
         if (!manualUsername.trim()) return;
-        const id = (BigInt(Date.now()) - 1420070400000n).toString().slice(0, 18);
+        const id = ((BigInt(Date.now()) - 1420070400000n) << 22n).toString();
         updateAccounts([...accounts, {
             id,
             username: manualUsername.trim(),
@@ -391,10 +415,13 @@ function FakeAccountModal({ modalProps }: { modalProps: RenderModalProps; }) {
                                     <img
                                         src={acc.avatar
                                             ? `https://cdn.discordapp.com/avatars/${acc.id}/${acc.avatar}.webp?size=40`
-                                            : `https://cdn.discordapp.com/embed/avatars/${parseInt(acc.id) % 6}.png`
+                                            : `https://cdn.discordapp.com/embed/avatars/${getDefaultAvatarIndex(acc.id)}.png`
                                         }
                                         style={{ width: 36, height: 36, borderRadius: "50%", flexShrink: 0 }}
-                                        onError={(e: any) => { e.target.src = "https://cdn.discordapp.com/embed/avatars/0.png"; }}
+                                        onError={e => {
+                                            e.currentTarget.onerror = null;
+                                            e.currentTarget.src = "https://cdn.discordapp.com/embed/avatars/0.png";
+                                        }}
                                     />
                                     <div style={{ flex: 1, minWidth: 0 }}>
                                         <div style={{ fontWeight: 600, fontSize: "14px", color: "var(--header-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -451,7 +478,8 @@ function FakeAccountModal({ modalProps }: { modalProps: RenderModalProps; }) {
 }
 
 function handleKeyDown(e: KeyboardEvent) {
-    if (e.altKey && e.key.toLowerCase() === "c") {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && e.key.toLowerCase() === "c") {
+        if (_modalOpen) return;
         openModal(modalProps => <FakeAccountModal modalProps={modalProps} />);
     }
 }

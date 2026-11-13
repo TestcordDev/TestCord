@@ -50,10 +50,12 @@ async function setApiVersion(version: ApiVersion) {
 }
 
 function toBase64(data: Uint8Array): string {
-    let binary = "";
-    for (let i = 0; i < data.length; i++)
-        binary += String.fromCharCode(data[i]);
-    return btoa(binary);
+    const CHUNK = 0x8000;
+    const chunks: string[] = [];
+    for (let i = 0; i < data.length; i += CHUNK) {
+        chunks.push(String.fromCharCode.apply(null, data.subarray(i, i + CHUNK) as unknown as number[]));
+    }
+    return btoa(chunks.join(""));
 }
 
 function fromBase64(b64: string): Uint8Array {
@@ -485,7 +487,7 @@ async function deleteV1() {
 }
 
 export function shouldCloudSync(direction: "push" | "pull") {
-    const localDirection = localStorage.Vencord_cloudSyncDirection;
+    const localDirection = getCloudSyncDirection();
     return localDirection === direction || localDirection === "both";
 }
 

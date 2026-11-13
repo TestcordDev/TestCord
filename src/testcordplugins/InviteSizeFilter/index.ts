@@ -27,11 +27,21 @@ const settings = definePluginSettings({
 });
 
 const INVITE_REGEX = /(?:discord(?:app)?\.(?:com|gg)|discord\.me|dsc\.gg)\/(?:invite\/)?([a-zA-Z0-9-_]{2,})/gi;
+const MAX_COUNTS_CACHE = 500;
 
 /** code -> member count (undefined while unknown, null when it could not be resolved) */
 const counts = new Map<string, number | null>();
 const pending = new Set<string>();
 const pendingMessages = new Map<string, Set<Message>>();
+let pluginActive = false;
+
+function cacheCount(code: string, value: number | null) {
+    if (!counts.has(code) && counts.size >= MAX_COUNTS_CACHE) {
+        const oldest = counts.keys().next().value;
+        if (oldest !== undefined) counts.delete(oldest);
+    }
+    counts.set(code, value);
+}
 
 function extractCodes(text: string | null | undefined, out: Set<string>) {
     if (!text) return;
@@ -52,6 +62,7 @@ function collectCodes(message: Message): Set<string> {
 }
 
 function fetchCount(code: string, message: Message) {
+    if (!pluginActive) return;
     if (pending.has(code)) {
         pendingMessages.get(code)?.add(message);
         return;
@@ -61,12 +72,14 @@ function fetchCount(code: string, message: Message) {
 
     RestAPI.get({ url: `/invites/${code}?with_counts=true` })
         .then(({ body }) => {
+            if (!pluginActive) return;
             const count = body?.approximate_member_count ?? body?.approximate_presence_count ?? null;
-            counts.set(code, typeof count === "number" ? count : null);
+            cacheCount(code, typeof count === "number" ? count : null);
             recheck(code);
         })
         .catch(() => {
-            counts.set(code, null);
+            if (!pluginActive) return;
+            cacheCount(code, null);
             recheck(code);
         })
         .finally(() => {
@@ -114,6 +127,7 @@ function shouldBlock(message: Message): boolean {
 }
 
 export default definePlugin({
+    id: "InviteSizeFilter",
     name: "InviteSizeFilter",
     description: "Hides messages containing Discord invites to servers above a member-count limit, so small/niche servers are easier to spot.",
     tags: ["Chat", "Utility", "Privacy"],
@@ -121,6 +135,17 @@ export default definePlugin({
     settings,
 
     shouldBlock,
+
+    start() {
+        pluginActive = true;
+    },
+
+    stop() {
+        pluginActive = false;
+        counts.clear();
+        pending.clear();
+        pendingMessages.clear();
+    },
 
     filterInvites(messageList: any) {
         return messageList.reset(messageList.map(

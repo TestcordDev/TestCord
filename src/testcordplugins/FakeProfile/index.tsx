@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { enableStyle } from "@api/Styles";
 import { getUserSettingLazy } from "@api/UserSettings";
 import { ErrorBoundary } from "@components/index";
 import { copyWithToast } from "@utils/discord";
@@ -25,7 +24,23 @@ import { fakeProfileSection } from "./ui/fakeProfileSection";
 
 let customStatusGetter: (() => any) | null = null;
 let customStatusHook: (() => any) | null = null;
+let cachedCustomStatus: { key: string; value: any; } | null = null;
 const FAKE_STATUS_KEYS = ["fakeStatusEnabled", "fakeStatusText", "fakeStatusEmojiName", "fakeStatusEmojiId", "fakeStatusEmojiAnimated"] as const;
+
+function getMemoizedFakeStatus(textInput: string, emojiNameInput: string, emojiIdInput: string) {
+    let text = textInput || "";
+    const emojiName = emojiNameInput || "";
+    const emojiId = emojiIdInput || "0";
+    if (!text && !emojiName) {
+        const user = UserStore.getCurrentUser();
+        if (user) text = user.username;
+    }
+    const key = `${text}\0${emojiName}\0${emojiId}`;
+    if (cachedCustomStatus && cachedCustomStatus.key === key) return cachedCustomStatus.value;
+    const value = { text, emojiName, emojiId, createdAtMs: Date.now().toString(), expiresAtMs: "0" };
+    cachedCustomStatus = { key, value };
+    return value;
+}
 
 export default definePlugin({
     id: "fakeProfile",
@@ -38,12 +53,15 @@ export default definePlugin({
         id: 984015688807100419n,
     }],
     dependencies: ["MessageDecorationsAPI", "BadgeAPI"],
+    managedStyle: style,
     start: async () => {
-        enableStyle(style);
         useUsersProfileStore.getState().fetchBadges();
         useUsersProfileStore.getState().fetchProfileEffects();
         useUsersProfileStore.getState().fetchDecorations();
-        useUsersProfileStore.getState().fetch(UserStore.getCurrentUser().id, true);
+        const currentUserId = UserStore.getCurrentUser()?.id;
+        if (currentUserId) {
+            useUsersProfileStore.getState().fetch(currentUserId, true);
+        }
 
         const CustomStatus = getUserSettingLazy<{ text: string; emojiId: string; emojiName: string; }>("status", "customStatus");
         if (CustomStatus) {
@@ -53,14 +71,7 @@ export default definePlugin({
             CustomStatus.getSetting = () => {
                 const { fakeStatusEnabled, fakeStatusText, fakeStatusEmojiName, fakeStatusEmojiId } = settings.store;
                 if (!fakeStatusEnabled) return customStatusGetter!();
-                const text = fakeStatusText || "";
-                const emojiName = fakeStatusEmojiName || "";
-                const emojiId = fakeStatusEmojiId || "0";
-                if (!text && !emojiName) {
-                    const user = UserStore.getCurrentUser();
-                    if (user) return { text: user.username, emojiName: "", emojiId: "0", createdAtMs: Date.now().toString(), expiresAtMs: "0" };
-                }
-                return { text, emojiName, emojiId, createdAtMs: Date.now().toString(), expiresAtMs: "0" };
+                return getMemoizedFakeStatus(fakeStatusText, fakeStatusEmojiName, fakeStatusEmojiId);
             };
 
             CustomStatus.useSetting = (() => {
@@ -69,19 +80,14 @@ export default definePlugin({
                     const { fakeStatusEnabled, fakeStatusText, fakeStatusEmojiName, fakeStatusEmojiId } = settings.use(FAKE_STATUS_KEYS as any);
                     const realStatus = orig();
                     if (!fakeStatusEnabled) return realStatus;
-                    const text = fakeStatusText || "";
-                    const emojiName = fakeStatusEmojiName || "";
-                    const emojiId = fakeStatusEmojiId || "0";
-                    if (!text && !emojiName) {
-                        const user = UserStore.getCurrentUser();
-                        if (user) return { text: user.username, emojiName: "", emojiId: "0", createdAtMs: Date.now().toString(), expiresAtMs: "0" };
-                    }
-                    return { text, emojiName, emojiId, createdAtMs: Date.now().toString(), expiresAtMs: "0" };
+                    return getMemoizedFakeStatus(fakeStatusText, fakeStatusEmojiName, fakeStatusEmojiId);
                 };
             })();
         }
     },
     stop() {
+        useUsersProfileStore.getState().clearBadges();
+        cachedCustomStatus = null;
         const CustomStatus = getUserSettingLazy("status", "customStatus");
         if (CustomStatus) {
             if (customStatusGetter) CustomStatus.getSetting = customStatusGetter;
@@ -100,7 +106,7 @@ export default definePlugin({
         {
             find: "UserProfileStore",
             replacement: {
-                match: /(?<=getUserProfile\(\i\){return )(.+?)(?=})/,
+                match: /(?<=getUserProfile\(\i\){return )(.{1,200}?)(?=})/,
                 replace: "$self.profileDecodeHook($1)"
             }
         },
@@ -114,7 +120,7 @@ export default definePlugin({
         {
             find: "#{intl::USER_SETTINGS_RESET_PROFILE_THEME}",
             replacement: {
-                match: /#{intl::USER_SETTINGS_RESET_PROFILE_THEME}.+?}\)(?=\])(?=\])(?<=color:(\i),.{0,500}?color:(\i),.{0,500}?)/,
+                match: /#{intl::USER_SETTINGS_RESET_PROFILE_THEME}.{0,250}?}\)(?=\])(?<=color:(\i),.{0,500}?color:(\i),.{0,500}?)/,
                 replace: "$&,$self.addCopy3y3Button({primary:$1,accent:$2})"
             }
         },
@@ -145,7 +151,7 @@ export default definePlugin({
             predicate: () => settings.store.voiceBackground,
             replacement: [
                 {
-                    match: /function \i?\s*\((\i)(?:,\i)?\)\{(?=.+?style:)/,
+                    match: /function \i?\s*\((\i)(?:,\i)?\)\{(?=.{0,250}?style:)/,
                     replace: "$&Object.assign($1.style=$1.style||{},$self.getVoiceBackgroundStyles($1));"
                 }
             ]
@@ -165,11 +171,11 @@ export default definePlugin({
             group: true,
             replacement: [
                 {
-                    match: /(?<=\.avatarDecoration,guildId:\i\}\)\),)(?<=user:(\i).+?)/,
+                    match: /(?<=\.avatarDecoration,guildId:\i\}\)\),)(?<=user:(\i).{0,350}?)/,
                     replace: "vcAvatarDecoration=$self.useUserAvatarDecoration($1),"
                 },
                 {
-                    match: /(?<={avatarDecoration:).{1,100}?(?=,)(?<=avatarDecorationOverride:(\i).+?)/,
+                    match: /(?<={avatarDecoration:).{1,100}?(?=,)(?<=avatarDecorationOverride:(\i).{0,350}?)/,
                     replace: "$1??vcAvatarDecoration??($&)"
                 },
                 {
@@ -190,7 +196,7 @@ export default definePlugin({
             replacement: [
                 // Use Decor avatar decoration hook
                 {
-                    match: /(?<=\i\)\(\(\{avatarDecoration:)\i(?=,)(?<=currentUser:(\i).+?)/,
+                    match: /(?<=\i\)\(\(\{avatarDecoration:)\i(?=,)(?<=currentUser:(\i).{0,250}?)/,
                     replace: "$self.useUserAvatarDecoration($1)??$&"
                 }
             ]
@@ -212,7 +218,7 @@ export default definePlugin({
             find: "#{intl::GUILD_OWNER}),",
             replacement: [
                 {
-                    match: /user:(\i).{0,150}nameplate:(\i).*?name:null.*?(?=avatar:)/,
+                    match: /user:(\i).{0,150}nameplate:(\i).{0,250}?name:null.{0,250}?(?=avatar:)/,
                     replace: "$&banner:$self.customnameplate($1, $2),",
                 },
                 {
@@ -224,7 +230,7 @@ export default definePlugin({
         {
             find: "role:\"listitem\",innerRef",
             replacement: {
-                match: /focusProps.\i\}=(\i).*?children:\[/,
+                match: /focusProps.\i\}=(\i).{0,250}?children:\[/,
                 replace: "$&$1.banner,"
             }
         }
@@ -352,7 +358,7 @@ export default definePlugin({
         return effect || (effects && effects[skuId]) || null;
     },
     getVoiceBackgroundStyles({ className, participantUserId }: any) {
-        if (className.includes("tile_")) {
+        if (className?.includes?.("tile_")) {
             const userData = useUsersProfileStore.getState().get(participantUserId);
             if (userData && userData.banner) {
                 return {
@@ -367,7 +373,10 @@ export default definePlugin({
     fakeProfileSection: ErrorBoundary.wrap(fakeProfileSection),
     toolboxActions: {
         async "Refetch fakeProfile"() {
-            useUsersProfileStore.getState().fetch(UserStore.getCurrentUser().id, true);
+            const currentUserId = UserStore.getCurrentUser()?.id;
+            if (currentUserId) {
+                useUsersProfileStore.getState().fetch(currentUserId, true);
+            }
             useUsersProfileStore.getState().fetchDecorations();
             useUsersProfileStore.getState().fetchProfileEffects();
             useUsersProfileStore.getState().fetchBadges();

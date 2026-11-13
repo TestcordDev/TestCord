@@ -43,6 +43,23 @@ const settings = definePluginSettings({
     },
 });
 
+const SENTRY_METHODS = ["captureException", "captureEvent", "captureMessage", "captureCheckIn", "sendEvent", "sendSession", "recordDroppedEvent"] as const;
+const sentryNoop = function () { };
+
+interface WrappedScopeEntry {
+    origFn: (...args: unknown[]) => unknown;
+    wrappedFn: (...args: unknown[]) => unknown;
+    hadOwn: boolean;
+}
+
+interface PatchedClientEntry {
+    methods: Map<string, { hadOwn: boolean; value: unknown; }>;
+    hadTracesSampleRate?: boolean;
+    tracesSampleRate?: unknown;
+    tracesSampler?: unknown;
+    hadTracesSampler?: boolean;
+}
+
 export default definePlugin({
     id: "NoTelemetry",
     name: "NoTelemetry",
@@ -54,17 +71,36 @@ export default definePlugin({
 
     sentryPoll: null as ReturnType<typeof setInterval> | null,
     sentryTries: 0,
+    starverActive: false,
+    wrappedScopes: new Map<Record<string, any>, WrappedScopeEntry>(),
+    patchedClients: new Map<Record<string, any>, PatchedClientEntry>(),
 
     starveSentry() {
         const g = (window as any).__SENTRY__;
         if (!g) return false;
-        const noop = function () { };
         const seen = new Set<any>();
         const starveClient = (client: any) => {
-            if (!client || seen.has(client)) return;
+            if (!client || typeof client !== "object" || seen.has(client)) return;
             seen.add(client);
-            for (const m of ["captureException", "captureEvent", "captureMessage", "captureCheckIn", "sendEvent", "sendSession", "recordDroppedEvent"]) {
-                try { client[m] = noop; } catch { }
+            if (!this.patchedClients.has(client)) {
+                const methods = new Map<string, { hadOwn: boolean; value: unknown; }>();
+                for (const m of SENTRY_METHODS) {
+                    methods.set(m, {
+                        hadOwn: Object.prototype.hasOwnProperty.call(client, m),
+                        value: client[m]
+                    });
+                }
+                const entry: PatchedClientEntry = { methods };
+                if (client._options && typeof client._options === "object") {
+                    entry.hadTracesSampleRate = Object.prototype.hasOwnProperty.call(client._options, "tracesSampleRate");
+                    entry.tracesSampleRate = client._options.tracesSampleRate;
+                    entry.hadTracesSampler = Object.prototype.hasOwnProperty.call(client._options, "tracesSampler");
+                    entry.tracesSampler = client._options.tracesSampler;
+                }
+                this.patchedClients.set(client, entry);
+            }
+            for (const m of SENTRY_METHODS) {
+                try { client[m] = sentryNoop; } catch { }
             }
             try { if (client._eventProcessors) client._eventProcessors.length = 0; } catch { }
             try {
@@ -85,18 +121,25 @@ export default definePlugin({
             }
             try {
                 const gs = bucket.globalScope;
-                if (gs && typeof gs.setClient === "function") {
-                    const origSet = gs.setClient.bind(gs);
-                    gs.setClient = (c: unknown) => { starveClient(c); return origSet(c); };
+                if (gs && typeof gs.setClient === "function" && !this.wrappedScopes.has(gs)) {
+                    const hadOwn = Object.prototype.hasOwnProperty.call(gs, "setClient");
+                    const origFn = gs.setClient as (...args: unknown[]) => unknown;
+                    const wrappedFn = (c: unknown) => {
+                        if (this.starverActive) starveClient(c);
+                        return origFn.call(gs, c);
+                    };
+                    gs.setClient = wrappedFn;
+                    this.wrappedScopes.set(gs, { origFn, wrappedFn, hadOwn });
                 }
             } catch { }
         }
-        logger.info(`Neutered ${seen.size} Sentry client(s).`);
+        if (seen.size > 0) logger.info(`Neutered ${seen.size} Sentry client(s).`);
         return seen.size > 0;
     },
 
     startSentryStarver() {
-        if (this.sentryPoll) clearInterval(this.sentryPoll);
+        this.stopSentryStarver();
+        this.starverActive = true;
         this.sentryTries = 0;
         // The SDK boots from a remotely loaded chunk whose init call string patches
         // can't reach. Poll briefly for the registry global instead; once it exists
@@ -107,7 +150,7 @@ export default definePlugin({
             try { starved = this.starveSentry(); } catch (err) {
                 logger.warn("sentry starvation pass failed", err);
             }
-            if ((starved && window.__SENTRY__) || this.sentryTries > 90) {
+            if ((starved && (window as any).__SENTRY__) || this.sentryTries > 90) {
                 if (this.sentryPoll) clearInterval(this.sentryPoll);
                 this.sentryPoll = null;
             }
@@ -115,10 +158,38 @@ export default definePlugin({
     },
 
     stopSentryStarver() {
+        this.starverActive = false;
         if (this.sentryPoll) {
             clearInterval(this.sentryPoll);
             this.sentryPoll = null;
         }
+        for (const [gs, entry] of this.wrappedScopes) {
+            try {
+                if (gs.setClient === entry.wrappedFn) {
+                    if (entry.hadOwn) gs.setClient = entry.origFn;
+                    else delete gs.setClient;
+                }
+            } catch { }
+        }
+        this.wrappedScopes.clear();
+        for (const [client, entry] of this.patchedClients) {
+            for (const [m, saved] of entry.methods) {
+                try {
+                    if (client[m] === sentryNoop) {
+                        if (saved.hadOwn) client[m] = saved.value;
+                        else delete client[m];
+                    }
+                } catch { }
+            }
+            try {
+                if (client._options && typeof client._options === "object") {
+                    if (entry.hadTracesSampleRate) client._options.tracesSampleRate = entry.tracesSampleRate;
+                    else delete client._options.tracesSampleRate;
+                    if (entry.hadTracesSampler) client._options.tracesSampler = entry.tracesSampler;
+                }
+            } catch { }
+        }
+        this.patchedClients.clear();
     },
 
     patches: [

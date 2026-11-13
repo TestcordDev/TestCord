@@ -33,3 +33,14 @@ export function upsertInPlace(rows: MirrorRow[], positions: Map<string, number>,
     rows.push(record);
     positions.set(record.message_id, rows.length - 1);
 }
+
+export function removeInPlace(rows: MirrorRow[], positions: Map<string, number>, messageId: string): boolean {
+    const index = positions.get(messageId);
+    if (index === undefined || rows[index]?.message_id !== messageId) return false;
+    rows.splice(index, 1);
+    positions.delete(messageId);
+    for (let i = index; i < rows.length; i++) {
+        positions.set(rows[i].message_id, i);
+    }
+    return true;
+}

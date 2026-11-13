@@ -18,7 +18,7 @@
 
 import { Logger } from "@utils/Logger";
 import type * as t from "@vencord/discord-types";
-import { _resolveReady, filters, findByCodeLazy, findByPropsLazy, findLazy, mapMangledModule, mapMangledModuleLazy, proxyLazyWebpack, waitFor } from "@webpack";
+import { _resolveReady, filters, find, findByCodeLazy, findByPropsLazy, findLazy, mapMangledModule, mapMangledModuleLazy, proxyLazyWebpack, waitFor } from "@webpack";
 import type * as TSPattern from "ts-pattern";
 
 const logger = new Logger("WebpackCommon");
@@ -83,6 +83,11 @@ waitFor(["parseTwoDigitYear"], moment => {
     // "localeData.ordinal is not a function" even with a hardened prototype.
     // Ensure every locale object handed out has a callable `ordinal`; one
     // typeof check per call, assignment only when broken.
+    const toOrdinalFn = (ord: unknown) =>
+        typeof ord === "string" && ord.includes("%d")
+            ? (n: number) => ord.replace("%d", String(n))
+            : fallbackOrdinal;
+
     const ensureOrdinal = (locale: any) => {
         // `moment.locale()` without args returns the abbr string — leave primitives alone.
         if (!locale || typeof locale !== "object") return locale;
@@ -91,12 +96,12 @@ waitFor(["parseTwoDigitYear"], moment => {
         // from `localeData()._config` and the generated body calls
         // `localeData.ordinal(...)` for Mo/Do/wo/Qo. Its wrapper copies
         // `_config.ordinal` verbatim, so a config whose `ordinal` key was dropped
-        // (moment's mergeConfigs deletes a null/undefined child prop) throws
-        // "localeData.ordinal is not a function" and takes the whole view down.
+        // or left as a '%d.' string pattern throws "localeData.ordinal is not a function"
+        // and takes the whole view down.
         // Repairing the config here runs before DateUtils builds (and caches) a
         // formatter, so a broken locale heals on first read instead of crashing.
         const config = locale._config;
-        if (config && config.ordinal == null) config.ordinal = fallbackOrdinal;
+        if (config && typeof config.ordinal !== "function") config.ordinal = toOrdinalFn(config.ordinal);
         return locale;
     };
 
@@ -104,7 +109,9 @@ waitFor(["parseTwoDigitYear"], moment => {
         const original = moment[method];
         if (typeof original !== "function") continue;
         moment[method] = function (locale: string, config: any, ...args: any[]) {
-            if (config && config.ordinal == null) config = { ...config, ordinal: fallbackOrdinal };
+            if (config && typeof config === "object" && typeof config.ordinal !== "function") {
+                config = { ...config, ordinal: toOrdinalFn(config.ordinal) };
+            }
             return ensureOrdinal(original.call(this, locale, config, ...args));
         };
     }
@@ -122,6 +129,10 @@ waitFor(["parseTwoDigitYear"], moment => {
             return ensureOrdinal(origInstanceLocaleData.apply(this, args));
         };
     }
+
+    try {
+        ensureOrdinal(moment.localeData());
+    } catch {}
 });
 
 export const useDrag = findByCodeLazy("useDrag::spec.begin was deprecated");
@@ -226,11 +237,26 @@ function resolveToasts(): ToastsExports | undefined {
     lastToastLookup = now;
 
     try {
-        const mod = mapMangledModule(".currentToastMap.has(", {
-            showToast: filters.byCode(".currentToastMap.has("),
+        const mod = mapMangledModule(".currentToastMap.get(", {
+            showToast: filters.byCode(".currentToastMap.get("),
             popToast: filters.byCode(".delete(")
         }) as Partial<ToastsExports>;
         if (isToastsModule(mod)) return (cachedToasts = mod);
+
+        const fallbackShow = mod?.showToast
+            ?? find(filters.byCode(".currentToastMap.get(", "setState"), { isIndirect: true })
+            ?? find(filters.byCode(".currentToastMap.get("), { isIndirect: true });
+        if (typeof fallbackShow === "function") {
+            const fallbackPop = typeof mod?.popToast === "function"
+                ? mod.popToast
+                : find(filters.byCode("currentToastMap", ".delete("), { isIndirect: true });
+            const resolved = {
+                showToast: fallbackShow,
+                popToast: typeof fallbackPop === "function" ? fallbackPop : () => { }
+            };
+            if (typeof fallbackPop === "function") cachedToasts = resolved;
+            return resolved;
+        }
     } catch {
         // dev builds throw out of findModuleId when an anchor is missing
     }
@@ -281,7 +307,8 @@ export const Toasts = {
     pop() {
         resolveToasts()?.popToast();
     },
-    create: createToast
+    create: createToast,
+    createToast
 };
 
 /**

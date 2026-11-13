@@ -15,6 +15,7 @@ let MediaEngineStore;
 let Connection;
 let mediaEngineEmitter: EventEmitter | null = null;
 let connectionHandler: ((connection: any) => void) | null = null;
+let active = false;
 const patchedConns = new Set<any>();
 
 const settings = definePluginSettings({
@@ -28,27 +29,28 @@ const settings = definePluginSettings({
     }
 });
 
-const getAudioDecoder = () => {
+const getAudioDecoder = (mono = settings.store.forceMono) => {
     return {
         channels: 2,
         freq: 48000,
         // stereo: "0" forces mono downmixing
-        params: { stereo: settings.store.forceMono ? "0" : "1" },
+        params: { stereo: mono ? "0" : "1" },
         type: 120,
         name: "opus",
     };
 };
 
-function updateDecoder() {
+function updateDecoder(mono = settings.store.forceMono) {
     if (Connection?.conn) {
         Connection.conn.setTransportOptions({
-            audioDecoders: [getAudioDecoder()]
+            audioDecoders: [getAudioDecoder(mono)]
         });
     }
 }
 
 // Icon component using the SVG you provided
 function MonoIcon({ className, active }: { className?: string; active?: boolean; }) {
+    const maskId = `forcemono-line-${React.useId().replace(/:/g, "")}`;
     const lineLength = 30;
     const lineStyle: React.CSSProperties = {
         strokeDasharray: lineLength,
@@ -58,7 +60,7 @@ function MonoIcon({ className, active }: { className?: string; active?: boolean;
 
     return (
         <svg className={className} width="20" height="20" viewBox="0 0 256 256">
-            <mask id="foremonoLine">
+            <mask id={maskId}>
                 <rect width="100%" height="100%" fill="#ffffff" />
                 <line
                     className="blackLine"
@@ -76,7 +78,7 @@ function MonoIcon({ className, active }: { className?: string; active?: boolean;
             <path
                 fill={!active ? "var(--status-danger)" : "currentColor"}
                 fillRule="evenodd"
-                mask="url(#foremonoLine)"
+                mask={`url(#${maskId})`}
                 d="M128.802 95.03c-9.229-9.369-22.39-15.228-37-15.228-27.92 0-50.555 21.402-50.555 47.803 0 26.4 22.634 47.802 50.555 47.802 14.711 0 27.954-5.94 37.193-15.423-12.232-16.88-14.177-19.888-14.177-32.38 0-12.016 5.924-18.458 14.19-31.142 6.753 13.293 13.629 19.445 13.629 31.538 0 12.802-6.03 20.525-13.402 32.614 9.206 9.115 22.185 14.793 36.567 14.793 27.922 0 50.556-21.401 50.556-47.802 0-26.4-22.634-47.803-50.556-47.803-14.608 0-27.77 5.86-37 15.228zM128 75.374C138.501 68.202 151.252 64 165 64c35.899 0 65 28.654 65 64 0 35.346-29.101 64-65 64-13.748 0-26.499-4.202-37-11.374C117.499 187.798 104.748 192 91 192c-35.899 0-65-28.654-65-64 0-35.346 29.101-64 65-64 13.748 0 26.499 4.202 37 11.374z"
             />
 
@@ -128,6 +130,7 @@ export default definePlugin({
     tags: ["Voice", "legacy"],
     legacy: true,
     authors: [{ name: "deracul", id: 1454268753629024529n }],
+    dependencies: ["UserAreaAPI"],
     settings,
 
     // Renders the button in the bottom left panel
@@ -137,7 +140,9 @@ export default definePlugin({
     },
 
     start() {
+        active = true;
         waitForStore("MediaEngineStore", store => {
+            if (!active) return;
             MediaEngineStore = store;
             const mediaEngine = MediaEngineStore.getMediaEngine();
             if (!mediaEngine) return;
@@ -146,6 +151,7 @@ export default definePlugin({
             if (!mediaEngineEmitter) return;
 
             connectionHandler = (connection: any) => {
+                if (!active) return;
                 if (connection.context === "default") {
                     Connection = connection;
 
@@ -160,8 +166,10 @@ export default definePlugin({
 
                     // Injection hook to keep mono active during channel swaps
                     connection.conn.setTransportOptions = function (options: Record<string, any>) {
-                        if (options.audioDecoders) {
-                            options.audioDecoders[0] = getAudioDecoder();
+                        if (Array.isArray(options?.audioDecoders)) {
+                            const audioDecoders = [...options.audioDecoders];
+                            audioDecoders[0] = getAudioDecoder();
+                            options = { ...options, audioDecoders };
                         }
                         return originalSetOptions.apply(this, [options]);
                     };
@@ -175,9 +183,7 @@ export default definePlugin({
     },
 
     stop() {
-        // Revert to stereo when plugin is stopped
-        settings.store.forceMono = false;
-        updateDecoder();
+        active = false;
 
         if (mediaEngineEmitter && connectionHandler) {
             mediaEngineEmitter.removeListener("connection", connectionHandler);
@@ -194,6 +200,9 @@ export default definePlugin({
             } catch { }
         }
         patchedConns.clear();
+
+        // Revert transport to stereo without overwriting user's persisted setting
+        updateDecoder(false);
         Connection = undefined;
     }
 });

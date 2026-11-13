@@ -4,19 +4,18 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import * as DataStore from "@api/DataStore";
 import { addHeaderBarButton, HeaderBarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
-import { ModalCloseButton,ModalContent, ModalHeader, ModalRoot, openModal } from "@utils/modal";
+import { ModalCloseButton, ModalContent, ModalHeader, ModalRoot, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
-import { ContextMenuApi, Forms, Menu, React, Select, showToast, Toasts, useCallback, useEffect, useMemo, useState } from "@webpack/common";
+import { ContextMenuApi, Forms, Menu, NavigationRouter, React, Select, showToast, Toasts, useCallback, useEffect, useMemo, useState } from "@webpack/common";
 
 import { t, useTranslation } from "../autoTranslateNightcord";
+import managedStyle from "./styles.css?managed";
 
 const Dispatcher = findByPropsLazy("dispatch", "subscribe", "unsubscribe");
 const UserStore = findStoreLazy("UserStore");
@@ -24,13 +23,13 @@ const ChannelStore = findStoreLazy("ChannelStore");
 const GuildStore = findStoreLazy("GuildStore");
 const MessageStore = findStoreLazy("MessageStore");
 const SelectedChannelStore = findStoreLazy("SelectedChannelStore");
+const VoiceStateActionCreators = findByPropsLazy("selectVoiceChannel");
+const UserProfileModal = findByPropsLazy("openUserProfileModal");
 
-// Alternative navigation strategy via Dispatcher
+// Alternative navigation strategy via NavigationRouter / Dispatcher
 const navigateTo = (path: string) => {
     try {
-        const Router = findByPropsLazy("transitionTo") || findByPropsLazy("push");
-        if (Router?.transitionTo) return Router.transitionTo(path);
-        if (Router?.push) return Router.push(path);
+        if (NavigationRouter?.transitionTo) return NavigationRouter.transitionTo(path);
 
         // Last resort via the dispatcher
         Dispatcher.dispatch({
@@ -42,15 +41,12 @@ const navigateTo = (path: string) => {
     }
 };
 
-const VoiceStateActionCreators = findByPropsLazy("selectVoiceChannel") || findByPropsLazy("connectToVoiceChannel");
-const ClipboardModule = findByPropsLazy("copy", "copyLink");
-
 type LogType =
     | "message_delete" | "message_edit"
     | "voice_join" | "voice_leave" | "voice_move"
     | "voice_mute" | "voice_deaf" | "voice_stream" | "voice_mute_mod"
     | "friend_add" | "friend_remove" | "friend_request" | "friend_request_cancel"
-    | "block" | "guild_member_add" | "guild_member_remove" | "guild_ban"
+    | "block" | "guild_member_add" | "guild_member_remove" | "guild_ban" | "guild_unban"
     | "guild_timeout" | "guild_kick" | "user_disconnect" | "ping";
 
 interface LogEntry {
@@ -98,6 +94,10 @@ const settings = definePluginSettings({
 // Track the user's current voice channel ID for "My Voice" filter
 let myVoiceChannelId: string | null = null;
 let logCount = 0;
+let startGeneration = 0;
+let isRunning = false;
+const pendingIdleIds = new Set<number>();
+const pendingTimeoutIds = new Set<ReturnType<typeof setTimeout>>();
 
 const NOTIF_TYPES = new Set(["ping", "friend_add", "friend_remove", "friend_request", "friend_request_cancel", "block"]);
 const unreadLogEntries = new Set<LogEntry>();
@@ -117,8 +117,9 @@ function pruneLogs() {
     }
 }
 
-async function loadPersistLogs() {
+async function loadPersistLogs(expectedGeneration: number) {
     const savedLogs = await DataStore.get<LogEntry[]>(STORE_KEY).catch(() => undefined);
+    if (expectedGeneration !== startGeneration || !isRunning) return;
     let persistedLogs = savedLogs;
 
     if (!Array.isArray(persistedLogs)) {
@@ -281,6 +282,7 @@ const CFG: Record<LogType, { label: string; color: string; }> = {
     guild_member_add: { label: t("Joined"), color: "#3ba55c" },
     guild_member_remove: { label: t("Left"), color: "#ed4245" },
     guild_ban: { label: t("Banned"), color: "#ed4245" },
+    guild_unban: { label: t("Unbanned"), color: "#3ba55c" },
     guild_timeout: { label: t("Timeout"), color: "#faa61a" },
     guild_kick: { label: t("Kick"), color: "#ed4245" },
     user_disconnect: { label: t("Disconnected"), color: "#747f8d" },
@@ -288,7 +290,7 @@ const CFG: Record<LogType, { label: string; color: string; }> = {
 };
 
 const FRIENDS_SET = new Set(["friend_add", "friend_remove", "friend_request", "friend_request_cancel", "block"]);
-const GUILD_SET = new Set(["guild_member_add", "guild_member_remove", "guild_ban", "guild_timeout", "guild_kick", "user_disconnect"]);
+const GUILD_SET = new Set(["guild_member_add", "guild_member_remove", "guild_ban", "guild_unban", "guild_timeout", "guild_kick", "user_disconnect"]);
 
 const avatarUrl = (userId: string, av?: string | null) =>
     av ? `https://cdn.discordapp.com/avatars/${userId}/${av}.webp?size=32`
@@ -363,7 +365,6 @@ function LogRow({ e }: { e: LogEntry; }) {
                             id="open-profile"
                             label={t("Open Profile")}
                             action={() => {
-                                const UserProfileModal = findByPropsLazy("openUserProfileModal") || findByPropsLazy("fetchProfile");
                                 if (UserProfileModal?.openUserProfileModal) {
                                     UserProfileModal.openUserProfileModal({ userId: e.authorId });
                                 } else {
@@ -660,13 +661,30 @@ function LogsModal({ rootProps }: { rootProps: any; }) {
     );
 }
 
-function LogsIconWithBadge({ width = 20, height = 20, count = 0 }) {
+function LogsIconWithBadge({ width = 20, height = 20, count = 0 }: { width?: number; height?: number; count?: number; }) {
     return (
         <div style={{ position: "relative", display: "flex" }}>
             <svg width={width} height={height} viewBox="0 0 24 24" fill="currentColor">
                 <path fillRule="evenodd" d="M18.5 23c.88 0 1.7-.25 2.4-.69l1.4 1.4a1 1 0 0 0 1.4-1.42l-1.39-1.4A4.5 4.5 0 1 0 18.5 23Zm0-2a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" clipRule="evenodd" />
                 <path d="M3 3a1 1 0 0 0 0 2h18a1 1 0 1 0 0-2H3ZM2 8a1 1 0 0 1 1-1h18a1 1 0 1 1 0 2H3a1 1 0 0 1-1-1ZM3 11a1 1 0 1 0 0 2h11a1 1 0 1 0 0-2H3ZM2 16a1 1 0 0 1 1-1h8a1 1 0 1 1 0 2H3a1 1 0 0 1-1-1ZM3 19a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2H3Z" />
             </svg>
+            {count > 0 && (
+                <span style={{
+                    position: "absolute",
+                    top: -4,
+                    right: -6,
+                    background: "#ed4245",
+                    color: "#fff",
+                    fontSize: "9px",
+                    fontWeight: 700,
+                    padding: "1px 4px",
+                    borderRadius: "8px",
+                    lineHeight: 1,
+                    pointerEvents: "none"
+                }}>
+                    {count > 99 ? "99+" : count}
+                </span>
+            )}
         </div>
     );
 }
@@ -738,18 +756,24 @@ function subscribeToEvents() {
 
         // requestIdleCallback is ideal for background scanning without lag
         if (typeof requestIdleCallback !== "undefined") {
-            requestIdleCallback(() => {
+            const idleId = requestIdleCallback(() => {
+                pendingIdleIds.delete(idleId);
+                if (!isRunning) return;
                 isLoadingMessages = true;
                 try { for (const m of msgs) cacheMsg(m); } finally { isLoadingMessages = false; }
                 // Deferred purge if the cache exceeds the limit
                 if (msgCache.size >= MSG_CACHE_MAX) purgeMsgCache();
             }, { timeout: 3000 });
+            pendingIdleIds.add(idleId);
         } else {
-            setTimeout(() => {
+            const timeoutId = setTimeout(() => {
+                pendingTimeoutIds.delete(timeoutId);
+                if (!isRunning) return;
                 isLoadingMessages = true;
                 try { for (const m of msgs) cacheMsg(m); } finally { isLoadingMessages = false; }
                 if (msgCache.size >= MSG_CACHE_MAX) purgeMsgCache();
             }, 100);
+            pendingTimeoutIds.add(timeoutId);
         }
     });
     sub("MESSAGE_UPDATE", d => {
@@ -846,7 +870,7 @@ function subscribeToEvents() {
         pushLog({ type: "guild_member_remove", content: t("Left/Kick"), ...b, guildId: d.guildId, guildName: g?.name });
     });
     sub("GUILD_BAN_ADD", d => { const b = uInfo(d.user?.id); const g = getGuild(d.guildId); pushLog({ type: "guild_ban", content: t("Banned"), ...b, guildId: d.guildId, guildName: g?.name }); });
-    sub("GUILD_BAN_REMOVE", d => { const b = uInfo(d.user?.id); const g = getGuild(d.guildId); pushLog({ type: "friend_remove", content: t("Unbanned"), ...b, guildId: d.guildId, guildName: g?.name }); });
+    sub("GUILD_BAN_REMOVE", d => { const b = uInfo(d.user?.id); const g = getGuild(d.guildId); pushLog({ type: "guild_unban", content: t("Unbanned"), ...b, guildId: d.guildId, guildName: g?.name }); });
 
     sub("GUILD_MEMBER_UPDATE", d => {
         if (!d.guildId || !d.user?.id) return;
@@ -880,19 +904,31 @@ export default definePlugin({
     authors: [{ name: "Nightcord", id: 0n }, TestcordDevs.x2b],
     dependencies: ["HeaderBarAPI"],
     settings,
+    managedStyle,
     async start() {
+        const gen = ++startGeneration;
+        isRunning = true;
         // Initialize current voice channel on start
         try {
             const vcId = (SelectedChannelStore as any)?.getVoiceChannelId?.();
             if (vcId) myVoiceChannelId = vcId;
         } catch { }
-        await loadPersistLogs();
+        await loadPersistLogs(gen);
+        if (gen !== startGeneration || !isRunning) return;
         addHeaderBarButton("nightcord-event-logs", () => <LogsButton />, 7);
         subscribeToEvents();
     },
     stop() {
+        startGeneration++;
+        isRunning = false;
         removeHeaderBarButton("nightcord-event-logs");
         unsubs.forEach(fn => fn()); unsubs = [];
+        if (typeof cancelIdleCallback !== "undefined") {
+            for (const idleId of pendingIdleIds) cancelIdleCallback(idleId);
+        }
+        pendingIdleIds.clear();
+        for (const timeoutId of pendingTimeoutIds) clearTimeout(timeoutId);
+        pendingTimeoutIds.clear();
         if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
         if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; }
         savePersistLogs();

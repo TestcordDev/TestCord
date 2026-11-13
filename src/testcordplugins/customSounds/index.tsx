@@ -15,20 +15,23 @@ import { useForceUpdater } from "@utils/react";
 import definePlugin, { makeRange, OptionType, StartAt } from "@utils/types";
 import { React, Select, showToast, Slider } from "@webpack/common";
 
-import { AudioPlayer, dataUriCache, deleteAudio, ensureDataURICached, ExportedAudioFile, getAllAudio, getAudioMeta, importAudio, playAudio as playSound, PreviewHandle, saveAudio } from "./audio";
+import { AudioPlayer, dataUriCache, deleteAudio, ensureDataURICached, ensureManyDataURIsCached, ExportedAudioFile, getAllAudio, getAudioMeta, importAudio, playAudio as playSound, PreviewHandle, saveAudio } from "./audio";
 import { makeEmptyOverride, SoundOverride, SoundType, soundTypes } from "./types";
 
 const cap = (s: string) => s.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
 const audioType = (a: string) => a.startsWith("data:") || a.startsWith("http") || a.startsWith("blob:") ? "url" : "discord";
 const seasonalUrls: Record<string, string> = Object.fromEntries(soundTypes.flatMap(t => t.seasonal ? Object.entries(t.seasonal) : []));
 let audioCtx: AudioContext | null = null;
+let warmIdleTimer: number | ReturnType<typeof setTimeout> | null = null;
+let usingIdleCallback = false;
 
 // Per-element Web Audio gain for volume >100%; tracked so the graph is reused (createMediaElementSource throws if called twice), updated on volume change, and disconnected on teardown.
-const boostNodes = new WeakMap<HTMLAudioElement, { source: MediaElementAudioSourceNode; gain: GainNode; }>();
+let boostNodes = new WeakMap<HTMLAudioElement, { source: MediaElementAudioSourceNode; gain: GainNode; }>();
 
 function setBoost(audio: HTMLAudioElement, volume: number) {
     const factor = Math.max(1, volume);
     if (factor <= 1.001 && !boostNodes.has(audio)) return;
+    if (audioCtx?.state === "closed") audioCtx = null;
     try { audioCtx ??= new AudioContext(); } catch { return; }
     if (audioCtx.state === "suspended") audioCtx.resume().catch(() => { });
     let nodes = boostNodes.get(audio);
@@ -294,7 +297,16 @@ export default definePlugin({
             cur.volume = o.volume;
             if (o.selectedSound === "custom") {
                 const u = o.selectedFileId && dataUriCache.get(o.selectedFileId);
-                if (u) cur.audio = u;
+                if (u) {
+                    cur.audio = u;
+                } else if (o.selectedFileId) {
+                    const fileId = o.selectedFileId;
+                    void ensureDataURICached(fileId).then(loaded => {
+                        if (loaded && player.preprocessDataCurrent?.audio !== loaded) {
+                            player.processAudio();
+                        }
+                    });
+                }
             } else if (o.selectedSound !== "default") {
                 const sm = soundTypes.find(t => t.id === cur.audio)?.seasonal;
                 const k = sm && Object.keys(sm).find(k => k.startsWith(`${o.selectedSound}_`));
@@ -325,14 +337,42 @@ export default definePlugin({
     applyBoost(player: AudioPlayer, audio: HTMLAudioElement) { setBoost(audio, player.preprocessDataCurrent?.volume ?? 1); },
     cleanupBoost(audio: HTMLAudioElement) { clearBoost(audio); },
 
-    async start() {
+    start() {
+        const neededIds = new Set<string>();
         for (const t of soundTypes) {
             const o = getOverride(t.id);
             if (o?.enabled && o.selectedSound === "custom" && o.selectedFileId) {
-                try { await ensureDataURICached(o.selectedFileId); } catch (e) { console.error("[CustomSounds]", e); }
+                neededIds.add(o.selectedFileId);
             }
+        }
+        if (neededIds.size === 0) return;
+        const warm = () => {
+            warmIdleTimer = null;
+            void ensureManyDataURIsCached(neededIds);
+        };
+        if (typeof window.requestIdleCallback === "function") {
+            usingIdleCallback = true;
+            warmIdleTimer = window.requestIdleCallback(warm, { timeout: 3000 });
+        } else {
+            usingIdleCallback = false;
+            warmIdleTimer = setTimeout(warm, 1500);
         }
     },
 
-    stop() { dataUriCache.clear(); }
+    stop() {
+        if (warmIdleTimer !== null) {
+            if (usingIdleCallback && typeof window.cancelIdleCallback === "function") {
+                window.cancelIdleCallback(warmIdleTimer as number);
+            } else {
+                clearTimeout(warmIdleTimer as ReturnType<typeof setTimeout>);
+            }
+            warmIdleTimer = null;
+        }
+        dataUriCache.clear();
+        boostNodes = new WeakMap();
+        if (audioCtx) {
+            audioCtx.close().catch(() => { });
+            audioCtx = null;
+        }
+    }
 });

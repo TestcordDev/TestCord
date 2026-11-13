@@ -8,10 +8,18 @@ import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
+import type { User } from "@vencord/discord-types";
 import { ChannelStore, MessageStore, NavigationRouter, UserStore } from "@webpack/common";
 
-let reactions = {};
-let timeoutId: NodeJS.Timeout | null = null;
+interface ReactionEntry {
+    users: User[];
+    channelId: string;
+    guildId?: string | null;
+    messageId: string;
+}
+
+const reactions = new Map<string, ReactionEntry>();
+let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
 const settings = definePluginSettings({
     delay: {
@@ -37,34 +45,47 @@ export default definePlugin({
 
     flux: {
         MESSAGE_REACTION_ADD({ optimistic, type, guildId, messageId, channelId, userId, emoji }) {
-            if (type !== "MESSAGE_REACTION_ADD" && !optimistic) return;
-            const message = MessageStore.getMessage(channelId, messageId);
-            if (!message) return;
+            if (optimistic || type !== "MESSAGE_REACTION_ADD") return;
+            if (!emoji?.name) return;
 
-            // we don't want to get notified for reactions on polls
-            // if (message?.poll) return;
-            // idk how to check for a poll so ¯\_(ツ)_/¯
+            const message = MessageStore.getMessage(channelId, messageId);
+            if (!message?.author?.id) return;
 
             const currentUser = UserStore.getCurrentUser();
-
             if (!currentUser) return;
 
             if (message.author.id !== currentUser.id) return;
             if (settings.store.ignoreSelf && userId === currentUser.id) return;
 
-            const name = emoji.name.toLowerCase();
             const reactedUser = UserStore.getUser(userId);
+            if (!reactedUser) return;
 
-            reactions[name] = (reactions[name] || []).concat(reactedUser);
+            const name = emoji.name.toLowerCase();
+            const existing = reactions.get(name);
+            if (existing) {
+                existing.users.push(reactedUser);
+                existing.channelId = channelId;
+                existing.guildId = guildId;
+                existing.messageId = messageId;
+            } else {
+                reactions.set(name, {
+                    users: [reactedUser],
+                    channelId,
+                    guildId,
+                    messageId
+                });
+            }
 
             if (timeoutId) {
                 clearTimeout(timeoutId);
             }
 
             timeoutId = setTimeout(() => {
-                const reactionEntries = Object.entries(reactions);
-                reactionEntries.forEach(([emojiName, users]) => {
-                    if (Array.isArray(users)) {
+                try {
+                    for (const [emojiName, entry] of reactions.entries()) {
+                        const { users } = entry;
+                        if (!users.length) continue;
+
                         const notificationBody = users.length > 1
                             ? `You received ${users.length} reactions of ${emojiName}`
                             : `${users[0].username} reacted with ${emojiName} to your message`;
@@ -72,17 +93,17 @@ export default definePlugin({
                         showNotification({
                             title: "Reaction Logger",
                             body: notificationBody,
-                            icon: users[0].getAvatarURL(),
+                            icon: users[0].getAvatarURL?.(),
                             onClick: () => {
-                                if (!ChannelStore.hasChannel(channelId)) return;
-                                NavigationRouter.transitionTo(`/channels/${guildId ?? "@me"}/${channelId}`);
+                                if (!ChannelStore.hasChannel(entry.channelId)) return;
+                                NavigationRouter.transitionTo(`/channels/${entry.guildId ?? "@me"}/${entry.channelId}/${entry.messageId}`);
                             }
                         });
                     }
-                });
-
-                reactions = {};
-                timeoutId = null;
+                } finally {
+                    reactions.clear();
+                    timeoutId = null;
+                }
             }, settings.store.delay * 1000);
         },
     },
@@ -92,6 +113,6 @@ export default definePlugin({
             clearTimeout(timeoutId);
             timeoutId = null;
         }
-        reactions = {};
+        reactions.clear();
     }
 });

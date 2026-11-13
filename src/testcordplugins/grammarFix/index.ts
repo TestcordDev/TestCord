@@ -11,39 +11,40 @@ import {
 } from "@api/MessageEvents";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
+
+const logger = new Logger("GrammarFix");
+
+const WORD_TOKEN_RE = /\b[A-Za-z0-9]+(?:'[A-Za-z0-9]+)*\b/g;
 
 const settings = definePluginSettings({
     autoCapitalization: {
         type: OptionType.BOOLEAN,
         description: "Auto Capitalization to the first letter",
+        default: true,
     },
     autoPunctuation: {
         type: OptionType.BOOLEAN,
         description: "Auto Punctuation at the end of a sentence",
+        default: true,
     },
     autoWordReplacement: {
         type: OptionType.BOOLEAN,
-        description: "Auto Capitalizes the first letter",
+        description: "Auto replaces common misspelled words",
+        default: true,
     },
 });
 
-const getPresend = dictionary => {
+const getPresend = (dictionary: Record<string, string>) => {
     const presendObject: MessageSendListener = (_, msg) => {
         msg.content = msg.content.trim();
         if (!msg.content.includes("```") && /\w/.test(msg.content.charAt(0))) {
-            if (settings.store.autoWordReplacement) {
-                const re = new RegExp(
-                    `(^|(?<=[^A-Z0-9]+))(${Object.keys(dictionary)
-                        .map(k => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-                        .join("|")})((?=[^A-Z0-9]+)|$)`,
-                    "gi",
-                );
-                if (re !== null) {
-                    msg.content = msg.content.replace(re, match => {
-                        return dictionary[match.toLowerCase()] || match;
-                    });
-                }
+            if (settings.store.autoWordReplacement && dictionary && typeof dictionary === "object") {
+                msg.content = msg.content.replace(WORD_TOKEN_RE, match => {
+                    const lower = match.toLowerCase();
+                    return Object.hasOwn(dictionary, lower) ? dictionary[lower] : match;
+                });
             }
 
             if (settings.store.autoPunctuation) {
@@ -99,13 +100,19 @@ export default definePlugin({
                 "https://raw.githubusercontent.com/wont-stream/dictionary/6b9d2f06a1d89103fb7249f41de4db6811e3d374/index.min.json",
                 { signal: abortController.signal }
             );
+            if (!response.ok) {
+                logger.warn(`Failed to fetch dictionary: HTTP ${response.status}`);
+                return;
+            }
             const dictionary = await response.json();
             if (abortController.signal.aborted || generation !== this._generation) return;
 
             this._presendListener = getPresend(dictionary);
             addMessagePreSendListener(this._presendListener);
         } catch (e) {
-            if (!abortController.signal.aborted) throw e;
+            if (!abortController.signal.aborted) {
+                logger.error("Failed to load grammar dictionary:", e);
+            }
         }
     },
     stop() {

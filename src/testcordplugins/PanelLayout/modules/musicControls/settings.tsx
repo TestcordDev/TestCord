@@ -368,5 +368,6 @@ export const settings = defineModuleSettings("MusicControls", {
         type: OptionType.STRING,
         description: "Custom path to strawberry executable (optional)",
         default: "",
+        hidden: true,
     }
 });

@@ -303,11 +303,16 @@ async function authorize(entries: StationEntry[]): Promise<void> {
 }
 
 export async function refreshStations(): Promise<void> {
+    if (!state.stationToken.trim()) {
+        stopStations();
+        return;
+    }
     if (refreshing) return;
     refreshing = true;
 
     try {
         const discovered = await discoverStations();
+        if (!state.stationToken.trim()) return;
         log(`mDNS found ${discovered.length} speaker(s)`);
 
         const entries: StationEntry[] = [];
@@ -329,6 +334,7 @@ export async function refreshStations(): Promise<void> {
         }
 
         await authorize(entries);
+        if (!state.stationToken.trim()) return;
 
         state.stations = entries;
         syncSessions();
@@ -341,8 +347,14 @@ export async function refreshStations(): Promise<void> {
 }
 
 export function startStations(token: string): Promise<void> {
-    const changed = token !== state.stationToken;
-    state.stationToken = token;
+    const trimmed = token.trim();
+    if (!trimmed) {
+        stopStations();
+        return Promise.resolve();
+    }
+
+    const changed = trimmed !== state.stationToken;
+    state.stationToken = trimmed;
 
     if (changed) {
         for (const [deviceId, session] of sessions) {

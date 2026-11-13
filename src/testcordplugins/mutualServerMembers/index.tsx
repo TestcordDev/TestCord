@@ -6,7 +6,7 @@
 
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { TestcordDevs } from "@utils/constants";
-import { ModalContent, ModalFooter, ModalHeader, ModalRoot, openModal } from "@utils/modal";
+import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import {
     GuildMemberStore,
@@ -171,7 +171,7 @@ function MutualMembersModal({ guildAId, guildBId, modalProps }: { guildAId: stri
     return (
         <ModalRoot {...modalProps} size="small">
             <ModalHeader>
-                <div style={styles.header}>
+                <div style={{ ...styles.header, flex: 1 }}>
                     <span style={styles.title}>
                         Mutual Members
                         <span style={styles.countBadge}>{filtered.length}</span>
@@ -180,6 +180,7 @@ function MutualMembersModal({ guildAId, guildBId, modalProps }: { guildAId: stri
                         {guildA?.name ?? guildAId} ∩ {guildB?.name ?? guildBId}
                     </span>
                 </div>
+                <ModalCloseButton onClick={modalProps.onClose} />
             </ModalHeader>
             <ModalContent>
                 <div style={styles.controls}>
@@ -230,6 +231,93 @@ function MutualMembersModal({ guildAId, guildBId, modalProps }: { guildAId: stri
 
 // ─── Guild Picker Modal ───────────────────────────────────────────────────────
 
+const GUILD_PICKER_STYLES: Record<string, React.CSSProperties> = {
+    root: { padding: "0 16px 16px" },
+    title: { fontSize: 18, fontWeight: 700, color: "#fff", padding: "16px 16px 8px", flex: 1 },
+    row: { display: "flex", gap: 10, marginBottom: 10 },
+    label: { fontSize: 12, color: "#aaa", marginBottom: 4, display: "block" },
+    toggle: {
+        background: "var(--background-secondary)",
+        border: "1px solid var(--background-modifier-accent)",
+        borderRadius: 4, padding: "6px 10px",
+        color: "#aaa", fontSize: 12, cursor: "pointer", marginBottom: 10,
+    },
+    btn: {
+        width: "100%", padding: "10px 0",
+        background: "var(--brand-experiment)", color: "#fff",
+        border: "none", borderRadius: 4, fontSize: 14, fontWeight: 600, cursor: "pointer",
+        marginTop: 4,
+    },
+    input: {
+        width: "100%", background: "var(--background-secondary)",
+        border: "1px solid var(--background-modifier-accent)",
+        borderRadius: 4, padding: "6px 10px", color: "#fff", fontSize: 14,
+        boxSizing: "border-box" as const,
+    },
+    dropBtn: {
+        width: "100%", background: "var(--background-secondary)",
+        border: "1px solid var(--background-modifier-accent)",
+        borderRadius: 4, padding: "6px 10px", color: "#fff",
+        fontSize: 14, cursor: "pointer", textAlign: "left" as const,
+        display: "flex", justifyContent: "space-between", alignItems: "center",
+    },
+    dropList: {
+        background: "var(--background-secondary)",
+        border: "1px solid var(--background-modifier-accent)",
+        borderRadius: 4, maxHeight: 150, overflowY: "auto" as const,
+        width: "100%", marginTop: 2, marginBottom: 4,
+    },
+    dropItem: {
+        padding: "7px 10px", color: "#fff", cursor: "pointer", fontSize: 14,
+    },
+};
+
+interface CustomDropdownProps {
+    value: string;
+    onChange: (v: string) => void;
+    which: "A" | "B";
+    openDropdown: "A" | "B" | null;
+    setOpenDropdown: (v: "A" | "B" | null) => void;
+    allGuilds: any[];
+    filteredGuilds: any[];
+}
+
+function CustomDropdown({
+    value,
+    onChange,
+    which,
+    openDropdown,
+    setOpenDropdown,
+    allGuilds,
+    filteredGuilds,
+}: CustomDropdownProps) {
+    const isOpen = openDropdown === which;
+    const selected = allGuilds.find(g => g.id === value);
+    return (
+        <div>
+            <button style={GUILD_PICKER_STYLES.dropBtn} onClick={() => setOpenDropdown(isOpen ? null : which)}>
+                <span>{selected ? selected.name : "— pick server —"}</span>
+                <span>{isOpen ? "▲" : "▼"}</span>
+            </button>
+            {isOpen && (
+                <div style={GUILD_PICKER_STYLES.dropList}>
+                    {filteredGuilds.map((g: any) => (
+                        <div
+                            key={g.id}
+                            style={GUILD_PICKER_STYLES.dropItem}
+                            onMouseEnter={e => (e.currentTarget.style.background = "var(--background-modifier-hover)")}
+                            onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
+                            onClick={() => { onChange(g.id); setOpenDropdown(null); }}
+                        >
+                            {g.name}
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
 function GuildPickerModal({ fixedGuildId, modalProps }: { fixedGuildId?: string; modalProps: any; }) {
     const allGuilds = Object.values(GuildStore.getGuilds()) as any[];
 
@@ -245,74 +333,7 @@ function GuildPickerModal({ fixedGuildId, modalProps }: { fixedGuildId?: string;
         g.name.toLowerCase().includes(search.toLowerCase())
     );
 
-    const s: Record<string, React.CSSProperties> = {
-        root: { padding: "0 16px 16px" },
-        title: { fontSize: 18, fontWeight: 700, color: "#fff", padding: "16px 16px 8px" },
-        row: { display: "flex", gap: 10, marginBottom: 10 },
-        label: { fontSize: 12, color: "#aaa", marginBottom: 4, display: "block" },
-        toggle: {
-            background: "var(--background-secondary)",
-            border: "1px solid var(--background-modifier-accent)",
-            borderRadius: 4, padding: "6px 10px",
-            color: "#aaa", fontSize: 12, cursor: "pointer", marginBottom: 10,
-        },
-        btn: {
-            width: "100%", padding: "10px 0",
-            background: "var(--brand-experiment)", color: "#fff",
-            border: "none", borderRadius: 4, fontSize: 14, fontWeight: 600, cursor: "pointer",
-            marginTop: 4,
-        },
-        input: {
-            width: "100%", background: "var(--background-secondary)",
-            border: "1px solid var(--background-modifier-accent)",
-            borderRadius: 4, padding: "6px 10px", color: "#fff", fontSize: 14,
-            boxSizing: "border-box" as const,
-        },
-        dropBtn: {
-            width: "100%", background: "var(--background-secondary)",
-            border: "1px solid var(--background-modifier-accent)",
-            borderRadius: 4, padding: "6px 10px", color: "#fff",
-            fontSize: 14, cursor: "pointer", textAlign: "left" as const,
-            display: "flex", justifyContent: "space-between", alignItems: "center",
-        },
-        dropList: {
-            background: "var(--background-secondary)",
-            border: "1px solid var(--background-modifier-accent)",
-            borderRadius: 4, maxHeight: 150, overflowY: "auto" as const,
-            width: "100%", marginTop: 2, marginBottom: 4,
-        },
-        dropItem: {
-            padding: "7px 10px", color: "#fff", cursor: "pointer", fontSize: 14,
-        },
-    };
-
-    function CustomDropdown({ value, onChange, which }: { value: string; onChange: (v: string) => void; which: "A" | "B"; }) {
-        const isOpen = openDropdown === which;
-        const selected = allGuilds.find(g => g.id === value);
-        return (
-            <div>
-                <button style={s.dropBtn} onClick={() => setOpenDropdown(isOpen ? null : which)}>
-                    <span>{selected ? selected.name : "— pick server —"}</span>
-                    <span>{isOpen ? "▲" : "▼"}</span>
-                </button>
-                {isOpen && (
-                    <div style={s.dropList}>
-                        {filteredGuilds.map((g: any) => (
-                            <div
-                                key={g.id}
-                                style={s.dropItem}
-                                onMouseEnter={e => (e.currentTarget.style.background = "var(--background-modifier-hover)")}
-                                onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
-                                onClick={() => { onChange(g.id); setOpenDropdown(null); }}
-                            >
-                                {g.name}
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </div>
-        );
-    }
+    const s = GUILD_PICKER_STYLES;
 
     function compare() {
         const idA = useManual ? manualIdA.trim() : guildA;
@@ -326,6 +347,7 @@ function GuildPickerModal({ fixedGuildId, modalProps }: { fixedGuildId?: string;
         <ModalRoot {...modalProps} size="small">
             <ModalHeader>
                 <span style={s.title}>Compare Servers</span>
+                <ModalCloseButton onClick={modalProps.onClose} />
             </ModalHeader>
             <ModalContent>
                 <div style={s.root}>
@@ -353,11 +375,27 @@ function GuildPickerModal({ fixedGuildId, modalProps }: { fixedGuildId?: string;
                             <div style={s.row}>
                                 <div style={{ flex: 1 }}>
                                     <label style={s.label}>Server A</label>
-                                    <CustomDropdown value={guildA} onChange={setGuildA} which="A" />
+                                    <CustomDropdown
+                                        value={guildA}
+                                        onChange={setGuildA}
+                                        which="A"
+                                        openDropdown={openDropdown}
+                                        setOpenDropdown={setOpenDropdown}
+                                        allGuilds={allGuilds}
+                                        filteredGuilds={filteredGuilds}
+                                    />
                                 </div>
                                 <div style={{ flex: 1 }}>
                                     <label style={s.label}>Server B</label>
-                                    <CustomDropdown value={guildB} onChange={setGuildB} which="B" />
+                                    <CustomDropdown
+                                        value={guildB}
+                                        onChange={setGuildB}
+                                        which="B"
+                                        openDropdown={openDropdown}
+                                        setOpenDropdown={setOpenDropdown}
+                                        allGuilds={allGuilds}
+                                        filteredGuilds={filteredGuilds}
+                                    />
                                 </div>
                             </div>
                         </>
@@ -394,6 +432,7 @@ export default definePlugin({
     description: "Compare two servers you're in and see which members are in both. Right-click a server, use dropdowns, or enter IDs manually.",
     tags: ["Servers", "Utility"],
     authors: [TestcordDevs.nnenaza],
+    dependencies: ["ContextMenuAPI"],
 
     contextMenus: {
         "guild-context": ctxMenuPatch,

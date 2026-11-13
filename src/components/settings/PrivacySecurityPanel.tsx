@@ -1027,8 +1027,8 @@ export function PrivacySecurityPanel() {
         ));
     }
 
-    function selectedBlockModal() {
-        if (selectedBlock) {
+    function selectedBlockModal(block: BlockedLog | null = selectedBlock) {
+        if (block) {
             openModal(modalProps => (
                 <Modal
                     role="dialog"
@@ -1037,68 +1037,68 @@ export function PrivacySecurityPanel() {
                         <>
                             <div className="ps-block-modal-header">
                                 <div className="ps-block-modal-title-group">
-                                    <span className="ps-block-category-tag">{getCategoryLabel(selectedBlock.category)}</span>
-                                    <h3 className="ps-block-modal-title">{getEventTitle(selectedBlock)}</h3>
+                                    <span className="ps-block-category-tag">{getCategoryLabel(block.category)}</span>
+                                    <h3 className="ps-block-modal-title">{getEventTitle(block)}</h3>
                                 </div>
                             </div>
                         </>}
                     {...modalProps}
                 >
                     <div className="ps-block-modal-body">
-                        <p className="ps-block-modal-explain">{getCategoryExplanation(selectedBlock.category)}</p>
+                        <p className="ps-block-modal-explain">{getCategoryExplanation(block.category)}</p>
 
                         <div className="ps-block-detail-grid">
                             <div className="ps-block-detail-row">
                                 <span className="ps-block-detail-key">Action</span>
-                                <span className="ps-block-detail-val">{selectedBlock.action}</span>
+                                <span className="ps-block-detail-val">{block.action}</span>
                             </div>
                             <div className="ps-block-detail-row">
                                 <span className="ps-block-detail-key">Category</span>
-                                <span className="ps-block-detail-val">{selectedBlock.category}</span>
+                                <span className="ps-block-detail-val">{block.category}</span>
                             </div>
                             <div className="ps-block-detail-row">
                                 <span className="ps-block-detail-key">Caught by</span>
-                                <span className="ps-block-detail-val">{getShieldForCategory(selectedBlock.category)}</span>
+                                <span className="ps-block-detail-val">{getShieldForCategory(block.category)}</span>
                             </div>
                             <div className="ps-block-detail-row">
                                 <span className="ps-block-detail-key">Domain</span>
-                                <span className="ps-block-detail-val ps-mono">{selectedBlock.domain}</span>
+                                <span className="ps-block-detail-val ps-mono">{block.domain}</span>
                             </div>
                             <div className="ps-block-detail-row">
                                 <span className="ps-block-detail-key">Reputation</span>
                                 <span className="ps-block-detail-val">
-                                    <span className={`ps-rep-tag ps-rep-${repTagClass(selectedBlock.domain)}`}>{hostReputationLabel(selectedBlock.domain)}</span>
-                                    <span className="ps-rep-note">{hostReputationNote(selectedBlock.domain)}</span>
+                                    <span className={`ps-rep-tag ps-rep-${repTagClass(block.domain)}`}>{hostReputationLabel(block.domain)}</span>
+                                    <span className="ps-rep-note">{hostReputationNote(block.domain)}</span>
                                 </span>
                             </div>
                             <div className="ps-block-detail-row">
                                 <span className="ps-block-detail-key">Host rule</span>
                                 <span className="ps-block-detail-val">
-                                    {hostRules[selectedBlock.domain]
-                                        ? (hostRules[selectedBlock.domain] === "allow" ? "Allowed to receive your token" : "Always blocked")
+                                    {hostRules[block.domain]
+                                        ? (hostRules[block.domain] === "allow" ? "Allowed to receive your token" : "Always blocked")
                                         : "None (default handling)"}
                                 </span>
                             </div>
                             <div className="ps-block-detail-row">
                                 <span className="ps-block-detail-key">Outcome</span>
-                                <span className="ps-block-detail-val">{selectedBlock.outcome || "blocked"}</span>
+                                <span className="ps-block-detail-val">{block.outcome || "blocked"}</span>
                             </div>
                             <div className="ps-block-detail-row">
                                 <span className="ps-block-detail-key">When</span>
-                                <span className="ps-block-detail-val">{formatAbsoluteTime(selectedBlock.timestamp)} ({formatTimeAgo(selectedBlock.timestamp)})</span>
+                                <span className="ps-block-detail-val">{formatAbsoluteTime(block.timestamp)} ({formatTimeAgo(block.timestamp)})</span>
                             </div>
                             <div className="ps-block-detail-row">
                                 <span className="ps-block-detail-key">Event ID</span>
-                                <span className="ps-block-detail-val ps-mono">{selectedBlock.id}</span>
+                                <span className="ps-block-detail-val ps-mono">{block.id}</span>
                             </div>
                         </div>
 
                         {(() => {
-                            const parts = parseUrlParts(selectedBlock.url);
+                            const parts = parseUrlParts(block.url);
                             return (
                                 <>
                                     <h4 className="ps-block-detail-subhead">Request</h4>
-                                    <div className="ps-block-url-full ps-mono" title={selectedBlock.url}>{selectedBlock.url}</div>
+                                    <div className="ps-block-url-full ps-mono" title={block.url}>{block.url}</div>
                                     <div className="ps-block-detail-grid">
                                         <div className="ps-block-detail-row">
                                             <span className="ps-block-detail-key">Scheme</span>
@@ -1130,13 +1130,13 @@ export function PrivacySecurityPanel() {
 
                     <div className="ps-block-modal-footer">
                         <div className="ps-block-modal-actions">
-                            {classifyHost(selectedBlock.domain) !== "first-party" && (
-                                hostRules[selectedBlock.domain]
+                            {classifyHost(block.domain) !== "first-party" && (
+                                hostRules[block.domain]
                                     ? (
                                         <button
                                             type="button"
                                             className="ps-host-action-btn ps-host-action-clear"
-                                            onClick={() => clearHostRule(selectedBlock.domain)}
+                                            onClick={() => clearHostRule(block.domain)}
                                         >
                                             Clear host rule
                                         </button>
@@ -1146,14 +1146,14 @@ export function PrivacySecurityPanel() {
                                             <button
                                                 type="button"
                                                 className="ps-host-action-btn ps-host-action-allow"
-                                                onClick={() => setHostRule(selectedBlock.domain, "allow")}
+                                                onClick={() => setHostRule(block.domain, "allow")}
                                             >
                                                 Allow this host
                                             </button>
                                             <button
                                                 type="button"
                                                 className="ps-host-action-btn ps-host-action-block"
-                                                onClick={() => setHostRule(selectedBlock.domain, "block")}
+                                                onClick={() => setHostRule(block.domain, "block")}
                                             >
                                                 Always block this host
                                             </button>
@@ -1164,7 +1164,7 @@ export function PrivacySecurityPanel() {
                         <button
                             type="button"
                             className="ps-block-copy-btn"
-                            onClick={() => copyToClipboard(buildBlockReport(selectedBlock), "all")}
+                            onClick={() => copyToClipboard(buildBlockReport(block), "all")}
                         >
                             {copiedField === "all" ? "Copied" : "Copy details"}
                         </button>
@@ -1623,12 +1623,13 @@ export function PrivacySecurityPanel() {
                                                         tabIndex={0}
                                                         onClick={() => {
                                                             setSelectedBlock(log);
-                                                            selectedBlockModal();
+                                                            selectedBlockModal(log);
                                                         }}
                                                         onKeyDown={e => {
                                                             if (e.key === "Enter" || e.key === " ") {
                                                                 e.preventDefault();
                                                                 setSelectedBlock(log);
+                                                                selectedBlockModal(log);
                                                             }
                                                         }}
                                                     >

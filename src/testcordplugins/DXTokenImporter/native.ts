@@ -4,10 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { DATA_DIR } from "@main/utils/constants";
 import { execFileSync } from "child_process";
 import * as crypto from "crypto";
 import { app, dialog, type IpcMainInvokeEvent, safeStorage } from "electron";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 import { request } from "https";
 import { join } from "path";
 
@@ -245,7 +246,7 @@ let fallbackKey: Buffer | null = null;
 
 function getFallbackKey(): Buffer {
     if (fallbackKey) return fallbackKey;
-    const keyPath = join(app.getPath("userData"), "tokenimporter.key");
+    const keyPath = join(DATA_DIR, "tokenimporter.key");
     try {
         const existing = readFileSync(keyPath);
         if (existing.length === 32) {
@@ -253,7 +254,17 @@ function getFallbackKey(): Buffer {
             return fallbackKey;
         }
     } catch { /* no key file yet */ }
+    try {
+        const legacy = readFileSync(join(app.getPath("userData"), "tokenimporter.key"));
+        if (legacy.length === 32) {
+            mkdirSync(DATA_DIR, { recursive: true });
+            writeFileSync(keyPath, legacy, { mode: 0o600 });
+            fallbackKey = legacy;
+            return fallbackKey;
+        }
+    } catch { /* no legacy key either */ }
     fallbackKey = crypto.randomBytes(32);
+    mkdirSync(DATA_DIR, { recursive: true });
     writeFileSync(keyPath, fallbackKey, { mode: 0o600 });
     return fallbackKey;
 }

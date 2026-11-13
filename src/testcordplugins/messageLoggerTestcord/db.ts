@@ -4,12 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { lodash } from "@webpack/common";
 import { DBSchema, IDBPDatabase, openDB } from "idb";
 
 import { createSearchMatcher } from "./search";
 import { EditRecord, LoggedMessage, LogPage, LogRecord, LogStats, LogStatus, LogViewStatus } from "./types";
-import { embedFingerprint } from "./utils";
+import { deepClone, embedFingerprint } from "./utils";
 
 export const DB_NAME = "TestcordMessageLoggerIDB";
 const DB_VERSION = 1;
@@ -46,99 +45,83 @@ function invalidateStats() {
     statsCache = undefined;
 }
 
-function isUncloneable(value: unknown) {
-    const type = typeof value;
-    return type === "function" || type === "symbol";
-}
-
-function isNativelyCloneable(value: object) {
-    if (value instanceof Date || value instanceof RegExp || value instanceof ArrayBuffer) return true;
-    if (ArrayBuffer.isView(value)) return true;
-    if (typeof Blob !== "undefined" && value instanceof Blob) return true;
-    if (typeof File !== "undefined" && value instanceof File) return true;
-    return false;
-}
-
 /**
- * IndexedDB stores values with the structured clone algorithm, which rejects functions
- * and symbols. Discord hangs an ordinal-suffix helper off messages as an own property,
- * and lodash.cloneDeep copies nested functions by reference instead of dropping them, so
- * it survives into `put`. One of them fails the whole transaction with DataCloneError,
- * silently losing every record batched alongside it.
- *
- * cloneMessage preserves prototypes, so a message is a class instance rather than a bare
- * object, and only own enumerable properties are cloned. An earlier version of this that
- * handed any object with a real prototype straight to `put` therefore left the helper in
- * place and the error kept firing.
- *
- * This mutates, so it must only ever be handed something we own. It is called from
- * snapshotMessage, immediately after its own cloneDeep, and from nowhere else. It used to
- * be called from applyBatch instead, which was wrong twice over: the record there is only
- * a shallow spread, so the walk reached the shared nested objects and deleted keys and
- * spliced arrays on the copies held by recentMessages and channelMessageCache, and it ran
- * on the write path where a second full walk per message is exactly the kind of cost that
- * shows up as jank.
+ * Return a cycle-safe, plain-object/array deep clone with all functions and symbols
+ * stripped (including inside arrays) without ever mutating frozen or shared inputs.
  */
-export function stripUncloneable(value: any, seen: WeakSet<object>) {
-    if (value === null || typeof value !== "object") return;
-    if (seen.has(value)) return;
-    seen.add(value);
-    if (isNativelyCloneable(value)) return;
-
-    if (value instanceof Map) {
-        for (const [k, v] of value) {
-            if (isUncloneable(k) || isUncloneable(v)) value.delete(k);
-            else {
-                stripUncloneable(k, seen);
-                stripUncloneable(v, seen);
-            }
-        }
-        return;
-    }
-
-    if (value instanceof Set) {
-        for (const v of value) {
-            if (isUncloneable(v)) value.delete(v);
-            else stripUncloneable(v, seen);
-        }
-        return;
-    }
-
-    if (Array.isArray(value)) {
-        for (let i = value.length - 1; i >= 0; i--) {
-            if (isUncloneable(value[i])) value.splice(i, 1);
-            else stripUncloneable(value[i], seen);
-        }
-        return;
-    }
-
-    for (const key in value) {
-        if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
-        const item = value[key];
-        if (isUncloneable(item)) delete value[key];
-        else stripUncloneable(item, seen);
-    }
+export function stripUncloneable<T>(value: T): T {
+    return deepClone(value);
 }
 
 export async function applyBatch(records: LogRecord[], deletedIds: string[]) {
     if (records.length === 0 && deletedIds.length === 0) return;
 
     const database = await getDatabase();
-    const transaction = database.transaction("messages", "readwrite");
-    const existingRecords = await Promise.all(records.map(record => transaction.store.get(record.message_id)));
     const updatedAt = new Date().toISOString();
-    await Promise.all([
-        ...records.map((record, index) => putRecord(transaction.store, {
-            ...record,
-            protected: record.protected ?? existingRecords[index]?.protected,
-            hidden: record.hidden ?? existingRecords[index]?.hidden,
-            createdAt: existingRecords[index]?.createdAt ?? record.createdAt ?? updatedAt,
-            updatedAt
-        })),
-        ...deletedIds.map(id => transaction.store.delete(id)),
-        transaction.done
-    ]);
-    invalidateStats();
+    try {
+        const transaction = database.transaction("messages", "readwrite");
+        const existingRecords = await Promise.all(records.map(record => transaction.store.get(record.message_id)));
+        await Promise.all([
+            ...records.map((record, index) => putRecord(transaction.store, {
+                ...record,
+                protected: record.protected ?? existingRecords[index]?.protected,
+                hidden: record.hidden ?? existingRecords[index]?.hidden,
+                createdAt: existingRecords[index]?.createdAt ?? record.createdAt ?? updatedAt,
+                updatedAt
+            })),
+            ...deletedIds.map(id => transaction.store.delete(id)),
+            transaction.done
+        ]);
+        invalidateStats();
+        return;
+    } catch {
+        // Batch transaction threw or aborted; fall back to per-record transactions
+        // so one bad record never drops sibling writes or deletes.
+    }
+
+    const failedRecords: LogRecord[] = [];
+    const failedDeletes: string[] = [];
+    let lastError: unknown;
+    let anySucceeded = false;
+
+    for (const record of records) {
+        try {
+            const tx = database.transaction("messages", "readwrite");
+            const existing = await tx.store.get(record.message_id);
+            await putRecord(tx.store, {
+                ...record,
+                protected: record.protected ?? existing?.protected,
+                hidden: record.hidden ?? existing?.hidden,
+                createdAt: existing?.createdAt ?? record.createdAt ?? updatedAt,
+                updatedAt
+            });
+            await tx.done;
+            anySucceeded = true;
+        } catch (error) {
+            lastError = error;
+            failedRecords.push(record);
+        }
+    }
+
+    for (const id of deletedIds) {
+        try {
+            const tx = database.transaction("messages", "readwrite");
+            await tx.store.delete(id);
+            await tx.done;
+            anySucceeded = true;
+        } catch (error) {
+            lastError = error;
+            failedDeletes.push(id);
+        }
+    }
+
+    if (anySucceeded) invalidateStats();
+    if (failedRecords.length > 0 || failedDeletes.length > 0) {
+        throw Object.assign(
+            lastError instanceof Error ? lastError : new Error(String(lastError ?? "Failed to apply message log batch")),
+            { failedRecords, failedDeletes }
+        );
+    }
 }
 
 export async function getLogPage(status: LogViewStatus, newest: boolean, limit: number, query: string, cursor?: string): Promise<LogPage> {
@@ -288,7 +271,7 @@ export async function repairEditedRecords(): Promise<number> {
     if (!repaired.length) return 0;
     const transaction = database.transaction("messages", "readwrite");
     await Promise.all([
-        ...repaired.map(record => transaction.store.put(record)),
+        ...repaired.map(record => putRecord(transaction.store, record)),
         transaction.done
     ]);
     invalidateStats();
@@ -296,20 +279,18 @@ export async function repairEditedRecords(): Promise<number> {
 }
 
 /**
- * One function anywhere in a record fails the whole transaction with DataCloneError, and
- * a failed transaction takes every record batched with it, so a single stray value costs
- * the entire batch. Retry once against a stripped deep copy: the record in hand shares
- * objects with the in-memory caches and must not be mutated, but a copy is ours to
- * clean. Without this a Discord helper function that slipped past the snapshot path
- * silently ate logs.
+ * idb's store.put invokes native IDBObjectStore.put synchronously before returning a Promise,
+ * so DataCloneError throws synchronously before .catch() attaches (and before queueing an IDB
+ * request that would abort the transaction). Catching synchronously via async/try/catch keeps
+ * the transaction alive and retries immediately with a cycle-safe stripped clone.
  */
-function putRecord(store: { put(value: unknown, key?: unknown): Promise<unknown>; }, record: LogRecord) {
-    return store.put(record).catch((error: { name?: string; }) => {
-        if (error?.name !== "DataCloneError") throw error;
-        const safe = lodash.cloneDeep(record);
-        stripUncloneable(safe, new WeakSet());
-        return store.put(safe);
-    });
+async function putRecord(store: { put(value: LogRecord): Promise<unknown>; }, record: LogRecord) {
+    try {
+        return await store.put(record);
+    } catch {
+        const safe = stripUncloneable(record);
+        return await store.put(safe);
+    }
 }
 
 function stateKey(content: unknown, embeds: unknown): string {

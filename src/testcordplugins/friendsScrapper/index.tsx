@@ -7,13 +7,12 @@
 import { ChatBarButton } from "@api/ChatButtons";
 import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
-import { classNameFactory } from "@api/Styles";
 import { TestcordDevs } from "@utils/constants";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalProps, ModalRoot, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { Button, ContextMenuApi, Menu, React, RelationshipStore, RestAPI, Toasts, UserStore } from "@webpack/common";
 
-const cl = classNameFactory("pc-friends-scrapper-");
+let abortActiveScrap: (() => void) | null = null;
 
 const settings = definePluginSettings({
     location: {
@@ -101,6 +100,24 @@ function FriendTag({ id, onRemove }: { id: string; onRemove: (id: string) => voi
 function WhitelistModal({ modalProps }: { modalProps: ModalProps; }) {
     const [query, setQuery] = React.useState("");
     const [wl, setWl] = React.useState<string[]>(getWhitelist());
+    const [running, setRunning] = React.useState(false);
+    const abortRef = React.useRef(false);
+    const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const wakeSleepRef = React.useRef<(() => void) | null>(null);
+
+    const cancelScrap = React.useCallback(() => {
+        abortRef.current = true;
+        wakeSleepRef.current?.();
+    }, []);
+
+    React.useEffect(() => {
+        abortRef.current = false;
+        abortActiveScrap = cancelScrap;
+        return () => {
+            cancelScrap();
+            if (abortActiveScrap === cancelScrap) abortActiveScrap = null;
+        };
+    }, [cancelScrap]);
 
     const friendIds = RelationshipStore.getFriendIDs();
     const candidates = React.useMemo(() => {
@@ -113,12 +130,28 @@ function WhitelistModal({ modalProps }: { modalProps: ModalProps; }) {
             .slice(0, 25);
     }, [query, wl, friendIds]);
 
+    function sleep(ms: number): Promise<void> {
+        return new Promise(resolve => {
+            const done = () => {
+                if (timerRef.current) {
+                    clearTimeout(timerRef.current);
+                    timerRef.current = null;
+                }
+                wakeSleepRef.current = null;
+                resolve();
+            };
+            wakeSleepRef.current = done;
+            timerRef.current = setTimeout(done, ms);
+        });
+    }
+
     function save() {
         setWhitelist(wl);
         modalProps.onClose();
     }
 
     async function startScrap() {
+        if (running) return;
         // Persist latest selection
         setWhitelist(wl);
 
@@ -131,15 +164,44 @@ function WhitelistModal({ modalProps }: { modalProps: ModalProps; }) {
             return;
         }
 
+        abortRef.current = false;
+        setRunning(true);
         Toasts.show({ id: Toasts.genId(), type: Toasts.Type.MESSAGE, message: `Removing ${toRemove.length} friends...` });
         let success = 0, fail = 0;
-        for (const id of toRemove) {
+
+        for (let i = 0; i < toRemove.length; i++) {
+            if (abortRef.current) break;
+            const id = toRemove[i];
             try {
                 await RestAPI.del({ url: `/users/@me/relationships/${id}` });
                 success++;
-            } catch {
-                fail++;
+            } catch (err: any) {
+                if (abortRef.current) break;
+                const status = err?.status ?? err?.httpStatus;
+                if (status === 429) {
+                    const waitMs = Math.ceil((Number(err?.body?.retry_after) || 1) * 1000) + 250;
+                    await sleep(waitMs);
+                    if (abortRef.current) break;
+                    try {
+                        await RestAPI.del({ url: `/users/@me/relationships/${id}` });
+                        success++;
+                    } catch {
+                        fail++;
+                    }
+                } else {
+                    fail++;
+                }
             }
+
+            if (i < toRemove.length - 1 && !abortRef.current) {
+                await sleep(1000);
+            }
+        }
+
+        setRunning(false);
+        if (abortRef.current) {
+            Toasts.show({ id: Toasts.genId(), type: Toasts.Type.MESSAGE, message: `Stopped. Removed ${success}${fail ? `, failed ${fail}` : ""}.` });
+            return;
         }
 
         Toasts.show({ id: Toasts.genId(), type: fail ? Toasts.Type.FAILURE : Toasts.Type.SUCCESS, message: `Done. Removed ${success}${fail ? `, failed ${fail}` : ""}.` });
@@ -277,12 +339,12 @@ function WhitelistModal({ modalProps }: { modalProps: ModalProps; }) {
                     >Save</Button>
                     <Button
                         color={Button.Colors.RED}
-                        onClick={startScrap}
+                        onClick={running ? cancelScrap : startScrap}
                         style={{
                             background: "var(--button-danger-background)",
                             color: "var(--white-500)"
                         }}
-                    >Start</Button>
+                    >{running ? "Stop" : "Start"}</Button>
                 </div>
             </ModalFooter>
         </ModalRoot>
@@ -295,7 +357,7 @@ export default definePlugin({
     description: "Adds a Scrap button to Friends > All to unfriend everyone except whitelisted.",
     tags: ["Friends", "Utility"],
     authors: [TestcordDevs.x2b],
-    dependencies: ["HeaderBarAPI"],
+    dependencies: ["HeaderBarAPI", "ChatInputButtonAPI"],
     settings,
     chatBarButton: {
         icon: (() => (
@@ -355,6 +417,8 @@ export default definePlugin({
     },
 
     stop() {
+        abortActiveScrap?.();
+        abortActiveScrap = null;
         removeHeaderBarButton("FriendsRemover");
         removeChannelToolbarButton("FriendsRemover");
     },

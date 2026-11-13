@@ -141,12 +141,18 @@ export function clearBtnItemsCache() {
     btnItemsCacheKey = "";
 }
 
+function escapeHtml(text: string): string {
+    return text.replace(/[&<>"']/g, ch => (
+        ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch === '"' ? "&quot;" : "&#39;"
+    ));
+}
+
 export function getBtnItems(orderResolver?: (id: string) => number, withCallButtons: boolean = false): BtnItem[] {
     const buttons = getAllButtons();
 
     const resolveRawLabel = withCallButtons ? getBtnLabelWithCallButtons : getBtnLabel;
 
-    const key = buttons.map(el => getCanonicalLabel(resolveRawLabel(el) ?? "")).join("|");
+    const key = `${withCallButtons ? "1:" : "0:"}${buttons.map(el => getCanonicalLabel(resolveRawLabel(el) ?? "")).join("|")}`;
     if (btnItemsCache && key === btnItemsCacheKey) {
         if (orderResolver) {
             return [...btnItemsCache].sort((a, b) => (orderResolver(a.id) ?? 0) - (orderResolver(b.id) ?? 0));
@@ -209,7 +215,7 @@ export function getBtnItems(orderResolver?: (id: string) => number, withCallButt
         }
 
         if (!iconHTML) {
-            iconHTML = `<span style="font-size:11px;font-weight:bold;color:var(--text-muted);">${label.slice(0, 2).toUpperCase()}</span>`;
+            iconHTML = `<span style="font-size:11px;font-weight:bold;color:var(--text-muted);">${escapeHtml(label.slice(0, 2).toUpperCase())}</span>`;
         }
 
         out.push({ id: label, label, iconHTML });

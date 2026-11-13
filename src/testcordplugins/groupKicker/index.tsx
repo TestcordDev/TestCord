@@ -15,11 +15,15 @@ import { sleep } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { Channel } from "@vencord/discord-types";
 import {
+    Alerts,
     ChannelStore,
     Menu,
     RestAPI,
     UserStore,
 } from "@webpack/common";
+
+let pluginActive = false;
+let kickGeneration = 0;
 
 const settings = definePluginSettings({
     isEnabled: {
@@ -68,17 +72,6 @@ function debugLog(message: string) {
     }
 }
 
-// Function to confirm the action
-function confirmKickAll(memberCount: number): boolean {
-    if (!settings.store.confirmBeforeKick) return true;
-
-    return confirm(
-        `⚠️ Are you sure you want to kick all ${memberCount} members from this group?\n\n` +
-        "This action cannot be undone.\n" +
-        "All members will be removed from the group instantly."
-    );
-}
-
 // Function to kick a specific user from a group
 async function kickUserFromGroup(
     channelId: string,
@@ -101,79 +94,14 @@ async function kickUserFromGroup(
     }
 }
 
-// Main function to kick all members from a group
-async function kickAllMembers(channelId: string) {
-    if (!settings.store.isEnabled) {
-        log("Plugin disabled", "warn");
-        return;
-    }
-
+async function executeKickAllMembers(
+    channelId: string,
+    channelName: string,
+    recipients: string[],
+    currentUserId: string,
+    generation: number
+) {
     try {
-        const channel = ChannelStore.getChannel(channelId);
-        const currentUserId = UserStore.getCurrentUser()?.id;
-
-        if (!channel) {
-            log("Channel not found", "error");
-            return;
-        }
-
-        if (channel.type !== 3) {
-            // 3 = GROUP_DM
-            log("This is not a group DM", "error");
-            return;
-        }
-
-        if (!currentUserId) {
-            log("Unable to get current user ID", "error");
-            return;
-        }
-
-        const recipients = channel.recipients || [];
-        const channelName = channel.name || "Unnamed group";
-
-        debugLog(`📊 Group information:
-- Name: ${channelName}
-- ID: ${channelId}
-- Owner: ${channel.ownerId}
-- Number of recipients: ${recipients.length}
-- Current user: ${currentUserId}`);
-
-        // Check if user is the group owner
-        if (channel.ownerId !== currentUserId) {
-            log(
-                "❌ Only the group owner can use this function",
-                "error"
-            );
-
-            if (settings.store.showNotifications) {
-                showNotification({
-                    title: "❌ GroupKicker",
-                    body: "Only the group owner can kick all members",
-                    icon: undefined,
-                });
-            }
-            return;
-        }
-
-        if (recipients.length === 0) {
-            log("No members to kick", "warn");
-
-            if (settings.store.showNotifications) {
-                showNotification({
-                    title: "ℹ️ GroupKicker",
-                    body: "No members to kick in this group",
-                    icon: undefined,
-                });
-            }
-            return;
-        }
-
-        // Ask for confirmation
-        if (!confirmKickAll(recipients.length)) {
-            log("Action cancelled by user");
-            return;
-        }
-
         log(
             `🚀 Starting to kick ${recipients.length} member(s) from group "${channelName}"`
         );
@@ -192,6 +120,11 @@ async function kickAllMembers(channelId: string) {
 
         // Kick each member (except current user)
         for (const recipientId of recipients) {
+            if (!pluginActive || generation !== kickGeneration) {
+                log("Kick operation aborted (plugin stopped)", "warn");
+                return;
+            }
+
             if (recipientId === currentUserId) {
                 debugLog(`⏭️ Skipping current user: ${recipientId}`);
                 continue;
@@ -207,6 +140,8 @@ async function kickAllMembers(channelId: string) {
             // Small delay to avoid rate limiting
             await sleep(100);
         }
+
+        if (!pluginActive || generation !== kickGeneration) return;
 
         const totalProcessed = successCount + failureCount;
 
@@ -243,6 +178,89 @@ async function kickAllMembers(channelId: string) {
             });
         }
     }
+}
+
+// Main function to kick all members from a group
+function kickAllMembers(channelId: string) {
+    if (!pluginActive || !settings.store.isEnabled) {
+        log("Plugin disabled", "warn");
+        return;
+    }
+
+    const channel = ChannelStore.getChannel(channelId);
+    const currentUserId = UserStore.getCurrentUser()?.id;
+
+    if (!channel) {
+        log("Channel not found", "error");
+        return;
+    }
+
+    if (channel.type !== 3) {
+        // 3 = GROUP_DM
+        log("This is not a group DM", "error");
+        return;
+    }
+
+    if (!currentUserId) {
+        log("Unable to get current user ID", "error");
+        return;
+    }
+
+    const recipients = channel.recipients || [];
+    const channelName = channel.name || "Unnamed group";
+
+    debugLog(`📊 Group information:
+- Name: ${channelName}
+- ID: ${channelId}
+- Owner: ${channel.ownerId}
+- Number of recipients: ${recipients.length}
+- Current user: ${currentUserId}`);
+
+    // Check if user is the group owner
+    if (channel.ownerId !== currentUserId) {
+        log(
+            "❌ Only the group owner can use this function",
+            "error"
+        );
+
+        if (settings.store.showNotifications) {
+            showNotification({
+                title: "❌ GroupKicker",
+                body: "Only the group owner can kick all members",
+                icon: undefined,
+            });
+        }
+        return;
+    }
+
+    if (recipients.length === 0) {
+        log("No members to kick", "warn");
+
+        if (settings.store.showNotifications) {
+            showNotification({
+                title: "ℹ️ GroupKicker",
+                body: "No members to kick in this group",
+                icon: undefined,
+            });
+        }
+        return;
+    }
+
+    const generation = ++kickGeneration;
+
+    if (settings.store.confirmBeforeKick) {
+        Alerts.show({
+            title: "Kick All Members",
+            body: `Are you sure you want to kick all ${recipients.length} member(s) from "${channelName}"? This action cannot be undone.`,
+            confirmColor: "danger",
+            confirmText: "Kick All",
+            cancelText: "Cancel",
+            onConfirm: () => void executeKickAllMembers(channelId, channelName, recipients, currentUserId, generation),
+        });
+        return;
+    }
+
+    void executeKickAllMembers(channelId, channelName, recipients, currentUserId, generation);
 }
 
 // Group context menu patch
@@ -299,6 +317,8 @@ export default definePlugin({
     },
 
     start() {
+        pluginActive = true;
+        kickGeneration++;
         log("🚀 Plugin GroupKicker started");
         debugLog(
             `Debug mode: ${settings.store.debugMode ? "ENABLED" : "DISABLED"}`
@@ -311,25 +331,11 @@ export default definePlugin({
             `Confirmation: ${settings.store.confirmBeforeKick ? "ENABLED" : "DISABLED"
             }`
         );
-
-        if (settings.store.showNotifications) {
-            showNotification({
-                title: "🦶 GroupKicker enabled",
-                body: "Right-click on a group to kick all members",
-                icon: undefined,
-            });
-        }
     },
 
     stop() {
+        pluginActive = false;
+        kickGeneration++;
         log("🛑 Plugin GroupKicker stopped");
-
-        if (settings.store.showNotifications) {
-            showNotification({
-                title: "🦶 GroupKicker disabled",
-                body: "Plugin stopped",
-                icon: undefined,
-            });
-        }
     },
 });

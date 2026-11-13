@@ -146,7 +146,7 @@ function getAddGifFn(): ((gif: any) => Promise<void>) | null {
 // ─── Runtime limit lift (no restart) ──────────────────────────────────────────
 
 let runtimeUnlockApplied = false;
-const LIMIT_RE = /\.toBinary\(t\)\.length>\d+/;
+const LIMIT_RE = /\.toBinary\(([\w$]+)\)\.length>\d+/;
 
 async function applyRuntimeUnlock(): Promise<boolean> {
     if (runtimeUnlockApplied) return true;
@@ -170,12 +170,13 @@ async function applyRuntimeUnlock(): Promise<boolean> {
         } catch {
             continue;
         }
-        if (!LIMIT_RE.test(src)) {
+        const limitMatch = LIMIT_RE.exec(src);
+        if (!limitMatch) {
             if (i % 100 === 99) await sleep(0);
             continue;
         }
 
-        const patched = src.replace(LIMIT_RE, ".toBinary(t).length>Number.MAX_SAFE_INTEGER");
+        const patched = src.replace(LIMIT_RE, `.toBinary(${limitMatch[1]}).length>Number.MAX_SAFE_INTEGER`);
         // Already lifted (e.g. by the static patch on this same module) — nothing to do.
         if (patched === src) {
             runtimeUnlockApplied = true;
@@ -306,7 +307,7 @@ async function verifyGifs(file: File): Promise<void> {
 // ─── Settle watch ────────────────────────────────────────────────────────────
 
 async function settleWatch(deduped: GifEntry[], addGif: (gif: any) => Promise<void>): Promise<void> {
-    if (!settings.store.settleWatch) return;
+    if (!pluginRunning || !settings.store.settleWatch) return;
     const duration = Math.max(0, Math.min(settings.store.settleWatchDuration ?? 15000, 120000));
     if (duration === 0) return;
 
@@ -320,8 +321,9 @@ async function settleWatch(deduped: GifEntry[], addGif: (gif: any) => Promise<vo
     let rounds = 0;
     const maxRounds = 5;
 
-    while (Date.now() < deadline) {
+    while (pluginRunning && Date.now() < deadline) {
         await sleep(interval);
+        if (!pluginRunning) return;
         const current = getCurrentGifs();
         const missing = deduped.filter(gif => current[gif.url] == null);
         if (missing.length === 0) continue;
@@ -336,6 +338,7 @@ async function settleWatch(deduped: GifEntry[], addGif: (gif: any) => Promise<vo
         showToast(`Discord removed ${missing.length} GIFs, re-adding...`, Toasts.Type.MESSAGE);
 
         for (const gif of missing) {
+            if (!pluginRunning) return;
             try {
                 await addGif({
                     url: gif.url,
@@ -344,22 +347,27 @@ async function settleWatch(deduped: GifEntry[], addGif: (gif: any) => Promise<vo
                     height: Number(gif.height) || 280,
                     format: Number(gif.format) || 2,
                 });
+                if (!pluginRunning) return;
             } catch (e: any) {
+                if (!pluginRunning) return;
                 const isRateLimit = e?.status === 429 || e?.text?.includes("rate limit") || e?.body?.retry_after;
                 if (isRateLimit && settings.store.autoIncreaseDelay) {
                     delay = Math.min(delay * 2, 5000);
                     console.log(`[GifTransfer] Rate limit hit during settle watch! Increased delay to ${delay}ms`);
                     await sleep(delay * 2);
+                    if (!pluginRunning) return;
                     continue;
                 }
                 console.warn("[GifTransfer] Settle watch failed to re-add GIF:", gif.url, e);
             }
             await sleep(delay);
+            if (!pluginRunning) return;
         }
 
         deadline = Date.now() + duration;
     }
 
+    if (!pluginRunning) return;
     const finalCurrent = getCurrentGifs();
     const stillMissing = deduped.filter(gif => finalCurrent[gif.url] == null);
     if (stillMissing.length === 0) {
@@ -374,6 +382,7 @@ async function settleWatch(deduped: GifEntry[], addGif: (gif: any) => Promise<vo
 // ─── Import ──────────────────────────────────────────────────────────────────
 
 async function importGifs(file: File): Promise<void> {
+    if (!pluginRunning) return;
     const addGif = getAddGifFn();
     if (!addGif) {
         showToast("Could not find Discord's internal GIF function. Try reloading Discord.", Toasts.Type.FAILURE);
@@ -382,7 +391,9 @@ async function importGifs(file: File): Promise<void> {
 
     let data: ExportFile;
     try {
-        data = JSON.parse(await file.text());
+        const text = await file.text();
+        if (!pluginRunning) return;
+        data = JSON.parse(text);
     } catch {
         showToast("Invalid JSON file.", Toasts.Type.FAILURE);
         return;
@@ -434,11 +445,12 @@ async function importGifs(file: File): Promise<void> {
     let rateLimitHits = 0;
 
     for (const gif of toImport) {
+        if (!pluginRunning) return;
         // Bounded retries: the old code claimed to retry rate-limited GIFs
         // but `continue` actually skipped them (only the later verification
         // passes recovered them, if enabled at all).
         let retries = 0;
-        while (true) {
+        while (pluginRunning) {
             try {
                 await addGif({
                     url: gif.url,
@@ -447,9 +459,11 @@ async function importGifs(file: File): Promise<void> {
                     height: Number(gif.height) || 280,
                     format: Number(gif.format) || 2,
                 });
+                if (!pluginRunning) return;
                 ok++;
                 break;
             } catch (e: any) {
+                if (!pluginRunning) return;
                 // Check if it's a rate limit error
                 const isRateLimit = e?.status === 429 || e?.text?.includes("rate limit") || e?.body?.retry_after;
                 if (isRateLimit && settings.store.autoIncreaseDelay && retries < 3) {
@@ -460,6 +474,7 @@ async function importGifs(file: File): Promise<void> {
                     showToast(`Rate limited. Increased delay to ${delay}ms. Retrying...`, Toasts.Type.FAILURE);
                     // Wait extra to let Discord cool down, then retry this GIF
                     await sleep(delay * 2);
+                    if (!pluginRunning) return;
                     continue;
                 }
                 err++;
@@ -467,8 +482,10 @@ async function importGifs(file: File): Promise<void> {
                 break;
             }
         }
+        if (!pluginRunning) return;
 
         await sleep(delay);
+        if (!pluginRunning) return;
 
         if ((ok + err) % 50 === 0)
             console.log(`[GifTransfer] Progress: ${ok + err}/${toImport.length} | OK: ${ok} | Errors: ${err} | Delay: ${delay}ms`);
@@ -485,7 +502,9 @@ async function importGifs(file: File): Promise<void> {
     const passDelay = Math.max(0, settings.store.retryPassDelay ?? 2000);
 
     for (let pass = 1; pass <= maxPasses; pass++) {
+        if (!pluginRunning) return;
         await sleep(passDelay);
+        if (!pluginRunning) return;
         const current = getCurrentGifs();
         const missing = deduped.filter(gif => current[gif.url] == null);
         if (missing.length === 0) {
@@ -499,6 +518,7 @@ async function importGifs(file: File): Promise<void> {
         showToast(`Verifying import, pass ${pass}: re-adding ${missing.length} missing GIFs...`, Toasts.Type.MESSAGE);
 
         for (const gif of missing) {
+            if (!pluginRunning) return;
             try {
                 await addGif({
                     url: gif.url,
@@ -507,8 +527,10 @@ async function importGifs(file: File): Promise<void> {
                     height: Number(gif.height) || 280,
                     format: Number(gif.format) || 2,
                 });
+                if (!pluginRunning) return;
                 ok++;
             } catch (e: any) {
+                if (!pluginRunning) return;
                 err++;
                 const isRateLimit = e?.status === 429 || e?.text?.includes("rate limit") || e?.body?.retry_after;
                 if (isRateLimit && settings.store.autoIncreaseDelay) {
@@ -516,15 +538,18 @@ async function importGifs(file: File): Promise<void> {
                     delay = Math.min(delay * 2, 5000);
                     console.log(`[GifTransfer] Rate limit hit! Increased delay to ${delay}ms`);
                     await sleep(delay * 2);
+                    if (!pluginRunning) return;
                     continue;
                 }
                 console.warn("[GifTransfer] Failed to re-add GIF:", gif.url, e);
             }
             await sleep(delay);
+            if (!pluginRunning) return;
         }
     }
 
     await sleep(passDelay);
+    if (!pluginRunning) return;
     const finalCurrent = getCurrentGifs();
     const stillMissing = deduped.filter(gif => finalCurrent[gif.url] == null);
     console.log(`[GifTransfer] ✅ Done! Imported: ${ok} | Errors: ${err} | Skipped: ${skipped} | Still missing: ${stillMissing.length}`);
@@ -642,18 +667,28 @@ function tryInject(): void {
     }
 }
 
-let pollInterval: ReturnType<typeof setInterval> | null = null;
 let pickerObserver: MutationObserver | null = null;
 let injectQueued = false;
 let observerActive = false;
 let pluginRunning = false;
 
+const PICKER_SELECTOR = '#gif-picker-tab, [role="tablist"]';
+
+function mutationAffectsPicker(mutation: MutationRecord): boolean {
+    if (mutation.target instanceof Element && mutation.target.closest(PICKER_SELECTOR)) return true;
+
+    for (const node of mutation.addedNodes) {
+        if (node instanceof Element && (node.matches(PICKER_SELECTOR) || node.querySelector(PICKER_SELECTOR))) return true;
+    }
+    return false;
+}
+
 function scheduleTryInject(): void {
-    if (injectQueued) return;
+    if (!pluginRunning || injectQueued) return;
     injectQueued = true;
     requestAnimationFrame(() => {
         injectQueued = false;
-        tryInject();
+        if (pluginRunning) tryInject();
     });
 }
 
@@ -662,12 +697,10 @@ function startObserver(): void {
     observerActive = true;
     ensureButtonStyles();
     document.addEventListener("click", onDocumentClick, true);
-    pickerObserver = new MutationObserver(scheduleTryInject);
+    pickerObserver = new MutationObserver(mutations => {
+        if (mutations.some(mutationAffectsPicker)) scheduleTryInject();
+    });
     pickerObserver.observe(document.body, { childList: true, subtree: true });
-    pollInterval = setInterval(() => {
-        if (document.hidden) return;
-        tryInject();
-    }, 10_000);
     tryInject();
 }
 
@@ -677,10 +710,6 @@ function stopObserver(): void {
     pickerObserver?.disconnect();
     pickerObserver = null;
     injectQueued = false;
-    if (pollInterval) {
-        clearInterval(pollInterval);
-        pollInterval = null;
-    }
     document.getElementById(BUTTONS_STYLE_ID)?.remove();
     document.querySelectorAll(`#${BUTTONS_ID}`).forEach(el => el.remove());
 }
@@ -697,10 +726,10 @@ export default definePlugin({
 
     patches: [
         {
-            find: "toBinary(t).length>",
+            find: ".toBinary(",
             replacement: {
-                match: /\.toBinary\(\i\)\.length>\d+/,
-                replace: ".toBinary(t).length>Number.MAX_SAFE_INTEGER",
+                match: /\.toBinary\((\i)\)\.length>\d+/,
+                replace: ".toBinary($1).length>Number.MAX_SAFE_INTEGER",
             }
         },
     ],

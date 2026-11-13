@@ -9,8 +9,8 @@ import "./styles.css";
 import { isPluginEnabled } from "@api/PluginManager";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { TestcordDevs } from "@utils/constants";
-import { findStoreLazy } from "@webpack";
-import { React } from "@webpack/common";
+import { filters, waitFor } from "@webpack";
+import { PresenceStore, React, RunningGameStore, SelfPresenceStore } from "@webpack/common";
 
 import { isModuleEnabled } from "../state";
 import type { UserAreaModule } from "../types";
@@ -25,10 +25,14 @@ interface SyntheticGame {
     isRpc: boolean;
 }
 
-export const LocalActivityStore = findStoreLazy("LocalActivityStore");
-export const SelfPresenceStore = findStoreLazy("SelfPresenceStore");
-export const PresenceStore = findStoreLazy("PresenceStore");
-export const RunningGameStore = findStoreLazy("RunningGameStore");
+export let LocalActivityStore: any;
+waitFor(filters.byStoreName("LocalActivityStore"), m => { LocalActivityStore = m; }, { isIndirect: true });
+
+export { PresenceStore, RunningGameStore, SelfPresenceStore };
+
+export function getExtraActivityStores() {
+    return [LocalActivityStore, SelfPresenceStore, PresenceStore].filter(Boolean);
+}
 
 let cardRenderer: ((app: unknown, game: unknown, opts: { isGameRunning: boolean }) => React.ReactNode) | null = null;
 let wasRenderedInEI = false;
@@ -106,7 +110,7 @@ export const activityBannerPatches = [
             },
             {
                 match: /getId\(\)\),(\i)=\(0,(\i\.\i)\)\(\[(\i\.\i),(\i\.\i)\],\(\)=>(\(0,\i\.\i\)\([^)]+\))\)/,
-                replace: "getId()),$1=(0,$2)([$3,$4,$self.LocalActivityStore,$self.SelfPresenceStore,$self.PresenceStore],()=>$self.getVisibleGameOrRpc($5))"
+                replace: "getId()),$1=(0,$2)([$3,$4,...$self.getExtraActivityStores()],()=>$self.getVisibleGameOrRpc($5))"
             },
             {
                 match: /\(0,(\i)\.jsx\)\((\i),({(?:gameRecord:\i,)?name:(\i),(?:gameRecord:\i,)?application:(\i),game:(\i),isStreaming:(\i),ref:(\i)})\)/,

@@ -14,7 +14,7 @@ import { resetLanguageDefaults, settings } from "./settings";
 
 export const cl = classNameFactory("vc-ntrans-");
 
-const Native = VencordNative.pluginHelpers.Translate as PluginNative<typeof import("../../plugins/translate/native")>;
+const Native = VencordNative.pluginHelpers.Translate as PluginNative<typeof import("../../plugins/translate/native")> | undefined;
 
 export interface TranslationValue {
     sourceLanguage: string;
@@ -92,6 +92,10 @@ async function deeplTranslate(text: string, sourceLang: string, targetLang: stri
         return fallbackToGoogle(text, sourceLang, targetLang);
     }
 
+    if (!Native?.makeDeeplTranslateRequest) {
+        return fallbackToGoogle(text, sourceLang, targetLang);
+    }
+
     const { status, data } = await Native.makeDeeplTranslateRequest(
         settings.store.service === "deepl-pro",
         settings.store.deeplApiKey,
@@ -114,10 +118,12 @@ async function deeplTranslate(text: string, sourceLang: string, targetLang: stri
     }
 
     const { translations } = JSON.parse(data);
-    const src = translations[0].detected_source_language;
+    const first = translations?.[0];
+    if (!first) throw new Error("DeepL returned no translations");
+    const src = first.detected_source_language;
 
     return {
         sourceLanguage: DeeplLanguages[src] ?? src,
-        text: translations[0].text
+        text: first.text
     };
 }

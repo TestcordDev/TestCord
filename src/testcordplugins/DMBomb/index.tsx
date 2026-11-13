@@ -4,13 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
-import { addContextMenuPatch, removeContextMenuPatch } from "@api/ContextMenu";
-import { sleep } from "@utils/misc";
+import { addContextMenuPatch, NavContextMenuPatchCallback, removeContextMenuPatch } from "@api/ContextMenu";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import { GuildMemberStore, GuildRoleStore, GuildStore, Menu, React, RestAPI, Select, showToast, Toasts, useEffect, useRef, UserStore, useState } from "@webpack/common";
+
+import managedStyle from "./styles.css?managed";
 
 /* ── State ── */
 const state = {
@@ -36,6 +35,29 @@ const state = {
     },
 };
 
+const pendingSleeps = new Set<() => void>();
+function abortableSleep(ms: number): Promise<void> {
+    if (state.aborted) return Promise.resolve();
+    return new Promise(resolve => {
+        const timer = setTimeout(() => {
+            pendingSleeps.delete(cancel);
+            resolve();
+        }, ms);
+        const cancel = () => {
+            clearTimeout(timer);
+            pendingSleeps.delete(cancel);
+            resolve();
+        };
+        pendingSleeps.add(cancel);
+    });
+}
+
+function abortBomb() {
+    state.aborted = true;
+    for (const cancel of [...pendingSleeps]) cancel();
+    state.notify();
+}
+
 const getMembers = (guildId: string): any[] => {
     try { return Object.values(GuildMemberStore.getMembers(guildId) || {}); } catch { }
     return [];
@@ -51,7 +73,7 @@ async function startBomb(guildId: string, roleId: string | "all", message: strin
     }
 
     if (roleId !== "all") {
-        members = members.filter(m => m.roles.includes(roleId));
+        members = members.filter(m => (m.roles ?? []).includes(roleId));
     }
 
     // Filter out bots and yourself
@@ -75,21 +97,43 @@ async function startBomb(guildId: string, roleId: string | "all", message: strin
 
         const user = UserStore.getUser(m.userId);
         const name = user ? (user.globalName || user.username) : m.userId;
-        try {
-            const dmRes = await RestAPI.post({ url: "/users/@me/channels", body: { recipient_id: m.userId } });
-            if (!dmRes?.body?.id) {
-                state.log.push(`❌ ${name} — DMs closed or error`);
-                state.notify();
-                continue;
+        let retries = 0;
+        while (retries <= 3 && !state.aborted) {
+            try {
+                const dmRes = await RestAPI.post({ url: "/users/@me/channels", body: { recipients: [m.userId] } });
+                if (!dmRes?.body?.id) {
+                    state.log.push(`❌ ${name} — DMs closed or error`);
+                    break;
+                }
+                await RestAPI.post({ url: `/channels/${dmRes.body.id}/messages`, body: { content: message, tts: false } });
+                state.done++;
+                state.log.push(`✅ ${name}`);
+                break;
+            } catch (e: any) {
+                const status = e?.status ?? e?.httpStatus;
+                if (status === 429 && retries < 3) {
+                    retries++;
+                    const retryAfter = Number(e?.body?.retry_after);
+                    const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+                        ? Math.ceil(retryAfter * 1000)
+                        : state.delayMs * (2 ** retries);
+                    state.log.push(`⏳ ${name} — rate limited, waiting ${(waitMs / 1000).toFixed(1)}s`);
+                    state.notify();
+                    await abortableSleep(waitMs);
+                    continue;
+                }
+                if (status === 403 && e?.body?.code !== 50007) {
+                    state.aborted = true;
+                    state.log.push(`⛔ Aborted (403 Forbidden / Captcha): ${e?.body?.message ?? "access denied"}`);
+                    break;
+                }
+                state.log.push(`❌ ${name} — ${e?.body?.code === 50007 ? "DMs closed" : (e?.body?.message ?? e?.message ?? "error (rate limit?)")}`);
+                break;
             }
-            await RestAPI.post({ url: `/channels/${dmRes.body.id}/messages`, body: { content: message, tts: false } });
-            state.done++;
-            state.log.push(`✅ ${name}`);
-        } catch (e: any) {
-            state.log.push(`❌ ${name} — ${e?.message ?? "error (rate limit?)"}`);
         }
         state.notify();
-        if (!state.aborted) await sleep(state.delayMs);
+        if (state.aborted) break;
+        await abortableSleep(state.delayMs);
     }
 
     state.running = false;
@@ -247,7 +291,7 @@ function DMBombModal({ rootProps, guildId }: { rootProps: any; guildId: string; 
                 {s.running && (
                     <>
                         <button className="dmb-btn dmb-btn-secondary" onClick={rootProps.onClose}>Background</button>
-                        <button className="dmb-btn dmb-btn-danger" onClick={() => { state.aborted = true; }}>⛔ Stop</button>
+                        <button className="dmb-btn dmb-btn-danger" onClick={abortBomb}>⛔ Stop</button>
                     </>
                 )}
                 {s.finished && (
@@ -261,6 +305,34 @@ function DMBombModal({ rootProps, guildId }: { rootProps: any; guildId: string; 
     );
 }
 
+const patchGuildContext: NavContextMenuPatchCallback = (children, { guild }: { guild?: any; }) => {
+    if (!children || !Array.isArray(children)) return;
+    try {
+        if (!guild) return;
+
+        const bombsItem = (
+            <Menu.MenuItem
+                id="dmbomb-btn"
+                key="dmbomb-btn"
+                label="DM Bomb"
+                action={() => openModal(props => <DMBombModal rootProps={props} guildId={guild.id} />)}
+            />
+        );
+
+        // Find "Fake Friend Request" (from FakeFriends plugin)
+        const ffIndex = children.findIndex(c => c?.props?.id === "ff-g-flood");
+
+        if (ffIndex !== -1) {
+            children.splice(ffIndex + 1, 0, bombsItem);
+        } else {
+            // Fallback: search in groups or just push
+            children.push(bombsItem);
+        }
+    } catch (e) {
+        console.error("[DMBomb] Context menu patch error:", e);
+    }
+};
+
 export default definePlugin({
     id: "DMBomb",
     name: "DMBomb",
@@ -268,40 +340,14 @@ export default definePlugin({
     tags: ["Servers", "Chat", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
     dependencies: ["ContextMenuAPI"],
+    managedStyle,
 
     start() {
-        addContextMenuPatch("guild-context", this.patchGuildContext);
+        addContextMenuPatch("guild-context", patchGuildContext);
     },
 
     stop() {
-        removeContextMenuPatch("guild-context", this.patchGuildContext);
-    },
-
-    patchGuildContext(children: any[], { guild }: { guild?: any; }) {
-        if (!children || !Array.isArray(children)) return;
-        try {
-            if (!guild) return;
-
-            const bombsItem = (
-                <Menu.MenuItem
-                    id="dmbomb-btn"
-                    key="dmbomb-btn"
-                    label="DM Bomb"
-                    action={() => openModal(props => <DMBombModal rootProps={props} guildId={guild.id} />)}
-                />
-            );
-
-            // Find "Fake Friend Request" (from FakeFriends plugin)
-            const ffIndex = children.findIndex(c => c?.props?.id === "ff-g-flood");
-
-            if (ffIndex !== -1) {
-                children.splice(ffIndex + 1, 0, bombsItem);
-            } else {
-                // Fallback: search in groups or just push
-                children.push(bombsItem);
-            }
-        } catch (e) {
-            console.error("[DMBomb] Context menu patch error:", e);
-        }
+        abortBomb();
+        removeContextMenuPatch("guild-context", patchGuildContext);
     }
 });

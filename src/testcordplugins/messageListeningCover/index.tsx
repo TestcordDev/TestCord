@@ -27,30 +27,48 @@ const settings = definePluginSettings({
 
 const ActivityCard = findComponentByCodeLazy(".USER_PROFILE_LIVE_ACTIVITY_CARD),{themeType:");
 
-function coverUrl(image: string) {
-    if (image.startsWith("spotify:")) return `https://i.scdn.co/image/${image.slice("spotify:".length)}`;
-    if (image.startsWith("mp:")) return `https://media.discordapp.net/${image.slice("mp:".length)}`;
-    return image;
+function coverUrl(image: string, applicationId?: string): string | null {
+    let raw = image;
+    if (image.startsWith("spotify:")) {
+        const id = encodeURIComponent(image.slice("spotify:".length));
+        if (!id) return null;
+        raw = `https://i.scdn.co/image/${id}`;
+    } else if (image.startsWith("mp:")) {
+        raw = `https://media.discordapp.net/${image.slice("mp:".length).replace(/^\/+/, "")}`;
+    } else if (/^\d+$/.test(image) && applicationId && /^\d+$/.test(applicationId)) {
+        raw = `https://cdn.discordapp.com/app-assets/${applicationId}/${image}.png`;
+    }
+
+    try {
+        const parsed = new URL(raw);
+        if (parsed.protocol !== "https:") return null;
+        return parsed.href;
+    } catch {
+        return null;
+    }
 }
 
 function ListeningCover({ message }: MessageDecorationProps) {
     const ref = useRef<HTMLDivElement>(null);
+    const authorId = message?.author?.id;
     // find, not filter: getActivities keeps the same objects until that user's presence
     // changes, so this stays reference-stable and the default identity check holds. A fresh
     // array never compared equal, so every row re-rendered on every presence emit.
     const activity = useStateFromStores(
         [PresenceStore],
-        () => PresenceStore.getActivities(message.author.id).find(a =>
-            a.type === ActivityType.LISTENING && !!a.assets?.large_image
-        ) ?? null,
-        [message.author.id]
+        () => authorId
+            ? PresenceStore.getActivities(authorId).find(a =>
+                a.type === ActivityType.LISTENING && !!a.assets?.large_image
+            ) ?? null
+            : null,
+        [authorId]
     );
 
     const image = activity?.assets?.large_image;
-    if (!activity || !image) return null;
+    if (!authorId || !activity || !image) return null;
     if (settings.plain.sources === "spotify" && !image.startsWith("spotify:")) return null;
 
-    const url = coverUrl(image);
+    const url = coverUrl(image, activity.application_id);
     if (!url) return null;
 
     return (
@@ -88,7 +106,7 @@ export default definePlugin({
     dependencies: ["MessageDecorationsAPI"],
     settings,
     renderMessageDecoration: props => {
-        if (!props.message.author.id || props.message.author.id === UserStore.getCurrentUser()?.id) return null;
+        if (!props.message?.author?.id || props.message.author.id === UserStore.getCurrentUser()?.id) return null;
         return <Decorated {...props} />;
     }
 });

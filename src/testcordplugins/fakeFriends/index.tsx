@@ -73,9 +73,22 @@ function patchStore() {
         origGetMutable = store.getMutableRelationships;
         store.getMutableRelationships = function () {
             const real = origGetMutable!.call(this);
-            for (const [id, s] of fakeState) {
-                if (s === "accepted") real.set(id, RelationshipType.FRIEND);
-                if (s === "pending") real.set(id, RelationshipType.INCOMING_REQUEST);
+            if (!fakeState.size || !real) return real;
+            if (real instanceof Map) {
+                const cloned = new Map(real);
+                for (const [id, s] of fakeState) {
+                    if (s === "accepted") cloned.set(id, RelationshipType.FRIEND);
+                    if (s === "pending") cloned.set(id, RelationshipType.INCOMING_REQUEST);
+                }
+                return cloned;
+            }
+            if (typeof real === "object") {
+                const cloned = { ...real };
+                for (const [id, s] of fakeState) {
+                    if (s === "accepted") cloned[id] = RelationshipType.FRIEND;
+                    if (s === "pending") cloned[id] = RelationshipType.INCOMING_REQUEST;
+                }
+                return cloned;
             }
             return real;
         };
@@ -518,28 +531,38 @@ function askCount(title: string, max: number): Promise<number | null> {
     });
 }
 
+const GUILD_FETCH_COOLDOWN_MS = 60_000;
+const GUILD_FETCH_QUERIES = ["a", "e", "i", "o", "u", "s", "m", "t"];
+const guildFetchCooldowns = new Map<string, number>();
+
 // ── Server candidates ────────────────────────────────────────────────────
 async function fetchAllGuildMembers(guildId: string): Promise<void> {
-    const queries = [
-        ..."abcdefghijklmnopqrstuvwxyz0123456789".split(""),
-        ..."!@#$%^&*_-+=.[]{}".split(""),
-    ];
+    const before = (GuildMemberStore.getMemberIds(guildId) as string[])?.length ?? 0;
+    const now = Date.now();
+    const lastFetched = guildFetchCooldowns.get(guildId) ?? 0;
 
-    const before = (GuildMemberStore.getMemberIds(guildId) as string[]).length;
+    if (now - lastFetched < GUILD_FETCH_COOLDOWN_MS) {
+        Toasts.show({ message: `${before} members available`, type: Toasts.Type.SUCCESS, id: Toasts.genId() });
+        return;
+    }
+    guildFetchCooldowns.set(guildId, now);
 
-    for (const q of queries) {
+    for (const q of GUILD_FETCH_QUERIES) {
+        if (!running) return;
         FluxDispatcher.dispatch({
             type: "GUILD_MEMBERS_REQUEST",
             guildIds: [guildId],
             query: q,
             limit: 100,
         });
-        await sleep(80);
+        await sleep(350);
     }
 
-    await sleep(1000);
+    if (!running) return;
+    await sleep(500);
+    if (!running) return;
 
-    const after = (GuildMemberStore.getMemberIds(guildId) as string[]).length;
+    const after = (GuildMemberStore.getMemberIds(guildId) as string[])?.length ?? 0;
     const loaded = after - before;
     console.log(`[FakeFriends] ${after} members in cache (${loaded > 0 ? "+" + loaded : "already loaded"})`);
     Toasts.show({ message: `${after} members available`, type: Toasts.Type.SUCCESS, id: Toasts.genId() });
@@ -667,10 +690,12 @@ function patchMessageRequestStore() {
             origGetRequests = store.getRequests;
             store.getRequests = function () {
                 const real = origGetRequests!.call(this) ?? {};
+                if (!fakeMessageRequests.size) return real;
+                const cloned = { ...real };
                 for (const [channelId, data] of fakeMessageRequests) {
-                    real[channelId] = { channelId, requesterId: data.user.id };
+                    cloned[channelId] = { channelId, requesterId: data.user.id };
                 }
-                return real;
+                return cloned;
             };
         }
 
@@ -684,6 +709,21 @@ function patchMessageRequestStore() {
     } catch (e) {
         console.warn("[FF] patchMessageRequestStore:", e);
     }
+}
+
+function unpatchMessageRequestStore() {
+    if (MessageRequestStore) {
+        if (origGetRequests) {
+            MessageRequestStore.getRequests = origGetRequests;
+            origGetRequests = null;
+        }
+        if (origHasRequest) {
+            MessageRequestStore.hasRequest = origHasRequest;
+            origHasRequest = null;
+        }
+        MessageRequestStore = null;
+    }
+    fakeMessageRequests.clear();
 }
 
 async function sendIncomingMessageRequest(user: any) {
@@ -906,10 +946,12 @@ export default definePlugin({
 
     stop() {
         running = false;
+        guildFetchCooldowns.clear();
         if (reapplyTimer !== null) { clearTimeout(reapplyTimer); reapplyTimer = null; }
         removeContextMenuPatch("user-context", userContextPatch);
         removeContextMenuPatch("guild-context", guildContextPatch);
         unpatchAcceptFriend();
+        unpatchMessageRequestStore();
         // We don't clear fakeState on stop — intentionally persistent
         // To reset: click Reset in the plugin or "Remove fake friend requests"
         unpatchStore();

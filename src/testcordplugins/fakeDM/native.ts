@@ -4,35 +4,26 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { app, IpcMainInvokeEvent } from "electron";
-import { existsSync, mkdirSync,readFileSync, writeFileSync } from "fs";
+import { DATA_DIR } from "@main/utils/constants";
+import { IpcMainInvokeEvent } from "electron";
+import { mkdir, readFile, writeFile } from "fs/promises";
 import { join } from "path";
 
-const FAKE_DM_FILE = join(
-    app.getPath("userData"),
-    "..",
-    "TestCord",
-    "fakeDM.json"
-);
+const FAKE_DM_FILE = join(DATA_DIR, "fakeDM.json");
 
-function ensureDir() {
-    const dir = join(FAKE_DM_FILE, "..");
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-}
-
-export function loadFakes(_: IpcMainInvokeEvent): string {
+export async function loadFakes(_: IpcMainInvokeEvent): Promise<string> {
     try {
-        if (!existsSync(FAKE_DM_FILE)) return "[]";
-        return readFileSync(FAKE_DM_FILE, "utf-8");
+        return await readFile(FAKE_DM_FILE, "utf-8");
     } catch {
         return "[]";
     }
 }
 
-export function saveFakes(_: IpcMainInvokeEvent, data: string): boolean {
+export async function saveFakes(_: IpcMainInvokeEvent, data: string): Promise<boolean> {
+    if (typeof data !== "string") return false;
     try {
-        ensureDir();
-        writeFileSync(FAKE_DM_FILE, data, "utf-8");
+        await mkdir(DATA_DIR, { recursive: true });
+        await writeFile(FAKE_DM_FILE, data, "utf-8");
         return true;
     } catch {
         return false;

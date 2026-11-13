@@ -271,20 +271,23 @@ function LogsModal({ modalProps, initialQuery = "" }: LogsModalProps) {
         let active = true;
         setPending(true);
 
-        const timeout = setTimeout(() => {
-            getLogPage(status, newest, settings.store.pageSize, query)
-                .then(page => {
-                    if (!active) return;
-                    setRecords(page.records);
-                    setCursor(page.cursor);
-                    setHasMore(page.hasMore);
-                    setTotal(page.total);
-                    setPending(false);
-                    void restoreAttachmentBlobs(page.records.flatMap(record => record.message.attachments));
-                })
-                .catch(() => {
-                    if (active) setPending(false);
-                });
+        const timeout = setTimeout(async () => {
+            try {
+                const page = await getLogPage(status, newest, settings.store.pageSize, query);
+                if (!active) return;
+                setRecords(page.records);
+                setCursor(page.cursor);
+                setHasMore(page.hasMore);
+                setTotal(page.total);
+                void restoreAttachmentBlobs(page.records.flatMap(record => record.message.attachments)).catch(() => { });
+            } catch {
+                if (!active) return;
+                setRecords([]);
+                setCursor(undefined);
+                setHasMore(false);
+            } finally {
+                if (active) setPending(false);
+            }
         }, 250);
 
         return () => {
@@ -295,9 +298,14 @@ function LogsModal({ modalProps, initialQuery = "" }: LogsModalProps) {
 
     useEffect(() => {
         let active = true;
-        getLogStats().then(value => {
-            if (active) setStats(value);
-        });
+        void (async () => {
+            try {
+                const value = await getLogStats();
+                if (active) setStats(value);
+            } catch {
+                // Ignore unreadable IDB records during stats sampling
+            }
+        })();
         return () => {
             active = false;
         };
@@ -311,25 +319,40 @@ function LogsModal({ modalProps, initialQuery = "" }: LogsModalProps) {
     async function loadMore() {
         if (!cursor || pending) return;
         setPending(true);
-        const page = await getLogPage(status, newest, settings.store.pageSize, query, cursor);
-        setRecords(current => [...current, ...page.records]);
-        setCursor(page.cursor);
-        setHasMore(page.hasMore);
-        setPending(false);
+        try {
+            const page = await getLogPage(status, newest, settings.store.pageSize, query, cursor);
+            setRecords(current => [...current, ...page.records]);
+            setCursor(page.cursor);
+            setHasMore(page.hasMore);
+            void restoreAttachmentBlobs(page.records.flatMap(record => record.message.attachments)).catch(() => { });
+        } catch (error) {
+            showToast(error instanceof Error ? error.message : "Failed to load more message logs.", Toasts.Type.FAILURE);
+            setHasMore(false);
+        } finally {
+            setPending(false);
+        }
     }
 
     async function removeLog(id: string) {
-        await deleteLog(id);
-        setRecords(current => current.filter(record => record.message_id !== id));
-        setTotal(current => Math.max(0, current - 1));
-        setStatsRevision(current => current + 1);
+        try {
+            await deleteLog(id);
+            setRecords(current => current.filter(record => record.message_id !== id));
+            setTotal(current => Math.max(0, current - 1));
+            setStatsRevision(current => current + 1);
+        } catch (error) {
+            showToast(error instanceof Error ? error.message : "Failed to delete message log.", Toasts.Type.FAILURE);
+        }
     }
 
     async function protectLog(id: string, value: boolean) {
-        const updated = await setLogProtected(id, value);
-        if (!updated) return;
-        setRecords(current => current.map(record => record.message_id === id ? updated : record));
-        setStatsRevision(current => current + 1);
+        try {
+            const updated = await setLogProtected(id, value);
+            if (!updated) return;
+            setRecords(current => current.map(record => record.message_id === id ? updated : record));
+            setStatsRevision(current => current + 1);
+        } catch (error) {
+            showToast(error instanceof Error ? error.message : "Failed to update log protection.", Toasts.Type.FAILURE);
+        }
     }
 
     async function exportBackup() {
@@ -353,10 +376,14 @@ function LogsModal({ modalProps, initialQuery = "" }: LogsModalProps) {
     }
 
     async function protectVisible(value: boolean) {
-        const ids = records.map(record => record.message_id);
-        await setLogsProtected(ids, value);
-        setRecords(current => current.map(record => ({ ...record, protected: value })));
-        setStatsRevision(current => current + 1);
+        try {
+            const ids = records.map(record => record.message_id);
+            await setLogsProtected(ids, value);
+            setRecords(current => current.map(record => ({ ...record, protected: value })));
+            setStatsRevision(current => current + 1);
+        } catch (error) {
+            showToast(error instanceof Error ? error.message : "Failed to update log protection.", Toasts.Type.FAILURE);
+        }
     }
 
     function confirmClearVisible() {
@@ -367,8 +394,12 @@ function LogsModal({ modalProps, initialQuery = "" }: LogsModalProps) {
             confirmVariant: "critical-primary",
             cancelText: "Cancel",
             onConfirm: async () => {
-                await deleteManyLogs(records.filter(record => !record.protected).map(record => record.message_id));
-                refresh();
+                try {
+                    await deleteManyLogs(records.filter(record => !record.protected).map(record => record.message_id));
+                    refresh();
+                } catch (error) {
+                    showToast(error instanceof Error ? error.message : "Failed to clear visible logs.", Toasts.Type.FAILURE);
+                }
             }
         });
     }
@@ -381,8 +412,12 @@ function LogsModal({ modalProps, initialQuery = "" }: LogsModalProps) {
             confirmVariant: "critical-primary",
             cancelText: "Cancel",
             onConfirm: async () => {
-                await clearAllLogs();
-                refresh();
+                try {
+                    await clearAllLogs();
+                    refresh();
+                } catch (error) {
+                    showToast(error instanceof Error ? error.message : "Failed to clear unprotected logs.", Toasts.Type.FAILURE);
+                }
             }
         });
     }

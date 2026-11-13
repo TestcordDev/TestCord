@@ -33,11 +33,15 @@ const calculateIndexes = (lyrics: EnhancedLyric[], position: number, delay: numb
 
 export function useLyrics({ scroll = true }: { scroll?: boolean; } = {}) {
     const [track, storePosition, isPlaying] = useStateFromStores(
-        [TidalStore], () => [
+        [TidalStore],
+        () => [
             TidalStore.track,
             TidalStore.mPosition,
             TidalStore.isPlaying,
-        ]);
+        ],
+        null,
+        (prev, next) => prev?.[0] === next?.[0] && prev?.[1] === next?.[1] && prev?.[2] === next?.[2]
+    );
     const lyrics = useStateFromStores([TidalLrcStore], () => TidalLrcStore.lyrics);
 
     const { lyricDelay } = settings.use(["lyricDelay"]);
@@ -52,27 +56,31 @@ export function useLyrics({ scroll = true }: { scroll?: boolean; } = {}) {
     useEffect(() => {
         if (currentLyrics) {
             setLyricRefs(currentLyrics.map(() => React.createRef()));
+        } else {
+            setLyricRefs([]);
+            setCurrLrcIndex(null);
+            setNextLyric(null);
         }
     }, [currentLyrics]);
 
     useEffect(() => {
-        if (currentLyrics && position) {
-            const [currentIndex, nextLyric] = calculateIndexes(currentLyrics, position, lyricDelay);
+        if (currentLyrics && position != null) {
+            const [currentIndex, next] = calculateIndexes(currentLyrics, position, lyricDelay);
             setCurrLrcIndex(currentIndex);
-            setNextLyric(nextLyric);
+            setNextLyric(next);
         }
-    }, [currentLyrics, position]);
+    }, [currentLyrics, position, lyricDelay]);
 
     useEffect(() => {
         if (scroll && currLrcIndex !== null) {
             if (currLrcIndex >= 0) {
-                lyricRefs[currLrcIndex].current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                lyricRefs[currLrcIndex]?.current?.scrollIntoView({ behavior: "smooth", block: "center" });
             }
             if (currLrcIndex < 0 && nextLyric !== null) {
                 lyricRefs[nextLyric]?.current?.scrollIntoView({ behavior: "smooth", block: "center" });
             }
         }
-    }, [currLrcIndex, nextLyric, scroll]);
+    }, [currLrcIndex, nextLyric, scroll, lyricRefs]);
 
     useEffect(() => {
         if (isPlaying) {

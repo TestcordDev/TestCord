@@ -46,6 +46,7 @@ function filter(content: string): string {
     for (const regex of wordRegexes) {
         result = result.replace(regex, "");
     }
+    if (result === content) return content;
 
     return result
         .replace(/[ \t]{2,}/g, " ") // collapse runs of spaces left by removal
@@ -86,25 +87,41 @@ export default definePlugin({
         document.removeEventListener("keydown", toggleHandler);
     },
 
-    onBeforeMessageSend(_, msg) {
+    onBeforeMessageSend(_, msg, options, props) {
         if (!settings.store.isEnabled || typeof msg.content !== "string") return;
         const filtered = filter(msg.content);
-        const wasFiltered = filtered !== msg.content;
+        if (filtered === msg.content) return;
 
-        // No text left (filtered away, or never typed): send a duck if enabled.
-        // This fires even on a bare image with an empty caption.
+        const hasMedia = Boolean(
+            props?.hasAttachments ||
+            props?.hasStickers ||
+            options?.uploads?.length ||
+            options?.stickers?.length ||
+            options?.stickerIds?.length
+        );
+
         if (filtered.length === 0) {
-            if (settings.store.duckOnEmpty) msg.content = ":duck:";
+            if (hasMedia) {
+                msg.content = "";
+            } else if (settings.store.duckOnEmpty) {
+                msg.content = ":duck:";
+            } else {
+                msg.content = "";
+                Toasts.show({
+                    message: "Blocked message containing only filtered profanity",
+                    id: Toasts.genId(),
+                    type: Toasts.Type.MESSAGE
+                });
+                return { cancel: true };
+            }
         } else {
             msg.content = filtered;
         }
 
-        if (wasFiltered) {
-            Toasts.show({
-                message: "Filtered profanity from message",
-                id: Toasts.genId(),
-                type: Toasts.Type.MESSAGE
-            });
-        }
+        Toasts.show({
+            message: "Filtered profanity from message",
+            id: Toasts.genId(),
+            type: Toasts.Type.MESSAGE
+        });
     }
 });

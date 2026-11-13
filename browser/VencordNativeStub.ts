@@ -154,8 +154,32 @@ window.VencordNative = {
     },
 
     pluginHelpers: {} as any,
-    privacy: {} as any,
-    csp: {} as any,
+    privacy: {
+        getData: async () => null,
+        toggleShield: async () => ({}),
+        setDnsProvider: async () => false,
+        setDnsEnabled: async () => false,
+        addCustomDns: async () => false,
+        pingLatencies: async () => ({}),
+        runDiagnostic: async () => [],
+        stopDiagnostic: async () => [],
+        clearDnsCache: async () => ({ size: 0, maxCapacity: 0, ttlMinutes: 15, hits: 0, misses: 0 }),
+        clearLogs: async () => [],
+        clearAllowedLogs: async () => [],
+        setMaxLogs: async (limit: number) => limit,
+        incrementCounter: async () => ({}),
+        getHostRules: async () => ({}),
+        setHostRule: async () => ({}),
+        clearHostRule: async () => ({}),
+        acknowledgeAlerts: async () => [],
+        postScienceEvents: async () => { throw new Error("privacy:postScienceEvents is not supported on web"); },
+        onSecurityAlert: () => NOOP,
+    },
+    csp: {
+        isDomainAllowed: async () => true,
+        removeOverride: async () => false,
+        requestAddOverride: async () => "invalid" as const,
+    },
     // Desktop-only tray IPC, inert in the browser but needed for the stub to satisfy
     // the native surface type.
     tray: {

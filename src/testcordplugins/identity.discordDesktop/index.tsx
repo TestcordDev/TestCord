@@ -17,9 +17,14 @@ const CustomizationSection = findComponentByCodeLazy(".DESCRIPTION", "hasBackgro
 
 async function SetNewData() {
     const PersonData = JSON.parse(await native.RequestRandomUser());
-    console.log(PersonData);
+    if (!PersonData || PersonData.error || !PersonData.name) {
+        Toasts.show({ message: PersonData?.error || "Failed to fetch random identity.", id: Toasts.genId(), type: Toasts.Type.FAILURE });
+        return;
+    }
 
-    const pfpBase64 = JSON.parse(await native.ToBase64ImageUrl({ imgUrl: PersonData.picture.large })).data;
+    const pfpBase64 = PersonData.picture?.large
+        ? JSON.parse(await native.ToBase64ImageUrl({ imgUrl: PersonData.picture.large })).data ?? null
+        : null;
 
     // holy moly
     FluxDispatcher.dispatch({ type: "USER_SETTINGS_ACCOUNT_SET_PENDING_AVATAR", avatar: pfpBase64 });
@@ -32,21 +37,34 @@ async function SetNewData() {
 }
 
 async function SaveData() {
-    const userData = UserProfileStore.getUserProfile(UserStore.getCurrentUser().id)!;
+    const currentUser = UserStore.getCurrentUser();
+    if (!currentUser?.id) {
+        Toasts.show({ message: "Current user is not available.", id: Toasts.genId(), type: Toasts.Type.FAILURE });
+        return;
+    }
+
+    const userData = UserProfileStore.getUserProfile(currentUser.id);
+    if (!userData) {
+        Toasts.show({ message: "User profile is not loaded yet. Open your profile first and try again.", id: Toasts.genId(), type: Toasts.Type.FAILURE });
+        return;
+    }
 
     // the getUserProfile function doesn't return all the information we need, so we append the standard user object data to the end
-    const extraUserObject: any = { extraUserObject: UserStore.getCurrentUser() };
+    const extraUserObject: any = { extraUserObject: currentUser };
 
-    const pfp = JSON.parse(await native.ToBase64ImageUrl({ imgUrl: `https://cdn.discordapp.com/avatars/${userData.userId}/${extraUserObject.extraUserObject.avatar}.webp?size=4096` })).data;
-    const banner = JSON.parse(await native.ToBase64ImageUrl({ imgUrl: `https://cdn.discordapp.com/banners/${userData.userId}/${userData.banner}.webp?size=4096` })).data;
+    const pfp = currentUser.avatar
+        ? JSON.parse(await native.ToBase64ImageUrl({ imgUrl: `https://cdn.discordapp.com/avatars/${userData.userId}/${currentUser.avatar}.webp?size=4096` })).data ?? null
+        : null;
+    const banner = userData.banner
+        ? JSON.parse(await native.ToBase64ImageUrl({ imgUrl: `https://cdn.discordapp.com/banners/${userData.userId}/${userData.banner}.webp?size=4096` })).data ?? null
+        : null;
 
-    const fetchedBase64Data =
-    {
+    const fetchedBase64Data = {
         pfpBase64: pfp,
         bannerBase64: banner
     };
 
-    DataStore.set("identity-saved-base", JSON.stringify({ ...userData, ...extraUserObject, ...{ fetchedBase64Data: fetchedBase64Data } }));
+    await DataStore.set("identity-saved-base", JSON.stringify({ ...userData, ...extraUserObject, fetchedBase64Data }));
 }
 
 async function LoadData() {

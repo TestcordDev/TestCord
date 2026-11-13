@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
+import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import definePlugin from "@utils/types";
-import { IconUtils, UserStore } from "@webpack/common";
+import { IconUtils, UserStore, UserUtils } from "@webpack/common";
 
 export default definePlugin({
     id: "AvatarGrabber",
@@ -19,18 +19,21 @@ export default definePlugin({
         {
             name: "avatar",
             description: "Get a user's full-size avatar",
+            inputType: ApplicationCommandInputType.BUILT_IN,
             options: [
                 { name: "user", description: "Whose avatar (defaults to you)", type: ApplicationCommandOptionType.USER }
             ],
-            execute: (opts, ctx) => {
+            execute: async (opts, ctx) => {
                 const userId = findOption<string>(opts, "user") ?? UserStore.getCurrentUser()?.id;
-                const user = userId ? UserStore.getUser(userId) : null;
+                const user = userId
+                    ? UserStore.getUser(userId) ?? await UserUtils.getUser(userId).catch(() => null)
+                    : null;
                 if (!user) {
                     sendBotMessage(ctx.channel.id, { content: "Couldn't find that user." });
                     return;
                 }
                 const url = IconUtils.getUserAvatarURL(user, true, 1024);
-                return { content: url };
+                sendBotMessage(ctx.channel.id, { content: url });
             }
         }
     ]

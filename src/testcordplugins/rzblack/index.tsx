@@ -30,8 +30,10 @@ interface BlacklistEntry {
 }
 
 let blacklist: BlacklistEntry[] = [];
-let monitorInterval: NodeJS.Timeout | null = null;
+let isActive = false;
+let runId = 0;
 const kickCache = new Set<string>();
+const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
 
 const settings = definePluginSettings({
     muteUser: {
@@ -72,6 +74,7 @@ function hasPerms(channelId: string): boolean {
 }
 
 function kickUserWithSettings(guildId: string, userId: string, channelId: string) {
+    const currentRun = runId;
     const cacheKey = `${userId}-${channelId}`;
     if (kickCache.has(cacheKey)) {
         return;
@@ -99,18 +102,29 @@ function kickUserWithSettings(guildId: string, userId: string, channelId: string
     }
 
     if (settings.store.disconnectUser) {
-        setTimeout(() => {
+        const disconnectTimer = setTimeout(() => {
+            pendingTimers.delete(disconnectTimer);
+            if (!isActive || currentRun !== runId) return;
             RestAPI.patch({
                 url: `/guilds/${guildId}/members/${userId}`,
                 body: { channel_id: null }
             }).catch(() => { });
         }, 100);
+        pendingTimers.add(disconnectTimer);
     }
 
     Promise.all(actions).then(() => {
-        setTimeout(() => kickCache.delete(cacheKey), 1000);
+        if (!isActive || currentRun !== runId) return;
+        const cacheTimer = setTimeout(() => {
+            pendingTimers.delete(cacheTimer);
+            kickCache.delete(cacheKey);
+            if (isActive && currentRun === runId && isBlacklisted(userId, channelId)) {
+                monitorBlacklist();
+            }
+        }, 1000);
+        pendingTimers.add(cacheTimer);
     }).catch(() => {
-        kickCache.delete(cacheKey);
+        if (currentRun === runId) kickCache.delete(cacheKey);
     });
 
     console.log("[VCBlacklist] Actions applied to:", userId);
@@ -128,7 +142,6 @@ function addBlacklist(userId: string, channelId: string) {
 }
 
 function removeBlacklist(userId: string, channelId: string) {
-    const beforeLength = blacklist.length;
     blacklist = blacklist.filter(e => !(e.userId === userId && e.channelId === channelId));
     console.log("[VCBlacklist] Removed:", userId, channelId);
     kickCache.delete(`${userId}-${channelId}`);
@@ -148,7 +161,7 @@ function getUserChannelId(userId: string): string | null {
 
 function monitorBlacklist() {
     try {
-        if (blacklist.length === 0) return;
+        if (!isActive || blacklist.length === 0) return;
 
         const allStates = VoiceStateStore.getAllVoiceStates();
         const currentBlacklist = [...blacklist];
@@ -160,7 +173,7 @@ function monitorBlacklist() {
                 continue;
             }
 
-            for (const [guildId, users] of Object.entries(allStates)) {
+            for (const users of Object.values(allStates)) {
                 const userState = users[userId];
 
                 if (userState && userState.channelId === channelId) {
@@ -174,24 +187,8 @@ function monitorBlacklist() {
     } catch { }
 }
 
-function startMonitoring() {
-    if (monitorInterval) return;
-
-    const interval = settings.store.monitorSpeed;
-    monitorInterval = setInterval(monitorBlacklist, interval);
-    console.log(`[VCBlacklist] Monitoring started (${interval}ms)`);
-}
-
-function stopMonitoring() {
-    if (monitorInterval) {
-        clearInterval(monitorInterval);
-        monitorInterval = null;
-        console.log("[VCBlacklist] Monitoring stopped");
-    }
-}
-
 const UserContext: NavContextMenuPatchCallback = (children, { user }) => {
-    if (!user || user.id === UserStore.getCurrentUser().id) return;
+    if (!user || user.id === UserStore.getCurrentUser()?.id) return;
 
     const channelId = getUserChannelId(user.id);
     if (!channelId) return;
@@ -300,12 +297,16 @@ export default definePlugin({
 
     start() {
         console.log("[VCBlacklist] Plugin started");
-        startMonitoring();
+        isActive = true;
+        monitorBlacklist();
     },
 
     stop() {
         console.log("[VCBlacklist] Plugin stopped");
-        stopMonitoring();
+        isActive = false;
+        runId++;
+        for (const timer of pendingTimers) clearTimeout(timer);
+        pendingTimers.clear();
         blacklist = [];
         kickCache.clear();
     },

@@ -4,12 +4,18 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { CspPolicies } from "@main/csp";
+import { NativeSettings, RendererSettings } from "@main/settings";
 import { THEMES_DIR } from "@main/utils/constants";
 import { ensureSafePath } from "@main/utils/ensureSafePath";
 import { app, BrowserWindow, nativeImage, net, session, shell } from "electron";
 import iconData from "file://../../../browser/icon.png?base64";
 import { join } from "path";
 import { pathToFileURL } from "url";
+
+function isPluginEnabled() {
+    return RendererSettings.store.plugins?.MultiInstance?.enabled === true;
+}
 
 export interface NativeResult {
     ok: boolean;
@@ -175,24 +181,63 @@ const CORS_PASSTHROUGH_DOMAINS = [
     "api.cord.cat",
 ];
 
-function removeBlockingHeaders(
+function patchSecondaryCsp(headers: Record<string, string[]>) {
+    const reportOnlyKey = Object.keys(headers).find(k => k.toLowerCase() === "content-security-policy-report-only");
+    if (reportOnlyKey) delete headers[reportOnlyKey];
+
+    const cspKey = Object.keys(headers).find(k => k.toLowerCase() === "content-security-policy");
+    const policy = cspKey ? headers[cspKey]?.[0] : undefined;
+    if (!cspKey || !policy) return;
+
+    const csp: Record<string, string[]> = {};
+    for (const directive of policy.split(";")) {
+        const [directiveKey, ...directiveValue] = directive.trim().split(/\s+/g);
+        if (directiveKey && !Object.prototype.hasOwnProperty.call(csp, directiveKey)) {
+            csp[directiveKey] = directiveValue;
+        }
+    }
+
+    const pushDirective = (directive: string, ...values: string[]) => {
+        csp[directive] ??= [...(csp["default-src"] ?? [])];
+        csp[directive].push(...values);
+    };
+
+    pushDirective("style-src", "'unsafe-inline'", "file:", "blob:", "data:", "vencord:", "vesktop:", "equicord:", "equibop:");
+    pushDirective("script-src", "'unsafe-inline'", "'unsafe-eval'");
+
+    for (const directive of ["style-src", "connect-src", "img-src", "font-src", "media-src", "worker-src"]) {
+        pushDirective(directive, "blob:", "data:", "vencord:", "vesktop:", "equicord:", "equibop:");
+    }
+
+    for (const [host, directives] of Object.entries(NativeSettings.store.customCspRules)) {
+        for (const directive of directives) {
+            pushDirective(directive, host);
+        }
+    }
+
+    for (const [host, directives] of Object.entries(CspPolicies)) {
+        for (const directive of directives) {
+            pushDirective(directive, host);
+        }
+    }
+
+    headers[cspKey] = [
+        Object.entries(csp)
+            .filter(([, values]) => values?.length)
+            .map(directive => directive.flat().join(" "))
+            .join("; ")
+    ];
+}
+
+function patchResponseHeaders(
     responseHeaders: Record<string, string[]> | undefined,
     resourceType?: string,
     url?: string
 ) {
     const headers = { ...(responseHeaders ?? {}) };
 
-    for (const key of Object.keys(headers)) {
-        const normalized = key.toLowerCase();
-
-        if (
-            normalized === "content-security-policy" ||
-            normalized === "content-security-policy-report-only" ||
-            normalized === "permissions-policy" ||
-            normalized === "feature-policy"
-        ) {
-            delete headers[key];
-        }
+    if (resourceType === "mainFrame") {
+        patchSecondaryCsp(headers);
     }
 
     if (resourceType === "stylesheet") {
@@ -221,7 +266,13 @@ function removeBlockingHeaders(
 }
 
 function handleCustomProtocol(request: { url: string; }, scheme: string) {
-    let url = decodeURI(request.url).slice(`${scheme}://`.length).replace(/\?v=\d+$/, "");
+    let decodedUrl: string;
+    try {
+        decodedUrl = decodeURI(request.url);
+    } catch {
+        return new Response(null, { status: 400 });
+    }
+    let url = decodedUrl.slice(`${scheme}://`.length).replace(/\?v=\d+$/, "");
 
     if (url.endsWith("/")) url = url.slice(0, -1);
 
@@ -267,7 +318,7 @@ function configureSession(partition: string, ses: Electron.Session) {
     configuredSessions.add(partition);
 
     ses.webRequest.onHeadersReceived((details, callback) => {
-        callback({ responseHeaders: removeBlockingHeaders(details.responseHeaders, details.resourceType, details.url) });
+        callback({ responseHeaders: patchResponseHeaders(details.responseHeaders, details.resourceType, details.url) });
     });
 
     ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
@@ -334,6 +385,7 @@ export async function openInstance(
     rawMode: unknown = "detached",
     rawToken: unknown = null
 ): Promise<NativeResult> {
+    if (!isPluginEnabled()) return { ok: false, error: "MultiInstance plugin is disabled." };
     const profileId = normalizeProfileId(rawProfileId);
     if (!profileId) return { ok: false, error: "Invalid instance profile." };
 
@@ -527,6 +579,7 @@ export async function openInstance(
 }
 
 export async function getOpenInstances(_event: Electron.IpcMainInvokeEvent): Promise<InstanceStatus[]> {
+    if (!isPluginEnabled()) return [];
     return [...openWindows.entries()]
         .filter(([, { win }]) => !win.isDestroyed())
         .map(([id, { mode, user }]) => ({ id, mode, user }));
@@ -536,6 +589,7 @@ export async function reportInstanceUser(
     event: Electron.IpcMainInvokeEvent,
     rawUser: unknown
 ): Promise<NativeResult> {
+    if (!isPluginEnabled()) return { ok: false, error: "MultiInstance plugin is disabled." };
     const entry = [...openWindows.values()].find(({ win }) => !win.isDestroyed() && win.webContents.id === event.sender.id);
     if (!entry) return { ok: true };
 
@@ -547,6 +601,7 @@ export async function closeInstance(
     _event: Electron.IpcMainInvokeEvent,
     rawProfileId: unknown
 ): Promise<NativeResult> {
+    if (!isPluginEnabled()) return { ok: false, error: "MultiInstance plugin is disabled." };
     const profileId = normalizeProfileId(rawProfileId);
     if (!profileId) return { ok: false, error: "Invalid instance profile." };
 
@@ -558,6 +613,7 @@ export async function closeInstance(
 }
 
 export async function closeAllInstances(_event: Electron.IpcMainInvokeEvent): Promise<NativeResult> {
+    if (!isPluginEnabled()) return { ok: false, error: "MultiInstance plugin is disabled." };
     for (const { win } of openWindows.values()) {
         if (!win.isDestroyed()) win.close();
     }
@@ -569,6 +625,7 @@ export async function clearSavedSession(
     _event: Electron.IpcMainInvokeEvent,
     rawProfileId: unknown
 ): Promise<NativeResult> {
+    if (!isPluginEnabled()) return { ok: false, error: "MultiInstance plugin is disabled." };
     const profileId = normalizeProfileId(rawProfileId);
     if (!profileId) return { ok: false, error: "Invalid instance profile." };
 

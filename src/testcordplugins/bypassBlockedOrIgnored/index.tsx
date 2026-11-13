@@ -14,7 +14,9 @@ import settings from "./settings";
 import { RelationshipStore } from "./stores";
 
 const { getBlockedUsersForVoiceChannel, getIgnoredUsersForVoiceChannel } = findByPropsLazy("getBlockedUsersForVoiceChannel", "getIgnoredUsersForVoiceChannel");
+const PROFILE_FETCH_COOLDOWN_MS = 60_000;
 const pendingProfileFetches = new Set<string>();
+const profileFetchCooldowns = new Map<string, number>();
 
 export default definePlugin({
     id: "BypassBlockedOrIgnored",
@@ -37,8 +39,8 @@ export default definePlugin({
         {
             find: "user-profile-sidebar-heading-",
             replacement: {
-                match: /null==(\i)\|\|null==(\i)(\?null:)/,
-                replace: "null==$1||null==$2||$self.shouldShowBlockedProfilesFor($1.id)$3"
+                match: /null==(\i)\|\|null==(\i)\?null:(\i)\?/,
+                replace: "null==$1||null==$2?null:$3&&!$self.shouldShowBlockedProfilesFor($1.id)?"
             }
         },
         {
@@ -52,55 +54,64 @@ export default definePlugin({
     start: () => {
     },
     stop: () => {
+        pendingProfileFetches.clear();
+        profileFetchCooldowns.clear();
     },
 
     handleVoiceConnect(...args) {
         if (!settings.store.bypassWhenJoining) return;
 
-        const channelId = args[0].channel.id;
+        const channelId = args[0]?.channel?.id;
+        if (!channelId) return;
         args[0].bypassBlockedWarningModal = this.shouldBypass(channelId);
     },
 
     handleBlockedOrIgnoredUserVoiceChannelJoin(...args) {
-        if (!settings.store.bypassWhenUserJoins) return;
+        if (!settings.store.bypassWhenUserJoins) return false;
 
         const userId = args[1];
+        if (!userId) return false;
 
-        if (settings.store.bypassIgnoredUsersModal && RelationshipStore.isIgnored(userId)
-            || settings.store.bypassBlockedUsersModal && RelationshipStore.isBlocked(userId)) {
-            return true;
-        }
+        return Boolean(
+            (settings.store.bypassIgnoredUsersModal && RelationshipStore.isIgnored(userId))
+            || (settings.store.bypassBlockedUsersModal && RelationshipStore.isBlocked(userId))
+        );
     },
 
-    shouldBypass(channelId) {
+    shouldBypass(channelId: string): boolean {
         const shouldBypassBlocked = settings.store.bypassBlockedUsersModal;
-        const hasBlockedUsers = getBlockedUsersForVoiceChannel(channelId).size;
+        const hasBlocked = Boolean(getBlockedUsersForVoiceChannel?.(channelId)?.size);
         const shouldBypassIgnored = settings.store.bypassIgnoredUsersModal;
-        const hasIgnoredUsers = getIgnoredUsersForVoiceChannel(channelId).size;
+        const hasIgnored = Boolean(getIgnoredUsersForVoiceChannel?.(channelId)?.size);
 
-        return shouldBypassBlocked && hasBlockedUsers && shouldBypassIgnored
-            || !hasBlockedUsers && shouldBypassIgnored && hasIgnoredUsers
-            || shouldBypassBlocked && hasBlockedUsers && !hasIgnoredUsers;
+        return Boolean((!hasBlocked || shouldBypassBlocked) && (!hasIgnored || shouldBypassIgnored) && (hasBlocked || hasIgnored));
     },
 
     shouldShowBlockedProfiles() {
         return settings.store.alwaysShowBlockedProfiles;
     },
 
-    shouldShowBlockedProfilesFor(userId) {
-        const shouldShow = settings.store.alwaysShowBlockedProfiles && RelationshipStore.isBlocked(userId);
+    shouldShowBlockedProfilesFor(userId?: string) {
+        if (!userId) return false;
+        const shouldShow = Boolean(settings.store.alwaysShowBlockedProfiles && RelationshipStore.isBlocked(userId));
         if (shouldShow) this.fetchBlockedProfile(userId);
 
         return shouldShow;
     },
 
-    fetchBlockedProfile(userId) {
-        if (pendingProfileFetches.has(userId) || UserProfileStore.getUserProfile(userId) != null) return;
+    fetchBlockedProfile(userId: string) {
+        if (!userId || pendingProfileFetches.has(userId) || UserProfileStore.getUserProfile(userId) != null) return;
 
+        const now = Date.now();
+        if (now - (profileFetchCooldowns.get(userId) ?? 0) < PROFILE_FETCH_COOLDOWN_MS) return;
+
+        profileFetchCooldowns.set(userId, now);
         pendingProfileFetches.add(userId);
-        void fetchUserProfile(userId)
-            .catch(() => null)
-            .finally(() => pendingProfileFetches.delete(userId));
+        queueMicrotask(() => {
+            void fetchUserProfile(userId)
+                .catch(() => null)
+                .finally(() => pendingProfileFetches.delete(userId));
+        });
     },
 
     openBlockedProfile(props) {

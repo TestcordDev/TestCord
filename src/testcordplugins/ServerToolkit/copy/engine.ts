@@ -63,6 +63,7 @@ export interface CopyOptions {
     limits: {
         emojis: number;
         stickers: number;
+        nicknameBudgetThreshold?: number;
     };
     signal?: AbortSignal;
     onLog: (line: string) => void;
@@ -85,11 +86,12 @@ function throwIfAborted(signal?: AbortSignal) {
 }
 
 async function fetchBlob(url: string, maxSize: number, signal?: AbortSignal): Promise<Blob> {
+    const cleanUrl = url.replace(/\?.*$/, "");
     for (let size = 4096; size >= 16; size /= 2) {
         throwIfAborted(signal);
-        const res = await fetch(`${url}?size=${size}&lossless=true&animated=true`, { signal });
+        const res = await fetch(`${cleanUrl}?size=${size}&lossless=true&animated=true`, { signal });
         if (!res.ok) {
-            throw new Error(`Failed to fetch ${url} - ${res.status}`);
+            throw new Error(`Failed to fetch ${cleanUrl} - ${res.status}`);
         }
         const blob = await res.blob();
         if (blob.size <= maxSize) {
@@ -129,7 +131,8 @@ async function cloneSticker(guildId: string, sticker: { name: string; url: strin
 
 async function getGuildIconBase64(guild: AnyGuild, signal?: AbortSignal): Promise<string | null> {
     if (!guild.icon) return null;
-    const url = `https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.png?size=128`;
+    const ext = guild.icon.startsWith("a_") ? "gif" : "png";
+    const url = `https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.${ext}`;
     try {
         const blob = await fetchBlob(url, 256 * 1024, signal);
         return await new Promise<string>((resolve, reject) => {
@@ -592,7 +595,7 @@ export async function runCopy(opts: CopyOptions): Promise<void> {
         onLog("→ Copying own nickname...");
         try {
             const me = UserStore.getCurrentUser();
-            const myNick = GuildMemberStore.getMember(source.id, me.id)?.nick;
+            const myNick = me ? GuildMemberStore.getMember(source.id, me.id)?.nick : undefined;
             if (myNick) {
                 await RestAPI.patch({
                     url: `/guilds/${targetId}/members/@me`,
@@ -612,18 +615,23 @@ export async function runCopy(opts: CopyOptions): Promise<void> {
         try {
             const me = UserStore.getCurrentUser();
             const members = Object.values(GuildMemberStore.getMembers(source.id)) as any[];
-            for (const m of members) {
-                throwIfAborted(signal);
-                if (m.userId !== me.id && m.nick) {
-                    try {
-                        await RestAPI.patch({
-                            url: `/guilds/${targetId}/members/${m.userId}`,
-                            body: { nick: m.nick },
-                        });
-                        onLog(`  · Copied nick for member: ${m.userId}`);
-                        await sleep(450);
-                    } catch {
-                        // Suppressed because member might not be in the target server yet
+            const threshold = Math.max(0, limits.nicknameBudgetThreshold ?? 75);
+            if (members.length > threshold) {
+                onLog(`  ⚠ Skipping bulk nickname copy: cached members (${members.length}) exceed budget threshold (${threshold})`);
+            } else {
+                for (const m of members) {
+                    throwIfAborted(signal);
+                    if (m.userId !== me?.id && m.nick) {
+                        try {
+                            await RestAPI.patch({
+                                url: `/guilds/${targetId}/members/${m.userId}`,
+                                body: { nick: m.nick },
+                            });
+                            onLog(`  · Copied nick for member: ${m.userId}`);
+                            await sleep(450);
+                        } catch {
+                            // Suppressed because member might not be in the target server yet
+                        }
                     }
                 }
             }

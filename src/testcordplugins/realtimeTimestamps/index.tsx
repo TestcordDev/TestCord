@@ -20,86 +20,161 @@ const settings = definePluginSettings({
             { label: "15:34:21  (24h)", value: "HH:mm:ss", default: true },
             { label: "3:34:21 PM  (12h)", value: "h:mm:ss A" },
         ],
+        onChange: () => notifyScopeListeners(),
     },
     showInTooltip: {
         type: OptionType.BOOLEAN,
         description: "Show seconds in the hover tooltip",
         default: true,
+        onChange: () => notifyScopeListeners(),
     },
     showInCompact: {
         type: OptionType.BOOLEAN,
         description: "Show seconds in compact mode",
         default: true,
+        onChange: () => notifyScopeListeners(),
     },
 });
 
-// ─── Shared global tick — one interval for all timestamps ────────────────────
+// ─── Scoped updates (midnight rollover / settings) + on-demand 1s live tick ──
 
+let pluginActive = false;
 let tickInterval: ReturnType<typeof setInterval> | null = null;
-let tickVersion = 0;
-const tickListeners = new Set<() => void>();
+let midnightTimeout: ReturnType<typeof setTimeout> | null = null;
+const scopeListeners = new Set<() => void>();
+const liveTickListeners = new Set<() => void>();
 
-function notifyTickListeners() {
-    tickVersion++;
-    for (const listener of tickListeners) listener();
+function notifyScopeListeners() {
+    formatCache.clear();
+    for (const listener of scopeListeners) listener();
+}
+
+function notifyLiveTickListeners() {
+    for (const listener of liveTickListeners) listener();
+}
+
+function ensureLiveTick() {
+    if (!pluginActive || tickInterval !== null || liveTickListeners.size === 0) return;
+    tickInterval = setInterval(() => {
+        if (liveTickListeners.size === 0) {
+            if (tickInterval !== null) {
+                clearInterval(tickInterval);
+                tickInterval = null;
+            }
+            return;
+        }
+        notifyLiveTickListeners();
+    }, 1000);
+}
+
+function scheduleMidnightRollover() {
+    if (midnightTimeout !== null) {
+        clearTimeout(midnightTimeout);
+        midnightTimeout = null;
+    }
+    if (!pluginActive) return;
+    const now = new Date();
+    const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 50);
+    const delay = Math.max(1000, nextMidnight.getTime() - now.getTime());
+    midnightTimeout = setTimeout(() => {
+        midnightTimeout = null;
+        if (!pluginActive) return;
+        notifyScopeListeners();
+        scheduleMidnightRollover();
+    }, delay);
 }
 
 function startTick() {
-    if (tickInterval !== null) return;
-    tickVersion = 0;
-    tickInterval = setInterval(notifyTickListeners, 1000);
+    pluginActive = true;
+    scheduleMidnightRollover();
+    ensureLiveTick();
 }
 
 function stopTick() {
+    pluginActive = false;
     if (tickInterval !== null) {
         clearInterval(tickInterval);
         tickInterval = null;
     }
-    tickVersion = 0;
-    tickListeners.clear();
+    if (midnightTimeout !== null) {
+        clearTimeout(midnightTimeout);
+        midnightTimeout = null;
+    }
+    scopeListeners.clear();
+    liveTickListeners.clear();
+    formatCache.clear();
 }
 
-function subscribeTick(callback: () => void): () => void {
-    tickListeners.add(callback);
-    return () => { tickListeners.delete(callback); };
+function subscribeTick(callback: () => void, isLive = false): () => void {
+    scopeListeners.add(callback);
+    if (isLive) {
+        liveTickListeners.add(callback);
+        ensureLiveTick();
+    }
+    return () => {
+        scopeListeners.delete(callback);
+        if (isLive) {
+            liveTickListeners.delete(callback);
+            if (liveTickListeners.size === 0 && tickInterval !== null) {
+                clearInterval(tickInterval);
+                tickInterval = null;
+            }
+        }
+    };
 }
 
-function getTickVersion() {
-    return tickVersion;
+function isLiveRelativeNode(node: { format?: string; timestamp?: number; } | null | undefined): boolean {
+    if (!node || node.format !== "R" || typeof node.timestamp !== "number") return false;
+    return Math.abs(Date.now() - node.timestamp * 1000) <= 65_000;
 }
 
-// ─── Hook that re-renders on the global tick ─────────────────────────────────
+// ─── Hook that re-renders only when scope or live relative seconds change ────
 
-function useGlobalTick() {
+function useGlobalTick(isLive = false) {
     const [, forceUpdate] = useReducer((n: number) => n + 1, 0);
-    useEffect(() => { return subscribeTick(forceUpdate); }, []);
+    useEffect(() => subscribeTick(forceUpdate, isLive), [isLive]);
 }
 
 // ─── Renderers called by the patches ─────────────────────────────────────────
 
-// Formatted output is identical for every timestamp that lands in the same
-// second with the same settings, so cache by second + the settings that affect
-// the string. On a busy guild this turns N moment().format() calls per tick
-// into one per unique second, while keeping the same string return type the
-// patch sites depend on. Bounded so it can't grow without limit.
 const formatCache = new Map<string, string>();
 const FORMAT_CACHE_MAX = 512;
+
+function isSameDay(a: Date, b: Date): boolean {
+    return a.getFullYear() === b.getFullYear()
+        && a.getMonth() === b.getMonth()
+        && a.getDate() === b.getDate();
+}
 
 function formatCached(date: Date, type: "cozy" | "compact" | "tooltip", fmt: string): string {
     const { showInCompact, showInTooltip } = settings.store;
     const time = date.getTime();
     if (Number.isNaN(time)) return "";
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
     const second = Math.floor(time / 1000);
-    const key = `${type}|${second}|${fmt}|${showInCompact ? 1 : 0}|${showInTooltip ? 1 : 0}`;
+    const key = `${type}|${second}|${todayKey}|${fmt}|${showInCompact ? 1 : 0}|${showInTooltip ? 1 : 0}`;
 
     const cached = formatCache.get(key);
     if (cached !== undefined) return cached;
 
     let out: string;
     switch (type) {
-        case "cozy":
-            out = moment(date).format(fmt);
+        case "cozy": {
+            const m = moment(date);
+            if (isSameDay(date, now)) {
+                out = m.format(fmt);
+            } else {
+                const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+                if (isSameDay(date, yesterday)) {
+                    const cal = moment.localeData().calendar("lastDay", m, moment(now));
+                    out = cal && cal.includes("LT") ? m.format(cal.replace(/LT/g, fmt)) : m.format(`[Yesterday at] ${fmt}`);
+                } else {
+                    out = m.format(`L ${fmt}`);
+                }
+            }
             break;
+        }
         case "compact":
             out = showInCompact ? moment(date).format(fmt) : moment(date).format("LT");
             break;
@@ -166,6 +241,7 @@ export default definePlugin({
     settings,
 
     useGlobalTick,
+    isLiveRelativeNode,
     renderTimestamp,
 
     patches: [
@@ -175,7 +251,7 @@ export default definePlugin({
             predicate: () => !isPluginEnabled("CustomTimestamps"),
             replacement: [
                 {
-                    // Subscribe component to the 1s tick
+                    // Subscribe component to midnight/settings scope updates only
                     match: /(?<=\.memo\(function\(\i\)\{)/,
                     replace: "$self.useGlobalTick();",
                 },
@@ -199,7 +275,7 @@ export default definePlugin({
             replacement: [
                 {
                     match: /(?<=function \i\(\i\)\{)(?=let\{node:\i)/,
-                    replace: "$self.useGlobalTick();",
+                    replace: "$self.useGlobalTick($self.isLiveRelativeNode(arguments[0]?.node));",
                 },
                 {
                     match: /(__unsupportedReactNodeAsText:).{0,50}?\.full/,

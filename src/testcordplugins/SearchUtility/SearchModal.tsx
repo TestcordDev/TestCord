@@ -12,7 +12,7 @@ import type { Channel, Message, User } from "@vencord/discord-types";
 import { findStoreLazy } from "@webpack";
 import { Avatar, ChannelStore, MessageStore, NavigationRouter, React, RestAPI, TabBar, TextInput, useCallback, useEffect, useRef, UserStore, useState } from "@webpack/common";
 
-import { settings } from "./index";
+import { createSearchAbortController, settings } from "./index";
 import { MediaGrid, MediaItemsCache, searchMediaMessages } from "./MediaGrid";
 
 const PrivateChannelSortStore = findStoreLazy("PrivateChannelSortStore") as { getPrivateChannelIds: () => string[]; };
@@ -250,7 +250,7 @@ export function SearchModal({ modalProps }: { modalProps: ModalProps; }) {
 
     async function performSearch(searchQuery: string, filter: SearchFilter) {
         abortRef.current?.abort();
-        const controller = new AbortController();
+        const controller = createSearchAbortController();
         abortRef.current = controller;
         const searchRunId = ++searchRunIdRef.current;
         const isStale = () => searchRunIdRef.current !== searchRunId || controller.signal.aborted;
@@ -437,16 +437,22 @@ export function SearchModal({ modalProps }: { modalProps: ModalProps; }) {
                     }
                 }
 
-                // Load new media in background (in batches of 2 channels)
+                // Load new media in background (capped channels & concurrency, abortable)
                 const batchSize = 2;
                 const delayBetweenBatches = 500; // 500ms between each batch
+                const maxMediaApiChannels = searchQuery.trim() ? Math.min(20, limitedChannelIds.length) : 0;
+                const maxTotalResults = settings.store.maxResults || 100;
 
-                for (let i = 0; i < limitedChannelIds.length; i += batchSize) {
-                    const batch = limitedChannelIds.slice(i, i + batchSize);
+                for (let i = 0; i < maxMediaApiChannels; i += batchSize) {
+                    if (isStale() || searchResults.length >= maxTotalResults) break;
+                    const batch = limitedChannelIds.slice(i, Math.min(i + batchSize, maxMediaApiChannels));
 
-                    // Short delay between batches
+                    // Short abortable delay between batches
                     if (i > 0) {
-                        await sleep(delayBetweenBatches);
+                        const waitUntil = Date.now() + delayBetweenBatches;
+                        while (!isStale() && Date.now() < waitUntil) {
+                            await sleep(Math.min(100, waitUntil - Date.now()));
+                        }
                     }
                     if (isStale()) return;
 
@@ -932,7 +938,7 @@ export function SearchModal({ modalProps }: { modalProps: ModalProps; }) {
             <div ref={resultsRef} className={cl("results", "message-results")}>
                 {results.map((result, index) => {
                     const isSelected = index === selectedIndex;
-                    const user = result.user || UserStore.getUser(result.message.author.id);
+                    const user = result.user || (result.message.author?.id ? UserStore.getUser(result.message.author.id) : undefined);
                     const { channel } = result;
 
                     return (
@@ -953,7 +959,7 @@ export function SearchModal({ modalProps }: { modalProps: ModalProps; }) {
                             <div className={cl("result-content-wrapper")} style={{ display: "flex", flexDirection: "row", gap: 14, alignItems: "flex-start" }}>
                                 <div className={cl("result-avatar")} style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", width: 40 }}>
                                     {React.createElement(Avatar as any, {
-                                        src: getAvatarURL(user, channel) || undefined,
+                                        src: getAvatarURL(user ?? null, channel) || undefined,
                                         size: "SIZE_40",
                                         className: cl("avatar"),
                                         style: { borderRadius: "50%", width: 40, height: 40 }
@@ -962,10 +968,10 @@ export function SearchModal({ modalProps }: { modalProps: ModalProps; }) {
                                 <div className={cl("result-main")} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
                                     <div className={cl("result-header")} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
                                         <div className={cl("result-author")} style={{ display: "flex", alignItems: "center", gap: 10, flex: 1, minWidth: 0, flexWrap: "wrap" }}>
-                                            <span className={cl("result-author-name")} style={{ color: "var(--white-500) !important", fontSize: 15, fontWeight: 600, lineHeight: 1.4 }}>
+                                            <span className={cl("result-author-name")} style={{ color: "var(--white-500)", fontSize: 15, fontWeight: 600, lineHeight: 1.4 }}>
                                                 {user?.globalName || user?.username || "Unknown user"}
                                             </span>
-                                            <span className={cl("result-channel")} style={{ color: "lightgray !important", fontSize: 13, fontWeight: 500, background: "var(--background-modifier-selected)", padding: "4px 9px", borderRadius: 999, whiteSpace: "nowrap" }}>
+                                            <span className={cl("result-channel")} style={{ color: "lightgray", fontSize: 13, fontWeight: 500, background: "var(--background-modifier-selected)", padding: "4px 9px", borderRadius: 999, whiteSpace: "nowrap" }}>
                                                 {channel.name || "DM"}
                                             </span>
                                             {result.message.pinned && (
@@ -974,23 +980,23 @@ export function SearchModal({ modalProps }: { modalProps: ModalProps; }) {
                                                 </span>
                                             )}
                                         </div>
-                                        <span className={cl("result-time")} style={{ color: "var(--text-muted) !important", fontSize: 12, fontWeight: 500, flexShrink: 0, whiteSpace: "nowrap", alignSelf: "flex-start", marginLeft: "auto" }}>
+                                        <span className={cl("result-time")} style={{ color: "var(--text-muted)", fontSize: 12, fontWeight: 500, flexShrink: 0, whiteSpace: "nowrap", alignSelf: "flex-start", marginLeft: "auto" }}>
                                             {formatTimestamp(result.message.timestamp)}
                                         </span>
                                     </div>
-                                    <div className={cl("result-content")} style={{ color: "var(--white-500) !important", fontSize: 14, lineHeight: 1.6, wordWrap: "break-word", overflowWrap: "anywhere" }}>
+                                    <div className={cl("result-content")} style={{ color: "var(--white-500)", fontSize: 14, lineHeight: 1.6, wordWrap: "break-word", overflowWrap: "anywhere" }}>
                                         {highlightText(formatMessagePreview(result.message), searchQuery)}
                                     </div>
                                     {(result.message.attachments?.length > 0 || result.message.embeds?.length > 0) && (
                                         <div className={cl("result-metadata")} style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 2 }}>
                                             {result.message.attachments?.length > 0 && (
-                                                <div className={cl("result-attachments")} style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--interactive-normal) !important", fontSize: 12, fontWeight: 500, background: "var(--background-modifier-selected)", padding: "4px 9px", borderRadius: 999 }}>
+                                                <div className={cl("result-attachments")} style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--interactive-normal)", fontSize: 12, fontWeight: 500, background: "var(--background-modifier-selected)", padding: "4px 9px", borderRadius: 999 }}>
                                                     <span className={cl("result-icon")} style={{ fontSize: 16, opacity: 0.9 }}>📎</span>
                                                     <span>{result.message.attachments.length} attachment{result.message.attachments.length === 1 ? "" : "s"}</span>
                                                 </div>
                                             )}
                                             {result.message.embeds?.length > 0 && (
-                                                <div className={cl("result-embeds")} style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--interactive-normal) !important", fontSize: 12, fontWeight: 500, background: "var(--background-modifier-selected)", padding: "4px 9px", borderRadius: 999 }}>
+                                                <div className={cl("result-embeds")} style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--interactive-normal)", fontSize: 12, fontWeight: 500, background: "var(--background-modifier-selected)", padding: "4px 9px", borderRadius: 999 }}>
                                                     <span className={cl("result-icon")} style={{ fontSize: 16, opacity: 0.9 }}>📄</span>
                                                     <span>{result.message.embeds.length} embed{result.message.embeds.length === 1 ? "" : "s"}</span>
                                                 </div>

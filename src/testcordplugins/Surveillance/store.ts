@@ -101,13 +101,20 @@ export async function loadEvents(limit?: number) {
     return loading;
 }
 
-export async function recordEvent(event: SurveillanceEvent, limit: number) {
-    await loadEvents(limit);
+export async function recordEvents(batch: SurveillanceEvent[], limit: number) {
+    if (!batch.length) return;
+    if (!loaded) {
+        await loadEvents(limit);
+    }
 
-    events.unshift(event);
+    events.unshift(...batch);
     events.length = Math.min(events.length, Math.max(MIN_EVENTS, limit));
     notify();
     scheduleSave();
+}
+
+export async function recordEvent(event: SurveillanceEvent, limit: number) {
+    await recordEvents([event], limit);
 }
 
 export async function clearEvents() {

@@ -97,7 +97,8 @@ const invisibleSeparatorCharMap: Record<string, string> = {
 };
 
 const undetectedCharMap: Record<string, string> = {
-    q: "q⁠", w: "w⁠", е: "е⁠", r: "r⁠", т: "т⁠", у: "у⁠", ц: "ц⁠", і: "і⁠", о: "о⁠", р: "р⁠", l: "l⁠", к: "к⁠", ј: "ј⁠", н: "н⁠", g: "g⁠", f: "f⁠", d: "d⁠", ѕ: "ѕ⁠", а: "а⁠", ᴢ: "ᴢ⁠", х: "х⁠", с: "с⁠", v: "v⁠", Ь: "Ь⁠", п: "п⁠", м: "м⁠",
+    a: "а⁠", b: "Ь⁠", c: "с⁠", d: "d⁠", e: "е⁠", f: "f⁠", g: "g⁠", h: "н⁠", i: "і⁠", j: "ј⁠", k: "к⁠", l: "l⁠", m: "м⁠", n: "п⁠", o: "о⁠", p: "р⁠", q: "q⁠", r: "r⁠", s: "ѕ⁠", t: "т⁠", u: "ц⁠", v: "v⁠", w: "w⁠", x: "х⁠", y: "у⁠", z: "ᴢ⁠",
+    A: "А⁠", B: "Β⁠", C: "С⁠", D: "D⁠", E: "Е⁠", F: "F⁠", G: "G⁠", H: "Н⁠", I: "І⁠", J: "Ј⁠", K: "К⁠", L: "L⁠", M: "М⁠", N: "Ν⁠", O: "О⁠", P: "Р⁠", Q: "Q⁠", R: "R⁠", S: "Ѕ⁠", T: "Т⁠", U: "U⁠", V: "V⁠", W: "W⁠", X: "Х⁠", Y: "Υ⁠", Z: "Ζ⁠",
 };
 
 // Zalgo combining characters
@@ -148,27 +149,30 @@ const zeroWidthChars = [
 // Helper to get random zero-width character
 const getRandomZeroWidth = () => zeroWidthChars[Math.floor(Math.random() * zeroWidthChars.length)];
 
+// Codeblock regex (fenced and inline)
+const codeblockRegex = /```[\s\S]*?```|`[^`\n]+`/g;
+
 // URL regex to detect links (updated to capture full URL)
 const urlRegex = /https?:\/\/[^\s<]+/gi;
 
 // Emoji regex to detect custom emojis: <:name:id> or <a:name:id>
 const emojiRegex = /<(a)?:(\w+):(\d+)>/g;
 
-// Mention regex to detect user/channel mentions: <@numbers> or <@!numbers> or <#numbers>
-const mentionRegex = /<@!?\d+>|<#\d+>/gi;
+// Mention regex to detect user/role/channel mentions: <@numbers> or <@!numbers> or <@&numbers> or <#numbers>
+const mentionRegex = /<(?:@!?|@&|#)\d+>/gi;
 
 // Combined regex for all protected patterns
-const protectedPattern = new RegExp(`(${urlRegex.source}|${emojiRegex.source}|${mentionRegex.source})`, "gi");
+const protectedPattern = new RegExp(`(${codeblockRegex.source}|${urlRegex.source}|${emojiRegex.source}|${mentionRegex.source})`, "gi");
 
 const mapCharacters = (text: string, map: Record<string, string>) => {
-    return text.split("").map(char => map[char] || char).join("");
+    return Array.from(text).map(char => map[char] || char).join("");
 };
 
 const mapCharactersExtended = (text: string, map: Record<string, string>) => {
-    return text.split("").map(char => {
+    return Array.from(text).map(char => {
         if (map[char]) return map[char];
         // Add subtle zalgo for unmapped alphanumeric
-        if (char.match(/[a-zA-Z0-9]/)) {
+        if (/[a-zA-Z0-9]/.test(char)) {
             const zalgo = zalgoChars[Math.floor(Math.random() * 3)];
             return char + zalgo;
         }
@@ -181,36 +185,27 @@ const mapCharactersZeroWidth = (text: string): string => {
 };
 
 const processZeroWidth = (text: string): string => {
-    let modifiedMessage = "";
+    return text.split(/(\s+)/).map(part => {
+        if (!part || /^\s+$/.test(part)) return part;
 
-    text.split(" ").forEach(word => {
-        if (word.length < 2) {
-            modifiedMessage += word + " ";
-            return;
-        }
+        const chars = Array.from(part);
+        if (chars.length < 2) return part;
 
         const letterPositions: number[] = [];
-        for (let i = 0; i < word.length; i++) {
-            if (/[a-zA-Z]/.test(word[i])) {
+        for (let i = 0; i < chars.length; i++) {
+            if (/[a-zA-Z]/.test(chars[i])) {
                 letterPositions.push(i);
             }
         }
 
-        if (letterPositions.length === 0) {
-            modifiedMessage += word + " ";
-            return;
-        }
+        if (letterPositions.length === 0) return part;
 
         const randomIndex = Math.floor(Math.random() * letterPositions.length);
         const randomPosition = letterPositions[randomIndex];
 
-        modifiedMessage += word.replace(
-            word[randomPosition],
-            word[randomPosition] + getRandomZeroWidth()
-        ) + " ";
-    });
-
-    return modifiedMessage.trim();
+        chars[randomPosition] += getRandomZeroWidth();
+        return chars.join("");
+    }).join("");
 };
 
 // Tryhard mode - random bypass insertions at random positions
@@ -222,17 +217,17 @@ const mapCharactersTryhard = (text: string): string => {
         if (/^\s*$/.test(part)) return part;
         if (part.length === 0) return part;
 
-        const word = part;
+        const chars = Array.from(part);
         // Find all alphanumeric positions
         const alphaPositions: number[] = [];
-        for (let i = 0; i < word.length; i++) {
-            if (/[a-zA-Z0-9]/.test(word[i])) {
+        for (let i = 0; i < chars.length; i++) {
+            if (/[a-zA-Z0-9]/.test(chars[i])) {
                 alphaPositions.push(i);
             }
         }
 
         // Not enough characters to bypass
-        if (alphaPositions.length < 2) return word;
+        if (alphaPositions.length < 2) return part;
 
         // Determine number of bypass insertions (1 per char minimum, up to word length, max 12)
         const maxBypasses = Math.min(alphaPositions.length, 12);
@@ -247,18 +242,18 @@ const mapCharactersTryhard = (text: string): string => {
         let lastIdx = 0;
         for (const pos of selectedPositions) {
             // Add characters up to this position
-            result += word.slice(lastIdx, pos);
+            result += chars.slice(lastIdx, pos).join("");
             // Add random number of zero-width chars (2 to 6)
             const numZalgo = 2 + Math.floor(Math.random() * 5);
             for (let z = 0; z < numZalgo; z++) {
                 result += getRandomZeroWidth();
             }
             // Add the original character
-            result += word[pos];
+            result += chars[pos];
             lastIdx = pos + 1;
         }
         // Add remaining characters
-        result += word.slice(lastIdx);
+        result += chars.slice(lastIdx).join("");
 
         return result;
     }).join("");
@@ -274,7 +269,7 @@ const mapCharactersFinalBoss = (text: string): string => {
         if (word.length === 0) return word;
 
         // Add zero-width between every character
-        return word.split("").map(char => char + getRandomZeroWidth()).join("");
+        return Array.from(word).map(char => char + getRandomZeroWidth()).join("");
     }).join("");
 };
 
@@ -446,8 +441,10 @@ function renderAntiFilterMenuItems(includeEnabledToggle = false) {
     ];
 }
 
+const FILTER_SETTING_KEYS = ["isEnabled", "mode"] satisfies Array<"isEnabled" | "mode">;
+
 function AntiFilterContextMenu() {
-    settings.use(["isEnabled", "mode"]);
+    settings.use(FILTER_SETTING_KEYS);
 
     return (
         <Menu.Menu
@@ -536,7 +533,7 @@ const AntiFilterIcon = ({ width = 20, height = 20 }: { width?: number; height?: 
 );
 
 const AntiFilterButton: ChatBarButtonFactory = ({ isMainChat }) => {
-    const { isEnabled, mode } = settings.use(["isEnabled", "mode"]);
+    const { isEnabled, mode } = settings.use(FILTER_SETTING_KEYS);
     const active = isEnabled;
 
     if (!isMainChat || settings.store.location !== "chatbar") return null;
@@ -566,6 +563,34 @@ const AntiFilterButton: ChatBarButtonFactory = ({ isMainChat }) => {
     );
 };
 
+function AntiFilterHeaderButton() {
+    const { isEnabled, mode } = settings.use(FILTER_SETTING_KEYS);
+    const methodLabel = METHODS.find(m => m.value === mode)?.label ?? "Zero-Width";
+    return (
+        <HeaderBarButton
+            icon={() => <AntiFilterIcon />}
+            tooltip={isEnabled ? `AntiFilter: ON (${methodLabel})` : "AntiFilter: OFF"}
+            selected={isEnabled}
+            onClick={toggleEnabled}
+            onContextMenu={openAntiFilterContextMenu}
+        />
+    );
+}
+
+function AntiFilterToolbarButton() {
+    const { isEnabled, mode } = settings.use(FILTER_SETTING_KEYS);
+    const methodLabel = METHODS.find(m => m.value === mode)?.label ?? "Zero-Width";
+    return (
+        <ChannelToolbarButton
+            icon={() => <AntiFilterIcon />}
+            tooltip={isEnabled ? `AntiFilter: ON (${methodLabel})` : "AntiFilter: OFF"}
+            selected={isEnabled}
+            onClick={toggleEnabled}
+            onContextMenu={openAntiFilterContextMenu}
+        />
+    );
+}
+
 export default definePlugin({
     id: "AntiFilter",
     name: "AntiFilter",
@@ -588,7 +613,7 @@ export default definePlugin({
             options: [RequiredMessageOption],
             execute: opts => {
                 const originalMessage = findOption(opts, "message", "");
-                const modifiedMessage = mapCharactersZeroWidth(originalMessage);
+                const modifiedMessage = transformTextWithProtection(originalMessage, settings.store.mode || "zerowidth");
                 return { content: modifiedMessage };
             }
         }
@@ -603,23 +628,9 @@ export default definePlugin({
         addMessagePreSendListener(handleMessageSend);
         const { location } = settings.store;
         if (location === "headerbar") {
-            addHeaderBarButton("AntiFilter", () => (
-                <HeaderBarButton
-                    icon={() => <AntiFilterIcon />}
-                    tooltip={settings.store.isEnabled ? "AntiFilter: ON" : "AntiFilter: OFF"}
-                    onClick={() => { settings.store.isEnabled = !settings.store.isEnabled; }}
-                    onContextMenu={openAntiFilterContextMenu}
-                />
-            ), 5);
+            addHeaderBarButton("AntiFilter", AntiFilterHeaderButton, 5);
         } else if (location === "channeltoolbar") {
-            addChannelToolbarButton("AntiFilter", () => (
-                <ChannelToolbarButton
-                    icon={() => <AntiFilterIcon />}
-                    tooltip={settings.store.isEnabled ? "AntiFilter: ON" : "AntiFilter: OFF"}
-                    onClick={() => { settings.store.isEnabled = !settings.store.isEnabled; }}
-                    onContextMenu={openAntiFilterContextMenu}
-                />
-            ), 5);
+            addChannelToolbarButton("AntiFilter", AntiFilterToolbarButton, 5);
         }
     },
 

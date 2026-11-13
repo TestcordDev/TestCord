@@ -13,13 +13,13 @@ import { findByPropsLazy, findStoreLazy } from "@webpack";
 import { Forms, Menu, React, VoiceStateStore } from "@webpack/common";
 
 type TFollowedUserInfo = {
-    lastChannelId: string;
+    lastChannelId: string | null;
     userId: string;
 } | null;
 
 interface UserContextProps {
     channel: Channel;
-    user: User;
+    user?: User | null;
     guildId?: string;
 }
 
@@ -42,13 +42,14 @@ const settings = definePluginSettings({
     }
 });
 
-const UserContextMenuPatch: NavContextMenuPatchCallback = (children, { channel, user }: UserContextProps) => {
-    if (UserStore.getCurrentUser().id === user.id) return;
+const UserContextMenuPatch: NavContextMenuPatchCallback = (children, { user }: UserContextProps) => {
+    const myId = UserStore.getCurrentUser()?.id;
+    if (!user?.id || !myId || myId === user.id) return;
     const isFollowed = followedUserInfo?.userId === user.id;
     children.push(
         <Menu.MenuSeparator />,
         <Menu.MenuCheckboxItem
-            id="fvu-follow-user"
+            id="fvu-adv-follow-user"
             label="Follow User"
             checked={isFollowed}
             action={() => {
@@ -57,10 +58,17 @@ const UserContextMenuPatch: NavContextMenuPatchCallback = (children, { channel, 
                     return;
                 }
 
+                const targetChannelId = VoiceStateStore.getVoiceStateForUser(user.id)?.channelId ?? null;
                 followedUserInfo = {
-                    lastChannelId: UserStore.getCurrentUser().id,
+                    lastChannelId: targetChannelId,
                     userId: user.id
                 };
+                if (
+                    targetChannelId
+                    && (!settings.store.onlyWhenInVoice || VoiceStateStore.getVoiceStateForUser(myId)?.channelId != null)
+                ) {
+                    voiceChannelAction.selectVoiceChannel(targetChannelId);
+                }
             }}
         />
     );
@@ -72,6 +80,7 @@ export default definePlugin({
     description: "Follow a friend in voice chat.",
     tags: ["Voice", "Utility"],
     authors: [TestcordDevs.x2b],
+    dependencies: ["ContextMenuAPI"],
     settings,
     settingsAboutComponent: () => <>
         <Forms.FormText className="plugin-warning">
@@ -81,30 +90,35 @@ export default definePlugin({
     flux: {
         async VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
             if (!followedUserInfo) return;
-            if (
-                settings.store.onlyWhenInVoice
-                && VoiceStateStore.getVoiceStateForUser(UserStore.getCurrentUser().id) === null
-            ) return;
+            const myId = UserStore.getCurrentUser()?.id;
+            if (!myId) return;
+            const canFollow = !settings.store.onlyWhenInVoice
+                || VoiceStateStore.getVoiceStateForUser(myId)?.channelId != null;
 
             voiceStates.forEach(voiceState => {
+                if (!followedUserInfo) return;
                 if (
-                    voiceState.userId === followedUserInfo!.userId
+                    canFollow
+                    && voiceState.userId === followedUserInfo.userId
                     && voiceState.channelId
-                    && voiceState.channelId !== followedUserInfo!.lastChannelId
+                    && voiceState.channelId !== followedUserInfo.lastChannelId
                 ) {
-                    followedUserInfo!.lastChannelId = voiceState.channelId;
-                    voiceChannelAction.selectVoiceChannel(followedUserInfo!.lastChannelId);
+                    followedUserInfo.lastChannelId = voiceState.channelId;
+                    voiceChannelAction.selectVoiceChannel(followedUserInfo.lastChannelId);
                 } else if (
-                    voiceState.userId === followedUserInfo!.userId
+                    voiceState.userId === followedUserInfo.userId
                     && !voiceState.channelId
-                    && settings.store.leaveWhenUserLeaves
                 ) {
-                    voiceChannelAction.selectVoiceChannel(null);
+                    followedUserInfo.lastChannelId = null;
+                    if (settings.store.leaveWhenUserLeaves) voiceChannelAction.selectVoiceChannel(null);
                 }
             });
         }
     },
     contextMenus: {
         "user-context": UserContextMenuPatch
+    },
+    stop() {
+        followedUserInfo = null;
     }
 });

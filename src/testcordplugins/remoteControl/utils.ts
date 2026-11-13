@@ -143,22 +143,30 @@ export function parseDuration(input: string): number | null {
     return total > 0 ? total : null;
 }
 
+let cachedAllowedUsersRaw: string | null = null;
+let cachedAllowedUsersSet = new Set<string>();
+
 export function getAllowedChannelIds() {
     return new Set(
-        (settings.store.allowedChannelIds ?? "")
+        (settings.plain.allowedChannelIds ?? "")
             .split(/[\s,]+/)
             .map(id => id.trim())
             .filter(id => /^\d{17,20}$/.test(id))
     );
 }
 
-export function getAllowedUserIds() {
-    return new Set(
-        (settings.store.allowedUserIds ?? "")
-            .split(/[\s,]+/)
-            .map(id => id.trim())
-            .filter(id => /^\d{17,20}$/.test(id))
-    );
+export function getAllowedUserIds(): ReadonlySet<string> {
+    const raw = settings.plain.allowedUserIds ?? "";
+    if (raw !== cachedAllowedUsersRaw) {
+        cachedAllowedUsersRaw = raw;
+        cachedAllowedUsersSet = new Set(
+            raw
+                .split(/[\s,]+/)
+                .map(id => id.trim())
+                .filter(id => /^\d{17,20}$/.test(id))
+        );
+    }
+    return cachedAllowedUsersSet;
 }
 
 export function isChannelAllowed(channel: Channel) {
@@ -273,6 +281,8 @@ export function clearRuntimeState() {
     for (const timer of deletionTimers) clearTimeout(timer);
     deletionTimers.clear();
     recentSends.clear();
+    cachedAllowedUsersRaw = null;
+    cachedAllowedUsersSet.clear();
 }
 
 export function splitMessage(content: string) {

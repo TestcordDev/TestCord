@@ -92,7 +92,7 @@
 }
 
 /* Part of Notes Modal Data. css linter is awesome */
-.vc-user-notes-data-modal-user-actions * svg {
+.vc-user-notes-data-modal-user-actions svg {
     width: 32px !important;
     height: 32px !important;
 }
@@ -146,12 +146,13 @@
     height: fit-content;
 }
 
-.vc-user-notes-data-modal-user-actions * {
+.vc-user-notes-data-modal-user-actions > button,
+.vc-user-notes-data-modal-user-actions > button > div {
     width: 32px;
     height: 32px;
 }
 
-.vc-user-notes-data-modal-content-inner > *:not(:last-child) {
+.vc-user-notes-data-modal-content-inner > div:not(:last-child) {
     margin-bottom: 8px;
 }
 

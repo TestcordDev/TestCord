@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { HeaderBarButton } from "@api/HeaderBar";
 import { DataStore } from "@api/index";
@@ -18,7 +16,7 @@ import { classNameFactory } from "@utils/css";
 import { copyWithToast } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { identity, sleep } from "@utils/misc";
-import { ModalContent, ModalFooter, openModal, type RenderModalProps } from "@utils/modal";
+import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal, type RenderModalProps } from "@utils/modal";
 import { formatDurationMs } from "@utils/text";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { chooseFile, saveFile } from "@utils/web";
@@ -26,6 +24,7 @@ import { findByProps } from "@webpack";
 import { Button, FluxDispatcher, Forms, IconUtils, Modal, React, Select, showToast, TextArea, Toasts, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
 
 import { type CheckTokenUser, isEncryptedPayload, TOKEN_REGEX_SOURCE } from "./common";
+import managedStyle from "./style.css?managed";
 
 const cl = classNameFactory("vc-dxtokenimporter-");
 const logger = new Logger("DXTokenImporter");
@@ -705,9 +704,10 @@ function TokenModal({ rootProps }: { rootProps: RenderModalProps; }) {
         dragItem.current = id;
         e.dataTransfer.effectAllowed = "move";
         e.dataTransfer.setData("text/plain", id);
+        const rowEl = e.currentTarget as HTMLElement;
         // Make the dragged row slightly transparent
         requestAnimationFrame(() => {
-            (e.target as HTMLElement).style.opacity = "0.4";
+            rowEl.style.opacity = "0.4";
         });
     }
 
@@ -735,14 +735,14 @@ function TokenModal({ rootProps }: { rootProps: RenderModalProps; }) {
     }
 
     function handleDragEnd(e: React.DragEvent) {
-        (e.target as HTMLElement).style.opacity = "";
+        (e.currentTarget as HTMLElement).style.opacity = "";
         dragItem.current = null;
         setDropIndicator(null);
     }
 
     async function handleDrop(e: React.DragEvent, targetId: string) {
         e.preventDefault();
-        (e.target as HTMLElement).style.opacity = "";
+        (e.currentTarget as HTMLElement).style.opacity = "";
         const sourceId = dragItem.current;
         const indicator = dropIndicator;
         dragItem.current = null;
@@ -946,16 +946,17 @@ function TokenModal({ rootProps }: { rootProps: RenderModalProps; }) {
     const invalidCount = results.filter(r => r.status === "invalid").length;
 
     return (
-        <Modal
+        <ModalRoot
             {...rootProps}
-            size="lg"
+            size={ModalSize.LARGE}
             className={cl("modal")}
-            title={
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <FolderIcon width={16} height={16} /> DX Token Importer
-                </div>
-            }
         >
+            <ModalHeader separator={false}>
+                <Forms.FormTitle tag="h4" style={{ display: "flex", alignItems: "center", gap: 8, margin: 0, flex: 1 }}>
+                    <FolderIcon width={16} height={16} /> DX Token Importer
+                </Forms.FormTitle>
+                <ModalCloseButton className={cl("close-btn")} onClick={rootProps.onClose} />
+            </ModalHeader>
             <ModalContent className={cl("content")}>
                 <div className={cl("tabs")}>
                     <button className={cl("tab", tab === "saved" && "tab-active")} onClick={() => setTab("saved")}>
@@ -1195,7 +1196,7 @@ function TokenModal({ rootProps }: { rootProps: RenderModalProps; }) {
                     </div>
                 )}
             </ModalContent>
-        </Modal>
+        </ModalRoot>
     );
 }
 
@@ -2094,7 +2095,9 @@ export default definePlugin({
     description: "Import and verify Discord tokens.",
     tags: ["Utility", "Nightcord"],
     authors: [TestcordDevs.x2b, TestcordDevs.sirphantom89],
+    dependencies: ["HeaderBarAPI", "CommandsAPI"],
     settings,
+    managedStyle,
     settingsAboutComponent: DXTokenImporterSettingsPanel,
     headerBarButton: {
         render: () => <DXTokenImporterButton />,

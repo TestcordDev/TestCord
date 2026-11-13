@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
@@ -18,6 +16,8 @@ import definePlugin, { OptionType } from "@utils/types";
 import type { Emoji as DiscordEmoji } from "@vencord/discord-types";
 import { EmojiIntention } from "@vencord/discord-types/enums";
 import { Button, EmojiStore, FluxDispatcher, Forms, IconUtils, Menu, React, RestAPI, ScrollerThin, showToast, TextArea, TextInput, Toasts, UserStore, useStateFromStores } from "@webpack/common";
+
+import managedStyle from "./style.css?managed";
 
 const logger = new Logger("AutoReact");
 
@@ -85,6 +85,21 @@ const settings = definePluginSettings({
     },
 });
 
+const SINGLE_CUSTOM_EMOJI_REGEX = /^<(a)?:(\w+):(\d+)>$/;
+const CUSTOM_EMOJI_GLOBAL_REGEX = /<(a)?:(\w+):(\d+)>/g;
+const UNICODE_EMOJI_ATOM = "(?:\\p{Extended_Pictographic}|\\p{Emoji_Presentation}|[^\\x00-\\x7F]\\uFE0F)";
+const UNICODE_EMOJI_MOD = "(?:\\uFE0E|\\uFE0F|\\p{Emoji_Modifier}|[\\u{E0020}-\\u{E007F}])";
+const UNICODE_EMOJI_TOKEN_REGEX = new RegExp(
+    `^(?:[#*0-9]\\uFE0F?\\u20E3|[\\u{1F1E6}-\\u{1F1FF}]{2}|${UNICODE_EMOJI_ATOM}(?:${UNICODE_EMOJI_MOD}|\\u200D${UNICODE_EMOJI_ATOM})*)$`,
+    "u"
+);
+
+let activeRunId = 0;
+let rulesCache: { raw: string; parsed: UserReactRule[]; } | null = null;
+let contentRulesCache: { raw: string; parsed: ContentRule[]; } | null = null;
+let channelRulesCache: { raw: string; parsed: ChannelRule[]; } | null = null;
+let selfReactEmojisCache: { raw: string; parsed: Emoji[]; } | null = null;
+
 function emojiToString(emoji: { name: string; id: string | null; animated: boolean; }): string {
     if (emoji.id) {
         return `<${emoji.animated ? "a" : ""}:${emoji.name}:${emoji.id}>`;
@@ -93,50 +108,86 @@ function emojiToString(emoji: { name: string; id: string | null; animated: boole
 }
 
 function parseRules(rulesStr: string): UserReactRule[] {
+    if (rulesCache?.raw === rulesStr) return rulesCache.parsed;
     try {
         const parsed = JSON.parse(rulesStr);
-        return Array.isArray(parsed) ? parsed : [];
+        const result = Array.isArray(parsed) ? parsed : [];
+        rulesCache = { raw: rulesStr, parsed: result };
+        return result;
     } catch {
-        return [];
+        rulesCache = { raw: rulesStr, parsed: [] };
+        return rulesCache.parsed;
     }
 }
 
 function saveRules(rules: UserReactRule[]) {
-    settings.store.rules = JSON.stringify(rules);
+    const serialized = JSON.stringify(rules);
+    rulesCache = { raw: serialized, parsed: rules };
+    settings.store.rules = serialized;
+}
+
+function isUnicodeEmoji(token: string): boolean {
+    return UNICODE_EMOJI_TOKEN_REGEX.test(token) && /\p{Emoji}/u.test(token);
 }
 
 function parseSingleEmoji(emojiStr: string): Emoji | null {
     const trimmed = emojiStr.trim();
     if (!trimmed) return null;
-    const customMatch = trimmed.match(/<(a)?:(\w+):(\d+)>/);
+    const customMatch = trimmed.match(SINGLE_CUSTOM_EMOJI_REGEX);
     if (customMatch) {
         return { name: customMatch[2], id: customMatch[3], animated: customMatch[1] === "a" };
     }
-    return { name: trimmed, id: null, animated: false };
+    if (isUnicodeEmoji(trimmed)) {
+        return { name: trimmed, id: null, animated: false };
+    }
+    return null;
 }
 
 // Parses a space-separated / pasted emoji string into emoji objects.
-// Accepts custom <:name:id>/<a:name:id> tokens and unicode emoji.
+// Accepts custom <:name:id>/<a:name:id> tokens and unicode emoji (including keycap emojis like #️⃣).
 function parseEmojiInput(input: string): Emoji[] {
     const emojis: Emoji[] = [];
-    const customRegex = /<(a)?:(\w+):(\d+)>/g;
-    let match: RegExpExecArray | null;
-    let remaining = input;
-    while ((match = customRegex.exec(input)) !== null) {
+    for (const match of input.matchAll(CUSTOM_EMOJI_GLOBAL_REGEX)) {
         emojis.push({ name: match[2], id: match[3], animated: match[1] === "a" });
-        remaining = remaining.replace(match[0], " ");
     }
-    for (const token of remaining.split(/\s+/)) {
-        const trimmed = token.trim();
-        if (trimmed && trimmed.codePointAt(0)! > 127) {
-            emojis.push({ name: trimmed, id: null, animated: false });
-        }
+    const remaining = input.replace(CUSTOM_EMOJI_GLOBAL_REGEX, " ");
+    const tokens = remaining.split(/\s+/).map(token => token.trim()).filter(Boolean);
+    if (tokens.some(token => !isUnicodeEmoji(token))) return [];
+    for (const token of tokens) {
+        emojis.push({ name: token, id: null, animated: false });
     }
     return emojis;
 }
 
+function consumeCompleteModalEmojiInput(
+    text: string,
+    setInputValue: (value: string) => void,
+    onEmoji: (emoji: Emoji) => void
+) {
+    setInputValue(text);
+    const trimmed = text.trim();
+    if (!trimmed) return;
+
+    // Wait while the user is still typing a custom <:name:id> or :shortcode: token.
+    const remainder = trimmed.replace(CUSTOM_EMOJI_GLOBAL_REGEX, " ").trim();
+    if (remainder.includes("<") || remainder.startsWith(":")) return;
+
+    const leftoverTokens = remainder ? remainder.split(/\s+/).filter(Boolean) : [];
+    if (leftoverTokens.some(token => !isUnicodeEmoji(token))) return;
+
+    const parsed = parseEmojiInput(trimmed);
+    if (parsed.length === 0) return;
+
+    for (const emoji of parsed) onEmoji(emoji);
+    setInputValue("");
+}
+
 function parseContentRules(rulesStr: string): ContentRule[] {
-    if (!rulesStr?.trim()) return [];
+    if (contentRulesCache?.raw === rulesStr) return contentRulesCache.parsed;
+    if (!rulesStr?.trim()) {
+        contentRulesCache = { raw: rulesStr, parsed: [] };
+        return contentRulesCache.parsed;
+    }
     const rules: ContentRule[] = [];
     for (const part of rulesStr.split("|")) {
         const colonIndex = part.indexOf(":");
@@ -147,40 +198,54 @@ function parseContentRules(rulesStr: string): ContentRule[] {
         const reactions = emojiPart.split(",").map(parseSingleEmoji).filter((e): e is Emoji => e !== null);
         if (reactions.length > 0) rules.push({ word, reactions });
     }
+    contentRulesCache = { raw: rulesStr, parsed: rules };
     return rules;
 }
 
 function parseChannelRules(rulesStr: string): ChannelRule[] {
+    if (channelRulesCache?.raw === rulesStr) return channelRulesCache.parsed;
     try {
         const parsed = JSON.parse(rulesStr);
-        return Array.isArray(parsed) ? parsed : [];
+        const result = Array.isArray(parsed) ? parsed : [];
+        channelRulesCache = { raw: rulesStr, parsed: result };
+        return result;
     } catch {
-        return [];
+        channelRulesCache = { raw: rulesStr, parsed: [] };
+        return channelRulesCache.parsed;
     }
 }
 
 function saveChannelRules(rules: ChannelRule[]) {
-    settings.store.channelRules = JSON.stringify(rules);
+    const serialized = JSON.stringify(rules);
+    channelRulesCache = { raw: serialized, parsed: rules };
+    settings.store.channelRules = serialized;
 }
 
 function parseSelfReactEmojis(emojisStr: string): Emoji[] {
+    if (selfReactEmojisCache?.raw === emojisStr) return selfReactEmojisCache.parsed;
     try {
         const parsed = JSON.parse(emojisStr);
-        return Array.isArray(parsed) ? parsed : [];
+        const result = Array.isArray(parsed) ? parsed : [];
+        selfReactEmojisCache = { raw: emojisStr, parsed: result };
+        return result;
     } catch {
-        return [];
+        selfReactEmojisCache = { raw: emojisStr, parsed: [] };
+        return selfReactEmojisCache.parsed;
     }
 }
 
 async function addReactionsSequentially(
     channelId: string,
     messageId: string,
-    reactions: Emoji[]
+    reactions: Emoji[],
+    runId: number
 ) {
     for (const emoji of reactions) {
+        if (runId !== activeRunId || !settings.store.isEnabled) return;
         try {
             const delay = Math.floor(Math.random() * 2000) + 1;
             await sleep(delay);
+            if (runId !== activeRunId || !settings.store.isEnabled) return;
 
             let emojiStr: string;
             if (emoji.id) {
@@ -193,14 +258,17 @@ async function addReactionsSequentially(
                 url: `/channels/${channelId}/messages/${messageId}/reactions/${emojiStr}/@me`
             });
         } catch (e: any) {
-            if (e?.status !== 404) {
-                logger.error("Failed to add reaction:", e);
+            const status = e?.status ?? e?.httpStatus;
+            if (status === 403 || status === 404) {
+                break;
             }
+            logger.error("Failed to add reaction:", e);
         }
     }
 }
 
 function handleMessageCreate(data: any) {
+    if (!data || data.optimistic) return;
     const { message } = data;
     if (!message) return;
 
@@ -208,46 +276,62 @@ function handleMessageCreate(data: any) {
 
     const channelId = message.channel_id;
     const messageId = message.id;
-    if (!channelId || !messageId) return;
+    const authorId = message.author?.id;
+    if (!channelId || !messageId || !authorId) return;
 
-    const isOwnMessage = message.author?.id === UserStore.getCurrentUser().id;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!currentUserId) return;
 
-    if (isOwnMessage) {
-        // Self-react: react to your own messages, or to a configured target user's messages.
-        if (settings.store.selfReactEnabled) {
-            const target = settings.store.selfReactTargetUserId?.trim();
-            const isTarget = !target || target === message.author?.id;
-            if (isTarget) {
-                const emojis = parseSelfReactEmojis(settings.store.selfReactEmojis);
-                if (emojis.length > 0) addReactionsSequentially(channelId, messageId, emojis);
+    const isOwnMessage = authorId === currentUserId;
+    const collected: Emoji[] = [];
+
+    // Self-react: react to your own messages, or to a configured target user's messages.
+    if (settings.store.selfReactEnabled) {
+        const target = settings.store.selfReactTargetUserId?.trim();
+        const matchesSelfReact = target ? authorId === target : isOwnMessage;
+        if (matchesSelfReact) {
+            collected.push(...parseSelfReactEmojis(settings.store.selfReactEmojis));
+        }
+    }
+
+    if (!isOwnMessage) {
+        // User rules: react to every message from a configured user.
+        const userRule = parseRules(settings.store.rules).find(r => r.userId === authorId);
+        if (userRule && userRule.reactions.length > 0) {
+            collected.push(...userRule.reactions);
+        }
+
+        // Content rules: react when the message content matches a configured word.
+        const content: string = message.content || "";
+        if (content) {
+            const caseSensitive = settings.store.contentCaseSensitive;
+            const haystack = caseSensitive ? content : content.toLowerCase();
+            for (const rule of parseContentRules(settings.store.contentRules)) {
+                const needle = caseSensitive ? rule.word : rule.word.toLowerCase();
+                if (haystack.includes(needle)) collected.push(...rule.reactions);
             }
         }
-        return;
-    }
 
-    // User rules: react to every message from a configured user.
-    const userRule = parseRules(settings.store.rules).find(r => r.userId === message.author?.id);
-    if (userRule && userRule.reactions.length > 0) {
-        addReactionsSequentially(channelId, messageId, userRule.reactions);
-    }
-
-    // Content rules: react when the message content matches a configured word.
-    const content: string = message.content || "";
-    if (content) {
-        const caseSensitive = settings.store.contentCaseSensitive;
-        const haystack = caseSensitive ? content : content.toLowerCase();
-        const matched: Emoji[] = [];
-        for (const rule of parseContentRules(settings.store.contentRules)) {
-            const needle = caseSensitive ? rule.word : rule.word.toLowerCase();
-            if (haystack.includes(needle)) matched.push(...rule.reactions);
+        // Channel rules: react to every message in a configured channel.
+        const channelRule = parseChannelRules(settings.store.channelRules).find(r => r.channelId === channelId);
+        if (channelRule && channelRule.reactions.length > 0) {
+            collected.push(...channelRule.reactions);
         }
-        if (matched.length > 0) addReactionsSequentially(channelId, messageId, matched);
     }
 
-    // Channel rules: react to every message in a configured channel.
-    const channelRule = parseChannelRules(settings.store.channelRules).find(r => r.channelId === channelId);
-    if (channelRule && channelRule.reactions.length > 0) {
-        addReactionsSequentially(channelId, messageId, channelRule.reactions);
+    if (collected.length === 0) return;
+
+    const uniqueReactions: Emoji[] = [];
+    const seen = new Set<string>();
+    for (const emoji of collected) {
+        const key = `${emoji.id ?? ""}:${emoji.name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        uniqueReactions.push(emoji);
+    }
+
+    if (uniqueReactions.length > 0) {
+        void addReactionsSequentially(channelId, messageId, uniqueReactions, activeRunId);
     }
 }
 
@@ -383,7 +467,7 @@ function EmojiPickerModal(props: any) {
     };
 
     const saveRule = () => {
-        const rules = parseRules(settings.store.rules);
+        const rules = [...parseRules(settings.store.rules)];
         const existingIndex = rules.findIndex(r => r.userId === userId);
 
         if (selectedEmojis.length === 0) {
@@ -410,9 +494,7 @@ function EmojiPickerModal(props: any) {
     };
 
     const addEmoji = (emoji: { name: string; id: string | null; animated: boolean; }) => {
-        if (!selectedEmojis.find(e => e.name === emoji.name && e.id === emoji.id)) {
-            setSelectedEmojis([...selectedEmojis, emoji]);
-        }
+        setSelectedEmojis(prev => prev.some(e => e.name === emoji.name && e.id === emoji.id) ? prev : [...prev, emoji]);
     };
 
     const toggleEmoji = (emoji: Emoji) => setSelectedEmojis(prev => toggleEmojiIn(prev, emoji));
@@ -484,24 +566,7 @@ function EmojiPickerModal(props: any) {
                     <Forms.FormText style={{ marginBottom: "8px" }}>Paste or pick emojis:</Forms.FormText>
                     <TextInput
                         value={inputValue}
-                        onChange={text => {
-                            setInputValue(text);
-                            const customMatch = text.match(/<(a)?:(\w+):(\d+)>/);
-                            if (customMatch) {
-                                addEmoji({
-                                    name: customMatch[2],
-                                    id: customMatch[3],
-                                    animated: customMatch[1] === "a"
-                                });
-                                setInputValue("");
-                                return;
-                            }
-                            const trimmed = text.trim();
-                            if (trimmed.length > 0 && trimmed.length <= 10) {
-                                addEmoji({ name: trimmed, id: null, animated: false });
-                                setInputValue("");
-                            }
-                        }}
+                        onChange={text => consumeCompleteModalEmojiInput(text, setInputValue, addEmoji)}
                         placeholder="Paste emoji or <:name:id> here"
                     />
                     <div style={{ marginTop: "12px" }}>
@@ -534,7 +599,7 @@ function EmojiPickerModal(props: any) {
 function UserContextMenuPatch(): NavContextMenuPatchCallback {
     return (children, props: any) => {
         const user = props?.user;
-        if (!user || user.id === UserStore.getCurrentUser().id) return;
+        if (!user || user.id === UserStore.getCurrentUser()?.id) return;
 
         const rules = parseRules(settings.store.rules);
         const hasRule = rules.some(r => r.userId === user.id);
@@ -573,15 +638,13 @@ function ChannelEmojiPickerModal(props: any) {
     }, []);
 
     const addEmoji = (emoji: Emoji) => {
-        if (!selectedEmojis.find(e => e.name === emoji.name && e.id === emoji.id)) {
-            setSelectedEmojis([...selectedEmojis, emoji]);
-        }
+        setSelectedEmojis(prev => prev.some(e => e.name === emoji.name && e.id === emoji.id) ? prev : [...prev, emoji]);
     };
 
     const toggleEmoji = (emoji: Emoji) => setSelectedEmojis(prev => toggleEmojiIn(prev, emoji));
 
     const save = () => {
-        const rules = parseChannelRules(settings.store.channelRules);
+        const rules = [...parseChannelRules(settings.store.channelRules)];
         const idx = rules.findIndex(r => r.channelId === channelId);
 
         if (selectedEmojis.length === 0) {
@@ -659,20 +722,7 @@ function ChannelEmojiPickerModal(props: any) {
                     <Forms.FormText style={{ marginBottom: "8px" }}>Paste or pick emojis:</Forms.FormText>
                     <TextInput
                         value={inputValue}
-                        onChange={text => {
-                            setInputValue(text);
-                            const customMatch = text.match(/<(a)?:(\w+):(\d+)>/);
-                            if (customMatch) {
-                                addEmoji({ name: customMatch[2], id: customMatch[3], animated: customMatch[1] === "a" });
-                                setInputValue("");
-                                return;
-                            }
-                            const trimmed = text.trim();
-                            if (trimmed.length > 0 && trimmed.length <= 10) {
-                                addEmoji({ name: trimmed, id: null, animated: false });
-                                setInputValue("");
-                            }
-                        }}
+                        onChange={text => consumeCompleteModalEmojiInput(text, setInputValue, addEmoji)}
                         placeholder="Paste emoji or <:name:id> here"
                     />
                     <div style={{ marginTop: "12px" }}>
@@ -769,11 +819,7 @@ function ContentRulesSection() {
 }
 
 function SettingsPanel() {
-    const [rulesText, setRulesText] = React.useState(() => {
-        const rules = parseRules(settings.store.rules);
-        return rules.map(r => `${r.username} (${r.userId}): ${r.reactions.map(emojiToString).join(" ")}`).join("\n");
-    });
-
+    const [, forceUpdate] = React.useReducer((x: number) => x + 1, 0);
     const rules = parseRules(settings.store.rules);
 
     return (
@@ -815,10 +861,10 @@ function SettingsPanel() {
                                 color={Button.Colors.RED}
                                 size={Button.Sizes.SMALL}
                                 onClick={() => {
-                                    const newRules = parseRules(settings.store.rules);
+                                    const newRules = [...parseRules(settings.store.rules)];
                                     newRules.splice(i, 1);
                                     saveRules(newRules);
-                                    setRulesText(newRules.map(r => `${r.username} (${r.userId}): ${r.reactions.map(emojiToString).join(" ")}`).join("\n"));
+                                    forceUpdate();
                                     showToast("Rule removed", Toasts.Type.SUCCESS);
                                 }}
                             >
@@ -850,8 +896,10 @@ export default definePlugin({
     description: "Automatically react to messages from specific users, every message in chosen channels, or messages containing trigger words. Also supports self-react and a /selfreact command.",
     tags: ["Reactions", "Utility"],
     authors: [TestcordDevs.x2b],
+    dependencies: ["CommandsAPI"],
+    managedStyle,
     settings,
-    settingsPanel: SettingsPanel,
+    settingsAboutComponent: SettingsPanel,
 
     contextMenus: {
         "user-context": UserContextMenuPatch(),
@@ -935,10 +983,12 @@ export default definePlugin({
     ],
 
     start() {
+        activeRunId++;
         FluxDispatcher.subscribe("MESSAGE_CREATE", handleMessageCreate);
     },
 
     stop() {
+        activeRunId++;
         FluxDispatcher.unsubscribe("MESSAGE_CREATE", handleMessageCreate);
     }
 });

@@ -22,9 +22,9 @@ import "./settings";
 
 import { debounce } from "@shared/debounce";
 import { IpcEvents } from "@shared/IpcEvents";
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, systemPreferences } from "electron";
-import { FSWatcher, mkdirSync, readFileSync, watch, writeFileSync } from "fs";
-import { open, readdir, readFile, unlink } from "fs/promises";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, systemPreferences, type WebContents } from "electron";
+import { FSWatcher, mkdirSync, readFileSync, watch } from "fs";
+import { open, readdir, readFile, unlink, writeFile } from "fs/promises";
 import { release } from "os";
 import { join } from "path";
 
@@ -85,19 +85,27 @@ ipcMain.handle(IpcEvents.OPEN_EXTERNAL, (_, url) => {
         .catch(err => console.error("[Vencord] Failed to open external link", url, err));
 });
 
+const SAFE_THEME_FILE_RE = /^[^\\/]+\.css$/i;
+
 ipcMain.handle(IpcEvents.GET_QUICK_CSS, () => readCss());
 ipcMain.handle(IpcEvents.SET_QUICK_CSS, (_, css) =>
-    writeFileSync(QUICK_CSS_PATH, css)
+    writeFile(QUICK_CSS_PATH, css, "utf-8")
 );
 
 ipcMain.handle(IpcEvents.GET_THEMES_LIST, () => listThemes());
 ipcMain.handle(IpcEvents.GET_THEME_DATA, (_, fileName) => getThemeData(fileName));
 ipcMain.handle(IpcEvents.UPLOAD_THEME, (_, fileName, fileData) => {
+    if (typeof fileName !== "string" || !SAFE_THEME_FILE_RE.test(fileName) || typeof fileData !== "string") {
+        return Promise.reject(`Unsafe path ${fileName}`);
+    }
     const safePath = ensureSafePath(THEMES_DIR, fileName);
     if (!safePath) return Promise.reject(`Unsafe path ${fileName}`);
-    writeFileSync(safePath, fileData);
+    return writeFile(safePath, fileData, "utf-8");
 });
 ipcMain.handle(IpcEvents.DELETE_THEME, (_, fileName) => {
+    if (typeof fileName !== "string" || !SAFE_THEME_FILE_RE.test(fileName)) {
+        return Promise.reject(`Unsafe path ${fileName}`);
+    }
     const safePath = ensureSafePath(THEMES_DIR, fileName);
     if (!safePath) return Promise.reject(`Unsafe path ${fileName}`);
     return unlink(safePath);
@@ -117,39 +125,71 @@ ipcMain.handle(IpcEvents.GET_THEME_SYSTEM_VALUES, () => {
 ipcMain.handle(IpcEvents.OPEN_THEMES_FOLDER, () => shell.openPath(THEMES_DIR));
 ipcMain.handle(IpcEvents.OPEN_SETTINGS_FOLDER, () => shell.openPath(SETTINGS_DIR));
 
+const watcherSubscribers = new Set<WebContents>();
 let fsWatchers = [] as FSWatcher[];
+let watchersStarting = false;
+let watcherGeneration = 0;
 
-ipcMain.handle(IpcEvents.INIT_FILE_WATCHERS, ({ sender }) => {
-    fsWatchers.forEach(w => w.close());
+function broadcastToWatchers(channel: string, data: unknown) {
+    for (const wc of watcherSubscribers) {
+        if (wc.isDestroyed()) {
+            watcherSubscribers.delete(wc);
+        } else {
+            wc.postMessage(channel, data);
+        }
+    }
+}
 
-    let quickCssWatcher: FSWatcher | undefined;
-    let rendererCssWatcher: FSWatcher | undefined;
+function stopFileWatchers() {
+    watcherGeneration++;
+    for (const w of fsWatchers) w.close();
+    fsWatchers = [];
+    watchersStarting = false;
+}
+
+function ensureFileWatchers() {
+    if (fsWatchers.length > 0 || watchersStarting) return;
+    watchersStarting = true;
+    const generation = watcherGeneration;
+
+    const themesWatcher = watch(THEMES_DIR, { persistent: false }, debounce(() => {
+        broadcastToWatchers(IpcEvents.THEME_UPDATE, void 0);
+    }));
+    fsWatchers.push(themesWatcher);
+
+    if (IS_DEV) {
+        try {
+            const rendererCssWatcher = watch(RENDERER_CSS_PATH, { persistent: false }, async () => {
+                broadcastToWatchers(IpcEvents.RENDERER_CSS_UPDATE, await readFile(RENDERER_CSS_PATH, "utf-8"));
+            });
+            fsWatchers.push(rendererCssWatcher);
+        } catch { }
+    }
 
     open(QUICK_CSS_PATH, "a+").then(fd => {
         fd.close();
-        quickCssWatcher = watch(QUICK_CSS_PATH, { persistent: false }, debounce(async () => {
-            sender.postMessage(IpcEvents.QUICK_CSS_UPDATE, await readCss());
+        if (generation !== watcherGeneration || watcherSubscribers.size === 0) return;
+        const quickCssWatcher = watch(QUICK_CSS_PATH, { persistent: false }, debounce(async () => {
+            broadcastToWatchers(IpcEvents.QUICK_CSS_UPDATE, await readCss());
         }, 50));
-    }).catch(() => { });
+        fsWatchers.push(quickCssWatcher);
+    }).catch(() => { }).finally(() => {
+        if (generation === watcherGeneration) watchersStarting = false;
+    });
+}
 
-    const themesWatcher = watch(THEMES_DIR, { persistent: false }, debounce(() => {
-        sender.postMessage(IpcEvents.THEME_UPDATE, void 0);
-    }));
-
-    if (IS_DEV) {
-        rendererCssWatcher = watch(RENDERER_CSS_PATH, { persistent: false }, async () => {
-            sender.postMessage(IpcEvents.RENDERER_CSS_UPDATE, await readFile(RENDERER_CSS_PATH, "utf-8"));
+ipcMain.handle(IpcEvents.INIT_FILE_WATCHERS, ({ sender }) => {
+    if (sender.isDestroyed()) return;
+    if (!watcherSubscribers.has(sender)) {
+        watcherSubscribers.add(sender);
+        sender.once("destroyed", () => {
+            watcherSubscribers.delete(sender);
+            if (watcherSubscribers.size === 0) {
+                stopFileWatchers();
+            }
         });
     }
-
-    fsWatchers = [quickCssWatcher, themesWatcher, rendererCssWatcher].filter(Boolean) as FSWatcher[];
-
-    sender.once("destroyed", () => {
-        quickCssWatcher?.close();
-        themesWatcher.close();
-        rendererCssWatcher?.close();
-        fsWatchers = [];
-    });
+    ensureFileWatchers();
 });
 
 ipcMain.on(IpcEvents.GET_MONACO_THEME, e => {
@@ -200,19 +240,32 @@ ipcMain.handle(IpcEvents.OPEN_MONACO_EDITOR, async () => {
     await monacoWin.loadURL(DESKTOP_MONACO_EDITOR_URL);
 });
 
-app.on("before-quit", async event => {
-    if (monacoWin && !monacoWin.isDestroyed() && !monacoWin.isVisible()) {
-        const result = await dialog.showMessageBox({
-            type: "question",
-            buttons: ["Cancel", "Close Anyway"],
-            defaultId: 0,
-            title: "QuickCSS Editor Open",
-            message: "QuickCSS editor is still open in the background.",
-            detail: "Do you want to close Discord anyway? This will also close the QuickCSS editor."
-        });
+let isConfirmingQuit = false;
+let quitApproved = false;
 
-        if (result.response === 1) {
-            app.exit();
+app.on("before-quit", async event => {
+    if (quitApproved) return;
+    if (monacoWin && !monacoWin.isDestroyed() && !monacoWin.isVisible()) {
+        event.preventDefault();
+        if (isConfirmingQuit) return;
+        isConfirmingQuit = true;
+        try {
+            const result = await dialog.showMessageBox({
+                type: "question",
+                buttons: ["Cancel", "Close Anyway"],
+                defaultId: 0,
+                cancelId: 0,
+                title: "QuickCSS Editor Open",
+                message: "QuickCSS editor is still open in the background.",
+                detail: "Do you want to close Discord anyway? This will also close the QuickCSS editor."
+            });
+
+            if (result.response === 1) {
+                quitApproved = true;
+                app.exit();
+            }
+        } finally {
+            isConfirmingQuit = false;
         }
     }
 });

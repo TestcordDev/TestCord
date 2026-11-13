@@ -10,7 +10,7 @@ import {
     closeModal, ModalCloseButton, ModalContent, ModalHeader, ModalProps, ModalRoot, openModal
 } from "@utils/modal";
 import { LazyComponent, useAwaiter } from "@utils/react";
-import { Alerts, Avatar, Button, ContextMenuApi, Menu, Popout, React, RelationshipStore, Select, Text, TextArea, TextInput, Tooltip, useCallback, useMemo, useReducer, useRef, UserStore, UserUtils, useState } from "@webpack/common";
+import { Alerts, Avatar, Button, ContextMenuApi, Menu, Popout, React, RelationshipStore, Select, Text, TextArea, TextInput, Tooltip, useCallback, useEffect, useMemo, useReducer, useRef, UserStore, UserUtils, useState } from "@webpack/common";
 
 import { cacheUsers, deleteUserNotes, getRunning, saveUserNotes, setupStates, stopCacheProcess, usersCache, usersNotes as usersNotesMap } from "../data";
 import settings from "../settings";
@@ -34,6 +34,83 @@ const filterByUserDetails = (userId: string, query: string) => {
 
     return user.globalName?.includes(query) || user.username.includes(query);
 };
+
+function CachePopout() {
+    const [isRunning, setRunning] = useState(getRunning);
+    const [cacheStatus, setCacheStatus] = useState(usersCache.size);
+
+    useEffect(() => {
+        setupStates({
+            setRunning,
+            setCacheStatus,
+        });
+        return () => {
+            setupStates({
+                setRunning: undefined,
+                setCacheStatus: undefined,
+            });
+        };
+    }, []);
+
+    return (
+        <div className={cl("cache-container")}>
+            <Text className={cl("cache-header")} variant="heading-lg/semibold">
+                Fetch the profile of all users to filter notes by global name or username
+            </Text>
+            <div>
+                <div className={cl("cache-buttons")}>
+                    <Button
+                        className={cl("cache-cache")}
+                        size={Button.Sizes.NONE}
+                        color={Button.Colors.GREEN}
+                        disabled={isRunning}
+                        onClick={() => cacheUsers()}
+                    >
+                        {
+                            cacheStatus === 0 ? "Cache Users" : "Retry caching users"
+                        }
+                    </Button>
+                    <Button
+                        className={cl("cache-cache-missing")}
+                        size={Button.Sizes.NONE}
+                        color={(Button.Colors as Record<string, string>).YELLOW}
+                        disabled={isRunning || cacheStatus === 0 || cacheStatus === usersNotesMap.size}
+                        onClick={() => cacheUsers(true)}
+                    >
+                        Cache Missing Users
+                    </Button>
+                    <Button
+                        className={cl("cache-stop")}
+                        size={Button.Sizes.NONE}
+                        color={Button.Colors.RED}
+                        disabled={!isRunning}
+                        onClick={() => {
+                            stopCacheProcess();
+                        }}
+                    >
+                        Stop
+                    </Button>
+                </div>
+                <div className={cl("cache-status")}>
+                    {
+                        isRunning ? <LoadingSpinner />
+                            : cacheStatus === usersNotesMap.size ? <SuccessIcon />
+                                : cacheStatus === 0 ? <CrossIcon />
+                                    : <ProblemIcon />
+                    }
+                    {
+                        cacheStatus === usersNotesMap.size ? "All users cached 👍"
+                            : cacheStatus === 0 ? "Users didn't cache 😔"
+                                : `${cacheStatus}/${usersNotesMap.size}`
+                    }
+                </div>
+            </div>
+            <Text className={cl("cache-footer")} variant="heading-md/normal">
+                Please note that during this process, Discord may not properly load some content, such as messages, images or user profiles
+            </Text>
+        </div>
+    );
+}
 
 export function NotesDataModal({ modalProps, close }: {
     modalProps: ModalProps;
@@ -99,7 +176,7 @@ export function NotesDataModal({ modalProps, close }: {
 
     const canLoadMore = visibleNotesNum < filteredNotes.length;
 
-    const targetRef = useRef(null);
+    const targetRef = useRef<HTMLSpanElement>(null);
 
     return (
         <ModalRoot className={cl("root")} {...modalProps as any}>
@@ -126,83 +203,21 @@ export function NotesDataModal({ modalProps, close }: {
                     shouldShow={shouldShow}
                     onRequestClose={() => setShouldShow(false)}
                     targetElementRef={targetRef}
-                    renderPopout={() => {
-                        const [isRunning, setRunning] = useState(getRunning);
-                        const [cacheStatus, setCacheStatus] = useState(usersCache.size);
-
-                        setupStates({
-                            setRunning,
-                            setCacheStatus,
-                        });
-
-                        return <div className={cl("cache-container")}>
-                            <Text className={cl("cache-header")} variant="heading-lg/semibold">
-                                Fetch the profile of all users to filter notes by global name or username
-                            </Text>
-                            <div>
-                                <div className={cl("cache-buttons")}>
-                                    <Button
-                                        className={cl("cache-cache")}
-                                        size={Button.Sizes.NONE}
-                                        color={Button.Colors.GREEN}
-                                        disabled={isRunning}
-                                        onClick={() => cacheUsers()}
-                                    >
-                                        {
-                                            cacheStatus === 0 ? "Cache Users" : "Retry caching users"
-                                        }
-                                    </Button>
-                                    <Button
-                                        className={cl("cache-cache-missing")}
-                                        size={Button.Sizes.NONE}
-                                        color={(Button.Colors as Record<string, string>).YELLOW}
-                                        disabled={isRunning || cacheStatus === 0 || cacheStatus === usersNotesMap.size}
-                                        onClick={() => cacheUsers(true)}
-                                    >
-                                        Cache Missing Users
-                                    </Button>
-                                    <Button
-                                        className={cl("cache-stop")}
-                                        size={Button.Sizes.NONE}
-                                        color={Button.Colors.RED}
-                                        disabled={!isRunning}
-                                        onClick={() => {
-                                            stopCacheProcess();
-                                        }}
-                                    >
-                                        Stop
-                                    </Button>
-                                </div>
-                                <div className={cl("cache-status")}>
-                                    {
-                                        isRunning ? <LoadingSpinner />
-                                            : cacheStatus === usersNotesMap.size ? <SuccessIcon />
-                                                : cacheStatus === 0 ? <CrossIcon />
-                                                    : <ProblemIcon />
-                                    }
-                                    {
-                                        cacheStatus === usersNotesMap.size ? "All users cached 👍"
-                                            : cacheStatus === 0 ? "Users didn't cache 😔"
-                                                : `${cacheStatus}/${usersNotesMap.size}`
-                                    }
-                                </div>
-                            </div>
-                            <Text className={cl("cache-footer")} variant="heading-md/normal">
-                                Please note that during this process, Discord may not properly load some content, such as messages, images or user profiles
-                            </Text>
-                        </div>;
-                    }}
+                    renderPopout={() => <CachePopout />}
                 >
                     {
-                        (_, { isShown }) =>
-                            <Button
-                                className={cl("header-cache")}
-                                size={Button.Sizes.NONE}
-                                color={Button.Colors.PRIMARY}
-                                onClick={() => setShouldShow(!isShown)}
-                            >
-                                Cache
-                            </Button>
+                        (_, { isShown }) => (
+                            <span ref={targetRef} style={{ display: "inline-flex", height: "100%", alignItems: "center" }}>
+                                <Button
+                                    className={cl("header-cache")}
+                                    size={Button.Sizes.NONE}
+                                    color={Button.Colors.PRIMARY}
+                                    onClick={() => setShouldShow(!isShown)}
+                                >
+                                    Cache
+                                </Button>
+                            </span>
+                        )
                     }
                 </Popout>
                 <ModalCloseButton onClick={close} />

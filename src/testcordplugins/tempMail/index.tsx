@@ -12,6 +12,7 @@ import { openModal, React } from "@webpack/common";
 
 import { TempMailModal } from "./components/TempMailModal";
 import { providers } from "./providers";
+import managedStyle from "./styles.css?managed";
 
 export const settings = definePluginSettings({
     defaultProvider: {
@@ -64,6 +65,7 @@ export default definePlugin({
     authors: [TestcordDevs.sirphantom89],
     dependencies: ["HeaderBarAPI"],
     settings,
+    managedStyle,
 
     toolboxActions: {
         "Open Temp Mail"() {

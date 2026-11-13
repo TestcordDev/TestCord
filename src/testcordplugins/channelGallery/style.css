@@ -218,7 +218,8 @@
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
 }
 
-button[class*="closeButton"] {
+.vc-channel-gallery-root button[class*="closeButton"],
+.vc-channel-gallery-modal button[class*="closeButton"] {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -227,10 +228,12 @@ button[class*="closeButton"] {
     transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-button[class*="closeButton"]:hover {
+.vc-channel-gallery-root button[class*="closeButton"]:hover,
+.vc-channel-gallery-modal button[class*="closeButton"]:hover {
     background-color: var(--background-modifier-hover);
 }
 
-button[class*="closeButton"]:active {
+.vc-channel-gallery-root button[class*="closeButton"]:active,
+.vc-channel-gallery-modal button[class*="closeButton"]:active {
     background-color: var(--background-modifier-active);
 }

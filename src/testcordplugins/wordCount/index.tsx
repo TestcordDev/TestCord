@@ -9,7 +9,8 @@ import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { Text } from "@webpack/common";
 
-function WordCount({ messageContent }: { messageContent: string; }) {
+function WordCount({ messageContent }: { messageContent: unknown; }) {
+    if (typeof messageContent !== "string") return null;
     const words = messageContent.split(/\s+/).filter((word: string) => word.length > 0);
     if (words.length <= 5) return null;
     const characters = messageContent.length;

@@ -17,13 +17,13 @@ import { cl, getLanguages } from "./utils";
 const LanguageSettingKeys = ["receivedInput", "receivedOutput", "sentInput", "sentOutput"] as const;
 
 function LanguageSelect({ settingsKey, includeAuto }: { settingsKey: typeof LanguageSettingKeys[number]; includeAuto: boolean; }) {
-    const currentValue = settings.use([settingsKey])[settingsKey];
+    const { [settingsKey]: currentValue, service } = settings.use([settingsKey, "service"]);
 
     const options = useMemo(() => {
         const opts = Object.entries(getLanguages()).map(([value, label]) => ({ value, label }));
         if (!includeAuto) opts.shift();
         return opts;
-    }, []);
+    }, [service, includeAuto]);
 
     return (
         <section className={Margins.bottom16}>
@@ -55,7 +55,7 @@ function AutoTranslateToggle() {
 
 export function TranslateModal({ rootProps }: { rootProps: ModalProps; }) {
     return (
-        <Modal {...rootProps} size="md" title="NativeTranslate">
+        <Modal {...rootProps} className={cl("modal")} size="md" title="NativeTranslate">
             <ModalContent className={cl("modal-content")}>
                 {LanguageSettingKeys.map(s => (
                     <LanguageSelect key={s} settingsKey={s} includeAuto={s.endsWith("Input")} />

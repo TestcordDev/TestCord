@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { IS_MAC, TestcordDevs } from "@utils/constants";
@@ -14,6 +12,8 @@ import { copyWithToast } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import { findComponentByCodeLazy } from "@webpack";
 import { useEffect, useState } from "@webpack/common";
+
+import managedStyle from "./styles.css?managed";
 
 const KeybindShortcut = findComponentByCodeLazy(".combo,", ".key,");
 
@@ -184,13 +184,13 @@ function getColorVarFromElement(el: Element): string | null {
         if (match) return match[1].trim();
     }
 
-    let result: string | null = null;
-    for (const r of cachedRules) {
+    for (let i = cachedRules.length - 1; i >= 0; i--) {
+        const r = cachedRules[i];
         try {
-            if (el.matches(r.selector)) result = r.color;
+            if (el.matches(r.selector)) return r.color;
         } catch { }
     }
-    return result;
+    return null;
 }
 
 function getColorVar(el: Element): string | null {
@@ -222,28 +222,38 @@ function formatBoxValue(value: string): string | null {
     return value;
 }
 
-function buildTooltipContent(el: Element, computed: CSSStyleDeclaration, rect: DOMRect): string {
-    const tag = el.tagName.toLowerCase();
-    const colorVar = getColorVar(el) ?? computed.color;
-    const hex = rgbToHex(computed.color);
+function escapeHtml(str: string): string {
+    return str
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
 
-    let html = `<span class="${cl("tag")}"><${tag}></span> `;
+function buildTooltipContent(el: Element, computed: CSSStyleDeclaration, rect: DOMRect): string {
+    const tag = escapeHtml(el.tagName.toLowerCase());
+    const colorVar = escapeHtml(getColorVar(el) ?? computed.color);
+    const safeComputedColor = escapeHtml(computed.color);
+    const hex = escapeHtml(rgbToHex(computed.color));
+
+    let html = `<span class="${cl("tag")}">&lt;${tag}&gt;</span> `;
     html += `<span class="${cl("size")}">${Math.round(rect.width)}x${Math.round(rect.height)}</span>`;
-    html += `<div class="${cl("color")}"><span class="${cl("swatch")}" style="--c:${computed.color}"></span>${colorVar}</div>`;
+    html += `<div class="${cl("color")}"><span class="${cl("swatch")}" style="--c:${safeComputedColor}"></span>${colorVar}</div>`;
     html += `<div class="${cl("hex")}">${hex}</div>`;
 
     const { store } = settings;
 
     if (store.showId) {
         const { id } = el;
-        if (id) html += `<div class="${cl("info")}"><span class="${cl("label")}">id:</span> #${id}</div>`;
+        if (id) html += `<div class="${cl("info")}"><span class="${cl("label")}">id:</span> #${escapeHtml(id)}</div>`;
     }
 
     if (store.showClasses) {
         const classes = el.className;
         if (classes && typeof classes === "string") {
             const truncated = classes.length > 60 ? classes.slice(0, 60) + "…" : classes;
-            html += `<div class="${cl("info")}"><span class="${cl("label")}">class:</span> ${truncated}</div>`;
+            html += `<div class="${cl("info")}"><span class="${cl("label")}">class:</span> ${escapeHtml(truncated)}</div>`;
         }
     }
 
@@ -251,35 +261,35 @@ function buildTooltipContent(el: Element, computed: CSSStyleDeclaration, rect: D
         const text = el.textContent?.trim();
         if (text) {
             const truncated = text.length > 60 ? text.slice(0, 60) + "…" : text;
-            html += `<div class="${cl("info")}"><span class="${cl("label")}">text:</span> ${truncated}</div>`;
+            html += `<div class="${cl("info")}"><span class="${cl("label")}">text:</span> ${escapeHtml(truncated)}</div>`;
         }
     }
 
     if (store.showFont) {
-        const font = computed.fontFamily.split(",")[0].replace(/["']/g, "");
-        const size = computed.fontSize;
+        const font = escapeHtml(computed.fontFamily.split(",")[0].replace(/["']/g, ""));
+        const size = escapeHtml(computed.fontSize);
         html += `<div class="${cl("info")}"><span class="${cl("label")}">font:</span> ${font} ${size}</div>`;
     }
 
     if (store.showPadding) {
         const padding = formatBoxValue(computed.padding);
-        if (padding) html += `<div class="${cl("info")}"><span class="${cl("label")}">padding:</span> ${padding}</div>`;
+        if (padding) html += `<div class="${cl("info")}"><span class="${cl("label")}">padding:</span> ${escapeHtml(padding)}</div>`;
     }
 
     if (store.showMargin) {
         const margin = formatBoxValue(computed.margin);
-        if (margin) html += `<div class="${cl("info")}"><span class="${cl("label")}">margin:</span> ${margin}</div>`;
+        if (margin) html += `<div class="${cl("info")}"><span class="${cl("label")}">margin:</span> ${escapeHtml(margin)}</div>`;
     }
 
     if (store.showBorderRadius) {
         const radius = formatBoxValue(computed.borderRadius);
-        if (radius) html += `<div class="${cl("info")}"><span class="${cl("label")}">radius:</span> ${radius}</div>`;
+        if (radius) html += `<div class="${cl("info")}"><span class="${cl("label")}">radius:</span> ${escapeHtml(radius)}</div>`;
     }
 
     if (store.showPosition) {
-        const pos = computed.position;
-        if (pos !== "static") {
-            const zIndex = computed.zIndex !== "auto" ? ` z:${computed.zIndex}` : "";
+        const pos = escapeHtml(computed.position);
+        if (computed.position !== "static") {
+            const zIndex = computed.zIndex !== "auto" ? ` z:${escapeHtml(computed.zIndex)}` : "";
             html += `<div class="${cl("info")}"><span class="${cl("label")}">position:</span> ${pos}${zIndex}</div>`;
         }
     }
@@ -292,7 +302,7 @@ function buildTooltipContent(el: Element, computed: CSSStyleDeclaration, rect: D
         } else if (display === "grid" || display === "inline-grid") {
             extra = ` gap:${computed.gap}`;
         }
-        html += `<div class="${cl("info")}"><span class="${cl("label")}">display:</span> ${display}${extra}</div>`;
+        html += `<div class="${cl("info")}"><span class="${cl("label")}">display:</span> ${escapeHtml(display)}${escapeHtml(extra)}</div>`;
     }
 
     return html;
@@ -398,6 +408,7 @@ function disable() {
     active = false;
     lastTarget = null;
     pendingElement = null;
+    cachedRules = [];
 
     if (pendingFrame) {
         cancelAnimationFrame(pendingFrame);
@@ -467,6 +478,7 @@ export default definePlugin({
     description: "Highlight and inspect elements easily, with focus on class names.",
     tags: ["Customisation", "Developers"],
     authors: [TestcordDevs.x2b],
+    managedStyle,
     settings,
 
     start() {

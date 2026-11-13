@@ -20,6 +20,7 @@ const MAX_LOG = 100;
 const logger = new Logger("gctrap");
 
 let logSeq = 0;
+let initPromise: Promise<void> | null = null;
 
 interface GctrapState {
     ready: boolean;
@@ -63,27 +64,31 @@ export const GctrapStore = proxyLazy(() => createStore((set, get) => ({
     presets: [],
     log: [],
 
-    async load() {
-        const [saved, presets, log] = await Promise.all([
-            DataStore.get<unknown[]>(KEY_GROUPS),
-            DataStore.get<Preset[]>(KEY_PRESETS),
-            DataStore.get<LogEntry[]>(KEY_LOG)
-        ]);
+    load() {
+        if (get().ready) return Promise.resolve();
+        initPromise ??= DataStore.getMany([KEY_GROUPS, KEY_PRESETS, KEY_LOG])
+            .then(result => {
+                const [saved, presets, log] = result as [unknown[] | undefined, Preset[] | undefined, LogEntry[] | undefined];
+                const defaults = {
+                    mode: isGroupMode(settings.store.defaultMode) ? settings.store.defaultMode : "strict",
+                    readdLimit: settings.store.readdLimit,
+                    readdDelay: settings.store.readdDelay
+                };
+                const groups = (saved ?? []).flatMap(raw => {
+                    const group = migrateGroup(raw, defaults);
+                    return group ? [group] : [];
+                });
 
-        const defaults = {
-            mode: isGroupMode(settings.store.defaultMode) ? settings.store.defaultMode : "strict",
-            readdLimit: settings.store.readdLimit,
-            readdDelay: settings.store.readdDelay
-        };
-        const groups = (saved ?? []).flatMap(raw => {
-            const group = migrateGroup(raw, defaults);
-            return group ? [group] : [];
-        });
+                logSeq = log?.[Math.max(0, (log?.length ?? 1) - 1)]?.id ?? 0;
+                set({ groups, presets: presets ?? [], log: log ?? [], ready: true });
 
-        logSeq = log?.[Math.max(0, (log?.length ?? 1) - 1)]?.id ?? 0;
-        set({ groups, presets: presets ?? [], log: log ?? [], ready: true });
-
-        if (saved?.length !== groups.length) persist(KEY_GROUPS, groups);
+                if (saved?.length !== groups.length) persist(KEY_GROUPS, groups);
+            })
+            .catch(err => {
+                initPromise = null;
+                logger.error("Failed to load gctrap store", err);
+            });
+        return initPromise;
     },
 
     getGroup(channelId) {

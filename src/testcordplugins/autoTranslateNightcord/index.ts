@@ -4,9 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import definePlugin from "@utils/types";
+import { definePluginSettings } from "@api/Settings";
+import definePlugin, { OptionType } from "@utils/types";
 
-export type TranslationMap = Record<string, { en: string; es: string; ru: string; zh: string; }>;
+export type TranslationLang = "en" | "es" | "ru" | "zh";
+export type TranslationMap = Record<string, Record<TranslationLang, string>>;
 
 export const translations: TranslationMap = {
     "Account to modify": { en: "Account to modify", es: "Cuenta a modificar", ru: "??????? ??? ?????????", zh: "??????" },
@@ -387,33 +389,58 @@ export const translations: TranslationMap = {
     "In progress…": { en: "In progress…", es: "En curso…", ru: "? ????????…", zh: "???…" },
 };
 
+const settings = definePluginSettings({
+    autoTranslate: {
+        type: OptionType.SELECT,
+        description: "Automatically translate strings",
+        options: [
+            { label: "English", value: "en", default: true },
+            { label: "Español", value: "es" },
+            { label: "Русский", value: "ru" },
+            { label: "中文", value: "zh" },
+        ]
+    },
+});
+
+function isUsableTranslation(value: string | undefined, enValue: string | undefined): value is string {
+    if (!value || !value.trim()) return false;
+    const stripLead = (s: string) => s.replace(/^\?+\s+/, "");
+    const hasSharedLead = Boolean(enValue && /^\?+\s+/.test(enValue) && /^\?+\s+/.test(value));
+    const rest = hasSharedLead ? stripLead(value) : value;
+    const enRest = enValue ? (hasSharedLead ? stripLead(enValue) : enValue) : "";
+    if (rest.includes("??")) return false;
+    if (enRest && /\p{L}/u.test(enRest) && !/\p{L}/u.test(rest)) return false;
+    if (rest.includes("?") && !enRest.includes("?")) return false;
+    return true;
+}
+
+function translateForLang(key: string, rawLang?: string): string {
+    const entry = translations[key];
+    if (!entry) return key;
+    const lang: TranslationLang = rawLang === "es" || rawLang === "ru" || rawLang === "zh" ? rawLang : "en";
+    const candidate = entry[lang];
+    if (lang !== "en" && isUsableTranslation(candidate, entry.en)) return candidate;
+    return entry.en || key;
+}
+
 const AutoTranslateNightcord = definePlugin({
     id: "AutoTranslateTC",
     name: "AutoTranslateTC",
     description: "Automatic translation for Testcord.",
     authors: [{ name: "Trigger", id: 0n }],
-    options: {
-        autoTranslate: {
-            description: "Automatically translate strings",
-            type: 4, // select
-            options: [
-                { label: "English", value: "en", default: true },
-                { label: "Español", value: "es" },
-                { label: "???????", value: "ru" },
-                { label: "??", value: "zh" },
-            ]
-        },
-    },
+    settings,
 });
 
 export function t(key: string): string {
-    return translations[key]?.en || key;
+    return translateForLang(key, settings.store.autoTranslate);
 }
 
 export function useTranslation() {
+    const { autoTranslate } = settings.use(["autoTranslate"]);
+    const lang: TranslationLang = autoTranslate === "es" || autoTranslate === "ru" || autoTranslate === "zh" ? autoTranslate : "en";
     return {
-        t: (key: string) => translations[key]?.en || key,
-        lang: "en",
+        t: (key: string) => translateForLang(key, lang),
+        lang,
     };
 }
 

@@ -4,18 +4,52 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ApplicationCommandInputType, ApplicationCommandOptionType, sendBotMessage } from "@api/Commands";
+import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { DataStore } from "@api/index";
 import { getUserSettingLazy } from "@api/UserSettings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
-import { findStoreLazy } from "@webpack";
 
-// Webpack module lookups
-const UserStore = findStoreLazy("UserStore");
 const StatusSettings = getUserSettingLazy<string>("status", "status")!;
 
-const revertTimers = new Set<ReturnType<typeof setTimeout>>();
+const MAX_TIMEOUT_CHUNK_MS = 2_000_000_000;
+let activeRevertCancel: (() => void) | null = null;
+let isStarted = false;
+let statusCommandQueue: Promise<void> = Promise.resolve();
+
+function clearActiveRevertTimers() {
+    if (activeRevertCancel) {
+        activeRevertCancel();
+        activeRevertCancel = null;
+    }
+}
+
+function scheduleLongTimeout(fn: () => void | Promise<void>, targetTimestampMs: number): () => void {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const cancel = () => {
+        cancelled = true;
+        if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+        }
+    };
+
+    const step = () => {
+        if (cancelled) return;
+        const remaining = targetTimestampMs - Date.now();
+        if (remaining <= 0) {
+            if (activeRevertCancel === cancel) activeRevertCancel = null;
+            void fn();
+            return;
+        }
+        timer = setTimeout(step, Math.min(remaining, MAX_TIMEOUT_CHUNK_MS));
+    };
+
+    step();
+    return cancel;
+}
 
 const parseDuration = (str: string): number | null => {
     let ms = 0;
@@ -70,26 +104,24 @@ export default definePlugin({
     dependencies: ["UserSettingsAPI"],
 
     async start() {
+        isStarted = true;
+        clearActiveRevertTimers();
+
         // Check for pending revert on plugin load
         const revertData = await loadRevertData();
-        if (revertData) {
-            const now = Date.now();
-            if (now >= revertData.revertAt) {
-                // Time has already passed, revert immediately
+        if (!isStarted || !revertData) return;
+
+        const now = Date.now();
+        if (now >= revertData.revertAt) {
+            // Time has already passed, revert immediately
+            StatusSettings.updateSetting(revertData.originalStatus);
+            await deleteRevertData();
+        } else {
+            // Time hasn't passed yet, schedule chunked timeout for target timestamp
+            activeRevertCancel = scheduleLongTimeout(async () => {
                 StatusSettings.updateSetting(revertData.originalStatus);
                 await deleteRevertData();
-                // Note: No message sent here as it's on startup
-            } else {
-                // Time hasn't passed yet, set timeout for remaining time
-                const remainingMs = revertData.revertAt - now;
-                const timer = setTimeout(async () => {
-                    revertTimers.delete(timer);
-                    StatusSettings.updateSetting(revertData.originalStatus);
-                    await deleteRevertData();
-                    // Note: No message sent here as it's on startup
-                }, remainingMs);
-                revertTimers.add(timer);
-            }
+            }, revertData.revertAt);
         }
     },
 
@@ -119,56 +151,59 @@ export default definePlugin({
         ],
 
         execute: async (args, ctx) => {
-            const newStatusStr = args[0].value.toLowerCase();
-            const durationStr = args[1].value;
+            const newStatusStr = findOption<string>(args, "presence", "").toLowerCase();
+            const durationStr = findOption<string>(args, "duration", "");
 
             // 1. Validate and Parse Duration
             const durationMs = parseDuration(durationStr);
-            if (durationMs === null) {
+            if (durationMs === null || durationMs <= 0) {
                 sendBotMessage(ctx.channel.id, {
                     content: `Invalid duration format: "${durationStr}".\nTry formats like: 10m, 1h, 30s, 1h 30m.`
                 });
                 return;
             }
 
-            // 2. Get Current Status
-            const oldStatus = StatusSettings.getSetting() || "online";
-
-            // 3. Validate status string
+            // 2. Validate status string
             const validStatuses = ["online", "idle", "dnd", "invisible"];
             if (!validStatuses.includes(newStatusStr)) {
                 sendBotMessage(ctx.channel.id, { content: "Invalid status selected." });
                 return;
             }
 
-            // 4. Apply New Status
-            StatusSettings.updateSetting(newStatusStr);
+            const run = statusCommandQueue.then(async () => {
+                // Serialize load → clear → update/save → schedule so overlapping commands keep one timer.
+                const existingRevert = await loadRevertData();
+                const hasPendingRevert = activeRevertCancel !== null || (existingRevert !== null && Date.now() < existingRevert.revertAt);
+                const oldStatus = (hasPendingRevert && existingRevert?.originalStatus)
+                    ? existingRevert.originalStatus
+                    : (StatusSettings.getSetting() || "online");
 
-            // 5. Save revert data to file
-            const revertAt = Date.now() + durationMs;
-            await saveRevertData(revertAt, oldStatus);
+                clearActiveRevertTimers();
+                StatusSettings.updateSetting(newStatusStr);
 
-            // 6. Feedback
-            sendBotMessage(ctx.channel.id, {
-                content: `✅ Status set to **${newStatusStr.toUpperCase()}** for **${durationStr}**. I will revert you to **${oldStatus.toUpperCase()}** afterwards.`
-            });
-
-            // 7. Set Timeout to Revert
-            const timer = setTimeout(async () => {
-                revertTimers.delete(timer);
-                StatusSettings.updateSetting(oldStatus);
-                await deleteRevertData(); // Clean up the file
+                const revertAt = Date.now() + durationMs;
+                await saveRevertData(revertAt, oldStatus);
 
                 sendBotMessage(ctx.channel.id, {
-                    content: `Time's up! Status reverted to **${oldStatus.toUpperCase()}**.`
+                    content: `✅ Status set to **${newStatusStr.toUpperCase()}** for **${durationStr}**. I will revert you to **${oldStatus.toUpperCase()}** afterwards.`
                 });
-            }, durationMs);
-            revertTimers.add(timer);
+
+                activeRevertCancel = scheduleLongTimeout(async () => {
+                    StatusSettings.updateSetting(oldStatus);
+                    await deleteRevertData();
+
+                    sendBotMessage(ctx.channel.id, {
+                        content: `Time's up! Status reverted to **${oldStatus.toUpperCase()}**.`
+                    });
+                }, revertAt);
+            });
+            statusCommandQueue = run.catch(() => { });
+            return run;
         }
     }],
 
     stop() {
-        for (const timer of revertTimers) clearTimeout(timer);
-        revertTimers.clear();
+        isStarted = false;
+        clearActiveRevertTimers();
     }
 });

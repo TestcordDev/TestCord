@@ -51,6 +51,8 @@ const settings = definePluginSettings({
 });
 
 let running = false;
+let runGeneration = 0;
+let tickInFlight = false;
 let clientId = "";
 let channel: BroadcastChannel | null = null;
 let intervalId: ReturnType<typeof setInterval> | undefined;
@@ -176,10 +178,10 @@ function clearAllMirrored() {
     for (const key of mirrorApplied.keys()) mirrorApplied.delete(key);
 }
 
-async function publishOwn() {
+async function publishOwn(gen: number) {
     const ignored = parseIgnored();
     if (!settings.store.shareMyActivity) {
-        await unpublishAll();
+        await unpublishAll(gen);
         return;
     }
     const me = UserStore.getCurrentUser();
@@ -192,6 +194,7 @@ async function publishOwn() {
     const payloads = new Map<string, Activity>();
     const kept = new Set<string>();
     for (const entry of own) {
+        if (!running || gen !== runGeneration) return;
         if (!isActivityRecord(entry) || !shouldSync(entry, ignored)) continue;
         const key = deriveKey(entry);
         if (mirrorApplied.get(key) != null) {
@@ -205,6 +208,7 @@ async function publishOwn() {
             if (heartbeatDue(key, now)) {
                 lastHeartbeat.set(key, now);
                 await pushBridge(key, entry);
+                if (!running || gen !== runGeneration) return;
             }
             continue;
         }
@@ -213,6 +217,7 @@ async function publishOwn() {
     }
 
     for (const [key, json] of wanted) {
+        if (!running || gen !== runGeneration) return;
         if (lastPushed.get(key) === json) {
             kept.add(key);
             continue;
@@ -221,26 +226,43 @@ async function publishOwn() {
         lastHeartbeat.set(key, now);
         kept.add(key);
         await pushBridge(key, payloads.get(key) ?? null);
+        if (!running || gen !== runGeneration) return;
     }
 
     for (const key of [...lastPushed.keys()]) {
+        if (!running || gen !== runGeneration) return;
         if (kept.has(key)) continue;
         const published = lastPushed.get(key);
         lastPushed.delete(key);
         lastHeartbeat.delete(key);
         if (remoteSeen.has(key) && remoteSeen.get(key) !== published) continue;
         await pushBridge(key, null);
+        if (!running || gen !== runGeneration) return;
     }
 }
 
-async function unpublishAll() {
+async function unpublishAll(gen?: number) {
     const keys = [...lastPushed.keys()];
     lastPushed.clear();
     lastHeartbeat.clear();
-    for (const key of keys) await pushBridge(key, null);
+    if (!keys.length) return;
+
+    for (const key of keys) {
+        channel?.postMessage({ key, activityJson: null, owner: null });
+    }
+    if (!Native) return;
+    await Promise.all(keys.map(async key => {
+        if (gen !== undefined && gen !== runGeneration) return;
+        try {
+            await Native.pushMirrorActivity(key, null, null);
+        } catch {
+            logger.debug("Bridge unpublish failed");
+        }
+    }));
 }
 
-async function syncFromBridge() {
+async function syncFromBridge(gen: number) {
+    if (!running || gen !== runGeneration) return;
     if (!settings.store.mirrorActivities) {
         if (mirrored.size) clearAllMirrored();
         return;
@@ -254,15 +276,18 @@ async function syncFromBridge() {
         logger.debug("Bridge pull failed");
         return;
     }
+    if (!running || gen !== runGeneration) return;
     if (!entries || typeof entries !== "object") return;
 
     const now = Date.now();
     const seen = new Set<string>();
     for (const [key, value] of Object.entries(entries)) {
+        if (!running || gen !== runGeneration) return;
         if (!isKey(key) || !isBridgeEntry(value)) continue;
         const { updatedAt } = value as { updatedAt?: unknown; };
         if (typeof updatedAt === "number" && now - updatedAt > tickMs() * STALE_TICKS) {
             await pushBridge(key, null);
+            if (!running || gen !== runGeneration) return;
             continue;
         }
         seen.add(key);
@@ -283,10 +308,14 @@ function handleBroadcastMessage(event: MessageEvent) {
 }
 
 async function tick() {
-    if (!running) return;
+    if (!running || tickInFlight) return;
+    const gen = runGeneration;
+    tickInFlight = true;
     try {
-        await publishOwn();
-        await syncFromBridge();
+        await publishOwn(gen);
+        if (!running || gen !== runGeneration) return;
+        await syncFromBridge(gen);
+        if (!running || gen !== runGeneration) return;
         if (settings.store.mirrorActivities) {
             const now = Date.now();
             const ignored = parseIgnored();
@@ -297,6 +326,8 @@ async function tick() {
         }
     } catch (error) {
         logger.debug("Sync tick failed", error);
+    } finally {
+        tickInFlight = false;
     }
 }
 
@@ -317,7 +348,9 @@ export default definePlugin({
         </>
     ),
     start() {
+        runGeneration++;
         running = true;
+        tickInFlight = false;
         clientId = Math.random().toString(36).slice(2, 10);
         if (typeof BroadcastChannel === "function") {
             channel = new BroadcastChannel(CHANNEL_NAME);
@@ -327,17 +360,22 @@ export default definePlugin({
         intervalId = setInterval(() => void tick(), Math.max(2, settings.store.pollInterval) * 1000);
     },
     stop() {
+        runGeneration++;
         running = false;
+        tickInFlight = false;
         if (intervalId !== undefined) {
             clearInterval(intervalId);
             intervalId = undefined;
         }
+        const unpublishPromise = unpublishAll();
         channel?.close();
         channel = null;
+        remoteSeen.clear();
+        remoteOwners.clear();
         remoteFreshAt.clear();
         lastHeartbeat.clear();
         clearAllMirrored();
-        void unpublishAll();
+        void unpublishPromise;
     },
     toolboxActions: {
         "RpcMirror: sync now"() {

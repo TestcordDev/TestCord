@@ -8,13 +8,15 @@ import { get, set } from "@api/DataStore";
 import { updateMessage } from "@api/MessageUpdater";
 import { Flex } from "@components/Flex";
 import { TestcordDevs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
 import { ModalCloseButton, ModalContent, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import { Message, RenderModalProps } from "@vencord/discord-types";
-import { Button, ChannelStore, GuildStore, MessageActions, React, SearchableSelect, Text, TextInput } from "@webpack/common";
+import { Button, ChannelStore, GuildStore, MessageActions, React, SearchableSelect, showToast, Text, TextInput, Toasts } from "@webpack/common";
 import type { SVGProps } from "react";
 
 const KEY = "Testcord_Bookmarks";
+const logger = new Logger("Bookmarks");
 
 interface Bookmark {
     messageId: string;
@@ -39,6 +41,7 @@ async function save() {
 }
 
 async function toggle(msg: Message) {
+    const prev = bookmarks;
     if (ids.has(msg.id)) {
         bookmarks = bookmarks.filter(b => b.messageId !== msg.id);
     } else {
@@ -51,8 +54,15 @@ async function toggle(msg: Message) {
             time: Date.now()
         }, ...bookmarks];
     }
-    await save();
-    updateMessage(msg.channel_id, msg.id);
+    try {
+        await save();
+        updateMessage(msg.channel_id, msg.id);
+    } catch (err) {
+        bookmarks = prev;
+        ids = new Set(bookmarks.map(b => b.messageId));
+        logger.error("Failed to save bookmarks", err);
+        showToast("Failed to save bookmark.", Toasts.Type.FAILURE);
+    }
 }
 
 function BookmarkIcon(props: SVGProps<SVGSVGElement>) {
@@ -68,10 +78,21 @@ function BookmarksModal({ rootProps }: { rootProps: RenderModalProps; }) {
     const [query, setQuery] = React.useState("");
     const [guild, setGuild] = React.useState("");
 
-    function remove(id: string) {
+    async function remove(id: string) {
+        const target = bookmarks.find(b => b.messageId === id);
+        const prev = bookmarks;
         bookmarks = bookmarks.filter(b => b.messageId !== id);
-        save();
         setList([...bookmarks]);
+        try {
+            await save();
+            if (target) updateMessage(target.channelId, target.messageId);
+        } catch (err) {
+            bookmarks = prev;
+            ids = new Set(bookmarks.map(b => b.messageId));
+            setList([...bookmarks]);
+            logger.error("Failed to remove bookmark", err);
+            showToast("Failed to remove bookmark.", Toasts.Type.FAILURE);
+        }
     }
 
     const serverOptions = [

@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { copyToClipboard } from "@utils/clipboard";
 import { Logger } from "@utils/Logger";
 import { type RenderModalProps } from "@utils/modal";

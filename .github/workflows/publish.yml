@@ -31,7 +31,7 @@ jobs:
                   ".git/*"
 
             - name: Publish extension
-              if: vars.ACT == 'false'
+              if: vars.ACT != 'true'
               run: pnpx @equicord/publish-browser-extension@latest
                   --chrome-zip dist/extension-chrome.zip
                   --firefox-zip dist/extension-firefox.zip

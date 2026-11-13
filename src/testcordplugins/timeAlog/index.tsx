@@ -86,15 +86,17 @@ function TimeAlogIcon({ height = 20, width = 20, className, color = "currentColo
 
 const TIME_ALOG_KEYS = ["isActive"] as const;
 
-function TimeAlogButton() {
-    const { isActive } = settings.use(TIME_ALOG_KEYS);
-
-    const ButtonIcon = (props: IconProps & { color?: string; }) => (
+function ButtonIcon(props: IconProps & { color?: string; }) {
+    return (
         <TimeAlogIcon
             {...props}
-            color={isActive ? ACTIVE_ICON_COLOR : props.color}
+            color={settings.store.isActive ? ACTIVE_ICON_COLOR : props.color}
         />
     );
+}
+
+function TimeAlogButton() {
+    const { isActive } = settings.use(TIME_ALOG_KEYS);
 
     return (
         <HeaderBarButton
@@ -121,6 +123,7 @@ export default definePlugin({
     pendingTimeouts: new Map<string, ReturnType<typeof setTimeout>>(),
     pendingReplacementDeletes: new Map<string, ReturnType<typeof setTimeout>>(),
     ignoredNonces: new Set<string>(),
+    ignoredNonceCleanupTimeouts: new Set<ReturnType<typeof setTimeout>>(),
     boundOnMessageCreate: null as ((event: MessageCreatePayload) => void) | null,
 
     queueReplacementDelete(nonce: string) {
@@ -163,9 +166,11 @@ export default definePlugin({
             this.consumeReplacementDelete(messageId);
             logger.warn(`Failed to anti-log delete message ${messageId}.`, error);
         } finally {
-            setTimeout(() => {
+            const timeout = setTimeout(() => {
                 this.ignoredNonces.delete(messageId);
+                this.ignoredNonceCleanupTimeouts.delete(timeout);
             }, INTERNAL_NONCE_TTL_MS);
+            this.ignoredNonceCleanupTimeouts.add(timeout);
         }
     },
 
@@ -219,6 +224,8 @@ export default definePlugin({
         this.pendingTimeouts.clear();
         this.pendingReplacementDeletes.forEach(timeout => clearTimeout(timeout));
         this.pendingReplacementDeletes.clear();
+        this.ignoredNonceCleanupTimeouts.forEach(timeout => clearTimeout(timeout));
+        this.ignoredNonceCleanupTimeouts.clear();
         this.ignoredNonces.clear();
     }
 });

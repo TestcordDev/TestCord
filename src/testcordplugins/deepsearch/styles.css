@@ -15,8 +15,7 @@
 
 /* Modal root */
 .vc-deepsearch-modal-root,
-.vc-deepsearch-modal-root[class*="root"],
-.vc-deepsearch-modal-root [class*="root"] {
+.vc-deepsearch-modal-root[class*="root"] {
     background: #1a1a2e !important;
     width: min(700px, 95vw) !important;
     height: min(80vh, 750px) !important;
@@ -27,7 +26,8 @@
     color: white !important;
 }
 
-.vc-deepsearch-modal-root [class*="content"] {
+.vc-deepsearch-modal-root > .vc-deepsearch-content,
+.vc-deepsearch-modal-root > [class*="content"] {
     padding: 0 !important;
     overflow: hidden !important;
     display: flex !important;

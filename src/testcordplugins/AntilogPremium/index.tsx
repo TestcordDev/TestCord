@@ -7,11 +7,12 @@
 import { ApplicationCommandInputType, ApplicationCommandOptionType, sendBotMessage } from "@api/Commands";
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { addMessagePopoverButton as addButton, removeMessagePopoverButton as removeButton } from "@api/MessagePopover";
+import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { sleep } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, Constants, FluxDispatcher, Menu, RestAPI, showToast, Toasts, UserStore } from "@webpack/common";
+import { ChannelStore, Constants, FluxDispatcher, Menu, MessageTypeSets, RestAPI, showToast, Toasts, UserStore } from "@webpack/common";
 
 const settings = definePluginSettings({
     accentColor: {
@@ -67,6 +68,37 @@ const TrashIcon = () => (
     </svg>
 );
 
+const MAX_PURGE_PAGES = 25;
+const DELETABLE_FALLBACK_TYPES = new Set([0, 6, 7, 8, 9, 10, 11, 12, 18, 19, 20, 22, 23, 24, 46]);
+let isStopped = false;
+let purgeRunId = 0;
+
+function isDeletableMessage(msg: any): boolean {
+    if (!msg || typeof msg.type !== "number") return false;
+    if (((msg.flags ?? 0) & 64) !== 0) return false;
+    if (MessageTypeSets?.UNDELETABLE) return !MessageTypeSets.UNDELETABLE.has(msg.type);
+    return DELETABLE_FALLBACK_TYPES.has(msg.type);
+}
+
+async function withRateLimitRetry<T>(fn: () => Promise<T>, isAborted?: () => boolean): Promise<T> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+        if (isStopped || isAborted?.()) throw new Error("Purge aborted");
+        try {
+            return await fn();
+        } catch (err: any) {
+            const status = err?.status ?? err?.httpStatus;
+            if (status === 429 && attempt < 2) {
+                const retryAfterSec = Number(err?.body?.retry_after ?? err?.headers?.["retry-after"] ?? 1);
+                const waitMs = Math.max((Number.isFinite(retryAfterSec) ? retryAfterSec : 1) * 1000, 500);
+                await sleep(waitMs);
+                continue;
+            }
+            throw err;
+        }
+    }
+    return fn();
+}
+
 async function purgeLocalMessage(channelId: string, messageId: string) {
     if (!settings.store.purgeLocalLoggers) return;
 
@@ -80,35 +112,43 @@ async function purgeLocalMessage(channelId: string, messageId: string) {
         });
 
         // 2. Also attempt to remove from MessageLoggerEnhanced IndexedDB if active
-        const mleDb = await import("../../equicordplugins/messageLoggerEnhanced/db").catch(() => null);
-        if (mleDb?.deleteMessageIDB) {
-            await mleDb.deleteMessageIDB(messageId).catch(() => {});
+        if (isPluginEnabled("MessageLoggerEnhanced")) {
+            try {
+                const mleDb = await import("@equicordplugins/messageLoggerEnhanced/db");
+                if (mleDb?.deleteMessageIDB) {
+                    await mleDb.deleteMessageIDB(messageId);
+                }
+            } catch {
+                // Ignore MLE IndexedDB failures
+            }
         }
     } catch {
         // Ignore local purge failures
     }
 }
 
-async function antiLogDelete(channelId: string, messageId: string): Promise<boolean> {
+async function antiLogDelete(channelId: string, messageId: string, isAborted?: () => boolean): Promise<boolean> {
+    if (isStopped || isAborted?.()) return false;
     try {
         const { mode = "ghostEdit", replacementMessage = "ₓ", delay = 150 } = settings.store;
 
         if (mode === "ghostEdit") {
-            // 1. Edit the message on the server first to replace content with placeholder
-            await RestAPI.patch({
+            // 1. Edit the message on the server first to replace content + strip attachments/embeds
+            await withRateLimitRetry(() => RestAPI.patch({
                 url: Constants.Endpoints.MESSAGE(channelId, messageId),
-                body: { content: replacementMessage }
-            }).catch(() => {});
+                body: { content: replacementMessage, attachments: [], flags: 4 }
+            }), isAborted).catch(() => {});
 
             await sleep(delay);
+            if (isStopped || isAborted?.()) return false;
 
             // 2. Delete original message from Discord server
-            await RestAPI.del({
+            await withRateLimitRetry(() => RestAPI.del({
                 url: Constants.Endpoints.MESSAGE(channelId, messageId)
-            });
+            }), isAborted);
         } else if (mode === "nonce") {
             // 1. Send replacement message with nonce = messageId
-            const response = await RestAPI.post({
+            const response = await withRateLimitRetry(() => RestAPI.post({
                 url: Constants.Endpoints.MESSAGES(channelId),
                 body: {
                     content: replacementMessage,
@@ -117,27 +157,30 @@ async function antiLogDelete(channelId: string, messageId: string): Promise<bool
                     tts: false,
                     mobile_network_type: "unknown"
                 }
-            });
+            }), isAborted);
 
             await sleep(delay);
+            if (isStopped || isAborted?.()) return false;
 
             // 2. Delete original message
-            await RestAPI.del({
+            await withRateLimitRetry(() => RestAPI.del({
                 url: Constants.Endpoints.MESSAGE(channelId, messageId)
-            });
+            }), isAborted);
 
             // 3. Delete replacement marker
             if (response?.body?.id) {
                 await sleep(delay);
-                await RestAPI.del({
-                    url: Constants.Endpoints.MESSAGE(channelId, response.body.id)
-                }).catch(() => {});
+                if (!isStopped && !isAborted?.()) {
+                    await withRateLimitRetry(() => RestAPI.del({
+                        url: Constants.Endpoints.MESSAGE(channelId, response.body.id)
+                    }), isAborted).catch(() => {});
+                }
             }
         } else {
             // Direct delete mode
-            await RestAPI.del({
+            await withRateLimitRetry(() => RestAPI.del({
                 url: Constants.Endpoints.MESSAGE(channelId, messageId)
-            });
+            }), isAborted);
         }
 
         // 3. Cleanly purge the message from your local MessageLogger / MLE so your client doesn't display it in red
@@ -145,6 +188,7 @@ async function antiLogDelete(channelId: string, messageId: string): Promise<bool
 
         return true;
     } catch (error: any) {
+        if (isStopped || isAborted?.()) return false;
         console.error("[AntilogPremium] Error during AntiLog deletion:", error);
         showToast(
             error?.body?.message ? `AntiLog Delete failed: ${error.body.message}` : "AntiLog Delete failed",
@@ -204,19 +248,27 @@ export default definePlugin({
                     sendBotMessage(channelId, { content: "User state not ready. Please try again in a moment." });
                     return;
                 }
+                const runId = ++purgeRunId;
+                const isAborted = () => isStopped || runId !== purgeRunId;
+
                 (async () => {
                     try {
                         const userMessages: any[] = [];
                         let lastMessageId: string | undefined;
-                        while (userMessages.length < actualCount) {
-                            const response = await RestAPI.get({
+                        let pagesFetched = 0;
+
+                        while (userMessages.length < actualCount && pagesFetched < MAX_PURGE_PAGES && !isAborted()) {
+                            pagesFetched++;
+                            const response = await withRateLimitRetry(() => RestAPI.get({
                                 url: Constants.Endpoints.MESSAGES(channelId),
                                 query: { limit: 100, ...(lastMessageId && { before: lastMessageId }) }
-                            });
+                            }), isAborted);
+                            if (isAborted()) return;
+
                             const messages = response.body;
                             if (!messages?.length) break;
                             for (const msg of messages) {
-                                if (msg.author?.id === currentUserId) {
+                                if (msg.author?.id === currentUserId && isDeletableMessage(msg)) {
                                     userMessages.push(msg);
                                     if (userMessages.length >= actualCount) break;
                                 }
@@ -225,25 +277,34 @@ export default definePlugin({
                             if (messages.length < 100) break;
                             await sleep(100);
                         }
+
+                        if (isAborted()) return;
                         if (!userMessages.length) {
                             sendBotMessage(channelId, { content: "No messages found to delete." });
                             return;
                         }
+
                         const purgeInterval = settings.store.purgeInterval || 500;
                         let successCount = 0;
                         for (let i = 0; i < userMessages.length; i++) {
-                            if (await antiLogDelete(channelId, userMessages[i].id)) successCount++;
-                            if (i < userMessages.length - 1) await sleep(purgeInterval);
+                            if (isAborted()) return;
+                            if (await antiLogDelete(channelId, userMessages[i].id, isAborted)) successCount++;
+                            if (i < userMessages.length - 1 && !isAborted()) await sleep(purgeInterval);
                         }
-                        sendBotMessage(channelId, { content: `Successfully silently deleted ${successCount} message(s).` });
+                        if (!isAborted()) {
+                            sendBotMessage(channelId, { content: `Successfully silently deleted ${successCount} message(s).` });
+                        }
                     } catch (error) {
-                        console.error("[AntilogPremium] Error during silent purge:", error);
+                        if (!isAborted()) {
+                            console.error("[AntilogPremium] Error during silent purge:", error);
+                        }
                     }
                 })();
             }
         }
     ],
     start() {
+        isStopped = false;
         addButton("AntilogPremium", msg => {
             const currentUserId = UserStore.getCurrentUser()?.id;
             if (!currentUserId || msg.author?.id !== currentUserId || msg.deleted) return null;
@@ -258,6 +319,8 @@ export default definePlugin({
         }, TrashIcon);
     },
     stop() {
+        isStopped = true;
+        purgeRunId++;
         removeButton("AntilogPremium");
     }
 });

@@ -288,11 +288,15 @@ export function useLyrics({ scroll = true, containerRef, centerOffset = 0 }: {
     centerOffset?: number;
 } = {}) {
     const [track, storePosition, isPlaying] = useStateFromStores(
-        [SpotifyStore], () => [
+        [SpotifyStore],
+        () => [
             SpotifyStore.track,
             SpotifyStore.mPosition,
             SpotifyStore.isPlaying,
-        ]);
+        ],
+        null,
+        (prev, next) => prev?.[0] === next?.[0] && prev?.[1] === next?.[1] && prev?.[2] === next?.[2]
+    );
     const lyricsInfo = useStateFromStores([SpotifyLrcStore], () => SpotifyLrcStore.lyricsInfo);
 
     const { lyricDelay, smoothScroll } = settings.use(["lyricDelay", "smoothScroll"]);
@@ -365,73 +369,90 @@ export function useLyrics({ scroll = true, containerRef, centerOffset = 0 }: {
     }, [currentLyrics]);
 
     useEffect(() => {
+        if (!lineTimes) {
+            statesRef.current = "";
+            setStatesKey(prevStates => prevStates === "" ? prevStates : "");
+            setCurrLrcIndex(prevIndex => prevIndex === null ? prevIndex : null);
+            return;
+        }
+
         let rafId: number | undefined;
 
         const tick = () => {
-            if (lineTimes) {
-                const prev = lastTickPosRef.current;
-                const sought = lastSeekEpochRef.current !== SpotifyStore.seekEpoch;
-                lastSeekEpochRef.current = SpotifyStore.seekEpoch;
+            rafId = undefined;
+            const prev = lastTickPosRef.current;
+            const sought = lastSeekEpochRef.current !== SpotifyStore.seekEpoch;
+            lastSeekEpochRef.current = SpotifyStore.seekEpoch;
 
-                const now = performance.now();
-                const target = SpotifyStore.lyricsPosition(SpotifyStore.position);
-                const clock = clockRef.current;
-                let pos = target;
-                if (isPlaying && clock && !sought && !SpotifyStore.isLineHeld) {
-                    const elapsed = now - clock.t;
-                    const predicted = clock.pos + elapsed;
-                    const drift = target - predicted;
-                    if (Math.abs(drift) < CLOCK_SNAP_MS) {
-                        const correction = Math.min(
-                            Math.max(drift * CLOCK_EASE, -elapsed * CLOCK_MAX_SLOW),
-                            elapsed * CLOCK_MAX_FAST
-                        );
-                        pos = Math.max(clock.pos, predicted + correction);
-                    }
+            const now = performance.now();
+            const target = SpotifyStore.lyricsPosition(SpotifyStore.position);
+            const clock = clockRef.current;
+            let pos = target;
+            if (isPlaying && clock && !sought && !SpotifyStore.isLineHeld) {
+                const elapsed = now - clock.t;
+                const predicted = clock.pos + elapsed;
+                const drift = target - predicted;
+                if (Math.abs(drift) < CLOCK_SNAP_MS) {
+                    const correction = Math.min(
+                        Math.max(drift * CLOCK_EASE, -elapsed * CLOCK_MAX_SLOW),
+                        elapsed * CLOCK_MAX_FAST
+                    );
+                    pos = Math.max(clock.pos, predicted + correction);
                 }
-                clockRef.current = { pos, t: now };
+            }
+            clockRef.current = { pos, t: now };
 
-                const jumped = sought || prev === null || Math.abs(pos - prev) > 1000;
-                if (jumped) jumpedRef.current = true;
-                lastTickPosRef.current = pos;
+            const jumped = sought || prev === null || Math.abs(pos - prev) > 1000;
+            if (jumped) jumpedRef.current = true;
+            lastTickPosRef.current = pos;
 
-                positionRef.current = pos + totalDelay;
+            positionRef.current = pos + totalDelay;
 
-                const states = computeLineStates(lineTimes, positionRef.current / 1000);
-                statesRef.current = states;
-                setStatesKey(prevStates => prevStates === states ? prevStates : states);
+            const states = computeLineStates(lineTimes, positionRef.current / 1000);
+            statesRef.current = states;
+            setStatesKey(prevStates => prevStates === states ? prevStates : states);
 
-                let index = pickScrollIndex(states, lineTimes);
+            let index = pickScrollIndex(states, lineTimes);
 
-                if (index !== null && SpotifyStore.isLineHeld) {
-                    let best = -1;
-                    for (let i = 0; i < states.length; i++) {
-                        if (states[i] === "a" && (best === -1 || lineTimes[i].start >= lineTimes[best].start)) best = i;
-                    }
-                    if (best !== -1) index = best;
+            if (index !== null && SpotifyStore.isLineHeld) {
+                let best = -1;
+                for (let i = 0; i < states.length; i++) {
+                    if (states[i] === "a" && (best === -1 || lineTimes[i].start >= lineTimes[best].start)) best = i;
                 }
-
-                if (index !== null) {
-                    const target = targetIndexRef.current;
-                    if (jumped || target === null || index >= target) targetIndexRef.current = index;
-                    else index = target;
-                }
-
-                if (index !== null) setCurrLrcIndex(prevIndex => prevIndex === index ? prevIndex : index);
-            } else {
-                statesRef.current = "";
-                setStatesKey(prevStates => prevStates === "" ? prevStates : "");
-                setCurrLrcIndex(prevIndex => prevIndex === null ? prevIndex : null);
+                if (best !== -1) index = best;
             }
 
-            if (isPlaying) {
+            if (index !== null) {
+                const targetIdx = targetIndexRef.current;
+                if (jumped || targetIdx === null || index >= targetIdx) targetIndexRef.current = index;
+                else index = targetIdx;
+            }
+
+            if (index !== null) setCurrLrcIndex(prevIndex => prevIndex === index ? prevIndex : index);
+
+            if (isPlaying && !document.hidden) {
                 rafId = requestAnimationFrame(tick);
             }
         };
 
+        const onVisibilityChange = () => {
+            if (document.hidden) {
+                if (rafId !== undefined) {
+                    cancelAnimationFrame(rafId);
+                    rafId = undefined;
+                }
+                clockRef.current = null;
+            } else if (isPlaying && rafId === undefined) {
+                clockRef.current = null;
+                tick();
+            }
+        };
+
+        document.addEventListener("visibilitychange", onVisibilityChange);
         tick();
 
         return () => {
+            document.removeEventListener("visibilitychange", onVisibilityChange);
             if (rafId !== undefined) cancelAnimationFrame(rafId);
         };
     }, [lineTimes, totalDelay, isPlaying, storePosition]);
@@ -498,17 +519,28 @@ export function useLyrics({ scroll = true, containerRef, centerOffset = 0 }: {
         const el = containerRef?.current;
         if (!el || !scroll || typeof ResizeObserver === "undefined") return;
 
+        let resizeRaf: number | null = null;
         const observer = new ResizeObserver(() => {
-            const { index, refs } = latestRef.current;
-            const line = index === null ? null : refs[index]?.current;
-            const container = getContainer(el);
-            if (!line || !container) return;
-            if (Math.abs(getScrollGoal(container, line, index!, refs.length, centerOffset) - container.scrollTop) < 2) return;
-            getScroller(container).scrollTo(() => getScrollGoal(container, line, index!, refs.length, centerOffset), true);
+            if (resizeRaf !== null) return;
+            resizeRaf = requestAnimationFrame(() => {
+                resizeRaf = null;
+                const { index, refs } = latestRef.current;
+                const line = index === null ? null : refs[index]?.current;
+                const container = getContainer(el);
+                if (!line || !container) return;
+                if (Math.abs(getScrollGoal(container, line, index!, refs.length, centerOffset) - container.scrollTop) < 2) return;
+                getScroller(container).scrollTo(() => getScrollGoal(container, line, index!, refs.length, centerOffset), true);
+            });
         });
 
         observer.observe(el);
-        return () => observer.disconnect();
+        return () => {
+            if (resizeRaf !== null) {
+                cancelAnimationFrame(resizeRaf);
+                resizeRaf = null;
+            }
+            observer.disconnect();
+        };
     }, [containerRef, scroll, centerOffset]);
 
     useEffect(() => () => scrollerRef.current?.stop(), []);

@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { ApplicationCommandOptionType, findOption } from "@api/Commands";
 import { FormSwitch } from "@components/FormSwitch";
@@ -19,13 +17,34 @@ import { RenderModalProps } from "@vencord/discord-types";
 import { Modal, openModal, Parser, TextInput, useMemo, useState } from "@webpack/common";
 import type { KeyboardEvent, ReactNode } from "react";
 
+import managedStyle from "./styles.css?managed";
+
 const INVISIBLES = "\u200B\u200C\u200D\uFEFF\u2060\u2061\u2062\u2063\u2064\u206A\u206B\u206C\u206D\u206E\u206F\uFE00\uFE01\uFE02\uFE03\uFE04\uFE05\uFE06\uFE07\uFE08\uFE09\uFE0A\uFE0B\uFE0C\uFE0D\uFE0E\uFE0F";
+
+function escapeLabelChar(char: string): string {
+    if (char === "[" || char === "]" || char === "\\") return "\\" + char;
+    return char;
+}
 
 function spoof(text: string): string {
     let out = "";
     for (const char of text)
-        out += char + INVISIBLES[(Math.random() * INVISIBLES.length) | 0];
+        out += escapeLabelChar(char) + INVISIBLES[(Math.random() * INVISIBLES.length) | 0];
     return out;
+}
+
+function buildMaskedMarkdown(fakeInput: string, realInput: string, hideEmbed: boolean): string {
+    const fake = fakeInput.trim();
+    const real = realInput
+        .trim()
+        .replace(/^<(.+)>$/, "$1")
+        .replace(/\(/g, "%28")
+        .replace(/\)/g, "%29")
+        .replace(/>/g, "%3E")
+        .replace(/\s+/g, "%20");
+    if (!fake || !real) return "";
+    const target = hideEmbed ? `<${real}>` : real;
+    return `[${spoof(fake)}](${target})`;
 }
 
 const cl = classNameFactory("vc-fakeurl-");
@@ -36,12 +55,9 @@ function FakeUrlModal(props: RenderModalProps) {
     const [hideEmbed, setHideEmbed] = useState(false);
 
     const [formatted, rendered] = useMemo<[string, ReactNode]>(() => {
-        const fake = fakeLink.trim();
-        const real = realLink.trim().replace(/^<(.+)>$/, "$1");
-        if (!fake || !real) return ["", null];
+        const markdown = buildMaskedMarkdown(fakeLink, realLink, hideEmbed);
+        if (!markdown) return ["", null];
 
-        const target = hideEmbed ? `<${real}>` : real;
-        const markdown = `[${spoof(fake)}](${target})`;
         let parsed: ReactNode = null;
         try {
             parsed = Parser.parse(markdown);
@@ -167,6 +183,7 @@ export default definePlugin({
     authors: [TestcordDevs.x2b, TestcordDevs.SirPhantom89],
     tags: ["Chat", "Fun", "Commands"],
     dependencies: ["ChatInputButtonAPI", "CommandsAPI"],
+    managedStyle,
 
     chatBarButton: {
         icon: FakeUrlIcon,
@@ -198,11 +215,12 @@ export default definePlugin({
                 }
             ],
             execute: opts => {
-                const fake = findOption(opts, "fake-link", "").trim();
-                const real = findOption(opts, "real-link", "").trim().replace(/^<(.+)>$/, "$1");
-                if (!fake || !real) return;
-                const target = findOption(opts, "hide-embed", false) ? `<${real}>` : real;
-                return { content: `[${spoof(fake)}](${target})` };
+                const fake = findOption(opts, "fake-link", "");
+                const real = findOption(opts, "real-link", "");
+                const hideEmbed = Boolean(findOption(opts, "hide-embed", false));
+                const content = buildMaskedMarkdown(fake, real, hideEmbed);
+                if (!content) return;
+                return { content };
             }
         }
     ]

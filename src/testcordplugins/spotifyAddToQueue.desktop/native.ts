@@ -5,7 +5,7 @@
  */
 
 import { RendererSettings } from "@main/settings";
-import { app } from "electron";
+import { app, BrowserWindow } from "electron";
 
 const EMBED_ORIGIN = "https://open.spotify.com";
 const RETRY_INTERVAL = 150;
@@ -28,7 +28,8 @@ const INJECT = `
         const next = document.querySelector('[aria-label="Next"], [aria-label="Next track"]');
         const play = document.querySelector('[aria-label="Play"], [aria-label="Pause"]');
         const host = next?.parentElement ?? play?.parentElement;
-        if (!host || host.querySelector('[data-vc-add-to-queue]')) return true;
+        if (!host) return false;
+        if (host.querySelector('[data-vc-add-to-queue]')) return true;
 
         const button = document.createElement("button");
         button.dataset.vcAddToQueue = "true";
@@ -63,6 +64,8 @@ const INJECT = `
         return true;
     };
 
+    if (mount()) return;
+
     const timer = setInterval(() => {
         if (mount() || ++attempts > ${RETRY_BUDGET}) clearInterval(timer);
     }, ${RETRY_INTERVAL});
@@ -71,13 +74,43 @@ const INJECT = `
 })();
 `;
 
-app.on("browser-window-created", (_, win) => {
-    win.webContents.on("frame-created", (_, { frame }) => {
+const attachedWindows = new WeakSet<BrowserWindow>();
+
+function isSpotifyAddToQueueEnabled(): boolean {
+    return RendererSettings.store.plugins?.SpotifyAddToQueue?.enabled === true;
+}
+
+function attachWindow(win: BrowserWindow): void {
+    if (!win || win.isDestroyed() || attachedWindows.has(win)) return;
+    attachedWindows.add(win);
+
+    win.webContents.on("frame-created", (_, details) => {
+        if (!isSpotifyAddToQueueEnabled()) return;
+        const frame = details?.frame;
         frame?.once("dom-ready", () => {
-            if (!frame.url.startsWith(`${EMBED_ORIGIN}/embed/`)) return;
-            if (!RendererSettings.store.plugins?.SpotifyAddToQueue?.enabled) return;
+            if (!isSpotifyAddToQueueEnabled()) return;
+            if (!frame.url?.startsWith(`${EMBED_ORIGIN}/embed/`)) return;
 
             frame.executeJavaScript(INJECT).catch(() => { });
         });
     });
+}
+
+function attachExistingWindowsIfEnabled(): void {
+    if (!isSpotifyAddToQueueEnabled()) return;
+    for (const win of BrowserWindow.getAllWindows()) {
+        attachWindow(win);
+    }
+}
+
+app.on("browser-window-created", (_, win) => {
+    if (!isSpotifyAddToQueueEnabled()) return;
+    attachWindow(win);
+});
+
+RendererSettings.addChangeListener("plugins.SpotifyAddToQueue.enabled" as any, enabled => {
+    if (enabled) attachExistingWindowsIfEnabled();
+});
+RendererSettings.addGlobalChangeListener(() => {
+    attachExistingWindowsIfEnabled();
 });

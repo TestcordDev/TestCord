@@ -487,6 +487,14 @@ export async function initTabs(userId: string, fallback: TabTarget): Promise<voi
 
 // #endregion
 
+export function cleanupStore() {
+    clearTimeout(saveTimeout);
+    saveTimeout = undefined;
+    clearTimeout(selfNavigationTimeout);
+    selfNavigationTimeout = undefined;
+    isSelfNavigating = false;
+}
+
 /** Exposed for the plugin's `util` field, mostly useful when debugging in console */
 export const debug = {
     get tabs() {

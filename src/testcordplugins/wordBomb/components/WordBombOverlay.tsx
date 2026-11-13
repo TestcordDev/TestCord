@@ -56,9 +56,10 @@ function mountOverlay() {
     }
 }
 
-function unmountOverlay() {
+export function unmountOverlay() {
     try { overlayRoot?.unmount(); } catch { }
     overlayContainer?.remove();
+    document.getElementById("nc-wb-root")?.remove();
     overlayContainer = null;
     overlayRoot = null;
 }
@@ -67,8 +68,9 @@ export function WordBombOverlay() {
     const [alphabet, setAlphabet] = useState<string[]>("abcdefghijklmnopqrstuvwxyz".split(""));
     const [dictionary, setDictionary] = useState<string[]>(FALLBACK_WORDS);
     const [syllable, setSyllable] = useState("");
+    const lastSyllableRef = useRef("");
     const [status, setStatus] = useState("Ready!");
-    const [history, setHistory] = useState<{ alphabet: string[], word: string; }[]>([]);
+    const [history, setHistory] = useState<{ alphabet: string[]; word: string; syllable: string; }[]>([]);
     const [isTyping, setIsTyping] = useState(false);
     const isTypingRef = useRef(false);
     const [isDragging, setIsDragging] = useState(false);
@@ -154,31 +156,48 @@ export function WordBombOverlay() {
 
     // Theme logic
     useEffect(() => {
-        if (!theme.trim()) {
+        const trimmed = theme.trim();
+        if (!trimmed) {
             setThemeWords(new Set());
             return;
         }
-        fetch(`https://fr.wikipedia.org/w/api.php?action=query&list=search&srsearch=${theme}&utf8=&format=json&srlimit=1`)
-            .then(r => r.json())
-            .then(d => {
-                if (d.query?.search?.[0]?.pageid) {
-                    const pageId = d.query.search[0].pageid;
-                    return fetch(`https://fr.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&pageids=${pageId}&format=json`);
-                }
-                throw new Error("No page");
+        const abortController = new AbortController();
+        const timer = setTimeout(() => {
+            fetch(`https://fr.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(trimmed)}&utf8=&format=json&srlimit=1`, {
+                signal: abortController.signal
             })
-            .then(r => r.json())
-            .then(d => {
-                const pages = d.query?.pages;
-                if (pages) {
-                    const text = Object.values(pages)[0] as any;
-                    if (text && text.extract) {
-                        const words = text.extract.toLowerCase().match(/[a-zàâçéèêëîïôûùüÿñæœ]+/g) || [];
-                        const unique = new Set<string>(words.filter((w: string) => w.length > 3));
-                        setThemeWords(unique);
+                .then(r => r.json())
+                .then(d => {
+                    if (d.query?.search?.[0]?.pageid) {
+                        const pageId = encodeURIComponent(String(d.query.search[0].pageid));
+                        return fetch(`https://fr.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&pageids=${pageId}&format=json`, {
+                            signal: abortController.signal
+                        });
                     }
-                }
-            }).catch(() => setThemeWords(new Set()));
+                    throw new Error("No page");
+                })
+                .then(r => r.json())
+                .then(d => {
+                    if (!mountedRef.current || abortController.signal.aborted) return;
+                    const pages = d.query?.pages;
+                    if (pages) {
+                        const text = Object.values(pages)[0] as any;
+                        if (text && text.extract) {
+                            const words = text.extract.toLowerCase().match(/[a-zàâçéèêëîïôûùüÿñæœ]+/g) || [];
+                            const unique = new Set<string>(words.filter((w: string) => w.length > 3));
+                            setThemeWords(unique);
+                        }
+                    }
+                }).catch(() => {
+                    if (!mountedRef.current || abortController.signal.aborted) return;
+                    setThemeWords(new Set());
+                });
+        }, 300);
+
+        return () => {
+            clearTimeout(timer);
+            abortController.abort();
+        };
     }, [theme]);
 
     // Draggable logic
@@ -279,17 +298,19 @@ export function WordBombOverlay() {
         window.addEventListener("keydown", onKeyDown, true);
     };
 
-    const processSearch = (syl: string, isReroll = false) => {
+    const processSearch = (syl: string, isReroll = false, overrideBadWords?: Set<string>, overrideAlphabet?: string[]) => {
         if (isTypingRef.current) return;
-        const query = syl || syllable;
+        const query = (syl || syllable || (isReroll ? lastSyllableRef.current : "")).trim();
         if (!query || dictionary.length === 0) return;
 
+        const activeBadWords = overrideBadWords ?? badWords;
+        const activeAlphabet = overrideAlphabet ?? alphabet;
         const sylLower = query.toLowerCase();
         // Filter words that contain the syllable and are not in the "bad words"
         let matches = dictionary.filter(w => {
             const low = w.toLowerCase();
             if (!low.includes(sylLower)) return false;
-            if (badWords.has(low)) return false;
+            if (activeBadWords.has(low)) return false;
             if (noSpace && (low.includes(" ") || low.includes("-"))) return false;
             if (playMode === "Pro" && low.length < 13) return false;
             if (playMode === "Noob" && low.length > 7) return false;
@@ -305,17 +326,6 @@ export function WordBombOverlay() {
             setStatus("No words found");
             return;
         }
-
-        // Prioritization: words that contain letters from the remaining alphabet
-        const rareLetters = "zyxwvkq".split("");
-        const sortedRemaining = [...alphabet].sort((a, b) => {
-            const aIsRare = rareLetters.includes(a);
-            const bIsRare = rareLetters.includes(b);
-            if (aIsRare && !bIsRare) return -1;
-            if (!aIsRare && bIsRare) return 1;
-            if (aIsRare && bIsRare) return rareLetters.indexOf(a) - rareLetters.indexOf(b);
-            return 0;
-        });
 
         const computeScore = (w: string, currentMissing: string[], index: number) => {
             let score = 0;
@@ -345,18 +355,17 @@ export function WordBombOverlay() {
 
         for (let i = 0; i < matches.length; i++) {
             const w = matches[i];
-            const s = computeScore(w, alphabet, i);
+            const s = computeScore(w, activeAlphabet, i);
             if (s > bestScore) {
                 bestScore = s;
                 targetWord = w;
             }
         }
 
-        if (!isReroll) {
-            setHistory(prev => [...prev, { alphabet: [...alphabet], word: targetWord }]);
-        }
+        lastSyllableRef.current = query;
+        setHistory(prev => [...prev, { alphabet: [...activeAlphabet], word: targetWord, syllable: query }]);
 
-        const newAlphabet = alphabet.filter(l => !targetWord.toLowerCase().includes(l));
+        const newAlphabet = activeAlphabet.filter(l => !targetWord.toLowerCase().includes(l));
         setAlphabet(newAlphabet.length === 0 ? "abcdefghijklmnopqrstuvwxyz".split("") : newAlphabet);
 
         sendWord(targetWord);
@@ -364,15 +373,16 @@ export function WordBombOverlay() {
     };
 
     const handleReroll = () => {
-        if (history.length === 0) return;
+        if (isTypingRef.current || history.length === 0) return;
         const last = history[history.length - 1];
         const newHistory = history.slice(0, -1);
+        const nextBadWords = new Set(badWords).add(last.word.toLowerCase());
 
-        setBadWords(prev => new Set(prev).add(last.word.toLowerCase()));
+        setBadWords(nextBadWords);
         setAlphabet(last.alphabet);
         setHistory(newHistory);
 
-        processSearch(syllable, true);
+        processSearch(last.syllable || lastSyllableRef.current, true, nextBadWords, last.alphabet);
     };
 
     const sendWord = async (word: string) => {
@@ -621,12 +631,6 @@ export function WordBombOverlay() {
                                         {LOCAL_PROVIDER_OPTIONS.map(o => <option value={o.value} key={o.value}>{o.label}</option>)}
                                     </select>
                                 </div>
-                                {aiProvider === "groq" && (
-                                    <div className="nc-wb-setting-item" style={{ marginBottom: "10px" }}>
-                                        <label>Groq Model</label>
-                                        <input value={groqModel} onChange={e => { setGroqModel(e.target.value); setSetting("wb_groqModel", e.target.value); }} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "none", background: "#374151", color: "white", marginTop: "5px" }} />
-                                    </div>
-                                )}
                                 {aiProvider === "groq" && (
                                     <div className="nc-wb-setting-item" style={{ marginBottom: "10px" }}>
                                         <label>Groq Model</label>

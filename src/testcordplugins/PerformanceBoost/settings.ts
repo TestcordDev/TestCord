@@ -7,9 +7,10 @@
 // Note: Auto-translated
 
 import { definePluginSettings } from "@api/Settings";
+import { IS_WINDOWS } from "@utils/constants";
 import { OptionType } from "@utils/types";
 
-import { handleGameModeChange, PluginManagerControls } from "./PluginManager";
+import { handleAutoHighLoadChange, handleGameModeChange, PluginManagerControls } from "./PluginManager";
 
 // Settings definitions for PerformanceBoost.
 export const settings = definePluginSettings({
@@ -44,7 +45,8 @@ export const settings = definePluginSettings({
     // Auto high CPU load monitor option
     autoHighLoad: {
         type: OptionType.BOOLEAN, default: false,
-        description: "Automatically enable performance mode when Discord's CPU usage stays above the threshold (checks every 30s, desktop only)"
+        description: "Automatically enable performance mode when Discord's CPU usage stays above the threshold (checks every 30s, desktop only)",
+        onChange: handleAutoHighLoadChange
     },
     cpuThreshold: {
         type: OptionType.SLIDER,
@@ -80,6 +82,7 @@ export const settings = definePluginSettings({
     },
     changeProcessPriority: {
         type: OptionType.BOOLEAN, default: true,
+        hidden: !IS_WINDOWS,
         description: "Lower all Discord processes' priority to Below Normal (Windows)"
     },
     cleanCacheOnStart: {

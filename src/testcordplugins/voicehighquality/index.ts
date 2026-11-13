@@ -136,7 +136,7 @@ export default definePlugin({
     },
 
     getNoiseSuppression() {
-        return !settings.store.enableKrispNoiseSuppression;
+        return settings.store.enableKrispNoiseSuppression;
     },
 
     getEchoCancellation() {

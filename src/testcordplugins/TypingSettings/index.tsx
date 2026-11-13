@@ -124,10 +124,32 @@ const settings = definePluginSettings({
     }
 });
 
+const VALID_EASINGS = new Set(["ease", "linear", "ease-in", "ease-out", "ease-in-out"]);
+
+function sanitizeEasing(value: unknown, fallback = "ease"): string {
+    return typeof value === "string" && VALID_EASINGS.has(value) ? value : fallback;
+}
+
+function toSafeHex(n: unknown, fallback: string): string {
+    if (typeof n !== "number" || !Number.isFinite(n)) return fallback;
+    const clamped = Math.max(0, Math.min(0xffffff, Math.trunc(n)));
+    return `#${clamped.toString(16).padStart(6, "0")}`;
+}
+
+function sanitizeCssColor(value: unknown, fallback: string): string {
+    if (typeof value !== "string") return fallback;
+    const trimmed = value.trim();
+    if (!trimmed || /[;{}<>\\]/.test(trimmed)) return fallback;
+    if (typeof CSS !== "undefined" && typeof CSS.supports === "function") {
+        return CSS.supports("color", trimmed) ? trimmed : fallback;
+    }
+    return /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed) ? trimmed : fallback;
+}
+
 function getCaretColor() {
     const color = settings.store.caretColor;
     if (!color) return "var(--text-normal, #fff)";
-    return `#${color.toString(16).padStart(6, "0")}`;
+    return toSafeHex(color, "var(--text-normal, #fff)");
 }
 
 // One-time migration from the deleted SmoothType plugin: pull its tuned values into
@@ -154,6 +176,8 @@ function injectCSS() {
     const style = document.createElement("style");
     style.id = STYLE_ID;
     const { fadeSpeed, smoothChars, smoothScrollbar, scrollbarColor } = settings.store;
+    const safeFadeSpeed = Number.isFinite(fadeSpeed) ? Math.max(0, fadeSpeed) : 80;
+    const safeScrollbarColor = sanitizeCssColor(scrollbarColor, "#3b3b3b");
 
     style.textContent = `
         /* Hide original caret. caret-color inherits, so setting it on the editor covers the
@@ -165,7 +189,7 @@ function injectCSS() {
 ${smoothChars ? `
         /* Smooth char fade-in */
         [class*="slateTextArea"] span[data-slate-string="true"] {
-            animation: smoothCharIn ${fadeSpeed}ms ease-out both;
+            animation: smoothCharIn ${safeFadeSpeed}ms ease-out both;
         }` : ""}
 
         @keyframes smoothCharIn {
@@ -204,7 +228,7 @@ ${smoothChars ? `
             overflow-y: auto;
             scroll-behavior: smooth;
             scrollbar-width: thin;
-            scrollbar-color: ${scrollbarColor} transparent;
+            scrollbar-color: ${safeScrollbarColor} transparent;
         }
 
         [class*="slateTextArea"]::-webkit-scrollbar {
@@ -216,13 +240,13 @@ ${smoothChars ? `
         }
 
         [class*="slateTextArea"]::-webkit-scrollbar-thumb {
-            background: ${scrollbarColor};
+            background: ${safeScrollbarColor};
             border-radius: 4px;
             transition: background 200ms ease;
         }
 
         [class*="slateTextArea"]::-webkit-scrollbar-thumb:hover {
-            background: ${scrollbarColor}cc;
+            background: color-mix(in srgb, ${safeScrollbarColor} 80%, transparent);
         }
         ` : ""}
     `;
@@ -343,22 +367,20 @@ function resetBlinkOnKey() {
 /*                          SmoothType (verbatim port)                        */
 /* -------------------------------------------------------------------------- */
 
-function toHex(n: number) {
-    return `#${n.toString(16).padStart(6, "0")}`;
-}
-
 function buildSmoothCSS(): string {
-    const color = toHex(settings.store.caretColor ?? 0xffffff);
-    const ms = settings.store.transitionDelay ?? 60;
-    const easing = settings.store.animationType ?? "ease";
-    const blur = settings.store.motionBlur ? settings.store.motionBlurAmount ?? 2 : 0;
+    const color = toSafeHex(settings.store.caretColor ?? 0xffffff, "#ffffff");
+    const ms = Number.isFinite(settings.store.transitionDelay) ? Math.max(0, settings.store.transitionDelay) : 60;
+    const easing = sanitizeEasing(settings.store.animationType, "ease");
+    const blur = settings.store.motionBlur && Number.isFinite(settings.store.motionBlurAmount)
+        ? Math.max(0, settings.store.motionBlurAmount)
+        : 0;
     return `
 @keyframes vc-blink {
     0%, 100% { opacity: 1; }
     50%       { opacity: 0; }
 }
 #${SMOOTH_CARET_ID}.is-blinking {
-    animation: vc-blink 1s ease-in-out infinite;
+    animation: vc-blink 1s step-end infinite;
 }
 #${SMOOTH_CARET_ID} {
     position: fixed;
@@ -380,7 +402,7 @@ ${blur > 0 ? `#${SMOOTH_CARET_ID}.is-moving {
 /* Children are covered too: Discord's own stylesheets re-color the caret on
    inner editor nodes (.editor__*, slate leaves), which brings the native
    blinking caret back on top of ours while smooth typing is active. */
-[data-slate-editor], [data-slate-editor] * { caret-color: transparent !important; }
+[data-slate-editor], [data-slate-editor] [data-slate-node], [data-slate-editor] [data-slate-leaf], [data-slate-editor] [data-slate-string], [data-slate-editor] [data-slate-zero-width] { caret-color: transparent !important; }
 ::highlight(vc-smoothtype-hide) { color: transparent; }
 `;
 }
@@ -456,8 +478,15 @@ let caretFrame: number | null = null;
 let observedEditor: Element | null = null;
 
 function hideSmoothCaret() {
+    if (blinkTimer) {
+        clearTimeout(blinkTimer);
+        blinkTimer = null;
+    }
     const el = document.getElementById(SMOOTH_CARET_ID) as HTMLDivElement | null;
-    if (el) el.style.display = "none";
+    if (el) {
+        el.classList.remove("is-blinking");
+        el.style.display = "none";
+    }
 }
 
 function scheduleApplyCaretPosition() {
@@ -757,7 +786,6 @@ const smoothHandlers = {
 
 function startListeners() {
     document.addEventListener("selectionchange", smoothHandlers.sel);
-    document.addEventListener("beforeinput", smoothHandlers.char, true);
     document.addEventListener("input", smoothHandlers.char, true);
     document.addEventListener("focusin", smoothHandlers.focus);
     document.addEventListener("focusout", smoothHandlers.blur);
@@ -767,7 +795,6 @@ function startListeners() {
 
 function stopListeners() {
     document.removeEventListener("selectionchange", smoothHandlers.sel);
-    document.removeEventListener("beforeinput", smoothHandlers.char, true);
     document.removeEventListener("input", smoothHandlers.char, true);
     document.removeEventListener("focusin", smoothHandlers.focus);
     document.removeEventListener("focusout", smoothHandlers.blur);
@@ -817,15 +844,19 @@ function stopSmoothTyping() {
         clearTimeout(motionBlurTimer);
         motionBlurTimer = null;
     }
-    if (blinkTimer) clearTimeout(blinkTimer);
+    if (blinkTimer) {
+        clearTimeout(blinkTimer);
+        blinkTimer = null;
+    }
     document.getElementById(SMOOTH_CARET_ID)?.remove();
 }
 
 function applySettings() {
     const { smoothCaret, caretSpeed, caretEasing, smoothTyping } = settings.store;
+    const safeSpeed = Number.isFinite(caretSpeed) ? Math.max(0, caretSpeed) : 80;
 
-    document.documentElement.style.setProperty("--caret-speed", `${caretSpeed}ms`);
-    document.documentElement.style.setProperty("--caret-easing", caretEasing ?? "ease");
+    document.documentElement.style.setProperty("--caret-speed", `${safeSpeed}ms`);
+    document.documentElement.style.setProperty("--caret-easing", sanitizeEasing(caretEasing, "ease"));
 
     injectCSS();
 

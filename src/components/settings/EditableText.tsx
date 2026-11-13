@@ -17,12 +17,15 @@ export function EditableText({ value, onChange, className }: EditableTextProps) 
     const [editing, setEditing] = useState(false);
     const [tempValue, setTempValue] = useState(value);
     const inputRef = useRef<HTMLInputElement>(null);
+    const skipBlurCommitRef = useRef(false);
 
     useEffect(() => {
-        if (editing && inputRef.current) {
+        if (!editing) {
+            setTempValue(value);
+        } else if (inputRef.current) {
             inputRef.current.focus();
         }
-    }, [editing]);
+    }, [editing, value]);
 
     return editing ? (
         <input
@@ -31,23 +34,33 @@ export function EditableText({ value, onChange, className }: EditableTextProps) 
             value={tempValue}
             onChange={e => setTempValue(e.target.value)}
             onBlur={() => {
+                if (skipBlurCommitRef.current) {
+                    skipBlurCommitRef.current = false;
+                    return;
+                }
                 setEditing(false);
                 onChange(tempValue);
             }}
             onKeyDown={e => {
                 if (e.key === "Enter") {
+                    skipBlurCommitRef.current = true;
                     setEditing(false);
                     onChange(tempValue);
                 } else if (e.key === "Escape") {
-                    setEditing(false);
+                    skipBlurCommitRef.current = true;
                     setTempValue(value);
+                    setEditing(false);
                 }
             }}
         />
     ) : (
         <Text
             className={className}
-            onClick={() => setEditing(true)}
+            onClick={() => {
+                skipBlurCommitRef.current = false;
+                setTempValue(value);
+                setEditing(true);
+            }}
             style={{ cursor: "pointer" }}
         >
             {value}

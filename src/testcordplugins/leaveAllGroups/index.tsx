@@ -12,10 +12,13 @@ import { sleep } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { Channel } from "@vencord/discord-types";
 import { findStoreLazy } from "@webpack";
-import { ChannelStore, Menu, RestAPI, showToast, Toasts, UserStore } from "@webpack/common";
+import { Alerts, ChannelStore, Menu, RestAPI, showToast, Toasts, UserStore } from "@webpack/common";
 
 // Use PrivateChannelSortStore like in other plugins
 const PrivateChannelSortStore = findStoreLazy("PrivateChannelSortStore") as { getPrivateChannelIds: () => string[]; };
+
+let pluginActive = false;
+let leaveGeneration = 0;
 
 const settings = definePluginSettings({
     isEnabled: {
@@ -31,7 +34,7 @@ const settings = definePluginSettings({
     confirmBeforeLeave: {
         type: OptionType.BOOLEAN,
         description: "Ask for confirmation before leaving all groups",
-        default: false
+        default: true
     },
     delayBetweenLeaves: {
         type: OptionType.NUMBER,
@@ -71,17 +74,6 @@ function debugLog(message: string) {
     }
 }
 
-// Function to confirm the action
-function confirmLeaveAll(groupCount: number): boolean {
-    if (!settings.store.confirmBeforeLeave) return true;
-
-    return confirm(
-        `⚠️ Are you sure you want to leave all ${groupCount} groups?\n\n` +
-        "This action cannot be undone.\n" +
-        "You will be removed from all Discord groups instantly."
-    );
-}
-
 // Function to leave a specific group
 async function leaveGroup(channelId: string): Promise<boolean> {
     try {
@@ -117,48 +109,8 @@ function getAllGroups(): Channel[] {
     return groups;
 }
 
-// Main function to leave all groups
-async function leaveAllGroups() {
-    if (!settings.store.isEnabled) {
-        log("Plugin disabled", "warn");
-        return;
-    }
-
+async function executeLeaveAllGroups(groups: Channel[], generation: number) {
     try {
-        const currentUserId = UserStore.getCurrentUser()?.id;
-
-        if (!currentUserId) {
-            log("Unable to get current user ID", "error");
-            return;
-        }
-
-        const groups = getAllGroups();
-
-        debugLog(`📊 Information:
-- Number of groups found: ${groups.length}
-- Current user: ${currentUserId}`);
-
-        if (groups.length === 0) {
-            log("No groups to leave", "warn");
-
-            if (settings.store.showNotifications) {
-                showNotification({
-                    title: "ℹ️ LeaveAllGroups",
-                    body: "No groups to leave",
-                    icon: undefined
-                });
-            }
-
-            showToast("ℹ️ No groups to leave", Toasts.Type.MESSAGE);
-            return;
-        }
-
-        // Ask for confirmation
-        if (!confirmLeaveAll(groups.length)) {
-            log("Action cancelled by user");
-            return;
-        }
-
         log(`🚀 Starting to leave ${groups.length} group(s)`);
 
         let successCount = 0;
@@ -177,6 +129,11 @@ async function leaveAllGroups() {
 
         // Leave each group
         for (const group of groups) {
+            if (!pluginActive || generation !== leaveGeneration) {
+                log("Leave operation aborted (plugin stopped)", "warn");
+                return;
+            }
+
             const groupName = group.name || `Group ${group.id}`;
             debugLog(`Processing group: ${groupName} (${group.id})`);
 
@@ -194,6 +151,8 @@ async function leaveAllGroups() {
                 await sleep(settings.store.delayBetweenLeaves);
             }
         }
+
+        if (!pluginActive || generation !== leaveGeneration) return;
 
         const totalProcessed = successCount + failureCount;
 
@@ -238,6 +197,58 @@ async function leaveAllGroups() {
     }
 }
 
+// Main function to leave all groups
+function leaveAllGroups() {
+    if (!pluginActive || !settings.store.isEnabled) {
+        log("Plugin disabled", "warn");
+        return;
+    }
+
+    const currentUserId = UserStore.getCurrentUser()?.id;
+
+    if (!currentUserId) {
+        log("Unable to get current user ID", "error");
+        return;
+    }
+
+    const groups = getAllGroups();
+
+    debugLog(`📊 Information:
+- Number of groups found: ${groups.length}
+- Current user: ${currentUserId}`);
+
+    if (groups.length === 0) {
+        log("No groups to leave", "warn");
+
+        if (settings.store.showNotifications) {
+            showNotification({
+                title: "ℹ️ LeaveAllGroups",
+                body: "No groups to leave",
+                icon: undefined
+            });
+        }
+
+        showToast("ℹ️ No groups to leave", Toasts.Type.MESSAGE);
+        return;
+    }
+
+    const generation = ++leaveGeneration;
+
+    if (settings.store.confirmBeforeLeave) {
+        Alerts.show({
+            title: "Leave All Groups",
+            body: `Are you sure you want to leave all ${groups.length} group(s)? This action cannot be undone.`,
+            confirmColor: "danger",
+            confirmText: "Leave All",
+            cancelText: "Cancel",
+            onConfirm: () => void executeLeaveAllGroups(groups, generation)
+        });
+        return;
+    }
+
+    void executeLeaveAllGroups(groups, generation);
+}
+
 // Context menu for groups
 const GroupContextMenuPatch: NavContextMenuPatchCallback = (children, { channel }: { channel: Channel; }) => {
     if (!settings.store.isEnabled) return;
@@ -259,61 +270,28 @@ const GroupContextMenuPatch: NavContextMenuPatchCallback = (children, { channel 
     }
 };
 
-// Context menu for servers (global access)
-const ServerContextMenuPatch: NavContextMenuPatchCallback = (children, props) => {
-    if (!settings.store.isEnabled) return;
-
-    const group = findGroupChildrenByChildId("privacy", children);
-
-    if (group) {
-        group.push(
-            <Menu.MenuItem
-                id="vc-leave-all-groups-server"
-                label="🚪 Leave all groups"
-                action={leaveAllGroups}
-                color="danger"
-            />
-        );
-    }
-};
-
-// Context menu for users (access from profile)
-const UserContextMenuPatch: NavContextMenuPatchCallback = (children, props) => {
-    if (!settings.store.isEnabled) return;
-
-    const container = findGroupChildrenByChildId("block", children) || findGroupChildrenByChildId("remove-friend", children);
-
-    if (container) {
-        container.push(
-            <Menu.MenuItem
-                id="vc-leave-all-groups-user"
-                label="🚪 Leave all groups"
-                action={leaveAllGroups}
-                color="danger"
-            />
-        );
-    }
-};
-
 export default definePlugin({
     id: "LeaveAllGroups",
     name: "LeaveAllGroups",
     description: "Allows leaving all Discord groups with one click with configurable rate limiting",
     tags: ["Utility", "Chat"],
     authors: [TestcordDevs.x2b],
+    dependencies: ["ContextMenuAPI"],
     settings,
 
     contextMenus: {
-        "gdm-context": GroupContextMenuPatch,
-        "guild-context": ServerContextMenuPatch,
-        "user-context": UserContextMenuPatch
+        "gdm-context": GroupContextMenuPatch
     },
 
     start() {
+        pluginActive = true;
+        leaveGeneration++;
         log("Plugin LeaveAllGroups started");
     },
 
     stop() {
+        pluginActive = false;
+        leaveGeneration++;
         log("Plugin LeaveAllGroups stopped");
     }
 });

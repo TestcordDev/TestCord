@@ -9,7 +9,8 @@ import { gitHash } from "@shared/vencordUserAgent";
 import { BrowserWindow, ipcMain, Menu, MenuItemConstructorOptions, shell } from "electron";
 import aboutHtml from "file://about.html?minify";
 
-import { SETTINGS_DIR, THEMES_DIR } from "./utils/constants";
+import { ALLOWED_PROTOCOLS, SETTINGS_DIR, THEMES_DIR } from "./utils/constants";
+import { makeLinksOpenExternally } from "./utils/externalLinks";
 
 let cachedUpdateAvailable = false;
 
@@ -31,7 +32,7 @@ const isTrayMenu = (template: MenuItemConstructorOptions[]) =>
 let aboutWindow: BrowserWindow | null = null;
 
 function openAboutWindow() {
-    if (aboutWindow) {
+    if (aboutWindow && !aboutWindow.isDestroyed()) {
         aboutWindow.focus();
         return;
     }
@@ -43,14 +44,16 @@ function openAboutWindow() {
         width: 900
     });
 
-    aboutWindow.webContents.setWindowOpenHandler(({ url }) => {
-        shell.openExternal(url);
-        return { action: "deny" };
-    });
+    makeLinksOpenExternally(aboutWindow);
 
     aboutWindow.webContents.on("will-navigate", (e, url) => {
         e.preventDefault();
-        shell.openExternal(url);
+        try {
+            const { protocol } = new URL(url);
+            if (ALLOWED_PROTOCOLS.includes(protocol)) {
+                shell.openExternal(url);
+            }
+        } catch { }
     });
 
     const aboutParams = aboutHtml

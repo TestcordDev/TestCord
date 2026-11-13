@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { disableStyle, enableStyle } from "@api/Styles";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
@@ -16,6 +15,7 @@ export default definePlugin({
     description: "Favorite any type of media",
     tags: ["Media", "Utility"],
     authors: [TestcordDevs.x2b],
+    managedStyle: style,
 
     patches: [
         {
@@ -26,11 +26,4 @@ export default definePlugin({
             },
         }
     ],
-
-    start() {
-        enableStyle(style);
-    },
-    stop() {
-        disableStyle(style);
-    }
 });

@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { showNotification } from "@api/Notifications/Notifications";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
@@ -13,9 +11,10 @@ import definePlugin, { PluginNative } from "@utils/types";
 import { UserStore } from "@webpack/common";
 
 import { settings } from "./settings";
+import managedStyle from "./styles.css?managed";
 import { DEFAULT_SNIPER_DIR } from "./utils/constants";
 
-export const Native = VencordNative.pluginHelpers.ApiSniper as PluginNative<typeof import("./native")>;
+export const Native = VencordNative?.pluginHelpers?.ApiSniper as PluginNative<typeof import("./native")> | undefined;
 export const Flogger = new Logger("ApiSniper", "#ff4444");
 
 // Cache to avoid re-processing the same message within 10 minutes
@@ -114,16 +113,16 @@ const PATTERNS: Record<string, RegExp> = {
     jwt: /^eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/,
     oauthToken: /\bya29\.[A-Za-z0-9_-]+\b/,
     bearerToken: /(?:bearer|authorization)[\s]+[A-Za-z0-9_.-]{20,}/i,
-    emailPassword: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}:[^\s]{6,}/,
+    emailPassword: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}:[^\s]{6,256}/,
     password: /(?:password|passwd|pwd|pass)["'\s]*[:=]["'\s]*["']?[^\s"']{6,}["']/i,
     privateKey: /-----BEGIN\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/,
     sshKey: /\bssh-(?:rsa|dss|ed25519)\s+[A-Za-z0-9+/]+={0,3}/,
     apiKeyInUrl: /[?&](?:api[_-]?key|apikey|token|auth|access_token)=([A-Za-z0-9_-]{16,})/i,
 
-    mongodbUri: /\bmongodb(?:\+srv)?:\/\/[^\s]+:[^\s]+@[^\s]+\b/i,
-    postgresUri: /\bpostgres(?:ql)?:\/\/[^\s]+:[^\s]+@[^\s]+\b/i,
-    mysqlUri: /\bmysql?:\/\/[^\s]+:[^\s]+@[^\s]+\b/i,
-    redisUri: /\bredis(?:s)?:\/\/[^\s]+:[^\s]+@[^\s]+\b/i,
+    mongodbUri: /\bmongodb(?:\+srv)?:\/\/[^:\s@]{1,256}:[^@\s]{1,512}@[^\s]{1,1024}\b/i,
+    postgresUri: /\bpostgres(?:ql)?:\/\/[^:\s@]{1,256}:[^@\s]{1,512}@[^\s]{1,1024}\b/i,
+    mysqlUri: /\bmysqls?:\/\/[^:\s@]{1,256}:[^@\s]{1,512}@[^\s]{1,1024}\b/i,
+    redisUri: /\brediss?:\/\/[^:\s@]{1,256}:[^@\s]{1,512}@[^\s]{1,1024}\b/i,
 };
 
 const PATTERN_ENTRIES = Object.entries(PATTERNS);
@@ -156,13 +155,18 @@ function checkForCredentials(content: string): Array<{ type: string; value: stri
     return findings;
 }
 
-const KEY_MARKERS = /\b(?:sk-|gh[opsu]_|github_pat_|AIza|GOCSPX-|AKIA|ABIA|ACCA|ASIA|xox[baprs]-|\d+:[A-Za-z0-9_-]{35}|(?:sk|pk|rk)_(?:live|test)_|SK[a-f0-9]{32}|SG\.|dop_v1_|glpat-|ATBB|npm_|pypi-|figd_|sh(?:pat|pca|ppa)_|sq0|key-[a-f0-9]{32}|gsk_|hf_|pplx-|fw_|r8_|esecret_|stability-|eyJ[A-Za-z0-9_-]+\.eyJ|ya29\.|ssh-(?:rsa|dss|ed25519)|-----BEGIN|\b(?:mongodb|postgres|mysql|redis)s?:\/\/|webhooks\/)/i;
+const KEY_MARKERS = /\b(?:sk-|gh[opsu]_|github_pat_|AIza|GOCSPX-|AKIA|ABIA|ACCA|ASIA|xox[baprs]-|\d+:[A-Za-z0-9_-]{35}|(?:sk|pk|rk)_(?:live|test)_|SK[a-f0-9]{32}|SG\.|dop_v1_|glpat-|ATBB|npm_|pypi-|figd_|sh(?:pat|pca|ppa)_|sq0|key-[a-f0-9]{32}|gsk_|hf_|pplx-|fw_|r8_|esecret_|stability-|eyJ[A-Za-z0-9_-]+\.eyJ|ya29\.|ssh-(?:rsa|dss|ed25519)|-----BEGIN|(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysqls?|rediss?):\/\/|webhooks\/)/i;
 const KEYWORD_MARKERS = /(?:api[_-]?key|apikey|api[_-]?token|bot[_-]?token|secret[_-]?key|private[_-]?key|auth[_-]?token|authtoken|access[_-]?token|bearer|authorization|password|passwd|pwd)[=:\s]/i;
 const DISCORD_TOKEN_LIKE = /[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{27,}/;
 
 function couldContainCredential(content: string): boolean {
     if (content.length < 20) return false;
-    return KEY_MARKERS.test(content) || KEYWORD_MARKERS.test(content) || DISCORD_TOKEN_LIKE.test(content);
+    return (
+        KEY_MARKERS.test(content) ||
+        KEYWORD_MARKERS.test(content) ||
+        DISCORD_TOKEN_LIKE.test(content) ||
+        (content.includes("@") && content.includes(":"))
+    );
 }
 
 async function handleSnipedCredential(credential: SnipedCredential) {
@@ -173,7 +177,8 @@ async function handleSnipedCredential(credential: SnipedCredential) {
     }
     lastSnipeTime = now;
 
-    const fileName = `snipe_${Date.now()}_${Math.random().toString(36).substring(7)}.txt`;
+    const suffix = Math.random().toString(36).slice(2, 10) || "0";
+    const fileName = `snipe_${Date.now()}_${suffix}.txt`;
     const fileContent = [
         "=== API SNIPER REPORT ===",
         "",
@@ -196,7 +201,9 @@ async function handleSnipedCredential(credential: SnipedCredential) {
     ].join("\n");
 
     try {
-        await Native.saveSnipe(fileName, fileContent);
+        if (Native) {
+            await Native.saveSnipe(fileName, fileContent);
+        }
         Flogger.info(`Sniped ${credential.credentialType} from ${credential.username}`);
 
         showNotification({
@@ -312,6 +319,7 @@ export default definePlugin({
     authors: [TestcordDevs.x2b],
 
     settings,
+    managedStyle,
 
     flux: {
         MESSAGE_CREATE: messageCreateHandler,
@@ -319,6 +327,7 @@ export default definePlugin({
     },
 
     async start() {
+        if (!Native) return;
         const { sniperDir } = await Native.getSettings();
         settings.store.sniperDir = sniperDir || DEFAULT_SNIPER_DIR;
     },

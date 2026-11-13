@@ -71,17 +71,56 @@ export function ChromeTabsStrip({
     isHoveredRef.current = isHovered;
     const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+    const isTitle = position === "titlebar" || Boolean(titleBar);
+
+    useLayoutEffect(() => {
+        if (!isTitle) return;
+        const parent = containerRef.current?.parentElement;
+        if (!parent) return;
+        parent.classList.add("tc-chrometabs-leading-host");
+        return () => parent.classList.remove("tc-chrometabs-leading-host");
+    }, [isTitle]);
+
     const [overlayOpen, setOverlayOpen] = useState(false);
     useEffect(() => {
-        if (!document.body) return;
-        const check = () => setOverlayOpen(!!document.querySelector(
-            '[role="menu"], [role="dialog"], [class*="layerContainer"] > div:not(:empty), [class*="popoutUp_"], [class*="popoutDown_"]'
-        ));
+        if (!isTitle || !document.body) {
+            setOverlayOpen(false);
+            return;
+        }
+        let rafId = 0;
+        const check = () => {
+            rafId = 0;
+            const next = Boolean(document.querySelector(
+                '[role="menu"], [role="dialog"], [class*="layerContainer"] > div:not(:empty), [class*="popoutUp_"], [class*="popoutDown_"]'
+            ));
+            setOverlayOpen(prev => (prev === next ? prev : next));
+        };
+        const scheduleCheck = (mutations: MutationRecord[]) => {
+            if (rafId) return;
+            const relevant = mutations.some(m => {
+                const t = m.target;
+                if (!(t instanceof Element)) return true;
+                return !t.closest('[id^="chat-messages-"], [class*="chatContent"], [class*="scroller"]');
+            });
+            if (relevant) {
+                rafId = requestAnimationFrame(check);
+            }
+        };
         check();
-        const observer = new MutationObserver(check);
-        observer.observe(document.body, { childList: true, subtree: true });
-        return () => observer.disconnect();
-    }, []);
+        const layerRoots = Array.from(document.querySelectorAll('[class*="layerContainer"]'));
+        const observer = new MutationObserver(scheduleCheck);
+        if (layerRoots.length > 0) {
+            for (const root of layerRoots) {
+                observer.observe(root, { childList: true });
+            }
+        } else {
+            observer.observe(document.body, { childList: true, subtree: true });
+        }
+        return () => {
+            if (rafId) cancelAnimationFrame(rafId);
+            observer.disconnect();
+        };
+    }, [isTitle]);
 
     const handleContainerMouseEnter = useCallback(() => {
         if (!collapsible) return;
@@ -206,8 +245,6 @@ export function ChromeTabsStrip({
     const tabs = getTabs();
     const activeId = getActiveTabId();
     const tabCount = tabs.length;
-
-    const isTitle = position === "titlebar" || titleBar;
 
     const recalculateTabWidth = useCallback(() => {
         const strip = stripRef.current;

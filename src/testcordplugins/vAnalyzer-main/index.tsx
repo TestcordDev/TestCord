@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style/styles.css";
-
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { Button, TextButton } from "@components/Button";
 import { LinkIcon, OpenExternalIcon, SafetyIcon } from "@components/Icons";
@@ -14,7 +12,8 @@ import definePlugin from "@utils/types";
 import { Message } from "@vencord/discord-types";
 import { Alerts, Menu, React, TextInput, useState } from "@webpack/common";
 
-import { AnalysisAccessory, handleAnalysis } from "./AnalysisAccesory";
+import { AnalysisAccessory, clearPendingResults, handleAnalysis } from "./AnalysisAccesory";
+import { analyzedBots } from "./analyzers/BotProfile";
 import { analyzeWithCertPL } from "./analyzers/CertPL";
 import { analyzeUserWithCordCat } from "./analyzers/CordCat";
 import { analyzeWithCrtSh } from "./analyzers/CrtSh";
@@ -25,10 +24,11 @@ import { runModularScan } from "./analyzers/ModularScan";
 import { analyzeWithSucuri } from "./analyzers/Sucuri";
 import { analyzeWithVirusTotal } from "./analyzers/VirusTotal";
 import { analyzeWithWhereGoes } from "./analyzers/WhereGoes";
-import { autoAnalyzeMessage, extractUrlsFromMessage, manualAnalyzeUrls } from "./autoAnalyze";
+import { autoAnalyzeMessage, clearAutoAnalyzeState, clearUrlExtractCache, extractUrlsFromMessage, manualAnalyzeUrls } from "./autoAnalyze";
 import { getModulesSync } from "./modularScanStore";
 import { settings } from "./settings";
-import { getThreat } from "./threatStore";
+import managedStyle from "./style/styles.css?managed";
+import { clearThreats, getThreat } from "./threatStore";
 import { initFilters, setCustomBlocklist, setCustomWhitelist } from "./urlFilter";
 import { extractCdnFileUrls, truncateUrl } from "./utils";
 
@@ -457,6 +457,7 @@ export default definePlugin({
     description: "Analyze message attachments, trace URLs, check certificates, avoid scams and more.",
     authors: [{ name: "nay-cat", id: 1159977353661919363n }],
     tags: ["Privacy", "Utility"],
+    managedStyle,
     settings,
 
     async start() {
@@ -467,6 +468,14 @@ export default definePlugin({
 
         const bl = settings.store.customBlocklist;
         if (bl) setCustomBlocklist(bl.split(",").map(s => s.trim()).filter(Boolean));
+    },
+
+    stop() {
+        clearAutoAnalyzeState();
+        clearUrlExtractCache();
+        clearThreats();
+        analyzedBots.clear();
+        clearPendingResults();
     },
 
     handleLinkClick(data: { href: string; }) {

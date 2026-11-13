@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { User } from "@vencord/discord-types";
@@ -13,6 +11,7 @@ import { Menu } from "@webpack/common";
 
 import { getUserOverride, hasFlag, OverrideFlags, settings } from "./data";
 import { openUserEditModal } from "./modal";
+import managedStyle from "./styles.css?managed";
 
 export default definePlugin({
     id: "EditUsers",
@@ -22,6 +21,7 @@ export default definePlugin({
     authors: [TestcordDevs.x2b],
 
     settings,
+    managedStyle,
 
     contextMenus: {
         "user-context"(children, { user }: { user?: User; }) {
@@ -87,12 +87,13 @@ export default definePlugin({
         }
     ],
 
-    getUsername: (user: User) => getUserOverride(user.id).username,
-    getAvatarUrl: (user: User) => getUserOverride(user.id).avatarUrl,
+    getUsername: (user?: User) => (user?.id ? getUserOverride(user.id).username : undefined),
+    getAvatarUrl: (user?: User) => (user?.id ? getUserOverride(user.id).avatarUrl : undefined),
     getBannerUrl: (userId: string) => getUserOverride(userId).bannerUrl,
     getPronouns: (userId: string) => getUserOverride(userId).pronouns,
 
-    shouldIgnoreGuildAvatar(user: User) {
+    shouldIgnoreGuildAvatar(user?: User) {
+        if (!user?.id) return false;
         const { avatarUrl, flags } = getUserOverride(user.id);
 
         if (avatarUrl && !hasFlag(flags, OverrideFlags.KeepServerAvatar))

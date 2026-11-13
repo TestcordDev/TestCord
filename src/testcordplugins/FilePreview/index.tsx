@@ -35,6 +35,20 @@ const settings = definePluginSettings({
     },
 });
 
+let activeModal: HTMLDivElement | null = null;
+let activeEscHandler: ((e: KeyboardEvent) => void) | null = null;
+
+function closePreviewModal() {
+    if (activeEscHandler) {
+        document.removeEventListener("keydown", activeEscHandler);
+        activeEscHandler = null;
+    }
+    if (activeModal) {
+        activeModal.remove();
+        activeModal = null;
+    }
+}
+
 export default definePlugin({
     id: "FileViewer",
     name: "FileViewer",
@@ -44,6 +58,7 @@ export default definePlugin({
         { name: "AGreenPig", id: 427179231164760066n },
         TestcordDevs.x2b
     ],
+    dependencies: ["MessagePopoverAPI"],
     settings,
 
     start() {
@@ -52,12 +67,19 @@ export default definePlugin({
             if (attachments.length === 0) return;
 
             const file = attachments[0];
-            const url = file.url?.toLowerCase();
-            if (!url) return;
+            if (!file?.url) return;
 
-            const isGoogle = googleExtensions.some(ext => url.endsWith(ext));
-            const isOffice = officeExtensions.some(ext => url.endsWith(ext));
-            const isObject = objectExtensions.some(ext => url.endsWith(ext));
+            let pathname = "";
+            try {
+                pathname = new URL(file.url, location.origin).pathname.toLowerCase();
+            } catch {
+                return;
+            }
+
+            const matchesExt = (ext: string) => pathname.endsWith(ext.startsWith(".") ? ext : `.${ext}`);
+            const isGoogle = googleExtensions.some(matchesExt);
+            const isOffice = officeExtensions.some(matchesExt);
+            const isObject = objectExtensions.some(matchesExt);
             if (!isGoogle && !isOffice && !isObject) return;
 
             const tooBig = file.size > 10485760; // 10 MB
@@ -72,6 +94,8 @@ export default definePlugin({
                 icon: FileViewerIcon,
                 message: msg,
                 onClick: () => {
+                    closePreviewModal();
+
                     const iframe = document.createElement("iframe");
                     iframe.src = viewUrl;
                     iframe.style.width = "90%";
@@ -90,9 +114,15 @@ export default definePlugin({
                     modal.style.height = "100%";
                     modal.style.background = "rgba(0,0,0,0.7)";
                     modal.style.zIndex = "9999";
-                    modal.onclick = () => modal.remove();
+                    modal.onclick = () => closePreviewModal();
                     modal.appendChild(iframe);
                     document.body.appendChild(modal);
+                    activeModal = modal;
+
+                    activeEscHandler = (e: KeyboardEvent) => {
+                        if (e.key === "Escape") closePreviewModal();
+                    };
+                    document.addEventListener("keydown", activeEscHandler);
 
                     if (tooBig) {
                         Toasts.show({
@@ -107,6 +137,7 @@ export default definePlugin({
     },
 
     stop() {
+        closePreviewModal();
         removeMessagePopoverButton("FileViewer");
     },
 });

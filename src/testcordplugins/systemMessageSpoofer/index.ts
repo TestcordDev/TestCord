@@ -8,10 +8,55 @@ import { ApplicationCommandOptionType, sendBotMessage } from "@api/Commands";
 import { ApplicationCommandInputType } from "@api/Commands/types";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
-import { FluxDispatcher, UserStore } from "@webpack/common";
+import { DraftType, MessageActions, UploadAttachmentStore, UploadManager, UserStore, UserUtils } from "@webpack/common";
 
 const CLYDE_USER_ID = "1081004946872352958";
 const DISCORD_SYSTEM_USER_ID = "000000000000000000";
+
+const DISCORD_SYSTEM_AUTHOR = {
+    id: DISCORD_SYSTEM_USER_ID,
+    username: "Discord",
+    avatar: "28174a34e77bb5e5310ced9f95cb480b",
+    discriminator: "0000",
+    public_flags: 0,
+    bot: true,
+    flags: 0
+};
+
+const activeBlobUrls = new Set<string>();
+
+async function resolveUser(userId?: string) {
+    if (!userId) return null;
+    return UserStore.getUser(userId) ?? await UserUtils.getUser(userId).catch(() => null);
+}
+
+function toAuthorPayload(user: {
+    id: string;
+    username: string;
+    globalName?: string | null;
+    avatar?: string | null;
+    discriminator?: string;
+    publicFlags?: number;
+    bot?: boolean;
+    flags?: number;
+}) {
+    return {
+        id: user.id,
+        username: user.username,
+        global_name: user.globalName ?? null,
+        avatar: user.avatar ?? null,
+        discriminator: user.discriminator ?? "0000",
+        public_flags: user.publicFlags ?? 0,
+        bot: Boolean(user.bot),
+        flags: user.flags ?? 0
+    };
+}
+
+function createBlobUrl(file: File): string {
+    const url = URL.createObjectURL(file);
+    activeBlobUrls.add(url);
+    return url;
+}
 
 enum MessageType {
     DEFAULT = 0,
@@ -34,16 +79,12 @@ function generateSnowflake() {
     return (timestamp | random).toString();
 }
 
-function createNitroMessage(gifterId: string, duration: string = "1 month") {
-    const gifter = UserStore.getUser(gifterId);
-    const gifterName = gifter ? gifter.username : "Someone";
-    return `${gifterName} has gifted you Discord Nitro for ${duration}!`;
+function createNitroMessage(gifterName?: string, duration: string = "1 month") {
+    return `${gifterName || "Someone"} has gifted you Discord Nitro for ${duration}!`;
 }
 
-function createBoostMessage(boosterId?: string) {
-    const booster = boosterId ? UserStore.getUser(boosterId) : null;
-    const boosterName = booster ? booster.username : "Someone";
-    return `${boosterName} just boosted the server!`;
+function createBoostMessage(boosterName?: string) {
+    return `${boosterName || "Someone"} just boosted the server!`;
 }
 
 function createClydeMessage(message: string) {
@@ -70,8 +111,8 @@ function dispatchFakeMessage(channelId: string, messageData: any) {
 
     const message = {
         id: messageId,
-        type: messageData.type || MessageType.DEFAULT,
-        content: messageData.content || "",
+        type: messageData.type ?? MessageType.DEFAULT,
+        content: messageData.content ?? "",
         channel_id: channelId,
         author: messageData.author,
         attachments: messageData.attachments || [],
@@ -79,7 +120,7 @@ function dispatchFakeMessage(channelId: string, messageData: any) {
         components: messageData.components || [],
         timestamp: timestamp,
         edited_timestamp: null,
-        mentions: [],
+        mentions: messageData.mentions || [],
         mention_roles: [],
         mention_everyone: false,
         pinned: false,
@@ -94,17 +135,12 @@ function dispatchFakeMessage(channelId: string, messageData: any) {
         activity: null,
         application: null,
         application_id: null,
+        call: messageData.call ?? null,
         sticker_items: [],
         reactions: []
     };
 
-    FluxDispatcher.dispatch({
-        type: "MESSAGE_CREATE",
-        channelId: channelId,
-        message: message,
-        optimistic: false,
-        isPushNotification: false
-    });
+    MessageActions.receiveMessage(channelId, message);
 }
 
 export default definePlugin({
@@ -114,6 +150,13 @@ export default definePlugin({
     tags: ["Chat", "Fun"],
     authors: [TestcordDevs.x2b],
     dependencies: ["CommandsAPI"],
+
+    stop() {
+        for (const url of activeBlobUrls) {
+            URL.revokeObjectURL(url);
+        }
+        activeBlobUrls.clear();
+    },
 
     commands: [
         {
@@ -151,20 +194,13 @@ export default definePlugin({
                     const gifterId = args.find(x => x.name === "gifter")?.value as string;
                     const nitroDuration = args.find(x => x.name === "duration")?.value as string || "1 month";
 
-                    const content = createNitroMessage(gifterId, nitroDuration);
+                    const gifter = await resolveUser(gifterId);
+                    const content = createNitroMessage(gifter?.globalName || gifter?.username, nitroDuration);
 
                     dispatchFakeMessage(channelId, {
                         type: MessageType.DEFAULT,
-                        author: {
-                            id: DISCORD_SYSTEM_USER_ID,
-                            username: "Discord",
-                            avatar: "28174a34e77bb5e5310ced9f95cb480b",
-                            discriminator: "0000",
-                            public_flags: 0,
-                            bot: true,
-                            flags: 0
-                        },
-                        content: "✅ Nitro gift spoofed!",
+                        author: DISCORD_SYSTEM_AUTHOR,
+                        content,
                         embeds: [],
                         components: []
                     });
@@ -204,18 +240,13 @@ export default definePlugin({
                     const channelId = args.find(x => x.name === "channel")?.value ?? ctx.channel.id;
                     const boosterId = args.find(x => x.name === "booster")?.value as string;
 
+                    const booster = await resolveUser(boosterId);
+                    const content = createBoostMessage(booster?.globalName || booster?.username);
+
                     dispatchFakeMessage(channelId, {
                         type: MessageType.GUILD_BOOST,
-                        author: {
-                            id: DISCORD_SYSTEM_USER_ID,
-                            username: "Discord",
-                            avatar: "28174a34e77bb5e5310ced9f95cb480b",
-                            discriminator: "0000",
-                            public_flags: 0,
-                            bot: true,
-                            flags: 0
-                        },
-                        content: "✅ Server boost spoofed!",
+                        author: booster ? toAuthorPayload(booster) : DISCORD_SYSTEM_AUTHOR,
+                        content,
                         embeds: []
                     });
 
@@ -252,7 +283,7 @@ export default definePlugin({
             execute: async (args, ctx) => {
                 try {
                     const channelId = args.find(x => x.name === "channel")?.value ?? ctx.channel.id;
-                    const message = args.find(x => x.name === "message")?.value as string;
+                    const message = args.find(x => x.name === "message")?.value as string || "";
 
                     dispatchFakeMessage(channelId, {
                         type: MessageType.DEFAULT,
@@ -265,7 +296,7 @@ export default definePlugin({
                             bot: true,
                             flags: 0
                         },
-                        content: "✅ Clyde message spoofed!",
+                        content: createClydeMessage(message),
                         embeds: []
                     });
 
@@ -309,22 +340,14 @@ export default definePlugin({
                 try {
                     const channelId = args.find(x => x.name === "channel")?.value ?? ctx.channel.id;
                     const userId = args.find(x => x.name === "user")?.value as string;
-                    const showWelcome = Boolean(args.find(x => x.name === "show_welcome")?.value) || false;
+                    const showWelcome = Boolean(args.find(x => x.name === "show_welcome")?.value);
 
-                    const user = UserStore.getUser(userId);
+                    const user = await resolveUser(userId);
                     const username = user ? `<@${user.id}>` : "Unknown User";
 
                     dispatchFakeMessage(channelId, {
                         type: MessageType.USER_JOIN,
-                        author: {
-                            id: DISCORD_SYSTEM_USER_ID,
-                            username: "Discord",
-                            avatar: "28174a34e77bb5e5310ced9f95cb480b",
-                            discriminator: "0000",
-                            public_flags: 0,
-                            bot: true,
-                            flags: 0
-                        },
+                        author: user ? toAuthorPayload(user) : DISCORD_SYSTEM_AUTHOR,
                         content: showWelcome
                             ? `🎉 Welcome ${username} to the server! 🎉\nPlease read the rules and enjoy your stay!`
                             : `${username} joined the server.`
@@ -370,23 +393,17 @@ export default definePlugin({
                 try {
                     const channelId = args.find(x => x.name === "channel")?.value ?? ctx.channel.id;
                     const userId = args.find(x => x.name === "user")?.value as string;
-                    const pinnedContent = args.find(x => x.name === "pinned_message")?.value as string || "Check this out!";
+                    const pinnedContent = (args.find(x => x.name === "pinned_message")?.value as string | undefined)?.trim();
 
-                    const user = UserStore.getUser(userId);
+                    const user = await resolveUser(userId);
                     const username = user ? `<@${user.id}>` : "Someone";
 
                     dispatchFakeMessage(channelId, {
                         type: MessageType.CHANNEL_PINNED_MESSAGE,
-                        author: {
-                            id: DISCORD_SYSTEM_USER_ID,
-                            username: "Discord",
-                            avatar: "28174a34e77bb5e5310ced9f95cb480b",
-                            discriminator: "0000",
-                            public_flags: 0,
-                            bot: true,
-                            flags: 0
-                        },
-                        content: `${username} pinned a message to this channel. See all the pins.`
+                        author: user ? toAuthorPayload(user) : DISCORD_SYSTEM_AUTHOR,
+                        content: pinnedContent
+                            ? `${username} pinned a message to this channel: "${pinnedContent}"`
+                            : `${username} pinned a message to this channel. See all the pins.`
                     });
 
                     sendBotMessage(ctx.channel.id, {
@@ -442,7 +459,7 @@ export default definePlugin({
                     const action = args.find(x => x.name === "action")?.value as string;
                     const callDuration = Number(args.find(x => x.name === "duration")?.value) || 0;
 
-                    const user = UserStore.getUser(userId);
+                    const user = await resolveUser(userId);
                     const username = user ? `<@${user.id}>` : "Someone";
 
                     const content = action === "start"
@@ -451,16 +468,12 @@ export default definePlugin({
 
                     dispatchFakeMessage(channelId, {
                         type: MessageType.CALL,
-                        author: {
-                            id: DISCORD_SYSTEM_USER_ID,
-                            username: "Discord",
-                            avatar: "28174a34e77bb5e5310ced9f95cb480b",
-                            discriminator: "0000",
-                            public_flags: 0,
-                            bot: true,
-                            flags: 0
+                        author: user ? toAuthorPayload(user) : DISCORD_SYSTEM_AUTHOR,
+                        content,
+                        call: {
+                            participants: user ? [user.id] : [],
+                            ended_timestamp: action === "end" ? new Date().toISOString() : null
                         },
-                        content: content,
                         components: action === "start" ? [
                             {
                                 type: 1,
@@ -528,27 +541,20 @@ export default definePlugin({
                     const channelId = args.find(x => x.name === "channel")?.value ?? ctx.channel.id;
                     const rule = args.find(x => x.name === "rule")?.value as string;
                     const action = args.find(x => x.name === "action")?.value as string;
-                    const userId = args.find(x => x.name === "user")?.value as string;
+                    const userId = args.find(x => x.name === "user")?.value as string | undefined;
 
-                    const user = userId ? UserStore.getUser(userId) : null;
+                    const user = await resolveUser(userId);
                     const actionText = {
                         block: "Message blocked",
                         alert: "Alert sent to moderators",
                         timeout: "User timed out"
                     }[action] || action;
+                    const content = createAutoModMessage(rule, actionText, user?.username);
 
                     dispatchFakeMessage(channelId, {
                         type: MessageType.AUTO_MODERATION_ACTION,
-                        author: {
-                            id: DISCORD_SYSTEM_USER_ID,
-                            username: "Discord AutoMod",
-                            avatar: "28174a34e77bb5e5310ced9f95cb480b",
-                            discriminator: "0000",
-                            public_flags: 0,
-                            bot: true,
-                            flags: 0
-                        },
-                        content: "✅ AutoMod action spoofed!",
+                        author: user ? toAuthorPayload(user) : { ...DISCORD_SYSTEM_AUTHOR, username: "Discord AutoMod" },
+                        content,
                         embeds: []
                     });
 
@@ -596,16 +602,8 @@ export default definePlugin({
 
                     dispatchFakeMessage(channelId, {
                         type: MessageType.DEFAULT,
-                        author: {
-                            id: DISCORD_SYSTEM_USER_ID,
-                            username: "Discord",
-                            avatar: "28174a34e77bb5e5310ced9f95cb480b",
-                            discriminator: "0000",
-                            public_flags: 0,
-                            bot: true,
-                            flags: 0
-                        },
-                        content: "✅ System message spoofed!",
+                        author: DISCORD_SYSTEM_AUTHOR,
+                        content: createSystemMessage(title, message),
                         embeds: []
                     });
 
@@ -658,20 +656,13 @@ export default definePlugin({
                     const item = args.find(x => x.name === "item")?.value as string;
                     const price = args.find(x => x.name === "price")?.value as string;
 
-                    const user = UserStore.getUser(userId);
+                    const user = await resolveUser(userId);
+                    const content = createPurchaseMessage(item, price, user?.username);
 
                     dispatchFakeMessage(channelId, {
                         type: MessageType.PURCHASE_NOTIFICATION,
-                        author: {
-                            id: DISCORD_SYSTEM_USER_ID,
-                            username: "Discord Shop",
-                            avatar: "28174a34e77bb5e5310ced9f95cb480b",
-                            discriminator: "0000",
-                            public_flags: 0,
-                            bot: true,
-                            flags: 0
-                        },
-                        content: "✅ Purchase spoofed!",
+                        author: user ? toAuthorPayload(user) : { ...DISCORD_SYSTEM_AUTHOR, username: "Discord Shop" },
+                        content,
                         embeds: []
                     });
 
@@ -718,39 +709,45 @@ export default definePlugin({
                 }
             ],
             execute: async (args, ctx) => {
+                const upload = UploadAttachmentStore.getUpload(ctx.channel.id, "audio", DraftType.SlashCommand);
+                UploadManager.clearAll(ctx.channel.id, DraftType.SlashCommand);
+
                 try {
                     const channelId = args.find(x => x.name === "channel")?.value ?? ctx.channel.id;
-                    const audioAttachment = args.find(x => x.name === "audio")?.value as any;
+                    const audioOpt = args.find(x => x.name === "audio")?.value as any;
                     const senderId = args.find(x => x.name === "sender")?.value as string;
-                    const voiceDuration = Number(args.find(x => x.name === "duration")?.value) || 5;
+                    const voiceDuration = Number(args.find(x => x.name === "duration")?.value) || upload?.durationSecs || 5;
 
-                    const sender = UserStore.getUser(senderId);
+                    const sender = await resolveUser(senderId);
+                    if (!sender) {
+                        sendBotMessage(ctx.channel.id, { content: "❌ Could not find the specified sender user." });
+                        return;
+                    }
+
+                    const file = upload?.item?.file;
+                    const url = file ? createBlobUrl(file) : (typeof audioOpt?.url === "string" ? audioOpt.url : undefined);
+                    if (!url) {
+                        sendBotMessage(ctx.channel.id, { content: "❌ No audio file uploaded." });
+                        return;
+                    }
 
                     const attachment = {
                         id: generateSnowflake(),
-                        filename: audioAttachment.filename || "voice-message.ogg",
-                        size: audioAttachment.size || 1024,
-                        url: audioAttachment.url,
-                        proxy_url: audioAttachment.proxy_url,
-                        content_type: audioAttachment.content_type || "audio/ogg",
+                        filename: file?.name || upload?.filename || audioOpt?.filename || "voice-message.ogg",
+                        size: file?.size ?? audioOpt?.size ?? 1024,
+                        url,
+                        proxy_url: audioOpt?.proxy_url || url,
+                        content_type: file?.type || upload?.mimeType || audioOpt?.content_type || "audio/ogg",
                         width: null,
                         height: null,
                         flags: 0,
-                        waveform: "AA==",
+                        waveform: upload?.waveform || "AA==",
                         duration_secs: voiceDuration
                     };
 
                     dispatchFakeMessage(channelId, {
                         type: MessageType.DEFAULT,
-                        author: {
-                            id: sender.id,
-                            username: sender.username,
-                            avatar: sender.avatar,
-                            discriminator: sender.discriminator,
-                            public_flags: sender.publicFlags,
-                            bot: false,
-                            flags: sender.flags
-                        },
+                        author: toAuthorPayload(sender),
                         content: "",
                         attachments: [attachment],
                         flags: 1 << 13
@@ -799,37 +796,44 @@ export default definePlugin({
                 }
             ],
             execute: async (args, ctx) => {
+                const upload = UploadAttachmentStore.getUpload(ctx.channel.id, "file", DraftType.SlashCommand);
+                UploadManager.clearAll(ctx.channel.id, DraftType.SlashCommand);
+
                 try {
                     const channelId = args.find(x => x.name === "channel")?.value ?? ctx.channel.id;
-                    const fileAttachment = args.find(x => x.name === "file")?.value as any;
+                    const fileOpt = args.find(x => x.name === "file")?.value as any;
                     const senderId = args.find(x => x.name === "sender")?.value as string;
                     const caption = args.find(x => x.name === "caption")?.value as string || "";
 
-                    const sender = UserStore.getUser(senderId);
+                    const sender = await resolveUser(senderId);
+                    if (!sender) {
+                        sendBotMessage(ctx.channel.id, { content: "❌ Could not find the specified sender user." });
+                        return;
+                    }
+
+                    const file = upload?.item?.file;
+                    const url = file ? createBlobUrl(file) : (typeof fileOpt?.url === "string" ? fileOpt.url : undefined);
+                    if (!url) {
+                        sendBotMessage(ctx.channel.id, { content: "❌ No media file uploaded." });
+                        return;
+                    }
 
                     const attachment = {
                         id: generateSnowflake(),
-                        filename: fileAttachment.filename,
-                        size: fileAttachment.size,
-                        url: fileAttachment.url,
-                        proxy_url: fileAttachment.proxy_url,
-                        content_type: fileAttachment.content_type,
-                        width: fileAttachment.width || null,
-                        height: fileAttachment.height || null,
+                        filename: file?.name || upload?.filename || fileOpt?.filename || "attachment",
+                        size: file?.size ?? fileOpt?.size ?? 0,
+                        url,
+                        proxy_url: fileOpt?.proxy_url || url,
+                        content_type: file?.type || upload?.mimeType || fileOpt?.content_type || "application/octet-stream",
+                        width: fileOpt?.width || null,
+                        height: fileOpt?.height || null,
+                        spoiler: Boolean(upload?.spoiler),
                         flags: 0
                     };
 
                     dispatchFakeMessage(channelId, {
                         type: MessageType.DEFAULT,
-                        author: {
-                            id: sender.id,
-                            username: sender.username,
-                            avatar: sender.avatar,
-                            discriminator: sender.discriminator,
-                            public_flags: sender.publicFlags,
-                            bot: false,
-                            flags: sender.flags
-                        },
+                        author: toAuthorPayload(sender),
                         content: caption,
                         attachments: [attachment]
                     });

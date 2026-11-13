@@ -31,12 +31,20 @@ export function createConsole() {
 }
 
 export function prepare(code: string) {
-    const script = code.trim().replace(/^`{3}(js|javascript)?\n?/, "").replace(/\n?`{3}$/, "").trim();
-    return script.includes("await") ? `(async () => { ${script} })()` : script;
+    const script = code.trim().replace(/^`{3,}(?:js|javascript)?\n?/, "").replace(/\n?`{3,}$/, "").trim();
+    if (!/\bawait\b/.test(script)) return script;
+    try {
+        new Function(`return (async () => (\n${script}\n))();`);
+        return `(async () => (\n${script}\n))()`;
+    } catch {
+        return `(async () => {\n${script}\n})()`;
+    }
 }
 
 function fence(body: string, lang = "") {
-    const ticks = body.includes("```") ? "````" : "```";
+    const matches = body.match(/`+/g);
+    const maxRun = matches ? Math.max(...matches.map(m => m.length)) : 0;
+    const ticks = "`".repeat(Math.max(3, maxRun + 1));
     return `${ticks}${lang}\n${body}\n${ticks}`;
 }
 

@@ -68,7 +68,6 @@ const wordReplacements: Record<string, string> = {
     "ive": "I've",
     "youre": "you're",
     "theyre": "they're",
-    "were": "we're",
     "shouldve": "should've",
     "couldve": "could've",
     "wouldve": "would've",
@@ -84,7 +83,7 @@ const wordReplacements: Record<string, string> = {
     "didnt": "didn't",
     "arent": "aren't",
     "aint": "ain't",
-    "gonna": "gon na",
+    "gonna": "going to",
     "wanna": "want to",
     "gotta": "got to",
     "kinda": "kind of",
@@ -133,23 +132,32 @@ function getRandomItem<T>(arr: T[]): T {
     return arr[Math.floor(Math.random() * arr.length)];
 }
 
-function applyAutocorrect(content: string): string {
-    let corrected = content;
+const WORD_REPLACEMENT_REGEX = new RegExp(
+    `(https?:\\/\\/\\S+|<a?:\\w+:\\d+>|<@!?\\d+>|<#\\d+>|<@&\\d+>)|\\b(${Object.keys(wordReplacements).join("|")})\\b`,
+    "gi"
+);
 
-    Object.entries(wordReplacements).forEach(([wrong, right]) => {
-        const regex = new RegExp(`\\b${wrong}\\b`, "gi");
-        corrected = corrected.replace(regex, right);
+function applyAutocorrect(content: string): string {
+    let corrected = content.replace(WORD_REPLACEMENT_REGEX, (full, protectedToken: string | undefined, word: string | undefined) => {
+        if (protectedToken) return protectedToken;
+        if (!word) return full;
+        return wordReplacements[word.toLowerCase()] ?? full;
     });
 
     if (corrected.length > 0 && /[a-z]/i.test(corrected[0])) {
         corrected = corrected[0].toUpperCase() + corrected.slice(1);
     }
 
-    if (corrected.length > 0 && !/[.!?]$/.test(corrected.trim())) {
-        corrected = corrected.trim() + ".";
+    const trimmed = corrected.trim();
+    if (
+        trimmed.length > 0 &&
+        !/[.!?]$/.test(trimmed) &&
+        !/(?:https?:\/\/\S+|<a?:\w+:\d+>|<@!?\d+>|<#\d+>|<@&\d+>)$/i.test(trimmed)
+    ) {
+        corrected = trimmed + ".";
     }
 
-    corrected = corrected.replace(/([.!?])\s+([a-z])/g, (match, punct, letter) => {
+    corrected = corrected.replace(/([.!?])\s+([a-z])/g, (_, punct, letter) => {
         return punct + " " + letter.toUpperCase();
     });
 
@@ -197,17 +205,17 @@ const settings = definePluginSettings({
     useKaomoji: {
         type: OptionType.BOOLEAN,
         description: "Add a kaomoji at the end of your messages",
-        defaultValue: false
+        default: false
     },
     useEmoji: {
         type: OptionType.BOOLEAN,
         description: "Add an emoji at the end of your messages (matching message tone)",
-        defaultValue: false
+        default: false
     },
     autocorrect: {
         type: OptionType.BOOLEAN,
         description: "Automatically fix grammar and punctuation",
-        defaultValue: false
+        default: false
     }
 });
 
@@ -241,13 +249,37 @@ const getPresend = (): MessageSendListener => {
     };
 };
 
+function ChatGPTHeaderButton() {
+    const { isEnabled } = settings.use(["isEnabled"]);
+    return (
+        <HeaderBarButton
+            icon={() => <ChatGPTWritingIcon />}
+            selected={isEnabled}
+            tooltip={isEnabled ? "ChatGPT Writing (ON)" : "ChatGPT Writing (OFF)"}
+            onClick={() => { settings.store.isEnabled = !settings.store.isEnabled; }}
+        />
+    );
+}
+
+function ChatGPTChannelToolbarButton() {
+    const { isEnabled } = settings.use(["isEnabled"]);
+    return (
+        <ChannelToolbarButton
+            icon={() => <ChatGPTWritingIcon />}
+            selected={isEnabled}
+            tooltip={isEnabled ? "ChatGPT Writing (ON)" : "ChatGPT Writing (OFF)"}
+            onClick={() => { settings.store.isEnabled = !settings.store.isEnabled; }}
+        />
+    );
+}
+
 export default definePlugin({
     id: "ChatGPTWriting",
     name: "ChatGPTWriting",
     description: "Enhance your messages with kaomoji, emoji, and autocorrect",
     tags: ["Chat", "Utility"],
     authors: [TestcordDevs.x2b],
-    dependencies: ["MessageEventsAPI", "HeaderBarAPI"],
+    dependencies: ["MessageEventsAPI", "HeaderBarAPI", "ChatInputButtonAPI"],
     settings,
 
     _presendListener: null as MessageSendListener | null,
@@ -255,36 +287,37 @@ export default definePlugin({
     chatBarButton: {
         icon: ChatGPTWritingIcon as any,
         render: (({ isMainChat }) => {
-            if (!isMainChat || settings.store.location !== "chatbar") return null;
+            const { isEnabled, location } = settings.use(["isEnabled", "location"]);
+            if (!isMainChat || location !== "chatbar") return null;
 
-        return (
-            <ChatBarButton
-                tooltip={settings.store.isEnabled ? "ChatGPT Writing (ON)" : "ChatGPT Writing (OFF)"}
-                onClick={() => {
-                    settings.store.isEnabled = !settings.store.isEnabled;
-                }}
-            >
-                <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="20"
-                    height="20"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke={settings.store.isEnabled ? "#5865F2" : "currentColor"}
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+            return (
+                <ChatBarButton
+                    tooltip={isEnabled ? "ChatGPT Writing (ON)" : "ChatGPT Writing (OFF)"}
+                    onClick={() => {
+                        settings.store.isEnabled = !settings.store.isEnabled;
+                    }}
                 >
-                    <path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5" />
-                    <path d="M8.5 8.5v.01" />
-                    <path d="M16 15.5v.01" />
-                    <path d="M12 12v.01" />
-                    <path d="M11 17v.01" />
-                    <path d="M7 14v.01" />
-                </svg>
-            </ChatBarButton>
-        );
-    }) as any,
+                    <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        width="20"
+                        height="20"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke={isEnabled ? "#5865F2" : "currentColor"}
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    >
+                        <path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5" />
+                        <path d="M8.5 8.5v.01" />
+                        <path d="M16 15.5v.01" />
+                        <path d="M12 12v.01" />
+                        <path d="M11 17v.01" />
+                        <path d="M7 14v.01" />
+                    </svg>
+                </ChatBarButton>
+            );
+        }) as any,
     },
 
     start() {
@@ -292,21 +325,9 @@ export default definePlugin({
         addMessagePreSendListener(this._presendListener);
         const { location } = settings.store;
         if (location === "headerbar") {
-            addHeaderBarButton("ChatGPTWriting", () => (
-                <HeaderBarButton
-                    icon={() => <ChatGPTWritingIcon />}
-                    tooltip={settings.store.isEnabled ? "ChatGPT Writing (ON)" : "ChatGPT Writing (OFF)"}
-                    onClick={() => { settings.store.isEnabled = !settings.store.isEnabled; }}
-                />
-            ), 5);
+            addHeaderBarButton("ChatGPTWriting", ChatGPTHeaderButton, 5);
         } else if (location === "channeltoolbar") {
-            addChannelToolbarButton("ChatGPTWriting", () => (
-                <ChannelToolbarButton
-                    icon={() => <ChatGPTWritingIcon />}
-                    tooltip={settings.store.isEnabled ? "ChatGPT Writing (ON)" : "ChatGPT Writing (OFF)"}
-                    onClick={() => { settings.store.isEnabled = !settings.store.isEnabled; }}
-                />
-            ), 5);
+            addChannelToolbarButton("ChatGPTWriting", ChatGPTChannelToolbarButton, 5);
         }
     },
 

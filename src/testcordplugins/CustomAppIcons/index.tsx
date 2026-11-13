@@ -43,19 +43,32 @@ const AppIconData = findByPropsLazy("UZ", "QA") as AppIconData;
 const AppIconStore = findByPropsLazy("getCurrentDesktopIcon");
 const EditorFooterClasses = findByPropsLazy("editorFooter");
 
+function loadStoredAppIcons(): AppIcon[] {
+    try {
+        const parsed = JSON.parse(localStorage.getItem("vc_app_icons") || "[]");
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
 function removeAppIcon() {
     const current_icon = AppIconStore.getCurrentDesktopIcon();
-    let icons = JSON.parse(localStorage.getItem("vc_app_icons") || "[]") as AppIcon[];
+    let icons = loadStoredAppIcons();
     const index = icons.findIndex(icon => current_icon === icon.id);
     if (index !== -1) {
         icons = icons.filter(icon => icon.id !== current_icon);
         delete AppIconData.QA[current_icon];
-        delete AppIconData.UZ[AppIconData.UZ.findIndex(icon => current_icon === icon?.id)];
+        const uzIndex = AppIconData.UZ.findIndex(icon => current_icon === icon?.id);
+        if (uzIndex !== -1) {
+            AppIconData.UZ.splice(uzIndex, 1);
+        }
         localStorage.setItem("vc_app_icons", JSON.stringify(icons));
+        const fallbackId = AppIconData.UZ[0]?.id ?? "AppIcon";
         showToast("Icon successfully deleted!", Toasts.Type.SUCCESS);
         FluxDispatcher.dispatch({
             type: "APP_ICON_UPDATED",
-            id: "AppIcon"
+            id: fallbackId
         });
     } else {
         showToast("Cannot delete native App Icons!", Toasts.Type.FAILURE);
@@ -85,15 +98,33 @@ export default definePlugin({
     ],
 
     start() {
-        console.log("Well hello there!, CustomAppIcons has started :)");
-        const appIcons = JSON.parse(localStorage.getItem("vc_app_icons") ?? "[]");
+        const appIcons = loadStoredAppIcons();
         for (const icon of appIcons) {
-            AppIconData.UZ.push(icon);
+            if (!icon?.id) continue;
+            if (!AppIconData.QA[icon.id]) {
+                AppIconData.UZ.push(icon);
+            }
             AppIconData.QA[icon.id] = icon;
         }
     },
     stop() {
-
+        const appIcons = loadStoredAppIcons();
+        if (!appIcons.length) return;
+        const currentIcon = AppIconStore?.getCurrentDesktopIcon?.();
+        let removedCurrent = false;
+        for (const icon of appIcons) {
+            if (!icon?.id) continue;
+            if (icon.id === currentIcon) removedCurrent = true;
+            delete AppIconData.QA[icon.id];
+            const idx = AppIconData.UZ?.findIndex?.(i => i?.id === icon.id) ?? -1;
+            if (idx !== -1) AppIconData.UZ.splice(idx, 1);
+        }
+        if (removedCurrent && AppIconData.UZ?.[0]?.id) {
+            FluxDispatcher.dispatch({
+                type: "APP_ICON_UPDATED",
+                id: AppIconData.UZ[0].id
+            });
+        }
     },
     addButtons() {
 

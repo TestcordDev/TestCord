@@ -11,6 +11,7 @@ const SUGGESTED_HEADER_TEXT = "Suggested";
 
 let observer: MutationObserver | null = null;
 let scanQueued = false;
+let scanFrameId: number | null = null;
 const dismissed = new WeakSet<Element>();
 
 function dismissSuggested() {
@@ -31,12 +32,26 @@ function dismissSuggested() {
     }
 }
 
-function queueScan() {
-    if (scanQueued) return;
+function hasRelevantAddedNode(mutations: MutationRecord[]): boolean {
+    for (const m of mutations) {
+        for (const node of m.addedNodes) {
+            if (node.nodeType !== Node.ELEMENT_NODE) continue;
+            const el = node as Element;
+            if (el.tagName === "H3" || el.querySelector("h3") !== null) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+function queueScan(mutations: MutationRecord[]) {
+    if (scanQueued || !hasRelevantAddedNode(mutations)) return;
     scanQueued = true;
-    requestAnimationFrame(() => {
+    scanFrameId = requestAnimationFrame(() => {
+        scanFrameId = null;
         scanQueued = false;
-        dismissSuggested();
+        if (observer) dismissSuggested();
     });
 }
 
@@ -55,5 +70,10 @@ export default definePlugin({
     stop() {
         observer?.disconnect();
         observer = null;
+        if (scanFrameId !== null) {
+            cancelAnimationFrame(scanFrameId);
+            scanFrameId = null;
+        }
+        scanQueued = false;
     },
 });

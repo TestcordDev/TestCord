@@ -347,20 +347,22 @@ video[data-vc-stream-fit="stretch"] {
     max-height: none !important;
 }
 
-html:has(:fullscreen) .vc-stream-enhancer-wrapper-contain,
-html:has(:fullscreen) .vc-stream-enhancer-wrapper-cover,
-html:has(:fullscreen) .vc-stream-enhancer-wrapper-stretch,
-html:has(:fullscreen) .vc-stream-enhancer-wrapper-scaled,
-html:has(:fullscreen) .vc-stream-enhancer-video-contain,
-html:has(:fullscreen) .vc-stream-enhancer-video-cover,
-html:has(:fullscreen) .vc-stream-enhancer-video-stretch {
+html.vc-stream-enhancer-fullscreen .vc-stream-enhancer-wrapper-contain,
+html.vc-stream-enhancer-fullscreen .vc-stream-enhancer-wrapper-cover,
+html.vc-stream-enhancer-fullscreen .vc-stream-enhancer-wrapper-stretch,
+html.vc-stream-enhancer-fullscreen .vc-stream-enhancer-wrapper-scaled,
+html.vc-stream-enhancer-fullscreen .vc-stream-enhancer-video-contain,
+html.vc-stream-enhancer-fullscreen .vc-stream-enhancer-video-cover,
+html.vc-stream-enhancer-fullscreen .vc-stream-enhancer-video-stretch,
+:fullscreen :is(.vc-stream-enhancer-wrapper-contain, .vc-stream-enhancer-wrapper-cover, .vc-stream-enhancer-wrapper-stretch, .vc-stream-enhancer-wrapper-scaled, .vc-stream-enhancer-video-contain, .vc-stream-enhancer-video-cover, .vc-stream-enhancer-video-stretch) {
     max-width: 100% !important;
     max-height: 100% !important;
     overflow: visible !important;
     transform: none !important;
 }
 
-html:has(:fullscreen) :is(.vc-stream-enhancer-wrapper-contain, .vc-stream-enhancer-wrapper-cover, .vc-stream-enhancer-wrapper-stretch, .vc-stream-enhancer-wrapper-scaled, .vc-stream-enhancer-video-contain, .vc-stream-enhancer-video-cover, .vc-stream-enhancer-video-stretch) :is(video, .media-engine-video) {
+html.vc-stream-enhancer-fullscreen :is(.vc-stream-enhancer-wrapper-contain, .vc-stream-enhancer-wrapper-cover, .vc-stream-enhancer-wrapper-stretch, .vc-stream-enhancer-wrapper-scaled, .vc-stream-enhancer-video-contain, .vc-stream-enhancer-video-cover, .vc-stream-enhancer-video-stretch) :is(video, .media-engine-video),
+:fullscreen :is(.vc-stream-enhancer-wrapper-contain, .vc-stream-enhancer-wrapper-cover, .vc-stream-enhancer-wrapper-stretch, .vc-stream-enhancer-wrapper-scaled, .vc-stream-enhancer-video-contain, .vc-stream-enhancer-video-cover, .vc-stream-enhancer-video-stretch) :is(video, .media-engine-video) {
     max-width: 100% !important;
     max-height: 100% !important;
     transform: none !important;

@@ -90,9 +90,19 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             return;
         }
 
-        const parsedCount = !gameCount.trim() || gameCount.toLowerCase() === "all"
+        const trimmedCount = gameCount.trim().toLowerCase();
+        let availableGames = totalAvailableGames;
+        if (trimmedCount === "all" && availableGames === 0) {
+            availableGames = (await badgeSpooferEngine.loadGames()).length;
+            setTotalAvailableGames(availableGames);
+        }
+        const parsedCount = !trimmedCount
             ? 25
-            : Math.min(Number(gameCount) || 25, totalAvailableGames);
+            : trimmedCount === "all"
+                ? availableGames
+                : availableGames > 0
+                    ? Math.min(Math.max(1, Number(trimmedCount) || 25), availableGames)
+                    : Math.max(1, Number(trimmedCount) || 25);
         const parsedHours = Math.min(Math.max(0, Number(hours) || 0), 24);
         const parsedStreamHours = Math.max(0, Number(streamHours) || 0);
 
@@ -193,8 +203,9 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
         : 0;
 
     return (
-            <Modal
+        <Modal
             {...modalProps}
+            className="tc-badge-spoofer-modal"
             size="md"
             title="Discord Badge Spoofer"
             subtitle="Farm Game Variety (Games Played) & Game Time (Playtime), track real Streaming hours"

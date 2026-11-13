@@ -114,29 +114,28 @@ interface PlatformIndicatorProps {
 const PlatformIndicator = ({ user, wantMargin = true, wantTopMargin = false, small = false, style = {} }: PlatformIndicatorProps) => {
     if (!user || user.bot) return null;
 
-    if (user.id === UserStore.getCurrentUser().id) {
+    let status = PresenceStore.getState()?.clientStatuses?.[user.id] as Record<Platform, string> | undefined;
+
+    if (user.id === UserStore.getCurrentUser()?.id) {
         const sessions = SessionsStore.getSessions();
-        if (typeof sessions !== "object") return null;
-        const sortedSessions = Object.values(sessions).sort(({ status: a }: any, { status: b }: any) => {
-            if (a === b) return 0;
-            if (a === "online") return 1;
-            if (b === "online") return -1;
-            if (a === "idle") return 1;
-            if (b === "idle") return -1;
-            return 0;
-        });
+        if (sessions && typeof sessions === "object") {
+            const sortedSessions = Object.values(sessions).sort(({ status: a }: any, { status: b }: any) => {
+                if (a === b) return 0;
+                if (a === "online") return 1;
+                if (b === "online") return -1;
+                if (a === "idle") return 1;
+                if (b === "idle") return -1;
+                return 0;
+            });
 
-        const ownStatus = Object.values(sortedSessions).reduce((acc: any, curr: any) => {
-            if (curr.clientInfo.client !== "unknown")
-                acc[curr.clientInfo.client] = curr.status;
-            return acc;
-        }, {});
-
-        const { clientStatuses } = PresenceStore.getState();
-        (clientStatuses as any)[UserStore.getCurrentUser().id] = ownStatus;
+            status = Object.values(sortedSessions).reduce((acc: Record<string, string>, curr: any) => {
+                if (curr?.clientInfo?.client && curr.clientInfo.client !== "unknown")
+                    acc[curr.clientInfo.client] = curr.status;
+                return acc;
+            }, {}) as Record<Platform, string>;
+        }
     }
 
-    const status = PresenceStore.getState()?.clientStatuses?.[user.id] as Record<Platform, string>;
     if (!status) return null;
 
     const icons = Object.entries(status).map(([platform, status]) => (
@@ -221,21 +220,32 @@ function getUserIdList() {
 }
 
 // show rich body with user avatar
-const getRichBody = (user: User, text: string | React.ReactNode) => <div
-    style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px" }}>
-    <div style={{ position: "relative" }}>
-        <img src={user.getAvatarURL(void 0, 80, true)}
-            style={{ width: "80px", height: "80px", borderRadius: "15%" }} alt={`${user.username}'s avatar`} />
-        <PlatformIndicator user={user} style={{ position: "absolute", top: "-8px", right: "-10px" }} />
-    </div>
-    <span>{text}</span>
-</div>;
+const getRichBody = (user: User | undefined, text: string | React.ReactNode) => {
+    const avatarUrl = typeof user?.getAvatarURL === "function"
+        ? user.getAvatarURL(void 0, 80, true)
+        : undefined;
+    return (
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px" }}>
+            {user && avatarUrl && (
+                <div style={{ position: "relative" }}>
+                    <img
+                        src={avatarUrl}
+                        style={{ width: "80px", height: "80px", borderRadius: "15%" }}
+                        alt={`${user.username ?? "User"}'s avatar`}
+                    />
+                    <PlatformIndicator user={user} style={{ position: "absolute", top: "-8px", right: "-10px" }} />
+                </div>
+            )}
+            <span>{text}</span>
+        </div>
+    );
+};
 
 function triggerVoiceNotification(userId: string, userChannelId: string | null) {
     const user = UserStore.getUser(userId);
     const myChanId = SelectedChannelStore.getVoiceChannelId();
 
-    const name = user.username;
+    const name = user?.username || userId;
 
     const title = shouldBeNative() ? `User ${name} changed voice status` : "User voice status change";
     if (userChannelId) {
@@ -274,7 +284,7 @@ interface UserContextProps {
 }
 
 const UserContext: NavContextMenuPatchCallback = (children, { user }: UserContextProps) => {
-    if (!user || user.id === UserStore.getCurrentUser().id) return;
+    if (!user || user.id === UserStore.getCurrentUser()?.id) return;
     const isNotifyOn = getUserIdList().includes(user.id);
     const label = isNotifyOn ? "Don't notify on changes" : "Notify on changes";
     const icon = isNotifyOn ? NotificationsOffIcon : NotificationsOnIcon;
@@ -306,6 +316,10 @@ export default definePlugin({
         "user-context": UserContext
     },
 
+    stop() {
+        lastStatuses.clear();
+    },
+
     flux: {
         VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
             if (!settings.store.notifyVoice || !settings.store.userIds) {
@@ -332,7 +346,11 @@ export default definePlugin({
             if (!settings.store.notifyStatus || !settings.store.userIds) {
                 return;
             }
-            for (const { user: { id: userId, username }, status, clientStatus } of updates) {
+            for (const update of updates) {
+                const userId = update.user?.id;
+                if (!userId) continue;
+                const { username, global_name } = update.user;
+                const { status, clientStatus } = update;
                 const isFollowed = getUserIdList().includes(userId);
                 if (!isFollowed) {
                     continue;
@@ -344,7 +362,7 @@ export default definePlugin({
                 // this is also triggered for multiple guilds and when only the activities change, so we have to check if the status actually changed
                 if (lastStatuses.has(userId) && lastStatuses.get(userId) !== status) {
                     const user = UserStore.getUser(userId);
-                    const name = user.globalName || username;
+                    const name = (user as any)?.globalName || global_name || user?.username || username || userId;
 
                     showNotification({
                         title: shouldBeNative() ? `${name} changed status` : "User status change",
@@ -363,7 +381,7 @@ export default definePlugin({
             if (optimistic || (type === "MESSAGE_CREATE" && message.state === "SENDING")) {
                 return;
             }
-            if (!getUserIdList().includes(message.author.id)) {
+            if (!message?.author?.id || !getUserIdList().includes(message.author.id)) {
                 return;
             }
 
@@ -375,13 +393,13 @@ export default definePlugin({
                     ? `${guild.name} > #${channel.name}`
                     : `DM > ${channel.name}`
                 : "a channel";
-            const name = user.username;
+            const name = user?.username || message.author.id;
 
             showNotification({
                 title: shouldBeNative() ? `${name} sent a message` : "User sent a message",
                 body: `They sent a message in ${channelName}`,
                 noPersist: !settings.store.persistNotifications,
-                richBody: getRichBody(user, `${name} sent a message in ${channelName}:\n${message.content.substring(0, 200) || "(message hidden)"}`),
+                richBody: getRichBody(user, `${name} sent a message in ${channelName}:\n${(message.content ?? "").substring(0, 200) || "(message hidden)"}`),
                 onClick: () => {
                     if (!channel) return;
                     const route = channel.guild_id

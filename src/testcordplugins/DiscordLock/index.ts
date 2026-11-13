@@ -6,7 +6,7 @@
 
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
-import { FluxDispatcher, UserStore } from "@webpack/common";
+import { ChannelStore, FluxDispatcher, UserStore } from "@webpack/common";
 
 const settings = definePluginSettings({
     password: {
@@ -67,6 +67,8 @@ let domObserver: MutationObserver | null = null;
 let keyGuard: ((e: KeyboardEvent) => void) | null = null;
 let focusGuard: ((e: FocusEvent) => void) | null = null;
 let inactiveTimer: ReturnType<typeof setTimeout> | null = null;
+let unlockFadeTimer: ReturnType<typeof setTimeout> | null = null;
+let lastActivityAt = 0;
 let inputKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 let overlayCtxHandler: ((e: Event) => void) | null = null;
 let overlayMouseHandler: ((e: Event) => void) | null = null;
@@ -86,6 +88,9 @@ const ACTIVITY_EVENTS = ["mousemove", "mousedown", "keydown", "scroll", "touchst
 // ─── Activity ─────────────────────────────────────────────────────────
 
 function onActivity() {
+    const now = Date.now();
+    if (now - lastActivityAt < 1000 && inactiveTimer) return;
+    lastActivityAt = now;
     if (inactiveTimer) clearTimeout(inactiveTimer);
     const mins = settings.store.autoLockMinutes;
     if (mins > 0) inactiveTimer = setTimeout(lockFull, mins * 60_000);
@@ -114,6 +119,12 @@ function lockFull() {
 
 function lock() {
     unbindActivity();
+    if (unlockFadeTimer) {
+        clearTimeout(unlockFadeTimer);
+        unlockFadeTimer = null;
+        overlay?.remove();
+        overlay = null;
+    }
     if (!document.getElementById("vcl-overlay")) createOverlay();
 }
 
@@ -130,9 +141,15 @@ function unlock() {
     if (pendingUserId) { unlockedUsers.add(pendingUserId); pendingUserId = null; }
 
     if (overlay) {
-        overlay.style.transition = "opacity 0.28s ease";
-        overlay.style.opacity = "0";
-        setTimeout(() => { overlay?.remove(); overlay = null; }, 300);
+        const fadingOverlay = overlay;
+        fadingOverlay.style.transition = "opacity 0.28s ease";
+        fadingOverlay.style.opacity = "0";
+        if (unlockFadeTimer) clearTimeout(unlockFadeTimer);
+        unlockFadeTimer = setTimeout(() => {
+            unlockFadeTimer = null;
+            fadingOverlay.remove();
+            if (overlay === fadingOverlay) overlay = null;
+        }, 300);
     }
 
     bindActivity();
@@ -140,13 +157,14 @@ function unlock() {
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 
-let cachedParsedIds: Set<string> = new Set();
-let cachedParsedIdsRaw: string | undefined;
+const parsedIdsCache = new Map<string, Set<string>>();
 function parseIds(raw: string): Set<string> {
-    if (raw === cachedParsedIdsRaw) return cachedParsedIds;
-    cachedParsedIdsRaw = raw;
-    cachedParsedIds = new Set(raw.split(",").map(s => s.trim()).filter(Boolean));
-    return cachedParsedIds;
+    const cached = parsedIdsCache.get(raw);
+    if (cached) return cached;
+    if (parsedIdsCache.size > 16) parsedIdsCache.clear();
+    const parsed = new Set(raw.split(",").map(s => s.trim()).filter(Boolean));
+    parsedIdsCache.set(raw, parsed);
+    return parsed;
 }
 
 // ─── Channel select handler ───────────────────────────────────────────
@@ -175,12 +193,12 @@ function onChannelSelect({ guildId, channelId }: { guildId?: string; channelId?:
     // DM lock
     if (!guildId && channelId) {
         try {
-            const { ChannelStore } = require("@webpack/common") as any;
             const channel = ChannelStore?.getChannel?.(channelId);
 
             if (channel?.isDM?.() || channel?.isGroupDM?.()) {
-                const recipientId = channel.recipients?.[0];
-                if (recipientId && parseIds(settings.store.lockedUsers).has(recipientId)) {
+                const lockedSet = parseIds(settings.store.lockedUsers);
+                const recipientId = (channel.recipients ?? []).find((id: string) => lockedSet.has(id));
+                if (recipientId) {
                     if (once && unlockedUsers.has(recipientId)) return;
                     pendingUserId = recipientId;
                     lock();
@@ -196,11 +214,16 @@ function getUserAssets() {
     const user = UserStore?.getCurrentUser?.() as any;
     if (!user) return { avatarUrl: "", username: "User" };
 
-    const avatarUrl = user.avatar
-        ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.webp?size=128`
-        : `https://cdn.discordapp.com/embed/avatars/${Number(BigInt(user.id) % 6n)}.png`;
+    let defaultIndex = 0;
+    try {
+        defaultIndex = Number(BigInt(user.id) % 6n);
+    } catch { }
 
-    return { avatarUrl, username: user.globalName || user.username || "User" };
+    const avatarUrl = user.avatar
+        ? `https://cdn.discordapp.com/avatars/${encodeURIComponent(String(user.id))}/${encodeURIComponent(String(user.avatar))}.webp?size=128`
+        : `https://cdn.discordapp.com/embed/avatars/${defaultIndex}.png`;
+
+    return { avatarUrl, username: String(user.globalName || user.username || "User") };
 }
 
 // ─── Styles ───────────────────────────────────────────────────────────
@@ -372,31 +395,61 @@ function createOverlay() {
     overlay = document.createElement("div");
     overlay.id = "vcl-overlay";
 
-    overlay.innerHTML = `
-        <div id="vcl-avatar" style="background-image:url('${avatarUrl}')"></div>
-        <p id="vcl-username">${username}</p>
-        <p id="vcl-sub">Enter password to unlock</p>
+    const avatar = document.createElement("div");
+    avatar.id = "vcl-avatar";
+    if (/^https?:\/\//i.test(avatarUrl)) {
+        avatar.style.backgroundImage = `url("${avatarUrl.replace(/["\\\n\r)]/g, "")}")`;
+    }
 
-        <div id="vcl-input-wrap">
-            <i class="fa-solid fa-lock vcl-icon-lock"></i>
-            <input id="vcl-input" type="password" placeholder="Password" autocomplete="off" spellcheck="false" />
-            <button id="vcl-submit"><i class="fa-solid fa-arrow-right"></i></button>
-        </div>
+    const usernameEl = document.createElement("p");
+    usernameEl.id = "vcl-username";
+    usernameEl.textContent = username;
 
-        <div id="vcl-error">
-            <i class="fa-solid fa-circle-exclamation"></i>
-            <span id="vcl-error-msg"></span>
-        </div>
+    const subEl = document.createElement("p");
+    subEl.id = "vcl-sub";
+    subEl.textContent = "Enter password to unlock";
 
-        ${hint ? `<p id="vcl-hint"><i class="fa-regular fa-lightbulb"></i> ${hint}</p>` : ""}
-    `;
+    const inputWrap = document.createElement("div");
+    inputWrap.id = "vcl-input-wrap";
+
+    const lockIcon = document.createElement("i");
+    lockIcon.className = "fa-solid fa-lock vcl-icon-lock";
+
+    const input = document.createElement("input");
+    input.id = "vcl-input";
+    input.type = "password";
+    input.placeholder = "Password";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+
+    const submitBtn = document.createElement("button");
+    submitBtn.id = "vcl-submit";
+    const arrowIcon = document.createElement("i");
+    arrowIcon.className = "fa-solid fa-arrow-right";
+    submitBtn.appendChild(arrowIcon);
+
+    inputWrap.append(lockIcon, input, submitBtn);
+
+    const errorBox = document.createElement("div");
+    errorBox.id = "vcl-error";
+    const errIcon = document.createElement("i");
+    errIcon.className = "fa-solid fa-circle-exclamation";
+    const errorMsg = document.createElement("span");
+    errorMsg.id = "vcl-error-msg";
+    errorBox.append(errIcon, errorMsg);
+
+    overlay.append(avatar, usernameEl, subEl, inputWrap, errorBox);
+
+    if (hint) {
+        const hintEl = document.createElement("p");
+        hintEl.id = "vcl-hint";
+        const bulbIcon = document.createElement("i");
+        bulbIcon.className = "fa-regular fa-lightbulb";
+        hintEl.append(bulbIcon, document.createTextNode(` ${hint}`));
+        overlay.appendChild(hintEl);
+    }
 
     document.body.appendChild(overlay);
-
-    const input = overlay.querySelector<HTMLInputElement>("#vcl-input")!;
-    const submitBtn = overlay.querySelector<HTMLButtonElement>("#vcl-submit")!;
-    const errorBox = overlay.querySelector<HTMLDivElement>("#vcl-error")!;
-    const errorMsg = overlay.querySelector<HTMLSpanElement>("#vcl-error-msg")!;
 
     let attempts = 0;
     let lockUntil = 0;
@@ -498,6 +551,7 @@ export default definePlugin({
         if (keyGuard) { document.removeEventListener("keydown", keyGuard, true); keyGuard = null; }
         if (focusGuard) { document.removeEventListener("focusin", focusGuard, true); focusGuard = null; }
 
+        if (unlockFadeTimer) { clearTimeout(unlockFadeTimer); unlockFadeTimer = null; }
         if (overlay) {
             const input = document.getElementById("vcl-input");
             if (input && inputKeyHandler) {

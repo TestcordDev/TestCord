@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { safeFetch } from "@main/utils/safeFetch";
+import { readCappedText, safeFetch } from "@main/utils/safeFetch";
+
+const UPLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 
 export async function uploadFileToGofileNative(_, url: string, fileBuffer: ArrayBuffer, fileName: string, fileType: string, token?: string): Promise<any> {
     try {
@@ -20,10 +22,11 @@ export async function uploadFileToGofileNative(_, url: string, fileBuffer: Array
         const options: RequestInit = {
             method: "POST",
             body: formData,
+            signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
         };
 
         const response = await safeFetch(url, { ...options, allowedHosts: ["gofile.io"] });
-        return await response.json();
+        return JSON.parse(await readCappedText(response));
     } catch (error) {
         console.error("Error during fetch request:", error);
         throw error;
@@ -43,11 +46,11 @@ export async function uploadFileToCatboxNative(_, url: string, fileBuffer: Array
         const options: RequestInit = {
             method: "POST",
             body: formData,
+            signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
         };
 
         const response = await safeFetch(url, { ...options, allowedHosts: ["catbox.moe"] });
-        const result = await response.text();
-        return result;
+        return await readCappedText(response);
     } catch (error) {
         console.error("Error during fetch request:", error);
         throw error;
@@ -68,11 +71,14 @@ export async function uploadFileToLitterboxNative(_, fileBuffer: ArrayBuffer, fi
         const options: RequestInit = {
             method: "POST",
             body: formData,
+            signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
         };
 
-        const response = await fetch("https://litterbox.catbox.moe/resources/internals/api.php", options);
-        const result = await response.text();
-        return result;
+        const response = await safeFetch("https://litterbox.catbox.moe/resources/internals/api.php", {
+            ...options,
+            allowedHosts: ["catbox.moe"],
+        });
+        return await readCappedText(response);
     } catch (error) {
         console.error("Error during fetch request:", error);
         throw error;
@@ -86,43 +92,52 @@ export async function uploadFileCustomNative(_, url: string, fileBuffer: ArrayBu
         const file = new Blob([fileBuffer], { type: fileType });
         formData.append(fileFormName, new File([file], fileName));
 
-        for (const [key, value] of Object.entries(customArgs)) {
+        for (const [key, value] of Object.entries(customArgs ?? {})) {
             formData.append(key, value);
         }
 
-        delete customHeaders["Content-Type"];
+        const sanitizedHeaders: Record<string, string> = {};
+        for (const [k, v] of Object.entries(customHeaders ?? {})) {
+            if (!k || k.toLowerCase() === "content-type") continue;
+            sanitizedHeaders[k] = String(v);
+        }
 
-        const headers = new Headers(customHeaders);
+        const headers = new Headers(sanitizedHeaders);
 
         const uploadResponse = await safeFetch(url, {
             method: "POST",
             body: formData,
-            headers: headers
+            headers,
+            signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
         });
 
         if (!uploadResponse.ok) {
             throw new Error(`HTTP error! status: ${uploadResponse.status}, statusText: ${uploadResponse.statusText}`);
         }
 
-        let uploadResult;
-        if (responseType === "JSON") {
-            uploadResult = await uploadResponse.json();
-        } else {
-            uploadResult = await uploadResponse.text();
-        }
-
+        const rawText = await readCappedText(uploadResponse);
         let finalUrl = "";
         if (responseType === "JSON") {
-            let current = uploadResult;
+            let current: any = JSON.parse(rawText);
             for (const key of urlPath) {
-                if (current[key] === undefined) {
+                if (
+                    current == null ||
+                    typeof current !== "object" ||
+                    key === "__proto__" ||
+                    key === "constructor" ||
+                    key === "prototype" ||
+                    !Object.prototype.hasOwnProperty.call(current, key)
+                ) {
                     throw new Error(`Invalid URL path: ${urlPath.join(".")}`);
                 }
                 current = current[key];
             }
-            finalUrl = current;
+            if (typeof current !== "string") {
+                throw new Error(`Invalid URL path: ${urlPath.join(".")}`);
+            }
+            finalUrl = current.trim();
         } else {
-            finalUrl = uploadResult.trim();
+            finalUrl = rawText.trim();
         }
 
         return finalUrl;

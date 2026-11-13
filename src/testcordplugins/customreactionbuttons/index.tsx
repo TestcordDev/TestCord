@@ -21,6 +21,7 @@ interface ReactionButton {
 }
 
 let reactionButtons: ReactionButton[] = [];
+const registeredPopoverKeys = new Set<string>();
 function generateId(): string {
     return Date.now().toString(36) + Math.random().toString(36).substring(2);
 }
@@ -113,6 +114,9 @@ function ReactionButtonsEditor() {
             const index = reactionButtons.findIndex(b => b.id === id);
             if (index !== -1) {
                 reactionButtons.splice(index, 1);
+                const key = `vc-emoji-${id}`;
+                removeMessagePopoverButton(key);
+                registeredPopoverKeys.delete(key);
                 await DataStore.set(BUTTONS_KEY, reactionButtons);
                 update();
             }
@@ -173,6 +177,7 @@ export default definePlugin({
     description: "Add custom reaction buttons to the message popover, either use the windows emoji picker or you have to copy the custom server emojis markdown.",
     tags: ["Chat", "Utility", "Reactions"],
     authors: [TestcordDevs.x2b],
+    dependencies: ["MessagePopoverAPI"],
     settings,
 
     async start() {
@@ -194,17 +199,24 @@ export default definePlugin({
     },
 
     unregisterAllButtons() {
+        for (const key of registeredPopoverKeys) {
+            removeMessagePopoverButton(key);
+        }
+        registeredPopoverKeys.clear();
         for (const btn of reactionButtons) {
             removeMessagePopoverButton(`vc-emoji-${btn.id}`);
         }
     },
 
     registerButtons() {
+        this.unregisterAllButtons();
         for (const btn of reactionButtons) {
             const emojiParam = parseEmoji(btn.emoji);
             if (!emojiParam) continue;
+            const key = `vc-emoji-${btn.id}`;
+            registeredPopoverKeys.add(key);
 
-            addMessagePopoverButton(`vc-emoji-${btn.id}`, message => {
+            addMessagePopoverButton(key, message => {
                 const channel = ChannelStore.getChannel(message.channel_id);
                 if (!channel) return null;
 

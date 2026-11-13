@@ -12,7 +12,7 @@ import { insertTextIntoChatInputBox } from "@utils/discord";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { Menu, PermissionsBits, PermissionStore, SelectedChannelStore, showToast, Toasts } from "@webpack/common";
 
-const Native = VencordNative.pluginHelpers.BigFileUpload as PluginNative<typeof import("./native")>;
+const Native = VencordNative?.pluginHelpers?.BypassUpload as PluginNative<typeof import("./native")> | undefined;
 
 const settings = definePluginSettings({
     fileUploader: {
@@ -53,7 +53,12 @@ const settings = definePluginSettings({
     },
 });
 
-async function uploadFile(file: File, channelId: string) {
+async function uploadFile(file: File, _channelId: string) {
+    if (!Native) {
+        showToast("BypassUpload native helper is not available.", Toasts.Type.FAILURE);
+        return;
+    }
+
     try {
         const arrayBuffer = await file.arrayBuffer();
         const fileName = file.name;
@@ -107,11 +112,13 @@ function triggerFileUpload() {
 }
 
 const ctxMenuPatch: NavContextMenuPatchCallback = (children, props) => {
+    if (children.find(c => c?.props?.id === "vc-bypass-upload")) return;
     if (props.channel.guild_id && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, props.channel)) return;
 
     children.splice(1, 0,
         <Menu.MenuItem
-            id="vc-big-file-upload"
+            key="vc-bypass-upload"
+            id="vc-bypass-upload"
             label={
                 <div>
                     <OpenExternalIcon height={24} width={24} />
@@ -124,8 +131,8 @@ const ctxMenuPatch: NavContextMenuPatchCallback = (children, props) => {
 };
 
 export default definePlugin({
-    id: "BigFileUpload",
-    name: "BigFileUpload",
+    id: "BypassUpload",
+    name: "BypassUpload",
     description: "Bypass Discord's upload limit by uploading files using the 'Upload a Big File' button and they'll get uploaded as links into chat via file uploaders.",
     tags: ["Utility", "Chat"],
     authors: [TestcordDevs.x2b],

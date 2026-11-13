@@ -253,7 +253,7 @@ waitForStore("ThreadMembersStore", m => ThreadMembersStore = m);
 waitForStore("ThreadMessageStore", m => ThreadMessageStore = m);
 waitForStore("TopEmojiStore", m => TopEmojiStore = m);
 waitForStore("UnsyncedUserSettingsStore", m => UnsyncedUserSettingsStore = m);
-waitForStore("VoiceChannelEffectsStore", m => VoiceChannelEffectsStore = m);
+waitForStore(["VoiceChannelEffectsPersistedStore", "VoiceChannelEffectsStore"], m => VoiceChannelEffectsStore = m);
 waitForStore("ThemeStore", m => {
     ThemeStore = m;
     // Importing this directly causes all webpack commons to be imported, which can easily cause circular dependencies.

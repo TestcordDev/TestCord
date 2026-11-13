@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { definePluginSettings, migratePluginSettings } from "@api/Settings";
 import { classNameFactory } from "@api/Styles";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -18,6 +16,7 @@ import { PresenceStore, React, Tooltip, useEffect, useMemo, UserStore, useState,
 import { Caret } from "./components/Caret";
 import { SpotifyIcon } from "./components/SpotifyIcon";
 import { TwitchIcon } from "./components/TwitchIcon";
+import managedStyle from "./styles.css?managed";
 import { Activity, ActivityListIcon, Application, ApplicationIcon, IconCSSProperties } from "./types";
 
 const settings = definePluginSettings({
@@ -105,10 +104,19 @@ const ActivityView = findComponentByCodeLazy<{
     currentUser: User;
 }>('location:"UserProfileActivityCard",');
 
-// if discord one day decides to change their icon this needs to be updated
-const DefaultActivityIcon = findComponentByCodeLazy("M6,7 L2,7 L2,6 L6,6 L6,7 Z M8,5 L2,5 L2,4 L8,4 L8,5 Z M8,3 L2,3 L2,2 L8,2 L8,3 Z M8.88888889,0 L1.11111111,0 C0.494444444,0 0,0.494444444 0,1.11111111 L0,8.88888889 C0,9.50253861 0.497461389,10 1.11111111,10 L8.88888889,10 C9.50253861,10 10,9.50253861 10,8.88888889 L10,1.11111111 C10,0.494444444 9.5,0 8.88888889,0 Z");
+// Discord no longer shows an icon here by default but we use the one from the popout now here
+const DefaultActivityIcon = findComponentByCodeLazy("M5 2a3 3 0 0 0-3 3v14a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V5a3 3 0 0 0-3-3H5Zm6.81 7c-.54 0-1 .26-1.23.61A1 1 0 0 1 8.92 8.5 3.49 3.49 0 0 1 11.82 7c1.81 0 3.43 1.38 3.43 3.25 0 1.45-.98 2.61-2.27 3.06a1 1 0 0 1-1.96.37l-.19-1a1 1 0 0 1 .98-1.18c.87 0 1.44-.63 1.44-1.25S12.68 9 11.81 9ZM13 16a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm7-10.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0ZM18.5 20a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM7 18.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0ZM5.5 7a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z");
 
+const MAX_FETCHED_APPLICATIONS = 500;
 const fetchedApplications = new Map<string, Application | null>();
+
+function setFetchedApplication(id: string, app: Application | null) {
+    if (!fetchedApplications.has(id) && fetchedApplications.size >= MAX_FETCHED_APPLICATIONS) {
+        const oldestKey = fetchedApplications.keys().next().value;
+        if (oldestKey !== undefined) fetchedApplications.delete(oldestKey);
+    }
+    fetchedApplications.set(id, app);
+}
 
 const xboxUrl = "https://discord.com/assets/9a15d086141be29d9fcd.png"; // TODO: replace with "renderXboxImage"?
 
@@ -192,9 +200,9 @@ function getApplicationIcons(activities: Activity[], preferSmall = false) {
                 if (fetchedApplications.has(application_id)) {
                     application = fetchedApplications.get(application_id) as Application | null;
                 } else {
-                    fetchedApplications.set(application_id, null);
+                    setFetchedApplication(application_id, null);
                     fetchApplication(application_id).then(app => {
-                        fetchedApplications.set(application_id, app);
+                        setFetchedApplication(application_id, app);
                     }).catch(console.error);
                 }
             }
@@ -245,12 +253,18 @@ export default definePlugin({
     tags: ["Activity"],
 
     settings,
+    managedStyle,
 
-    patchActivityList: ({ activities, user }: { activities: Activity[], user: User; }): any => {
+    stop() {
+        fetchedApplications.clear();
+    },
+
+    patchActivityList: ({ activities: rawActivities, user }: { activities?: Activity[], user?: User; }): any => {
         const icons: ActivityListIcon[] = [];
 
-        if (user.bot) return null;
+        if (!user || user.bot) return null;
 
+        const activities = rawActivities?.filter((a): a is Activity => a != null) ?? [];
         const applicationIcons = getApplicationIcons(activities);
         if (applicationIcons.length) {
             const compareImageSource = (a: ApplicationIcon, b: ApplicationIcon) => {
@@ -313,7 +327,7 @@ export default definePlugin({
             // We need to filter out custom statuses
             const shouldShow = activities.filter(a => a.type !== 4).length !== icons.length;
             if (shouldShow) {
-                return <DefaultActivityIcon />;
+                return <DefaultActivityIcon size="xs" />;
             }
         }
 
@@ -465,10 +479,10 @@ export default definePlugin({
     patches: [
         {
             // Patch activity icons
-            find: ".getHangStatusActivity():null!",
+            find: '"ActivityStatus"),',
             replacement: {
-                match: /null!=(\i)&&\i.some\(\i=>\(0,\i.\i\)\(\i,\i\)\)\?/,
-                replace: "$self.patchActivityList(e),false?"
+                match: /(?<=hideTooltip:.{0,4}}=(\i).{0,2500}?\{\}\))\]/g,
+                replace: ",$self.patchActivityList($1)]"
             },
             predicate: () => settings.store.memberList,
         },

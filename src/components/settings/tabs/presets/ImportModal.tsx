@@ -10,12 +10,22 @@ import { ModalContent, ModalFooter, openModal, type RenderModalProps } from "@ut
 import { chooseFile } from "@utils/web";
 import { Alerts, Modal, React, showToast, TextArea, TextInput, Toasts } from "@webpack/common";
 
-import { hasPreset, importPresetObject, Preset, validatePreset } from "./presets";
+import { hasPreset, importPresetObject, Preset, validatePreset, validatePresetBundle } from "./presets";
 
-function parsePreview(text: string): Preset | null {
+type ParsedImport =
+    | { kind: "single"; preset: Preset; }
+    | { kind: "bundle"; presets: Preset[]; }
+    | null;
+
+function parsePreview(text: string): ParsedImport {
     if (!text.trim()) return null;
     try {
-        return validatePreset(JSON.parse(text));
+        const raw = JSON.parse(text);
+        const single = validatePreset(raw);
+        if (single) return { kind: "single", preset: single };
+        const bundle = validatePresetBundle(raw);
+        if (bundle) return { kind: "bundle", presets: bundle };
+        return null;
     } catch {
         return null;
     }
@@ -24,7 +34,9 @@ function parsePreview(text: string): Preset | null {
 function ImportModal({ modalProps, onImported }: { modalProps: RenderModalProps; onImported: () => void; }) {
     const [text, setText] = React.useState("");
     const [rename, setRename] = React.useState("");
-    const preview = parsePreview(text);
+    const parsed = parsePreview(text);
+    const preview = parsed?.kind === "single" ? parsed.preset : null;
+    const bundle = parsed?.kind === "bundle" ? parsed.presets : null;
 
     // Keep the rename field defaulted to the parsed name until the user edits it.
     const [renameTouched, setRenameTouched] = React.useState(false);
@@ -39,6 +51,21 @@ function ImportModal({ modalProps, onImported }: { modalProps: RenderModalProps;
     };
 
     const doImport = () => {
+        if (bundle) {
+            let importedCount = 0;
+            for (const item of bundle) {
+                if (importPresetObject(item)) importedCount++;
+            }
+            if (importedCount > 0) {
+                showToast(`Imported ${importedCount} preset${importedCount === 1 ? "" : "s"}.`, Toasts.Type.SUCCESS);
+                onImported();
+                modalProps.onClose();
+            } else {
+                showToast("Could not import presets.", Toasts.Type.FAILURE);
+            }
+            return;
+        }
+
         if (!preview) return;
         const run = () => {
             const stored = importPresetObject(preview, effectiveName.trim() || undefined);
@@ -97,11 +124,20 @@ function ImportModal({ modalProps, onImported }: { modalProps: RenderModalProps;
                                 />
                             </div>
                         )
-                        : <Paragraph className="vc-presets-modal-invalid">That doesn't look like a valid preset.</Paragraph>
+                        : bundle
+                            ? (
+                                <div className="vc-presets-preview">
+                                    <Paragraph><strong>Preview (Export all bundle)</strong></Paragraph>
+                                    <Paragraph>{bundle.length} preset(s): {bundle.map(p => p.name).join(", ")}</Paragraph>
+                                </div>
+                            )
+                            : <Paragraph className="vc-presets-modal-invalid">That doesn't look like a valid preset.</Paragraph>
                 )}
             </ModalContent>
             <ModalFooter className="vc-presets-modal-footer">
-                <Button onClick={doImport} disabled={!preview || !effectiveName.trim()}>Import</Button>
+                <Button onClick={doImport} disabled={bundle ? bundle.length === 0 : (!preview || !effectiveName.trim())}>
+                    {bundle ? `Import ${bundle.length} preset${bundle.length === 1 ? "" : "s"}` : "Import"}
+                </Button>
                 <Button variant="secondary" onClick={modalProps.onClose}>Cancel</Button>
             </ModalFooter>
         </Modal>

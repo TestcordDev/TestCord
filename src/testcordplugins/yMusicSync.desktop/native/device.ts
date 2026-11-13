@@ -5,44 +5,68 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { app } from "electron";
+import { DATA_DIR } from "@main/utils/constants";
 
 import { CLIENT_NAME, CLIENT_VERSION } from "./constants";
 import { errorMessage, log, state } from "./state";
 import type { YnisonVersion } from "./ynisonTypes";
 
+let deviceIdPromise: Promise<string> | null = null;
+
 function deviceIdPath(): string {
-    return join(app.getPath("userData"), "ymusicsync-device.json");
+    return join(DATA_DIR, "ymusicsync-device.json");
+}
+
+async function persistDeviceId(deviceId: string): Promise<void> {
+    try {
+        await mkdir(DATA_DIR, { recursive: true });
+        await writeFile(deviceIdPath(), JSON.stringify({ deviceId }), "utf8");
+    } catch (error) {
+        log(`Could not persist device id: ${errorMessage(error)}`);
+    }
+}
+
+export function ensureDeviceId(): Promise<string> {
+    if (state.deviceId) return Promise.resolve(state.deviceId);
+    if (deviceIdPromise) return deviceIdPromise;
+
+    deviceIdPromise = (async () => {
+        try {
+            const raw = await readFile(deviceIdPath(), "utf8");
+            const stored = JSON.parse(raw);
+            if (typeof stored?.deviceId === "string" && stored.deviceId.length > 0) {
+                state.deviceId = stored.deviceId;
+                return state.deviceId;
+            }
+        } catch (error) {
+            log(`No stored device id, generating a new one: ${errorMessage(error)}`);
+        }
+
+        if (!state.deviceId) {
+            state.deviceId = randomUUID();
+            await persistDeviceId(state.deviceId);
+        }
+        return state.deviceId;
+    })().finally(() => {
+        deviceIdPromise = null;
+    });
+
+    return deviceIdPromise;
 }
 
 export function getDeviceId(): string {
     if (state.deviceId) return state.deviceId;
 
-    const path = deviceIdPath();
-    try {
-        const stored = JSON.parse(readFileSync(path, "utf8"));
-        if (typeof stored?.deviceId === "string" && stored.deviceId.length > 0) {
-            state.deviceId = stored.deviceId;
-            return state.deviceId;
-        }
-    } catch (error) {
-        log(`No stored device id, generating a new one: ${errorMessage(error)}`);
-    }
-
     state.deviceId = randomUUID();
-    try {
-        writeFileSync(path, JSON.stringify({ deviceId: state.deviceId }), "utf8");
-    } catch (error) {
-        log(`Could not persist device id: ${errorMessage(error)}`);
-    }
+    void persistDeviceId(state.deviceId);
     return state.deviceId;
 }
 
 export function isSelfDevice(deviceId: unknown): boolean {
-    return typeof deviceId === "string" && deviceId.length > 0 && deviceId === getDeviceId();
+    return Boolean(state.deviceId) && typeof deviceId === "string" && deviceId === state.deviceId;
 }
 
 export function deviceInfo() {

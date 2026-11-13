@@ -39,11 +39,15 @@ export default definePlugin({
                         return;
                     }
                     const data = (await res.json()) as DictEntry[];
+                    if (!Array.isArray(data) || !data[0]?.meanings?.length) {
+                        sendBotMessage(ctx.channel.id, { content: `No definition found for **${word}**.` });
+                        return;
+                    }
                     const entry = data[0];
                     const lines: string[] = [`📖 **${word}**${entry.phonetic ? ` ${entry.phonetic}` : ""}`];
 
                     for (const meaning of entry.meanings.slice(0, 3)) {
-                        const def = meaning.definitions[0];
+                        const def = meaning.definitions?.[0];
                         if (!def) continue;
                         lines.push(`> *${meaning.partOfSpeech}* — ${def.definition}`);
                         if (def.example) lines.push(`> _e.g. ${def.example}_`);

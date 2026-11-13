@@ -614,56 +614,62 @@ function createCustomModule(data: CustomModuleData, savedState?: StoredModuleSta
     };
 }
 
+function escapeHtml(text: string): string {
+    return text.replace(/[&<>"']/g, ch => (
+        ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch === '"' ? "&quot;" : "&#39;"
+    ));
+}
+
 function CustomModuleComponent({ data }: { data: CustomModuleData; }) {
-    const [renderedContent, setRenderedContent] = useState<React.ReactNode>(null);
-
-    useEffect(() => {
-        if (data.customType === "html") {
-            const currentUser = UserStore.getCurrentUser();
-            const username = currentUser?.username || "User";
-            const now = new Date();
-            const timeStr = now.toLocaleTimeString();
-            const dateStr = now.toLocaleDateString();
-
-            const parsed = (data.customCode || "")
-                .replace(/{username}/g, username)
-                .replace(/{time}/g, timeStr)
-                .replace(/{date}/g, dateStr);
-
-            setRenderedContent(
-                <div
-                    className={`vc-custom-module-${data.id}`}
-                    dangerouslySetInnerHTML={{ __html: parsed }}
-                />
+    const reactElement = React.useMemo(() => {
+        if (data.customType !== "react") return null;
+        try {
+            const scope = {
+                React,
+                Button,
+                BaseText,
+                Card,
+                Flex,
+                UserStore,
+                useState,
+                useEffect,
+                DataStore,
+            };
+            const fn = new Function(
+                ...Object.keys(scope),
+                `"use strict";\n${data.customCode}\nreturn typeof Component === "function" ? Component : (typeof render === "function" ? render : null);`
             );
-        } else if (data.customType === "react") {
-            try {
-                const scope = {
-                    React,
-                    Button,
-                    BaseText,
-                    Card,
-                    Flex,
-                    UserStore,
-                    useState,
-                    useEffect,
-                    DataStore,
-                };
-                const fn = new Function(
-                    ...Object.keys(scope),
-                    `"use strict";\n${data.customCode}\nreturn typeof render === "function" ? render() : (typeof Component === "function" ? React.createElement(Component) : null);`
-                );
-                const res = fn(...Object.values(scope));
-                setRenderedContent(res);
-            } catch (err: any) {
-                setRenderedContent(
-                    <div style={{ padding: "6px", fontSize: "11px", color: "var(--text-danger)" }}>
-                        Module eval error: {err.message || String(err)}
-                    </div>
-                );
-            }
+            const Comp = fn(...Object.values(scope));
+            return typeof Comp === "function" ? <Comp /> : null;
+        } catch (err: any) {
+            return (
+                <div style={{ padding: "6px", fontSize: "11px", color: "var(--text-danger)" }}>
+                    Module eval error: {err.message || String(err)}
+                </div>
+            );
         }
     }, [data.customCode, data.customType]);
+
+    let renderedContent: React.ReactNode = reactElement;
+    if (data.customType === "html") {
+        const currentUser = UserStore.getCurrentUser();
+        const username = escapeHtml(currentUser?.username || "User");
+        const now = new Date();
+        const timeStr = escapeHtml(now.toLocaleTimeString());
+        const dateStr = escapeHtml(now.toLocaleDateString());
+
+        const parsed = (data.customCode || "")
+            .replace(/{username}/g, username)
+            .replace(/{time}/g, timeStr)
+            .replace(/{date}/g, dateStr);
+
+        renderedContent = (
+            <div
+                className={`vc-custom-module-${data.id}`}
+                dangerouslySetInnerHTML={{ __html: parsed }}
+            />
+        );
+    }
 
     return (
         <div style={{ margin: "4px 8px" }}>

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { PlainSettings } from "@api/Settings";
+import { PlainSettings, SettingsStore } from "@api/Settings";
 import { Logger } from "@utils/Logger";
 import { chooseFile, saveFile } from "@utils/web";
 import { moment, showToast, Toasts } from "@webpack/common";
@@ -89,6 +89,7 @@ export async function importSettings(data: string | object, type: BackupType = "
 
             if (parsed.settings) {
                 deepMerge(PlainSettings, parsed.settings);
+                SettingsStore.markAsChanged();
                 await VencordNative.settings.set(PlainSettings);
             }
             if (parsed.quickCss) await VencordNative.quickCss.set(parsed.quickCss);
@@ -99,6 +100,7 @@ export async function importSettings(data: string | object, type: BackupType = "
             if (!parsed.settings) throw new Error("Plugin settings missing");
 
             deepMerge(PlainSettings, parsed.settings);
+            SettingsStore.markAsChanged();
             await VencordNative.settings.set(PlainSettings);
             break;
         }
@@ -154,11 +156,8 @@ export async function exportSettings({ syncDataStore = true, type = "all", minif
     }
 
     if (hasDs) {
-        if (hasSettings || hasCss) parts.push(`,${nl}`);
-        let dsStarted = false;
         try {
-            parts.push(`${ind}"dataStore"${col}[${nl}`);
-            dsStarted = true;
+            const dsParts: string[] = [`${ind}"dataStore"${col}[${nl}`];
 
             // One unserializable value must not kill a guaranteed export; keep the
             // row with a marker so restores know the entry existed.
@@ -177,9 +176,9 @@ export async function exportSettings({ syncDataStore = true, type = "all", minif
                 let index = 0;
                 let rowCount = 0;
                 const pushRow = (key: IDBValidKey, valueJson: string) => {
-                    if (rowCount++ > 0) parts.push(",");
-                    parts.push(nl);
-                    parts.push(`${ind}${ind}[${JSON.stringify(key)}${arrSep}${valueJson}]`);
+                    if (rowCount++ > 0) dsParts.push(",");
+                    dsParts.push(nl);
+                    dsParts.push(`${ind}${ind}[${JSON.stringify(key)}${arrSep}${valueJson}]`);
                 };
                 while (index < keys.length) {
                     const chunk = keys.slice(index, index + chunkSize);
@@ -220,15 +219,17 @@ export async function exportSettings({ syncDataStore = true, type = "all", minif
                     logger.warn(`Skipping unreadable DataStore entry ${JSON.stringify(key)} in backup`)
                 );
                 for (let i = 0; i < entries.length; i++) {
-                    if (i > 0) parts.push(",");
-                    parts.push(nl);
+                    if (i > 0) dsParts.push(",");
+                    dsParts.push(nl);
                     const [key, value] = entries[i];
-                    parts.push(`${ind}${ind}[${JSON.stringify(key)}${arrSep}${serialize(value)}]`);
+                    dsParts.push(`${ind}${ind}[${JSON.stringify(key)}${arrSep}${serialize(value)}]`);
                 }
             }
-            parts.push(`${nl}${ind}]`);
+            dsParts.push(`${nl}${ind}]`);
+
+            if (hasSettings || hasCss) parts.push(`,${nl}`);
+            for (const part of dsParts) parts.push(part);
         } catch (err) {
-            if (dsStarted) parts.push(`${nl}${ind}]`);
             if (type === "datastore" || forceDataStore) {
                 // The Large DataStore Export toggle guarantees a complete export;
                 // silently omitting the data would produce a corrupt restore, so

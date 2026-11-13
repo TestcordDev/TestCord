@@ -8,10 +8,14 @@ import { EquicordDevs } from "@utils/constants";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import { findByProps } from "@webpack";
-import { Forms, React, useState } from "@webpack/common";
+import { AuthenticationStore, Forms, React, UserStore, useState } from "@webpack/common";
 
 // Identical to TokenImporter — same login logic
 function switchToAccount(token: string) {
+    try {
+        const TokenStore = findByProps("getToken", "setToken");
+        if (typeof TokenStore?.setToken === "function") TokenStore.setToken(token);
+    } catch { }
     try { window.localStorage.setItem("token", `"${token}"`); location.reload(); } catch {
         const iframe = document.createElement("iframe"); iframe.style.display = "none"; document.body.appendChild(iframe);
         try { (iframe as any).contentWindow.localStorage.token = `"${token}"`; } catch { }
@@ -21,8 +25,18 @@ function switchToAccount(token: string) {
 
 function doLoginWithToken(token: string) {
     try {
-        const auth = findByProps("loginToken");
-        if (auth?.loginToken) { auth.loginToken({ token }); return; }
+        const isLoggedIn = Boolean(UserStore.getCurrentUser()) && !isOnLoginPage();
+        if (isLoggedIn) {
+            const multiAuth = findByProps("switchAccountToken");
+            if (typeof multiAuth?.switchAccountToken === "function") {
+                multiAuth.switchAccountToken(token);
+                return;
+            }
+        }
+        const auth = findByProps("login", "loginToken") ?? findByProps("loginToken");
+        if (typeof auth?.loginToken === "function") {
+            auth.loginToken(token);
+        }
     } catch { }
     switchToAccount(token);
 }
@@ -39,6 +53,7 @@ function LoginWithTokenModal({ rootProps }: { rootProps: any; }) {
         setErr("");
         try {
             doLoginWithToken(t);
+            rootProps.onClose?.();
         } catch {
             setErr("Error during login.");
             setLoading(false);
@@ -145,7 +160,7 @@ function tryInject() {
                 "color:var(--text-link,#00b0f4)",
                 "cursor:pointer",
                 "font-size:14px",
-                "font-ffriendly:inherit",
+                "font-family:inherit",
                 "padding:0",
                 "text-decoration:underline",
             ].join(";");
@@ -166,7 +181,7 @@ function tryInject() {
     mount.style.cssText = "margin-top:8px;text-align:center";
     const btn = document.createElement("button");
     btn.textContent = "Login with token";
-    btn.style.cssText = "background:none;border:none;color:var(--text-link,#00b0f4);cursor:pointer;font-size:14px;font-ffriendly:inherit;padding:0;text-decoration:underline";
+    btn.style.cssText = "background:none;border:none;color:var(--text-link,#00b0f4);cursor:pointer;font-size:14px;font-family:inherit;padding:0;text-decoration:underline";
     btn.addEventListener("click", onLoginButtonClick);
     mount.appendChild(btn);
     form.appendChild(mount);
@@ -174,6 +189,75 @@ function tryInject() {
 
 function isOnLoginPage() {
     return location.pathname.startsWith("/login") || location.pathname.startsWith("/register");
+}
+
+let pluginRunning = false;
+const routeTimers = new Set<ReturnType<typeof setTimeout>>();
+let origPushState: History["pushState"] | null = null;
+let origReplaceState: History["replaceState"] | null = null;
+let patchedPushState: History["pushState"] | null = null;
+let patchedReplaceState: History["replaceState"] | null = null;
+
+function scheduleRouteCheck(delayMs = 0) {
+    if (!pluginRunning) return;
+    const id = setTimeout(() => {
+        routeTimers.delete(id);
+        if (!pluginRunning) return;
+        startObserver();
+    }, delayMs);
+    routeTimers.add(id);
+}
+
+function onRouteChange() {
+    if (!pluginRunning) return;
+    startObserver();
+    scheduleRouteCheck(50);
+}
+
+function installRouteHooks() {
+    window.addEventListener("popstate", onRouteChange);
+    AuthenticationStore.addChangeListener(onRouteChange);
+
+    if (!origPushState) {
+        const push = history.pushState;
+        origPushState = push;
+        patchedPushState = function (this: History, ...args: Parameters<History["pushState"]>) {
+            const res = Reflect.apply(push, this, args);
+            onRouteChange();
+            return res;
+        };
+        history.pushState = patchedPushState;
+    }
+
+    if (!origReplaceState) {
+        const replace = history.replaceState;
+        origReplaceState = replace;
+        patchedReplaceState = function (this: History, ...args: Parameters<History["replaceState"]>) {
+            const res = Reflect.apply(replace, this, args);
+            onRouteChange();
+            return res;
+        };
+        history.replaceState = patchedReplaceState;
+    }
+}
+
+function uninstallRouteHooks() {
+    window.removeEventListener("popstate", onRouteChange);
+    AuthenticationStore.removeChangeListener(onRouteChange);
+
+    if (origPushState && history.pushState === patchedPushState) {
+        history.pushState = origPushState;
+    }
+    if (origReplaceState && history.replaceState === patchedReplaceState) {
+        history.replaceState = origReplaceState;
+    }
+    origPushState = null;
+    origReplaceState = null;
+    patchedPushState = null;
+    patchedReplaceState = null;
+
+    for (const id of routeTimers) clearTimeout(id);
+    routeTimers.clear();
 }
 
 function startObserver() {
@@ -218,6 +302,23 @@ export default definePlugin({
     description: "Adds a 'Login with Token' button on the Discord login page.",
     authors: [EquicordDevs.thororen],
     tags: ["Privacy", "Shortcuts"],
-    start() { startObserver(); },
-    stop() { stopObserver(); },
+    flux: {
+        LOGOUT() {
+            scheduleRouteCheck(0);
+            scheduleRouteCheck(200);
+        },
+        LOGIN_SUCCESS() {
+            stopObserver();
+        },
+    },
+    start() {
+        pluginRunning = true;
+        installRouteHooks();
+        startObserver();
+    },
+    stop() {
+        pluginRunning = false;
+        uninstallRouteHooks();
+        stopObserver();
+    },
 });

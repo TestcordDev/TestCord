@@ -4,15 +4,30 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { RendererSettings } from "@main/settings";
+import { DATA_DIR } from "@main/utils/constants";
 import { Logger } from "@utils/Logger";
-import { execFileSync, spawn } from "child_process";
+import { execFile, spawn } from "child_process";
 import type { IpcMainInvokeEvent } from "electron";
-import { unzipSync } from "fflate";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { unzip } from "fflate";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "fs";
+import { mkdir, rm, writeFile } from "fs/promises";
 import { get as httpsGet } from "https";
-import { dirname, isAbsolute, join, relative, resolve } from "path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "path";
 
 const logger = new Logger("GhostSelfbotNative");
+const GHOST_BASE_DIR = join(DATA_DIR, "GhostSelfbot");
+const GHOST_APP_DIR = join(GHOST_BASE_DIR, "Ghost");
+const SAFE_PYTHON_NAMES = new Set(["python", "python3", "py", "python.exe", "python3.exe", "py.exe"]);
+const PYTHON_BASENAME_RE = /^python(\d+(\.\d+)*)?(\.exe)?$/i;
+
+function isPluginEnabled(): boolean {
+    return RendererSettings.store.plugins?.GhostSelfbot?.enabled === true;
+}
+
+function assertPluginEnabled(): void {
+    if (!isPluginEnabled()) throw new Error("GhostSelfbot plugin is disabled");
+}
 const GITHUB_RELEASE_API_URL = "https://api.github.com/repos/ghostselfbot/ghost/releases/latest";
 const GHOST_WINDOWS_ZIP_URL = "https://github.com/ghostselfbot/ghost/releases/latest/download/Ghost-Windows.zip";
 const GHOST_WINDOWS_DIR = "Ghost-Windows";
@@ -48,45 +63,43 @@ export interface GhostInstallResult extends GhostStatus {
     error?: string;
 }
 
-let ghostPluginPath: string | null = null;
-
 function detectGhostPluginPath(): string {
-    if (ghostPluginPath) return ghostPluginPath;
-
-    const candidates = [
-        __dirname,
-        join(__dirname, "..", "..", "src", "userplugins", "GhostSelfbot"),
-        join(__dirname, "..", "src", "userplugins", "GhostSelfbot")
-    ];
-
-    for (const candidate of candidates) {
-        const pluginDir = resolve(candidate);
-        const normalizedPluginDir = pluginDir.replace(/\\/g, "/");
-        if (
-            existsSync(pluginDir) &&
-            (
-                normalizedPluginDir.endsWith("/userplugins/GhostSelfbot") ||
-                existsSync(join(pluginDir, "index.ts")) ||
-                existsSync(join(pluginDir, "native.ts"))
-            )
-        ) {
-            ghostPluginPath = pluginDir;
-            return ghostPluginPath;
-        }
-    }
-
-    ghostPluginPath = resolve(__dirname);
-    return ghostPluginPath;
+    mkdirSync(GHOST_BASE_DIR, { recursive: true });
+    return GHOST_BASE_DIR;
 }
 
 function getErrorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-function getSafePythonPath(pythonPath: string): string {
+function getSafePythonPath(pythonPath: unknown): string {
+    if (typeof pythonPath !== "string") throw new Error("Invalid Python path");
     const trimmed = pythonPath.trim() || "python";
-    if (trimmed.includes("\n") || trimmed.includes("\r")) throw new Error("Invalid Python path");
-    return trimmed;
+    if (trimmed.includes("\0") || trimmed.includes("\n") || trimmed.includes("\r") || trimmed.startsWith("-")) {
+        throw new Error("Invalid Python path");
+    }
+
+    if (!trimmed.includes("/") && !trimmed.includes("\\")) {
+        if (SAFE_PYTHON_NAMES.has(trimmed.toLowerCase()) || PYTHON_BASENAME_RE.test(trimmed)) {
+            return trimmed;
+        }
+        throw new Error("Disallowed Python executable name");
+    }
+
+    const resolved = resolve(trimmed);
+    if (!PYTHON_BASENAME_RE.test(basename(resolved)) || !existsSync(resolved) || !statSync(resolved).isFile()) {
+        throw new Error("Disallowed or missing Python executable path");
+    }
+    return resolved;
+}
+
+function execFileAsync(file: string, args: string[], timeoutMs: number): Promise<void> {
+    return new Promise((resolvePromise, reject) => {
+        execFile(file, args, { timeout: timeoutMs, windowsHide: true }, error => {
+            if (error) reject(error);
+            else resolvePromise();
+        });
+    });
 }
 
 function assertInside(basePath: string, targetPath: string): void {
@@ -95,10 +108,10 @@ function assertInside(basePath: string, targetPath: string): void {
         throw new Error("Unsafe archive path");
 }
 
-function recreateDirectory(pluginDir: string, targetPath: string): void {
+async function recreateDirectory(pluginDir: string, targetPath: string): Promise<void> {
     assertInside(pluginDir, targetPath);
-    rmSync(targetPath, { recursive: true, force: true });
-    mkdirSync(targetPath, { recursive: true });
+    await rm(targetPath, { recursive: true, force: true });
+    await mkdir(targetPath, { recursive: true });
 }
 
 function getStringProperty(value: Record<string, unknown>, key: string): string | undefined {
@@ -201,8 +214,13 @@ async function getLatestRelease(): Promise<{ tagName: string; sourceZipUrl: stri
     return { tagName, sourceZipUrl, windowsZipUrl };
 }
 
-function getZipEntries(zipData: Buffer): Record<string, Uint8Array> {
-    return unzipSync(new Uint8Array(zipData));
+function getZipEntries(zipData: Buffer): Promise<Record<string, Uint8Array>> {
+    return new Promise((resolvePromise, reject) => {
+        unzip(new Uint8Array(zipData), (error, entries) => {
+            if (error) reject(error);
+            else resolvePromise(entries);
+        });
+    });
 }
 
 function shouldStripRoot(entryNames: string[]): boolean {
@@ -223,8 +241,8 @@ function shouldStripRoot(entryNames: string[]): boolean {
     return root !== undefined;
 }
 
-function extractZip(zipData: Buffer, targetDir: string, stripRoot: boolean): void {
-    const entries = getZipEntries(zipData);
+async function extractZip(zipData: Buffer, targetDir: string, stripRoot: boolean): Promise<void> {
+    const entries = await getZipEntries(zipData);
     const entryNames = Object.keys(entries).filter(entryName => !entryName.replace(/\\/g, "/").endsWith("/"));
     const shouldStrip = stripRoot || shouldStripRoot(entryNames);
 
@@ -235,42 +253,78 @@ function extractZip(zipData: Buffer, targetDir: string, stripRoot: boolean): voi
 
         const outputPath = resolve(targetDir, ...relativeParts);
         assertInside(targetDir, outputPath);
-        mkdirSync(dirname(outputPath), { recursive: true });
-        writeFileSync(outputPath, entries[entryName]);
+        await mkdir(dirname(outputPath), { recursive: true });
+        await writeFile(outputPath, entries[entryName]);
     }
 }
 
-export function getGhostExePath(): string {
+function resolveGhostExePath(): string {
     const pluginDir = detectGhostPluginPath();
     const exePath = join(pluginDir, GHOST_WINDOWS_DIR, "Ghost.exe");
     logger.log("Checking Ghost.exe at:", exePath);
     return exePath;
 }
 
-export function getGhostSourcePath(): string {
+function resolveGhostSourcePath(): string {
     const pluginDir = detectGhostPluginPath();
     const sourcePath = join(pluginDir, GHOST_SOURCE_DIR);
     logger.log("Checking Ghost source at:", sourcePath);
     return sourcePath;
 }
 
-export function getGhostConfigPath(): string {
-    return join(process.env.APPDATA || "", "Ghost/config.json");
+function resolveGhostConfigPath(): string {
+    return join(GHOST_APP_DIR, "config.json");
 }
 
-export function getGhostTokensPath(): string {
-    return join(process.env.APPDATA || "", "Ghost/data/sensitive/tokens.json");
+function resolveGhostTokensPath(): string {
+    return join(GHOST_APP_DIR, "data", "sensitive", "tokens.json");
 }
 
-export function getGhostRequirementsPath(): string {
-    const ghostSourcePath = getGhostSourcePath();
+function resolveGhostRequirementsPath(): string {
+    const ghostSourcePath = resolveGhostSourcePath();
     return ghostSourcePath ? join(ghostSourcePath, "requirements.txt") : "";
 }
 
+export function getGhostExePath(): string {
+    if (!isPluginEnabled()) return "";
+    return resolveGhostExePath();
+}
+
+export function getGhostSourcePath(): string {
+    if (!isPluginEnabled()) return "";
+    return resolveGhostSourcePath();
+}
+
+export function getGhostConfigPath(): string {
+    if (!isPluginEnabled()) return "";
+    return resolveGhostConfigPath();
+}
+
+export function getGhostTokensPath(): string {
+    if (!isPluginEnabled()) return "";
+    return resolveGhostTokensPath();
+}
+
+export function getGhostRequirementsPath(): string {
+    if (!isPluginEnabled()) return "";
+    return resolveGhostRequirementsPath();
+}
+
 export async function installGhostPayloads(_event: IpcMainInvokeEvent, force = false): Promise<GhostInstallResult> {
+    if (!isPluginEnabled()) {
+        return {
+            success: false,
+            downloaded: false,
+            ghostExeFound: false,
+            ghostSourceFound: false,
+            pythonFound: false,
+            requirementsFound: false,
+            error: "GhostSelfbot plugin is disabled"
+        };
+    }
     const pluginDir = detectGhostPluginPath();
-    const ghostExePath = getGhostExePath();
-    const ghostSourcePath = getGhostSourcePath();
+    const ghostExePath = resolveGhostExePath();
+    const ghostSourcePath = resolveGhostSourcePath();
     const shouldForce = force === true;
     let version: string | undefined;
 
@@ -285,7 +339,7 @@ export async function installGhostPayloads(_event: IpcMainInvokeEvent, force = f
                 ghostExeFound: true,
                 ghostSourceFound: true,
                 pythonFound: false,
-                requirementsFound: existsSync(getGhostRequirementsPath())
+                requirementsFound: existsSync(resolveGhostRequirementsPath())
             };
         }
 
@@ -293,18 +347,18 @@ export async function installGhostPayloads(_event: IpcMainInvokeEvent, force = f
         version = release.tagName;
 
         if (needsSource) {
-            recreateDirectory(pluginDir, ghostSourcePath);
+            await recreateDirectory(pluginDir, ghostSourcePath);
             const sourceZip = await downloadBuffer(release.sourceZipUrl);
-            extractZip(sourceZip, ghostSourcePath, true);
+            await extractZip(sourceZip, ghostSourcePath, true);
             if (!existsSync(join(ghostSourcePath, "ghost.py")))
                 throw new Error("Downloaded source code did not include ghost.py");
         }
 
         if (needsExe) {
             const ghostWindowsPath = join(pluginDir, GHOST_WINDOWS_DIR);
-            recreateDirectory(pluginDir, ghostWindowsPath);
+            await recreateDirectory(pluginDir, ghostWindowsPath);
             const windowsZip = await downloadBuffer(release.windowsZipUrl);
-            extractZip(windowsZip, ghostWindowsPath, false);
+            await extractZip(windowsZip, ghostWindowsPath, false);
             if (!existsSync(ghostExePath))
                 throw new Error("Downloaded Windows build did not include Ghost.exe");
         }
@@ -315,7 +369,7 @@ export async function installGhostPayloads(_event: IpcMainInvokeEvent, force = f
             ghostExeFound: existsSync(ghostExePath),
             ghostSourceFound: existsSync(join(ghostSourcePath, "ghost.py")),
             pythonFound: false,
-            requirementsFound: existsSync(getGhostRequirementsPath()),
+            requirementsFound: existsSync(resolveGhostRequirementsPath()),
             version
         };
     } catch (error) {
@@ -328,25 +382,28 @@ export async function installGhostPayloads(_event: IpcMainInvokeEvent, force = f
             ghostExeFound: existsSync(ghostExePath),
             ghostSourceFound: existsSync(join(ghostSourcePath, "ghost.py")),
             pythonFound: false,
-            requirementsFound: existsSync(getGhostRequirementsPath()),
+            requirementsFound: existsSync(resolveGhostRequirementsPath()),
             version,
             error: message
         };
     }
 }
 
-export function checkPythonInstalled(_event: IpcMainInvokeEvent, pythonPath: string): boolean {
+export async function checkPythonInstalled(_event: IpcMainInvokeEvent, pythonPath: string): Promise<boolean> {
+    if (!isPluginEnabled()) return false;
     try {
-        execFileSync(getSafePythonPath(pythonPath), ["--version"], { stdio: "ignore" });
+        await execFileAsync(getSafePythonPath(pythonPath), ["--version"], 10_000);
         return true;
     } catch {
         return false;
     }
 }
 
-export function installRequirements(_event: IpcMainInvokeEvent, pythonPath: string): boolean {
+export async function installRequirements(_event: IpcMainInvokeEvent, pythonPath: string): Promise<boolean> {
+    if (!isPluginEnabled()) return false;
     try {
-        const requirementsPath = getGhostRequirementsPath();
+        const safePython = getSafePythonPath(pythonPath);
+        const requirementsPath = resolveGhostRequirementsPath();
 
         if (!requirementsPath) {
             logger.error("Could not find requirements.txt path");
@@ -359,9 +416,7 @@ export function installRequirements(_event: IpcMainInvokeEvent, pythonPath: stri
         }
 
         logger.log("Installing Python requirements...");
-        execFileSync(getSafePythonPath(pythonPath), ["-m", "pip", "install", "-r", requirementsPath], {
-            stdio: "inherit"
-        });
+        await execFileAsync(safePython, ["-m", "pip", "install", "-r", requirementsPath], 300_000);
 
         logger.log("Python requirements installed successfully");
         return true;
@@ -372,9 +427,10 @@ export function installRequirements(_event: IpcMainInvokeEvent, pythonPath: stri
 }
 
 export function updateGhostConfig(_event: IpcMainInvokeEvent, token: string, userId = "unknown", username = "unknown"): boolean {
+    if (!isPluginEnabled()) return false;
     try {
-        const ghostConfigPath = getGhostConfigPath();
-        const ghostTokensPath = getGhostTokensPath();
+        const ghostConfigPath = resolveGhostConfigPath();
+        const ghostTokensPath = resolveGhostTokensPath();
 
         if (!existsSync(ghostConfigPath)) {
             logger.error("Ghost config not found. Please run Ghost.exe first to create config.");
@@ -413,7 +469,8 @@ export function updateGhostConfig(_event: IpcMainInvokeEvent, token: string, use
 }
 
 export function launchGhostExe(_event: IpcMainInvokeEvent, autoFillToken: boolean, token: string | null, userId: string, username: string, nitroWebhookUrl: string, privnoteWebhookUrl: string, autoSetupWebhooks: boolean): void {
-    const ghostExePath = getGhostExePath();
+    assertPluginEnabled();
+    const ghostExePath = resolveGhostExePath();
 
     if (!ghostExePath || !existsSync(ghostExePath)) {
         throw new Error("Ghost.exe not found");
@@ -438,6 +495,7 @@ export function launchGhostExe(_event: IpcMainInvokeEvent, autoFillToken: boolea
         cwd: ghostPluginDir,
         env: {
             ...process.env,
+            APPDATA: GHOST_BASE_DIR,
             GHOST_PLUGIN_DIR: ghostPluginDir
         }
     };
@@ -454,19 +512,21 @@ export function launchGhostExe(_event: IpcMainInvokeEvent, autoFillToken: boolea
     });
 }
 
-export function launchGhostSource(_event: IpcMainInvokeEvent, autoFillToken: boolean, autoInstallRequirements: boolean, pythonPath: string, token: string | null, userId: string, username: string, nitroWebhookUrl: string, privnoteWebhookUrl: string, autoSetupWebhooks: boolean): void {
-    const ghostSourcePath = getGhostSourcePath();
+export async function launchGhostSource(_event: IpcMainInvokeEvent, autoFillToken: boolean, autoInstallRequirements: boolean, pythonPath: string, token: string | null, userId: string, username: string, nitroWebhookUrl: string, privnoteWebhookUrl: string, autoSetupWebhooks: boolean): Promise<void> {
+    assertPluginEnabled();
+    const safePython = getSafePythonPath(pythonPath);
+    const ghostSourcePath = resolveGhostSourcePath();
 
     if (!ghostSourcePath || !existsSync(ghostSourcePath)) {
         throw new Error("Ghost source code not found");
     }
 
-    if (!checkPythonInstalled(_event, pythonPath)) {
-        throw new Error(`Python not found at ${pythonPath}`);
+    if (!await checkPythonInstalled(_event, safePython)) {
+        throw new Error(`Python not found at ${safePython}`);
     }
 
     if (autoInstallRequirements) {
-        if (!installRequirements(_event, pythonPath)) {
+        if (!await installRequirements(_event, safePython)) {
             throw new Error("Failed to install Python requirements");
         }
     }
@@ -490,31 +550,48 @@ export function launchGhostSource(_event: IpcMainInvokeEvent, autoFillToken: boo
         throw new Error("ghost.py not found in source directory");
     }
 
-    const child = spawn(pythonPath, [ghostPy], {
+    const child = spawn(safePython, [ghostPy], {
         cwd: ghostSourcePath,
         detached: true,
-        stdio: "ignore"
+        stdio: "ignore",
+        env: {
+            ...process.env,
+            APPDATA: GHOST_BASE_DIR
+        }
+    });
+
+    child.on("error", error => {
+        logger.error("Failed to start Ghost source:", error.message);
     });
 
     child.unref();
 }
 
-export function checkGhostSetup(_event: IpcMainInvokeEvent, pythonPath: string): GhostStatus {
-    const ghostExePath = getGhostExePath();
-    const ghostSourcePath = getGhostSourcePath();
-    const requirementsPath = getGhostRequirementsPath();
+export async function checkGhostSetup(_event: IpcMainInvokeEvent, pythonPath: string): Promise<GhostStatus> {
+    if (!isPluginEnabled()) {
+        return {
+            ghostExeFound: false,
+            ghostSourceFound: false,
+            pythonFound: false,
+            requirementsFound: false
+        };
+    }
+    const ghostExePath = resolveGhostExePath();
+    const ghostSourcePath = resolveGhostSourcePath();
+    const requirementsPath = resolveGhostRequirementsPath();
 
     return {
         ghostExeFound: !!(ghostExePath && existsSync(ghostExePath)),
         ghostSourceFound: !!(ghostSourcePath && existsSync(ghostSourcePath)),
-        pythonFound: checkPythonInstalled(_event, pythonPath),
+        pythonFound: await checkPythonInstalled(_event, pythonPath),
         requirementsFound: !!(requirementsPath && existsSync(requirementsPath))
     };
 }
 
 export function updateGhostWebhooks(_event: IpcMainInvokeEvent, nitroWebhookUrl: string, privnoteWebhookUrl: string): boolean {
+    if (!isPluginEnabled()) return false;
     try {
-        const ghostConfigPath = getGhostConfigPath();
+        const ghostConfigPath = resolveGhostConfigPath();
 
         if (!existsSync(ghostConfigPath)) {
             logger.error("Ghost config not found. Please run Ghost.exe first to create config.");
@@ -537,7 +614,8 @@ export function updateGhostWebhooks(_event: IpcMainInvokeEvent, nitroWebhookUrl:
             logger.log("Privnote sniper webhook updated");
         }
 
-        writeFileSync(ghostConfigPath, JSON.stringify(config, null, 4));
+        writeFileSync(ghostConfigPath, JSON.stringify(config, null, 4), { mode: 0o600 });
+        chmodSync(ghostConfigPath, 0o600);
         return true;
     } catch (error) {
         logger.error("Failed to update Ghost webhooks:", error);
@@ -546,12 +624,13 @@ export function updateGhostWebhooks(_event: IpcMainInvokeEvent, nitroWebhookUrl:
 }
 
 export function enableWebhookSetup(_event: IpcMainInvokeEvent): boolean {
+    if (!isPluginEnabled()) return false;
     try {
-        const cacheDir = join(process.env.APPDATA || "", "Ghost/data/cache");
+        const cacheDir = join(GHOST_APP_DIR, "data", "cache");
         const webhookFlagPath = join(cacheDir, "CREATE_WEBHOOKS");
 
         if (!existsSync(cacheDir)) {
-            require("fs").mkdirSync(cacheDir, { recursive: true });
+            mkdirSync(cacheDir, { recursive: true });
         }
 
         writeFileSync(webhookFlagPath, "True");

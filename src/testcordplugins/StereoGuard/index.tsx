@@ -13,7 +13,7 @@ import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { Button, MediaEngineStore, React, RelationshipStore, SelectedChannelStore, showToast, Toasts, UserStore, VoiceStateStore } from "@webpack/common";
+import { Button, MediaEngineStore, React, RelationshipStore, RTCConnectionStore, SelectedChannelStore, showToast, Toasts, UserStore, VoiceStateStore } from "@webpack/common";
 
 import { VolumeHold } from "./protection";
 
@@ -114,6 +114,7 @@ let nativeConnection = 0;
 let participantBridge: ParticipantBridge | undefined;
 let bridgeChecked = false;
 let intervalId: ReturnType<typeof setInterval> | undefined;
+let started = false;
 let lastScanAt = 0;
 let persistQueue = Promise.resolve();
 
@@ -555,6 +556,39 @@ function resetCall() {
     lastScanAt = 0;
 }
 
+function stopPollingInterval() {
+    if (intervalId !== undefined) {
+        clearInterval(intervalId);
+        intervalId = undefined;
+    }
+}
+
+function isInVoice(): boolean {
+    return Boolean(
+        SelectedChannelStore.getVoiceChannelId()
+        || RTCConnectionStore?.isConnected?.()
+        || getConnection()
+    );
+}
+
+function syncPolling() {
+    if (!started) return;
+
+    if (isInVoice()) {
+        if (intervalId === undefined) {
+            poll();
+            intervalId = setInterval(poll, POLL_MS);
+        }
+        return;
+    }
+
+    stopPollingInterval();
+    if (connection || meters.size || mutedByUs.size || volumeHolds.size) {
+        resetCall();
+        connection = null;
+    }
+}
+
 function poll() {
     try {
         const conn = getConnection();
@@ -563,7 +597,12 @@ function poll() {
             connection = conn;
         }
 
-        if (!connection) return;
+        if (!connection) {
+            if (!SelectedChannelStore.getVoiceChannelId() && !RTCConnectionStore?.isConnected?.()) {
+                stopPollingInterval();
+            }
+            return;
+        }
 
         const now = Date.now();
         const web = isWeb(connection);
@@ -782,7 +821,25 @@ export default definePlugin({
     isHolding(userId: string) { return volumeHolds.has(userId); },
     getHeldBaseline(userId: string) { return savedVolume.get(userId); },
 
+    flux: {
+        VOICE_CHANNEL_SELECT() {
+            syncPolling();
+        },
+        RTC_CONNECTION_STATE() {
+            syncPolling();
+        },
+        VOICE_STATE_UPDATES({ voiceStates }: { voiceStates?: Array<{ userId?: string; }>; }) {
+            if (!started) return;
+            const me = UserStore.getCurrentUser()?.id;
+            if (!me || voiceStates?.some(state => state?.userId === me)) {
+                syncPolling();
+            }
+        }
+    },
+
     async start() {
+        started = true;
+
         try {
             const saved = await storeWithTimeout(DataStore.get(IGNORED_KEY));
             if (Array.isArray(saved)) {
@@ -804,18 +861,20 @@ export default definePlugin({
             logger.error("failed to restore held volumes", e);
         }
 
+        if (!started) return;
+
         // Older builds stored a positive percent threshold. Thresholds in dB
         // are never positive, so anything above zero is an old value.
         if (settings.store.threshold > 0) settings.store.threshold = -22;
 
-        intervalId = setInterval(poll, POLL_MS);
+        RTCConnectionStore?.addChangeListener?.(syncPolling);
+        syncPolling();
     },
 
     stop() {
-        if (intervalId !== undefined) {
-            clearInterval(intervalId);
-            intervalId = undefined;
-        }
+        started = false;
+        RTCConnectionStore?.removeChangeListener?.(syncPolling);
+        stopPollingInterval();
 
         resetCall();
         connection = null;

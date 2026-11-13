@@ -6,8 +6,8 @@
 
 import { Flex } from "@components/Flex";
 import { findByPropsLazy, findComponentByCodeLazy } from "@webpack";
-import { Button, useRef } from "@webpack/common";
-import React from "react";
+import { Button, React, useMemo, useRef } from "@webpack/common";
+import type { MutableRefObject } from "react";
 
 import { classFactory } from "../index";
 
@@ -22,8 +22,9 @@ interface EmojiTextInputProps {
     onSubmit(v: string): void;
 }
 
-export const clearEmojiTextInput = (ref: React.MutableRefObject<any>) => {
-    const slateEditor = ref.current.ref.current.getSlateEditor();
+export const clearEmojiTextInput = (ref: MutableRefObject<any>) => {
+    const slateEditor = ref.current?.ref?.current?.getSlateEditor?.();
+    if (!slateEditor) return;
     Transforms.delete(slateEditor, {
         at: {
             anchor: Editor.start(slateEditor, []),
@@ -35,9 +36,8 @@ export const clearEmojiTextInput = (ref: React.MutableRefObject<any>) => {
 // ripped from reviewdb
 export function EmojiTextInput(props: EmojiTextInputProps) {
     const editorRef = useRef<any>(null);
-    const channel = createChannelRecordFromServer({ id: "0", type: 1 });
-    const inputType = ChatInputTypes.FORM;
-    inputType.disableAutoFocus = true;
+    const channel = useMemo(() => createChannelRecordFromServer({ id: "0", type: 1 }), []);
+    const inputType = useMemo(() => ({ ...ChatInputTypes.FORM, disableAutoFocus: true }), []);
     return (
         <Flex flexDirection="row" style={{ alignItems: "center", gap: "10px" }}>
             <InputComponent

@@ -30,7 +30,7 @@ export function openContributorModal(user: User) {
 }
 
 function ContributorModal({ user, modalProps }: { user: User; modalProps: RenderModalProps; }) {
-    useSettings();
+    useSettings(["plugins.*"]);
 
     const profile = useStateFromStores([UserProfileStore], () => UserProfileStore.getUserProfile(user.id));
 
@@ -48,7 +48,7 @@ function ContributorModal({ user, modalProps }: { user: User; modalProps: Render
         const pluginsByAuthor = dev
             ? allPlugins.filter(p => p.authors?.includes(dev))
             : allPlugins.filter(p =>
-                PluginMeta[p.name]?.userPlugin && p.authors?.some(a => a?.id.toString() === user.id)
+                PluginMeta[p.name]?.userPlugin && p.authors?.some(a => a?.id != null && String(a.id) === user.id)
                 || p.authors?.some(a => a?.name === user.username)
             );
 
@@ -68,7 +68,7 @@ function ContributorModal({ user, modalProps }: { user: User; modalProps: Render
                 <div className={cl("header")}>
                     <img
                         className={cl("avatar")}
-                        src={user.getAvatarURL(void 0, 512, true)}
+                        src={user.getAvatarURL?.(void 0, 512, true)}
                         alt=""
                     />
                     <Heading tag="h2" className={cl("name")}>{user.username}</Heading>

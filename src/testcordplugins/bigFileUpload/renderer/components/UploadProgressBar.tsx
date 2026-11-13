@@ -9,15 +9,12 @@
  * Shows collapsed progress bar by default, expandable to show detailed stats
  */
 
-import { PluginNative } from "@utils/types";
 import { React, Toasts, useEffect, useState } from "@webpack/common";
 
 import { pluginLogger as log } from "../../logging";
 import { formatETA, formatFileSize } from "../formatting";
 import { showUploadNotification } from "../notifications";
-import { cancelUploadTracking, clearGlobalState, getAllUploads, getCurrentProgress, getForceHide, getIsComplete, getIsDispatched, switchToUpload, UploadProgress } from "../progress";
-
-const Native = VencordNative.pluginHelpers.BigFileUpload as PluginNative<typeof import("../../native")>;
+import { cancelUploadTracking, clearGlobalState, getAllUploads, getCurrentProgress, getForceHide, getIsComplete, getIsDispatched, hasActiveUploadWork, subscribeUploadActivity, switchToUpload, UploadProgress } from "../progress";
 
 export function UploadProgressBar() {
 
@@ -50,11 +47,19 @@ export function UploadProgressBar() {
     // Removed separate 50ms polling to reduce CPU usage (was checking 20x/second unnecessarily)
 
     useEffect(() => {
-        let hideTimer: NodeJS.Timeout | null = null;
-        let stuckAt100Timer: NodeJS.Timeout | null = null;
+        let interval: ReturnType<typeof setInterval> | null = null;
+        let hideTimer: ReturnType<typeof setTimeout> | null = null;
+        let loggedWaitingAt100 = false;
         let lastReadyToHideState = false;
 
-        const interval = setInterval(() => {
+        const stopInterval = () => {
+            if (interval !== null) {
+                clearInterval(interval);
+                interval = null;
+            }
+        };
+
+        const syncState = () => {
             const current = getCurrentProgress();
             const all = getAllUploads();
             const complete = getIsComplete();
@@ -69,12 +74,11 @@ export function UploadProgressBar() {
                 setProgress(null);
                 setAllUploads([]);
                 setIsComplete(false);
-                // Also hide the DOM element directly as a fallback
                 const wrapper = document.getElementById("upload-progress-wrapper");
                 if (wrapper) {
                     wrapper.style.display = "none";
                 }
-                return; // Skip rest of logic
+                return;
             }
 
             setProgress(current ? { ...current } : null);
@@ -82,25 +86,22 @@ export function UploadProgressBar() {
             setIsComplete(complete);
 
             // At 100%, we're waiting for server response - don't force completion
-            // The upload will complete naturally when we receive the URL back
             if (current && current.percent >= 100 && !complete) {
-                if (!stuckAt100Timer) {
+                if (!loggedWaitingAt100) {
                     log.debug("Progress at 100%, waiting for server response...");
-                    stuckAt100Timer = true as any; // Just mark that we've logged, don't set a timer
+                    loggedWaitingAt100 = true;
                 }
-            } else if (stuckAt100Timer && (!current || current.percent < 100 || complete)) {
-                stuckAt100Timer = null;
+            } else if (loggedWaitingAt100 && (!current || current.percent < 100 || complete)) {
+                loggedWaitingAt100 = false;
             }
 
             // Show bar when there's progress or completion
             if (current || complete) {
-                // Update dimensions right before showing to ensure perfect alignment
                 if (updateWidthRef.current) {
                     updateWidthRef.current();
                 }
                 setIsVisible(true);
-            } else if (!current && !complete) {
-                // No progress and not complete = cancelled or cleared
+            } else {
                 setIsVisible(false);
                 setIsExpanded(false);
             }
@@ -110,27 +111,25 @@ export function UploadProgressBar() {
 
             // Auto-hide after completion - only set timer when transitioning to ready
             if (readyToHide && !lastReadyToHideState) {
-                // Just became ready to hide - set hide timer
                 log.debug("Upload complete and URL dispatched, setting hide timer");
 
-                // Clear any existing timer first (shouldn't exist but just in case)
                 if (hideTimer) {
                     clearTimeout(hideTimer);
                 }
 
                 hideTimer = setTimeout(() => {
                     log.debug("Hide timer fired, clearing progress bar");
+                    hideTimer = null;
+                    lastReadyToHideState = false;
                     setIsVisible(false);
                     setIsExpanded(false);
                     setIsComplete(false);
                     setProgress(null);
-                    // Also clear the global state
                     clearGlobalState();
-                    // Clear the timer reference
-                    hideTimer = null;
-                    // Reset last ready state
-                    lastReadyToHideState = false;
-                }, 1500); // Hide 1.5 seconds after URL is pasted
+                    if (!hasActiveUploadWork()) {
+                        stopInterval();
+                    }
+                }, 1500);
             }
 
             // Clear hide timer if transitioning from ready to not ready
@@ -142,149 +141,182 @@ export function UploadProgressBar() {
                 }
             }
 
-            // Track the ready state for next iteration
             lastReadyToHideState = readyToHide;
-        }, 250); // Poll every 250ms - balance between responsiveness and performance
+
+            if (!hasActiveUploadWork() && hideTimer === null) {
+                stopInterval();
+            }
+        };
+
+        const syncPolling = () => {
+            syncState();
+            if (hasActiveUploadWork() || hideTimer !== null) {
+                if (interval === null) {
+                    interval = setInterval(syncState, 250);
+                }
+            } else {
+                stopInterval();
+            }
+        };
+
+        const unsubscribe = subscribeUploadActivity(syncPolling);
+        syncPolling();
 
         return () => {
-            clearInterval(interval);
+            unsubscribe();
+            stopInterval();
             if (hideTimer) clearTimeout(hideTimer);
-            if (stuckAt100Timer) clearTimeout(stuckAt100Timer);
         };
     }, []);
 
     // Update bar width and position to match chat input area
     useEffect(() => {
-        const updateWidthAndPosition = () => {
-            // Find both elements - we need channelTextArea for positioning but scrollableContainer for width
-            const channelTextArea = document.querySelector('[class*="channelTextArea"]') as HTMLElement;
-            const scrollableContainer = document.querySelector('[class*="scrollableContainer"]') as HTMLElement;
+        let rafId: number | null = null;
+        let lastWidthPx = -1;
+        let lastLeftOffsetPx = -1;
+        let lastBg = "";
+        let lastTargetObservedWidth = -1;
+        let lastParentObservedWidth = -1;
 
-            if (channelTextArea && scrollableContainer) {
-                // Get dimensions from both elements
-                const textAreaRect = channelTextArea.getBoundingClientRect();
-                const containerRect = scrollableContainer.getBoundingClientRect();
+        const applyWidth = (nextWidth: number) => {
+            if (!Number.isFinite(nextWidth) || nextWidth <= 0) return;
+            const rounded = Math.round(nextWidth);
+            if (rounded === lastWidthPx) return;
+            lastWidthPx = rounded;
+            const widthStr = `${rounded}px`;
+            setBarWidth(prev => prev === widthStr ? prev : widthStr);
+        };
 
-                // Use channelTextArea position (which has the border) for left alignment
-                const leftPosition = textAreaRect.left;
-
-                // Use scrollableContainer width (which is the actual content width without margin issues)
-                const contentWidth = containerRect.width;
-
-                // Get the computed background color from scrollableContainer
-                const { backgroundColor } = window.getComputedStyle(scrollableContainer);
-                if (backgroundColor) {
-                    setBgColor(backgroundColor);
-                }
-
-                // Get the left offset from the parent form for precise alignment
-                const form = channelTextArea.closest("form");
-                if (form) {
-                    const formRect = form.getBoundingClientRect();
-                    const leftOffset = leftPosition - formRect.left;
-
-                    // Store the width from scrollableContainer
-                    setBarWidth(`${contentWidth}px`);
-
-                    // Update the wrapper's padding for precise alignment
-                    const wrapper = document.getElementById("upload-progress-wrapper");
-                    if (wrapper) {
-                        wrapper.style.paddingLeft = `${leftOffset}px`;
-                    }
-                } else {
-                    setBarWidth(`${contentWidth}px`);
-                }
-            } else {
-                // Fallback to old method if we can't find both elements
-                const targetElement = channelTextArea || scrollableContainer;
-                if (targetElement) {
-                    const rect = targetElement.getBoundingClientRect();
-                    setBarWidth(`${rect.width}px`);
-
-                    const form = targetElement.closest("form");
-                    if (form) {
-                        const formRect = form.getBoundingClientRect();
-                        const wrapper = document.getElementById("upload-progress-wrapper");
-                        if (wrapper) {
-                            wrapper.style.paddingLeft = `${rect.left - formRect.left}px`;
-                        }
-                    }
-                } else {
-                    // Fallback to form if we can't find the input area
-                    const chatForm = document.querySelector("form[class*=\"form\"]") as HTMLElement;
-                    if (chatForm) {
-                        const computedStyle = window.getComputedStyle(chatForm);
-                        const fullWidth = parseFloat(computedStyle.width);
-                        const adjustedWidth = fullWidth - 32; // Full width minus padding
-                        setBarWidth(`${adjustedWidth}px`);
-                        // Fallback width applied
-                    }
+        const applyPaddingLeft = (nextOffset: number) => {
+            if (!Number.isFinite(nextOffset)) return;
+            const rounded = Math.round(nextOffset);
+            if (rounded === lastLeftOffsetPx) return;
+            lastLeftOffsetPx = rounded;
+            const wrapper = document.getElementById("upload-progress-wrapper");
+            if (wrapper) {
+                const padStr = `${rounded}px`;
+                if (wrapper.style.paddingLeft !== padStr) {
+                    wrapper.style.paddingLeft = padStr;
                 }
             }
         };
 
-        const updateWidth = updateWidthAndPosition;
+        const updateWidthAndPosition = () => {
+            // Read all DOM layout geometry BEFORE any DOM/state writes
+            const channelTextArea = document.querySelector('[class*="channelTextArea"]') as HTMLElement | null;
+            const scrollableContainer = document.querySelector('[class*="scrollableContainer"]') as HTMLElement | null;
+
+            if (channelTextArea && scrollableContainer) {
+                const textAreaRect = channelTextArea.getBoundingClientRect();
+                const containerRect = scrollableContainer.getBoundingClientRect();
+                const { backgroundColor } = window.getComputedStyle(scrollableContainer);
+                const form = channelTextArea.closest("form");
+                const formRect = form ? form.getBoundingClientRect() : null;
+
+                if (backgroundColor && backgroundColor !== lastBg) {
+                    lastBg = backgroundColor;
+                    setBgColor(prev => prev === backgroundColor ? prev : backgroundColor);
+                }
+
+                applyWidth(containerRect.width);
+                if (formRect) {
+                    applyPaddingLeft(textAreaRect.left - formRect.left);
+                }
+                return;
+            }
+
+            const targetElement = channelTextArea || scrollableContainer;
+            if (targetElement) {
+                const rect = targetElement.getBoundingClientRect();
+                const form = targetElement.closest("form");
+                const formRect = form ? form.getBoundingClientRect() : null;
+
+                applyWidth(rect.width);
+                if (formRect) {
+                    applyPaddingLeft(rect.left - formRect.left);
+                }
+                return;
+            }
+
+            const chatForm = document.querySelector('form[class*="form"]') as HTMLElement | null;
+            if (chatForm) {
+                const computedStyle = window.getComputedStyle(chatForm);
+                const fullWidth = parseFloat(computedStyle.width);
+                if (Number.isFinite(fullWidth) && fullWidth > 32) {
+                    applyWidth(fullWidth - 32);
+                }
+            }
+        };
+
+        const scheduleUpdateWidth = () => {
+            if (rafId !== null) return;
+            rafId = requestAnimationFrame(() => {
+                rafId = null;
+                updateWidthAndPosition();
+            });
+        };
 
         // Store in ref so it can be called from visibility effect
-        updateWidthRef.current = updateWidth;
+        updateWidthRef.current = scheduleUpdateWidth;
 
         // Track all timeouts for cleanup
-        const timeoutIds: NodeJS.Timeout[] = [];
+        const timeoutIds: Array<ReturnType<typeof setTimeout>> = [];
 
-        // Update immediately and a few times at start to catch dimensions quickly
-        updateWidth();
-        timeoutIds.push(setTimeout(updateWidth, 50));
-        timeoutIds.push(setTimeout(updateWidth, 200));
+        // Update via rAF and a couple delayed frames at mount to catch initial layout
+        scheduleUpdateWidth();
+        timeoutIds.push(setTimeout(scheduleUpdateWidth, 50));
+        timeoutIds.push(setTimeout(scheduleUpdateWidth, 200));
 
         // Update on window resize with debouncing
-        let resizeTimeout: NodeJS.Timeout | null = null;
+        let resizeTimeout: ReturnType<typeof setTimeout> | null = null;
         const handleResize = () => {
             if (resizeTimeout) clearTimeout(resizeTimeout);
-            resizeTimeout = setTimeout(updateWidth, 50);
+            resizeTimeout = setTimeout(scheduleUpdateWidth, 50);
         };
 
         window.addEventListener("resize", handleResize);
 
-        // Watch for chat input size changes
-        const chatInput = document.querySelector('[class*="channelTextArea"]') as HTMLElement;
-        const chatForm = document.querySelector("form[class*=\"form\"]") as HTMLElement;
+        // Watch for chat input width changes (ignore height-only changes to avoid feedback loops)
+        const chatInput = document.querySelector('[class*="channelTextArea"]') as HTMLElement | null;
+        const chatForm = document.querySelector('form[class*="form"]') as HTMLElement | null;
         const targetElement = chatInput || chatForm;
         let resizeObserver: ResizeObserver | null = null;
+        let parentObserver: ResizeObserver | null = null;
 
         if (targetElement) {
-            resizeObserver = new ResizeObserver(() => {
-                updateWidth();
+            resizeObserver = new ResizeObserver(entries => {
+                const width = entries[0]?.contentRect.width;
+                if (width !== undefined) {
+                    if (Math.abs(width - lastTargetObservedWidth) < 0.5) return;
+                    lastTargetObservedWidth = width;
+                }
+                scheduleUpdateWidth();
             });
             resizeObserver.observe(targetElement);
         }
 
-        // Also watch for any parent container changes
         if (chatForm && chatForm.parentElement) {
-            const parentObserver = new ResizeObserver(() => {
-                updateWidth();
+            parentObserver = new ResizeObserver(entries => {
+                const width = entries[0]?.contentRect.width;
+                if (width !== undefined) {
+                    if (Math.abs(width - lastParentObservedWidth) < 0.5) return;
+                    lastParentObservedWidth = width;
+                }
+                scheduleUpdateWidth();
             });
             parentObserver.observe(chatForm.parentElement);
-
-            return () => {
-                // Clear all tracked timeouts
-                timeoutIds.forEach(id => clearTimeout(id));
-                if (resizeTimeout) clearTimeout(resizeTimeout);
-                window.removeEventListener("resize", handleResize);
-                if (resizeObserver) {
-                    resizeObserver.disconnect();
-                }
-                parentObserver.disconnect();
-            };
         }
 
         return () => {
-            // Clear all tracked timeouts
+            if (rafId !== null) {
+                cancelAnimationFrame(rafId);
+                rafId = null;
+            }
             timeoutIds.forEach(id => clearTimeout(id));
             if (resizeTimeout) clearTimeout(resizeTimeout);
             window.removeEventListener("resize", handleResize);
-            if (resizeObserver) {
-                resizeObserver.disconnect();
-            }
+            resizeObserver?.disconnect();
+            parentObserver?.disconnect();
         };
     }, []);
 

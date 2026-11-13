@@ -896,10 +896,12 @@ const syncLiveMicConnections = (config: StreamEnhancerConfig) => {
 };
 
 export const syncCurrentLiveMicConnections = () => {
+    if (!isPluginEnabled("StreamEnhancer")) return false;
     return syncLiveMicConnections(normalizeConfig(streamEnhancerSettings.store.config));
 };
 
 const refreshLiveMicrophoneInput = () => {
+    if (!isPluginEnabled("StreamEnhancer")) return;
     const inputDeviceId = mediaEngineStore?.getInputDeviceId?.();
     const mediaEngine = mediaEngineStore?.getMediaEngine?.();
     if (!inputDeviceId || !mediaEngine?.setAudioInputDevice) return;
@@ -916,6 +918,7 @@ const refreshLiveMicrophoneInput = () => {
 };
 
 export const scheduleLiveMicrophoneRefresh = () => {
+    if (!isPluginEnabled("StreamEnhancer")) return;
     if (pendingLiveMicrophoneRefresh != null) clearTimeout(pendingLiveMicrophoneRefresh);
     pendingLiveMicrophoneRefresh = setTimeout(() => {
         pendingLiveMicrophoneRefresh = null;
@@ -924,7 +927,7 @@ export const scheduleLiveMicrophoneRefresh = () => {
 };
 
 export const syncCurrentGoLiveSource = (config: StreamEnhancerConfig) => {
-    if (!shouldOverrideStreamResolution()) return;
+    if (!isPluginEnabled("StreamEnhancer") || !shouldOverrideStreamResolution()) return;
     void refreshAvailableVideoCodecs();
     const currentSource = goLiveSourceStore.getGoLiveSource?.();
     const qualityOptions = {
@@ -960,9 +963,11 @@ export const syncCurrentGoLiveSource = (config: StreamEnhancerConfig) => {
 };
 
 export const applyMicPresetAndSync = (config: StreamEnhancerConfig, preset: MicQualityPreset) => {
-    installMicrophoneInterceptor();
     const next = applyMicPreset(config, preset);
     streamEnhancerSettings.store.config = next;
+    if (!isPluginEnabled("StreamEnhancer")) return next;
+
+    installMicrophoneInterceptor();
     const syncedEffects = syncLiveMicrophoneEffects();
     const syncedConnections = syncLiveMicConnections(next);
 
@@ -975,9 +980,11 @@ export const applyMicPresetAndSync = (config: StreamEnhancerConfig, preset: MicQ
 };
 
 export const applyShittyMicEffectPresetAndSync = (config: StreamEnhancerConfig, preset: ShittyMicEffectPreset) => {
-    installMicrophoneInterceptor();
     const next = applyShittyMicEffectPreset(config, preset);
     streamEnhancerSettings.store.config = next;
+    if (!isPluginEnabled("StreamEnhancer")) return next;
+
+    installMicrophoneInterceptor();
     const syncedEffects = syncLiveMicrophoneEffects();
     const syncedConnections = syncLiveMicConnections(next);
     scheduleLiveMicrophoneRefresh();
@@ -1118,16 +1125,13 @@ export function StreamEnhancerControlPanel() {
     const set = <K extends keyof StreamEnhancerConfig>(key: K, next: StreamEnhancerConfig[K]) => {
         const updated = normalizeConfig({ ...normalized, [key]: next });
         streamEnhancerSettings.store.config = updated;
+        if (!isPluginEnabled("StreamEnhancer")) return;
         syncCustomPreviewForKey(key);
 
         if (key === "streamCodec") {
             syncCurrentGoLiveSource(updated);
         }
     };
-
-    useEffect(() => {
-        installMicrophoneInterceptor();
-    }, []);
 
     useEffect(() => {
         void refreshAvailableVideoCodecs().then(() => {
@@ -1913,6 +1917,11 @@ export const stopCustomPreviewLoader = () => {
         clearTimeout(customPreviewRetryTimer);
         customPreviewRetryTimer = null;
     }
+    if (pendingLiveMicrophoneRefresh != null) {
+        clearTimeout(pendingLiveMicrophoneRefresh);
+        pendingLiveMicrophoneRefresh = null;
+    }
+    customPreviewUploadTrigger = null;
     customPreviewCache.loading = false;
 };
 

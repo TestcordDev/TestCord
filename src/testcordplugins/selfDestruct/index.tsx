@@ -77,7 +77,9 @@ function scheduleDelete(channelId: string, messageId: string, delaySec: number) 
 
     const timerId = setTimeout(() => {
         try {
-            MessageActions?.deleteMessage(channelId, messageId);
+            Promise.resolve(MessageActions?.deleteMessage?.(channelId, messageId)).catch(e => {
+                console.error("[SelfDestruct] Delete failed:", e);
+            });
         } catch (e) {
             console.error("[SelfDestruct] Delete failed:", e);
         }
@@ -197,22 +199,28 @@ function SelfDestructIcon({ active, width = 20, height = 20 }: { active?: boolea
     );
 }
 
-const SelfDestructButton: ChatBarButtonFactory = ({ isMainChat }) => {
-    const [active, setActive] = React.useState(settings.store.active);
+function formatDelayTooltip(active: boolean, delaySec: number): string {
+    const delayStr = delaySec >= 60 ? `${Math.floor(delaySec / 60)}m${delaySec % 60 ? (delaySec % 60) + "s" : ""}` : `${delaySec}s`;
+    return active
+        ? `SelfDestruct: ON (${delayStr}) — click to disable`
+        : "SelfDestruct: OFF — click to enable";
+}
 
-    if (!isMainChat || settings.store.location !== "chatbar") return null;
+function SelfDestructReactiveIcon() {
+    const { active } = settings.use(["active"]);
+    return <SelfDestructIcon active={active} />;
+}
+
+const SelfDestructButton: ChatBarButtonFactory = ({ isMainChat }) => {
+    const { active, delay, location } = settings.use(["active", "delay", "location"]);
+
+    if (!isMainChat || location !== "chatbar") return null;
 
     function toggle() {
         settings.store.active = !settings.store.active;
-        setActive(settings.store.active);
     }
 
-    const delaySec = settings.store.delay ?? 30;
-    const delayStr = delaySec >= 60 ? `${Math.floor(delaySec / 60)}m${delaySec % 60 ? (delaySec % 60) + "s" : ""}` : `${delaySec}s`;
-
-    const tooltip = active
-        ? `SelfDestruct: ON (${delayStr}) — click to disable`
-        : "SelfDestruct: OFF — click to enable";
+    const tooltip = formatDelayTooltip(active, delay ?? 30);
 
     return (
         <ChatBarButton tooltip={tooltip} onClick={toggle}>
@@ -220,6 +228,28 @@ const SelfDestructButton: ChatBarButtonFactory = ({ isMainChat }) => {
         </ChatBarButton>
     );
 };
+
+function SelfDestructHeaderBarButton() {
+    const { active, delay } = settings.use(["active", "delay"]);
+    return (
+        <HeaderBarButton
+            icon={() => <SelfDestructIcon active={active} />}
+            tooltip={formatDelayTooltip(active, delay ?? 30)}
+            onClick={() => { settings.store.active = !settings.store.active; }}
+        />
+    );
+}
+
+function SelfDestructChannelToolbarButton() {
+    const { active, delay } = settings.use(["active", "delay"]);
+    return (
+        <ChannelToolbarButton
+            icon={() => <SelfDestructIcon active={active} />}
+            tooltip={formatDelayTooltip(active, delay ?? 30)}
+            onClick={() => { settings.store.active = !settings.store.active; }}
+        />
+    );
+}
 
 export default definePlugin({
     id: "SelfDestruct",
@@ -231,7 +261,7 @@ export default definePlugin({
     settings,
 
     chatBarButton: {
-        icon: () => <SelfDestructIcon active={settings.store.active} />,
+        icon: SelfDestructReactiveIcon,
         render: SelfDestructButton,
     },
 
@@ -258,21 +288,9 @@ export default definePlugin({
     start() {
         const { location } = settings.store;
         if (location === "headerbar") {
-            addHeaderBarButton("SelfDestruct", () => (
-                <HeaderBarButton
-                    icon={() => <SelfDestructIcon active={settings.store.active} />}
-                    tooltip="SelfDestruct"
-                    onClick={() => { settings.store.active = !settings.store.active; }}
-                />
-            ), 5);
+            addHeaderBarButton("SelfDestruct", SelfDestructHeaderBarButton, 5);
         } else if (location === "channeltoolbar") {
-            addChannelToolbarButton("SelfDestruct", () => (
-                <ChannelToolbarButton
-                    icon={() => <SelfDestructIcon active={settings.store.active} />}
-                    tooltip="SelfDestruct"
-                    onClick={() => { settings.store.active = !settings.store.active; }}
-                />
-            ), 5);
+            addChannelToolbarButton("SelfDestruct", SelfDestructChannelToolbarButton, 5);
         }
     },
 

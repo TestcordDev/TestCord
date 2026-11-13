@@ -797,6 +797,9 @@ export const settings = definePluginSettings({
         description: "Inject fake identities into Discord's native account switcher and let them be activated from there.",
         default: false,
         restartNeeded: true,
+        onChange() {
+            notify();
+        },
     },
     savedUsers: {
         type: OptionType.STRING,

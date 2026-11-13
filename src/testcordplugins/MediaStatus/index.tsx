@@ -10,7 +10,7 @@ import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { ApplicationAssetUtils, FluxDispatcher, Forms } from "@webpack/common";
+import { ApplicationAssetUtils, FluxDispatcher, Forms, UserStore } from "@webpack/common";
 
 const DISCORD_APP_ID = "1333493119525720082";
 const logger = new Logger("MediaStatus");
@@ -153,7 +153,7 @@ async function fetchJellyfinData(signal?: AbortSignal): Promise<MediaData | null
             progress: item.RunTimeTicks ? Math.round((playState.PositionTicks / item.RunTimeTicks) * 100) : undefined,
             isPaused: playState.IsPaused,
             imageUrl: item.ImageTags?.Primary ?
-                `${settings.store.serverUrl}/Items/${item.Id}/Images/Primary?api_key=${settings.store.apiKey}` :
+                `${settings.store.serverUrl}/Items/${item.Id}/Images/Primary` :
                 undefined,
             duration: item.RunTimeTicks ? toMs(item.RunTimeTicks) : undefined,
             position: playState.PositionTicks ? toMs(playState.PositionTicks) : undefined,
@@ -220,8 +220,8 @@ async function fetchPlexData(signal?: AbortSignal): Promise<MediaData | null> {
             type: getMediaType(session.type),
             progress: session.duration ? Math.round((session.viewOffset / session.duration) * 100) : undefined,
             isPaused: session.Player.state !== "playing",
-            imageUrl: session.thumb ?
-                `${settings.store.serverUrl}${session.thumb}?X-Plex-Token=${settings.store.apiKey}` :
+            imageUrl: typeof session.thumb === "string" && /^https?:\/\//i.test(session.thumb) ?
+                session.thumb :
                 undefined,
             duration: session.duration,
             position: session.viewOffset,
@@ -257,6 +257,66 @@ async function fetchPlexData(signal?: AbortSignal): Promise<MediaData | null> {
         if (signal?.aborted) return null;
         logger.error("Failed to fetch Plex data:", e);
         return null;
+    }
+}
+
+const SENSITIVE_QUERY_KEYS = new Set([
+    "api_key",
+    "apikey",
+    "x-plex-token",
+    "x-emby-token",
+    "token",
+    "access_token",
+    "auth"
+]);
+
+function isPrivateMediaHost(hostname: string): boolean {
+    const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+        h === "localhost" ||
+        h === "::1" ||
+        h === "0.0.0.0" ||
+        h.endsWith(".local") ||
+        h.endsWith(".lan") ||
+        h.endsWith(".internal") ||
+        !h.includes(".")
+    ) {
+        return true;
+    }
+    const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+        const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+        if (
+            a === 10 ||
+            a === 127 ||
+            a === 0 ||
+            (a === 169 && b === 254) ||
+            (a === 192 && b === 168) ||
+            (a === 172 && b >= 16 && b <= 31) ||
+            (a === 100 && b >= 64 && b <= 127)
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function sanitizeAssetUrl(rawUrl?: string): string | undefined {
+    if (!rawUrl) return undefined;
+    try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
+        if (isPrivateMediaHost(parsed.hostname)) return undefined;
+        parsed.username = "";
+        parsed.password = "";
+        for (const key of [...parsed.searchParams.keys()]) {
+            if (SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) {
+                parsed.searchParams.delete(key);
+            }
+        }
+        return parsed.toString();
+    } catch {
+        return undefined;
     }
 }
 
@@ -361,7 +421,8 @@ export default definePlugin({
             }
 
             if (settings.store.hideWhenOtherActivity) {
-                const activities = PresenceStore.getActivities();
+                const userId = UserStore.getCurrentUser()?.id;
+                const activities = userId ? (PresenceStore.getActivities(userId) ?? []) : [];
                 if (activities.some(a => a.application_id !== DISCORD_APP_ID)) {
                     this.clearPresence();
                     return;
@@ -402,11 +463,14 @@ export default definePlugin({
                 end: Date.now() + (mediaData.duration - (mediaData.position || 0))
             } : undefined;
 
-            const assets = mediaData.imageUrl ? {
-                large_image: await getApplicationAsset(mediaData.imageUrl),
+            const safeLargeUrl = sanitizeAssetUrl(mediaData.imageUrl);
+            const safeSmallUrl = sanitizeAssetUrl(`${settings.store.serverUrl}/web/favicon.png`);
+            const largeImage = safeLargeUrl ? await getApplicationAsset(safeLargeUrl) : undefined;
+            const smallImage = safeSmallUrl ? await getApplicationAsset(safeSmallUrl) : undefined;
+            const assets = largeImage ? {
+                large_image: largeImage,
                 large_text: mediaData.title,
-                small_image: await getApplicationAsset(`${settings.store.serverUrl}/web/favicon.png`),
-                small_text: getServerName()
+                ...(smallImage ? { small_image: smallImage, small_text: getServerName() } : {})
             } : undefined;
 
             if (!this.running || generation !== this.generation) return;

@@ -54,11 +54,14 @@ export default function DashboardTab({ onCreate, onTrack }: DashboardTabProps) {
     const [query, setQuery] = useState("");
     const [busy, setBusy] = useState(false);
 
-    const memberCount = new Set(groups.flatMap(group => group.members)).size;
+    const memberCount = new Set(groups.flatMap(group => [...group.targets, ...group.members])).size;
     const visible = groups.filter(group => {
         const needle = query.trim().toLowerCase();
         if (!needle) return true;
-        return (group.label ?? "").toLowerCase().includes(needle) || group.id.includes(needle) || group.members.some(id => id.includes(needle));
+        return (group.label ?? "").toLowerCase().includes(needle)
+            || group.id.includes(needle)
+            || group.targets.some(id => id.includes(needle))
+            || group.members.some(id => id.includes(needle));
     });
 
     async function syncAll() {

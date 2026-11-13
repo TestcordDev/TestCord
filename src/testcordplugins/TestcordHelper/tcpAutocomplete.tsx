@@ -130,7 +130,7 @@ function getFilterIndex(): PluginFilterEntry[] {
                 lower,
                 normalized: lower.replace(/\s+/g, ""),
                 acronym: (plugin.name.match(/[A-Z]/g)?.join("") || "").toLowerCase(),
-                searchTerms: plugin.searchTerms,
+                searchTerms: plugin.searchTerms?.map(t => t.toLowerCase()),
                 description: (plugin.description || "").toLowerCase(),
                 folder: PluginMeta[plugin.name]?.folderName || ""
             });
@@ -142,9 +142,17 @@ function getFilterIndex(): PluginFilterEntry[] {
 function getPluginRowClass(): any {
     if (CachedPluginRow) return CachedPluginRow;
 
-    const BaseRow: any = Autocomplete?.Generic ? Object.getPrototypeOf(Autocomplete.Generic) : React.Component;
+    const generic = Autocomplete?.Generic;
+    const proto = typeof generic === "function" ? Object.getPrototypeOf(generic) : null;
+    const BaseRow: any = typeof proto === "function" && proto.prototype?.isReactComponent
+        ? proto
+        : React.Component;
 
     class PluginRow extends BaseRow {
+        render() {
+            return typeof super.render === "function" ? super.render() : this.renderContent();
+        }
+
         renderContent() {
             const { plugin, provider, iconUrl } = this.props;
 
@@ -181,8 +189,8 @@ function getPluginRowClass(): any {
         }
     }
 
-    CachedPluginRow = PluginRow;
-    return CachedPluginRow;
+    if (generic) CachedPluginRow = PluginRow;
+    return PluginRow;
 }
 
 let origFindMatching: ((...args: any[]) => any) | null = null;
@@ -230,7 +238,7 @@ function filterPlugins(query: string, targetCategory?: "Testcord" | "Vencord" | 
             scored.push({ plugin, score: 60 });
         } else if (acronym.includes(q)) {
             scored.push({ plugin, score: 50 });
-        } else if (searchTerms?.some(t => t.toLowerCase().includes(q))) {
+        } else if (searchTerms?.some(t => t.includes(q))) {
             scored.push({ plugin, score: 40 });
         } else if (description.includes(q)) {
             scored.push({ plugin, score: 30 });
@@ -247,6 +255,7 @@ type Category = "Testcord" | "Vencord" | "Equicord" | "All" | "Modified";
 
 const SENTINEL_RE = /^(tcp|testcordplugin|vcp|vencordplugin|eqp|equicordplugin|plg|plugins?|tcm|testcordmodified):/i;
 const TRAILING_SENTINEL_RE = /(?:^|\s)(tcp|testcordplugin|vcp|vencordplugin|eqp|equicordplugin|plg|plugins?|tcm|testcordmodified):(\S*)$/i;
+const HAS_SENTINEL_RE = /(?:^|\s)(?:tcp|testcordplugin|vcp|vencordplugin|eqp|equicordplugin|plg|plugins?|tcm|testcordmodified):/i;
 
 interface SentinelQuery {
     keyword: string;
@@ -277,9 +286,67 @@ function getCategory(keyword: string): { category: Category; title: string; type
     }
 }
 
+function flattenInlineNode(node: any): string {
+    if (typeof node?.text === "string") return node.text;
+    if (Array.isArray(node?.children)) return "\uFFFC";
+    return "";
+}
+
+function sliceSlateBeforePoint(blocks: any[], path: number[], offset: number): string | null {
+    if (!Array.isArray(blocks) || path.length === 0) return null;
+    const blockIdx = path[0];
+    if (blockIdx < 0 || blockIdx >= blocks.length) return null;
+
+    let out = "";
+    for (let b = 0; b < blockIdx; b++) {
+        const children = blocks[b]?.children;
+        if (Array.isArray(children)) {
+            for (const child of children) out += flattenInlineNode(child);
+        }
+        out += "\n";
+    }
+
+    let nodes: any = blocks[blockIdx]?.children;
+    for (let d = 1; d < path.length; d++) {
+        if (!Array.isArray(nodes)) return null;
+        const idx = path[d];
+        if (idx < 0 || idx >= nodes.length) return null;
+        for (let i = 0; i < idx; i++) out += flattenInlineNode(nodes[i]);
+        const target = nodes[idx];
+        if (d === path.length - 1) {
+            return typeof target?.text === "string" ? out + target.text.slice(0, offset) : null;
+        }
+        nodes = target?.children;
+    }
+
+    return typeof blocks[blockIdx]?.text === "string"
+        ? out + blocks[blockIdx].text.slice(0, offset)
+        : null;
+}
+
+function getTextBeforeCursor(args: any, textValue: string): string {
+    const editor = args?.editor ?? getChatInputEditor();
+    const selection = args?.selection ?? editor?.selection;
+    const focus = selection?.focus ?? selection?.anchor;
+    const blocks = Array.isArray(editor?.children)
+        ? editor.children
+        : Array.isArray(args?.richValue) ? args.richValue : null;
+
+    if (blocks && Array.isArray(focus?.path) && typeof focus.offset === "number") {
+        const sliced = sliceSlateBeforePoint(blocks, focus.path, focus.offset);
+        if (sliced !== null) return sliced;
+    }
+
+    if (typeof focus?.offset === "number" && focus.offset >= 0 && focus.offset <= textValue.length) {
+        return textValue.slice(0, focus.offset);
+    }
+
+    return textValue;
+}
+
 // Plugin names can contain spaces ("Fake Accounts"), but Discord's currentWord
 // stops at whitespace, so a second word would otherwise drop the panel entirely.
-// Rebuild the reference from the full input text instead.
+// Rebuild the reference from the text preceding the actual Slate cursor offset.
 function parseSentinelQuery(args: any): SentinelQuery | null {
     const currentWord: string = args?.currentWord ?? "";
     const textValue: string = typeof args?.textValue === "string" ? args.textValue : "";
@@ -294,9 +361,12 @@ function parseSentinelQuery(args: any): SentinelQuery | null {
         };
     }
 
-    if (!currentWord || !textValue.endsWith(currentWord)) return null;
+    if (!currentWord || !HAS_SENTINEL_RE.test(textValue)) return null;
 
-    const head = textValue.slice(0, textValue.length - currentWord.length).trimEnd();
+    const beforeCursor = getTextBeforeCursor(args, textValue);
+    if (!beforeCursor.endsWith(currentWord)) return null;
+
+    const head = beforeCursor.slice(0, beforeCursor.length - currentWord.length).trimEnd();
     const trailing = head.match(TRAILING_SENTINEL_RE);
     if (!trailing?.[2]) return null;
 
@@ -306,7 +376,7 @@ function parseSentinelQuery(args: any): SentinelQuery | null {
         keyword: trailing[1],
         query: `${firstWord} ${currentWord}`,
         wordCount: 2,
-        distance: textValue.length - (head.length - trailing[1].length - 1 - firstWord.length)
+        distance: beforeCursor.length - (head.length - trailing[1].length - 1 - firstWord.length)
     };
 }
 

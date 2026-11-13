@@ -13,6 +13,9 @@ import type { NightyGiftDetection } from "./types";
 
 const GIFT_LOG_REGEX = /\[GIFT DETECTED\] Account: (.{1,100}?) \| Code: ([a-zA-Z0-9]{16,24}) \| Server: (.{1,500}?) \| Channel: (.{1,200}?) \| Author: (.{1,100}?)\s*$/;
 const MAX_READ_BYTES = 1024 * 1024;
+const MAX_QUEUE_ENTRIES = 2000;
+const MAX_SEEN_CODES = 2000;
+const MAX_PENDING_TEXT_CHARS = 4096;
 
 let watcher: FSWatcher | undefined;
 let logPath = "";
@@ -27,10 +30,19 @@ const waiters: Array<(detection: NightyGiftDetection | null) => void> = [];
 function enqueueGift(detection: NightyGiftDetection) {
     if (seenCodes.has(detection.code)) return;
     seenCodes.add(detection.code);
+    while (seenCodes.size > MAX_SEEN_CODES) {
+        const oldest = seenCodes.values().next().value;
+        if (oldest === undefined) break;
+        seenCodes.delete(oldest);
+    }
 
     const waiter = waiters.shift();
-    if (waiter) waiter(detection);
-    else giftQueue.push(detection);
+    if (waiter) {
+        waiter(detection);
+    } else {
+        if (giftQueue.length >= MAX_QUEUE_ENTRIES) giftQueue.shift();
+        giftQueue.push(detection);
+    }
 }
 
 async function readNewLogEntries() {
@@ -61,6 +73,9 @@ async function readNewLogEntries() {
 
             const lines = pendingText.split(/\r?\n/);
             pendingText = lines.pop() ?? "";
+            if (pendingText.length > MAX_PENDING_TEXT_CHARS) {
+                pendingText = pendingText.slice(-MAX_PENDING_TEXT_CHARS);
+            }
             for (const line of lines) {
                 const match = line.match(GIFT_LOG_REGEX);
                 if (!match) continue;

@@ -35,18 +35,23 @@ function getTimestamp(timestamp: any, id?: string): Date {
 }
 
 export const mapTimestamp = (m: any) => {
-    if (m.timestamp) m.timestamp = getTimestamp(m.timestamp, m.id);
-    if (m.editedTimestamp) m.editedTimestamp = getTimestamp(m.editedTimestamp, m.id);
+    if (!m || typeof m !== "object") return m;
+    const next = { ...m };
+    if (next.timestamp) next.timestamp = getTimestamp(next.timestamp, next.id);
+    if (next.editedTimestamp) next.editedTimestamp = getTimestamp(next.editedTimestamp, next.id);
     // Edit history entries carry embeds plus the id/channel_id of the message they
     // belong to, so their embeds sanitize exactly like the current ones do.
-    if (m.embeds && m.channel_id) {
-        m.embeds = sanitizeAll(m.embeds, m.channel_id, m.id);
+    if (next.embeds && next.channel_id) {
+        next.embeds = sanitizeAll(next.embeds, next.channel_id, next.id);
     }
-    return m;
+    return next;
 };
 
 function sanitizeAll(embeds: any[], channelId: string, messageId: string) {
-    return withValidEmbedTimestamps(embeds).map((e: any) => sanitizeEmbed(channelId, messageId, e));
+    if (!Array.isArray(embeds)) return [];
+    return withValidEmbedTimestamps(embeds).map((e: any) =>
+        sanitizeEmbed(channelId, messageId, e && typeof e === "object" ? { ...e } : e)
+    );
 }
 
 const messageClassCache = new Map<string, any>();
@@ -66,7 +71,8 @@ export function messageJsonToMessageClass(log: { message: LoggedMessage; }) {
     const cached = messageClassCache.get(id);
     if (cached) return cached;
 
-    const message: any = new MessageClass(log.message);
+    const source: LoggedMessage = { ...log.message };
+    const message: any = new MessageClass(source);
     message.timestamp = getTimestamp(message.timestamp, message.id);
 
     const editHistory = message.editHistory?.map(mapTimestamp);
@@ -79,16 +85,25 @@ export function messageJsonToMessageClass(log: { message: LoggedMessage; }) {
     if (message.firstEditTimestamp)
         message.firstEditTimestamp = getTimestamp(message.firstEditTimestamp, message.id);
 
-    message.author = UserStore.getUser(message.author.id) ?? new AuthorClass(message.author);
-    message.author.nick = message.author.globalName ?? message.author.username;
+    const existingUser = message.author?.id ? UserStore.getUser(message.author.id) : null;
+    message.author = existingUser ?? new AuthorClass({ ...message.author });
+    if (!existingUser && message.author) {
+        message.author.nick = message.author.globalName ?? message.author.username;
+    }
 
     message.embeds = sanitizeAll(message.embeds, message.channel_id, message.id);
 
-    if (message.poll)
-        message.poll.expiry = moment(message.poll.expiry);
+    if (message.poll) {
+        message.poll = { ...message.poll, expiry: moment(message.poll.expiry) };
+    }
 
-    if (message.messageSnapshots)
-        message.messageSnapshots.map((m: any) => mapTimestamp(m.message));
+    if (Array.isArray(message.messageSnapshots)) {
+        message.messageSnapshots = message.messageSnapshots.map((snap: any) =>
+            snap && typeof snap === "object" && snap.message
+                ? { ...snap, message: mapTimestamp(snap.message) }
+                : snap
+        );
+    }
 
     if (messageClassCache.size >= CACHED_MESSAGES_MAX) {
         const first = messageClassCache.keys().next().value;

@@ -223,12 +223,25 @@ function describeMode(mode: Mode, missingPlugins: string[]) {
     if (mode.status) parts.push(`status: ${mode.status}`);
     if (mode.customStatus?.text) parts.push("a custom status");
     if (mode.themes?.length) parts.push(`${mode.themes.length} theme(s)`);
-    if (mode.plugins) parts.push(`${Object.keys(mode.plugins).length} plugin toggle(s)`);
+    const pluginEntries = mode.plugins ? Object.entries(mode.plugins) : [];
+    if (pluginEntries.length) parts.push(`${pluginEntries.length} plugin toggle(s)`);
+    const enabledPlugins = pluginEntries.filter(([, want]) => want).map(([name]) => name);
+    const disabledPlugins = pluginEntries.filter(([, want]) => !want).map(([name]) => name);
     return (
         <div style={{ textAlign: "left" }}>
             <Text variant="text-md/normal">
                 "{mode.emoji ? mode.emoji + " " : ""}{mode.name}" changes: {parts.length ? parts.join(", ") : "nothing yet"}.
             </Text>
+            {enabledPlugins.length > 0 && (
+                <Text variant="text-sm/normal" style={{ marginTop: 8 }}>
+                    Enables plugins: {enabledPlugins.join(", ")}
+                </Text>
+            )}
+            {disabledPlugins.length > 0 && (
+                <Text variant="text-sm/normal" style={{ marginTop: 4 }}>
+                    Disables plugins: {disabledPlugins.join(", ")}
+                </Text>
+            )}
             {missingPlugins.length > 0 && (
                 <Text variant="text-sm/normal" style={{ opacity: 0.8, marginTop: 8 }}>
                     {missingPlugins.length} plugin(s) in this mode aren't available here and will be skipped: {missingPlugins.join(", ")}

@@ -63,7 +63,7 @@ interface PendingImageAsset {
 
 interface PendingProfileActionPayload {
     pendingAvatar?: PendingImageAsset;
-    pendingBanner?: string;
+    pendingBanner?: PendingImageAsset;
 }
 
 function setPendingProfileChanges(payload: PendingProfileActionPayload, guildId?: string) {
@@ -83,9 +83,10 @@ function getPendingImageAsset(image: string, description: string): PendingImageA
 }
 
 function applyImageData(image: string, target: SearchKind, filename: string, guildId?: string) {
+    const asset = getPendingImageAsset(image, `pinterest-${filename || "image"}`);
     const payload: PendingProfileActionPayload = target === "BANNER"
-        ? { pendingBanner: image }
-        : { pendingAvatar: getPendingImageAsset(image, `pinterest-${filename || "image"}`) };
+        ? { pendingBanner: asset }
+        : { pendingAvatar: asset };
 
     setPendingProfileChanges(payload, guildId);
 }

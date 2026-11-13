@@ -44,6 +44,7 @@ const settings = definePluginSettings({
 });
 
 let originalRing: ((...args: any[]) => any) | null = null;
+let wrappedRing: ((...args: any[]) => any) | null = null;
 
 const toggle = () => {
     settings.store.isEnabled = !settings.store.isEnabled;
@@ -99,6 +100,7 @@ const SilentCallButton: ChatBarButtonFactory = ({ isMainChat, channel }) => {
 };
 
 const patchCtxMenu: NavContextMenuPatchCallback = (children, { channel }) => {
+    const { isEnabled } = settings.use(["isEnabled"]);
     if (!channel || (channel.type !== CHANNEL_TYPE_DM && channel.type !== CHANNEL_TYPE_GROUP_DM)) return;
 
     children.push(
@@ -106,7 +108,7 @@ const patchCtxMenu: NavContextMenuPatchCallback = (children, { channel }) => {
             <Menu.MenuCheckboxItem
                 id="vc-silent-call"
                 label="Silent Call (No Ringing)"
-                checked={settings.store.isEnabled}
+                checked={isEnabled}
                 action={toggle}
             />
         </Menu.MenuGroup>
@@ -122,7 +124,7 @@ export default definePlugin({
         { name: "k1ng_op", id: 641266820187160576n },
     ],
     settings,
-    dependencies: ["ChatInputButtonAPI"],
+    dependencies: ["ChatInputButtonAPI", "ContextMenuAPI"],
 
     contextMenus: {
         "user-context": patchCtxMenu,
@@ -146,14 +148,14 @@ export default definePlugin({
         if (!originalRing) {
             let ring: unknown;
             try {
-                ring = CallActions.ring;
+                ring = CallActions?.ring;
             } catch (e) {
                 logger.error("Could not find CallActions module:", e);
             }
 
             if (typeof ring === "function") {
-                originalRing = ring as (...args: any[]) => any;
-                CallActions.ring = function (this: unknown, channelId: string, ...rest: any[]) {
+                const orig = ring as (...args: any[]) => any;
+                const wrapper = function (this: unknown, channelId: string, ...rest: any[]) {
                     let channel: any;
                     try {
                         channel = ChannelStore.getChannel(channelId);
@@ -166,8 +168,7 @@ export default definePlugin({
 
                     const shouldBlock = settings.store.isEnabled && (
                         (isGDM && settings.store.silenceGroupCalls) ||
-                        (isDM && settings.store.silenceDMCalls) ||
-                        (!isDM && !isGDM && false)
+                        (isDM && settings.store.silenceDMCalls)
                     );
 
                     if (shouldBlock) {
@@ -175,8 +176,18 @@ export default definePlugin({
                         return;
                     }
 
-                    return originalRing!.call(this, channelId, ...rest);
+                    return orig.call(this, channelId, ...rest);
                 };
+
+                try {
+                    CallActions.ring = wrapper;
+                    originalRing = orig;
+                    wrappedRing = wrapper;
+                } catch (e) {
+                    logger.error("Failed to wrap CallActions.ring:", e);
+                    originalRing = null;
+                    wrappedRing = null;
+                }
             }
         }
 
@@ -185,13 +196,16 @@ export default definePlugin({
 
     stop() {
         removeChatBarButton("SilentCall");
-        if (originalRing && CallActions) {
+        if (originalRing && wrappedRing) {
             try {
-                CallActions.ring = originalRing;
+                if (CallActions?.ring === wrappedRing) {
+                    CallActions.ring = originalRing;
+                }
             } catch (e) {
                 logger.error("Failed to restore original CallActions.ring:", e);
             } finally {
                 originalRing = null;
+                wrappedRing = null;
             }
         }
     },

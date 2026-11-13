@@ -24,12 +24,17 @@ import { resolveError, SettingProps, SettingsSection, useSettingState } from "./
 
 const MAX_SAFE_NUMBER = BigInt(Number.MAX_SAFE_INTEGER);
 
-export function NumberSetting({ setting, pluginSettings, definedSettings, id, onChange }: SettingProps<PluginSettingNumberDef | PluginSettingBigIntDef>) {
-    function serialize(value: any) {
-        if (setting.type === OptionType.BIGINT) return BigInt(value);
-        return Number(value);
+function safeBigInt(value: any): bigint | null {
+    try {
+        const trimmed = String(value).trim();
+        if (!trimmed || trimmed === "-") return null;
+        return BigInt(trimmed);
+    } catch {
+        return null;
     }
+}
 
+export function NumberSetting({ setting, pluginSettings, definedSettings, id, onChange }: SettingProps<PluginSettingNumberDef | PluginSettingBigIntDef>) {
     const [state, setState] = useSettingState<any>(`${pluginSettings[id] ?? setting.default ?? 0}`);
     const [error, setError] = useState<string | null>(null);
 
@@ -42,7 +47,26 @@ export function NumberSetting({ setting, pluginSettings, definedSettings, id, on
     }
 
     function handleChange(newValue: any) {
-        const serializedValue = serialize(newValue);
+        let serializedValue: number | bigint;
+        if (setting.type === OptionType.BIGINT) {
+            const parsed = safeBigInt(newValue);
+            if (parsed === null) {
+                setError("Invalid integer");
+                setState(newValue);
+                return;
+            }
+            serializedValue = parsed;
+        } else {
+            const trimmed = String(newValue).trim();
+            const parsed = Number(newValue);
+            if (!trimmed || trimmed === "-" || Number.isNaN(parsed)) {
+                setError("Invalid number");
+                setState(newValue);
+                return;
+            }
+            serializedValue = parsed;
+        }
+
         const isValid = getRangeError(serializedValue) ?? setting.isValid?.call(definedSettings, newValue) ?? true;
 
         setError(resolveError(isValid));
@@ -51,7 +75,8 @@ export function NumberSetting({ setting, pluginSettings, definedSettings, id, on
             onChange(serializedValue);
         }
 
-        if (setting.type === OptionType.NUMBER && BigInt(newValue) >= MAX_SAFE_NUMBER) {
+        const bigVal = setting.type === OptionType.NUMBER ? safeBigInt(newValue) : null;
+        if (setting.type === OptionType.NUMBER && ((bigVal !== null && bigVal >= MAX_SAFE_NUMBER) || (serializedValue as number) >= Number.MAX_SAFE_INTEGER)) {
             setState(`${Number.MAX_SAFE_INTEGER}`);
         } else {
             setState(newValue);

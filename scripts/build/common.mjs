@@ -1,5 +1,5 @@
 /*
- * Equicord, a modification for Discord's desktop app
+ * Vencord, a modification for Discord's desktop app
  * Copyright (c) 2022 Vendicated and contributors
  *
  * This program is free software: you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- */
+*/
 
 // @ts-check
 
@@ -133,11 +133,11 @@ export function stringifyValues(obj) {
 export async function buildOrWatchAll(buildConfigs) {
     if (watch) {
         await Promise.all(
-            buildConfigs.map((cfg) => context(cfg).then((ctx) => ctx.watch())),
+            buildConfigs.map(cfg => context(cfg).then(ctx => ctx.watch())),
         );
     } else {
-        await Promise.all(buildConfigs.map((cfg) => build(cfg))).catch(
-            (error) => {
+        await Promise.all(buildConfigs.map(cfg => build(cfg))).catch(
+            error => {
                 console.error(error.message);
                 process.exit(1); // exit immediately to skip the rest of the builds
             },
@@ -234,7 +234,7 @@ export const makeAllPackagesExternalPlugin = {
     name: "make-all-packages-external",
     setup(build) {
         const filter = /^[^./]|^\.[^./]|^\.\.[^/]/; // Must not start with "/" or "./" or "../"
-        build.onResolve({ filter }, (args) => ({
+        build.onResolve({ filter }, args => ({
             path: args.path,
             external: true,
         }));
@@ -242,13 +242,30 @@ export const makeAllPackagesExternalPlugin = {
 };
 
 /**
+ * @param {string | null} target
+ * @param {"web" | "discordDesktop" | "vesktop" | "equibop"} kind
+ */
+export function isPluginTargetExcluded(target, kind) {
+    if (!target || IS_REPORTER) return false;
+    return (
+        (target === "dev" && !IS_DEV) ||
+        (target === "web" && kind === "discordDesktop") ||
+        (target === "browser" && kind !== "web") ||
+        (target === "desktop" && kind === "web") ||
+        (target === "discordDesktop" && kind !== "discordDesktop") ||
+        (target === "vesktop" && kind !== "vesktop" && kind !== "equibop") ||
+        (target === "equibop" && kind !== "equibop" && kind !== "vesktop")
+    );
+}
+
+/**
  * @type {(kind: "web" | "discordDesktop" | "vesktop" | "equibop") => import("esbuild").Plugin}
  */
-export const globPlugins = (kind) => ({
+export const globPlugins = kind => ({
     name: "glob-plugins",
-    setup: (build) => {
+    setup: build => {
         const filter = /^~plugins$/;
-        build.onResolve({ filter }, (args) => {
+        build.onResolve({ filter }, args => {
             return {
                 namespace: "import-plugins",
                 path: args.path,
@@ -277,7 +294,8 @@ export const globPlugins = (kind) => ({
 
                 const fullDir = `./src/${dir}`;
                 if (!(await exists(fullDir))) continue;
-                const files = await readdir(fullDir, { withFileTypes: true });
+                const files = (await readdir(fullDir, { withFileTypes: true }))
+                    .sort((a, b) => a.name.localeCompare(b.name));
                 for (const file of files) {
                     const fileName = file.name;
                     if (!fileName) continue;
@@ -298,28 +316,12 @@ export const globPlugins = (kind) => ({
 
                     const target = getPluginTarget(fileName);
 
-                    if (target && !IS_REPORTER) {
-                        const excluded =
-                            (target === "dev" && !IS_DEV) ||
-                            (target === "web" && kind === "discordDesktop") ||
-                            (target === "browser" && kind !== "web") ||
-                            (target === "desktop" && kind === "web") ||
-                            (target === "discordDesktop" &&
-                                kind !== "discordDesktop") ||
-                            (target === "vesktop" &&
-                                kind !== "vesktop" &&
-                                kind !== "equibop") ||
-                            (target === "equibop" &&
-                                kind !== "equibop" &&
-                                kind !== "vesktop");
-
-                        if (excluded) {
-                            const name = await resolvePluginName(fullDir, file);
-                            excludedCode += `${JSON.stringify(
-                                name,
-                            )}:${JSON.stringify(target)},\n`;
-                            continue;
-                        }
+                    if (isPluginTargetExcluded(target, kind)) {
+                        const name = await resolvePluginName(fullDir, file);
+                        excludedCode += `${JSON.stringify(
+                            name,
+                        )}:${JSON.stringify(target)},\n`;
+                        continue;
                     }
 
                     const folderName = `src/${dir}/${fileName}`;
@@ -413,7 +415,7 @@ export const ExcludedPlugins = {${excludedCode}};
             return {
                 contents: code,
                 resolveDir: "./src",
-                watchDirs: pluginDirs.map((d) => resolve("src", d)),
+                watchDirs: pluginDirs.map(d => resolve("src", d)),
             };
         });
     },
@@ -424,9 +426,9 @@ export const ExcludedPlugins = {${excludedCode}};
  */
 export const gitHashPlugin = {
     name: "git-hash-plugin",
-    setup: (build) => {
+    setup: build => {
         const filter = /^~git-hash$/;
-        build.onResolve({ filter }, (args) => ({
+        build.onResolve({ filter }, args => ({
             namespace: "git-hash",
             path: args.path,
         }));
@@ -441,9 +443,9 @@ export const gitHashPlugin = {
  */
 export const gitBranchPlugin = {
     name: "git-branch-plugin",
-    setup: (build) => {
+    setup: build => {
         const filter = /^~git-branch$/;
-        build.onResolve({ filter }, (args) => ({
+        build.onResolve({ filter }, args => ({
             namespace: "git-branch",
             path: args.path,
         }));
@@ -458,9 +460,9 @@ export const gitBranchPlugin = {
  */
 export const gitRemotePlugin = {
     name: "git-remote-plugin",
-    setup: (build) => {
+    setup: build => {
         const filter = /^~git-remote$/;
-        build.onResolve({ filter }, (args) => ({
+        build.onResolve({ filter }, args => ({
             namespace: "git-remote",
             path: args.path,
         }));
@@ -494,9 +496,9 @@ export const gitRemotePlugin = {
  */
 export const fileUrlPlugin = {
     name: "file-uri-plugin",
-    setup: (build) => {
+    setup: build => {
         const filter = /^file:\/\/.+$/;
-        build.onResolve({ filter }, (args) => ({
+        build.onResolve({ filter }, args => ({
             namespace: "file-uri",
             path: args.path,
             pluginData: {
@@ -568,7 +570,7 @@ export const fileUrlPlugin = {
  */
 export const banImportPlugin = (filter, message) => ({
     name: "ban-imports",
-    setup: (build) => {
+    setup: build => {
         build.onResolve({ filter }, () => {
             return { errors: [{ text: message }] };
         });

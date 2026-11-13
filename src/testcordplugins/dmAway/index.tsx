@@ -8,7 +8,8 @@ import { addHeaderBarButton, HeaderBarButton, removeHeaderBarButton } from "@api
 import { definePluginSettings } from "@api/Settings";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { FluxDispatcher, React, RestAPI, Toasts, UserStore } from "@webpack/common";
+import { ChannelType } from "@vencord/discord-types/enums";
+import { ChannelStore, FluxDispatcher, React, RelationshipStore, RestAPI, Toasts, UserStore } from "@webpack/common";
 
 const log = new Logger("DMAway");
 
@@ -22,6 +23,7 @@ const settings = definePluginSettings({
         type: OptionType.NUMBER,
         description: "Minutes of inactivity before auto-reply triggers (0 = manual toggle only)",
         default: 0,
+        onChange: resetIdle,
     },
     cooldownMinutes: {
         type: OptionType.NUMBER,
@@ -31,15 +33,22 @@ const settings = definePluginSettings({
 });
 
 let afkEnabled = false;
+let autoAfk = false;
 const replied = new Map<string, number>();
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let _setEnabled: ((v: boolean) => void) | null = null;
+let lastActivityReset = 0;
 
 function resetIdle() {
-    if (idleTimer) clearTimeout(idleTimer);
-    if (settings.store.idleMinutes > 0) {
+    if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+    }
+    if (settings.store.idleMinutes > 0 && !afkEnabled) {
         idleTimer = setTimeout(() => {
+            idleTimer = null;
             afkEnabled = true;
+            autoAfk = true;
             _setEnabled?.(true);
             Toasts.show({
                 message: "Away — auto-replying to DMs",
@@ -50,14 +59,38 @@ function resetIdle() {
     }
 }
 
-async function onMessage({ message, channelId }: any) {
-    if (!afkEnabled || !message?.author?.id) return;
+function handleUserActivity() {
+    if (settings.store.idleMinutes <= 0) return;
+    const now = Date.now();
+    if (!autoAfk && now - lastActivityReset < 5000) return;
+    lastActivityReset = now;
+    if (autoAfk) {
+        afkEnabled = false;
+        autoAfk = false;
+        replied.clear();
+        _setEnabled?.(false);
+    }
+    resetIdle();
+}
+
+function onIdleEvent(event: { idle?: boolean; }) {
+    if (event?.idle === false) {
+        handleUserActivity();
+    }
+}
+
+async function onMessage({ message, channelId, optimistic }: any) {
+    if (optimistic || !afkEnabled || !message?.author?.id) return;
+    if (message.author.bot || message.author.system) return;
+    if (message.type != null && message.type !== 0 && message.type !== 19) return;
 
     const me = UserStore.getCurrentUser();
     if (!me || message.author.id === me.id) return;
+    if (RelationshipStore?.isBlocked?.(message.author.id)) return;
 
-    const isDM = !message.guild_id;
-    if (!isDM) return;
+    const targetChannelId = channelId ?? message.channel_id;
+    const channel = targetChannelId ? ChannelStore.getChannel(targetChannelId) : null;
+    if (!channel || channel.type !== ChannelType.DM) return;
 
     const now = Date.now();
     const lastReplied = replied.get(message.author.id);
@@ -67,7 +100,7 @@ async function onMessage({ message, channelId }: any) {
 
     try {
         await RestAPI.post({
-            url: `/channels/${channelId}/messages`,
+            url: `/channels/${channel.id}/messages`,
             body: { content: settings.store.message },
         });
     } catch (e) {
@@ -89,9 +122,15 @@ function AfkButton() {
 
     function toggle() {
         afkEnabled = !afkEnabled;
+        autoAfk = false;
         setEnabled(afkEnabled);
         replied.clear();
-        if (!afkEnabled && idleTimer) clearTimeout(idleTimer);
+        if (!afkEnabled) {
+            resetIdle();
+        } else if (idleTimer) {
+            clearTimeout(idleTimer);
+            idleTimer = null;
+        }
         Toasts.show({
             message: afkEnabled ? "Away — auto-replying to DMs" : "Away OFF",
             type: afkEnabled ? Toasts.Type.SUCCESS : Toasts.Type.MESSAGE,
@@ -120,14 +159,25 @@ export default definePlugin({
     start() {
         addHeaderBarButton("dmaway-btn", () => <AfkButton />, 8);
         FluxDispatcher.subscribe("MESSAGE_CREATE", onMessage);
+        FluxDispatcher.subscribe("IDLE", onIdleEvent);
+        window.addEventListener("keydown", handleUserActivity, { passive: true });
+        window.addEventListener("pointerdown", handleUserActivity, { passive: true });
         resetIdle();
     },
 
     stop() {
         removeHeaderBarButton("dmaway-btn");
         FluxDispatcher.unsubscribe("MESSAGE_CREATE", onMessage);
-        if (idleTimer) clearTimeout(idleTimer);
+        FluxDispatcher.unsubscribe("IDLE", onIdleEvent);
+        window.removeEventListener("keydown", handleUserActivity);
+        window.removeEventListener("pointerdown", handleUserActivity);
+        if (idleTimer) {
+            clearTimeout(idleTimer);
+            idleTimer = null;
+        }
         afkEnabled = false;
+        autoAfk = false;
+        lastActivityReset = 0;
         replied.clear();
         _setEnabled = null;
     },

@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
 import { EquicordDevs } from "@utils/constants";
@@ -17,10 +15,9 @@ import { SelectedChannelStore } from "@webpack/common";
 import { FloodPanelButton } from "./components/ChatBarButton";
 import { FloodModal } from "./components/FloodModal";
 import { FloodIcon } from "./components/Icons";
+import managedStyle from "./styles.css?managed";
 
 const ChannelStore = findStoreLazy("ChannelStore");
-
-const enabled = false;
 
 const settings = definePluginSettings({
     location: {
@@ -54,10 +51,14 @@ export default definePlugin({
     description: "Send a flood of messages rapidly in any channel. Load a custom .txt file or use the built-in phrases. Accessible from the chat bar.",
     authors: [EquicordDevs.nobody],
     tags: ["Utility"],
-    dependencies: ["HeaderBarAPI"],
+    dependencies: ["HeaderBarAPI", "ChatInputButtonAPI"],
     settings,
+    managedStyle,
 
-    chatBarButton: { render: FloodPanelButton } as any,
+    chatBarButton: {
+        icon: FloodIcon,
+        render: FloodPanelButton,
+    },
 
     start() {
         const { location } = settings.store;

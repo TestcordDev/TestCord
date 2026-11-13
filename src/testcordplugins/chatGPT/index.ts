@@ -134,6 +134,7 @@ async function callChatGPT(prompt: string): Promise<string> {
             Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify(requestBody),
+        signal: AbortSignal.timeout(60_000),
     });
 
     if (!response.ok) {
@@ -275,15 +276,7 @@ export default definePlugin({
         try {
             console.log("[ChatGPT] Initializing plugin...");
 
-            const hasValidKey = validateApiKey(settings.store.apiKey);
-
-            if (!hasValidKey) {
-                notify(
-                    "ChatGPT Plugin",
-                    "API key not configured. Configure your key in the plugin settings.",
-                    true
-                );
-            } else {
+            if (validateApiKey(settings.store.apiKey)) {
                 notify("ChatGPT Plugin", "Plugin enabled successfully!");
             }
 

@@ -25,7 +25,7 @@ html.vc-perfboost-hide-activities [class*="activityFeed"] {
 
 /* Rendering optimizations when performance mode is active */
 html.vc-perfboost-active [class*="messageListItem_"] {
-    contain: layout style;
+    contain: style;
 }
 
 html.vc-perfboost-active [class*="scroller_"],

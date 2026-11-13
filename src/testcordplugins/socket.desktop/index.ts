@@ -38,6 +38,8 @@ const settings = definePluginSettings({
     }
 });
 
+let active = false;
+
 function onSocketMessage(event: Event) {
     const content = (event as CustomEvent<string>).detail;
     const channel = getCurrentChannel();
@@ -56,17 +58,33 @@ export default definePlugin({
     authors: [TestcordDevs.x2b],
     settings,
     async start() {
+        active = true;
         window.addEventListener(MESSAGE_EVENT, onSocketMessage);
-        const password = await Native.startServer();
-        showNotification({
-            title: "Socket is listening",
-            body: password
-                ? `Session password: ${password}`
-                : "No password was set, so anyone who can reach the port can send messages."
-        });
+        try {
+            const password = await Native.startServer();
+            if (!active) {
+                void Native.stopServer();
+                return;
+            }
+            showNotification({
+                title: "Socket is listening",
+                body: password
+                    ? `Session password: ${password}`
+                    : "No password was set, so anyone who can reach the port can send messages."
+            });
+        } catch (error) {
+            window.removeEventListener(MESSAGE_EVENT, onSocketMessage);
+            if (!active) return;
+            const message = error instanceof Error ? error.message : String(error);
+            showNotification({
+                title: "Socket failed to start",
+                body: message || "Could not start the TCP socket listener."
+            });
+        }
     },
     stop() {
+        active = false;
         window.removeEventListener(MESSAGE_EVENT, onSocketMessage);
-        Native.stopServer();
+        void Native.stopServer();
     }
 });

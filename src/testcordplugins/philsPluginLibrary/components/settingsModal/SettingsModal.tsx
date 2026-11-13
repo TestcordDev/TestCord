@@ -16,9 +16,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import "./style.css";
-
 import { Flex } from "@components/Flex";
+import { classes } from "@utils/misc";
 import { ModalContent, ModalFooter } from "@utils/modal";
 import { Button, Modal } from "@webpack/common";
 import React, { JSX } from "react";
@@ -47,26 +46,34 @@ export const SettingsModal = (props: SettingsModalProps) => {
         </Button>;
 
     return (
-        <Modal transitionState={props.transitionState ?? 1} {...props} size={props.size ?? "md"} title={props.title}>
-            <ModalContent style={{ marginBottom: "1em", display: "flex", flexDirection: "column", gap: "1em" }}>
-                {props.children}
-            </ModalContent>
-            <ModalFooter>
-                <Flex style={{ width: "100%" }}>
-                    <div style={{ flex: 1, display: "flex" }}>
-                        {(props.author || props.contributors && props.contributors.length > 0) &&
+        <div className="vc-phils-settings-modal" style={{ display: "contents" }}>
+            <Modal
+                transitionState={props.transitionState ?? 1}
+                {...props}
+                className={classes("vc-phils-settings-modal", props.className)}
+                size={props.size ?? "md"}
+                title={props.title}
+            >
+                <ModalContent style={{ marginBottom: "1em", display: "flex", flexDirection: "column", gap: "1em" }}>
+                    {props.children}
+                </ModalContent>
+                <ModalFooter>
+                    <Flex style={{ width: "100%" }}>
+                        <div style={{ flex: 1, display: "flex" }}>
+                            {(props.author || props.contributors && props.contributors.length > 0) &&
 
-                            <Flex style={{ justifyContent: "flex-start", alignItems: "center", flex: 1 }}>
-                                <ContributorAuthorSummary
-                                    author={props.author}
-                                    contributors={props.contributors} />
-                            </Flex>
-                        }
-                        {props.footerContent}
-                    </div>
-                    <div style={{ marginLeft: "auto" }}>{doneButton}</div>
-                </Flex>
-            </ModalFooter>
-        </Modal>
+                                <Flex style={{ justifyContent: "flex-start", alignItems: "center", flex: 1 }}>
+                                    <ContributorAuthorSummary
+                                        author={props.author}
+                                        contributors={props.contributors} />
+                                </Flex>
+                            }
+                            {props.footerContent}
+                        </div>
+                        <div style={{ marginLeft: "auto" }}>{doneButton}</div>
+                    </Flex>
+                </ModalFooter>
+            </Modal>
+        </div>
     );
 };

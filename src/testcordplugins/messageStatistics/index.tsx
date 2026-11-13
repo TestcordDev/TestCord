@@ -84,14 +84,14 @@ function startOfDay(ts: number) {
 
 function streak(stats: StoredStats, goal: number) {
     let count = 0;
-    let day = startOfDay(Date.now());
-    while (true) {
+    const today = startOfDay(Date.now());
+    const d = new Date(today);
+    for (let i = 0; i <= 400; i++) {
+        const day = d.getTime();
         const hit = (stats.days[dayKey(day)] ?? 0) >= goal;
         if (hit) count++;
-        else if (day < startOfDay(Date.now())) break;
-        day -= DAY;
-        if (count > 0 && !hit) break;
-        if (day < startOfDay(Date.now()) - 400 * DAY) break;
+        else if (day < today) break;
+        d.setDate(d.getDate() - 1);
     }
     return count;
 }
@@ -186,7 +186,7 @@ export default definePlugin({
     description: "Tracks how many messages you send per day, week, month and year, with a daily goal and streaks.",
     authors: [{ name: "Dann", id: 0n }],
     tags: ["Utility"],
-    dependencies: ["CommandsAPI"],
+    dependencies: ["CommandsAPI", "MessageEventsAPI"],
     settings,
 
     commands: [
@@ -213,7 +213,9 @@ export default definePlugin({
     ],
 
     start() {
-        this.pre = addMessagePreSendListener(() => { record(); });
+        this.pre = addMessagePreSendListener(() => {
+            record().catch(err => console.error("[MessageStatistics] Failed to record message:", err));
+        });
     },
     stop() {
         removeMessagePreSendListener(this.pre);

@@ -41,6 +41,16 @@ chrome.webRequest.onHeadersReceived.addListener(
 chrome.webRequest.onHeadersReceived.addListener(
     ({ responseHeaders }) => {
         if (!responseHeaders) return;
+        for (let i = responseHeaders.length - 1; i >= 0; i--) {
+            const name = responseHeaders[i].name.toLowerCase();
+            if (
+                name === "access-control-allow-origin" ||
+                name === "access-control-allow-headers" ||
+                name === "access-control-allow-methods"
+            ) {
+                responseHeaders.splice(i, 1);
+            }
+        }
         responseHeaders.push({
             name: "Access-Control-Allow-Origin",
             value: "*"

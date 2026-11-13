@@ -427,7 +427,7 @@
     margin-top: 8px;
 }
 
-[class^="file__"][data-zp-processed="true"] {
+.zp-file-wrapper [class^="file__"][data-zp-processed="true"] {
     flex-wrap: wrap !important;
 }
 
@@ -494,7 +494,7 @@
     z-index: 100 !important;
 }
 
-button[class*="closeButton"] {
+.zp-code-modal button[class*="closeButton"] {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -503,11 +503,11 @@ button[class*="closeButton"] {
     transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-button[class*="closeButton"]:hover {
+.zp-code-modal button[class*="closeButton"]:hover {
     background-color: var(--background-modifier-hover);
 }
 
-button[class*="closeButton"]:active {
+.zp-code-modal button[class*="closeButton"]:active {
     background-color: var(--background-modifier-active);
 }
 

@@ -10,7 +10,7 @@ import definePlugin from "@utils/types";
 
 import { openAccessModal } from "./components/accessModal";
 import { contextMenus } from "./components/contextMenus";
-import { accessChannel, initData, isLocked, isPasswordProtected, saveData } from "./data";
+import { accessChannel, clearAccessedChannels, handleChannelSelect, initData, isChannelProtected, isLocked, isPasswordProtected, saveData } from "./data";
 
 interface NSFWBlockProps {
     title: string;
@@ -35,14 +35,14 @@ export default definePlugin({
             find: "GuildNSFWAgreeStore",
             replacement: {
                 match: /didAgree\((\i)\){/,
-                replace: "$&if($self.isLocked($1)) return false; if($self.isPasswordProtected($1)) return true;"
+                replace: "$&const _pp=$self.didAgree($1);if(_pp!==undefined)return _pp;"
             }
         },
         {
             find: "return this.nsfw",
             replacement: {
                 match: /return this.nsfw/,
-                replace: "if($self.isLocked(this.id)) return true;$&"
+                replace: "if($self.isLocked(this.id,this.guild_id)) return true;$&"
             }
         },
         {
@@ -54,24 +54,48 @@ export default definePlugin({
         }
     ],
 
+    flux: {
+        CHANNEL_SELECT({ channelId }: { channelId?: string | null; }) {
+            handleChannelSelect(channelId);
+        }
+    },
+
+    didAgree(guildId?: string | null): boolean | undefined {
+        const channel = getCurrentChannel();
+        const matchesCurrent = channel
+            ? (!guildId ? !channel.guild_id : channel.guild_id === guildId)
+            : false;
+
+        if (matchesCurrent && channel) {
+            if (isLocked(channel.id, channel.guild_id)) return false;
+            if (isChannelProtected(channel.id, channel.guild_id)) return true;
+            return undefined;
+        }
+
+        return undefined;
+    },
+
     patchProps(props: NSFWBlockProps) {
         const channel = getCurrentChannel();
         if (!channel) return props;
-        if (!isPasswordProtected(channel.id)) return props;
-        props.title = "This channel is password protected";
-        props.description = "This channel is password protected. Please enter the password to view the content.";
-        props.agreement = "Enter password";
-        props.disagreement = "Cancel";
-        props.onAgree = () => {
-            openAccessModal(channel.id, async success => {
-                console.log(success);
-                if (success) {
-                    accessChannel(channel);
-                }
-            }
-            );
+        const lockTargetId = isPasswordProtected(channel.id)
+            ? channel.id
+            : (channel.guild_id && isPasswordProtected(channel.guild_id) ? channel.guild_id : null);
+        if (!lockTargetId || !isLocked(channel.id, channel.guild_id)) return props;
+        return {
+            ...props,
+            title: "This channel is password protected",
+            description: "This channel is password protected. Please enter the password to view the content.",
+            agreement: "Enter password",
+            disagreement: "Cancel",
+            onAgree: () => {
+                openAccessModal(lockTargetId, async success => {
+                    if (success) {
+                        accessChannel(channel);
+                    }
+                });
+            },
         };
-        return props;
     },
 
     isLocked,
@@ -82,6 +106,7 @@ export default definePlugin({
         initData();
     },
     stop() {
+        clearAccessedChannels();
         saveData();
     },
 });

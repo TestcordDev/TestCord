@@ -241,6 +241,7 @@ export function DeepSearchModal({ rootProps }: { rootProps: RenderModalProps; })
     const [selectedIndex, setSelectedIndex] = useState(-1);
     const [showAdvanced, setShowAdvanced] = useState(false);
     const [loaded, setLoaded] = useState(false);
+    const containerRef = useRef<HTMLDivElement>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
     const resultsRef = useRef<HTMLDivElement>(null);
     const searchRunIdRef = useRef(0);
@@ -350,13 +351,31 @@ export function DeepSearchModal({ rootProps }: { rootProps: RenderModalProps; })
 
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
+            if (!containerRef.current?.contains(e.target as Node)) return;
             if (e.key === "ArrowDown") {
+                if (results.length === 0) return;
                 e.preventDefault();
+                if (document.activeElement === searchInputRef.current) {
+                    resultsRef.current?.focus({ preventScroll: true });
+                }
                 setSelectedIndex(prev => prev < results.length - 1 ? prev + 1 : prev);
             } else if (e.key === "ArrowUp") {
+                if (results.length === 0) return;
                 e.preventDefault();
+                if (document.activeElement === searchInputRef.current) {
+                    resultsRef.current?.focus({ preventScroll: true });
+                }
                 setSelectedIndex(prev => prev > 0 ? prev - 1 : 0);
             } else if (e.key === "Enter" && selectedIndex >= 0 && results[selectedIndex]) {
+                const active = document.activeElement;
+                if (
+                    active === searchInputRef.current ||
+                    active instanceof HTMLInputElement ||
+                    active instanceof HTMLTextAreaElement ||
+                    (active instanceof HTMLElement && (active.isContentEditable || active.closest("button,a,select,[role='button']")))
+                ) {
+                    return;
+                }
                 e.preventDefault();
                 navigateToMessage(results[selectedIndex]);
             }
@@ -414,7 +433,7 @@ export function DeepSearchModal({ rootProps }: { rootProps: RenderModalProps; })
                 </button>
             </ModalHeader>
             <ModalContent className={cl("content")}>
-                <div className={cl("container")}>
+                <div className={cl("container")} ref={containerRef}>
                     <div className={cl("search-section")}>
                         <div className={cl("search-bar")}>
                             <svg className={cl("search-icon")} viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
@@ -566,7 +585,7 @@ export function DeepSearchModal({ rootProps }: { rootProps: RenderModalProps; })
                         )}
                     </div>
 
-                    <div className={cl("results")} ref={resultsRef}>
+                    <div className={cl("results")} ref={resultsRef} tabIndex={-1}>
                         {results.map((result, i) => (
                             <SearchResultItem
                                 key={`${result.message.id}-${i}`}

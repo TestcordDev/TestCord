@@ -24,12 +24,18 @@ interface AppIconData {
 const AppIconStore = findByPropsLazy("getCurrentDesktopIcon");
 const AppIconData = findByPropsLazy("UZ", "QA") as AppIconData;
 
+const ICON_URL_REGEX = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
+
 function AppIconModal(props: ModalProps) {
     const [name, setName] = useState("");
     const [imageUrl, setimageUrl] = useState("");
 
     function addAppIcon(name: string, url: string) {
-        const appIcons = JSON.parse(localStorage.getItem("vc_app_icons") ?? "[]") as AppIcon[];
+        let appIcons: AppIcon[] = [];
+        try {
+            const parsed = JSON.parse(localStorage.getItem("vc_app_icons") ?? "[]");
+            if (Array.isArray(parsed)) appIcons = parsed;
+        } catch { }
         const id = `${name.replaceAll(" ", "")}_${Date.now()}`; // avoid crashing if repeated name
         const icon = {
             "id": id,
@@ -91,9 +97,9 @@ function AppIconModal(props: ModalProps) {
         <ModalFooter>
             <Button
                 onClick={() => {
-                    addAppIcon(name, imageUrl);
+                    addAppIcon(name.trim(), imageUrl.trim());
                 }}
-                disabled={!name || !imageUrl && imageUrl.match(/(https:\/\/www\.|http:\/\/www\.|https:\/\/|http:\/\/)?[a-zA-Z]{2,}(\.[a-zA-Z]{2,})(\.[a-zA-Z]{2,})?\/[a-zA-Z0-9]{2,}|((https:\/\/www\.|http:\/\/www\.|https:\/\/|http:\/\/)?[a-zA-Z]{2,}(\.[a-zA-Z]{2,})(\.[a-zA-Z]{2,})?)|(https:\/\/www\.|http:\/\/www\.|https:\/\/|http:\/\/)?[a-zA-Z0-9]{2,}\.[a-zA-Z0-9]{2,}\.[a-zA-Z0-9]{2,}(\.[a-zA-Z0-9]{2,})?/) !== undefined}
+                disabled={!name.trim() || !ICON_URL_REGEX.test(imageUrl.trim())}
             >
                 Add Icon
             </Button>

@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
@@ -13,6 +11,8 @@ import { EquicordDevs } from "@utils/constants";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { ContextMenuApi, Menu, React, useEffect, UserStore, useState, useStateFromStores } from "@webpack/common";
+
+import managedStyle from "./styles.css?managed";
 
 const Native = IS_DISCORD_DESKTOP
     ? (VencordNative?.pluginHelpers?.StreamProof as PluginNative<typeof import("./native")>)
@@ -39,6 +39,7 @@ const settings = definePluginSettings({
         description: "Blacken entire client for stream viewers (Native Content Protection)",
         default: true,
         onChange(value) {
+            if (!pluginStarted) return;
             if (streamProofActive) {
                 Native?.setContentProtection?.(value);
             }
@@ -49,6 +50,7 @@ const settings = definePluginSettings({
         description: "Blur messages, media, and DMs on your local screen",
         default: true,
         onChange(value) {
+            if (!pluginStarted) return;
             if (streamProofActive) {
                 if (value) document.body.classList.add("stream-proof-enabled");
                 else document.body.classList.remove("stream-proof-enabled");
@@ -60,6 +62,7 @@ const settings = definePluginSettings({
         description: "Automatically enable StreamProof when you start streaming",
         default: false,
         onChange(value) {
+            if (!pluginStarted) return;
             if (value && isStreaming()) {
                 enableStreamProof();
             }
@@ -71,6 +74,7 @@ const CONTEXT_MENU_KEYS = ["blackoutStream", "localBlur"] as const;
 
 let clickHandler: ((e: MouseEvent) => void) | null = null;
 let streamProofActive = false;
+let pluginStarted = false;
 
 // Subscribers notified whenever `streamProofActive` changes, so mounted UI (the
 // toggle button) can re-render event-driven instead of polling on an interval.
@@ -313,6 +317,7 @@ export default definePlugin({
     description: "Hides messages, links, images, DMs, but not the screen share/voice grid. Toggle via button (right-click for options).",
     authors: [EquicordDevs.TheArmagan],
     dependencies: ["ChatInputButtonAPI", "HeaderBarAPI"],
+    managedStyle,
     settings,
 
     chatBarButton: {
@@ -330,6 +335,7 @@ export default definePlugin({
     },
 
     start() {
+        pluginStarted = true;
         const { location } = settings.store;
         if (location === "headerbar") {
             addHeaderBarButton("StreamProof", () => (
@@ -355,6 +361,7 @@ export default definePlugin({
         }
     },
     stop() {
+        pluginStarted = false;
         disableStreamProof();
         removeHeaderBarButton("StreamProof");
         removeChannelToolbarButton("StreamProof");

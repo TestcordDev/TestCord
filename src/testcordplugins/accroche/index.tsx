@@ -10,8 +10,9 @@ import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { sleep } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
-import { findByPropsLazy, findStoreLazy } from "@webpack";
+import { findStoreLazy } from "@webpack";
 import {
+    ChannelStore,
     Constants,
     Menu,
     React,
@@ -19,10 +20,8 @@ import {
     UserStore,
 } from "@webpack/common";
 
-// Retrieval of necessary stores and actions
+// Retrieval of necessary stores
 const VoiceStateStore = findStoreLazy("VoiceStateStore");
-const ChannelActions = findByPropsLazy("selectVoiceChannel");
-const SelectedGuildStore = findStoreLazy("SelectedGuildStore");
 
 interface VoiceState {
     userId: string;
@@ -106,9 +105,40 @@ const settings = definePluginSettings({
 // Global variables
 let hookedUserInfo: HookedUserInfo | null = null;
 let anchoredUserInfo: AnchoredUserInfo | null = null;
-let originalSelectVoiceChannel: any = null;
-const isPreventingMove = false;
-let anchorMonitoringInterval: NodeJS.Timeout | null = null;
+let anchorMonitoringInterval: ReturnType<typeof setInterval> | null = null;
+let lastMyChannelId: string | null = null;
+let hookMoveInFlight = false;
+let hookBackoffUntil = 0;
+let anchorMoveInFlight = false;
+let anchorBackoffUntil = 0;
+const pendingTimeouts = new Set<ReturnType<typeof setTimeout>>();
+
+function scheduleTimeout(fn: () => void, delayMs: number) {
+    const id = setTimeout(() => {
+        pendingTimeouts.delete(id);
+        fn();
+    }, delayMs);
+    pendingTimeouts.add(id);
+    return id;
+}
+
+function clearPendingTimeouts() {
+    for (const id of pendingTimeouts) clearTimeout(id);
+    pendingTimeouts.clear();
+}
+
+function computeRestBackoffMs(error: any): { stopTarget: boolean; waitMs: number; } {
+    const status = error?.status ?? error?.httpStatus;
+    if (status === 403 || status === 404) {
+        return { stopTarget: true, waitMs: 0 };
+    }
+    if (status === 429) {
+        const retryAfterSec = Number(error?.body?.retry_after ?? error?.headers?.["retry-after"] ?? 5);
+        const waitMs = Math.min(Math.max((Number.isFinite(retryAfterSec) ? retryAfterSec : 5) * 1000, 5000), 60_000);
+        return { stopTarget: false, waitMs };
+    }
+    return { stopTarget: false, waitMs: 5000 };
+}
 
 // Log function with prefix
 function log(message: string, level: "info" | "warn" | "error" = "info") {
@@ -139,9 +169,9 @@ async function moveUserToVoiceChannel(
     userId: string,
     channelId: string
 ): Promise<void> {
-    const guildId = SelectedGuildStore.getGuildId();
+    const guildId = ChannelStore.getChannel(channelId)?.guild_id;
     if (!guildId) {
-        throw new Error("No server selected");
+        throw new Error("Target voice channel has no server");
     }
 
     try {
@@ -155,6 +185,7 @@ async function moveUserToVoiceChannel(
             },
         });
 
+        hookBackoffUntil = 0;
         verboseLog(`✅ User ${userId} successfully moved to channel ${channelId}`);
 
         if (settings.store.showNotifications) {
@@ -166,6 +197,13 @@ async function moveUserToVoiceChannel(
             });
         }
     } catch (error) {
+        const { stopTarget, waitMs } = computeRestBackoffMs(error);
+        if (stopTarget) {
+            log("⚠️ Stopping hook due to missing permissions or missing target (403/404)", "warn");
+            unhookUser();
+        } else {
+            hookBackoffUntil = Date.now() + waitMs;
+        }
         console.error("Hook: Discord API error:", error);
         throw error;
     }
@@ -264,6 +302,9 @@ async function hookUser(userId: string, username: string) {
         lastChannelId: userVoiceState.channelId,
         isHooked: true,
     };
+    hookMoveInFlight = false;
+    hookBackoffUntil = 0;
+    lastMyChannelId = currentVoiceState.channelId;
 
     log(`🔗 User ${username} (${userId}) hooked successfully`);
     verboseLog(`📊 Hook information:
@@ -288,6 +329,8 @@ function unhookUser() {
 
     const { username } = hookedUserInfo;
     hookedUserInfo = null;
+    hookMoveInFlight = false;
+    hookBackoffUntil = 0;
 
     log(`🔓 User ${username} unhooked`);
 
@@ -394,6 +437,9 @@ async function anchorUser(userId: string, username: string) {
         lastChannelId: userVoiceState.channelId,
         isAnchored: true,
     };
+    anchorMoveInFlight = false;
+    anchorBackoffUntil = 0;
+    lastMyChannelId = currentVoiceState.channelId;
 
     log(`⚓ User ${username} (${userId}) anchored successfully`);
     verboseLog(`📊 Anchoring information:
@@ -421,6 +467,8 @@ function unanchorUser() {
 
     const { username } = anchoredUserInfo;
     anchoredUserInfo = null;
+    anchorMoveInFlight = false;
+    anchorBackoffUntil = 0;
 
     // Stop periodic monitoring
     stopAnchorMonitoring();
@@ -444,8 +492,13 @@ function startAnchorMonitoring() {
     verboseLog("🔍🔍🔍 STARTING ANCHOR MONITORING 🔍🔍🔍");
 
     anchorMonitoringInterval = setInterval(() => {
-        if (!anchoredUserInfo) {
+        const info = anchoredUserInfo;
+        if (!info) {
             verboseLog("🔍 Anchor monitoring: No user anchored");
+            return;
+        }
+
+        if (anchorMoveInFlight || Date.now() < anchorBackoffUntil) {
             return;
         }
 
@@ -458,7 +511,7 @@ function startAnchorMonitoring() {
         const currentUserId = currentUser.id;
         const myVoiceState = VoiceStateStore.getVoiceStateForUser(currentUserId);
         const anchoredUserVoiceState = VoiceStateStore.getVoiceStateForUser(
-            anchoredUserInfo.userId
+            info.userId
         );
 
         if (!myVoiceState?.channelId || !anchoredUserVoiceState?.channelId) {
@@ -473,22 +526,35 @@ function startAnchorMonitoring() {
         if (Math.random() < 0.1) {
             // 10% chance on each check
             verboseLog(
-                `🔍 Anchor monitoring: You: ${myVoiceState.channelId}, ${anchoredUserInfo.username}: ${anchoredUserVoiceState.channelId}`
+                `🔍 Anchor monitoring: You: ${myVoiceState.channelId}, ${info.username}: ${anchoredUserVoiceState.channelId}`
             );
         }
 
         // If we're not in the same channel as the anchored person
         if (myVoiceState.channelId !== anchoredUserVoiceState.channelId) {
             log(
-                `⚠️ Monitoring: You have been moved, automatic return to ${anchoredUserInfo.username}'s channel`
+                `⚠️ Monitoring: You have been moved, automatic return to ${info.username}'s channel`
             );
 
+            anchorMoveInFlight = true;
             // Return to the anchored person's channel
-            setTimeout(async () => {
+            scheduleTimeout(async () => {
+                const activeInfo = anchoredUserInfo;
+                if (!activeInfo) {
+                    anchorMoveInFlight = false;
+                    return;
+                }
                 try {
-                    await moveCurrentUserToVoiceChannel(anchoredUserVoiceState.channelId);
+                    const latestTargetState = VoiceStateStore.getVoiceStateForUser(activeInfo.userId);
+                    const latestMyState = VoiceStateStore.getVoiceStateForUser(currentUserId);
+                    if (!latestTargetState?.channelId || latestMyState?.channelId === latestTargetState.channelId) {
+                        return;
+                    }
+                    await moveCurrentUserToVoiceChannel(latestTargetState.channelId);
                 } catch (error) {
-                    log(`❌ Error during automatic return: ${error}`, "error");
+                    log(`❌ Error during automatic return to ${activeInfo.username}: ${error}`, "error");
+                } finally {
+                    anchorMoveInFlight = false;
                 }
             }, settings.store.anchorDelay);
         }
@@ -514,6 +580,13 @@ async function moveCurrentUserToVoiceChannel(channelId: string): Promise<void> {
         throw new Error("Current user not available");
     }
 
+    const guildId = ChannelStore.getChannel(channelId)?.guild_id;
+    if (!guildId) {
+        throw new Error("Target voice channel has no server");
+    }
+
+    const info = anchoredUserInfo;
+
     try {
         console.log(
             `🔄 Attempting to move ${currentUser.username} to channel ${channelId}`
@@ -523,7 +596,7 @@ async function moveCurrentUserToVoiceChannel(channelId: string): Promise<void> {
         // Use Discord API to move
         await RestAPI.patch({
             url: Constants.Endpoints.GUILD_MEMBER(
-                SelectedGuildStore.getGuildId(),
+                guildId,
                 currentUser.id
             ),
             body: {
@@ -531,15 +604,24 @@ async function moveCurrentUserToVoiceChannel(channelId: string): Promise<void> {
             },
         });
 
+        anchorBackoffUntil = 0;
+        lastMyChannelId = channelId;
         verboseLog(`✅ Move to channel ${channelId} successful`);
 
-        if (settings.store.anchorNotifications) {
+        if (settings.store.anchorNotifications && info) {
             showNotification({
                 title: "⚓ Anchor - Automatic return",
-                body: `You have returned to ${anchoredUserInfo?.username}'s channel`,
+                body: `You have returned to ${info.username}'s channel`,
             });
         }
     } catch (error) {
+        const { stopTarget, waitMs } = computeRestBackoffMs(error);
+        if (stopTarget) {
+            log("⚠️ Stopping anchor due to missing permissions or missing target (403/404)", "warn");
+            unanchorUser();
+        } else {
+            anchorBackoffUntil = Date.now() + waitMs;
+        }
         console.error("Anchor: Discord API error:", error);
         throw error;
     }
@@ -548,8 +630,9 @@ async function moveCurrentUserToVoiceChannel(channelId: string): Promise<void> {
 // Context menu for users
 const UserContextMenuPatch: NavContextMenuPatchCallback = (
     children,
-    { user }: { user: any; }
+    props?: { user?: any; }
 ) => {
+    const user = props?.user;
     // Keep this path quiet: it runs on every user right-click when the plugin is enabled.
     verboseLog(`🔍 Context menu called for ${user?.username || "unknown user"}`);
 
@@ -632,8 +715,9 @@ export default definePlugin({
     },
 
     flux: {
-        async VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
+        VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
             if (!settings.store.isEnabled) return;
+            if (!hookedUserInfo && !anchoredUserInfo) return;
 
             const currentUser = UserStore.getCurrentUser();
             if (!currentUser) return;
@@ -641,6 +725,8 @@ export default definePlugin({
             const currentUserId = currentUser.id;
             const currentVoiceState =
                 VoiceStateStore.getVoiceStateForUser(currentUserId);
+            const savedLastMyChannelId = lastMyChannelId;
+            lastMyChannelId = currentVoiceState?.channelId ?? null;
 
             // If current user is not in a voice channel, do nothing
             if (!currentVoiceState?.channelId) {
@@ -651,56 +737,68 @@ export default definePlugin({
             }
 
             // Anchoring logic (automatically return to the anchored person's channel)
-            if (anchoredUserInfo) {
+            const activeAnchor = anchoredUserInfo;
+            if (activeAnchor) {
                 verboseLog(
-                    `⚓ Anchoring active for ${anchoredUserInfo.username} (${anchoredUserInfo.userId})`
+                    `⚓ Anchoring active for ${activeAnchor.username} (${activeAnchor.userId})`
                 );
 
-                for (const voiceState of voiceStates) {
+                for (const voiceState of voiceStates ?? []) {
                     const { userId, channelId, oldChannelId } = voiceState;
+                    const prevMyChannelId = oldChannelId !== undefined ? (oldChannelId ?? null) : savedLastMyChannelId;
 
                     // Detect when YOU are moved (current user)
                     if (
                         userId === currentUserId &&
-                        channelId !== currentVoiceState.channelId
+                        (channelId ?? null) !== prevMyChannelId
                     ) {
                         verboseLog(
-                            `🔄 You have been moved: ${currentVoiceState.channelId} -> ${channelId}`
+                            `🔄 You have been moved: ${prevMyChannelId} -> ${channelId}`
                         );
 
                         // Check if the person you're anchored to is still in a voice channel
                         const anchoredUserVoiceState = VoiceStateStore.getVoiceStateForUser(
-                            anchoredUserInfo!.userId
+                            activeAnchor.userId
                         );
 
                         if (!anchoredUserVoiceState?.channelId) {
                             log(
-                                `🚪 ${anchoredUserInfo!.username
+                                `🚪 ${activeAnchor.username
                                 } left the voice channel, anchoring suspended`
                             );
                             if (settings.store.anchorNotifications) {
                                 showNotification({
                                     title: "⚓ Anchor - Suspended",
-                                    body: `${anchoredUserInfo!.username} left the voice channel`,
+                                    body: `${activeAnchor.username} left the voice channel`,
                                 });
                             }
                             continue;
                         }
 
                         // If you're not in the same channel as the anchored person
-                        if (channelId !== anchoredUserVoiceState.channelId) {
+                        if (
+                            channelId !== anchoredUserVoiceState.channelId &&
+                            !anchorMoveInFlight &&
+                            Date.now() >= anchorBackoffUntil
+                        ) {
                             log(
-                                `⚠️ You have been moved, automatic return to ${anchoredUserInfo!.username
+                                `⚠️ You have been moved, automatic return to ${activeAnchor.username
                                 }'s channel`
                             );
 
+                            anchorMoveInFlight = true;
                             // Wait for a delay before returning to the anchored person's channel
-                            setTimeout(async () => {
+                            scheduleTimeout(async () => {
+                                const info = anchoredUserInfo;
+                                if (!info) {
+                                    anchorMoveInFlight = false;
+                                    return;
+                                }
                                 try {
                                     // Check that the user is still anchored
                                     const currentAnchoredState =
                                         VoiceStateStore.getVoiceStateForUser(
-                                            anchoredUserInfo!.userId
+                                            info.userId
                                         );
                                     const myCurrentState =
                                         VoiceStateStore.getVoiceStateForUser(currentUserId);
@@ -725,7 +823,7 @@ export default definePlugin({
                                     );
                                 } catch (error) {
                                     log(
-                                        `❌ Error during return to ${anchoredUserInfo!.username
+                                        `❌ Error during return to ${info.username
                                         }: ${error}`,
                                         "error"
                                     );
@@ -733,10 +831,12 @@ export default definePlugin({
                                     if (settings.store.anchorNotifications) {
                                         showNotification({
                                             title: "⚓ Anchor - Error",
-                                            body: `Unable to return to ${anchoredUserInfo!.username
+                                            body: `Unable to return to ${info.username
                                                 }'s channel`,
                                         });
                                     }
+                                } finally {
+                                    anchorMoveInFlight = false;
                                 }
                             }, settings.store.anchorDelay);
                         }
@@ -745,50 +845,61 @@ export default definePlugin({
             }
 
             // Hooking logic (prevent a user from moving)
-            if (!hookedUserInfo) return;
+            const activeHook = hookedUserInfo;
+            if (!activeHook) return;
 
-            for (const voiceState of voiceStates) {
+            for (const voiceState of voiceStates ?? []) {
                 const { userId, channelId, oldChannelId } = voiceState;
 
                 // Detect when the hooked user changes voice channel
                 if (
-                    userId === hookedUserInfo!.userId &&
-                    channelId !== hookedUserInfo!.lastChannelId
+                    userId === activeHook.userId &&
+                    channelId !== activeHook.lastChannelId
                 ) {
                     verboseLog(
-                        `🔄 Channel change detected for ${hookedUserInfo!.username
+                        `🔄 Channel change detected for ${activeHook.username
                         }: ${oldChannelId} -> ${channelId}`
                     );
 
                     // Update the last known channel
-                    hookedUserInfo!.lastChannelId = channelId || null;
+                    activeHook.lastChannelId = channelId || null;
 
                     // If the hooked user left the voice channel
                     if (!channelId) {
-                        log(`🚪 ${hookedUserInfo!.username} left the voice channel`);
+                        log(`🚪 ${activeHook.username} left the voice channel`);
                         if (settings.store.showNotifications) {
                             showNotification({
                                 title: "🔗 Hook - Info",
-                                body: `${hookedUserInfo!.username} left the voice channel`,
+                                body: `${activeHook.username} left the voice channel`,
                             });
                         }
                         continue;
                     }
 
                     // If the hooked user is in a different channel than yours
-                    if (channelId !== currentVoiceState.channelId) {
+                    if (
+                        channelId !== currentVoiceState.channelId &&
+                        !hookMoveInFlight &&
+                        Date.now() >= hookBackoffUntil
+                    ) {
                         log(
-                            `⚠️ ${hookedUserInfo!.username
+                            `⚠️ ${activeHook.username
                             } changed channels, attempting to bring back to your channel`
                         );
 
+                        hookMoveInFlight = true;
                         // Wait for a delay before bringing the user back
-                        setTimeout(async () => {
+                        scheduleTimeout(async () => {
+                            const info = hookedUserInfo;
+                            if (!info) {
+                                hookMoveInFlight = false;
+                                return;
+                            }
                             try {
                                 // Check that the user is still hooked and in a different channel
                                 const currentHookedState =
                                     VoiceStateStore.getVoiceStateForUser(
-                                        hookedUserInfo!.userId
+                                        info.userId
                                     );
                                 const myCurrentState =
                                     VoiceStateStore.getVoiceStateForUser(currentUserId);
@@ -809,12 +920,12 @@ export default definePlugin({
 
                                 // Bring the user back to your channel
                                 await moveUserToVoiceChannel(
-                                    hookedUserInfo!.userId,
+                                    info.userId,
                                     myCurrentState.channelId
                                 );
                             } catch (error) {
                                 log(
-                                    `❌ Error during move of ${hookedUserInfo!.username
+                                    `❌ Error during move of ${info.username
                                     }: ${error}`,
                                     "error"
                                 );
@@ -822,26 +933,34 @@ export default definePlugin({
                                 if (settings.store.showNotifications) {
                                     showNotification({
                                         title: "🔗 Hook - Error",
-                                        body: `Unable to bring ${hookedUserInfo!.username
+                                        body: `Unable to bring ${info.username
                                             } back to your channel`,
                                     });
                                 }
+                            } finally {
+                                hookMoveInFlight = false;
                             }
                         }, settings.store.autoReconnectDelay);
                     }
                 }
 
                 // Detect when current user changes voice channel
+                const prevMyChannelId = oldChannelId !== undefined ? (oldChannelId ?? null) : savedLastMyChannelId;
                 if (
                     userId === currentUserId &&
-                    channelId !== currentVoiceState.channelId
+                    (channelId ?? null) !== prevMyChannelId
                 ) {
                     verboseLog(
-                        `🔄 You changed channels: ${currentVoiceState.channelId} -> ${channelId}`
+                        `🔄 You changed channels: ${prevMyChannelId} -> ${channelId}`
                     );
 
                     // If we have a hooked user and we join a new channel
-                    if (channelId && hookedUserInfo) {
+                    if (
+                        channelId &&
+                        hookedUserInfo &&
+                        !hookMoveInFlight &&
+                        Date.now() >= hookBackoffUntil
+                    ) {
                         const hookedUserVoiceState =
                             VoiceStateStore.getVoiceStateForUser(hookedUserInfo.userId);
 
@@ -851,22 +970,30 @@ export default definePlugin({
                             hookedUserVoiceState.channelId !== channelId
                         ) {
                             log(
-                                `🔄 You changed channels, moving ${hookedUserInfo!.username
+                                `🔄 You changed channels, moving ${hookedUserInfo.username
                                 } to your new channel`
                             );
 
-                            setTimeout(async () => {
+                            hookMoveInFlight = true;
+                            scheduleTimeout(async () => {
+                                const info = hookedUserInfo;
+                                if (!info) {
+                                    hookMoveInFlight = false;
+                                    return;
+                                }
                                 try {
                                     await moveUserToVoiceChannel(
-                                        hookedUserInfo!.userId,
+                                        info.userId,
                                         channelId
                                     );
                                 } catch (error) {
                                     log(
-                                        `❌ Error during move of ${hookedUserInfo!.username
+                                        `❌ Error during move of ${info.username
                                         }: ${error}`,
                                         "error"
                                     );
+                                } finally {
+                                    hookMoveInFlight = false;
                                 }
                             }, settings.store.autoReconnectDelay);
                         }
@@ -892,35 +1019,8 @@ export default definePlugin({
 - Anchor delay: ${settings.store.anchorDelay}ms
 - Anchor notifications: ${settings.store.anchorNotifications ? "ON" : "OFF"}`);
 
-        // Periodic monitoring starts only while a user is anchored (see anchorUser).
-        // The VOICE_STATE_UPDATES flux handler already covers movement detection.
-
-        // Save the original function if we want to prevent manual moves
-        if (settings.store.preventSelfMove && ChannelActions) {
-            originalSelectVoiceChannel = ChannelActions.selectVoiceChannel;
-
-            // Intercept channel change attempts from the hooked user
-            ChannelActions.selectVoiceChannel = function (channelId: string | null) {
-                if (hookedUserInfo && !isPreventingMove) {
-                    const currentUser = UserStore.getCurrentUser();
-                    if (currentUser && hookedUserInfo.userId === currentUser.id) {
-                        log(
-                            `🚫 Manual move attempt blocked for ${hookedUserInfo.username}`
-                        );
-
-                        if (settings.store.showNotifications) {
-                            showNotification({
-                                title: "🔗 Hook - Blocked",
-                                body: "You cannot change voice channels because you are hooked",
-                            });
-                        }
-                        return;
-                    }
-                }
-
-                return originalSelectVoiceChannel.call(this, channelId);
-            };
-        }
+        const myId = UserStore.getCurrentUser()?.id;
+        lastMyChannelId = myId ? VoiceStateStore?.getVoiceStateForUser?.(myId)?.channelId ?? null : null;
 
         if (settings.store.showNotifications) {
             showNotification({
@@ -933,14 +1033,14 @@ export default definePlugin({
     stop() {
         log("🛑 Hook plugin stopped");
 
-        // Stop periodic monitoring
+        // Stop periodic monitoring and pending timers
         stopAnchorMonitoring();
-
-        // Restore the original function
-        if (originalSelectVoiceChannel && ChannelActions) {
-            ChannelActions.selectVoiceChannel = originalSelectVoiceChannel;
-            originalSelectVoiceChannel = null;
-        }
+        clearPendingTimeouts();
+        lastMyChannelId = null;
+        hookMoveInFlight = false;
+        hookBackoffUntil = 0;
+        anchorMoveInFlight = false;
+        anchorBackoffUntil = 0;
 
         // Unhook the user if there is one
         if (hookedUserInfo) {

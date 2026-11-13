@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "../styles.css";
-
 import { Button } from "@components/Button";
 import { CopyIcon, TrashIcon, UserIcon } from "@components/Icons";
 import { copyToClipboard } from "@utils/clipboard";
@@ -101,54 +99,86 @@ export function TempMailModal({ modalProps }: { modalProps: RenderModalProps; })
     const [selectedProvider, setSelectedProvider] = useState<string>(() => {
         try { return settings.store.defaultProvider ?? "mail.tm"; } catch { return "mail.tm"; }
     });
-    const [htmlPreview, setHtmlPreview] = useState(true);
-    const pollRef = useRef<any>(null);
+    const [htmlPreview, setHtmlPreview] = useState(() => settings.store.showHtmlPreview);
+    const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const mountedRef = useRef(true);
 
     const intervalMs = (() => {
         try { const s = settings.store.autoRefreshSeconds ?? 15; return s <= 0 ? 0 : s * 1000; } catch { return 15000; }
     })();
 
     useEffect(() => {
+        let cancelled = false;
+        mountedRef.current = true;
         (async () => {
             const saved = await getSavedAccounts();
+            if (cancelled) return;
             setAccounts(saved);
             const id = await getActiveId();
+            if (cancelled) return;
             const act = saved.find(a => a.id === id) ?? saved[0] ?? null;
             setActive(act);
             if (act) {
                 const stored = await getSavedMessages(act.id);
+                if (cancelled) return;
                 if (stored.length) setMessages(stored);
-                fetchInbox(act);
+                fetchInbox(act, false, () => cancelled);
                 setSelectedProvider(act.providerId ?? selectedProvider);
             }
-            fetchDomains(selectedProvider);
+            if (!cancelled) fetchDomains(act?.providerId ?? selectedProvider, () => cancelled);
         })();
-        return () => clearInterval(pollRef.current);
+        return () => {
+            cancelled = true;
+            mountedRef.current = false;
+            if (pollRef.current !== null) {
+                clearInterval(pollRef.current);
+                pollRef.current = null;
+            }
+        };
     }, []);
 
     useEffect(() => {
-        fetchDomains(selectedProvider);
+        let cancelled = false;
+        fetchDomains(selectedProvider, () => cancelled);
+        return () => {
+            cancelled = true;
+        };
     }, [selectedProvider]);
 
     useEffect(() => {
-        clearInterval(pollRef.current);
-        if (!active || intervalMs === 0) return;
-        pollRef.current = setInterval(() => fetchInbox(active, true), intervalMs);
-        return () => clearInterval(pollRef.current);
+        let cancelled = false;
+        if (pollRef.current !== null) {
+            clearInterval(pollRef.current);
+            pollRef.current = null;
+        }
+        if (!active || intervalMs === 0 || !mountedRef.current) return;
+        pollRef.current = setInterval(() => {
+            if (!cancelled && mountedRef.current) fetchInbox(active, true, () => cancelled);
+        }, intervalMs);
+        return () => {
+            cancelled = true;
+            if (pollRef.current !== null) {
+                clearInterval(pollRef.current);
+                pollRef.current = null;
+            }
+        };
     }, [active, intervalMs]);
 
-    async function fetchDomains(pid: string) {
+    async function fetchDomains(pid: string, isCancelled?: () => boolean) {
         try {
             const prov = getProvider(pid);
             if (!prov) return;
             const list = await prov.getDomains();
+            if (!mountedRef.current || isCancelled?.()) return;
             setDomains(list);
             if (list.length) setSelDomain(list[0]);
-        } catch { setDomains([]); }
+        } catch {
+            if (mountedRef.current && !isCancelled?.()) setDomains([]);
+        }
     }
 
-    async function fetchInbox(acc: SavedAccount, silent = false) {
-        if (!acc) return;
+    async function fetchInbox(acc: SavedAccount, silent = false, isCancelled?: () => boolean) {
+        if (!acc || !mountedRef.current || isCancelled?.()) return;
         if (!silent) setLoading(true);
         setError("");
         try {
@@ -156,11 +186,12 @@ export function TempMailModal({ modalProps }: { modalProps: RenderModalProps; })
             if (!prov) throw new Error("Unknown provider " + acc.providerId);
             const fresh = await prov.getMessages(acc);
             const merged = await mergeAndSaveMessages(acc.id, fresh);
+            if (!mountedRef.current || isCancelled?.()) return;
             setMessages(merged);
         } catch (e: any) {
-            if (!silent) setError("Failed to load inbox: " + (e?.message ?? String(e)));
+            if (!silent && mountedRef.current && !isCancelled?.()) setError("Failed to load inbox: " + (e?.message ?? String(e)));
         } finally {
-            if (!silent) setLoading(false);
+            if (!silent && mountedRef.current && !isCancelled?.()) setLoading(false);
         }
     }
 

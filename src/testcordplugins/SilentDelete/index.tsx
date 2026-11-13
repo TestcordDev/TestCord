@@ -46,6 +46,14 @@ const settings = definePluginSettings({
     }
 });
 
+const MAX_PURGE_SCAN_PAGES = 20;
+let stopRequested = false;
+let pluginStarted = false;
+let isPurging = false;
+let operationGeneration = 0;
+
+const isOperationStopped = (generation: number) => stopRequested || generation !== operationGeneration;
+
 const getAccentColor = () => settings.store.accentColor || "#ed4245";
 
 const SilentDeleteIcon = () => (
@@ -55,11 +63,50 @@ const SilentDeleteIcon = () => (
     </svg>
 );
 
-async function silentDeleteMessage(channelId: string, messageId: string, deleteOriginal = true): Promise<boolean> {
+async function sleepAbortable(ms: number, generation = operationGeneration): Promise<boolean> {
+    const end = Date.now() + Math.max(0, ms);
+    while (!isOperationStopped(generation) && Date.now() < end) {
+        await sleep(Math.min(100, end - Date.now()));
+    }
+    return !isOperationStopped(generation);
+}
+
+async function requestWithRateLimit<T>(fn: () => Promise<T>, allowWhenStopping = false, generation = operationGeneration): Promise<T> {
+    for (let attempt = 0; attempt <= 4; attempt++) {
+        if (isOperationStopped(generation) && !allowWhenStopping) {
+            throw new Error("SilentDelete aborted");
+        }
+        try {
+            return await fn();
+        } catch (err: any) {
+            const status = err?.status ?? err?.httpStatus;
+            if (status === 429 && attempt < 4 && (!isOperationStopped(generation) || allowWhenStopping)) {
+                const retryAfterSec = Number(
+                    err?.body?.retry_after
+                    ?? err?.headers?.["retry-after"]
+                    ?? err?.headers?.["Retry-After"]
+                    ?? 1
+                );
+                const waitMs = Math.min(Math.max((Number.isFinite(retryAfterSec) ? retryAfterSec : 1) * 1000 + 150, 250), 30_000);
+                if (allowWhenStopping) {
+                    await sleep(waitMs);
+                } else if (!(await sleepAbortable(waitMs, generation))) {
+                    throw new Error("SilentDelete aborted");
+                }
+                continue;
+            }
+            throw err;
+        }
+    }
+    throw new Error("Rate limit retries exhausted");
+}
+
+async function silentDeleteMessage(channelId: string, messageId: string, deleteOriginal = true, generation = operationGeneration): Promise<boolean> {
+    if (isOperationStopped(generation)) return false;
     try {
         const { replacementText = "** **", deleteDelay = 200, suppressNotifications = true, deleteOriginal: shouldDelete = true } = settings.store;
 
-        const response = await RestAPI.post({
+        const response = await requestWithRateLimit(() => RestAPI.post({
             url: Constants.Endpoints.MESSAGES(channelId),
             body: {
                 content: replacementText,
@@ -68,25 +115,32 @@ async function silentDeleteMessage(channelId: string, messageId: string, deleteO
                 nonce: messageId,
                 tts: false
             }
-        });
+        }), false, generation);
 
-        await sleep(deleteDelay);
-        await RestAPI.del({ url: Constants.Endpoints.MESSAGE(channelId, response.body.id) });
+        await sleep(Math.max(0, deleteDelay));
+        await requestWithRateLimit(
+            () => RestAPI.del({ url: Constants.Endpoints.MESSAGE(channelId, response.body.id) }),
+            true,
+            generation
+        );
 
-        if (deleteOriginal && shouldDelete) {
+        if (deleteOriginal && shouldDelete && !isOperationStopped(generation)) {
             await sleep(100);
-            await RestAPI.del({ url: Constants.Endpoints.MESSAGE(channelId, messageId) });
+            await requestWithRateLimit(() => RestAPI.del({ url: Constants.Endpoints.MESSAGE(channelId, messageId) }), false, generation);
         }
 
         return true;
     } catch (error) {
-        console.error("[SilentDelete] Error:", error);
+        if (!(error instanceof Error && error.message === "SilentDelete aborted")) {
+            console.error("[SilentDelete] Error:", error);
+        }
         return false;
     }
 }
 
 const messageContextMenuPatch: NavContextMenuPatchCallback = (children, { message }) => {
-    if (!message || message.author.id !== UserStore.getCurrentUser().id || !message.deleted) return;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    if (!message || !currentUserId || message.author?.id !== currentUserId || !message.deleted) return;
 
     const group = findGroupChildrenByChildId("remove-message-history", children) ?? children;
     group.push(
@@ -115,6 +169,17 @@ export default definePlugin({
         "message": messageContextMenuPatch
     },
 
+    start() {
+        pluginStarted = true;
+        stopRequested = false;
+    },
+
+    stop() {
+        pluginStarted = false;
+        stopRequested = true;
+        operationGeneration++;
+    },
+
     commands: [
         {
             name: "silentpurge",
@@ -127,23 +192,38 @@ export default definePlugin({
                 required: true,
             }],
             execute: (opts, ctx) => {
-                const count = findOption(opts, "count", 0);
-                if (!count || count < 1) return;
+                if (!pluginStarted) return;
+                const rawCount = findOption(opts, "count", 0);
+                if (!rawCount || rawCount < 1) return;
+                const count = Math.min(rawCount, 100);
 
                 const channelId = ctx.channel.id;
-                const currentUserId = UserStore.getCurrentUser().id;
+                const currentUserId = UserStore.getCurrentUser()?.id;
+                if (!currentUserId) return;
+
+                if (isPurging) {
+                    sendBotMessage(channelId, { content: "A silent purge is already running." });
+                    return;
+                }
+
+                isPurging = true;
+                stopRequested = false;
+                const generation = operationGeneration;
 
                 (async () => {
                     try {
                         const userMessages: any[] = [];
                         let lastMessageId: string | undefined;
+                        let pagesScanned = 0;
 
-                        while (userMessages.length < count) {
-                            const response = await RestAPI.get({
+                        while (userMessages.length < count && pagesScanned < MAX_PURGE_SCAN_PAGES && !isOperationStopped(generation)) {
+                            pagesScanned++;
+                            const response = await requestWithRateLimit(() => RestAPI.get({
                                 url: Constants.Endpoints.MESSAGES(channelId),
                                 query: { limit: 100, ...(lastMessageId && { before: lastMessageId }) }
-                            });
+                            }), false, generation);
 
+                            if (isOperationStopped(generation)) break;
                             const messages = response.body;
                             if (!messages?.length) break;
 
@@ -156,22 +236,37 @@ export default definePlugin({
 
                             lastMessageId = messages[messages.length - 1].id;
                             if (messages.length < 100) break;
-                            await sleep(100);
+                            if (!(await sleepAbortable(150, generation))) break;
                         }
 
-                        if (!userMessages.length) return;
+                        if (!userMessages.length || isOperationStopped(generation)) {
+                            if (stopRequested && generation === operationGeneration) {
+                                sendBotMessage(channelId, { content: "Silent purge stopped." });
+                            }
+                            return;
+                        }
 
-                        const purgeInterval = settings.store.purgeInterval || 500;
+                        const purgeInterval = Math.max(200, settings.store.purgeInterval || 500);
                         let successCount = 0;
 
                         for (let i = 0; i < userMessages.length; i++) {
-                            if (await silentDeleteMessage(channelId, userMessages[i].id)) successCount++;
-                            if (i < userMessages.length - 1) await sleep(purgeInterval);
+                            if (isOperationStopped(generation)) break;
+                            if (await silentDeleteMessage(channelId, userMessages[i].id, true, generation)) successCount++;
+                            if (i < userMessages.length - 1 && !(await sleepAbortable(purgeInterval, generation))) break;
                         }
 
-                        sendBotMessage(channelId, { content: `Successfully silently deleted ${successCount} message(s).` });
+                        if (generation !== operationGeneration) return;
+                        sendBotMessage(channelId, {
+                            content: stopRequested
+                                ? `Silent purge stopped after deleting ${successCount} message(s).`
+                                : `Successfully silently deleted ${successCount} message(s).`
+                        });
                     } catch (error) {
-                        console.error("[SilentDelete] Error during silent purge:", error);
+                        if (!(error instanceof Error && error.message === "SilentDelete aborted")) {
+                            console.error("[SilentDelete] Error during silent purge:", error);
+                        }
+                    } finally {
+                        isPurging = false;
                     }
                 })();
             }

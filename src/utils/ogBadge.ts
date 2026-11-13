@@ -9,14 +9,20 @@ import { localStorage } from "./localStorage";
 /** Key used to persist per-user join timestamps in localStorage. */
 export const OG_JOIN_TIMESTAMPS_KEY = "tc_user_join_timestamps";
 
+let cachedTimestamps: Record<string, number> | null = null;
+
 function readTimestamps(): Record<string, number> {
+    if (cachedTimestamps !== null) return cachedTimestamps;
     try {
         const raw = localStorage.getItem(OG_JOIN_TIMESTAMPS_KEY);
-        if (!raw) return {};
+        if (!raw) return (cachedTimestamps = {});
         const parsed = JSON.parse(raw);
-        return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, number>) : {};
+        cachedTimestamps = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+            ? (parsed as Record<string, number>)
+            : {};
+        return cachedTimestamps;
     } catch {
-        return {};
+        return (cachedTimestamps = {});
     }
 }
 
@@ -27,13 +33,13 @@ export function getJoinTimestamp(userId: string): number | undefined {
 
 /** Persist a user's join timestamp (ms). Only stored once per user. */
 export function storeJoinTimestamp(userId: string, joinedAt: number): void {
+    const timestamps = readTimestamps();
+    if (userId in timestamps) return;
+    timestamps[userId] = joinedAt;
     try {
-        const timestamps = readTimestamps();
-        if (userId in timestamps) return;
-        timestamps[userId] = joinedAt;
         localStorage.setItem(OG_JOIN_TIMESTAMPS_KEY, JSON.stringify(timestamps));
     } catch {
-        // localStorage unavailable — ignore.
+        // localStorage unavailable — keep in-memory cache intact.
     }
 }
 

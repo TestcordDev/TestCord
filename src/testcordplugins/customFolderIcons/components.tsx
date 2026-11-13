@@ -55,8 +55,8 @@ export function ImageModal(folderProps: folderProp) {
             <hr />
             <Button onClick={() => {
                 // INFO: unset button
-                const folderSettings = settings.store.folderIcons as folderIconsData;
-                if (folderSettings[folderProps.folderId]) {
+                const folderSettings = settings.store.folderIcons as folderIconsData | undefined;
+                if (folderSettings?.[folderProps.folderId]) {
                     folderSettings[folderProps.folderId] = null;
                 }
                 closeModal("custom-folder-icon");

@@ -41,15 +41,13 @@ export class Queue {
     private next() {
         const func = this.queue.shift();
         if (func) {
-            if (this.yieldBetween) {
-                this.promise = new Promise<void>(r => setTimeout(r, 0))
-                    .then(func)
-                    .finally(() => this.next());
-            } else {
-                this.promise = Promise.resolve()
-                    .then(func)
-                    .finally(() => this.next());
-            }
+            const step = this.yieldBetween
+                ? new Promise<void>(r => setTimeout(r, 0)).then(func)
+                : Promise.resolve().then(func);
+            this.promise = step.then(
+                () => this.next(),
+                () => this.next()
+            );
         } else
             this.promise = undefined;
     }

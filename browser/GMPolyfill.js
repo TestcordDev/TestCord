@@ -24,11 +24,12 @@ function parseHeaders(headers) {
     const headersArr = headers.trim().split("\n");
     for (var i = 0; i < headersArr.length; i++) {
         var row = headersArr[i];
-        var index = row.indexOf(":")
-            , key = row.slice(0, index).trim().toLowerCase()
+        var index = row.indexOf(":");
+        if (index === -1) continue;
+        var key = row.slice(0, index).trim().toLowerCase()
             , value = row.slice(index + 1).trim();
 
-        result.append(key, value);
+        if (key) result.append(key, value);
     }
     return result;
 }
@@ -47,7 +48,7 @@ function blobTo(to, blob) {
 function GM_fetch(url, opt) {
     return new Promise((resolve, reject) => {
         // https://www.tampermonkey.net/documentation.php?ext=dhdg#GM_xmlhttpRequest
-        const options = opt || {};
+        const options = { ...opt };
         options.url = url;
         options.data = options.body;
         options.responseType = "blob";

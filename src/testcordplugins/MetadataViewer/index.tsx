@@ -14,6 +14,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { Menu, MessageStore, React, UploadHandler } from "@webpack/common";
 
 import { MetadataScannerModal } from "./modal";
+import managedStyle from "./style.css?managed";
 import { getMimeFromExtension } from "./utils";
 
 const logger = new Logger("MetadataScanner");
@@ -28,6 +29,8 @@ const settings = definePluginSettings({
 
 let originalPromptToUpload: typeof UploadHandler.promptToUpload | undefined;
 
+const PNG_METADATA_CHUNKS = new Set(["tEXt", "zTXt", "iTXt", "eXIf", "tIME"]);
+
 function stripPngMetadata(buffer: ArrayBuffer): ArrayBuffer {
     const view = new DataView(buffer);
     if (view.byteLength < 8 || view.getUint32(0) !== 0x89504E47 || view.getUint32(4) !== 0x0D0A1A0A) {
@@ -38,7 +41,7 @@ function stripPngMetadata(buffer: ArrayBuffer): ArrayBuffer {
     newChunks.push(new Uint8Array(buffer, 0, 8)); // PNG Signature
 
     let offset = 8;
-    while (offset < view.byteLength - 12) {
+    while (offset <= view.byteLength - 12) {
         const length = view.getUint32(offset);
         const typeBytes = new Uint8Array(buffer, offset + 4, 4);
         const type = String.fromCharCode(...typeBytes);
@@ -46,8 +49,8 @@ function stripPngMetadata(buffer: ArrayBuffer): ArrayBuffer {
 
         if (offset + chunkLength > view.byteLength) break;
 
-        // Keep only critical chunks
-        if (type === "IHDR" || type === "IDAT" || type === "PLTE" || type === "IEND") {
+        // Blocklist textual/EXIF/timestamp metadata chunks while preserving tRNS, APNG, and color chunks
+        if (!PNG_METADATA_CHUNKS.has(type)) {
             newChunks.push(new Uint8Array(buffer, offset, chunkLength));
         }
 
@@ -104,8 +107,9 @@ function stripJpegMetadata(buffer: ArrayBuffer): ArrayBuffer {
 
         if (offset + segmentLength > view.byteLength) break;
 
-        // Exclude APP1 (0xE1) and COM (0xFE)
-        if (markerType !== 0xE1 && markerType !== 0xFE) {
+        // Exclude APP1..APP15 metadata (0xE1..0xEF, e.g. EXIF/XMP/ICC/IPTC, keeping APP0/JFIF 0xE0) and COM (0xFE)
+        const isMetadataAppSegment = markerType >= 0xE1 && markerType <= 0xEF;
+        if (!isMetadataAppSegment && markerType !== 0xFE) {
             newSegments.push(new Uint8Array(buffer, offset, segmentLength));
         }
 
@@ -139,8 +143,13 @@ function stripWebpMetadata(buffer: ArrayBuffer): ArrayBuffer {
 
         if (offset + totalChunkLen > view.byteLength) break;
 
-        // Exclude EXIF chunk
-        if (type !== "EXIF") {
+        // Exclude EXIF and XMP metadata chunks, and clear EXIF (0x08) + XMP (0x04) flag bits in VP8X
+        if (type === "VP8X" && size >= 4) {
+            const vp8xChunk = new Uint8Array(totalChunkLen);
+            vp8xChunk.set(new Uint8Array(buffer, offset, totalChunkLen));
+            vp8xChunk[8] &= ~(0x08 | 0x04);
+            newChunks.push(vp8xChunk);
+        } else if (type !== "EXIF" && type !== "XMP ") {
             newChunks.push(new Uint8Array(buffer, offset, totalChunkLen));
         }
 
@@ -445,11 +454,17 @@ export default definePlugin({
     description: "Scan attachments and images for EXIF, PNG chunks, and location metadata.",
     tags: ["Utility", "Media"],
     authors: [TestcordDevs.SirPhantom89],
+    dependencies: ["ContextMenuAPI"],
     settings,
+    managedStyle,
 
     start() {
         originalPromptToUpload = UploadHandler.promptToUpload;
-        UploadHandler.promptToUpload = async (files: File[], channel: any, draftType: any) => {
+        UploadHandler.promptToUpload = async (files: File[], channel: any, draftType: any, ...rest: unknown[]) => {
+            const invokeOriginal = async (nextFiles: File[]) => {
+                await (originalPromptToUpload as (...args: any[]) => unknown)(nextFiles, channel, draftType, ...rest);
+            };
+
             if (settings.store.autoStripMetadata) {
                 try {
                     const strippedFiles = await Promise.all(files.map(async file => {
@@ -458,13 +473,13 @@ export default definePlugin({
                         }
                         return file;
                     }));
-                    return originalPromptToUpload!(strippedFiles, channel, draftType);
+                    return invokeOriginal(strippedFiles);
                 } catch (e) {
                     logger.error("Failed to auto strip metadata from uploaded files", e);
-                    return originalPromptToUpload!(files, channel, draftType);
+                    return invokeOriginal(files);
                 }
             }
-            return originalPromptToUpload!(files, channel, draftType);
+            return invokeOriginal(files);
         };
     },
 

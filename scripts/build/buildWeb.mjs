@@ -24,7 +24,7 @@ import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "fs/promises
 import { join, relative } from "path";
 import Zip from "zip-local";
 
-import { BUILD_TIMESTAMP, commonOpts, gitBranchPlugin, globPlugins, IS_DEV, IS_ANTI_CRASH_TEST, IS_REPORTER, IS_COMPANION_TEST, IS_STANDALONE, VERSION, commonRendererPlugins, buildOrWatchAll, stringifyValues } from "./common.mjs";
+import { BUILD_TIMESTAMP, buildOrWatchAll, commonOpts, commonRendererPlugins, gitBranchPlugin, globPlugins, IS_ANTI_CRASH_TEST, IS_COMPANION_TEST, IS_DEV, IS_REPORTER, IS_STANDALONE, stringifyValues, VERSION } from "./common.mjs";
 
 /**
  * @type {import("esbuild").BuildOptions}
@@ -103,7 +103,7 @@ await buildOrWatchAll(buildConfigs);
 async function globDir(dir) {
     const files = [];
 
-    for (const child of await readdir(dir, { withFileTypes: true })) {
+    for (const child of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
         const p = join(dir, child.name);
         if (child.isDirectory())
             files.push(...await globDir(p));
@@ -157,10 +157,33 @@ async function buildExtension(target, files) {
 }
 
 const appendCssRuntime = readFile("dist/Equicord.user.css", "utf-8").then(content => {
-    const cssRuntime = `unsafeWindow._vcUserScriptRendererCss=\`${content.replaceAll("`", "\\`")}\``;
+    const cssRuntime = `\nunsafeWindow._vcUserScriptRendererCss=${JSON.stringify(content)};`;
 
     return appendFile("dist/Equicord.user.js", cssRuntime);
 });
+
+/**
+ * @param {string} srcDir
+ * @param {string} outPath
+ * @param {string} label
+ * @returns {Promise<void>}
+ */
+function packZip(srcDir, outPath, label) {
+    return new Promise((resolve, reject) => {
+        Zip.zip(srcDir, (err, zip) => {
+            if (err) return reject(err);
+            try {
+                zip.compress().save(outPath, saveErr => {
+                    if (saveErr) return reject(saveErr);
+                    console.info(`Packed ${label} Extension written to ${outPath}`);
+                    resolve();
+                });
+            } catch (e) {
+                reject(e);
+            }
+        });
+    });
+}
 
 if (!process.argv.includes("--skip-extension")) {
     await Promise.all([
@@ -169,14 +192,10 @@ if (!process.argv.includes("--skip-extension")) {
         buildExtension("firefox-unpacked", ["background.js", "content.js", "manifestv2.json", "icon.png"]),
     ]);
 
-    Zip.zip("dist/browser/chromium-unpacked", (_err, zip) => {
-        zip.compress().save("dist/extension-chrome.zip");
-        console.info("Packed Chromium Extension written to dist/extension-chrome.zip");
-    });
-    Zip.zip("dist/browser/firefox-unpacked", (_err, zip) => {
-        zip.compress().save("dist/extension-firefox.zip");
-        console.info("Packed Firefox Extension written to dist/extension-firefox.zip");
-    });
+    await Promise.all([
+        packZip("dist/browser/chromium-unpacked", "dist/extension-chrome.zip", "Chromium"),
+        packZip("dist/browser/firefox-unpacked", "dist/extension-firefox.zip", "Firefox"),
+    ]);
 } else {
     await appendCssRuntime;
 }

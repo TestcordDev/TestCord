@@ -165,6 +165,8 @@ export const runtime = {
 
 let tickId: ReturnType<typeof setInterval> | null = null;
 let saveId: ReturnType<typeof setInterval> | null = null;
+let tickInFlight = false;
+let engineRunId = 0;
 
 export function subscribeLogs(fn: () => void): () => void {
     listeners.add(fn);
@@ -230,7 +232,7 @@ function currentUser(): { id: string; username: string; } | null {
 }
 
 export function getChannels(): string[] {
-    return resolveChannels(runtime.activeProfile, settings.store.fallbackChannels);
+    return resolveChannels(runtime.activeProfile, settings.store.fallbackChannels, runtime.profiles.some(p => p.enabled));
 }
 
 export function getChannelId(): string | null {
@@ -903,77 +905,83 @@ function onBreak(): boolean {
 }
 
 async function tick(): Promise<void> {
+    if (tickInFlight) return;
     if (!settings.store.masterSwitch || runtime.paused) return;
     if (runtime.throttleUntil > Date.now()) return;
     if (onBreak()) return;
 
-    const nowSec = Date.now() / 1000;
-    runtime.grindActiveSec++;
-    if (settings.store.humanBreakEnabled) {
-        const every = Math.max(5, settings.store.humanBreakEveryMin) * 60;
-        if (runtime.grindActiveSec - runtime.lastBreakAt > every) {
-            runtime.lastBreakAt = runtime.grindActiveSec;
-            runtime.onBreakUntil = Date.now() + Math.max(1, settings.store.humanBreakDurationMin) * 60000;
-            log("SYS", `Human break started for ${settings.store.humanBreakDurationMin} minutes.`);
-            notify();
+    tickInFlight = true;
+    try {
+        const nowSec = Date.now() / 1000;
+        runtime.grindActiveSec++;
+        if (settings.store.humanBreakEnabled) {
+            const every = Math.max(5, settings.store.humanBreakEveryMin) * 60;
+            if (runtime.grindActiveSec - runtime.lastBreakAt > every) {
+                runtime.lastBreakAt = runtime.grindActiveSec;
+                runtime.onBreakUntil = Date.now() + Math.max(1, settings.store.humanBreakDurationMin) * 60000;
+                log("SYS", `Human break started for ${settings.store.humanBreakDurationMin} minutes.`);
+                notify();
+                return;
+            }
+        }
+
+        for (const [cmdId, st] of runtime.cmdStates) {
+            if (st.inQueue) continue;
+            if (nowSec - st.lastRan < st.delay) continue;
+            let content = typeof st.content === "function" ? st.content() : st.content;
+            if (content === null) {
+                st.lastRan = nowSec;
+                continue;
+            }
+            if (content === "") {
+                if (cmdId === "channelswitch") rotateChannel();
+                st.lastRan = nowSec;
+                continue;
+            }
+            if ((cmdId === "coinflip" || cmdId === "slots" || cmdId === "blackjack") && !gamblingAllowed()) {
+                st.lastRan = nowSec;
+                continue;
+            }
+            if (runtime.checkingGems && /hunt|battle/.test(content.toLowerCase()) && !/huntbot|autohunt/.test(content.toLowerCase())) {
+                continue;
+            }
+            if (Date.now() - runtime.checkingGemsAt > 20000) runtime.checkingGems = false;
+            content = fixCommand(content);
+            enqueue(content, st.priority, cmdId);
+        }
+
+        questSolverTick();
+
+        if (runtime.queue.length === 0) return;
+        if (Date.now() - runtime.lastSentAt < MIN_SEND_INTERVAL * 1000) return;
+        if (Date.now() < runtime.warmupUntil) return;
+
+        runtime.queue.sort((a, b) => a.priority - b.priority || a.ts - b.ts);
+        const item = runtime.queue.shift();
+        if (!item) return;
+        const channelId = getChannelId();
+        if (!channelId) {
+            const st = item.cmdId ? runtime.cmdStates.get(item.cmdId) : undefined;
+            if (st) { st.lastRan = nowSec; st.inQueue = false; }
             return;
         }
+        const ok = await sendNow(channelId, item.content);
+        const state = item.cmdId ? runtime.cmdStates.get(item.cmdId) : undefined;
+        if (state) {
+            state.lastRan = nowSec;
+            state.inQueue = false;
+            if (item.cmdId === "daily") {
+                runtime.lastDailyRun = nowSec;
+                runtime.lastDailySent = Date.now();
+            }
+            if (item.cmdId === "cookie") runtime.lastCookieSent = Date.now();
+            if (item.cmdId === "sell") runtime.lastSellSent = Date.now();
+            if (item.cmdId === "sacrifice") runtime.lastSacSent = Date.now();
+        }
+        void ok;
+    } finally {
+        tickInFlight = false;
     }
-
-    for (const [cmdId, st] of runtime.cmdStates) {
-        if (st.inQueue) continue;
-        if (nowSec - st.lastRan < st.delay) continue;
-        let content = typeof st.content === "function" ? st.content() : st.content;
-        if (content === null) {
-            st.lastRan = nowSec;
-            continue;
-        }
-        if (content === "") {
-            if (cmdId === "channelswitch") rotateChannel();
-            st.lastRan = nowSec;
-            continue;
-        }
-        if ((cmdId === "coinflip" || cmdId === "slots" || cmdId === "blackjack") && !gamblingAllowed()) {
-            st.lastRan = nowSec;
-            continue;
-        }
-        if (runtime.checkingGems && /hunt|battle/.test(content.toLowerCase()) && !/huntbot|autohunt/.test(content.toLowerCase())) {
-            continue;
-        }
-        if (Date.now() - runtime.checkingGemsAt > 20000) runtime.checkingGems = false;
-        content = fixCommand(content);
-        enqueue(content, st.priority, cmdId);
-    }
-
-    questSolverTick();
-
-    if (runtime.queue.length === 0) return;
-    if (Date.now() - runtime.lastSentAt < MIN_SEND_INTERVAL * 1000) return;
-    if (Date.now() < runtime.warmupUntil) return;
-
-    runtime.queue.sort((a, b) => a.priority - b.priority || a.ts - b.ts);
-    const item = runtime.queue.shift();
-    if (!item) return;
-    const channelId = getChannelId();
-    if (!channelId) {
-        const st = item.cmdId ? runtime.cmdStates.get(item.cmdId) : undefined;
-        if (st) { st.lastRan = nowSec; st.inQueue = false; }
-        return;
-    }
-    const ok = await sendNow(channelId, item.content);
-    const state = item.cmdId ? runtime.cmdStates.get(item.cmdId) : undefined;
-    if (state) {
-        state.lastRan = nowSec;
-        state.inQueue = false;
-        if (item.cmdId === "daily") {
-            runtime.lastDailyRun = nowSec;
-            runtime.lastDailySent = Date.now();
-        }
-        if (item.cmdId === "cookie") runtime.lastCookieSent = Date.now();
-        if (item.cmdId === "sell") runtime.lastSellSent = Date.now();
-        if (item.cmdId === "sacrifice") runtime.lastSacSent = Date.now();
-    }
-    void ok;
 }
 
 export async function reloadProfiles(): Promise<void> {
@@ -984,8 +992,11 @@ export async function reloadProfiles(): Promise<void> {
 
 export async function startEngine(): Promise<void> {
     if (tickId) return;
+    const runId = ++engineRunId;
     await restore();
+    if (runId !== engineRunId) return;
     await reloadProfiles();
+    if (runId !== engineRunId) return;
     runtime.startedAt = Date.now();
     runtime.warmupUntil = Date.now() + 10000;
     settings.store.masterSwitch = false;
@@ -997,6 +1008,7 @@ export async function startEngine(): Promise<void> {
 }
 
 export function stopEngine(): void {
+    engineRunId++;
     if (tickId) clearInterval(tickId);
     if (saveId) clearInterval(saveId);
     tickId = null;
@@ -1672,6 +1684,13 @@ function zooAnimalNames(content: string): string[] {
         if (name) found.push(name);
     }
     return found;
+}
+
+export function isRelevantAuthor(authorId: string): boolean {
+    if (authorId === settings.store.owoBotId) return true;
+    if (settings.store.reactionBotEnabled && authorId === REACTION_BOT_ID) return true;
+    const me = currentUser();
+    return Boolean(me && me.id === authorId);
 }
 
 export function handleMessage(message: OwoMessage): void {

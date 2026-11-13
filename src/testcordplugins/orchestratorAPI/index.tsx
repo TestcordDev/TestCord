@@ -4,8 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { globalPatches, navPatches } from "@api/ContextMenu";
+import { GlobalContextMenuPatchCallback, globalPatches, NavContextMenuPatchCallback, navPatches } from "@api/ContextMenu";
 import { isPluginEnabled, plugins as Plugins } from "@api/PluginManager";
+import { RuntimeInterposition, RuntimeInterpositionPriority } from "@api/RuntimeInterposition";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
@@ -26,6 +27,9 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Batch rapid MESSAGE_CREATE events per-channel: only dispatch the latest message from each channel within a 100ms window. Drastically cuts React re-render storms in busy channels. Safe because intermediate messages settle into the store anyway via bulk fetch.",
         default: false,
+        onChange(value) {
+            if (!value) flushAllCoalesce();
+        },
     },
     contextMenuHardening: {
         type: OptionType.BOOLEAN,
@@ -34,23 +38,95 @@ const settings = definePluginSettings({
     },
 });
 
-let originalSubscribe: typeof FluxDispatcher.subscribe | null = null;
-let originalUnsubscribe: typeof FluxDispatcher.unsubscribe | null = null;
+let nextSubscribe: typeof FluxDispatcher.subscribe | null = null;
+let nextUnsubscribe: typeof FluxDispatcher.unsubscribe | null = null;
+let disposeFluxDispatch: (() => void) | null = null;
+let disposeFluxSubscribe: (() => void) | null = null;
+let disposeFluxUnsubscribe: (() => void) | null = null;
 const fluxSubscribers = new Map<string, Set<FluxHandler>>();
 const fluxFans = new Map<string, FluxHandler>();
+let originalToWrappedFlux = new WeakMap<FluxHandler, FluxHandler>();
+let wrappedToOriginalFlux = new WeakMap<FluxHandler, FluxHandler>();
 let fluxBusActive = false;
+let coalescingAllowed = false;
 
 const COALESCE_MS = 50;
+
+interface CoalesceBatch {
+    queued: any[];
+    timer: ReturnType<typeof setTimeout> | null;
+    flushing: boolean;
+}
+
 // Every swallowed event is queued, never dropped. Dropping intermediates silently
 // broke every plugin watching MESSAGE_CREATE (snipers, loggers, autoresponders)
 // whenever two messages landed in the same channel within the window.
-const pendingCoalesce = new Map<string, { queued: any[]; timer: ReturnType<typeof setTimeout> }>();
+const pendingCoalesce = new Map<string, CoalesceBatch>();
 
 function dispatchCoalesced(actionType: string, event: any) {
     const set = fluxSubscribers.get(actionType);
-    if (!set) return;
-    for (const handler of set) {
-        try { handler(event); } catch (e) { logger.error(`Flux handler for ${actionType} errored,`, e); }
+    if (!set || set.size === 0) return;
+    for (const handler of [...set]) {
+        try {
+            handler(event);
+        } catch (e) {
+            logger.error(`Flux handler for ${actionType} errored,`, e);
+        }
+    }
+}
+
+function flushChannelCoalesce(channelId: string) {
+    const batch = pendingCoalesce.get(channelId);
+    if (!batch) return;
+    if (batch.timer !== null) {
+        clearTimeout(batch.timer);
+        batch.timer = null;
+    }
+    if (batch.flushing) {
+        while (batch.queued.length > 0) {
+            dispatchCoalesced("MESSAGE_CREATE", batch.queued.shift());
+        }
+        return;
+    }
+    batch.flushing = true;
+    try {
+        while (batch.queued.length > 0) {
+            const ev = batch.queued.shift();
+            dispatchCoalesced("MESSAGE_CREATE", ev);
+        }
+    } finally {
+        batch.flushing = false;
+        if (batch.queued.length === 0) {
+            pendingCoalesce.delete(channelId);
+        }
+    }
+}
+
+function flushAllCoalesce() {
+    if (pendingCoalesce.size === 0) return;
+    for (const channelId of [...pendingCoalesce.keys()]) {
+        flushChannelCoalesce(channelId);
+    }
+}
+
+function flushCausalDependencies(actionType: string, event: any) {
+    if (pendingCoalesce.size === 0) return;
+    switch (actionType) {
+        case "MESSAGE_UPDATE":
+        case "MESSAGE_DELETE":
+        case "MESSAGE_DELETE_BULK": {
+            const channelId = event?.channelId ?? event?.message?.channel_id ?? event?.channel_id;
+            if (channelId) flushChannelCoalesce(channelId);
+            break;
+        }
+        case "CHANNEL_DELETE": {
+            const channelId = event?.channel?.id ?? event?.channelId ?? event?.id;
+            if (channelId) flushChannelCoalesce(channelId);
+            break;
+        }
+        case "LOGOUT":
+            flushAllCoalesce();
+            break;
     }
 }
 
@@ -60,7 +136,7 @@ function dispatchCoalesced(actionType: string, event: any) {
 // the re-renders instead of paying one render pass per message.
 function maybeCoalesce(actionType: string, event: any): boolean {
     if (actionType !== "MESSAGE_CREATE" || !settings.store.messageCoalesce) return false;
-    const channelId = event.message?.channel_id;
+    const channelId = event?.channelId ?? event?.message?.channel_id ?? event?.channel_id;
     if (!channelId) return false;
 
     const pending = pendingCoalesce.get(channelId);
@@ -69,125 +145,199 @@ function maybeCoalesce(actionType: string, event: any): boolean {
         return true;
     }
 
-    const entry: { queued: any[]; timer: ReturnType<typeof setTimeout>; } = {
+    if (!coalescingAllowed) return false;
+
+    const entry: CoalesceBatch = {
         queued: [],
+        flushing: false,
         timer: setTimeout(() => {
-            const batch = pendingCoalesce.get(channelId);
-            pendingCoalesce.delete(channelId);
-            if (!batch) return;
-            for (const ev of batch.queued) dispatchCoalesced(actionType, ev);
+            flushChannelCoalesce(channelId);
         }, COALESCE_MS)
     };
     pendingCoalesce.set(channelId, entry);
     return false;
 }
 
-function clearAllCoalesce() {
-    for (const { timer } of pendingCoalesce.values()) clearTimeout(timer);
-    pendingCoalesce.clear();
-}
-
 function fluxFan(actionType: string): FluxHandler {
     return event => {
+        flushCausalDependencies(actionType, event);
         if (maybeCoalesce(actionType, event)) return;
-        const set = fluxSubscribers.get(actionType);
-        if (!set) return;
-        for (const handler of set) {
-            try {
-                handler(event);
-            } catch (e) {
-                logger.error(`Flux handler for ${actionType} errored,`, e);
-            }
-        }
+        dispatchCoalesced(actionType, event);
     };
 }
 
-function wrappedSubscribe(this: typeof FluxDispatcher, actionType: any, handler: FluxHandler) {
-    if (!fluxBusActive || !originalSubscribe) {
-        return originalSubscribe!.call(FluxDispatcher, actionType, handler);
-    }
+function busSubscribe(actionType: string, handler: FluxHandler, subscribeNext: typeof FluxDispatcher.subscribe) {
     let set = fluxSubscribers.get(actionType);
     if (!set) {
         set = new Set();
         fluxSubscribers.set(actionType, set);
     }
-    set.add(handler);
-    if (set.size === 1) {
+    const orig = wrappedToOriginalFlux.get(handler) ?? handler;
+    const stored = originalToWrappedFlux.get(orig) ?? handler;
+    if (stored !== orig) set.delete(orig);
+    set.add(stored);
+
+    if (!fluxFans.has(actionType)) {
         const fan = fluxFan(actionType);
         fluxFans.set(actionType, fan);
-        originalSubscribe.call(FluxDispatcher, actionType, fan);
+        subscribeNext.call(FluxDispatcher, actionType as any, fan);
     }
     return handler;
 }
 
-function wrappedUnsubscribe(this: typeof FluxDispatcher, actionType: any, handler: FluxHandler) {
-    if (!fluxBusActive || !originalUnsubscribe) {
-        return originalUnsubscribe!.call(FluxDispatcher, actionType, handler);
-    }
+function busUnsubscribe(actionType: string, handler: FluxHandler, unsubscribeNext: typeof FluxDispatcher.unsubscribe) {
     const set = fluxSubscribers.get(actionType);
-    if (!set || !set.has(handler)) {
-        originalUnsubscribe.call(FluxDispatcher, actionType, handler);
+    if (!set) {
+        unsubscribeNext.call(FluxDispatcher, actionType as any, handler);
         return;
     }
-    set.delete(handler);
+    const orig = wrappedToOriginalFlux.get(handler) ?? handler;
+    const wrapped = originalToWrappedFlux.get(orig);
+    const removedOrig = set.delete(orig);
+    const removedWrapped = wrapped ? set.delete(wrapped) : false;
+    if (!removedOrig && !removedWrapped) {
+        unsubscribeNext.call(FluxDispatcher, actionType as any, handler);
+        return;
+    }
     if (set.size === 0) {
         const fan = fluxFans.get(actionType);
         if (fan) {
-            originalUnsubscribe.call(FluxDispatcher, actionType, fan);
+            unsubscribeNext.call(FluxDispatcher, actionType as any, fan);
             fluxFans.delete(actionType);
         }
         fluxSubscribers.delete(actionType);
     }
 }
 
+function isAlreadySubscribedOnDispatcher(event: string, handler: FluxHandler): boolean | undefined {
+    const rawSubs = (FluxDispatcher as any)?._subscriptions;
+    if (!rawSubs || typeof rawSubs !== "object") return undefined;
+    const eventSubs = rawSubs[event];
+    if (eventSubs instanceof Set) return eventSubs.has(handler);
+    if (Array.isArray(eventSubs)) return eventSubs.includes(handler);
+    return false;
+}
+
 function startFluxBus() {
     if (fluxBusActive) return;
-    originalSubscribe = FluxDispatcher.subscribe.bind(FluxDispatcher) as typeof FluxDispatcher.subscribe;
-    originalUnsubscribe = FluxDispatcher.unsubscribe.bind(FluxDispatcher) as typeof FluxDispatcher.unsubscribe;
     fluxBusActive = true;
-    (FluxDispatcher as any).subscribe = wrappedSubscribe;
-    (FluxDispatcher as any).unsubscribe = wrappedUnsubscribe;
+    coalescingAllowed = true;
 
-    for (const name in Plugins) {
-        const p = Plugins[name];
-        if (!p?.flux || !isPluginEnabled(name)) continue;
-        for (const event of Object.keys(p.flux)) {
-            const handler = p.flux[event] as FluxHandler | undefined;
-            if (!handler) continue;
-            try {
-                originalUnsubscribe.call(FluxDispatcher, event, handler);
-            } catch { /* not subscribed yet */ }
-            wrappedSubscribe.call(FluxDispatcher, event, handler);
+    try {
+        disposeFluxDispatch = RuntimeInterposition.register({
+            owner: "OrchestratorAPI",
+            hook: "fluxDispatch",
+            priority: RuntimeInterpositionPriority.BEHAVIOR,
+            wrap: next => function (this: typeof FluxDispatcher, payload: any) {
+                if (fluxBusActive && payload && typeof payload.type === "string") {
+                    flushCausalDependencies(payload.type, payload);
+                }
+                return next.call(this ?? FluxDispatcher, payload);
+            }
+        });
+
+        disposeFluxSubscribe = RuntimeInterposition.register({
+            owner: "OrchestratorAPI",
+            hook: "fluxSubscribe",
+            priority: RuntimeInterpositionPriority.BEHAVIOR,
+            wrap: next => {
+                nextSubscribe = next;
+                return function (this: typeof FluxDispatcher, actionType: any, handler: FluxHandler) {
+                    if (!fluxBusActive || typeof handler !== "function") {
+                        return next.call(this ?? FluxDispatcher, actionType, handler);
+                    }
+                    return busSubscribe(String(actionType), handler, next);
+                };
+            }
+        });
+
+        disposeFluxUnsubscribe = RuntimeInterposition.register({
+            owner: "OrchestratorAPI",
+            hook: "fluxUnsubscribe",
+            priority: RuntimeInterpositionPriority.BEHAVIOR,
+            wrap: next => {
+                nextUnsubscribe = next;
+                return function (this: typeof FluxDispatcher, actionType: any, handler: FluxHandler) {
+                    if (!fluxBusActive || typeof handler !== "function") {
+                        return next.call(this ?? FluxDispatcher, actionType, handler);
+                    }
+                    busUnsubscribe(String(actionType), handler, next);
+                };
+            }
+        });
+
+        if (!nextSubscribe || !nextUnsubscribe) throw new Error("Flux interposition did not initialize");
+
+        for (const name in Plugins) {
+            const p = Plugins[name];
+            if (!p?.flux || !isPluginEnabled(name)) continue;
+            for (const event of Object.keys(p.flux)) {
+                const handler = p.flux[event] as FluxHandler | undefined;
+                if (typeof handler !== "function") continue;
+                const subscribed = isAlreadySubscribedOnDispatcher(event, handler);
+                if (subscribed === false || (subscribed === undefined && !p.started)) continue;
+                try {
+                    nextUnsubscribe.call(FluxDispatcher, event as any, handler);
+                } catch { /* not subscribed yet */ }
+                busSubscribe(event, handler, nextSubscribe);
+            }
         }
+    } catch (e) {
+        stopFluxBus();
+        throw e;
     }
+}
+
+export function trackFluxHandlerWrapper(original: FluxHandler, wrapped: FluxHandler) {
+    originalToWrappedFlux.set(original, wrapped);
+    wrappedToOriginalFlux.set(wrapped, original);
 }
 
 export function wrapFluxHandlers(wrapper: (handler: FluxHandler) => FluxHandler) {
     for (const [actionType, set] of fluxSubscribers) {
         const newSet = new Set<FluxHandler>();
-        for (const handler of set) {
-            newSet.add(wrapper(handler));
+        for (const handler of [...set]) {
+            const orig = wrappedToOriginalFlux.get(handler) ?? handler;
+            const wrapped = wrapper(orig);
+            if (wrapped !== orig) {
+                trackFluxHandlerWrapper(orig, wrapped);
+                newSet.add(wrapped);
+            } else {
+                newSet.add(handler);
+            }
         }
         fluxSubscribers.set(actionType, newSet);
     }
 }
 
 function stopFluxBus() {
-    if (!fluxBusActive || !originalSubscribe || !originalUnsubscribe) return;
+    if (!fluxBusActive) return;
+    coalescingAllowed = false;
     fluxBusActive = false;
-    (FluxDispatcher as any).subscribe = originalSubscribe;
-    (FluxDispatcher as any).unsubscribe = originalUnsubscribe;
+    flushAllCoalesce();
 
+    const underlyingUnsubscribe = nextUnsubscribe;
+    disposeFluxDispatch?.();
+    disposeFluxSubscribe?.();
+    disposeFluxUnsubscribe?.();
+    disposeFluxDispatch = null;
+    disposeFluxSubscribe = null;
+    disposeFluxUnsubscribe = null;
+    nextSubscribe = null;
+    nextUnsubscribe = null;
+
+    const unsub = underlyingUnsubscribe ?? FluxDispatcher.unsubscribe.bind(FluxDispatcher);
     for (const [actionType, set] of fluxSubscribers) {
         const fan = fluxFans.get(actionType);
         if (fan) {
             try {
-                originalUnsubscribe.call(FluxDispatcher, actionType, fan);
+                unsub.call(FluxDispatcher, actionType as any, fan);
             } catch { /* already gone */ }
         }
-        for (const handler of set) {
+        for (const handler of [...set]) {
+            const orig = wrappedToOriginalFlux.get(handler) ?? handler;
             try {
-                originalSubscribe.call(FluxDispatcher, actionType, handler);
+                FluxDispatcher.subscribe(actionType as any, orig);
             } catch (e) {
                 logger.error(`Failed to re-subscribe handler for ${actionType},`, e);
             }
@@ -195,21 +345,40 @@ function stopFluxBus() {
     }
     fluxSubscribers.clear();
     fluxFans.clear();
-    clearAllCoalesce();
-    originalSubscribe = null;
-    originalUnsubscribe = null;
+    originalToWrappedFlux = new WeakMap();
+    wrappedToOriginalFlux = new WeakMap();
 }
 
+const nativeSetAdd = Set.prototype.add;
+const nativeSetDelete = Set.prototype.delete;
+const nativeSetHas = Set.prototype.has;
+const nativeSetClear = Set.prototype.clear;
+const nativeMapSet = Map.prototype.set;
+
 let hardeningActive = false;
-const wrappedToOriginal = new Map<Function, Function>();
+const navOrigToHardened = new Map<NavContextMenuPatchCallback, NavContextMenuPatchCallback>();
+const navHardenedToOrig = new Map<NavContextMenuPatchCallback, NavContextMenuPatchCallback>();
+const globalOrigToHardened = new Map<GlobalContextMenuPatchCallback, GlobalContextMenuPatchCallback>();
+const globalHardenedToOrig = new Map<GlobalContextMenuPatchCallback, GlobalContextMenuPatchCallback>();
+const instrumentedSets = new Map<Set<any>, {
+    add?: PropertyDescriptor;
+    delete?: PropertyDescriptor;
+    has?: PropertyDescriptor;
+}>();
+let prevNavPatchesSetDesc: PropertyDescriptor | undefined;
+
 const failCounts = new Map<Function, number>();
 const disabledPatches = new Set<Function>();
 
-type NavPatch = (children: Array<any>, ...args: Array<any>) => void;
-type GlobalPatch = (navId: string, children: Array<any>, ...args: Array<any>) => void;
+type NavPatch = NavContextMenuPatchCallback;
+type GlobalPatch = GlobalContextMenuPatchCallback;
 
-function makeHardenedNav(fn: NavPatch) {
-    const wrapped = function (children: Array<any>, ...args: Array<any>) {
+function getOrCreateHardenedNav(fn: NavPatch): NavPatch {
+    if (navHardenedToOrig.has(fn)) return fn;
+    const existing = navOrigToHardened.get(fn);
+    if (existing) return existing;
+
+    const wrapped: NavPatch = function (children, ...args) {
         if (!hardeningActive) {
             return fn(children, ...args);
         }
@@ -231,12 +400,17 @@ function makeHardenedNav(fn: NavPatch) {
             }
         }
     };
-    wrappedToOriginal.set(wrapped, fn);
+    navOrigToHardened.set(fn, wrapped);
+    navHardenedToOrig.set(wrapped, fn);
     return wrapped;
 }
 
-function makeHardenedGlobal(fn: GlobalPatch) {
-    const wrapped = function (navId: string, children: Array<any>, ...args: Array<any>) {
+function getOrCreateHardenedGlobal(fn: GlobalPatch): GlobalPatch {
+    if (globalHardenedToOrig.has(fn)) return fn;
+    const existing = globalOrigToHardened.get(fn);
+    if (existing) return existing;
+
+    const wrapped: GlobalPatch = function (navId, children, ...args) {
         if (!hardeningActive) {
             return fn(navId, children, ...args);
         }
@@ -258,49 +432,138 @@ function makeHardenedGlobal(fn: GlobalPatch) {
             }
         }
     };
-    wrappedToOriginal.set(wrapped, fn);
+    globalOrigToHardened.set(fn, wrapped);
+    globalHardenedToOrig.set(wrapped, fn);
     return wrapped;
+}
+
+function instrumentPatchSet<T extends Function>(
+    set: Set<T>,
+    getHardened: (fn: T) => T,
+    origToHardened: Map<T, T>,
+    hardenedToOrig: Map<T, T>
+) {
+    if (instrumentedSets.has(set)) return;
+
+    instrumentedSets.set(set, {
+        add: Object.getOwnPropertyDescriptor(set, "add"),
+        delete: Object.getOwnPropertyDescriptor(set, "delete"),
+        has: Object.getOwnPropertyDescriptor(set, "has"),
+    });
+
+    const current = [...set];
+    nativeSetClear.call(set);
+    for (const item of current) {
+        nativeSetAdd.call(set, typeof item === "function" ? getHardened(item) : item);
+    }
+
+    Object.defineProperties(set, {
+        add: {
+            configurable: true,
+            writable: true,
+            enumerable: false,
+            value(this: Set<T>, value: T) {
+                if (!hardeningActive || typeof value !== "function") {
+                    return nativeSetAdd.call(this, value);
+                }
+                return nativeSetAdd.call(this, getHardened(value));
+            }
+        },
+        delete: {
+            configurable: true,
+            writable: true,
+            enumerable: false,
+            value(this: Set<T>, value: T): boolean {
+                if (typeof value !== "function") {
+                    return nativeSetDelete.call(this, value);
+                }
+                const hardened = origToHardened.get(value);
+                const orig = hardenedToOrig.get(value);
+                let deleted = nativeSetDelete.call(this, value);
+                if (hardened && nativeSetDelete.call(this, hardened)) deleted = true;
+                if (orig && nativeSetDelete.call(this, orig)) deleted = true;
+                if (deleted) {
+                    const targetOrig = orig ?? value;
+                    failCounts.delete(targetOrig);
+                    disabledPatches.delete(targetOrig);
+                }
+                return deleted;
+            }
+        },
+        has: {
+            configurable: true,
+            writable: true,
+            enumerable: false,
+            value(this: Set<T>, value: T): boolean {
+                if (nativeSetHas.call(this, value)) return true;
+                if (typeof value === "function") {
+                    const hardened = origToHardened.get(value);
+                    if (hardened && nativeSetHas.call(this, hardened)) return true;
+                    const orig = hardenedToOrig.get(value);
+                    if (orig && nativeSetHas.call(this, orig)) return true;
+                }
+                return false;
+            }
+        }
+    });
+}
+
+function restoreDescriptor(target: object, key: string, desc: PropertyDescriptor | undefined) {
+    if (desc) {
+        Object.defineProperty(target, key, desc);
+    } else {
+        delete (target as any)[key];
+    }
 }
 
 function startContextMenuHardening() {
     if (hardeningActive) return;
     hardeningActive = true;
+
     for (const set of navPatches.values()) {
-        const originals = [...set];
-        for (const fn of originals) {
-            if (typeof fn !== "function" || wrappedToOriginal.has(fn)) continue;
-            set.delete(fn);
-            set.add(makeHardenedNav(fn as NavPatch));
+        instrumentPatchSet(set, getOrCreateHardenedNav, navOrigToHardened, navHardenedToOrig);
+    }
+    instrumentPatchSet(globalPatches, getOrCreateHardenedGlobal, globalOrigToHardened, globalHardenedToOrig);
+
+    prevNavPatchesSetDesc = Object.getOwnPropertyDescriptor(navPatches, "set");
+    Object.defineProperty(navPatches, "set", {
+        configurable: true,
+        writable: true,
+        enumerable: false,
+        value(this: Map<string, Set<NavPatch>>, navId: string, set: Set<NavPatch>) {
+            if (hardeningActive && set instanceof Set) {
+                instrumentPatchSet(set, getOrCreateHardenedNav, navOrigToHardened, navHardenedToOrig);
+            }
+            return nativeMapSet.call(this, navId, set);
         }
-    }
-    const globals = [...globalPatches];
-    for (const fn of globals) {
-        if (typeof fn !== "function" || wrappedToOriginal.has(fn)) continue;
-        globalPatches.delete(fn);
-        globalPatches.add(makeHardenedGlobal(fn as GlobalPatch));
-    }
+    });
 }
 
 function stopContextMenuHardening() {
     if (!hardeningActive) return;
     hardeningActive = false;
-    for (const set of navPatches.values()) {
-        const wrappers = [...set];
-        for (const fn of wrappers) {
-            const original = wrappedToOriginal.get(fn);
-            if (!original) continue;
-            set.delete(fn);
-            set.add(original as NavPatch);
+
+    restoreDescriptor(navPatches, "set", prevNavPatchesSetDesc);
+    prevNavPatchesSetDesc = undefined;
+
+    for (const [set, prevDescs] of instrumentedSets) {
+        restoreDescriptor(set, "add", prevDescs.add);
+        restoreDescriptor(set, "delete", prevDescs.delete);
+        restoreDescriptor(set, "has", prevDescs.has);
+
+        const current = [...set];
+        nativeSetClear.call(set);
+        for (const item of current) {
+            const orig = navHardenedToOrig.get(item) ?? globalHardenedToOrig.get(item) ?? item;
+            nativeSetAdd.call(set, orig);
         }
     }
-    const globals = [...globalPatches];
-    for (const fn of globals) {
-        const original = wrappedToOriginal.get(fn);
-        if (!original) continue;
-        globalPatches.delete(fn);
-        globalPatches.add(original as GlobalPatch);
-    }
-    wrappedToOriginal.clear();
+
+    instrumentedSets.clear();
+    navOrigToHardened.clear();
+    navHardenedToOrig.clear();
+    globalOrigToHardened.clear();
+    globalHardenedToOrig.clear();
     failCounts.clear();
     disabledPatches.clear();
 }

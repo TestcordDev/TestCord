@@ -59,8 +59,6 @@ let currentSlideIndex = 0;
 let lastSlideChangeTime = 0;
 let isStreamActive = false;
 let manualSlideChange = false;
-let setImageSizes: any;
-let imageSizes: any;
 let actualStreamImageUri: string | null = null;
 
 // Get active profile
@@ -462,6 +460,7 @@ function ImagePickerModal({ rootProps }: { rootProps: any; }) {
     const savedRef = useRef(false);
 
     const [images, setImages] = useState<string[]>([]);
+    const [imageSizes, setImageSizes] = useState<number[]>([]);
     // Sizes in bytes
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState("");
@@ -1969,18 +1968,25 @@ function StreamPreviewPanelButton(props: { nameplate?: any; }) {
             setIsRandom(settings.store.slideshowRandom);
             setCurrentIndex(currentSlideIndex);
             setStreamActive(isStreamActive);
-            // Обновляем превью РЕАЛЬНОЙ картинки на стриме
             setCurrentImageUri(actualStreamImageUri);
         };
 
         updateState();
         imageChangeListeners.add(updateState);
 
-        // Таймер для обновления времени каждую секунду
+        return () => {
+            imageChangeListeners.delete(updateState);
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!streamActive) return;
+
         const timerInterval = setInterval(() => {
-            // Автосброс: если прошло более 7 минут без вызова getCustomThumbnail - стрим остановлен
             if (isStreamActive && lastSlideChangeTime > 0 && (Date.now() - lastSlideChangeTime) > 420000) {
                 isStreamActive = false;
+                setStreamActive(false);
+                return;
             }
             setStreamActive(isStreamActive);
             if (lastSlideChangeTime > 0 && isStreamActive) {
@@ -1988,11 +1994,8 @@ function StreamPreviewPanelButton(props: { nameplate?: any; }) {
             }
         }, 1000);
 
-        return () => {
-            imageChangeListeners.delete(updateState);
-            clearInterval(timerInterval);
-        };
-    }, []);
+        return () => clearInterval(timerInterval);
+    }, [streamActive]);
 
     const getTooltip = () => {
         if (imageCount === 0) return "Select stream preview";
@@ -2198,19 +2201,10 @@ export default definePlugin({
         {
             // Перехватываем отправку превью в ApplicationStreamPreviewUploadManager
             find: "\"ApplicationStreamPreviewUploadManager\"",
-            all: true,
-            replacement: [
-                {
-                    // Паттерн 1: body:{thumbnail:x}
-                    match: /body:\{thumbnail:(\i)\}/,
-                    replace: "body:{thumbnail:$self.getCustomThumbnail($1)}"
-                },
-                {
-                    // Паттерн 2: {thumbnail:x} без body
-                    match: /\{thumbnail:(\i)\}/,
-                    replace: "{thumbnail:$self.getCustomThumbnail($1)}"
-                }
-            ]
+            replacement: {
+                match: /(body:|[=:(,])\{thumbnail:(\i)\}(?!\s*\)\s*(?:=>|\{))/,
+                replace: "$1{thumbnail:$self.getCustomThumbnail($2)}"
+            }
         }
     ],
 

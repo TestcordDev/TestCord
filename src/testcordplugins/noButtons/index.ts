@@ -5,6 +5,7 @@
  */
 
 import { definePluginSettings } from "@api/Settings";
+import { managedStyleRootNode } from "@api/Styles";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
@@ -13,7 +14,17 @@ const STYLE_ELEMENT_ID = "551041413043978242-removeGiftButton";
 
 const logger = new Logger("NoButtonsPlugin", "#f542d7");
 
+let styleElement: HTMLStyleElement | null = null;
+let isStarted = false;
+
+function removeInjectedStyle() {
+    styleElement?.remove();
+    styleElement = null;
+    document.getElementById(STYLE_ELEMENT_ID)?.remove();
+}
+
 function updateState() {
+    if (!isStarted) return;
     injectCSS();
 }
 
@@ -62,6 +73,12 @@ const settings = definePluginSettings({
     },
     hideEmojiButton: {
         description: "Hide the emoji button in the message bar",
+        type: OptionType.BOOLEAN,
+        default: false,
+        onChange() { updateState(); }
+    },
+    hideThreadButton: {
+        description: "Hide the Create Thread option in the attachment menu",
         type: OptionType.BOOLEAN,
         default: false,
         onChange() { updateState(); }
@@ -159,11 +176,11 @@ function getHideSelectors(): { chat: string[]; global: string[]; } {
 }
 
 function injectCSS() {
-    const oldStyle = document.getElementById(STYLE_ELEMENT_ID);
-    if (oldStyle) oldStyle.remove();
+    removeInjectedStyle();
 
     const { chat: chatSelectors, global: globalSelectors } = getHideSelectors();
-    if (chatSelectors.length === 0 && globalSelectors.length === 0) return;
+    const hideThread = Boolean(settings.store.hideThreadButton);
+    if (chatSelectors.length === 0 && globalSelectors.length === 0 && !hideThread) return;
 
     // Measured on a live session: emitting these rules per-selector (~115 rules, most
     // with :has()) cost ~200ms of EVERY full style recalc, which made all hover UI
@@ -231,24 +248,23 @@ function injectCSS() {
 
     if (globalSelectors.length) {
         pushHideRule(globalSelectors);
-        // Header leftovers: plugin buttons (e.g. Popout chat) render inside a
-        // span.vc-plugin-icon-button wrapper that survives the inner button being
-        // hidden and keeps its toolbar slot; native buttons can sit in classless
-        // toolbar wrapper divs too. Dissolve both so no gap remains.
+        // Header leftovers: native buttons can sit in classless toolbar wrapper divs;
+        // dissolve those so no gap remains without touching .vc-plugin-icon-button wrappers.
         cssRules.push(`${[
-            '[class*="toolbar__"] > span.vc-plugin-icon-button',
-            '[class*="title__"] span.vc-plugin-icon-button',
             '[class*="title__"] [class*="toolbar__"] > div:not([class])',
             '[class*="title__"] [class*="toolbar__"] > * > div:not([class])'
         ].join(",\n")} {\n    display: contents !important;\n}`);
     }
 
-    cssRules.push(`${boost(['[id="channel-attach-THREAD"]']).join(",\n")} {\n    ${hideStyles}\n}`);
+    if (hideThread) {
+        pushHideRule(['[id="channel-attach-THREAD"]']);
+    }
 
     const style = document.createElement("style");
     style.id = STYLE_ELEMENT_ID;
     style.textContent = cssRules.join("\n");
-    document.body.appendChild(style);
+    managedStyleRootNode.appendChild(style);
+    styleElement = style;
 }
 
 export default definePlugin({
@@ -261,13 +277,12 @@ export default definePlugin({
     settings,
     start() {
         logger.info("Plugin is starting");
+        isStarted = true;
         injectCSS();
     },
     stop() {
         logger.info("Plugin is stopping");
-        const styleElement = document.getElementById(STYLE_ELEMENT_ID);
-        if (styleElement) {
-            styleElement.remove();
-        }
+        isStarted = false;
+        removeInjectedStyle();
     },
 });

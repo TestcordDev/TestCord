@@ -53,15 +53,19 @@ export function intToHex(value: number) {
     return `#${value.toString(16).padStart(6, "0")}`;
 }
 
-let cachedKey: IconColorSettingKey | "" = "";
-let cachedRaw: unknown = undefined;
-let cachedResult: string | undefined = undefined;
+const iconColorCache: Record<IconColorSettingKey, { raw: unknown; result: string | undefined; }> = {
+    userAreaButtonIconColor: { raw: undefined, result: undefined },
+    chatBoxButtonIconColor: { raw: undefined, result: undefined },
+    topBarButtonIconColor: { raw: undefined, result: undefined },
+    headerBarButtonIconColor: { raw: undefined, result: undefined }
+};
 
 export function getTestcordIconColor(key: IconColorSettingKey) {
     const raw = Settings.plugins.TestcordHelper?.[key];
-    if (key === cachedKey && raw === cachedRaw) return cachedResult;
-    cachedKey = key;
-    cachedRaw = raw;
-    cachedResult = normalizeIconColor(raw);
-    return cachedResult;
+    const entry = iconColorCache[key];
+    if (!entry) return normalizeIconColor(raw);
+    if (entry.raw === raw) return entry.result;
+    entry.raw = raw;
+    entry.result = normalizeIconColor(raw);
+    return entry.result;
 }

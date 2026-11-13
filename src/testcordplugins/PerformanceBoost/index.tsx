@@ -14,7 +14,7 @@ import { popNotice, showNotice } from "@api/Notices";
 import { showNotification } from "@api/Notifications";
 import { RuntimeInterposition, RuntimeInterpositionPriority } from "@api/RuntimeInterposition";
 import { getUserSettingLazy } from "@api/UserSettings";
-import { TestcordDevs } from "@utils/constants";
+import { IS_WINDOWS, TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import { useForceUpdater } from "@utils/react";
 import { t } from "@utils/testcordI18n";
@@ -22,6 +22,7 @@ import definePlugin, { PluginNative } from "@utils/types";
 import { findAll, findStore } from "@webpack";
 import { React, useEffect } from "@webpack/common";
 
+import { restoreSavedPlugins, setRuntimeCallbacks } from "./PluginManager";
 import { settings } from "./settings";
 
 const logger = new Logger("PerformanceBoost");
@@ -31,6 +32,10 @@ const Native = IS_DISCORD_DESKTOP
     : null;
 
 let active = false;
+let desiredActive = false;
+let syncingGameMode = false;
+let pluginStarted = false;
+let modeQueue: Promise<void> = Promise.resolve();
 let ready = false; // Becomes true on CONNECTION_OPEN (or fallback timeout) — ignores startup game reports
 let readyFallbackTimer: ReturnType<typeof setTimeout> | null = null; // Fallback timer if CONNECTION_OPEN is not received
 let manualOff = false; // User manually disabled it ⇒ overrides auto-detection until manually re-enabled
@@ -185,11 +190,11 @@ async function revertUserSettings() {
 
 // ── Process Priority & Cache ──
 async function setPriority(level: "belowNormal" | "normal") {
-    if (!Native) { notice(t("تغيير الأولوية يتطلب نسخة سطح المكتب.", "Changing priority requires the desktop app."), "warning"); return; }
+    if (!Native || !IS_WINDOWS) return;
     try {
         const res = await Native.setProcessPriority(level);
         if (res.ok && level === "belowNormal") notice(t(`تم خفض أولوية ${res.changed} عملية`, `Lowered priority for ${res.changed} process(es)`), "success");
-        else if (!res.ok) notice(t("تغيير الأولوية غير متاح: " + res.reason, "Priority change unavailable: " + res.reason), "warning");
+        else if (!res.ok && res.reason !== "Windows only") notice(t("تغيير الأولوية غير متاح: " + res.reason, "Priority change unavailable: " + res.reason), "warning");
     } catch (e) { logger.error("setPriority failed", e); }
 }
 
@@ -236,7 +241,10 @@ let highStreak = 0, lowStreak = 0;
 let autoByLoad = false; // True if last activation was triggered by high load
 
 async function sampleLoad() {
-    if (!Native || !settings.store.autoHighLoad) return;
+    if (!Native || !settings.store.autoHighLoad) {
+        stopLoadMonitor();
+        return;
+    }
     try {
         const cpu = await Native.getTotalCpu();
         const threshold = settings.store.cpuThreshold ?? 160;
@@ -244,12 +252,12 @@ async function sampleLoad() {
         else if (cpu < threshold * 0.6) { lowStreak++; highStreak = 0; }
         else { highStreak = 0; lowStreak = 0; }
 
-        if (!active && !manualOff && highStreak >= 2) {
+        if (!desiredActive && !manualOff && highStreak >= 2) {
             highStreak = 0;
             autoByLoad = true;
             await applyMode();
             notice(t(`استهلاك المعالج مرتفع (${Math.round(cpu)}%) — فُعّل وضع الأداء تلقائياً.`, `High CPU usage (${Math.round(cpu)}%) — performance mode enabled automatically.`), "info");
-        } else if (active && autoByLoad && lowStreak >= 2) {
+        } else if (desiredActive && autoByLoad && lowStreak >= 2) {
             lowStreak = 0;
             autoByLoad = false;
             await revertMode();
@@ -257,9 +265,9 @@ async function sampleLoad() {
     } catch (e) { logger.warn("load sample failed", e); }
 }
 
-// Timer runs while plugin is active on desktop; sampleLoad exits immediately if option disabled.
+// Only runs the 30s interval when autoHighLoad is actively enabled while plugin is started.
 function startLoadMonitor() {
-    if (loadTimer !== null || !Native) return;
+    if (loadTimer !== null || !Native || !pluginStarted || !settings.store.autoHighLoad) return;
     highStreak = 0; lowStreak = 0;
     loadTimer = setInterval(sampleLoad, 30_000);
 }
@@ -270,43 +278,71 @@ function stopLoadMonitor() {
     autoByLoad = false;
 }
 
-// ── Apply / Revert Performance Mode ──
-async function applyMode() {
-    if (active) return;
-    active = true;
-    notifiedManualOff = false; // Reset notification flag
-    applyCss();
-    applyRuntimeOpts();
-    await applyUserSettings();
-    if (settings.store.changeProcessPriority) await setPriority("belowNormal");
-    if (settings.store.cleanCacheOnStart) await cleanCache();
-    if (settings.store.reduceHardwareAcceleration) await promptHardwareRestart();
-    refreshButtons();
-    notice(t("تم تفعيل وضع الأداء ⚡", "Performance mode enabled ⚡"), "success");
+// ── Apply / Revert Performance Mode (serialized to prevent DataStore races) ──
+function setGameMode(value: boolean) {
+    if (settings.store.gameMode === value) return;
+    syncingGameMode = true;
+    try { settings.store.gameMode = value; } finally { syncingGameMode = false; }
 }
 
-async function revertMode() {
-    if (!active) return;
-    active = false;
-    removeCss();
-    removeRuntimeOpts();
-    await revertUserSettings();
-    if (settings.store.changeProcessPriority) await setPriority("normal");
-    refreshButtons();
-    notice(t("تم إيقاف وضع الأداء", "Performance mode disabled"), "success");
+function enqueueModeOp(op: () => Promise<void>): Promise<void> {
+    const next = modeQueue.then(op, op).catch(e => {
+        logger.error("mode transition failed", e);
+    });
+    modeQueue = next;
+    return next;
+}
+
+function applyMode(): Promise<void> {
+    desiredActive = true;
+    return enqueueModeOp(async () => {
+        if (!desiredActive || active) return;
+        active = true;
+        notifiedManualOff = false; // Reset notification flag
+        applyCss();
+        applyRuntimeOpts();
+        await applyUserSettings();
+        if (settings.store.changeProcessPriority) await setPriority("belowNormal");
+        if (settings.store.cleanCacheOnStart) await cleanCache();
+        if (settings.store.reduceHardwareAcceleration && settings.store.autoRestartOnHardwareChange) {
+            await promptHardwareRestart();
+        }
+        refreshButtons();
+        notice(t("تم تفعيل وضع الأداء ⚡", "Performance mode enabled ⚡"), "success");
+    });
+}
+
+function revertMode(silent = false): Promise<void> {
+    desiredActive = false;
+    return enqueueModeOp(async () => {
+        restoreSavedPlugins(false);
+        setGameMode(false);
+        if (!active) return;
+        active = false;
+        removeCss();
+        removeRuntimeOpts();
+        await revertUserSettings();
+        if (settings.store.changeProcessPriority) await setPriority("normal");
+        refreshButtons();
+        if (!silent) {
+            notice(t("تم إيقاف وضع الأداء", "Performance mode disabled"), "success");
+        }
+    });
 }
 
 function toggle() {
     autoByLoad = false; // Manual toggle overrides load monitor
-    if (active) {
-        revertMode();
+    if (desiredActive) {
         manualOff = true; // Manual off overrides auto-detection
+        void DataStore.set(MANUAL_OFF_KEY, true);
+        setGameMode(false);
+        void revertMode();
     } else {
-        applyMode();
         manualOff = false; // Clear manual off flag
+        void DataStore.set(MANUAL_OFF_KEY, false);
+        setGameMode(true);
+        void applyMode();
     }
-    settings.store.gameMode = active;
-    DataStore.set(MANUAL_OFF_KEY, manualOff);
 }
 
 // ── Bolt Icon ──
@@ -361,23 +397,47 @@ export default definePlugin({
                 return;
             }
 
-            if (games?.length) { if (!active) applyMode(); }
-            else if (active) revertMode();
+            if (games?.length) { if (!desiredActive) void applyMode(); }
+            else if (desiredActive || settings.store.pluginSaved) void revertMode();
         }
     },
     async start() {
+        pluginStarted = true;
+        setRuntimeCallbacks(
+            enabled => {
+                if (syncingGameMode) return;
+                autoByLoad = false;
+                manualOff = !enabled;
+                void DataStore.set(MANUAL_OFF_KEY, manualOff);
+                void (enabled ? applyMode() : revertMode());
+            },
+            enabled => {
+                if (enabled) startLoadMonitor();
+                else stopLoadMonitor();
+            }
+        );
         // Load manual off flag and restore saved state if gameMode was enabled.
         manualOff = (await DataStore.get<boolean>(MANUAL_OFF_KEY)) ?? false;
-        if (settings.store.gameMode) await applyMode();
-        else await revertUserSettings(); // Ensure settings revert if disabled
+        if (settings.store.gameMode) {
+            await applyMode();
+        } else {
+            restoreSavedPlugins(false);
+            await enqueueModeOp(revertUserSettings); // Ensure settings revert if disabled
+        }
         // Enable live detection on CONNECTION_OPEN with 15s fallback timer.
         readyFallbackTimer = setTimeout(markReady, 15000);
-        startLoadMonitor();
+        if (settings.store.autoHighLoad) startLoadMonitor();
     },
     stop() {
+        pluginStarted = false;
+        setRuntimeCallbacks(null, null);
         stopLoadMonitor();
-        revertMode();
+        // Always restore any disabled plugins synchronously on stop so settings.json is never stranded.
+        restoreSavedPlugins(false);
+        setGameMode(false);
+        removeCss();
         removeRuntimeOpts(); // Ensure addEventListener patch is reverted
+        void revertMode(true);
         // Clean up timers and reset state
         if (readyFallbackTimer !== null) {
             clearTimeout(readyFallbackTimer);

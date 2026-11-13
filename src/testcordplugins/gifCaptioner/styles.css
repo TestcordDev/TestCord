@@ -111,7 +111,7 @@
     transform: scale(1.1);
 }
 
-button[class*="closeButton"] {
+.vc-gif-captioner-modal-header button[class*="closeButton"] {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -120,11 +120,11 @@ button[class*="closeButton"] {
     transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-button[class*="closeButton"]:hover {
+.vc-gif-captioner-modal-header button[class*="closeButton"]:hover {
     background-color: var(--background-modifier-hover);
 }
 
-button[class*="closeButton"]:active {
+.vc-gif-captioner-modal-header button[class*="closeButton"]:active {
     background-color: var(--background-modifier-active);
 }
 

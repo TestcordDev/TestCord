@@ -53,10 +53,12 @@ const menuPatch: NavContextMenuPatchCallback = (children, props) => {
 };
 
 export default definePlugin({
+    id: "DirectMessageBypass",
     name: "DirectMessageBypass",
     description: "Open a DM with any user — including hidden/private profiles — without going through their profile or accepting their friend request.",
     tags: ["Utility", "Friends"],
     authors: [TestcordDevs.x2b],
+    dependencies: ["ContextMenuAPI"],
 
     start() {
         addContextMenuPatch("user-context", menuPatch);

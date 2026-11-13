@@ -37,7 +37,8 @@ async function queue(trackId: string) {
     if (now - lastQueued < settings.plain.cooldown) return;
     lastQueued = now;
 
-    const { socket } = SpotifySocket.getActiveSocketAndDevice();
+    const active = SpotifySocket.getActiveSocketAndDevice?.();
+    const socket = active?.socket;
     if (!socket) {
         showToast("Open Spotify on this device first", Toasts.Type.FAILURE);
         return;

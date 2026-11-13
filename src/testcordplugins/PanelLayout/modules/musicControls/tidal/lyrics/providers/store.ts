@@ -30,7 +30,12 @@ export const TidalLrcStore = proxyLazyWebpack(() => {
     let lastTrackId: string | null = null;
 
     class TidalLrcStore extends Flux.Store {
-        init() { }
+        init() {
+            if (!tidalStoreChangeListener) {
+                TidalStore.addChangeListener(handleTidalStoreChange);
+                tidalStoreChangeListener = handleTidalStoreChange;
+            }
+        }
         get lyrics() {
             return lyrics;
         }
@@ -39,7 +44,15 @@ export const TidalLrcStore = proxyLazyWebpack(() => {
     const store = new TidalLrcStore(FluxDispatcher);
     function handleTidalStoreChange() {
         const { track } = TidalStore;
-        if (!track?.id || lastTrackId === track.id) return;
+        if (!track?.id) {
+            lastTrackId = null;
+            if (lyrics !== null) {
+                lyrics = null;
+                store.emitChange();
+            }
+            return;
+        }
+        if (lastTrackId === track.id) return;
         lastTrackId = track.id;
         getLyrics(track)
             .then(l => { lyrics = l; store.emitChange(); })
@@ -50,8 +63,7 @@ export const TidalLrcStore = proxyLazyWebpack(() => {
             });
     }
 
-    TidalStore.addChangeListener(handleTidalStoreChange);
-    tidalStoreChangeListener = handleTidalStoreChange;
+    store.init();
 
     return store;
 });

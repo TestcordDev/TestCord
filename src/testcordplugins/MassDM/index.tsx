@@ -11,9 +11,12 @@ import { sendMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { sleep } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, FluxDispatcher, React, RelationshipStore, UserStore } from "@webpack/common";
+import { ChannelActionCreators, ChannelStore, React, RelationshipStore, RestAPI, UserStore } from "@webpack/common";
 
 const logger = new Logger("MassDM");
+const AUTO_RESPONSE_COOLDOWN_MS = 3000;
+const channelCooldowns = new Map<string, number>();
+let shouldAbortMassDm = false;
 
 interface ResponsePair {
     trigger: string;
@@ -59,15 +62,20 @@ const settings = definePluginSettings({
 });
 
 function ResponsesSettings() {
-    const [responses, setResponses] = React.useState<ResponsePair[]>(settings.store.responses || []);
+    const [responses, setResponses] = React.useState<ResponsePair[]>(() =>
+        Array.isArray(settings.store.responses) ? settings.store.responses : []
+    );
 
     const addResponse = () => {
-        setResponses([...responses, { trigger: "", response: "" }]);
+        const newResponses = [...responses, { trigger: "", response: "" }];
+        setResponses(newResponses);
+        settings.store.responses = newResponses;
     };
 
     const updateResponse = (index: number, field: keyof ResponsePair, value: string) => {
-        const newResponses = [...responses];
-        newResponses[index][field] = value;
+        const newResponses = responses.map((item, i) =>
+            i === index ? { ...item, [field]: value } : item
+        );
         setResponses(newResponses);
         settings.store.responses = newResponses;
     };
@@ -114,10 +122,11 @@ function applyIdFilter(users: string[]) {
 }
 
 function getUsersToMessage() {
+    const currentUserId = UserStore.getCurrentUser()?.id;
     if (settings.store.allOpenDMs) {
         // Get all user IDs that have DM channels
         const dmMap = ChannelStore.getMutableDMsByUserIds();
-        const openDms = Object.keys(dmMap).filter(id => id !== UserStore.getCurrentUser().id);
+        const openDms = Object.keys(dmMap).filter(id => id !== currentUserId);
         return applyIdFilter(openDms);
     }
 
@@ -134,7 +143,61 @@ function getUsersToMessage() {
         return applyIdFilter(users.filter(id => friendIds.includes(id)));
     }
 
-    return applyIdFilter(users.filter(id => id !== UserStore.getCurrentUser().id));
+    return applyIdFilter(users.filter(id => id !== currentUserId));
+}
+
+async function ensureDmChannel(userId: string): Promise<string | null> {
+    const existing = ChannelStore.getDMFromUserId(userId);
+    if (existing) return existing;
+
+    try {
+        const opened = await Promise.resolve(
+            ChannelActionCreators.openPrivateChannel({ recipientIds: [userId], navigateToChannel: false })
+        );
+        if (typeof opened === "string" && opened) return opened;
+        const cached = ChannelStore.getDMFromUserId(userId);
+        if (cached) return cached;
+    } catch { }
+
+    try {
+        const res = await RestAPI.post({
+            url: "/users/@me/channels",
+            body: { recipients: [userId] },
+        });
+        if (res?.body?.id) return res.body.id as string;
+    } catch (error) {
+        logger.error(`Failed to open DM channel with ${userId}:`, error);
+    }
+
+    return ChannelStore.getDMFromUserId(userId) ?? null;
+}
+
+function handleMessageCreate(event: any) {
+    if (!settings.store.autoResponses || event?.optimistic) return;
+
+    const message = event?.message;
+    const authorId = message?.author?.id;
+    const content = message?.content;
+    const channelId = message?.channel_id;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+
+    if (!authorId || !channelId || typeof content !== "string" || !content || !currentUserId) return;
+    if (authorId === currentUserId || message.author?.bot) return;
+    if (ChannelStore.getChannel(channelId)?.type !== 1) return;
+
+    const now = Date.now();
+    const lastReply = channelCooldowns.get(channelId) ?? 0;
+    if (now - lastReply < AUTO_RESPONSE_COOLDOWN_MS) return;
+
+    const responses: ResponsePair[] = Array.isArray(settings.store.responses) ? settings.store.responses : [];
+    const lowerContent = content.toLowerCase();
+    for (const resp of responses) {
+        if (resp?.trigger && resp?.response && lowerContent.includes(resp.trigger.toLowerCase())) {
+            channelCooldowns.set(channelId, now);
+            sendMessage(channelId, { content: resp.response });
+            break; // Only respond to first matching trigger
+        }
+    }
 }
 
 export default definePlugin({
@@ -143,7 +206,12 @@ export default definePlugin({
     description: "Mass direct message users with customizable options and auto-responses",
     tags: ["Chat", "Utility"],
     authors: [TestcordDevs.x2b, TestcordDevs.nnenaza],
+    dependencies: ["CommandsAPI"],
     settings,
+
+    flux: {
+        MESSAGE_CREATE: handleMessageCreate,
+    },
 
     commands: [
         {
@@ -180,63 +248,42 @@ export default definePlugin({
                     return;
                 }
 
+                shouldAbortMassDm = false;
                 sendBotMessage(ctx.channel.id, { content: `🚀 Starting mass DM to ${users.length} users...` });
 
                 for (let i = 0; i < users.length; i++) {
+                    if (shouldAbortMassDm) break;
                     const userId = users[i];
                     try {
-                        let channelId = ChannelStore.getDMFromUserId(userId);
-                        if (!channelId) {
-                            // Dispatch DM_OPEN to create the DM channel
-                            FluxDispatcher.dispatch({
-                                type: "DM_OPEN",
-                                userId: userId,
-                                channelId: null,
-                            });
-                            // Wait a bit for the channel to be created
-                            await sleep(100);
-                            channelId = ChannelStore.getDMFromUserId(userId);
-                        }
+                        const channelId = await ensureDmChannel(userId);
+                        if (shouldAbortMassDm) break;
                         if (channelId) {
-                            sendMessage(channelId, { content: message });
+                            await sendMessage(channelId, { content: message });
                         }
                     } catch (error) {
                         logger.error(`Failed to send message to ${userId}:`, error);
                     }
 
-                    if (i < users.length - 1) {
+                    if (i < users.length - 1 && !shouldAbortMassDm) {
                         await sleep(delay);
                     }
                 }
 
-                sendBotMessage(ctx.channel.id, { content: "✅ Mass DM completed!" });
+                sendBotMessage(ctx.channel.id, {
+                    content: shouldAbortMassDm ? "⏹️ Mass DM aborted." : "✅ Mass DM completed!",
+                });
             },
         },
     ],
 
-    patches: [
-        {
-            find: "MESSAGE_CREATE:function",
-            replacement: {
-                match: /MESSAGE_CREATE:function\((\i)\)\{/,
-                replace: "MESSAGE_CREATE:function($1){$self.handleMessage($1);",
-            },
-        },
-    ],
+    handleMessage: handleMessageCreate,
 
-    handleMessage: (event: any) => {
-        if (!settings.store.autoResponses) return;
+    start() {
+        shouldAbortMassDm = false;
+    },
 
-        const { message } = event;
-        if (!message || message.author.id === UserStore.getCurrentUser().id) return;
-
-        const responses: ResponsePair[] = settings.store.responses || [];
-        for (const resp of responses) {
-            if (resp.trigger && resp.response && message.content.toLowerCase().includes(resp.trigger.toLowerCase())) {
-                // Send response in the same channel
-                sendMessage(message.channel_id, { content: resp.response });
-                break; // Only respond to first matching trigger
-            }
-        }
+    stop() {
+        shouldAbortMassDm = true;
+        channelCooldowns.clear();
     },
 });
