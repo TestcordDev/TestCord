@@ -5,20 +5,18 @@
  */
 
 import * as DataStore from "@api/DataStore";
-import { Logger } from "@utils/Logger";
-import { ApplicationStreamingStore, ChannelStore, RestAPI, SelectedChannelStore, UserStore } from "@webpack/common";
+import { ApplicationStreamingStore, ChannelStore, SelectedChannelStore, UserStore } from "@webpack/common";
 
 import { ParsedStreamKey } from "./types";
 
-const logger = new Logger("CustomStreamPreview");
+export function t(arabic: string, english = arabic) { return english; }
 
-/** DataStore key holding the chosen preview image (base64 JPEG data URI). */
+/**
+ * DataStore key holding the chosen preview image (base64 JPEG data URI).
+ * Deliberately the SAME key as the original CustomStreamPreview, so an image you
+ * already saved there keeps working and switching back and forth is lossless.
+ */
 export const PREVIEW_IMAGE_KEY = "CustomStreamPreview_image";
-
-/** Resend the preview every 5 minutes while the stream is live. */
-const RESEND_INTERVAL_MS = 300_000;
-/** Discord allows a preview update at most once per 60s; add a 10s safety buffer. */
-const RATE_LIMIT_MS = 70_000;
 
 // Discord voice-channel type -> stream key prefix.
 const ChannelTypeToStreamPrefix: Record<number, "call" | "guild"> = {
@@ -27,12 +25,6 @@ const ChannelTypeToStreamPrefix: Record<number, "call" | "guild"> = {
     3: "call", // Group DM
     13: "guild" // Stage voice
 };
-
-// Module-level timers + flags. This deliberately avoids a custom Flux store:
-// a couple of mutable refs are enough to drive the resend loop.
-let resendIntervalId: ReturnType<typeof setInterval> | null = null;
-let pendingTimeoutId: ReturnType<typeof setTimeout> | null = null;
-let lastSentAt = 0;
 
 // ── Streaming state (read straight from Discord's store) ──────────────────────
 /** True while the current user is actively streaming (screen sharing). */
@@ -67,7 +59,7 @@ export const parseStreamKey = (streamKey: string): ParsedStreamKey | null => {
 };
 
 /** Build the raw stream key for the current user's active voice channel, or null. */
-const buildCurrentStreamKey = (): string | null => {
+export const buildCurrentStreamKey = (): string | null => {
     const channelId = SelectedChannelStore.getVoiceChannelId();
     if (!channelId) return null;
 
@@ -84,59 +76,6 @@ const buildCurrentStreamKey = (): string | null => {
     return `call:${channelId}:${userId}`;
 };
 
-// ── Upload ────────────────────────────────────────────────────────────────────
-const uploadPreviewOnce = async (image: string): Promise<void> => {
-    const streamKey = buildCurrentStreamKey();
-    if (!streamKey) {
-        logger.warn("No active voice stream; skipping preview upload.");
-        return;
-    }
-
-    try {
-        // RestAPI injects the auth token + super-properties headers for us, so we
-        // never touch the token manually. The colons in the key are URL-encoded.
-        await RestAPI.post({
-            url: `/streams/${encodeURIComponent(streamKey)}/preview`,
-            body: { thumbnail: image }
-        });
-        lastSentAt = Date.now();
-        logger.info("Custom stream preview sent.");
-    } catch (err) {
-        logger.error("Failed to send custom stream preview.", err);
-    }
-};
-
-/**
- * Start sending the given preview for the current stream: one upload now
- * (respecting Discord's ~60s rate limit), then every 5 minutes until stopped.
- */
-export const startSendingPreview = (image: string): void => {
-    stopSendingPreview();
-
-    const wait = Math.max(lastSentAt + RATE_LIMIT_MS - Date.now(), 0);
-    pendingTimeoutId = setTimeout(() => {
-        pendingTimeoutId = null;
-        void uploadPreviewOnce(image);
-        resendIntervalId = setInterval(() => void uploadPreviewOnce(image), RESEND_INTERVAL_MS);
-    }, wait);
-};
-
-/** Stop the resend interval and cancel any pending (rate-limited) upload. */
-export const stopSendingPreview = (): void => {
-    if (pendingTimeoutId !== null) {
-        clearTimeout(pendingTimeoutId);
-        pendingTimeoutId = null;
-    }
-    if (resendIntervalId !== null) {
-        clearInterval(resendIntervalId);
-        resendIntervalId = null;
-    }
-};
-
-/** True while a preview sender (pending or running) is active. */
-export const isSendingPreview = (): boolean =>
-    resendIntervalId !== null || pendingTimeoutId !== null;
-
 // ── Image conversion (Discord's screen-share preview format) ──────────────────
 /**
  * Converts an image file to a base64-encoded JPEG string following Discord's
@@ -144,6 +83,9 @@ export const isSendingPreview = (): boolean =>
  *   - resized/cropped to 454x256 (16:9),
  *   - JPEG quality reduced to 10%,
  *   - encoded as a base64 image/jpeg data URI.
+ *
+ * This is the ORIGINAL pipeline, untouched. It is still what gets sent when the
+ * enhanced pipeline is switched off (or has nothing better to send).
  */
 export const imageFileToStreamPreview = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
@@ -194,4 +136,34 @@ export const imageFileToStreamPreview = (file: File): Promise<string> => {
 
         reader.readAsDataURL(file);
     });
+};
+
+// ── Small DOM helpers ─────────────────────────────────────────────────────────
+/** Opens the OS file picker for an image; `onFile` is not called if the dialog is cancelled. */
+export const chooseImageFile = (onFile: (file: File) => void): void => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.onchange = () => {
+        const file = input.files?.[0];
+        if (file) onFile(file);
+    };
+    input.click();
+};
+
+const THUMBNAIL_STYLE_ID = "vc-custom-stream-preview-plus-thumbnails";
+
+/**
+ * Discord renders stream preview thumbnails with object-fit: contain, which leaves bars
+ * around a non-16:9 image. This (optional, viewer-side) rule stretches them to fill the tile.
+ * Same rule StreamEnhancer ships.
+ */
+export const setThumbnailStretch = (enabled: boolean): void => {
+    document.getElementById(THUMBNAIL_STYLE_ID)?.remove();
+    if (!enabled) return;
+
+    const style = document.createElement("style");
+    style.id = THUMBNAIL_STYLE_ID;
+    style.textContent = 'img[src*="/streams/"] { object-fit: fill !important; }';
+    document.head.append(style);
 };

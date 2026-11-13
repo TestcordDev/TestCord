@@ -1,0 +1,536 @@
+/* WaveForge */
+
+.vc-wf-root {
+    --wf-ember-a: #ff8f3d;
+    --wf-ember-b: #ff3d86;
+    --wf-accent: var(--brand-500, #5865f2);
+    --wf-bar-dim: var(--text-subtle, #80848e);
+    --wf-danger: var(--status-danger, #f23f43);
+    --wf-surface: var(--background-base-lower, rgba(0, 0, 0, 0.2));
+    --wf-hover: var(--background-mod-normal, rgba(128, 128, 128, 0.16));
+    --wf-hover-strong: var(--background-mod-strong, rgba(128, 128, 128, 0.28));
+    --wf-border: var(--border-normal, rgba(128, 128, 128, 0.3));
+    --wf-text: var(--text-default, #dbdee1);
+    --wf-muted: var(--text-subtle, #949ba4);
+
+    container-type: inline-size;
+    color: var(--wf-text);
+    padding-bottom: 8px;
+}
+
+.vc-wf-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+}
+
+@container (min-width: 760px) {
+    .vc-wf-layout {
+        grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr);
+    }
+
+    .vc-wf-side {
+        padding-left: 24px;
+        border-left: 1px solid var(--wf-border);
+        max-height: min(600px, 68vh);
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+}
+
+.vc-wf-main,
+.vc-wf-side {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+}
+
+.vc-wf-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+/* text */
+
+.vc-wf-hint {
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--wf-muted);
+}
+
+.vc-wf-error,
+.vc-wf-error-text {
+    font-size: 13px;
+    color: var(--text-feedback-critical, #ff5c5c);
+}
+
+.vc-wf-empty-panel {
+    padding: 28px 16px;
+    border: 1px dashed var(--wf-border);
+    border-radius: 12px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--wf-muted);
+    text-align: center;
+}
+
+.vc-wf-summary {
+    padding-top: 12px;
+    border-top: 1px solid var(--wf-border);
+    font-size: 13px;
+    color: var(--wf-muted);
+}
+
+/* groups: separated by rules, not boxed */
+
+.vc-wf-group {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.vc-wf-group + .vc-wf-group {
+    padding-top: 18px;
+    border-top: 1px solid var(--wf-border);
+}
+
+.vc-wf-group-head,
+.vc-wf-editor-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.vc-wf-group-title {
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.vc-wf-group-aside {
+    font-size: 12px;
+    color: var(--wf-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.vc-wf-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+/* buttons */
+
+.vc-wf-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 14px;
+    border: 1px solid var(--wf-border);
+    border-radius: 8px;
+    background: var(--wf-hover);
+    color: var(--wf-text);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.12s ease;
+}
+
+.vc-wf-btn:hover:not(:disabled) {
+    background: var(--wf-hover-strong);
+}
+
+.vc-wf-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.vc-wf-btn-small {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 13px;
+}
+
+.vc-wf-btn-record {
+    border-color: transparent;
+    background: var(--wf-danger);
+    color: #fff;
+}
+
+.vc-wf-btn-record:hover:not(:disabled) {
+    background: var(--wf-danger);
+    filter: brightness(1.12);
+}
+
+.vc-wf-btn-stop {
+    border-color: transparent;
+    background: var(--wf-text);
+    color: var(--background-base-lowest, #111);
+}
+
+.vc-wf-btn-stop:hover:not(:disabled) {
+    background: var(--wf-text);
+    filter: brightness(0.9);
+}
+
+.vc-wf-rec-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.vc-wf-btn:focus-visible,
+.vc-wf-chip:focus-visible,
+.vc-wf-seg-btn:focus-visible,
+.vc-wf-input:focus-visible,
+.vc-wf-select:focus-visible,
+.vc-wf-range:focus-visible,
+.vc-wf-preset button:focus-visible,
+.vc-wf-switch input:focus-visible + .vc-wf-switch-track {
+    outline: 2px solid var(--border-focus, var(--wf-accent));
+    outline-offset: 2px;
+}
+
+/* stage */
+
+.vc-wf-stage {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 52px;
+    padding: 0 16px;
+    border-radius: 26px;
+    background: var(--wf-surface);
+}
+
+.vc-wf-stage-empty {
+    justify-content: center;
+    border: 1px dashed var(--wf-border);
+    border-radius: 14px;
+    padding: 16px;
+    font-size: 13px;
+    color: var(--wf-muted);
+    text-align: center;
+    background: transparent;
+}
+
+.vc-wf-rec-indicator {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--wf-danger);
+    animation: vc-wf-pulse 1.2s ease-in-out infinite;
+}
+
+.vc-wf-stage-paused .vc-wf-rec-indicator {
+    background: var(--wf-bar-dim);
+    animation: none;
+}
+
+.vc-wf-stage-time {
+    flex: none;
+    min-width: 40px;
+    font-family: var(--font-code, monospace);
+    font-size: 13px;
+}
+
+.vc-wf-meter {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+}
+
+.vc-wf-stage-label {
+    flex: none;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--wf-muted);
+}
+
+.vc-wf-fallback-audio {
+    width: 100%;
+}
+
+@keyframes vc-wf-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vc-wf-rec-indicator { animation: none; }
+}
+
+/* waveform editor and trim bar */
+
+.vc-wf-editor-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.vc-wf-editor {
+    border-radius: 14px;
+    background: var(--wf-surface);
+    overflow: hidden;
+}
+
+.vc-wf-editor-canvas {
+    display: block;
+    width: 100%;
+    cursor: crosshair;
+    touch-action: none;
+}
+
+.vc-wf-trim {
+    border-radius: 10px;
+    background: var(--wf-surface);
+    overflow: hidden;
+}
+
+.vc-wf-trim-canvas {
+    display: block;
+    width: 100%;
+    cursor: ew-resize;
+    touch-action: none;
+}
+
+/* segmented control and chips */
+
+.vc-wf-seg {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--wf-surface);
+}
+
+.vc-wf-seg-btn {
+    flex: 1;
+    height: 30px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--wf-muted);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.vc-wf-seg-btn:hover {
+    color: var(--wf-text);
+}
+
+.vc-wf-seg-btn-active {
+    background: var(--wf-hover-strong);
+    color: var(--wf-text);
+}
+
+.vc-wf-chips,
+.vc-wf-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.vc-wf-chip {
+    height: 28px;
+    padding: 0 12px;
+    border: 1px solid var(--wf-border);
+    border-radius: 14px;
+    background: transparent;
+    color: var(--wf-text);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.vc-wf-chip:hover:not(:disabled) {
+    background: var(--wf-hover);
+}
+
+.vc-wf-chip:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.vc-wf-chip-active {
+    border-color: transparent;
+    background: var(--wf-accent);
+    color: #fff;
+}
+
+.vc-wf-chip-active:hover:not(:disabled) {
+    background: var(--wf-accent);
+    filter: brightness(1.1);
+}
+
+/* sliders */
+
+.vc-wf-slider {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr) 62px;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+}
+
+.vc-wf-slider-disabled {
+    opacity: 0.45;
+}
+
+.vc-wf-slider-label {
+    color: var(--wf-muted);
+}
+
+.vc-wf-slider-value {
+    text-align: right;
+    font-family: var(--font-code, monospace);
+    font-size: 12px;
+}
+
+.vc-wf-range {
+    width: 100%;
+    min-width: 0;
+    accent-color: var(--wf-ember-a);
+}
+
+/* switches */
+
+.vc-wf-switches {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 16px;
+}
+
+.vc-wf-switch {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.vc-wf-switch input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.vc-wf-switch-track {
+    flex: none;
+    position: relative;
+    width: 34px;
+    height: 20px;
+    border-radius: 10px;
+    background: var(--wf-hover-strong);
+    transition: background 0.15s ease;
+}
+
+.vc-wf-switch-thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform 0.15s ease;
+}
+
+.vc-wf-switch input:checked + .vc-wf-switch-track {
+    background: var(--wf-accent);
+}
+
+.vc-wf-switch input:checked + .vc-wf-switch-track .vc-wf-switch-thumb {
+    transform: translateX(14px);
+}
+
+.vc-wf-switch-disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vc-wf-switch-track,
+    .vc-wf-switch-thumb { transition: none; }
+}
+
+/* inputs */
+
+.vc-wf-input,
+.vc-wf-select {
+    height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--wf-border);
+    border-radius: 8px;
+    background: var(--wf-surface);
+    color: var(--wf-text);
+    font: inherit;
+    font-size: 14px;
+}
+
+.vc-wf-input {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.vc-wf-input-grow {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+}
+
+.vc-wf-input-invalid {
+    border-color: var(--wf-danger);
+}
+
+.vc-wf-code {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--wf-surface);
+    font-family: var(--font-code, monospace);
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    word-break: break-word;
+}
+
+/* saved waveforms */
+
+.vc-wf-preset {
+    display: inline-flex;
+    align-items: stretch;
+    height: 28px;
+    border: 1px solid var(--wf-border);
+    border-radius: 14px;
+    overflow: hidden;
+}
+
+.vc-wf-preset button {
+    border: 0;
+    background: transparent;
+    color: var(--wf-text);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.vc-wf-preset-use {
+    padding: 0 10px 0 12px;
+}
+
+.vc-wf-preset-remove {
+    padding: 0 10px 0 6px;
+    color: var(--wf-muted) !important;
+}
+
+.vc-wf-preset button:hover {
+    background: var(--wf-hover);
+}

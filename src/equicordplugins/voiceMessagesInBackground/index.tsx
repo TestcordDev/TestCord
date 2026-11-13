@@ -8,26 +8,32 @@ import "./style.css";
 
 import { migratePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
-import { EquicordDevs } from "@utils/constants";
+import { EquicordDevs, TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
+import { installMediaEngine, uninstallMediaEngine } from "./media";
 import { handlePlaybackRateUpdate, stopPlayback, useBackgroundPlayback } from "./playback";
-import { VoiceMessageIcon, VoiceMessagesInBackgroundPlayer } from "./player";
+import { AudioHeaderIcon, AudioInBackgroundPlayer } from "./player";
+import { startMediaSession, stopMediaSession } from "./session";
+import { settings } from "./settings";
 
 interface PlaybackRateUpdate {
     playbackType: string;
     rate: number;
 }
 
-const WrappedVoiceMessagesInBackgroundPlayer = ErrorBoundary.wrap(VoiceMessagesInBackgroundPlayer, { noop: true });
+const WrappedPlayer = ErrorBoundary.wrap(AudioInBackgroundPlayer, { noop: true });
 
-migratePluginSettings("VoiceMessagesInBackground", "Voice Messages In-Background");
+migratePluginSettings("VoiceMessagesInBackground", "Voice Messages In-Background", "AudioInBackground");
 export default definePlugin({
+    id: "VoiceMessagesInBackground",
     name: "VoiceMessagesInBackground",
-    description: "Keeps voice messages playing across chats with a synchronized mini player.",
-    authors: [EquicordDevs.ELJoOker],
+    description: "Keeps voice messages and audio files (mp3, wav, ogg...) playing across chats with a synchronized mini player.",
+    authors: [EquicordDevs.ELJoOker, TestcordDevs.dsghwww_41599],
+    aliases: ["AudioInBackground"],
     tags: ["Voice", "Media", "Chat"],
     dependencies: ["AudioPlayerAPI", "HeaderBarAPI"],
+    settings,
 
     patches: [{
         find: "playbackCacheKey",
@@ -38,10 +44,10 @@ export default definePlugin({
     }],
 
     headerBarButton: {
-        icon: VoiceMessageIcon,
+        icon: AudioHeaderIcon,
         location: "channeltoolbar",
         priority: 30,
-        render: () => <WrappedVoiceMessagesInBackgroundPlayer />
+        render: () => <WrappedPlayer />
     },
 
     flux: {
@@ -50,6 +56,16 @@ export default definePlugin({
         }
     },
 
-    useBackgroundPlayback,
-    stop: stopPlayback
+    start() {
+        installMediaEngine();
+        startMediaSession();
+    },
+
+    stop() {
+        uninstallMediaEngine();
+        stopMediaSession();
+        stopPlayback();
+    },
+
+    useBackgroundPlayback
 });

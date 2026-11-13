@@ -8,7 +8,7 @@ import { copyWithToast } from "@utils/discord";
 import { Guild } from "@vencord/discord-types";
 import { Forms, React, RestAPI, Text, useEffect, useState } from "@webpack/common";
 
-import { logger } from "../index";
+import { logger } from "../settings";
 
 export function WebhooksTab({ guild }: { guild: Guild; }) {
     const [state, setState] = useState<"idle" | "loading" | "denied" | "error" | "done">("idle");

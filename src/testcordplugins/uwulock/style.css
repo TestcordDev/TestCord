@@ -1,0 +1,24 @@
+.uwl-root { display: flex; flex-direction: column; gap: 12px; color: var(--text-normal); padding-bottom: 12px; }
+.uwl-title { color: var(--header-primary); flex: 1; margin: 0; }
+.uwl-card { background: var(--background-secondary); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.uwl-h { color: var(--header-primary); font-weight: 600; text-transform: uppercase; font-size: 12px; letter-spacing: .02em; }
+.uwl-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.uwl-check { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--header-primary); cursor: pointer; }
+.uwl-sub { color: var(--text-muted); font-size: 12px; }
+.uwl-add { display: flex; gap: 8px; }
+.uwl-row { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 6px; background: var(--background-tertiary); flex-wrap: wrap; }
+.uwl-ava { width: 36px; height: 36px; border-radius: 50%; background: var(--background-primary); }
+.uwl-who { min-width: 120px; flex: 1; }
+.uwl-name { font-weight: 600; color: var(--header-primary); }
+.uwl-controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.uwl-select, .uwl-input { background: var(--input-background, var(--background-primary)); color: var(--text-normal); border: 1px solid var(--background-modifier-accent); border-radius: 4px; padding: 6px 8px; font-size: 13px; }
+.uwl-input { flex: 1; width: 100%; resize: vertical; box-sizing: border-box; }
+.uwl-btn { background: var(--background-modifier-hover); color: var(--text-normal); border: none; border-radius: 4px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
+.uwl-btn:hover { background: var(--background-modifier-selected); }
+.uwl-primary { background: var(--brand-500); color: #fff; }
+.uwl-primary:hover { background: var(--brand-560, var(--brand-500)); }
+.uwl-danger { background: var(--status-danger, #da373c); color: #fff; }
+.uwl-out { background: var(--background-tertiary); border-radius: 6px; padding: 10px; white-space: pre-wrap; word-break: break-word; color: var(--text-normal); min-height: 24px; }
+.uwl-log { font-size: 12px; color: var(--text-muted); word-break: break-word; }
+.uwl-log span { opacity: .7; }
+.uwl-bad { color: var(--status-danger, #da373c); }

@@ -8,6 +8,9 @@ import { type AudioPlayerInterface, createAudioPlayer } from "@api/AudioPlayer";
 import { FluxDispatcher, SelectedChannelStore, useEffect, useRef } from "@webpack/common";
 import type { Dispatch, SetStateAction } from "react";
 
+import { claim, emit, EMPTY_STATE, logger, type PlaybackSource, release } from "./core";
+import { settings } from "./settings";
+
 type NativePlayingState = [boolean, Dispatch<SetStateAction<boolean>>];
 
 interface ActivePlayback {
@@ -25,20 +28,26 @@ interface ActivePlayback {
     updatedAt: number;
 }
 
-export interface PlaybackSnapshot {
-    channelId?: string;
-    duration: number;
-    paused: boolean;
-    position: number;
-    speed: number;
-    src: string;
-}
-
 let active: ActivePlayback | undefined;
 let lastCacheSync = 0;
 let voicePlaybackSpeed = 1;
+let syncTimer: ReturnType<typeof setInterval> | undefined;
 
 const NATIVE_END_TOLERANCE = 0.05;
+
+/** Used by the generic media engine so it doesn't double-track voice messages. */
+export const isVoiceSrc = (src: string) => !!active && active.src === src;
+
+function guard<T>(fn: () => T): T | undefined {
+    try { return fn(); } catch (e) { logger.error(e); }
+}
+
+function playSafe(player: AudioPlayerInterface) {
+    guard(() => {
+        const result: any = player.play();
+        result?.catch?.(() => { });
+    });
+}
 
 function playbackPosition(current: ActivePlayback) {
     if (current.paused) return current.position;
@@ -52,6 +61,7 @@ function updatePosition(current: ActivePlayback, position: number) {
     current.updatedAt = Date.now();
 }
 
+/** Must NEVER be called while rendering: it dispatches Flux events. */
 function syncPlaybackCache(current: ActivePlayback, force = false) {
     if (!current.cacheKey || current.duration <= 0) return;
 
@@ -71,17 +81,21 @@ export function stopPlayback() {
     if (!current) return;
 
     active = undefined;
-    current.setNativePlaying?.(false);
-    current.setNativePosition?.(0);
-    current.player.delete();
+    if (syncTimer) clearInterval(syncTimer);
+    syncTimer = undefined;
+
+    guard(() => current.setNativePlaying?.(false));
+    guard(() => current.setNativePosition?.(0));
+    guard(() => current.player.delete());
     if (current.cacheKey) {
-        FluxDispatcher.dispatch({
+        guard(() => FluxDispatcher.dispatch({
             type: "MEDIA_PLAYBACK_POSITION_UPDATE",
             cacheKey: current.cacheKey,
             position: 0,
             duration: Math.max(current.duration, 1)
-        });
+        }));
     }
+    release(voiceSource);
 }
 
 function createBackgroundPlayback(src: string, cacheKey: string | undefined, position: number) {
@@ -110,8 +124,8 @@ function createBackgroundPlayback(src: string, cacheKey: string | undefined, pos
         src,
         updatedAt: Date.now()
     };
-    player.mute();
-    player.seek(position);
+    guard(() => player.mute());
+    guard(() => player.seek(position));
 
     const { duration } = player;
     if (duration) {
@@ -120,12 +134,19 @@ function createBackgroundPlayback(src: string, cacheKey: string | undefined, pos
 
             current.duration = value;
             if (current.paused && value > 0 && current.position >= value - NATIVE_END_TOLERANCE) stopPlayback();
+            else emit();
         }).catch(() => {
             if (active === current) stopPlayback();
         });
     }
 
     lastCacheSync = 0;
+    // keeps the message's remembered position fresh while the native component is unmounted
+    syncTimer = setInterval(() => {
+        if (active === current && !current.attached && !current.paused) syncPlaybackCache(current);
+    }, 1000);
+
+    claim(voiceSource);
     return current;
 }
 
@@ -136,6 +157,8 @@ function playFromNative(
     setNativePlaying: Dispatch<SetStateAction<boolean>>,
     setNativePosition: Dispatch<SetStateAction<number>>
 ) {
+    if (!settings.store.voiceMessages) return;
+
     const current = active?.src === src
         ? active
         : createBackgroundPlayback(src, cacheKey, position);
@@ -146,9 +169,10 @@ function playFromNative(
     current.setNativePlaying = setNativePlaying;
     current.setNativePosition = setNativePosition;
     updatePosition(current, position);
-    current.player.mute();
-    current.player.pause();
+    guard(() => current.player.mute());
+    guard(() => current.player.pause());
     syncPlaybackCache(current, true);
+    emit();
 }
 
 function pauseFromNative(src: string, position: number) {
@@ -163,10 +187,12 @@ function pauseFromNative(src: string, position: number) {
 
     updatePosition(current, latestPosition);
     current.paused = true;
-    current.player.pause();
+    guard(() => current.player.pause());
     syncPlaybackCache(current, true);
+    emit();
 }
 
+/** Injected into Discord's voice message component by the patch in index.tsx. */
 export function useBackgroundPlayback(
     nativeState: NativePlayingState,
     nativePosition: number,
@@ -180,72 +206,69 @@ export function useBackgroundPlayback(
     nativePlayingRef.current = nativePlaying;
     nativePositionRef.current = nativePosition;
 
+    // attach on mount / detach on unmount
     useEffect(() => {
-        const current = active;
-        if (current?.src === src && !current.attached) {
-            const position = playbackPosition(current);
-            const playing = !current.paused;
-            updatePosition(current, position);
-            current.attached = true;
-            current.setNativePlaying = setNativePlaying;
-            current.setNativePosition = setNativePosition;
-            current.player.mute();
-            current.player.pause();
-            current.player.seek(position);
-            nativePlayingRef.current = playing;
-            nativePositionRef.current = position;
-            setNativePosition(position);
-            setNativePlaying(playing);
-            syncPlaybackCache(current, true);
-        }
+        guard(() => {
+            const current = active;
+            if (current?.src === src && !current.attached) {
+                const position = playbackPosition(current);
+                const playing = !current.paused;
+                updatePosition(current, position);
+                current.attached = true;
+                current.setNativePlaying = setNativePlaying;
+                current.setNativePosition = setNativePosition;
+                current.player.mute();
+                current.player.pause();
+                current.player.seek(position);
+                nativePlayingRef.current = playing;
+                nativePositionRef.current = position;
+                setNativePosition(position);
+                setNativePlaying(playing);
+                syncPlaybackCache(current, true);
+                emit();
+            }
+        });
 
         return () => {
-            const current = active;
-            if (!current || current.src !== src || current.setNativePlaying !== setNativePlaying) return;
+            guard(() => {
+                const current = active;
+                if (!current || current.src !== src || current.setNativePlaying !== setNativePlaying) return;
 
-            updatePosition(current, nativePositionRef.current);
-            current.attached = false;
-            current.paused = !nativePlayingRef.current;
-            current.setNativePlaying = undefined;
-            current.setNativePosition = undefined;
-            current.player.seek(current.position);
-            current.player.unmute();
-            current.paused ? current.player.pause() : current.player.play();
-            syncPlaybackCache(current, true);
+                updatePosition(current, nativePositionRef.current);
+                current.attached = false;
+                current.paused = !nativePlayingRef.current;
+                current.setNativePlaying = undefined;
+                current.setNativePosition = undefined;
+                current.player.seek(current.position);
+                current.player.unmute();
+                if (current.paused) current.player.pause();
+                else playSafe(current.player);
+                syncPlaybackCache(current, true);
+                emit();
+            });
         };
     }, [setNativePlaying, setNativePosition, src]);
 
+    // native play/pause -> background player
     useEffect(() => {
-        nativePlayingRef.current
-            ? playFromNative(src, cacheKey, nativePositionRef.current, setNativePlaying, setNativePosition)
-            : pauseFromNative(src, nativePositionRef.current);
+        guard(() => {
+            if (nativePlayingRef.current) playFromNative(src, cacheKey, nativePositionRef.current, setNativePlaying, setNativePosition);
+            else pauseFromNative(src, nativePositionRef.current);
+        });
     }, [cacheKey, nativePlaying, setNativePlaying, setNativePosition, src]);
 
+    // native position -> background player (throttled cache sync)
     useEffect(() => {
-        const current = active;
-        if (!current || current.src !== src || current.setNativePosition !== setNativePosition) return;
+        guard(() => {
+            const current = active;
+            if (!current || current.src !== src || current.setNativePosition !== setNativePosition) return;
 
-        updatePosition(current, nativePositionRef.current);
-        syncPlaybackCache(current);
+            updatePosition(current, nativePositionRef.current);
+            syncPlaybackCache(current);
+        });
     }, [nativePosition, setNativePosition, src]);
 
     return nativeState;
-}
-
-export function getPlaybackSnapshot(): PlaybackSnapshot | undefined {
-    const current = active;
-    if (!current) return;
-
-    const position = playbackPosition(current);
-    syncPlaybackCache(current);
-    return {
-        channelId: current.channelId,
-        duration: current.duration,
-        paused: current.paused,
-        position,
-        speed: current.speed,
-        src: current.src
-    };
 }
 
 export function togglePlayback() {
@@ -259,19 +282,22 @@ export function togglePlayback() {
 
     updatePosition(current, playbackPosition(current));
     current.paused = !current.paused;
-    current.paused ? current.player.pause() : current.player.play();
+    if (current.paused) guard(() => current.player.pause());
+    else playSafe(current.player);
     syncPlaybackCache(current, true);
+    emit();
 }
 
 export function seekPlayback(position: number) {
     const current = active;
-    if (!current) return;
+    if (!current || !Number.isFinite(position)) return;
 
     const target = Math.max(0, Math.min(position, current.duration || position));
     updatePosition(current, target);
-    current.player.seek(target);
+    guard(() => current.player.seek(target));
     current.setNativePosition?.(target);
     syncPlaybackCache(current, true);
+    emit();
 }
 
 export function setPlaybackSpeed(speed: number) {
@@ -280,12 +306,14 @@ export function setPlaybackSpeed(speed: number) {
 
     updatePosition(current, playbackPosition(current));
     current.speed = speed;
-    current.player.speed = speed;
+    voicePlaybackSpeed = speed;
+    guard(() => { current.player.speed = speed; });
     FluxDispatcher.dispatch({
         type: "MEDIA_PLAYBACK_RATE_UPDATE",
         playbackType: "voice_message",
         rate: speed
     });
+    emit();
 }
 
 export function handlePlaybackRateUpdate(speed: number) {
@@ -295,5 +323,31 @@ export function handlePlaybackRateUpdate(speed: number) {
 
     updatePosition(current, playbackPosition(current));
     current.speed = speed;
-    current.player.speed = speed;
+    guard(() => { current.player.speed = speed; });
+    emit();
 }
+
+const voiceSource: PlaybackSource = {
+    kind: "voice",
+    get key() { return active?.src ?? "voice"; },
+    title: "Voice message",
+    get channelId() { return active?.channelId; },
+    canVolume: false,
+    isVisible(selectedChannelId) {
+        const current = active;
+        if (!current || !settings.store.voiceMessages) return false;
+        // detached (e.g. message scrolled out of view) must be visible even in the same channel
+        return !current.attached || current.channelId !== selectedChannelId || settings.store.showInOriginChannel;
+    },
+    read() {
+        const current = active;
+        if (!current) return EMPTY_STATE;
+        return { position: playbackPosition(current), duration: current.duration, paused: current.paused, speed: current.speed, volume: 1, muted: false };
+    },
+    toggle: togglePlayback,
+    seek: seekPlayback,
+    setSpeed: setPlaybackSpeed,
+    setVolume() { },
+    toggleMute() { },
+    stop: stopPlayback
+};

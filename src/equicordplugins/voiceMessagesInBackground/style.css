@@ -4,14 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-.vc-vmib-player {
+.vc-aib-player {
     position: relative;
     display: flex;
-    flex: 0 1 560px;
+    flex: 0 1 680px;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
     min-width: 330px;
-    max-width: min(560px, 48vw);
+    max-width: min(680px, 55vw);
     height: 36px;
     margin: 0 6px;
     padding: 0 5px;
@@ -21,10 +21,10 @@
     background: var(--background-surface-high);
     box-shadow: var(--shadow-low);
     color: var(--text-default);
-    animation: vc-vmib-enter 180ms ease-out;
+    animation: vc-aib-enter 180ms ease-out;
 }
 
-.vc-vmib-player::before {
+.vc-aib-player::before {
     content: "";
     position: absolute;
     inset: 0 auto 0 0;
@@ -32,7 +32,7 @@
     background: var(--brand-500);
 }
 
-.vc-vmib-voice-icon {
+.vc-aib-kind-icon {
     position: relative;
     display: grid;
     flex: 0 0 28px;
@@ -45,29 +45,36 @@
     color: var(--brand-500);
 }
 
-.vc-vmib-player-playing .vc-vmib-voice-icon::after {
+.vc-aib-playing .vc-aib-kind-icon::after {
     content: "";
     position: absolute;
     inset: -2px;
     border: 2px solid color-mix(in srgb, var(--brand-500) 45%, transparent);
     border-radius: 50%;
-    animation: vc-vmib-pulse 1.4s ease-out infinite;
+    animation: vc-aib-pulse 1.4s ease-out infinite;
 }
 
-.vc-vmib-control {
+.vc-aib-control {
     flex: 0 0 28px;
     width: 28px;
     height: 28px;
 }
 
-.vc-vmib-origin {
-    flex: 0 1 112px;
+.vc-aib-skip-label {
+    color: var(--text-muted);
+    font-size: 10px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.vc-aib-origin {
+    flex: 0 1 130px;
     justify-content: flex-start;
     min-width: 76px;
     padding: 2px 5px;
 }
 
-.vc-vmib-origin-copy {
+.vc-aib-origin-copy {
     display: flex;
     min-width: 0;
     flex-direction: column;
@@ -75,25 +82,26 @@
     line-height: 1.15;
 }
 
-.vc-vmib-title,
-.vc-vmib-channel {
+.vc-aib-title,
+.vc-aib-channel {
     max-width: 100%;
     overflow: hidden;
+    white-space: nowrap;
     text-overflow: ellipsis;
 }
 
-.vc-vmib-title {
+.vc-aib-title {
     color: var(--text-default);
     font-size: 12px;
     font-weight: 600;
 }
 
-.vc-vmib-channel {
+.vc-aib-channel {
     color: var(--text-muted);
     font-size: 10px;
 }
 
-.vc-vmib-timeline {
+.vc-aib-timeline {
     display: flex;
     flex: 1 1 220px;
     align-items: center;
@@ -101,12 +109,12 @@
     min-width: 120px;
 }
 
-.vc-vmib-seek {
+.vc-aib-seek {
     flex: 1 1 auto;
     min-width: 80px;
 }
 
-.vc-vmib-time {
+.vc-aib-time {
     min-width: 34px;
     color: var(--text-muted);
     font-family: var(--font-code);
@@ -115,18 +123,29 @@
     text-align: center;
 }
 
-.vc-vmib-speed {
+.vc-aib-volume {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 2px;
+}
+
+.vc-aib-volume-slider {
+    width: 54px;
+}
+
+.vc-aib-speed {
     flex: 0 0 auto;
     min-width: 34px;
     color: var(--brand-500);
     font-weight: 700;
 }
 
-.vc-vmib-close {
+.vc-aib-close {
     color: var(--interactive-normal);
 }
 
-@keyframes vc-vmib-enter {
+@keyframes vc-aib-enter {
     from {
         opacity: 0;
         transform: translateY(-4px) scale(.98);
@@ -138,7 +157,7 @@
     }
 }
 
-@keyframes vc-vmib-pulse {
+@keyframes vc-aib-pulse {
     from {
         opacity: .65;
         transform: scale(.85);
@@ -150,31 +169,39 @@
     }
 }
 
+@media (width <= 1250px) {
+    .vc-aib-volume-slider {
+        display: none;
+    }
+}
+
 @media (width <= 1050px) {
-    .vc-vmib-player {
-        max-width: 410px;
+    .vc-aib-player {
+        max-width: 420px;
     }
 
-    .vc-vmib-origin {
+    .vc-aib-origin,
+    .vc-aib-skip {
         display: none;
     }
 }
 
 @media (width <= 760px) {
-    .vc-vmib-player {
+    .vc-aib-player {
         min-width: 235px;
         max-width: 300px;
     }
 
-    .vc-vmib-time:last-child,
-    .vc-vmib-voice-icon {
+    .vc-aib-time-total,
+    .vc-aib-kind-icon,
+    .vc-aib-volume {
         display: none;
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .vc-vmib-player,
-    .vc-vmib-player-playing .vc-vmib-voice-icon::after {
+    .vc-aib-player,
+    .vc-aib-playing .vc-aib-kind-icon::after {
         animation: none;
     }
 }
