@@ -82,7 +82,7 @@
 
 /* Warning variant */
 .vc-notice-warning {
-    background: var(--background-feedback-warning);
+    background: var(--background-feedback-mod-critical);
     border: 1px solid var(--icon-feedback-warning);
     color: var(--text-feedback-warning);
 }
