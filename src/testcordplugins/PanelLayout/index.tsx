@@ -3578,7 +3578,7 @@ export default definePlugin({
     name: "PanelLayout",
     description: "Customize the layout, style, and visibility of panel and call buttons, and manage user area modules.",
     authors: [TestcordDevs.deracul, TestcordDevs.Aviv, TestcordDevs.x2b, TestcordDevs.sirphantom89],
-    ags: ["Utility", "Customisation"],
+    tags: ["Utility", "Customisation"],
     dependencies: ["UserSettingsAPI", "UserAreaAPI"],
     settings,
     settingsAboutComponent: () => (
