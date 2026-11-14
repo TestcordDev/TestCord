@@ -6,9 +6,8 @@
 
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
-import { findByPropsLazy } from "@webpack";
-
-const { getMessages } = findByPropsLazy("getMessages");
+import type { Message } from "@vencord/discord-types";
+import { MessageStore } from "@webpack/common";
 
 export default definePlugin({
     id: "BetterPlusReacts",
@@ -50,13 +49,17 @@ export default definePlugin({
             ]
         },
     ],
-    message: null,
+    message: null as Message | null,
     getMsgReference() {
         const { message } = this;
         this.message = null;
         return message;
     },
     setMsgReference(plusses: string, channelId: string) {
-        this.message = getMessages(channelId).getByIndex(getMessages(channelId).length - plusses.split("+").length + 1);
+        this.message = null;
+        if (!/^\++$/.test(plusses)) return;
+
+        const messages = MessageStore.getMessages(channelId);
+        this.message = messages.getByIndex(messages.length - plusses.length) ?? null;
     }
 });
