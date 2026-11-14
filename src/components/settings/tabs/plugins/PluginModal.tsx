@@ -33,7 +33,6 @@ import { buildIssueUrl, generateGitHubIssueBody } from "@utils/debugReport";
 import { proxyLazy } from "@utils/lazy";
 import { Margins } from "@utils/margins";
 import { classes, isObjectEmpty } from "@utils/misc";
-import { getPluginId } from "@utils/pluginIds";
 import { getPluginWarning } from "@utils/pluginWarnings";
 import { isTestcordModified } from "@utils/testcordIcons";
 import { OptionType, Plugin, PluginTag } from "@utils/types";
@@ -107,10 +106,8 @@ function PluginTags({ tags }: { tags: PluginTag[]; }) {
 }
 
 export default function PluginModal({ plugin, onRestartNeeded, onClose, transitionState }: PluginModalProps) {
-    const pluginId = getPluginId(plugin);
-    const pluginSettings = useSettings([`plugins.${pluginId}.*`]).plugins[pluginId];
+    const pluginSettings = useSettings([`plugins.${plugin.name}.*`]).plugins[plugin.name];
     const hasSettings = hasAnyVisibleSettings(plugin);
-    const [resetTick, setResetTick] = useState(0);
 
     // avoid layout shift by showing dummy users while loading users
     const fallbackAuthors = useMemo(() => [makeDummyUser({ username: "Loading...", id: "-1465912127305809920" })], []);
@@ -135,7 +132,7 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
     }, [plugin.authors]);
 
     function handleResetClick() {
-        openWarningModal(plugin, onRestartNeeded, true, null, undefined, () => setResetTick(t => t + 1));
+        openWarningModal(plugin, onRestartNeeded);
     }
 
     function renderSettings() {
@@ -159,7 +156,7 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
 
             const Component = OptionComponentMap[setting.type];
             return (
-                <ErrorBoundary noop key={`${key}-${resetTick}`}>
+                <ErrorBoundary noop key={key}>
                     <Component
                         id={key}
                         setting={setting}
@@ -180,10 +177,10 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
     }
 
     function renderMoreUsers(_label: string) {
-        const remainingAuthors = (plugin.authors ?? []).slice(6);
+        const remainingAuthors = plugin.authors.slice(6);
 
         return (
-            <Tooltip text={remainingAuthors.map(u => u?.name ?? "Unknown").join(", ")}>
+            <Tooltip text={remainingAuthors.map(u => u.name).join(", ")}>
                 {({ onMouseEnter, onMouseLeave }) => (
                     <div
                         className={AvatarStyles.moreUsers}
@@ -198,8 +195,8 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
         );
     }
 
-    const pluginMeta = PluginMeta[plugin.name] ?? PluginMeta[pluginId];
-    const isEquicordPlugin = pluginMeta?.folderName?.startsWith("src/equicordplugins/") ?? false;
+    const pluginMeta = PluginMeta[plugin.name];
+    const isEquicordPlugin = pluginMeta?.folderName.startsWith("src/equicordplugins/") ?? false;
     const isTestcordMod = isTestcordModified(plugin, pluginMeta?.folderName);
     const modalTags = useMemo(() => {
         const list = [...(plugin.tags ?? [])];
@@ -315,7 +312,7 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                                     <Text size="sm" weight="semibold">{user.username}</Text>
                                 </Clickable>
                             ))}
-                            {(plugin.authors?.length ?? 0) > 6 && renderMoreUsers("more authors")}
+                            {plugin.authors.length > 6 && renderMoreUsers("more authors")}
                         </ErrorBoundary>
                     </div>
                 </section>
@@ -373,10 +370,10 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                             </Tooltip>
                             <div className={cl("links")}>
                                 <FavoriteButton
-                                    isFavorite={pluginSettings?.isFavorite ?? false}
-                                    onClick={() => { if (pluginSettings) pluginSettings.isFavorite = !pluginSettings.isFavorite; }}
+                                    isFavorite={pluginSettings.isFavorite ?? false}
+                                    onClick={() => pluginSettings.isFavorite = !pluginSettings.isFavorite}
                                 />
-                                {pluginMeta && !pluginMeta.userPlugin && <>
+                                {!pluginMeta.userPlugin && <>
                                     <WebsiteButton
                                         text="Website"
                                         href={isEquicordPlugin ? `https://equicord.org/plugins/${plugin.name}` : `https://vencord.dev/plugins/${plugin.name}`}
@@ -412,7 +409,6 @@ function resetSettings(plugin: Plugin, onRestartNeeded?: (pluginName: string) =>
     if (!defaultSettings) return;
 
     const newSettings: Record<string, any> = {};
-    const keysToDelete: string[] = [];
     let restartNeeded = false;
 
     for (const key in defaultSettings) {
@@ -423,19 +419,8 @@ function resetSettings(plugin: Plugin, onRestartNeeded?: (pluginName: string) =>
 
         if (setting.type === OptionType.STRING) {
             newSettings[key] = setting.default !== undefined && setting.default !== "" ? setting.default : "";
-        } else if (setting.type === OptionType.SELECT) {
-            const optDef = setting.options?.find(o => o.default);
-            if (optDef !== undefined) {
-                newSettings[key] = typeof optDef.value === "object" && optDef.value !== null ? structuredClone(optDef.value) : optDef.value;
-            } else {
-                keysToDelete.push(key);
-            }
         } else if ("default" in setting && setting.default !== undefined) {
-            newSettings[key] = typeof setting.default === "object" && setting.default !== null
-                ? structuredClone(setting.default)
-                : setting.default;
-        } else {
-            keysToDelete.push(key);
+            newSettings[key] = setting.default;
         }
 
         if (setting?.restartNeeded) {
@@ -445,9 +430,6 @@ function resetSettings(plugin: Plugin, onRestartNeeded?: (pluginName: string) =>
 
     const currentSettings = plugin.settings?.store;
     if (currentSettings) {
-        for (const k of keysToDelete) {
-            delete currentSettings[k];
-        }
         Object.assign(currentSettings, newSettings);
     }
 
@@ -462,7 +444,7 @@ function resetSettings(plugin: Plugin, onRestartNeeded?: (pluginName: string) =>
     });
 }
 
-export function openWarningModal(plugin?: Plugin | null, onRestartNeeded?: (pluginName: string) => void, isPlugin = true, enabledPlugins?: number | null, reset?: () => void, onAfterReset?: () => void) {
+export function openWarningModal(plugin?: Plugin | null, onRestartNeeded?: (pluginName: string) => void, isPlugin = true, enabledPlugins?: number | null, reset?: () => void) {
     openModal(props => (
         <ConfirmModal
             {...props}
@@ -473,7 +455,6 @@ export function openWarningModal(plugin?: Plugin | null, onRestartNeeded?: (plug
             onConfirm={() => {
                 if (isPlugin && plugin) {
                     resetSettings(plugin, onRestartNeeded);
-                    onAfterReset?.();
                 } else {
                     reset?.();
                 }

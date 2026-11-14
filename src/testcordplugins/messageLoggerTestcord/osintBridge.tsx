@@ -5,7 +5,7 @@
  */
 
 import { ModalContent, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
-import { ChannelStore, GuildStore, showToast, Toasts } from "@webpack/common";
+import { ChannelStore, GuildStore } from "@webpack/common";
 
 import { analyzeMessages, MessageData, ResultSection } from "../testcordosinttoolkit/algorithms";
 import { getAllLogs, getDatabase } from "./db";
@@ -56,35 +56,12 @@ export function logRecordToMessageData(record: LogRecord): MessageData {
 }
 
 export async function collectLoggedMessagesFor(userId: string, statuses?: LogStatus[]): Promise<MessageData[]> {
-    try {
-        const database = await getDatabase();
-        let records: LogRecord[] = [];
-        try {
-            if (statuses && statuses.length > 0) {
-                const batches = await Promise.all(statuses.map(status => database.getAllFromIndex("messages", "by_status", status)));
-                records = batches.flat();
-            } else {
-                records = await getAllLogs();
-            }
-        } catch {
-            // A single oversized/corrupted IDB entry can reject getAll/getAllFromIndex with UnknownError;
-            // fall back to reading keys individually so readable records still resolve cleanly.
-            const keys = await database.getAllKeys("messages");
-            for (const key of keys) {
-                try {
-                    const rec = await database.get("messages", key);
-                    if (rec) records.push(rec);
-                } catch { /* skip unreadable record */ }
-            }
-        }
-
-        return records
-            .filter(record => record?.message?.author?.id === userId)
-            .filter(record => !statuses || statuses.includes(record.status))
-            .map(logRecordToMessageData);
-    } catch {
-        return [];
-    }
+    await getDatabase();
+    const records = await getAllLogs();
+    return records
+        .filter(record => record.message.author.id === userId)
+        .filter(record => !statuses || statuses.includes(record.status))
+        .map(logRecordToMessageData);
 }
 
 function OsintLogsResultModal({ modalProps, username, messages }: {
@@ -126,15 +103,12 @@ function OsintLogsResultModal({ modalProps, username, messages }: {
 }
 
 export async function osintScanLoggedMessages(userId: string, statuses?: LogStatus[]) {
-    try {
-        const messages = await collectLoggedMessagesFor(userId, statuses);
-        const user = messages[0]?.author;
-        const username = user ? `${user.globalName || user.username} (${user.username})` : userId;
+    await getDatabase();
+    const messages = await collectLoggedMessagesFor(userId, statuses);
+    const user = messages[0]?.author;
+    const username = user ? `${user.globalName || user.username} (${user.username})` : userId;
 
-        openModal(modalProps => (
-            <OsintLogsResultModal modalProps={modalProps} username={username} messages={messages} />
-        ));
-    } catch (error) {
-        showToast(error instanceof Error ? error.message : "Failed to analyze logged messages.", Toasts.Type.FAILURE);
-    }
+    openModal(modalProps => (
+        <OsintLogsResultModal modalProps={modalProps} username={username} messages={messages} />
+    ));
 }

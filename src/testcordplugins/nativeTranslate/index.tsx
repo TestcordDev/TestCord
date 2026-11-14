@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
@@ -11,7 +13,6 @@ import { Message } from "@vencord/discord-types";
 import { ChannelStore, Menu } from "@webpack/common";
 
 import { settings } from "./settings";
-import managedStyle from "./styles.css?managed";
 import { setShouldShowTranslateEnabledTooltip, TranslateChatBarIcon, TranslateIcon } from "./TranslateIcon";
 import { handleTranslate, TranslationAccessory } from "./TranslationAccessory";
 import { translate } from "./utils";
@@ -49,27 +50,20 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
     ));
 };
 
-let tooltipTimeout: ReturnType<typeof setTimeout> | undefined;
+let tooltipTimeout: any;
 
 export default definePlugin({
     id: "NativeTranslate",
     name: "NativeTranslate",
     description: "translate plugin for those who wanna seem like real native lang speakers (removes capital letters commas and dots from translated content to seem more natural)",
     tags: ["Chat", "Utility"],
-    dependencies: ["ChatInputButtonAPI", "MessageAccessoriesAPI", "MessageEventsAPI", "MessagePopoverAPI"],
+    dependencies: ["ChatInputButtonAPI", "MessageAccessoriesAPI", "MessagePopoverAPI"],
     authors: [TestcordDevs.x2b],
-    managedStyle,
     settings,
     contextMenus: {
         "message": messageCtxPatch
     },
     translate,
-
-    stop() {
-        clearTimeout(tooltipTimeout);
-        tooltipTimeout = undefined;
-        setShouldShowTranslateEnabledTooltip?.(false);
-    },
 
     renderMessageAccessory: props => <TranslationAccessory message={props.message} />,
 

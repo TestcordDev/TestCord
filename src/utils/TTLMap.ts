@@ -33,19 +33,13 @@ export class TTLMap<K, V> extends Map<K, V> {
 
     public set(key: K, value: V) {
         const now = Date.now();
-        const prevDeadline = this.deadlines.get(key);
-        const isNewKey = prevDeadline === undefined;
+        const isNewKey = !this.deadlines.has(key);
         const deadline = now + this.expiryMs;
-        let evictedEarliest = !isNewKey && prevDeadline === this.earliest;
-
-        if (!isNewKey) {
-            this.deadlines.delete(key);
-            super.delete(key);
-        }
 
         this.deadlines.set(key, deadline);
         super.set(key, value);
 
+        let evictedEarliest = false;
         if (isNewKey) {
             while (this.deadlines.size > this.maxSize) {
                 // deadlines is insertion-ordered, so the first key is the oldest.

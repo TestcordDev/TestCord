@@ -5,7 +5,7 @@
  */
 
 import { classNameFactory } from "@utils/css";
-import { ChannelStore, GuildChannelStore, GuildStore, IconUtils, PermissionsBits, PermissionStore, useEffect, useMemo, UserStore, useState } from "@webpack/common";
+import { ChannelStore, GuildChannelStore, GuildStore, IconUtils, PermissionsBits, PermissionStore, useEffect, UserStore, useState } from "@webpack/common";
 
 const cl = classNameFactory("vc-ms-");
 const DM_GUILD = "dm";
@@ -66,35 +66,15 @@ export function DestinationPicker({ channelId, onSelect }: { channelId: string |
     );
     const [guildQuery, setGuildQuery] = useState("");
     const [channelQuery, setChannelQuery] = useState("");
-    const [storeRevision, setStoreRevision] = useState(0);
 
     useEffect(() => {
         const selected = channelId ? ChannelStore.getChannel(channelId) : undefined;
         setGuildId(selected && !selected.isPrivate() ? selected.guild_id : DM_GUILD);
     }, [channelId]);
 
-    useEffect(() => {
-        const stores = [GuildStore, ChannelStore, GuildChannelStore, PermissionStore, UserStore];
-        const invalidate = () => setStoreRevision(revision => revision + 1);
-        for (const store of stores) store.addChangeListener(invalidate);
-        return () => {
-            for (const store of stores) store.removeChangeListener(invalidate);
-        };
-    }, []);
-
-    const allGuilds = useMemo(() => guildEntries(), [storeRevision]);
-    const guilds = useMemo(() => {
-        const needle = guildQuery.toLowerCase();
-        return needle ? allGuilds.filter(guild => guild.name.toLowerCase().includes(needle)) : allGuilds;
-    }, [allGuilds, guildQuery]);
-    const allChannels = useMemo(
-        () => guildId === DM_GUILD ? dmEntries() : guildChannelEntries(guildId),
-        [guildId, storeRevision]
-    );
-    const channels = useMemo(() => {
-        const needle = channelQuery.toLowerCase();
-        return needle ? allChannels.filter(channel => channel.name.toLowerCase().includes(needle)) : allChannels;
-    }, [allChannels, channelQuery]);
+    const guilds = guildEntries().filter(guild => guild.name.toLowerCase().includes(guildQuery.toLowerCase()));
+    const channels = (guildId === DM_GUILD ? dmEntries() : guildChannelEntries(guildId))
+        .filter(channel => channel.name.toLowerCase().includes(channelQuery.toLowerCase()));
 
     return (
         <div className={cl("picker")}>

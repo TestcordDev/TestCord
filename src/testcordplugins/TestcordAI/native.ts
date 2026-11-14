@@ -4,10 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { readCappedText, safeFetch } from "@main/utils/safeFetch";
+import { safeFetch } from "@main/utils/safeFetch";
 import { IpcMainInvokeEvent } from "electron";
-
-const ALLOWED_GROQ_HOSTS = ["api.groq.com"] as const;
 
 export interface NativeGroqResponse {
     status: number;
@@ -25,7 +23,6 @@ export async function groqFetch(
 ): Promise<NativeGroqResponse> {
     try {
         const response = await safeFetch(url, {
-            allowedHosts: ALLOWED_GROQ_HOSTS,
             method,
             headers: {
                 "Content-Type": "application/json",
@@ -35,7 +32,7 @@ export async function groqFetch(
         });
         return {
             status: response.status,
-            body: await readCappedText(response),
+            body: await response.text(),
             headers: Object.fromEntries(response.headers.entries()),
         };
     } catch (error) {

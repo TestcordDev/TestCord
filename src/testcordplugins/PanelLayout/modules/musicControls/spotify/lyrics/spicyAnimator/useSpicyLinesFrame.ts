@@ -174,9 +174,6 @@ export function useSpicyLinesFrame({ lines, lineTimes, registry, statesRef, posi
     React.useEffect(() => {
         if (!lines || !lineTimes) return;
 
-        const hasFrameAnimation = isSpicy || lines.some(l => isInterludeLine(l) || !!l.words?.length);
-        if (!hasFrameAnimation) return;
-
         let rafId: number | undefined;
         let lastFrameTime = performance.now();
         let prevStates = "";
@@ -186,12 +183,6 @@ export function useSpicyLinesFrame({ lines, lineTimes, registry, statesRef, posi
         const settleUntil = new Map<number, number>();
 
         const frame = (now: number) => {
-            rafId = undefined;
-            if (document.hidden) {
-                needsReset = true;
-                return;
-            }
-
             const dt = Math.min((now - lastFrameTime) / 1000, 0.05);
             lastFrameTime = now;
 
@@ -241,30 +232,12 @@ export function useSpicyLinesFrame({ lines, lineTimes, registry, statesRef, posi
             prevStates = states;
             prevPos = posSec;
 
-            if (isPlaying && !document.hidden) rafId = requestAnimationFrame(frame);
+            if (isPlaying) rafId = requestAnimationFrame(frame);
         };
 
-        const onVisibilityChange = () => {
-            if (document.hidden) {
-                if (rafId !== undefined) {
-                    cancelAnimationFrame(rafId);
-                    rafId = undefined;
-                }
-                needsReset = true;
-            } else if (isPlaying && rafId === undefined) {
-                lastFrameTime = performance.now();
-                needsReset = true;
-                rafId = requestAnimationFrame(frame);
-            }
-        };
-
-        document.addEventListener("visibilitychange", onVisibilityChange);
-        if (!document.hidden) {
-            rafId = requestAnimationFrame(frame);
-        }
+        rafId = requestAnimationFrame(frame);
 
         return () => {
-            document.removeEventListener("visibilitychange", onVisibilityChange);
             if (rafId !== undefined) cancelAnimationFrame(rafId);
         };
     }, [lines, lineTimes, registry, isPlaying, lyricsAnimation, isSpicy, isPlaying ? 0 : pausedPosition]);

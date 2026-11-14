@@ -14,7 +14,7 @@ import { findByCode, findByPropsLazy, findStoreLazy } from "@webpack";
 import { ContextMenuApi, Menu, Select, Slider, TextInput, Toasts, useEffect, useState, useStateFromStores } from "@webpack/common";
 import type { MouseEvent, ReactNode } from "react";
 
-import { syncLiveMicrophoneEffects } from "../microphone";
+import { installMicrophoneInterceptor, syncLiveMicrophoneEffects } from "../microphone";
 import {
     applyMicPresetAndSync,
     applyShittyMicEffectPresetAndSync,
@@ -353,6 +353,10 @@ function GoLiveQuickPanel({ selectedAudioSourceId }: { selectedAudioSourceId?: s
             syncCurrentGoLiveSource(updated);
         }
     };
+
+    useEffect(() => {
+        installMicrophoneInterceptor();
+    }, []);
 
     useEffect(() => {
         void refreshAvailableVideoCodecs().then(() => {

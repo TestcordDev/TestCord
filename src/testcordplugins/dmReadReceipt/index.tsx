@@ -9,40 +9,23 @@ import { MessageStore, React, TypingStore, UserStore, useStateFromStores } from 
 
 import { MessageDecorationProps } from "../../api/MessageDecorations";
 
-function getLatestOwnMessageId(channelId: string, myUserId: string): string | undefined {
-    const msgs = MessageStore.getMessages(channelId);
-    const arr = (msgs as any)?._array;
-    if (!Array.isArray(arr)) return undefined;
-    for (let i = arr.length - 1; i >= 0; i--) {
-        if (arr[i]?.author?.id === myUserId) return arr[i].id;
-    }
-    return undefined;
-}
-
 function SeenIndicator({ message, channel }: MessageDecorationProps) {
-    const recipientId = channel?.recipients?.[0];
-    const channelId = channel?.id;
-    const authorId = message?.author?.id;
+    const recipientId = channel.recipients?.[0];
 
     const status = useStateFromStores(
         [MessageStore, TypingStore],
         () => {
-            if (!recipientId || !channelId || !authorId || !message?.id) return null;
-            const latestOwnId = getLatestOwnMessageId(channelId, authorId);
-            if (latestOwnId && latestOwnId !== message.id) return null;
-
-            const isTyping = (TypingStore as any)?.isTyping?.(channelId, recipientId);
+            if (!recipientId) return null;
+            const isTyping = (TypingStore as any).isTyping(channel.id, recipientId);
             if (isTyping) return "typing" as const;
 
-            const msgs = MessageStore.getMessages(channelId);
+            const msgs = MessageStore.getMessages(channel.id);
             if (!msgs) return null;
             const msgTs = new Date(message.timestamp).getTime();
-            if (Number.isNaN(msgTs)) return null;
-            const lastMsg = msgs.last?.();
+            const lastMsg = msgs.last();
             const hasSeen = lastMsg && lastMsg.author?.id === recipientId && new Date(lastMsg.timestamp).getTime() > msgTs;
             return hasSeen ? "seen" as const : null;
-        },
-        [channelId, recipientId, authorId, message?.id, message?.timestamp]
+        }
     );
 
     if (!status || !recipientId) return null;
@@ -63,11 +46,7 @@ export default definePlugin({
 
     renderMessageDecoration: props => {
         const me = UserStore.getCurrentUser()?.id;
-        const msg = props?.message;
-        const channel = props?.channel;
-        if (!me || !msg?.id || msg.author?.id !== me || !channel?.id || !channel.isDM?.()) return null;
-        const latestOwnId = getLatestOwnMessageId(channel.id, me);
-        if (latestOwnId && latestOwnId !== msg.id) return null;
+        if (!me || props.message.author.id !== me || !props.channel.isDM()) return null;
         return <SeenIndicator {...props} />;
     },
 });

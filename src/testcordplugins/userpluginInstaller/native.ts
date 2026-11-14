@@ -49,30 +49,11 @@ function gitPath() {
     return NativeSettings.store.plugins?.UserpluginInstaller?.gitPath || "git";
 }
 
-export async function getGitPath() {
-    return NativeSettings.store.plugins?.UserpluginInstaller?.gitPath || "";
-}
-
-export async function setGitPath(_: unknown): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
-    const result = await dialog.showOpenDialog({
-        title: "Select git executable",
-        properties: ["openFile"]
-    });
-    const picked = result.filePaths?.[0]?.trim();
-    if (result.canceled || !picked) {
-        return { ok: false, error: "Cancelled" };
-    }
+export async function setGitPath(_: unknown, path: string) {
     if (!NativeSettings.store.plugins.UserpluginInstaller) {
         NativeSettings.store.plugins.UserpluginInstaller = { gitPath: undefined };
     }
-    NativeSettings.store.plugins.UserpluginInstaller.gitPath = picked;
-    return { ok: true, path: picked };
-}
-
-export async function resetGitPath() {
-    if (NativeSettings.store.plugins.UserpluginInstaller) {
-        NativeSettings.store.plugins.UserpluginInstaller.gitPath = undefined;
-    }
+    NativeSettings.store.plugins.UserpluginInstaller.gitPath = path.trim() || undefined;
 }
 
 /** argv arrays only, never a shell string, so a configured path cannot smuggle in commands */
@@ -154,24 +135,12 @@ export async function getUserplugins(): Promise<PluginMeta[]> {
 
 export async function clonePlugin(_: unknown, link: string): Promise<PluginMeta> {
     const parsed = parseRepoLink(link);
-    if (!parsed || parsed.link.startsWith("-")) {
-        throw new Error("That does not look like a supported git repository");
-    }
-
-    let parsedUrl: URL;
-    try {
-        parsedUrl = new URL(parsed.link);
-    } catch {
-        throw new Error("Invalid repository URL");
-    }
-    if ((parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") || parsedUrl.href.startsWith("-")) {
-        throw new Error("Unsupported repository URL");
-    }
+    if (!parsed) throw new Error("That does not look like a supported git repository");
 
     const target = pluginDir(parsed.repo);
     if (existsSync(target)) throw new Error(`${parsed.repo} is already installed`);
 
-    const { code, err } = await git(["clone", "-c", "core.symlinks=false", "--", parsedUrl.href, target], userpluginsDir());
+    const { code, err } = await git(["clone", parsed.link], userpluginsDir());
     if (code !== 0) {
         await rm(target, { recursive: true, force: true });
         throw new Error(err.trim() || `git clone exited with ${code}`);

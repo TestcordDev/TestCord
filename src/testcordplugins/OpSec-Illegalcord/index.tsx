@@ -4,10 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import type { MessageObject, SendMessageOptions } from "@api/MessageEvents";
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
-import { MessageStore } from "@webpack/common";
 
 const settings = definePluginSettings({
     enable: {
@@ -32,12 +30,6 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Fix contractions (dont -> don't, cant -> can't)",
         default: true,
-        restartNeeded: false
-    },
-    fixPossessive: {
-        type: OptionType.BOOLEAN,
-        description: "Fix missing apostrophes in common possessives (someones -> someone's)",
-        default: false,
         restartNeeded: false
     },
     fixCapitalization: {
@@ -121,41 +113,25 @@ function levenshteinDistance(a: string, b: string): number {
     return matrix[b.length][a.length];
 }
 
-function escapeRegExp(value: string): string {
-    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function addWordsToVocabulary(content: string | undefined, vocab: Set<string>): void {
-    if (!content) return;
-    const words = content.toLowerCase().match(/[a-z]+/g);
-    if (!words) return;
-    for (const w of words) {
-        if (w.length >= 5) vocab.add(w);
-    }
-}
-
-function getContextVocabulary(channelId: string, options?: SendMessageOptions): Set<string> {
+function getContextVocabulary(message: any): Set<string> {
     const vocab = new Set<string>();
 
-    try {
-        if (options?.messageReference?.message_id) {
-            const refChannelId = options.messageReference.channel_id || channelId;
-            const refMsg = refChannelId ? MessageStore.getMessage(refChannelId, options.messageReference.message_id) : null;
-            addWordsToVocabulary(refMsg?.content, vocab);
-        }
+    if (message?.content) {
+        const words = message.content.toLowerCase().match(/[a-zA-Z]+/g) || [];
+        words.forEach(w => vocab.add(w));
+    }
 
-        if (channelId) {
-            const windowSize = Math.max(1, Math.min(20, Math.floor(settings.store.contextualWindow || 5)));
-            const channelMessages = (MessageStore.getMessages(channelId) as { _array?: Array<{ content?: string }> } | undefined)?._array;
-            if (Array.isArray(channelMessages) && channelMessages.length > 0) {
-                const slice = channelMessages.slice(-windowSize);
-                for (const m of slice) {
-                    addWordsToVocabulary(m?.content, vocab);
+    if (message?.messageReference?.message_id) {
+        const MessageStore = (window as any).DiscordModules?.MessageStore;
+        if (MessageStore) {
+            try {
+                const refMsg = MessageStore.getMessage(message.messageReference.message_id);
+                if (refMsg?.content) {
+                    const words = refMsg.content.toLowerCase().match(/[a-zA-Z]+/g) || [];
+                    words.forEach((w: string) => vocab.add(w));
                 }
-            }
+            } catch { }
         }
-    } catch {
-        // Ignore store lookup failures and fall back to collected vocabulary
     }
 
     return vocab;
@@ -178,7 +154,6 @@ function findContextCorrections(text: string, vocab: Set<string>): Map<string, s
 
     for (const word of words) {
         const lowerWord = word.toLowerCase();
-        if (lowerWord.length < 5) continue;
 
         if (knownMisspellings.has(lowerWord)) continue;
 
@@ -188,9 +163,9 @@ function findContextCorrections(text: string, vocab: Set<string>): Map<string, s
         let bestDistance = Infinity;
 
         for (const known of vocab) {
-            if (known.length < 5 || known[0] !== lowerWord[0]) continue;
+            if (known.length < 2 || lowerWord.length < 2) continue;
 
-            const maxDist = Math.min(2, Math.max(1, Math.floor(Math.min(known.length, lowerWord.length) / 4)));
+            const maxDist = Math.max(1, Math.floor(Math.min(known.length, lowerWord.length) / 3));
             if (Math.abs(known.length - lowerWord.length) > maxDist) continue;
 
             const dist = levenshteinDistance(lowerWord, known);
@@ -212,15 +187,11 @@ function findContextCorrections(text: string, vocab: Set<string>): Map<string, s
 }
 
 const correctionRegexCache = new Map<string, RegExp>();
-function getCorrectionRegex(word: string): RegExp | null {
+function getCorrectionRegex(word: string): RegExp {
     let rx = correctionRegexCache.get(word);
     if (!rx) {
-        try {
-            rx = new RegExp(`\\b${escapeRegExp(word)}\\b`, "gi");
-            correctionRegexCache.set(word, rx);
-        } catch {
-            return null;
-        }
+        rx = new RegExp(`\\b${word}\\b`, "gi");
+        correctionRegexCache.set(word, rx);
     }
     return rx;
 }
@@ -229,9 +200,7 @@ function applyContextCorrections(text: string, corrections: Map<string, string>)
     let result = text;
 
     for (const [misspelled, correct] of corrections) {
-        const rx = getCorrectionRegex(misspelled);
-        if (!rx) continue;
-        result = result.replace(rx, match => {
+        result = result.replace(getCorrectionRegex(misspelled), match => {
             if (match[0] === match[0].toUpperCase()) {
                 return correct.charAt(0).toUpperCase() + correct.slice(1);
             }
@@ -340,36 +309,17 @@ function isSlang(text: string): boolean {
     return slangRatio > 0.15;
 }
 
-let cachedCustomRaw = "";
-let cachedCustomPairs: [RegExp, string][] = [];
-
 function getCustomReplacements(): [RegExp, string][] {
     const text = settings.store.customReplacements || "";
-    if (text === cachedCustomRaw) return cachedCustomPairs;
+    const lines = text.split("\n").filter(line => line.includes("="));
 
-    const lines = text.split("\n");
-    const pairs: [RegExp, string][] = [];
-
-    for (const line of lines) {
-        const eqIdx = line.indexOf("=");
-        if (eqIdx <= 0) continue;
-        const word = line.slice(0, eqIdx).trim();
-        const replacement = line.slice(eqIdx + 1).trim();
-        if (!word || !replacement) continue;
-
-        try {
-            const escaped = escapeRegExp(word);
-            const prefix = /^\w/.test(word) ? "\\b" : "";
-            const suffix = /\w$/.test(word) ? "\\b" : "";
-            pairs.push([new RegExp(`${prefix}${escaped}${suffix}`, "gi"), replacement]);
-        } catch {
-            // Skip invalid patterns so messages are never blocked
+    return lines.map(line => {
+        const [word, replacement] = line.split("=").map(s => s.trim());
+        if (word && replacement) {
+            return [new RegExp(`\\b${word}\\b`, "gi"), replacement] as [RegExp, string];
         }
-    }
-
-    cachedCustomRaw = text;
-    cachedCustomPairs = pairs;
-    return pairs;
+        return null;
+    }).filter(Boolean) as [RegExp, string][];
 }
 
 const CONTRACTIONS: [RegExp, string][] = [
@@ -544,29 +494,13 @@ const ITALIAN_CONTRACTIONS: [RegExp, string][] = [
     [/\bcoll\b/gi, "coll'"],
 ];
 
-const POSSESSIVE_FIXES: [RegExp, string][] = [
-    [/\bsomeones\b/gi, "someone's"],
-    [/\beveryones\b/gi, "everyone's"],
-    [/\banyones\b/gi, "anyone's"],
-    [/\bsomebodys\b/gi, "somebody's"],
-    [/\beverybodys\b/gi, "everybody's"],
-    [/\banybodys\b/gi, "anybody's"],
-    [/\bnobodys\b/gi, "nobody's"],
-    [/\bmens\b/gi, "men's"],
-    [/\bwomens\b/gi, "women's"],
-    [/\bchildrens\b/gi, "children's"],
-];
-
 function fixPossessive(text: string): string {
-    let result = text;
-    for (const [pattern, replacement] of POSSESSIVE_FIXES) {
-        result = result.replace(pattern, match =>
-            match[0] === match[0].toUpperCase()
-                ? replacement.charAt(0).toUpperCase() + replacement.slice(1)
-                : replacement
-        );
-    }
-    return result;
+    return text.replace(/\b([A-Z][a-z]+)([a-z])\b/g, (match, name, lastChar) => {
+        if (/[aeiouyAEIOUY]/.test(lastChar)) {
+            return name + lastChar + "'";
+        }
+        return name + lastChar + "'s";
+    });
 }
 
 const COMMON_MISSPELLINGS: [RegExp, string | ((match: string) => string)][] = [
@@ -1317,9 +1251,7 @@ function fixPunctuation(text: string, allCaps: boolean = false): string {
                 result = result.replace(pattern, replacement);
             }
         }
-        if (settings.store.fixPossessive) {
-            result = fixPossessive(result);
-        }
+        result = fixPossessive(result);
     }
 
     if (settings.store.enableItalian) {
@@ -1434,7 +1366,7 @@ export default definePlugin({
     ],
     settings,
 
-    onBeforeMessageSend(channelId: string, msg: MessageObject, options: SendMessageOptions) {
+    onBeforeMessageSend(_: any, msg: any) {
         if (!msg?.content) return;
         if (!settings.store.enable) return;
 
@@ -1447,7 +1379,7 @@ export default definePlugin({
         const allCaps = isAllCaps(msg.content);
 
         if (settings.store.contextualCorrection) {
-            const vocab = getContextVocabulary(channelId, options);
+            const vocab = getContextVocabulary(msg);
             const corrections = findContextCorrections(msg.content, vocab);
             if (corrections.size > 0) {
                 msg.content = applyContextCorrections(msg.content, corrections);

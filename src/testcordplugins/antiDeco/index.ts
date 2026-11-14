@@ -7,7 +7,7 @@
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
-import { AuthenticationStore, ChannelStore, PermissionsBits, PermissionStore, UserStore } from "@webpack/common";
+import { UserStore } from "@webpack/common";
 
 // Retrieval of necessary stores and actions
 const VoiceStateStore = findStoreLazy("VoiceStateStore");
@@ -29,19 +29,14 @@ interface VoiceState {
     requestToSpeakTimestamp: string | null;
 }
 
-const MAX_RETRIES = 3;
-const RETRY_WINDOW_MS = 30_000;
-
 // Variables to detect voluntary disconnections
 let isVoluntaryDisconnect = false;
-let disconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+let disconnectTimeout: NodeJS.Timeout | null = null;
 let lastChannelId: string | null = null;
 let isChannelSwitching = false;
-let switchTimeout: ReturnType<typeof setTimeout> | null = null;
-let isReconnecting = false;
+let switchTimeout: NodeJS.Timeout | null = null;
+let originalSelectVoiceChannel: any = null;
 let isActive = false;
-let retryCount = 0;
-let retryWindowStart = 0;
 const reconnectTimeouts = new Set<ReturnType<typeof setTimeout>>();
 
 function scheduleReconnectTimeout(callback: () => void, ms: number) {
@@ -52,12 +47,6 @@ function scheduleReconnectTimeout(callback: () => void, ms: number) {
     reconnectTimeouts.add(timeout);
 }
 
-function canReconnectToChannel(channelId: string): boolean {
-    const ch = ChannelStore.getChannel(channelId);
-    if (!ch) return false;
-    return !ch.guild_id || PermissionStore.can(PermissionsBits.CONNECT, ch);
-}
-
 // Function to mark a disconnection as voluntary
 function markVoluntaryDisconnect() {
     isVoluntaryDisconnect = true;
@@ -65,7 +54,6 @@ function markVoluntaryDisconnect() {
     // Reset the flag after a longer delay
     if (disconnectTimeout) clearTimeout(disconnectTimeout);
     disconnectTimeout = setTimeout(() => {
-        disconnectTimeout = null;
         isVoluntaryDisconnect = false;
         console.log("[AntiDéco] Voluntary disconnection flag reset");
     }, 3000);
@@ -77,7 +65,6 @@ function markChannelSwitch() {
     console.log("[AntiDéco] Channel change in progress");
     if (switchTimeout) clearTimeout(switchTimeout);
     switchTimeout = setTimeout(() => {
-        switchTimeout = null;
         isChannelSwitching = false;
         console.log("[AntiDéco] Channel change flag reset");
     }, 3000);
@@ -101,17 +88,14 @@ export default definePlugin({
                 return;
             }
 
-            const mySessionId = AuthenticationStore?.getSessionId?.();
-            if (!mySessionId) return;
-
             const currentUserId = currentUser.id;
 
             // Process each voice state change
-            for (const state of voiceStates ?? []) {
-                const { userId, channelId, oldChannelId, sessionId } = state;
+            for (const state of voiceStates) {
+                const { userId, channelId, oldChannelId } = state;
 
-                // Only interested in events for the current user on THIS client session
-                if (userId !== currentUserId || sessionId !== mySessionId) continue;
+                // Only interested in events for the current user
+                if (userId !== currentUserId) continue;
 
                 // Store the current channel for next time
                 if (channelId) {
@@ -128,7 +112,6 @@ export default definePlugin({
 
                     // Check if it's a voluntary disconnection
                     if (isVoluntaryDisconnect) {
-                        lastChannelId = null;
                         console.log(
                             "[AntiDéco] Voluntary disconnection confirmed, no reconnection"
                         );
@@ -143,25 +126,7 @@ export default definePlugin({
                         return;
                     }
 
-                    if (!canReconnectToChannel(oldChannelId)) {
-                        lastChannelId = null;
-                        return;
-                    }
-
-                    const now = Date.now();
-                    if (now - retryWindowStart > RETRY_WINDOW_MS) {
-                        retryCount = 0;
-                        retryWindowStart = now;
-                    }
-                    if (retryCount >= MAX_RETRIES) {
-                        console.warn("[AntiDéco] Max reconnect retries reached within 30s, backing off");
-                        return;
-                    }
-
-                    const attempt = retryCount++;
-                    const waitDelay = 200 * (2 ** attempt);
-
-                    // Wait a bit (with exponential backoff) to see if a new channel is selected
+                    // Wait a bit to see if a new channel is selected (quick change)
                     scheduleReconnectTimeout(() => {
                         // Check again if it's not a voluntary disconnection
                         if (isVoluntaryDisconnect || isChannelSwitching) {
@@ -182,11 +147,6 @@ export default definePlugin({
                             return;
                         }
 
-                        if (!canReconnectToChannel(oldChannelId)) {
-                            lastChannelId = null;
-                            return;
-                        }
-
                         // If we get here, it's really a forced disconnection
                         console.log(
                             `[AntiDéco] FORCED disconnection confirmed from channel ${oldChannelId}`
@@ -194,48 +154,45 @@ export default definePlugin({
 
                         // Attempt reconnection
                         scheduleReconnectTimeout(() => {
-                            if (!canReconnectToChannel(oldChannelId)) return;
-                            isReconnecting = true;
                             try {
                                 console.log(
                                     `[AntiDéco] Attempting reconnection to channel ${oldChannelId}`
                                 );
-                                ChannelActions.selectVoiceChannel(oldChannelId);
+                                // Use original function to avoid loops
+                                if (originalSelectVoiceChannel) {
+                                    originalSelectVoiceChannel.call(ChannelActions, oldChannelId);
+                                } else {
+                                    ChannelActions.selectVoiceChannel(oldChannelId);
+                                }
                             } catch (error) {
                                 console.error("[AntiDéco] Error during reconnection:", error);
-                            } finally {
-                                isReconnecting = false;
                             }
                         }, 100);
-                    }, waitDelay);
+                    }, 200);
                 }
             }
         },
 
         // Listen to voluntary disconnection actions
         VOICE_CHANNEL_SELECT({ channelId }: { channelId: string | null; }) {
-            if (isReconnecting) return;
-
             const currentUser = UserStore.getCurrentUser();
             if (!currentUser) return;
 
             const currentUserId = currentUser.id;
             const currentVoiceState =
                 VoiceStateStore.getVoiceStateForUser(currentUserId);
-            const activeChannelId = currentVoiceState?.channelId ?? lastChannelId;
 
-            if (activeChannelId) {
+            if (currentVoiceState?.channelId) {
                 if (channelId === null) {
                     // Voluntary disconnection
-                    lastChannelId = null;
                     console.log(
                         "[AntiDéco] Voluntary disconnection action detected via VOICE_CHANNEL_SELECT"
                     );
                     markVoluntaryDisconnect();
-                } else if (channelId !== activeChannelId) {
+                } else if (channelId !== currentVoiceState.channelId) {
                     // Channel change
                     console.log(
-                        `[AntiDéco] Channel change detected via VOICE_CHANNEL_SELECT (${activeChannelId} -> ${channelId})`
+                        `[AntiDéco] Channel change detected via VOICE_CHANNEL_SELECT (${currentVoiceState.channelId} -> ${channelId})`
                     );
                     markChannelSwitch();
                 }
@@ -245,9 +202,6 @@ export default definePlugin({
 
     start() {
         isActive = true;
-        isReconnecting = false;
-        retryCount = 0;
-        retryWindowStart = 0;
 
         // Check that stores are available
         if (!ChannelActions || !VoiceStateStore || !UserStore) {
@@ -255,18 +209,47 @@ export default definePlugin({
             return;
         }
 
-        const currentUserId = UserStore.getCurrentUser()?.id;
-        lastChannelId = currentUserId
-            ? VoiceStateStore.getVoiceStateForUser(currentUserId)?.channelId ?? null
-            : null;
+        // Save the original function
+        originalSelectVoiceChannel = ChannelActions.selectVoiceChannel;
+
+        // Listen to click events on the disconnect button
+        ChannelActions.selectVoiceChannel = function (channelId: string | null) {
+            const currentUser = UserStore.getCurrentUser();
+            if (!currentUser) return originalSelectVoiceChannel.call(this, channelId);
+
+            const currentUserId = currentUser.id;
+            const currentVoiceState =
+                VoiceStateStore.getVoiceStateForUser(currentUserId);
+
+            if (currentVoiceState?.channelId) {
+                if (channelId === null) {
+                    // Voluntary disconnection
+                    console.log(
+                        "[AntiDéco] Voluntary disconnection intercepted via selectVoiceChannel"
+                    );
+                    markVoluntaryDisconnect();
+                } else if (channelId !== currentVoiceState.channelId) {
+                    // Channel change
+                    console.log(
+                        `[AntiDéco] Channel change intercepted via selectVoiceChannel (${currentVoiceState.channelId} -> ${channelId})`
+                    );
+                    markChannelSwitch();
+                }
+            }
+
+            return originalSelectVoiceChannel.call(this, channelId);
+        };
     },
 
     stop() {
         isActive = false;
-        isReconnecting = false;
-        retryCount = 0;
-        retryWindowStart = 0;
         console.log("[AntiDéco] AntiDisconnection plugin stopped");
+
+        // Restore the original function
+        if (originalSelectVoiceChannel && ChannelActions) {
+            ChannelActions.selectVoiceChannel = originalSelectVoiceChannel;
+            originalSelectVoiceChannel = null;
+        }
 
         if (disconnectTimeout) {
             clearTimeout(disconnectTimeout);

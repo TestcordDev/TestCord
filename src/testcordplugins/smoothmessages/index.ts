@@ -54,23 +54,8 @@ const animatedNonces = new BoundedSet<string>(200);
 const alreadyAnimatedIds = new BoundedSet<string>(200);
 
 let observer: MutationObserver | null = null;
-let observedContainer: Element | null = null;
-let rebindRafId: number | null = null;
-let rebindTimerId: ReturnType<typeof setTimeout> | null = null;
-const cleanupTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
-let isRunning = false;
-
-function scheduleCleanupTimer(fn: () => void, delayMs: number) {
-    const timer = setTimeout(() => {
-        cleanupTimers.delete(timer);
-        fn();
-    }, delayMs);
-    cleanupTimers.set(timer, fn);
-    return timer;
-}
 
 function applyStyle() {
-    if (!isRunning) return;
     disableStyle(fadeStyle);
     disableStyle(slideStyle);
     enableStyle(settings.store.includeFade ? fadeStyle : slideStyle);
@@ -83,7 +68,7 @@ function animateElement(el: Element) {
         el.removeEventListener("animationend", onEnd);
     };
     el.addEventListener("animationend", onEnd, { once: true });
-    scheduleCleanupTimer(onEnd, 300);
+    setTimeout(onEnd, 300);
 }
 
 function matchesPending(el: Element): string | null {
@@ -145,56 +130,6 @@ function handleMutations(mutations: MutationRecord[]) {
     }
 }
 
-function findChatContainer(): Element | null {
-    return document.querySelector('[data-list-id="chat-messages"]')
-        ?? document.querySelector('ol[class*="scrollerInner"]');
-}
-
-function cancelPendingRebind() {
-    if (rebindRafId !== null) {
-        cancelAnimationFrame(rebindRafId);
-        rebindRafId = null;
-    }
-    if (rebindTimerId !== null) {
-        clearTimeout(rebindTimerId);
-        rebindTimerId = null;
-    }
-}
-
-function disconnectObserver() {
-    observer?.disconnect();
-    observedContainer = null;
-}
-
-function bindObserver(retriesLeft = 5) {
-    if (!isRunning || !SelectedChannelStore.getChannelId()) {
-        disconnectObserver();
-        return;
-    }
-
-    const chatContainer = findChatContainer();
-    if (chatContainer) {
-        if (chatContainer !== observedContainer || !observer) {
-            observer?.disconnect();
-            observer ??= new MutationObserver(handleMutations);
-            observer.observe(chatContainer, { childList: true, subtree: true });
-            observedContainer = chatContainer;
-        }
-        return;
-    }
-
-    disconnectObserver();
-    if (retriesLeft > 0) {
-        rebindTimerId = setTimeout(() => {
-            rebindTimerId = null;
-            rebindRafId = requestAnimationFrame(() => {
-                rebindRafId = null;
-                if (isRunning) bindObserver(retriesLeft - 1);
-            });
-        }, 50);
-    }
-}
-
 const settings = definePluginSettings({
     includeFade: {
         type: OptionType.BOOLEAN,
@@ -213,28 +148,21 @@ export default definePlugin({
     settings,
 
     start() {
-        isRunning = true;
         setStyleClassNames(fadeStyle, { messageListItem: messageClasses.messageListItem });
         setStyleClassNames(slideStyle, { messageListItem: messageClasses.messageListItem });
         applyStyle();
-        bindObserver(5);
+
+        const chatContainer = document.querySelector('[class*="scrollerInner"]') || document.querySelector('[data-list-id="chat-messages"]') || document.body;
+        observer = new MutationObserver(handleMutations);
+        observer.observe(chatContainer, { childList: true, subtree: true });
     },
 
     stop() {
-        isRunning = false;
-        cancelPendingRebind();
-        for (const [timer, cleanup] of cleanupTimers) {
-            clearTimeout(timer);
-            cleanup();
-        }
-        cleanupTimers.clear();
-
         disableStyle(fadeStyle);
         disableStyle(slideStyle);
 
         observer?.disconnect();
         observer = null;
-        observedContainer = null;
         pendingMessageIds.clear();
         animatedNonces.clear();
         alreadyAnimatedIds.clear();
@@ -243,25 +171,16 @@ export default definePlugin({
     flux: {
         CHANNEL_SELECT() {
             pendingMessageIds.clear();
-            cancelPendingRebind();
-            rebindRafId = requestAnimationFrame(() => {
-                rebindRafId = null;
-                if (isRunning) bindObserver(5);
-            });
         },
 
-        MESSAGE_CREATE({ message, channelId }: {
+        MESSAGE_CREATE({ optimistic, type, message, channelId }: {
             optimistic?: boolean;
             type: string;
             message: any;
             channelId: string;
         }) {
-            if (!isRunning || !message || !message.id) return;
+            if (!message || !message.id) return;
             if (channelId !== SelectedChannelStore.getChannelId()) return;
-
-            if (!observedContainer?.isConnected) {
-                bindObserver(2);
-            }
 
             const msgId = String(message.id);
             const nonce = message.nonce ? String(message.nonce) : null;
@@ -279,12 +198,12 @@ export default definePlugin({
             if (nonce) {
                 animatedNonces.add(nonce);
                 pendingMessageIds.add(nonce);
-                scheduleCleanupTimer(() => pendingMessageIds.delete(nonce), 5000);
+                setTimeout(() => pendingMessageIds.delete(nonce), 5000);
             }
 
             alreadyAnimatedIds.add(msgId);
             pendingMessageIds.add(msgId);
-            scheduleCleanupTimer(() => pendingMessageIds.delete(msgId), 5000);
+            setTimeout(() => pendingMessageIds.delete(msgId), 5000);
 
             // Attempt immediate animation if element already exists in DOM
             tryAnimateImmediate(msgId, channelId);

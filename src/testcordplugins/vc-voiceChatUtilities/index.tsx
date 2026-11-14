@@ -15,14 +15,15 @@ import { GuildChannelStore, Menu, React, RestAPI, UserStore } from "@webpack/com
 
 const VoiceStateStore = findStoreLazy("VoiceStateStore");
 
-async function runSequential<T>(tasks: (() => Promise<T>)[]): Promise<T[]> {
+async function runSequential<T>(promises: Promise<T>[]): Promise<T[]> {
     const results: T[] = [];
 
-    for (let i = 0; i < tasks.length; i++) {
-        const result = await tasks[i]();
+    for (let i = 0; i < promises.length; i++) {
+        const promise = promises[i];
+        const result = await promise;
         results.push(result);
 
-        if ((i + 1) % settings.store.waitAfter === 0 && i + 1 < tasks.length) {
+        if (i % settings.store.waitAfter === 0) {
             await sleep(settings.store.waitSeconds * 1000);
         }
     }
@@ -32,22 +33,21 @@ async function runSequential<T>(tasks: (() => Promise<T>)[]): Promise<T[]> {
 
 function sendPatch(channel: Channel, body: Record<string, any>, bypass = false) {
     const usersVoice = VoiceStateStore.getVoiceStatesForChannel(channel.id); // Get voice states by channel id
-    const myId = UserStore.getCurrentUser()?.id; // Get my user id
-    if (!usersVoice) return;
+    const myId = UserStore.getCurrentUser().id; // Get my user id
 
-    const tasks: (() => Promise<unknown>)[] = [];
-    Object.keys(usersVoice).forEach(key => {
+    const promises: Promise<any>[] = [];
+    Object.keys(usersVoice).forEach((key, index) => {
         const userVoice = usersVoice[key];
 
         if (bypass || userVoice.userId !== myId) {
-            tasks.push(() => RestAPI.patch({
+            promises.push(RestAPI.patch({
                 url: `/guilds/${channel.guild_id}/members/${userVoice.userId}`,
                 body: body
             }));
         }
     });
 
-    runSequential(tasks).catch(error => {
+    runSequential(promises).catch(error => {
         console.error("VoiceChatUtilities failed to run", error);
     });
 }

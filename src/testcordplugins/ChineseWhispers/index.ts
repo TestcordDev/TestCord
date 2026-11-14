@@ -9,7 +9,7 @@ import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 
-const languages: string[] = [
+let languages: string[] = [
     "en", // English
     "af", // Afrikaans
     "sq", // Albanian
@@ -120,15 +120,13 @@ const languages: string[] = [
     "zu" // Zulu
 ];
 
-const MAX_INTENSITY = 20;
-
 const settings = definePluginSettings({
     intensity: {
         type: OptionType.SLIDER,
         description: "How many languages the message is translated between- More for more distortion, less for minor changes",
-        default: 5,
-        markers: [2, 3, 5, 8, 10, 15, MAX_INTENSITY],
-        stickToMarkers: false,
+        default: languages.length,
+        markers: Array(languages.length - 2).fill(0).map((_, index) => index + 2),
+        stickToMarkers: true,
     },
     shuffle: {
         type: OptionType.BOOLEAN,
@@ -137,46 +135,46 @@ const settings = definePluginSettings({
     }
 });
 
-export async function comedicChineseWhispers(inputText: string, language: string[]): Promise<string> {
-    if (!inputText.trim()) return inputText;
+export async function comedicChineseWhispers(inputText: string, language : string[]): Promise<string> {
     let currentText = inputText;
-    const chain = language.concat("en");
+    if(settings.store.shuffle)
+    {
+        languages = languages.map(value => ({ value, sort: Math.random() }))
+        .sort((a, b) => a.sort - b.sort)
+        .map(({ value }) => value);
+    }
 
-    for (let i = 0; i < chain.length; i++) {
-        const sourceLang = i === 0 ? "auto" : chain[i - 1];
-        const targetLang = chain[i];
+    language = language.concat("en");
 
-        try {
-            const translation = await translateText(sourceLang, targetLang, currentText);
-            if (translation) currentText = translation;
-        } catch {
-            break;
-        }
+    for (let i = 0; i < language.length; i++) {
+        const sourceLang = i === 0 ? "auto" : language[i - 1];
+        const targetLang = language[i];
+
+        const translation = await translateText(sourceLang, targetLang, currentText);
+
+        currentText = translation;
     }
 
     return currentText;
 }
 
 async function translateText(sourceLang: string, targetLang: string, text: string): Promise<string> {
+
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sourceLang}&tl=${targetLang}&dt=t&dj=1&q=${encodeURIComponent(text)}`;
-    const response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    const response = await fetch(url);
     if (!response.ok) {
-        throw new Error(`Failed to translate from ${sourceLang} to ${targetLang}: ${response.status}`);
+        throw new Error(`Failed to translate "${text}" from ${sourceLang} to ${targetLang}: ${response.status} ${response.statusText}`);
     }
 
-    const { sentences }: { sentences?: { trans?: string; }[]; } = await response.json();
-    const translatedText = (sentences ?? []).map(s => s?.trans).filter(Boolean).join("");
+    const { sentences }: { sentences: { trans?: string }[] } = await response.json();
+    const translatedText = sentences.map(s => s?.trans).filter(Boolean).join("");
 
-    return translatedText || text;
+    return translatedText;
 }
 
-const presendObject: MessageSendListener = async (_channelId, msg) => {
-    if (!msg.content?.trim()) return;
-    const count = Math.max(2, Math.min(MAX_INTENSITY, Math.round(settings.store.intensity || 5)));
-    const pool = settings.store.shuffle
-        ? [...languages].sort(() => Math.random() - 0.5)
-        : languages;
-    msg.content = await comedicChineseWhispers(msg.content, pool.slice(0, count));
+const presendObject : MessageSendListener = async (channelId, msg) =>
+{
+    msg.content = await comedicChineseWhispers(msg.content, languages.slice(0, settings.store.intensity));
 };
 
 export default definePlugin({

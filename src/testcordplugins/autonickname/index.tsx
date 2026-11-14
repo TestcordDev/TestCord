@@ -11,13 +11,9 @@ import { TestcordDevs } from "@utils/constants";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalProps, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import type { Channel, User } from "@vencord/discord-types";
-import { Button, GuildMemberStore, GuildStore, Menu, PermissionsBits, PermissionStore, React, RestAPI, SelectedGuildStore, showToast, Text, TextInput, Toasts, UserStore } from "@webpack/common";
+import { Button, GuildMemberStore, Menu, PermissionsBits, PermissionStore, React, RestAPI, SelectedGuildStore, showToast, Text, TextInput, Toasts, UserStore } from "@webpack/common";
 
 const STORE_KEY = "AutoNickname_targets";
-const TARGET_COOLDOWN_MS = 10_000;
-const RETRY_WINDOW_MS = 60_000;
-const MAX_RETRIES_PER_WINDOW = 3;
-const RETRY_CAP_BACKOFF_MS = 5 * 60_000;
 
 interface UserContextProps {
     channel?: Channel;
@@ -52,43 +48,11 @@ const settings = definePluginSettings({
     }
 });
 
-interface TargetAttemptState {
-    cooldownUntil: number;
-    windowStart: number;
-    attempts: number;
-    blocked: boolean;
-    timer?: ReturnType<typeof setTimeout>;
-}
-
 const targets = new Map<string, NicknameTarget>();
 const applyingTargets = new Set<string>();
-const targetStates = new Map<string, TargetAttemptState>();
-let pluginRunning = false;
 
 function targetKey(guildId: string, userId: string) {
     return `${guildId}:${userId}`;
-}
-
-function getTargetState(key: string): TargetAttemptState {
-    let state = targetStates.get(key);
-    if (!state) {
-        state = { cooldownUntil: 0, windowStart: 0, attempts: 0, blocked: false };
-        targetStates.set(key, state);
-    }
-    return state;
-}
-
-function clearTargetState(key: string) {
-    const state = targetStates.get(key);
-    if (state?.timer !== undefined) clearTimeout(state.timer);
-    targetStates.delete(key);
-}
-
-function clearAllTargetStates() {
-    for (const state of targetStates.values()) {
-        if (state.timer !== undefined) clearTimeout(state.timer);
-    }
-    targetStates.clear();
 }
 
 function normalizeNick(nick: string) {
@@ -96,8 +60,8 @@ function normalizeNick(nick: string) {
     return trimmed.length ? trimmed : null;
 }
 
-function getGuildId(props?: UserContextProps | null) {
-    return props?.guildId ?? props?.channel?.guild_id ?? SelectedGuildStore.getGuildId();
+function getGuildId(props: UserContextProps) {
+    return props.guildId ?? props.channel?.guild_id ?? SelectedGuildStore.getGuildId();
 }
 
 function getCurrentNick(guildId: string, userId: string) {
@@ -109,110 +73,37 @@ async function saveTargets() {
 }
 
 async function setTarget(guildId: string, userId: string, nick: string | null) {
-    const key = targetKey(guildId, userId);
-    clearTargetState(key);
-    targets.set(key, { guildId, userId, nick });
+    targets.set(targetKey(guildId, userId), { guildId, userId, nick });
     await saveTargets();
-    await applyTarget(guildId, userId, nick, true);
+    await applyTarget(guildId, userId, nick);
 }
 
 async function removeTarget(guildId: string, userId: string) {
-    const key = targetKey(guildId, userId);
-    clearTargetState(key);
-    targets.delete(key);
+    targets.delete(targetKey(guildId, userId));
     await saveTargets();
 }
 
-function scheduleTargetRestore(guildId: string, userId: string) {
-    const key = targetKey(guildId, userId);
-    const target = targets.get(key);
-    if (!pluginRunning || !target) return;
-
-    const state = getTargetState(key);
-    if (state.blocked) return;
-
-    const now = Date.now();
-    if (now < state.cooldownUntil) {
-        if (state.timer === undefined) {
-            state.timer = setTimeout(() => {
-                state.timer = undefined;
-                if (!pluginRunning) return;
-                const latestTarget = targets.get(key);
-                if (!latestTarget || state.blocked) return;
-                const member = GuildMemberStore.getMember(guildId, userId);
-                if (!member || (member.nick ?? null) === latestTarget.nick) return;
-                void applyTarget(guildId, userId, latestTarget.nick);
-            }, Math.max(0, state.cooldownUntil - now));
-        }
-        return;
-    }
-
-    void applyTarget(guildId, userId, target.nick);
-}
-
-async function applyTarget(guildId: string, userId: string, nick: string | null, manual = false) {
+async function applyTarget(guildId: string, userId: string, nick: string | null) {
     const key = targetKey(guildId, userId);
     if (applyingTargets.has(key)) return;
 
-    const currentUserId = UserStore.getCurrentUser()?.id;
-    if (!currentUserId) return;
-
-    const state = getTargetState(key);
-    if (!manual) {
-        if (state.blocked) return;
-        const now = Date.now();
-        if (now < state.cooldownUntil) return;
-        if (now - state.windowStart > RETRY_WINDOW_MS) {
-            state.windowStart = now;
-            state.attempts = 0;
-        }
-        state.attempts++;
-        state.cooldownUntil = state.attempts >= MAX_RETRIES_PER_WINDOW
-            ? now + RETRY_CAP_BACKOFF_MS
-            : now + TARGET_COOLDOWN_MS;
-    } else {
-        state.windowStart = Date.now();
-        state.attempts = 0;
-        state.cooldownUntil = Date.now() + TARGET_COOLDOWN_MS;
-    }
-
     applyingTargets.add(key);
     try {
+        const currentUser = UserStore.getCurrentUser();
         await RestAPI.patch({
-            url: `/guilds/${guildId}/members/${currentUserId === userId ? "@me" : userId}`,
+            url: `/guilds/${guildId}/members/${currentUser.id === userId ? "@me" : userId}`,
             body: { nick }
         });
-        state.windowStart = 0;
-        state.attempts = 0;
-        state.cooldownUntil = 0;
 
         if (settings.store.showToast) {
             showToast("AutoNickname restored a nickname.", Toasts.Type.SUCCESS);
         }
-    } catch (error: any) {
-        const status = Number(error?.status ?? error?.httpStatus ?? 0);
-        if (status === 403 || status === 404) {
-            state.blocked = true;
-            if (state.timer !== undefined) {
-                clearTimeout(state.timer);
-                state.timer = undefined;
-            }
-        } else if (status === 429) {
-            const retryAfter = Number(error?.body?.retry_after ?? error?.headers?.["retry-after"] ?? 0);
-            const backoffMs = Number.isFinite(retryAfter) && retryAfter > 0
-                ? Math.max(retryAfter * 1000, TARGET_COOLDOWN_MS)
-                : 30_000;
-            state.cooldownUntil = Math.max(state.cooldownUntil, Date.now() + backoffMs);
-        } else {
-            state.cooldownUntil = Math.max(state.cooldownUntil, Date.now() + TARGET_COOLDOWN_MS);
-        }
-
+    } catch {
         if (settings.store.showToast) {
             showToast("AutoNickname failed to restore a nickname.", Toasts.Type.FAILURE);
         }
     } finally {
         applyingTargets.delete(key);
-        if (state.cooldownUntil > Date.now()) scheduleTargetRestore(guildId, userId);
     }
 }
 
@@ -261,13 +152,13 @@ function AutoNicknameModal({ modalProps, guildId, user }: { modalProps: ModalPro
     );
 }
 
-const UserContextMenuPatch: NavContextMenuPatchCallback = (children, props?: UserContextProps | null) => {
-    const user = props?.user;
+const UserContextMenuPatch: NavContextMenuPatchCallback = (children, props: UserContextProps) => {
+    const { user } = props;
     const guildId = getGuildId(props);
-    const currentUserId = UserStore.getCurrentUser()?.id;
-    if (!user || !guildId || !currentUserId) return;
+    if (!user || !guildId) return;
 
-    const canEdit = user.id === currentUserId || PermissionStore.canWithPartialContext(PermissionsBits.MANAGE_NICKNAMES, { guildId });
+    const currentUser = UserStore.getCurrentUser();
+    const canEdit = user.id === currentUser.id || PermissionStore.canWithPartialContext(PermissionsBits.MANAGE_NICKNAMES, { guildId });
     if (!canEdit) return;
 
     const savedTarget = targets.get(targetKey(guildId, user.id));
@@ -316,35 +207,27 @@ export default definePlugin({
             const target = targets.get(targetKey(serverId, id));
             if (!target || target.nick === nextNick) return;
 
-            scheduleTargetRestore(serverId, id);
+            void applyTarget(serverId, id, target.nick);
         }
     },
 
     async start() {
-        pluginRunning = true;
         targets.clear();
-        clearAllTargetStates();
 
         const savedTargets = await DataStore.get<Record<string, NicknameTarget>>(STORE_KEY).catch(() => undefined);
-        if (!pluginRunning || !savedTargets) return;
+        if (!savedTargets) return;
 
         for (const [key, target] of Object.entries(savedTargets)) {
             targets.set(key, target);
 
-            if (!GuildStore.getGuild(target.guildId)) continue;
-            const member = GuildMemberStore.getMember(target.guildId, target.userId);
-            if (!member) continue;
-
-            if ((member.nick ?? null) !== target.nick) {
+            if (getCurrentNick(target.guildId, target.userId) !== target.nick) {
                 void applyTarget(target.guildId, target.userId, target.nick);
             }
         }
     },
 
     stop() {
-        pluginRunning = false;
         targets.clear();
         applyingTargets.clear();
-        clearAllTargetStates();
     }
 });

@@ -9,7 +9,7 @@ import { FormSwitch } from "@components/FormSwitch";
 import { DeleteIcon } from "@components/Icons";
 import { TextInput, Tooltip, useEffect, useRef, useState } from "@webpack/common";
 
-import { ensureAceLoaded, settings } from "..";
+import { settings } from "..";
 import { EMPTY_REPLACEMENT } from "../rules";
 
 interface AceEditor {
@@ -41,7 +41,6 @@ export function RuleRow({ index, onDelete }: { index: number; onDelete(): void }
     useEffect(() => {
         if (!editing || !hostRef.current) return;
 
-        ensureAceLoaded();
         const editor = window.ace.edit(hostRef.current);
         editor.setTheme("ace/theme/one_dark");
         editor.session.setMode("ace/mode/javascript");
@@ -60,7 +59,6 @@ export function RuleRow({ index, onDelete }: { index: number; onDelete(): void }
 
     const commit = (field: "find" | "onlyIfIncludes", value: string) => {
         const rules = [...(settings.plain.rules ?? [])];
-        if (!rules[index]) return;
         rules[index] = { ...rules[index], [field]: value };
         settings.store.rules = rules;
     };
@@ -73,24 +71,23 @@ export function RuleRow({ index, onDelete }: { index: number; onDelete(): void }
                     value={current.enabled}
                     onChange={enabled => {
                         const rules = [...(settings.plain.rules ?? [])];
-                        if (!rules[index]) return;
                         rules[index] = { ...rules[index], enabled };
                         settings.store.rules = rules;
                     }}
                 />
                 <TextInput
                     placeholder="Find, plain text or /regex/flags"
-                    value={current.find}
+                    defaultValue={current.find}
                     spellCheck={false}
                     className="vc-jstr-input"
-                    onChange={value => commit("find", value)}
+                    onBlur={event => commit("find", event.currentTarget.value)}
                 />
                 <TextInput
                     placeholder="Only if includes"
-                    value={current.onlyIfIncludes}
+                    defaultValue={current.onlyIfIncludes}
                     spellCheck={false}
                     className="vc-jstr-input"
-                    onChange={value => commit("onlyIfIncludes", value)}
+                    onBlur={event => commit("onlyIfIncludes", event.currentTarget.value)}
                 />
                 <Button
                     variant="secondary"

@@ -4,13 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
+import { ApplicationCommandOptionType, sendBotMessage } from "@api/Commands";
 import { ApplicationCommandInputType } from "@api/Commands/types";
 import { TestcordDevs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 import { FluxDispatcher, UserStore } from "@webpack/common";
-
-const pendingTimeouts = new Set<ReturnType<typeof setTimeout>>();
 
 export default definePlugin({
     id: "Impersonate",
@@ -53,32 +52,25 @@ export default definePlugin({
             ],
             execute: async (args, ctx) => {
                 try {
-                    const userId = findOption<string>(args, "user");
-                    const content = findOption<string>(args, "message", "");
-                    const channelId = findOption<string>(args, "channel", ctx.channel.id);
-                    const delay = findOption<number>(args, "delay");
+                    const channel = args.find(x => x.name === "channel") ?? { value: ctx.channel.id };
+                    const delay = args.find(x => x.name === "delay");
 
-                    const user = userId ? UserStore.getUser(userId) : undefined;
-                    if (!user) {
-                        sendBotMessage(ctx.channel.id, {
-                            content: "User not found.",
-                        });
-                        return;
-                    }
+                    const user = UserStore.getUser(args[0].value);
+
+                    new Logger("Nigga").log(args);
 
                     if (delay) {
                         FluxDispatcher.dispatch({
                             type: "TYPING_START",
-                            channelId,
+                            channelId: channel.value,
                             userId: user.id,
                         });
                     }
 
-                    const timeoutId = setTimeout(() => {
-                        pendingTimeouts.delete(timeoutId);
+                    setTimeout(() => {
                         FluxDispatcher.dispatch({
                             type: "MESSAGE_CREATE",
-                            channelId,
+                            channelId: channel.value,
                             message: {
                                 attachments: [],
                                 author: {
@@ -97,9 +89,9 @@ export default definePlugin({
                                     avatar_decoration_data: (user.avatarDecorationData) ? { asset: user.avatarDecorationData.asset, sku_id: user.avatarDecorationData.skuId } : null,
                                     banner_color: null
                                 },
-                                channel_id: channelId,
+                                channel_id: channel.value,
                                 components: [],
-                                content,
+                                content: args[1].value,
                                 edited_timestamp: null,
                                 embeds: [],
                                 flags: 0,
@@ -109,15 +101,14 @@ export default definePlugin({
                                 mentions: [],
                                 nonce: (BigInt(Date.now() - 1420070400000) << 22n).toString(),
                                 pinned: false,
-                                timestamp: new Date().toISOString(),
+                                timestamp: new Date(),
                                 tts: false,
-                                type: 0
+                                type: 19
                             },
                             optimistic: false,
                             isPushNotification: false
                         });
-                    }, (Number(delay ?? 0.5) * 1000));
-                    pendingTimeouts.add(timeoutId);
+                    }, (Number(delay?.value ?? 0.5) * 1000));
                 } catch (error) {
                     sendBotMessage(ctx.channel.id, {
                         content: `Something went wrong: \`${error}\``,
@@ -125,10 +116,5 @@ export default definePlugin({
                 }
             }
         }
-    ],
-
-    stop() {
-        for (const id of pendingTimeouts) clearTimeout(id);
-        pendingTimeouts.clear();
-    }
+    ]
 });

@@ -16,16 +16,6 @@ body::after {
     animation: mc-crt-flicker 6s steps(60) infinite;
 }
 
-html:not(:focus-within) body::after {
-    animation-play-state: paused;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    body::after {
-        animation: none;
-    }
-}
-
 @keyframes mc-crt-flicker {
     0%, 100% { opacity: 0.85; }
     50% { opacity: 1; }

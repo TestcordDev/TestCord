@@ -9,7 +9,7 @@ import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, Head
 import { definePluginSettings } from "@api/Settings";
 import { showApiKeyWarning } from "@utils/apiKeyWarning";
 import definePlugin, { OptionType } from "@utils/types";
-import { ComponentDispatch, MediaEngineStore, React, showToast, Toasts, useEffect } from "@webpack/common";
+import { ComponentDispatch, MediaEngineStore, React, showToast, Toasts, useEffect, useRef, useState } from "@webpack/common";
 
 import { getGroqKey } from "../TestcordAI/groqManager";
 
@@ -111,112 +111,79 @@ async function transcribe(blob: Blob): Promise<string> {
     return text.trim();
 }
 
-// ── Shared Dictation Controller ───────────────────────────────────────────────
+// ── Chat Bar Button ───────────────────────────────────────────────────────────
 
-const recorderRef: { current: MediaRecorder | null; } = { current: null };
-const streamRef: { current: MediaStream | null; } = { current: null };
-const activeRef = { current: false };
-const startingRef = { current: false };
-const cancelledRef = { current: false };
-const chunksRef: { current: Blob[]; } = { current: [] };
-const timerRef: { current: ReturnType<typeof setInterval> | null; } = { current: null };
-const pendingUploadsRef = { current: 0 };
+const VoiceDictationButton: ChatBarButtonFactory = ({ isMainChat }) => {
+    const [recording, setRecording] = useState(false);
+    const [processing, setProcessing] = useState(false);
+    const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-let recordingState = false;
-let processingState = false;
-let errorMsgState: string | null = null;
-const dictationListeners = new Set<() => void>();
+    const recorderRef = useRef<MediaRecorder | null>(null);
+    const streamRef = useRef<MediaStream | null>(null);
+    const activeRef = useRef(false);
+    const chunksRef = useRef<Blob[]>([]);
+    const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-function notifyDictationListeners() {
-    dictationListeners.forEach(fn => fn());
-}
+    useEffect(() => () => { stopDictation(); }, []);
 
-function setRecording(val: boolean) {
-    if (recordingState === val) return;
-    recordingState = val;
-    notifyDictationListeners();
-}
-
-function setProcessing(val: boolean) {
-    if (processingState === val) return;
-    processingState = val;
-    notifyDictationListeners();
-}
-
-function setErrorMsg(val: string | null) {
-    if (errorMsgState === val) return;
-    errorMsgState = val;
-    notifyDictationListeners();
-}
-
-// Helper to map Discord input device to real WebAudio device
-async function getRealInputDeviceId(discordId: string): Promise<string> {
-    if (!discordId || discordId === "default") return "default";
-    try {
-        const devs = MediaEngineStore.getInputDevices();
-        const selected = devs[discordId];
-        if (!selected || !selected.name) return "default";
-
-        let webDevs = await navigator.mediaDevices.enumerateDevices();
-        // trigger permissions if empty labels
-        if (webDevs.some(d => d.kind === "audioinput" && !d.label)) {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            stream.getTracks().forEach(t => t.stop());
-            webDevs = await navigator.mediaDevices.enumerateDevices();
-        }
-
-        let match = webDevs.find(d => d.kind === "audioinput" && d.deviceId === discordId);
-
-        if (!match) {
-            const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-            const normSelected = normalize(selected.name);
-
-            match = webDevs.find(d => {
-                if (d.kind !== "audioinput" || !d.label) return false;
-                const normLabel = normalize(d.label);
-                return normLabel.includes(normSelected) || normSelected.includes(normLabel);
-            });
-        }
-
-        if (match) {
-            console.log(`[VoiceDictation] Mapped Discord device "${selected.name}" to WebAudio deviceId "${match.deviceId}"`);
-            showToast(`Dictation: Using mic "${match.label || selected.name}"`, Toasts.Type.SUCCESS);
-            return match.deviceId;
-        } else {
-            showToast(`Dictation: Could not map "${selected.name}", using default`, Toasts.Type.FAILURE);
-        }
-    } catch (err) {
-        console.error("[VoiceDictation] Error mapping device ID:", err);
-        showToast("Dictation: Error mapping device", Toasts.Type.FAILURE);
-    }
-    return "default";
-}
-
-async function startDictation() {
-    if (activeRef.current || startingRef.current) return;
-    startingRef.current = true;
-    cancelledRef.current = false;
-
-    let stream: MediaStream | null = null;
-    try {
+    async function startDictation() {
         const apiKey = await getGroqKey();
         if (!apiKey) {
             showApiKeyWarning("VoiceDictation");
             return;
         }
-        if (cancelledRef.current) return;
 
         setErrorMsg(null);
         activeRef.current = true;
 
+        // Helper to map Discord input device to real WebAudio device
+        async function getRealInputDeviceId(discordId: string): Promise<string> {
+            if (!discordId || discordId === "default") return "default";
+            try {
+                const devs = MediaEngineStore.getInputDevices();
+                const selected = devs[discordId];
+                if (!selected || !selected.name) return "default";
+
+                let webDevs = await navigator.mediaDevices.enumerateDevices();
+                // trigger permissions if empty labels
+                if (webDevs.some(d => d.kind === "audioinput" && !d.label)) {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    stream.getTracks().forEach(t => t.stop());
+                    webDevs = await navigator.mediaDevices.enumerateDevices();
+                }
+
+                let match = webDevs.find(d => d.kind === "audioinput" && d.deviceId === discordId);
+
+                if (!match) {
+                    const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+                    const normSelected = normalize(selected.name);
+
+                    match = webDevs.find(d => {
+                        if (d.kind !== "audioinput" || !d.label) return false;
+                        const normLabel = normalize(d.label);
+                        return normLabel.includes(normSelected) || normSelected.includes(normLabel);
+                    });
+                }
+
+                if (match) {
+                    console.log(`[VoiceDictation] Mapped Discord device "${selected.name}" to WebAudio deviceId "${match.deviceId}"`);
+                    showToast(`Dictation: Using mic "${match.label || selected.name}"`, Toasts.Type.SUCCESS);
+                    return match.deviceId;
+                } else {
+                    showToast(`Dictation: Could not map "${selected.name}", using default`, Toasts.Type.FAILURE);
+                }
+            } catch (err) {
+                console.error("[VoiceDictation] Error mapping device ID:", err);
+                showToast("Dictation: Error mapping device", Toasts.Type.FAILURE);
+            }
+            return "default";
+        }
+
         // Open microphone
+        let stream: MediaStream;
         try {
             const discordDeviceId = MediaEngineStore.getInputDeviceId();
             const realDeviceId = await getRealInputDeviceId(discordDeviceId);
-            if (cancelledRef.current || !activeRef.current) {
-                activeRef.current = false;
-                return;
-            }
 
             try {
                 // First attempt: with the specific deviceId (works if permission is ok)
@@ -226,25 +193,18 @@ async function startDictation() {
                         : true
                 });
             } catch (firstErr: any) {
-                if (firstErr?.name === "NotAllowedError" || firstErr?.name === "PermissionDeniedError") {
+                if (firstErr.name === "NotAllowedError" || firstErr.name === "PermissionDeniedError") {
                     // Fallback: permission not yet granted, request without deviceId
                     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
                 } else {
                     throw firstErr;
                 }
             }
-
-            if (cancelledRef.current || !activeRef.current) {
-                stream.getTracks().forEach(t => t.stop());
-                activeRef.current = false;
-                return;
-            }
             streamRef.current = stream;
         } catch (e: any) {
-            stream?.getTracks().forEach(t => t.stop());
-            const msg = e?.name === "NotAllowedError" || e?.name === "PermissionDeniedError"
+            const msg = e.name === "NotAllowedError" || e.name === "PermissionDeniedError"
                 ? "Microphone permission denied — check permissions in Discord settings"
-                : "Mic unavailable: " + (e?.message ?? String(e)).slice(0, 100);
+                : "Mic unavailable: " + e.message;
             setErrorMsg(msg);
             activeRef.current = false;
             return;
@@ -267,220 +227,141 @@ async function startDictation() {
 
         // Flush and transcribe at regular intervals
         const chunkMs = (settings.store.chunkSeconds ?? 5) * 1000;
-        timerRef.current = setInterval(() => {
-            void flushAndTranscribe();
-        }, chunkMs);
-    } finally {
-        startingRef.current = false;
-    }
-}
-
-async function flushAndTranscribe(shouldRestart = true) {
-    const recorder = recorderRef.current;
-    if (!recorder || recorder.state !== "recording") return;
-
-    const mimeType = recorder.mimeType || "audio/webm";
-
-    // Stop briefly to get a complete blob
-    await new Promise<void>(resolve => {
-        recorder.addEventListener("stop", () => resolve(), { once: true });
-        recorder.stop();
-    });
-
-    const chunks = [...chunksRef.current];
-    chunksRef.current = [];
-
-    // Restart immediately before uploading so zero speech is lost during Whisper API round-trip
-    if (shouldRestart && activeRef.current && streamRef.current) {
-        restartRecorder(mimeType);
+        timerRef.current = setInterval(() => flushAndTranscribe(), chunkMs);
     }
 
-    if (chunks.length === 0) return;
+    async function flushAndTranscribe() {
+        if (!recorderRef.current || recorderRef.current.state !== "recording") return;
 
-    const blob = new Blob(chunks, { type: mimeType });
+        // Stop briefly to get a complete blob
+        recorderRef.current.stop();
 
-    // Debug log
-    console.log("[VoiceDictation] Blob size:", blob.size);
+        await new Promise<void>(resolve => {
+            recorderRef.current!.onstop = () => resolve();
+        });
 
-    if (blob.size < 500) {
-        return; // Silence / too short
-    }
+        const chunks = [...chunksRef.current];
+        chunksRef.current = [];
 
-    pendingUploadsRef.current++;
-    setProcessing(true);
-    try {
-        const text = await transcribe(blob);
-        // Debug log
-        console.log("[VoiceDictation] Transcribed text:", text);
-        if (text && text.length > 0) {
-            // Filter common Whisper hallucinations (silence → phantom text)
-            const t = text.trim();
-            const isHallucination =
-                // Simple exact patterns
-                /^(merci|thanks?|thank you|music|♪|🎵|\.\.\.|\.\s*)+$/i.test(t) ||
-                // Subtitling / subtitles
-                /sous[- ]?titr/i.test(t) ||
-                // Radio-Canada, SRC, etc.
-                /radio[- ]?canada|société radio/i.test(t) ||
-                // "Thanks for watching", etc.
-                /merci .*(regard|écouter|suivi)|thanks? .*watch/i.test(t) ||
-                // "Transcription by...", "Transcribed by..."
-                /transcri(ption|t)\s*(par|by)/i.test(t) ||
-                // Repetitive text (same word/syllable 3+ times)
-                /^(.{1,15})\1{2,}$/i.test(t.replace(/\s+/g, "")) ||
-                // Too short and punctuation only
-                /^[\s.,!?…\-–—]+$/.test(t);
-            if (!isHallucination) insertText(text + " ");
+        if (chunks.length === 0 || !activeRef.current) {
+            // Restart if still active
+            if (activeRef.current && streamRef.current) restartRecorder();
+            return;
         }
-    } catch (e: any) {
-        console.error("[VoiceDictation] Transcription error:", e);
-        setErrorMsg((e?.message ?? String(e)).slice(0, 100));
-    } finally {
-        pendingUploadsRef.current = Math.max(0, pendingUploadsRef.current - 1);
-        if (pendingUploadsRef.current === 0) {
+
+        const mimeType = recorderRef.current?.mimeType || "audio/webm";
+        const blob = new Blob(chunks, { type: mimeType });
+
+        // Debug log
+        console.log("[VoiceDictation] Blob size:", blob.size);
+
+        if (blob.size < 500) {
+            if (activeRef.current) restartRecorder();
+            return; // Silence / too short
+        }
+
+        setProcessing(true);
+        try {
+            const text = await transcribe(blob);
+            // Debug log
+            console.log("[VoiceDictation] Transcribed text:", text);
+            if (text && text.length > 0) {
+                // Filter common Whisper hallucinations (silence → phantom text)
+                const t = text.trim();
+                const isHallucination =
+                    // Simple exact patterns
+                    /^(merci|thanks?|thank you|music|♪|🎵|\.\.\.|\.\s*)+$/i.test(t) ||
+                    // Subtitling / subtitles
+                    /sous[- ]?titr/i.test(t) ||
+                    // Radio-Canada, SRC, etc.
+                    /radio[- ]?canada|société radio/i.test(t) ||
+                    // "Thanks for watching", etc.
+                    /merci .*(regard|écouter|suivi)|thanks? .*watch/i.test(t) ||
+                    // "Transcription by...", "Transcribed by..."
+                    /transcri(ption|t)\s*(par|by)/i.test(t) ||
+                    // Repetitive text (same word/syllable 3+ times)
+                    /^(.{1,15})\1{2,}$/i.test(t.replace(/\s+/g, "")) ||
+                    // Too short and punctuation only
+                    /^[\s.,!?…\-–—]+$/.test(t);
+                if (!isHallucination) insertText(text + " ");
+            }
+        } catch (e: any) {
+            console.error("[VoiceDictation] Transcription error:", e);
+            setErrorMsg(e.message.slice(0, 100));
+        } finally {
             setProcessing(false);
         }
-    }
-}
 
-function restartRecorder(preferredMimeType?: string) {
-    if (!streamRef.current || !activeRef.current) return;
-    try {
-        const mimeType = preferredMimeType || recorderRef.current?.mimeType;
-        const recorder = new MediaRecorder(
-            streamRef.current,
-            mimeType ? { mimeType } : {}
-        );
-        recorderRef.current = recorder;
-        chunksRef.current = [];
-        recorder.ondataavailable = e => {
-            if (e.data.size > 0) chunksRef.current.push(e.data);
-        };
-        recorder.start();
-    } catch (e) {
-        console.error("[VoiceDictation] Restart error:", e);
-    }
-}
-
-function stopDictation() {
-    cancelledRef.current = true;
-    activeRef.current = false;
-
-    if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
+        if (activeRef.current) restartRecorder();
     }
 
-    if (recorderRef.current?.state === "recording") {
-        recorderRef.current.stop();
+    function restartRecorder() {
+        if (!streamRef.current || !activeRef.current) return;
+        try {
+            const mimeType = recorderRef.current?.mimeType;
+            const recorder = new MediaRecorder(
+                streamRef.current,
+                mimeType ? { mimeType } : {}
+            );
+            recorderRef.current = recorder;
+            chunksRef.current = [];
+            recorder.ondataavailable = e => {
+                if (e.data.size > 0) chunksRef.current.push(e.data);
+            };
+            recorder.start();
+        } catch (e) {
+            console.error("[VoiceDictation] Restart error:", e);
+        }
     }
-    recorderRef.current = null;
-    chunksRef.current = [];
 
-    streamRef.current?.getTracks().forEach(t => t.stop());
-    streamRef.current = null;
-    setRecording(false);
-    if (pendingUploadsRef.current === 0) {
-        setProcessing(false);
-    }
-}
-
-function toggle() {
-    if (recordingState || activeRef.current || startingRef.current) {
-        cancelledRef.current = true;
+    function stopDictation() {
         activeRef.current = false;
-        // Flush immediate transcription on stop
+
         if (timerRef.current) {
             clearInterval(timerRef.current);
             timerRef.current = null;
         }
-        flushAndTranscribe(false).finally(() => {
-            stopDictation();
-        });
-    } else {
-        void startDictation();
-    }
-}
 
-function useVoiceDictation() {
-    const [, forceUpdate] = React.useReducer((x: number) => x + 1, 0);
-
-    useEffect(() => {
-        dictationListeners.add(forceUpdate);
-        return () => {
-            dictationListeners.delete(forceUpdate);
-        };
-    }, []);
-
-    const tooltip = errorMsgState || (processingState
-        ? "Transcribing..."
-        : recordingState
-            ? "Stop dictation"
-            : "Voice dictation");
-
-    return {
-        recording: recordingState,
-        processing: processingState,
-        tooltip,
-        toggle,
-    };
-}
-
-// ── Buttons ───────────────────────────────────────────────────────────────────
-
-const VoiceDictationButton: ChatBarButtonFactory = ({ isMainChat }) => {
-    const { recording, processing, tooltip, toggle: onToggle } = useVoiceDictation();
-
-    useEffect(() => () => {
-        if (isMainChat && settings.store.location === "chatbar") {
-            stopDictation();
+        if (recorderRef.current?.state === "recording") {
+            recorderRef.current.stop();
         }
-    }, [isMainChat]);
+        recorderRef.current = null;
+        chunksRef.current = [];
+
+        streamRef.current?.getTracks().forEach(t => t.stop());
+        streamRef.current = null;
+        setRecording(false);
+        setProcessing(false);
+    }
+
+    function toggle() {
+        if (recording) {
+            // Flush immediate transcription on stop
+            if (timerRef.current) {
+                clearInterval(timerRef.current);
+                timerRef.current = null;
+            }
+            flushAndTranscribe().finally(() => {
+                stopDictation();
+            });
+        }
+        else startDictation();
+    }
 
     if (!isMainChat || settings.store.location !== "chatbar") return null;
 
+    const tooltip = errorMsg || (processing
+        ? "Transcribing..."
+        : recording
+            ? "Stop dictation"
+            : "Voice dictation");
+
     return (
-        <ChatBarButton tooltip={tooltip} onClick={onToggle}>
+        <ChatBarButton tooltip={tooltip} onClick={toggle}>
             <DictationIcon recording={recording} processing={processing} />
         </ChatBarButton>
     );
 };
-
-function VoiceDictationHeaderButton() {
-    const { recording, processing, tooltip, toggle: onToggle } = useVoiceDictation();
-    const Icon = React.useCallback(
-        (props: { className?: string; width?: string | number; height?: string | number; }) => (
-            <DictationIcon {...props} recording={recording} processing={processing} />
-        ),
-        [recording, processing]
-    );
-    return (
-        <HeaderBarButton
-            icon={Icon}
-            tooltip={tooltip}
-            selected={recording}
-            onClick={onToggle}
-        />
-    );
-}
-
-function VoiceDictationToolbarButton() {
-    const { recording, processing, tooltip, toggle: onToggle } = useVoiceDictation();
-    const Icon = React.useCallback(
-        (props: { className?: string; width?: string | number; height?: string | number; }) => (
-            <DictationIcon {...props} recording={recording} processing={processing} />
-        ),
-        [recording, processing]
-    );
-    return (
-        <ChannelToolbarButton
-            icon={Icon}
-            tooltip={tooltip}
-            selected={recording}
-            onClick={onToggle}
-        />
-    );
-}
 
 // ── Plugin ────────────────────────────────────────────────────────────────────
 
@@ -501,14 +382,29 @@ export default definePlugin({
     start() {
         const { location } = settings.store;
         if (location === "headerbar") {
-            addHeaderBarButton("VoiceDictation", () => <VoiceDictationHeaderButton />, 5);
+            addHeaderBarButton("VoiceDictation", () => (
+                <HeaderBarButton
+                    icon={() => <DictationIcon />}
+                    tooltip="Voice Dictation"
+                    onClick={() => {
+                        showToast("Use the chat bar button for voice dictation", Toasts.Type.FAILURE);
+                    }}
+                />
+            ), 5);
         } else if (location === "channeltoolbar") {
-            addChannelToolbarButton("VoiceDictation", () => <VoiceDictationToolbarButton />, 5);
+            addChannelToolbarButton("VoiceDictation", () => (
+                <ChannelToolbarButton
+                    icon={() => <DictationIcon />}
+                    tooltip="Voice Dictation"
+                    onClick={() => {
+                        showToast("Use the chat bar button for voice dictation", Toasts.Type.FAILURE);
+                    }}
+                />
+            ), 5);
         }
     },
 
     stop() {
-        stopDictation();
         removeHeaderBarButton("VoiceDictation");
         removeChannelToolbarButton("VoiceDictation");
     },

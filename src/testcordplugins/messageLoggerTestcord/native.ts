@@ -9,9 +9,9 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import path from "node:path";
 
 import { DATA_DIR } from "@main/utils/constants";
-import { safeFetch } from "@main/utils/safeFetch";
-import { dialog, type IpcMainInvokeEvent, shell } from "electron";
+import { dialog, type IpcMainInvokeEvent,shell } from "electron";
 
+const ATTACHMENT_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]);
 const MAX_ATTACHMENT_BYTES = 200 * 1024 * 1024;
 
 type DownloadResult = { success: true; path: string; } | { success: false; error: string; };
@@ -20,59 +20,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null;
 }
 
-// Renderer-controlled paths are untrusted: require an absolute path with no NUL bytes or relative traversal segments.
+// Renderer-controlled paths are untrusted: require an absolute path with no traversal segments.
 function safeDir(dir: unknown): string | null {
-    if (typeof dir !== "string" || !dir || dir.includes("\0")) return null;
-    if (!path.isAbsolute(dir)) return null;
-    if (dir.split(/[\\/]+/).includes("..")) return null;
+    if (typeof dir !== "string" || !path.isAbsolute(dir)) return null;
     const resolved = path.resolve(dir);
-    if (resolved.includes("\0")) return null;
+    if (resolved.split(path.sep).includes("..")) return null;
     return resolved;
 }
 
 function safeFilename(name: unknown): string | null {
-    if (typeof name !== "string" || name.length === 0 || name.length > 128) return null;
-    if (name.includes("\0") || name.includes("/") || name.includes("\\") || name.includes("..")) return null;
-    if (name.startsWith(".")) return null;
-    if (!/^[a-zA-Z0-9_-][a-zA-Z0-9 ._-]{0,127}$/.test(name)) return null;
+    if (typeof name !== "string" || !/^[a-zA-Z0-9._-]{1,128}$/.test(name)) return null;
+    if (name.includes("..")) return null;
     return name;
 }
 
 async function ensureDirExists(dir: string) {
     await mkdir(dir, { recursive: true });
-}
-
-async function readResponseWithLimit(response: Response, maxBytes: number): Promise<Buffer | null> {
-    const contentLengthHeader = response.headers.get("content-length");
-    if (contentLengthHeader !== null) {
-        const contentLength = Number(contentLengthHeader);
-        if (!Number.isFinite(contentLength) || contentLength < 0 || contentLength > maxBytes) {
-            try { await response.body?.cancel(); } catch { }
-            return null;
-        }
-    }
-    if (!response.body) return null;
-
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    try {
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value) {
-                total += value.byteLength;
-                if (total > maxBytes) {
-                    try { await reader.cancel(); } catch { }
-                    return null;
-                }
-                chunks.push(value);
-            }
-        }
-    } finally {
-        reader.releaseLock();
-    }
-    return Buffer.concat(chunks, total);
 }
 
 export async function getDefaultDirs(): Promise<{ imageCacheDir: string; logsDir: string; }> {
@@ -93,9 +56,8 @@ export async function chooseDir(_event: IpcMainInvokeEvent, kind: unknown): Prom
 }
 
 export async function showItemInFolder(_event: IpcMainInvokeEvent, targetPath: unknown) {
-    const resolved = safeDir(targetPath);
-    if (!resolved) throw new Error("Invalid path.");
-    shell.showItemInFolder(resolved);
+    if (typeof targetPath !== "string" || !targetPath) throw new Error("Invalid path.");
+    shell.showItemInFolder(targetPath);
 }
 
 export async function writeImageNative(
@@ -141,9 +103,8 @@ export async function downloadAttachment(
 ): Promise<DownloadResult> {
     if (!isRecord(attachment)) return { success: false, error: "Invalid attachment." };
 
-    const rawUrl = typeof attachment.url === "string" ? attachment.url : "";
-    const oldUrl = typeof attachment.oldUrl === "string" ? attachment.oldUrl : "";
-    const url = rawUrl.startsWith("https://") ? rawUrl : oldUrl;
+    const url = typeof attachment.url === "string" ? attachment.url : "";
+    const oldUrl = typeof attachment.oldUrl === "string" ? attachment.oldUrl : undefined;
     const id = typeof attachment.id === "string" ? attachment.id : "";
     const ext = typeof attachment.ext === "string" ? attachment.ext : "";
 
@@ -153,16 +114,15 @@ export async function downloadAttachment(
     } catch {
         return { success: false, error: "Invalid attachment URL." };
     }
-    if (parsed.protocol !== "https:")
-        return { success: false, error: "Attachment URL must use HTTPS." };
+    if (parsed.protocol !== "https:" || !ATTACHMENT_HOSTS.has(parsed.hostname))
+        return { success: false, error: "Attachment host is not allowed." };
     if (!/^\d{15,25}$/.test(id)) return { success: false, error: "Invalid attachment ID." };
     if (!/^[a-z0-9]{1,10}$/.test(ext)) return { success: false, error: "Invalid attachment extension." };
 
     const safeDirPath = safeDir(dir);
-    const filename = safeFilename(`${id}.${ext}`);
-    if (!safeDirPath || !filename) return { success: false, error: "Invalid attachment directory." };
+    if (!safeDirPath) return { success: false, error: "Invalid attachment directory." };
 
-    const finalPath = path.join(safeDirPath, filename);
+    const finalPath = path.join(safeDirPath, `${id}.${ext}`);
     try {
         await ensureDirExists(safeDirPath);
     } catch {
@@ -172,23 +132,26 @@ export async function downloadAttachment(
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 30_000);
     try {
-        const response = await safeFetch(parsed.toString(), { signal: controller.signal });
+        const response = await fetch(url, { redirect: "follow", signal: controller.signal });
         if (!response.ok || !response.body)
             return { success: false, error: `Attachment is gone or unavailable (HTTP ${response.status}).` };
 
-        if (response.url) {
-            const finalUrl = new URL(response.url);
-            if (finalUrl.protocol !== "https:") {
-                try { await response.body.cancel(); } catch { }
-                return { success: false, error: "Attachment URL must use HTTPS." };
-            }
-        }
+        // Validate final URL host after redirects
+        try {
+            const finalUrl = new URL(response.url || url);
+            if (finalUrl.protocol !== "https:" || !ATTACHMENT_HOSTS.has(finalUrl.hostname))
+                return { success: false, error: "Attachment host is not allowed after redirect." };
+        } catch { /* ignore */ }
 
-        const buffer = await readResponseWithLimit(response, MAX_ATTACHMENT_BYTES);
-        if (!buffer)
+        const contentLength = Number(response.headers.get("content-length") ?? 0);
+        if (contentLength > MAX_ATTACHMENT_BYTES)
             return { success: false, error: "Attachment exceeds the size limit." };
 
-        await writeFile(finalPath, buffer);
+        const buffer = await response.arrayBuffer();
+        if (buffer.byteLength > MAX_ATTACHMENT_BYTES)
+            return { success: false, error: "Attachment exceeds the size limit." };
+
+        await writeFile(finalPath, Buffer.from(buffer));
         return { success: true, path: finalPath };
     } catch (error) {
         return {
@@ -217,17 +180,14 @@ export async function pickSavePath(_event: IpcMainInvokeEvent, defaultName: unkn
 
 export async function writeFileAt(_event: IpcMainInvokeEvent, filePath: unknown, contents: unknown): Promise<{ success: boolean; error?: string; }> {
     if (typeof contents !== "string") return { success: false, error: "Invalid log content." };
-    if (typeof filePath !== "string" || filePath.includes("\0") || filePath.split(/[\\/]+/).includes("..") || !filePath.endsWith(".json")) {
-        return { success: false, error: "Logs must be saved as .json files." };
-    }
+    if (typeof filePath !== "string" || !filePath.endsWith(".json")) return { success: false, error: "Logs must be saved as .json files." };
 
     const resolved = safeDir(path.dirname(filePath));
-    const safeName = safeFilename(path.basename(filePath));
-    if (!resolved || !safeName) return { success: false, error: "Invalid save location." };
+    if (!resolved || !safeFilename(path.basename(filePath))) return { success: false, error: "Invalid save location." };
 
     try {
         await ensureDirExists(resolved);
-        await writeFile(path.join(resolved, safeName), contents, "utf-8");
+        await writeFile(path.join(resolved, path.basename(filePath)), contents, "utf-8");
         return { success: true };
     } catch {
         return { success: false, error: "Could not write the logs to disk." };

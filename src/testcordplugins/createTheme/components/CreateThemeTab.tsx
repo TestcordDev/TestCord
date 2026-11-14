@@ -4,16 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { disableStyle, enableStyle } from "@api/Styles";
+import "./createTheme.css";
+
 import { ErrorCard } from "@components/ErrorCard";
 import { Paragraph } from "@components/Paragraph";
-import { classNameFactory } from "@utils/css";
-import { Margins } from "@utils/margins";
-import { findByCodeLazy, findStoreLazy } from "@webpack";
-import { Button, React, ThemeStore, useEffect, useRef, useState, useStateFromStores } from "@webpack/common";
-
-import createThemeStyle from "./createTheme.css?managed";
-
 // relativeLuminance inlined (clientTheme removed)
 function relativeLuminance(hex: string): number {
     const toLinear = (c: number) => c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
@@ -22,6 +16,10 @@ function relativeLuminance(hex: string): number {
     const b = toLinear(parseInt(hex.slice(4, 6), 16) / 255);
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
+import { classNameFactory } from "@utils/css";
+import { Margins } from "@utils/margins";
+import { findByCodeLazy, findStoreLazy } from "@webpack";
+import { Button, React, ThemeStore, useEffect, useRef, useState, useStateFromStores } from "@webpack/common";
 
 const saveClientTheme = findByCodeLazy('type:"UNSYNCED_USER_SETTINGS_UPDATE', '"system"===');
 const NitroThemeStore = findStoreLazy("ClientThemesBackgroundStore");
@@ -251,19 +249,11 @@ export function CreateThemeTab() {
     const [settings, setSettingsState] = useState<ThemeSettings>(() => loadSettings());
     const fileRef = useRef<HTMLInputElement>(null);
 
-    useEffect(() => {
-        enableStyle(createThemeStyle);
-        return () => {
-            disableStyle(createThemeStyle);
-        };
-    }, []);
-
     // ClientTheme warnings
     const currentTheme = useStateFromStores([ThemeStore], () => ThemeStore.theme);
     const isLightTheme = currentTheme === "light";
     const oppositeTheme = isLightTheme ? "Dark" : "Light";
-    const oppositeThemeValue = isLightTheme ? "dark" : "light";
-    const nitroThemeEnabled = useStateFromStores([NitroThemeStore], () => NitroThemeStore?.gradientPreset != null);
+    const nitroThemeEnabled = useStateFromStores([NitroThemeStore], () => NitroThemeStore.gradientPreset != null);
     const selectedLuminance = relativeLuminance(settings.color);
 
     let contrastWarning = false, fixableContrast = true;
@@ -439,7 +429,7 @@ export function CreateThemeTab() {
                         {nitroThemeEnabled && <Paragraph>› Nitro themes aren't supported</Paragraph>}
                         <div style={{ display: "flex", gap: 4, marginTop: 8 }}>
                             {contrastWarning && fixableContrast &&
-                                <Button onClick={() => setDiscordTheme(oppositeThemeValue)} color={Button.Colors.RED} size={Button.Sizes.SMALL}>
+                                <Button onClick={() => setDiscordTheme(oppositeTheme)} color={Button.Colors.RED} size={Button.Sizes.SMALL}>
                                     Switch to {oppositeTheme} mode
                                 </Button>}
                             {nitroThemeEnabled &&

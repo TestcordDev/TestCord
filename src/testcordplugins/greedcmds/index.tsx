@@ -83,41 +83,25 @@ function parseIdList(value: string): Set<string> {
     return ids;
 }
 
-let protectedRaw: string | undefined;
-let protectedCurrentUserId: string | undefined;
-let protectedIds = new Set<string>();
 function getProtectedIds(): Set<string> {
-    const currentUserId = UserStore.getCurrentUser?.()?.id;
-    const raw = settings.store.protectedUserIds;
-    if (raw !== protectedRaw || currentUserId !== protectedCurrentUserId) {
-        protectedRaw = raw;
-        protectedCurrentUserId = currentUserId;
-        protectedIds = parseIdList(raw);
-        if (currentUserId) protectedIds.add(currentUserId);
-    }
-    return protectedIds;
+    const ids = new Set<string>();
+    const current = UserStore.getCurrentUser?.()?.id;
+    if (current) ids.add(current);
+    const extra = parseIdList(settings.store.protectedUserIds);
+    for (const id of extra) ids.add(id);
+    return ids;
 }
 
-let autoUwulockRaw: string | undefined;
-let autoUwulockIds = new Set<string>();
 function getAutoUwulockIds(): Set<string> {
-    const raw = settings.store.autoUwulockUserIds;
-    if (raw !== autoUwulockRaw) {
-        autoUwulockRaw = raw;
-        autoUwulockIds = parseIdList(raw);
-    }
-    return autoUwulockIds;
+    return parseIdList(settings.store.autoUwulockUserIds);
 }
 
-let allowedGuildsRaw: string | undefined;
-let allowedGuildIds = new Set<string>();
 function getAllowedGuildIds(): Set<string> | null {
-    const raw = settings.store.allowedGuildIds?.trim() ?? "";
-    if (raw !== allowedGuildsRaw) {
-        allowedGuildsRaw = raw;
-        allowedGuildIds = parseIdList(raw);
-    }
-    return allowedGuildIds.size > 0 ? allowedGuildIds : null;
+    const raw = settings.store.allowedGuildIds?.trim();
+    if (!raw) return null;
+    const set = parseIdList(raw);
+    if (set.size === 0) return null;
+    return set;
 }
 
 function getComponentsText(components: any): string[] {
@@ -168,12 +152,6 @@ function getUserDisplayNames(userId: string, guildId: string | undefined): strin
     return names;
 }
 
-function matchesDisplayName(text: string, name: string): boolean {
-    if (name.length < 3) return false;
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`\\b${escaped}\\b`, "i").test(text);
-}
-
 function isTargeted(message: any, targetId: string, guildId: string | undefined): boolean {
     if (Array.isArray(message?.mentions) && message.mentions.some((m: any) => m?.id === targetId)) return true;
     const text = getSearchableText(message);
@@ -181,11 +159,9 @@ function isTargeted(message: any, targetId: string, guildId: string | undefined)
     if (text.includes(`<@${targetId}>`) || text.includes(`<@!${targetId}>`)) return true;
     if (text.includes(targetId) && new RegExp(`\\b${targetId}\\b`).test(text)) return true;
     // Greed slash confirmations name the user without mentioning them, so match display names too.
-    const isRawPrefix = message?.author?.bot !== true && /^\s*,/.test(message?.content ?? "");
-    if (!isRawPrefix) {
-        for (const name of getUserDisplayNames(targetId, guildId)) {
-            if (matchesDisplayName(text, name)) return true;
-        }
+    const lower = text.toLowerCase();
+    for (const name of getUserDisplayNames(targetId, guildId)) {
+        if (name.length >= 3 && lower.includes(name.toLowerCase())) return true;
     }
     return false;
 }
@@ -391,9 +367,10 @@ function getLockVictimIds(message: any, protectedIds: Set<string>, guildId: stri
         if (victimText !== null) {
             if (victimText.includes(`<@${id}>`) || victimText.includes(`<@!${id}>`)) isVictim = true;
             else if (victimText.includes(id) && new RegExp(`\\b${id}\\b`).test(victimText)) isVictim = true;
-            else if (message?.author?.bot === true || !/^\s*,/.test(message?.content ?? "")) {
+            else {
+                const lowerVictim = victimText.toLowerCase();
                 for (const name of getUserDisplayNames(id, guildId)) {
-                    if (matchesDisplayName(victimText, name)) { isVictim = true; break; }
+                    if (name.length >= 3 && lowerVictim.includes(name.toLowerCase())) { isVictim = true; break; }
                 }
             }
         } else {
@@ -415,12 +392,6 @@ function handleMessage(message: any) {
     if (!message?.author?.id) return;
     if (!message.channel_id) return;
 
-    const content = typeof message.content === "string" ? message.content : "";
-    const isBot = message.author.bot === true;
-    const isInteraction = Boolean(message.interaction ?? message.interactionMetadata ?? message.interaction_metadata);
-    const watched = getAutoUwulockIds();
-    if (!isBot && !isInteraction && !watched.has(message.author.id) && !/^\s*(?:,|\/uwulock\b)/i.test(content)) return;
-
     const currentUserId = UserStore.getCurrentUser?.()?.id;
     if (!currentUserId) return;
     if (message.author.id === currentUserId) return;
@@ -428,6 +399,8 @@ function handleMessage(message: any) {
     const allowed = getAllowedGuildIds();
     if (!isGuildAllowed(message.guild_id, allowed)) return;
 
+    const content = typeof message.content === "string" ? message.content : "";
+    const isBot = message.author.bot === true;
     const guildId: string | undefined = message.guild_id ?? ChannelStore.getChannel?.(message.channel_id)?.guild_id;
 
     // Resolved once per message: the checks below used to rebuild this set
@@ -491,6 +464,7 @@ function handleMessage(message: any) {
     // 5. Auto uwulock: re-lock watched users when someone unlocks them or sneaks a
     // protect-add on them (which strips uwulock) via prefix, slash, or bot confirmation.
     if (settings.store.enableAutoUwulock) {
+        const watched = getAutoUwulockIds();
         if (watched.size > 0) {
             // 5a. Greed refused to lock a watched user (usually protected) -> strip protect so the lock can land.
             if (isBot && isUwulockAddFailure(message)) {
@@ -546,7 +520,7 @@ function handleMessage(message: any) {
 
     // 7. Lock failsafe: a watched user's message surviving 8 seconds means Greed isn't deleting it, so lock again.
     if (settings.store.enableAutoUwulock && settings.store.enableLockFailsafe && guildId) {
-        armLockFailsafe(message, watched);
+        armLockFailsafe(message, getAutoUwulockIds());
     }
 }
 

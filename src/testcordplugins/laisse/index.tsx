@@ -12,11 +12,11 @@ import definePlugin, { OptionType } from "@utils/types";
 import { User, VoiceState } from "@vencord/discord-types";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
 import {
-    ChannelStore,
     Constants,
     Menu,
     React,
     RestAPI,
+    SelectedGuildStore,
     VoiceStateStore,
 } from "@webpack/common";
 
@@ -61,14 +61,9 @@ async function moveUserToVoiceChannel(
     userId: string,
     channelId: string
 ): Promise<void> {
-    const guildId = ChannelStore.getChannel(channelId)?.guild_id;
+    const guildId = SelectedGuildStore.getGuildId();
     if (!guildId) {
-        throw new Error("Target voice channel does not belong to a server");
-    }
-
-    const leashedUserVoiceState = VoiceStateStore.getVoiceStateForUser(userId);
-    if (leashedUserVoiceState?.guildId !== guildId) {
-        throw new Error("Hooked user is not in a voice channel in this server");
+        throw new Error("No server selected");
     }
 
     try {
@@ -96,10 +91,9 @@ async function moveUserToVoiceChannel(
 
 const UserContextMenuPatch: NavContextMenuPatchCallback = (
     children,
-    { user }: UserContextProps
+    { channel, user }: UserContextProps
 ) => {
-    const currentUserId = UserStore.getCurrentUser()?.id;
-    if (!user?.id || !currentUserId || currentUserId === user.id) return;
+    if (UserStore.getCurrentUser().id === user.id) return;
     const isLeashed = leashedUserInfo?.userId === user.id;
     children.push(
         <Menu.MenuSeparator />,
@@ -145,8 +139,7 @@ export default definePlugin({
         async VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
             if (!leashedUserInfo || !settings.store.isEnabled) return;
 
-            const myId = UserStore.getCurrentUser()?.id;
-            if (!myId) return;
+            const myId = UserStore.getCurrentUser().id;
             const myCurrentChannelId = SelectedChannelStore.getVoiceChannelId();
 
             // Check if we should only act when in voice
@@ -162,17 +155,13 @@ export default definePlugin({
 
                     // If we have a hooked user and we join a voice channel
                     if (voiceState.channelId && leashedUserInfo.userId) {
-                        const guildId = ChannelStore.getChannel(voiceState.channelId)?.guild_id;
-                        if (!guildId) continue;
-
                         const leashedUserVoiceState = VoiceStateStore.getVoiceStateForUser(
                             leashedUserInfo.userId
                         );
 
-                        // If the hooked user is in a different voice channel in the same guild
+                        // If the hooked user is in a different voice channel
                         if (
-                            leashedUserVoiceState?.channelId &&
-                            leashedUserVoiceState?.guildId === guildId &&
+                            leashedUserVoiceState &&
                             leashedUserVoiceState.channelId !== voiceState.channelId
                         ) {
                             try {

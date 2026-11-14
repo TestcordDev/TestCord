@@ -17,7 +17,6 @@ import { ApplicationAssetUtils, ChannelStore, FluxDispatcher, GuildMemberStore, 
 
 import { _setOriginalGetCurrentUser, clearTarget, getActiveTargetForGuild, getCachedTarget, getOriginalMeId, getRealCurrentUser, getSavedIdentityForSwitcherId, getSavedUsers, getSwitcherAccounts, isActive, isCurrentUser, isManualSavedIdentity, loadCacheFromSettings, loadTarget, logger, makeDateInRange, preLoadGuildTargets, resolveBadge, setEnabled, setSavedUsers, setTarget, settings, subscribe, targetsCache } from "./data";
 import { FakeUserProfileModal } from "./legacyModal";
-import managedStyle from "./manualFields.css?managed";
 import { FakeUserSwitcherModal } from "./modal";
 
 let manualActivityStartTimestamp = 0;
@@ -1091,21 +1090,15 @@ function getManualActivityListFor(manualData: any) {
 
 let _origExtractTimestamp: ((id: string) => number) | null = null;
 let _snowflakePatchTimer: any = null;
-let _snowflakePatchAttempts = 0;
 function patchSnowflake() {
-    if (_origExtractTimestamp || !switcherRunning) return;
+    if (_origExtractTimestamp) return;
     let su: any = SnowflakeUtils;
     if (!su?.extractTimestamp) {
         try { su = (window as any).Vencord?.Webpack?.findByProps?.("extractTimestamp", "fromTimestamp"); } catch { /* ignore */ }
     }
     if (!su?.extractTimestamp) {
-        if (!_snowflakePatchTimer && _snowflakePatchAttempts < 20) {
+        if (!_snowflakePatchTimer) {
             _snowflakePatchTimer = setInterval(() => {
-                if (!switcherRunning || ++_snowflakePatchAttempts >= 20) {
-                    clearInterval(_snowflakePatchTimer);
-                    _snowflakePatchTimer = null;
-                    if (!switcherRunning) return;
-                }
                 patchSnowflake();
                 if (_origExtractTimestamp && _snowflakePatchTimer) {
                     clearInterval(_snowflakePatchTimer);
@@ -1388,7 +1381,6 @@ function syncSpoofState() {
 }
 
 function FakeUserSwitcherIcon({ className, style }: { className?: string; style?: React.CSSProperties; }) {
-    const maskId = `FakeUserSwitcherLine-${React.useId().replace(/:/g, "")}`;
     const activeTarget = getActiveTargetForGuild(undefined);
     const active = !!activeTarget;
     const lineLength = 30;
@@ -1400,7 +1392,7 @@ function FakeUserSwitcherIcon({ className, style }: { className?: string; style?
 
     return (
         <svg className={className} style={style} width="20" height="20" viewBox="0 0 24 24" fill="none">
-            <mask id={maskId}>
+            <mask id="FakeUserSwitcherLine">
                 <rect width="100%" height="100%" fill="#ffffff" />
                 <line
                     className="blackLine"
@@ -1415,7 +1407,7 @@ function FakeUserSwitcherIcon({ className, style }: { className?: string; style?
                 />
             </mask>
 
-            <path mask={`url(#${maskId})`} fill={!active ? "var(--status-danger)" : "currentColor"} d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2a7.2 7.2 0 0 1-6-3.22c.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08a7.2 7.2 0 0 1-6 3.22z" />
+            <path mask="url(#FakeUserSwitcherLine)" fill={!active ? "var(--status-danger)" : "currentColor"} d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2a7.2 7.2 0 0 1-6-3.22c.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08a7.2 7.2 0 0 1-6 3.22z" />
 
             <line
                 x1="22"
@@ -1571,41 +1563,6 @@ const dynamicBadge: ProfileBadge = {
                 id: "fakeuserswitcher-boost",
                 description: `Server boosting since ${dateStr}`,
                 iconSrc: BOOST_BADGE_ICONS[boostMonths],
-                position: BadgePosition.END,
-            });
-        }
-
-        let customBadgeIds: string[] = [];
-        if (Array.isArray(manual?.manualCustomBadgeIds)) {
-            customBadgeIds = manual.manualCustomBadgeIds;
-        } else if (typeof manual?.manualCustomBadgeIds === "string") {
-            try {
-                const parsed = JSON.parse(manual.manualCustomBadgeIds);
-                if (Array.isArray(parsed)) customBadgeIds = parsed;
-            } catch { /* ignore */ }
-        }
-        if (customBadgeIds.includes("quest")) {
-            badges.push({
-                id: "fakeuserswitcher-quest",
-                description: "Completed a quest",
-                iconSrc: "https://cdn.discordapp.com/badge-icons/7d9ae358c8c5e118768335dbe68b4fb8.png",
-                position: BadgePosition.END,
-            });
-        }
-        if (customBadgeIds.includes("orbs")) {
-            badges.push({
-                id: "fakeuserswitcher-orbs",
-                description: "Orbs — Apprentice",
-                iconSrc: "https://cdn.discordapp.com/badge-icons/83d8a1eb09a8d64e59233eec5d4d5c2d.png",
-                position: BadgePosition.END,
-            });
-        }
-        if (customBadgeIds.includes("oldname")) {
-            const oldName = typeof manual?.manualOldName === "string" ? manual.manualOldName.trim() : "";
-            badges.push({
-                id: "fakeuserswitcher-oldname",
-                description: oldName ? `Originally known as ${oldName}` : "Originally known as",
-                iconSrc: "https://cdn.discordapp.com/badge-icons/6de6d34650760ba5551a79732e98ed60.png",
                 position: BadgePosition.END,
             });
         }
@@ -1848,108 +1805,68 @@ function injectFakes(real: any[]): any[] {
     return deduplicated;
 }
 
-let multiAccountWaitRegistered = false;
-let switchAccountWaitRegistered = false;
-
-function applyMultiAccountStorePatch(store: any) {
-    if (!switcherRunning || !settings.store.patchInternalAccountSwitcher) return;
-    if (originalMultiGetUsers || !looksLikeMultiAccountStore(store)) return;
-
-    multiAccountStore = store;
-    originalMultiGetUsers = store.getUsers.bind(store);
-    originalMultiGetValidUsers = store.getValidUsers?.bind(store) ?? null;
-    originalMultiGetHasLoggedInAccounts = store.getHasLoggedInAccounts?.bind(store) ?? null;
-
-    const withFakeAccounts = injectFakes;
-
-    store.getUsers = () => withFakeAccounts(originalMultiGetUsers?.() ?? []);
-    if (store.getValidUsers) {
-        store.getValidUsers = () => withFakeAccounts(originalMultiGetValidUsers?.() ?? []);
-    }
-    if (store.getHasLoggedInAccounts) {
-        store.getHasLoggedInAccounts = () => {
-            isGettingUsers = true;
-            queueMicrotask(() => {
-                isGettingUsers = false;
-            });
-            if (settings.store.patchInternalAccountSwitcher && getSwitcherAccounts().length) return true;
-            return originalMultiGetHasLoggedInAccounts?.() ?? false;
-        };
-    }
-
-    store.emitChange?.();
-}
-
-function applySwitchAccountPatch(module: any) {
-    if (!switcherRunning || !settings.store.patchInternalAccountSwitcher) return;
-    if (originalSwitchAccount || !module?.switchAccount) return;
-
-    multiAuthModule = module;
-    originalSwitchAccount = module.switchAccount;
-    module.switchAccount = function (id: string, ...args: any[]) {
-        if (settings.store.patchInternalAccountSwitcher) {
-            const saved = getSavedIdentityForSwitcherId(id);
-            if (saved) {
-                void activateSwitcherIdentity({ type: "FAKE_USER_SWITCHER_CLICK", targetUserId: id });
-                return;
-            }
-        }
-        return originalSwitchAccount.call(this, id, ...args);
-    };
-}
-
 function patchInternalAccountSwitcher() {
-    if (!switcherRunning || !settings.store.patchInternalAccountSwitcher) return;
+    if (originalMultiGetUsers) return;
 
-    if (multiAccountStore && !originalMultiGetUsers) {
-        applyMultiAccountStorePatch(multiAccountStore);
-    } else if (!originalMultiGetUsers && !multiAccountWaitRegistered) {
-        multiAccountWaitRegistered = true;
-        waitFor(["getUsers", "getValidUsers", "getHasLoggedInAccounts"], (store: any) => {
-            if (!looksLikeMultiAccountStore(store)) return;
-            multiAccountStore = store;
-            if (switcherRunning) applyMultiAccountStorePatch(store);
-        });
-    }
+    waitFor(["getUsers", "getValidUsers", "getHasLoggedInAccounts"], (store: any) => {
+        if (originalMultiGetUsers || !looksLikeMultiAccountStore(store)) return;
 
-    if (multiAuthModule && !originalSwitchAccount) {
-        applySwitchAccountPatch(multiAuthModule);
-    } else if (!originalSwitchAccount && !switchAccountWaitRegistered) {
-        switchAccountWaitRegistered = true;
-        waitFor(["switchAccount"], (module: any) => {
-            multiAuthModule = module;
-            if (switcherRunning) applySwitchAccountPatch(module);
-        });
-    }
+        multiAccountStore = store;
+        originalMultiGetUsers = store.getUsers.bind(store);
+        originalMultiGetValidUsers = store.getValidUsers?.bind(store) ?? null;
+        originalMultiGetHasLoggedInAccounts = store.getHasLoggedInAccounts?.bind(store) ?? null;
+
+        const withFakeAccounts = injectFakes;
+
+        store.getUsers = () => withFakeAccounts(originalMultiGetUsers?.() ?? []);
+        if (store.getValidUsers) {
+            store.getValidUsers = () => withFakeAccounts(originalMultiGetValidUsers?.() ?? []);
+        }
+        if (store.getHasLoggedInAccounts) {
+            store.getHasLoggedInAccounts = () => {
+                isGettingUsers = true;
+                queueMicrotask(() => {
+                    isGettingUsers = false;
+                });
+                if (settings.store.patchInternalAccountSwitcher && getSwitcherAccounts().length) return true;
+                return originalMultiGetHasLoggedInAccounts?.() ?? false;
+            };
+        }
+
+        store.emitChange?.();
+    });
+
+    waitFor(["switchAccount"], (module: any) => {
+        multiAuthModule = module;
+        originalSwitchAccount = module.switchAccount;
+        module.switchAccount = function (id: string, ...args: any[]) {
+            if (settings.store.patchInternalAccountSwitcher) {
+                const saved = getSavedIdentityForSwitcherId(id);
+                if (saved) {
+                    void activateSwitcherIdentity({ type: "FAKE_USER_SWITCHER_CLICK", targetUserId: id });
+                    return;
+                }
+            }
+            return originalSwitchAccount.call(this, id, ...args);
+        };
+    });
 }
 
 function unpatchInternalAccountSwitcher() {
-    if (multiAccountStore && originalMultiGetUsers) {
-        multiAccountStore.getUsers = originalMultiGetUsers;
-        if (originalMultiGetValidUsers) multiAccountStore.getValidUsers = originalMultiGetValidUsers;
-        if (originalMultiGetHasLoggedInAccounts) multiAccountStore.getHasLoggedInAccounts = originalMultiGetHasLoggedInAccounts;
-        multiAccountStore.emitChange?.();
-        originalMultiGetUsers = null;
-        originalMultiGetValidUsers = null;
-        originalMultiGetHasLoggedInAccounts = null;
-    }
+    if (!multiAccountStore || !originalMultiGetUsers) return;
+    multiAccountStore.getUsers = originalMultiGetUsers;
+    if (originalMultiGetValidUsers) multiAccountStore.getValidUsers = originalMultiGetValidUsers;
+    if (originalMultiGetHasLoggedInAccounts) multiAccountStore.getHasLoggedInAccounts = originalMultiGetHasLoggedInAccounts;
+    multiAccountStore.emitChange?.();
+    multiAccountStore = null;
+    originalMultiGetUsers = null;
+    originalMultiGetValidUsers = null;
+    originalMultiGetHasLoggedInAccounts = null;
 
     if (multiAuthModule && originalSwitchAccount) {
         multiAuthModule.switchAccount = originalSwitchAccount;
+        multiAuthModule = null;
         originalSwitchAccount = null;
-    }
-}
-
-function syncSwitcherIntegration() {
-    if (!switcherRunning) return;
-    if (settings.store.patchInternalAccountSwitcher) {
-        startSwitcherDropdownObserver();
-        startSwitcherClickInterceptor();
-        patchInternalAccountSwitcher();
-    } else {
-        stopSwitcherDropdownObserver();
-        stopSwitcherClickInterceptor();
-        unpatchInternalAccountSwitcher();
     }
 }
 
@@ -2126,7 +2043,6 @@ const plugin = definePlugin({
     tags: ["Customisation", "Privacy", "Fun"],
     authors: [TestcordDevs.x2b, TestcordDevs.SirPhantom89],
     dependencies: ["UserAreaAPI", "BadgeAPI", "MessageEventsAPI"],
-    managedStyle,
 
     settings,
 
@@ -2138,17 +2054,17 @@ const plugin = definePlugin({
 
     async start() {
         const generation = ++switcherGeneration;
-        switcherRunning = true;
-        _snowflakePatchAttempts = 0;
         logger.info("[FUS-BUILD-CHECK] build loaded — badge+overlay+message fixes v3 active");
         loadCacheFromSettings();
         addProfileBadge(dynamicBadge);
+        startSwitcherDropdownObserver();
+        startSwitcherClickInterceptor();
         patchStore();
         patchUtils();
         patchBadges();
         patchPresence();
         patchSnowflake();
-        syncSwitcherIntegration();
+        patchInternalAccountSwitcher();
 
         FluxDispatcher.subscribe("MULTI_ACCOUNT_SWITCH_FAILURE", activateSwitcherIdentity);
         FluxDispatcher.subscribe("MULTI_ACCOUNT_REMOVE_ACCOUNT", removeSwitcherIdentity);
@@ -2157,7 +2073,6 @@ const plugin = definePlugin({
         addContextMenuPatch("user-profile-actions", userContextMenuPatch);
 
         unsub = subscribe(() => {
-            syncSwitcherIntegration();
             syncSpoofState();
             emitInternalAccountSwitcherChange();
         });
@@ -2178,6 +2093,20 @@ const plugin = definePlugin({
         if (settings.store.spoofActive) {
             syncSpoofState();
         }
+
+        if (settings.store.patchInternalAccountSwitcher) {
+            switcherRunning = true;
+            waitFor(["getUsers", "getValidUsers", "getHasLoggedInAccounts"], (mod: any) => {
+                if (!switcherRunning) return;
+                if (!looksLikeMultiAccountStore(mod)) {
+                    logger.warn("Store ignored — doesn't look like MultiAccountStore:", mod);
+                    return;
+                }
+                multiAccountStore = mod;
+                patchInternalAccountSwitcher();
+                try { mod.emitChange?.(); } catch { /* ignore */ }
+            });
+        }
     },
 
     stop() {
@@ -2188,6 +2117,7 @@ const plugin = definePlugin({
         }
         switcherRunning = false;
         unpatchInternalAccountSwitcher();
+        multiAccountStore = null;
         clearWrapCache();
         stopSwitcherDropdownObserver();
         stopSwitcherClickInterceptor();
@@ -2196,6 +2126,7 @@ const plugin = definePlugin({
         unpatchBadges();
         unpatchUtils();
         unpatchStore();
+        unpatchInternalAccountSwitcher();
         removeProfileBadge(dynamicBadge);
 
         FluxDispatcher.unsubscribe("MULTI_ACCOUNT_SWITCH_FAILURE", activateSwitcherIdentity);
@@ -2249,11 +2180,11 @@ const plugin = definePlugin({
             group: true,
             replacement: [
                 {
-                    match: /(?<=\.avatarDecoration,guildId:\i\}\)\),)(?<=user:(\i).{0,350}?)/,
+                    match: /(?<=\.avatarDecoration,guildId:\i\}\)\),)(?<=user:(\i).+?)/,
                     replace: "vcFusAvatarDecoration=$self.useUserAvatarDecoration($1),"
                 },
                 {
-                    match: /(?<={avatarDecoration:).{1,100}?(?=,)(?<=avatarDecorationOverride:(\i).{0,350}?)/,
+                    match: /(?<={avatarDecoration:).{1,100}?(?=,)(?<=avatarDecorationOverride:(\i).+?)/,
                     replace: "$1??vcFusAvatarDecoration??($&)"
                 },
                 {

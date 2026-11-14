@@ -4,7 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
+import * as DataStore from "@api/DataStore";
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { TestcordDevs } from "@utils/constants";
@@ -15,7 +18,6 @@ import { Channel } from "@vencord/discord-types";
 import { DraftType, FluxDispatcher, UploadHandler, UploadManager, UserStore } from "@webpack/common";
 
 import { DependencyModal } from "./DependencyModal";
-import managedStyle from "./style.css?managed";
 
 type ButtonComponent = {
     customId?: string;
@@ -37,11 +39,16 @@ const Native = VencordNative.pluginHelpers.YTdownloader as PluginNative<typeof i
 const logger = new Logger("YTdownloader", "#ff0000");
 
 const maxFileSize = () => {
-    const premiumType = UserStore.getCurrentUser()?.premiumType ?? 0;
+    const premiumType = (UserStore.getCurrentUser().premiumType ?? 0);
     if (premiumType === 2) return 500000000; // Nitro 500MB
     if (premiumType === 1 || premiumType === 3) return 50000000; // Classic || Basic 50MB
     return 25000000; // Base 25MB
 };
+
+/** Takes a string and splits it into an array of arguments. */
+const argParse = (args: string): string[] => args.match(
+    /(?:[^\s"']+|"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|([^\s]+))/g
+) ?? [];
 
 function mimetype(extension: "mp4" | "webm" | "mp3" | string) {
     switch (extension) {
@@ -170,7 +177,6 @@ export default definePlugin({
     tags: ["Media", "Utility"],
     authors: [TestcordDevs.x2b],
     reporterTestable: ReporterTestable.Patches,
-    managedStyle,
     settings,
     commands: [{
         inputType: ApplicationCommandInputType.BUILT_IN,
@@ -238,6 +244,7 @@ export default definePlugin({
     },
     stop: async () => {
         await Native.stop();
+        await DataStore.del("yt-downloader-video-dir");
     }
 });
 
@@ -273,6 +280,6 @@ async function download(channel: Channel, {
 
     const { buffer, title } = data;
     (UploadManager as any).clearAll(channel.id, DraftType.SlashCommand);
-    const file = new File([buffer as any], title, { type: mimetype(title.split(".").pop() ?? "") }) as any;
+    const file = new File([(buffer as any).buffer], title, { type: mimetype(title.split(".")[1]) }) as any;
     setTimeout(() => UploadHandler.promptToUpload([file], channel, DraftType.ChannelMessage), 10);
 }

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
+import { ChatBarButton, ChatBarButtonFactory, removeChatBarButton } from "@api/ChatButtons";
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
@@ -87,55 +87,16 @@ const ComposeModeToggleButton: ChatBarButtonFactory = ({ isMainChat }) => {
     );
 };
 
-function onComposeKeyDown(e: KeyboardEvent) {
-    if (!settings.store.isEnabled) return;
-    if (e.key !== "Enter" || e.altKey || e.isComposing) return;
-    if (!(e.target instanceof HTMLElement)) return;
-    if (!e.target.closest('[data-slate-editor="true"]')) return;
-    if (document.querySelector('[class*="autocomplete_"]')) return;
-
-    const sendCombo = e.shiftKey || e.ctrlKey || e.metaKey;
-    if (sendCombo) {
-        Object.defineProperty(e, "shiftKey", { get: () => false, configurable: true });
-        Object.defineProperty(e, "ctrlKey", { get: () => false, configurable: true });
-        Object.defineProperty(e, "metaKey", { get: () => false, configurable: true });
-    } else {
-        Object.defineProperty(e, "shiftKey", { get: () => true, configurable: true });
-    }
-}
-
-function ComposeHeaderBarButton() {
-    const { isEnabled } = settings.use(["isEnabled"]);
-    return (
-        <HeaderBarButton
-            icon={ComposeModeIcon}
-            selected={isEnabled}
-            tooltip={isEnabled ? "Disable Compose Mode" : "Enable Compose Mode"}
-            onClick={toggle}
-        />
-    );
-}
-
-function ComposeChannelToolbarButton() {
-    const { isEnabled } = settings.use(["isEnabled"]);
-    return (
-        <ChannelToolbarButton
-            icon={ComposeModeIcon}
-            selected={isEnabled}
-            tooltip={isEnabled ? "Disable Compose Mode" : "Enable Compose Mode"}
-            onClick={toggle}
-        />
-    );
-}
-
 export default definePlugin({
     id: "ComposeMode",
     name: "ComposeMode",
     authors: [TestcordDevs.x2b],
     description: "Toggle writing multi-line messages by default",
     tags: ["Chat", "Utility"],
-    dependencies: ["ChatInputButtonAPI", "HeaderBarAPI", "ContextMenuAPI"],
+    dependencies: ["CommandsAPI", "ChatInputButtonAPI", "HeaderBarAPI"],
     settings,
+
+    patches: [],
 
     contextMenus: {
         "textarea-context": ContextMenuPatch
@@ -147,17 +108,28 @@ export default definePlugin({
     },
 
     start() {
-        window.addEventListener("keydown", onComposeKeyDown, true);
         const { location } = settings.store;
         if (location === "headerbar") {
-            addHeaderBarButton("ComposeMode", ComposeHeaderBarButton, 5);
+            addHeaderBarButton("ComposeMode", () => (
+                <HeaderBarButton
+                    icon={ComposeModeIcon}
+                    tooltip={settings.store.isEnabled ? "Disable Compose Mode" : "Enable Compose Mode"}
+                    onClick={toggle}
+                />
+            ), 5);
         } else if (location === "channeltoolbar") {
-            addChannelToolbarButton("ComposeMode", ComposeChannelToolbarButton, 5);
+            addChannelToolbarButton("ComposeMode", () => (
+                <ChannelToolbarButton
+                    icon={ComposeModeIcon}
+                    tooltip={settings.store.isEnabled ? "Disable Compose Mode" : "Enable Compose Mode"}
+                    onClick={toggle}
+                />
+            ), 5);
         }
     },
 
     stop() {
-        window.removeEventListener("keydown", onComposeKeyDown, true);
+        removeChatBarButton("ComposeMode");
         removeHeaderBarButton("ComposeMode");
         removeChannelToolbarButton("ComposeMode");
     },

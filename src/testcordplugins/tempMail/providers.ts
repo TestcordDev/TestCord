@@ -82,7 +82,7 @@ async function doFetch(url: string, init?: RequestInit): Promise<Response> {
             } as unknown as Response;
         }
     } catch {}
-    return fetch(url, init);
+    return doFetch(url, init);
 }
 
 const MAILTM_FALLBACK: Record<string, string[]> = {
@@ -286,14 +286,13 @@ const GuerrillaProvider: TempProvider = {
     },
 
     async createAccount(address: string) {
-        const generatedUser = randomString(10);
-        const user = address.split("@")[0] || generatedUser;
+        const user = address.split("@")[0] || randomString(10);
         const sidRes = await doFetch("https://api.guerrillamail.com/ajax.php?f=get_email_address&ip=127.0.0.1&agent=Mozilla_5.0&lang=en");
         const sidData: any = await sidRes.json().catch(() => ({}));
         const sidToken: string = sidData.sid_token ?? randomString(20);
         const fallbackEmail: string = sidData.email_addr ?? `${user}@guerrillamail.com`;
 
-        if (user && user !== generatedUser) {
+        if (user && user !== randomString(10)) {
             try {
                 const setRes = await doFetch(`https://api.guerrillamail.com/ajax.php?f=set_email_user&email_user=${encodeURIComponent(user)}&lang=en&sid_token=${encodeURIComponent(sidToken)}&site=guerrillamail.com`);
                 const setData: any = await setRes.json().catch(() => ({}));

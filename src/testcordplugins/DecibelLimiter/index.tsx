@@ -14,12 +14,10 @@ type AnyConnection = {
     mediaEngineConnectionId?: string;
     emitter?: {
         on?: (event: string, handler: (...args: any[]) => void) => void;
-        once?: (event: string, handler: (...args: any[]) => void) => void;
         off?: (event: string, handler: (...args: any[]) => void) => void;
         removeListener?: (event: string, handler: (...args: any[]) => void) => void;
     };
     on?: (event: string, handler: (...args: any[]) => void) => void;
-    once?: (event: string, handler: (...args: any[]) => void) => void;
     off?: (event: string, handler: (...args: any[]) => void) => void;
     removeListener?: (event: string, handler: (...args: any[]) => void) => void;
     getUserIdBySsrc?: (ssrc: number) => string | null;
@@ -190,16 +188,9 @@ function scheduleRestore(connection: AnyConnection, userId: string, key: string)
 
 function shouldTrigger(key: string): boolean {
     const now = Date.now();
-    const cooldown = settings.store.cooldownMs;
     const last = lastTriggers.get(key) ?? 0;
 
-    if (now - last < cooldown) return false;
-
-    if (lastTriggers.size >= 200) {
-        for (const [k, ts] of lastTriggers) {
-            if (now - ts >= cooldown) lastTriggers.delete(k);
-        }
-    }
+    if (now - last < settings.store.cooldownMs) return false;
 
     lastTriggers.set(key, now);
     return true;
@@ -276,37 +267,13 @@ function attachStats(connection: AnyConnection) {
         }
     };
 
-    const destroyHandler = () => {
-        detachStats(connectionId);
-        const prefix = `${connectionId}:`;
-        for (const key of Array.from(lastTriggers.keys())) {
-            if (key.startsWith(prefix)) lastTriggers.delete(key);
-        }
-        for (const key of Array.from(restoreTimeouts.keys())) {
-            if (key.startsWith(prefix)) clearRestoreTimeout(key);
-        }
-        for (const key of Array.from(rememberedVolumes.keys())) {
-            if (key.startsWith(prefix)) rememberedVolumes.delete(key);
-        }
-        for (const key of Array.from(mutedTargets.keys())) {
-            if (key.startsWith(prefix)) mutedTargets.delete(key);
-        }
-    };
-
     target.on("stats", statsHandler);
-    if (target.once) {
-        target.once("destroy", destroyHandler);
-    } else {
-        target.on("destroy", destroyHandler);
-    }
 
     const off = () => {
         if (target.off) {
             target.off("stats", statsHandler);
-            target.off("destroy", destroyHandler);
         } else if (target.removeListener) {
             target.removeListener("stats", statsHandler);
-            target.removeListener("destroy", destroyHandler);
         }
     };
 

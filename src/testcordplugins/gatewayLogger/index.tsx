@@ -8,7 +8,6 @@ import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 
 const logger = new Logger("GatewayLogger");
-let lastUnpacked: unknown;
 
 export default definePlugin({
     id: "GatewayLogger",
@@ -23,20 +22,11 @@ export default definePlugin({
         {
             find: "[FAST CONNECT] successfully took over websocket",
             replacement: [{
-                match: /((?:\i\.)*\i)\.unpack\((\i)\)(.{0,700}?)case (\i)\.DISPATCH:/,
-                replace: "$self.capture($1.unpack($2))$3case $4.DISPATCH:$self.logCaptured();"
+                // i know its bad but i do not care
+                match: /(\i)\.unpack\(e\)(.{0,700}?)case (\i)\.DISPATCH:/,
+                replace: "$1.unpack(e)$2case $3.DISPATCH:$self.log($1.unpack(e));"
             }]
         }
     ],
-    capture(packet: unknown) {
-        lastUnpacked = packet;
-        return packet;
-    },
-    logCaptured() {
-        logger.log(lastUnpacked);
-    },
-    stop() {
-        lastUnpacked = undefined;
-    },
     log: logger.log.bind(logger)
 });

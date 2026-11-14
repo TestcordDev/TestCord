@@ -53,9 +53,6 @@ export class WorkerHandle {
     init(fn: Function): void {
         if (this.worker) {
             this.worker.terminate();
-            for (const task of this.tasks.values()) {
-                task.reject(new Error("Worker was re-initialized"));
-            }
             this.tasks.clear();
         }
 
@@ -79,11 +76,6 @@ export class WorkerHandle {
 
         this.worker.onerror = (e: ErrorEvent) => {
             logger.error("Worker error:", e.message);
-            const err = e.error instanceof Error ? e.error : new Error(e.message || "Worker error");
-            for (const task of this.tasks.values()) {
-                task.reject(err);
-            }
-            this.tasks.clear();
         };
     }
 
@@ -120,6 +112,13 @@ export class WorkerHandle {
 const defaultWorkerPool: WorkerHandle[] = [];
 const POOL_SIZE = 2;
 
+function getPoolWorker(index: number): WorkerHandle {
+    if (!defaultWorkerPool[index]) {
+        defaultWorkerPool[index] = WorkerHandle.create();
+    }
+    return defaultWorkerPool[index];
+}
+
 export function resetPool(): void {
     for (const w of defaultWorkerPool) {
         w.terminate();
@@ -128,7 +127,7 @@ export function resetPool(): void {
 }
 
 export async function exec<T>(fn: (...args: any[]) => T, ...args: any[]): Promise<T> {
-    const worker = WorkerHandle.create();
+    const worker = getPoolWorker(0);
     worker.init(fn);
     try {
         return await worker.post(...args);
@@ -141,32 +140,28 @@ export async function execBatch<T>(fn: (...args: any[]) => T, items: any[][]): P
     const workers: WorkerHandle[] = [];
     const results: T[] = new Array(items.length);
 
-    try {
-        for (let i = 0; i < Math.min(items.length, POOL_SIZE); i++) {
-            const w = WorkerHandle.create();
-            workers.push(w);
-            w.init(fn);
-        }
-
-        if (workers.length === 0) return results;
-
-        let nextIndex = 0;
-        const runNext = (workerIndex: number): Promise<void> => {
-            if (nextIndex >= items.length) return Promise.resolve();
-            const idx = nextIndex++;
-            const worker = workers[workerIndex];
-            return worker.post(...items[idx])
-                .then(result => {
-                    results[idx] = result as T;
-                    return runNext(workerIndex);
-                });
-        };
-
-        await Promise.all(workers.map((_, i) => runNext(i)));
-        return results;
-    } finally {
-        for (const w of workers) w.terminate();
+    for (let i = 0; i < Math.min(items.length, POOL_SIZE); i++) {
+        const w = WorkerHandle.create();
+        w.init(fn);
+        workers.push(w);
     }
+
+    if (workers.length === 0) return results;
+
+    let nextIndex = 0;
+    const runNext = (workerIndex: number): Promise<void> => {
+        if (nextIndex >= items.length) return Promise.resolve();
+        const idx = nextIndex++;
+        const worker = workers[workerIndex];
+        return worker.post(...items[idx])
+            .then(result => { results[idx] = result as T; })
+            .catch(err => { results[idx] = err as T; })
+            .then(() => runNext(workerIndex));
+    };
+
+    await Promise.all(workers.map((_, i) => runNext(i)));
+    for (const w of workers) w.terminate();
+    return results;
 }
 
 export type { WorkerHandle as PluginWorkerInstance };

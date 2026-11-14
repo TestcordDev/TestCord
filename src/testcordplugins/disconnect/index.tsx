@@ -11,15 +11,13 @@ import { TestcordDevs } from "@utils/constants";
 import { classes } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import type { Channel, User } from "@vencord/discord-types";
-import { findComponentByCodeLazy } from "@webpack";
+import { findByPropsLazy, findComponentByCodeLazy } from "@webpack";
 import {
     ChannelStore,
-    Constants,
     Menu,
     PermissionsBits,
     PermissionStore,
     React,
-    RestAPI,
     Toasts,
     UserStore
 } from "@webpack/common";
@@ -114,58 +112,48 @@ export const settings = definePluginSettings({
     },
 });
 
-const DISCONNECT_COOLDOWN_MS = 2000;
-const DISCONNECT_FORBIDDEN_COOLDOWN_MS = 10_000;
-
-const inFlightUsers = new Set<string>();
-const userCooldownUntil = new Map<string, number>();
-let disconnectGeneration = 0;
+const Auth: { getToken: () => string; } = findByPropsLazy("getToken");
 
 async function disconnectGuildMember(guildId: string, userId: string) {
-    const generation = disconnectGeneration;
-    const now = Date.now();
-    if (inFlightUsers.has(userId)) return;
-    const cooldownUntil = userCooldownUntil.get(userId) ?? 0;
-    if (now < cooldownUntil) return;
-
-    inFlightUsers.add(userId);
-    userCooldownUntil.set(userId, now + DISCONNECT_COOLDOWN_MS);
-
-    try {
-        await RestAPI.patch({
-            url: Constants.Endpoints.GUILD_MEMBER(guildId, userId),
-            body: { channel_id: null }
-        });
-
-        if (generation !== disconnectGeneration) return;
-        userCooldownUntil.set(userId, Date.now() + DISCONNECT_COOLDOWN_MS);
+    const token = Auth?.getToken?.();
+    if (!token) {
         Toasts.show({
-            message: "User disconnected from voice",
-            id: Toasts.genId(),
-            type: Toasts.Type.SUCCESS
-        });
-    } catch (error: any) {
-        if (generation !== disconnectGeneration) return;
-        const status = error?.status ?? error?.httpStatus;
-        if (status === 429) {
-            const retryAfterSec = Number(error?.body?.retry_after);
-            const retryMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
-                ? Math.ceil(retryAfterSec * 1000)
-                : 5000;
-            userCooldownUntil.set(userId, Date.now() + Math.max(DISCONNECT_COOLDOWN_MS, retryMs));
-        } else if (status === 400 || status === 403) {
-            userCooldownUntil.set(userId, Date.now() + DISCONNECT_FORBIDDEN_COOLDOWN_MS);
-        } else {
-            userCooldownUntil.set(userId, Date.now() + DISCONNECT_COOLDOWN_MS);
-        }
-
-        Toasts.show({
-            message: status ? `Failed to disconnect user (${status})` : "Network error while disconnecting user",
+            message: "Cannot get auth token to disconnect user",
             id: Toasts.genId(),
             type: Toasts.Type.FAILURE
         });
-    } finally {
-        if (generation === disconnectGeneration) inFlightUsers.delete(userId);
+        return;
+    }
+
+    try {
+        const response = await fetch(`/api/v9/guilds/${guildId}/members/${userId}`, {
+            method: "PATCH",
+            headers: {
+                "Authorization": token,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ channel_id: null })
+        });
+
+        if (response.ok) {
+            Toasts.show({
+                message: "User disconnected from voice",
+                id: Toasts.genId(),
+                type: Toasts.Type.SUCCESS
+            });
+        } else {
+            Toasts.show({
+                message: `Failed to disconnect user (${response.status})`,
+                id: Toasts.genId(),
+                type: Toasts.Type.FAILURE
+            });
+        }
+    } catch (error) {
+        Toasts.show({
+            message: "Network error while disconnecting user",
+            id: Toasts.genId(),
+            type: Toasts.Type.FAILURE
+        });
     }
 }
 
@@ -176,7 +164,7 @@ interface UserContextProps {
 }
 
 const UserContext: NavContextMenuPatchCallback = (children, { user }: UserContextProps) => {
-    if (!user || user.id === UserStore.getCurrentUser()?.id) return;
+    if (!user || user.id === UserStore.getCurrentUser().id) return;
     const isActive = settings.store.disconnectUserId === user.id;
     const label = "Disconnect user";
     const icon = isActive ? UnfollowIcon : FollowIcon;
@@ -222,8 +210,6 @@ export default definePlugin({
         VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
             const targetUserId = settings.store.disconnectUserId;
             if (!targetUserId) return;
-            const currentUserId = UserStore.getCurrentUser()?.id;
-            if (currentUserId && targetUserId === currentUserId) return;
 
             for (const { userId, channelId, oldChannelId } of voiceStates) {
                 if (userId !== targetUserId) continue;
@@ -246,12 +232,6 @@ export default definePlugin({
                 }
             }
         },
-    },
-
-    stop() {
-        disconnectGeneration++;
-        inFlightUsers.clear();
-        userCooldownUntil.clear();
     },
 
     FollowIndicator() {

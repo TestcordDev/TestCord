@@ -4,12 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByProps, findByPropsLazy } from "@webpack";
 import { ChannelStore, FluxDispatcher, React, UserStore, useStateFromStores } from "@webpack/common";
-
-import managedStyle from "./styles.css?managed";
 
 const StreamStore = findByPropsLazy("getActiveStreamForUser", "getAllActiveStreams");
 const RTCConnectionStore = findByPropsLazy("getMediaSessionId");
@@ -21,11 +21,6 @@ const settings = definePluginSettings({
         description: "Hide Group DMs too while streaming",
         default: false
     },
-    autoAckDMs: {
-        type: OptionType.BOOLEAN,
-        description: "Automatically mark incoming DMs as read while streaming (permanently clears unread indicators)",
-        default: false
-    },
     debugMode: {
         type: OptionType.BOOLEAN,
         description: "Debug Mode - Shows detailed logs in the console",
@@ -33,14 +28,10 @@ const settings = definePluginSettings({
     }
 });
 
+let originalNotification: any = null;
+let originalPlaySound: any = null;
 let originalShowNotification: any = null;
 let originalMakeTextNotification: any = null;
-let fluxInterceptor: ((payload: any) => boolean | void) | null = null;
-
-function isTargetPrivateChannel(channel: any): boolean {
-    if (!channel) return false;
-    return channel.type === 1 || (channel.type === 3 && settings.store.hideGroups);
-}
 
 function isStreaming(): boolean {
     try {
@@ -84,7 +75,6 @@ export default definePlugin({
     tags: ["Appearance", "Utility", "Privacy"],
     enabledByDefault: false,
     settings,
-    managedStyle,
     patches: [
         // Filters DMs (type 1) and Group DMs (type 3) from the private channel list
         {
@@ -104,34 +94,41 @@ export default definePlugin({
         }
     ],
 
-    // Flux events — intercept MESSAGE_CREATE to suppress DM notifications and optionally auto-ack
+    // Flux events — intercept MESSAGE_CREATE to auto-ack DMs/Groups during stream
     flux: {
         MESSAGE_CREATE(event: any) {
-            if (!isStreaming() || event?.optimistic) return;
+            if (!isStreaming()) return;
 
             const message = event?.message;
             if (!message) return;
 
             const channel = ChannelStore?.getChannel?.(message.channel_id);
-            if (!isTargetPrivateChannel(channel)) return;
+            if (!channel) return;
 
-            // Do not suppress or ack own messages
-            const currentUser = UserStore?.getCurrentUser?.();
-            if (currentUser && message.author?.id === currentUser.id) return;
+            // Type 1 = Private DM, Type 3 = Group DM
+            const isDM = channel.type === 1;
+            const isGroup = channel.type === 3 && settings.store.hideGroups;
 
-            // Suppress desktop notification & alert sound at the Flux event level
+            if (!isDM && !isGroup) return;
+
+            // Suppress desktop notification & alert sound at the Flux event level!
             event.isPushNotification = false;
+            event.optimistic = false;
             event.silent = true;
             if (event.message) {
-                event.message.flags = (event.message.flags || 0) | 4096; // 4096 = SUPPRESS_NOTIFICATIONS
+                event.message.flags = (event.message.flags || 0) | 4096; // 4096 = EPHEMERAL/SILENT
             }
 
-            if (!settings.store.autoAckDMs) return;
+            // Do not ack own messages
+            const currentUser = UserStore?.getCurrentUser?.();
+            if (currentUser && message.author?.id === currentUser.id) return;
 
             if (settings.store.debugMode) {
                 console.log(`[NoDMWhileStreaming] [ACK] Auto-ack message from ${message.author?.username} in channel ${message.channel_id}`);
             }
 
+            // Mark the channel as read. Must be in a queueMicrotask to prevent Flux dispatch collision synchronously
+            // but process it before the browser repaints the next frame (instant clean)!
             queueMicrotask(() => {
                 try {
                     FluxDispatcher.dispatch({
@@ -139,7 +136,7 @@ export default definePlugin({
                         context: "APP",
                         channels: [{
                             channelId: channel.id,
-                            messageId: message.id,
+                            messageId: message.id, // Use the new message ID directly to clear it instantly
                             readStateType: 0
                         }]
                     });
@@ -160,9 +157,6 @@ export default definePlugin({
             } else {
                 document.body.classList.remove("no-dm-while-streaming-active");
             }
-            return () => {
-                document.body.classList.remove("no-dm-while-streaming-active");
-            };
         }, [streaming]);
     },
 
@@ -174,8 +168,10 @@ export default definePlugin({
         if (!streaming) return ids;
 
         const filtered = ids.filter((id: string) => {
-            const channel = ChannelStore?.getChannel?.(id);
-            return !isTargetPrivateChannel(channel);
+            const type = ChannelStore?.getChannel?.(id)?.type;
+            if (type === 1) return false;
+            if (type === 3 && settings.store.hideGroups) return false;
+            return true;
         });
 
         if (settings.store.debugMode) {
@@ -195,58 +191,90 @@ export default definePlugin({
     start() {
         if (settings.store.debugMode) console.log("[NoDMWhileStreaming] Plugin started");
 
-        // Intercept MESSAGE_CREATE before notification/sound Flux listeners see it, without blocking non-DM notifications
-        if (!fluxInterceptor && FluxDispatcher?.addInterceptor) {
-            fluxInterceptor = (payload: any) => {
-                if (payload?.type === "MESSAGE_CREATE" && !payload.optimistic && isStreaming()) {
-                    const msg = payload.message;
-                    const chId = payload.channelId ?? msg?.channel_id;
-                    const channel = chId ? ChannelStore?.getChannel?.(chId) : null;
-                    const currentUser = UserStore?.getCurrentUser?.();
-                    if (isTargetPrivateChannel(channel) && (!currentUser || msg?.author?.id !== currentUser.id)) {
-                        payload.isPushNotification = false;
-                        payload.silent = true;
-                        if (msg) {
-                            msg.flags = (msg.flags || 0) | 4096;
+        // Patch window.Notification to block desktop notifications while streaming
+        if (typeof window !== "undefined" && window.Notification) {
+            originalNotification = window.Notification;
+            try {
+                // @ts-ignore
+                window.Notification = function (title: string, options: any) {
+                    if (isStreaming()) {
+                        if (settings.store.debugMode) {
+                            console.log("[NoDMWhileStreaming] [Notification] Blocked desktop notification:", title);
                         }
+                        return {
+                            close() { },
+                            onclick: null,
+                            onclose: null,
+                            onerror: null,
+                            onshow: null,
+                        };
                     }
-                }
-                return false;
-            };
-            FluxDispatcher.addInterceptor(fluxInterceptor);
+                    return new originalNotification(title, options);
+                };
+                // Copy properties to maintain compatibility
+                window.Notification.prototype = originalNotification.prototype;
+                (window.Notification as any).permission = originalNotification.permission;
+                window.Notification.requestPermission = originalNotification.requestPermission;
+            } catch (e) {
+                console.error("[NoDMWhileStreaming] Failed to patch window.Notification:", e);
+            }
         }
 
-        // Patch Discord's internal notification actions to block only DM / Group DM notifications
+        // Patch playSound to block message sounds while streaming
+        try {
+            const soundModule = findByProps("playSound", "createSound");
+            if (soundModule) {
+                originalPlaySound = soundModule.playSound;
+                soundModule.playSound = function (soundName: string, ...args: any[]) {
+                    if (isStreaming() && soundName === "message") {
+                        if (settings.store.debugMode) {
+                            console.log("[NoDMWhileStreaming] [Sound] Blocked message notification sound");
+                        }
+                        return;
+                    }
+                    return originalPlaySound.call(soundModule, soundName, ...args);
+                };
+            }
+        } catch (e) {
+            console.error("[NoDMWhileStreaming] Failed to patch soundModule:", e);
+        }
+
+        // Patch Discord's internal notification actions to fully prevent in-app/desktop notification creation
         try {
             const notificationActions = findByProps("showNotification");
             if (notificationActions) {
-                if (notificationActions.showNotification && !originalShowNotification) {
+                if (notificationActions.showNotification) {
                     originalShowNotification = notificationActions.showNotification;
-                    notificationActions.showNotification = function (...args: any[]) {
+                    notificationActions.showNotification = function (channelId: string, ...args: any[]) {
                         if (isStreaming()) {
-                            const trackingChannelId = typeof args[3]?.channel_id === "string"
-                                ? args[3].channel_id
-                                : (typeof args[0] === "string" ? args[0] : undefined);
-                            const channel = trackingChannelId ? ChannelStore?.getChannel?.(trackingChannelId) : null;
-                            if (isTargetPrivateChannel(channel)) {
-                                if (settings.store.debugMode) {
-                                    console.log("[NoDMWhileStreaming] [Notification] Blocked native showNotification for channel:", trackingChannelId);
+                            const channel = ChannelStore?.getChannel?.(channelId);
+                            if (channel) {
+                                const isDM = channel.type === 1;
+                                const isGroup = channel.type === 3 && settings.store.hideGroups;
+                                if (isDM || isGroup) {
+                                    if (settings.store.debugMode) {
+                                        console.log("[NoDMWhileStreaming] [Notification] Blocked native showNotification for channel:", channelId);
+                                    }
+                                    return;
                                 }
-                                return;
                             }
                         }
-                        return originalShowNotification.apply(notificationActions, args);
+                        return originalShowNotification.call(notificationActions, channelId, ...args);
                     };
                 }
 
-                if (notificationActions.makeTextNotification && !originalMakeTextNotification) {
+                if (notificationActions.makeTextNotification) {
                     originalMakeTextNotification = notificationActions.makeTextNotification;
                     notificationActions.makeTextNotification = function (channel: any, ...args: any[]) {
-                        if (isStreaming() && isTargetPrivateChannel(channel)) {
-                            if (settings.store.debugMode) {
-                                console.log("[NoDMWhileStreaming] [Notification] Blocked native makeTextNotification");
+                        if (isStreaming()) {
+                            const isDM = channel?.type === 1;
+                            const isGroup = channel?.type === 3 && settings.store.hideGroups;
+                            if (isDM || isGroup) {
+                                if (settings.store.debugMode) {
+                                    console.log("[NoDMWhileStreaming] [Notification] Blocked native makeTextNotification");
+                                }
+                                return;
                             }
-                            return;
                         }
                         return originalMakeTextNotification.call(notificationActions, channel, ...args);
                     };
@@ -260,12 +288,27 @@ export default definePlugin({
     stop() {
         if (settings.store.debugMode) console.log("[NoDMWhileStreaming] Plugin stopped");
 
-        document.body.classList.remove("no-dm-while-streaming-active");
+        // Restore window.Notification
+        if (originalNotification && typeof window !== "undefined") {
+            try {
+                window.Notification = originalNotification;
+            } catch (e) {
+                console.error("[NoDMWhileStreaming] Failed to restore window.Notification:", e);
+            }
+            originalNotification = null;
+        }
 
-        if (fluxInterceptor && Array.isArray(FluxDispatcher?._interceptors)) {
-            const idx = FluxDispatcher._interceptors.indexOf(fluxInterceptor);
-            if (idx !== -1) FluxDispatcher._interceptors.splice(idx, 1);
-            fluxInterceptor = null;
+        // Restore playSound
+        if (originalPlaySound) {
+            try {
+                const soundModule = findByProps("playSound", "createSound");
+                if (soundModule) {
+                    soundModule.playSound = originalPlaySound;
+                }
+            } catch (e) {
+                console.error("[NoDMWhileStreaming] Failed to restore soundModule:", e);
+            }
+            originalPlaySound = null;
         }
 
         // Restore notificationActions

@@ -8,109 +8,17 @@ import { classNameFactory } from "@utils/css";
 
 export const cl = classNameFactory("vc-testcord-ml-");
 
-const CLONE_IN_PROGRESS = Symbol("CLONE_IN_PROGRESS");
-
-function cloneValue(value: unknown, seen: WeakMap<object, unknown>): unknown {
-    if (value === null || value === undefined) return value;
-    const type = typeof value;
-    if (type === "function" || type === "symbol") return undefined;
-    if (type !== "object") return value;
-
-    const obj = value as object;
-    if (obj instanceof Date) {
-        const time = obj.getTime();
-        return Number.isNaN(time) ? undefined : new Date(time);
-    }
-    if (obj instanceof RegExp) return new RegExp(obj.source, obj.flags);
-    if (obj instanceof ArrayBuffer) return obj.slice(0);
-    if (ArrayBuffer.isView(obj)) {
-        const copyBuf = obj.buffer.slice(obj.byteOffset, obj.byteOffset + obj.byteLength);
-        return obj instanceof DataView
-            ? new DataView(copyBuf)
-            : new (obj.constructor as new (buf: ArrayBufferLike) => ArrayBufferView)(copyBuf);
-    }
-    if (typeof Blob !== "undefined" && obj instanceof Blob) return obj;
-    if (obj instanceof Promise || obj instanceof WeakMap || obj instanceof WeakSet) return undefined;
-
-    // Convert Moment.js instances to ISO strings instead of walking their _locale functions.
-    if ("_isAMomentObject" in obj && typeof (obj as { toISOString?: unknown }).toISOString === "function") {
-        try {
-            const m = value as { isValid?: () => boolean; toISOString: () => string };
-            return m.isValid && !m.isValid() ? undefined : m.toISOString();
-        } catch {
-            return undefined;
-        }
-    }
-
-    if (seen.has(obj)) {
-        const existing = seen.get(obj);
-        return existing === CLONE_IN_PROGRESS ? undefined : existing;
-    }
-
-    if (typeof Node !== "undefined" && obj instanceof Node) return undefined;
-
-    seen.set(obj, CLONE_IN_PROGRESS);
-
-    if (Array.isArray(obj)) {
-        const out: unknown[] = [];
-        for (let i = 0; i < obj.length; i++) {
-            const item = obj[i];
-            if (item === undefined) {
-                out.push(undefined);
-                continue;
-            }
-            const cloned = cloneValue(item, seen);
-            if (cloned !== undefined) out.push(cloned);
-        }
-        seen.set(obj, out);
-        return out;
-    }
-
-    if (obj instanceof Map) {
-        const out = new Map<unknown, unknown>();
-        for (const [k, v] of obj) {
-            const ck = k === undefined ? undefined : cloneValue(k, seen);
-            const cv = v === undefined ? undefined : cloneValue(v, seen);
-            if ((k === undefined || ck !== undefined) && (v === undefined || cv !== undefined)) {
-                out.set(ck, cv);
-            }
-        }
-        seen.set(obj, out);
-        return out;
-    }
-
-    if (obj instanceof Set) {
-        const out = new Set<unknown>();
-        for (const v of obj) {
-            if (v === undefined) {
-                out.add(undefined);
-                continue;
-            }
-            const cv = cloneValue(v, seen);
-            if (cv !== undefined) out.add(cv);
-        }
-        seen.set(obj, out);
-        return out;
-    }
-
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(obj)) {
-        let rawProp: unknown;
-        try {
-            rawProp = (obj as Record<string, unknown>)[key];
-        } catch {
-            continue;
-        }
-        if (rawProp === undefined) continue;
-        const cloned = cloneValue(rawProp, seen);
-        if (cloned !== undefined) out[key] = cloned;
-    }
-    seen.set(obj, out);
-    return out;
-}
-
 export function deepClone<T>(value: T): T {
-    return cloneValue(value, new WeakMap()) as T;
+    if (value == null || typeof value !== "object") return value;
+    if (value instanceof Date) return new Date(value.getTime()) as never;
+    if (Array.isArray(value)) return value.map(deepClone) as never;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value)) {
+        const v = (value as Record<string, unknown>)[key];
+        if (typeof v === "function") continue;
+        out[key] = deepClone(v);
+    }
+    return out as never;
 }
 
 export function mediaSrc(media: any): string | undefined {

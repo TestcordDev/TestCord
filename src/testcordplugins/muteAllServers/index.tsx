@@ -5,16 +5,11 @@
  */
 
 import { addContextMenuPatch, removeContextMenuPatch } from "@api/ContextMenu";
-import { sleep } from "@utils/misc";
 import definePlugin from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { ActiveJoinedThreadsStore, Alerts, ChannelStore, FluxDispatcher, GuildChannelStore, GuildStore, Menu, React, ReadStateStore, RestAPI, Toasts } from "@webpack/common";
+import { ActiveJoinedThreadsStore, ChannelStore,FluxDispatcher, GuildChannelStore, GuildStore, Menu, React, ReadStateStore, RestAPI, Toasts } from "@webpack/common";
 
 const GuildStoreModule = findByPropsLazy("getGuilds");
-const GuildNotificationSettingsActions = findByPropsLazy("updateGuildNotificationSettings");
-
-let pluginActive = false;
-let muteGeneration = 0;
 
 function MuteIcon({ width = 18, height = 18 }: { width?: number; height?: number; }) {
     return (
@@ -71,8 +66,9 @@ function markAllAsRead() {
     }
 }
 
-async function executeMuteAllServers(guildIds: string[], generation: number) {
-    if (!pluginActive || generation !== muteGeneration) return;
+async function muteAllServers() {
+    const guilds = GuildStoreModule.getGuilds();
+    const guildIds = Object.keys(guilds);
 
     Toasts.show({
         message: "Muting all and clearing notifications…",
@@ -85,13 +81,13 @@ async function executeMuteAllServers(guildIds: string[], generation: number) {
 
     // Step 2: Mute the servers
     if (guildIds.length > 0) {
+        let count = 0;
+        const updateSettings = findByPropsLazy("updateGuildNotificationSettings");
+
         for (const id of guildIds) {
-            if (!pluginActive || generation !== muteGeneration) return;
             try {
                 // Individual ack (safety)
                 try { await RestAPI.post({ url: `/guilds/${id}/ack`, body: {} }); } catch { }
-
-                if (!pluginActive || generation !== muteGeneration) return;
 
                 const settings = {
                     muted: true,
@@ -102,19 +98,17 @@ async function executeMuteAllServers(guildIds: string[], generation: number) {
                     mobile_push: false,
                 };
 
-                if (GuildNotificationSettingsActions?.updateGuildNotificationSettings) {
-                    await GuildNotificationSettingsActions.updateGuildNotificationSettings(id, settings);
+                if (updateSettings?.updateGuildNotificationSettings) {
+                    await updateSettings.updateGuildNotificationSettings(id, settings);
                 } else {
                     await RestAPI.patch({ url: `/users/@me/guilds/${id}/settings`, body: settings });
                 }
+                count++;
             } catch (e) {
                 console.warn(`[MuteAllServers] Error for ${id}:`, e);
             }
-            await sleep(250);
         }
     }
-
-    if (!pluginActive || generation !== muteGeneration) return;
 
     Toasts.show({
         message: "Everything is now muted and read!",
@@ -123,30 +117,14 @@ async function executeMuteAllServers(guildIds: string[], generation: number) {
     });
 }
 
-function muteAllServers() {
-    if (!pluginActive) return;
-    const guilds = GuildStoreModule.getGuilds();
-    const guildIds = Object.keys(guilds ?? {});
-    const generation = ++muteGeneration;
-
-    Alerts.show({
-        title: "Mute All Servers & Mark as Read",
-        body: `Are you sure you want to mute all ${guildIds.length} server(s) and mark all messages as read?`,
-        confirmColor: "danger",
-        confirmText: "Mute All",
-        cancelText: "Cancel",
-        onConfirm: () => void executeMuteAllServers(guildIds, generation),
-    });
-}
-
 const guildContextPatch = (children: any, { guild }: { guild?: any; }) => {
     if (!children || !Array.isArray(children)) return;
     try {
         if (!guild) return;
         children.splice(-1, 0, (
-            <Menu.MenuGroup key="vc-mute-all-group">
+            <Menu.MenuGroup key="nc-mute-all-group">
                 <Menu.MenuItem
-                    id="vc-mute-all-servers"
+                    id="nc-mute-all-servers"
                     label="Mute all servers & mark as read"
                     icon={() => <MuteIcon />}
                     action={() => muteAllServers()}
@@ -167,15 +145,11 @@ export default definePlugin({
     dependencies: ["ContextMenuAPI"],
 
     start() {
-        pluginActive = true;
-        muteGeneration++;
         addContextMenuPatch("guild-context", guildContextPatch);
         addContextMenuPatch("guild-header-popout", guildContextPatch);
     },
 
     stop() {
-        pluginActive = false;
-        muteGeneration++;
         removeContextMenuPatch("guild-context", guildContextPatch);
         removeContextMenuPatch("guild-header-popout", guildContextPatch);
     },

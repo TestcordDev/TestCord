@@ -13,8 +13,6 @@ export type ZipEntry = {
     compression: number; // 0=stored, 8=deflate
 };
 
-const MAX_DECOMPRESSED_BYTES = 50 * 1024 * 1024;
-
 function readLE(buf: Uint8Array, off: number, len: number) {
     let v = 0;
     for (let i = 0; i < len; i++) v |= buf[off + i] << (8 * i);
@@ -82,9 +80,6 @@ export async function unzipBlob(blob: Blob): Promise<{ entries: ZipEntry[]; read
     }
 
     async function readEntry(e: ZipEntry) {
-        if (e.size > MAX_DECOMPRESSED_BYTES) {
-            throw new Error("Zip entry exceeds maximum uncompressed size of 50 MB");
-        }
         // read local file header to find data offset
         const LFH_SIG = 0x04034b50;
         const off = e.offset;
@@ -94,32 +89,23 @@ export async function unzipBlob(blob: Blob): Promise<{ entries: ZipEntry[]; read
         const dataStart = off + 30 + nameLen + extraLen;
         const slice = buf.subarray(dataStart, dataStart + e.compressedSize);
         if (e.compression === 0) {
-            if (slice.byteLength > MAX_DECOMPRESSED_BYTES) {
-                throw new Error("Zip entry exceeds maximum uncompressed size of 50 MB");
-            }
             return slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.byteLength);
         }
+        // deflate: use built-in CompressionStream if available
         // deflate: prefer DecompressionStream for inflating raw deflate data
         if (typeof (DecompressionStream) !== "undefined") {
             const ds = new DecompressionStream("deflate-raw");
             const writer = ds.writable.getWriter();
-            const writePromise = writer.write(slice).then(() => writer.close());
-            writePromise.catch(() => { });
+            await writer.write(slice);
+            await writer.close();
             const reader = ds.readable.getReader();
             const chunks: Uint8Array[] = [];
-            let total = 0;
             while (true) {
                 const r = await reader.read();
                 if (r.done) break;
-                total += r.value.byteLength;
-                if (total > MAX_DECOMPRESSED_BYTES) {
-                    await reader.cancel().catch(() => { });
-                    await writer.abort().catch(() => { });
-                    throw new Error("Zip entry exceeds maximum uncompressed size of 50 MB");
-                }
                 chunks.push(new Uint8Array(r.value));
             }
-            await writePromise;
+            const total = chunks.reduce((s, c) => s + c.length, 0);
             const out = new Uint8Array(total);
             let pos = 0;
             for (const c of chunks) { out.set(c, pos); pos += c.length; }

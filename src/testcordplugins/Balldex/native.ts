@@ -4,16 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { safeFetch } from "@main/utils/safeFetch";
 import { IpcMainInvokeEvent } from "electron";
-import { promisify } from "util";
 import * as zlib from "zlib";
 
 import { BALLS_DATA } from "./ballsData";
-
-const inflateAsync = promisify(zlib.inflate);
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const MAX_PNG_DIMENSION = 4096;
 
 export interface IdentifyResult {
     success: boolean;
@@ -62,39 +56,8 @@ interface DecodedPNG {
     pixels: Buffer;
 }
 
-async function readCappedBuffer(response: Response, maxBytes: number): Promise<Buffer> {
-    const contentLength = Number(response.headers.get("content-length"));
-    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-        throw new Error("Image exceeds maximum allowed size (10 MiB)");
-    }
-
-    const reader = response.body?.getReader();
-    if (!reader) {
-        const buf = Buffer.from(await response.arrayBuffer());
-        if (buf.byteLength > maxBytes) {
-            throw new Error("Image exceeds maximum allowed size (10 MiB)");
-        }
-        return buf;
-    }
-
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        total += value.byteLength;
-        if (total > maxBytes) {
-            await reader.cancel().catch(() => {});
-            throw new Error("Image exceeds maximum allowed size (10 MiB)");
-        }
-        chunks.push(value);
-    }
-
-    return Buffer.concat(chunks, total);
-}
-
-async function decodePNG(buffer: Buffer): Promise<DecodedPNG> {
-    if (buffer.length < 8 || buffer.readUInt32BE(0) !== 0x89504e47 || buffer.readUInt32BE(4) !== 0x0d0a1a0a) {
+function decodePNG(buffer: Buffer): DecodedPNG {
+    if (buffer.readUInt32BE(0) !== 0x89504e47) {
         throw new Error("Invalid PNG signature");
     }
 
@@ -108,16 +71,12 @@ async function decodePNG(buffer: Buffer): Promise<DecodedPNG> {
     let palette: Buffer | null = null;
     let trns: Buffer | null = null;
 
-    while (offset + 8 <= buffer.length) {
+    while (offset < buffer.length) {
         const length = buffer.readUInt32BE(offset);
-        if (offset + 12 + length > buffer.length) {
-            throw new Error("Truncated PNG chunk");
-        }
         const type = buffer.toString("ascii", offset + 4, offset + 8);
         const data = buffer.subarray(offset + 8, offset + 8 + length);
 
         if (type === "IHDR") {
-            if (data.length < 13) throw new Error("Invalid PNG IHDR chunk");
             width = data.readUInt32BE(0);
             height = data.readUInt32BE(4);
             bitDepth = data[8];
@@ -136,9 +95,6 @@ async function decodePNG(buffer: Buffer): Promise<DecodedPNG> {
         offset += 12 + length;
     }
 
-    if (!(width > 0 && height > 0 && width <= MAX_PNG_DIMENSION && height <= MAX_PNG_DIMENSION)) {
-        throw new Error(`Invalid PNG dimensions: ${width}x${height}`);
-    }
     if (interlace !== 0) throw new Error("Interlaced PNGs are not supported");
     if (bitDepth !== 8) throw new Error(`Unsupported bit depth ${bitDepth}`);
 
@@ -146,12 +102,8 @@ async function decodePNG(buffer: Buffer): Promise<DecodedPNG> {
     if (bpp == null) throw new Error(`Unsupported color type ${colorType}`);
 
     const stride = width * bpp;
-    const expectedRawLength = height * (stride + 1);
     const compressed = Buffer.concat(idatChunks);
-    const raw = await inflateAsync(compressed, { maxOutputLength: expectedRawLength });
-    if (raw.length < expectedRawLength) {
-        throw new Error("Truncated PNG scanline data");
-    }
+    const raw = zlib.inflateSync(compressed);
     const pixels = Buffer.alloc(width * height * 4);
 
     const readPixel = (row: Buffer, idx: number): [number, number, number, number] => {
@@ -160,7 +112,7 @@ async function decodePNG(buffer: Buffer): Promise<DecodedPNG> {
             case 2: return [row[idx], row[idx + 1], row[idx + 2], 255];
             case 3: {
                 const pi = row[idx];
-                if (!palette || (pi + 1) * 3 > palette.length) return [0, 0, 0, 255];
+                if (!palette) return [0, 0, 0, 255];
                 const a = trns && pi < trns.length ? trns[pi] : 255;
                 return [palette[pi * 3], palette[pi * 3 + 1], palette[pi * 3 + 2], a];
             }
@@ -174,9 +126,8 @@ async function decodePNG(buffer: Buffer): Promise<DecodedPNG> {
     const currRow = Buffer.alloc(stride);
 
     for (let y = 0; y < height; y++) {
-        const rowOffset = y * (stride + 1);
-        const filterType = raw[rowOffset];
-        const rowStart = rowOffset + 1;
+        const filterType = raw[y * stride];
+        const rowStart = y * stride + 1;
 
         for (let x = 0; x < width * bpp; x++) {
             const rawByte = raw[rowStart + x];
@@ -280,17 +231,13 @@ export async function identifyBallFromUrl(
     }
 
     try {
-        const res = await safeFetch(imageUrl, {
-            allowedHosts: ["cdn.discordapp.com", "discordapp.net"],
-            signal: AbortSignal.timeout(5000)
-        });
+        const res = await fetch(imageUrl, { signal: AbortSignal.timeout(5000) });
         if (!res.ok) {
             return { success: false, error: `Failed to fetch image: status ${res.status}` };
         }
 
-        const imageBuffer = await readCappedBuffer(res, MAX_IMAGE_BYTES);
-        const decoded = await decodePNG(imageBuffer);
-        const targetBin = hexToBin(computeBallHash(decoded));
+        const arrayBuffer = await res.arrayBuffer();
+        const targetBin = hexToBin(computeBallHash(decodePNG(Buffer.from(arrayBuffer))));
 
         let best: { name: string; rarity: number; dist: number; } | null = null;
         let runnerUp = Infinity;

@@ -16,8 +16,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { lodash } from "@webpack/common";
-
 import { PluginInitializer, PluginSettings, PluginStore } from "./store";
 
 export interface ProfileableProfile {
@@ -65,13 +63,10 @@ export function profileable<
         getProfile: profile => [...get().profiles, ...(defaultProfiles ?? [])].find(p => p.name === profile),
         deleteProfile: profile => get().profiles = get().profiles.filter(p => typeof profile === "string" ? p.name !== profile : p.name !== profile.name),
         duplicateProfile: (profile, name) => {
-            const targetName = typeof profile === "string" ? profile : profile.name;
-            const foundProfile = get().profiles.find(p => p.name === targetName)
-                ?? defaultProfiles.find(p => p.name === targetName);
+            const foundProfile = get().profiles.find(p => typeof profile === "string" ? p.name === profile : p.name === profile.name);
             if (foundProfile) {
-                const duplicated = lodash.cloneDeep(foundProfile);
-                duplicated.name = name;
-                get().profiles.push(duplicated as any);
+                foundProfile.name = name;
+                get().profiles.push(foundProfile);
             }
         },
         setCurrentProfile: f => {

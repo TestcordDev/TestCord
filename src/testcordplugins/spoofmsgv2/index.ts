@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
+import { ApplicationCommandOptionType, sendBotMessage } from "@api/Commands";
 import { ApplicationCommandInputType } from "@api/Commands/types";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
@@ -49,11 +49,11 @@ enum MessageType {
 }
 
 function generateSnowflake() {
-    const timestamp = BigInt(Date.now() - 1420070400000);
-    const random = BigInt(Math.floor(Math.random() * 4096));
-    const workerId = BigInt(Math.floor(Math.random() * 32));
-    const processId = BigInt(Math.floor(Math.random() * 32));
-    return ((timestamp << 22n) | (workerId << 17n) | (processId << 12n) | random).toString();
+    const timestamp = Date.now() - 1420070400000;
+    const random = Math.floor(Math.random() * 4096);
+    const workerId = Math.floor(Math.random() * 32); // Add worker ID for uniqueness
+    const processId = Math.floor(Math.random() * 32); // Add process ID for uniqueness
+    return ((timestamp << 22) | (workerId << 17) | (processId << 12) | random).toString();
 }
 
 function validateInput(input: string, maxLength: number, fieldName: string): string | null {
@@ -294,11 +294,10 @@ export default definePlugin({
             ],
             execute: async (args, ctx) => {
                 try {
-                    const channelId = (args.find(x => x.name === "channel")?.value as string) ?? ctx.channel.id;
+                    const channelId = args.find(x => x.name === "channel")?.value ?? ctx.channel.id;
                     const boosterId = args.find(x => x.name === "booster")?.value as string;
-                    const boostTier = parseInt(String(args.find(x => x.name === "tier")?.value ?? "1"), 10) || 1;
-                    const anonymousOpt = findOption<boolean | string>(args, "anonymous", false);
-                    const anonymous = anonymousOpt === true || anonymousOpt === "true";
+                    const boostTier = parseInt(args.find(x => x.name === "tier")?.value as string) || 1;
+                    const anonymous = args.find(x => x.name === "anonymous")?.value === "true";
 
                     if (!boosterId) {
                         sendBotMessage(ctx.channel.id, {

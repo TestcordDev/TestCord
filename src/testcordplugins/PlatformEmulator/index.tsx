@@ -112,12 +112,16 @@ export default definePlugin({
             find: "_doIdentify(){",
             replacement: [
                 {
-                    match: /window\._ws=null,null!=\i/,
+                    match: /window._ws=null,null!=\i/,
                     replace: "false"
                 },
                 {
-                    match: /(\[IDENTIFY\].{0,300}?,properties:)(\i)/,
-                    replace: "$1{...$2,...$self.getData(),...$self.getIdentifyOverrides()}"
+                    match: /(?<="GatewaySocket"\)\}\),properties:)(\i)/,
+                    replace: "{...$1,...$self.getData()}"
+                },
+                {
+                    match: /(\[IDENTIFY\].*?let.{0,5}=\{)/,
+                    replace: "$1...$self.getIdentifyOverrides(),"
                 },
             ]
         }
@@ -140,9 +144,13 @@ export default definePlugin({
         const profile = resolveDesktopProfile(platform);
 
         // Low: minimal extra fields.
-        const overrides: Record<string, unknown> = {
-            os: profile.os,
-            browser: "Chrome",
+        const overrides: Record<string, any> = {
+            properties: {
+                os: profile.os,
+                browser: "Chrome",
+                device: "",
+                system_locale: "en-US"
+            },
             device: "",
             system_locale: "en-US"
         };

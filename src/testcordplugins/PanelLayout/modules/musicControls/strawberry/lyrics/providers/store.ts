@@ -31,12 +31,7 @@ export const StrawberryLrcStore = proxyLazyWebpack(() => {
     let lastTrackId: string | null = null;
 
     class StrawberryLrcStoreClass extends Flux.Store {
-        init() {
-            if (!strawberryStoreChangeListener) {
-                StrawberryStore.addChangeListener(handleStrawberryStoreChange);
-                strawberryStoreChangeListener = handleStrawberryStoreChange;
-            }
-        }
+        init() { }
         get lyrics() {
             return lyrics;
         }
@@ -45,15 +40,7 @@ export const StrawberryLrcStore = proxyLazyWebpack(() => {
     const store = new StrawberryLrcStoreClass(FluxDispatcher);
     function handleStrawberryStoreChange() {
         const { track } = StrawberryStore;
-        if (!track?.id) {
-            lastTrackId = null;
-            if (lyrics !== null) {
-                lyrics = null;
-                store.emitChange();
-            }
-            return;
-        }
-        if (lastTrackId === track.id) return;
+        if (!track?.id || lastTrackId === track.id) return;
         lastTrackId = track.id;
         getLyrics(track)
             .then(l => {
@@ -67,7 +54,8 @@ export const StrawberryLrcStore = proxyLazyWebpack(() => {
             });
     }
 
-    store.init();
+    StrawberryStore.addChangeListener(handleStrawberryStoreChange);
+    strawberryStoreChangeListener = handleStrawberryStoreChange;
 
     return store;
 });

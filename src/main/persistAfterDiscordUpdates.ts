@@ -26,7 +26,7 @@ function patchLatest() {
     }
 }
 
-if (process.platform === "win32") {
+if (process.platform === "win32" || process.platform === "linux") {
     EventEmitter.prototype.emit = new Proxy(EventEmitter.prototype.emit, {
         apply(target, thisArg, argArray) {
             if (argArray[0] === "host-updated") {

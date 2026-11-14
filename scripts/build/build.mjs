@@ -15,7 +15,7 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
-*/
+ */
 
 // @ts-check
 
@@ -24,8 +24,7 @@ import { readdir, writeFile } from "fs/promises";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 
-import { getPluginTarget } from "../utils.mjs";
-import { BUILD_TIMESTAMP, buildOrWatchAll, commonOpts, commonRendererPlugins, exists, getMonacoEditorCdnUrl, globPlugins, IS_ANTI_CRASH_TEST, IS_COMPANION_TEST, IS_DEV, IS_REPORTER, IS_STANDALONE, IS_UPDATER_DISABLED, isPluginTargetExcluded, resolvePluginName, stringifyValues, VERSION, watch } from "./common.mjs";
+import { BUILD_TIMESTAMP, buildOrWatchAll, commonOpts, commonRendererPlugins, exists, getMonacoEditorCdnUrl, globPlugins, IS_ANTI_CRASH_TEST, IS_COMPANION_TEST, IS_DEV, IS_REPORTER, IS_STANDALONE, IS_UPDATER_DISABLED, resolvePluginName, stringifyValues, VERSION, watch } from "./common.mjs";
 
 const defines = stringifyValues({
     IS_STANDALONE,
@@ -48,6 +47,8 @@ if (defines.IS_STANDALONE === "false") {
     defines["process.platform"] = JSON.stringify(process.platform);
 }
 
+
+
 /**
  * @type {import("esbuild").BuildOptions}
  */
@@ -65,18 +66,18 @@ const nodeCommonOpts = {
     ],
 };
 
-const sourceMapFooter = s =>
+const sourceMapFooter = (s) =>
     watch ? "" : `//# sourceMappingURL=vencord://${s}.js.map`;
 const sourcemap = watch ? "inline" : "external";
 
 /**
- * @type {(kind: "discordDesktop" | "vesktop" | "equibop") => import("esbuild").Plugin}
+ * @type {import("esbuild").Plugin}
  */
-const globNativesPlugin = kind => ({
+const globNativesPlugin = {
     name: "glob-natives-plugin",
-    setup: build => {
+    setup: (build) => {
         const filter = /^~pluginNatives$/;
-        build.onResolve({ filter }, args => {
+        build.onResolve({ filter }, (args) => {
             return {
                 namespace: "import-natives",
                 path: args.path,
@@ -85,16 +86,14 @@ const globNativesPlugin = kind => ({
 
         build.onLoad({ filter, namespace: "import-natives" }, async () => {
             const pluginDirs = [
-                "plugins/_api",
-                "plugins/_core",
                 "plugins",
                 "userplugins",
                 "equicordplugins",
-                "equicordplugins/_api",
-                "equicordplugins/_core",
                 "testcordplugins",
                 "Betterdiscordplugins",
             ];
+            let code = "";
+            let i = 0;
             const entries = new Map();
             /**
              * @type {string[]}
@@ -103,16 +102,9 @@ const globNativesPlugin = kind => ({
             for (const dir of pluginDirs) {
                 const dirPath = join("src", dir);
                 if (!(await exists(dirPath))) continue;
-                const plugins = (await readdir(dirPath, { withFileTypes: true }))
-                    .sort((a, b) => a.name.localeCompare(b.name));
+                const plugins = await readdir(dirPath, { withFileTypes: true });
                 for (const file of plugins) {
                     const fileName = file.name;
-                    if (!fileName || fileName.startsWith("_") || fileName.startsWith(".")) continue;
-                    if (!file.isDirectory()) continue;
-
-                    const target = getPluginTarget(fileName);
-                    if (isPluginTargetExcluded(target, kind)) continue;
-
                     const nativePath = join(dirPath, fileName, "native.ts");
                     const indexNativePath = join(
                         dirPath,
@@ -132,29 +124,27 @@ const globNativesPlugin = kind => ({
                         continue;
 
                     const pluginName = await resolvePluginName(dirPath, file);
-                    if (!pluginName) continue;
 
-                    entries.set(pluginName, `./${dir}/${fileName}/native`);
+                    const mod = `p${i}`;
+                    code += `import * as ${mod} from "./${dir}/${fileName}/native";\n`;
+                    entries.set(pluginName, mod);
+                    i++;
                 }
             }
-            let code = "";
             let natives = "\n";
-            let i = 0;
-            for (const [pluginName, importPath] of entries) {
-                const mod = `p${i++}`;
-                code += `import * as ${mod} from ${JSON.stringify(importPath)};\n`;
+            for (const [pluginName, mod] of entries) {
                 natives += `${JSON.stringify(pluginName)}:${mod},\n`;
             }
             code += `export default {${natives}};`;
             return {
                 contents: code,
                 resolveDir: "./src",
-                watchDirs: pluginDirs.map(d => resolve("src", d)),
+                watchDirs: pluginDirs.map((d) => resolve("src", d)),
                 watchFiles,
             };
         });
     },
-});
+};
 
 /** @type {import("esbuild").BuildOptions[]} */
 const buildConfigs = [
@@ -177,7 +167,7 @@ const buildConfigs = [
         plugins: [
             // @ts-ignore this is never undefined
             ...nodeCommonOpts.plugins,
-            globNativesPlugin("discordDesktop"),
+            globNativesPlugin,
         ],
         define: {
             ...defines,
@@ -204,7 +194,7 @@ const buildConfigs = [
         },
         globalName: "Vencord",
         sourcemap,
-        plugins: [globPlugins("discordDesktop"), ...commonRendererPlugins],
+        plugins: [globPlugins("discordDesktop"), ...commonOpts.plugins],
         define: {
             ...defines,
             IS_DISCORD_DESKTOP: "true",
@@ -251,8 +241,7 @@ const buildConfigs = [
                 sourceMapFooter("main"),
         },
         sourcemap,
-        // @ts-ignore this is never undefined
-        plugins: [...nodeCommonOpts.plugins, globNativesPlugin("equibop")],
+        plugins: [...nodeCommonOpts.plugins, globNativesPlugin],
         define: {
             ...defines,
             IS_DISCORD_DESKTOP: "false",

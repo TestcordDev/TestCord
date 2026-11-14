@@ -4,13 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, DateUtils, GuildStore, IconUtils, NavigationRouter, Popout, SelectedGuildStore, SnowflakeUtils, Text, useRef, UserStore, useStateFromStores } from "@webpack/common";
 
-import managedStyle from "./style.css?managed";
 import { Chevron, cl, ServerProfile } from "./utils";
 
 const TEXT_CHANNELS = [0, 2, 5, 13, 15, 16];
@@ -92,15 +93,10 @@ export default definePlugin({
     tags: ["Chat", "Utility"],
     authors: [TestcordDevs.x2b],
     settings,
-    managedStyle,
 
-    ForwardFooter(props: { message?: { messageReference?: { guild_id?: string; channel_id?: string; message_id?: string; }; }; }) {
-        const ref = props?.message?.messageReference;
-        const channelId = ref?.channel_id;
-        const channel = useStateFromStores([ChannelStore], () => channelId ? ChannelStore.getChannel(channelId) : null, [channelId]);
-        if (!ref) return null;
-
-        const { guild_id, channel_id, message_id } = ref;
+    ForwardFooter(message: any) {
+        const { guild_id, channel_id, message_id } = message.message.messageReference;
+        const channel = useStateFromStores([ChannelStore], () => ChannelStore.getChannel(channel_id));
         const { showGuild, showChannel, showTime } = settings.plain;
         const currentGuild = SelectedGuildStore.getGuildId();
 
@@ -108,10 +104,10 @@ export default definePlugin({
             <div className={cl("footer")}>
                 {showGuild && guild_id && guild_id !== currentGuild && <GuildLink guildId={guild_id} />}
 
-                {showChannel && channel && channel_id && (
+                {showChannel && channel && (
                     <div
                         className={cl("element")}
-                        onClick={() => NavigationRouter.transitionTo(`/channels/${guild_id ?? "@me"}/${channel_id}${message_id ? `/${message_id}` : ""}`)}
+                        onClick={() => NavigationRouter.transitionTo(`/channels/${guild_id ?? "@me"}/${channel_id}/${message_id}`)}
                     >
                         <Text variant="text-sm/medium" className={cl("text")}>
                             {describeChannel(channel)}
@@ -120,7 +116,7 @@ export default definePlugin({
                     </div>
                 )}
 
-                {showTime && message_id && (
+                {showTime && (
                     <div className={cl("element", { static: true })}>
                         <Text variant="text-sm/medium" className={cl("text")}>
                             {DateUtils.calendarFormat(new Date(SnowflakeUtils.extractTimestamp(message_id)))}
@@ -133,7 +129,7 @@ export default definePlugin({
 
     patches: [
         {
-            find: ",originIconUrl:",
+            find: "originLabel:e.name,originIconUrl",
             replacement: {
                 match: /let\{message:\i,snapshot:\i,index:\i\}=(\i)/,
                 replace: "return $self.ForwardFooter($1);$&"

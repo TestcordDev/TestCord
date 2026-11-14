@@ -18,7 +18,7 @@
 
 import { Logger } from "@utils/Logger";
 import { LazyComponent, LazyComponentWrapper } from "@utils/react";
-import { cache, CallbackFn, FilterFn, filters, find, fluxStores, lazyWebpackSearchHistory, moduleListeners, waitFor } from "@webpack";
+import { FilterFn, filters, lazyWebpackSearchHistory, waitFor } from "@webpack";
 import { ComponentType } from "react";
 
 const logger = new Logger("Webpack");
@@ -47,94 +47,8 @@ export function waitForComponent<T extends ComponentType<any> = ComponentType<an
     return lazyComponent;
 }
 
-const storeSubscriptions = new Map<string, Set<(v: any) => void>>();
+export function waitForStore(name: string, cb: (v: any) => void) {
+    if (IS_REPORTER) lazyWebpackSearchHistory.push(["waitForStore", [name], new Error().stack]);
 
-function dispatchStore(name: string, store: any) {
-    fluxStores[name] ??= store;
-    const cbs = storeSubscriptions.get(name);
-    if (!cbs) return;
-    storeSubscriptions.delete(name);
-    for (const cb of [...cbs]) {
-        try {
-            cb(store);
-        } catch (err) {
-            logger.error("Error in waitForStore callback:\n", err);
-        }
-    }
-}
-
-function matchStoreExport(exp: any) {
-    if (exp == null || (typeof exp !== "object" && typeof exp !== "function")) return;
-    let name1: unknown;
-    let name2: unknown;
-    try {
-        if (typeof exp.getName === "function") name1 = exp.getName();
-        name2 = exp.constructor?.displayName;
-    } catch {
-        return;
-    }
-    if (typeof name1 === "string" && name1) dispatchStore(name1, exp);
-    if (typeof name2 === "string" && name2 && name2 !== name1) dispatchStore(name2, exp);
-}
-
-const onStoreModuleLoaded: CallbackFn = exports => {
-    if (storeSubscriptions.size === 0) {
-        moduleListeners.delete(onStoreModuleLoaded);
-        return;
-    }
-    matchStoreExport(exports);
-    if (typeof exports !== "object" || exports == null) return;
-    for (const key in exports) {
-        if (storeSubscriptions.size === 0) break;
-        let nested: any;
-        try {
-            nested = exports[key];
-        } catch {
-            continue;
-        }
-        if (nested != null) matchStoreExport(nested);
-    }
-    if (storeSubscriptions.size === 0) {
-        moduleListeners.delete(onStoreModuleLoaded);
-    }
-};
-
-export function waitForStore(name: string | string[], cb: (v: any) => void) {
-    const names = Array.isArray(name) ? name : [name];
-    if (IS_REPORTER) lazyWebpackSearchHistory.push(["waitForStore", [names[0]], new Error().stack]);
-    if (IS_ANTI_CRASH_TEST) return;
-
-    if (cache != null) {
-        for (const n of names) {
-            const existing = fluxStores[n] ?? find(filters.byStoreName(n), { isIndirect: true });
-            if (existing) {
-                fluxStores[n] ??= existing;
-                cb(existing);
-                return;
-            }
-        }
-    }
-
-    const wrappedCb = names.length === 1
-        ? cb
-        : (v: any) => {
-            for (const n of names) {
-                const set = storeSubscriptions.get(n);
-                if (set) {
-                    set.delete(wrappedCb);
-                    if (set.size === 0) storeSubscriptions.delete(n);
-                }
-            }
-            cb(v);
-        };
-
-    for (const n of names) {
-        let set = storeSubscriptions.get(n);
-        if (!set) {
-            set = new Set();
-            storeSubscriptions.set(n, set);
-        }
-        set.add(wrappedCb);
-    }
-    moduleListeners.add(onStoreModuleLoaded);
+    waitFor(filters.byStoreName(name), cb, { isIndirect: true });
 }

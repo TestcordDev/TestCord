@@ -4,11 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { updateMessage } from "@api/MessageUpdater";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { escapeRegExp } from "@utils/text";
 import definePlugin, { OptionType } from "@utils/types";
+import { FluxDispatcher } from "@webpack/common";
 
 const CATEGORIES = {
     blockSlurs: {
@@ -178,23 +178,25 @@ export default definePlugin({
     },
 
     flux: {
-        MESSAGE_CREATE({ message }) {
-            if (!settings.plain.incoming || typeof message?.content !== "string") return;
+        MESSAGE_CREATE({ guildId, message }) {
+            if (!settings.plain.incoming) return;
 
             const cleaned = clean(message.content);
             if (cleaned === message.content) return;
 
-            updateMessage(message.channel_id, message.id, { content: cleaned + NOTE });
+            message.content = cleaned + NOTE;
+            FluxDispatcher.dispatch({ type: "MESSAGE_UPDATE", message, guildId });
         },
 
-        MESSAGE_UPDATE({ message }) {
-            if (!settings.plain.incoming || typeof message?.content !== "string") return;
+        MESSAGE_UPDATE({ guildId, message }) {
+            if (!settings.plain.incoming) return;
             if (message.content.includes(NOTE)) return;
 
             const cleaned = clean(message.content);
             if (cleaned === message.content) return;
 
-            updateMessage(message.channel_id, message.id, { content: cleaned + NOTE });
+            message.content = cleaned + NOTE;
+            FluxDispatcher.dispatch({ type: "MESSAGE_UPDATE", message, guildId });
         }
     }
 });

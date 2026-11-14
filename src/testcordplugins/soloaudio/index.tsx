@@ -8,10 +8,10 @@ import { addContextMenuPatch, NavContextMenuPatchCallback, removeContextMenuPatc
 import { definePluginSettings } from "@api/Settings";
 import { UserAreaButton, UserAreaRenderProps } from "@api/UserArea";
 import { debounce } from "@shared/debounce";
-import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal, RenderModalProps } from "@utils/modal";
+import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal,RenderModalProps } from "@utils/modal";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
-import { Button, ContextMenuApi, FluxDispatcher, Menu, React, RelationshipStore, Slider, TextInput, UserStore, VoiceActions, VoiceStateStore } from "@webpack/common";
+import { Button,ContextMenuApi, FluxDispatcher, Menu, React, RelationshipStore, Slider, UserStore, VoiceActions, VoiceStateStore } from "@webpack/common";
 
 const MediaEngineStore = findStoreLazy("MediaEngineStore");
 const { setLocalVolume } = findByPropsLazy("setLocalVolume");
@@ -26,15 +26,7 @@ interface SoloGroup {
 let soloedUserId: string | null = null;
 let soloedGroupId: string | null = null;
 let groups: SoloGroup[] = [];
-let groupsInitialized = false;
-const priorUserStates = new Map<string, { volume: number; muted: boolean; }>();
-const soloStateListeners = new Set<() => void>();
-
-function notifySoloState() {
-    for (const listener of soloStateListeners) {
-        try { listener(); } catch { }
-    }
-}
+const modifiedUsers = new Set<string>(); // Tracks users we've altered so we can safely restore them even if they leave
 
 const settings = definePluginSettings({
     unmuteOnDeselect: {
@@ -62,23 +54,16 @@ const settings = definePluginSettings({
     },
 });
 
-function readGroupsFromSettings(): boolean {
+function loadGroups() {
     try {
         const parsed = JSON.parse(settings.store.groupsJson);
-        if (Array.isArray(parsed)) {
+        if (Array.isArray(parsed) && parsed.length > 0) {
             groups = parsed;
-            return parsed.length > 0;
+            return;
         }
     } catch { }
-    return false;
-}
 
-function initGroups() {
-    if (groupsInitialized) return;
-    groupsInitialized = true;
-    if (readGroupsFromSettings()) return;
-
-    // Initialize with 3 default groups if empty or invalid on first load
+    // Initialize with 3 default groups if empty or invalid
     groups = [
         { id: `default-${Date.now()}-1`, name: "Group 1", userIds: [], volume: 100 },
         { id: `default-${Date.now()}-2`, name: "Group 2", userIds: [], volume: 100 },
@@ -122,22 +107,13 @@ function shouldKeepAudible(userId: string, keepIds: Set<string>): boolean {
     return false;
 }
 
-function applyVolumeOrMute(userId: string, isKept: boolean, targetKeptVolume?: number) {
-    if (!priorUserStates.has(userId)) {
-        const rawVol = Number(MediaEngineStore.getLocalVolume?.(userId));
-        priorUserStates.set(userId, {
-            volume: Number.isFinite(rawVol) ? rawVol : 100,
-            muted: Boolean(MediaEngineStore.isLocalMute(userId)),
-        });
-    }
-
+function applyVolumeOrMute(userId: string, isKept: boolean, targetKeptVolume: number = 100) {
+    modifiedUsers.add(userId);
     const bgVol = settings.store.backgroundVolume;
 
     if (isKept) {
         if (MediaEngineStore.isLocalMute(userId)) VoiceActions.toggleLocalMute(userId);
-        const baselineVol = priorUserStates.get(userId)?.volume;
-        const resolvedVol = targetKeptVolume ?? ((typeof baselineVol === "number" && baselineVol > 0) ? baselineVol : 100);
-        setLocalVolume(userId, resolvedVol);
+        setLocalVolume(userId, targetKeptVolume);
     } else {
         if (bgVol === 0) {
             if (!MediaEngineStore.isLocalMute(userId)) VoiceActions.toggleLocalMute(userId);
@@ -149,31 +125,29 @@ function applyVolumeOrMute(userId: string, isKept: boolean, targetKeptVolume?: n
 }
 
 function restoreAll() {
-    // Restore everyone we touched to their exact pre-solo volume & mute state
-    for (const [userId, prev] of priorUserStates) {
-        const currentlyMuted = Boolean(MediaEngineStore.isLocalMute(userId));
-        if (currentlyMuted !== prev.muted) {
-            VoiceActions.toggleLocalMute(userId);
-        }
-        setLocalVolume(userId, prev.volume);
+    // Restore everyone we touched, even if they disconnected
+    for (const userId of modifiedUsers) {
+        if (MediaEngineStore.isLocalMute(userId)) VoiceActions.toggleLocalMute(userId);
+        setLocalVolume(userId, 100);
     }
-    priorUserStates.clear();
+    modifiedUsers.clear();
 }
 
 function reapplyCurrentSolo() {
     if (soloedUserId) {
         const keep = new Set<string>([soloedUserId]);
         for (const uid of getVoiceChannelPeers()) {
-            applyVolumeOrMute(uid, shouldKeepAudible(uid, keep));
+            applyVolumeOrMute(uid, shouldKeepAudible(uid, keep), 100);
         }
     } else if (soloedGroupId) {
+        loadGroups();
         const group = groups.find(g => g.id === soloedGroupId);
         if (!group) return;
         const keep = new Set<string>(group.userIds);
         const vol = group.volume ?? 100;
 
         for (const uid of getVoiceChannelPeers()) {
-            const keptVol = keep.has(uid) ? vol : undefined; // If kept due to 'friendsOnly' but not in group, preserve baseline volume
+            const keptVol = keep.has(uid) ? vol : 100; // If kept due to 'friendsOnly' but not in group, use 100%
             applyVolumeOrMute(uid, shouldKeepAudible(uid, keep), keptVol);
         }
     }
@@ -191,45 +165,40 @@ function handleVoiceStateUpdates() {
 }
 
 function applySoloUser(targetUserId: string) {
-    initGroups();
+    loadGroups();
     if (soloedUserId === targetUserId && soloedGroupId === null && settings.store.unmuteOnDeselect) {
         soloedUserId = null;
         restoreAll();
-        notifySoloState();
         return;
     }
     soloedUserId = targetUserId;
     soloedGroupId = null;
     reapplyCurrentSolo();
-    notifySoloState();
 }
 
 function applySoloGroup(groupId: string) {
-    initGroups();
+    loadGroups();
     const group = groups.find(g => g.id === groupId);
     if (!group) return;
     if (soloedGroupId === groupId && settings.store.unmuteOnDeselect) {
         soloedGroupId = null;
         soloedUserId = null;
         restoreAll();
-        notifySoloState();
         return;
     }
     soloedGroupId = groupId;
     soloedUserId = null;
     reapplyCurrentSolo();
-    notifySoloState();
 }
 
 function clearSolo() {
     soloedUserId = null;
     soloedGroupId = null;
     restoreAll();
-    notifySoloState();
 }
 
 function createGroup(name: string, initialUserId?: string): SoloGroup {
-    initGroups();
+    loadGroups();
     const group: SoloGroup = { id: `${Date.now()}`, name, userIds: initialUserId ? [initialUserId] : [], volume: 100 };
     groups.push(group);
     saveGroups();
@@ -237,18 +206,14 @@ function createGroup(name: string, initialUserId?: string): SoloGroup {
 }
 
 function deleteGroup(groupId: string) {
-    initGroups();
+    loadGroups();
     groups = groups.filter(g => g.id !== groupId);
     saveGroups();
-    if (soloedGroupId === groupId) {
-        soloedGroupId = null;
-        restoreAll();
-        notifySoloState();
-    }
+    if (soloedGroupId === groupId) { soloedGroupId = null; restoreAll(); }
 }
 
 function addUserToGroup(groupId: string, userId: string) {
-    initGroups();
+    loadGroups();
     const group = groups.find(g => g.id === groupId);
     if (!group || group.userIds.includes(userId)) return;
     group.userIds.push(userId);
@@ -257,7 +222,7 @@ function addUserToGroup(groupId: string, userId: string) {
 }
 
 function removeUserFromGroup(groupId: string, userId: string) {
-    initGroups();
+    loadGroups();
     const group = groups.find(g => g.id === groupId);
     if (!group) return;
     group.userIds = group.userIds.filter(id => id !== userId);
@@ -329,64 +294,22 @@ function Toggle({ label, desc, value, onChange }: { label: React.ReactNode; desc
     );
 }
 
-function GroupNameModal({ modalProps, onSubmit }: { modalProps: RenderModalProps; onSubmit: (name: string) => void; }) {
-    const [name, setName] = React.useState("");
-    const handleSave = () => {
-        const trimmed = name.trim();
-        if (!trimmed) return;
-        onSubmit(trimmed);
-        modalProps.onClose();
-    };
-
-    return (
-        <ModalRoot {...modalProps} size={ModalSize.SMALL}>
-            <ModalHeader separator={false} style={{ padding: "20px 20px 0 20px" }}>
-                <span style={{ fontSize: "18px", fontWeight: 700, color: C.header }}>New Solo Group</span>
-            </ModalHeader>
-            <ModalContent style={{ padding: "16px 20px" }}>
-                <TextInput
-                    value={name}
-                    onChange={setName}
-                    placeholder="Enter group name..."
-                    autoFocus
-                    onKeyDown={(e: React.KeyboardEvent) => {
-                        if (e.key === "Enter") handleSave();
-                    }}
-                />
-            </ModalContent>
-            <ModalFooter style={{ padding: "12px 20px", gap: "8px" }}>
-                <Button color={Button.Colors.BRAND} disabled={!name.trim()} onClick={handleSave}>Save</Button>
-                <Button color={Button.Colors.PRIMARY} onClick={() => modalProps.onClose()}>Cancel</Button>
-            </ModalFooter>
-        </ModalRoot>
-    );
-}
-
-function openGroupNameModal(onSubmit: (name: string) => void) {
-    openModal(modalProps => <GroupNameModal modalProps={modalProps} onSubmit={onSubmit} />);
-}
-
 function SoloAudioModal({ modalProps }: { modalProps: RenderModalProps; }) {
     const [, forceUpdate] = React.useReducer(x => x + 1, 0);
     const [tab, setTab] = React.useState<"solo" | "groups" | "settings">("solo");
 
-    // Real-time updates when users join/leave voice calls, plus non-render group init
+    // Real-time updates when users join/leave voice calls
     React.useEffect(() => {
-        if (!groupsInitialized) {
-            initGroups();
-            forceUpdate();
-        }
         const triggerUpdate = () => forceUpdate();
         FluxDispatcher.subscribe("VOICE_STATE_UPDATES", triggerUpdate);
         FluxDispatcher.subscribe("VOICE_CHANNEL_SELECT", triggerUpdate);
-        soloStateListeners.add(triggerUpdate);
         return () => {
             FluxDispatcher.unsubscribe("VOICE_STATE_UPDATES", triggerUpdate);
             FluxDispatcher.unsubscribe("VOICE_CHANNEL_SELECT", triggerUpdate);
-            soloStateListeners.delete(triggerUpdate);
         };
     }, []);
 
+    loadGroups();
     const s = settings.store;
     const peers = getVoiceChannelPeers();
 
@@ -491,10 +414,8 @@ function SoloAudioModal({ modalProps }: { modalProps: RenderModalProps; }) {
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
                             <SectionLabel style={{ margin: 0 }}>Your Squads</SectionLabel>
                             <Button size={Button.Sizes.MIN} color={Button.Colors.BRAND} onClick={() => {
-                                openGroupNameModal(name => {
-                                    createGroup(name);
-                                    forceUpdate();
-                                });
+                                const name = prompt("Enter new group name:");
+                                if (name?.trim()) { createGroup(name.trim()); forceUpdate(); }
                             }}>+ New Group</Button>
                         </div>
 
@@ -594,21 +515,16 @@ function QuickSoloAudioMenu({ onClose }: { onClose(): void; }) {
 
     // Live updates for context menu too
     React.useEffect(() => {
-        if (!groupsInitialized) {
-            initGroups();
-            rerender();
-        }
         const triggerUpdate = () => rerender();
         FluxDispatcher.subscribe("VOICE_STATE_UPDATES", triggerUpdate);
         FluxDispatcher.subscribe("VOICE_CHANNEL_SELECT", triggerUpdate);
-        soloStateListeners.add(triggerUpdate);
         return () => {
             FluxDispatcher.unsubscribe("VOICE_STATE_UPDATES", triggerUpdate);
             FluxDispatcher.unsubscribe("VOICE_CHANNEL_SELECT", triggerUpdate);
-            soloStateListeners.delete(triggerUpdate);
         };
     }, []);
 
+    loadGroups();
     const peers = getVoiceChannelPeers();
 
     return (
@@ -646,8 +562,6 @@ function QuickSoloAudioMenu({ onClose }: { onClose(): void; }) {
 }
 
 function SoloAudioIcon({ className, style, active }: { className?: string; style?: React.CSSProperties; active?: boolean }) {
-    const rawId = React.useId();
-    const maskId = `soloaudioLine-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
     const lineLength = 30;
     const lineStyle: React.CSSProperties = {
         strokeDasharray: lineLength,
@@ -657,7 +571,7 @@ function SoloAudioIcon({ className, style, active }: { className?: string; style
 
     return (
         <svg className={className} style={style} width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-            <mask id={maskId}>
+            <mask id="soloaudioLine">
                 <rect width="100%" height="100%" fill="#ffffff" />
                 <line
                     className="blackLine"
@@ -672,7 +586,7 @@ function SoloAudioIcon({ className, style, active }: { className?: string; style
                 />
             </mask>
 
-            <g mask={`url(#${maskId})`}>
+            <g mask="url(#soloaudioLine)">
                 <path fill={!active ? "var(--status-danger)" : "currentColor"} d="M15.16 16.51c-.57.28-1.16-.2-1.16-.83v-.14c0-.43.28-.8.63-1.02a3 3 0 0 0 0-5.04c-.35-.23-.63-.6-.63-1.02v-.14c0-.63.59-1.1 1.16-.83a5 5 0 0 1 0 9.02Z" />
                 <path fill={!active ? "var(--status-danger)" : "currentColor"} d="M12 3a1 1 0 0 0-1-1h-.06a1 1 0 0 0-.74.32L5.92 7H3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h2.92l4.28 4.68a1 1 0 0 0 .74.32H11a1 1 0 0 0 1-1V3ZM15.1 20.75c-.58.14-1.1-.33-1.1-.92v-.03c0-.5.37-.92.85-1.05a7 7 0 0 0 0-13.5A1.11 1.11 0 0 1 14 4.2v-.03c0-.6.52-1.06 1.1-.92a9 9 0 0 1 0 17.5Z" />
             </g>
@@ -692,14 +606,6 @@ function SoloAudioIcon({ className, style, active }: { className?: string; style
 }
 
 function SoloAudioButtonFinal(props: UserAreaRenderProps) {
-    const [, forceUpdate] = React.useReducer(x => x + 1, 0);
-    React.useEffect(() => {
-        soloStateListeners.add(forceUpdate);
-        return () => {
-            soloStateListeners.delete(forceUpdate);
-        };
-    }, []);
-
     const isActive = soloedUserId !== null || soloedGroupId !== null;
     return (
         <UserAreaButton
@@ -721,7 +627,7 @@ const userContextMenuPatch: NavContextMenuPatchCallback = (children, { user }) =
     if (user.id === me) return;
     if (!isInSameVoiceChannel(user.id)) return;
 
-    initGroups();
+    loadGroups();
 
     const isSoloed = soloedUserId === user.id && soloedGroupId === null;
     const notInGroups = groups.filter(g => !g.userIds.includes(user.id));
@@ -755,7 +661,8 @@ const userContextMenuPatch: NavContextMenuPatchCallback = (children, { user }) =
                 id="vc-solo-group-create"
                 label="＋ New Group with this User"
                 action={() => {
-                    openGroupNameModal(name => createGroup(name, user.id));
+                    const name = prompt("Group name:");
+                    if (name?.trim()) createGroup(name.trim(), user.id);
                 }}
             />
         </Menu.MenuItem>
@@ -777,7 +684,7 @@ export default definePlugin({
     },
 
     start() {
-        initGroups();
+        loadGroups();
         addContextMenuPatch("user-context", userContextMenuPatch);
         FluxDispatcher.subscribe("VOICE_STATE_UPDATES", handleVoiceStateUpdates);
     },
@@ -788,6 +695,5 @@ export default definePlugin({
         soloedUserId = null;
         soloedGroupId = null;
         restoreAll();
-        notifySoloState();
     },
 });

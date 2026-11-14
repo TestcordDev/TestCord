@@ -13,30 +13,25 @@ import { Button, Forms, React, showToast, Toasts } from "@webpack/common";
 
 const STYLE_ID = "live-wallpaper-style";
 const CONTAINER_ID = "live-wallpaper-container";
-const URL_DEBOUNCE_MS = 400;
 let active = false;
 let wallpaperGeneration = 0;
-let currentBlobUrl: string | null = null;
-
-function revokeCurrentBlobUrl() {
-    if (currentBlobUrl) {
-        URL.revokeObjectURL(currentBlobUrl);
-        currentBlobUrl = null;
-    }
-}
 
 // ── File picker ────────────────────────────────────────────────────────────────
 
-function pickFile(): Promise<File | null> {
+function pickFile(): Promise<string | null> {
     return new Promise(resolve => {
         const input = document.createElement("input");
         input.type = "file";
         input.accept = "image/*,video/mp4,video/webm,.gif";
         input.style.display = "none";
         input.onchange = () => {
-            const file = input.files?.[0] ?? null;
+            const file = input.files?.[0];
+            if (!file) { resolve(null); return; }
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result as string);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(file);
             input.remove();
-            resolve(file);
         };
         input.oncancel = () => { resolve(null); input.remove(); };
         document.body.appendChild(input);
@@ -47,83 +42,29 @@ function pickFile(): Promise<File | null> {
 const LOCAL_DATA_KEY = "live-wallpaper-local-data";
 const REMOTE_URL_KEY = "live-wallpaper-remote-url";
 
-interface WallpaperSource {
-    url: string;
-    isVideo: boolean;
-}
-
-async function resolveWallpaperSource(): Promise<WallpaperSource> {
-    const remote = await DataStore.get<string>(REMOTE_URL_KEY);
-    if (remote) {
-        revokeCurrentBlobUrl();
-        return {
-            url: remote,
-            isVideo: /\.(mp4|webm|mov)(\?|$)/i.test(remote) || remote.startsWith("data:video/")
-        };
-    }
-
-    const local = await DataStore.get<Blob | string>(LOCAL_DATA_KEY);
-    if (local instanceof Blob) {
-        revokeCurrentBlobUrl();
-        currentBlobUrl = URL.createObjectURL(local);
-        return {
-            url: currentBlobUrl,
-            isVideo: local.type.startsWith("video/")
-        };
-    }
-
-    if (typeof local === "string" && local.length > 0) {
-        revokeCurrentBlobUrl();
-        return {
-            url: local,
-            isVideo: local.startsWith("data:video/") || /\.(mp4|webm|mov)(\?|$)/i.test(local)
-        };
-    }
-
-    revokeCurrentBlobUrl();
-    return { url: "", isVideo: false };
-}
-
-async function inspectStoredWallpaper(): Promise<{ isLocal: boolean; remoteUrl: string; sizeKB: number; }> {
-    const remote = await DataStore.get<string>(REMOTE_URL_KEY);
-    if (remote) return { isLocal: false, remoteUrl: remote, sizeKB: 0 };
-
-    const local = await DataStore.get<Blob | string>(LOCAL_DATA_KEY);
-    if (local instanceof Blob) {
-        return { isLocal: true, remoteUrl: "", sizeKB: Math.round(local.size / 1024) };
-    }
-    if (typeof local === "string" && local.length > 0) {
-        return { isLocal: true, remoteUrl: "", sizeKB: Math.round(local.length / 1024) };
-    }
-    return { isLocal: false, remoteUrl: "", sizeKB: 0 };
+async function getWallpaperUrl(): Promise<string> {
+    const remote = await DataStore.get(REMOTE_URL_KEY) as string | null;
+    if (remote) return remote;
+    const local = await DataStore.get(LOCAL_DATA_KEY) as string | null;
+    return local || "";
 }
 
 function SettingsComponent() {
-    const [isLocalFile, setIsLocalFile] = React.useState(false);
-    const [localSizeKB, setLocalSizeKB] = React.useState(0);
-    const [remoteUrl, setRemoteUrl] = React.useState("");
+    const [currentUrl, setCurrentUrl] = React.useState("");
     const [inputValue, setInputValue] = React.useState("");
     const mounted = React.useRef(true);
-    const debounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
     React.useEffect(() => {
-        inspectStoredWallpaper().then(info => {
+        getWallpaperUrl().then(url => {
             if (!mounted.current) return;
-            setIsLocalFile(info.isLocal);
-            setLocalSizeKB(info.sizeKB);
-            setRemoteUrl(info.remoteUrl);
-            if (!info.isLocal) setInputValue(info.remoteUrl);
+            setCurrentUrl(url);
+            if (!url.startsWith("data:")) setInputValue(url);
         });
-        return () => {
-            mounted.current = false;
-            if (debounceTimerRef.current) {
-                clearTimeout(debounceTimerRef.current);
-                debounceTimerRef.current = null;
-            }
-        };
+        return () => { mounted.current = false; };
     }, []);
 
-    const hasFile = isLocalFile || remoteUrl.length > 0;
+    const isDataUrl = currentUrl.startsWith("data:");
+    const hasFile = currentUrl.length > 0;
 
     return (
         <div className="live-wallpaper-settings">
@@ -135,21 +76,17 @@ function SettingsComponent() {
                     <Button
                         size={Button.Sizes.SMALL}
                         onClick={async () => {
-                            const file = await pickFile();
-                            if (!mounted.current || !file) return;
-                            if (debounceTimerRef.current) {
-                                clearTimeout(debounceTimerRef.current);
-                                debounceTimerRef.current = null;
-                            }
-                            await DataStore.set(REMOTE_URL_KEY, "");
-                            await DataStore.set(LOCAL_DATA_KEY, file);
+                            const dataUrl = await pickFile();
                             if (!mounted.current) return;
-                            setIsLocalFile(true);
-                            setLocalSizeKB(Math.round(file.size / 1024));
-                            setRemoteUrl("");
-                            setInputValue("");
-                            void applyWallpaper();
-                            showToast("Local wallpaper applied!", Toasts.Type.SUCCESS);
+                            if (dataUrl) {
+                                await DataStore.set(REMOTE_URL_KEY, "");
+                                await DataStore.set(LOCAL_DATA_KEY, dataUrl);
+                                if (!mounted.current) return;
+                                setCurrentUrl(dataUrl);
+                                setInputValue("");
+                                applyWallpaper();
+                                showToast("Local wallpaper applied!", Toasts.Type.SUCCESS);
+                            }
                         }}
                     >
                         📁 Choose a local file
@@ -160,18 +97,12 @@ function SettingsComponent() {
                             size={Button.Sizes.SMALL}
                             color={Button.Colors.RED}
                             onClick={async () => {
-                                if (debounceTimerRef.current) {
-                                    clearTimeout(debounceTimerRef.current);
-                                    debounceTimerRef.current = null;
-                                }
                                 await DataStore.set(REMOTE_URL_KEY, "");
                                 await DataStore.set(LOCAL_DATA_KEY, "");
                                 if (!mounted.current) return;
-                                setIsLocalFile(false);
-                                setLocalSizeKB(0);
-                                setRemoteUrl("");
+                                setCurrentUrl("");
                                 setInputValue("");
-                                void applyWallpaper();
+                                applyWallpaper();
                                 showToast("Wallpaper removed", Toasts.Type.SUCCESS);
                             }}
                         >
@@ -186,8 +117,8 @@ function SettingsComponent() {
                     <input
                         type="text"
                         placeholder="https://example.com/video.mp4"
-                        value={isLocalFile ? "✅ [Local file loaded]" : inputValue}
-                        disabled={isLocalFile}
+                        value={isDataUrl ? "✅ [Local file loaded]" : inputValue}
+                        disabled={isDataUrl}
                         style={{
                             width: "100%",
                             padding: "8px",
@@ -195,23 +126,17 @@ function SettingsComponent() {
                             background: "var(--input-background)",
                             color: "var(--text-normal)",
                             border: "1px solid var(--input-border)",
-                            cursor: isLocalFile ? "not-allowed" : "text",
-                            opacity: isLocalFile ? 0.6 : 1
+                            cursor: isDataUrl ? "not-allowed" : "text",
+                            opacity: isDataUrl ? 0.6 : 1
                         }}
-                        onChange={e => {
-                            const raw = e.target.value;
-                            const val = raw.trim();
-                            setInputValue(raw);
-                            if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-                            debounceTimerRef.current = setTimeout(async () => {
-                                debounceTimerRef.current = null;
-                                await DataStore.set(LOCAL_DATA_KEY, "");
-                                await DataStore.set(REMOTE_URL_KEY, val);
-                                if (!mounted.current) return;
-                                setIsLocalFile(false);
-                                setRemoteUrl(val);
-                                void applyWallpaper();
-                            }, URL_DEBOUNCE_MS);
+                        onChange={async e => {
+                            const val = e.target.value.trim();
+                            setInputValue(val);
+                            await DataStore.set(LOCAL_DATA_KEY, "");
+                            await DataStore.set(REMOTE_URL_KEY, val);
+                            if (!mounted.current) return;
+                            setCurrentUrl(val);
+                            applyWallpaper();
                         }}
                     />
                 </div>
@@ -219,9 +144,9 @@ function SettingsComponent() {
 
             {hasFile && (
                 <div style={{ marginTop: "10px", fontSize: "12px", color: "var(--text-muted)", fontStyle: "italic" }}>
-                    {isLocalFile
-                        ? `✅ Local file: ${localSizeKB} KB`
-                        : `✅ URL: ${remoteUrl.slice(0, 50)}${remoteUrl.length > 50 ? "..." : ""}`
+                    {isDataUrl
+                        ? `✅ Local file: ${Math.round(currentUrl.length / 1024)} KB`
+                        : `✅ URL: ${currentUrl.slice(0, 50)}${currentUrl.length > 50 ? "..." : ""}`
                     }
                 </div>
             )}
@@ -247,7 +172,7 @@ const settings = definePluginSettings({
         default: 0.15,
         stickToMarkers: false,
         restartNeeded: false,
-        onChange() { updateWallpaperStyleInPlace(); },
+        onChange() { applyWallpaper(); },
     },
     blur: {
         type: OptionType.SLIDER,
@@ -256,7 +181,7 @@ const settings = definePluginSettings({
         default: 0,
         stickToMarkers: false,
         restartNeeded: false,
-        onChange() { updateWallpaperStyleInPlace(); },
+        onChange() { applyWallpaper(); },
     },
     brightness: {
         type: OptionType.SLIDER,
@@ -265,14 +190,14 @@ const settings = definePluginSettings({
         default: 1.0,
         stickToMarkers: false,
         restartNeeded: false,
-        onChange() { updateWallpaperStyleInPlace(); },
+        onChange() { applyWallpaper(); },
     },
     muted: {
         type: OptionType.BOOLEAN,
         description: "Muted (no sound by default)",
         default: true,
         restartNeeded: false,
-        onChange() { updateWallpaperAudioInPlace(); },
+        onChange() { applyWallpaper(); },
     },
     volume: {
         type: OptionType.SLIDER,
@@ -281,23 +206,40 @@ const settings = definePluginSettings({
         default: 1.0,
         stickToMarkers: false,
         restartNeeded: false,
-        onChange() { updateWallpaperAudioInPlace(); },
+        onChange() { applyWallpaper(); },
     },
 });
 
 // ── Wallpaper injection ────────────────────────────────────────────────────────
 
-function buildStyleCss(): string {
+function removeWallpaperElements() {
+    document.getElementById(STYLE_ID)?.remove();
+    document.getElementById(CONTAINER_ID)?.remove();
+}
+
+async function applyWallpaper() {
+    const generation = ++wallpaperGeneration;
+    removeWallpaperElements();
+
+    const url = await getWallpaperUrl();
+    if (!active || generation !== wallpaperGeneration) return;
+    if (!url) return;
+
     const opacity = settings.store.opacity ?? 0.15;
     const blur = settings.store.blur ?? 0;
     const brightness = settings.store.brightness ?? 1.0;
+    const muted = settings.store.muted ?? true;
+    const volume = settings.store.volume ?? 1.0;
+    const isVideo = /\.(mp4|webm|mov)(\?|$)/i.test(url) || url.startsWith("data:video/");
 
     const filters: string[] = [];
     if (blur > 0) filters.push(`blur(${blur}px)`);
     if (brightness !== 1.0) filters.push(`brightness(${brightness})`);
     const filterCSS = filters.length > 0 ? `filter: ${filters.join(" ")};` : "";
 
-    return `
+    const style = document.createElement("style");
+    style.id = STYLE_ID;
+    style.textContent = `
 /* ── LiveWallpaper: full screen overlay OVER Discord ── */
 #${CONTAINER_ID} {
     position: fixed;
@@ -314,62 +256,6 @@ function buildStyleCss(): string {
     object-fit: cover;
 }
 `.trim();
-}
-
-function updateWallpaperStyleInPlace() {
-    if (!active) return;
-    const style = document.getElementById(STYLE_ID);
-    if (style) {
-        style.textContent = buildStyleCss();
-    } else {
-        void applyWallpaper();
-    }
-}
-
-function updateWallpaperAudioInPlace() {
-    if (!active) return;
-    const container = document.getElementById(CONTAINER_ID);
-    if (!container) return;
-    const video = container.querySelector<HTMLVideoElement>("video");
-    if (video) {
-        video.muted = settings.store.muted ?? true;
-        video.volume = settings.store.volume ?? 1.0;
-    }
-}
-
-function onVisibilityChange() {
-    const video = document.querySelector<HTMLVideoElement>(`#${CONTAINER_ID} video`);
-    if (!video) return;
-    if (document.hidden) {
-        video.pause();
-    } else if (active) {
-        void video.play().catch(() => {});
-    }
-}
-
-function removeWallpaperElements() {
-    document.getElementById(STYLE_ID)?.remove();
-    document.getElementById(CONTAINER_ID)?.remove();
-    revokeCurrentBlobUrl();
-}
-
-async function applyWallpaper() {
-    const generation = ++wallpaperGeneration;
-    removeWallpaperElements();
-
-    const { url, isVideo } = await resolveWallpaperSource();
-    if (!active || generation !== wallpaperGeneration) {
-        revokeCurrentBlobUrl();
-        return;
-    }
-    if (!url) return;
-
-    const muted = settings.store.muted ?? true;
-    const volume = settings.store.volume ?? 1.0;
-
-    const style = document.createElement("style");
-    style.id = STYLE_ID;
-    style.textContent = buildStyleCss();
     document.head.appendChild(style);
 
     // Create the container with the image/video
@@ -379,13 +265,12 @@ async function applyWallpaper() {
     if (isVideo) {
         const video = document.createElement("video");
         video.src = url;
-        video.autoplay = !document.hidden;
+        video.autoplay = true;
         video.loop = true;
         video.muted = muted;
         video.volume = volume;
         video.playsInline = true;
         container.appendChild(video);
-        if (document.hidden) video.pause();
     } else {
         const img = document.createElement("img");
         img.src = url;
@@ -413,18 +298,16 @@ export default definePlugin({
     start() {
         active = true;
         wallpaperGeneration++;
-        document.addEventListener("visibilitychange", onVisibilityChange);
         // Small delay to let the DOM be ready
         this._startTimer = setTimeout(() => {
             this._startTimer = null;
-            void applyWallpaper();
+            applyWallpaper();
         }, 300);
     },
 
     stop() {
         active = false;
         wallpaperGeneration++;
-        document.removeEventListener("visibilitychange", onVisibilityChange);
         if (this._startTimer) {
             clearTimeout(this._startTimer);
             this._startTimer = null;

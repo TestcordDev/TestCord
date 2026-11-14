@@ -6,20 +6,18 @@
 
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
-import { Devs, TestcordDevs } from "@utils/constants";
+import { Devs,TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { Constants, MediaEngineStore, Menu, RestAPI, SelectedChannelStore } from "@webpack/common";
+import { Constants, Menu, RestAPI, SelectedChannelStore } from "@webpack/common";
 
 const settings = definePluginSettings({
     soundGuildId: {
         description: "Guild ID of sound source",
-        type: OptionType.STRING,
-        default: ""
+        type: OptionType.STRING
     },
     soundId: {
         description: "ID of sound",
-        type: OptionType.STRING,
-        default: ""
+        type: OptionType.STRING
     }
 });
 
@@ -59,31 +57,28 @@ export default definePlugin({
         {
             find: "this.selectVoiceChannel",
             replacement: {
-                match: /(selectVoiceChannel\()(\i)([^)]{0,50})\)(\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\}){1,500}?\}),/,
-                replace: "$1$2$3){$self.handleChannelChange($2,()=>$4)},"
+                // kill me for this patch. this can't be right ??
+                match: /(selectVoiceChannel\()(\i)\)(\{.*}),/,
+                replace: "$1$2){$self.handleChannelChange($2,()=>$3)},"
             }
         }
     ],
 
-    handleChannelChange(id: string | null, callback: () => void) {
+    handleChannelChange(id: string, callback: (id: string) => void) {
         const voiceID = SelectedChannelStore.getVoiceChannelId();
-        const soundboardID = settings.store.soundId?.trim();
-        const guildID = settings.store.soundGuildId?.trim();
-
-        if (voiceID && voiceID !== id && soundboardID && !MediaEngineStore.isDeaf()) {
-            const body: { sound_id: string; source_guild_id?: string; } = {
-                sound_id: soundboardID,
-            };
-            if (guildID) {
-                body.source_guild_id = guildID;
-            }
+        if (voiceID && (SelectedChannelStore.getVoiceChannelId() !== id)) {
+            const guildID = settings.store.soundGuildId;
+            const soundboardID = settings.store.soundId;
 
             RestAPI.post({
                 url: Constants.Endpoints.SEND_SOUNDBOARD_SOUND(voiceID),
-                body,
-            }).catch(() => {}).finally(() => { callback(); });
+                body: {
+                    sound_id: soundboardID,
+                    source_guild_id: guildID,
+                },
+            }).finally(() => { callback(id); });
         } else {
-            callback();
+            callback(id);
         }
     }
 });

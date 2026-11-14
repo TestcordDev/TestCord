@@ -9,7 +9,7 @@ import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/Co
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import type { Channel, User } from "@vencord/discord-types";
-import { Menu, SelectedChannelStore } from "@webpack/common";
+import { Menu } from "@webpack/common";
 
 const KnifeIcon = () => (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
@@ -84,7 +84,7 @@ const actions = [
     { id: "contextlarp-ext", label: "Exterminate User", icon: DangerIcon, result: (m: string) => `Exterminated ${m}` },
 ] as const;
 
-const makeItems = (channel: Channel | undefined, user: User) =>
+const makeItems = (channel: Channel, user: User) =>
     actions.map(a => (
         <Menu.MenuItem
             id={a.id}
@@ -93,19 +93,12 @@ const makeItems = (channel: Channel | undefined, user: User) =>
             color="danger"
             icon={a.icon}
             leadingAccessory={{ type: "icon", icon: a.icon }}
-            action={() => {
-                const channelId = channel?.id ?? SelectedChannelStore.getChannelId();
-                if (channelId) {
-                    sendBotMessage(channelId, { content: a.result(`<@${user.id}>`) });
-                }
-            }}
+            action={() => sendBotMessage(channel.id, { content: a.result(`<@${user.id}>`) })}
         />
     ));
 
 const MessageContextMenuPatch: NavContextMenuPatchCallback = (children, { channel, message }) => {
     if (!message?.author) return;
-    const channelId = channel?.id ?? message.channel_id ?? SelectedChannelStore.getChannelId();
-    if (!channelId) return;
 
     const items = makeItems(channel, message.author);
 
@@ -125,7 +118,6 @@ const MessageContextMenuPatch: NavContextMenuPatchCallback = (children, { channe
 
 const UserContextMenuPatch: NavContextMenuPatchCallback = (children, { channel, user }) => {
     if (!user) return;
-    if (!(channel?.id ?? SelectedChannelStore.getChannelId())) return;
 
     children.push(...makeItems(channel, user));
 };
@@ -135,7 +127,6 @@ export default definePlugin({
     name: "ContextLarp",
     description: "Adds violent context menu roleplay actions for messages and users that fake a Clyde report on click.",
     authors: [TestcordDevs.x2b],
-    dependencies: ["ContextMenuAPI"],
     contextMenus: {
         "message": MessageContextMenuPatch,
         "user-context": UserContextMenuPatch

@@ -6,11 +6,17 @@
 
 import { LogIcon } from "@components/Icons";
 import { findByCodeLazy, findByPropsLazy, findComponentByCodeLazy, findLazy, findStoreLazy } from "@webpack";
-import { GuildStore, useEffect, useRef, UserStore, useStateFromStores } from "@webpack/common";
+import { GuildStore, UserStore, useStateFromStores } from "@webpack/common";
+import React from "react";
 
 const PageWrapper = findComponentByCodeLazy("forumOrHome]:null");
 const mainClasses = findByPropsLazy("chat", "threadSidebarOpen");
 const headerClasses = findByPropsLazy("header", "innerHeader", "tabBar");
+
+const { selectFilterPopout } = findByPropsLazy("selectFilterPopout");
+const { elevationBorderHigh } = findByPropsLazy("elevationBorderHigh");
+
+const { SearchableQuickSelect } = findByPropsLazy("SearchableQuickSelect");
 
 const AuditLogModule = findByPropsLazy("vcAuditLogComponent");
 const getAuditLog = (): any => AuditLogModule?.vcAuditLogComponent;
@@ -21,73 +27,55 @@ const StreamerModeStore = findStoreLazy("StreamerModeStore");
 
 const logsParser = findByCodeLazy("AUTO_MODERATION_ADD_KEYWORDS:case");
 
-const HeaderBarComponents = findLazy(m => ["Icon", "Title", "Divider", "Caret"].every(i => Object.prototype.hasOwnProperty.call(m, i)));
+const { Title, Icon } = findLazy(m => ["Icon", "Title", "Divider", "Caret"].every(i => Object.prototype.hasOwnProperty.call(m, i)));
 
 export default function AuditLogPage({ guildId }: { guildId: string; }) {
-    const guild = useStateFromStores([GuildStore], () => GuildStore.getGuild(guildId), [guildId]);
+    const guild = useStateFromStores([GuildStore], () => GuildStore.getGuild(guildId));
 
-    const theme = useStateFromStores([ThemeStore], () => ThemeStore?.theme);
-    const streamerMode = useStateFromStores([StreamerModeStore], () => Boolean(StreamerModeStore?.enabled));
-
-    const actionFilter = useStateFromStores([GuildSettingsAuditLogStore], () => GuildSettingsAuditLogStore?.actionFilter);
-    const groupedFetchCount = useStateFromStores([GuildSettingsAuditLogStore], () => GuildSettingsAuditLogStore?.groupedFetchCount ?? 0);
-    const hasError = useStateFromStores([GuildSettingsAuditLogStore], () => Boolean(GuildSettingsAuditLogStore?.hasError));
-    const hasOlderLogs = useStateFromStores([GuildSettingsAuditLogStore], () => Boolean(GuildSettingsAuditLogStore?.hasOlderLogs));
-    const isInitialLoading = useStateFromStores([GuildSettingsAuditLogStore], () => Boolean(GuildSettingsAuditLogStore?.isInitialLoading));
-    const isLoading = useStateFromStores([GuildSettingsAuditLogStore], () => Boolean(GuildSettingsAuditLogStore?.isLoading));
-    const isLoadingNextPage = useStateFromStores([GuildSettingsAuditLogStore], () => Boolean(GuildSettingsAuditLogStore?.isLoadingNextPage));
-    const logs = useStateFromStores([GuildSettingsAuditLogStore], () => GuildSettingsAuditLogStore?.logs);
-    const userIdFilter = useStateFromStores([GuildSettingsAuditLogStore], () => GuildSettingsAuditLogStore?.userIdFilter);
-
-    const prevModeratorsRef = useRef<any[]>([]);
-    useEffect(() => {
-        prevModeratorsRef.current = [];
-    }, [guildId]);
-
-    const moderators = useStateFromStores([GuildSettingsAuditLogStore, UserStore], () => {
-        const next = (GuildSettingsAuditLogStore?.userIds ?? [])
-            .map((e: string) => UserStore.getUser(e))
-            .filter(Boolean);
-        const prev = prevModeratorsRef.current;
-        if (prev.length === next.length && prev.every((u, idx) => u === next[idx])) {
-            return prev;
-        }
-        prevModeratorsRef.current = next;
-        return next;
-    }, [guildId]);
-
+    const theme = useStateFromStores([ThemeStore], () => ThemeStore.theme);
+    const streamerMode = useStateFromStores([StreamerModeStore], () => StreamerModeStore.enabled);
+    const auditLogState = useStateFromStores([GuildSettingsAuditLogStore, UserStore], () => ({
+        actionFilter: GuildSettingsAuditLogStore.actionFilter,
+        groupedFetchCount: GuildSettingsAuditLogStore.groupedFetchCount,
+        hasError: GuildSettingsAuditLogStore.hasError,
+        hasOlderLogs: GuildSettingsAuditLogStore.hasOlderLogs,
+        isInitialLoading: GuildSettingsAuditLogStore.isInitialLoading,
+        isLoading: GuildSettingsAuditLogStore.isLoading,
+        isLoadingNextPage: GuildSettingsAuditLogStore.isLoadingNextPage,
+        logs: GuildSettingsAuditLogStore.logs,
+        moderators: GuildSettingsAuditLogStore.userIds.map(e => UserStore.getUser(e)).filter(i => i !== null),
+        userIdFilter: GuildSettingsAuditLogStore.userIdFilter,
+    }));
     const AuditLogComponent = getAuditLog();
+
     if (!AuditLogComponent) return null;
 
-    const IconComponent = HeaderBarComponents?.Icon;
-    const TitleComponent = HeaderBarComponents?.Title;
-
-    return <div className={mainClasses?.chat}>
+    return <div className={mainClasses.chat}>
         <PageWrapper
-            className={headerClasses?.header}
-            innerClassName={headerClasses?.innerHeader}
+            className={headerClasses.header}
+            innerClassName={headerClasses.innerHeader}
             hideSearch={true}
             channelId="audit-log"
             guildId={guildId}
-            toolbar={[]}
+            toolbar={[
+            ]}
         >
-            {IconComponent ? <IconComponent icon={LogIcon} /> : null}
-            {TitleComponent ? <TitleComponent>Audit Log</TitleComponent> : null}
+            <Icon icon={LogIcon} />
+            <Title>Audit Log</Title>
         </PageWrapper>
         <AuditLogComponent
-            key={guildId}
             guildId={guildId}
             guild={guild}
-            moderators={moderators}
-            isInitialLoading={isInitialLoading}
-            isLoading={isLoading}
-            isLoadingNextPage={isLoadingNextPage}
-            showLoadMore={groupedFetchCount > 2}
-            hasError={hasError}
-            hasOlderLogs={hasOlderLogs}
-            logs={logs != null && guild != null && typeof logsParser === "function" ? logsParser(logs, guild) ?? [] : []}
-            actionFilter={actionFilter}
-            userIdFilter={userIdFilter}
+            moderators={auditLogState.moderators}
+            isInitialLoading={auditLogState.isInitialLoading}
+            isLoading={auditLogState.isLoading}
+            isLoadingNextPage={auditLogState.isLoadingNextPage}
+            showLoadMore={auditLogState.groupedFetchCount > 2}
+            hasError={auditLogState.hasError}
+            hasOlderLogs={auditLogState.hasOlderLogs}
+            logs={auditLogState.logs !== null && guild !== null ? logsParser(auditLogState.logs, guild) : []}
+            actionFilter={auditLogState.actionFilter}
+            userIdFilter={auditLogState.userIdFilter}
             theme={theme}
             hide={streamerMode}
         />

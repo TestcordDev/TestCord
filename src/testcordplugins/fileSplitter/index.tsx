@@ -4,28 +4,25 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { definePluginSettings } from "@api/Settings";
 import { BaseText } from "@components/BaseText";
 import { Flex } from "@components/Flex";
 import { TestcordDevs } from "@utils/constants";
 import {
-    ModalCloseButton,
     ModalContent,
     ModalFooter,
-    ModalHeader,
     ModalProps,
-    ModalRoot,
-    ModalSize,
     openModal,
 } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import {
     Button,
+    Modal,
     React,
     useState,
 } from "@webpack/common";
-
-import managedStyle from "./style.css?managed";
 
 const settings = definePluginSettings({
     chunkSize: {
@@ -47,14 +44,10 @@ const settings = definePluginSettings({
 });
 
 interface FileChunk {
-    blob: Blob;
+    data: ArrayBuffer;
     index: number;
     total: number;
     filename: string;
-}
-
-function sanitizeBatName(filename: string): string {
-    return filename.replace(/[<>:"/\\|?*"%&^\r\n\0]/g, "_").replace(/[. ]+$/g, "") || "file";
 }
 
 function FileSplitterModal({ modalProps }: { modalProps: ModalProps; }) {
@@ -62,12 +55,14 @@ function FileSplitterModal({ modalProps }: { modalProps: ModalProps; }) {
     const [isProcessing, setIsProcessing] = useState(false);
     const [progress, setProgress] = useState(0);
     const [chunks, setChunks] = useState<FileChunk[]>([]);
+    const [downloadLinks, setDownloadLinks] = useState<string[]>([]);
 
-    const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const selectedFile = e.target.files?.[0];
+    const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+        const selectedFile = event.target.files?.[0];
         if (selectedFile) {
             setFile(selectedFile);
             setChunks([]);
+            setDownloadLinks([]);
             setProgress(0);
         }
     };
@@ -80,8 +75,7 @@ function FileSplitterModal({ modalProps }: { modalProps: ModalProps; }) {
 
         try {
             const chunkSizeBytes = settings.store.chunkSize * 1024 * 1024; // Convert MB to bytes
-            const totalChunks = Math.max(1, Math.ceil(file.size / chunkSizeBytes));
-            const safeBaseName = sanitizeBatName(file.name);
+            const totalChunks = Math.ceil(file.size / chunkSizeBytes);
             const newChunks: FileChunk[] = [];
 
             console.log(
@@ -96,12 +90,13 @@ function FileSplitterModal({ modalProps }: { modalProps: ModalProps; }) {
                 const start = i * chunkSizeBytes;
                 const end = Math.min(start + chunkSizeBytes, file.size);
                 const chunk = file.slice(start, end);
+                const arrayBuffer = await chunk.arrayBuffer();
 
                 newChunks.push({
-                    blob: chunk,
+                    data: arrayBuffer,
                     index: i + 1,
                     total: totalChunks,
-                    filename: `${safeBaseName}.part${i + 1}`,
+                    filename: `${file.name}.part${i + 1}`,
                 });
 
                 setProgress(((i + 1) / totalChunks) * 100);
@@ -125,7 +120,8 @@ function FileSplitterModal({ modalProps }: { modalProps: ModalProps; }) {
     };
 
     const downloadChunk = (chunk: FileChunk) => {
-        const url = URL.createObjectURL(chunk.blob);
+        const blob = new Blob([chunk.data]);
+        const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
         a.download = chunk.filename;
@@ -144,38 +140,21 @@ function FileSplitterModal({ modalProps }: { modalProps: ModalProps; }) {
     const generateRejoinScript = () => {
         if (!file || chunks.length === 0) return;
 
-        const safeFileName = sanitizeBatName(file.name);
-        const parts = chunks.map(c => sanitizeBatName(c.filename));
-        const lines = [
-            "@echo off",
-            "setlocal DisableDelayedExpansion",
-            `set "rejoin=${safeFileName}.rejoining"`,
-            `echo Rejoining ${safeFileName}...`,
-            `copy /b "${parts[0]}" "%rejoin%" >nul || goto error`
-        ];
-        for (const part of parts.slice(1)) {
-            lines.push(
-                `copy /b "%rejoin%"+"${part}" "%rejoin%.new" >nul || goto error`,
-                "move /y \"%rejoin%.new\" \"%rejoin%\" >nul || goto error"
-            );
-        }
-        lines.push(
-            `move /y "%rejoin%" "${safeFileName}" >nul || goto error`,
-            "echo File rejoined successfully!",
-            "pause",
-            "exit /b 0",
-            ":error",
-            "echo Failed to rejoin the file. The original file was not replaced.",
-            "pause",
-            "exit /b 1"
-        );
-        const script = lines.join("\r\n");
+        const script = `@echo off
+echo Rejoining ${file.name}...
+copy /b "${file.name}.part1" + "${file.name}.part2"${chunks.length > 2 ? ' + "' + file.name + '.part3"' : ""
+            }${chunks.length > 3 ? ' + "' + file.name + '.part4"' : ""}${chunks.length > 4 ? ' + "' + file.name + '.part5"' : ""
+            }${chunks.length > 5 ? ' + "' + file.name + '.part6"' : ""}${chunks.length > 6 ? ' + "' + file.name + '.part7"' : ""
+            }${chunks.length > 7 ? ' + "' + file.name + '.part8"' : ""}${chunks.length > 8 ? ' + "' + file.name + '.part9"' : ""
+            }${chunks.length > 9 ? ' + "' + file.name + '.part10"' : ""} "${file.name}"
+echo File rejoined successfully!
+pause`;
 
         const blob = new Blob([script], { type: "text/plain" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `rejoin_${safeFileName}.bat`;
+        a.download = `rejoin_${file.name}.bat`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -183,13 +162,7 @@ function FileSplitterModal({ modalProps }: { modalProps: ModalProps; }) {
     };
 
     return (
-        <ModalRoot {...modalProps} className="vc-filesplitter-modal" size={ModalSize.LARGE}>
-            <ModalHeader>
-                <BaseText size="lg" weight="semibold" style={{ flex: 1 }}>
-                    🔪 File Splitter
-                </BaseText>
-                <ModalCloseButton onClick={modalProps.onClose} />
-            </ModalHeader>
+        <Modal {...modalProps} size="lg" title="🔪 File Splitter">
             <ModalContent>
                 <div style={{ padding: "16px" }}>
                     <BaseText size="md" style={{ marginBottom: "16px" }}>
@@ -289,7 +262,7 @@ function FileSplitterModal({ modalProps }: { modalProps: ModalProps; }) {
                                     >
                                         <BaseText size="sm">
                                             {chunk.filename} (
-                                            {(chunk.blob.size / 1024 / 1024).toFixed(2)} MB)
+                                            {(chunk.data.byteLength / 1024 / 1024).toFixed(2)} MB)
                                         </BaseText>
                                         <Button
                                             onClick={() => downloadChunk(chunk)}
@@ -325,7 +298,7 @@ function FileSplitterModal({ modalProps }: { modalProps: ModalProps; }) {
                     </Button>
                 </Flex>
             </ModalFooter>
-        </ModalRoot>
+        </Modal>
     );
 }
 
@@ -337,7 +310,6 @@ export default definePlugin({
     tags: ["Utility", "Chat"],
     authors: [TestcordDevs.x2b],
     settings,
-    managedStyle,
 
     toolboxActions: {
         "File Splitter": () => {

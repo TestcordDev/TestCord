@@ -9,7 +9,7 @@ import { TestcordDevs } from "@utils/constants";
 import { sleep } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { ChannelStore, GuildStore, Menu, NavigationRouter, SelectedChannelStore, showToast, Toasts, UserStore } from "@webpack/common";
+import { ChannelStore, GuildStore, Menu, NavigationRouter, showToast, Toasts, UserStore } from "@webpack/common";
 
 const MessageActions = findByPropsLazy("sendMessage");
 
@@ -36,50 +36,25 @@ interface AlertButton extends HTMLElement {
 let alertAudio: { stop: () => void; } | null = null;
 let alertBeepTimeout: NodeJS.Timeout | null = null;
 let alertButton: AlertButton | null = null;
-let alertStyleElement: HTMLStyleElement | null = null;
-let alertFirstClick = true;
 let isAlertActive = false;
 let isPaused = false;
 let alertDetectedUserId: string = "";
 let alertSoundStopped = false; // tracks whether sound was already stopped (1st click done)
-
-function renderTimerLines(
-    container: HTMLElement,
-    mainText: string,
-    subLines: Array<{ text: string; fontSize: string; opacity: string; }>
-) {
-    container.replaceChildren();
-    container.appendChild(document.createTextNode(mainText));
-    for (const line of subLines) {
-        container.appendChild(document.createElement("br"));
-        const span = document.createElement("span");
-        span.style.fontSize = line.fontSize;
-        span.style.opacity = line.opacity;
-        span.textContent = line.text;
-        container.appendChild(span);
-    }
-}
 
 function generateNonce(): string {
     return (Date.now() * 4194304).toString();
 }
 
 function getRandomInterval(): number {
-    const rawMin = Number(settings.store.minIntervalSeconds);
-    const rawMax = Number(settings.store.maxIntervalSeconds);
-    const min = Math.max(1, Number.isFinite(rawMin) ? Math.floor(rawMin) : 20);
-    const max = Math.max(min, Number.isFinite(rawMax) ? Math.floor(rawMax) : min);
-    return Math.min(86_400, Math.floor(Math.random() * (max - min + 1)) + min);
+    const min = settings.store.minIntervalSeconds;
+    const max = settings.store.maxIntervalSeconds;
+    return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
 function getRandomChannelRotationInterval(): number {
-    const rawMin = Number(settings.store.minChannelRotationMinutes);
-    const rawMax = Number(settings.store.maxChannelRotationMinutes);
-    const minMinutes = Math.max(1, Number.isFinite(rawMin) ? rawMin : 10);
-    const maxMinutes = Math.max(minMinutes, Number.isFinite(rawMax) ? rawMax : minMinutes);
-    const min = Math.floor(minMinutes * 60);
-    const max = Math.max(min, Math.floor(maxMinutes * 60));
-    return Math.min(86_400, Math.floor(Math.random() * (max - min + 1)) + min);
+    const min = settings.store.minChannelRotationMinutes * 60;
+    const max = settings.store.maxChannelRotationMinutes * 60;
+    return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
 function getActiveChannels(): string[] {
@@ -227,54 +202,33 @@ function createAlertButton() {
         user-select: none;
     `;
 
-    const iconLine = document.createElement("div");
-    iconLine.style.cssText = "font-size: 48px; margin-bottom: 10px;";
-    iconLine.textContent = "⚠️";
-
-    const titleLine = document.createElement("div");
-    titleLine.style.marginBottom = "10px";
-    titleLine.textContent = "VERIFICATION ALERT!";
-
-    const userLineEl = document.createElement("div");
-    userLineEl.id = "alert-user-line";
-    userLineEl.style.cssText = "font-size: 18px; margin-bottom: 5px;";
-    userLineEl.textContent = "Someone received a verification message!";
-
-    const actionLineEl = document.createElement("div");
-    actionLineEl.id = "alert-action-line";
-    actionLineEl.style.cssText = "font-size: 16px; opacity: 0.9; margin-bottom: 8px;";
-    actionLineEl.textContent = "🔊 Click once to stop sound";
-
-    const hintLineEl = document.createElement("div");
-    hintLineEl.id = "alert-hint-line";
-    hintLineEl.style.cssText = "font-size: 13px; opacity: 0.7;";
-    hintLineEl.textContent = "Then click again to dismiss & resume";
-
-    button.append(iconLine, titleLine, userLineEl, actionLineEl, hintLineEl);
+    button.innerHTML = `
+        <div style="font-size: 48px; margin-bottom: 10px;">⚠️</div>
+        <div style="margin-bottom: 10px;">VERIFICATION ALERT!</div>
+        <div style="font-size: 18px; margin-bottom: 5px;" id="alert-user-line">Someone received a verification message!</div>
+        <div style="font-size: 16px; opacity: 0.9; margin-bottom: 8px;" id="alert-action-line">🔊 Click once to stop sound</div>
+        <div style="font-size: 13px; opacity: 0.7;" id="alert-hint-line">Then click again to dismiss & resume</div>
+    `;
 
     // Add pulsing animation
-    if (!alertStyleElement) {
-        const style = document.createElement("style");
-        style.id = "vc-auto-message-sender-alert-style";
-        style.textContent = `
-            @keyframes pulse {
-                0%, 100% { transform: translate(-50%, -50%) scale(1); }
-                50% { transform: translate(-50%, -50%) scale(1.05); }
-            }
-            @keyframes pulse-muted {
-                0%, 100% { transform: translate(-50%, -50%) scale(1); }
-                50% { transform: translate(-50%, -50%) scale(1.02); }
-            }
-        `;
-        document.head.appendChild(style);
-        alertStyleElement = style;
-    }
+    const style = document.createElement("style");
+    style.textContent = `
+        @keyframes pulse {
+            0%, 100% { transform: translate(-50%, -50%) scale(1); }
+            50% { transform: translate(-50%, -50%) scale(1.05); }
+        }
+        @keyframes pulse-muted {
+            0%, 100% { transform: translate(-50%, -50%) scale(1); }
+            50% { transform: translate(-50%, -50%) scale(1.02); }
+        }
+    `;
+    document.head.appendChild(style);
 
     // Two-stage click handler
-    alertFirstClick = true;
+    let firstClick = true;
     button._alertClickHandler = () => {
-        if (alertFirstClick) {
-            alertFirstClick = false;
+        if (firstClick) {
+            firstClick = false;
             // ── FIRST CLICK: stop sound only ──────────────────────────────
             alertSoundStopped = true;
 
@@ -321,10 +275,6 @@ function removeAlertButton() {
         }
         alertButton.remove();
         alertButton = null;
-    }
-    if (alertStyleElement) {
-        alertStyleElement.remove();
-        alertStyleElement = null;
     }
 }
 
@@ -413,7 +363,6 @@ function triggerAlert(detectedUserId: string = "", detectedUsername: string = ""
     isAlertActive = true;
     alertDetectedUserId = detectedUserId;
     alertSoundStopped = false; // reset for new alert
-    alertFirstClick = true;
 
     // PAUSE auto message sender (don't fully stop — we'll resume after dismissal)
     if (isRunning) {
@@ -443,9 +392,7 @@ function triggerAlert(detectedUserId: string = "", detectedUsername: string = ""
                     : reason === "bot"
                         ? "🤖 PAUSED — Bot message detected!"
                         : "⏸️ PAUSED — Verification detected!";
-            renderTimerLines(timerElement, pauseLabel, [
-                { text: "Dismiss the alert to resume", fontSize: "12px", opacity: "0.8" }
-            ]);
+            timerElement.innerHTML = `${pauseLabel}<br><span style="font-size: 12px; opacity: 0.8;">Dismiss the alert to resume</span>`;
         }
         const pauseReason = reason === "neon-catchlist" ? "neon catchlist detection" : reason === "other-user" ? "other user activity" : reason === "bot" ? "bot message detection" : "verification alert";
         devLog(`[AutoMessageSender] Auto-messages PAUSED due to ${pauseReason}`);
@@ -542,7 +489,6 @@ function stopAlert() {
 
     isAlertActive = false;
     alertSoundStopped = false;
-    alertFirstClick = true;
     alertDetectedUserId = "";
 
     // Stop sound if somehow still playing (e.g. called directly from test alert)
@@ -577,14 +523,12 @@ function stopAlert() {
 
         // Resume the message loop scheduling
         const resumeLoop = () => {
-            if (!isRunning || isPaused) return;
             const randomDelay = getRandomInterval();
             devLog(`[AutoMessageSender] Resuming — next message in ${randomDelay} seconds...`);
             startCountdown(randomDelay);
-            intervalId = setTimeout(async () => {
-                if (!isRunning || isPaused) return;
-                await sendMessages();
-                if (isRunning && !isPaused) resumeLoop();
+            intervalId = setTimeout(() => {
+                sendMessages();
+                resumeLoop();
             }, randomDelay * 1000);
         };
 
@@ -751,10 +695,11 @@ function startCountdown(totalSeconds: number) {
                 ? `${rotationMinutes}:${rotationSeconds.toString().padStart(2, "0")}`
                 : "N/A";
 
-            renderTimerLines(timerDiv, `⏱️ Next message in: ${remainingTime}s`, [
-                { text: displayName, fontSize: "12px", opacity: "0.8" },
-                { text: `Channel ${currentChannelIndex + 1}/${channels.length} | Switch in: ${rotationTime}`, fontSize: "11px", opacity: "0.7" }
-            ]);
+            timerDiv.innerHTML = `
+                ⏱️ Next message in: ${remainingTime}s<br>
+                <span style="font-size: 12px; opacity: 0.8;">${displayName}</span><br>
+                <span style="font-size: 11px; opacity: 0.7;">Channel ${currentChannelIndex + 1}/${channels.length} | Switch in: ${rotationTime}</span>
+            `;
             timerDiv.style.opacity = remainingTime <= 5 ? "1" : "0.8";
         }
 
@@ -874,14 +819,12 @@ const settings = definePluginSettings({
     minChannelRotationMinutes: {
         type: OptionType.NUMBER,
         description: "Minimum minutes before rotating to next channel",
-        default: 10,
-        min: 1
+        default: 10
     },
     maxChannelRotationMinutes: {
         type: OptionType.NUMBER,
         description: "Maximum minutes before rotating to next channel",
-        default: 20,
-        min: 1
+        default: 20
     },
     message1: {
         type: OptionType.STRING,
@@ -936,14 +879,12 @@ const settings = definePluginSettings({
     minIntervalSeconds: {
         type: OptionType.NUMBER,
         description: "Minimum seconds to wait between message cycles",
-        default: 20,
-        min: 1
+        default: 20
     },
     maxIntervalSeconds: {
         type: OptionType.NUMBER,
         description: "Maximum seconds to wait between message cycles",
-        default: 40,
-        min: 1
+        default: 40
     },
     enableVerificationDetection: {
         type: OptionType.BOOLEAN,
@@ -978,8 +919,6 @@ const settings = definePluginSettings({
 });
 
 async function sendMessages() {
-    if (!isRunning || isPaused) return;
-
     const channelId = getCurrentChannelId();
 
     if (!channelId) {
@@ -1010,9 +949,7 @@ async function sendMessages() {
     const displayName = getChannelDisplayName(channelId);
     devLog(`[AutoMessageSender] Sending message sequence to: ${displayName}...`);
 
-    for (let i = 0; i < messages.length; i++) {
-        if (!isRunning || isPaused) return;
-        const message = messages[i];
+    for (const message of messages) {
         try {
             await MessageActions.sendMessage(
                 channelId,
@@ -1030,9 +967,8 @@ async function sendMessages() {
             devLog(`[AutoMessageSender] ✓ Sent to ${displayName}: "${message}"`);
 
             // Small delay between messages (500ms)
-            if (i < messages.length - 1) {
+            if (message !== messages[messages.length - 1]) {
                 await sleep(500);
-                if (!isRunning || isPaused) return;
             }
         } catch (error) {
             console.error("[AutoMessageSender] Error sending message:", error);
@@ -1061,9 +997,7 @@ function manualPause() {
     if (channelRotationCountdownId) { clearInterval(channelRotationCountdownId); channelRotationCountdownId = null; }
     if (timerElement) {
         timerElement.style.background = "linear-gradient(135deg, #f39c12 0%, #d68910 100%)";
-        renderTimerLines(timerElement, "⏸️ MANUALLY PAUSED", [
-            { text: "Right-click → Resume to continue", fontSize: "12px", opacity: "0.8" }
-        ]);
+        timerElement.innerHTML = "⏸️ MANUALLY PAUSED<br><span style=\"font-size: 12px; opacity: 0.8;\">Right-click → Resume to continue</span>";
     }
     showToast("⏸️ Auto-messages manually paused.", Toasts.Type.MESSAGE);
     devLog("[AutoMessageSender] Auto-messages manually paused.");
@@ -1090,14 +1024,12 @@ function manualResume() {
     }
 
     const resumeLoop = () => {
-        if (!isRunning || isPaused) return;
         const randomDelay = getRandomInterval();
         devLog(`[AutoMessageSender] (Manual resume) Next message in ${randomDelay} seconds...`);
         startCountdown(randomDelay);
-        intervalId = setTimeout(async () => {
-            if (!isRunning || isPaused) return;
-            await sendMessages();
-            if (isRunning && !isPaused) resumeLoop();
+        intervalId = setTimeout(() => {
+            sendMessages();
+            resumeLoop();
         }, randomDelay * 1000);
     };
 
@@ -1119,15 +1051,13 @@ function startMessageLoop() {
     }
 
     isRunning = true;
-    isPaused = false;
     currentChannelIndex = 0;
 
     const timerDiv = createTimerDisplay();
     timerDiv.style.display = "block";
 
     // Send immediately on start
-    void sendMessages();
-    if (!isRunning) return;
+    sendMessages();
 
     // Schedule channel rotation if multiple channels
     if (channels.length > 1) {
@@ -1136,15 +1066,13 @@ function startMessageLoop() {
 
     // Then repeat with random interval
     function scheduleNext() {
-        if (!isRunning || isPaused) return;
         const randomDelay = getRandomInterval();
         devLog(`[AutoMessageSender] Next message in ${randomDelay} seconds...`);
         startCountdown(randomDelay);
 
-        intervalId = setTimeout(async () => {
-            if (!isRunning || isPaused) return;
-            await sendMessages();
-            if (isRunning && !isPaused) scheduleNext();
+        intervalId = setTimeout(() => {
+            sendMessages();
+            scheduleNext();
         }, randomDelay * 1000);
     }
 
@@ -1181,14 +1109,12 @@ function stopMessageLoop() {
 
     removeTimerDisplay();
     isRunning = false;
-    isPaused = false;
     showToast("Auto message sender stopped!", Toasts.Type.MESSAGE);
     devLog("[AutoMessageSender] Plugin stopped");
 }
 
 function addCurrentChannel() {
-    const selectedChannelId = SelectedChannelStore.getChannelId();
-    const currentChannel = selectedChannelId ? ChannelStore.getChannel(selectedChannelId) : undefined;
+    const currentChannel = ChannelStore.getChannel((ChannelStore as any).getChannelId());
 
     if (!currentChannel) {
         showToast("No channel selected!", Toasts.Type.FAILURE);
@@ -1265,8 +1191,7 @@ export default definePlugin({
     settings,
 
     flux: {
-        MESSAGE_CREATE({ message, optimistic }: { message: any; optimistic?: boolean; }) {
-            if (optimistic || !message?.channel_id) return;
+        MESSAGE_CREATE({ message }: { message: any; }) {
             if (!settings.store.enableVerificationDetection) return;
             if (!isRunning && !isPaused) return; // only monitor while active
 
@@ -1338,9 +1263,7 @@ export default definePlugin({
     // Add context menu to channels
     contextMenus: {
         "channel-context"(children, props) {
-            const channelId = props?.channel?.id;
-            if (!channelId) return;
-            const channel = ChannelStore.getChannel(channelId);
+            const channel = ChannelStore.getChannel(props.channel.id);
             if (!channel) return;
 
             children.push(

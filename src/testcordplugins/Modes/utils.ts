@@ -74,16 +74,14 @@ export async function saveMode(mode: Mode) {
     if (existing === -1) modes = [...modes, mode];
     else modes = modes.map(m => (m.id === mode.id ? mode : m));
     await persist();
-    syncAutoResources();
-    void evaluateAuto();
+    evaluateAuto();
 }
 
 export async function deleteMode(id: string) {
     modes = modes.filter(m => m.id !== id);
     if (activeId === id) activeId = null;
     await persist();
-    syncAutoResources();
-    void evaluateAuto();
+    evaluateAuto();
 }
 
 export function newMode(name: string): Mode {
@@ -208,39 +206,30 @@ export function notifyManualActivation() {
     autoAppliedId = null;
 }
 
-function syncAutoResources() {
-    const hasAutoModes = enabled && modes.some(m => Boolean(m.auto));
-    if (hasAutoModes) {
-        if (autoTimer == null) autoTimer = setInterval(evaluateAuto, 30_000);
-        if (!listening) {
-            SelectedGuildStore?.addChangeListener?.(evaluateAuto);
-            RunningGameStore?.addChangeListener?.(evaluateAuto);
-            listening = true;
-        }
-    } else {
-        if (autoTimer != null) {
-            clearInterval(autoTimer);
-            autoTimer = null;
-        }
-        if (listening) {
-            SelectedGuildStore?.removeChangeListener?.(evaluateAuto);
-            RunningGameStore?.removeChangeListener?.(evaluateAuto);
-            listening = false;
-        }
-    }
-}
-
 export function startAuto() {
     enabled = true;
     autoAppliedId = null;
     lastBest = undefined;
-    syncAutoResources();
-    void evaluateAuto();
+    if (autoTimer == null) autoTimer = setInterval(evaluateAuto, 30_000);
+    if (!listening) {
+        SelectedGuildStore?.addChangeListener?.(evaluateAuto);
+        RunningGameStore?.addChangeListener?.(evaluateAuto);
+        listening = true;
+    }
+    evaluateAuto();
 }
 
 export function stopAuto() {
     enabled = false;
     autoAppliedId = null;
     lastBest = undefined;
-    syncAutoResources();
+    if (autoTimer != null) {
+        clearInterval(autoTimer);
+        autoTimer = null;
+    }
+    if (listening) {
+        SelectedGuildStore?.removeChangeListener?.(evaluateAuto);
+        RunningGameStore?.removeChangeListener?.(evaluateAuto);
+        listening = false;
+    }
 }

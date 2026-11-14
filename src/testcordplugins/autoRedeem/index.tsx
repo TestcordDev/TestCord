@@ -32,9 +32,8 @@ const logger = new Logger("AutoRedeem");
 
 const messageCodeState = createMessageCodeState();
 const SETTINGS_KEY = "autoredeem_logs";
-const MAX_CAPTCHA_ATTEMPTS = 3;
-const WARMED_CHANNELS_CAP = 2000;
 let altListenerId = 0;
+let voidSolverTask: VoidSolverTaskResult | undefined;
 
 interface IMessageCreate {
     type: "MESSAGE_CREATE";
@@ -312,8 +311,6 @@ interface QueueItem {
     uncertain?: boolean;
     immediate?: boolean;
     attempts?: number;
-    captchaAttempts?: number;
-    voidSolverTask?: VoidSolverTaskResult;
     nighty?: NightyGiftDetection;
 }
 
@@ -322,10 +319,10 @@ function isInstant() {
 }
 
 function isPaused() {
-    // Instant mode skips rate-limit pauses, and only skips captcha pauses when a solver API key is configured.
-    if (captchaPaused && (!isInstant() || !getCaptchaApiKey())) return true;
+    // Instant mode is a race, not a polite client: it never idles the redeem path on a
+    // rate-limit or captcha pause. Fresh codes are still worth a shot while blocked.
     if (isInstant()) return false;
-    return blockedUntil > Date.now();
+    return captchaPaused || blockedUntil > Date.now();
 }
 
 function schedulePump(delay = 0) {
@@ -372,26 +369,15 @@ function pumpQueue() {
         // Instant mode even lets it past the worker cap: being queued is being late.
         let index = queue.findIndex(item => item.immediate && isReady(item) && (!overCap || isInstant()));
         if (index < 0) {
-            if (overCap) {
-                if (isInstant()) {
-                    let nextImmediate = Infinity;
-                    for (const candidate of queue) {
-                        if (candidate.immediate && candidate.readyAt != null && candidate.readyAt < nextImmediate) {
-                            nextImmediate = candidate.readyAt;
-                        }
-                    }
-                    if (Number.isFinite(nextImmediate)) schedulePump(Math.max(0, nextImmediate - now));
-                }
-                return;
-            }
+            if (overCap) return;
             index = queue.findIndex(isReady);
         }
         if (index < 0) {
-            let nextReady = Infinity;
+            let nextReady = now;
             for (const candidate of queue) {
-                if (candidate.readyAt != null && candidate.readyAt < nextReady) nextReady = candidate.readyAt;
+                if (candidate.readyAt != null && candidate.readyAt > nextReady) nextReady = candidate.readyAt;
             }
-            if (Number.isFinite(nextReady)) schedulePump(Math.max(0, nextReady - now));
+            schedulePump(nextReady - now);
             return;
         }
 
@@ -405,8 +391,8 @@ function pumpQueue() {
                     drainDeferredMessages();
                     pumpQueue();
                 } else {
-                    if (item.uncertain) rememberTerminal(item.code, true, item.messageId);
                     if (activeJobs.get(codeKey(item.code))?.jobId === item.jobId) {
+                        if (item.uncertain) rememberTerminal(item.code, true, item.messageId);
                         activeJobs.delete(codeKey(item.code));
                     }
                     if (started) {
@@ -707,11 +693,11 @@ async function completeRedeem(item: QueueItem, body: unknown, jobGeneration: num
                 title: "Gift Redeemed! 🎉",
                 body: `Successfully redeemed: ${code}`,
                 color: "#57F287",
-                icon: user?.getAvatarURL?.() ?? (user ? IconUtils.getUserAvatarURL(user, false, 128) : undefined),
+                icon: user?.getAvatarURL(),
                 onClick: buildNotificationClick(item),
             });
         }
-        notifyClaimWebhook("claimed", item, giftType, undefined, item.voidSolverTask);
+        notifyClaimWebhook("claimed", item, giftType, undefined, voidSolverTask);
     } catch (error) {
         logger.error("AutoRedeem post-success side effects failed:", error);
     }
@@ -734,23 +720,14 @@ async function failItem(item: QueueItem, reason: string, jobGeneration: number) 
                 title: "Redeem Failed ❌",
                 body: `${code}: ${reason}`,
                 color: "#ED4245",
-                icon: user?.getAvatarURL?.() ?? (user ? IconUtils.getUserAvatarURL(user, false, 128) : undefined),
+                icon: user?.getAvatarURL(),
                 onClick: buildNotificationClick(item),
             });
         }
-        notifyClaimWebhook("failed", item, "other", reason, item.voidSolverTask);
+        notifyClaimWebhook("failed", item, "other", reason, voidSolverTask);
     } catch (error) {
         logger.error("AutoRedeem failure side effects failed:", error);
     }
-}
-
-async function requeueOrFailCaptcha(item: QueueItem, jobGeneration: number) {
-    if ((item.captchaAttempts ?? 0) >= MAX_CAPTCHA_ATTEMPTS) {
-        item.submitted = false;
-        await failItem(item, "captcha required", jobGeneration);
-        return;
-    }
-    requeueItem(item, Date.now() + 1000);
 }
 
 async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration: number, captchaAttempted = false) {
@@ -767,9 +744,8 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
 
     const { code } = item;
     if (challenge && !captchaAttempted) {
-        item.captchaAttempts = (item.captchaAttempts ?? 0) + 1;
         if (captchaPaused || captchaSolvePromise) {
-            await requeueOrFailCaptcha(item, jobGeneration);
+            requeueItem(item, Date.now() + 1000);
             return;
         }
 
@@ -783,7 +759,7 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
             } catch (error) {
                 logger.warn(`${getCaptchaProvider()} solve threw for ${code}:`, error);
                 pauseForCaptcha("captcha required", true);
-                await requeueOrFailCaptcha(item, jobGeneration);
+                requeueItem(item, Date.now() + 1000);
                 return;
             } finally {
                 if (captchaSolvePromise === solvePromise) captchaSolvePromise = null;
@@ -795,14 +771,14 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
                 return;
             }
             if (solveResult.success && solveResult.token) {
-                item.voidSolverTask = solveResult.task;
+                voidSolverTask = solveResult.task;
                 let headers: Record<string, string>;
                 try {
                     headers = buildCaptchaHeaders(solveResult.token, challenge);
                 } catch (error) {
                     logger.warn(`${getCaptchaProvider()} returned an invalid CAPTCHA token for ${code}:`, error);
                     pauseForCaptcha("captcha required", true);
-                    await requeueOrFailCaptcha(item, jobGeneration);
+                    requeueItem(item, Date.now() + 1000);
                     return;
                 }
                 try {
@@ -820,7 +796,7 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
             if (solveResult.error) logger.warn(`${getCaptchaProvider()} solve failed for ${code}: ${solveResult.error}`);
         }
         pauseForCaptcha("captcha required", true);
-        await requeueOrFailCaptcha(item, jobGeneration);
+        requeueItem(item, Date.now() + 1000);
         return;
     }
 
@@ -841,7 +817,7 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
     if (challenge) {
         if (captchaAttempted) logger.warn("CAPTCHA retry was challenged again; the retry headers may not have been accepted.");
         pauseForCaptcha("captcha required", true);
-        await requeueOrFailCaptcha(item, jobGeneration);
+        requeueItem(item, Date.now() + 1000);
         return;
     }
 
@@ -881,9 +857,8 @@ async function handleRedeem(item: QueueItem, jobGeneration: number) {
             }
             const reason = pre.reason ?? "unredeemable";
             if (reason === "captcha required") {
-                item.captchaAttempts = (item.captchaAttempts ?? 0) + 1;
                 pauseForCaptcha("captcha required", true);
-                await requeueOrFailCaptcha(item, jobGeneration);
+                requeueItem(item, Date.now() + 1000);
                 return;
             }
             await failItem(item, reason, jobGeneration);
@@ -907,7 +882,7 @@ async function handleRedeem(item: QueueItem, jobGeneration: number) {
 
     item.submitted = true;
     item.attempts = (item.attempts ?? 0) + 1;
-    item.voidSolverTask = undefined;
+    voidSolverTask = undefined;
     try {
         const result = await postRedeem(code, channelId);
         await completeRedeem(item, result.body, jobGeneration);
@@ -962,14 +937,7 @@ function retainDeferredMessage(message: Message, guildId?: string) {
 }
 
 function rememberPendingObservation(code: string, message: Message, guildId?: string) {
-    const key = codeKey(code);
-    pendingObservations.delete(key);
-    pendingObservations.set(key, { message, guildId });
-    while (pendingObservations.size > DEFERRED_CAP) {
-        const oldest = pendingObservations.keys().next().value;
-        if (oldest === undefined) break;
-        pendingObservations.delete(oldest);
-    }
+    pendingObservations.set(codeKey(code), { message, guildId });
 }
 
 function drainPendingObservations() {
@@ -1018,7 +986,7 @@ function enqueueGifts(message: any, guildId?: string, immediate = false) {
         deferredMessages.delete(message.id);
         return;
     }
-    if (captchaPaused && !(isInstant() && immediate && Boolean(getCaptchaApiKey()))) {
+    if (captchaPaused && !(isInstant() && immediate)) {
         retainDeferredMessage(message, guildId);
         return;
     }
@@ -1222,15 +1190,7 @@ async function warmChannels(jobGeneration = generation) {
                 if (cached?.loadingMore && (cached._array?.length ?? 0) > 0) return latestMessages(cached._array ?? [], request.limit);
                 if (cached?.hasFetched && cacheIsFresh) return latestMessages(cached._array ?? [], request.limit);
                 await MessageActions.fetchMessages({ channelId: request.channelId, limit: request.limit });
-                if (started && jobGeneration === generation) {
-                    lastWarmedAt.delete(request.channelId);
-                    lastWarmedAt.set(request.channelId, Date.now());
-                    while (lastWarmedAt.size > WARMED_CHANNELS_CAP) {
-                        const oldest = lastWarmedAt.keys().next().value;
-                        if (oldest === undefined) break;
-                        lastWarmedAt.delete(oldest);
-                    }
-                }
+                if (started && jobGeneration === generation) lastWarmedAt.set(request.channelId, Date.now());
                 return latestMessages(MessageStore.getMessages(request.channelId)?._array ?? [], request.limit);
             },
             onMessages: (channelId, messages) => {
@@ -1354,8 +1314,6 @@ export default definePlugin({
         pumpTimer = undefined;
         pumpTimerAt = 0;
         resumeTimer = undefined;
-        pendingObservations.clear();
-        activeJobs.clear();
         messageCodeState.reset();
         drainDeferredMessages();
         pumpQueue();
@@ -1380,9 +1338,6 @@ export default definePlugin({
         clearPendingQueue();
         if (deferredMessages.size > 0) logger.debug(`AutoRedeem discarded ${deferredMessages.size} deferred message(s) while stopping.`);
         deferredMessages.clear();
-        pendingObservations.clear();
-        activeJobs.clear();
-        messageCodeState.reset();
         drainingDeferred = false;
         running = 0;
         clearCaptchaRetry();

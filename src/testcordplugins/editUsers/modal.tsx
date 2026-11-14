@@ -153,12 +153,7 @@ function EditModal({ user, modalProps }: { user: User; modalProps: ModalProps; }
                     <Button
                         onClick={() => {
                             const s = settings.store.users ??= {};
-                            const isEmpty = !override.username && !override.avatarUrl && !override.bannerUrl && !override.pronouns && override.flags === OverrideFlags.None;
-                            if (isEmpty) {
-                                delete s[user.id];
-                            } else {
-                                s[user.id] = override;
-                            }
+                            s[user.id] = override;
                             modalProps.onClose();
                             showToast("Saved! Switch chats for changes to apply everywhere", Toasts.Type.SUCCESS, { position: Toasts.Position.BOTTOM });
                         }}

@@ -69,11 +69,9 @@ function TagsModal({ rootProps }: { rootProps: RenderModalProps; }) {
         setActive(a => (a.includes(tag) ? a.filter(t => t !== tag) : [...a, tag]));
     }
 
-    async function removeAll(id: string) {
-        const channelId = store[id]?.channelId;
+    function removeAll(id: string) {
         delete store[id];
-        await persist();
-        if (channelId) updateMessage(channelId, id);
+        persist();
         forceUpdate();
     }
 
@@ -147,9 +145,8 @@ function TagChipsInner({ message }: { message: Message; }) {
 const TagChips = ErrorBoundary.wrap(TagChipsInner, { noop: true });
 
 export default definePlugin({
-    id: "TestcordMessageTags",
-    name: "MessageLabels",
-    searchTerms: ["MessageTags"],
+    id: "MessageTags",
+    name: "MessageTags",
     description: "Tag messages with private local labels (TODO, Important, ...), see them as chips, and browse/jump to them from the Testcord menu in the header.",
     authors: [TestcordDevs.sirphantom89],
     tags: ["Utility", "Organisation"],
@@ -177,7 +174,6 @@ export default definePlugin({
     },
 
     renderMessageAccessory({ message }) {
-        if (!message?.id || !getTags(message.id).length) return null;
         return <TagChips message={message} />;
     },
 

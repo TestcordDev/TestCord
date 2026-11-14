@@ -157,15 +157,7 @@ export function getMediaUrls(message: Message | any): Array<{ url: string; type:
     return urls;
 }
 
-async function sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
-    const end = Date.now() + Math.max(0, ms);
-    while (!signal?.aborted && Date.now() < end) {
-        await sleep(Math.min(100, end - Date.now()));
-    }
-    return !signal?.aborted;
-}
-
-// Function to load all media with bounded API pagination
+// Function to load all media with API pagination (no limit)
 export async function loadAllMediaFromAPI(channelId: string, apiRequestDelay: number, signal?: AbortSignal): Promise<any[]> {
     const allMessages: any[] = [];
     let before: string | null = null;
@@ -187,14 +179,14 @@ export async function loadAllMediaFromAPI(channelId: string, apiRequestDelay: nu
     }
 
     let page = 1;
-    const maxPages = 5; // Bounded pagination per DM channel
+    const maxPages = 50; // Safety limit
 
     while (page <= maxPages) {
         if (signal?.aborted || !channelId || channelId === "undefined") break;
         try {
             // Delay between requests to avoid rate limits
-            if (page > 1 && !(await sleepAbortable(delayBetweenRequests, signal))) {
-                break;
+            if (page > 1) {
+                await sleep(delayBetweenRequests);
             }
 
             const url = before
@@ -210,9 +202,10 @@ export async function loadAllMediaFromAPI(channelId: string, apiRequestDelay: nu
                 }),
             });
 
-            if (signal?.aborted || !response?.body || !Array.isArray(response.body) || response.body.length === 0) {
+            if (!response?.body || !Array.isArray(response.body) || response.body.length === 0) {
                 break;
             }
+            if (signal?.aborted) break;
 
             // Filter only messages with media
             const mediaMessages = response.body.filter((msg: any) => {
@@ -234,13 +227,6 @@ export async function loadAllMediaFromAPI(channelId: string, apiRequestDelay: nu
 
             page++;
         } catch (error: any) {
-            if (error?.status === 429 && !signal?.aborted) {
-                const retryAfter = parseFloat(error.body?.retry_after || error.response?.headers?.["retry-after"] || "1");
-                if (!(await sleepAbortable((Number.isFinite(retryAfter) ? retryAfter : 1) * 1000 + 150, signal))) {
-                    break;
-                }
-                continue;
-            }
             console.error(`[Ultra Advanced Search] Error loading page ${page}:`, error);
             break;
         }

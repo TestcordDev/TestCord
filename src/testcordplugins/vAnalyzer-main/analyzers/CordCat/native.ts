@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { safeFetch } from "@main/utils/safeFetch";
 import { IpcMainInvokeEvent } from "electron";
 
 // https://cord.cat/docs
@@ -36,9 +35,8 @@ export async function queryCordCat(_: IpcMainInvokeEvent, userId: string, apiKey
         };
         if (apiKey) headers["X-API-Key"] = apiKey;
 
-        const res = await safeFetch(`https://api.cord.cat/api/v2/query/${encodeURIComponent(userId)}`, {
-            headers,
-            signal: AbortSignal.timeout(15_000)
+        const res = await fetch(`https://api.cord.cat/api/v2/query/${userId}`, {
+            headers
         });
 
         if (!res.ok) {

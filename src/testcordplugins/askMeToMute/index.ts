@@ -9,14 +9,8 @@ import definePlugin from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { PermissionsBits, PermissionStore, SelectedChannelStore, UserStore } from "@webpack/common";
 
-const MediaEngineActions = findByPropsLazy("toggleSelfMute");
-const GuildVoiceActions = findByPropsLazy("setServerMute");
-
-const SELF_MUTE_COOLDOWN_MS = 1000;
-const SERVER_UNMUTE_COOLDOWN_MS = 3000;
-
-let lastSelfMuteAt = 0;
-let lastServerUnmuteAt = 0;
+const { toggleSelfMute } = findByPropsLazy("toggleSelfMute");
+const { setServerMute } = findByPropsLazy("setServerMute");
 
 interface VoiceState {
     guildId?: string;
@@ -33,37 +27,18 @@ export default definePlugin({
     tags: ["Voice", "Utility"],
     authors: [TestcordDevs.x2b],
 
-    stop() {
-        lastSelfMuteAt = 0;
-        lastServerUnmuteAt = 0;
-    },
-
     flux: {
         VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
-            if (!Array.isArray(voiceStates)) return;
-            const currentUserId = UserStore.getCurrentUser()?.id;
-            if (!currentUserId) return;
-
-            for (const state of voiceStates) {
-                if (state?.userId !== currentUserId) continue;
-                if (!state.channelId || SelectedChannelStore.getVoiceChannelId() !== state.channelId) continue;
-                if (!state.guildId) continue;
-                if (!(state.mute && !state.selfMute)) continue;
-
-                const now = Date.now();
-                if (now - lastSelfMuteAt >= SELF_MUTE_COOLDOWN_MS) {
-                    lastSelfMuteAt = now;
-                    MediaEngineActions?.toggleSelfMute?.({ playSoundEffect: true });
-                }
-
-                if (!PermissionStore.canWithPartialContext(PermissionsBits.MUTE_MEMBERS, { channelId: state.channelId })) continue;
-                if (now - lastServerUnmuteAt < SERVER_UNMUTE_COOLDOWN_MS) continue;
-
-                lastServerUnmuteAt = now;
-                Promise.resolve(GuildVoiceActions?.setServerMute?.(state.guildId, state.userId, false)).catch(err => {
-                    console.error("[AskMeToMute] Failed to remove server mute:", err);
-                });
-            }
+            if (!voiceStates) return;
+            voiceStates.forEach(state => {
+                if (state.userId !== UserStore.getCurrentUser().id) return;
+                if (SelectedChannelStore.getVoiceChannelId() !== state.channelId) return;
+                if (!state.guildId) return;
+                if (!(state.mute && !state.selfMute)) return;
+                if (!PermissionStore.canWithPartialContext(PermissionsBits.MUTE_MEMBERS, { channelId: state.channelId! })) return;
+                toggleSelfMute({ playSoundEffect: true });
+                setServerMute(state.guildId, state.userId, false);
+            });
         }
     }
 });

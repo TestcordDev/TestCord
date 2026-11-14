@@ -7,16 +7,15 @@
 import { addContextMenuPatch, NavContextMenuPatchCallback, removeContextMenuPatch } from "@api/ContextMenu";
 import { DataStore } from "@api/index";
 import { definePluginSettings } from "@api/Settings";
-import { getUserSettingLazy } from "@api/UserSettings";
 import { TestcordDevs } from "@utils/constants";
 import { sleep } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
-import { findByCodeLazy, findByPropsLazy } from "@webpack";
-import { Menu, SelectedChannelStore, showToast, Toasts, UserSettingsActionCreators } from "@webpack/common";
+import { findByCodeLazy,findByPropsLazy } from "@webpack";
+import { Menu, SelectedChannelStore,showToast, Toasts } from "@webpack/common";
 
 const TokenStore = findByPropsLazy("getToken");
 const addFavoriteGif = findByCodeLazy("favoriteGifs", "order", "updateAsync");
-const FavoriteGifsSetting = getUserSettingLazy<{ gifs?: Record<string, any>; }>("textAndImages", "favoriteGifs");
+const favoriteGifsStore = findByPropsLazy("bW", "getCurrentValue");
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -71,12 +70,24 @@ let stopRequested = false;
 
 const HG_DATA_KEY = "heartGifs-data";
 
-async function getHeartGifUrls(): Promise<Set<string>> {
+async function addToHeartGifs(gif: GifEntry): Promise<boolean> {
     try {
         const items: any[] = (await DataStore.get(HG_DATA_KEY)) ?? [];
-        return new Set(items.map((g: any) => g?.url).filter(Boolean));
+        if (items.some((g: any) => g.url === gif.url)) return false;
+        const newItem = {
+            id: "nogl-" + Date.now() + "-" + Math.random().toString(36).substr(2, 9),
+            url: gif.url,
+            src: gif.src || gif.url,
+            width: gif.width || 498,
+            height: gif.height || 280,
+            type: "gif",
+            addedAt: Date.now(),
+        };
+        items.unshift(newItem);
+        await DataStore.set(HG_DATA_KEY, items);
+        return true;
     } catch {
-        return new Set();
+        return false;
     }
 }
 
@@ -107,6 +118,15 @@ async function addToHeartGifsBatch(gifs: GifEntry[]): Promise<number> {
     }
 }
 
+async function isInHeartGifs(url: string): Promise<boolean> {
+    try {
+        const items: any[] = (await DataStore.get(HG_DATA_KEY)) ?? [];
+        return items.some((g: any) => g.url === url);
+    } catch {
+        return false;
+    }
+}
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function getToken(): string | null {
@@ -123,11 +143,7 @@ async function discordFetch(url: string): Promise<any> {
     const res = await fetch("https://discord.com/api/v9" + url, {
         headers: { "Authorization": token }
     });
-    if (res.status === 429) {
-        const retryBody = await res.json().catch(() => null);
-        const parsedRetry = Number(retryBody?.retry_after ?? res.headers.get("Retry-After"));
-        throw { status: 429, retry_after: Number.isFinite(parsedRetry) && parsedRetry > 0 ? parsedRetry : 1 };
-    }
+    if (res.status === 429) throw { status: 429 };
     if (!res.ok) return null;
     return res.json();
 }
@@ -138,15 +154,10 @@ function getAddGifFn(): ((gif: any) => void) | null {
 
 function getCurrentFavoriteUrls(): Set<string> {
     try {
-        const primaryGifs = FavoriteGifsSetting?.getSetting?.()?.gifs;
-        if (primaryGifs && typeof primaryGifs === "object") {
-            return new Set(Object.keys(primaryGifs));
-        }
-    } catch { }
-    try {
-        const frecencyGifs = UserSettingsActionCreators?.FrecencyUserSettingsActionCreators?.getCurrentValue?.()?.favoriteGifs?.gifs;
-        if (frecencyGifs && typeof frecencyGifs === "object") {
-            return new Set(Object.keys(frecencyGifs));
+        const store = favoriteGifsStore?.bW;
+        if (store && typeof store.getCurrentValue === "function") {
+            const gifs = store.getCurrentValue()?.favoriteGifs?.gifs ?? {};
+            return new Set(Object.keys(gifs));
         }
     } catch { }
     return new Set();
@@ -216,55 +227,38 @@ async function searchMessages(
         else url += "&has=" + filter.value;
         if (channelId) url += "&channel_id=" + channelId;
 
-        let body: any = null;
-        let shouldAbort = false;
-        for (let attempt = 0; attempt < 5; attempt++) {
-            if (stopRequested) {
-                shouldAbort = true;
-                break;
-            }
-            try {
-                body = await discordFetch(url);
-                break;
-            } catch (e: any) {
-                if (e?.status === 429) {
-                    if (attempt === 4) {
-                        console.warn("[SaveUserGifs] Max 429 retries reached, stopping search pass.");
-                        shouldAbort = true;
-                        break;
+        try {
+            const body = await discordFetch(url);
+            if (!body) break;
+            const messages: any[] = (body.messages ?? []).flat();
+            total = body.total_results ?? 0;
+            if (messages.length === 0) break;
+
+            for (const msg of messages) {
+                for (const g of extractGifsFromMessage(msg)) {
+                    if (!seen.has(g.url)) {
+                        seen.add(g.url);
+                        gifs.push(g);
+                        currentGifsFound++;
+                        if (onGifFound) onGifFound(g);
                     }
-                    const waitMs = (e.retry_after || 1) * 1000;
-                    console.warn(`[SaveUserGifs] Rate limited, waiting ${waitMs}ms (retry ${attempt + 1}/5)...`);
-                    await sleep(waitMs);
-                    continue;
-                }
-                console.warn("[SaveUserGifs] Error:", e);
-                shouldAbort = true;
-                break;
-            }
-        }
-
-        if (shouldAbort || stopRequested || !body) break;
-
-        const messages: any[] = (body.messages ?? []).flat();
-        total = body.total_results ?? 0;
-        if (messages.length === 0) break;
-
-        for (const msg of messages) {
-            for (const g of extractGifsFromMessage(msg)) {
-                if (!seen.has(g.url)) {
-                    seen.add(g.url);
-                    gifs.push(g);
-                    currentGifsFound++;
-                    if (onGifFound) onGifFound(g);
                 }
             }
-        }
 
-        console.log("[SaveUserGifs] [" + label + "] " + (offset + messages.length) + "/" + total + " | GIFs: " + currentGifsFound);
-        offset += pageSize;
-        if (messages.length < pageSize || stopRequested) break;
-        await sleep(800);
+            console.log("[SaveUserGifs] [" + label + "] " + (offset + messages.length) + "/" + total + " | GIFs: " + currentGifsFound);
+            offset += pageSize;
+            if (messages.length < pageSize) break;
+            if (stopRequested) break;
+            await sleep(800);
+        } catch (e: any) {
+            if (e?.status === 429) {
+                console.warn("[SaveUserGifs] Rate limited, waiting 5s...");
+                await sleep(5000);
+                continue;
+            }
+            console.warn("[SaveUserGifs] Error:", e);
+            break;
+        }
     } while (offset < total && offset < maxResults);
 
     return gifs;
@@ -289,114 +283,110 @@ async function scanUserGifs(userId: string, username: string, guildId: string | 
     isScanning = true;
     stopRequested = false;
     currentGifsFound = 0;
+    const savePromises: Promise<void>[] = [];
 
-    try {
-        const channelFilter = mode === "channel" ? (getCurrentChannelId() ?? null) : null;
+    const channelFilter = mode === "channel" ? (getCurrentChannelId() ?? null) : null;
 
-        showToast(`Scanning GIFs from ${username}...`, Toasts.Type.MESSAGE);
-        console.log(`[SaveUserGifs] Starting scan for ${username} (${userId})`);
+    showToast(`Scanning GIFs from ${username}...`, Toasts.Type.MESSAGE);
+    console.log(`[SaveUserGifs] Starting scan for ${username} (${userId})`);
 
-        const useHeartGifs = settings.store.useHeartGifs ?? false;
-        const addGif = !useHeartGifs ? getAddGifFn() : null;
-        const favUrls = useHeartGifs ? await getHeartGifUrls() : getCurrentFavoriteUrls();
-        const savedRealtime = new Set<string>();
+    const useHeartGifs = settings.store.useHeartGifs ?? false;
+    const addGif = !useHeartGifs ? getAddGifFn() : null;
+    const favUrls = !useHeartGifs ? getCurrentFavoriteUrls() : new Set<string>();
+    const savedRealtime = new Set<string>();
 
-        const heartGifsPending: GifEntry[] = [];
+    const heartGifsPending: GifEntry[] = [];
 
-        const onGifFound = (saveMode === "favorites" || saveMode === "both")
-            ? (useHeartGifs
+    const onGifFound = (saveMode === "favorites" || saveMode === "both")
+        ? (useHeartGifs
+            ? (g: GifEntry) => {
+                if (!savedRealtime.has(g.url)) {
+                    savedRealtime.add(g.url);
+                    heartGifsPending.push(g);
+                }
+            }
+            : (addGif
                 ? (g: GifEntry) => {
                     if (!favUrls.has(g.url) && !savedRealtime.has(g.url)) {
                         savedRealtime.add(g.url);
-                        heartGifsPending.push(g);
+                        try { addGif({ url: g.url, src: g.src ?? g.url, width: Number(g.width) || 498, height: Number(g.height) || 280, format: Number(g.format) || 2 }); } catch { }
                     }
                 }
-                : (addGif
-                    ? (g: GifEntry) => {
-                        if (!favUrls.has(g.url) && !savedRealtime.has(g.url)) {
-                            savedRealtime.add(g.url);
-                            try { addGif({ url: g.url, src: g.src ?? g.url, width: Number(g.width) || 498, height: Number(g.height) || 280, format: Number(g.format) || 2 }); } catch { }
-                        }
-                    }
-                    : undefined))
-            : undefined;
+                : undefined))
+        : undefined;
 
-        const seen = new Set<string>();
-        const allGifs: GifEntry[] = [];
-        const searches = [
-            { type: "content" as const, value: "tenor.com", label: "tenor" },
-            { type: "content" as const, value: "giphy.com", label: "giphy" },
-            { type: "content" as const, value: "klipy.com", label: "klipy" },
-            { type: "has" as const, value: "file", label: "files" },
-        ];
+    const seen = new Set<string>();
+    const allGifs: GifEntry[] = [];
+    const searches = [
+        { type: "content" as const, value: "tenor.com", label: "tenor" },
+        { type: "content" as const, value: "giphy.com", label: "giphy" },
+        { type: "content" as const, value: "klipy.com", label: "klipy" },
+        { type: "has" as const, value: "file", label: "files" },
+    ];
 
-        for (const s of searches) {
-            if (stopRequested) break;
-            const found = await searchMessages(guildId, userId, { type: s.type, value: s.value }, maxMessages, channelFilter, seen, s.label, onGifFound);
-            allGifs.push(...found);
-        }
+    for (const s of searches) {
+        if (stopRequested) break;
+        const found = await searchMessages(guildId, userId, { type: s.type, value: s.value }, maxMessages, channelFilter, seen, s.label, onGifFound);
+        allGifs.push(...found);
+    }
 
-        // Batch-write HeartGifs after scan (single read+write instead of per-GIF)
-        if (heartGifsPending.length > 0) {
-            showToast("Saving HeartGifs...", Toasts.Type.MESSAGE);
-            await addToHeartGifsBatch(heartGifsPending);
-        }
+    // Batch-write HeartGifs after scan (single read+write instead of per-GIF)
+    if (heartGifsPending.length > 0) {
+        showToast("Saving HeartGifs...", Toasts.Type.MESSAGE);
+        await addToHeartGifsBatch(heartGifsPending);
+    }
 
-        if (allGifs.length === 0) {
-            showToast(`No GIFs found from ${username}.`, Toasts.Type.FAILURE);
-            return;
-        }
+    isScanning = false;
+    stopRequested = false;
 
-        if (saveMode === "export" || saveMode === "both") {
-            const blob = new Blob([JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), collectedFrom: { userId, username }, totalGifs: allGifs.length, gifs: allGifs }, null, 2)], { type: "application/json" });
-            const objectUrl = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = objectUrl;
-            a.download = `gifs-from-${username}-${Date.now()}.json`;
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-        }
+    if (allGifs.length === 0) {
+        showToast(`No GIFs found from ${username}.`, Toasts.Type.FAILURE);
+        return;
+    }
 
-        showToast(`✅ Found ${allGifs.length} GIFs from ${username}`, Toasts.Type.SUCCESS);
-        await sleep(1500);
+    if (saveMode === "export" || saveMode === "both") {
+        const blob = new Blob([JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), collectedFrom: { userId, username }, totalGifs: allGifs.length, gifs: allGifs }, null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `gifs-from-${username}-${Date.now()}.json`;
+        a.click();
+    }
 
-        if (useHeartGifs && (saveMode === "favorites" || saveMode === "both")) {
-            // HeartGifs: verify against DataStore once into a Set instead of O(N²) reads
-            await sleep(800);
-            const hgUrlsAfter = await getHeartGifUrls();
-            let hgSaved = 0;
-            let hgAlreadyHad = 0;
-            for (const g of allGifs) {
-                if (hgUrlsAfter.has(g.url)) {
-                    if (savedRealtime.has(g.url)) hgSaved++;
-                    else hgAlreadyHad++;
-                }
+    showToast(`✅ Found ${allGifs.length} GIFs from ${username}`, Toasts.Type.SUCCESS);
+    await sleep(1500);
+
+    if (useHeartGifs && (saveMode === "favorites" || saveMode === "both")) {
+        // HeartGifs: verify against DataStore after a short wait
+        await sleep(800);
+        let hgSaved = 0;
+        let hgAlreadyHad = 0;
+        for (const g of allGifs) {
+            if (await isInHeartGifs(g.url)) {
+                if (savedRealtime.has(g.url)) hgSaved++;
+                else hgAlreadyHad++;
             }
-            console.log(`[SaveUserGifs] Done! Found: ${allGifs.length} | Saved to HeartGifs: ${hgSaved} | Already had: ${hgAlreadyHad}`);
-            showToast(`💾 HeartGifs: Saved ${hgSaved} | Already had: ${hgAlreadyHad}`, Toasts.Type.SUCCESS);
+        }
+        console.log(`[SaveUserGifs] Done! Found: ${allGifs.length} | Saved to HeartGifs: ${hgSaved} | Already had: ${hgAlreadyHad}`);
+        showToast(`💾 HeartGifs: Saved ${hgSaved} | Already had: ${hgAlreadyHad}`, Toasts.Type.SUCCESS);
+    } else {
+        const alreadyHad = allGifs.filter(g => favUrls.has(g.url)).length;
+
+        // Wait a moment for the Discord store to update, then verify what actually got saved
+        await sleep(1000);
+        const favUrlsAfter = getCurrentFavoriteUrls();
+        const reallySaved = allGifs.filter(g => !favUrls.has(g.url) && favUrlsAfter.has(g.url));
+        const failedToSave = allGifs.filter(g => !favUrls.has(g.url) && !favUrlsAfter.has(g.url) && savedRealtime.has(g.url));
+
+        console.log(`[SaveUserGifs] Done! Found: ${allGifs.length} | Actually saved: ${reallySaved.length} | Already had: ${alreadyHad} | Failed: ${failedToSave.length}`);
+        if (failedToSave.length > 0) {
+            console.warn("[SaveUserGifs] These GIFs failed to save:", failedToSave.map(g => g.url));
+        }
+
+        if (failedToSave.length > 0) {
+            showToast(`⚠️ Saved: ${reallySaved.length} | Failed: ${failedToSave.length} | Already had: ${alreadyHad}`, Toasts.Type.FAILURE);
         } else {
-            const alreadyHad = allGifs.filter(g => favUrls.has(g.url)).length;
-
-            // Wait a moment for the Discord store to update, then verify what actually got saved
-            await sleep(1000);
-            const favUrlsAfter = getCurrentFavoriteUrls();
-            const reallySaved = allGifs.filter(g => !favUrls.has(g.url) && favUrlsAfter.has(g.url));
-            const failedToSave = allGifs.filter(g => !favUrls.has(g.url) && !favUrlsAfter.has(g.url) && savedRealtime.has(g.url));
-
-            console.log(`[SaveUserGifs] Done! Found: ${allGifs.length} | Actually saved: ${reallySaved.length} | Already had: ${alreadyHad} | Failed: ${failedToSave.length}`);
-            if (failedToSave.length > 0) {
-                console.warn("[SaveUserGifs] These GIFs failed to save:", failedToSave.map(g => g.url));
-            }
-
-            if (failedToSave.length > 0) {
-                showToast(`⚠️ Saved: ${reallySaved.length} | Failed: ${failedToSave.length} | Already had: ${alreadyHad}`, Toasts.Type.FAILURE);
-            } else {
-                showToast(`✅ Saved: ${reallySaved.length} | Already had: ${alreadyHad}`, Toasts.Type.SUCCESS);
-            }
+            showToast(`✅ Saved: ${reallySaved.length} | Already had: ${alreadyHad}`, Toasts.Type.SUCCESS);
         }
-    } finally {
-        isScanning = false;
-        stopRequested = false;
     }
 }
 
@@ -441,7 +431,7 @@ export default definePlugin({
     description: "Right-click a user to save all GIFs they have sent to your favorites. Due to Discord's search API being non-deterministic, some GIFs may be missed on the first scan — simply run it again to pick up any remaining ones.",
     tags: ["Media", "Utility"],
     authors: [TestcordDevs.nnenaza],
-    dependencies: ["ContextMenuAPI", "UserSettingsAPI"],
+    dependencies: ["ContextMenuAPI"],
     settings,
 
     settingsAboutComponent() {
@@ -477,7 +467,6 @@ export default definePlugin({
     },
 
     stop() {
-        stopRequested = true;
         removeContextMenuPatch("user-context", userContextMenuPatch);
         removeContextMenuPatch("user-profile-actions", userContextMenuPatch);
     },

@@ -59,11 +59,9 @@ interface UserLogCache {
 const cachedLogsPerUser = new Map<string, UserLogCache>();
 const writeLocks = new Map<string, Promise<void>>();
 const typingNotificationCooldowns = new Map<string, number>();
-const TYPING_COOLDOWN_LIMIT = 500;
 const pendingWrites = new Map<string, StalkerLogEntry[]>();
 const writeTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const WRITE_DEBOUNCE_MS = 2000;
-let isRunning = false;
 
 function getTodayDate(): string {
     return new Date().toISOString().slice(0, 10);
@@ -128,17 +126,11 @@ export function logStalkerEvent(entry: StalkerLogEntry) {
 }
 
 export let targets: string[] = [];
-export let targetSet = new Set<string>();
 
 const parseTargets = (parse: string): string[] => {
     const regex = /\s*(,?)\s*([0-9]+)/g;
-    const matches = [...new Set([...parse.matchAll(regex)].map(match => match.at(match.length - 1) as string))];
+    const matches = [...parse.matchAll(regex)].map(match => match.at(match.length - 1) as string);
     targets = matches;
-    targetSet = new Set(matches);
-    if (isRunning) {
-        status.syncTargets(targetSet);
-        activity.syncTargets(targetSet);
-    }
     return matches;
 };
 
@@ -279,7 +271,7 @@ interface UserContextProps {
 const patchUserContext: NavContextMenuPatchCallback = (children, { user }: UserContextProps) => {
     if (!settings.store.stalkContext || !user) return;
 
-    const stalked = targetSet.has(user.id);
+    const stalked = targets.includes(user.id);
     const group = findGroupChildrenByChildId("apps", children) ?? children;
     let id = group.findLastIndex(child => child?.props?.id && child.props.id === "ignore");
     if (id < 0) id = group.length - 1;
@@ -295,9 +287,6 @@ const patchUserContext: NavContextMenuPatchCallback = (children, { user }: UserC
                     currentTargets.delete(user.id);
                     cachedLogsPerUser.delete(user.id);
                     writeLocks.delete(user.id);
-                    for (const key of typingNotificationCooldowns.keys()) {
-                        if (key.startsWith(`${user.id}:`)) typingNotificationCooldowns.delete(key);
-                    }
                 } else {
                     currentTargets.add(user.id);
                 }
@@ -324,16 +313,13 @@ export default definePlugin({
     },
 
     start() {
-        isRunning = false;
         parseTargets(settings.store.targets);
         status.init();
         voice.init();
         activity.init();
-        isRunning = true;
     },
 
     stop() {
-        isRunning = false;
         activity.deinit();
         status.deinit();
         voice.deinit();
@@ -346,41 +332,17 @@ export default definePlugin({
     },
 
     flux: {
-        PRESENCE_UPDATE(event: { user?: { id?: string; }; }) {
-            if (targetSet.size === 0) return;
-            const userId = event?.user?.id;
-            if (!userId || !targetSet.has(userId)) return;
-            status.handlePresenceUpdate(userId);
-            activity.handlePresenceUpdate(userId);
-        },
-
-        PRESENCE_UPDATES({ updates }: { updates?: Array<{ user?: { id?: string; }; }>; }) {
-            if (targetSet.size === 0 || !Array.isArray(updates)) return;
-            let seen: Set<string> | undefined;
-            for (const update of updates) {
-                const userId = update?.user?.id;
-                if (!userId || !targetSet.has(userId)) continue;
-                seen ??= new Set();
-                if (seen.has(userId)) continue;
-                seen.add(userId);
-                status.handlePresenceUpdate(userId);
-                activity.handlePresenceUpdate(userId);
-            }
-        },
-
         MESSAGE_CREATE({ message, optimistic, type }: { message: Message; optimistic?: boolean; type?: string; }) {
-            if (!message?.author?.id) return;
-            if (optimistic || (type === "MESSAGE_CREATE" && message.state === "SENDING")) return;
-            if (!targetSet.has(message.author.id)) return;
+            if (optimistic || type === "MESSAGE_CREATE" && message.state === "SENDING") return;
+            if (!targets.includes(message.author.id)) return;
 
-            const content = message.content ?? "";
             const channel = ChannelStore.getChannel(message.channel_id);
             const guild = channel?.guild_id ? GuildStore.getGuild(channel.guild_id) : null;
             const user = UserStore.getUser(message.author.id) ?? message.author;
             const preview = settings.store.logMessagePreview
-                ? content.length > 100
-                    ? `${content.substring(0, 100)}...`
-                    : content
+                ? message.content.length > 100
+                    ? `${message.content.substring(0, 100)}...`
+                    : message.content
                 : null;
 
             if (settings.store.logMessages) {
@@ -396,7 +358,7 @@ export default definePlugin({
                         channelId: message.channel_id,
                         guildId: channel?.guild_id ?? null,
                         messageId: message.id,
-                        hasContent: content.length > 0
+                        hasContent: message.content.length > 0
                     }
                 });
             }
@@ -407,7 +369,7 @@ export default definePlugin({
                         ? `${guild.name} > #${channel.name}`
                         : `DM > ${channel.name}`
                     : "Unknown channel";
-                const body = `${user.username} sent a message in ${channelName}:\n${content.substring(0, 80) || "(message hidden)"}`;
+                const body = `${user.username} sent a message in ${channelName}:\n${message.content.substring(0, 80) || "(message hidden)"}`;
 
                 showNotification({
                     title: "Stalker - New Message",
@@ -426,9 +388,8 @@ export default definePlugin({
         },
 
         TYPING_START({ userId, channelId }: { userId: string; channelId: string; }) {
-            if (!userId || !channelId) return;
             if (!settings.store.logTyping && !settings.store.notifyTyping) return;
-            if (!targetSet.has(userId)) return;
+            if (!targets.includes(userId)) return;
 
             const user = UserStore.getUser(userId);
             if (!user) return;
@@ -464,20 +425,7 @@ export default definePlugin({
             const nextAllowed = typingNotificationCooldowns.get(cooldownKey) ?? 0;
             if (now < nextAllowed) return;
 
-            if (typingNotificationCooldowns.size >= TYPING_COOLDOWN_LIMIT) {
-                for (const [k, expiresAt] of typingNotificationCooldowns) {
-                    if (now >= expiresAt) typingNotificationCooldowns.delete(k);
-                }
-            }
-            if (typingNotificationCooldowns.has(cooldownKey)) {
-                typingNotificationCooldowns.delete(cooldownKey);
-            }
             typingNotificationCooldowns.set(cooldownKey, now + 10_000);
-            while (typingNotificationCooldowns.size > TYPING_COOLDOWN_LIMIT) {
-                const oldest = typingNotificationCooldowns.keys().next().value;
-                if (oldest === undefined) break;
-                typingNotificationCooldowns.delete(oldest);
-            }
 
             showNotification({
                 title: "Stalker - Typing",

@@ -72,7 +72,7 @@
     font-weight: 600;
 }
 
-.tc-badge-spoofer-modal button[class*="closeButton"] {
+button[class*="closeButton"] {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -81,10 +81,10 @@
     transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.tc-badge-spoofer-modal button[class*="closeButton"]:hover {
+button[class*="closeButton"]:hover {
     background-color: var(--background-modifier-hover);
 }
 
-.tc-badge-spoofer-modal button[class*="closeButton"]:active {
+button[class*="closeButton"]:active {
     background-color: var(--background-modifier-active);
 }

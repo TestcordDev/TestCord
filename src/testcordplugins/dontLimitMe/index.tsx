@@ -17,7 +17,7 @@ export default definePlugin({
             find: "cancelQueueMetricTimers",
             replacement: {
                 match: /isFull\(\)\{return this\.queue\.length>=this\.maxSize\}/,
-                replace: "isFull(){return this.queue.length>=500}"
+                replace: "isFull(){return false}"
             }
         }
     ]

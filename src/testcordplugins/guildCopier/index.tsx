@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
@@ -13,7 +15,6 @@ import { ModalCloseButton, ModalContent, ModalHeader, ModalProps, ModalRoot, Mod
 import definePlugin, { OptionType } from "@utils/types";
 import { findByCodeLazy } from "@webpack";
 import {
-    Alerts,
     Button,
     ChannelStore,
     EmojiStore,
@@ -32,8 +33,6 @@ import {
     Toasts,
     UserStore,
 } from "@webpack/common";
-
-import style from "./style.css?managed";
 
 const cl = classNameFactory("vc-guildcopier-");
 
@@ -121,9 +120,7 @@ function getRequiredTransferPermissions() {
 
 function canTransferToGuild(guild: Guild, sourceGuildId: string) {
     if (guild.id === sourceGuildId) return false;
-    const currentUser = UserStore.getCurrentUser();
-    if (!currentUser) return false;
-    if (guild.ownerId === currentUser.id) return true;
+    if (guild.ownerId === UserStore.getCurrentUser().id) return true;
 
     const permissions = PermissionStore.getGuildPermissions(guild);
     return hasAllPermissions(permissions, PermissionsBits.ADMINISTRATOR)
@@ -201,17 +198,14 @@ async function cloneSticker(guildId: string, sticker: BackupSticker) {
     });
 }
 
-function blobToDataUrl(data: Blob) {
-    return new Promise<string>((resolve, reject) => {
+async function cloneEmoji(guildId: string, emoji: BackupEmote) {
+    const data = await fetchBlob(emoji.url, MAX_EMOJI_SIZE_BYTES);
+
+    const dataUrl = await new Promise<string>(resolve => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result as string);
-        reader.onerror = () => reject(reader.error);
         reader.readAsDataURL(data);
     });
-}
-
-async function cloneEmoji(guildId: string, emoji: BackupEmote) {
-    const dataUrl = await blobToDataUrl(await fetchBlob(emoji.url, MAX_EMOJI_SIZE_BYTES));
 
     return uploadEmoji({
         guildId,
@@ -374,12 +368,12 @@ async function copyGuild(guildId: string, targetGuildId?: string): Promise<void>
         // --- Stickers ---
         const stickerCount = settings.store.stickerCount || 5;
         const allStickers = StickersStore.getStickersByGuildId(guildId) || [];
-        const selectedStickers = [...allStickers].sort(() => 0.5 - Math.random()).slice(0, stickerCount);
+        const selectedStickers = allStickers.sort(() => 0.5 - Math.random()).slice(0, stickerCount);
         const backupStickers: BackupSticker[] = selectedStickers.map((sticker: any) => ({
             name: sticker.name,
             id: sticker.id,
             format_type: sticker.format_type,
-            url: `https://${sticker.format_type === 3 ? "cdn.discordapp.com" : "media.discordapp.net"}/stickers/${sticker.id}.${StickerExtMap[sticker.format_type]}`,
+            url: `https://media.discordapp.net/stickers/${sticker.id}.${StickerExtMap[sticker.format_type]}`,
             tags: sticker.tags,
             description: sticker.description,
         }));
@@ -407,17 +401,11 @@ async function copyGuild(guildId: string, targetGuildId?: string): Promise<void>
         } else {
             // --- Create new guild ---
             LOG("Creating new guild...");
-            let icon: string | null = null;
-            if (guild.icon) {
-                const res = await fetch(`https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.${guild.icon.startsWith("a_") ? "gif" : "png"}`);
-                if (!res.ok) throw new Error(`Failed to fetch guild icon - ${res.status}`);
-                icon = await blobToDataUrl(await res.blob());
-            }
             const { body: newGuild } = await RestAPI.post({
                 url: "/guilds",
                 body: {
                     name: `${guild.name} (Copy)`,
-                    icon,
+                    icon: guild.icon,
                     description: guild.description,
                 },
             });
@@ -626,18 +614,11 @@ function TransferGuildModal({ modalProps, sourceGuildId }: { modalProps: ModalPr
                             <Button
                                 size={Button.Sizes.SMALL}
                                 disabled={transferringTo !== null}
-                                onClick={() => Alerts.show({
-                                    title: "Transfer Guild",
-                                    body: `Transfer to ${guild.name}? Existing roles and channels in the destination may be permanently deleted.`,
-                                    confirmColor: Button.Colors.RED,
-                                    confirmText: "Transfer",
-                                    cancelText: "Cancel",
-                                    onConfirm: () => {
-                                        setTransferringTo(guild.id);
-                                        modalProps.onClose();
-                                        void copyGuild(sourceGuildId, guild.id);
-                                    },
-                                })}
+                                onClick={() => {
+                                    setTransferringTo(guild.id);
+                                    modalProps.onClose();
+                                    void copyGuild(sourceGuildId, guild.id);
+                                }}
                             >
                                 {transferringTo === guild.id ? "Transferring" : "Transfer"}
                             </Button>
@@ -677,7 +658,6 @@ export default definePlugin({
     dependencies: [],
 
     settings,
-    managedStyle: style,
 
     contextMenus: {
         "guild-context": ctxMenuPatch,

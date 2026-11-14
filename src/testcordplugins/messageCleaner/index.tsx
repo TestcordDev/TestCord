@@ -12,9 +12,9 @@ import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import type { Channel, Message, User } from "@vencord/discord-types";
+import type { Channel, Message } from "@vencord/discord-types";
 import { MessageType } from "@vencord/discord-types/enums";
-import { Alerts, ChannelStore, Menu, RestAPI, UserStore } from "@webpack/common";
+import { ChannelStore, Menu, RestAPI, UserStore } from "@webpack/common";
 
 const settings = definePluginSettings({
     isEnabled: {
@@ -249,11 +249,6 @@ interface RestError {
     message?: string;
     retry_after?: number;
     retryAfter?: number;
-    body?: {
-        message?: string;
-        retry_after?: number;
-        retryAfter?: number;
-    };
 }
 
 function asRestError(error: unknown): RestError {
@@ -265,16 +260,15 @@ function errorStatus(error: unknown): number | undefined {
 }
 
 function errorText(error: unknown): string {
-    const err = asRestError(error);
-    return err.body?.message ?? err.message ?? String(error);
+    return asRestError(error).message ?? String(error);
 }
 
 // Discord tells us how long it wants us to wait in the error body. Retrying after
 // delayBetweenDeletes instead is what makes a rate limited message get written off as failed
 // while it is still sitting there in the channel.
 function retryDelayFor(error: unknown, fallback: number): number {
-    const err = asRestError(error);
-    const seconds = err?.body?.retry_after ?? err?.body?.retryAfter ?? err?.retry_after ?? err?.retryAfter;
+    const { retry_after: snake, retryAfter: camel } = asRestError(error);
+    const seconds = snake ?? camel;
     return typeof seconds === "number" && seconds > 0 ? seconds * 1000 : fallback;
 }
 
@@ -825,68 +819,6 @@ const ChannelContextMenuPatch: NavContextMenuPatchCallback = (
     }
 };
 
-// Context menu patch for users (strictly targets existing DM with confirmation)
-const UserContextMenuPatch: NavContextMenuPatchCallback = (
-    children,
-    { user }: { user?: User; }
-) => {
-    if (!user?.id || user.id === UserStore.getCurrentUser()?.id) return;
-    const dmChannelId = ChannelStore.getDMFromUserId(user.id);
-    if (!dmChannelId) return;
-
-    const group =
-        findGroupChildrenByChildId("close-dm", children) ??
-        findGroupChildrenByChildId("user-profile", children) ??
-        children;
-
-    if (!group) return;
-
-    const menuItems = [<Menu.MenuSeparator key="separator" />];
-
-    if (isCleaningInProgress) {
-        const { total, deleted, failed, skipped } = cleaningStats;
-        const processed = deleted + failed + skipped;
-        const percentage = total > 0 ? Math.round((processed / total) * 100) : 0;
-
-        menuItems.push(
-            <Menu.MenuItem
-                key="cleaning-status"
-                id="vc-cleaning-status"
-                label={`🔄 Cleaning in progress: ${percentage}% (${processed}/${total})`}
-                color="brand"
-                disabled={true}
-            />,
-            <Menu.MenuItem
-                key="stop-cleaning"
-                id="vc-stop-cleaning"
-                label="⏹️ Stop cleaning"
-                color="danger"
-                action={stopCleaning}
-            />
-        );
-    } else {
-        menuItems.push(
-            <Menu.MenuItem
-                key="clean-messages"
-                id="vc-clean-dm-messages"
-                label="🧹 Clean DM messages"
-                color="danger"
-                action={() =>
-                    Alerts.show({
-                        title: "Clean DM Messages",
-                        body: `Are you sure you want to clean messages in your DM with ${user.username}?`,
-                        confirmText: "Clean Messages",
-                        cancelText: "Cancel",
-                        onConfirm: () => cleanChannel(dmChannelId),
-                    })
-                }
-            />
-        );
-    }
-
-    group.push(...menuItems);
-};
-
 export default definePlugin({
     id: "MessageCleaner",
     name: "MessageCleaner",
@@ -906,7 +838,7 @@ export default definePlugin({
     contextMenus: {
         "channel-context": ChannelContextMenuPatch,
         "gdm-context": ChannelContextMenuPatch,
-        "user-context": UserContextMenuPatch,
+        "user-context": ChannelContextMenuPatch,
     },
 
     start() {
@@ -938,6 +870,12 @@ export default definePlugin({
 • Own messages: ${settings.store.onlyOwnMessages}
 • Max age: ${settings.store.maxAge} days
 • Debug mode: ${settings.store.debugMode}`);
+
+        showNotification({
+            title: "🧹 MessageCleaner enabled",
+            body: "Right-click on a channel to clean messages",
+            icon: undefined,
+        });
     },
 
     stop() {
@@ -949,5 +887,11 @@ export default definePlugin({
             shouldStopCleaning = true;
             clearCleaningDelay();
         }
+
+        showNotification({
+            title: "🧹 MessageCleaner disabled",
+            body: "Plugin stopped",
+            icon: undefined,
+        });
     },
 });

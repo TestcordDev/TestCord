@@ -4,12 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { safeFetch } from "@main/utils/safeFetch";
 import { createHash } from "crypto";
 import { IpcMainInvokeEvent } from "electron";
 
 const BASE_URL = "https://hybrid-analysis.com/api/v2";
-const FETCH_TIMEOUT_MS = 15_000;
+const FETCH_TIMEOUT_MS = 30_000;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const ALLOWED_FILE_HOSTS = new Set([
@@ -49,7 +48,7 @@ async function readCappedJson<T = unknown>(response: Response): Promise<T> {
 
 export async function hybridAnalysisSearchHash(_: IpcMainInvokeEvent, apiKey: string, hash: string) {
     try {
-        const res = await safeFetch(`${BASE_URL}/search/hash?hash=${encodeURIComponent(hash)}`, {
+        const res = await fetch(`${BASE_URL}/search/hash?hash=${encodeURIComponent(hash)}`, {
             headers: {
                 "api-key": apiKey,
                 "accept": "application/json"
@@ -73,10 +72,7 @@ export async function hybridAnalysisSearchHash(_: IpcMainInvokeEvent, apiKey: st
 export async function hybridAnalysisHashFile(_: IpcMainInvokeEvent, fileUrl: string) {
     try {
         assertAllowedFileUrl(fileUrl);
-        const fileResponse = await safeFetch(fileUrl, {
-            allowedHosts: [...ALLOWED_FILE_HOSTS],
-            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-        });
+        const fileResponse = await fetch(fileUrl, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
         if (!fileResponse.ok) throw new Error(`Failed to fetch file: ${fileUrl}`);
 
         const buffer = await readCappedBuffer(fileResponse, MAX_FILE_BYTES);
@@ -93,7 +89,7 @@ export async function hybridAnalysisQuickScanUrl(_: IpcMainInvokeEvent, apiKey: 
         formData.append("scan_type", "all");
         formData.append("url", url);
 
-        const res = await safeFetch(`${BASE_URL}/quick-scan/url`, {
+        const res = await fetch(`${BASE_URL}/quick-scan/url`, {
             method: "POST",
             headers: {
                 "api-key": apiKey,
@@ -117,7 +113,7 @@ export async function hybridAnalysisQuickScanUrl(_: IpcMainInvokeEvent, apiKey: 
 
 export async function hybridAnalysisGetScan(_: IpcMainInvokeEvent, apiKey: string, scanId: string) {
     try {
-        const res = await safeFetch(`${BASE_URL}/quick-scan/${encodeURIComponent(scanId)}`, {
+        const res = await fetch(`${BASE_URL}/quick-scan/${encodeURIComponent(scanId)}`, {
             headers: {
                 "api-key": apiKey,
                 "accept": "application/json"
@@ -140,10 +136,7 @@ export async function hybridAnalysisGetScan(_: IpcMainInvokeEvent, apiKey: strin
 export async function hybridAnalysisQuickScanFile(_: IpcMainInvokeEvent, apiKey: string, fileUrl: string, fileName: string) {
     try {
         assertAllowedFileUrl(fileUrl);
-        const fileResponse = await safeFetch(fileUrl, {
-            allowedHosts: [...ALLOWED_FILE_HOSTS],
-            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-        });
+        const fileResponse = await fetch(fileUrl, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
         if (!fileResponse.ok) throw new Error(`Failed to fetch file: ${fileUrl}`);
 
         const fileBuffer = await readCappedBuffer(fileResponse, MAX_FILE_BYTES);
@@ -154,7 +147,7 @@ export async function hybridAnalysisQuickScanFile(_: IpcMainInvokeEvent, apiKey:
         formData.append("scan_type", "all");
         formData.append("file", file);
 
-        const res = await safeFetch(`${BASE_URL}/quick-scan/file`, {
+        const res = await fetch(`${BASE_URL}/quick-scan/file`, {
             method: "POST",
             headers: {
                 "api-key": apiKey,

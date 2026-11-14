@@ -9,44 +9,30 @@ import { classNameFactory } from "@api/Styles";
 import { ChangeList } from "@utils/ChangeList";
 import { TestcordDevs } from "@utils/constants";
 import { ModalContent, ModalFooter, ModalHeader, ModalProps, ModalRoot, ModalSize, openModal } from "@utils/modal";
-import { getPluginId } from "@utils/pluginIds";
-import definePlugin, { type Plugin } from "@utils/types";
-import { Alerts, Button, Forms, Parser, React, Switch, Text, TextInput, Tooltip, useMemo } from "@webpack/common";
+import definePlugin from "@utils/types";
+import { Alerts, Button, Forms, Parser, React, Switch,Text, TextInput, Tooltip, useMemo } from "@webpack/common";
 
 import Plugins from "~plugins";
 
 const cl = classNameFactory("atticus-plugins-");
 
 // Custom PluginCard component
-function PluginCard({
-    plugin,
-    disabled,
-    onRestartNeeded,
-    onMouseEnter,
-    onMouseLeave
-}: {
-    plugin: Plugin;
-    disabled: boolean;
-    onRestartNeeded?: (id: string) => void;
-    onMouseEnter?: React.MouseEventHandler<HTMLDivElement>;
-    onMouseLeave?: React.MouseEventHandler<HTMLDivElement>;
-}) {
-    const settings = useSettings(["plugins.*"]);
-    const pluginId = getPluginId(plugin);
-    const pluginSettings = settings.plugins[pluginId];
+function PluginCard({ plugin, disabled, onRestartNeeded, onMouseEnter, onMouseLeave }) {
+    const settings = useSettings();
+    const pluginSettings = settings.plugins[plugin.name];
     const isEnabled = pluginSettings?.enabled ?? false;
 
     const togglePlugin = React.useCallback(() => {
         const wasEnabled = pluginSettings?.enabled ?? false;
-        settings.plugins[pluginId] = {
+        settings.plugins[plugin.name] = {
             ...pluginSettings,
             enabled: !wasEnabled
         };
 
         if (onRestartNeeded) {
-            onRestartNeeded(pluginId);
+            onRestartNeeded(plugin.name);
         }
-    }, [pluginId, pluginSettings, onRestartNeeded, settings.plugins]);
+    }, [plugin.name, pluginSettings, onRestartNeeded]);
 
     return (
         <div
@@ -87,7 +73,7 @@ function PluginCard({
 }
 
 export function PluginListModal({ modalProps }: { modalProps: ModalProps; }) {
-    const settings = useSettings(["plugins.*"]);
+    const settings = useSettings();
     const changes = React.useMemo(() => new ChangeList<string>(), []);
     const [searchQuery, setSearchQuery] = React.useState("");
     const [showEnabledOnly, setShowEnabledOnly] = React.useState(false);
@@ -99,10 +85,10 @@ export function PluginListModal({ modalProps }: { modalProps: ModalProps; }) {
                 <>
                     <p>The following plugins require a restart:</p>
                     <div>{[...changes].map((s, i) => (
-                        <React.Fragment key={s}>
+                        <>
                             {i > 0 && ", "}
                             {Parser.parse("`" + s + "`")}
-                        </React.Fragment>
+                        </>
                     ))}</div>
                 </>
             ),
@@ -114,18 +100,12 @@ export function PluginListModal({ modalProps }: { modalProps: ModalProps; }) {
 
     const depMap = React.useMemo(() => {
         const o = {} as Record<string, string[]>;
-        for (const plugin of Object.values(Plugins)) {
-            if (!plugin) continue;
-            const dependentId = getPluginId(plugin);
-            const deps = plugin.dependencies;
+        for (const plugin in Plugins) {
+            const deps = Plugins[plugin].dependencies;
             if (deps) {
                 for (const dep of deps) {
-                    const depPlugin = Plugins[dep];
-                    const depId = depPlugin ? getPluginId(depPlugin) : dep;
-                    o[depId] ??= [];
-                    if (!o[depId].includes(dependentId)) {
-                        o[depId].push(dependentId);
-                    }
+                    o[dep] ??= [];
+                    o[dep].push(plugin);
                 }
             }
         }
@@ -166,7 +146,7 @@ export function PluginListModal({ modalProps }: { modalProps: ModalProps; }) {
         // Filter by enabled status if requested
         if (showEnabledOnly) {
             plugins = plugins.filter(plugin =>
-                settings.plugins[getPluginId(plugin)]?.enabled ?? false
+                settings.plugins[plugin.name]?.enabled ?? false
             );
         }
 
@@ -175,52 +155,36 @@ export function PluginListModal({ modalProps }: { modalProps: ModalProps; }) {
 
     const enabledCount = useMemo(() => {
         return allPlugins.filter(plugin =>
-            settings.plugins[getPluginId(plugin)]?.enabled ?? false
+            settings.plugins[plugin.name]?.enabled ?? false
         ).length;
     }, [allPlugins, settings.plugins]);
 
-    const handleSearchChange = (e: string) => {
+    const handleSearchChange = e => {
         setSearchQuery(e);
     };
 
     const handleEnableAll = () => {
         filteredPlugins.forEach(plugin => {
-            const id = getPluginId(plugin);
-            if (!plugin.required && !settings.plugins[id]?.enabled && !depMap[id]?.some(d => settings.plugins[d]?.enabled)) {
-                settings.plugins[id] = {
-                    ...settings.plugins[id],
+            if (!plugin.required && !depMap[plugin.name]?.some(d => settings.plugins[d].enabled)) {
+                settings.plugins[plugin.name] = {
+                    ...settings.plugins[plugin.name],
                     enabled: true
                 };
-                changes.handleChange(id);
+                changes.handleChange(plugin.name);
             }
         });
     };
 
     const handleDisableAll = () => {
-        const targets = filteredPlugins.filter(plugin => {
-            const id = getPluginId(plugin);
-            return !plugin.required
-                && Boolean(settings.plugins[id]?.enabled)
-                && !depMap[id]?.some(d => settings.plugins[d]?.enabled);
-        });
-        if (!targets.length) return;
-
-        Alerts.show({
-            title: "Disable Shown Plugins?",
-            body: `Are you sure you want to disable ${targets.length} shown plugin${targets.length === 1 ? "" : "s"}?`,
-            confirmText: "Disable All",
-            cancelText: "Cancel",
-            onConfirm: () => {
-                for (const plugin of targets) {
-                    const id = getPluginId(plugin);
-                    settings.plugins[id] = {
-                        ...settings.plugins[id],
-                        enabled: false
-                    };
-                    changes.handleChange(id);
-                }
-            }
-        });
+        for (const plugin of Object.values(Plugins)) {
+            if (!plugin?.name || plugin.required) continue;
+            if (!settings.plugins[plugin.name]?.enabled) continue;
+            settings.plugins[plugin.name] = {
+                ...settings.plugins[plugin.name],
+                enabled: false
+            };
+            changes.add(plugin.name);
+        }
     };
 
     return <ModalRoot {...modalProps} size={ModalSize.MEDIUM} >
@@ -270,21 +234,20 @@ export function PluginListModal({ modalProps }: { modalProps: ModalProps; }) {
             <div className={cl("grid")} style={{ maxHeight: "400px", overflowY: "auto" }}>
                 {filteredPlugins.length > 0 ? (
                     filteredPlugins.map(plugin => {
-                        const pluginId = getPluginId(plugin);
-                        const isRequired = plugin.required || depMap[pluginId]?.some(d => settings.plugins[d]?.enabled);
+                        const isRequired = plugin.required || depMap[plugin.name]?.some(d => settings.plugins[d]?.enabled);
 
                         if (isRequired) {
-                            const tooltipText = plugin.required
-                                ? "This plugin is required for the client to function."
-                                : makeDependencyList(depMap[pluginId]?.filter(d => settings.plugins[d]?.enabled) ?? []);
+                                const tooltipText = plugin.required
+                                    ? "This plugin is required for the client to function."
+                                    : makeDependencyList(depMap[plugin.name]?.filter(d => settings.plugins[d]?.enabled));
 
                             return (
-                                <Tooltip text={tooltipText} key={pluginId}>
+                                <Tooltip text={tooltipText} key={plugin.name}>
                                     {({ onMouseLeave, onMouseEnter }) => (
                                         <PluginCard
                                             onMouseLeave={onMouseLeave}
                                             onMouseEnter={onMouseEnter}
-                                            onRestartNeeded={id => changes.handleChange(id)}
+                                            onRestartNeeded={name => changes.handleChange(name)}
                                             disabled={true}
                                             plugin={plugin}
                                         />
@@ -292,14 +255,12 @@ export function PluginListModal({ modalProps }: { modalProps: ModalProps; }) {
                                 </Tooltip>
                             );
                         } else {
-                            return (
-                                <PluginCard
-                                    key={pluginId}
-                                    onRestartNeeded={id => changes.handleChange(id)}
-                                    disabled={false}
-                                    plugin={plugin}
-                                />
-                            );
+                            return React.createElement(PluginCard as any, {
+                                key: plugin.name,
+                                onRestartNeeded: (name: any) => changes.handleChange(name),
+                                disabled: false,
+                                plugin
+                            });
                         }
                     })
                 ) : (

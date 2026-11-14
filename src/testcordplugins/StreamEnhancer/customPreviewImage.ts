@@ -24,13 +24,8 @@ export const getLocalPreviewUrl = () => localObjectUrl;
 
 // The cover refresh re-reads the source whenever this changes, so a load that lands
 // after startup still reaches the cover.
-export const setLocalPreviewChangeListener = (listener: (() => void) | null) => {
+export const setLocalPreviewChangeListener = (listener: () => void) => {
     onLocalPreviewChanged = listener;
-};
-
-export const cleanupLocalPreview = () => {
-    onLocalPreviewChanged = null;
-    replaceObjectUrl(null);
 };
 
 export const loadLocalPreview = async () => {

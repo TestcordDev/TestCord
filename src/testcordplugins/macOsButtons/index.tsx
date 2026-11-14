@@ -155,11 +155,10 @@ function pushToolbarLeft() {
 
     const style = document.createElement("style");
     style.id = styleId;
-    // Inject a CSS rule scoped strictly to Discord's titlebar container
+    // Inject a CSS rule that pushes the trailing via padding
+    // The trailing in Discord always has an aria or a class "trailing"
     style.textContent = `
-        .vc-titlebar-drag > [class*="trailing_"],
-        [data-fullscreen] > [class*="bar_"] > [class*="trailing_"],
-        [class*="titleBar_"] [class*="trailing_"] {
+        [class*="trailing"] {
             padding-right: ${W}px !important;
             margin-top: 4px !important;
         }

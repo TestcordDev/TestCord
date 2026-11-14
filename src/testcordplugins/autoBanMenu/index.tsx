@@ -4,50 +4,17 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
-import { definePluginSettings } from "@api/Settings";
+import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption } from "@api/Commands";
 import { openUserProfile } from "@utils/discord";
 import { sleep } from "@utils/misc";
 import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
-import definePlugin, { OptionType } from "@utils/types";
-import { Button, Constants, FluxDispatcher, React, RelationshipStore, RestAPI, Text, TextInput, useEffect, UserStore, useState } from "@webpack/common";
-
-const SNOWFLAKE_RE = /^\d{17,20}$/;
-
-function isValidSnowflake(id: unknown): id is string {
-    return typeof id === "string" && SNOWFLAKE_RE.test(id);
-}
-
-const settings = definePluginSettings({
-    jsonbinBinId: {
-        type: OptionType.STRING,
-        description: "JSONBin Bin ID for ban list sync (leave empty to disable network sync)",
-        default: "",
-    },
-    jsonbinApiKeyInput: {
-        type: OptionType.COMPONENT,
-        component: () => {
-            const { jsonbinApiKey = "" } = settings.use(["jsonbinApiKey"]);
-            return (
-                <div>
-                    <Text variant="text-md/semibold" style={{ marginBottom: "6px" }}>
-                        JSONBin API Key (X-Master-Key)
-                    </Text>
-                    <TextInput
-                        type="password"
-                        value={jsonbinApiKey}
-                        onChange={(v: string) => { settings.store.jsonbinApiKey = v.trim(); }}
-                        placeholder="Enter JSONBin X-Master-Key (leave empty to disable network sync)"
-                    />
-                </div>
-            );
-        },
-    },
-}).withPrivateSettings<{
-    jsonbinApiKey?: string;
-}>();
+import definePlugin from "@utils/types";
+import { findByPropsLazy } from "@webpack";
+import { Button, Constants, FluxDispatcher, React, RestAPI, Text, TextInput, useEffect, UserStore, useState } from "@webpack/common";
 
 const SYNC_CONFIG = {
+    JSONBIN_API_KEY: "$2a$10$CiRPWHghiI/2K14rvki.t.Vg5nbOBW3AqzN4/Q2wfL8Ltc55LDhwu",
+    BIN_ID: "68c0998043b1c97be93cf92e",
     UPLOAD_COOLDOWN: 300000,
     USERS: {
         dot: "1400610916285812776",
@@ -56,34 +23,14 @@ const SYNC_CONFIG = {
     }
 };
 
-function getSyncCredentials() {
-    const apiKey = (settings.store.jsonbinApiKey ?? "").trim();
-    const binId = (settings.store.jsonbinBinId ?? "").trim();
-    return {
-        apiKey,
-        binId,
-        configured: Boolean(apiKey && binId && /^[a-zA-Z0-9_-]+$/.test(binId)),
-    };
-}
-
 let lastUploadTime = 0;
 let lastKnownState = "";
 let lastKnownVersion = "";
-let autoSyncInterval: ReturnType<typeof setInterval> | null = null;
-let startupTimeout: ReturnType<typeof setTimeout> | null = null;
-let updateStateTimeout: ReturnType<typeof setTimeout> | null = null;
+let autoSyncInterval: NodeJS.Timeout | null = null;
 let autoSyncEnabled = false;
-let pluginStopped = false;
-let isModalOpen = false;
 
 export function openGuildInfoModal() {
-    if (isModalOpen) return;
-    isModalOpen = true;
-    (openModal as any)((modalProps: any) => <UserList modalProps={modalProps} />, {
-        onCloseCallback: () => {
-            isModalOpen = false;
-        }
-    });
+    (openModal as any)((modalProps: any) => <UserList modalProps={modalProps} />);
 }
 
 const SearchIcon = () => (
@@ -123,15 +70,12 @@ const SyncIcon = () => (
 );
 
 async function uploadToSync(data: any): Promise<boolean> {
-    const { apiKey, binId, configured } = getSyncCredentials();
-    if (!configured) return false;
-
     try {
-        const response = await fetch(`https://api.jsonbin.io/v3/b/${binId}`, {
+        const response = await fetch(`https://api.jsonbin.io/v3/b/${SYNC_CONFIG.BIN_ID}`, {
             method: "PUT",
             headers: {
                 "Content-Type": "application/json",
-                "X-Master-Key": apiKey,
+                "X-Master-Key": SYNC_CONFIG.JSONBIN_API_KEY,
                 "X-Bin-Name": `AutoBan Sync - ${new Date().toISOString()}`
             },
             body: JSON.stringify(data)
@@ -144,11 +88,13 @@ async function uploadToSync(data: any): Promise<boolean> {
         const result = await response.json();
 
         if (result.record) {
+            console.log("Successfully uploaded to sync:", result);
             lastUploadTime = Date.now();
             return true;
+        } else {
+            console.error("Upload failed:", result);
+            return false;
         }
-        console.error("Upload failed:", result);
-        return false;
     } catch (error) {
         console.error("Error uploading to sync:", error);
         return false;
@@ -156,13 +102,10 @@ async function uploadToSync(data: any): Promise<boolean> {
 }
 
 async function downloadFromSync(): Promise<any | null> {
-    const { apiKey, binId, configured } = getSyncCredentials();
-    if (!configured) return null;
-
     try {
-        const response = await fetch(`https://api.jsonbin.io/v3/b/${binId}/latest`, {
+        const response = await fetch(`https://api.jsonbin.io/v3/b/${SYNC_CONFIG.BIN_ID}/latest`, {
             headers: {
-                "X-Master-Key": apiKey
+                "X-Master-Key": SYNC_CONFIG.JSONBIN_API_KEY
             }
         });
 
@@ -179,9 +122,10 @@ async function downloadFromSync(): Promise<any | null> {
 }
 
 // Check if user is a friend
-function isFriend(userId: string) {
+function isFriend(userId) {
     try {
-        if (!isValidSnowflake(userId) || !RelationshipStore) return false;
+        const RelationshipStore = findByPropsLazy("getRelationshipType");
+        if (!RelationshipStore) return false;
 
         // Relationship type 1 = friend
         return RelationshipStore.getRelationshipType(userId) === 1;
@@ -192,17 +136,17 @@ function isFriend(userId: string) {
 }
 
 // Remove friends from ban list
-function removeFriendsFromBanList(pluginName: string, usersKey: string, reasonsKey?: string) {
+function removeFriendsFromBanList(pluginName, usersKey, reasonsKey) {
     const plugin = Vencord.Plugins.plugins[pluginName] as any;
     if (!plugin?.settings?.store) return { removed: 0, usernames: [] };
 
     const userString = plugin.settings.store[usersKey] || "";
-    const userList = userString.split("/").map((s: string) => s.trim()).filter(isValidSnowflake);
+    const userList = userString.split("/").filter(Boolean);
 
     const friendsToRemove: string[] = [];
     const friendUsernames: string[] = [];
 
-    userList.forEach((id: string) => {
+    userList.forEach(id => {
         if (isFriend(id)) {
             friendsToRemove.push(id);
             const user = UserStore.getUser(id);
@@ -212,15 +156,15 @@ function removeFriendsFromBanList(pluginName: string, usersKey: string, reasonsK
 
     if (friendsToRemove.length > 0) {
         // Remove friends from user list
-        const newUsers = userList.filter((id: string) => !friendsToRemove.includes(id));
+        const newUsers = userList.filter(id => !friendsToRemove.includes(id));
         plugin.settings.store[usersKey] = newUsers.join("/");
 
         // Remove friend reasons if they exist
         if (reasonsKey && plugin.settings.store[reasonsKey]) {
             const currentReasons = plugin.settings.store[reasonsKey].split(".").filter(Boolean);
-            const updatedReasons = currentReasons.filter((entry: string) => {
+            const updatedReasons = currentReasons.filter(entry => {
                 const [id] = entry.split("/");
-                return isValidSnowflake(id) && !friendsToRemove.includes(id);
+                return !friendsToRemove.includes(id);
             });
             plugin.settings.store[reasonsKey] = updatedReasons.join(".");
         }
@@ -257,14 +201,16 @@ function startAutoSync(): void {
 
     autoSyncEnabled = true;
     autoSyncInterval = setInterval(async () => {
-        if (!getSyncCredentials().configured) return;
         try {
+            console.log("[AutoSync] Running scheduled sync download...");
             const result = await syncDownload();
             console.log(`[AutoSync] ${result.success ? "Success" : "Failed"}: ${result.message}`);
         } catch (error) {
             console.error("[AutoSync] Error during scheduled sync:", error);
         }
     }, 300000); // 5 minutes = 300000ms
+
+    console.log("[AutoSync] Auto-sync enabled - will sync every 5 minutes");
 }
 
 function stopAutoSync(): void {
@@ -273,16 +219,10 @@ function stopAutoSync(): void {
         autoSyncInterval = null;
     }
     autoSyncEnabled = false;
+    console.log("[AutoSync] Auto-sync disabled");
 }
 
 async function syncUpload(): Promise<{ success: boolean; message: string; }> {
-    if (!getSyncCredentials().configured) {
-        return {
-            success: false,
-            message: "JSONBin sync is not configured. Set JSONBin Bin ID and API Key in AutoBanMenu plugin settings."
-        };
-    }
-
     const now = Date.now();
     const timeLeft = SYNC_CONFIG.UPLOAD_COOLDOWN - (now - lastUploadTime);
 
@@ -308,15 +248,15 @@ async function syncUpload(): Promise<{ success: boolean; message: string; }> {
     let singleData: any = null;
     if (singlePlugin?.settings?.store) {
         const userString = singlePlugin.settings.store.users || "";
-        const userList = userString.split("/").map((s: string) => s.trim()).filter(isValidSnowflake);
+        const userList = userString.split("/").filter(Boolean);
 
         const reasonMap: Record<string, string> = {};
         if (singlePlugin.settings.store.store) {
             const reasonString = singlePlugin.settings.store.store;
             const reasonEntries = reasonString.split(".").filter(Boolean);
-            reasonEntries.forEach((entry: string) => {
+            reasonEntries.forEach(entry => {
                 const [id, reason] = entry.split("/");
-                if (isValidSnowflake(id) && reason) reasonMap[id] = reason;
+                if (id && reason) reasonMap[id] = reason;
             });
         }
 
@@ -324,7 +264,7 @@ async function syncUpload(): Promise<{ success: boolean; message: string; }> {
             version: "1.0",
             plugin: "autoBan",
             exportDate: new Date().toISOString(),
-            users: userList.map((id: string) => ({
+            users: userList.map(id => ({
                 id,
                 reason: reasonMap[id] || ""
             }))
@@ -338,21 +278,15 @@ async function syncUpload(): Promise<{ success: boolean; message: string; }> {
             success: true,
             message: "Successfully uploaded ban lists to sync!"
         };
+    } else {
+        return {
+            success: false,
+            message: "Failed to upload to sync. Check console for details."
+        };
     }
-    return {
-        success: false,
-        message: "Failed to upload to sync. Check console for details."
-    };
 }
 
 async function syncDownload(): Promise<{ success: boolean; message: string; }> {
-    if (!getSyncCredentials().configured) {
-        return {
-            success: false,
-            message: "JSONBin sync is not configured. Set JSONBin Bin ID and API Key in AutoBanMenu plugin settings."
-        };
-    }
-
     const syncResult = await downloadFromSync();
 
     if (!syncResult) {
@@ -380,32 +314,28 @@ async function syncDownload(): Promise<{ success: boolean; message: string; }> {
 
         // Get existing data
         const existingUserString = plugin.settings.store.users || "";
-        const existingUsers = existingUserString.split("/").map((s: string) => s.trim()).filter(isValidSnowflake);
+        const existingUsers = existingUserString.split("/").filter(Boolean);
 
         const existingReasons: Record<string, string> = {};
         if (plugin.settings.store.store) {
             const reasonString = plugin.settings.store.store;
             const reasonEntries = reasonString.split(".").filter(Boolean);
-            reasonEntries.forEach((entry: string) => {
+            reasonEntries.forEach(entry => {
                 const [id, reason] = entry.split("/");
-                if (isValidSnowflake(id) && reason) existingReasons[id] = reason;
+                if (id && reason) existingReasons[id] = reason;
             });
         }
 
-        // Merge only strictly valid snowflake IDs
+        // Merge data
         const mergedUsers = [...existingUsers];
         const mergedReasons = { ...existingReasons };
-        const validSyncedIds: string[] = [];
 
         syncResult.users.forEach((userData: any) => {
-            const rawId = typeof userData?.id === "string" ? userData.id.trim() : "";
-            if (!isValidSnowflake(rawId)) return;
-            validSyncedIds.push(rawId);
-            if (!mergedUsers.includes(rawId)) {
-                mergedUsers.push(rawId);
+            if (userData.id && !mergedUsers.includes(userData.id)) {
+                mergedUsers.push(userData.id);
             }
-            if (typeof userData.reason === "string" && userData.reason.trim()) {
-                mergedReasons[rawId] = userData.reason.replace(/[/.]/g, " ");
+            if (userData.id && userData.reason) {
+                mergedReasons[userData.id] = userData.reason;
             }
         });
 
@@ -413,7 +343,7 @@ async function syncDownload(): Promise<{ success: boolean; message: string; }> {
         plugin.settings.store.users = mergedUsers.join("/");
 
         const reasonEntries = Object.entries(mergedReasons)
-            .filter(([id, reason]) => isValidSnowflake(id) && reason.trim())
+            .filter(([id, reason]) => reason.trim())
             .map(([id, reason]) => `${id}/${reason}`);
         plugin.settings.store.store = reasonEntries.join(".");
 
@@ -421,15 +351,15 @@ async function syncDownload(): Promise<{ success: boolean; message: string; }> {
         lastKnownState = getCurrentBanListState();
         lastKnownVersion = syncResult.version;
 
-        const importedCount = validSyncedIds.length;
-        const newCount = validSyncedIds.filter(id => !existingUsers.includes(id)).length;
+        const importedCount = syncResult.users.length;
+        const newCount = syncResult.users.filter((u: any) => !existingUsers.includes(u.id)).length;
         const uploadDate = new Date(syncResult.exportDate).toLocaleString();
 
         let message = "Successfully synced ban lists!\n\n";
         message += `Last updated: ${uploadDate}\n`;
         message += `Version: ${syncResult.version}\n\n`;
         message += "Results:\n";
-        message += `Total valid users: ${importedCount}\n`;
+        message += `Total users: ${importedCount}\n`;
         message += `New users added: ${newCount}\n`;
         message += `Duplicates merged: ${importedCount - newCount}`;
 
@@ -447,38 +377,23 @@ async function syncDownload(): Promise<{ success: boolean; message: string; }> {
     }
 }
 
-// Validated sequential user fetching with 429 retry_after handling
-async function fetchUser(id: string, shouldAbort?: () => boolean) {
-    if (!isValidSnowflake(id)) return null;
+// Simplified user fetching
+async function fetchUser(id: string) {
+    const user = UserStore.getUser(id);
+    if (user) return user;
 
-    const cached = UserStore.getUser(id);
-    if (cached) return cached;
-
-    for (let attempt = 0; attempt < 3; attempt++) {
-        if (pluginStopped || shouldAbort?.()) return null;
-        try {
-            const response = await RestAPI.get({ url: Constants.Endpoints.USER(id) });
-            if (response?.body) {
-                FluxDispatcher.dispatch({
-                    type: "USER_UPDATE",
-                    user: response.body,
-                });
-            }
-            await sleep(120);
-            return UserStore.getUser(id) ?? response?.body ?? null;
-        } catch (error: any) {
-            if (error?.status === 429 && attempt < 2) {
-                const retryAfterSec = Number(error?.body?.retry_after);
-                const waitMs = (Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 : 1000) + 150;
-                await sleep(waitMs);
-                continue;
-            }
-            console.warn(`Failed to fetch user ${id}:`, error);
-            return null;
-        }
+    try {
+        const response = await RestAPI.get({ url: Constants.Endpoints.USER(id) });
+        FluxDispatcher.dispatch({
+            type: "USER_UPDATE",
+            user: response.body,
+        });
+        await sleep(100); // Simple rate limiting
+        return UserStore.getUser(id);
+    } catch (error) {
+        console.warn(`Failed to fetch user ${id}:`, error);
+        return null;
     }
-
-    return null;
 }
 
 // Export ban list to JSON
@@ -488,7 +403,7 @@ function exportBanList(pluginName: string, usersKey: string, reasonsKey?: string
 
     // Get users
     const userString = plugin.settings.store[usersKey] || "";
-    const userList = userString.split("/").map((s: string) => s.trim()).filter(isValidSnowflake);
+    const userList = userString.split("/").filter(Boolean);
 
     // Get reasons
     const reasonMap: Record<string, string> = {};
@@ -496,9 +411,9 @@ function exportBanList(pluginName: string, usersKey: string, reasonsKey?: string
         const reasonString = plugin.settings.store[reasonsKey];
         const reasonEntries = reasonString.split(".").filter(Boolean);
 
-        reasonEntries.forEach((entry: string) => {
+        reasonEntries.forEach(entry => {
             const [id, reason] = entry.split("/");
-            if (isValidSnowflake(id) && reason) reasonMap[id] = reason;
+            if (id && reason) reasonMap[id] = reason;
         });
     }
 
@@ -507,7 +422,7 @@ function exportBanList(pluginName: string, usersKey: string, reasonsKey?: string
         version: "1.0",
         plugin: pluginName,
         exportDate: new Date().toISOString(),
-        users: userList.map((id: string) => ({
+        users: userList.map(id => ({
             id,
             reason: reasonMap[id] || ""
         }))
@@ -550,38 +465,34 @@ function importBanList(
                     return;
                 }
 
-                const plugin = Vencord.Plugins.plugins[pluginName] as any;
+    const plugin = Vencord.Plugins.plugins[pluginName] as any;
                 if (!plugin?.settings?.store) return;
 
                 // Get existing data
                 const existingUserString = plugin.settings.store[usersKey] || "";
-                const existingUsers = existingUserString.split("/").map((s: string) => s.trim()).filter(isValidSnowflake);
+                const existingUsers = existingUserString.split("/").filter(Boolean);
 
                 const existingReasons: Record<string, string> = {};
                 if (reasonsKey && plugin.settings.store[reasonsKey]) {
                     const reasonString = plugin.settings.store[reasonsKey];
                     const reasonEntries = reasonString.split(".").filter(Boolean);
 
-                    reasonEntries.forEach((entry: string) => {
+                    reasonEntries.forEach(entry => {
                         const [id, reason] = entry.split("/");
-                        if (isValidSnowflake(id) && reason) existingReasons[id] = reason;
+                        if (id && reason) existingReasons[id] = reason;
                     });
                 }
 
-                // Merge data (strictly validate snowflake IDs)
+                // Merge data (override duplicates, add new ones)
                 const mergedUsers = [...existingUsers];
                 const mergedReasons = { ...existingReasons };
-                const validImportedIds: string[] = [];
 
                 importData.users.forEach((userData: any) => {
-                    const rawId = typeof userData?.id === "string" ? userData.id.trim() : "";
-                    if (!isValidSnowflake(rawId)) return;
-                    validImportedIds.push(rawId);
-                    if (!mergedUsers.includes(rawId)) {
-                        mergedUsers.push(rawId);
+                    if (userData.id && !mergedUsers.includes(userData.id)) {
+                        mergedUsers.push(userData.id);
                     }
-                    if (typeof userData.reason === "string" && userData.reason.trim()) {
-                        mergedReasons[rawId] = userData.reason.replace(/[/.]/g, " ");
+                    if (userData.id && userData.reason) {
+                        mergedReasons[userData.id] = userData.reason;
                     }
                 });
 
@@ -590,15 +501,15 @@ function importBanList(
 
                 if (reasonsKey) {
                     const reasonEntries = Object.entries(mergedReasons)
-                        .filter(([id, reason]) => isValidSnowflake(id) && reason.trim())
+                        .filter(([id, reason]) => reason.trim())
                         .map(([id, reason]) => `${id}/${reason}`);
                     plugin.settings.store[reasonsKey] = reasonEntries.join(".");
                 }
 
-                const importedCount = validImportedIds.length;
-                const newCount = validImportedIds.filter(id => !existingUsers.includes(id)).length;
+                const importedCount = importData.users.length;
+                const newCount = importData.users.filter((u: any) => !existingUsers.includes(u.id)).length;
 
-                alert(`Import successful!\n\nImported: ${importedCount} valid users\nNew users added: ${newCount}\nDuplicates merged: ${importedCount - newCount}`);
+                alert(`Import successful!\n\nImported: ${importedCount} users\nNew users added: ${newCount}\nDuplicates merged: ${importedCount - newCount}`);
                 onUpdate();
 
             } catch (error) {
@@ -665,10 +576,15 @@ function BanList({
     useEffect(() => {
         if (!plugin?.settings?.store) return;
 
-        // Load only valid snowflake user IDs
+        // Load users
         const userString = plugin.settings.store[usersKey] || "";
-        const userList = userString.split("/").map((s: string) => s.trim()).filter(isValidSnowflake);
+        const userList = userString.split("/").filter(Boolean);
         setUsers(userList);
+
+        // const result = removeFriendsFromBanList(pluginName, usersKey, reasonsKey);
+        // if (result.removed > 0) {
+        //     console.log(`Auto-removed ${result.removed} friends from ${title}:`, result.usernames);
+        // }
 
         // Load reasons if available
         if (reasonsKey && plugin.settings.store[reasonsKey]) {
@@ -676,76 +592,25 @@ function BanList({
             const reasonEntries = reasonString.split(".").filter(Boolean);
             const reasonMap: Record<string, string> = {};
 
-            reasonEntries.forEach((entry: string) => {
+            reasonEntries.forEach(entry => {
                 const [id, reason] = entry.split("/");
-                if (isValidSnowflake(id) && reason) reasonMap[id] = reason;
+                if (id && reason) reasonMap[id] = reason;
             });
 
             setReasons(reasonMap);
         }
     }, [plugin, usersKey, reasonsKey, updateTrigger]);
 
-    // Sequentially fetch user data with unmount/stop abort and batched setUserMap
+    // Fetch user data
     useEffect(() => {
-        let cancelled = false;
-
-        (async () => {
-            const immediateBatch: Record<string, any> = {};
-            const toFetch: string[] = [];
-
-            for (const id of users) {
-                if (!isValidSnowflake(id)) continue;
-                const cached = UserStore.getUser(id);
-                if (cached) {
-                    immediateBatch[id] = cached;
-                } else {
-                    toFetch.push(id);
-                }
-            }
-
-            if (!cancelled && !pluginStopped && Object.keys(immediateBatch).length > 0) {
-                setUserMap(prev => {
-                    let changed = false;
-                    for (const id of Object.keys(immediateBatch)) {
-                        if (prev[id] !== immediateBatch[id]) {
-                            changed = true;
-                            break;
-                        }
-                    }
-                    return changed ? { ...prev, ...immediateBatch } : prev;
-                });
-            }
-
-            let pendingBatch: Record<string, any> = {};
-            let pendingCount = 0;
-
-            const flushBatch = () => {
-                if (pendingCount === 0 || cancelled || pluginStopped) return;
-                const snapshot = pendingBatch;
-                pendingBatch = {};
-                pendingCount = 0;
-                setUserMap(prev => ({ ...prev, ...snapshot }));
-            };
-
-            for (const id of toFetch) {
-                if (cancelled || pluginStopped) break;
-                const user = await fetchUser(id, () => cancelled || pluginStopped);
-                if (cancelled || pluginStopped) break;
+        users.forEach(async id => {
+            if (!userMap[id]) {
+                const user = await fetchUser(id);
                 if (user) {
-                    pendingBatch[id] = user;
-                    pendingCount++;
-                    if (pendingCount >= 10) {
-                        flushBatch();
-                    }
+                    setUserMap(prev => ({ ...prev, [id]: user }));
                 }
             }
-
-            flushBatch();
-        })();
-
-        return () => {
-            cancelled = true;
-        };
+        });
     }, [users]);
 
     // Filter users based on search
@@ -1002,7 +867,7 @@ function BanList({
 
                                 {/* Avatar */}
                                 <img
-                                    onClick={() => { if (isValidSnowflake(id)) openUserProfile(id); }}
+                                    onClick={() => openUserProfile(id)}
                                     src={user?.getAvatarURL?.() ?? "https://cdn.discordapp.com/embed/avatars/0.png"}
                                     style={{
                                         width: "48px",
@@ -1134,25 +999,11 @@ function UserList({ modalProps }: { modalProps: any; }) {
     const [activeTab, setActiveTab] = useState<"single" | "multi">("single");
     const [refreshKey, setRefreshKey] = useState(0);
 
-    useEffect(() => {
-        isModalOpen = true;
-        return () => {
-            isModalOpen = false;
-            if (updateStateTimeout) {
-                clearTimeout(updateStateTimeout);
-                updateStateTimeout = null;
-            }
-        };
-    }, []);
-
     const handleUpdate = () => {
         setRefreshKey(prev => prev + 1);
-        if (updateStateTimeout) clearTimeout(updateStateTimeout);
-        updateStateTimeout = setTimeout(() => {
-            updateStateTimeout = null;
-            if (!pluginStopped) {
-                lastKnownState = getCurrentBanListState();
-            }
+        // Update last known state when changes are made
+        setTimeout(() => {
+            lastKnownState = getCurrentBanListState();
         }, 100);
     };
 
@@ -1407,24 +1258,26 @@ export default definePlugin({
     ],
 
     dependencies: ["CommandsAPI"],
-    settings,
 
     commands: [
         {
             name: "sync",
             description: "Download and sync ban lists from shared storage",
             inputType: ApplicationCommandInputType.BUILT_IN,
-            execute: async (_opts, ctx) => {
+            execute: async (opts, ctx) => {
+                console.log("[AutoBan] Sync command executed");
                 try {
+                    console.log("[AutoBan] Starting sync download...");
                     const result = await syncDownload();
-                    sendBotMessage(ctx.channel.id, {
+                    console.log("[AutoBan] Sync result:", result);
+                    return {
                         content: `[SYNC] ${result.message}`
-                    });
+                    };
                 } catch (error) {
                     console.error("[AutoBan] Sync command error:", error);
-                    sendBotMessage(ctx.channel.id, {
-                        content: `[SYNC ERROR] Failed to sync ban lists. Error: ${(error as any)?.message || "Unknown error"}`
-                    });
+                    return {
+                        content: `[SYNC ERROR] Failed to sync ban lists. Error: ${(error as any).message || "Unknown error"}`
+                    };
                 }
             }
         },
@@ -1432,17 +1285,20 @@ export default definePlugin({
             name: "upload",
             description: "Upload current ban lists to shared storage",
             inputType: ApplicationCommandInputType.BUILT_IN,
-            execute: async (_opts, ctx) => {
+            execute: async (opts, ctx) => {
+                console.log("[AutoBan] Upload command executed");
                 try {
+                    console.log("[AutoBan] Starting upload...");
                     const result = await syncUpload();
-                    sendBotMessage(ctx.channel.id, {
+                    console.log("[AutoBan] Upload result:", result);
+                    return {
                         content: `[UPLOAD] ${result.message}`
-                    });
+                    };
                 } catch (error) {
                     console.error("[AutoBan] Upload command error:", error);
-                    sendBotMessage(ctx.channel.id, {
-                        content: `[UPLOAD ERROR] Failed to upload ban lists. Error: ${(error as any)?.message || "Unknown error"}`
-                    });
+                    return {
+                        content: `[UPLOAD ERROR] Failed to upload ban lists. Error: ${(error as any).message || "Unknown error"}`
+                    };
                 }
             }
         },
@@ -1463,64 +1319,46 @@ export default definePlugin({
                 }
             ],
             execute: async (opts, ctx) => {
+                console.log("[AutoSync] Command executed with:", opts);
                 try {
                     const state = findOption(opts, "state", "")?.toLowerCase();
 
                     if (state === "on") {
-                        if (!getSyncCredentials().configured) {
-                            sendBotMessage(ctx.channel.id, {
-                                content: "[AUTOSYNC] Configure JSONBin Bin ID and API Key in AutoBanMenu plugin settings first."
-                            });
-                            return;
-                        }
                         startAutoSync();
-                        sendBotMessage(ctx.channel.id, {
+                        return {
                             content: "[AUTOSYNC] Auto-sync enabled! Ban lists will be downloaded every 5 minutes."
-                        });
+                        };
                     } else if (state === "off") {
                         stopAutoSync();
-                        sendBotMessage(ctx.channel.id, {
+                        return {
                             content: "[AUTOSYNC] Auto-sync disabled."
-                        });
+                        };
                     } else {
-                        sendBotMessage(ctx.channel.id, {
+                        return {
                             content: "[AUTOSYNC ERROR] Please use 'on' or 'off' as the argument."
-                        });
+                        };
                     }
                 } catch (error) {
                     console.error("[AutoSync] Command error:", error);
-                    sendBotMessage(ctx.channel.id, {
-                        content: `[AUTOSYNC ERROR] Failed to toggle auto-sync. Error: ${(error as any)?.message || "Unknown error"}`
-                    });
+                    return {
+                        content: `[AUTOSYNC ERROR] Failed to toggle auto-sync. Error: ${(error as any).message || "Unknown error"}`
+                    };
                 }
             }
         }
     ],
 
     start() {
-        pluginStopped = false;
         document.addEventListener("keydown", handleKeydown);
-        if (startupTimeout) clearTimeout(startupTimeout);
-        startupTimeout = setTimeout(() => {
-            startupTimeout = null;
-            if (!pluginStopped) {
-                lastKnownState = getCurrentBanListState();
-            }
+        // Initialize last known state
+        setTimeout(() => {
+            lastKnownState = getCurrentBanListState();
         }, 1000);
     },
 
     stop() {
-        pluginStopped = true;
-        isModalOpen = false;
         document.removeEventListener("keydown", handleKeydown);
-        if (startupTimeout) {
-            clearTimeout(startupTimeout);
-            startupTimeout = null;
-        }
-        if (updateStateTimeout) {
-            clearTimeout(updateStateTimeout);
-            updateStateTimeout = null;
-        }
+        // Clean up auto-sync when plugin stops
         if (autoSyncInterval) {
             clearInterval(autoSyncInterval);
             autoSyncInterval = null;
@@ -1530,9 +1368,7 @@ export default definePlugin({
 });
 
 function handleKeydown(e: KeyboardEvent) {
-    if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat && e.altKey && e.key?.toLowerCase() === "j") {
-        if (isModalOpen) return;
-        e.preventDefault();
+    if (e.altKey && e.key.toLowerCase() === "j") {
         openGuildInfoModal();
     }
 }

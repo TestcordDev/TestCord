@@ -25,10 +25,10 @@ import { classes } from "@utils/misc";
 import { IconComponent, IconProps } from "@utils/types";
 import { Channel, Message } from "@vencord/discord-types";
 import { findCssClassesLazy } from "@webpack";
-import { Clickable, React, useLayoutEffect, useMemo, useRef } from "@webpack/common";
+import { Clickable, useEffect, useLayoutEffect, useMemo, useRef, useState } from "@webpack/common";
 import type { ComponentType, HTMLProps, MouseEventHandler, ReactElement, ReactNode } from "react";
 
-import { useSettings } from "./Settings";
+import { SettingsStore, useSettings } from "./Settings";
 
 const logger = new Logger("MessagePopover");
 
@@ -100,6 +100,17 @@ function VencordPopoverButtons(props: { Component?: React.ComponentType<MessageP
 
     const { messagePopoverButtons } = useSettings(["uiElements.messagePopoverButtons.*"]).uiElements;
 
+    // Same rationale as the chat bar row: the popover re-renders on every
+    // hover, re-running all factories each time. Skip when nothing a factory
+    // consumes changed. Factories only get the message; live data flows
+    // through their own hooks/subscriptions.
+    const [settingsTick, setSettingsTick] = useState(0);
+    useEffect(() => {
+        const listener = () => setSettingsTick(t => t + 1);
+        SettingsStore.addGlobalChangeListener(listener);
+        return () => SettingsStore.removeGlobalChangeListener(listener);
+    }, []);
+
     const enabledKey = (() => {
         let key = "";
         for (const [mapKey] of MessagePopoverButtonMap) {
@@ -143,7 +154,7 @@ function VencordPopoverButtons(props: { Component?: React.ComponentType<MessageP
             }
         }
         return nodes;
-    }, [Component, message.id, message.editedTimestamp, message.channel_id, enabledKey, _capturedToolbarButton ? 1 : 0]);
+    }, [Component, message.id, message.editedTimestamp, message.channel_id, enabledKey, settingsTick, _capturedToolbarButton ? 1 : 0]);
 
     // The overflow scroller lives here rather than only in the messagePopover patch
     // so the bar stays usable even when that patch fails to match Discord's build.
@@ -166,14 +177,8 @@ function OverflowArrow({ direction, onClick }: { direction: "left" | "right", on
     );
 }
 
-let PopoverOverflowContext: React.Context<boolean> | undefined;
-function getPopoverOverflowContext() {
-    return (PopoverOverflowContext ??= React.createContext(false));
-}
-
-function PopoverOverflowInner({ children }: { children: ReactNode; }) {
+function PopoverOverflow({ children }: { children: ReactNode; }) {
     const scrollerRef = useRef<HTMLDivElement>(null);
-    const OverflowContext = getPopoverOverflowContext();
 
     useLayoutEffect(() => {
         const scroller = scrollerRef.current;
@@ -196,22 +201,14 @@ function PopoverOverflowInner({ children }: { children: ReactNode; }) {
     };
 
     return (
-        <OverflowContext.Provider value={true}>
-            <div ref={scrollerRef} className="vc-popover-overflow">
-                <div className="vc-popover-overflow-track">
-                    <OverflowArrow direction="left" onClick={() => scroll(-1)} />
-                    {children}
-                    <OverflowArrow direction="right" onClick={() => scroll(1)} />
-                </div>
+        <div ref={scrollerRef} className="vc-popover-overflow">
+            <div className="vc-popover-overflow-track">
+                <OverflowArrow direction="left" onClick={() => scroll(-1)} />
+                {children}
+                <OverflowArrow direction="right" onClick={() => scroll(1)} />
             </div>
-        </OverflowContext.Provider>
+        </div>
     );
-}
-
-function PopoverOverflow({ children }: { children: ReactNode; }) {
-    const isNested = React.useContext(getPopoverOverflowContext());
-    if (isNested) return <>{children}</>;
-    return <PopoverOverflowInner>{children}</PopoverOverflowInner>;
 }
 
 export function _wrapPopoverBar(children: ReactNode[]) {

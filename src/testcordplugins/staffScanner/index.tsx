@@ -5,7 +5,6 @@
  */
 
 import { ApplicationCommandInputType, sendBotMessage } from "@api/Commands";
-import { DataStore } from "@api/index";
 import { showNotification } from "@api/Notifications";
 import { definePluginSettings, Settings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -21,13 +20,9 @@ const SelectedChannelStore = findStoreLazy("SelectedChannelStore");
 const SelectedGuildStore = findStoreLazy("SelectedGuildStore");
 const logger = new Logger("StaffScanner");
 const STAFF_FLAG = 1;
-const STAFF_ROLE_CACHE_TTL_MS = 30_000;
-const MAX_AUDIO_FILE_BYTES = 5 * 1024 * 1024;
 const currentChannelStaff = new Set<string>();
 const emptyIdSet = new Set<string>();
 const idSetCache = new Map<string, Set<string>>();
-const staffRoleCache = new Map<string, { mask: bigint; roleIds: Set<string>; expiresAt: number; }>();
-const memberJoinTimers = new Set<ReturnType<typeof setTimeout>>();
 let currentVoiceChannelId: string | null = null;
 
 const SOUND_BASE_URL = "https://raw.githubusercontent.com/ImHisako/Illegalcord/main/src/illegalcordplugins/StaffDetector/sounds";
@@ -46,46 +41,6 @@ const audioNameKeys = {
     customJoinSoundData: "customJoinSoundDataName",
     customLeaveSoundData: "customLeaveSoundDataName",
 } satisfies Record<AudioDataKey, AudioNameKey>;
-
-const AUDIO_DATASTORE_KEYS: Record<AudioDataKey, string> = {
-    customJoinSoundData: "StaffScanner_customJoinSoundData",
-    customLeaveSoundData: "StaffScanner_customLeaveSoundData",
-};
-const audioDataMemoryCache: Partial<Record<AudioDataKey, string>> = {};
-
-function isAudioDataUriWithinLimit(value: string): boolean {
-    const match = /^data:[^,]*;base64,(.*)$/s.exec(value);
-    if (!match) return false;
-    const base64 = match[1];
-    const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
-    return Math.floor(base64.length * 3 / 4) - padding <= MAX_AUDIO_FILE_BYTES;
-}
-
-async function resolveCustomAudioData(dataKey: AudioDataKey): Promise<string> {
-    const cached = audioDataMemoryCache[dataKey];
-    if (cached) return cached;
-    try {
-        const stored = await DataStore.get(AUDIO_DATASTORE_KEYS[dataKey]);
-        if (typeof stored === "string" && isAudioDataUriWithinLimit(stored)) {
-            audioDataMemoryCache[dataKey] = stored;
-            return stored;
-        }
-    } catch { }
-
-    const legacy = settings.store[dataKey];
-    if (!legacy) return "";
-    if (!isAudioDataUriWithinLimit(legacy)) {
-        settings.store[dataKey] = "";
-        return "";
-    }
-
-    try {
-        await DataStore.set(AUDIO_DATASTORE_KEYS[dataKey], legacy);
-        audioDataMemoryCache[dataKey] = legacy;
-        settings.store[dataKey] = "";
-    } catch { }
-    return legacy;
-}
 
 const C = {
     notif: "#ef5350",
@@ -321,41 +276,16 @@ function readFileAsDataUri(file: File): Promise<string> {
 function AudioUploadButton({ label, dataKey }: { label: string; dataKey: AudioDataKey; }) {
     const nameKey = audioNameKeys[dataKey];
     const [filename, setFilename] = React.useState<string>(() => {
-        if (settings.store[nameKey]) return settings.store[nameKey];
-        if (audioDataMemoryCache[dataKey] || settings.store[dataKey]) return "Uploaded";
-        return "";
+        const data = settings.store[dataKey];
+        return data ? (settings.store[nameKey] || "Uploaded") : "";
     });
-
-    React.useEffect(() => {
-        let active = true;
-        if (!filename) {
-            void resolveCustomAudioData(dataKey).then(data => {
-                if (active && data) {
-                    setFilename(settings.store[nameKey] || "Uploaded");
-                }
-            });
-        }
-        return () => { active = false; };
-    }, [dataKey, nameKey, filename]);
 
     async function handleClick() {
         const file = await chooseFile("audio/*");
         if (!file) return;
 
-        if (file.size > MAX_AUDIO_FILE_BYTES) {
-            Toasts.show({
-                message: "Audio file is too large (max 5 MB).",
-                id: Toasts.genId(),
-                type: Toasts.Type.FAILURE,
-            });
-            return;
-        }
-
         try {
-            const dataUri = await readFileAsDataUri(file);
-            await DataStore.set(AUDIO_DATASTORE_KEYS[dataKey], dataUri);
-            audioDataMemoryCache[dataKey] = dataUri;
-            if (settings.store[dataKey]) settings.store[dataKey] = "";
+            settings.store[dataKey] = await readFileAsDataUri(file);
             settings.store[nameKey] = file.name;
             setFilename(file.name);
         } catch (error) {
@@ -369,8 +299,6 @@ function AudioUploadButton({ label, dataKey }: { label: string; dataKey: AudioDa
     }
 
     function handleClear() {
-        delete audioDataMemoryCache[dataKey];
-        void DataStore.del(AUDIO_DATASTORE_KEYS[dataKey]);
         settings.store[dataKey] = "";
         settings.store[nameKey] = "";
         setFilename("");
@@ -434,19 +362,18 @@ function parseIdSet(raw: string): Set<string> {
 }
 
 function shouldFlag(userId: string, guildId: string, staffRoleIds: Set<string>): boolean {
-    const { plain } = settings;
-    const excludedUsers = parseIdSet(plain.userExcludeIds);
+    const excludedUsers = parseIdSet(settings.store.userExcludeIds);
     if (excludedUsers.size > 0 && excludedUsers.has(userId)) return false;
 
-    const includedUsers = parseIdSet(plain.userIncludeIds);
+    const includedUsers = parseIdSet(settings.store.userIncludeIds);
     if (includedUsers.size > 0) return includedUsers.has(userId);
 
-    const mode = plain.serverFilterMode;
+    const mode = settings.store.serverFilterMode;
     if (mode === "include") {
-        const includedServers = parseIdSet(plain.serverIncludeIds);
+        const includedServers = parseIdSet(settings.store.serverIncludeIds);
         if (includedServers.size > 0 && !includedServers.has(guildId)) return false;
     } else if (mode === "exclude") {
-        const excludedServers = parseIdSet(plain.serverExcludeIds);
+        const excludedServers = parseIdSet(settings.store.serverExcludeIds);
         if (excludedServers.has(guildId)) return false;
     }
 
@@ -454,25 +381,18 @@ function shouldFlag(userId: string, guildId: string, staffRoleIds: Set<string>):
 }
 
 function getStaffPermissionMask(): bigint {
-    const { plain } = settings;
     let permissions = 0n;
     for (const [key, permission] of permChecks) {
-        if (plain[key]) permissions |= PermissionsBits[permission];
+        if (settings.store[key]) permissions |= PermissionsBits[permission];
     }
     return permissions;
 }
 
 function getStaffRoleIds(guildId: string): Set<string> {
     const staffPermissions = getStaffPermissionMask();
-    if (staffPermissions === 0n) return emptyIdSet;
-
-    const now = Date.now();
-    const cached = staffRoleCache.get(guildId);
-    if (cached && cached.mask === staffPermissions && now < cached.expiresAt) {
-        return cached.roleIds;
-    }
-
     const staffRoleIds = new Set<string>();
+    if (staffPermissions === 0n) return staffRoleIds;
+
     const roles = GuildRoleStore.getSortedRoles(guildId);
     for (const role of roles) {
         if (!role?.id) continue;
@@ -483,11 +403,6 @@ function getStaffRoleIds(guildId: string): Set<string> {
         }
     }
 
-    staffRoleCache.set(guildId, {
-        mask: staffPermissions,
-        roleIds: staffRoleIds,
-        expiresAt: now + STAFF_ROLE_CACHE_TTL_MS,
-    });
     return staffRoleIds;
 }
 
@@ -517,9 +432,9 @@ function isStaffBadge(user: unknown): boolean {
     } catch { }
 
     // Discord has shipped publicFlags/flags as both number and bigint across builds.
-    for (const value of [candidate.publicFlags, candidate.public_flags, candidate.flags]) {
-        if (typeof value === "bigint" && (value & BigInt(STAFF_FLAG)) === BigInt(STAFF_FLAG)) return true;
-        if (typeof value === "number" && (value & STAFF_FLAG) === STAFF_FLAG) return true;
+    for (const value of [candidate.publicFlags ?? candidate.public_flags, candidate.flags]) {
+        if (typeof value === "bigint") return (value & BigInt(STAFF_FLAG)) === BigInt(STAFF_FLAG);
+        if (typeof value === "number") return (value & STAFF_FLAG) === STAFF_FLAG;
     }
     return false;
 }
@@ -561,19 +476,11 @@ function playSrc(src: string): void {
 function playStaffSound(isJoin: boolean): void {
     if (!settings.store.enableSounds) return;
     if (settings.store.useCustomSounds) {
-        const dataKey: AudioDataKey = isJoin ? "customJoinSoundData" : "customLeaveSoundData";
-        void resolveCustomAudioData(dataKey).then(dataUri => {
-            if (dataUri) {
-                playSrc(dataUri);
-                return;
-            }
-            const url = (isJoin ? settings.store.customJoinSound : settings.store.customLeaveSound)?.trim();
-            if (url) {
-                playSrc(url);
-                return;
-            }
-            playSrc(isJoin ? CUSTOM_DEFAULT_URLS.join : CUSTOM_DEFAULT_URLS.leave);
-        });
+        const dataUri = isJoin ? settings.store.customJoinSoundData : settings.store.customLeaveSoundData;
+        if (dataUri) { playSrc(dataUri); return; }
+        const url = (isJoin ? settings.store.customJoinSound : settings.store.customLeaveSound)?.trim();
+        if (url) { playSrc(url); return; }
+        playSrc(isJoin ? CUSTOM_DEFAULT_URLS.join : CUSTOM_DEFAULT_URLS.leave);
         return;
     }
     playSrc(isJoin ? DEFAULT_SOUND_URLS.join : DEFAULT_SOUND_URLS.leave);
@@ -769,38 +676,18 @@ export default definePlugin({
     ],
 
     start() {
-        void resolveCustomAudioData("customJoinSoundData");
-        void resolveCustomAudioData("customLeaveSoundData");
         const vcId: string | null = SelectedChannelStore.getVoiceChannelId?.() ?? null;
         currentVoiceChannelId = vcId;
         if (vcId) scanChannelStaff(vcId);
     },
 
     stop() {
-        for (const timer of memberJoinTimers) clearTimeout(timer);
-        memberJoinTimers.clear();
         currentChannelStaff.clear();
         currentVoiceChannelId = null;
         idSetCache.clear();
-        staffRoleCache.clear();
-        delete audioDataMemoryCache.customJoinSoundData;
-        delete audioDataMemoryCache.customLeaveSoundData;
     },
 
     flux: {
-        GUILD_ROLE_CREATE({ guildId }: { guildId?: string; }) {
-            if (guildId) staffRoleCache.delete(guildId);
-            else staffRoleCache.clear();
-        },
-        GUILD_ROLE_UPDATE({ guildId }: { guildId?: string; }) {
-            if (guildId) staffRoleCache.delete(guildId);
-            else staffRoleCache.clear();
-        },
-        GUILD_ROLE_DELETE({ guildId }: { guildId?: string; }) {
-            if (guildId) staffRoleCache.delete(guildId);
-            else staffRoleCache.clear();
-        },
-
         VOICE_CHANNEL_SELECT({ channelId }: { channelId: string | null; }) {
             if (channelId === currentVoiceChannelId) return;
             currentVoiceChannelId = channelId;
@@ -858,11 +745,7 @@ export default definePlugin({
         GUILD_MEMBER_ADD(event: any) {
             const guildId: string | undefined = event.guildId ?? event.guild_id ?? event.member?.guildId ?? event.guild?.id;
             const userId: string | undefined = event.user?.id ?? event.userId ?? event.member?.userId;
-            const timer = setTimeout(() => {
-                memberJoinTimers.delete(timer);
-                handleMemberJoin(guildId, userId, event.user);
-            }, 600);
-            memberJoinTimers.add(timer);
+            setTimeout(() => handleMemberJoin(guildId, userId, event.user), 600);
         }
     }
 });

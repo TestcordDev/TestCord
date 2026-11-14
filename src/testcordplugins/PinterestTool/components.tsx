@@ -993,9 +993,8 @@ function ResultCard({ result, kind, favorite, menuId, setMenuId, onSelect, onFav
         card.addEventListener("contextmenu", onContextMenu);
         return () => card.removeEventListener("contextmenu", onContextMenu);
     }, [key]);
-    const isMenuOpen = menuId === key;
     return (
-        <div role="button" tabIndex={0} className={classes(cl("card"), round && kind === "AVATAR" && cl("card-round"), isMenuOpen && cl("card-menu-open"))}
+        <div role="button" tabIndex={0} className={classes(cl("card"), round && kind === "AVATAR" && cl("card-round"))}
             aria-label={t("select") + ": " + label} onClick={() => onSelect(result, kind)}
             ref={cardRef}
             onKeyDown={event => {
@@ -2515,7 +2514,7 @@ export function PinterestProfileModal({ target, onEditFile, onApplied, ...props 
                 </div>
                 <ModalCloseButton onClick={props.onClose} />
             </ModalHeader>
-            <ModalContent className={classes(cl("profile-modal-content"), target === "BANNER" && cl("profile-modal-content-banner"))}>
+            <ModalContent className={cl("profile-modal-content")}>
                 {selecting && !effectsRequest ? <div className={cl("preparing-overlay")} role="status" aria-live="polite"><span className={cl("preparing-spinner")}/>{t("fitting")}</div> : null}
                 <PinterestBrowser
                     query={query}

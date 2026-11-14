@@ -7,15 +7,11 @@
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
-let active = false;
-let origSRD: typeof RTCPeerConnection.prototype.setRemoteDescription | null = null;
-let origSLD: typeof RTCPeerConnection.prototype.setLocalDescription | null = null;
-let wrappedSRD: typeof RTCPeerConnection.prototype.setRemoteDescription | null = null;
-let wrappedSLD: typeof RTCPeerConnection.prototype.setLocalDescription | null = null;
+const orig = {};
 
-const mungeSDP = (sdp: string) => {
+const mungeSDP = sdp => {
     if (!sdp) return sdp;
-    const opusPts = new Set<string>();
+    const opusPts = new Set();
     // find the opus codecs by PT (payload type)
     // and add them to a set to update the params later
     // this is a known issue with discord's implementation
@@ -36,9 +32,9 @@ const mungeSDP = (sdp: string) => {
     });
 };
 
-const patchSDPDesc = <T extends { type?: RTCSdpType; sdp?: string; } | undefined>(desc: T): T => {
+const patchSDPDesc = desc => {
     if (!desc || !desc.sdp) return desc;
-    return { ...desc, sdp: mungeSDP(desc.sdp) };
+    return { type: desc.type, sdp: mungeSDP(desc.sdp) };
 };
 
 export default definePlugin({
@@ -49,48 +45,42 @@ export default definePlugin({
     authors: [TestcordDevs.x2b],
 
     async start() {
-        active = true;
+        const SRD = RTCPeerConnection.prototype.setRemoteDescription as any;
+        const SLD = RTCPeerConnection.prototype.setLocalDescription as any;
 
-        const currentSRD = RTCPeerConnection.prototype.setRemoteDescription;
-        if (!wrappedSRD) {
-            origSRD = currentSRD;
-            wrappedSRD = function (this: RTCPeerConnection, desc: RTCSessionDescriptionInit, ...rest: unknown[]) {
-                return (origSRD as (...args: unknown[]) => Promise<void>).call(this, active ? patchSDPDesc(desc) : desc, ...rest);
-            } as typeof RTCPeerConnection.prototype.setRemoteDescription;
-            RTCPeerConnection.prototype.setRemoteDescription = wrappedSRD;
-        } else if (currentSRD === origSRD) {
-            RTCPeerConnection.prototype.setRemoteDescription = wrappedSRD;
+        // only wrap if not already wrapped by this plugin
+        if (!SRD._stereoScreenshareAudioPatched) {
+            (orig as any).SRD = SRD;
+            const wrappedSRD = function (this: RTCPeerConnection, desc: any, ...rest: any[]) {
+                return SRD.call(this, patchSDPDesc(desc), ...rest);
+            };
+            (wrappedSRD as any)._stereoScreenshareAudioPatched = true;
+            RTCPeerConnection.prototype.setRemoteDescription = wrappedSRD as any;
         }
 
-        const currentSLD = RTCPeerConnection.prototype.setLocalDescription;
-        if (!wrappedSLD) {
-            origSLD = currentSLD;
-            wrappedSLD = function (this: RTCPeerConnection, desc?: RTCLocalSessionDescriptionInit, ...rest: unknown[]) {
-                return (origSLD as (...args: unknown[]) => Promise<void>).call(this, active ? patchSDPDesc(desc) : desc, ...rest);
-            } as typeof RTCPeerConnection.prototype.setLocalDescription;
-            RTCPeerConnection.prototype.setLocalDescription = wrappedSLD;
-        } else if (currentSLD === origSLD) {
-            RTCPeerConnection.prototype.setLocalDescription = wrappedSLD;
+        if (!SLD._stereoScreenshareAudioPatched) {
+            (orig as any).SLD = SLD;
+            const wrappedSLD = function (this: RTCPeerConnection, desc: any, ...rest: any[]) {
+                return SLD.call(this, patchSDPDesc(desc), ...rest);
+            };
+            (wrappedSLD as any)._stereoScreenshareAudioPatched = true;
+            RTCPeerConnection.prototype.setLocalDescription = wrappedSLD as any;
         }
     },
 
     async stop() {
-        active = false;
-
-        // Only restore original method if the prototype property still equals our wrapper;
-        // otherwise another plugin wrapped on top of us, so leave its wrapper intact while
-        // `active = false` makes our wrapper a pure pass-through.
-        if (wrappedSRD && RTCPeerConnection.prototype.setRemoteDescription === wrappedSRD && origSRD) {
-            RTCPeerConnection.prototype.setRemoteDescription = origSRD;
-            wrappedSRD = null;
-            origSRD = null;
+        // only restore if our own wrapper is still the active one,
+        // otherwise another plugin owns the chain and we leave it alone
+        const srd = RTCPeerConnection.prototype.setRemoteDescription as any;
+        if (srd?._stereoScreenshareAudioPatched && (orig as any).SRD) {
+            RTCPeerConnection.prototype.setRemoteDescription = (orig as any).SRD;
         }
-
-        if (wrappedSLD && RTCPeerConnection.prototype.setLocalDescription === wrappedSLD && origSLD) {
-            RTCPeerConnection.prototype.setLocalDescription = origSLD;
-            wrappedSLD = null;
-            origSLD = null;
+        const sld = RTCPeerConnection.prototype.setLocalDescription as any;
+        if (sld?._stereoScreenshareAudioPatched && (orig as any).SLD) {
+            RTCPeerConnection.prototype.setLocalDescription = (orig as any).SLD;
         }
+        (orig as any).SRD = undefined;
+        (orig as any).SLD = undefined;
     },
 
 });

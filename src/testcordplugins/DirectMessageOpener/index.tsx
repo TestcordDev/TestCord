@@ -4,13 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { HeaderBarButton } from "@api/HeaderBar";
+import "./style.css";
+
+import { HeaderBarButton, HeaderBarIcon } from "@api/HeaderBar";
+import { ErrorBoundary } from "@components/index";
 import { TestcordDevs } from "@utils/constants";
 import { ModalContent, ModalFooter, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import { Button, Forms, Modal, NavigationRouter, React, RestAPI, TextInput } from "@webpack/common";
-
-import managedStyle from "./style.css?managed";
 const FormText = Forms.FormText as any;
 
 const UserIcon = (props: any) => (
@@ -137,14 +138,27 @@ function openDirectMessageModal() {
     openModal(props => <DirectMessageModal {...props} />);
 }
 
+function ToolBarHeader() {
+    return (
+        <ErrorBoundary noop={true}>
+            <HeaderBarIcon
+                tooltip="Open DM by User ID"
+                position="bottom"
+                className="vc-plugin-icon-button vc-dm-opener"
+                iconClassName="vc-plugin-icon-button"
+                icon={UserIcon}
+                onClick={openDirectMessageModal}
+            />
+        </ErrorBoundary>
+    );
+}
+
 export default definePlugin({
     id: "DirectMessageOpener",
     name: "DirectMessageOpener",
     description: "Open a DM with any user by entering their User ID via a toolbar button",
     tags: ["Chat", "Utility"],
     authors: [TestcordDevs.SirPhantom89,],
-    dependencies: ["HeaderBarAPI", "CommandsAPI"],
-    managedStyle,
 
     patches: [
         {

@@ -19,7 +19,6 @@ const UNKNOWN_TTL_MS = 30 * 1000;
 const CLEAR_TTL_MS = 2 * 60 * 1000;
 const BLOCKED_TTL_MS = 5 * 60 * 1000;
 const MAX_CONCURRENT_REQUESTS = 4;
-const MAX_CACHE_ENTRIES = 500;
 
 const cache = new Map<string, DetectionRecord>();
 const inflight = new Map<string, Promise<BlockDetectionState>>();
@@ -57,27 +56,14 @@ function getRequestVersion(userId: string) {
 }
 
 function bumpRequestVersion(userId: string) {
-    const nextVersion = getRequestVersion(userId) + 1;
-    requestVersions.delete(userId);
-    requestVersions.set(userId, nextVersion);
-    while (requestVersions.size > MAX_CACHE_ENTRIES) {
-        const oldest = requestVersions.keys().next().value;
-        if (oldest === undefined) break;
-        requestVersions.delete(oldest);
-    }
+    requestVersions.set(userId, getRequestVersion(userId) + 1);
 }
 
 function setRecord(userId: string, state: BlockDetectionState) {
-    cache.delete(userId);
     cache.set(userId, {
         state,
         checkedAt: Date.now()
     });
-    while (cache.size > MAX_CACHE_ENTRIES) {
-        const oldest = cache.keys().next().value;
-        if (oldest === undefined) break;
-        cache.delete(oldest);
-    }
     notify(userId);
     return state;
 }

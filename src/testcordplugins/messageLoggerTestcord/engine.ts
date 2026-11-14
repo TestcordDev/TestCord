@@ -9,8 +9,7 @@ import { Logger } from "@utils/Logger";
 import type { Channel, Message, MessageJSON } from "@vencord/discord-types";
 import { ChannelStore, FluxDispatcher, MessageStore, SelectedChannelStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
-import { applyBatch, clearLogs, clearUnprotectedLogs, getAllHistoryForChannel, getChannelLogsAfter, getDatabase, getGuildLogs, getLogById, repairEditedRecords, runMaintenance } from "./db";
-import { indexRecords, removeInPlace, upsertInPlace } from "./mirrorIndex";
+import { applyBatch, clearLogs, clearUnprotectedLogs, getAllHistoryForChannel, getChannelLogsAfter, getDatabase, getGuildLogs, getLogById, repairEditedRecords, runMaintenance, stripUncloneable } from "./db";
 import { invalidateMessageClassCache } from "./render";
 import { ensureAttachmentSaved, pruneSavedAttachments } from "./saveImage";
 import { settings } from "./settings";
@@ -23,28 +22,17 @@ const channelMessageCache = new Map<string, LoggedMessage>();
 const pendingWrites = new Map<string, LogRecord>();
 const pendingDeletes = new Set<string>();
 const pendingUnknownDeletes = new Map<string, { payload: MessageDeletePayload; ts: number; }>();
-const flushRetryCounts = new Map<string, number>();
 const PENDING_DELETE_TTL = 15_000;
-const FLUSH_RETRY_BASE_MS = 1_000;
 const STATUS_PRIORITY: Record<LogStatus, number> = {
     [LogStatus.EDITED]: 0,
     [LogStatus.DELETED]: 1,
     [LogStatus.GHOST_PINGED]: 2
 };
 const EPHEMERAL = 64;
-const IGNORED_MESSAGE_KEYS = new Set([
-    "customRenderedContent",
-    "__messageloggerDiff",
-    "__messageloggerDiffKey",
-    "__messageloggerAggregated",
-    "__messageloggerLastAppliedKey"
-]);
 
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
-let flushCooldownUntil = 0;
 let maintenanceInterval: ReturnType<typeof setInterval> | undefined;
 let flushChain = Promise.resolve();
-let flushGeneration = 0;
 let active = false;
 let lastMaintenance = 0;
 let maintenanceRunning = false;
@@ -60,23 +48,10 @@ function hasToJS(message: SnapshotMessage): message is (Message | LoggedMessage)
 }
 
 function snapshotMessage(message: SnapshotMessage): LoggedMessage {
-    const raw = hasToJS(message) && Object.keys(message).length === 0 ? message.toJS() : message;
+    const raw = hasToJS(message) ? message.toJS() : message;
+    const copy = deepClone(raw) as LoggedMessage;
     const rawAny = raw as any;
-    const copyAny: Record<string, any> = {};
-    for (const key of Object.keys(rawAny)) {
-        if (IGNORED_MESSAGE_KEYS.has(key)) continue;
-        const v = rawAny[key];
-        if (v === undefined || typeof v === "function" || typeof v === "symbol") continue;
-        const cloned = deepClone(v);
-        if (cloned !== undefined) copyAny[key] = cloned;
-    }
-    const copy = copyAny as LoggedMessage;
-    if (copy.author && rawAny.author) {
-        copy.author.id ??= rawAny.author.id;
-        copy.author.username ??= rawAny.author.username;
-        copy.author.globalName ??= rawAny.author.globalName;
-        if (rawAny.author.bot && copy.author.bot === undefined) copy.author.bot = true;
-    }
+    const copyAny = copy as any;
     const { timestamp } = copy;
     const parsedTs = timestamp ? new Date(timestamp) : null;
     copy.timestamp = (parsedTs && !Number.isNaN(parsedTs.getTime()))
@@ -86,7 +61,6 @@ function snapshotMessage(message: SnapshotMessage): LoggedMessage {
     copy.embeds ??= [];
     copy.mentions ??= [];
     copy.editHistory ??= [];
-    if (rawAny.mentionEveryone && !copy.mention_everyone) copy.mention_everyone = true;
     // Normalize snake_case vs camelCase fields Discord may emit in different payloads
     copyAny.webhookId = copyAny.webhookId ?? rawAny.webhook_id ?? copyAny.webhook_id ?? null;
     copyAny.webhook_id = copyAny.webhookId;
@@ -97,15 +71,55 @@ function snapshotMessage(message: SnapshotMessage): LoggedMessage {
         delete copy.author.email;
         delete copy.author.phone;
     }
+    delete copy.customRenderedContent;
+    delete copy.__messageloggerDiff;
+    delete copy.__messageloggerDiffKey;
+    delete copy.__messageloggerAggregated;
+    delete copy.__messageloggerLastAppliedKey;
+    // The cloneDeep above copies nested functions by reference rather than dropping them,
+    // and IndexedDB's structured clone rejects them, which fails the whole transaction and
+    // loses every record batched with it. This runs here because `copy` is ours alone:
+    // see stripUncloneable for why it must not run anywhere shared.
+    stripUncloneable(copy, new WeakSet());
     return copy;
 }
 
 /**
- * Flatten a payload's media into plain, prototype-less data with cycles, functions,
- * and symbols stripped in a single pass.
+ * Flatten a payload's media into plain, prototype-less data.
+ *
+ * A stored copy of a message is plain JSON, but an update payload carries Discord's own
+ * embed/attachment/component objects. Comparing the two directly never matches, so every
+ * update looked like a change and a paginated bot filled its history with revisions that
+ * differ from nothing. Storing the payload as it arrives is the other half: those objects
+ * hold their data behind a prototype that IndexedDB drops on write, so the embed comes
+ * back out with none of its fields left and every revision after the first reads as an
+ * empty husk. Copying own enumerable data into bare objects makes what is compared and
+ * what is logged the same plain shape the rest of the record is stored in. Cycles and
+ * functions are dropped because structured clone rejects them.
  */
-function toPlainMedia<T>(value: T): T {
-    return deepClone(value);
+function toPlainMedia<T>(value: T, seen = new WeakSet<object>()): T {
+    if (value == null || typeof value !== "object") return typeof value === "function" ? undefined as never : value;
+    if (value instanceof Date) return value;
+    if (seen.has(value)) return undefined as never;
+    seen.add(value);
+    try {
+        if (Array.isArray(value)) {
+            const out: unknown[] = [];
+            for (const item of value) {
+                const mapped = toPlainMedia(item, seen);
+                if (mapped !== undefined) out.push(mapped);
+            }
+            return out as never;
+        }
+        const out: Record<string, unknown> = {};
+        for (const key of Object.keys(value)) {
+            const mapped = toPlainMedia((value as Record<string, unknown>)[key], seen);
+            if (mapped !== undefined) out[key] = mapped;
+        }
+        return out as never;
+    } finally {
+        seen.delete(value);
+    }
 }
 
 function remember(message: LoggedMessage) {
@@ -185,7 +199,7 @@ export function rememberLiveMessages(messages: LoggedMessage[]) {
             try {
                 snapshot = snapshotMessage(m);
             } catch {
-                continue;
+                snapshot = m;
             }
             remember(snapshot);
         } catch { }
@@ -218,48 +232,7 @@ export function cacheChannelMessages(records: LogRecord[]) {
 // re-injects rows that no longer exist.
 export const channelAllDeleted = new Map<string, LogRecord[]>();
 export const channelAllEdited = new Map<string, LogRecord[]>();
-export const channelAllDeletedIndex = new Map<string, Map<string, number>>();
-export const channelAllEditedIndex = new Map<string, Map<string, number>>();
 export const channelSnapshotVersions = new Map<string, number>();
-
-export function setChannelDeletedMirror(channelId: string, records: LogRecord[]) {
-    channelAllDeleted.set(channelId, records);
-    channelAllDeletedIndex.set(channelId, indexRecords(records));
-}
-
-export function setChannelEditedMirror(channelId: string, records: LogRecord[]) {
-    channelAllEdited.set(channelId, records);
-    channelAllEditedIndex.set(channelId, indexRecords(records));
-}
-
-export function clearChannelMirrors() {
-    channelAllDeleted.clear();
-    channelAllEdited.clear();
-    channelAllDeletedIndex.clear();
-    channelAllEditedIndex.clear();
-}
-
-function removeFromChannelMirrors(messageId: string, channelId?: string) {
-    if (channelId) {
-        const delRows = channelAllDeleted.get(channelId);
-        const delPos = channelAllDeletedIndex.get(channelId);
-        if (delRows && delPos) removeInPlace(delRows, delPos, messageId);
-        const editRows = channelAllEdited.get(channelId);
-        const editPos = channelAllEditedIndex.get(channelId);
-        if (editRows && editPos) removeInPlace(editRows, editPos, messageId);
-        return;
-    }
-    for (const [cid, delPos] of channelAllDeletedIndex) {
-        if (!delPos.has(messageId)) continue;
-        const delRows = channelAllDeleted.get(cid);
-        if (delRows) removeInPlace(delRows, delPos, messageId);
-    }
-    for (const [cid, editPos] of channelAllEditedIndex) {
-        if (!editPos.has(messageId)) continue;
-        const editRows = channelAllEdited.get(cid);
-        if (editRows) removeInPlace(editRows, editPos, messageId);
-    }
-}
 
 export function snapshotVersion(channelId: string) {
     return channelSnapshotVersions.get(channelId) ?? 0;
@@ -279,8 +252,6 @@ export function forgetChannelSnapshots(channelId: string) {
     touchChannelSnapshot(channelId);
     channelAllDeleted.delete(channelId);
     channelAllEdited.delete(channelId);
-    channelAllDeletedIndex.delete(channelId);
-    channelAllEditedIndex.delete(channelId);
 }
 
 export function invalidateChannelCache(channelId: string) {
@@ -554,10 +525,8 @@ export function preserveRemovedMedia(payload: MessageUpdatePayload) {
 }
 
 function hasCurrentUserMention(message: LoggedMessage) {
-    const currentUserId = UserStore.getCurrentUser()?.id;
-    if (!currentUserId) return false;
-    return Boolean(message.mention_everyone)
-        || (Array.isArray(message.mentions) && message.mentions.some((mention: any) => (mention?.id ?? mention) === currentUserId));
+    const currentUserId = UserStore.getCurrentUser().id;
+    return message.mention_everyone || message.mentions.some(mention => mention.id === currentUserId);
 }
 
 function sameEmbeds(next: unknown, prev: unknown): boolean {
@@ -581,12 +550,12 @@ function splitIds(raw: string): string[] {
 }
 
 interface IgnoreLists {
-    whitelist: Set<string>;
-    blacklist: Set<string>;
+    whitelist: string[];
+    blacklist: string[];
 }
 
-let ignoreListsCacheKey = "\0";
-let ignoreListsCache: IgnoreLists = { whitelist: new Set(), blacklist: new Set() };
+let ignoreListsCacheKey = "";
+let ignoreListsCache: IgnoreLists = { whitelist: [], blacklist: [] };
 
 function getIgnoreLists(): IgnoreLists {
     // shouldIgnore runs on every message create/update/delete; re-splitting the
@@ -596,13 +565,13 @@ function getIgnoreLists(): IgnoreLists {
     if (ignoreListsCacheKey !== key) {
         ignoreListsCacheKey = key;
         ignoreListsCache = {
-            whitelist: new Set(splitIds(settings.store.whitelistedIds)),
-            blacklist: new Set([
+            whitelist: splitIds(settings.store.whitelistedIds),
+            blacklist: [
                 ...splitIds(settings.store.blacklistedIds),
                 ...splitIds(ml?.ignoreUsers ?? ""),
                 ...splitIds(ml?.ignoreChannels ?? ""),
                 ...splitIds(ml?.ignoreGuilds ?? "")
-            ])
+            ]
         };
     }
     return ignoreListsCache;
@@ -625,23 +594,19 @@ export function shouldIgnore({ channelId, authorId, guildId, flags, bot, ghostPi
     const { whitelist, blacklist } = getIgnoreLists();
 
     const isDm = channelId != null && ChannelStore.getChannel(channelId)?.isDM?.();
-    if (settings.store.alwaysLogDirectMessages && isDm
-        && !(authorId != null && blacklist.has(authorId))
-        && !(channelId != null && blacklist.has(channelId))) return false;
+    if (settings.store.alwaysLogDirectMessages && isDm && !blacklist.includes(authorId!) && !blacklist.includes(channelId!)) return false;
 
-    const isAuthorWhitelisted = authorId != null && whitelist.has(authorId);
+    const ids = [authorId, channelId, guildId];
+    const isAuthorWhitelisted = whitelist.includes(authorId!);
 
     if (isAuthorWhitelisted) return false;
-    if (settings.store.ignoreBots && bot
-        || settings.store.ignoreWebhooks && webhookId != null
-        || settings.store.ignoreSelf && authorId === UserStore.getCurrentUser()?.id) return true;
+    if ((settings.store.ignoreBots && bot || settings.store.ignoreWebhooks && webhookId != null
+        || settings.store.ignoreSelf && authorId === UserStore.getCurrentUser()?.id) && !isAuthorWhitelisted) return true;
     if (ghostPinged) return false;
-    if ((authorId != null && blacklist.has(authorId))
-        || (channelId != null && blacklist.has(channelId))
-        || (guildId != null && blacklist.has(guildId))) return true;
+    if (blacklist.some(id => id != null && ids.includes(id))) return true;
     if (settings.store.alwaysLogCurrentChannel && SelectedChannelStore.getChannelId() === channelId) return false;
     if (!settings.store.cacheMessagesFromServers && guildId != null && !isDm
-        && !((channelId != null && whitelist.has(channelId)) || whitelist.has(guildId))) return true;
+        && !whitelist.some(id => id != null && ids.includes(id))) return true;
     if (guildId != null && settings.store.ignoreMutedGuilds && UserGuildSettingsStore.isMuted(guildId)) return true;
     if (channelId != null && guildId != null && settings.store.ignoreMutedCategories && UserGuildSettingsStore.isCategoryMuted(guildId, channelId)) return true;
     if (channelId != null && guildId != null && settings.store.ignoreMutedChannels && UserGuildSettingsStore.isChannelMuted(guildId, channelId)) return true;
@@ -649,29 +614,22 @@ export function shouldIgnore({ channelId, authorId, guildId, flags, bot, ghostPi
     return false;
 }
 
-function scheduleFlush(delayMs = settings.store.batchDelayMs) {
+function scheduleFlush() {
     if (flushTimer !== undefined) return;
     flushTimer = setTimeout(() => {
         flushTimer = undefined;
         void flushQueuedLogs();
-    }, delayMs);
+    }, settings.store.batchDelayMs);
 }
 
-function upsertChannelMirror(
-    map: Map<string, LogRecord[]>,
-    indexMap: Map<string, Map<string, number>>,
-    record: LogRecord
-) {
-    // Keep the session mirror in sync in O(1) without dropping it: dropping forced the
+function upsertChannelMirror(map: Map<string, LogRecord[]>, record: LogRecord) {
+    // Keep the session mirror in sync without dropping it: dropping forced the
     // next fetch to replay a full-channel DB cursor walk (the long-uptime lag).
     const rows = map.get(record.channel_id);
     if (!rows) return;
-    let positions = indexMap.get(record.channel_id);
-    if (!positions) {
-        positions = indexRecords(rows);
-        indexMap.set(record.channel_id, positions);
-    }
-    upsertInPlace(rows, positions, record);
+    const index = rows.findIndex(row => row.message_id === record.message_id);
+    if (index >= 0) rows[index] = record;
+    else rows.push(record);
 }
 
 function queueRecord(message: LoggedMessage, status: LogStatus) {
@@ -684,7 +642,6 @@ function queueRecord(message: LoggedMessage, status: LogStatus) {
     if (pendingHistory.length > messageHistory.length) message.editHistory = pendingHistory;
 
     pendingDeletes.delete(message.id);
-    flushRetryCounts.delete(message.id);
     const record: LogRecord = {
         message_id: message.id,
         channel_id: message.channel_id,
@@ -696,11 +653,7 @@ function queueRecord(message: LoggedMessage, status: LogStatus) {
     pendingWrites.set(message.id, record);
     try {
         if (record.channel_id) {
-            if (finalStatus === LogStatus.EDITED) {
-                upsertChannelMirror(channelAllEdited, channelAllEditedIndex, record);
-            } else {
-                upsertChannelMirror(channelAllDeleted, channelAllDeletedIndex, record);
-            }
+            upsertChannelMirror(finalStatus === LogStatus.EDITED ? channelAllEdited : channelAllDeleted, record);
         }
     } catch { }
     invalidateLoggedCaches(message.id);
@@ -708,15 +661,10 @@ function queueRecord(message: LoggedMessage, status: LogStatus) {
 }
 
 function queueDelete(id: string) {
-    const channelId = pendingWrites.get(id)?.channel_id
-        ?? recentMessages.get(id)?.channel_id
-        ?? channelMessageCache.get(id)?.channel_id;
     pendingWrites.delete(id);
-    flushRetryCounts.delete(id);
     pendingDeletes.add(id);
     recentMessages.delete(id);
     channelMessageCache.delete(id);
-    removeFromChannelMirrors(id, channelId);
     invalidateLoggedCaches(id);
     scheduleFlush();
 }
@@ -727,61 +675,13 @@ export function flushQueuedLogs() {
         flushTimer = undefined;
     }
 
-    const gen = flushGeneration;
     const flush = flushChain.then(async () => {
-        const cooldown = flushCooldownUntil - Date.now();
-        if (cooldown > 0) {
-            scheduleFlush(cooldown);
-            return;
-        }
         while (pendingWrites.size > 0 || pendingDeletes.size > 0) {
             const records = [...pendingWrites.values()];
             const deletedIds = [...pendingDeletes];
             pendingWrites.clear();
             pendingDeletes.clear();
-            try {
-                await applyBatch(records, deletedIds);
-                for (const rec of records) flushRetryCounts.delete(rec.message_id);
-                for (const id of deletedIds) flushRetryCounts.delete(id);
-            } catch (error: any) {
-                log.error("Failed to flush queued logs.", error);
-                if (gen !== flushGeneration) break;
-
-                const failedRecords: LogRecord[] = Array.isArray(error?.failedRecords) ? error.failedRecords : records;
-                const failedDeletes: string[] = Array.isArray(error?.failedDeletes) ? error.failedDeletes : deletedIds;
-                const failedRecordIds = new Set(failedRecords.map(r => r.message_id));
-                const failedDeleteIds = new Set(failedDeletes);
-
-                for (const rec of records) {
-                    if (!failedRecordIds.has(rec.message_id)) flushRetryCounts.delete(rec.message_id);
-                }
-                for (const id of deletedIds) {
-                    if (!failedDeleteIds.has(id)) flushRetryCounts.delete(id);
-                }
-
-                let maxAttempt = 0;
-                for (const rec of failedRecords) {
-                    if (pendingWrites.has(rec.message_id) || pendingDeletes.has(rec.message_id)) continue;
-                    const attempts = (flushRetryCounts.get(rec.message_id) ?? 0) + 1;
-                    flushRetryCounts.set(rec.message_id, attempts);
-                    pendingWrites.set(rec.message_id, rec);
-                    if (attempts > maxAttempt) maxAttempt = attempts;
-                }
-                for (const id of failedDeletes) {
-                    if (pendingWrites.has(id) || pendingDeletes.has(id)) continue;
-                    const attempts = (flushRetryCounts.get(id) ?? 0) + 1;
-                    flushRetryCounts.set(id, attempts);
-                    pendingDeletes.add(id);
-                    if (attempts > maxAttempt) maxAttempt = attempts;
-                }
-
-                if (active && maxAttempt > 0 && (pendingWrites.size > 0 || pendingDeletes.size > 0)) {
-                    const backoffMs = Math.min(30_000, FLUSH_RETRY_BASE_MS * (2 ** (maxAttempt - 1)));
-                    flushCooldownUntil = Date.now() + backoffMs;
-                    scheduleFlush(backoffMs);
-                }
-                break;
-            }
+            await applyBatch(records, deletedIds);
         }
     });
     flushChain = flush.catch(error => log.error("Failed to flush queued logs.", error));
@@ -822,14 +722,9 @@ function isCacheGated(payload: MessageCreatePayload) {
         if (name.includes("pending") || name.includes("application") || name.includes("apply")) return false;
     }
 
-    const { whitelist } = getIgnoreLists();
-    if (whitelist.size === 0) return true;
-    const authorId = payload.message.author?.id;
-    return !(
-        (payload.channelId != null && whitelist.has(payload.channelId))
-        || (authorId != null && whitelist.has(authorId))
-        || (payload.guildId != null && whitelist.has(payload.guildId))
-    );
+    const set = getIgnoreLists().whitelist;
+    if (set.length === 0) return true;
+    return !(set.includes(payload.channelId) || set.includes(payload.message.author?.id) || set.includes(payload.guildId!));
 }
 
 export function handleMessageCreate(payload: MessageCreatePayload) {
@@ -840,7 +735,11 @@ export function handleMessageCreate(payload: MessageCreatePayload) {
     maybeStripAntilogNonce(payload);
     if (isCacheGated(payload)) return;
 
-    // Single pre-check on the raw payload before snapshotMessage's deepClone.
+    // Cheap pre-check on the raw payload: snapshotMessage's cloneDeep below is
+    // the most expensive per-message cost, so skip it for traffic the full
+    // check would drop anyway. Same function, same result — the snapshot only
+    // fills in both snake_case/camelCase variants, which are all read here.
+    // The full check after the snapshot stays authoritative for kept messages.
     if (shouldIgnore({
         channelId: message.channel_id ?? message.channelId,
         authorId: message.author?.id,
@@ -851,8 +750,16 @@ export function handleMessageCreate(payload: MessageCreatePayload) {
     })) return;
 
     const snapshot = snapshotMessage(payload.message);
-    snapshot.guildId = payload.guildId ?? snapshot.guildId;
+    snapshot.guildId = payload.guildId;
     snapshot.ourCache = true;
+    if (shouldIgnore({
+        channelId: (snapshot as any).channel_id ?? (snapshot as any).channelId,
+        authorId: snapshot.author?.id,
+        guildId: payload.guildId,
+        flags: snapshot.flags,
+        bot: (snapshot as any).bot || snapshot.author?.bot,
+        webhookId: (snapshot as any).webhookId ?? (snapshot as any).webhook_id
+    })) return;
 
     remember(snapshot);
     invalidateLoggedCaches(snapshot.id);
@@ -898,28 +805,6 @@ function toEditRecord(previous: LoggedMessage): EditRecord {
 export async function handleMessageUpdate(payload: MessageUpdatePayload) {
     if (!active) return;
 
-    const payloadAny = payload.message as any;
-    const messageId: string | undefined = payloadAny?.id;
-    const channelId: string | undefined = payloadAny?.channel_id ?? payloadAny?.channelId;
-    if (!messageId || !channelId) return;
-
-    // Fast ignore gate BEFORE media preservation, snapshotting, media cloning, deepClone, or DB lookups.
-    const knownSource: any = payloadAny.author
-        ? payloadAny
-        : recentMessages.get(messageId)
-            ?? channelMessageCache.get(messageId)
-            ?? preEditMessages.get(payloadAny)
-            ?? MessageStore.getMessage(channelId, messageId);
-
-    if (shouldIgnore({
-        channelId,
-        authorId: payloadAny.author?.id ?? knownSource?.author?.id,
-        guildId: payload.guildId ?? payloadAny.guild_id ?? payloadAny.guildId ?? knownSource?.guild_id ?? knownSource?.guildId,
-        flags: payloadAny.flags ?? knownSource?.flags,
-        bot: Boolean(payloadAny.bot || payloadAny.author?.bot || knownSource?.bot || knownSource?.author?.bot),
-        webhookId: payloadAny.webhookId ?? payloadAny.webhook_id ?? knownSource?.webhookId ?? knownSource?.webhook_id
-    })) return;
-
     // Preserve removed media before any other handling so the logger cache doesn't lose images
     try {
         if (settings.store.preserveRemovedEmbeds || settings.store.preserveRemovedAttachments) {
@@ -939,21 +824,20 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
 
     if (!settings.store.saveEdits) return;
 
-    const currentPayloadAny = (payload as any).message ?? payloadAny;
     // Allow embed/attachment-only edits — content can be null for those
-    const hasContent = currentPayloadAny.content != null;
-    const hasEmbeds = currentPayloadAny.embeds != null;
-    const hasAttachments = currentPayloadAny.attachments != null;
-    const hasComponents = currentPayloadAny.components != null;
+    const hasContent = payload.message.content != null;
+    const hasEmbeds = (payload.message as any).embeds != null;
+    const hasAttachments = (payload.message as any).attachments != null;
+    const hasComponents = (payload.message as any).components != null;
     if (!hasContent && !hasEmbeds && !hasAttachments && !hasComponents) return;
 
-    let previous: LoggedMessage | undefined = recentMessages.get(messageId) ?? channelMessageCache.get(messageId);
+    let previous: LoggedMessage | undefined = recentMessages.get(payload.message.id) ?? channelMessageCache.get(payload.message.id);
     if (!previous) {
         // A cache miss is the normal case for webhook and bot messages the logger never
         // saw created (after a restart, or outside the whitelisted ids). Reading
         // MessageStore here yields the copy the update already replaced, so the store
         // patch parked the pre-edit state for us instead.
-        const preEdit = preEditMessages.get(currentPayloadAny as object);
+        const preEdit = preEditMessages.get(payload.message as object);
         if (preEdit) {
             try {
                 previous = snapshotMessage(preEdit);
@@ -961,16 +845,16 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
         }
     }
     if (!previous) {
-        const storedMessage = MessageStore.getMessage(channelId, messageId);
+        const storedMessage = MessageStore.getMessage(payload.message.channel_id, payload.message.id);
         if (storedMessage) {
             previous = snapshotMessage(storedMessage);
         } else {
             // DB fallback for edits to old messages not in memory (cache reduced to 500, or after restart, or bot/webhook history)
             try {
-                const rec = await getLogById(messageId);
+                const rec = await getLogById(payload.message.id);
                 if (rec?.message) previous = rec.message as LoggedMessage;
                 if (!previous) {
-                    const pending = pendingWrites.get(messageId);
+                    const pending = pendingWrites.get(payload.message.id);
                     if (pending?.message) previous = pending.message;
                 }
             } catch { }
@@ -978,20 +862,12 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
     }
     if (!previous) return;
 
-    if (!payloadAny.author && !knownSource && shouldIgnore({
-        channelId: (previous as any).channel_id ?? (previous as any).channelId ?? channelId,
-        authorId: previous.author?.id,
-        guildId: payload.guildId ?? (previous as any).guildId ?? (previous as any).guild_id,
-        flags: previous.flags,
-        bot: Boolean((previous as any).bot || previous.author?.bot),
-        webhookId: (previous as any).webhookId ?? (previous as any).webhook_id
-    })) return;
-
+    const payloadAny = payload.message as any;
     // One shape for both the comparison and the stored copy, so jsonChanged is never
     // comparing a payload object against the snapshot it is stored as.
-    const incomingEmbeds = hasEmbeds ? withValidEmbedTimestamps(toPlainMedia(currentPayloadAny.embeds)) : undefined;
-    const incomingAttachments = hasAttachments ? toPlainMedia(currentPayloadAny.attachments) : undefined;
-    const incomingComponents = hasComponents ? toPlainMedia(currentPayloadAny.components) : undefined;
+    const incomingEmbeds = hasEmbeds ? withValidEmbedTimestamps(toPlainMedia(payloadAny.embeds)) : undefined;
+    const incomingAttachments = hasAttachments ? toPlainMedia(payloadAny.attachments) : undefined;
+    const incomingComponents = hasComponents ? toPlainMedia(payloadAny.components) : undefined;
 
     // Fingerprints, not stringified payloads. An incoming embed and a stored snapshot of
     // the same embed are different shapes, so a byte comparison reported a change on
@@ -999,43 +875,57 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
     const embedsChanged = hasEmbeds && !sameEmbeds(incomingEmbeds, (previous as any).embeds);
     const attachmentsChanged = hasAttachments && jsonChanged(incomingAttachments, (previous as any).attachments);
     const componentsChanged = hasComponents && jsonChanged(incomingComponents, (previous as any).components);
-    const contentChanged = hasContent && previous.content !== currentPayloadAny.content;
-    const hasEditedTimestamp = currentPayloadAny.edited_timestamp != null;
+    const contentChanged = hasContent && previous.content !== payload.message.content;
+    const hasEditedTimestamp = (payload.message as any).edited_timestamp != null;
 
     // Link previews auto-generate embeds without setting edited_timestamp and without changing content.
     // Treat only content changes (or embed/attachment changes that Discord marks as an edit) as real edits.
     const isRealEmbedEdit = hasEditedTimestamp && (embedsChanged || attachmentsChanged || componentsChanged);
     if (!contentChanged && !isRealEmbedEdit) {
         // Respect temporary per-session hide: don't resurrect hidden histories
-        if (isEditHistoryTempCleared(messageId)) return;
-        // No real edit: only update cached media if an auto embed (link unfurl) arrived without edited_timestamp
+        if (isEditHistoryTempCleared(payload.message.id)) return;
+        // No real edit: either nothing changed, or just an auto embed (link unfurl) without edited_timestamp
         if (embedsChanged || attachmentsChanged || componentsChanged) {
             const updated = deepClone(previous);
             if (incomingEmbeds) (updated as any).embeds = incomingEmbeds;
             if (incomingAttachments) (updated as any).attachments = incomingAttachments;
             if (incomingComponents) (updated as any).components = incomingComponents;
+            // If this message's history was temp-hidden, drop the old history on the updated copy
+            if (isEditHistoryTempCleared(updated.id)) updated.editHistory = [];
             remember(updated);
             invalidateLoggedCaches(updated.id);
+        } else if (previous.editHistory?.length && !isEditHistoryTempCleared(previous.id) && !shouldIgnore({
+            channelId: (previous as any).channel_id ?? (previous as any).channelId,
+            authorId: previous.author?.id,
+            guildId: payload.guildId ?? (previous as any).guildId ?? (previous as any).guild_id,
+            flags: previous.flags,
+            bot: (previous as any).bot || previous.author?.bot,
+            webhookId: (previous as any).webhookId ?? (previous as any).webhook_id
+        })) {
+            remember(previous);
+            queueRecord(previous, LogStatus.EDITED);
         }
         return;
     }
 
     const message = deepClone(previous);
     // Assign payload fields but don't clobber content/embeds/attachments when payload didn't include them.
-    // Every value is taken as a plain copy so structured clone never sees helper functions or symbols.
-    for (const [k, v] of Object.entries(currentPayloadAny)) {
+    // Every value is taken as a plain copy: Discord hangs helper functions off messages
+    // and their media, structured clone rejects a single one of them, and one rejects the
+    // whole transaction - so an edit record built from the raw payload never lands at
+    // all, which is why embed edits went missing while ordinary ones did.
+    for (const [k, v] of Object.entries(payloadAny)) {
         if (k === "content" && !hasContent) continue;
         if (k === "embeds" && !hasEmbeds) continue;
         if (k === "attachments" && !hasAttachments) continue;
         if (k === "components" && !hasComponents) continue;
-        if (IGNORED_MESSAGE_KEYS.has(k) || v === undefined || typeof v === "function" || typeof v === "symbol") continue;
-        const cloned = typeof v === "object" ? toPlainMedia(v) : v;
-        if (cloned !== undefined) (message as any)[k] = cloned;
+        if (v === undefined || typeof v === "function") continue;
+        (message as any)[k] = typeof v === "object" ? toPlainMedia(v) : v;
     }
     if (hasEmbeds) (message as any).embeds = incomingEmbeds;
     if (hasAttachments) (message as any).attachments = incomingAttachments;
     if (hasComponents) (message as any).components = incomingComponents;
-    if (hasContent) (message as any).content = currentPayloadAny.content;
+    if (hasContent) (message as any).content = payloadAny.content;
     else (message as any).content = previous.content;
     if (!hasEmbeds) (message as any).embeds = previous.embeds;
     if (!hasAttachments) (message as any).attachments = previous.attachments;
@@ -1053,6 +943,11 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
     if (isEditHistoryTempCleared(message.id)) {
         message.editHistory = message.editHistory.slice(-1);
     }
+    // Belt and braces for a message that was cached before this path took plain copies:
+    // cloneDeep copies nested functions by reference, so a revision inherited from the
+    // cache can still carry one. Safe to strip here because everything in `message` is
+    // ours alone, which is the same condition snapshotMessage relies on.
+    stripUncloneable(message, new WeakSet());
     remember(message);
     invalidateLoggedCaches(message.id);
     // Ensure anti-antilogg'd and edited attachments are saved to disk before the record is flushed
@@ -1061,7 +956,14 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
             await Promise.all(message.attachments.map(att => ensureAttachmentSaved(att as any)));
         } catch { }
     }
-    queueRecord(message, LogStatus.EDITED);
+    if (!shouldIgnore({
+        channelId: (message as any).channel_id ?? (message as any).channelId,
+        authorId: message.author?.id,
+        guildId: (message as any).guildId ?? (message as any).guild_id,
+        flags: message.flags,
+        bot: (message as any).bot || message.author?.bot,
+        webhookId: (message as any).webhookId ?? (message as any).webhook_id
+    })) queueRecord(message, LogStatus.EDITED);
 }
 
 async function saveDeletedMessage(payload: MessageDeletePayload) {
@@ -1372,7 +1274,7 @@ export async function removeGuildLogs(guildId: string, permanent: boolean) {
     }
 
     for (const channelId of channelIds) {
-        await removeChannelLogs(channelId, permanent);
+        removeChannelLogs(channelId, permanent);
         forgetChannelSnapshots(channelId);
         invalidateChannelCache(channelId);
     }
@@ -1382,15 +1284,12 @@ export async function removeGuildLogs(guildId: string, permanent: boolean) {
 }
 
 export async function clearAllLogs(includeProtected = false) {
-    flushGeneration++;
     if (flushTimer !== undefined) {
         clearTimeout(flushTimer);
         flushTimer = undefined;
     }
     pendingWrites.clear();
     pendingDeletes.clear();
-    flushRetryCounts.clear();
-    clearChannelMirrors();
     await flushChain;
     if (includeProtected) await clearLogs();
     else await clearUnprotectedLogs();
@@ -1467,6 +1366,5 @@ export function stopEngine() {
     }
     recentMessages.clear();
     channelMessageCache.clear();
-    clearChannelMirrors();
     void flushQueuedLogs();
 }

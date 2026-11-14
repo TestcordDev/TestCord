@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./manualFields.css";
+
 import { Flex } from "@components/Flex";
 import { FormSwitch } from "@components/FormSwitch";
 import { Span } from "@components/Span";
@@ -325,36 +327,23 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
     React.useEffect(() => {
         const ctrl = new AbortController();
         fetch(DECORATIONS_API, { signal: ctrl.signal })
-            .then(r => {
-                if (!r.ok) throw new Error(`HTTP ${r.status}`);
-                return r.json();
-            })
+            .then(r => r.json())
             .then((data: any) => {
                 if (!mountedRef.current) return;
                 const items = Array.isArray(data) ? data : (data && typeof data === "object" ? Object.values(data) : []);
                 setDecorations(items as DecorationPreset[]);
             })
-            .catch(e => {
-                if (e?.name !== "AbortError") logger.error("Failed to fetch decorations", e);
-            });
+            .catch(e => logger.error("Failed to fetch decorations", e));
         fetch(EFFECTS_API, { signal: ctrl.signal })
-            .then(r => {
-                if (!r.ok) throw new Error(`HTTP ${r.status}`);
-                return r.json();
-            })
+            .then(r => r.json())
             .then((data: any) => {
                 if (!mountedRef.current) return;
                 const items = Array.isArray(data) ? data : (data && typeof data === "object" ? Object.values(data) : []);
                 setEffects(items as ProfileEffectPreset[]);
             })
-            .catch(e => {
-                if (e?.name !== "AbortError") logger.error("Failed to fetch effects", e);
-            });
+            .catch(e => logger.error("Failed to fetch effects", e));
         fetch(NAMEPLATES_API, { signal: ctrl.signal })
-            .then(r => {
-                if (!r.ok) throw new Error(`HTTP ${r.status}`);
-                return r.json();
-            })
+            .then(r => r.json())
             .then((data: any) => {
                 if (!mountedRef.current) return;
                 const raw = Array.isArray(data) ? data : (data && typeof data === "object" ? Object.values(data) : []);
@@ -363,9 +352,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                     .map(n => ({ name: n.name ?? "Nameplate", src: n.src, asset: extractNameplateAsset(n.src) }));
                 setNameplates(items as NameplatePreset[]);
             })
-            .catch(e => {
-                if (e?.name !== "AbortError") logger.error("Failed to fetch nameplates", e);
-            });
+            .catch(e => logger.error("Failed to fetch nameplates", e));
         return () => ctrl.abort();
     }, []);
 

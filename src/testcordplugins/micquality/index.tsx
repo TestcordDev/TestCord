@@ -150,18 +150,11 @@ function patchTransportOptions(options: Record<string, any>, connection: any) {
     }
 }
 
-interface TrackedConnectionListeners {
-    emitter: any;
-    onConnected: () => void;
-    onDestroy: () => void;
-}
-
 let mediaEngine: any = null;
 let connectionHandler: ((...args: any[]) => void) | null = null;
 const patchedConnections = new Set<string>();
 const activeConnections = new Set<any>();
 const patchedConns = new Set<any>();
-const connectionListeners = new Map<any, TrackedConnectionListeners>();
 
 function unpatchConn(conn: any) {
     try {
@@ -233,28 +226,22 @@ function onConnection(connection: any) {
 
         patchTransportOptions(transportOptions, connection);
         logger.info("Force updating audio transport options on connected", transportOptions);
-        Reflect.apply(origSetTransportOptions, connection.conn, [transportOptions]);
-    };
-
-    const cleanupListeners = () => {
-        connectionListeners.delete(connection);
-        try {
-            emitter.removeListener?.("connected", onConnected);
-            emitter.removeListener?.("destroy", onDestroy);
-        } catch { }
+        origSetTransportOptions(transportOptions);
     };
 
     const onDestroy = () => {
         patchedConnections.delete(connId);
         activeConnections.delete(connection);
         unpatchConn(connection.conn);
-        cleanupListeners();
+        try {
+            emitter.removeListener("connected", onConnected);
+            emitter.removeListener("destroy", onDestroy);
+        } catch { }
     };
 
     try {
         emitter.on("connected", onConnected);
         emitter.on("destroy", onDestroy);
-        connectionListeners.set(connection, { emitter, onConnected, onDestroy });
     } catch (e) {
         logger.error("Failed to attach connection event listeners", e);
     }
@@ -477,7 +464,7 @@ export default definePlugin({
             find: "Audio codecs",
             replacement: {
                 match: /channels:1,/,
-                replace: "channels:2,params:{stereo:\"1\"},",
+                replace: "channels:2,prams:{stereo:\"2\"},",
                 predicate: () => settings.store.stereo
             }
         }
@@ -514,13 +501,6 @@ export default definePlugin({
             }
             connectionHandler = null;
             mediaEngine = null;
-            for (const { emitter, onConnected, onDestroy } of connectionListeners.values()) {
-                try {
-                    emitter.removeListener?.("connected", onConnected);
-                    emitter.removeListener?.("destroy", onDestroy);
-                } catch { }
-            }
-            connectionListeners.clear();
             for (const conn of patchedConns) unpatchConn(conn);
             patchedConns.clear();
             patchedConnections.clear();

@@ -6,8 +6,7 @@
 
 import definePlugin from "@utils/types";
 
-let clickListener: ((e: MouseEvent) => void) | null = null;
-const styledElements = new Set<HTMLElement>();
+let clickListener: (e: MouseEvent) => void;
 
 export default definePlugin({
     id: "DoubleEmoji",
@@ -18,21 +17,16 @@ export default definePlugin({
 
     start() {
         clickListener = (e: MouseEvent) => {
-            if (!(e.target instanceof Element)) return;
-            const emojiWrapper = e.target.closest("[class*='emojiItem'], [class*='EmojiItem']");
-            if (!(emojiWrapper instanceof HTMLElement)) return;
-            if (!e.target.closest("[class*='emojiPicker'], #emoji-picker-tab-panel, [class*='expressionPicker']")) return;
-
-            for (const el of styledElements) {
-                if (!el.isConnected) styledElements.delete(el);
-            }
+            const target = e.target as HTMLElement;
+            const emojiWrapper = target.closest("[class*='emojiItem'], [class*='EmojiItem']") as HTMLElement;
+            if (!emojiWrapper) return;
+            if (!target.closest("[class*='emojiPicker'], #emoji-picker-tab-panel, [class*='expressionPicker']")) return;
 
             emojiWrapper.style.border = "1px solid #5865f2";
             emojiWrapper.style.borderRadius = "4px";
             emojiWrapper.style.background = "rgba(88, 101, 242, 0.05)";
-            styledElements.add(emojiWrapper);
 
-            try { Object.defineProperty(e, "shiftKey", { get: () => true, configurable: true }); } catch { }
+            try { Object.defineProperty(e, "shiftKey", { get: () => true, configurable: true }); } catch (err) { }
         };
 
         document.addEventListener("click", clickListener, { capture: true });
@@ -40,13 +34,6 @@ export default definePlugin({
     stop() {
         if (clickListener) {
             document.removeEventListener("click", clickListener, { capture: true });
-            clickListener = null;
         }
-        for (const el of styledElements) {
-            el.style.border = "";
-            el.style.borderRadius = "";
-            el.style.background = "";
-        }
-        styledElements.clear();
     }
 });

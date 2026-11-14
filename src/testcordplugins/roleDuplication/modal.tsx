@@ -8,7 +8,7 @@ import { CheckedTextInput } from "@components/CheckedTextInput";
 import { Margins } from "@utils/margins";
 import { ModalContent, ModalHeader, ModalRoot, openModalLazy } from "@utils/modal";
 import { Role } from "@vencord/discord-types";
-import { Forms, GuildStore, PermissionsBits, PermissionStore, React, showToast, Toasts, Tooltip, UserStore } from "@webpack/common";
+import { Forms, GuildStore, PermissionsBits, PermissionStore, React, Tooltip, UserStore } from "@webpack/common";
 
 import { createRole } from "./api";
 
@@ -19,8 +19,7 @@ const getFontSize = (s: string) => {
 };
 
 function getGuildCandidates() {
-    const meId = UserStore.getCurrentUser()?.id;
-    if (!meId) return [];
+    const meId = UserStore.getCurrentUser().id;
 
     return Object.values(GuildStore.getGuilds()).filter(g => {
         const canCreate = g.ownerId === meId ||
@@ -34,7 +33,9 @@ function CloneModal({ role, icon }: { role: Role; icon?: string | null; }) {
     const [isCloning, setIsCloning] = React.useState(false);
     const [name, setName] = React.useState(role.name);
 
-    const guilds = React.useMemo(() => getGuildCandidates(), [role.id]);
+    const [x, invalidateMemo] = React.useReducer(x => x + 1, 0);
+
+    const guilds = React.useMemo(() => getGuildCandidates(), [role.id, x]);
     const warningText: string = icon ? "warning: the icon won't be cloned in unsupported servers" : "";
 
     return (
@@ -42,11 +43,12 @@ function CloneModal({ role, icon }: { role: Role; icon?: string | null; }) {
             <Forms.FormTitle className={Margins.top20}>Custom Name</Forms.FormTitle>
             {React.createElement(CheckedTextInput as any, {
                 value: name,
-                onChange: (v: string) => {
+                onChange: (v: any) => {
+                    role.name = v;
                     setName(v);
                 },
-                validate: (v: string) =>
-                    (v.length >= 1 && v.length <= 100)
+                validate: (v: any) =>
+                    (v.length > 1 && v.length < 100)
                     || "Name must be between 1 and 100 characters"
             })}
             <p
@@ -85,14 +87,8 @@ function CloneModal({ role, icon }: { role: Role; icon?: string | null; }) {
                                 }}
                                 onClick={isCloning ? void 0 : async () => {
                                     setIsCloning(true);
-                                    try {
-                                        await createRole(g, { ...role, name }, icon);
-                                    } catch (err) {
-                                        console.error("[RoleDuplication] Failed to clone role:", err);
-                                        showToast("Failed to clone role.", Toasts.Type.FAILURE);
-                                    } finally {
-                                        setIsCloning(false);
-                                    }
+                                    await createRole(g, role, icon);
+                                    setIsCloning(false);
                                 }}
                             >
                                 {g.icon ? (

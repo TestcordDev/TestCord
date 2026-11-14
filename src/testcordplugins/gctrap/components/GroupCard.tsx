@@ -10,7 +10,7 @@ import { copyWithToast } from "@utils/discord";
 import { pluralize } from "@utils/misc";
 import { ChannelStore, showToast, TextInput, Toasts, useMemo, useState, useStateFromStores } from "@webpack/common";
 
-import { forgetGroup, isGivenUp, log, notify, resetReaddCounts, syncGroup } from "../actions";
+import { isGivenUp, log, notify, resetReaddCounts, syncGroup } from "../actions";
 import { addMembers, describeUser, getErrorMessage, getFriends, getGroupName, openChannel, recipientIds, removeMembers, selfId } from "../api";
 import { settings } from "../settings";
 import { GctrapStore } from "../store";
@@ -123,7 +123,6 @@ export default function GroupCard({ group }: GroupCardProps) {
                         size="xs"
                         variant="dangerSecondary"
                         onClick={() => {
-                            forgetGroup(group.id);
                             GctrapStore.getState().removeGroup(group.id);
                             notify("Stopped tracking", `${name} is off the dashboard now.`);
                         }}
@@ -186,19 +185,7 @@ export default function GroupCard({ group }: GroupCardProps) {
                 <Button size="xs" variant="secondary" onClick={() => resetReaddCounts(group)}>
                     Reset counters
                 </Button>
-                <Button
-                    size="xs"
-                    variant="secondary"
-                    onClick={() => {
-                        if (!adding) {
-                            setRoles(new Map([
-                                ...group.targets.map((id): [string, Role] => [id, "target"]),
-                                ...group.members.map((id): [string, Role] => [id, "member"])
-                            ]));
-                        }
-                        setAdding(!adding);
-                    }}
-                >
+                <Button size="xs" variant="secondary" onClick={() => setAdding(!adding)}>
                     {adding ? "Done" : "Edit lists"}
                 </Button>
             </div>

@@ -2,12 +2,12 @@
     background: center / cover no-repeat;
 }
 
-:is([class*="userProfile"], [class*="userPopout"]) [class*="NonPremium"]:has([class*="bannerPremium"]) [class*="avatarPositionNormal"],
-:is([class*="userProfile"], [class*="userPopout"]) [class*="PremiumWithoutBanner"]:has([class*="bannerPremium"]) [class*="avatarPositionPremiumNoBanner"] {
+[class*="NonPremium"]:has([class*="bannerPremium"]) [class*="avatarPositionNormal"],
+[class*="PremiumWithoutBanner"]:has([class*="bannerPremium"]) [class*="avatarPositionPremiumNoBanner"] {
     top: 76px;
 }
 
-[class*="tile_"][style*="background-image"] [class*="background_"] {
+[style*="background-image"] [class*="background_"] {
     background-color: transparent !important;
 }
 

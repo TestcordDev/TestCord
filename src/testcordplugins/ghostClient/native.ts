@@ -4,31 +4,24 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { RendererSettings } from "@main/settings";
-import { DATA_DIR } from "@main/utils/constants";
 import * as childProcess from "child_process";
-import { app } from "electron";
+import { app, ipcMain,shell } from "electron";
 import * as fs from "fs";
 import * as http from "http";
 import * as path from "path";
 
+// IPC handler to open external URLs (used by NightcordUpdater)
+ipcMain.handle("NIGHTCORD_OPEN_URL", (_event, url: string) => {
+    if (typeof url === "string" && url.startsWith("https://")) {
+        shell.openExternal(url);
+    }
+});
+
 const PORT = 47821;
-const GHOST_CLIENT_DATA_DIR = path.join(DATA_DIR, "GhostClient");
 let serverProc: childProcess.ChildProcess | null = null;
 let serverReady = false;
 let startPromise: Promise<boolean> | null = null;
 let stopRequested = false;
-let beforeQuitRegistered = false;
-
-function isPluginEnabled(): boolean {
-    return RendererSettings.store.plugins?.GhostClient?.enabled === true;
-}
-
-function registerBeforeQuit(): void {
-    if (beforeQuitRegistered) return;
-    beforeQuitRegistered = true;
-    app.on("before-quit", stopServer);
-}
 
 // ── Find ghost-server/server.js ────────────────────────────────────────────
 function findServerScript(): string | null {
@@ -133,16 +126,9 @@ async function killZombieServer(): Promise<void> {
                     });
                 } catch { }
                 // Fallback : taskkill
-                if (process.platform === "win32") {
-                    await new Promise<void>(resolve => {
-                        childProcess.execFile(
-                            "taskkill",
-                            ["/F", "/IM", "node.exe", "/FI", "WINDOWTITLE eq ghost-server"],
-                            { windowsHide: true, timeout: 5000 },
-                            () => resolve()
-                        );
-                    });
-                }
+                try {
+                    childProcess.execSync('taskkill /F /IM node.exe /FI "WINDOWTITLE eq ghost-server"', { stdio: "ignore" });
+                } catch { }
                 await new Promise(r => setTimeout(r, 500));
             }
         }
@@ -183,7 +169,6 @@ async function ensureServer(): Promise<boolean> {
                 ...process.env,
             }
         });
-        registerBeforeQuit();
         if (stopRequested) {
             stopServer();
             return false;
@@ -192,8 +177,7 @@ async function ensureServer(): Promise<boolean> {
         // Limit ghost-server logs in the main Electron process
         // Too many logs = I/O on the main thread = freezes
         // But we write them to a log file for debugging
-        fs.mkdirSync(GHOST_CLIENT_DATA_DIR, { recursive: true });
-        const logPath = path.join(GHOST_CLIENT_DATA_DIR, "ghost-server.log");
+        const logPath = path.join(app.getPath("userData"), "ghost-server.log");
         let logStream: fs.WriteStream | null = null;
         try {
             logStream = fs.createWriteStream(logPath, { flags: "w" });
@@ -292,7 +276,6 @@ async function api(endpoint: string, body?: object, timeoutMs = 15000): Promise<
 }
 
 export async function listAudioInputDevices(_: any): Promise<{ label: string; dshowName: string; }[]> {
-    if (!isPluginEnabled()) return [];
     // FIX: try the ghost-server FIRST (fast, < 1s if available).
     // Before this fix, if the ghost-server wasn't ready, we spawned ffmpeg directly
     // on the main Electron process with an 8s timeout — which froze the Discord UI
@@ -366,7 +349,6 @@ export async function listAudioInputDevices(_: any): Promise<{ label: string; ds
 export async function connectGhost(
     _: any, userId: string, token: string, guildId: string, channelId: string, micDevice: string,
 ): Promise<{ ok: boolean; error?: string; }> {
-    if (!isPluginEnabled()) return { ok: false, error: "GhostClient plugin is disabled" };
     // The ghost-server waits for DVS internally (up to 60s) + login (20s) + joinVoice
     // HTTP timeout of 120s to cover the worst case without stacking waitForDVS
     try { return await api("/connect", { userId, token, guildId, channelId, micDevice }, 120000); }
@@ -376,7 +358,6 @@ export async function connectGhost(
 export async function preConnectGhost(
     _: any, userId: string, token: string, micDevice: string,
 ): Promise<{ ok: boolean; error?: string; }> {
-    if (!isPluginEnabled()) return { ok: false, error: "GhostClient plugin is disabled" };
     try { return await api("/preconnect", { userId, token, micDevice }, 120000); }
     catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; }
 }
@@ -384,7 +365,6 @@ export async function preConnectGhost(
 export async function joinVoice(
     _: any, userId: string, guildId: string, channelId: string, micDevice: string,
 ): Promise<{ ok: boolean; error?: string; }> {
-    if (!isPluginEnabled()) return { ok: false, error: "GhostClient plugin is disabled" };
     try { return await api("/join", { userId, guildId, channelId, micDevice }); }
     catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; }
 }
@@ -392,28 +372,23 @@ export async function joinVoice(
 export async function joinVoiceAll(
     _: any, userIds: string[], guildId: string, channelId: string, micDevice: string,
 ): Promise<{ ok: boolean; }> {
-    if (!isPluginEnabled()) return { ok: false };
     try { await api("/join-all", { userIds, guildId, channelId, micDevice }); return { ok: true }; }
     catch { return { ok: false }; }
 }
 
 export async function leaveVoiceAll(_: any, userIds: string[]): Promise<void> {
-    if (!isPluginEnabled()) return;
     try { await api("/leave-all", { userIds }); } catch { }
 }
 
 export async function leaveVoice(_: any, userId: string): Promise<void> {
-    if (!isPluginEnabled()) return;
     try { await api("/leave", { userId }); } catch { }
 }
 
 export async function disconnectGhost(_: any, userId: string): Promise<void> {
-    if (!isPluginEnabled()) return;
     try { await api("/disconnect", { userId }); } catch { }
 }
 
 export async function init(_: any): Promise<void> {
-    if (!isPluginEnabled()) return;
     const script = findServerScript();
     console.log("[GhostNative] init — server.js:", script ?? "NOT FOUND");
     console.log("[GhostNative] node exe:", findNode());
@@ -429,3 +404,8 @@ export async function init(_: any): Promise<void> {
 export async function stop(_: any): Promise<void> {
     stopServer();
 }
+
+// ── Cleanup ───────────────────────────────────────────────────────────────────
+app.on("before-quit", () => {
+    stopServer();
+});

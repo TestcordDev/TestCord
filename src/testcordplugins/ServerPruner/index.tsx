@@ -31,7 +31,6 @@ function InfoWithIcon(props) {
 
 function ServerInfoComponent(props) {
     const { server, messages, recentMessages } = props;
-    if (!server) return null;
     const serverIcon = server?.getIconSource("256", true)?.uri;
 
     return (
@@ -50,50 +49,40 @@ function ServerInfoComponent(props) {
 }
 
 function PruneModal(props: ModalProps) {
-    const [joinedServers] = useState(() => {
-        const currentUserId = UserStore.getCurrentUser()?.id;
-        return Object.values(GuildStore.getGuilds()).filter(e => e.ownerId !== currentUserId);
-    });
+    const joinedServers = Object.values(GuildStore.getGuilds()).filter(e => e.ownerId !== UserStore.getCurrentUser().id);
 
     const [index, setIndex] = useState(0);
 
-    const [messages, setMessages] = useState("??");
-    const [recentMessages, setRecentMessages] = useState("??");
+    const [messages, setMessages] = useState("");
+    const [recentMessages, setRecentMessages] = useState("");
 
     const [waited, setWaited] = useState(false);
-    const currentServer = joinedServers[index];
-
-    function ProcessNext(shouldLeave: boolean) {
-        const target = joinedServers[index];
-        if (!target) {
-            props.onClose();
-            return;
-        }
+    function ProcessNext(shouldLeave) {
         if (shouldLeave) {
-            leaveGuild(target.id);
+            leaveGuild(joinedServers[index].id);
         }
-        if (index + 1 < joinedServers.length) {
+        if (joinedServers[index + 1]) {
             setIndex(index + 1);
             setMessages("??");
             setRecentMessages("??");
             setWaited(false);
-        } else {
+        }
+        else {
             props.onClose();
         }
     }
 
     useEffect(() => {
-        if (!currentServer) return;
         const timer = setTimeout(() => {
             setWaited(true);
         }, 2000);
         return () => clearTimeout(timer);
-    }, [index, currentServer]);
+    }, [index]);
 
     useAwaiter(async () => {
         const srv = joinedServers[index];
-        const userId = UserStore.getCurrentUser()?.id;
-        if (!srv || !userId) return;
+        if (!srv) return;
+        const userId = UserStore.getCurrentUser().id;
         const totalUrl = `/guilds/${srv.id}/messages/search?author_id=${userId}`;
         const recentUrl = `/guilds/${srv.id}/messages/search?author_id=${userId}&min_id=${SnowflakeUtils.fromTimestamp(Date.now() - (7 * 24 * 60 * 60 * 1000))}`;
 
@@ -105,40 +94,19 @@ function PruneModal(props: ModalProps) {
                 RestAPI.get({ url: totalUrl }),
                 RestAPI.get({ url: recentUrl }),
             ]);
-            setMessages(String(response.body?.total_results ?? 0));
-            setRecentMessages(String(recentResponse.body?.total_results ?? 0));
+            setMessages(response.body.total_results.toString());
+            setRecentMessages(recentResponse.body.total_results.toString());
         } else {
             const response = await RestAPI.get({ url: totalUrl });
             const recentResponse = await RestAPI.get({ url: recentUrl });
-            setMessages(String(response.body?.total_results ?? 0));
-            setRecentMessages(String(recentResponse.body?.total_results ?? 0));
+            setMessages(response.body.total_results.toString());
+            setRecentMessages(recentResponse.body.total_results.toString());
         }
     },
         {
             deps: [index],
             fallbackValue: null
         });
-
-    if (!currentServer) {
-        return (
-            <ModalRoot {...props} size={ModalSize.MEDIUM}>
-                <ModalHeader separator={false}>
-                    <Text color="header-primary" variant="heading-lg/semibold" tag="h1" style={{ flexGrow: 1 }}>
-                        Server Prune (0/0)
-                    </Text>
-                    <ModalCloseButton onClick={props.onClose} />
-                </ModalHeader>
-                <ModalContent scrollbarType="none">
-                    <Text color="header-primary" variant="heading-md/semibold">
-                        No joined servers available to prune.
-                    </Text>
-                    <div className={cl("buttongroup")}>
-                        <Button onClick={props.onClose} color={Button.Colors.PRIMARY}>Close</Button>
-                    </div>
-                </ModalContent>
-            </ModalRoot>
-        );
-    }
 
     return (
         <ModalRoot {...props} size={ModalSize.MEDIUM}>
@@ -149,7 +117,7 @@ function PruneModal(props: ModalProps) {
                 <ModalCloseButton onClick={props.onClose} />
             </ModalHeader>
             <ModalContent scrollbarType="none">
-                <ServerInfoComponent server={currentServer} messages={messages} recentMessages={recentMessages} />
+                <ServerInfoComponent server={joinedServers[index]} messages={messages} recentMessages={recentMessages} />
                 <div className={cl("buttongroup")}>
                     <Button onClick={() => ProcessNext(false)} disabled={!waited} color={Button.Colors.GREEN}>Keep</Button>
                     <Button onClick={() => ProcessNext(true)} disabled={!waited} color={Button.Colors.RED}>Leave</Button>

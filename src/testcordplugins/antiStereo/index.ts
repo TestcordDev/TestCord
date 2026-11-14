@@ -13,7 +13,6 @@ const settings = definePluginSettings({
         description: "Force mono (disable stereo)",
         type: OptionType.BOOLEAN,
         default: true,
-        restartNeeded: true,
     },
     showNotifications: {
         description: "Show notifications",
@@ -51,6 +50,14 @@ export default definePlugin({
                     predicate: () => settings.store.forceMono,
                 },
             ],
+        },
+        {
+            find: "getAudioContext()",
+            replacement: {
+                match: /new AudioContext(?=\))/,
+                replace: "new AudioContext({sampleRate:48000})",
+                predicate: () => settings.store.forceMono,
+            },
         },
     ],
 

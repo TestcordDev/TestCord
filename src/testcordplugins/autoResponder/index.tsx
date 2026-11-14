@@ -15,8 +15,6 @@ import { effectiveProviderRequiresGroqKey, LOCAL_PROVIDER_OPTIONS, testcordChat 
 import { getGroqKey } from "../TestcordAI/groqManager";
 
 const MessageStore = findByPropsLazy("getMessages");
-const TypingActions = findByPropsLazy("startTyping");
-const ConfirmationModalActions = findByPropsLazy("openConfirmationModal");
 
 const settings = definePluginSettings({
     location: {
@@ -130,24 +128,17 @@ const settings = definePluginSettings({
     }
 });
 
+const DS_STYLE_KEY = "auto-responder-global-style";
 const SERVER_THREAD_TTL = 10 * 60 * 1000;
-const USER_COOLDOWN_MS = 10_000;
-const MAX_SERVER_THREADS = 1000;
-const MAX_USER_COOLDOWNS = 2000;
-const MAX_CONTEXT_BUFFERS = 500;
-const MAX_DISCORD_MESSAGE_LENGTH = 2000;
 
 interface AutoResponderMessage {
     id: string;
     content?: string;
     channel_id: string;
     guild_id?: string;
-    webhook_id?: string;
     author: {
         id: string;
         username?: string;
-        bot?: boolean;
-        system?: boolean;
     };
     mentions?: Array<{ id: string; }>;
     message_reference?: { message_id?: string; };
@@ -155,34 +146,10 @@ interface AutoResponderMessage {
 }
 
 let lastMessageId = "";
+const cachedGlobalStyle = "";
 const pendingResponses = new Set<ReturnType<typeof setTimeout>>();
 const serverThreads = new Map<string, { userId: string; lastIncomingMessageId: string; lastResponseMessageId: string; lastActivity: number; }>();
 const realContextBuffers = new Map<string, { messages: AutoResponderMessage[]; timeout: ReturnType<typeof setTimeout>; }>();
-const userCooldowns = new Map<string, number>();
-
-function recordUserCooldown(userId: string, now = Date.now()) {
-    userCooldowns.delete(userId);
-    userCooldowns.set(userId, now);
-    while (userCooldowns.size > MAX_USER_COOLDOWNS) {
-        const oldest = userCooldowns.keys().next().value;
-        if (oldest === undefined) break;
-        userCooldowns.delete(oldest);
-    }
-}
-
-function setServerThread(channelId: string, value: { userId: string; lastIncomingMessageId: string; lastResponseMessageId: string; lastActivity: number; }) {
-    const now = value.lastActivity;
-    for (const [id, entry] of serverThreads) {
-        if (now - entry.lastActivity >= SERVER_THREAD_TTL) serverThreads.delete(id);
-    }
-    serverThreads.delete(channelId);
-    serverThreads.set(channelId, value);
-    while (serverThreads.size > MAX_SERVER_THREADS) {
-        const oldest = serverThreads.keys().next().value;
-        if (oldest === undefined) break;
-        serverThreads.delete(oldest);
-    }
-}
 
 function isMentioningUser(message: AutoResponderMessage, userId: string) {
     return message.content?.includes(`<@${userId}>`) || message.content?.includes(`<@!${userId}>`) || message.mentions?.some(user => user.id === userId);
@@ -197,9 +164,6 @@ function getReferencedMessage(message: AutoResponderMessage) {
 function getServerTrigger(message: AutoResponderMessage, currentUserId: string) {
     const now = Date.now();
     const thread = serverThreads.get(message.channel_id);
-    if (thread && now - thread.lastActivity >= SERVER_THREAD_TTL) {
-        serverThreads.delete(message.channel_id);
-    }
     const referenced = getReferencedMessage(message);
 
     if (isMentioningUser(message, currentUserId)) return "mention";
@@ -217,11 +181,16 @@ async function respondToMessage(message: AutoResponderMessage, currentUser: { id
     try {
         if (!await hasRequiredKey()) {
             try {
-                ConfirmationModalActions.openConfirmationModal?.({
+                const { openConfirmationModal } = findByPropsLazy("openConfirmationModal");
+                openConfirmationModal({
                     header: "API Key Required",
                     content: "AutoResponder requires a Groq API Key to function. Please configure it once in the TestcordAI settings.",
                     confirmText: "Configure TestcordAI",
                     cancelText: "Cancel",
+                    onConfirm: () => {
+                        const { openModal } = findByPropsLazy("openModal");
+                        // Logic to open TestcordAI settings if possible
+                    }
                 });
             } catch (e) {
                 console.error("[AutoResponder] API Key missing and could not open modal", e);
@@ -271,7 +240,7 @@ BEHAVIOR RULES (CRUCIAL):
 MISSION:
 Reply naturally. ONLY RETURN THE TEXT OF YOUR REPLY.`;
 
-        const rawReply = await testcordChat({
+        const reply = await testcordChat({
             provider: settings.store.provider,
             groqModel: settings.store.groqModel,
             messages: [
@@ -282,48 +251,42 @@ Reply naturally. ONLY RETURN THE TEXT OF YOUR REPLY.`;
             maxTokens: 500
         });
 
-        const reply = rawReply?.trim().slice(0, MAX_DISCORD_MESSAGE_LENGTH) ?? "";
         if (reply && !reply.startsWith("❌")) {
             // Realistic delay: fixed base + time proportional to message length
-            const minDelay = Math.max(0, Number(settings.store.delayMin) || 0);
-            const maxDelay = Math.max(minDelay, Number(settings.store.delayMax) || minDelay);
-            const baseDelay = Math.floor(Math.random() * (maxDelay - minDelay + 1) + minDelay);
+            const baseDelay = Math.floor(Math.random() * (settings.store.delayMax - settings.store.delayMin + 1) + settings.store.delayMin);
             const extraDelay = reply.length > 100 ? 2 : 0; // +2s si message long
             const totalDelay = (baseDelay + extraDelay) * 1000;
 
             try {
-                TypingActions.startTyping?.(message.channel_id);
+                const TypingActions = findByPropsLazy("startTyping");
+                TypingActions.startTyping(message.channel_id);
             } catch { }
 
             const timeout = setTimeout(async () => {
                 pendingResponses.delete(timeout);
                 if (!settings.store.isActive) return;
-                try {
-                    const res = await RestAPI.post({
-                        url: `/channels/${message.channel_id}/messages`,
-                        body: isDm ? { content: reply } : {
-                            content: reply,
-                            message_reference: {
-                                message_id: latestMessage.id,
-                                channel_id: message.channel_id,
-                                guild_id: message.guild_id,
-                            },
-                            allowed_mentions: {
-                                parse: ["users"],
-                                replied_user: true,
-                            },
-                        }
-                    });
-                    if (!isDm) {
-                        setServerThread(message.channel_id, {
-                            userId: message.author.id,
-                            lastIncomingMessageId: latestMessage.id,
-                            lastResponseMessageId: res?.body?.id ?? "",
-                            lastActivity: Date.now(),
-                        });
+                const res = await RestAPI.post({
+                    url: `/channels/${message.channel_id}/messages`,
+                    body: isDm ? { content: reply } : {
+                        content: reply,
+                        message_reference: {
+                            message_id: latestMessage.id,
+                            channel_id: message.channel_id,
+                            guild_id: message.guild_id,
+                        },
+                        allowed_mentions: {
+                            parse: ["users"],
+                            replied_user: true,
+                        },
                     }
-                } catch (postErr) {
-                    console.error("[AutoResponder] Failed to send reply:", postErr);
+                });
+                if (!isDm) {
+                    serverThreads.set(message.channel_id, {
+                        userId: message.author.id,
+                        lastIncomingMessageId: latestMessage.id,
+                        lastResponseMessageId: res.body?.id ?? "",
+                        lastActivity: Date.now(),
+                    });
                 }
             }, totalDelay);
             pendingResponses.add(timeout);
@@ -335,7 +298,6 @@ Reply naturally. ONLY RETURN THE TEXT OF YOUR REPLY.`;
 
 async function handleMessage(message: AutoResponderMessage) {
     if (!settings.store.isActive) return;
-    if (!message?.author?.id || message.author.bot || message.author.system || message.webhook_id) return;
 
     const currentUser = UserStore.getCurrentUser();
     if (!currentUser || message.author.id === currentUser.id) return;
@@ -354,18 +316,11 @@ async function handleMessage(message: AutoResponderMessage) {
 
     const realContextSeconds = Math.max(0, settings.store.realcontext);
     const realContextKey = `${message.channel_id}:${message.author.id}`;
-    const hasActiveBurst = realContextSeconds > 0 && realContextBuffers.has(realContextKey);
-
-    if (!hasActiveBurst) {
-        const lastReplyAt = userCooldowns.get(message.author.id);
-        if (lastReplyAt !== undefined && Date.now() - lastReplyAt < USER_COOLDOWN_MS) return;
-    }
-
     const isDm = channel.type === 1;
     const serverTrigger = isDm
         ? undefined
         : settings.store.talkInServers
-            ? hasActiveBurst ? "followup" : getServerTrigger(message, currentUser.id)
+            ? realContextSeconds > 0 && realContextBuffers.has(realContextKey) ? "followup" : getServerTrigger(message, currentUser.id)
             : undefined;
     if (!isDm && !serverTrigger) return;
 
@@ -375,29 +330,27 @@ async function handleMessage(message: AutoResponderMessage) {
         const existing = realContextBuffers.get(realContextKey);
         if (existing) clearTimeout(existing.timeout);
 
-        const messages = existing ? [...existing.messages.slice(-49), message] : [message];
+        const messages = existing ? [...existing.messages, message] : [message];
         const timeout = setTimeout(() => {
             realContextBuffers.delete(realContextKey);
             if (!settings.store.isActive) return;
-            recordUserCooldown(message.author.id);
-            void respondToMessage(message, currentUser, isDm, serverTrigger, messages);
+            respondToMessage(message, currentUser, isDm, serverTrigger, messages);
         }, realContextSeconds * 1000);
 
-        realContextBuffers.delete(realContextKey);
         realContextBuffers.set(realContextKey, { messages, timeout });
-        while (realContextBuffers.size > MAX_CONTEXT_BUFFERS) {
-            const oldestKey = realContextBuffers.keys().next().value;
-            if (oldestKey === undefined) break;
-            const evicted = realContextBuffers.get(oldestKey);
-            if (evicted) clearTimeout(evicted.timeout);
-            realContextBuffers.delete(oldestKey);
-        }
         return;
     }
 
-    recordUserCooldown(message.author.id);
-    void respondToMessage(message, currentUser, isDm, serverTrigger);
+    respondToMessage(message, currentUser, isDm, serverTrigger);
 }
+
+const messageCreateListener = (data: any) => {
+    // Discord dispatch MESSAGE_CREATE structure can vary
+    const msg = data.message || data;
+    if (msg && msg.author) {
+        handleMessage(msg);
+    }
+};
 
 const KeyboardIcon = (props: any) => (
     <svg
@@ -425,17 +378,29 @@ const KeyboardIcon = (props: any) => (
     </svg>
 );
 
-const AutoResponderButton = ({ isMainChat }: { isMainChat?: boolean; }) => {
-    const { isActive: isEnabled } = settings.use(["isActive"]);
+let _forceUpdate: () => void = () => { };
+function forceRerender() {
+    _forceUpdate();
+}
 
-    if ((isMainChat !== undefined && !isMainChat) || settings.store.location !== "chatbar") return null;
+const AutoResponderButton = () => {
+    const [, setTick] = React.useState(0);
+    const isEnabled = settings.store.isActive;
+
+    React.useEffect(() => {
+        _forceUpdate = () => setTick(t => t + 1);
+        return () => { _forceUpdate = () => { }; };
+    }, []);
+
+    if (settings.store.location !== "chatbar") return null;
     const toggle = async () => {
         const newState = !settings.store.isActive;
 
         if (newState) {
             if (!await hasRequiredKey()) {
                 try {
-                    ConfirmationModalActions.openConfirmationModal?.({
+                    const { openConfirmationModal } = findByPropsLazy("openConfirmationModal");
+                    openConfirmationModal({
                         header: "API Key Required",
                         content: "AutoResponder requires a Groq API Key to function. Please configure it once in the TestcordAI settings.",
                         confirmText: "Close",
@@ -447,6 +412,7 @@ const AutoResponderButton = ({ isMainChat }: { isMainChat?: boolean; }) => {
         }
 
         settings.store.isActive = newState;
+        setTick(t => t + 1);
     };
 
     return (
@@ -465,7 +431,7 @@ export default definePlugin({
     description: "Automatically reply to DMs using AI to match your writing style.",
     tags: ["Chat", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
-    dependencies: ["ChatInputButtonAPI", "HeaderBarAPI"],
+    dependencies: ["HeaderBarAPI"],
     settings,
     chatBarButton: {
         icon: KeyboardIcon,
@@ -474,10 +440,9 @@ export default definePlugin({
 
     flux: {
         async MESSAGE_CREATE(data: any) {
-            if (data?.optimistic) return;
-            const msg = data?.message || data;
-            if (msg && msg.author && !msg.author.bot && !msg.author.system && !msg.webhook_id) {
-                await handleMessage(msg);
+            const msg = data.message || data;
+            if (msg && msg.author) {
+                handleMessage(msg);
             }
         }
     },
@@ -485,27 +450,21 @@ export default definePlugin({
     start() {
         const { location } = settings.store;
         if (location === "headerbar") {
-            addHeaderBarButton("AutoResponder", () => {
-                const { isActive } = settings.use(["isActive"]);
-                return (
-                    <HeaderBarButton
-                        icon={() => <KeyboardIcon enabled={isActive} />}
-                        tooltip={`AutoResponder: ${isActive ? "ON" : "OFF"}`}
-                        onClick={() => { settings.store.isActive = !isActive; }}
-                    />
-                );
-            }, 5);
+            addHeaderBarButton("AutoResponder", () => (
+                <HeaderBarButton
+                    icon={() => <KeyboardIcon enabled={settings.store.isActive} />}
+                    tooltip={`AutoResponder: ${settings.store.isActive ? "ON" : "OFF"}`}
+                    onClick={() => { settings.store.isActive = !settings.store.isActive; }}
+                />
+            ), 5);
         } else if (location === "channeltoolbar") {
-            addChannelToolbarButton("AutoResponder", () => {
-                const { isActive } = settings.use(["isActive"]);
-                return (
-                    <ChannelToolbarButton
-                        icon={() => <KeyboardIcon enabled={isActive} />}
-                        tooltip={`AutoResponder: ${isActive ? "ON" : "OFF"}`}
-                        onClick={() => { settings.store.isActive = !isActive; }}
-                    />
-                );
-            }, 5);
+            addChannelToolbarButton("AutoResponder", () => (
+                <ChannelToolbarButton
+                    icon={() => <KeyboardIcon enabled={settings.store.isActive} />}
+                    tooltip={`AutoResponder: ${settings.store.isActive ? "ON" : "OFF"}`}
+                    onClick={() => { settings.store.isActive = !settings.store.isActive; }}
+                />
+            ), 5);
         }
     },
 
@@ -515,7 +474,6 @@ export default definePlugin({
         for (const { timeout } of realContextBuffers.values()) clearTimeout(timeout);
         realContextBuffers.clear();
         serverThreads.clear();
-        userCooldowns.clear();
         removeHeaderBarButton("AutoResponder");
         removeChannelToolbarButton("AutoResponder");
     }

@@ -20,7 +20,7 @@ export default definePlugin({
             description: "Space out every letter",
             options: [RequiredMessageOption],
             execute: opts => ({
-                content: Array.from(findOption<string>(opts, "message", "")).join(" ")
+                content: findOption(opts, "message", "").split("").join(" ")
             })
         }
     ]

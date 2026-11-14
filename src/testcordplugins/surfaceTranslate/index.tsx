@@ -22,90 +22,29 @@ interface MessageWithContent extends Message {
     content: string;
 }
 
-interface PendingTranslation {
-    key: string;
-    text: string;
-    callbacks: Set<() => void>;
-    generation: number;
-}
-
-interface TranslatedChannelMemo {
-    name: string;
-    topic: string;
-    result: Channel;
-}
-
-type ChannelStoreMethodKey =
-    | "getChannel"
-    | "getBasicChannel"
-    | "getDMChannelFromUserId"
-    | "getMutableBasicGuildChannelsForGuild"
-    | "getMutableGuildChannelsForGuild"
-    | "getMutablePrivateChannels"
-    | "getInitialOverlayState"
-    | "getAllThreadsForGuild"
-    | "getAllThreadsForParent"
-    | "getSortedLinkedChannelsForGuild"
-    | "getSortedPrivateChannels";
-
-const MAX_CONCURRENT_REQUESTS = 4;
-const MAX_CACHE_ENTRIES = 2000;
-const CHANNEL_REFRESH_BATCH_MS = 50;
-
 const translationCache = new Map<string, CachedTranslation>();
 const skippedTranslations = new Set<string>();
-const pendingQueue = new Map<string, PendingTranslation>();
-const inFlight = new Map<string, Set<() => void>>();
+const inProgress = new Set<string>();
 const abortControllers = new Set<AbortController>();
-const pendingChannelRefreshIds = new Set<string>();
 
-let translatedChannelMemo = new WeakMap<Channel, TranslatedChannelMemo>();
-let channelRefreshTimer: ReturnType<typeof setTimeout> | null = null;
-let activeRequests = 0;
 let generation = 0;
-let isActive = false;
 let originalGetChannel: typeof ChannelStore.getChannel | undefined;
-
-function getBoundedCache(key: string): CachedTranslation | undefined {
-    const entry = translationCache.get(key);
-    if (!entry) return undefined;
-    translationCache.delete(key);
-    translationCache.set(key, entry);
-    return entry;
-}
-
-function setBoundedCache(key: string, value: CachedTranslation) {
-    if (translationCache.has(key)) {
-        translationCache.delete(key);
-    } else if (translationCache.size >= MAX_CACHE_ENTRIES) {
-        const oldest = translationCache.keys().next().value;
-        if (oldest !== undefined) translationCache.delete(oldest);
-    }
-    translationCache.set(key, value);
-}
-
-function addBoundedSkipped(key: string) {
-    if (skippedTranslations.has(key)) return;
-    if (skippedTranslations.size >= MAX_CACHE_ENTRIES) {
-        const oldest = skippedTranslations.values().next().value;
-        if (oldest !== undefined) skippedTranslations.delete(oldest);
-    }
-    skippedTranslations.add(key);
-}
+let originalGetBasicChannel: typeof ChannelStore.getBasicChannel | undefined;
+let originalGetDMChannelFromUserId: typeof ChannelStore.getDMChannelFromUserId | undefined;
+let originalGetMutableBasicGuildChannelsForGuild: typeof ChannelStore.getMutableBasicGuildChannelsForGuild | undefined;
+let originalGetMutableGuildChannelsForGuild: typeof ChannelStore.getMutableGuildChannelsForGuild | undefined;
+let originalGetMutablePrivateChannels: typeof ChannelStore.getMutablePrivateChannels | undefined;
+let originalGetInitialOverlayState: typeof ChannelStore.getInitialOverlayState | undefined;
+let originalGetAllThreadsForGuild: typeof ChannelStore.getAllThreadsForGuild | undefined;
+let originalGetAllThreadsForParent: typeof ChannelStore.getAllThreadsForParent | undefined;
+let originalGetSortedLinkedChannelsForGuild: typeof ChannelStore.getSortedLinkedChannelsForGuild | undefined;
+let originalGetSortedPrivateChannels: typeof ChannelStore.getSortedPrivateChannels | undefined;
 
 function resetTranslations() {
     generation++;
     translationCache.clear();
     skippedTranslations.clear();
-    pendingQueue.clear();
-    inFlight.clear();
-    translatedChannelMemo = new WeakMap<Channel, TranslatedChannelMemo>();
-
-    if (channelRefreshTimer !== null) {
-        clearTimeout(channelRefreshTimer);
-        channelRefreshTimer = null;
-    }
-    pendingChannelRefreshIds.clear();
+    inProgress.clear();
 
     for (const controller of abortControllers) controller.abort();
     abortControllers.clear();
@@ -154,74 +93,46 @@ let rateLimitedUntil = 0;
 let hasLoggedRateLimit = false;
 
 function getTranslatedText(kind: string, id: string, text: string, onTranslated: () => void): string | undefined {
-    if (!isActive || Date.now() < rateLimitedUntil) return;
+    if (Date.now() < rateLimitedUntil) return;
     const trimmed = text.trim();
     if (!trimmed) return;
 
     const key = getTranslationCacheKey(kind, id, trimmed);
     if (skippedTranslations.has(key)) return;
 
-    const cached = getBoundedCache(key);
+    const cached = translationCache.get(key);
     if (cached?.original === trimmed) return cached.translated;
 
     queueTranslation(key, trimmed, onTranslated);
 }
 
-function pumpTranslationQueue() {
-    while (isActive && activeRequests < MAX_CONCURRENT_REQUESTS && pendingQueue.size > 0 && Date.now() >= rateLimitedUntil) {
-        const nextEntry = pendingQueue.entries().next().value;
-        if (!nextEntry) break;
-        const [key, task] = nextEntry;
-        pendingQueue.delete(key);
-
-        if (task.generation !== generation) continue;
-
-        activeRequests++;
-        inFlight.set(key, task.callbacks);
-        const controller = new AbortController();
-        abortControllers.add(controller);
-
-        fetchTranslation(task.text, controller.signal).then(translated => {
-            if (!isActive || generation !== task.generation) return;
-            if (!translated || translated === task.text) {
-                addBoundedSkipped(key);
-                return;
-            }
-
-            setBoundedCache(key, { original: task.text, translated });
-            for (const cb of task.callbacks) cb();
-        }).catch(error => {
-            if (error instanceof Error && error.name === "AbortError") return;
-            addBoundedSkipped(key);
-            if (Date.now() >= rateLimitedUntil) {
-                logger.warn("Surface translation failed", error);
-            }
-        }).finally(() => {
-            activeRequests = Math.max(0, activeRequests - 1);
-            inFlight.delete(key);
-            abortControllers.delete(controller);
-            pumpTranslationQueue();
-        });
-    }
-}
-
 function queueTranslation(key: string, text: string, onTranslated: () => void) {
-    if (!isActive || Date.now() < rateLimitedUntil) return;
+    if (Date.now() < rateLimitedUntil || inProgress.has(key)) return;
 
-    if (inFlight.has(key) || pendingQueue.has(key)) return;
+    const currentGeneration = generation;
+    const controller = new AbortController();
+    inProgress.add(key);
+    abortControllers.add(controller);
 
-    if (pendingQueue.size >= MAX_CACHE_ENTRIES) {
-        const oldestKey = pendingQueue.keys().next().value;
-        if (oldestKey !== undefined) pendingQueue.delete(oldestKey);
-    }
+    fetchTranslation(text, controller.signal).then(translated => {
+        if (generation !== currentGeneration) return;
+        if (!translated || translated === text) {
+            skippedTranslations.add(key);
+            return;
+        }
 
-    pendingQueue.set(key, {
-        key,
-        text,
-        callbacks: new Set([onTranslated]),
-        generation,
+        translationCache.set(key, { original: text, translated });
+        onTranslated();
+    }).catch(error => {
+        if (error instanceof Error && error.name === "AbortError") return;
+        skippedTranslations.add(key);
+        if (Date.now() >= rateLimitedUntil) {
+            logger.warn("Surface translation failed", error);
+        }
+    }).finally(() => {
+        inProgress.delete(key);
+        abortControllers.delete(controller);
     });
-    pumpTranslationQueue();
 }
 
 function getBaseLanguage(language: string) {
@@ -260,39 +171,18 @@ async function fetchTranslation(text: string, signal: AbortSignal): Promise<stri
     return translated || null;
 }
 
-function flushChannelRefreshes() {
-    channelRefreshTimer = null;
-    if (!isActive || pendingChannelRefreshIds.size === 0) {
-        pendingChannelRefreshIds.clear();
-        return;
-    }
-
-    const getChannel = originalGetChannel ?? ChannelStore.getChannel;
-    const channels: Channel[] = [];
-    for (const id of pendingChannelRefreshIds) {
-        const channel = getChannel.call(ChannelStore, id);
-        if (channel) channels.push(channel);
-    }
-    pendingChannelRefreshIds.clear();
-
-    if (channels.length > 0) {
-        FluxDispatcher.dispatch({
-            type: "CHANNEL_UPDATES",
-            channels,
-        });
-    }
-}
-
 function dispatchChannelRefresh(channelId: string) {
-    if (!isActive) return;
-    pendingChannelRefreshIds.add(channelId);
-    if (channelRefreshTimer === null) {
-        channelRefreshTimer = setTimeout(flushChannelRefreshes, CHANNEL_REFRESH_BATCH_MS);
-    }
+    const getChannel = originalGetChannel;
+    const channel = getChannel?.call(ChannelStore, channelId);
+    if (!channel) return;
+
+    FluxDispatcher.dispatch({
+        type: "CHANNEL_UPDATES",
+        channels: [channel],
+    });
 }
 
 function dispatchMessageRefresh(message: MessageWithContent) {
-    if (!isActive) return;
     const current = MessageStore.getMessage(message.channel_id, message.id) as MessageWithContent | undefined;
 
     FluxDispatcher.dispatch({
@@ -319,38 +209,22 @@ function getChannelTopic(channel: Channel) {
 function translateChannel(channel: Channel): Channel;
 function translateChannel(channel: null | undefined): null | undefined;
 function translateChannel(channel: Channel | null | undefined): Channel | null | undefined {
-    if (!isActive || !channel?.guild_id || typeof channel.merge !== "function") return channel;
-
-    const { translateChannelNames, translateChannelTopics } = settings.store;
-    if (!translateChannelNames && !translateChannelTopics) return channel;
-
-    let finalName = channel.name;
-    if (translateChannelNames && channel.name) {
-        const translatedName = getTranslatedText("channel-name", channel.id, channel.name, () => dispatchChannelRefresh(channel.id));
-        if (translatedName) finalName = formatTranslatedText(translatedName, channel.name);
-    }
-
-    const rawTopic = getChannelTopic(channel);
-    let finalTopic = rawTopic;
-    if (translateChannelTopics && rawTopic) {
-        const translatedTopic = getTranslatedText("channel-topic", channel.id, rawTopic, () => dispatchChannelRefresh(channel.id));
-        if (translatedTopic) finalTopic = formatTranslatedTopic(translatedTopic, rawTopic);
-    }
-
-    if (finalName === channel.name && finalTopic === rawTopic) return channel;
-
-    const memo = translatedChannelMemo.get(channel);
-    if (memo && memo.name === finalName && memo.topic === finalTopic) {
-        return memo.result;
-    }
+    if (!channel?.guild_id || typeof channel.merge !== "function") return channel;
 
     const changes: Record<string, unknown> = {};
-    if (finalName !== channel.name) changes.name = finalName;
-    if (finalTopic !== rawTopic) changes.topic_ = finalTopic;
 
-    const merged = channel.merge(changes);
-    translatedChannelMemo.set(channel, { name: finalName, topic: finalTopic, result: merged });
-    return merged;
+    if (settings.store.translateChannelNames && channel.name) {
+        const translatedName = getTranslatedText("channel-name", channel.id, channel.name, () => dispatchChannelRefresh(channel.id));
+        if (translatedName) changes.name = formatTranslatedText(translatedName, channel.name);
+    }
+
+    const topic = getChannelTopic(channel);
+    if (settings.store.translateChannelTopics && topic) {
+        const translatedTopic = getTranslatedText("channel-topic", channel.id, topic, () => dispatchChannelRefresh(channel.id));
+        if (translatedTopic) changes.topic_ = formatTranslatedTopic(translatedTopic, topic);
+    }
+
+    return Object.keys(changes).length ? channel.merge(changes) : channel;
 }
 
 function translateOptionalChannel(channel: Channel | undefined): Channel | undefined {
@@ -359,34 +233,14 @@ function translateOptionalChannel(channel: Channel | undefined): Channel | undef
 
 function translateChannelRecord(channels: Record<string, Channel> | null | undefined): Record<string, Channel> {
     if (!channels) return {};
-    if (!isActive || (!settings.store.translateChannelNames && !settings.store.translateChannelTopics)) return channels;
 
-    let cloned: Record<string, Channel> | null = null;
-    for (const channelId in channels) {
-        const orig = channels[channelId];
-        const next = translateChannel(orig);
-        if (next !== orig) {
-            if (!cloned) cloned = { ...channels };
-            cloned[channelId] = next;
-        }
-    }
-    return cloned ?? channels;
+    const translated = { ...channels };
+    for (const channelId in channels) translated[channelId] = translateChannel(channels[channelId]);
+    return translated;
 }
 
 function translateChannelArray(channels: Channel[] | null | undefined): Channel[] {
-    if (!channels) return [];
-    if (!isActive || (!settings.store.translateChannelNames && !settings.store.translateChannelTopics)) return channels;
-
-    let cloned: Channel[] | null = null;
-    for (let i = 0; i < channels.length; i++) {
-        const orig = channels[i];
-        const next = translateChannel(orig);
-        if (next !== orig) {
-            if (!cloned) cloned = channels.slice();
-            cloned[i] = next;
-        }
-    }
-    return cloned ?? channels;
+    return channels ? channels.map(channel => translateChannel(channel)) : [];
 }
 
 function hasSearchMarker(value: unknown, depth = 0, seen = new WeakSet<object>()): boolean {
@@ -414,63 +268,95 @@ function translateSearchMessage(message: MessageWithContent): MessageWithContent
     }) as MessageWithContent;
 }
 
-interface InstalledRestorer {
-    key: ChannelStoreMethodKey;
-    tryRestore: () => boolean;
-}
-
-let installedRestorers: InstalledRestorer[] = [];
-
-function wrapChannelStoreMethod<K extends ChannelStoreMethodKey>(
-    key: K,
-    transform: (res: any) => any
-) {
-    if (installedRestorers.some(w => w.key === key)) return;
-    const current = ChannelStore[key];
-    if (typeof current !== "function") return;
-
-    const original = current;
-    const wrapper = function (this: typeof ChannelStore, ...args: any[]) {
-        const result = (original as (...a: any[]) => any).apply(this, args);
-        return isActive ? transform(result) : result;
-    } as (typeof ChannelStore)[K];
-
-    ChannelStore[key] = wrapper;
-    installedRestorers.push({
-        key,
-        tryRestore: () => {
-            if (ChannelStore[key] === wrapper) {
-                ChannelStore[key] = original;
-                return true;
-            }
-            return false;
-        }
-    });
-}
-
 function patchChannelStore() {
-    if (!originalGetChannel) {
-        originalGetChannel = ChannelStore.getChannel;
-    }
+    const { getChannel } = ChannelStore;
+    const { getBasicChannel } = ChannelStore;
+    const { getDMChannelFromUserId } = ChannelStore;
+    const { getMutableBasicGuildChannelsForGuild } = ChannelStore;
+    const { getMutableGuildChannelsForGuild } = ChannelStore;
+    const { getMutablePrivateChannels } = ChannelStore;
+    const { getInitialOverlayState } = ChannelStore;
+    const { getAllThreadsForGuild } = ChannelStore;
+    const { getAllThreadsForParent } = ChannelStore;
+    const { getSortedLinkedChannelsForGuild } = ChannelStore;
+    const { getSortedPrivateChannels } = ChannelStore;
 
-    wrapChannelStoreMethod("getChannel", (ch: Channel | null | undefined) => (ch ? translateChannel(ch) : ch));
-    wrapChannelStoreMethod("getBasicChannel", translateOptionalChannel);
-    wrapChannelStoreMethod("getDMChannelFromUserId", translateOptionalChannel);
-    wrapChannelStoreMethod("getMutableBasicGuildChannelsForGuild", translateChannelRecord);
-    wrapChannelStoreMethod("getMutableGuildChannelsForGuild", translateChannelRecord);
-    wrapChannelStoreMethod("getMutablePrivateChannels", translateChannelRecord);
-    wrapChannelStoreMethod("getInitialOverlayState", translateChannelRecord);
-    wrapChannelStoreMethod("getAllThreadsForGuild", translateChannelArray);
-    wrapChannelStoreMethod("getAllThreadsForParent", translateChannelArray);
-    wrapChannelStoreMethod("getSortedLinkedChannelsForGuild", translateChannelArray);
-    wrapChannelStoreMethod("getSortedPrivateChannels", translateChannelArray);
+    originalGetChannel = getChannel;
+    originalGetBasicChannel = getBasicChannel;
+    originalGetDMChannelFromUserId = getDMChannelFromUserId;
+    originalGetMutableBasicGuildChannelsForGuild = getMutableBasicGuildChannelsForGuild;
+    originalGetMutableGuildChannelsForGuild = getMutableGuildChannelsForGuild;
+    originalGetMutablePrivateChannels = getMutablePrivateChannels;
+    originalGetInitialOverlayState = getInitialOverlayState;
+    originalGetAllThreadsForGuild = getAllThreadsForGuild;
+    originalGetAllThreadsForParent = getAllThreadsForParent;
+    originalGetSortedLinkedChannelsForGuild = getSortedLinkedChannelsForGuild;
+    originalGetSortedPrivateChannels = getSortedPrivateChannels;
+
+    ChannelStore.getChannel = function (this: typeof ChannelStore, channelId: string) {
+        const channel = getChannel.call(this, channelId);
+        return channel ? translateChannel(channel) : channel;
+    };
+    ChannelStore.getBasicChannel = function (this: typeof ChannelStore, channelId: string) {
+        return translateOptionalChannel(getBasicChannel.call(this, channelId));
+    };
+    ChannelStore.getDMChannelFromUserId = function (this: typeof ChannelStore, userId: string) {
+        return translateOptionalChannel(getDMChannelFromUserId.call(this, userId));
+    };
+    ChannelStore.getMutableBasicGuildChannelsForGuild = function (this: typeof ChannelStore, guildId: string) {
+        return translateChannelRecord(getMutableBasicGuildChannelsForGuild.call(this, guildId));
+    };
+    ChannelStore.getMutableGuildChannelsForGuild = function (this: typeof ChannelStore, guildId: string) {
+        return translateChannelRecord(getMutableGuildChannelsForGuild.call(this, guildId));
+    };
+    ChannelStore.getMutablePrivateChannels = function (this: typeof ChannelStore) {
+        return translateChannelRecord(getMutablePrivateChannels.call(this));
+    };
+    ChannelStore.getInitialOverlayState = function (this: typeof ChannelStore) {
+        return translateChannelRecord(getInitialOverlayState.call(this));
+    };
+    ChannelStore.getAllThreadsForGuild = function (this: typeof ChannelStore, guildId: string) {
+        return translateChannelArray(getAllThreadsForGuild.call(this, guildId));
+    };
+    ChannelStore.getAllThreadsForParent = function (this: typeof ChannelStore, parentChannelId: string) {
+        return translateChannelArray(getAllThreadsForParent.call(this, parentChannelId));
+    };
+    if (typeof getSortedLinkedChannelsForGuild === "function") {
+        ChannelStore.getSortedLinkedChannelsForGuild = function (this: typeof ChannelStore, guildId: string) {
+            return translateChannelArray(getSortedLinkedChannelsForGuild.call(this, guildId));
+        };
+    }
+    if (typeof getSortedPrivateChannels === "function") {
+        ChannelStore.getSortedPrivateChannels = function (this: typeof ChannelStore) {
+            return translateChannelArray(getSortedPrivateChannels.call(this));
+        };
+    }
 }
 
 function restoreChannelStore() {
-    installedRestorers = installedRestorers.filter(entry => !entry.tryRestore());
-    if (installedRestorers.length === 0) {
-        originalGetChannel = undefined;
-    }
+    if (originalGetChannel) ChannelStore.getChannel = originalGetChannel;
+    if (originalGetBasicChannel) ChannelStore.getBasicChannel = originalGetBasicChannel;
+    if (originalGetDMChannelFromUserId) ChannelStore.getDMChannelFromUserId = originalGetDMChannelFromUserId;
+    if (originalGetMutableBasicGuildChannelsForGuild) ChannelStore.getMutableBasicGuildChannelsForGuild = originalGetMutableBasicGuildChannelsForGuild;
+    if (originalGetMutableGuildChannelsForGuild) ChannelStore.getMutableGuildChannelsForGuild = originalGetMutableGuildChannelsForGuild;
+    if (originalGetMutablePrivateChannels) ChannelStore.getMutablePrivateChannels = originalGetMutablePrivateChannels;
+    if (originalGetInitialOverlayState) ChannelStore.getInitialOverlayState = originalGetInitialOverlayState;
+    if (originalGetAllThreadsForGuild) ChannelStore.getAllThreadsForGuild = originalGetAllThreadsForGuild;
+    if (originalGetAllThreadsForParent) ChannelStore.getAllThreadsForParent = originalGetAllThreadsForParent;
+    if (originalGetSortedLinkedChannelsForGuild) ChannelStore.getSortedLinkedChannelsForGuild = originalGetSortedLinkedChannelsForGuild;
+    if (originalGetSortedPrivateChannels) ChannelStore.getSortedPrivateChannels = originalGetSortedPrivateChannels;
+
+    originalGetChannel = undefined;
+    originalGetBasicChannel = undefined;
+    originalGetDMChannelFromUserId = undefined;
+    originalGetMutableBasicGuildChannelsForGuild = undefined;
+    originalGetMutableGuildChannelsForGuild = undefined;
+    originalGetMutablePrivateChannels = undefined;
+    originalGetInitialOverlayState = undefined;
+    originalGetAllThreadsForGuild = undefined;
+    originalGetAllThreadsForParent = undefined;
+    originalGetSortedLinkedChannelsForGuild = undefined;
+    originalGetSortedPrivateChannels = undefined;
 }
 
 export default definePlugin({
@@ -492,18 +378,17 @@ export default definePlugin({
     ],
 
     start() {
-        isActive = true;
+        if (originalGetChannel) return;
         patchChannelStore();
     },
 
     stop() {
-        isActive = false;
         restoreChannelStore();
         resetTranslations();
     },
 
     transformSearchMessage(message: MessageWithContent, props: unknown): MessageWithContent {
-        if (!isActive || !settings.store.translateSearchResults || !message.content || !isSearchResultProps(props)) return message;
+        if (!settings.store.translateSearchResults || !message.content || !isSearchResultProps(props)) return message;
         return translateSearchMessage(message);
     },
 });

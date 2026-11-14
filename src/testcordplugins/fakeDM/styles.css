@@ -95,17 +95,17 @@
 }
 
 .fakedm-close-btn:hover,
-.fakedm-popout button[class*="closeButton"]:hover {
+button[class*="closeButton"]:hover {
     color: var(--interactive-hover, #fff);
     background: var(--background-modifier-hover, rgba(255, 255, 255, 0.08));
 }
 
 .fakedm-close-btn:active,
-.fakedm-popout button[class*="closeButton"]:active {
+button[class*="closeButton"]:active {
     background: var(--background-modifier-active, rgba(255, 255, 255, 0.16));
 }
 
-.fakedm-popout button[class*="closeButton"] {
+button[class*="closeButton"] {
     display: flex;
     align-items: center;
     justify-content: center;

@@ -54,6 +54,103 @@ function debugLog(message: string) {
     }
 }
 
+// Intercept member addition attempts
+function interceptAddMember(originalMethod: any) {
+    return function (this: any, ...args: any[]) {
+        const [requestData] = args;
+
+        // Check if it's a request to add a member to a group
+        // Format: PUT /channels/{channelId}/recipients/{userId}
+        if (requestData?.url?.match(/^\/channels\/\d+\/recipients\/\d+$/)) {
+            const urlParts = requestData.url.split("/");
+            const channelId = urlParts[2]; // /channels/{channelId}/recipients/{userId}
+            const targetUserId = urlParts[4];
+
+            // Check if the group is locked
+            if (lockedGroups.has(channelId)) {
+                const channel = ChannelStore.getChannel(channelId);
+                const currentUserId = UserStore.getCurrentUser()?.id;
+
+                debugLog(`Detection of addition in locked group:
+- Channel: ${channelId}
+- Target user: ${targetUserId}
+- Group locked: YES
+- Channel owner: ${channel?.ownerId}
+- Current user: ${currentUserId}`);
+
+                // Check if it's a DM group and if the current user is the owner
+                if (
+                    channel &&
+                    channel.type === 3 &&
+                    channel.ownerId === currentUserId
+                ) {
+                    const channelName = channel.name || "Unnamed group";
+
+                    // Allow owner to add members
+                    debugLog(`✅ Owner authorized to add members to "${channelName}"`);
+
+                    if (settings.store.showNotifications && settings.store.debugMode) {
+                        showNotification({
+                            title: "🔒 LockGroup - Addition authorized",
+                            body: `Owner authorized to add a member to "${channelName}"`,
+                            icon: undefined,
+                        });
+                    }
+
+                    // Let the owner's request through
+                    return originalMethod.apply(this, args);
+                }
+
+                // If it's not the owner, schedule the kick
+                if (channel && channel.type === 3) {
+                    const channelName = channel.name || "Unnamed group";
+                    log(
+                        `🚫 Unauthorized addition detected in "${channelName}" - Auto-kick scheduled`
+                    );
+
+                    // Schedule kick after 100ms
+                    scheduleKick(async () => {
+                        try {
+                            const generation = pluginGeneration;
+                            debugLog(`🦶 Attempting automatic kick of ${targetUserId}`);
+
+                            await RestAPI.del({
+                                url: `/channels/${channelId}/recipients/${targetUserId}`,
+                            });
+
+                            if (!pluginActive || generation !== pluginGeneration) return;
+
+                            log(
+                                `✅ User ${targetUserId} automatically kicked from locked group`
+                            );
+
+                            if (settings.store.showNotifications) {
+                                showNotification({
+                                    title: "🔒 LockGroup - Auto-kick",
+                                    body: `Unauthorized member removed from locked group "${channelName}"`,
+                                    icon: undefined,
+                                });
+                            }
+                        } catch (error) {
+                            log(`❌ Error during automatic kick: ${error}`, "error");
+                        }
+                    }, 100);
+
+                    if (settings.store.showNotifications) {
+                        showNotification({
+                            title: "🔒 LockGroup - Unauthorized addition",
+                            body: `Unauthorized addition detected in "${channelName}" - Auto-kick in progress...`,
+                            icon: undefined,
+                        });
+                    }
+                }
+            }
+        }
+
+        return originalMethod.apply(this, args);
+    };
+}
+
 // Function to enable/disable group locking
 function toggleGroupLock(channelId: string) {
     const channel = ChannelStore.getChannel(channelId);
@@ -181,6 +278,8 @@ const GroupContextMenuPatch: NavContextMenuPatchCallback = (
     }
 };
 
+// Variable to store the original method
+let originalPutMethod: any = null;
 let pluginActive = false;
 let pluginGeneration = 0;
 const pendingKickTimeouts = new Set<ReturnType<typeof setTimeout>>();
@@ -276,6 +375,21 @@ export default definePlugin({
         debugLog(`Current configuration:
 - Notifications: ${settings.store.showNotifications ? "ON" : "OFF"}
 - Debug: ${settings.store.debugMode ? "ON" : "OFF"}`);
+
+        // Intercept REST API methods
+        if (RestAPI && RestAPI.put) {
+            originalPutMethod = RestAPI.put;
+            RestAPI.put = interceptAddMember(originalPutMethod);
+            debugLog("REST API interception configured");
+        }
+
+        if (settings.store.showNotifications) {
+            showNotification({
+                title: "🔒 LockGroup enabled",
+                body: "Right-click on a group to lock/unlock it",
+                icon: undefined,
+            });
+        }
     },
 
     stop() {
@@ -283,9 +397,24 @@ export default definePlugin({
         pluginGeneration++;
         log("🛑 LockGroup plugin stopped");
 
+        // Restore original method
+        if (originalPutMethod && RestAPI) {
+            RestAPI.put = originalPutMethod;
+            originalPutMethod = null;
+            debugLog("REST API interception restored");
+        }
+
         // Clean up state
         lockedGroups.clear();
         for (const timeout of pendingKickTimeouts) clearTimeout(timeout);
         pendingKickTimeouts.clear();
+
+        if (settings.store.showNotifications) {
+            showNotification({
+                title: "🔒 LockGroup disabled",
+                body: "All locks have been removed",
+                icon: undefined,
+            });
+        }
     },
 });

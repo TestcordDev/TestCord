@@ -18,9 +18,6 @@ import { gunzipSync, unzipSync } from "fflate";
 
 const MAX_OUTPUT_LENGTH = 64 * 1024;
 const MAX_TEXT_DOWNLOAD_LENGTH = 1024 * 1024;
-const MAX_BINARY_DOWNLOAD_LENGTH = 100 * 1024 * 1024;
-const DOWNLOAD_TIMEOUT_MS = 2 * 60_000;
-const MAX_SESSIONS = 20;
 const PROCESS_TIMEOUT_MS = 10 * 60_000;
 const READY_TIMEOUT_MS = 20_000;
 const MAX_REDIRECTS = 3;
@@ -245,7 +242,6 @@ function startFloeSession(kind: FloeSessionKind, args: string[], paths: string[]
 
     sessions.set(id, session);
     latestSessionId = id;
-    pruneSessions();
 
     child.stdout?.on("data", chunk => appendOutput(session, "stdout", chunk));
     child.stderr?.on("data", chunk => appendOutput(session, "stderr", chunk));
@@ -255,36 +251,25 @@ function startFloeSession(kind: FloeSessionKind, args: string[], paths: string[]
         setSessionStatus(session, "failed", formattedError);
         session.error = formattedError;
         session.updatedAt = Date.now();
-        pruneSessions();
     });
     child.on("close", code => {
         logger.info("Floe process closed.", { id, kind, code, status: session.status, output: session.output });
         session.exitCode = code;
         session.updatedAt = Date.now();
 
-        if (session.status !== "cancelled" && !(session.status === "failed" && session.error)) {
-            if (code === 0) {
-                setSessionStatus(session, "completed", "Process exited with code 0.");
-            } else {
-                session.error = getFloeError(session.output, code);
-                setSessionStatus(session, "failed", session.error);
-                logger.warn("Floe session failed.", { id, kind, code, error: session.error, output: session.output });
-            }
+        if (session.status === "cancelled") return;
+        if (session.status === "failed" && session.error) return;
+        if (code === 0) {
+            setSessionStatus(session, "completed", "Process exited with code 0.");
+            return;
         }
-        pruneSessions();
+
+        session.error = getFloeError(session.output, code);
+        setSessionStatus(session, "failed", session.error);
+        logger.warn("Floe session failed.", { id, kind, code, error: session.error, output: session.output });
     });
 
     return session;
-}
-
-function pruneSessions(): void {
-    if (sessions.size <= MAX_SESSIONS) return;
-
-    for (const [id, session] of sessions) {
-        if (sessions.size <= MAX_SESSIONS) break;
-        if (id === latestSessionId || isSessionAlive(session)) continue;
-        sessions.delete(id);
-    }
 }
 
 function waitForSessionReady(session: InternalSession): Promise<void> {
@@ -502,67 +487,28 @@ function downloadFile(url: string, filePath: string, redirects = 0): Promise<voi
     return new Promise((resolve, reject) => {
         const chunks: Buffer[] = [];
         let length = 0;
-        let settled = false;
-        const failDownload = (err: Error) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(overallTimeout);
-            reject(err);
-        };
-
-        const req = get(url, { headers: REQUEST_HEADERS, timeout: DOWNLOAD_TIMEOUT_MS }, res => {
+        const req = get(url, { headers: REQUEST_HEADERS }, res => {
             const { location } = res.headers;
             if (location && res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && redirects < MAX_REDIRECTS) {
                 res.resume();
-                settled = true;
-                clearTimeout(overallTimeout);
                 downloadFile(new URL(location, url).toString(), filePath, redirects + 1).then(resolve, reject);
                 return;
             }
 
             if (res.statusCode !== 200) {
                 res.resume();
-                failDownload(new Error(`Download failed with status ${res.statusCode ?? "unknown"}.`));
-                return;
-            }
-
-            const contentLength = Number(res.headers["content-length"]);
-            if (Number.isFinite(contentLength) && contentLength > MAX_BINARY_DOWNLOAD_LENGTH) {
-                res.resume();
-                req.destroy();
-                failDownload(new Error("Download response exceeds 100 MB limit."));
+                reject(new Error(`Download failed with status ${res.statusCode ?? "unknown"}.`));
                 return;
             }
 
             res.on("data", (chunk: Buffer) => {
-                length += chunk.byteLength;
-                if (length > MAX_BINARY_DOWNLOAD_LENGTH) {
-                    req.destroy(new Error("Download response exceeds 100 MB limit."));
-                    return;
-                }
                 chunks.push(chunk);
+                length += chunk.byteLength;
             });
-            res.on("error", failDownload);
-            res.on("end", () => {
-                if (settled) return;
-                if (!res.complete) {
-                    failDownload(new Error("Download connection terminated prematurely."));
-                    return;
-                }
-                settled = true;
-                clearTimeout(overallTimeout);
-                writeFile(filePath, Buffer.concat(chunks, length)).then(resolve, reject);
-            });
+            res.on("end", () => writeFile(filePath, Buffer.concat(chunks, length)).then(resolve, reject));
         });
 
-        const overallTimeout = setTimeout(() => {
-            req.destroy(new Error("Download timed out."));
-        }, DOWNLOAD_TIMEOUT_MS);
-
-        req.setTimeout(DOWNLOAD_TIMEOUT_MS, () => {
-            req.destroy(new Error("Download timed out."));
-        });
-        req.on("error", failDownload);
+        req.on("error", reject);
         req.end();
     });
 }
@@ -715,13 +661,11 @@ function getReleaseArch(): InstallTarget["arch"] | null {
 
 async function verifyChecksum(archivePath: string, archiveName: string, checksumsUrl: string): Promise<void> {
     const checksums = await downloadText(checksumsUrl, 0);
-    const line = checksums.split(/\r?\n/).find(l => l.trim().endsWith(archiveName));
-    if (!line) throw new Error(`Checksum entry missing for ${archiveName}.`);
+    const line = checksums.split(/\r?\n/).find(line => line.trim().endsWith(archiveName));
+    if (!line) return;
 
     const expectedHash = line.trim().split(/\s+/)[0]?.toLowerCase();
-    if (!expectedHash || !/^[0-9a-f]{64}$/.test(expectedHash)) {
-        throw new Error(`Invalid checksum hash for ${archiveName}.`);
-    }
+    if (!expectedHash) return;
 
     const archiveData = await readFile(archivePath);
     const actualHash = createHash("sha256").update(archiveData).digest("hex").toLowerCase();
@@ -751,19 +695,15 @@ function extractFromTarGz(archiveData: Buffer, binaryName: string): Buffer {
     const tarData = Buffer.from(gunzipSync(new Uint8Array(archiveData)));
 
     for (let offset = 0; offset + 512 <= tarData.length;) {
-        const entryName = tarData.toString("utf8", offset, offset + 100).replace(/\0.*$/, "");
-        if (!entryName) break;
+        const name = tarData.toString("utf8", offset, offset + 100).replace(/\0.*$/, "");
+        if (!name) break;
 
         const sizeRaw = tarData.toString("utf8", offset + 124, offset + 136).replace(/\0.*$/, "").trim();
         const size = parseInt(sizeRaw || "0", 8);
         const contentStart = offset + 512;
         const contentEnd = contentStart + size;
 
-        if (!Number.isFinite(size) || size < 0 || contentEnd > tarData.length) {
-            throw new Error("Corrupted tar archive: invalid entry size.");
-        }
-
-        if (basename(entryName) === binaryName && size > 0) return tarData.subarray(contentStart, contentEnd);
+        if (basename(name) === binaryName) return tarData.subarray(contentStart, contentEnd);
 
         offset = contentStart + Math.ceil(size / 512) * 512;
     }

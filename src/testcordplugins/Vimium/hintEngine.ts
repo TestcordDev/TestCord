@@ -26,8 +26,7 @@ let chars = FALLBACK_CHARS;
 export function activateHints(options: { chars?: string; mode?: string }) {
     deactivateHints();
 
-    const uniqueChars = [...new Set([...(options.chars ?? "").toLowerCase()])].filter(c => c.trim().length > 0);
-    chars = uniqueChars.length >= 2 ? uniqueChars.join("") : FALLBACK_CHARS;
+    chars = options.chars && options.chars.length > 0 ? options.chars : FALLBACK_CHARS;
     mode = options.mode === "hover" ? "hover" : "click";
 
     const candidates = findCandidates().slice(0, MAX_HINTS);
@@ -103,11 +102,8 @@ export function scrollChannelHistory(direction: 1 | -1) {
 }
 
 function generateLabels(count: number, hintChars: string): string[] {
-    const unique = [...new Set([...hintChars.toLowerCase()])].filter(c => c.trim().length > 0);
-    if (unique.length < 2) {
-        unique.length = 0;
-        unique.push(...FALLBACK_CHARS);
-    }
+    const unique = [...new Set([...hintChars])].filter(c => c.trim().length > 0);
+    if (unique.length === 0) unique.push(...FALLBACK_CHARS);
 
     let depth = 1;
     while (Math.pow(unique.length, depth) < count) depth++;

@@ -12,11 +12,11 @@ import * as themeToggler from "./themeToggler";
 import { DiscordTheme, ToggledTheme } from "./types";
 
 const classicThemeList: Array<DiscordTheme> = [
-    { theme: "light", getName: () => getIntlMessage("THEME_LIGHT") || "Light" },
-    { theme: "dark", getName: () => getIntlMessage("THEME_DARK") || "Dark" },
+    { theme: "light", getName: () => getIntlMessage("THEME_LIGHT") },
+    { theme: "dark", getName: () => getIntlMessage("THEME_DARK") },
 ];
-const nitroThemeList: { themes?: Array<DiscordTheme>; } = mapMangledModuleLazy(",colors:[{", {
-    themes: t => Array.isArray(t) && t[0]?.colors
+const nitroThemeList: { themes: Array<DiscordTheme>; } = mapMangledModuleLazy(",colors:[{", {
+    themes: t => Array.isArray(t) && t[0].colors
 });
 
 /**
@@ -28,7 +28,7 @@ export function getSelectOptions(defaultValue: ToggledTheme): PluginSettingSelec
         label: string;
         value: string;
         default: boolean;
-    })[] = [...classicThemeList, ...(nitroThemeList?.themes ?? [])].map(theme => ({
+    })[] = [...classicThemeList, ...nitroThemeList.themes,].map(theme => ({
         label: theme.getName(),
         value: themeToggler.themeToString(theme),
         default: false

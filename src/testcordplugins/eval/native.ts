@@ -28,7 +28,7 @@ export async function evalCode(_: Electron.IpcMainInvokeEvent, code: string) {
     // the names are passed in rather than read from module scope, because a function built
     // with new Function only sees globals. eval stays a direct eval, so the snippet can
     // still reach them the same way it would in a real console.
-    const runner = new Function("require", "process", "Buffer", "console", "return eval(arguments[4]);");
+    const runner = new Function("require", "process", "Buffer", "console", "return eval(arguments[0]);");
 
     let result: unknown;
     try {

@@ -11,7 +11,7 @@ import definePlugin from "@utils/types";
 import { Forms, React, useEffect, useState } from "@webpack/common";
 
 import { openDashboard } from "./dashboard";
-import { handleMessage, isRelevantAuthor, log, logger, type OwoEmbed, type OwoMessage, refreshScheduler, setDashboardOpener, snapshot, startEngine, stopEngine } from "./engine";
+import { handleMessage, log, logger, type OwoEmbed, type OwoMessage, refreshScheduler, setDashboardOpener, snapshot, startEngine, stopEngine } from "./engine";
 import { settings } from "./settings";
 
 function OwoIcon(props: React.SVGProps<SVGSVGElement>) {
@@ -118,7 +118,7 @@ function toOwoMessage(raw: unknown): OwoMessage | null {
 function OwoAbout() {
     return (
         <Forms.FormText>
-            OwO automation ported from NeuraSelf. Open the dashboard from the channel header button, the Testcord toolbox, or the owoself chat command. Type owoself start, stop, status or dashboard in chat. Account profiles live under Dashboard, Accounts.
+            OwO automation ported from NeuraSelf. Open the dashboard from the channel header button, the Testcord toolbox, or the owoself chat command. Type owoself start, stop, status or dashboard in chat. Extra tokens live under Dashboard, Accounts.
         </Forms.FormText>
     );
 }
@@ -183,18 +183,10 @@ export default definePlugin({
     flux: {
         MESSAGE_CREATE({ message, optimistic }: { message: unknown; optimistic?: boolean; }) {
             if (optimistic) return;
-            const authorId = isRecord(message) && isRecord(message.author) && typeof message.author.id === "string"
-                ? message.author.id
-                : null;
-            if (!authorId || !isRelevantAuthor(authorId)) return;
             const parsed = toOwoMessage(message);
             if (parsed) handleMessage(parsed);
         },
         MESSAGE_UPDATE({ message }: { message: unknown; }) {
-            const authorId = isRecord(message) && isRecord(message.author) && typeof message.author.id === "string"
-                ? message.author.id
-                : null;
-            if (!authorId || !isRelevantAuthor(authorId)) return;
             const parsed = toOwoMessage(message);
             if (parsed) handleMessage(parsed);
         }

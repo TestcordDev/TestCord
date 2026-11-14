@@ -569,15 +569,11 @@ async function runEntry(id: string, manual: boolean): Promise<boolean> {
 
 function armTimer(): void {
     if (!running) return;
-    if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-    }
+    if (timer !== undefined) clearTimeout(timer);
     const userId = UserStore.getCurrentUser()?.id;
-    const next = entries.filter(entry => !entry.paused && !entry.deliveryPending && !inFlight.has(entry.id) && !sendingChannels.has(entry.channelId) && (!entry.userId || userId && entry.userId === userId)).map(sendAfter);
-    if (next.length === 0) return;
+    const next = entries.filter(entry => !entry.paused && !entry.deliveryPending && !inFlight.has(entry.id) && !sendingChannels.has(entry.channelId) && userId && (!entry.userId || entry.userId === userId)).map(sendAfter);
     const cap = Math.max(100, settings.store.checkIntervalSeconds * 1000);
-    const delay = userId ? Math.max(100, Math.min(cap, Math.min(...next) - Date.now())) : cap;
+    const delay = next.length ? Math.max(100, Math.min(cap, Math.min(...next) - Date.now())) : cap;
     const myGeneration = generation;
     timer = setTimeout(() => {
         timer = undefined;

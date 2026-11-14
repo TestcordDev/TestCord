@@ -173,9 +173,7 @@ function SpotifySeekBar({ isPreview }: { isPreview: boolean }) {
 
     const [storePosition, isSettingPosition, isPlaying] = useStateFromStores(
         [SpotifyStore],
-        () => [SpotifyStore.mPosition, SpotifyStore.isSettingPosition, SpotifyStore.isPlaying],
-        null,
-        (prev, next) => prev?.[0] === next?.[0] && prev?.[1] === next?.[1] && prev?.[2] === next?.[2]
+        () => [SpotifyStore.mPosition, SpotifyStore.isSettingPosition, SpotifyStore.isPlaying]
     );
 
     const [position, setPosition] = useState(storePosition);
@@ -334,7 +332,7 @@ function Info({ track }: { track: Track; }) {
                 >
                     {track.name}
                 </Paragraph>
-                {track.artists?.some(a => a.name) && (
+                {track.artists.some(a => a.name) && (
                     <Paragraph className={cl(["ellipoverflow", "secondary-song-info"])}>
                         <span className={cl("song-info-prefix")}>by&nbsp;</span>
                         {track.artists.map((a, i) => (
@@ -352,7 +350,7 @@ function Info({ track }: { track: Track; }) {
                         ))}
                     </Paragraph>
                 )}
-                {track.album?.name && (
+                {track.album.name && (
                     <Paragraph className={cl(["ellipoverflow", "secondary-song-info"])}>
                         <span className={cl("song-info-prefix")}>on&nbsp;</span>
                         <span
@@ -392,14 +390,15 @@ export function SpotifyPlayer({ fiveMinuteHide, isPreview }: { fiveMinuteHide: b
 
     const [shouldHide, setShouldHide] = useState(false);
 
-    React.useEffect(() => {
-        setShouldHide(false);
-        if (!fiveMinuteHide) return;
-        if (!isPlaying) {
-            const timeout = setTimeout(() => setShouldHide(true), 1000 * 60 * 5);
-            return () => clearTimeout(timeout);
-        }
-    }, [isPlaying, fiveMinuteHide]);
+    if (fiveMinuteHide === true) {
+        React.useEffect(() => {
+            setShouldHide(false);
+            if (!isPlaying) {
+                const timeout = setTimeout(() => setShouldHide(true), 1000 * 60 * 5);
+                return () => clearTimeout(timeout);
+            }
+        }, [isPlaying]);
+    }
 
     if (!track || !device?.is_active || shouldHide)
         return null;

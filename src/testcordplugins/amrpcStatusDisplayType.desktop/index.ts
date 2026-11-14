@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
@@ -40,25 +41,20 @@ export default definePlugin({
     tags: ["Activity", "Customisation"],
     authors: [TestcordDevs.x2b],
     settings,
+    disabled: () => !isPluginEnabled("AppleMusicRichPresence"),
     flux: {
         LOCAL_ACTIVITY_UPDATE({ activity, socketId }) {
             if (reentrant || socketId !== APPLE_MUSIC_SOCKET) return;
 
-            const isListening = Boolean(activity);
-            if (isListening !== wasListening) {
-                wasListening = isListening;
-                if (settings.store.notifyOnChange) {
-                    showToast(
-                        activity ? "Apple Music started playing" : "Apple Music stopped",
-                        activity ? Toasts.Type.SUCCESS : Toasts.Type.MESSAGE
-                    );
-                }
+            if (settings.store.notifyOnChange && !!activity !== wasListening) {
+                wasListening = !!activity;
+                showToast(
+                    activity ? "Apple Music started playing" : "Apple Music stopped",
+                    activity ? Toasts.Type.SUCCESS : Toasts.Type.MESSAGE
+                );
             }
 
             if (!activity) return;
-
-            const desired = DISPLAY_TYPES[settings.store.statusDisplayType];
-            if (activity.status_display_type === desired) return;
 
             reentrant = true;
             try {
@@ -66,7 +62,7 @@ export default definePlugin({
                     type: "LOCAL_ACTIVITY_UPDATE",
                     activity: {
                         ...activity,
-                        status_display_type: desired
+                        status_display_type: DISPLAY_TYPES[settings.store.statusDisplayType]
                     },
                     socketId: APPLE_MUSIC_SOCKET
                 });
@@ -74,9 +70,5 @@ export default definePlugin({
                 reentrant = false;
             }
         }
-    },
-    stop() {
-        reentrant = false;
-        wasListening = false;
     }
 });

@@ -4,17 +4,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { DATA_DIR } from "@main/utils/constants";
-import { execFile } from "child_process";
-import { access, copyFile, mkdir, readFile, unlink, writeFile } from "fs/promises";
+import { execSync } from "child_process";
+import { app } from "electron";
+import * as fs from "fs";
 import * as path from "path";
-import { promisify } from "util";
-
-const execFileAsync = promisify(execFile);
 
 // Folder where cursors are copied so Windows can read them
-const CURSOR_DIR = path.join(DATA_DIR, "NightcordCursors");
-const REG_CURSORS_KEY = "HKCU\\Control Panel\\Cursors";
+const CURSOR_DIR = path.join(app.getPath("userData"), "NightcordCursors");
 
 // Mapping : registry key → .cur/.ani file
 const CURSOR_MAP: Record<string, string> = {
@@ -51,16 +47,8 @@ const STYLE_PATHS: Record<string, string> = {
     "classic_no_shadow_xl": "2. El Capitan and before/1. No Shadow/3. XtraLarge",
 };
 
-async function pathExists(targetPath: string): Promise<boolean> {
-    try {
-        await access(targetPath);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-async function findMacDir(): Promise<string | null> {
+function findMacDir(): string | null {
+    // Look for mac/ directory next to executable or in resources
     const candidates = [
         path.join(path.dirname(process.execPath), "mac", "mac"),
         path.join(process.resourcesPath, "mac", "mac"),
@@ -70,7 +58,7 @@ async function findMacDir(): Promise<string | null> {
         path.join(__dirname, "..", "..", "..", "mac", "mac"),
     ];
     for (const c of candidates) {
-        if (await pathExists(c)) return c;
+        if (fs.existsSync(c)) return c;
     }
     return null;
 }
@@ -78,48 +66,53 @@ async function findMacDir(): Promise<string | null> {
 // Save current cursors before modifying them
 let savedCursors: Record<string, string> | null = null;
 
-async function backupCurrentCursors(): Promise<void> {
-    if (process.platform !== "win32" || savedCursors) return;
-    const nextBackup: Record<string, string> = {};
+function backupCurrentCursors(): void {
+    if (savedCursors) return; // Already saved
+    savedCursors = {};
 
     try {
-        await Promise.all(Object.keys(CURSOR_MAP).map(async regKey => {
+        for (const regKey of Object.keys(CURSOR_MAP)) {
             try {
-                const { stdout } = await execFileAsync(
-                    "reg",
-                    ["query", REG_CURSORS_KEY, "/v", regKey],
-                    { encoding: "utf-8", windowsHide: true }
+                const result = execSync(
+                    `reg query "HKCU\\Control Panel\\Cursors" /v ${regKey}`,
+                    {
+                        encoding: "utf-8",
+                        windowsHide: true,
+                        stdio: ["ignore", "pipe", "ignore"]
+                    }
                 );
-                const match = stdout.match(/REG_(?:EXPAND_)?SZ\s+(.+)/);
-                nextBackup[regKey] = match ? match[1].trim() : "";
+                // Parse output : "    Arrow   REG_EXPAND_SZ    C:\...\aero_arrow.cur"
+                const match = result.match(/REG_(?:EXPAND_)?SZ\s+(.+)/);
+                if (match) {
+                    savedCursors[regKey] = match[1].trim();
+                } else {
+                    savedCursors[regKey] = "";
+                }
             } catch {
-                nextBackup[regKey] = "";
+                savedCursors[regKey] = "";
             }
-        }));
-        savedCursors = nextBackup;
+        }
+        // Save to disk in case the process crashes
         const backupPath = path.join(CURSOR_DIR, "backup.json");
-        await mkdir(CURSOR_DIR, { recursive: true });
-        await writeFile(backupPath, JSON.stringify(savedCursors, null, 2), "utf-8");
+        fs.mkdirSync(CURSOR_DIR, { recursive: true });
+        fs.writeFileSync(backupPath, JSON.stringify(savedCursors, null, 2));
     } catch (e) {
         console.error("[CursorMacOS] Error backup:", e);
     }
 }
 
-async function loadBackup(): Promise<Record<string, string> | null> {
+function loadBackup(): Record<string, string> | null {
     try {
         const backupPath = path.join(CURSOR_DIR, "backup.json");
-        if (await pathExists(backupPath)) {
-            const parsed = JSON.parse(await readFile(backupPath, "utf-8"));
-            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-                return parsed as Record<string, string>;
-            }
+        if (fs.existsSync(backupPath)) {
+            return JSON.parse(fs.readFileSync(backupPath, "utf-8"));
         }
     } catch { }
     return null;
 }
 
-async function refreshSystemCursors(): Promise<void> {
-    if (process.platform !== "win32") return;
+function refreshSystemCursors(): void {
+    // Call SystemParametersInfo via PowerShell to force Windows to reload cursors
     try {
         const psCode = `
 $Code = @'
@@ -134,58 +127,56 @@ Add-Type -TypeDefinition $Code
 [CursorHelper]::SystemParametersInfo(0x0057, 0, [IntPtr]::Zero, 3)
 `;
         const b64 = Buffer.from(psCode, "utf16le").toString("base64");
-        await execFileAsync(
-            "powershell",
-            ["-NoProfile", "-NonInteractive", "-EncodedCommand", b64],
-            { encoding: "utf-8", windowsHide: true }
-        );
+        execSync(`powershell -NoProfile -EncodedCommand ${b64}`, {
+            encoding: "utf-8",
+            windowsHide: true
+        });
     } catch (e) {
         console.error("[CursorMacOS] Error refresh cursors:", e);
     }
 }
 
 export async function applyCursors(_: any, style: string, size: string): Promise<{ ok: boolean; error?: string; }> {
-    if (process.platform !== "win32") {
-        return { ok: false, error: "CursorMacOS is only supported on Windows." };
-    }
-
     try {
-        const macDir = await findMacDir();
+        const macDir = findMacDir();
         console.log("[CursorMacOS] macDir found:", macDir);
         if (!macDir) {
             return { ok: false, error: "mac/ directory not found. Place it next to the Nightcord executable." };
         }
 
         const key = `${style}_${size}`;
-        const relativePath = Object.prototype.hasOwnProperty.call(STYLE_PATHS, key) ? STYLE_PATHS[key] : undefined;
+        const relativePath = STYLE_PATHS[key];
         if (!relativePath) {
             return { ok: false, error: `Unknown style/size: ${key}` };
         }
 
         const sourceDir = path.join(macDir, relativePath);
-        if (!(await pathExists(sourceDir))) {
+        if (!fs.existsSync(sourceDir)) {
             return { ok: false, error: `Source directory not found: ${sourceDir}` };
         }
 
         // 1. Current cursors backup
-        await backupCurrentCursors();
+        backupCurrentCursors();
 
         // 2. Create destination folder and copy files
-        await mkdir(CURSOR_DIR, { recursive: true });
+        fs.mkdirSync(CURSOR_DIR, { recursive: true });
 
         for (const [regKey, fileName] of Object.entries(CURSOR_MAP)) {
             const src = path.join(sourceDir, fileName);
             const dst = path.join(CURSOR_DIR, fileName);
 
-            if (await pathExists(src)) {
-                await copyFile(src, dst);
+            if (fs.existsSync(src)) {
+                fs.copyFileSync(src, dst);
 
-                // 3. Modify registry safely via argument array (no shell interpolation)
+                // 3. Modify registry
                 try {
-                    await execFileAsync(
-                        "reg",
-                        ["add", REG_CURSORS_KEY, "/v", regKey, "/t", "REG_EXPAND_SZ", "/d", dst, "/f"],
-                        { encoding: "utf-8", windowsHide: true }
+                    execSync(
+                        `reg add "HKCU\\Control Panel\\Cursors" /v ${regKey} /t REG_EXPAND_SZ /d "${dst}" /f`,
+                        {
+                            encoding: "utf-8",
+                            windowsHide: true,
+                            stdio: "ignore"
+                        }
                     );
                 } catch (e) {
                     console.error(`[CursorMacOS] Error reg for ${regKey}:`, e);
@@ -195,15 +186,18 @@ export async function applyCursors(_: any, style: string, size: string): Promise
 
         // 4. Set scheme name
         try {
-            await execFileAsync(
-                "reg",
-                ["add", REG_CURSORS_KEY, "/ve", "/t", "REG_SZ", "/d", "Nightcord macOS", "/f"],
-                { encoding: "utf-8", windowsHide: true }
+            execSync(
+                "reg add \"HKCU\\Control Panel\\Cursors\" /ve /t REG_SZ /d \"Nightcord macOS\" /f",
+                {
+                    encoding: "utf-8",
+                    windowsHide: true,
+                    stdio: "ignore"
+                }
             );
         } catch { }
 
         // 5. Refresh system cursors
-        await refreshSystemCursors();
+        refreshSystemCursors();
 
         console.log(`[CursorMacOS] Cursors applied: ${style}/${size}`);
         return { ok: true };
@@ -214,51 +208,76 @@ export async function applyCursors(_: any, style: string, size: string): Promise
 }
 
 export async function restoreCursors(_: any): Promise<{ ok: boolean; error?: string; }> {
-    if (process.platform !== "win32") {
-        return { ok: true };
-    }
-
     try {
-        const backup = savedCursors || await loadBackup();
+        // Load backup (either from memory or from disk)
+        const backup = savedCursors || loadBackup();
 
         if (backup) {
-            for (const regKey of Object.keys(CURSOR_MAP)) {
-                const rawVal = backup[regKey];
-                const value = typeof rawVal === "string" && !rawVal.includes("\0") ? rawVal : "";
+            for (const [regKey, value] of Object.entries(backup)) {
                 try {
-                    await execFileAsync(
-                        "reg",
-                        ["add", REG_CURSORS_KEY, "/v", regKey, "/t", "REG_EXPAND_SZ", "/d", value, "/f"],
-                        { encoding: "utf-8", windowsHide: true }
-                    );
+                    if (value) {
+                        execSync(
+                            `reg add "HKCU\\Control Panel\\Cursors" /v ${regKey} /t REG_EXPAND_SZ /d "${value}" /f`,
+                            {
+                                encoding: "utf-8",
+                                windowsHide: true,
+                                stdio: "ignore"
+                            }
+                        );
+                    } else {
+                        // Empty value = delete entry (return to Windows default)
+                        execSync(
+                            `reg add "HKCU\\Control Panel\\Cursors" /v ${regKey} /t REG_EXPAND_SZ /d "" /f`,
+                            {
+                                encoding: "utf-8",
+                                windowsHide: true,
+                                stdio: "ignore"
+                            }
+                        );
+                    }
                 } catch { }
             }
+            // Set default scheme name back
+            try {
+                execSync(
+                    "reg add \"HKCU\\Control Panel\\Cursors\" /ve /t REG_SZ /d \"Windows Default\" /f",
+                    { encoding: "utf-8", windowsHide: true, stdio: "ignore" }
+                );
+            } catch { }
         } else {
+            // No backup — we set everything to empty (Windows default cursors)
             for (const regKey of Object.keys(CURSOR_MAP)) {
                 try {
-                    await execFileAsync(
-                        "reg",
-                        ["add", REG_CURSORS_KEY, "/v", regKey, "/t", "REG_EXPAND_SZ", "/d", "", "/f"],
-                        { encoding: "utf-8", windowsHide: true }
+                    execSync(
+                        `reg add "HKCU\\Control Panel\\Cursors" /v ${regKey} /t REG_EXPAND_SZ /d "" /f`,
+                        {
+                            encoding: "utf-8",
+                            windowsHide: true,
+                            stdio: "ignore"
+                        }
                     );
                 } catch { }
             }
+            try {
+                execSync(
+                    "reg add \"HKCU\\Control Panel\\Cursors\" /ve /t REG_SZ /d \"Windows Default\" /f",
+                    {
+                        encoding: "utf-8",
+                        windowsHide: true,
+                        stdio: "ignore"
+                    }
+                );
+            } catch { }
         }
 
-        try {
-            await execFileAsync(
-                "reg",
-                ["add", REG_CURSORS_KEY, "/ve", "/t", "REG_SZ", "/d", "Windows Default", "/f"],
-                { encoding: "utf-8", windowsHide: true }
-            );
-        } catch { }
+        // Refresh
+        refreshSystemCursors();
 
-        await refreshSystemCursors();
-
+        // Clear backup
         savedCursors = null;
         try {
             const backupPath = path.join(CURSOR_DIR, "backup.json");
-            if (await pathExists(backupPath)) await unlink(backupPath);
+            if (fs.existsSync(backupPath)) fs.unlinkSync(backupPath);
         } catch { }
 
         console.log("[CursorMacOS] Default Windows cursors restored");

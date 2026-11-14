@@ -4,12 +4,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { HeaderBarButton } from "@api/HeaderBar";
 import definePlugin from "@utils/types";
 import { React } from "@webpack/common";
 
-import { toggleWordBombOverlay, unmountOverlay } from "./components/WordBombOverlay";
-import managedStyle from "./styles.css?managed";
+import { toggleWordBombOverlay } from "./components/WordBombOverlay";
 
 const TrophyIcon = (props: any) => (
     <svg width={props.width || 24} height={props.height || 24} viewBox="0 0 24 24" fill={props.color || "currentColor"} {...props}>
@@ -23,8 +24,6 @@ export default definePlugin({
     description: "BombParty/WordBomb assistant with persistent overlay, integrated AI, and alphabet tracking.",
     tags: ["Fun", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
-    dependencies: ["HeaderBarAPI"],
-    managedStyle,
 
     headerBarButton: {
         icon: TrophyIcon,
@@ -38,6 +37,9 @@ export default definePlugin({
     },
 
     stop() {
-        unmountOverlay();
+        const container = document.getElementById("wordbomb-overlay-container");
+        if (container) {
+            toggleWordBombOverlay();
+        }
     }
 });

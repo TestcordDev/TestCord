@@ -18,20 +18,6 @@ const settings = definePluginSettings({
     }
 });
 
-const SNOWFLAKE_RE = /^\d{17,20}$/;
-
-function decodeTokenUserId(token: string): string {
-    const part = token.split(".")[0];
-    if (!part) return "Unknown";
-    try {
-        const normalized = part.replace(/-/g, "+").replace(/_/g, "/");
-        const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
-        const decoded = atob(padded).trim();
-        if (/^\d+$/.test(decoded)) return decoded;
-    } catch { }
-    return "Unknown";
-}
-
 function parseTokens(input: string): Array<{ userId: string; token: string; }> {
     const cleaned = input.trim();
     if (!cleaned) return [];
@@ -43,31 +29,25 @@ function parseTokens(input: string): Array<{ userId: string; token: string; }> {
         const t = raw.trim().replace(/^["']|["']$/g, "");
         if (t && !seen.has(t)) {
             seen.add(t);
-            tokens.push({ userId: decodeTokenUserId(t), token: t });
+            tokens.push({ userId: t.split(".")[0] ?? "Unknown", token: t });
         }
     };
 
     // Try 3-line format first (userId, blank, token)
-    const lines = cleaned.split(/\r?\n/);
+    const lines = cleaned.split("\n");
     let matched3Line = false;
     if (lines.length >= 3) {
         const threeLineTokens: Array<{ userId: string; token: string; }> = [];
         const threeLineSeen = new Set<string>();
-        let valid3Line = true;
         for (let i = 0; i < lines.length; i += 3) {
             const userId = lines[i]?.trim();
-            const sep = lines[i + 1]?.trim();
             const token = lines[i + 2]?.trim().replace(/^["']|["']$/g, "");
-            if (!userId || !SNOWFLAKE_RE.test(userId) || sep !== "" || !token) {
-                valid3Line = false;
-                break;
-            }
-            if (!threeLineSeen.has(token)) {
+            if (userId && token && !threeLineSeen.has(token)) {
                 threeLineSeen.add(token);
                 threeLineTokens.push({ userId, token });
             }
         }
-        if (valid3Line && threeLineTokens.length > 0) {
+        if (threeLineTokens.length > 0) {
             matched3Line = true;
             return threeLineTokens;
         }

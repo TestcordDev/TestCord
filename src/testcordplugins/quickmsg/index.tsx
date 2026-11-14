@@ -10,10 +10,9 @@ import { TestcordDevs } from "@utils/constants";
 import { sleep } from "@utils/misc";
 import definePlugin, { IconComponent, OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { Constants, DraftStore, DraftType, RestAPI, showToast, Toasts } from "@webpack/common";
+import { Constants, DraftStore, DraftType, RestAPI } from "@webpack/common";
 
 const DraftManager = findByPropsLazy("clearDraft", "saveDraft");
-const sendingChannels = new Set<string>();
 
 const settings = definePluginSettings({
     deleteDelay: {
@@ -42,38 +41,12 @@ const QuickMsgIcon: IconComponent = ({ height = 20, width = 20, className }) => 
     </svg>
 );
 
-async function deleteWithRetry(channelId: string, messageId: string) {
-    const url = Constants.Endpoints.MESSAGE(channelId, messageId);
-    for (let attempt = 0; attempt < 5; attempt++) {
-        try {
-            await RestAPI.del({ url });
-            return;
-        } catch (err: any) {
-            if (err?.status === 404) return;
-            if (err?.status === 429 && attempt < 4) {
-                const retryAfter = Number(err?.body?.retry_after);
-                const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
-                    ? Math.ceil(retryAfter * 1000) + 100
-                    : 1000;
-                await sleep(waitMs);
-                continue;
-            }
-            console.error("[QuickMsg] Failed to delete message:", err);
-            showToast("QuickMsg: Failed to delete sent message!", Toasts.Type.FAILURE);
-            return;
-        }
-    }
-}
-
 async function quickSend(channelId: string) {
-    if (sendingChannels.has(channelId)) return;
     const draft = DraftStore.getDraft(channelId, DraftType.ChannelMessage);
     if (!draft || !draft.trim()) return;
 
     const { deleteDelay, suppressNotifications } = settings.store;
-    sendingChannels.add(channelId);
 
-    let messageId: string | undefined;
     try {
         const res = await RestAPI.post({
             url: Constants.Endpoints.MESSAGES(channelId),
@@ -90,22 +63,17 @@ async function quickSend(channelId: string) {
             DraftManager.clearDraft(channelId, DraftType.ChannelMessage);
         } catch { }
 
-        messageId = res?.body?.id;
+        const messageId = res?.body?.id;
+        if (!messageId) return;
+
+        if (deleteDelay > 0) {
+            await sleep(deleteDelay);
+        }
+
+        await RestAPI.del({ url: Constants.Endpoints.MESSAGE(channelId, messageId) });
     } catch (err) {
-        console.error("[QuickMsg] Failed to send:", err);
-        showToast("QuickMsg: Failed to send message.", Toasts.Type.FAILURE);
-        return;
-    } finally {
-        sendingChannels.delete(channelId);
+        console.error("[QuickMsg] Failed to send/delete:", err);
     }
-
-    if (!messageId) return;
-
-    if (deleteDelay > 0) {
-        await sleep(deleteDelay);
-    }
-
-    await deleteWithRetry(channelId, messageId);
 }
 
 const QuickMsgButton: ChatBarButtonFactory = ({ isAnyChat, channel }) => {
@@ -133,9 +101,5 @@ export default definePlugin({
     chatBarButton: {
         icon: QuickMsgIcon,
         render: QuickMsgButton
-    },
-
-    stop() {
-        sendingChannels.clear();
     }
 });

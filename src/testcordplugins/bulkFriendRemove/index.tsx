@@ -4,48 +4,32 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { HeaderBarButton } from "@api/HeaderBar";
 import { sleep } from "@utils/misc";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
-import { findStoreLazy } from "@webpack";
-import { Constants, Forms, React, RestAPI, useEffect, useMemo, useRef, useState } from "@webpack/common";
+import { findByPropsLazy, findStoreLazy } from "@webpack";
+import { Forms, React, useEffect, useMemo, useState } from "@webpack/common";
 
 import { t, useTranslation } from "../autoTranslateNightcord";
-import managedStyle from "./styles.css?managed";
 
 const RelationshipStore = findStoreLazy("RelationshipStore");
 const UserStore = findStoreLazy("UserStore");
+const RelationshipActions = findByPropsLazy("removeFriend", "sendFriendRequest");
 
-async function removeFriend(id: string, cancelledRef: React.MutableRefObject<boolean>): Promise<boolean> {
-    const url = Constants.Endpoints.RELATIONSHIP?.(id) ?? `/users/@me/relationships/${encodeURIComponent(id)}`;
-    for (let attempt = 0; attempt < 3; attempt++) {
-        if (cancelledRef.current) return false;
-        try {
-            const res = await RestAPI.del({ url });
-            if (res && res.ok === false) {
-                if (res.status === 429 && attempt < 2) {
-                    const retrySec = Number(res.body?.retry_after);
-                    const waitMs = (Number.isFinite(retrySec) && retrySec > 0 ? retrySec * 1000 : 2000) + 250;
-                    await sleep(waitMs);
-                    continue;
-                }
-                throw new Error(`HTTP ${res.status}`);
-            }
-            return true;
-        } catch (err: unknown) {
-            const e = err as { status?: number; httpStatus?: number; body?: { retry_after?: number; }; retry_after?: number; } | null;
-            const status = e?.status ?? e?.httpStatus;
-            if (status === 429 && attempt < 2) {
-                const retrySec = Number(e?.body?.retry_after ?? e?.retry_after);
-                const waitMs = (Number.isFinite(retrySec) && retrySec > 0 ? retrySec * 1000 : 2000) + 250;
-                await sleep(waitMs);
-                continue;
-            }
-            throw err;
+function removeFriend(id: string): Promise<any> {
+    // Method 1: use native Discord module (RelationshipActions)
+    try {
+        if (RelationshipActions?.removeFriend) {
+            return Promise.resolve(RelationshipActions.removeFriend(id));
         }
-    }
-    return false;
+    } catch { }
+    // Method 2: direct REST API fallback
+    const token = (() => { try { return (window as any).Vencord?.Webpack?.findByProps?.("getToken")?.getToken?.() ?? ""; } catch { return ""; } })();
+    if (!token) return Promise.reject(new Error("No token"));
+    return fetch(`https://discord.com/api/v9/users/@me/relationships/${encodeURIComponent(id)}`, { method: "DELETE", headers: { Authorization: token } });
 }
 
 function BulkRemoveIcon({ width = 20, height = 20 }: { width?: number; height?: number; }) {
@@ -117,15 +101,8 @@ function BulkFriendRemoveModal({ rootProps }: { rootProps: any; }) {
     const [search, setSearch] = useState("");
     const [removing, setRemoving] = useState(false);
     const [progress, setProgress] = useState({ done: 0, total: 0 });
-    const cancelledRef = useRef(false);
 
-    useEffect(() => {
-        cancelledRef.current = false;
-        setFriends(loadFriends());
-        return () => {
-            cancelledRef.current = true;
-        };
-    }, []);
+    useEffect(() => { setFriends(loadFriends()); }, []);
 
     const filtered = useMemo(() => {
         const q = search.toLowerCase();
@@ -142,27 +119,19 @@ function BulkFriendRemoveModal({ rootProps }: { rootProps: any; }) {
         if (!selected.length || removing) return;
         setRemoving(true); setProgress({ done: 0, total: selected.length });
         for (let i = 0; i < selected.length; i++) {
-            if (cancelledRef.current) return;
             const f = selected[i];
             setFriends(p => p.map(x => x.id === f.id ? { ...x, removing: true } : x));
             try {
-                const deleted = await removeFriend(f.id, cancelledRef);
-                if (cancelledRef.current) return;
-                if (deleted) {
-                    setFriends(p => p.filter(x => x.id !== f.id));
-                } else {
-                    setFriends(p => p.map(x => x.id === f.id ? { ...x, removing: false } : x));
-                }
+                await removeFriend(f.id);
+                setFriends(p => p.filter(x => x.id !== f.id));
             } catch (e) {
                 console.warn("[BulkFriendRemove] Failed:", f.id, e);
-                if (cancelledRef.current) return;
                 setFriends(p => p.map(x => x.id === f.id ? { ...x, removing: false, selected: false } : x));
             }
-            if (cancelledRef.current) return;
             setProgress({ done: i + 1, total: selected.length });
             await sleep(800);
         }
-        if (!cancelledRef.current) setRemoving(false);
+        setRemoving(false);
     }
 
     return (
@@ -247,6 +216,5 @@ export default definePlugin({
     description: "Delete multiple friends at once.",
     authors: [{ name: "Nightcord", id: 0n }],
     tags: ["Friends", "Utility", "Nightcord"],
-    managedStyle,
     headerBarButton: { icon: BulkRemoveIcon, render: BulkFriendRemoveButton, priority: 5 },
 });

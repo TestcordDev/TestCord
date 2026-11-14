@@ -8,9 +8,11 @@ import { showNotification } from "@api/Notifications";
 import type { OnlineStatus } from "@vencord/discord-types";
 import { ChannelStore, NavigationRouter, PresenceStore, UserStore } from "@webpack/common";
 
-import { logStalkerEvent, settings, targetSet } from ".";
+import { logStalkerEvent, settings, targets } from ".";
 
-const lastStatuses = new Map<string, OnlineStatus>();
+type Statuses = Record<string, OnlineStatus>;
+
+let lastStatuses: Statuses | undefined;
 
 const NOTIFICATION_COLOR = "#5865f2";
 
@@ -26,64 +28,60 @@ const shouldNotifyForTransition = (lastStatus: OnlineStatus, newStatus: OnlineSt
 const formatStatus = (status: OnlineStatus): string =>
     status === "dnd" ? "in dnd" : status;
 
-const getCurrentStatus = (userId: string): OnlineStatus =>
-    PresenceStore.getState()?.statuses?.[userId] ?? PresenceStore.getStatus?.(userId, null, "offline") ?? "offline";
-
-export const syncTargets = (currentTargets: ReadonlySet<string>) => {
-    for (const userId of lastStatuses.keys()) {
-        if (!currentTargets.has(userId)) lastStatuses.delete(userId);
-    }
-    for (const userId of currentTargets) {
-        if (!lastStatuses.has(userId)) {
-            lastStatuses.set(userId, getCurrentStatus(userId));
-        }
-    }
-};
-
 export const init = () => {
-    lastStatuses.clear();
-    syncTargets(targetSet);
+    PresenceStore.addChangeListener(statusChange);
 };
 
 export const deinit = () => {
-    lastStatuses.clear();
+    PresenceStore.removeChangeListener(statusChange);
+    lastStatuses = undefined;
 };
 
-export const handlePresenceUpdate = (userId: string) => {
-    if (!targetSet.has(userId)) return;
+export const statusChange = () => {
+    const rawNewStatuses: Statuses = PresenceStore.getState()?.statuses;
+    if (typeof rawNewStatuses !== "object") return;
 
-    const newStatus = getCurrentStatus(userId);
-    if (!lastStatuses.has(userId)) {
-        lastStatuses.set(userId, newStatus);
+    const newStatuses: Statuses = { ...rawNewStatuses };
+
+    for (const id of targets) {
+        if (!newStatuses[id]) newStatuses[id] = "offline";
+    }
+
+    if (!lastStatuses) {
+        lastStatuses = { ...newStatuses };
         return;
     }
 
-    const lastStatus = lastStatuses.get(userId) ?? "offline";
-    if (lastStatus === newStatus) return;
+    for (const id of targets) {
+        const newStatus = newStatuses[id] ?? "offline";
+        const lastStatus = lastStatuses[id] ?? "offline";
 
-    lastStatuses.set(userId, newStatus);
+        if (lastStatus === newStatus) continue;
 
-    const user = UserStore.getUser(userId);
-    if (!user) return;
+        const user = UserStore.getUser(id);
+        if (!user) continue;
 
-    if (shouldNotifyForTransition(lastStatus, newStatus)) {
-        showNotification({
-            title: "Stalker",
-            body: `${user.username} is now ${formatStatus(newStatus)}`,
-            color: NOTIFICATION_COLOR,
-            icon: user.getAvatarURL(),
-            onClick: () => {
-                const channelId = ChannelStore.getDMFromUserId(user.id);
-                if (channelId) NavigationRouter.transitionTo(`/channels/@me/${channelId}`);
-            },
+        if (shouldNotifyForTransition(lastStatus, newStatus)) {
+            showNotification({
+                title: "Stalker",
+                body: `${user.username} is now ${formatStatus(newStatus)}`,
+                color: NOTIFICATION_COLOR,
+                icon: user.getAvatarURL(),
+                onClick: () => {
+                    const channelId = ChannelStore.getDMFromUserId(user.id);
+                    if (channelId) NavigationRouter.transitionTo(`/channels/@me/${channelId}`);
+                },
+            });
+        }
+
+        logStalkerEvent({
+            timestamp: new Date().toISOString(),
+            userId: user.id,
+            username: user.username,
+            action: "status_change",
+            details: `Status changed from ${lastStatus} to ${newStatus}.`
         });
     }
 
-    logStalkerEvent({
-        timestamp: new Date().toISOString(),
-        userId: user.id,
-        username: user.username,
-        action: "status_change",
-        details: `Status changed from ${lastStatus} to ${newStatus}.`
-    });
+    lastStatuses = { ...newStatuses };
 };

@@ -4,9 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import * as DataStore from "@api/DataStore";
 import { HeaderBarButton } from "@api/HeaderBar";
-import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 export function t(arabic: string, english = arabic) { return english; }
 import definePlugin, { OptionType } from "@utils/types";
@@ -23,8 +24,6 @@ import {
     UserStore,
     useState,
     VoiceActions } from "@webpack/common";
-
-import managedStyle from "./style.css?managed";
 
 function getUserAssets() {
     const user = UserStore.getCurrentUser();
@@ -138,7 +137,6 @@ interface PLData {
     iterations?: number | null;
     /** Which KDF produced `hash`. Absent or stale means the hash can never verify. */
     kdf?: number | null;
-    codeLength?: number | null;
     attempts?: number;
     delayUntil?: number | null;
     locked?: boolean;
@@ -205,8 +203,6 @@ async function loadData() {
         data.hash = oldData.hash;
         data.salt = oldData.salt;
         data.iterations = oldData.iterations;
-        data.kdf = oldData.kdf ?? (oldData.iterations === KDF_ITERATIONS ? KDF_VERSION : undefined);
-        if (oldData.codeLength !== undefined) data.codeLength = oldData.codeLength;
         data.attempts = oldData.attempts;
         data.delayUntil = oldData.delayUntil;
         data.locked = oldData.locked;
@@ -299,9 +295,7 @@ function PasscodeLocker({ type, button, onDone }: LockerProps) {
     const [delayLeft, setDelayLeft] = useState(0);
     // Our React types require an initial value; the upstream copy relied on a looser signature.
     const iconRef = useRef<HTMLImageElement | null>(null);
-    const len = type === "editor" || !hasPasscode(data)
-        ? codeLength()
-        : (typeof data.codeLength === "number" ? data.codeLength : ((data.attempts ?? 0) > 0 ? -1 : codeLength()));
+    const len = codeLength();
 
     const getBg = () => rootRef.current?.querySelector(".pcl-layout-bg") as HTMLElement | null;
 
@@ -428,10 +422,6 @@ function PasscodeLocker({ type, button, onDone }: LockerProps) {
             let ok = false;
             if (hasPasscode(data)) {
                 ok = await hashCheck(submittedCode, data.salt!, data.iterations!, data.hash!);
-                if (ok && typeof data.codeLength !== "number") {
-                    data.codeLength = submittedCode.length;
-                    saveData();
-                }
             } else {
                 ok = (submittedCode === "0000" || submittedCode === "000000");
             }
@@ -461,8 +451,7 @@ function PasscodeLocker({ type, button, onDone }: LockerProps) {
 
         // entrance animation — wrapped defensively so a styling/layout error never
         // leaves the overlay stuck mid-animation (which would block all clicks/keys).
-        let animFrame: number | undefined;
-        let failsafeTimeout: ReturnType<typeof setTimeout> | undefined;
+        let tick: ReturnType<typeof setInterval> | undefined;
         let finished = false;
         let onTransEnd: (() => void) | undefined;
         let bgRef: HTMLElement | null = null;
@@ -472,8 +461,7 @@ function PasscodeLocker({ type, button, onDone }: LockerProps) {
             finished = true;
             try {
                 if (onTransEnd) bgRef?.removeEventListener("transitionend", onTransEnd);
-                if (animFrame !== undefined) cancelAnimationFrame(animFrame);
-                clearTimeout(failsafeTimeout);
+                if (tick) clearInterval(tick);
                 rootRef.current?.querySelectorAll(".pcl-animate").forEach(e => e.classList.remove("pcl-animate", "pcl-animated"));
                 bgFill();
             } catch (e) {
@@ -491,16 +479,32 @@ function PasscodeLocker({ type, button, onDone }: LockerProps) {
         const entranceTimeout = setTimeout(() => {
             try {
                 bgCircle();
-                animFrame = requestAnimationFrame(() => {
-                    rootRef.current?.querySelectorAll(".pcl-animate:not(.pcl-animated)").forEach(el => {
-                        if (el.classList.contains("pcl-icon") && !iconRef.current) {
-                            iconRef.current = buildAnimatedIcon(el as HTMLElement, "intro");
-                            el.classList.remove("pcl-animate");
-                        } else {
-                            el.classList.add("pcl-animated");
-                        }
-                    });
-                });
+                const animEls = () => Array.from(rootRef.current?.querySelectorAll(".pcl-animate:not(.pcl-animated)") ?? []);
+                tick = setInterval(() => {
+                    try {
+                        const bg = getBg();
+                        if (!bg) return;
+                        const pos = bg.getBoundingClientRect();
+                        const cTop = pos.top + pos.height / 2;
+                        const cLeft = pos.left + pos.width / 2;
+                        const radius = pos.width / 2;
+                        animEls().forEach(el => {
+                            const p = el.getBoundingClientRect();
+                            const eTop = p.top + p.height / 2;
+                            const eLeft = p.left + p.width / 2;
+                            if (Math.hypot(Math.abs(eTop - cTop), Math.abs(eLeft - cLeft)) <= radius) {
+                                if (el.classList.contains("pcl-icon") && !iconRef.current) {
+                                    iconRef.current = buildAnimatedIcon(el as HTMLElement, "intro");
+                                    el.classList.remove("pcl-animate");
+                                } else {
+                                    el.classList.add("pcl-animated");
+                                }
+                            }
+                        });
+                    } catch (e) {
+                        console.error("[PasscodeLock] entrance tick error", e);
+                    }
+                }, 10);
 
                 bgRef = getBg();
                 onTransEnd = finishEntrance;
@@ -508,7 +512,7 @@ function PasscodeLocker({ type, button, onDone }: LockerProps) {
                 // Failsafe: if transitionend never fires for any reason, force-finish
                 // the entrance animation after 700ms so the screen never gets stuck
                 // mid-transition with weird pointer/visual state.
-                failsafeTimeout = setTimeout(finishEntrance, 700);
+                setTimeout(finishEntrance, 700);
             } catch (e) {
                 console.error("[PasscodeLock] entrance animation error", e);
                 finishEntrance();
@@ -518,9 +522,7 @@ function PasscodeLocker({ type, button, onDone }: LockerProps) {
         return () => {
             clearInterval(interval);
             clearTimeout(entranceTimeout);
-            clearTimeout(failsafeTimeout);
-            if (animFrame !== undefined) cancelAnimationFrame(animFrame);
-            if (onTransEnd) bgRef?.removeEventListener("transitionend", onTransEnd);
+            if (tick) clearInterval(tick);
             document.removeEventListener("focusin", focusGuard, true);
         };
             }, []);
@@ -596,14 +598,11 @@ function PasscodeLocker({ type, button, onDone }: LockerProps) {
 // ─── Plugin-level lock orchestration ───
 
 let isLocked = false;
-let pluginStarted = false;
 let root: ReturnType<typeof createRoot> | null = null;
 let container: HTMLDivElement | null = null;
 let originalShowNotification: any = null;
 let autolockTimeout: ReturnType<typeof setTimeout> | undefined;
 let watchdogTimeout: ReturnType<typeof setTimeout> | undefined;
-let startupTimeout: ReturnType<typeof setTimeout> | undefined;
-let startupRetryTimeout: ReturnType<typeof setTimeout> | undefined;
 
 // Last-resort cleanup. Always safe to call, idempotent. Exposed on window so it
 // can be triggered manually from devtools console if something ever still slips
@@ -650,8 +649,6 @@ function openLocker(type: LockType, button: HTMLElement | null, onSuccess?: (new
         deafened = false;
     }
 
-    const editorCodeLen = type === "editor" ? codeLength() : -1;
-
     root.render(
         <PasscodeLocker
             type={type}
@@ -690,7 +687,6 @@ function openLocker(type: LockType, button: HTMLElement | null, onSuccess?: (new
                         // MUST be stored: hasPasscode() refuses a hash whose KDF it cannot verify,
                         // so omitting this makes a freshly set passcode look like no passcode at all.
                         data.kdf = kdf;
-                        data.codeLength = editorCodeLen === -1 ? -1 : newCode.length;
                         saveData();
                         showToast(t("تم تحديث الرمز!", "Passcode has been updated!"), Toasts.Type.SUCCESS);
                     }).catch(e => {
@@ -705,7 +701,7 @@ function openLocker(type: LockType, button: HTMLElement | null, onSuccess?: (new
 }
 
 function lock(button: HTMLElement | null = document.body) {
-    if (isLocked || !pluginStarted || !isPluginEnabled("PasscodeLock")) return;
+    if (isLocked) return;
     try {
         openLocker("default", button);
         // Only commit the locked state once the overlay actually rendered
@@ -727,7 +723,7 @@ function lock(button: HTMLElement | null = document.body) {
 
 function resetAutolock() {
     clearTimeout(autolockTimeout);
-    if (!pluginStarted || !settings.store.autolockSeconds) return;
+    if (!settings.store.autolockSeconds) return;
     autolockTimeout = setTimeout(() => lock(document.body), settings.store.autolockSeconds * 1000);
 }
 
@@ -741,7 +737,6 @@ export default definePlugin({
     description: "Protect Discord with a passcode.",
     authors: [{ name: "arg0NNY", id: 0n }],
     settings,
-    managedStyle,
 
     headerBarButton: {
         icon: LockIcon,
@@ -770,17 +765,11 @@ export default definePlugin({
 
     settingsAboutComponent: () => {
         const [, force] = useState(0);
-        const active = pluginStarted && isPluginEnabled("PasscodeLock");
         return (
             <div style={{ display: "flex", gap: "10px", marginBottom: "10px" }}>
                 <button
-                    disabled={!active}
-                    style={{ padding: "8px 14px", borderRadius: "4px", background: "var(--brand-experiment, #5865F2)", color: "#fff", border: "none", cursor: active ? "pointer" : "not-allowed", opacity: active ? 1 : 0.5 }}
+                    style={{ padding: "8px 14px", borderRadius: "4px", background: "var(--brand-experiment, #5865F2)", color: "#fff", border: "none", cursor: "pointer" }}
                     onClick={() => {
-                        if (!pluginStarted || !isPluginEnabled("PasscodeLock")) {
-                            showToast(t("فعّل الإضافة أولاً.", "Enable PasscodeLock first."), Toasts.Type.FAILURE);
-                            return;
-                        }
                         if (root && !document.querySelector(".pcl-layout")) {
                             forceReset("settings button clicked while root was set but no overlay was actually in the DOM");
                         }
@@ -790,13 +779,8 @@ export default definePlugin({
                     {hasPasscode(data) ? t("تغيير الرمز", "Change Passcode") : t("إعداد الرمز", "Set Up Passcode")}
                 </button>
                 <button
-                    disabled={!active}
-                    style={{ padding: "8px 14px", borderRadius: "4px", background: "transparent", color: "var(--text-normal, #fff)", border: "1px solid var(--background-modifier-accent, #555)", cursor: active ? "pointer" : "not-allowed", opacity: active ? 1 : 0.5 }}
+                    style={{ padding: "8px 14px", borderRadius: "4px", background: "transparent", color: "var(--text-normal, #fff)", border: "1px solid var(--background-modifier-accent, #555)", cursor: "pointer" }}
                     onClick={() => {
-                        if (!pluginStarted || !isPluginEnabled("PasscodeLock")) {
-                            showToast(t("فعّل الإضافة أولاً لقفل ديسكورد.", "Enable PasscodeLock first to lock Discord."), Toasts.Type.FAILURE);
-                            return;
-                        }
                         if (root && !document.querySelector(".pcl-layout")) {
                             forceReset("settings button clicked while root was set but no overlay was actually in the DOM");
                         }
@@ -809,22 +793,18 @@ export default definePlugin({
     },
 
     async start() {
-        pluginStarted = true;
         await loadData();
-        if (!pluginStarted) return;
 
         // Manual recovery hatch, always available from devtools console.
         (window as any).__esharqPasscodeReset = () => forceReset("manually triggered via window.__testcordPasscodeReset()");
 
-        if (NotificationModule?.showNotification && !originalShowNotification) {
+        if (settings.store.hideNotifications && NotificationModule) {
             originalShowNotification = NotificationModule.showNotification;
             NotificationModule.showNotification = function (...args: any[]) {
-                if (isLocked && settings.store.hideNotifications) {
-                    args[0] = LOCK_ICON_DATA_URI;
-                    args[1] = "New notification";
-                    args[2] = "You have 1 new notification!";
-                    if (args[4]?.onClick) args[4] = { ...args[4], onClick: () => {} };
-                }
+                args[0] = LOCK_ICON_DATA_URI;
+                args[1] = "New notification";
+                args[2] = "You have 1 new notification!";
+                if (args[4]?.onClick) args[4].onClick = () => {};
                 return originalShowNotification.apply(this, args);
             };
         }
@@ -847,17 +827,10 @@ export default definePlugin({
         (this as any)._onKeyDown = onKeyDown;
         window.addEventListener("keydown", onKeyDown);
 
-        let lastMouseMoveAt = 0;
-        (this as any)._mouseMoveListener = () => {
-            const now = Date.now();
-            if (now - lastMouseMoveAt < 250) return;
-            lastMouseMoveAt = now;
-            if (!isLocked) resetAutolock();
-        };
         (this as any)._activityListener = () => {
             if (!isLocked) resetAutolock();
         };
-        window.addEventListener("mousemove", (this as any)._mouseMoveListener, { passive: true });
+        window.addEventListener("mousemove", (this as any)._activityListener);
         window.addEventListener("keydown", (this as any)._activityListener);
         window.addEventListener("mousedown", (this as any)._activityListener);
 
@@ -869,35 +842,29 @@ export default definePlugin({
         // lockOnStartup defaults to true — trapping the user behind a lock screen
         // with no passcode they ever chose.
         if (hasPasscode(data) && (settings.store.lockOnStartup || data.locked)) {
-            startupTimeout = setTimeout(() => {
-                if (!pluginStarted) return;
+            setTimeout(() => {
                 lock(document.body);
                 // If the first attempt failed (isLocked still false, meaning
                 // openLocker threw), retry once after modules have had more
                 // time to initialize.
-                startupRetryTimeout = setTimeout(() => {
-                    if (pluginStarted && !isLocked) lock(document.body);
+                setTimeout(() => {
+                    if (!isLocked) lock(document.body);
                 }, 2000);
             }, 300);
         }
     },
 
     stop() {
-        pluginStarted = false;
         if (originalShowNotification && NotificationModule) {
             NotificationModule.showNotification = originalShowNotification;
             originalShowNotification = null;
         }
         window.removeEventListener("keydown", (this as any)._onKeyDown);
-        window.removeEventListener("mousemove", (this as any)._mouseMoveListener);
+        window.removeEventListener("mousemove", (this as any)._activityListener);
         window.removeEventListener("keydown", (this as any)._activityListener);
         window.removeEventListener("mousedown", (this as any)._activityListener);
-        clearTimeout(startupTimeout);
-        clearTimeout(startupRetryTimeout);
         clearTimeout(autolockTimeout);
         clearTimeout(watchdogTimeout);
-        startupTimeout = undefined;
-        startupRetryTimeout = undefined;
         delete (window as any).__esharqPasscodeReset;
 
         root?.unmount();

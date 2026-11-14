@@ -68,11 +68,6 @@ const settings = definePluginSettings({
         markers: [10, 15, 20, 30, 60],
         default: 15,
         stickToMarkers: true,
-        onChange(val: number) {
-            if (!active) return;
-            clearInterval(updateInterval);
-            updateInterval = setInterval(() => updatePresence(generation), (val ?? 15) * 1000);
-        },
     },
 });
 
@@ -98,13 +93,13 @@ async function fetchNowPlaying(signal?: AbortSignal): Promise<LFMTrack | null> {
         );
         if (!res.ok) return null;
 
-        const data: { error?: number; message?: string; recenttracks?: { track?: LFMTrack[] | LFMTrack; }; } = await res.json();
+        const data: { error?: number; message?: string; recenttracks?: { track?: LFMTrack[]; }; } = await res.json();
         if (data.error) {
             logger.warn("Last.fm API error:", data.message);
             return null;
         }
 
-        const track = ([] as LFMTrack[]).concat(data?.recenttracks?.track ?? [])[0];
+        const track = data?.recenttracks?.track?.[0];
         if (!track || track["@attr"]?.nowplaying !== "true") return null;
         return track;
     } catch (e) {

@@ -245,9 +245,8 @@ const moduleFactoriesHandler: ProxyHandler<AnyWebpackRequire["m"]> = {
 // The proxy for patching lazily and/or running factories with our wrapper.
 const moduleFactoryHandler: ProxyHandler<MaybePatchedModuleFactory> = {
     apply(target, thisArg: unknown, argArray: Parameters<AnyModuleFactory>) {
-        // Eval'd factories (e.g. when eagerPatches is enabled) have an empty `target.name`,
-        // so read the module id from the `module` argument first.
-        const moduleId: string = String(argArray[0]?.id ?? target.name);
+        // SAFETY: Factories have `name` as their key in the module factories object, and that is always their module id.
+        const moduleId: string = target.name;
 
         // If SYM_ORIGINAL_FACTORY exists in the proxy target, it means the proxy target is already a patched factory.
         // In that case, just run it.
@@ -511,9 +510,11 @@ interface AppliedReplacement {
     replace: string;
 }
 
-function fixReturnKeywords(code: string): string {
-    return code.replace(/\breturn(false|true|null|undefined)\b/g, "return $1");
-}
+/**
+ * Replacements applied per module, in order, so a module that fails to parse can be
+ * bisected back to the one that broke it. Only read on the failure path.
+ */
+const appliedReplacements = new Map<string, AppliedReplacement[]>();
 
 /** Whether a factory body parses. Only a SyntaxError counts as "does not parse". */
 function parsesAsFactory(code: string): boolean {
@@ -541,9 +542,10 @@ function parsesAsFactory(code: string): boolean {
  */
 function dropSyntaxOffenders(
     originalPatchedCode: string,
-    applied: AppliedReplacement[]
+    moduleIdStr: string
 ): { code: string; offenders: AppliedReplacement[]; } | null {
-    if (!applied.length) return null;
+    const applied = appliedReplacements.get(moduleIdStr);
+    if (!applied?.length) return null;
 
     const offenders: AppliedReplacement[] = [];
     let good = originalPatchedCode;
@@ -558,14 +560,14 @@ function dropSyntaxOffenders(
             continue;
         }
         if (next === good) continue; // no effect, nothing to keep or blame
-        if (parsesAsFactory(fixReturnKeywords(next))) {
+        if (parsesAsFactory(next)) {
             good = next;
         } else {
             offenders.push(entry);
         }
     }
 
-    return offenders.length > 0 ? { code: fixReturnKeywords(good), offenders } : null;
+    return offenders.length > 0 ? { code: good, offenders } : null;
 }
 
 /**
@@ -585,7 +587,7 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
     let patchedSource = patchedCode;
     let patchedFactory = originalFactory;
     const moduleIdStr = String(moduleId);
-    const applied: AppliedReplacement[] = [];
+    appliedReplacements.set(moduleIdStr, []);
 
     const patchedBy = new Set<string>();
 
@@ -615,7 +617,6 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
         const previousPatchedCode = patchedCode;
         const previousPatchedSource = patchedSource;
         const previousPatchedFactory = patchedFactory;
-        const previousAppliedLength = applied.length;
 
         let shouldRestorePrevious = false;
         let markedAsPatched = false;
@@ -706,12 +707,15 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
                 }
 
                 patchedCode = newPatchedCode;
-                applied.push({
-                    plugin: patch.plugin,
-                    find: String(patch.find),
-                    match: replacement.match,
-                    replace: replacement.replace as string
-                });
+                const applied = appliedReplacements.get(moduleIdStr);
+                if (applied) {
+                    applied.push({
+                        plugin: patch.plugin,
+                        find: String(patch.find),
+                        match: replacement.match,
+                        replace: replacement.replace as string
+                    });
+                }
             } catch (err) {
                 // FIXME: Maybe fix this properly
                 const shouldSuppressError = patch.plugin === "ContextMenuAPI" && err instanceof SyntaxError && err.message.includes("arguments");
@@ -761,14 +765,13 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
             patchedCode = previousPatchedCode;
             patchedSource = previousPatchedSource;
             patchedFactory = previousPatchedFactory;
-            applied.length = previousAppliedLength;
 
             if (markedAsPatched) {
                 patchedBy.delete(patch.plugin);
             }
         }
 
-        if (!patch.all && markedAsPatched && !shouldRestorePrevious) {
+        if (!patch.all) {
             patches.splice(i--, 1);
         }
 
@@ -795,7 +798,7 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
     // last replacement: `patchedCode` itself is kept unfixed so later anchors still match
     // the shape the previous replacement produced.
     if (patchedCode !== originalPatchedCode) {
-        const fixedCode = fixReturnKeywords(patchedCode);
+        const fixedCode = patchedCode.replace(/\breturn(false|true|null|undefined)\b/g, "return $1");
         if (IS_DEV) {
             patchedSource = `// Webpack Module ${moduleIdStr} - Patched by ${[...patchedBy].join(", ")}\n${fixedCode}\n//# sourceURL=file:///WebpackModule${moduleIdStr}`;
         } else {
@@ -818,10 +821,9 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
             patchedFactory = (0, eval)(patchedSource);
         } catch (err) {
             const error = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-            const recovered = dropSyntaxOffenders(originalPatchedCode, applied);
+            const recovered = dropSyntaxOffenders(originalPatchedCode, moduleIdStr);
 
             for (const offender of recovered?.offenders ?? []) {
-                patchedBy.delete(offender.plugin);
                 logger.error(
                     `Patch by ${offender.plugin} broke module ${moduleIdStr} and was skipped: `
                     + `${offender.find} / ${offender.match}\n${error}`,

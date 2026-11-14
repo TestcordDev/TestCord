@@ -5,12 +5,11 @@
  */
 
 import { escapeRegExp } from "@utils/text";
-import { ChannelStore, GuildMemberStore, GuildStore, showToast, Toasts, UserStore } from "@webpack/common";
+import { ChannelStore, GuildMemberStore, GuildStore, SelectedGuildStore, showToast, Toasts, UserStore } from "@webpack/common";
 
 import { settings } from ".";
 
 export interface Rule {
-    id?: string;
     find: string;
     replace: string;
     onlyIfIncludes: string;
@@ -18,7 +17,6 @@ export interface Rule {
 }
 
 export const makeEmptyRule = (): Rule => ({
-    id: crypto.randomUUID(),
     find: "",
     replace: "",
     onlyIfIncludes: "",
@@ -55,17 +53,16 @@ function toRegExp(source: string) {
 }
 
 function buildContext(channelId: string, content: string, match: string, captureGroups: string[]) {
-    const channel = ChannelStore.getChannel(channelId);
-    const guildId = channel?.guild_id;
+    const guildId = SelectedGuildStore.getGuildId();
     const me = UserStore.getCurrentUser();
 
     return {
         match,
         fullMessage: content,
         captureGroups,
-        member: guildId && me?.id ? GuildMemberStore.getMember(guildId, me.id) : me,
+        member: guildId ? GuildMemberStore.getMember(guildId, me.id) : me,
         guild: guildId ? GuildStore.getGuild(guildId) : undefined,
-        channel
+        channel: ChannelStore.getChannel(channelId)
     };
 }
 

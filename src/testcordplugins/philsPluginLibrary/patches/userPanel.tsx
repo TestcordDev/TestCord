@@ -55,7 +55,7 @@ export const ButtonsSettingsPanel = () => {
     const rawPanelButtons = useButtons();
 
     const convertRawPanelButtons = (buttons: PanelButton[]) => {
-        const settingsPanelButtonsClone = [...buttons].sort((a, b) => a.name.localeCompare(b.name));
+        const settingsPanelButtonsClone = [...buttons].sort();
         const groupedButtons: JSX.Element[][] = [];
 
         while (settingsPanelButtonsClone.length) {
@@ -89,10 +89,9 @@ export function replacedUserPanelComponent(oldComponent: (...args: any[]) => any
     if (!componentResult?.props) return componentResult;
 
     const { children } = componentResult.props;
-    if (!Array.isArray(children) || children.length === 0) return componentResult;
 
     children.splice(children.length - 1, 0,
-        <ButtonsSettingsPanel key="phils-buttons-settings-panel" />
+        <ButtonsSettingsPanel />
     );
 
     return componentResult;

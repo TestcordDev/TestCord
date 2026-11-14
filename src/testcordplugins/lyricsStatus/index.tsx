@@ -12,7 +12,7 @@ import { settings as musicControlsSettings } from "@testcordplugins/PanelLayout/
 import { TidalStore } from "@testcordplugins/PanelLayout/modules/musicControls/tidal/TidalStore";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { FluxDispatcher, PresenceStore, React, UserStore } from "@webpack/common";
+import { FluxDispatcher, PresenceStore, UserStore } from "@webpack/common";
 
 const logger = new Logger("LyricsStatus");
 
@@ -42,10 +42,6 @@ const settings = definePluginSettings({
             { label: "TIDAL", value: "tidal" },
             { label: "Spotify", value: "spotify" },
         ],
-        onChange() {
-            syncSourcePolling();
-            if (pluginRunning && settings.store.active) updateActivePlayback();
-        }
     },
     dopamineBridgePort: {
         type: OptionType.NUMBER,
@@ -95,11 +91,6 @@ const DOPAMINE_APP_ID = "826521040275636325";
 const DOPAMINE_DEFAULT_BRIDGE_PORT = 35499;
 const STATUS_MIN_INTERVAL_MS = 1500;
 const LYRICS_RETRY_DELAY_MS = 15000;
-const LYRICS_CACHE_MAX = 100;
-
-let pluginRunning = false;
-let tidalListening = false;
-let presenceListening = false;
 
 function getDopamineBridgeUrl(): string {
     const port = Number(settings.store.dopamineBridgePort) || DOPAMINE_DEFAULT_BRIDGE_PORT;
@@ -158,14 +149,6 @@ const lyricsCache = new Map<string, SyncedLine[] | null>();
 // when, so the track is retried later instead of being remembered forever as
 // "this song has no lyrics".
 const lyricsFailedAt = new Map<string, number>();
-
-function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, max = LYRICS_CACHE_MAX) {
-    if (!map.has(key) && map.size >= max) {
-        const oldest = map.keys().next().value;
-        if (oldest !== undefined) map.delete(oldest);
-    }
-    map.set(key, value);
-}
 
 const LRC_TIMESTAMP = /\[(\d+):(\d+(?:\.\d+)?)\]/g;
 
@@ -230,14 +213,14 @@ async function fetchLyrics(track: string, artist: string, id: string, signal?: A
         const lines = data?.syncedLyrics ? parseLrc(data.syncedLyrics) : null;
         if (res.ok || res.status === 404) {
             lyricsFailedAt.delete(id);
-            setBoundedMap(lyricsCache, id, lines);
+            lyricsCache.set(id, lines);
         }
         return lines;
     } catch (e) {
         if (signal?.aborted) return null;
         // Never cache a network failure as "this track has no lyrics".
         logger.warn("LrcLib fetch failed (will retry):", e);
-        setBoundedMap(lyricsFailedAt, id, Date.now());
+        lyricsFailedAt.set(id, Date.now());
         return null;
     }
 }
@@ -399,70 +382,6 @@ function buildStatusText(line: string): string {
     });
 }
 
-function emitCurrentLyricLine() {
-    if (!settings.store.active || !isPlaying || !currentLines) return;
-    const line = getCurrentLine(currentLines, getPosition() + getCurrentDelay());
-    if (!line) return;
-    setStatus(buildStatusText(line));
-}
-
-function syncTickLoop() {
-    if (pluginRunning && settings.store.active && isPlaying) {
-        if (intervalId === null) {
-            intervalId = setInterval(tick, 1000);
-        }
-    } else if (intervalId !== null) {
-        clearInterval(intervalId);
-        intervalId = null;
-    }
-}
-
-function shouldUseDopamine(): boolean {
-    return pluginRunning && settings.store.active && (settings.store.source === "auto" || settings.store.source === "dopamine");
-}
-
-function shouldUseTidal(): boolean {
-    return pluginRunning && settings.store.active && (settings.store.source === "auto" || settings.store.source === "tidal");
-}
-
-function onExternalPlaybackStoreChange() {
-    if (!pluginRunning || !settings.store.active) return;
-    updateActivePlayback();
-}
-
-function syncSourcePolling() {
-    if (shouldUseDopamine()) {
-        if (bridgeIntervalId === null) {
-            void refreshDopamineBridge();
-            bridgeIntervalId = setInterval(refreshDopamineBridge, 3000);
-        }
-        if (!presenceListening) {
-            PresenceStore.addChangeListener(onExternalPlaybackStoreChange);
-            presenceListening = true;
-        }
-    } else {
-        if (bridgeIntervalId !== null) {
-            clearInterval(bridgeIntervalId);
-            bridgeIntervalId = null;
-        }
-        bridgeState = null;
-        if (presenceListening) {
-            PresenceStore.removeChangeListener(onExternalPlaybackStoreChange);
-            presenceListening = false;
-        }
-    }
-
-    if (shouldUseTidal()) {
-        if (!tidalListening) {
-            TidalStore.addChangeListener(onExternalPlaybackStoreChange);
-            tidalListening = true;
-        }
-    } else if (tidalListening) {
-        TidalStore.removeChangeListener(onExternalPlaybackStoreChange);
-        tidalListening = false;
-    }
-}
-
 function requestLyrics() {
     if (!currentTrackId || currentLines || lyricsAbortController) return;
     // Already known to have no synced lyrics; nothing to retry.
@@ -473,9 +392,8 @@ function requestLyrics() {
     lyricsAbortController = abortController;
     fetchLyrics(currentTrackName, currentArtist, requestedTrackId, abortController.signal)
         .then(lines => {
-            if (!pluginRunning || !settings.store.active || generation !== lyricGeneration || currentTrackId !== requestedTrackId) return;
+            if (!settings.store.active || generation !== lyricGeneration || currentTrackId !== requestedTrackId) return;
             currentLines = lines;
-            emitCurrentLyricLine();
         })
         .finally(() => {
             if (lyricsAbortController === abortController) lyricsAbortController = null;
@@ -483,10 +401,7 @@ function requestLyrics() {
 }
 
 function tick() {
-    if (!pluginRunning || !settings.store.active) {
-        syncTickLoop();
-        return;
-    }
+    if (!settings.store.active) return;
     updateActivePlayback();
     if (!isPlaying) return;
     if (!currentLines) {
@@ -494,7 +409,9 @@ function tick() {
         requestLyrics();
         return;
     }
-    emitCurrentLyricLine();
+    const line = getCurrentLine(currentLines, getPosition() + getCurrentDelay());
+    if (!line) return;
+    setStatus(buildStatusText(line));
 }
 
 // Dopamine's own RPC (patched by dopamine-rpc-patch) is the single presence
@@ -542,7 +459,7 @@ function getDopaminePlayback() {
 }
 
 async function refreshDopamineBridge() {
-    if (!shouldUseDopamine() || bridgeRefreshing) return;
+    if (bridgeRefreshing) return;
     bridgeRefreshing = true;
     try {
         const response = await fetch(`${getDopamineBridgeUrl()}/current`, { signal: AbortSignal.timeout(1500) });
@@ -550,7 +467,7 @@ async function refreshDopamineBridge() {
         const data = await response.json() as Partial<DopamineBridgeState>;
         bridgeState = data.title && data.artists ? data as DopamineBridgeState : null;
         bridgeSeenAt = Date.now();
-        if (shouldUseDopamine()) updateActivePlayback();
+        if (settings.store.active) updateActivePlayback();
     } catch {
         if (Date.now() - bridgeSeenAt >= 5000) {
             bridgeState = null;
@@ -596,11 +513,10 @@ function updatePlayback(newId: string, name: string, artist: string, playing: bo
 }
 
 function updateActivePlayback() {
-    const { source } = settings.store;
-    const dopamine = (source === "auto" || source === "dopamine") ? getDopaminePlayback() : null;
-    const tidal = (source === "auto" || source === "tidal") ? getTidalPlayback() : null;
+    const dopamine = getDopaminePlayback();
+    const tidal = getTidalPlayback();
     const spotify = spotifyPlayerState;
-    const spotifyPlayback = (source === "auto" || source === "spotify") && spotify?.track ? {
+    const spotifyPlayback = spotify?.track ? {
         id: spotify.track.id,
         name: spotify.track.name,
         artist: spotify.track.artists?.[0]?.name ?? "",
@@ -608,25 +524,19 @@ function updateActivePlayback() {
         position: (spotify.position ?? 0) + (spotify.isPlaying ? Date.now() - spotifyStateTs : 0),
     } : null;
     const sources = { dopamine, tidal, spotify: spotifyPlayback };
-    const selected = source === "auto"
+    const selected = settings.store.source === "auto"
         ? dopamine?.playing ? dopamine : tidal?.playing ? tidal : spotifyPlayback?.playing ? spotifyPlayback : dopamine ?? tidal ?? spotifyPlayback
-        : sources[source];
-    const wasPlaying = isPlaying;
+        : sources[settings.store.source];
     updatePlayback(selected?.id ?? "", selected?.name ?? "", selected?.artist ?? "", selected?.playing ?? false, selected?.position ?? 0);
-    syncTickLoop();
-    if (!wasPlaying && isPlaying) {
-        emitCurrentLyricLine();
-    }
 }
 
 function onSpotifyPlayerState(e: SpotifyPlayerState) {
     spotifyPlayerState = e;
     spotifyStateTs = Date.now();
-    if (pluginRunning && settings.store.active) updateActivePlayback();
+    updateActivePlayback();
 }
 
 function Icon({ className, active }: { className?: string; active: boolean; }) {
-    const maskId = React.useId();
     const lineLength = 30;
     const lineStyle: React.CSSProperties = {
         strokeDasharray: lineLength,
@@ -636,7 +546,7 @@ function Icon({ className, active }: { className?: string; active: boolean; }) {
 
     return (
         <svg className={className} width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <mask id={maskId}>
+            <mask id="lyricsStatusLine">
                 <rect width="100%" fill="#ffffff" height="100%" />
                 <line
                     className="blackLine"
@@ -653,7 +563,7 @@ function Icon({ className, active }: { className?: string; active: boolean; }) {
 
             <path
                 fill={!active ? "var(--status-danger)" : "currentColor"}
-                mask={`url(#${maskId})`}
+                mask="url(#lyricsStatusLine)"
                 d="M8.65 1.51A2 2 0 0 0 6 3.41v9.88A3.98 3.98 0 0 0 4.5 13C2.57 13 1 14.34 1 16s1.57 3 3.5 3S8 17.66 8 16V5.4l11 3.81v7.08a3.98 3.98 0 0 0-1.5-.29c-1.93 0-3.5 1.34-3.5 3s1.57 3 3.5 3 3.5-1.34 3.5-3V7.03c0-.74-.47-1.4-1.18-1.65L8.65 1.51Z"
             />
 
@@ -688,15 +598,13 @@ function LyricsStatusToggleButton({ iconForeground, hideTooltips, nameplate }: U
             onClick={() => {
                 const nextState = !settings.store.active;
                 settings.store.active = nextState;
-                syncSourcePolling();
 
                 if (!nextState) {
-                    isPlaying = false;
-                    syncTickLoop();
+                    if (intervalId !== null) { clearInterval(intervalId); intervalId = null; }
                     handleStopStatus();
                 } else {
-                    updateActivePlayback();
                     tick();
+                    if (intervalId === null) intervalId = setInterval(tick, 1000);
                 }
             }}
         />
@@ -713,7 +621,7 @@ export default definePlugin({
         { name: "DavidHiFi", id: 1553713171938938891n },
     ],
     settings,
-    dependencies: ["UserSettingsAPI", "UserAreaAPI"],
+    dependencies: ["UserSettingsAPI"],
 
     userAreaButton: {
         icon: (props: { className?: string; }) => <Icon {...props} active={settings.store.active} />,
@@ -722,37 +630,34 @@ export default definePlugin({
 
     start() {
         try {
-            pluginRunning = true;
             // No "tidal" -> "auto" migration here: the legacy value
             // (PlaybackSource.Tidal) was the literal string "tidal", which is
             // still a valid explicit choice, so rewriting it silently threw
             // away a deliberate TIDAL selection on every start.
             loadCustomSongDelays();
+            void refreshDopamineBridge();
+            bridgeIntervalId = setInterval(refreshDopamineBridge, 3000);
             FluxDispatcher.subscribe("SPOTIFY_PLAYER_STATE", onSpotifyPlayerState as any);
             FluxDispatcher.subscribe("SPOTIFY_LYRICS_DELAYS_LOADED", loadCustomSongDelays as any);
             FluxDispatcher.subscribe("SPOTIFY_LYRICS_CUSTOM_DELAY_CHANGE", onCustomDelayChange as any);
-            syncSourcePolling();
             if (settings.store.active) {
-                updateActivePlayback();
                 tick();
+                if (intervalId === null) intervalId = setInterval(tick, 1000);
             }
             logger.info(`Started (source=${settings.store.source}, active=${settings.store.active})`);
         } catch (e) {
-            pluginRunning = false;
             logger.error("start failed:", e);
             throw e;
         }
     },
 
     stop() {
-        pluginRunning = false;
         lyricGeneration++;
         lyricsAbortController?.abort();
         lyricsAbortController = null;
         FluxDispatcher.unsubscribe("SPOTIFY_PLAYER_STATE", onSpotifyPlayerState as any);
         FluxDispatcher.unsubscribe("SPOTIFY_LYRICS_DELAYS_LOADED", loadCustomSongDelays as any);
         FluxDispatcher.unsubscribe("SPOTIFY_LYRICS_CUSTOM_DELAY_CHANGE", onCustomDelayChange as any);
-        syncSourcePolling();
         if (intervalId !== null) { clearInterval(intervalId); intervalId = null; }
         if (bridgeIntervalId !== null) { clearInterval(bridgeIntervalId); bridgeIntervalId = null; }
         if (statusFlushTimer !== null) { clearTimeout(statusFlushTimer); statusFlushTimer = null; }

@@ -40,8 +40,7 @@ function extractBase64(body: string): string | null {
     return trimmed.length > 0 ? trimmed : null;
 }
 
-async function readOutTextChunk(text: string, runId: number): Promise<void> {
-    if (runId !== queueGeneration) return;
+async function readOutTextChunk(text: string): Promise<void> {
     const payload = { text, voice: "en_us_001", base64: true };
     const volume = Math.max(0, Math.min(100, settings.store.volume ?? 50));
 
@@ -50,7 +49,6 @@ async function readOutTextChunk(text: string, runId: number): Promise<void> {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
     });
-    if (runId !== queueGeneration) return;
 
     if (!res.ok) {
         console.error("TiktokTTS: API request failed", res.status, res.statusText);
@@ -58,7 +56,6 @@ async function readOutTextChunk(text: string, runId: number): Promise<void> {
     }
 
     const body = await res.text();
-    if (runId !== queueGeneration) return;
     const base64 = extractBase64(body);
     if (!base64) {
         console.error("TiktokTTS: missing base64 audio in response");
@@ -70,8 +67,6 @@ async function readOutTextChunk(text: string, runId: number): Promise<void> {
         const done = () => {
             if (resolved) return;
             resolved = true;
-            clearTimeout(timeoutHandle);
-            if (currentStop === stop) currentStop = null;
             resolve();
         };
 
@@ -80,11 +75,6 @@ async function readOutTextChunk(text: string, runId: number): Promise<void> {
             onEnded: done,
             onError: () => done(),
         });
-        const stop = () => {
-            player.stop();
-            done();
-        };
-        currentStop = stop;
 
         // Safety valve: if onEnded doesn't fire, resolve after a duration-based timeout.
         // tried a fixed 15s timeout during testing, fixed timeout can cause overlapped audio with the chunking.
@@ -92,7 +82,6 @@ async function readOutTextChunk(text: string, runId: number): Promise<void> {
         void (async () => {
             try {
                 const duration = await player.duration;
-                if (resolved) return;
                 if (typeof duration === "number" && Number.isFinite(duration) && duration > 0) {
                     clearTimeout(timeoutHandle);
                     // Add a small buffer; cap to avoid hanging forever.
@@ -185,8 +174,6 @@ function chunkTextByBytes(text: string): string[] {
 
 const jobQueue: string[] = [];
 let processing = false;
-let currentStop: (() => void) | null = null;
-let queueGeneration = 0;
 
 const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }) => {
     if (!message?.content || message.content.length === 0) return;
@@ -209,19 +196,16 @@ function enqueueRead(text: string) {
 async function processQueue() {
     if (processing) return;
     processing = true;
-    const runId = queueGeneration;
-    while (runId === queueGeneration && jobQueue.length > 0) {
+    while (jobQueue.length > 0) {
         const nextMessage = jobQueue.shift();
         if (!nextMessage) break;
 
         for (const chunk of chunkTextByBytes(nextMessage)) {
-            if (runId !== queueGeneration) break;
-            await readOutTextChunk(chunk, runId);
-            if (runId !== queueGeneration) break;
+            await readOutTextChunk(chunk);
             await new Promise(res => setTimeout(res, 120)); // shorter pacing between clips
         }
     }
-    if (runId === queueGeneration) processing = false;
+    processing = false;
 }
 
 export default definePlugin({
@@ -232,13 +216,6 @@ export default definePlugin({
     authors: [EquicordDevs.VillainsRule, TestcordDevs.examplegit],
     dependencies: ["AudioPlayerAPI"],
     settings,
-    stop() {
-        queueGeneration++;
-        jobQueue.length = 0;
-        currentStop?.();
-        currentStop = null;
-        processing = false;
-    },
     contextMenus: {
         "message": messageCtxPatch,
     },

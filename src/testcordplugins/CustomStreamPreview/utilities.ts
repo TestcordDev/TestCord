@@ -77,8 +77,7 @@ const buildCurrentStreamKey = (): string | null => {
     const prefix = ChannelTypeToStreamPrefix[channel.type];
     if (!prefix) return null;
 
-    const userId = UserStore.getCurrentUser()?.id;
-    if (!userId) return null;
+    const userId = UserStore.getCurrentUser().id;
     const guildId = channel.getGuildId?.() ?? null;
 
     if (prefix === "guild" && guildId) return `guild:${guildId}:${channelId}:${userId}`;
@@ -87,10 +86,9 @@ const buildCurrentStreamKey = (): string | null => {
 
 // ── Upload ────────────────────────────────────────────────────────────────────
 const uploadPreviewOnce = async (image: string): Promise<void> => {
-    const streamKey = getStreamingState() ? buildCurrentStreamKey() : null;
+    const streamKey = buildCurrentStreamKey();
     if (!streamKey) {
-        logger.warn("No active voice stream; stopping preview upload.");
-        stopSendingPreview();
+        logger.warn("No active voice stream; skipping preview upload.");
         return;
     }
 

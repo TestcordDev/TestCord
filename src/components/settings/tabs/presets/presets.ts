@@ -8,7 +8,6 @@ import * as DataStore from "@api/DataStore";
 import { PlainSettings, Settings, SettingsStore } from "@api/Settings";
 import { debounce } from "@shared/debounce";
 import { findPlugin, getPluginId } from "@utils/pluginIds";
-import { parseThemeIdFromCss, themeFileToId } from "@utils/themeIds";
 
 import plugins from "~plugins";
 
@@ -154,25 +153,19 @@ function snapshotPlugins() {
 // Live-backup engine: one global listener. Any preset flagged liveBackup re-snapshots
 // itself whenever a plugin is toggled or a plugin setting changes, so it mirrors "now."
 let liveBackupRegistered = false;
-let applyingPreset = false;
-
-const syncLiveBackups = debounce(() => {
-    if (applyingPreset) return;
-    const livePresets = Object.values(cache).filter(p => p.liveBackup);
-    if (livePresets.length === 0) return;
-    const snap = snapshotPlugins();
-    for (const p of livePresets) {
-        p.plugins = structuredClone(snap);
-    }
-    persistDebounced();
-}, 250);
-
 function ensureLiveBackup() {
     if (liveBackupRegistered) return;
     liveBackupRegistered = true;
     SettingsStore.addGlobalChangeListener((_, path) => {
-        if (applyingPreset || !path.startsWith("plugins.")) return;
-        syncLiveBackups();
+        if (!path.startsWith("plugins.")) return;
+        let dirty = false;
+        for (const p of Object.values(cache)) {
+            if (p.liveBackup) {
+                p.plugins = snapshotPlugins();
+                dirty = true;
+            }
+        }
+        if (dirty) persistDebounced();
     });
 }
 
@@ -234,37 +227,6 @@ export function hasPreset(name: string): boolean {
     return name in store();
 }
 
-async function buildLocalThemeLookup() {
-    const list = await VencordNative.themes.getThemesList().catch(() => [] as { fileName: string; id?: string; content?: string; }[]);
-    const entryToFile = new Map<string, string>();
-    const fileToContent = new Map<string, string>();
-
-    for (const header of list) {
-        entryToFile.set(header.fileName.toLowerCase(), header.fileName);
-        const baseId = ((header as any).id ?? themeFileToId(header.fileName)).toLowerCase();
-        entryToFile.set(baseId, header.fileName);
-
-        const css = typeof (header as any).content === "string"
-            ? (header as any).content
-            : await VencordNative.themes.getThemeData(header.fileName).catch(() => undefined);
-        if (typeof css === "string") {
-            fileToContent.set(header.fileName, css);
-            entryToFile.set(parseThemeIdFromCss(css, header.fileName).toLowerCase(), header.fileName);
-        }
-    }
-
-    const resolveFile = (entry: string): string | undefined => {
-        const lower = entry.toLowerCase();
-        if (entryToFile.has(lower)) return entryToFile.get(lower);
-        const stripped = themeFileToId(lower);
-        return entryToFile.get(stripped)
-            ?? entryToFile.get(`${stripped}.theme.css`)
-            ?? entryToFile.get(`${stripped}.css`);
-    };
-
-    return { list, fileToContent, resolveFile };
-}
-
 /**
  * Snapshot the current config into a named preset (overwrites same name).
  * `scope` selects what to capture; defaults to plugins-only for back-compat.
@@ -287,16 +249,11 @@ export async function savePreset(name: string, createdAt: number, scope: ScopeKe
     }
     if (scope.includes("themes")) {
         preset.themes = [...((Settings as any).enabledThemes ?? [])];
-        const { fileToContent, resolveFile } = await buildLocalThemeLookup();
-        const themeFiles: Record<string, string> = {};
-        for (const entry of preset.themes) {
-            const fileName = resolveFile(entry) ?? entry;
-            const css = fileToContent.get(fileName);
-            if (typeof css === "string") {
-                themeFiles[entry] = css;
-            }
-        }
-        if (Object.keys(themeFiles).length > 0) preset.themeFiles = themeFiles;
+        const themes = await VencordNative.themes.getThemesList().catch(() => [] as { fileName: string; content: string; }[]);
+        const contentByName = new Map(themes.map(theme => [theme.fileName, theme.content] as const));
+        preset.themeFiles = Object.fromEntries(preset.themes
+            .map(fileName => [fileName, contentByName.get(fileName)] as const)
+            .filter((entry): entry is readonly [string, string] => typeof entry[1] === "string"));
     }
     if (scope.includes("quickCss")) {
         preset.quickCss = await VencordNative.quickCss.get().catch(() => "");
@@ -468,8 +425,8 @@ export function getMergePlan(sourceName: string, targetName: string): MergePlan 
 
     const sourceThemeFiles = enabledThemeFiles(source);
     const targetThemeFiles = enabledThemeFiles(target);
-    const sourceEnabledThemes = source.themes ?? [];
-    const targetThemes = new Set(target.themes ?? Object.keys(targetThemeFiles));
+    const sourceEnabledThemes = (source.themes ?? []).filter(theme => sourceThemeFiles[theme] !== undefined);
+    const targetThemes = new Set(Object.keys(targetThemeFiles));
     const targetThemeCodeEntries = Object.entries(targetThemeFiles);
     for (const theme of sourceScope.includes("themes") ? sourceEnabledThemes : []) {
         const sourceContent = sourceThemeFiles[theme];
@@ -594,19 +551,16 @@ export function mergePresets(sourceName: string, targetName: string, decisions: 
 
     if (sourceScope.includes("themes") && source.themes) {
         const sourceThemeFiles = enabledThemeFiles(source);
-        const sourceEnabledThemes = source.themes;
+        const sourceEnabledThemes = source.themes.filter(theme => sourceThemeFiles[theme] !== undefined);
         merged.themeFiles = enabledThemeFiles(merged);
-        const themes = new Set(merged.themes ?? Object.keys(merged.themeFiles));
+        const themes = new Set(Object.keys(merged.themeFiles));
         for (const theme of sourceEnabledThemes) {
             const action = decisions[`theme:${theme}`] ?? (!themes.has(theme) ? "source" : "keep");
             if (action !== "remove") themes.add(theme);
             if (action === "source" && sourceThemeFiles[theme] !== undefined) merged.themeFiles[theme] = sourceThemeFiles[theme];
         }
         for (const theme of sourceEnabledThemes) {
-            if ((decisions[`theme:${theme}`] ?? "keep") === "remove") {
-                themes.delete(theme);
-                delete merged.themeFiles[theme];
-            }
+            if ((decisions[`theme:${theme}`] ?? "keep") === "remove") themes.delete(theme);
         }
         merged.themes = [...themes];
         if (Object.keys(merged.themeFiles).length === 0) delete merged.themeFiles;
@@ -690,63 +644,50 @@ export async function applyPreset(name: string, restoreSettings: boolean, forceA
     let changed = false;
     const missingThemes: string[] = [];
 
-    applyingPreset = true;
-    try {
-        if (scope.includes("plugins")) {
-            // Presets may have been saved before or after a plugin rename; map every
-            // stored key back to the canonical id so both restore into the live slot.
-            const mentioned = new Set(Object.keys(preset.plugins).map(canonicalPluginKey));
-            if (forceApply) {
-                for (const plugin of Object.keys(PlainSettings.plugins)) {
-                    const key = canonicalPluginKey(plugin);
-                    if (!mentioned.has(key)) (Settings.plugins[key] ??= { enabled: false }).enabled = false;
-                }
-            }
-            for (const [plugin, saved] of Object.entries(preset.plugins)) {
+    if (scope.includes("plugins")) {
+        // Presets may have been saved before or after a plugin rename; map every
+        // stored key back to the canonical id so both restore into the live slot.
+        const mentioned = new Set(Object.keys(preset.plugins).map(canonicalPluginKey));
+        if (forceApply) {
+            for (const plugin of Object.keys(PlainSettings.plugins)) {
                 const key = canonicalPluginKey(plugin);
-                const current = (Settings.plugins[key] ??= { enabled: false });
-                if (restoreSettings || forceApply) Settings.plugins[key] = structuredClone(saved);
-                else current.enabled = saved.enabled;
+                if (!mentioned.has(key)) (Settings.plugins[key] ??= { enabled: false }).enabled = false;
             }
-            changed = true;
         }
-        if (scope.includes("themes") && preset.themes) {
-            const { resolveFile } = await buildLocalThemeLookup();
-            const toEnable: string[] = [];
-            for (const themeName of preset.themes) {
-                let matched = resolveFile(themeName);
-                if (!matched && preset.themeFiles?.[themeName] !== undefined) {
-                    const uploadName = /\.(?:theme\.)?css$/i.test(themeName) ? themeName : `${themeName}.theme.css`;
-                    await VencordNative.themes.uploadTheme(uploadName, preset.themeFiles[themeName])
-                        .then(() => { matched = uploadName; })
-                        .catch(() => { });
-                }
-
-                if (matched) toEnable.push(themeName);
-                else missingThemes.push(themeName);
-            }
-            // Legacy presets without embedded CSS cannot safely replace the active local theme set.
-            const hasSavedThemeFiles = preset.themeFiles != null && Object.keys(preset.themeFiles).length > 0;
-            if (preset.themes.length === 0 || hasSavedThemeFiles) {
-                (Settings as any).enabledThemes = toEnable;
-            }
-            changed = true;
+        for (const [plugin, saved] of Object.entries(preset.plugins)) {
+            const key = canonicalPluginKey(plugin);
+            const current = (Settings.plugins[key] ??= { enabled: false });
+            if (restoreSettings || forceApply) Settings.plugins[key] = structuredClone(saved);
+            else current.enabled = saved.enabled;
         }
-        if (scope.includes("quickCss") && preset.quickCss !== undefined) {
-            await VencordNative.quickCss.set(preset.quickCss).catch(() => { });
-            changed = true;
-        }
-        if (scope.includes("dataStore") && preset.dataStore) {
-            for (const [k, v] of Object.entries(preset.dataStore)) {
-                await DataStore.set(k, v).catch(() => { });
-            }
-            changed = true;
-        }
-        return { changed, missingThemes };
-    } finally {
-        applyingPreset = false;
-        if (changed) syncLiveBackups();
+        changed = true;
     }
+    if (scope.includes("themes") && preset.themes) {
+        const list = await VencordNative.themes.getThemesList().catch(() => [] as { fileName: string; content: string; }[]);
+        const present = new Set(list.map(t => t.fileName));
+        const toEnable: string[] = [];
+        for (const themeName of preset.themes) {
+            if (!present.has(themeName) && preset.themeFiles?.[themeName] !== undefined) {
+                await VencordNative.themes.uploadTheme(themeName, preset.themeFiles[themeName]).then(() => present.add(themeName)).catch(() => { });
+            }
+
+            if (present.has(themeName)) toEnable.push(themeName);
+            else missingThemes.push(themeName);
+        }
+        (Settings as any).enabledThemes = toEnable;
+        changed = true;
+    }
+    if (scope.includes("quickCss") && preset.quickCss !== undefined) {
+        await VencordNative.quickCss.set(preset.quickCss).catch(() => { });
+        changed = true;
+    }
+    if (scope.includes("dataStore") && preset.dataStore) {
+        for (const [k, v] of Object.entries(preset.dataStore)) {
+            await DataStore.set(k, v).catch(() => { });
+        }
+        changed = true;
+    }
+    return { changed, missingThemes };
 }
 
 // BigInt settings values would make JSON.stringify throw; stringify them as strings.
@@ -778,24 +719,6 @@ export function validatePreset(obj: any): Preset | null {
         return null;
     }
     return obj as Preset;
-}
-
-/** Shape check for an "Export all" preset map ({ [name]: Preset }). */
-export function validatePresetBundle(obj: any): Preset[] | null {
-    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
-    if (validatePreset(obj)) return null;
-    const entries = Object.entries(obj);
-    if (entries.length === 0) return null;
-    const list: Preset[] = [];
-    for (const [key, val] of entries) {
-        const candidate = val && typeof val === "object" && !("name" in val)
-            ? { ...(val as object), name: key }
-            : val;
-        const valid = validatePreset(candidate);
-        if (!valid) return null;
-        list.push(valid);
-    }
-    return list;
 }
 
 /** Coerce an arbitrary parsed object into a clean Preset (drops junk fields). */
@@ -840,7 +763,7 @@ export function importPresetObject(parsed: any, overrideName?: string): string |
     return name;
 }
 
-/** Parse a shared preset string (single or "Export all" bundle) and store it. Returns the stored name, or null. */
+/** Parse a shared preset string and store it. Returns the stored name, or null. */
 export function importPreset(raw: string): string | null {
     let parsed: any;
     try {
@@ -848,16 +771,7 @@ export function importPreset(raw: string): string | null {
     } catch {
         return null;
     }
-    const single = importPresetObject(parsed);
-    if (single) return single;
-    const bundle = validatePresetBundle(parsed);
-    if (!bundle) return null;
-    let first: string | null = null;
-    for (const item of bundle) {
-        const stored = importPresetObject(item);
-        if (stored && !first) first = stored;
-    }
-    return first;
+    return importPresetObject(parsed);
 }
 
 /**

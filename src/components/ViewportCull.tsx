@@ -17,37 +17,6 @@ export interface ViewportCullProps {
     enabled?: boolean;
 }
 
-const sharedCullObservers = new Map<string, {
-    observer: IntersectionObserver;
-    callbacks: WeakMap<Element, (entry: IntersectionObserverEntry) => void>;
-}>();
-
-function observeCullElement(
-    element: Element,
-    rootMargin: string,
-    cb: (entry: IntersectionObserverEntry) => void
-) {
-    let bucket = sharedCullObservers.get(rootMargin);
-    if (!bucket) {
-        const callbacks = new WeakMap<Element, (entry: IntersectionObserverEntry) => void>();
-        const observer = new IntersectionObserver(entries => {
-            for (const entry of entries) {
-                callbacks.get(entry.target)?.(entry);
-            }
-        }, { rootMargin });
-        bucket = { observer, callbacks };
-        sharedCullObservers.set(rootMargin, bucket);
-    }
-
-    bucket.callbacks.set(element, cb);
-    bucket.observer.observe(element);
-
-    return () => {
-        bucket.callbacks.delete(element);
-        bucket.observer.unobserve(element);
-    };
-}
-
 /**
  * A wrapper component that uses IntersectionObserver to cull off-screen React subtrees.
  * When off-screen (beyond rootMargin), children are unmounted to free CPU/GPU rendering resources.
@@ -55,14 +24,14 @@ function observeCullElement(
 export function ViewportCull({
     children,
     minHeight = 100,
-    rootMargin = "200px 0px",
+    rootMargin = "0px",
     placeholder,
     className,
     style,
     enabled = true,
 }: ViewportCullProps) {
     const containerRef = useRef<HTMLDivElement>(null);
-    const [isVisible, setIsVisible] = useState(!enabled);
+    const [isVisible, setIsVisible] = useState(true);
     const [recordedHeight, setRecordedHeight] = useState<number | null>(null);
 
     useEffect(() => {
@@ -74,18 +43,24 @@ export function ViewportCull({
         const element = containerRef.current;
         if (!element) return;
 
-        return observeCullElement(element, rootMargin, entry => {
-            if (entry.isIntersecting) {
-                setIsVisible(true);
-            } else {
-                // Save exact border-box height to prevent ResizeObserver oscillation in ListScroller
-                const { height } = element.getBoundingClientRect();
-                if (height > 0) {
-                    setRecordedHeight(height);
+        // Create IntersectionObserver
+        const observer = new IntersectionObserver(
+            ([entry]) => {
+                if (entry.isIntersecting) {
+                    setIsVisible(true);
+                } else {
+                    // Save last rendered height to prevent layout shift when unmounting
+                    if (element.clientHeight > 0) {
+                        setRecordedHeight(element.clientHeight);
+                    }
+                    setIsVisible(false);
                 }
-                setIsVisible(false);
-            }
-        });
+            },
+            { rootMargin }
+        );
+
+        observer.observe(element);
+        return () => observer.disconnect();
     }, [enabled, rootMargin]);
 
     if (!enabled) {
@@ -100,7 +75,6 @@ export function ViewportCull({
             className={className}
             style={{
                 minHeight: isVisible ? undefined : currentMinHeight,
-                boxSizing: !isVisible && recordedHeight != null ? "border-box" : undefined,
                 contain: isVisible ? undefined : "layout paint",
                 ...style,
             }}

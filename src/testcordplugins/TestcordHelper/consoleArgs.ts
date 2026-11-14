@@ -56,15 +56,9 @@ function renderArg(a: any, depth: number): string {
     if (depth >= ARG_DEPTH) return `${prefix.slice(0, ARG_MAX)}{…}`;
 
     const parts: string[] = [];
-    for (const key of Object.keys(a)) {
+    for (const key in a) {
         if (parts.length >= ARG_ITEMS) { parts.push("…"); break; }
-        let valueText: string;
-        try {
-            valueText = renderArg(a[key], depth + 1).slice(0, ARG_VALUE_MAX);
-        } catch {
-            valueText = "[throws]";
-        }
-        parts.push(`${key.slice(0, 32)}=${valueText}`);
+        parts.push(`${key.slice(0, 32)}=${renderArg(a[key], depth + 1).slice(0, ARG_VALUE_MAX)}`);
     }
     return `${prefix}{${parts.join(", ")}}`.slice(0, ARG_MAX);
 }

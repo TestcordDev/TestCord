@@ -4,16 +4,17 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { getUserSettingLazy } from "@api/UserSettings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { Guild, Role } from "@vencord/discord-types";
-import { GuildRoleStore, Menu, SelectedGuildStore, showToast, Toasts } from "@webpack/common";
+import { GuildStore, Menu, SelectedGuildStore } from "@webpack/common";
 
 import { createRole } from "./api";
 import { openModal } from "./modal";
-import managedStyle from "./style.css?managed";
 
 const DeveloperMode = getUserSettingLazy("appearance", "developerMode")!;
 
@@ -23,19 +24,12 @@ function MakeContextCallback(type: "settings" | "other"): NavContextMenuPatchCal
             <Menu.MenuItem
                 id={"vc-dup-role"}
                 label="Duplicate"
-                action={() => {
-                    createRole(guild, role, role.icon ? `https://cdn.discordapp.com/role-icons/${role.id}/${role.icon}.webp` : null)
-                        .catch(err => {
-                            console.error("[RoleDuplication] Failed to duplicate role:", err);
-                            showToast("Failed to duplicate role.", Toasts.Type.FAILURE);
-                        });
-                }}
+                action={async () => { createRole(guild, role, role.icon ? `https://cdn.discordapp.com/role-icons/${role.id}/${role.icon}.webp` : null); }}
             />
         );
     } : (children, contextMenuApiArguments) => {
         const guildid = SelectedGuildStore.getGuildId();
-        if (!guildid || !contextMenuApiArguments?.id) return;
-        const role = GuildRoleStore.getRole(guildid, contextMenuApiArguments.id);
+        const role = (GuildStore as any).getRole(guildid, contextMenuApiArguments.id);
         if (!role) return;
         children.splice(-1, 0,
             <Menu.MenuItem
@@ -52,8 +46,6 @@ export default definePlugin({
     name: "RoleDuplication",
     description: "Be able to duplicate/clone roles",
     tags: ["Servers", "Roles"],
-    dependencies: ["UserSettingsAPI"],
-    managedStyle,
     authors: [
         {
             name: "i am me",
@@ -67,9 +59,7 @@ export default definePlugin({
     },
     start() {
         // DeveloperMode needs to be enabled for the context menu to be shown
-        if (!DeveloperMode.getSetting()) {
-            DeveloperMode.updateSetting(true);
-        }
+        DeveloperMode.updateSetting(true);
     },
 
     stop() {},

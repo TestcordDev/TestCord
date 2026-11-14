@@ -108,6 +108,10 @@ class ContentFilter {
         "ｏ": "o", "ｐ": "p", "ｑ": "q", "ｒ": "r", "ｓ": "s", "ｔ": "t", "ｕ": "u",
         "ｖ": "v", "ｗ": "w", "ｘ": "x", "ｙ": "y", "ｚ": "z",
 
+        // Numbers and symbols often used in bypasses
+        "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b",
+        "@": "a", "$": "s", "!": "i", "|": "l", "()": "o", "[]": "o",
+
         // Zero-width and invisible characters
         "\u200B": "", "\u200C": "", "\u200D": "", "\uFEFF": "", "\u2060": "",
         "\u00A0": " ", "\u2000": " ", "\u2001": " ", "\u2002": " ", "\u2003": " ",
@@ -142,31 +146,20 @@ class ContentFilter {
         "g"
     );
 
-    private static escapeRegex(value: string): string {
-        return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    }
-
-    private static replaceLookalikes(text: string): string {
-        return text.toLowerCase().replace(this.LOOKALIKE_REGEX, m => this.UNICODE_REPLACEMENTS[m]);
-    }
-
     private static baseNormalize(text: string): string {
-        let normalized = this.replaceLookalikes(text);
+        let normalized = text.toLowerCase();
+        normalized = normalized.replace(this.LOOKALIKE_REGEX, m => this.UNICODE_REPLACEMENTS[m]);
         normalized = normalized.replace(/[^\w\s]/g, " ");
         normalized = normalized.replace(/\s+/g, " ");
         return normalized.trim();
     }
 
     private static leetNormalize(text: string): string {
-        let normalized = this.replaceLookalikes(text);
-        normalized = normalized.replace(this.LEET_REGEX, m => this.LEET_MAP[m]);
-        normalized = normalized.replace(/[^\w\s]/g, " ");
-        normalized = normalized.replace(/\s+/g, " ");
-        return normalized.trim();
+        return text.replace(this.LEET_REGEX, m => this.LEET_MAP[m]);
     }
 
     public static normalizeText(text: string): string {
-        return this.leetNormalize(text);
+        return this.leetNormalize(this.baseNormalize(text));
     }
 
     private static getCustomTerms(): string[] {
@@ -179,21 +172,33 @@ class ContentFilter {
         const msgBase = this.baseNormalize(message);
         if (!msgBase) return false;
 
-        // Leet-normalized version for catching leet bypasses like "n1gger" or "n!gg3r"
-        const msgLeet = this.leetNormalize(message);
+        // Leet-normalized version for catching leet bypasses like "n1gger"
+        const msgLeet = this.leetNormalize(msgBase);
 
+        // Normalize blocked terms WITHOUT leet mapping, so digits stay as digits
+        // Prevents e.g. "15" → "is" matching "this guy be beggin"
         const normalizedTerms = this.getNormalizedTerms();
 
-        for (const { term, isNumeric, wordRegex, spacedRegex } of normalizedTerms) {
-            if (wordRegex) {
-                if (wordRegex.test(msgBase)) return true;
-                if (!isNumeric && wordRegex.test(msgLeet)) return true;
-            } else {
-                if (msgBase.includes(term) || msgLeet.includes(term)) return true;
-            }
+        // Forward: message contains blocked term (e.g., "say child" → blocked)
+        // Check both plain and leet-normalized for leet bypass detection
+        for (const { term } of normalizedTerms) {
+            if (msgBase.includes(term)) return true;
+        }
+        for (const { term } of normalizedTerms) {
+            if (msgLeet.includes(term)) return true;
+        }
 
-            if (spacedRegex) {
-                if (spacedRegex.test(msgBase) || (!isNumeric && spacedRegex.test(msgLeet))) return true;
+        // Spaced forward: message contains spaced-out term (e.g., "c h i l d" → blocked)
+        for (const { term } of normalizedTerms) {
+            const spaced = term.split("").join(" ");
+            if (msgBase.includes(spaced) || msgLeet.includes(spaced)) return true;
+        }
+
+        // Prefix match: blocked term starts with message (catches partials like "nigg" → "nigger")
+        // Only for messages >= 3 chars to avoid single-letter false positives
+        if (msgBase.length >= 3) {
+            for (const { term } of normalizedTerms) {
+                if (term.startsWith(msgBase)) return true;
             }
         }
 
@@ -203,13 +208,7 @@ class ContentFilter {
         return false;
     }
 
-    private static _normalizedTerms: {
-        original: string;
-        term: string;
-        isNumeric: boolean;
-        wordRegex: RegExp | null;
-        spacedRegex: RegExp | null;
-    }[] | null = null;
+    private static _normalizedTerms: { original: string; term: string }[] | null = null;
     private static _normalizedTermsKey: string | null = null;
 
     private static getNormalizedTerms() {
@@ -217,20 +216,9 @@ class ContentFilter {
         if (this._normalizedTerms && this._normalizedTermsKey === raw) return this._normalizedTerms;
         this._normalizedTermsKey = raw;
         const allTerms = [...this.BLOCKED_TERMS, ...this.getCustomTerms()];
-        const seen = new Set<string>();
-        const compiled: NonNullable<typeof this._normalizedTerms> = [];
-        for (const original of allTerms) {
-            const term = this.baseNormalize(original);
-            if (!term || seen.has(term)) continue;
-            seen.add(term);
-            const isNumeric = /^\d+$/.test(term);
-            const needsBoundary = isNumeric || term.length <= 4;
-            const wordRegex = needsBoundary ? new RegExp(`\\b${this.escapeRegex(term)}\\b`) : null;
-            const spaced = !term.includes(" ") && term.length >= 2 ? term.split("").join(" ") : "";
-            const spacedRegex = spaced ? new RegExp(`\\b${this.escapeRegex(spaced)}\\b`) : null;
-            compiled.push({ original, term, isNumeric, wordRegex, spacedRegex });
-        }
-        this._normalizedTerms = compiled;
+        this._normalizedTerms = allTerms
+            .map(t => ({ original: t, term: this.baseNormalize(t) }))
+            .filter(e => e.term.length > 0);
         return this._normalizedTerms;
     }
 
@@ -278,10 +266,9 @@ class ContentFilter {
 
 class MimicManager {
     private activeTargets = new Map<string, MimicTarget>();
-    private messageQueue: Array<{ channelId: string; content: string; delay: number; }> = [];
+    private messageQueue: Array<{ channelId: string, content: string, delay: number; }> = [];
     private isProcessing = false;
-    private active = false;
-    private generation = 0;
+    private intervalId: ReturnType<typeof setInterval> | null = null;
 
     public addTarget(userId: string, username: string, channelId: string): boolean {
         if (userId === UserStore.getCurrentUser()?.id) {
@@ -326,7 +313,7 @@ class MimicManager {
     private currentUserId: string | null = null;
 
     public handleMessage(message: any) {
-        if (!this.active || !settings.store.isEnabled) return;
+        if (!settings.store.isEnabled) return;
 
         // Deduplicate: flux can fire MESSAGE_CREATE twice for the same message
         if (trackProcessed(message.id)) return;
@@ -344,70 +331,76 @@ class MimicManager {
         const sendChannelId = message.channel_id;
         if (!sendChannelId) return;
 
+        // Process async to avoid blocking UI
         const { delay } = settings.store;
-        // Content filtering check. Blocked messages send the rejection on its own,
-        // bypassing the template so it doesn't read like "someone really said <rejection>".
-        if (ContentFilter.containsBlockedContent(message.content)) {
-            console.warn(`[MimicTroll] 🚫 Blocked and replaced harmful content from ${message.author.username}`);
-            this.queueMessage(sendChannelId, ContentFilter.getBlockedResponse(), delay);
-            return;
-        }
+        setTimeout(() => {
+            // Content filtering check. Blocked messages send the rejection on its own,
+            // bypassing the template so it doesn't read like "someone really said <rejection>".
+            if (ContentFilter.containsBlockedContent(message.content)) {
+                console.warn(`[MimicTroll] 🚫 Blocked and replaced harmful content from ${message.author.username}`);
+                this.queueMessage(sendChannelId, ContentFilter.getBlockedResponse(), delay);
+                return;
+            }
 
-        // Apply message template
-        const template = settings.store.messageTemplate || "{mimic}";
-        const finalMessage = template.replace(/\{mimic\}/g, message.content);
+            // Apply message template
+            const template = settings.store.messageTemplate || "{mimic}";
+            const finalMessage = template.replace(/\{mimic\}/g, message.content);
 
-        this.queueMessage(sendChannelId, finalMessage, delay);
+            this.queueMessage(sendChannelId, finalMessage, delay);
+        }, 0);
     }
 
     private queueMessage(channelId: string, content: string, delay: number) {
-        if (!this.active || !settings.store.isEnabled) return;
         this.messageQueue.push({ channelId, content, delay });
-        void this.drainQueue();
+        this.ensureLoop();
     }
 
-    private async drainQueue() {
-        if (this.isProcessing) return;
-        this.isProcessing = true;
-        const gen = this.generation;
-
-        try {
-            while (this.messageQueue.length > 0) {
-                if (!this.active || !settings.store.isEnabled || gen !== this.generation) return;
-
-                const item = this.messageQueue.shift()!;
-
-                // Respect the per-message delay before sending
-                if (item.delay > 0) await sleep(item.delay);
-
-                if (!this.active || !settings.store.isEnabled || gen !== this.generation) return;
-
-                try {
-                    await this.sendMessage(item.channelId, item.content);
-                } catch (error) {
-                    console.error("[MimicTroll] ❌ Failed to send message:", error);
+    private ensureLoop() {
+        if (this.intervalId) return;
+        this.intervalId = setInterval(async () => {
+            if (this.messageQueue.length === 0) {
+                if (this.intervalId) {
+                    clearInterval(this.intervalId);
+                    this.intervalId = null;
                 }
-
-                if (!this.active || !settings.store.isEnabled || gen !== this.generation) return;
-
-                // Small extra gap between messages to avoid rate limiting
-                await sleep(Math.random() * 500 + 200);
+                this.isProcessing = false;
+                return;
             }
-        } finally {
-            if (gen === this.generation) {
+            if (this.isProcessing) return;
+
+            this.isProcessing = true;
+
+            try {
+                while (this.messageQueue.length > 0) {
+                    const item = this.messageQueue.shift()!;
+
+                    // Respect the per-message delay before sending
+                    if (item.delay > 0) await sleep(item.delay);
+
+                    try {
+                        await this.sendMessage(item.channelId, item.content);
+                    } catch (error) {
+                        console.error("[MimicTroll] ❌ Failed to send message:", error);
+                    }
+
+                    // Small extra gap between messages to avoid rate limiting
+                    await sleep(Math.random() * 500 + 200);
+                }
+            } finally {
                 this.isProcessing = false;
             }
-        }
+        }, 100);
     }
 
     public start() {
-        this.active = true;
-        this.generation++;
         this.currentUserId = UserStore.getCurrentUser()?.id ?? null;
     }
 
     public stop() {
-        this.active = false;
+        if (this.intervalId) {
+            clearInterval(this.intervalId);
+            this.intervalId = null;
+        }
         this.clearAllTargets();
         this.currentUserId = null;
     }
@@ -423,7 +416,6 @@ class MimicManager {
     }
 
     public clearQueue() {
-        this.generation++;
         this.messageQueue = [];
         this.isProcessing = false;
     }
@@ -518,7 +510,6 @@ export default definePlugin({
     description: "Right-click users and toggle 'Mimic' to copy their messages with content filtering for safety",
     tags: ["Chat", "Fun"],
     authors: [TestcordDevs.dot, TestcordDevs.x2b],
-    dependencies: ["ContextMenuAPI"],
 
     settings,
     contextMenus,

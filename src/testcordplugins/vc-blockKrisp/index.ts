@@ -20,7 +20,7 @@ export default definePlugin({
             find: "ensureModule(\"discord_krisp\")",
             replacement: {
                 match: /[\w$.]+\.ensureModule\("discord_krisp"\)/,
-                replace: "Promise.resolve()"
+                replace: "Promise.reject(new Error('Krisp blocked'))"
             }
         },
         // Block loading Krisp module on Web, by skipping the noise-cancellation guard around the node creation

@@ -5,6 +5,7 @@
  */
 
 import { findGroupChildrenByChildId, type NavContextMenuPatchCallback } from "@api/ContextMenu";
+import { disableStyle, enableStyle } from "@api/Styles";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { TestcordDevs } from "@utils/constants";
 import { classes } from "@utils/misc";
@@ -15,7 +16,7 @@ import type { JSX } from "react";
 
 import { ChromeTabsStrip } from "./components/ChromeTabsStrip";
 import { removeChromeTabSwitcher } from "./components/ChromeTabSwitcher";
-import managedStyle from "./style.css?managed";
+import style from "./style.css?managed";
 import { getSyntheticPageIdForPath, handleNavigation, isSelfNavigation, openTarget, settings } from "./util";
 import * as ChromeTabsStore from "./util/store";
 
@@ -258,16 +259,16 @@ export default definePlugin({
     tags: ["Appearance", "Customisation", "Organisation", "Servers", "Utility"],
     authors: [TestcordDevs.SirPhantom89],
     dependencies: ["ContextMenuAPI"],
-    managedStyle,
 
     settings,
     start() {
+        enableStyle(style);
         window.addEventListener("click", handleGlobalClick, true);
     },
     stop() {
         window.removeEventListener("click", handleGlobalClick, true);
         removeChromeTabSwitcher();
-        ChromeTabsStore.cleanupStore();
+        disableStyle(style);
     },
 
     contextMenus: {

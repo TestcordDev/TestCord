@@ -23,10 +23,9 @@ import { Input } from "./Input";
 import { settings, toggleBetterSpotifyControls, toggleHoverControls } from "./settings";
 import { clearLyricsCache, migrateOldLyrics } from "./spotify/lyrics/api";
 import { SpotifyLyrics } from "./spotify/lyrics/components/lyrics";
-import { refreshSpotifyLyrics, stopSpotifyLrcStore } from "./spotify/lyrics/providers/store";
+import { refreshSpotifyLyrics } from "./spotify/lyrics/providers/store";
 import { Provider } from "./spotify/lyrics/providers/types";
 import { SpotifyPlayer } from "./spotify/PlayerComponent";
-import { stopSpotifyStore } from "./spotify/SpotifyStore";
 import { StrawberryLyrics } from "./strawberry/lyrics/components/lyrics";
 import { stopStrawberryLrcStore } from "./strawberry/lyrics/providers/store";
 import { StrawberryPlayer } from "./strawberry/StrawberryPlayer";
@@ -149,8 +148,6 @@ export function stopMusicControls() {
     window.removeEventListener("keyup", handleKeyUp);
     window.removeEventListener("blur", handleWindowBlur);
     resetCtrlState();
-    stopSpotifyLrcStore();
-    stopSpotifyStore();
     stopTidalLrcStore();
     stopTidalStore();
     stopStrawberryLrcStore();
@@ -192,8 +189,7 @@ export function MusicControlsComponent({ isPreview }: { isPreview: boolean; }) {
         showSpotifyControls,
         showStrawberryControls,
         showStrawberryLyrics,
-        lyricsPosition,
-        fiveMinuteHide,
+        lyricsPosition
     } = settings.use([
         "showTidalControls",
         "showTidalLyrics",
@@ -202,7 +198,6 @@ export function MusicControlsComponent({ isPreview }: { isPreview: boolean; }) {
         "showStrawberryControls",
         "showStrawberryLyrics",
         "lyricsPosition",
-        "fiveMinuteHide",
     ]);
 
     return (
@@ -223,7 +218,7 @@ export function MusicControlsComponent({ isPreview }: { isPreview: boolean; }) {
                 {showStrawberryLyrics && lyricsPosition === "below" && <StrawberryLyrics />}
 
                 {showSpotifyLyrics && lyricsPosition === "above" && <SpotifyLyrics />}
-                {showSpotifyControls && <SpotifyPlayer fiveMinuteHide={fiveMinuteHide} isPreview={isPreview} />}
+                {showSpotifyControls && <SpotifyPlayer fiveMinuteHide={settings.store.fiveMinuteHide} isPreview={isPreview} />}
                 {showSpotifyLyrics && lyricsPosition === "below" && <SpotifyLyrics />}
             </ErrorBoundary>
         </div>
@@ -431,6 +426,16 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
                                     />
                                 </div>
                             )}
+                            <div style={{ padding: "10px 0" }}>
+                                <Paragraph style={{ fontSize: "12px", color: "var(--text-muted)", marginBottom: "4px" }}>
+                                    Custom Strawberry Binary Path (optional):
+                                </Paragraph>
+                                <Input
+                                    placeholder="e.g. C:\Program Files\Strawberry Music Player\strawberry.exe"
+                                    initialValue={s.strawberryBinaryPath ?? ""}
+                                    onChange={v => { settings.store.strawberryBinaryPath = v; forceUpdate(); }}
+                                />
+                            </div>
                         </Card>
                         <Card variant="primary">
                             <Paragraph style={{ fontSize: "12px", lineHeight: "1.5em", color: "var(--text-muted)" }}>
@@ -547,8 +552,8 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
                                 <Button
                                     variant="secondary"
                                     size="small"
-                                    onClick={async () => {
-                                        await clearLyricsCache();
+                                    onClick={() => {
+                                        clearLyricsCache();
                                         refreshSpotifyLyrics();
                                         showToast("Lyrics cache purged", Toasts.Type.SUCCESS);
                                         forceUpdate();
@@ -584,9 +589,8 @@ export const musicControlsModule: Omit<UserAreaModule, "order" | "enabled"> = {
 };
 
 export { settings };
-export { stopSpotifyLrcStore } from "./spotify/lyrics/providers/store";
 export type { Track as SpotifyTrack } from "./spotify/SpotifyStore";
-export { SpotifyStore, stopSpotifyStore } from "./spotify/SpotifyStore";
+export { SpotifyStore } from "./spotify/SpotifyStore";
 export type { StrawberryTrack } from "./strawberry/StrawberryStore";
 export { StrawberryStore } from "./strawberry/StrawberryStore";
 export type { Track as TidalTrack } from "./tidal/TidalStore";

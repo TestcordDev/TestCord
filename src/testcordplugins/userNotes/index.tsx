@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import ErrorBoundary from "@components/ErrorBoundary";
 import SettingsPlugin from "@plugins/_core/settings";
@@ -22,9 +24,8 @@ import { OpenNotesDataButton } from "./components/NotesDataButton";
 import { openNotesDataModal } from "./components/NotesDataModal";
 import { NoteSearchTab } from "./components/NoteSearchTab";
 import { openUserNotesModal } from "./components/UserNotesModal";
-import { cacheUsers, cacheUsersNotes, getRunning, getUserNotes, saveUserNotes, stopCacheProcess } from "./data";
+import { cacheUsers, getUserNotes, saveUserNotes } from "./data";
 import settings from "./settings";
-import managedStyle from "./styles.css?managed";
 
 const ENTRY_KEY = "testcord_note_search";
 
@@ -110,7 +111,6 @@ export default definePlugin({
     tags: ["Utility", "Organisation"],
     authors: [TestcordDevs.x2b],
     settings,
-    managedStyle,
     patches: [
         {
             find: "toolbar:function",
@@ -176,17 +176,12 @@ export default definePlugin({
             customSections.push(this.sectionFunc);
         }
 
-        void cacheUsersNotes().then(() => {
-            if (settings.store.startupCache) {
-                void cacheUsers();
-            }
-        });
+        if (settings.store.startupCache) {
+            cacheUsers();
+        }
     },
 
     stop() {
-        if (getRunning()) {
-            stopCacheProcess();
-        }
         removeFromArray(SettingsPlugin.customEntries, entry => entry.key === ENTRY_KEY);
         if (this.sectionFunc) {
             removeFromArray(SettingsPlugin.customSections, fn => fn === this.sectionFunc);

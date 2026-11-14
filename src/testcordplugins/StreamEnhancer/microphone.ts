@@ -27,11 +27,6 @@ type MicrophoneManagerLike = {
 };
 let restoreMicrophoneInterceptor: (() => void) | null = null;
 let microphoneInterceptorVersion = 0;
-let microphoneRuntimeActive = false;
-
-export const setMicrophoneRuntimeActive = (active: boolean) => {
-    microphoneRuntimeActive = active;
-};
 
 const microphoneManagerFilter = filters.byCode("navigator.mediaDevices.getUserMedia", "getTracks().forEach");
 
@@ -176,7 +171,6 @@ const createMicEffectProcessor = (context: AudioContext) => {
 };
 
 export const wrapMicrophoneStream = async (stream: MediaStream, constraints: MediaStreamConstraints) => {
-    if (!microphoneRuntimeActive) return stream;
     if (managedMicrophoneStreams.has(stream)) return stream;
     if (!shouldUseMicrophoneTweaks(constraints) || stream.getAudioTracks().length === 0) return stream;
 
@@ -272,32 +266,12 @@ export const wrapMicrophoneStream = async (stream: MediaStream, constraints: Med
 
     sync();
 
-    let cleaned = false;
     const cleanup = () => {
-        if (cleaned) return;
-        cleaned = true;
         activeManagedMicrophoneStreams.delete(managedStream);
         managedMicrophoneStreams.delete(destination.stream);
-        processor.onaudioprocess = null;
-        try {
-            source.disconnect();
-            splitter.disconnect();
-            merger.disconnect();
-            cleanGain.disconnect();
-            highPass.disconnect();
-            lowPass.disconnect();
-            drive.disconnect();
-            shaper.disconnect();
-            processor.disconnect();
-            bassShelf.disconnect();
-            limiter.disconnect();
-            wetGain.disconnect();
-        } catch { }
         stopStream(destination.stream);
         stopStream(stream);
-        if (context.state !== "closed") {
-            void context.close().catch(() => { });
-        }
+        void context.close();
     };
     const managedStream = { cleanup, sync };
     activeManagedMicrophoneStreams.add(managedStream);
@@ -336,7 +310,7 @@ export const syncLiveMicrophoneEffects = () => {
 };
 
 export const installMicrophoneInterceptor = () => {
-    if (!microphoneRuntimeActive || restoreMicrophoneInterceptor) return;
+    if (restoreMicrophoneInterceptor) return;
 
     const restoreCallbacks: Array<() => void> = [];
     const installVersion = ++microphoneInterceptorVersion;
@@ -353,14 +327,8 @@ export const installMicrophoneInterceptor = () => {
         });
     }
 
-    restoreMicrophoneInterceptor = () => {
-        microphoneInterceptorVersion++;
-        for (const restore of restoreCallbacks) restore();
-        restoreMicrophoneInterceptor = null;
-    };
-
     waitFor(microphoneManagerFilter, manager => {
-        if (!microphoneRuntimeActive || microphoneInterceptorVersion !== installVersion || !restoreMicrophoneInterceptor) return;
+        if (microphoneInterceptorVersion !== installVersion || !restoreMicrophoneInterceptor) return;
 
         const { prototype } = manager as MicrophoneManagerLike;
         const originalAcquire = prototype?.acquire;
@@ -382,14 +350,16 @@ export const installMicrophoneInterceptor = () => {
             prototype.release = originalRelease;
         });
     }, { isIndirect: true });
+
+    if (!restoreCallbacks.length) return;
+
+    restoreMicrophoneInterceptor = () => {
+        microphoneInterceptorVersion++;
+        for (const restore of restoreCallbacks) restore();
+        restoreMicrophoneInterceptor = null;
+    };
 };
 
 export const uninstallMicrophoneInterceptor = () => {
-    microphoneRuntimeActive = false;
-    microphoneInterceptorVersion++;
     restoreMicrophoneInterceptor?.();
-    for (const managedStream of [...activeManagedMicrophoneStreams]) {
-        managedStream.cleanup();
-    }
-    activeManagedMicrophoneStreams.clear();
 };

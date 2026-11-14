@@ -17,8 +17,7 @@
 */
 
 import { readdirSync, writeFileSync } from "fs";
-
-import { getEntryPoint, isPluginFile, parseDevs, parseEquicordDevs, parseFile, parseTestcordDevs, PluginData } from "./utils";
+import { getEntryPoint, isPluginFile, parseDevs, parseEquicordDevs, parseTestcordDevs, parseFile, PluginData } from "./utils";
 
 (async () => {
     parseDevs();
@@ -50,19 +49,16 @@ import { getEntryPoint, isPluginFile, parseDevs, parseEquicordDevs, parseFile, p
     await Promise.all(
         dirs.flatMap(dir =>
             readdirSync(dir, { withFileTypes: true })
-                .sort((a, b) => a.name.localeCompare(b.name))
                 .filter(isPluginFile)
                 .map(async dirent => {
                     const entryPoint = await getEntryPoint(dir, dirent);
                     if (!entryPoint) return;
 
                     const [data] = await parseFile(entryPoint);
-                    plugins.push(data);
+                    plugins.sort().push(data);
                 })
         )
     );
-
-    plugins.sort((a, b) => a.name.localeCompare(b.name) || a.filePath.localeCompare(b.filePath));
 
     const data = JSON.stringify(plugins);
 

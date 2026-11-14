@@ -4,14 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { definePluginSettings } from "@api/Settings";
 import { Link } from "@components/Link";
 import { TestcordDevs } from "@utils/constants";
 import { identity } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { FluxDispatcher, MediaEngineStore, Select, Slider, Text, useState, useStateFromStores } from "@webpack/common";
-
-import managedStyle from "./style.css?managed";
 
 const settings = definePluginSettings({
     uncollapseSettingsByDefault: {
@@ -139,31 +139,7 @@ function DeviceSelect({
 }
 
 function Controls() {
-    const {
-        uncollapseSettingsByDefault,
-        outputVolume,
-        inputVolume,
-        outputDevice: showOutputDevice,
-        inputDevice: showInputDevice,
-        camera,
-        showOutputVolumeHeader,
-        showInputVolumeHeader,
-        showOutputDeviceHeader,
-        showInputDeviceHeader,
-        showVideoDeviceHeader,
-    } = settings.use([
-        "uncollapseSettingsByDefault",
-        "outputVolume",
-        "inputVolume",
-        "outputDevice",
-        "inputDevice",
-        "camera",
-        "showOutputVolumeHeader",
-        "showInputVolumeHeader",
-        "showOutputDeviceHeader",
-        "showInputDeviceHeader",
-        "showVideoDeviceHeader",
-    ]);
+    const { uncollapseSettingsByDefault } = settings.plain;
     const [expanded, setExpanded] = useState(uncollapseSettingsByDefault);
 
     const outputDevice = useStateFromStores([MediaEngineStore], () => MediaEngineStore.getOutputDeviceId());
@@ -178,54 +154,54 @@ function Controls() {
 
             {expanded && (
                 <div className="vc-panelsettings-body">
-                    {outputVolume && (
+                    {settings.plain.outputVolume && (
                         <VolumeSlider
                             title="Output volume"
-                            get={() => MediaEngineStore.getOutputVolume()}
+                            get={MediaEngineStore.getOutputVolume}
                             action="AUDIO_SET_OUTPUT_VOLUME"
                             max={200}
-                            showHeader={showOutputVolumeHeader}
+                            showHeader={settings.plain.showOutputVolumeHeader}
                             fallback="🔊"
                         />
                     )}
-                    {inputVolume && (
+                    {settings.plain.inputVolume && (
                         <VolumeSlider
                             title="Input volume"
-                            get={() => MediaEngineStore.getInputVolume()}
+                            get={MediaEngineStore.getInputVolume}
                             action="AUDIO_SET_INPUT_VOLUME"
                             max={100}
-                            showHeader={showInputVolumeHeader}
+                            showHeader={settings.plain.showInputVolumeHeader}
                             fallback="🎤"
                         />
                     )}
-                    {showOutputDevice && (
+                    {settings.plain.outputDevice && (
                         <DeviceSelect
                             title="Output device"
                             icon="🔊"
                             devices={MediaEngineStore.getOutputDevices()}
                             selected={outputDevice}
                             action="AUDIO_SET_OUTPUT_DEVICE"
-                            showHeader={showOutputDeviceHeader}
+                            showHeader={settings.plain.showOutputDeviceHeader}
                         />
                     )}
-                    {showInputDevice && (
+                    {settings.plain.inputDevice && (
                         <DeviceSelect
                             title="Input device"
                             icon="🎤"
                             devices={MediaEngineStore.getInputDevices()}
                             selected={inputDevice}
                             action="AUDIO_SET_INPUT_DEVICE"
-                            showHeader={showInputDeviceHeader}
+                            showHeader={settings.plain.showInputDeviceHeader}
                         />
                     )}
-                    {camera && (
+                    {settings.plain.camera && (
                         <DeviceSelect
                             title="Camera"
                             icon="📷"
                             devices={MediaEngineStore.getVideoDevices()}
                             selected={videoDevice}
                             action="MEDIA_ENGINE_SET_VIDEO_DEVICE"
-                            showHeader={showVideoDeviceHeader}
+                            showHeader={settings.plain.showVideoDeviceHeader}
                         />
                     )}
                 </div>
@@ -241,7 +217,6 @@ export default definePlugin({
     tags: ["Voice", "Customisation"],
     authors: [TestcordDevs.x2b],
     settings,
-    managedStyle,
 
     renderVoiceSettings() {
         return <Controls />;

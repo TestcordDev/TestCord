@@ -52,24 +52,34 @@ function updateTheme(isDark?: boolean) {
         expectedTheme = themeScheduler.getExpectedTheme(settings.store.lightThemeStartTime, settings.store.darkThemeStartTime);
     }
 
-    const fallbackTheme = expectedTheme === ToggledTheme.Dark ? "dark" : "light";
-    let discordTheme: string | CustomTheme = (expectedTheme === ToggledTheme.Dark ? settings.store.darkTheme : settings.store.lightTheme) || fallbackTheme;
+    let discordTheme: string | CustomTheme = expectedTheme === ToggledTheme.Dark ? settings.store.darkTheme : settings.store.lightTheme;
 
     // Set the theme property if this is the custom Nitro theme
     if (discordTheme === "customnitro") {
         // Get custom theme information from the store
-        const customThemeStore = findStore("SavedCustomThemeStore") as CtStore | undefined;
-        const savedCustomTheme = customThemeStore?.getSavedCustomTheme?.();
-        discordTheme = savedCustomTheme
-            ? { theme: fallbackTheme, customUserThemeSettings: savedCustomTheme }
-            : fallbackTheme;
+        const customThemeStore: CtStore = findStore("SavedCustomThemeStore") as CtStore;
+        const themeInfo: CustomTheme = { theme: "dark", customUserThemeSettings: customThemeStore.getSavedCustomTheme() };
+
+        // Set if the custom theme should be light or dark and return it
+        if (expectedTheme === ToggledTheme.Dark) {
+            themeInfo.theme = "dark";
+            discordTheme = themeInfo;
+        }
+        else {
+            themeInfo.theme = "light";
+            discordTheme = themeInfo;
+        }
+
     }
 
     // Get custom theme URLs
     const customCssURLs = expectedTheme === ToggledTheme.Dark ? settings.store.darkThemeURLs : settings.store.lightThemeURLs;
 
     themeToggler.changeDiscordTheme(discordTheme);
-    themeToggler.changeCustomCssUrls(customCssURLs ?? "");
+
+    if (customCssURLs) {
+        themeToggler.changeCustomCssUrls(customCssURLs);
+    }
 
     currentTheme = expectedTheme;
 }
@@ -79,7 +89,6 @@ function updateTheme(isDark?: boolean) {
  * If the current theme is not expected, ie not what the settings are, update it
  */
 function periodicThemeUpdateCheck() {
-    if (settings.store.ChangeBasedOnSystemAppearance) return;
     const expectedTheme = themeScheduler.getExpectedTheme(settings.store.lightThemeStartTime, settings.store.darkThemeStartTime);
     if (expectedTheme !== currentTheme) {
         updateTheme();
@@ -91,7 +100,6 @@ function periodicThemeUpdateCheck() {
  * @param event The MediaQueryListEvent that detects if the system is in dark mode or not
  */
 function handleSystemThemeChange(event: MediaQueryListEvent) {
-    if (!settings.store.ChangeBasedOnSystemAppearance) return;
     updateTheme(event.matches);
 }
 
@@ -115,11 +123,6 @@ export default definePlugin({
     settings,
     startAt: StartAt.WebpackReady,
     start() {
-        try {
-            pluginSettings.initializeListsInThemeSettings();
-        } catch (error) {
-            console.error("AutoThemeSwitcher: failed to load theme lists", error);
-        }
         // Start system listeners and periodic checks along with changing the theme
         mediaQueryList = window.matchMedia("(prefers-color-scheme: dark)");
         mediaQueryList.addEventListener("change", handleSystemThemeChange);

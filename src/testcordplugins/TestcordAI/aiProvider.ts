@@ -6,7 +6,7 @@
 
 import { Settings } from "@api/Settings";
 
-import { getGroqKey, groqChat, groqFetch } from "./groqManager";
+import { groqChat, groqFetch } from "./groqManager";
 
 // ── Provider registry ────────────────────────────────────────────────────────
 // Groq is the kept provider. Kilo Code and Cline are added via live model discovery.
@@ -172,12 +172,11 @@ export function resolveProviderOptions(opts: TestcordChatOptions): {
     const testcord = Settings.plugins.TestcordAI as TestcordAISettings | undefined;
     const useTestcord = !opts.provider || opts.provider === "testcord";
     const provider = useTestcord ? testcord?.provider ?? "groq" : opts.provider ?? "groq";
-    const groqModel = (useTestcord ? testcord?.groqModel : opts.groqModel?.trim() || testcord?.groqModel) || "llama-3.3-70b-versatile";
     return {
         provider,
         model: opts.forceModel ?? testcord?.model ?? "",
-        groqModel,
-        groqApiKey: (testcord?.groqApiKey ?? "").trim(),
+        groqModel: useTestcord ? testcord?.groqModel ?? "llama-3.3-70b-versatile" : opts.groqModel ?? "llama-3.3-70b-versatile",
+        groqApiKey: useTestcord ? (testcord?.groqApiKey ?? "") : "",
         temperature: opts.temperature ?? (useTestcord ? testcord?.temperature : undefined),
     };
 }
@@ -189,11 +188,10 @@ export async function testcordChat(opts: TestcordChatOptions): Promise<string> {
     const temperature = resolved.temperature ?? 0.7;
 
     if (resolved.provider === "groq") {
-        const apiKey = resolved.groqApiKey || await getGroqKey();
         return groqChat({
             messages: opts.messages,
-            apiKey,
-            model: opts.forceModel || resolved.groqModel,
+            apiKey: resolved.groqApiKey,
+            model: opts.forceModel ?? resolved.groqModel,
             temperature,
             maxTokens: opts.maxTokens,
         });

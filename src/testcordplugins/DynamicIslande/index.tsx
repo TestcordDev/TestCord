@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -21,7 +23,6 @@ import { ApplicationStreamingStore, ChannelStore, Clickable, FluxDispatcher, Gui
 import type { MouseEvent, PointerEvent, ReactNode, SVGProps } from "react";
 
 import { follow, unfollow, useFollowId } from "../vc-followUser";
-import managedStyle from "./style.css?managed";
 
 const IslandVoiceActions = findByPropsLazy("toggleSelfMute");
 const IslandChannelActions = findByPropsLazy("selectVoiceChannel");
@@ -240,10 +241,10 @@ function SpotifySection() {
     return (
         <section className={cl("section")} aria-label={t("عناصر تحكّم Spotify", "Spotify controls")}>
             <div className={cl("section-info")}>
-                {track.album?.image?.url && <img className={cl("cover")} src={track.album.image.url} alt="" draggable={false} />}
+                <img className={cl("cover")} src={track.album.image.url} alt="" draggable={false} />
                 <div className={cl("copy")}>
                     <strong>{track.name}</strong>
-                    <span>{(track.artists ?? []).map(artist => artist.name).join(", ")}</span>
+                    <span>{track.artists.map(artist => artist.name).join(", ")}</span>
                 </div>
             </div>
             <div className={cl("controls")}>
@@ -262,23 +263,18 @@ function SpotifySection() {
 }
 
 function ParticipantRow({ p, channel, currentUser }: { p: { user: any; member: any; }; channel: any; currentUser: any; }) {
-    const userId = p.user?.id;
-    const relType = useStateFromStores([RelationshipStore], () => (userId ? RelationshipStore.getRelationshipType(userId) : 0), [userId]);
+    const relType = useStateFromStores([RelationshipStore], () => RelationshipStore.getRelationshipType(p.user.id), [p.user.id]);
     const isFriend = relType === 1;
     const isOutgoing = relType === 4;
     const isIncoming = relType === 3;
     const followedId = useFollowId();
-    const isFollowingUser = Boolean(userId && followedId === userId);
-    const isSelf = Boolean(currentUser?.id && userId === currentUser.id);
+    const isFollowingUser = followedId === p.user.id;
+    const isSelf = currentUser && p.user.id === currentUser.id;
     const { showParticipantButtons } = settings.use(["showParticipantButtons"]);
 
-    const isMuted = useStateFromStores(
-        [MediaEngineStore],
-        () => (isSelf ? MediaEngineStore.isSelfMute() : Boolean(userId && MediaEngineStore.isLocalMute(userId))),
-        [isSelf, userId]
-    );
-
-    if (!userId) return null;
+    const isMuted = isSelf
+        ? useStateFromStores([MediaEngineStore], () => MediaEngineStore.isSelfMute())
+        : useStateFromStores([MediaEngineStore], () => MediaEngineStore.isLocalMute(p.user.id), [p.user.id]);
 
     const avatarUrl = typeof p.user.getAvatarURL === "function"
         ? p.user.getAvatarURL(channel?.guild_id, 32)
@@ -286,7 +282,7 @@ function ParticipantRow({ p, channel, currentUser }: { p: { user: any; member: a
 
     return (
         <div
-            className={cl("participant-row")}
+            className="vc-testcord-dynamic-island-participant-row"
             onContextMenu={e => {
                 e.preventDefault();
                 const copy = (window as any).DiscordNative?.clipboard?.copy;
@@ -385,7 +381,7 @@ function ParticipantRow({ p, channel, currentUser }: { p: { user: any; member: a
 
 function VoiceSection({ channelId }: { channelId: string; }) {
     const channel = useStateFromStores([ChannelStore], () => ChannelStore.getChannel(channelId), [channelId]);
-    const voiceStates = useStateFromStores([VoiceStateStore], () => VoiceStateStore.getVoiceStatesForChannel(channelId), [channelId]) ?? {};
+    const voiceStates = useStateFromStores([VoiceStateStore], () => VoiceStateStore.getVoiceStatesForChannel(channelId), [channelId]);
     const participantCount = Object.keys(voiceStates).length;
     const isMuted = useStateFromStores([MediaEngineStore], () => MediaEngineStore.isSelfMute());
     const isDeafened = useStateFromStores([MediaEngineStore], () => MediaEngineStore.isSelfDeaf());
@@ -394,7 +390,7 @@ function VoiceSection({ channelId }: { channelId: string; }) {
     const { showCallControls, showCallParticipants } = settings.use(["showCallControls", "showCallParticipants"]);
 
     const participants = (showCallParticipants && expanded) ? Object.keys(voiceStates).map(uid => {
-        if (currentUser?.id && uid === currentUser.id) return null;
+        if (currentUser && uid === currentUser.id) return null;
         const user = UserStore.getUser(uid);
         const member = channel?.guild_id ? GuildMemberStore.getMember(channel.guild_id, uid) : null;
         return user ? { user, member } : null;
@@ -432,7 +428,7 @@ function VoiceSection({ channelId }: { channelId: string; }) {
 
             {showCallParticipants && expanded && participants.length > 0 && (
                 <div
-                    className={cl("voice-participants-list")}
+                    className="vc-testcord-dynamic-island-voice-participants-list"
                     style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "4px 8px 8px 8px", maxHeight: "220px", overflowY: "auto", borderTop: "1px solid rgba(255, 255, 255, 0.05)" }}
                 >
                     {participants.map(p => (
@@ -446,14 +442,14 @@ function VoiceSection({ channelId }: { channelId: string; }) {
 
 function ScreenShareSection({ startedAt, stream }: { startedAt: number; stream: Stream; }) {
     const channel = useStateFromStores([ChannelStore], () => ChannelStore.getChannel(stream.channelId), [stream.channelId]);
-    const viewerCount = useStateFromStores([ApplicationStreamingStore], () => ApplicationStreamingStore.getViewerIds(stream)?.length ?? 0, [stream]);
+    const viewerCount = useStateFromStores([ApplicationStreamingStore], () => ApplicationStreamingStore.getViewerIds(stream).length, [stream]);
 
     return (
         <section className={cl("section", "screen-section")} aria-label={t("عناصر تحكّم مشاركة الشاشة", "Screen sharing controls")}>
             <div className={cl("section-info")}>
                 <div className={cl("stream-indicator")}><ScreenShareIcon /></div>
                 <div className={cl("copy")}>
-                    <strong>{channel?.name || t("مشاركة الشاشة", "Screen sharing")}</strong>
+                    <strong>{channel.name || t("مشاركة الشاشة", "Screen sharing")}</strong>
                     <span><ScreenShareTimer startedAt={startedAt} /> · {viewerCount} {viewerCount === 1 ? t("مشاهد", "viewer") : t("مشاهدون", "viewers")}</span>
                 </div>
             </div>
@@ -480,12 +476,7 @@ function DynamicIsland() {
     const spotifyTrackId = spotifyTrack?.id;
     const activeStream = useStateFromStores([ApplicationStreamingStore], () => ApplicationStreamingStore.getCurrentUserActiveStream());
     const currentUser = UserStore.getCurrentUser();
-    const currentUserId = currentUser?.id;
-    const voiceState = useStateFromStores(
-        [VoiceStateStore],
-        () => (currentUserId ? VoiceStateStore.getVoiceStateForUser(currentUserId) : null),
-        [currentUserId]
-    );
+    const voiceState = useStateFromStores([VoiceStateStore], () => VoiceStateStore.getVoiceStateForUser(currentUser.id));
 
     const track = showSpotifyIsland && !spotifyIdle ? spotifyTrack : null;
     const channelId = showVoiceIsland ? voiceState?.channelId : undefined;
@@ -631,7 +622,7 @@ function DynamicIsland() {
                     ? <img key={notification.id} className={cl("notification-avatar")} src={notification.avatarUrl} alt="" draggable={false} />
                     : primaryStream
                         ? <ScreenShareIcon className={cl("summary-icon", "stream-icon")} />
-                        : primaryTrack?.album?.image?.url
+                        : primaryTrack
                             ? <img key={primaryTrack.album.image.url} className={cl("summary-cover")} src={primaryTrack.album.image.url} alt="" draggable={false} />
                             : <IslandIcon className={cl("summary-icon")} />}
                 <div key={notification?.id ?? primary ?? "idle"} className={cl("summary-copy")}>
@@ -639,7 +630,7 @@ function DynamicIsland() {
                     <span>{notification?.body ?? (primaryStream
                         ? <>{t("مباشر منذ", "Live for")} <ScreenShareTimer startedAt={streamStartedAt} /></>
                         : primaryTrack
-                            ? (primaryTrack.artists ?? []).map(artist => artist.name).join(", ")
+                            ? primaryTrack.artists.map(artist => artist.name).join(", ")
                             : primaryChannelId ? t("عناصر تحكّم المكالمة متاحة", "Call controls available") : t("جاهزة لأنشطتك", "Ready for your activities"))}</span>
                 </div>
                 {!notification && primaryTrack && (
@@ -701,8 +692,6 @@ export function DynamicIslandPortal() {
 
 export const SafeDynamicIsland = ErrorBoundary.wrap(DynamicIslandPortal, { noop: true });
 
-let previousShowSpotifyControls: boolean | undefined;
-
 export default definePlugin({
     id: "DynamicIslande",
     name: "DynamicIslande",
@@ -710,22 +699,14 @@ export default definePlugin({
     authors: [{ name: "irritably", id: 928787166916640838n }],
     tags: ["Media", "Voice"],
     dependencies: ["HeaderBarAPI", "PanelLayout"],
-    managedStyle,
     settings,
 
     start() {
-        previousShowSpotifyControls = musicControlsSettings.store.showSpotifyControls;
         musicControlsSettings.store.showSpotifyControls = settings.store.showSpotifyPanel;
     },
 
     stop() {
         setIslandNotification(null);
-        if (previousShowSpotifyControls !== undefined) {
-            if (musicControlsSettings.store.showSpotifyControls === settings.store.showSpotifyPanel) {
-                musicControlsSettings.store.showSpotifyControls = previousShowSpotifyControls;
-            }
-            previousShowSpotifyControls = undefined;
-        }
     },
 
     headerBarButton: {

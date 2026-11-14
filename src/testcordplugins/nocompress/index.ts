@@ -4,15 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { migratePluginSettings } from "@api/Settings";
 import definePlugin from "@utils/types";
-
-migratePluginSettings("DisableCompression", "Disable Compression");
 
 export default definePlugin({
     id: "DisableCompression",
     name: "DisableCompression",
-    aliases: ["Disable Compression"],
     description: "Disables the compression of attachments.",
     tags: ["Media", "Utility"],
     authors: [{ id: 566409342161780747n, name: "zv_yz" }],

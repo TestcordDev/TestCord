@@ -169,7 +169,7 @@ function searchPlugins(query: string, limit = 25) {
             else if (names.some(name => name.startsWith(lowerQuery))) score = 500;
             else if (names.some(name => name.includes(lowerQuery))) score = 250;
             else if (plugin.searchTerms?.some(term => term.toLowerCase().includes(lowerQuery))) score = 75;
-            else if ((plugin.description ?? "").toLowerCase().includes(lowerQuery)) score = 50;
+            else if (plugin.description.toLowerCase().includes(lowerQuery)) score = 50;
         }
 
         return { plugin, score };
@@ -263,7 +263,7 @@ async function showPluginDetail(ctx: RemoteContext, plugin: Plugin) {
     const settingsCount = plugin.settings ? Object.keys(plugin.settings.def).length : 0;
     const lines = [
         `**${plugin.name}** (${enabled ? "enabled" : "disabled"})`,
-        plugin.description ?? "",
+        plugin.description,
         `Authors: ${authors}`,
         `Tags: ${plugin.tags?.join(", ") || "none"}`,
         `Settings: ${settingsCount}`
@@ -943,13 +943,12 @@ async function channelsCommand(ctx: RemoteContext, parsed: ParsedCommand) {
 }
 
 function dmName(channel: Channel) {
-    const recipients = channel.recipients ?? [];
     if (channel.isGroupDM()) {
-        const names = recipients.map(id => UserStore.getUser(id)?.username).filter(Boolean);
+        const names = channel.recipients.map(id => UserStore.getUser(id)?.username).filter(Boolean);
         return channel.name || names.join(", ") || "Group DM";
     }
 
-    const user = recipients[0] ? UserStore.getUser(recipients[0]) : undefined;
+    const user = channel.recipients[0] ? UserStore.getUser(channel.recipients[0]) : undefined;
     return user?.globalName ?? user?.username ?? "DM";
 }
 

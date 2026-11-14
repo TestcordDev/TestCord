@@ -45,19 +45,8 @@ const SilentEditIcon = () => (
 
 const pendingSilentEdits = new Map<string, { channelId: string; message: any; }>();
 let originalEditMessage: any = null;
-let wrappedEditMessage: any = null;
-
-function messageHasNonTextMedia(message: any): boolean {
-    const attachmentCount = message?.attachments?.length ?? 0;
-    const stickerCount = message?.stickerItems?.length ?? message?.sticker_items?.length ?? message?.stickers?.length ?? 0;
-    return attachmentCount > 0 || stickerCount > 0 || Boolean(message?.poll);
-}
 
 async function handleSilentEditSubmit(channelId: string, messageId: string, content: string, originalMessage: any) {
-    if (messageHasNonTextMedia(originalMessage)) {
-        throw new Error("Messages with attachments, stickers, or polls cannot be silently reposted without losing media.");
-    }
-
     const { deleteOriginalMessage = true, deleteDelay = 200, suppressNotifications = true } = settings.store;
 
     const body: any = {
@@ -77,51 +66,36 @@ async function handleSilentEditSubmit(channelId: string, messageId: string, cont
         };
     }
 
-    // 1. Post the new edited message content to Discord server FIRST before ending edit or deleting original
+    // 1. Post the new edited message content to Discord server
     await RestAPI.post({
         url: Constants.Endpoints.MESSAGES(channelId),
         body
     });
 
-    // 2. Now that POST succeeded, clear pending state and close Discord's inline editor
-    pendingSilentEdits.delete(messageId);
-    FluxDispatcher.dispatch({ type: "MESSAGE_END_EDIT", channelId });
-
     if (deleteOriginalMessage) {
-        await sleep(Math.max(0, deleteDelay));
+        await sleep(deleteDelay);
 
-        // 3. Delete the original message from Discord's server
-        const deleted = await RestAPI.del({
+        // 2. Delete the original message from Discord's server
+        await RestAPI.del({
             url: Constants.Endpoints.MESSAGE(channelId, messageId)
-        }).then(() => true).catch(err => {
-            console.error("[SilentEdit] Failed to delete original message:", err);
-            showToast("Silent Edit sent new message, but failed to delete original.", Toasts.Type.FAILURE);
-            return false;
+        }).catch(() => {});
+
+        // 3. Purge the original message from local MessageLogger & MessageLoggerEnhanced so it doesn't show in red
+        FluxDispatcher.dispatch({
+            type: "MESSAGE_DELETE",
+            channelId,
+            id: messageId,
+            mlDeleted: true
         });
 
-        if (deleted) {
-            // 4. Purge the original message from local MessageLogger & MessageLoggerEnhanced so it doesn't show in red
-            FluxDispatcher.dispatch({
-                type: "MESSAGE_DELETE",
-                channelId,
-                id: messageId,
-                mlDeleted: true
-            });
-
-            const mleDb = await import("../../equicordplugins/messageLoggerEnhanced/db").catch(() => null);
-            if (mleDb?.deleteMessageIDB) {
-                await mleDb.deleteMessageIDB(messageId).catch(() => {});
-            }
+        const mleDb = await import("../../equicordplugins/messageLoggerEnhanced/db").catch(() => null);
+        if (mleDb?.deleteMessageIDB) {
+            await mleDb.deleteMessageIDB(messageId).catch(() => {});
         }
     }
 }
 
 function startSilentEdit(channelId: string, message: any) {
-    if (messageHasNonTextMedia(message)) {
-        showToast("Silent Edit skipped: messages with attachments or stickers cannot be reposted without losing media.", Toasts.Type.FAILURE);
-        return;
-    }
-
     pendingSilentEdits.set(message.id, { channelId, message });
 
     // Open inline edit box in Discord UI
@@ -165,57 +139,30 @@ export default definePlugin({
         "message": messageContextMenuPatch
     },
 
-    flux: {
-        MESSAGE_END_EDIT({ channelId }: { channelId?: string; }) {
-            if (!channelId) {
-                pendingSilentEdits.clear();
-                return;
-            }
-            for (const [msgId, entry] of pendingSilentEdits) {
-                if (entry.channelId === channelId) {
-                    pendingSilentEdits.delete(msgId);
-                }
-            }
-        },
-        CHANNEL_SELECT() {
-            pendingSilentEdits.clear();
-        }
-    },
-
     start() {
         // Intercept MessageActions.editMessage so when the user presses Enter, we run our silent edit flow instead
         if (MessageActions && (MessageActions as any).editMessage && !originalEditMessage) {
-            const orig = (MessageActions as any).editMessage;
-            const wrapper = async function (this: unknown, channelId: string, messageId: string, contentObj: any) {
+            originalEditMessage = (MessageActions as any).editMessage;
+            (MessageActions as any).editMessage = async function (channelId: string, messageId: string, contentObj: any) {
                 if (pendingSilentEdits.has(messageId)) {
                     const pending = pendingSilentEdits.get(messageId)!;
-                    const content = typeof contentObj === "string" ? contentObj : (contentObj?.content ?? "");
-                    if (!content.trim()) {
-                        showToast("Silent Edit failed: message content cannot be empty.", Toasts.Type.FAILURE);
-                        return;
-                    }
+                    pendingSilentEdits.delete(messageId);
 
+                    // Cancel Discord's native inline editing UI
+                    FluxDispatcher.dispatch({ type: "MESSAGE_END_EDIT", channelId });
+
+                    const content = typeof contentObj === "string" ? contentObj : (contentObj?.content ?? "");
                     try {
                         await handleSilentEditSubmit(channelId, messageId, content, pending.message);
                     } catch (error: any) {
                         console.error("[SilentEdit] Error submitting silent edit:", error);
-                        showToast(error?.message || "Silent Edit failed — original message preserved.", Toasts.Type.FAILURE);
+                        showToast("Silent Edit failed", Toasts.Type.FAILURE);
                     }
                     return;
                 }
 
-                return orig.apply(this, arguments);
+                return originalEditMessage.apply(this, arguments);
             };
-
-            try {
-                (MessageActions as any).editMessage = wrapper;
-                originalEditMessage = orig;
-                wrappedEditMessage = wrapper;
-            } catch (error) {
-                console.error("[SilentEdit] Failed to wrap MessageActions.editMessage:", error);
-                originalEditMessage = null;
-                wrappedEditMessage = null;
-            }
         }
 
         addButton("SilentEdit", msg => {
@@ -234,17 +181,9 @@ export default definePlugin({
 
     stop() {
         removeButton("SilentEdit");
-        if (originalEditMessage && wrappedEditMessage && MessageActions) {
-            try {
-                if ((MessageActions as any).editMessage === wrappedEditMessage) {
-                    (MessageActions as any).editMessage = originalEditMessage;
-                }
-            } catch (error) {
-                console.error("[SilentEdit] Failed to restore MessageActions.editMessage:", error);
-            } finally {
-                originalEditMessage = null;
-                wrappedEditMessage = null;
-            }
+        if (originalEditMessage && MessageActions) {
+            (MessageActions as any).editMessage = originalEditMessage;
+            originalEditMessage = null;
         }
         pendingSilentEdits.clear();
     }

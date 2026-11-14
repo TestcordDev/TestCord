@@ -22,12 +22,8 @@ export interface RpsReveal { v: 1; t: "rps"; g: string; n: 2; m: number; x: stri
 
 export type GamePayload = TttStart | TttMove | RpsStart | RpsCounter | RpsReveal;
 
-const GAME_ID_CHARS = "0123456789abcdefghijklmnopqrstuvwxyz";
-
 export function newGameId(): string {
-    const bytes = new Uint8Array(8);
-    crypto.getRandomValues(bytes);
-    return Array.from(bytes, b => GAME_ID_CHARS[b % GAME_ID_CHARS.length]).join("");
+    return Math.random().toString(36).slice(2, 10);
 }
 
 function zwEncode(text: string): string {

@@ -66,7 +66,7 @@ export async function persistNotification(notification: NotificationData) {
             id: crypto.randomUUID()
         });
 
-        if (log.length > limit && limit !== 0)
+        if (log.length > limit && limit !== 200)
             log.length = limit;
 
         return log;

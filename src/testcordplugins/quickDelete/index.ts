@@ -25,16 +25,6 @@ const settings = definePluginSettings({
     },
 });
 
-const deletingMessageIds = new Set<string>();
-
-function isEditableElement(target: EventTarget | null): boolean {
-    if (!(target instanceof HTMLElement)) return false;
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target.isContentEditable) {
-        return true;
-    }
-    return Boolean(target.closest('input, textarea, [contenteditable="true"], [role="textbox"]'));
-}
-
 function matches(e: KeyboardEvent): boolean {
     const bind = settings.store.keybind;
     if (bind === "altDelete") return e.altKey && e.key === "Delete" && !e.ctrlKey && !e.shiftKey;
@@ -43,9 +33,7 @@ function matches(e: KeyboardEvent): boolean {
 }
 
 async function onKeyDown(e: KeyboardEvent) {
-    if (e.repeat) return;
     if (!matches(e)) return;
-    if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
 
     const channelId = SelectedChannelStore.getChannelId();
     if (!channelId) return;
@@ -57,19 +45,16 @@ async function onKeyDown(e: KeyboardEvent) {
     if (!messages) return;
 
     const all = (messages as any).toArray?.() as any[] | undefined ?? [];
-    const lastMine = [...all].reverse().find((m: any) => m.author?.id === me && !m.deleted && m.id && !deletingMessageIds.has(m.id));
+    const lastMine = [...all].reverse().find((m: any) => m.author?.id === me && !m.deleted);
     if (!lastMine) return;
 
     e.preventDefault();
-    deletingMessageIds.add(lastMine.id);
     try {
         await RestAPI.del({ url: `/channels/${channelId}/messages/${lastMine.id}` });
         if (settings.store.showConfirmToast)
             showToast("Last message deleted.", Toasts.Type.SUCCESS);
     } catch {
         showToast("Failed to delete message.", Toasts.Type.FAILURE);
-    } finally {
-        deletingMessageIds.delete(lastMine.id);
     }
 }
 
@@ -87,6 +72,5 @@ export default definePlugin({
 
     stop() {
         document.removeEventListener("keydown", onKeyDown);
-        deletingMessageIds.clear();
     },
 });

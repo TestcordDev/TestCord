@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { ChatBarButton } from "@api/ChatButtons";
 import { ChannelToolbarButton } from "@api/HeaderBar";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -21,7 +23,6 @@ import LogTab from "./components/LogTab";
 import NewTab from "./components/NewTab";
 import { settings } from "./settings";
 import { GctrapStore } from "./store";
-import managedStyle from "./style.css?managed";
 import { roleOf } from "./types";
 import { cl } from "./utils";
 
@@ -155,15 +156,13 @@ export default definePlugin({
     authors: [TestcordDevs.x2b],
     tags: ["Friends", "Utility"],
     settings,
-    managedStyle,
 
-    start() {
-        void GctrapStore.getState().load();
+    async start() {
+        await GctrapStore.getState().load();
     },
 
     stop() {
         forgetAll();
-        unwatched.clear();
     },
 
     chatBarButton: {
@@ -178,10 +177,9 @@ export default definePlugin({
     },
 
     flux: {
-        async CHANNEL_CREATE({ channel }: { channel?: CreatedGroup; }) {
+        CHANNEL_CREATE({ channel }: { channel?: CreatedGroup; }) {
             if (!settings.store.autoTrack || !channel || !isGroup(channel)) return;
             if (channel.creator_id !== selfId()) return;
-            if (!GctrapStore.getState().ready) await GctrapStore.getState().load();
             trackGroup(channel.id);
         },
 
@@ -197,9 +195,7 @@ export default definePlugin({
         async MESSAGE_CREATE({ message, channelId, optimistic }: SystemMessagePayload) {
             if (optimistic || !message || !channelId) return;
             if (message.type !== RECIPIENT_ADD && message.type !== RECIPIENT_REMOVE) return;
-            if (!isGroup(ChannelStore.getChannel(channelId))) return;
 
-            if (!GctrapStore.getState().ready) await GctrapStore.getState().load();
             const group = GctrapStore.getState().getGroup(channelId);
             if (!group) {
                 logUnwatched(channelId);

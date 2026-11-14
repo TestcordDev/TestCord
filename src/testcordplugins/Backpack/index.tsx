@@ -666,15 +666,15 @@ function BackpackOptionsMenu({ onOpenPreview }: { onOpenPreview?: () => void; })
 const BUTTON_SETTINGS_KEYS = ["packedButtons", "showPackedCount", "showInChatBar", "iconType"] as const;
 
 const BackpackButton: ChatBarButtonFactory = props => {
-    if (props.isMainChat) latestChatBarProps = props;
+    latestChatBarProps = props;
     const { showInChatBar, iconType = "backpack", showPackedCount } = settings.use(BUTTON_SETTINGS_KEYS);
-    const [popoutOpen, setPopoutOpen] = useState(false);
-    const buttonRef = useRef<HTMLElement>(null);
 
     if (!props.isMainChat || !showInChatBar) return null;
 
     const count = (settings.store.packedButtons ?? []).length;
+    const [popoutOpen, setPopoutOpen] = useState(false);
     const CurrentIcon = getBackpackIcon(iconType);
+    const buttonRef = useRef<HTMLElement>(null);
     const setButtonRef = (node: HTMLElement | null) => {
         if (node) buttonRef.current = node;
     };
@@ -907,7 +907,6 @@ export default definePlugin({
     },
 
     stop() {
-        latestChatBarProps = null;
         removeButtonListener?.();
         removeButtonListener = null;
 

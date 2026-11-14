@@ -189,11 +189,6 @@ export default definePlugin({
         else setTimeout(warm, 500);
     },
     stop() {
-        if (modalKey) {
-            closeModal(modalKey);
-            modalKey = null;
-            modalChannelId = null;
-        }
         disableStyle(styles);
     }
 });

@@ -4,36 +4,21 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { RendererSettings } from "@main/settings";
 import { BrowserWindow, IpcMainInvokeEvent } from "electron";
-
-function isStreamProofEnabled(): boolean {
-    return RendererSettings.store.plugins?.StreamProof?.enabled === true;
-}
-
-async function ensureStreamProofEnabled(): Promise<boolean> {
-    if (isStreamProofEnabled()) return true;
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
-    return isStreamProofEnabled();
-}
 
 function getWin(event: IpcMainInvokeEvent): BrowserWindow | null {
     try {
-        return BrowserWindow.fromWebContents(event.sender);
+        return BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getFocusedWindow();
     } catch {
         return null;
     }
 }
 
-export async function setContentProtection(event: IpcMainInvokeEvent, enabled: boolean): Promise<boolean> {
-    if (enabled && !await ensureStreamProofEnabled()) {
-        return false;
-    }
-
+export function setContentProtection(event: IpcMainInvokeEvent, enabled: boolean): boolean {
     try {
         const win = getWin(event);
-        if (win && !win.isDestroyed()) {
-            win.setContentProtection(Boolean(enabled));
+        if (win) {
+            win.setContentProtection(enabled);
             return true;
         }
     } catch (err) {

@@ -14,7 +14,7 @@ import { copyWithToast, insertTextIntoChatInputBox, openImageModal, sendMessage 
 import { Margins } from "@utils/margins";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { chooseFile } from "@utils/web";
-import { Alerts, Button, Forms, Menu, PermissionsBits, PermissionStore, React, Select, showToast, TextArea, TextInput, Toasts, useMemo } from "@webpack/common";
+import { Alerts, Button, DraftType, Forms, Menu, PermissionsBits, PermissionStore, React, Select, showToast, TextArea, TextInput, Toasts, UploadManager, useMemo } from "@webpack/common";
 
 // Added FileFast to Uploader type
 // TODO: fix the fucking gofile upload and the fucking filefast. i hate them both and they are harder to fix than catbox.
@@ -35,7 +35,7 @@ type UploadPayload = {
 };
 
 const Native: PluginNative<typeof import("./native")> | null = IS_DISCORD_DESKTOP
-    ? (VencordNative?.pluginHelpers?.BigFileUploadEnhanced as PluginNative<typeof import("./native")>)
+    ? (VencordNative.pluginHelpers.BigFileUpload as PluginNative<typeof import("./native")>)
     : null;
 
 const VIDEO_EXTENSIONS = [
@@ -184,7 +184,7 @@ const CATBOX_IMAGE_HOSTS = [
     "files.catbox.moe",
     "litter.catbox.moe",
     "gofile.io", // Added for preview
-    "file.fast" // Added for preview
+    "File.fast" // Added for preview
 ] as const;
 
 const PREVIEW_IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp"] as const;
@@ -537,10 +537,6 @@ async function sendOrInsert(channelId: string, url: string) {
 }
 
 function tryGetPreviewableCatboxUrl(messageContent: string): string | null {
-    if (!messageContent.includes("http")) return null;
-    const lowerContent = messageContent.toLowerCase();
-    if (!CATBOX_IMAGE_HOSTS.some(host => lowerContent.includes(host))) return null;
-
     const match = messageContent.match(/https?:\/\/[^\s<>]+/g);
     if (!match?.length) return null;
 
@@ -609,6 +605,7 @@ async function runUploadFlow(channelId: string) {
     } catch (err) {
         showToast(`Upload failed: ${humanError(err)}`, Toasts.Type.FAILURE);
     } finally {
+        UploadManager.clearAll(channelId, DraftType.ChannelMessage);
         uploadInFlight = false;
     }
 }
@@ -890,7 +887,7 @@ export default definePlugin({
 
         const message = props?.message;
         const content = message?.content;
-        if (typeof content !== "string" || !content.includes("http")) return;
+        if (typeof content !== "string" || !content) return;
 
         // If Discord already embedded something, don't duplicate.
         if (Array.isArray(message?.embeds) && message.embeds.length) return;

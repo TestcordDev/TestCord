@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { Flex } from "@components/Flex";
 import { FormSwitch } from "@components/FormSwitch";
 import { Margins } from "@utils/margins";
@@ -364,61 +366,48 @@ export function FakeUserProfileModal({ modalProps }: { modalProps: ModalProps; }
     const [nameplateOpen, setNameplateOpen] = useState(false);
 
     useEffect(() => {
-        const ctrl = new AbortController();
         const normalizeItems = (data: any) => {
             if (Array.isArray(data)) return data;
             if (data && typeof data === "object") return Object.values(data);
             return [];
         };
-        fetch(DECORATIONS_API, { signal: ctrl.signal })
-            .then(r => {
-                if (!r.ok) throw new Error(`HTTP ${r.status}`);
-                return r.json();
-            })
+        fetch(DECORATIONS_API)
+            .then(r => r.json())
             .then((data: any) => {
                 const items = normalizeItems(data);
                 if (!items.length) logger.warn("Decorations API returned no usable data", data);
                 setDecorations(items as DecorationPreset[]);
             })
-            .catch(e => {
-                if (e?.name !== "AbortError") logger.error("Failed to fetch decorations", e);
-            });
-        fetch(EFFECTS_API, { signal: ctrl.signal })
-            .then(r => {
-                if (!r.ok) throw new Error(`HTTP ${r.status}`);
-                return r.json();
-            })
+            .catch(e => logger.error("Failed to fetch decorations", e));
+        fetch(EFFECTS_API)
+            .then(r => r.json())
             .then((data: any) => {
                 const items = normalizeItems(data);
                 if (!items.length) logger.warn("Effects API returned no usable data at fakeprofile.sampath.me/profile-effects", data);
                 setEffects(items as ProfileEffectPreset[]);
             })
-            .catch(e => {
-                if (e?.name !== "AbortError") logger.error("Failed to fetch effects", e);
-            });
-        return () => ctrl.abort();
+            .catch(e => logger.error("Failed to fetch effects", e));
     }, []);
 
     useEffect(() => {
-        const ctrl = new AbortController();
+        let cancelled = false;
         async function loadNameplates() {
             try {
-                const res = await fetch(NAMEPLATES_API, { signal: ctrl.signal });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const res = await fetch(NAMEPLATES_API);
                 const data = await res.json();
-                if (ctrl.signal.aborted) return;
+                if (cancelled) return;
                 const raw = Array.isArray(data) ? data : (data && typeof data === "object" ? Object.values(data) : []);
                 const items = (raw as any[])
                     .filter((n: any) => n && typeof n.src === "string")
                     .map((n: any) => ({ name: n.name ?? "Nameplate", src: n.src as string, asset: extractNameplateAsset(n.src) }));
                 setNameplates(items as NameplatePreset[]);
                 setNameplatesLoaded(true);
-            } catch (e: any) {
-                if (e?.name !== "AbortError") logger.error("Failed to fetch nameplates", e);
+            } catch (e) {
+                logger.error("Failed to fetch nameplates", e);
             }
         }
         loadNameplates();
-        return () => ctrl.abort();
+        return () => { cancelled = true; };
     }, []);
 
     const [manualId, setManualId] = useState(initialManual.id);

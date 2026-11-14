@@ -279,7 +279,6 @@ const settings = definePluginSettings({
 });
 
 const STORAGE_KEY = "AutoDeleter_TrackedMessages";
-const MAX_TIMEOUT_MS = 2_000_000_000;
 
 // Functions for AntiLog deletion
 function messageSendWrapper(content: string, nonce: string, channelId: string) {
@@ -297,7 +296,7 @@ function messageSendWrapper(content: string, nonce: string, channelId: string) {
 }
 
 function messageDeleteWrapper(channelId: string, messageId: string) {
-    return MessageActions.deleteMessage(channelId, messageId);
+    MessageActions.deleteMessage(channelId, messageId);
 }
 
 export default definePlugin({
@@ -317,15 +316,6 @@ export default definePlugin({
 
     // Map to track messages pending deletion
     trackedMessages: new Map<string, TrackedMessage>(),
-
-    // Track internal AntiLog replacement message IDs & nonces so they are never re-tracked
-    internalMessageIds: new Set<string>(),
-    internalCleanupTimers: new Set<ReturnType<typeof setTimeout>>(),
-
-    // Lifecycle tracking
-    isRunning: false,
-    runId: 0,
-    startTime: 0,
 
     // Bound function for MESSAGE_CREATE event
     boundOnMessageCreate: null as any,
@@ -391,9 +381,6 @@ export default definePlugin({
     },
 
     async start() {
-        this.isRunning = true;
-        const currentRunId = ++this.runId;
-        this.startTime = Date.now();
         this.log("AutoDeleter plugin started");
 
         // Bind context for onMessageCreate
@@ -403,8 +390,7 @@ export default definePlugin({
         FluxDispatcher.subscribe("MESSAGE_CREATE", this.boundOnMessageCreate);
 
         // Restore messages from storage
-        await this.restoreTrackedMessages(currentRunId);
-        if (!this.isRunning || this.runId !== currentRunId) return;
+        await this.restoreTrackedMessages();
 
         this.log(
             `Restoration completed: ${this.stats.restoredFromStorage} messages restored`
@@ -412,29 +398,19 @@ export default definePlugin({
     },
 
     stop() {
-        this.isRunning = false;
-        this.runId++;
         this.log("AutoDeleter plugin stopped");
 
         // Stop listening for messages
         if (this.boundOnMessageCreate) {
             FluxDispatcher.unsubscribe("MESSAGE_CREATE", this.boundOnMessageCreate);
-            this.boundOnMessageCreate = null;
         }
 
         // Cancel all ongoing timeouts
         this.trackedMessages.forEach(message => {
             if (message.timeoutId) {
                 clearTimeout(message.timeoutId);
-                message.timeoutId = undefined;
             }
         });
-
-        for (const t of this.internalCleanupTimers) {
-            clearTimeout(t);
-        }
-        this.internalCleanupTimers.clear();
-        this.internalMessageIds.clear();
 
         // Stop batch and retry processors
         if (this.batchProcessor) {
@@ -450,38 +426,8 @@ export default definePlugin({
         this.deletionQueue = [];
         this.retryQueue = [];
 
-        // Save remaining messages before clearing in-memory maps
-        void this.saveTrackedMessages();
-        this.trackedMessages.clear();
-        this.messageCache.clear();
-        this.channelCache.clear();
-    },
-
-    scheduleChunkedTimeout(
-        messageId: string,
-        targetTime: number,
-        onReady: () => void
-    ): NodeJS.Timeout {
-        const remaining = Math.max(0, targetTime - Date.now());
-        const chunk = Math.min(remaining, MAX_TIMEOUT_MS);
-
-        const timeoutId = setTimeout(() => {
-            if (!this.isRunning) return;
-            const left = targetTime - Date.now();
-            if (left > 0) {
-                const nextId = this.scheduleChunkedTimeout(messageId, targetTime, onReady);
-                const tracked = this.trackedMessages.get(messageId);
-                if (tracked) {
-                    tracked.timeoutId = nextId;
-                } else {
-                    clearTimeout(nextId);
-                }
-                return;
-            }
-            onReady();
-        }, chunk);
-
-        return timeoutId;
+        // Save remaining messages
+        this.saveTrackedMessages();
     },
 
     // Save scheduled messages
@@ -504,11 +450,9 @@ export default definePlugin({
     },
 
     // Restore messages from storage
-    async restoreTrackedMessages(currentRunId?: number) {
-        const activeRunId = currentRunId ?? this.runId;
+    async restoreTrackedMessages() {
         try {
             const savedMessages = await DataStore.get<TrackedMessage[]>(STORAGE_KEY);
-            if (!this.isRunning || this.runId !== activeRunId) return;
 
             if (!savedMessages || savedMessages.length === 0) {
                 this.debug("No messages to restore");
@@ -519,9 +463,6 @@ export default definePlugin({
             let restoredCount = 0;
 
             for (const savedMsg of savedMessages) {
-                if (!this.isRunning || this.runId !== activeRunId) return;
-                if (!savedMsg?.id || !savedMsg?.channelId) continue;
-
                 const timeUntilDeletion = savedMsg.scheduledTime - now;
 
                 // If the message should have been deleted, delete it now
@@ -530,7 +471,6 @@ export default definePlugin({
                         `Message ${savedMsg.id} should have been deleted, immediate deletion`
                     );
                     await this.deleteMessage(savedMsg.id, savedMsg.channelId);
-                    if (!this.isRunning || this.runId !== activeRunId) return;
                     continue;
                 }
 
@@ -548,7 +488,7 @@ export default definePlugin({
                     // Reschedule deletion
                     this.scheduleMessageDeletionFromRestore(savedMsg, timeUntilDeletion);
                     restoredCount++;
-                } catch {
+                } catch (error) {
                     this.debug(`Message ${savedMsg.id} not found, ignored`);
                 }
             }
@@ -562,19 +502,10 @@ export default definePlugin({
 
     onMessageCreate(event: any) {
         try {
-            if (!this.isRunning || event?.optimistic) return;
             if (!settings.store.isEnabled || settings.store.emergencyStop) return;
 
             const message = event?.message;
-            if (!message?.id) return;
-
-            // Never track internal AntiLog replacement ("x") messages!
-            if (
-                this.internalMessageIds.has(message.id) ||
-                (message.nonce && this.internalMessageIds.has(String(message.nonce)))
-            ) {
-                return;
-            }
+            if (!message) return;
 
             // Check if it's our message
             const currentUser = UserStore.getCurrentUser();
@@ -615,6 +546,12 @@ export default definePlugin({
             // Check hourly limit
             if (!this.checkHourlyLimit()) {
                 this.debug("Hourly deletion limit reached");
+                return;
+            }
+
+            // Check intelligent throttling
+            if (!this.checkThrottlingLimits()) {
+                this.debug("Throttling limits reached");
                 return;
             }
 
@@ -850,13 +787,13 @@ export default definePlugin({
             ).toLocaleString()}) - Mode: ${deletionMode}`
         );
 
-        const timeoutId = this.scheduleChunkedTimeout(message.id, scheduledTime, () => {
+        const timeoutId = setTimeout(() => {
             if (settings.store.batchDelete) {
                 this.addToDeletionQueue(message.id, message.channel_id, deletionMode);
             } else {
-                void this.deleteMessage(message.id, message.channel_id, deletionMode);
+                this.deleteMessage(message.id, message.channel_id, deletionMode);
             }
-        });
+        }, delay);
 
         // Track message with more information
         const trackedMessage: TrackedMessage = {
@@ -875,9 +812,6 @@ export default definePlugin({
             priority: this.calculatePriority(message),
         };
 
-        const existing = this.trackedMessages.get(message.id);
-        if (existing?.timeoutId) clearTimeout(existing.timeoutId);
-
         this.trackedMessages.set(message.id, trackedMessage);
         this.messageCache.set(message.id, message);
 
@@ -894,7 +828,7 @@ export default definePlugin({
         }
 
         // Save immediately
-        void this.saveTrackedMessages();
+        this.saveTrackedMessages();
     },
 
     calculatePriority(message: any): number {
@@ -948,19 +882,17 @@ export default definePlugin({
     },
 
     scheduleMessageDeletionFromRestore(savedMsg: TrackedMessage, delay: number) {
-        const targetTime = savedMsg.scheduledTime || (Date.now() + delay);
         this.debug(
             `Rescheduling message deletion ${savedMsg.id} in ${delay}ms`
         );
 
-        const timeoutId = this.scheduleChunkedTimeout(savedMsg.id, targetTime, () => {
-            void this.deleteMessage(savedMsg.id, savedMsg.channelId);
-        });
+        const timeoutId = setTimeout(() => {
+            this.deleteMessage(savedMsg.id, savedMsg.channelId);
+        }, delay);
 
         // Update the message with the new timeout
         const trackedMessage: TrackedMessage = {
             ...savedMsg,
-            scheduledTime: targetTime,
             timeoutId: timeoutId,
         };
 
@@ -973,8 +905,6 @@ export default definePlugin({
         mode?: string,
         attempt: number = 1
     ) {
-        if (!this.isRunning) return;
-
         try {
             const deletionMode = mode || settings.store.deletionMode;
             this.debug(
@@ -1005,8 +935,7 @@ export default definePlugin({
             // Check throttling before deletion
             if (!this.checkThrottlingLimits()) {
                 this.debug(`Throttling active, adding to retry queue: ${messageId}`);
-                const waitMs = Math.max(settings.store.minDelayBetweenDeletions, 2000);
-                this.addToRetryQueue(messageId, channelId, deletionMode, attempt, waitMs);
+                this.addToRetryQueue(messageId, channelId, deletionMode, attempt, 5000);
                 return;
             }
 
@@ -1057,7 +986,6 @@ export default definePlugin({
                 this.showNotification(`Message deleted (${deletionMode})`, "success");
             }
         } catch (error: any) {
-            if (!this.isRunning) return;
             this.handleDeletionError(
                 error,
                 messageId,
@@ -1066,12 +994,12 @@ export default definePlugin({
                 attempt
             );
         } finally {
-            // Remove message from tracking and cache only if still running and not in retry
-            if (this.isRunning && !this.retryQueue.some(item => item.messageId === messageId)) {
+            // Remove message from tracking and cache only if not in retry
+            if (!this.retryQueue.some(item => item.messageId === messageId)) {
                 this.trackedMessages.delete(messageId);
                 this.messageCache.delete(messageId);
                 // Save after deletion
-                void this.saveTrackedMessages();
+                this.saveTrackedMessages();
             }
         }
     },
@@ -1086,14 +1014,12 @@ export default definePlugin({
         this.error(`Error deleting message ${messageId}:`, error);
         this.stats.errors++;
 
-        const status = error?.status ?? error?.httpStatus;
-
         // Specific rate limit handling
-        if (status === 429 && settings.store.rateLimitHandling) {
+        if (error.status === 429 && settings.store.rateLimitHandling) {
             this.handleRateLimit(error, messageId, channelId, mode, attempt);
-        } else if (status === 404 || status === 403) {
-            // Message already deleted, not found, or forbidden
-            this.debug(`Message ${messageId} inaccessible (${status}), dropping`);
+        } else if (error.status === 404) {
+            // Message already deleted or not found
+            this.debug(`Message ${messageId} already deleted or not found`);
             this.trackedMessages.delete(messageId);
             this.messageCache.delete(messageId);
         } else if (attempt < settings.store.maxRetries) {
@@ -1178,25 +1104,17 @@ export default definePlugin({
         attempts: number,
         delay: number = 0
     ) {
-        if (!this.isRunning) return;
         const baseDelay =
             delay || settings.store.retryDelay * this.rateLimitInfo.backoffMultiplier;
         const nextRetry = Date.now() + baseDelay;
 
-        const existing = this.retryQueue.find(item => item.messageId === messageId);
-        if (existing) {
-            existing.attempts = attempts;
-            existing.nextRetry = nextRetry;
-            existing.mode = mode;
-        } else {
-            this.retryQueue.push({
-                messageId,
-                channelId,
-                mode,
-                attempts,
-                nextRetry,
-            });
-        }
+        this.retryQueue.push({
+            messageId,
+            channelId,
+            mode,
+            attempts,
+            nextRetry,
+        });
 
         this.debug(
             `Added to retry queue: ${messageId} (retry in ${baseDelay}ms)`
@@ -1258,12 +1176,8 @@ export default definePlugin({
             await RestAPI.del({
                 url: `/channels/${channelId}/messages/${messageId}`,
             });
-        } catch (error: any) {
-            const status = error?.status ?? error?.httpStatus;
-            if (status === 403 || status === 404) {
-                throw error;
-            }
-            // On non-403/404 error, try AntiLog deletion
+        } catch (error) {
+            // On error, try AntiLog deletion
             await this.performAntiLogDeletion(messageId, channelId);
         }
     },
@@ -1280,63 +1194,46 @@ export default definePlugin({
 
             // Wait the configured delay
             await sleep(settings.store.editDelay);
-            if (!this.isRunning) return;
 
             // Then delete
             await RestAPI.del({
                 url: `/channels/${channelId}/messages/${messageId}`,
             });
-        } catch (error: any) {
-            const status = error?.status ?? error?.httpStatus;
-            if (status === 403 || status === 404) {
-                throw error;
-            }
-            // On other errors, try normal deletion
+        } catch (error) {
+            // On error, try normal deletion
             await this.performNormalDeletion(messageId, channelId);
         }
     },
 
     // New function for AntiLog deletion with rate limit handling
     async performAntiLogDeletion(messageId: string, channelId: string) {
-        const antiLogNonce = `${Date.now()}${Math.floor(Math.random() * 100000)}`;
-        let buggedMsgId: string | undefined;
-        this.internalMessageIds.add(antiLogNonce);
-
         try {
             this.debug(`AntiLog deletion of message ${messageId}`);
 
             // Longer and random delay to avoid rate limits
             const randomDelay = Math.random() * 500 + 1000; // 1000-1500ms
             await sleep(randomDelay);
-            if (!this.isRunning) return;
 
             // Send a replacement message
             const buggedMsgResponse = await messageSendWrapper(
                 settings.store.blockMessage,
-                antiLogNonce,
+                messageId,
                 channelId
             );
-            buggedMsgId = buggedMsgResponse?.body?.id;
-            if (buggedMsgId) {
-                this.internalMessageIds.add(buggedMsgId);
-            }
+            const buggedMsgId = buggedMsgResponse.body.id;
 
             // Much longer delay between deletions
             const deleteDelay = Math.max(settings.store.deleteInterval, 3000); // Minimum 3 seconds
             await sleep(deleteDelay);
-            if (!this.isRunning) return;
 
             // Delete the original message
             await messageDeleteWrapper(channelId, messageId);
 
             // Wait the configured delay
             await sleep(deleteDelay);
-            if (!this.isRunning) return;
 
             // Delete the replacement message
-            if (buggedMsgId) {
-                await messageDeleteWrapper(channelId, buggedMsgId);
-            }
+            await messageDeleteWrapper(channelId, buggedMsgId);
 
             this.debug(`AntiLog deletion completed for message ${messageId}`);
         } catch (error) {
@@ -1345,14 +1242,6 @@ export default definePlugin({
                 error
             );
             throw error; // Re-throw so the parent function can handle the error
-        } finally {
-            const idToClean = buggedMsgId;
-            const cleanupTimer = setTimeout(() => {
-                this.internalCleanupTimers.delete(cleanupTimer);
-                this.internalMessageIds.delete(antiLogNonce);
-                if (idToClean) this.internalMessageIds.delete(idToClean);
-            }, 10000);
-            this.internalCleanupTimers.add(cleanupTimer);
         }
     },
 

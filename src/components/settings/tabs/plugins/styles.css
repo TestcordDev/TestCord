@@ -147,7 +147,7 @@
     margin: 0 10px;
 }
 
-.vc-warning-info .vc-text-selectable {
+.vc-text-selectable {
     user-select: none;
 }
 

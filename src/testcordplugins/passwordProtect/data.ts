@@ -10,8 +10,7 @@ import { Channel } from "@vencord/discord-types";
 import { isChannelCurrent, reloadChannel, sha256 } from "./utils";
 
 let data: Record<string, string> = {};
-const accessedChannels = new Set<string>();
-let reloadingChannelId: string | null = null;
+const accessedChannels: string[] = [];
 
 export async function initData() {
     const newData = await DataStore.get("passwordProtect");
@@ -24,17 +23,13 @@ export async function saveData() {
     await DataStore.set("passwordProtect", data);
 }
 
-export function isLocked(channelId?: string | null, guildId?: string | null) {
-    if (channelId && accessedChannels.has(channelId)) return false;
-    return isChannelProtected(channelId, guildId);
+export function isLocked(channelId: string) {
+    if (accessedChannels.includes(channelId)) return false;
+    return isPasswordProtected(channelId);
 }
 
-export function isChannelProtected(channelId?: string | null, guildId?: string | null) {
-    return Boolean((channelId && isPasswordProtected(channelId)) || (guildId && isPasswordProtected(guildId)));
-}
-
-export function isPasswordProtected(channelId?: string | null) {
-    return Boolean(channelId && data?.[channelId] !== undefined);
+export function isPasswordProtected(channelId: string) {
+    return data?.[channelId] !== undefined;
 }
 
 export function getPasswordHash(channelId: string) {
@@ -48,7 +43,6 @@ export async function setPassword(channelId: string, password: string) {
 
 export async function removePassword(channelId: string) {
     delete data![channelId];
-    accessedChannels.delete(channelId);
     await saveData();
 }
 
@@ -57,34 +51,9 @@ export async function checkPassword(input: string, channelId: string) {
 }
 
 export function accessChannel(channel: Channel) {
-    accessedChannels.clear();
-    accessedChannels.add(channel.id);
-    if (isChannelCurrent(channel.id)) {
-        reloadingChannelId = channel.id;
-        void reloadChannel().finally(() => {
-            if (reloadingChannelId === channel.id) {
-                reloadingChannelId = null;
-            }
-        });
-    }
-}
-
-export function handleChannelSelect(channelId?: string | null) {
-    if (reloadingChannelId !== null && (channelId == null || channelId === reloadingChannelId)) {
-        return;
-    }
-    if (!channelId) {
-        accessedChannels.clear();
-        return;
-    }
-    for (const id of accessedChannels) {
-        if (id !== channelId) {
-            accessedChannels.delete(id);
-        }
-    }
-}
-
-export function clearAccessedChannels() {
-    reloadingChannelId = null;
-    accessedChannels.clear();
+    accessedChannels.push(channel.id);
+    if (isChannelCurrent(channel.id)) reloadChannel();
+    setTimeout(() => {
+        accessedChannels.splice(accessedChannels.indexOf(channel.id), 1);
+    }, 1000);
 }

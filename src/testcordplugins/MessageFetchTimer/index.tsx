@@ -214,12 +214,13 @@ export default definePlugin({
     description: "Shows how long it took to fetch messages for the current channel",
     tags: ["Chat", "Utility"],
     authors: [EquicordDevs.GroupXyz, TestcordDevs.x2b],
-    dependencies: ["HeaderBarAPI", "ChatInputButtonAPI"],
+    dependencies: ["HeaderBarAPI"],
     settings,
 
     start() {
         FluxDispatcher.subscribe("CHANNEL_SELECT", handleChannelSelect);
         FluxDispatcher.subscribe("LOAD_MESSAGES_SUCCESS", handleMessageLoad);
+        FluxDispatcher.subscribe("MESSAGE_CREATE", handleMessageLoad);
 
         const currentChannel = getCurrentChannel();
         if (currentChannel) {
@@ -237,6 +238,7 @@ export default definePlugin({
     stop() {
         FluxDispatcher.unsubscribe("CHANNEL_SELECT", handleChannelSelect);
         FluxDispatcher.unsubscribe("LOAD_MESSAGES_SUCCESS", handleMessageLoad);
+        FluxDispatcher.unsubscribe("MESSAGE_CREATE", handleMessageLoad);
 
         currentFetch = null;
         channelTimings.clear();

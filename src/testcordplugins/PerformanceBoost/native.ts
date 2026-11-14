@@ -6,8 +6,10 @@
 
 // Note: Auto-translated
 
-import { app, IpcMainInvokeEvent, session } from "electron";
+import { app, IpcMainInvokeEvent } from "electron";
+import { rm } from "fs/promises";
 import { constants as osConstants, setPriority as setOsPriority } from "os";
+import { join } from "path";
 
 // Get all Discord process PIDs via Electron app.getAppMetrics().
 // Falls back to main process PID if appMetrics fails.
@@ -56,18 +58,45 @@ export async function setProcessPriority(_e: IpcMainInvokeEvent, level: "belowNo
         : { ok: false, reason: "no processes updated", changed: 0 };
 }
 
-// Relaunch Discord via Electron app.relaunch() and app.quit().
+// Relaunch Discord via Electron app.relaunch() and app.exit(0).
 export function relaunchApp(_e: IpcMainInvokeEvent): void {
     app.relaunch();
-    app.quit();
+    app.exit(0);
 }
 
-// Clears Chromium's HTTP cache via Electron's session API without unlinking live files.
-export async function cleanCache(_e: IpcMainInvokeEvent): Promise<{ ok: boolean; cleared: number; }> {
+// Determines Discord app data directory based on executable path.
+function getDiscordAppDataPath(appData: string): string {
     try {
-        await session.defaultSession.clearCache();
-        return { ok: true, cleared: 1 };
+        const exe = process.execPath.toLowerCase();
+        if (exe.includes("discorddevelopment")) return join(appData, "discorddevelopment");
+        if (exe.includes("discordcanary")) return join(appData, "discordcanary");
+        if (exe.includes("discordptb")) return join(appData, "discordptb");
     } catch {
-        return { ok: false, cleared: 0 };
+        // Fallback to default
     }
+    return join(appData, "discord");
+}
+
+// Deletes Discord cache folders via fs.
+export async function cleanCache(_e: IpcMainInvokeEvent): Promise<{ ok: boolean; cleared: number; }> {
+    const appData = process.env.APPDATA; // %AppData% (Windows)
+    if (!appData) return { ok: false, cleared: 0 };
+
+    const base = getDiscordAppDataPath(appData);
+    const targets = [
+        join(base, "Cache"),
+        join(base, "Code Cache"),
+        join(base, "GPUCache"),
+    ];
+
+    let cleared = 0;
+    for (const dir of targets) {
+        try {
+            await rm(dir, { recursive: true, force: true });
+            cleared++;
+        } catch {
+            // Ignore locked/in-use files
+        }
+    }
+    return { ok: cleared > 0, cleared };
 }

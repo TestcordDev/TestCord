@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { safeFetch } from "@main/utils/safeFetch";
 import { IpcMainInvokeEvent } from "electron";
 
 let cachedDomains: Set<string> | null = null;
@@ -17,12 +16,11 @@ async function fetchDomainList(): Promise<Set<string>> {
         return cachedDomains;
     }
 
-    const res = await safeFetch("https://api.fishfish.gg/v1/domains", {
+    const res = await fetch("https://api.fishfish.gg/v1/domains", {
         headers: {
             "accept": "application/json",
             "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
-        },
-        signal: AbortSignal.timeout(15_000)
+        }
     });
 
     if (!res.ok) {

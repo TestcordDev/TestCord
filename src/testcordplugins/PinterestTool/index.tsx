@@ -9,20 +9,16 @@ import { TestcordDevs } from "@utils/constants";
 import { getIntlMessage } from "@utils/discord";
 import { openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
-import { LayerStore } from "@webpack/common";
 
 import { PinterestProfileModal } from "./components";
 import { t } from "./i18n";
 import { PLUGIN_ICON } from "./icon";
-import { Native, type SearchKind, settings } from "./shared";
+import { Native, type SearchKind,settings } from "./shared";
 import managedStyle from "./style.css?managed";
 
 const WrappedPinterestProfileModal = ErrorBoundary.wrap(PinterestProfileModal, { noop: true });
 
 let observer: MutationObserver | null = null;
-let observedLayerContainers: HTMLElement[] = [];
-const activeEditorCleanups = new Set<() => void>();
-let isPluginActive = false;
 let scanFrame = 0;
 let lastProfileImageTarget: Extract<SearchKind, "AVATAR" | "BANNER"> = "AVATAR";
 let lastProfileImageTargetAt = 0;
@@ -100,52 +96,23 @@ function splitIdentifierWords(value: string) {
     return value.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ");
 }
 
-const IGNORED_DIALOG_IDS = new Set([
-    "emoji-picker-tab-panel",
-    "gif-picker-tab-panel",
-    "sticker-picker-tab-panel",
-    "pinterest-picker-tab-panel"
-]);
-
-function getRelevantPointerElements(event: Event): HTMLElement[] | null {
-    const { target } = event;
-    if (!(target instanceof HTMLElement)) return null;
-
-    const hasSettingsLayer = Boolean(LayerStore?.hasLayers?.());
-    let inRelevantDialog = false;
-    const elements: HTMLElement[] = [];
-
-    const rawPath = typeof event.composedPath === "function" ? event.composedPath() : [];
-    if (rawPath.length) {
-        for (let i = 0; i < rawPath.length; i++) {
-            const node = rawPath[i];
-            if (!(node instanceof HTMLElement)) continue;
-            if (node.classList.contains("vc-pinterest-tool-profile-modal")) return null;
-            if (elements.length < 9) elements.push(node);
-            if (!hasSettingsLayer && !inRelevantDialog && node.getAttribute("role") === "dialog") {
-                if (IGNORED_DIALOG_IDS.has(node.id)) return null;
-                inRelevantDialog = true;
-            }
-        }
-    } else {
-        for (let current: HTMLElement | null = target; current; current = current.parentElement) {
-            if (current.classList.contains("vc-pinterest-tool-profile-modal")) return null;
-            if (elements.length < 9) elements.push(current);
-            if (!hasSettingsLayer && !inRelevantDialog && current.getAttribute("role") === "dialog") {
-                if (IGNORED_DIALOG_IDS.has(current.id)) return null;
-                inRelevantDialog = true;
-            }
-        }
-    }
-
-    if (!hasSettingsLayer && !inRelevantDialog) return null;
-    return elements;
-}
-
 function rememberProfileImageTarget(event: Event) {
-    // Fast O(1) gate: do not touch layout/computed styles unless User Settings or a modal dialog is active.
-    const elements = getRelevantPointerElements(event);
-    if (!elements?.length) return;
+    const path = typeof event.composedPath === "function"
+        ? event.composedPath().filter((node): node is HTMLElement => node instanceof HTMLElement)
+        : [];
+
+    const elements = path.length
+        ? path.slice(0, 9)
+        : (() => {
+            const fallback: HTMLElement[] = [];
+            let current = event.target instanceof HTMLElement ? event.target : null;
+
+            for (let depth = 0; current && depth < 9; depth++, current = current.parentElement) {
+                fallback.push(current);
+            }
+
+            return fallback;
+        })();
 
     // First prefer explicit Discord metadata. Include class/id/data/alt because
     // the large profile banner itself often has no visible "Banner" text.
@@ -431,13 +398,10 @@ async function waitForDiscordImageEditorOutcome(
         const finish = (outcome: DiscordImageEditorOutcome) => {
             if (settled) return;
             settled = true;
-            activeEditorCleanups.delete(cancelOnStop);
             editor.removeEventListener("click", onEditorClick, true);
-            editorObserver.disconnect();
+            observer.disconnect();
             resolve(outcome);
         };
-
-        const cancelOnStop = () => finish("CANCELLED");
 
         const onEditorClick = (event: Event) => {
             const target = event.target instanceof Element
@@ -459,7 +423,7 @@ async function waitForDiscordImageEditorOutcome(
             }
         };
 
-        const editorObserver = new MutationObserver(() => {
+        const observer = new MutationObserver(() => {
             if (editor.isConnected) return;
 
             // Closing with Escape/X/no explicit action is equivalent to Cancel:
@@ -469,14 +433,12 @@ async function waitForDiscordImageEditorOutcome(
             finish(outcome);
         });
 
-        activeEditorCleanups.add(cancelOnStop);
         editor.addEventListener("click", onEditorClick, true);
-        const editorRoot = editor.closest<HTMLElement>('[class*="layerContainer"]') ?? document.body;
-        editorObserver.observe(editorRoot, { childList: true, subtree: true });
+        observer.observe(document.body, { childList: true, subtree: true });
 
         // The editor can disappear between detection and observer setup. Handle
         // that race as a cancellation instead of falling through to direct apply.
-        if (!editor.isConnected || !isPluginActive) finish("CANCELLED");
+        if (!editor.isConnected) finish("CANCELLED");
     });
 }
 
@@ -598,9 +560,8 @@ async function handoffToDiscordImageEditor(
     }
 
     const deadline = Date.now() + 3000;
-    while (Date.now() < deadline && isPluginActive) {
+    while (Date.now() < deadline) {
         if (await hasDiscordImageEditor(dialog)) {
-            if (!isPluginActive) return "CANCELLED";
             console.info("[PinterestTool] Edit handoff: Discord Edit Image detected.");
             return await waitForDiscordImageEditorOutcome(dialog, onApplyStart);
         }
@@ -724,34 +685,6 @@ function removeInjectedEntries() {
     document.querySelectorAll("[data-vc-pinterest-tool='true']").forEach(node => node.remove());
 }
 
-function syncObserverTargets() {
-    if (!observer || !document.body) return;
-    const containers = Array.from(document.querySelectorAll<HTMLElement>('[class*="layerContainer"]'));
-    if (
-        containers.length > 0
-        && containers.length === observedLayerContainers.length
-        && containers.every((el, idx) => el === observedLayerContainers[idx] && el.isConnected)
-    ) {
-        return;
-    }
-
-    observer.disconnect();
-    observedLayerContainers = containers;
-
-    if (containers.length > 0) {
-        const parents = new Set<HTMLElement>([document.body]);
-        for (const container of containers) {
-            observer.observe(container, { childList: true, subtree: true });
-            if (container.parentElement) parents.add(container.parentElement);
-        }
-        for (const parent of parents) {
-            observer.observe(parent, { childList: true, subtree: false });
-        }
-    } else {
-        observer.observe(document.body, { childList: true, subtree: true });
-    }
-}
-
 export default definePlugin({
     id: "Pinterest Tool",
     name: "Pinterest Tool",
@@ -762,51 +695,27 @@ export default definePlugin({
     managedStyle,
 
     start() {
-        isPluginActive = true;
         document.addEventListener("pointerdown", rememberProfileImageTarget, true);
         queueScan();
         observer = new MutationObserver(records => {
-            if (!observedLayerContainers.length || observedLayerContainers.some(el => !el.isConnected)) {
-                syncObserverTargets();
-            }
-
-            let sawLayerContainerChange = false;
             const relevant = records.some(record => {
-                if (!record.addedNodes.length && !record.removedNodes.length) return false;
                 const parent = record.target instanceof Element ? record.target : record.target.parentElement;
-                if (!parent) return false;
-                // Ignore chat messages, virtualized lists, and main/sidebar panes if boot fallback is active.
-                if (!observedLayerContainers.length && parent.closest("[data-list-id], main, nav, aside")) return false;
-                if (parent.closest(".vc-pinterest-tool-profile-modal")) return false;
-                if (parent.closest("[role='dialog']")) return true;
-                for (let i = 0; i < record.addedNodes.length; i++) {
-                    const node = record.addedNodes[i];
-                    if (!(node instanceof Element)) continue;
-                    if (typeof node.className === "string" && node.className.includes("layerContainer")) {
-                        sawLayerContainerChange = true;
-                    }
-                    if (node.getAttribute("role") === "dialog" || node.querySelector("[role='dialog']")) {
-                        return true;
-                    }
-                }
-                return false;
+                if (parent?.closest(".vc-pinterest-tool-profile-modal")) return false;
+                if (parent?.closest("[role='dialog']")) return true;
+                return Array.from(record.addedNodes).some(node => node instanceof Element
+                    && (node.matches("[role='dialog']") || node.querySelector("[role='dialog']")));
             });
-            if (sawLayerContainerChange) syncObserverTargets();
             if (relevant) queueScan();
         });
-        syncObserverTargets();
+        observer.observe(document.body, { childList: true, subtree: true });
     },
 
     stop() {
-        isPluginActive = false;
         if (scanFrame) cancelAnimationFrame(scanFrame);
         scanFrame = 0;
         document.removeEventListener("pointerdown", rememberProfileImageTarget, true);
         observer?.disconnect();
         observer = null;
-        observedLayerContainers = [];
-        for (const cleanup of [...activeEditorCleanups]) cleanup();
-        activeEditorCleanups.clear();
         removeInjectedEntries();
     }
 });

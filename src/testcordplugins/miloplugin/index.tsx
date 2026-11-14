@@ -14,7 +14,7 @@ import { React } from "@webpack/common";
 // Word replacements
 const wordMapFiltered: Record<string, string> = {
     // Pronouns / fun replacements (keep all, as they include symbols or numbers)
-    i: "nya",
+    I: "nya",
     you: "nyou",
     he: "he 0-0",
     she: "she -w-",
@@ -213,7 +213,7 @@ export default definePlugin({
     tags: ["Utility", "Fun"],
     authors: [TestcordDevs.x2b, TestcordDevs.milo],
     settings: settings,
-    dependencies: ["ChatInputButtonAPI", "MessageEventsAPI"],
+    dependencies: ["ChatInputButtonAPI"],
     start() {
         addMessagePreSendListener(handleMessageSend);
     },

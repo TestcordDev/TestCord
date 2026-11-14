@@ -87,7 +87,6 @@ const settings = definePluginSettings({
     position: {
         description: "Where to place them relative to your real badges",
         type: OptionType.SELECT,
-        restartNeeded: true,
         options: [
             { label: "After", value: "end", default: true },
             { label: "Before", value: "start" }

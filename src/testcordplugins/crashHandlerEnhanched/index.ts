@@ -16,7 +16,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { DataStore } from "@api/index";
 import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
@@ -443,18 +442,29 @@ function logCrash(errorState: any, recoveryAttempted: boolean, recoverySuccessfu
  * something, so a heap that has nothing collectable is not paid for repeatedly.
  */
 let wasOverMemoryThreshold = false;
+let lastForcedGcAt = 0;
+let lastForcedGcFreedMB = 0;
+const MIN_FORCED_GC_INTERVAL_MS = 5 * 60 * 1000;
+const MIN_USEFUL_GC_FREED_MB = 16;
 
-function checkMemoryUsage(memory: ReturnType<typeof getMemoryUsage>): void {
+function checkMemoryUsage(): void {
     if (!settings.store.enablePreventiveMeasures || !settings.store.detectMemoryLeaks) {
         wasOverMemoryThreshold = false;
         return;
     }
 
+    const memory = getMemoryUsage();
     if (!memory) return;
 
     const threshold = settings.store.memoryThreshold;
     if (memory.usedMB <= threshold) {
         wasOverMemoryThreshold = false;
+        // Clear the collection history with the excursion. Otherwise a single unproductive
+        // collection (for example one where getMemoryUsage() read null and freed 0) would
+        // latch `lastForcedGcFreedMB` below the threshold and suppress every collection for
+        // the rest of the session, since nothing else resets it.
+        lastForcedGcAt = 0;
+        lastForcedGcFreedMB = 0;
         return;
     }
 
@@ -474,6 +484,22 @@ function checkMemoryUsage(memory: ReturnType<typeof getMemoryUsage>): void {
             } catch { }
         }
     }
+
+    if (!settings.store.forceGarbageCollection || typeof (window as any).gc !== "function") return;
+
+    const now = Date.now();
+    const neverCollected = lastForcedGcAt === 0;
+    const dueForCollection = neverCollected || now - lastForcedGcAt >= MIN_FORCED_GC_INTERVAL_MS;
+    const lastCollectionHelped = neverCollected || lastForcedGcFreedMB >= MIN_USEFUL_GC_FREED_MB;
+    if (!dueForCollection || !lastCollectionHelped) return;
+
+    const before = memory.usedMB;
+    try {
+        (window as any).gc();
+        lastForcedGcFreedMB = Math.max(0, before - (getMemoryUsage()?.usedMB ?? before));
+        lastForcedGcAt = now;
+        CrashHandlerLogger.info(`Forced garbage collection, reclaimed ~${Math.round(lastForcedGcFreedMB)}MB`);
+    } catch { }
 }
 
 function startPerformanceMonitoring(): void {
@@ -482,9 +508,10 @@ function startPerformanceMonitoring(): void {
     const interval = settings.store.performanceCheckInterval * 1000;
 
     performanceMonitorInterval = setInterval(() => {
-        const memory = getMemoryUsage();
-        checkMemoryUsage(memory);
+        checkMemoryUsage();
 
+        // Additional performance checks could go here
+        const memory = getMemoryUsage();
         if (memory && settings.store.logToConsole) {
             CrashHandlerLogger.debug(`Memory: ${memory.usedMB}/${memory.limitMB}MB`);
         }
@@ -531,7 +558,7 @@ export default definePlugin({
         {
             find: "#{intl::ERRORS_UNEXPECTED_CRASH}",
             replacement: {
-                match: /(?:this\.setState\(|[\w$.[\]"']+\.handleCrash\(this,)([^;]{1,120}?)\)/,
+                match: /(?:this\.setState\(|[\w$.[\]"']+\.handleCrash\(this,)(.+?)\)/,
                 replace: "$self.handleCrash(this,$1);"
             }
         }
@@ -539,6 +566,7 @@ export default definePlugin({
 
     start() {
         sessionStartTime = Date.now();
+        settings.store.sessionStartTime = sessionStartTime.toString();
 
         if (settings.store.enablePreventiveMeasures) {
             startPerformanceMonitoring();
@@ -553,7 +581,6 @@ export default definePlugin({
     },
 
     handleCrash(_this: any, errorState: any) {
-        void DataStore.del("KeepCurrentChannel_previousData");
         _this.setState(errorState);
 
         if (isDiscordHookError(errorState)) {
@@ -608,27 +635,23 @@ export default definePlugin({
                         recoveryAttempts = 0; // Reset if crashes are spaced out
                     }
                 }, 1000);
+            } catch { }
 
-                try {
-                    // Check for updates on first crash
-                    if (!hasCrashedOnce && settings.store.autoUpdate) {
-                        hasCrashedOnce = true;
-                        maybePromptToUpdate("Discord has crashed! There might be an Illegalcord update that fixes this. Update now?", true);
-                    }
-                } catch { }
-
-                try {
-                    if (settings.store.attemptToPreventCrashes) {
-                        this.handlePreventCrash(_this, errorState);
-                    }
-                } catch (err) {
-                    CrashHandlerLogger.error("Failed to handle crash recovery:", err);
-                    logCrash(errorState, true, false);
+            try {
+                // Check for updates on first crash
+                if (!hasCrashedOnce && settings.store.autoUpdate) {
+                    hasCrashedOnce = true;
+                    maybePromptToUpdate("Discord has crashed! There might be an Illegalcord update that fixes this. Update now?", true);
                 }
-            } finally {
-                setTimeout(() => {
-                    isRecovering = false;
-                }, 0);
+            } catch { }
+
+            try {
+                if (settings.store.attemptToPreventCrashes) {
+                    this.handlePreventCrash(_this, errorState);
+                }
+            } catch (err) {
+                CrashHandlerLogger.error("Failed to handle crash recovery:", err);
+                logCrash(errorState, true, false);
             }
         }, settings.store.recoveryDelay);
     },
@@ -745,36 +768,33 @@ export default definePlugin({
             }
         }
 
+        // Set recovering to false before updating state
+        setImmediate(() => isRecovering = false);
+
         try {
-            try {
-                _this.setState({ error: null, info: null });
+            _this.setState({ error: null, info: null });
 
-                const recoveryTime = Date.now() - recoveryStartTime;
-                CrashHandlerLogger.info(`Recovery successful in ${recoveryTime}ms`);
+            const recoveryTime = Date.now() - recoveryStartTime;
+            CrashHandlerLogger.info(`Recovery successful in ${recoveryTime}ms`);
 
-                // Log successful recovery
-                logCrash(errorState, true, true);
+            // Log successful recovery
+            logCrash(errorState, true, true);
 
-                if (settings.store.showRecoveryNotifications) {
-                    setTimeout(() => {
-                        try {
-                            showNotification({
-                                color: "#43b581",
-                                title: "Recovery Successful!",
-                                body: `Discord recovered from crash in ${recoveryTime}ms`,
-                                noPersist: true
-                            });
-                        } catch { }
-                    }, 500);
-                }
-            } catch (err) {
-                CrashHandlerLogger.error("Failed to update crash handler component:", err);
-                logCrash(errorState, true, false);
+            if (settings.store.showRecoveryNotifications) {
+                setTimeout(() => {
+                    try {
+                        showNotification({
+                            color: "#43b581",
+                            title: "Recovery Successful!",
+                            body: `Discord recovered from crash in ${recoveryTime}ms`,
+                            noPersist: true
+                        });
+                    } catch { }
+                }, 500);
             }
-        } finally {
-            setTimeout(() => {
-                isRecovering = false;
-            }, 0);
+        } catch (err) {
+            CrashHandlerLogger.error("Failed to update crash handler component:", err);
+            logCrash(errorState, true, false);
         }
     }
 

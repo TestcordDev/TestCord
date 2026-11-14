@@ -75,9 +75,9 @@ const safeRegex = (matcher: RegexMatcher) => {
 };
 
 const cleanJson5 = (input: string) => input
-    .replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, (_m, str: string | undefined) => str ?? "")
-    .replace(/("(?:\\.|[^"\\])*")|([{,]\s*)([A-Za-z_$][\w$]*)(\s*:)/g, (_m, str: string | undefined, pre: string, key: string, colon: string) => str ?? `${pre}"${key}"${colon}`)
-    .replace(/("(?:\\.|[^"\\])*")|,\s*([}\]])/g, (_m, str: string | undefined, close: string) => str ?? close);
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "")
+    .replace(/,\s*([}\]])/g, "$1");
 
 const parseRulesFile = (input: string) => {
     const cleaned = cleanJson5(input);

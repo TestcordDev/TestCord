@@ -4,12 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { definePluginSettings } from "@api/Settings";
 import { insertTextIntoChatInputBox } from "@utils/discord";
 import { t } from "@utils/testcordI18n";
 import definePlugin, { OptionType } from "@utils/types";
-
-import managedStyle from "./styles.css?managed";
 
 const SNOWFLAKE_RE = /^\d{15,21}$/;
 
@@ -25,7 +25,6 @@ const settings = definePluginSettings({
 
 let popoverEl: HTMLDivElement | null = null;
 let repositionTarget: Range | null = null;
-let pendingRafId: number | null = null;
 
 function removePopover() {
     popoverEl?.remove();
@@ -50,27 +49,13 @@ function showPopover(id: string, range: Range) {
     const btn = document.createElement("button");
     btn.className = "fastping-popover-btn";
     btn.type = "button";
-
-    const svgNs = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(svgNs, "svg");
-    svg.setAttribute("width", "13");
-    svg.setAttribute("height", "13");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "2.5");
-    svg.setAttribute("stroke-linecap", "round");
-    svg.setAttribute("stroke-linejoin", "round");
-
-    const path1 = document.createElementNS(svgNs, "path");
-    path1.setAttribute("d", "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9");
-    const path2 = document.createElementNS(svgNs, "path");
-    path2.setAttribute("d", "M13.73 21a2 2 0 0 1-3.46 0");
-    svg.append(path1, path2);
-
-    const span = document.createElement("span");
-    span.textContent = `${t("إشارة", "Ping")} ${id}`;
-    btn.append(svg, span);
+    btn.innerHTML = `
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
+            <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+        </svg>
+        <span>${t("إشارة", "Ping")} ${id}</span>
+    `;
 
     btn.addEventListener("mousedown", e => {
         // prevent the chat input from losing its remembered selection before we read it
@@ -101,14 +86,8 @@ function isInsideChatInput(node: Node | null): boolean {
 function onDblClick(e: MouseEvent) {
     if (popoverEl?.contains(e.target as Node)) return;
 
-    if (pendingRafId !== null) {
-        cancelAnimationFrame(pendingRafId);
-        pendingRafId = null;
-    }
-
     // let the browser resolve its native double-click word selection first
-    pendingRafId = requestAnimationFrame(() => {
-        pendingRafId = null;
+    requestAnimationFrame(() => {
         const selection = window.getSelection();
         if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
             removePopover();
@@ -131,6 +110,7 @@ function onScrollOrResize() {
     }
 }
 
+// @ts-ignore
 function onDocMouseDown(e: MouseEvent) {
     if (popoverEl && !popoverEl.contains(e.target as Node)) {
         removePopover();
@@ -147,7 +127,6 @@ export default definePlugin({
     description: "Double-click a user ID you just typed in the chat box to instantly turn it into a <@mention>.",
     authors: [{ name: "Unknown", id: 0n }],
     settings,
-    managedStyle,
 
     start() {
         document.addEventListener("dblclick", onDblClick, true);
@@ -158,10 +137,6 @@ export default definePlugin({
     },
 
     stop() {
-        if (pendingRafId !== null) {
-            cancelAnimationFrame(pendingRafId);
-            pendingRafId = null;
-        }
         document.removeEventListener("dblclick", onDblClick, true);
         document.removeEventListener("mousedown", onDocMouseDown, true);
         document.removeEventListener("keydown", onKeyDown, true);

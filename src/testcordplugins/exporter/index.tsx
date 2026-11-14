@@ -17,41 +17,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import type { GuildMember, User } from "@vencord/discord-types";
 import { findStoreLazy } from "@webpack";
 import { Button, ChannelStore, ContextMenuApi, Forms, GuildMemberStore, GuildRoleStore, GuildStore, Menu, MessageStore, Modal, PresenceStore, React, ScrollerThin, Select, SelectedChannelStore, SelectedGuildStore, TabBar, Text, TextInput, Toasts, useEffect, useRef, UserProfileStore, UserStore, useState } from "@webpack/common";
-import { zip } from "fflate";
-
-function zipAsync(files: Record<string, Uint8Array>): Promise<Uint8Array> {
-    return new Promise((resolve, reject) => {
-        zip(files, (err, data) => (err ? reject(err) : resolve(data)));
-    });
-}
-
-export interface ExportOptions {
-    includeProfileIcons: boolean;
-    includeProfileDetails: boolean;
-    includeRoles: boolean;
-    includeMedia: boolean;
-    localAttachments: boolean;
-    includeEmbeds: boolean;
-    includeReactions: boolean;
-    includeDeletedMessages: boolean;
-    includeBots: boolean;
-    loadedOnly: boolean;
-}
-
-function getDefaultExportOptions(): ExportOptions {
-    return {
-        includeProfileIcons: settings.store.includeProfileIcons,
-        includeProfileDetails: settings.store.includeProfileDetails,
-        includeRoles: settings.store.includeRoles,
-        includeMedia: settings.store.includeMedia,
-        localAttachments: settings.store.localAttachments,
-        includeEmbeds: settings.store.includeEmbeds,
-        includeReactions: settings.store.includeReactions,
-        includeDeletedMessages: settings.store.includeDeletedMessages,
-        includeBots: settings.store.includeBots,
-        loadedOnly: settings.store.loadedOnly,
-    };
-}
+import { zipSync } from "fflate";
 
 const ChannelMemberStore = findStoreLazy("ChannelMemberStore") as {
     getProps(guildId?: string, channelId?: string): { groups: { count: number; id: string; }[]; };
@@ -230,9 +196,9 @@ export interface SerializedUser {
     pronouns: string | null;
 }
 
-function serializeUserFull(user: User, member?: GuildMember | null, guildId?: string, opts: ExportOptions = getDefaultExportOptions()): SerializedUser {
-    const avatarUrl = opts.includeProfileIcons ? getUserAvatarUrl(user, member, guildId) : "";
-    const bannerUrl = opts.includeProfileIcons ? getUserBannerUrl(user, member, guildId) : null;
+function serializeUserFull(user: User, member?: GuildMember | null, guildId?: string): SerializedUser {
+    const avatarUrl = getUserAvatarUrl(user, member, guildId);
+    const bannerUrl = getUserBannerUrl(user, member, guildId);
     const createdAt = getSnowflakeDate(user.id);
     const accountAgeDays = getAccountAgeDays(user.id);
 
@@ -243,8 +209,8 @@ function serializeUserFull(user: User, member?: GuildMember | null, guildId?: st
         serverTenureDays = Math.floor((Date.now() - joinedAtDate.getTime()) / (1000 * 60 * 60 * 24));
     }
 
-    const status = opts.includeProfileDetails ? (PresenceStore.getStatus(user.id) || "offline") : "";
-    const activitiesRaw = opts.includeProfileDetails ? (PresenceStore.getActivities(user.id) || []) : [];
+    const status = PresenceStore.getStatus(user.id) || "offline";
+    const activitiesRaw = PresenceStore.getActivities(user.id) || [];
     let customStatus: string | null = null;
     const activities: string[] = [];
 
@@ -258,10 +224,10 @@ function serializeUserFull(user: User, member?: GuildMember | null, guildId?: st
     }
 
     const flags = (user.publicFlags ?? (user as any).flags ?? 0);
-    const badges = opts.includeProfileDetails ? decodeBadges(flags) : [];
+    const badges = decodeBadges(flags);
 
     const roles: Array<{ id: string; name: string; color: number; colorHex: string; position: number; }> = [];
-    if (opts.includeRoles && guildId && member?.roles) {
+    if (guildId && member?.roles) {
         for (const rId of member.roles) {
             const r = GuildRoleStore.getRole(guildId, rId);
             if (r) {
@@ -276,15 +242,13 @@ function serializeUserFull(user: User, member?: GuildMember | null, guildId?: st
 
     let bio: string | null = null;
     let pronouns: string | null = null;
-    if (opts.includeProfileDetails) {
-        try {
-            const profile = UserProfileStore.getUserProfile(user.id);
-            if (profile) {
-                bio = profile.bio || null;
-                pronouns = profile.pronouns || null;
-            }
-        } catch { }
-    }
+    try {
+        const profile = UserProfileStore.getUserProfile(user.id);
+        if (profile) {
+            bio = profile.bio || null;
+            pronouns = profile.pronouns || null;
+        }
+    } catch { }
 
     return {
         id: user.id,
@@ -297,10 +261,10 @@ function serializeUserFull(user: User, member?: GuildMember | null, guildId?: st
         system: (user as any).system ?? false,
         avatarUrl,
         bannerUrl,
-        createdAt: opts.includeProfileDetails ? createdAt.toISOString() : "",
-        accountAgeDays: opts.includeProfileDetails ? accountAgeDays : 0,
-        joinedAt: opts.includeProfileDetails && joinedAtDate ? joinedAtDate.toISOString() : null,
-        serverTenureDays: opts.includeProfileDetails ? serverTenureDays : null,
+        createdAt: createdAt.toISOString(),
+        accountAgeDays,
+        joinedAt: joinedAtDate ? joinedAtDate.toISOString() : null,
+        serverTenureDays,
         status,
         customStatus,
         activities,
@@ -402,32 +366,18 @@ function fromCachedMessage(m: any, deleted: boolean): RichMessage {
     };
 }
 
-function getLoadedRichMessages(channelId: string, includeDeleted: boolean = settings.store.includeDeletedMessages): RichMessage[] {
-    const cached = MessageStore.getMessages?.(channelId);
-    if (!cached) return [];
-    const raw = Array.isArray(cached)
-        ? cached
-        : ((cached as any)._array ?? (typeof (cached as any).toArray === "function" ? (cached as any).toArray() : Object.values(cached)));
+function getLoadedRichMessages(channelId: string): RichMessage[] {
+    const cached = MessageStore.getMessages(channelId);
+    const raw = Array.isArray(cached) ? cached : (cached._array ?? Object.values(cached));
     return raw
-        .filter((m: any) => {
-            if (!m) return false;
-            const isDeleted = Boolean(m.deleted || m.state === "DELETED" || m.mlDeleted);
-            if (isDeleted) return includeDeleted;
-            return m.state === "SENT";
-        })
-        .sort((a: any, b: any) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
-        .map((m: any) => fromCachedMessage(m, Boolean(m.deleted || m.state === "DELETED" || m.mlDeleted)));
+        .filter(m => m && m.state === "SENT" && !m.deleted && !m.mlDeleted)
+        .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
+        .map(m => fromCachedMessage(m, false));
 }
 
 const MAX_PAGE_RETRIES = 3;
 
-async function fetchAllMessages(
-    channelId: string,
-    token: string,
-    onProgress: (n: number) => void,
-    signal?: AbortSignal,
-    includeDeleted: boolean = settings.store.includeDeletedMessages
-): Promise<RichMessage[]> {
+async function fetchAllMessages(channelId: string, token: string, onProgress: (n: number) => void, signal?: AbortSignal): Promise<RichMessage[]> {
     const messageMap = new Map<string, RichMessage>();
     let beforeId: string | null = null;
     let count = 0;
@@ -522,11 +472,11 @@ async function fetchAllMessages(
         await sleep(250);
     }
 
-    if (includeDeleted) {
+    if (settings.store.includeDeletedMessages) {
         try {
-            const cached = MessageStore.getMessages?.(channelId);
+            const cached = (findStoreLazy("MessageStore") as any)?.getMessages?.(channelId);
             if (cached) {
-                const raw = Array.isArray(cached) ? cached : ((cached as any)._array ?? (typeof (cached as any).toArray === "function" ? (cached as any).toArray() : Object.values(cached)));
+                const raw = Array.isArray(cached) ? cached : (cached._array ?? (typeof cached.toArray === "function" ? cached.toArray() : Object.values(cached)));
                 for (const m of raw) {
                     if (m && (m.deleted || m.state === "DELETED" || m.mlDeleted) && !messageMap.has(m.id)) {
                         messageMap.set(m.id, fromCachedMessage(m, true));
@@ -580,10 +530,8 @@ function getUniqueFilename(filename: string, usedNames: Set<string>): string {
 }
 
 async function downloadAttachmentData(url: string, signal?: AbortSignal): Promise<Uint8Array | null> {
-    const safeUrl = getSafeExportUrl(url);
-    if (!safeUrl) return null;
     try {
-        const res = await fetch(safeUrl, { signal });
+        const res = await fetch(url, { signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const buf = await res.arrayBuffer();
         return new Uint8Array(buf);
@@ -659,25 +607,7 @@ function escapeXml(str: any): string {
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-}
-
-function getSafeExportUrl(raw: unknown, allowLocalAttachment = false): string {
-    const s = String(raw ?? "").trim();
-    if (!s) return "";
-    if (allowLocalAttachment && /^attachments(?:\/[a-zA-Z0-9._-]+)+$/.test(s)) {
-        const segments = s.split("/");
-        if (segments.every(segment => segment !== "." && segment !== "..")) return s;
-    }
-    try {
-        const parsed = new URL(s);
-        if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.href;
-    } catch { }
-    return "";
-}
-
-function safeExportUrl(raw: unknown, allowLocalAttachment = false): string {
-    return escapeXml(getSafeExportUrl(raw, allowLocalAttachment));
+        .replace(/'/g, "&apos;");
 }
 
 function escapeCsv(val: any): string {
@@ -719,59 +649,46 @@ function toYamlString(obj: any, indent = 0): string {
 // ── Generators for 9 Formats ──
 
 // 1. MESSAGES BUILDERS
-function buildMessagesBodyHtml(messages: RichMessage[], opts: ExportOptions = getDefaultExportOptions()): string {
-    return messages.map(m => {
-        const d = escapeXml(new Date(m.timestamp).toLocaleString());
+function buildMessagesHtml(messages: RichMessage[], channelName: string): string {
+    const rows = messages.map(m => {
+        const d = new Date(m.timestamp).toLocaleString();
         const edited = m.editedAt ? "<span class=\"edited\">(edited)</span>" : "";
         const pinned = m.pinned ? "<span class=\"pin\">[pinned]</span>" : "";
-        let defaultIdx = 0;
-        try { defaultIdx = Math.abs(Number((BigInt(m.authorId || "0") >> 22n) % 6n)); } catch { }
-        const rawAvatarUrl = m.authorAvatar
-            ? `https://cdn.discordapp.com/avatars/${encodeURIComponent(m.authorId)}/${encodeURIComponent(m.authorAvatar)}.webp?size=32`
-            : `https://cdn.discordapp.com/embed/avatars/${defaultIdx}.png`;
-        const avatarUrl = safeExportUrl(rawAvatarUrl);
+        const avatarUrl = m.authorAvatar
+            ? `https://cdn.discordapp.com/avatars/${m.authorId}/${m.authorAvatar}.webp?size=32`
+            : `https://cdn.discordapp.com/embed/avatars/${Math.abs(Number((BigInt(m.authorId || "0") >> 22n) % 6n))}.png`;
         const replyHtml = m.referencedMessage
-            ? `<div class="reply"><b>${escapeXml(m.referencedMessage.authorName)}</b>: ${escapeXml(m.referencedMessage.content)}</div>`
+            ? `<div class="reply"><b>${m.referencedMessage.authorName}</b>: ${escapeXml(m.referencedMessage.content)}</div>`
             : "";
         const mediaHtml = m.attachments.length ? m.attachments.map(a => {
-            const safeUrl = safeExportUrl(a.url, true);
-            const safeName = escapeXml(a.filename);
-            const safeSize = escapeXml(formatSize(a.size));
-            if (!safeUrl) return `<div class="attachment"><span>${safeName}</span> <span class="size">${safeSize}</span></div>`;
             const t_type = getMediaType(a.url, a.contentType);
-            if (t_type === "image") return `<div class="media"><img src="${safeUrl}" alt="${safeName}" loading="lazy"><div class="media-name">${safeName} (${safeSize})</div></div>`;
-            if (t_type === "video") return `<div class="media"><video src="${safeUrl}" controls preload="none"></video><div class="media-name">${safeName}</div></div>`;
-            if (t_type === "audio") return `<div class="media"><audio src="${safeUrl}" controls></audio><div class="media-name">${safeName}</div></div>`;
-            return `<div class="attachment"><a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeName}</a> <span class="size">${safeSize}</span></div>`;
+            if (t_type === "image") return `<div class="media"><img src="${a.url}" alt="${escapeXml(a.filename)}" loading="lazy"><div class="media-name">${escapeXml(a.filename)} (${formatSize(a.size)})</div></div>`;
+            if (t_type === "video") return `<div class="media"><video src="${a.url}" controls preload="none"></video><div class="media-name">${escapeXml(a.filename)}</div></div>`;
+            if (t_type === "audio") return `<div class="media"><audio src="${a.url}" controls></audio><div class="media-name">${escapeXml(a.filename)}</div></div>`;
+            return `<div class="attachment"><a href="${a.url}" target="_blank">${escapeXml(a.filename)}</a> <span class="size">${formatSize(a.size)}</span></div>`;
         }).join("") : "";
-        const embedHtml = opts.includeEmbeds ? m.embeds.map(e => {
+        const embedHtml = settings.store.includeEmbeds ? m.embeds.map(e => {
             let html = '<div class="embed">';
             if (e.title) html += `<div class="embed-title">${escapeXml(e.title)}</div>`;
             if (e.description) html += `<div class="embed-desc">${escapeXml(e.description.slice(0, 300))}</div>`;
-            const safeImg = safeExportUrl(e.image);
-            if (safeImg) html += `<img src="${safeImg}" class="embed-img" loading="lazy">`;
-            const safeUrl = safeExportUrl(e.url);
-            if (safeUrl) html += `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="embed-url">${escapeXml(e.url)}</a>`;
+            if (e.image) html += `<img src="${e.image}" class="embed-img" loading="lazy">`;
+            if (e.url) html += `<a href="${e.url}" target="_blank" class="embed-url">${escapeXml(e.url)}</a>`;
             return html + "</div>";
         }).join("") : "";
-        const stickerHtml = opts.includeReactions ? m.stickers.map(s => `<span class="sticker">${escapeXml(s.name)}</span>`).join("") : "";
-        const reactHtml = (opts.includeReactions && m.reactions.length)
-            ? `<div class="reactions">${m.reactions.map(r => `<span class="reaction">${escapeXml(r.emoji)} ${Number(r.count) || 0}</span>`).join("")}</div>` : "";
+        const stickerHtml = settings.store.includeReactions ? m.stickers.map(s => `<span class="sticker">${escapeXml(s.name)}</span>`).join("") : "";
+        const reactHtml = (settings.store.includeReactions && m.reactions.length)
+            ? `<div class="reactions">${m.reactions.map(r => `<span class="reaction">${escapeXml(r.emoji)} ${r.count}</span>`).join("")}</div>` : "";
         const content = m.content ? `<div class="content">${escapeXml(m.content).replace(/\n/g, "<br>")}</div>` : "";
         const msgClass = m.deleted ? "msg deleted" : "msg";
-        return `<div class="${msgClass}">${replyHtml}<div class="msg-header">${opts.includeProfileIcons && avatarUrl ? `<img src="${avatarUrl}" class="avatar">` : ""}<span class="author">${escapeXml(m.authorName)}</span><span class="ts">${d}</span>${edited}${pinned}</div>${content}${mediaHtml}${embedHtml}${stickerHtml}${reactHtml}</div>`;
+        return `<div class="${msgClass}">${replyHtml}<div class="msg-header">${settings.store.includeProfileIcons ? `<img src="${avatarUrl}" class="avatar">` : ""}<span class="author">${escapeXml(m.authorName)}</span><span class="ts">${d}</span>${edited}${pinned}</div>${content}${mediaHtml}${embedHtml}${stickerHtml}${reactHtml}</div>`;
     }).join("");
-}
-
-function buildMessagesHtml(messages: RichMessage[], channelName: string, opts: ExportOptions = getDefaultExportOptions()): string {
-    const rows = buildMessagesBodyHtml(messages, opts);
 
     return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Export — ${escapeXml(channelName)}</title>
 <style>*{box-sizing:border-box;margin:0;padding:0}body{background:#1e1f22;color:#dbdee1;font-family:system-ui,-apple-system,sans-serif;padding:20px;max-width:920px;margin:0 auto}h1{color:#5865f2;margin-bottom:4px}.meta{color:#949ba4;font-size:13px;margin-bottom:24px}.msg.deleted{background-color:rgba(240,71,71,0.1);border-left:2px solid #f04747}.msg{padding:10px 12px;border-radius:4px;margin-bottom:2px}.msg:hover{background:rgba(255,255,255,0.04)}.msg-header{display:flex;align-items:center;gap:8px;margin-bottom:4px}.avatar{width:32px;height:32px;border-radius:50%}.author{font-weight:700;color:#f2f3f5;font-size:14px}.ts{font-size:11px;color:#949ba4;margin-left:4px}.edited,.pin{font-size:10px;color:#949ba4;margin-left:4px}.reply{font-size:12px;color:#949ba4;padding:4px 8px;border-left:3px solid #4f545c;margin-bottom:6px;background:rgba(255,255,255,0.03)}.content{font-size:14px;line-height:1.5;color:#dbdee1;white-space:pre-wrap;word-break:break-word;margin-bottom:4px}.media{margin:6px 0}.media img,.media video{max-width:420px;max-height:320px;border-radius:8px;display:block}.media-name{font-size:11px;color:#949ba4;margin-top:2px}.attachment{padding:6px 10px;background:rgba(0,0,0,0.2);border-radius:4px;margin:4px 0;display:inline-block}.attachment a{color:#00aff4;text-decoration:none}.embed{border-left:4px solid #5865f2;background:rgba(255,255,255,0.04);border-radius:0 4px 4px 0;padding:8px 12px;margin:6px 0}.embed-title{font-weight:700;color:#00aff4;margin-bottom:4px}.embed-desc{font-size:13px;color:#dbdee1}.embed-img{max-width:300px;border-radius:4px;margin-top:6px}.embed-url{font-size:12px;color:#00aff4;display:block;margin-top:4px;text-decoration:none}.sticker{font-size:12px;color:#b5bac1;background:rgba(255,255,255,0.06);border-radius:4px;padding:2px 6px;margin:2px}.reactions{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.reaction{background:rgba(255,255,255,0.08);border-radius:8px;padding:2px 8px;font-size:12px}audio{width:300px;margin-top:4px}</style>
-</head><body><h1>${escapeXml(channelName)}</h1><p class="meta">Exported on ${escapeXml(new Date().toLocaleString())} · ${messages.length} messages</p>${rows}</body></html>`;
+</head><body><h1>${escapeXml(channelName)}</h1><p class="meta">Exported on ${new Date().toLocaleString()} · ${messages.length} messages</p>${rows}</body></html>`;
 }
 
-function buildMessagesTxt(messages: RichMessage[], channelName: string, opts: ExportOptions = getDefaultExportOptions()): string {
+function buildMessagesTxt(messages: RichMessage[], channelName: string): string {
     const lines = [`=== Export Messages — ${channelName} ===`, `Exported on ${new Date().toLocaleString()}`, `Total: ${messages.length} messages`, ""];
     for (const m of messages) {
         const d = new Date(m.timestamp).toLocaleString();
@@ -780,10 +697,10 @@ function buildMessagesTxt(messages: RichMessage[], channelName: string, opts: Ex
         if (m.attachments.length) {
             for (const a of m.attachments) lines.push(`  [${getMediaType(a.url, a.contentType).toUpperCase()}] ${a.filename} (${formatSize(a.size)}) — ${a.url}`);
         }
-        if (opts.includeEmbeds) {
+        if (settings.store.includeEmbeds) {
             for (const e of m.embeds) { if (e.url) lines.push(`  [LINK] ${e.title ?? "Embed"}: ${e.url}`); }
         }
-        if (opts.includeReactions) {
+        if (settings.store.includeReactions) {
             for (const s of m.stickers) lines.push(`  [STICKER] ${s.name}`);
             if (m.reactions.length) lines.push(`  ${m.reactions.map(r => `${r.emoji} x${r.count}`).join(" ")}`);
         }
@@ -791,7 +708,7 @@ function buildMessagesTxt(messages: RichMessage[], channelName: string, opts: Ex
     return lines.join("\n");
 }
 
-function buildMessagesMd(messages: RichMessage[], channelName: string, opts: ExportOptions = getDefaultExportOptions()): string {
+function buildMessagesMd(messages: RichMessage[], channelName: string): string {
     const lines = [`# Export Messages — ${channelName}`, `> Exported on ${new Date().toLocaleString()} · **${messages.length} messages**`, ""];
     for (const m of messages) {
         const d = new Date(m.timestamp).toLocaleString();
@@ -799,18 +716,12 @@ function buildMessagesMd(messages: RichMessage[], channelName: string, opts: Exp
         lines.push(`**${m.authorName}** — *${d}*${m.editedAt ? " *(edited)*" : ""}${m.pinned ? " *[pinned]*" : ""}${m.deleted ? " **[DELETED]**" : ""}`);
         if (m.content) lines.push(m.content);
         if (m.attachments.length) {
-            for (const a of m.attachments) {
-                const url = getSafeExportUrl(a.url, true);
-                if (url) lines.push(`[${a.filename}](${url}) *(${formatSize(a.size)})*`);
-            }
+            for (const a of m.attachments) lines.push(`[${a.filename}](${a.url}) *(${formatSize(a.size)})*`);
         }
-        if (opts.includeEmbeds) {
-            for (const e of m.embeds) {
-                const url = getSafeExportUrl(e.url);
-                if (url) lines.push(`[${e.title ?? "Link"}](${url})`);
-            }
+        if (settings.store.includeEmbeds) {
+            for (const e of m.embeds) { if (e.url) lines.push(`[${e.title ?? "Link"}](${e.url})`); }
         }
-        if (opts.includeReactions) {
+        if (settings.store.includeReactions) {
             for (const s of m.stickers) lines.push(`*Sticker: ${s.name}*`);
             if (m.reactions.length) lines.push(m.reactions.map(r => `${r.emoji} \`${r.count}\``).join(" "));
         }
@@ -848,14 +759,11 @@ function buildMessagesXml(messages: RichMessage[], channelName: string): string 
         "  <messages>"
     ];
     for (const m of messages) {
-        lines.push(`    <message id="${escapeXml(m.id)}" timestamp="${escapeXml(m.timestamp)}" authorId="${escapeXml(m.authorId)}" authorName="${escapeXml(m.authorName)}" deleted="${m.deleted ? "true" : "false"}">`);
+        lines.push(`    <message id="${m.id}" timestamp="${m.timestamp}" authorId="${m.authorId}" authorName="${escapeXml(m.authorName)}" deleted="${m.deleted ? "true" : "false"}">`);
         lines.push(`      <content>${escapeXml(m.content)}</content>`);
         if (m.attachments.length) {
             lines.push("      <attachments>");
-            for (const a of m.attachments) {
-                const url = escapeXml(getSafeExportUrl(a.url, true));
-                lines.push(`        <attachment filename="${escapeXml(a.filename)}" size="${escapeXml(a.size)}" url="${url}"/>`);
-            }
+            for (const a of m.attachments) lines.push(`        <attachment filename="${escapeXml(a.filename)}" size="${a.size}" url="${escapeXml(a.url)}"/>`);
             lines.push("      </attachments>");
         }
         lines.push("    </message>");
@@ -884,10 +792,8 @@ function buildMessagesBbcode(messages: RichMessage[], channelName: string): stri
         if (m.content) lines.push(m.content);
         if (m.attachments.length) {
             for (const a of m.attachments) {
-                const url = getSafeExportUrl(a.url, true);
-                if (!url) continue;
-                if (getMediaType(a.url, a.contentType) === "image") lines.push(`[img]${url}[/img]`);
-                else lines.push(`[url=${url}]${a.filename}[/url] (${formatSize(a.size)})`);
+                if (getMediaType(a.url, a.contentType) === "image") lines.push(`[img]${a.url}[/img]`);
+                else lines.push(`[url=${a.url}]${a.filename}[/url] (${formatSize(a.size)})`);
             }
         }
         lines.push("");
@@ -896,46 +802,36 @@ function buildMessagesBbcode(messages: RichMessage[], channelName: string): stri
 }
 
 // 2. MEMBER LIST BUILDERS
-function buildMembersCardsHtml(members: SerializedUser[], opts: ExportOptions = getDefaultExportOptions()): string {
-    return members.map(m => {
-        const roleTags = opts.includeRoles ? m.roles.map(r => {
-            const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(r.colorHex) ? r.colorHex : "#99aab5";
-            return `<span class="role-tag" style="border-color:${safeColor};color:${safeColor}">${escapeXml(r.name)}</span>`;
-        }).join("") : "";
-        const badgeTags = opts.includeProfileDetails ? m.badges.map(b => `<span class="badge-tag">${escapeXml(b)}</span>`).join("") : "";
-        const safeStatus = /^[a-z0-9_-]+$/i.test(m.status) ? m.status : "offline";
-        const statusClass = `status-${safeStatus}`;
-        const safeBanner = safeExportUrl(m.bannerUrl);
-        const bannerStyle = safeBanner ? `background-image:url('${safeBanner.replace(/\)/g, "%29")}');background-size:cover;` : "";
-        const safeAvatar = safeExportUrl(m.avatarUrl);
+function buildMembersHtml(members: SerializedUser[], title: string): string {
+    const cards = members.map(m => {
+        const roleTags = settings.store.includeRoles ? m.roles.map(r => `<span class="role-tag" style="border-color:${r.colorHex};color:${r.colorHex}">${escapeXml(r.name)}</span>`).join("") : "";
+        const badgeTags = settings.store.includeProfileDetails ? m.badges.map(b => `<span class="badge-tag">${escapeXml(b)}</span>`).join("") : "";
+        const statusClass = `status-${m.status}`;
+        const bannerStyle = m.bannerUrl ? `background-image:url(${m.bannerUrl});background-size:cover;` : "";
 
         return `<div class="member-card">
   <div class="card-banner" style="${bannerStyle}"></div>
   <div class="card-header">
     <div class="avatar-wrap">
-      ${opts.includeProfileIcons && safeAvatar ? `<img src="${safeAvatar}" class="avatar">` : `<div class="avatar-ph">${escapeXml(m.displayName[0] ?? "?")}</div>`}
-      ${opts.includeProfileDetails && m.status ? `<span class="status-dot ${statusClass}"></span>` : ""}
+      ${settings.store.includeProfileIcons ? `<img src="${m.avatarUrl}" class="avatar">` : `<div class="avatar-ph">${escapeXml(m.displayName[0] ?? "?")}</div>`}
+      <span class="status-dot ${statusClass}"></span>
     </div>
     <div class="user-names">
       <div class="display-name">${escapeXml(m.nickname || m.globalName || m.username)}${m.bot ? ' <span class="bot-tag">BOT</span>' : ""}</div>
-      <div class="handle">@${escapeXml(m.username)} ${m.discriminator !== "0" ? `#${escapeXml(m.discriminator)}` : ""} • ID: ${escapeXml(m.id)}</div>
+      <div class="handle">@${escapeXml(m.username)} ${m.discriminator !== "0" ? `#${m.discriminator}` : ""} • ID: ${m.id}</div>
     </div>
   </div>
   <div class="card-body">
     ${m.customStatus ? `<div class="status-text">${escapeXml(m.customStatus)}</div>` : ""}
-    ${m.bio && opts.includeProfileDetails ? `<div class="bio">${escapeXml(m.bio)}</div>` : ""}
-    ${m.pronouns && opts.includeProfileDetails ? `<div class="meta-row"><b>Pronouns:</b> ${escapeXml(m.pronouns)}</div>` : ""}
-    ${opts.includeProfileDetails && m.createdAt ? `<div class="meta-row"><b>Created:</b> ${escapeXml(new Date(m.createdAt).toLocaleDateString())} (${Number(m.accountAgeDays) || 0}d ago)</div>` : ""}
-    ${opts.includeProfileDetails && m.joinedAt ? `<div class="meta-row"><b>Joined:</b> ${escapeXml(new Date(m.joinedAt).toLocaleDateString())} (${Number(m.serverTenureDays) || 0}d ago)</div>` : ""}
+    ${m.bio && settings.store.includeProfileDetails ? `<div class="bio">${escapeXml(m.bio)}</div>` : ""}
+    ${m.pronouns && settings.store.includeProfileDetails ? `<div class="meta-row"><b>Pronouns:</b> ${escapeXml(m.pronouns)}</div>` : ""}
+    <div class="meta-row"><b>Created:</b> ${new Date(m.createdAt).toLocaleDateString()} (${m.accountAgeDays}d ago)</div>
+    ${m.joinedAt ? `<div class="meta-row"><b>Joined:</b> ${new Date(m.joinedAt).toLocaleDateString()} (${m.serverTenureDays}d ago)</div>` : ""}
     ${badgeTags ? `<div class="badges-row">${badgeTags}</div>` : ""}
     ${roleTags ? `<div class="roles-row">${roleTags}</div>` : ""}
   </div>
 </div>`;
     }).join("");
-}
-
-function buildMembersHtml(members: SerializedUser[], title: string, opts: ExportOptions = getDefaultExportOptions()): string {
-    const cards = buildMembersCardsHtml(members, opts);
 
     return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Member List — ${escapeXml(title)}</title>
 <style>*{box-sizing:border-box;margin:0;padding:0}body{background:#111214;color:#dbdee1;font-family:system-ui,-apple-system,sans-serif;padding:24px;max-width:1200px;margin:0 auto}h1{color:#5865f2;margin-bottom:4px}.meta{color:#949ba4;font-size:13px;margin-bottom:24px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}.member-card{background:#1e1f22;border-radius:12px;overflow:hidden;border:1px solid rgba(255,255,255,0.06);display:flex;flex-direction:column}.card-banner{height:60px;background:#2b2d31}.card-header{padding:0 14px;margin-top:-24px;display:flex;align-items:flex-end;gap:12px;margin-bottom:10px}.avatar-wrap{position:relative;width:56px;height:56px;flex-shrink:0}.avatar{width:56px;height:56px;border-radius:50%;border:4px solid #1e1f22;object-fit:cover}.avatar-ph{width:56px;height:56px;border-radius:50%;border:4px solid #1e1f22;background:#5865f2;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px}.status-dot{position:absolute;bottom:2px;right:2px;width:14px;height:14px;border-radius:50%;border:3px solid #1e1f22}.status-online{background:#23a55a}.status-idle{background:#f0b232}.status-dnd{background:#f23f43}.status-offline{background:#80848e}.user-names{overflow:hidden}.display-name{font-size:15px;font-weight:700;color:#f2f3f5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.handle{font-size:11px;color:#949ba4}.bot-tag{background:#5865f2;color:#fff;font-size:9px;padding:1px 4px;border-radius:3px;font-weight:700;vertical-align:middle}.card-body{padding:0 14px 14px;display:flex;flex-direction:column;gap:6px;font-size:12px}.status-text{font-style:italic;color:#b5bac1;background:rgba(0,0,0,0.2);padding:4px 8px;border-radius:4px}.bio{background:rgba(255,255,255,0.03);padding:6px 8px;border-radius:6px;color:#dbdee1;white-space:pre-wrap;word-break:break-word}.meta-row{color:#949ba4}.meta-row b{color:#b5bac1}.badges-row,.roles-row{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.badge-tag{background:rgba(88,101,242,0.15);color:#5865f2;border-radius:4px;padding:2px 6px;font-size:10px;font-weight:600}.role-tag{border:1px solid;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:600;background:rgba(0,0,0,0.2)}</style>
@@ -946,8 +842,8 @@ function buildMembersTxt(members: SerializedUser[], title: string): string {
     const lines = [`=== Member List — ${title} ===`, `Exported on ${new Date().toLocaleString()}`, `Total Members: ${members.length}`, ""];
     for (const m of members) {
         lines.push(`ID: ${m.id} | @${m.username}${m.nickname ? ` (Nick: ${m.nickname})` : ""} | Name: ${m.displayName}${m.bot ? " [BOT]" : ""}`);
-        if (m.status) lines.push(`  Status: ${m.status}${m.customStatus ? ` (${m.customStatus})` : ""}`);
-        if (m.createdAt) lines.push(`  Created: ${m.createdAt} (${m.accountAgeDays} days ago)`);
+        lines.push(`  Status: ${m.status}${m.customStatus ? ` (${m.customStatus})` : ""}`);
+        lines.push(`  Created: ${m.createdAt} (${m.accountAgeDays} days ago)`);
         if (m.joinedAt) lines.push(`  Joined: ${m.joinedAt} (${m.serverTenureDays} days ago)`);
         if (m.roles.length) lines.push(`  Roles: ${m.roles.map(r => r.name).join(", ")}`);
         if (m.badges.length) lines.push(`  Badges: ${m.badges.join(", ")}`);
@@ -961,8 +857,8 @@ function buildMembersMd(members: SerializedUser[], title: string): string {
     for (const m of members) {
         lines.push(`### ${m.displayName} (@${m.username}) ${m.bot ? "`[BOT]`" : ""}`);
         lines.push(`- **User ID:** \`${m.id}\``);
-        if (m.status) lines.push(`- **Status:** \`${m.status}\`${m.customStatus ? ` — *${m.customStatus}*` : ""}`);
-        if (m.createdAt) lines.push(`- **Created:** ${m.createdAt.slice(0, 10)} (*${m.accountAgeDays} days ago*)`);
+        lines.push(`- **Status:** \`${m.status}\`${m.customStatus ? ` — *${m.customStatus}*` : ""}`);
+        lines.push(`- **Created:** ${m.createdAt.slice(0, 10)} (*${m.accountAgeDays} days ago*)`);
         if (m.joinedAt) lines.push(`- **Joined Server:** ${m.joinedAt.slice(0, 10)} (*${m.serverTenureDays} days ago*)`);
         if (m.roles.length) lines.push(`- **Roles:** ${m.roles.map(r => `\`${r.name}\``).join(", ")}`);
         if (m.badges.length) lines.push(`- **Badges:** ${m.badges.map(b => `\`${b}\``).join(", ")}`);
@@ -1006,15 +902,13 @@ function buildMembersXml(members: SerializedUser[], title: string): string {
     ];
 
     for (const m of members) {
-        lines.push(`    <member id="${escapeXml(m.id)}" username="${escapeXml(m.username)}" displayName="${escapeXml(m.displayName)}" bot="${m.bot}">`);
-        if (m.createdAt) lines.push(`      <createdAt>${escapeXml(m.createdAt)}</createdAt>`);
-        if (m.joinedAt) lines.push(`      <joinedAt>${escapeXml(m.joinedAt)}</joinedAt>`);
-        if (m.status) lines.push(`      <status>${escapeXml(m.status)}</status>`);
+        lines.push(`    <member id="${m.id}" username="${escapeXml(m.username)}" displayName="${escapeXml(m.displayName)}" bot="${m.bot}">`);
+        lines.push(`      <createdAt>${m.createdAt}</createdAt>`);
+        if (m.joinedAt) lines.push(`      <joinedAt>${m.joinedAt}</joinedAt>`);
+        lines.push(`      <status>${escapeXml(m.status)}</status>`);
         if (m.roles.length) {
             lines.push("      <roles>");
-            for (const r of m.roles) {
-                lines.push(`        <role id="${escapeXml(r.id)}" name="${escapeXml(r.name)}" colorHex="${escapeXml(r.colorHex)}"/>`);
-            }
+            for (const r of m.roles) lines.push(`        <role id="${r.id}" name="${escapeXml(r.name)}" colorHex="${r.colorHex}"/>`);
             lines.push("      </roles>");
         }
         lines.push("    </member>");
@@ -1040,7 +934,7 @@ function buildMembersBbcode(members: SerializedUser[], title: string): string {
     const lines = [`[b]Member List — ${title}[/b]`, `[i]Exported on ${new Date().toLocaleString()} · ${members.length} members[/i]`, ""];
     for (const m of members) {
         lines.push(`[b]${m.displayName}[/b] (@${m.username}) ${m.bot ? "[color=#5865f2][BOT][/color]" : ""}`);
-        lines.push(`User ID: ${m.id}${m.status ? ` | Status: ${m.status}` : ""}`);
+        lines.push(`User ID: ${m.id} | Status: ${m.status}`);
         if (m.roles.length) lines.push(`Roles: ${m.roles.map(r => r.name).join(", ")}`);
         lines.push("");
     }
@@ -1230,29 +1124,17 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
 
         try {
             const date = new Date().toISOString().slice(0, 10);
-            const opts: ExportOptions = {
-                includeProfileIcons,
-                includeProfileDetails,
-                includeRoles,
-                includeMedia,
-                localAttachments,
-                includeEmbeds,
-                includeReactions,
-                includeDeletedMessages,
-                includeBots,
-                loadedOnly,
-            };
 
             // 1. Export Member List
             if (tab === "memberlist") {
-                const selectedList = members.filter(m => selectedMembers.has(m.user.id) && (includeBots || !m.user.bot));
-                const serializedMembers = selectedList.map(({ member, user }) => serializeUserFull(user, member, currentGuildId ?? undefined, opts));
+                const selectedList = members.filter(m => selectedMembers.has(m.user.id));
+                const serializedMembers = selectedList.map(({ member, user }) => serializeUserFull(user, member, currentGuildId ?? undefined));
 
                 const title = currentGuild ? currentGuild.name : "Member List";
                 let content: string; let ext: string; let mime: string;
 
                 switch (format) {
-                    case "html": content = buildMembersHtml(serializedMembers, title, opts); ext = "html"; mime = "text/html"; break;
+                    case "html": content = buildMembersHtml(serializedMembers, title); ext = "html"; mime = "text/html"; break;
                     case "txt": content = buildMembersTxt(serializedMembers, title); ext = "txt"; mime = "text/plain"; break;
                     case "md": content = buildMembersMd(serializedMembers, title); ext = "md"; mime = "text/markdown"; break;
                     case "json": content = buildMembersJson(serializedMembers, title); ext = "json"; mime = "application/json"; break;
@@ -1278,13 +1160,13 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
 
                     let msgs: RichMessage[];
                     if (loadedOnly) {
-                        msgs = getLoadedRichMessages(ch.id, includeDeletedMessages);
+                        msgs = getLoadedRichMessages(ch.id);
                         if (!msgs.length) {
                             setProgress(`${channelPrefix}No loaded messages for ${ch.name}, skipping...`);
                             continue;
                         }
                     } else {
-                        msgs = await fetchAllMessages(ch.id, token, n => setProgress(`${channelPrefix}Fetching: ${n} messages...`), controller.signal, includeDeletedMessages);
+                        msgs = await fetchAllMessages(ch.id, token, n => setProgress(`${channelPrefix}Fetching: ${n} messages...`), controller.signal);
                         if (controller.signal.aborted) return;
                     }
 
@@ -1313,23 +1195,23 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
 
                     let content: string; let ext: string; let mime: string;
                     switch (format) {
-                        case "html": content = buildMessagesHtml(exportMsgs, ch.name, opts); ext = "html"; mime = "text/html"; break;
-                        case "txt": content = buildMessagesTxt(exportMsgs, ch.name, opts); ext = "txt"; mime = "text/plain"; break;
-                        case "md": content = buildMessagesMd(exportMsgs, ch.name, opts); ext = "md"; mime = "text/markdown"; break;
+                        case "html": content = buildMessagesHtml(exportMsgs, ch.name); ext = "html"; mime = "text/html"; break;
+                        case "txt": content = buildMessagesTxt(exportMsgs, ch.name); ext = "txt"; mime = "text/plain"; break;
+                        case "md": content = buildMessagesMd(exportMsgs, ch.name); ext = "md"; mime = "text/markdown"; break;
                         case "json": content = buildMessagesJson(exportMsgs, ch.name); ext = "json"; mime = "application/json"; break;
                         case "jsonl": content = buildMessagesJsonl(exportMsgs); ext = "jsonl"; mime = "application/x-ndjson"; break;
                         case "csv": content = buildMessagesCsv(exportMsgs); ext = "csv"; mime = "text/csv"; break;
                         case "xml": content = buildMessagesXml(exportMsgs, ch.name); ext = "xml"; mime = "application/xml"; break;
                         case "yaml": content = buildMessagesYaml(exportMsgs, ch.name); ext = "yaml"; mime = "text/yaml"; break;
                         case "bbcode": content = buildMessagesBbcode(exportMsgs, ch.name); ext = "txt"; mime = "text/plain"; break;
-                        default: content = buildMessagesHtml(exportMsgs, ch.name, opts); ext = "html"; mime = "text/html"; break;
+                        default: content = buildMessagesHtml(exportMsgs, ch.name); ext = "html"; mime = "text/html"; break;
                     }
 
                     if (includeMedia && localAttachments) {
                         const finalZip: Record<string, Uint8Array> = zipEntries ?? {};
                         finalZip[`Messages_${safeName}_${date}.${ext}`] = new TextEncoder().encode(content);
                         setProgress(`${channelPrefix}Packaging zip file...`);
-                        const zipped = await zipAsync(finalZip);
+                        const zipped = zipSync(finalZip);
                         await saveOrDownloadFile(zipped, `Messages_${safeName}_${date}.zip`, "application/zip");
                     } else {
                         await saveOrDownloadFile(content, `Messages_${safeName}_${date}.${ext}`, mime);
@@ -1339,8 +1221,8 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
 
             // 3. Export Both (All-in-One SINGLE FILE)
             else if (tab === "both") {
-                const selectedList = members.filter(m => selectedMembers.has(m.user.id) && (includeBots || !m.user.bot));
-                const serializedMembers = selectedList.map(({ member, user }) => serializeUserFull(user, member, currentGuildId ?? undefined, opts));
+                const selectedList = members.filter(m => selectedMembers.has(m.user.id));
+                const serializedMembers = selectedList.map(({ member, user }) => serializeUserFull(user, member, currentGuildId ?? undefined));
 
                 let targetChannels = channels.filter(c => selectedChannels.has(c.id));
                 if (targetChannels.length === 0 && currentChannelId) {
@@ -1364,13 +1246,13 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
                     setProgress(`Fetching ${ch.name}...`);
                     let msgs: RichMessage[];
                     if (loadedOnly) {
-                        msgs = getLoadedRichMessages(ch.id, includeDeletedMessages);
+                        msgs = getLoadedRichMessages(ch.id);
                         if (!msgs.length) {
                             setProgress(`No loaded messages for ${ch.name}, skipping...`);
                             continue;
                         }
                     } else {
-                        msgs = await fetchAllMessages(ch.id, token, n => setProgress(`Fetching ${ch.name}: ${n} messages...`), controller.signal, includeDeletedMessages);
+                        msgs = await fetchAllMessages(ch.id, token, n => setProgress(`Fetching ${ch.name}: ${n} messages...`), controller.signal);
                         if (controller.signal.aborted) return;
                     }
 
@@ -1411,44 +1293,21 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
                             Object.entries(allMessagesMap).flatMap(([cName, msgs]) => msgs.map(m => JSON.stringify({ recordType: "message", channel: cName, ...m }))).join("\n");
                         ext = "jsonl"; mime = "application/x-ndjson"; break;
                     case "txt":
-                        content = buildMembersTxt(serializedMembers, title) + "\n\n" + Object.entries(allMessagesMap).map(([cName, msgs]) => buildMessagesTxt(msgs, cName, opts)).join("\n\n");
+                        content = buildMembersTxt(serializedMembers, title) + "\n\n" + Object.entries(allMessagesMap).map(([cName, msgs]) => buildMessagesTxt(msgs, cName)).join("\n\n");
                         ext = "txt"; mime = "text/plain"; break;
                     case "md":
-                        content = buildMembersMd(serializedMembers, title) + "\n\n" + Object.entries(allMessagesMap).map(([cName, msgs]) => buildMessagesMd(msgs, cName, opts)).join("\n\n");
+                        content = buildMembersMd(serializedMembers, title) + "\n\n" + Object.entries(allMessagesMap).map(([cName, msgs]) => buildMessagesMd(msgs, cName)).join("\n\n");
                         ext = "md"; mime = "text/markdown"; break;
-                    case "csv":
-                        content = buildMembersCsv(serializedMembers) + "\n\n" + Object.entries(allMessagesMap).map(([, msgs]) => buildMessagesCsv(msgs)).join("\n\n");
-                        ext = "csv"; mime = "text/csv"; break;
-                    case "xml":
-                        content = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<exporter type=\"all-in-one\">\n" +
-                            buildMembersXml(serializedMembers, title).replace(/^<\?xml[^>]*>\n/, "") + "\n" +
-                            Object.entries(allMessagesMap).map(([cName, msgs]) => buildMessagesXml(msgs, cName).replace(/^<\?xml[^>]*>\n/, "")).join("\n") +
-                            "\n</exporter>";
-                        ext = "xml"; mime = "application/xml"; break;
-                    case "yaml":
-                        content = toYamlString({ exporter: { type: "all-in-one", title, exportedAt: new Date().toISOString(), memberList: serializedMembers, channels: allMessagesMap } });
-                        ext = "yaml"; mime = "text/yaml"; break;
-                    case "bbcode":
-                        content = buildMembersBbcode(serializedMembers, title) + "\n\n" + Object.entries(allMessagesMap).map(([cName, msgs]) => buildMessagesBbcode(msgs, cName)).join("\n\n");
-                        ext = "txt"; mime = "text/plain"; break;
-                    default: {
-                        const msgCss = "<style>.msg.deleted{background-color:rgba(240,71,71,0.1);border-left:2px solid #f04747}.msg{padding:10px 12px;border-radius:4px;margin-bottom:2px}.msg:hover{background:rgba(255,255,255,0.04)}.msg-header{display:flex;align-items:center;gap:8px;margin-bottom:4px}.msg .avatar{width:32px;height:32px;border-radius:50%;border:none}.author{font-weight:700;color:#f2f3f5;font-size:14px}.ts{font-size:11px;color:#949ba4;margin-left:4px}.edited,.pin{font-size:10px;color:#949ba4;margin-left:4px}.reply{font-size:12px;color:#949ba4;padding:4px 8px;border-left:3px solid #4f545c;margin-bottom:6px;background:rgba(255,255,255,0.03)}.content{font-size:14px;line-height:1.5;color:#dbdee1;white-space:pre-wrap;word-break:break-word;margin-bottom:4px}.media{margin:6px 0}.media img,.media video{max-width:420px;max-height:320px;border-radius:8px;display:block}.media-name{font-size:11px;color:#949ba4;margin-top:2px}.attachment{padding:6px 10px;background:rgba(0,0,0,0.2);border-radius:4px;margin:4px 0;display:inline-block}.attachment a{color:#00aff4;text-decoration:none}.embed{border-left:4px solid #5865f2;background:rgba(255,255,255,0.04);border-radius:0 4px 4px 0;padding:8px 12px;margin:6px 0}.embed-title{font-weight:700;color:#00aff4;margin-bottom:4px}.embed-desc{font-size:13px;color:#dbdee1}.embed-img{max-width:300px;border-radius:4px;margin-top:6px}.embed-url{font-size:12px;color:#00aff4;display:block;margin-top:4px;text-decoration:none}.sticker{font-size:12px;color:#b5bac1;background:rgba(255,255,255,0.06);border-radius:4px;padding:2px 6px;margin:2px}.reactions{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.reaction{background:rgba(255,255,255,0.08);border-radius:8px;padding:2px 8px;font-size:12px}audio{width:300px;margin-top:4px}</style>";
-                        const memberSection = `<section><h1>${escapeXml(title)} — Member List</h1><p class="meta">${serializedMembers.length} members</p><div class="grid">${buildMembersCardsHtml(serializedMembers, opts)}</div></section>`;
-                        const chanSections = Object.entries(allMessagesMap).map(([cName, msgs]) =>
-                            `<section style="margin-top:32px"><h1>${escapeXml(cName)}</h1><p class="meta">${msgs.length} messages</p>${buildMessagesBodyHtml(msgs, opts)}</section>`
-                        ).join("");
-                        content = buildMembersHtml(serializedMembers, title, opts)
-                            .replace("</head>", `${msgCss}</head>`)
-                            .replace(/<body>[\s\S]*<\/body>/, () => `<body>${memberSection}${chanSections}</body>`);
+                    default:
+                        content = buildMembersHtml(serializedMembers, `${title} — Member List`) + "\n" + Object.entries(allMessagesMap).map(([cName, msgs]) => buildMessagesHtml(msgs, cName)).join("\n");
                         ext = "html"; mime = "text/html"; break;
-                    }
                 }
 
                 if (includeMedia && localAttachments) {
                     const finalZip: Record<string, Uint8Array> = allZipEntries ?? {};
                     finalZip[`Exporter_AllInOne_${safeName}_${date}.${ext}`] = new TextEncoder().encode(content);
                     setProgress("Packaging All-in-One zip file...");
-                    const zipped = await zipAsync(finalZip);
+                    const zipped = zipSync(finalZip);
                     await saveOrDownloadFile(zipped, `Exporter_AllInOne_${safeName}_${date}.zip`, "application/zip");
                 } else {
                     await saveOrDownloadFile(content, `Exporter_AllInOne_${safeName}_${date}.${ext}`, mime);
@@ -1564,7 +1423,7 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
                                     const isSel = selectedChannels.has(c.id);
                                     const isHov = hoveredId === c.id;
                                     const bg = isSel
-                                        ? (isHov ? "var(--background-modifier-selected-hover, color-mix(in hsl, var(--background-brand) 28%, transparent))" : "var(--background-modifier-selected, color-mix(in hsl, var(--background-brand) 18%, transparent))")
+                                        ? (isHov ? "var(--background-modifier-selected-hover, color-mix(in hsl, var(--background-brand) 28%, transparent)))" : "var(--background-modifier-selected, color-mix(in hsl, var(--background-brand) 18%, transparent))")
                                         : (isHov ? "var(--background-modifier-hover, rgba(255, 255, 255, 0.08))" : "transparent");
                                     return (
                                         <div
@@ -1604,7 +1463,7 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
                                     const isSel = selectedMembers.has(user.id);
                                     const isHov = hoveredId === user.id;
                                     const bg = isSel
-                                        ? (isHov ? "var(--background-modifier-selected-hover, color-mix(in hsl, var(--background-brand) 28%, transparent))" : "var(--background-modifier-selected, color-mix(in hsl, var(--background-brand) 18%, transparent))")
+                                        ? (isHov ? "var(--background-modifier-selected-hover, color-mix(in hsl, var(--background-brand) 28%, transparent)))" : "var(--background-modifier-selected, color-mix(in hsl, var(--background-brand) 18%, transparent))")
                                         : (isHov ? "var(--background-modifier-hover, rgba(255, 255, 255, 0.08))" : "transparent");
                                     return (
                                         <div
@@ -1650,7 +1509,7 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
                                         const isSel = selectedChannels.has(c.id);
                                         const isHov = hoveredId === c.id;
                                         const bg = isSel
-                                            ? (isHov ? "var(--background-modifier-selected-hover, color-mix(in hsl, var(--background-brand) 28%, transparent))" : "var(--background-modifier-selected, color-mix(in hsl, var(--background-brand) 18%, transparent))")
+                                            ? (isHov ? "var(--background-modifier-selected-hover, color-mix(in hsl, var(--background-brand) 28%, transparent)))" : "var(--background-modifier-selected, color-mix(in hsl, var(--background-brand) 18%, transparent))")
                                             : (isHov ? "var(--background-modifier-hover, rgba(255, 255, 255, 0.08))" : "transparent");
                                         return (
                                             <div
@@ -1679,7 +1538,7 @@ export function ExporterModal({ rootProps, initialTab }: { rootProps: any; initi
                                         const isSel = selectedMembers.has(user.id);
                                         const isHov = hoveredId === user.id;
                                         const bg = isSel
-                                            ? (isHov ? "var(--background-modifier-selected-hover, color-mix(in hsl, var(--background-brand) 28%, transparent))" : "var(--background-modifier-selected, color-mix(in hsl, var(--background-brand) 18%, transparent))")
+                                            ? (isHov ? "var(--background-modifier-selected-hover, color-mix(in hsl, var(--background-brand) 28%, transparent)))" : "var(--background-modifier-selected, color-mix(in hsl, var(--background-brand) 18%, transparent))")
                                             : (isHov ? "var(--background-modifier-hover, rgba(255, 255, 255, 0.08))" : "transparent");
                                         return (
                                             <div

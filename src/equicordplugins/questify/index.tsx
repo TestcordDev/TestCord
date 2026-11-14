@@ -488,7 +488,7 @@ export default definePlugin({
             replacement: [
                 {
                     // Subscribes each Quest tile to Questify's manual rerender trigger.
-                    match: /(?=return\(0,\i\.\i\)\(\i\.\i,\{value:)/,
+                    match: /(?=\(0,\i\.jsxs\)\("article",\{id:)/,
                     replace: "void $self.useQuestRerender();"
                 },
                 {

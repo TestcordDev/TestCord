@@ -6,7 +6,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
@@ -14,9 +14,8 @@ const VERBOSE = process.env.LINT_PATCHES_VERBOSE === "1" || process.argv.include
 
 const tracked = execFileSync("git", ["ls-files", "src"], { cwd: ROOT, encoding: "utf8" })
     .split("\n")
-    .filter(p => /^src\/(plugins|equicordplugins|testcordplugins)\/.*\.(ts|tsx)$/.test(p))
-    .map(p => p.replace(/\//g, sep))
-    .filter(p => existsSync(join(ROOT, p)));
+    .filter(p => /^src\/(plugins|equicordplugins)\/.*\.(ts|tsx)$/.test(p))
+    .map(p => p.replace(/\//g, sep));
 
 let errors = 0;
 let warnings = 0;

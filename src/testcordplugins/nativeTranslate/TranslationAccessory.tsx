@@ -13,7 +13,7 @@ import { cl, TranslationValue } from "./utils";
 const TranslationSetters = new Map<string, (v: TranslationValue) => void>();
 
 export function handleTranslate(messageId: string, data: TranslationValue) {
-    TranslationSetters.get(messageId)?.(data);
+    TranslationSetters.get(messageId)!(data);
 }
 
 function Dismiss({ onDismiss }: { onDismiss: () => void; }) {
@@ -31,7 +31,7 @@ export function TranslationAccessory({ message }: { message: Message; }) {
         if ((message as any).vencordEmbeddedBy) return;
         TranslationSetters.set(message.id, setTranslation);
         return () => void TranslationSetters.delete(message.id);
-    }, [message.id]);
+    }, []);
 
     if (!translation) return null;
 

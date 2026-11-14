@@ -8,7 +8,7 @@ import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 import type { VoiceState } from "@vencord/discord-types";
-import { ChannelActions, ChannelStore, PermissionsBits, PermissionStore, SelectedChannelStore, showToast, Toasts, UserStore, VoiceStateStore } from "@webpack/common";
+import { ChannelActions, ChannelStore, PermissionsBits, PermissionStore, SelectedChannelStore, showToast, UserStore, VoiceStateStore } from "@webpack/common";
 
 const MIN_OTHERS = 2;
 const MIGRATION_WINDOW = 120_000;
@@ -32,7 +32,7 @@ function rebuild(channelId: string) {
     tracked.clear();
     const meId = UserStore.getCurrentUser()?.id;
     const states = VoiceStateStore.getVoiceStatesForChannel(channelId);
-    for (const userId of Object.keys(states ?? {})) {
+    for (const userId of Object.keys(states)) {
         if (userId === meId || UserStore.getUser(userId)?.bot) continue;
         tracked.set(userId, { where: "here", since: 0 });
     }
@@ -107,7 +107,7 @@ export default definePlugin({
 
             cooldownUntil = now + COOLDOWN;
             ChannelActions.selectVoiceChannel(bestDest);
-            showToast(`Followed group to ${dest.name}.`, Toasts.Type.SUCCESS);
+            showToast(`Followed group to ${dest.name}.`, "success");
         }
     },
 

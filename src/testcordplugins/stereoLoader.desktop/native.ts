@@ -4,11 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { RendererSettings } from "@main/settings";
 import { VENCORD_USER_AGENT } from "@shared/vencordUserAgent";
 import { app } from "electron";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
-import { appendFile, mkdir } from "fs/promises";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { basename, dirname, join } from "path";
 
@@ -82,21 +80,10 @@ interface DacContentFile {
 }
 
 const logs: string[] = [];
-let logWriteChain = Promise.resolve();
 let redirectCount = 0;
 let lastError = "";
 let hookInstalled = false;
 let cachedStockVoiceDir: string | null = null;
-
-function isStereoLoaderEnabled(): boolean {
-    return RendererSettings.store.plugins?.StereoLoader?.enabled === true;
-}
-
-async function ensureStereoLoaderEnabled(): Promise<boolean> {
-    if (isStereoLoaderEnabled()) return true;
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
-    return isStereoLoaderEnabled();
-}
 
 function dataDir(): string {
     const key = process.platform;
@@ -130,14 +117,10 @@ function log(line: string): void {
     const stamped = `[${new Date().toISOString()}] ${line}`;
     logs.push(stamped);
     if (logs.length > MAX_LOG_LINES) logs.shift();
-    const dir = dataDir();
-    const file = logFilePath();
-    logWriteChain = logWriteChain
-        .then(async () => {
-            await mkdir(dir, { recursive: true });
-            await appendFile(file, `${stamped}\n`, "utf8");
-        })
-        .catch(() => { /* logging must never break loading */ });
+    try {
+        mkdirSync(dataDir(), { recursive: true });
+        appendFileSync(logFilePath(), `${stamped}\n`, "utf8");
+    } catch { /* logging must never break loading */ }
 }
 
 function readMeta(): PayloadMeta | null {
@@ -253,7 +236,7 @@ function stockVoiceDir(): string {
  * redirected, or null to load the stock file untouched.
  */
 function resolveRedirect(filename: string): string | null {
-    if (!isStereoLoaderEnabled() || !isEnabled()) return null;
+    if (!isEnabled()) return null;
 
     const base = basename(filename);
     if (base !== VOICE_NODE_BASENAME && base !== VOICE_INDEX_BASENAME) return null;
@@ -304,11 +287,24 @@ function redirectForkEntry(modulePath: string): string | null {
     return resolveRedirect(candidate);
 }
 
+/** Trace every native module load so we can see how voice actually loads. */
+function logNodeLoad(filename: string): void {
+    if (/voice|media|utils|krisp|dispatch|modules/i.test(filename)) {
+        log(`TRACE: node load: ${filename}`);
+    }
+}
+
 function installForkHook(): void {
     // Modern Discord runs the voice engine in a separate utility process
     // instead of requiring it from the main process, so the module loader
     // hook alone never sees it. Intercept the fork itself and point it at
     // our self-contained cached copy of the module.
+    function logFork(kind: string, modulePath: string): void {
+        if (/voice|media|utils|krisp/i.test(modulePath)) {
+            log(`TRACE: ${kind} fork: ${modulePath}`);
+        }
+    }
+
     try {
         const electron = require("electron") as {
             utilityProcess?: { fork: (modulePath: string, args?: unknown, options?: unknown) => unknown; };
@@ -316,6 +312,7 @@ function installForkHook(): void {
         if (electron.utilityProcess?.fork && !(electron.utilityProcess.fork as unknown as { __stereoPatched?: boolean; }).__stereoPatched) {
             const original = electron.utilityProcess.fork.bind(electron.utilityProcess);
             const patched = function (modulePath: string, args?: unknown, options?: unknown) {
+                logFork("utility", String(modulePath));
                 const redirected = redirectForkEntry(String(modulePath));
                 if (!redirected) return original(modulePath, args, options);
 
@@ -346,6 +343,7 @@ function installForkHook(): void {
         if (childProcess.fork && !(childProcess.fork as unknown as { __stereoPatched?: boolean; }).__stereoPatched) {
             const original = childProcess.fork.bind(childProcess);
             const patched = function (modulePath: string, args?: unknown, options?: unknown) {
+                logFork("child", String(modulePath));
                 const redirected = redirectForkEntry(String(modulePath));
                 if (!redirected) return original(modulePath, args, options);
 
@@ -396,6 +394,7 @@ function installHook(): void {
     Module._extensions[".node"] = function (module, filename) {
         const redirected = resolveRedirect(String(filename));
         if (!redirected) {
+            logNodeLoad(String(filename));
             return originalNode.call(this, module, filename);
         }
         tryLoad(
@@ -429,16 +428,7 @@ function installHook(): void {
     installForkHook();
 }
 
-if (isStereoLoaderEnabled()) {
-    installHook();
-}
-
-RendererSettings.addChangeListener("plugins.StereoLoader.enabled" as any, enabled => {
-    if (enabled) installHook();
-});
-RendererSettings.addGlobalChangeListener(() => {
-    if (isStereoLoaderEnabled()) installHook();
-});
+installHook();
 
 async function downloadBytes(url: string, timeoutMs: number, accept?: string): Promise<Buffer> {
     const parsed = new URL(url);
@@ -483,10 +473,6 @@ function buildLabelFromAppPath(appPath: string): string {
 }
 
 export async function getStatus(_: unknown): Promise<LoaderStatus> {
-    if (!await ensureStereoLoaderEnabled()) {
-        throw new Error("StereoLoader plugin is disabled.");
-    }
-
     const voiceDir = stockVoiceDir();
     const meta = readMeta();
 
@@ -524,11 +510,6 @@ export async function getStatus(_: unknown): Promise<LoaderStatus> {
 
 /** Downloads a patched voice module into the persistent cache and enables it. */
 export async function downloadPayload(_: unknown, source: StereoSource): Promise<PayloadMeta> {
-    if (!await ensureStereoLoaderEnabled()) {
-        throw new Error("StereoLoader plugin is disabled.");
-    }
-    installHook();
-
     let nodeData: Buffer;
     let indexData: Buffer | null = null;
 
@@ -616,10 +597,6 @@ export async function downloadPayload(_: unknown, source: StereoSource): Promise
 }
 
 export async function clearPayload(_: unknown): Promise<boolean> {
-    if (!await ensureStereoLoaderEnabled()) {
-        throw new Error("StereoLoader plugin is disabled.");
-    }
-
     try {
         rmSync(join(dataDir(), "payload"), { recursive: true, force: true });
         rmSync(enabledPath(), { force: true });
@@ -635,15 +612,12 @@ export async function clearPayload(_: unknown): Promise<boolean> {
 export async function setEnabled(_: unknown, enabled: boolean): Promise<boolean> {
     try {
         if (enabled) {
-            if (!await ensureStereoLoaderEnabled()) return false;
-            installHook();
             mkdirSync(dataDir(), { recursive: true });
             writeFileSync(enabledPath(), "1", "utf8");
-            log("Redirect enabled.");
-        } else if (existsSync(enabledPath())) {
+        } else {
             rmSync(enabledPath(), { force: true });
-            log("Redirect disabled.");
         }
+        log(enabled ? "Redirect enabled." : "Redirect disabled.");
         return true;
     } catch (error) {
         lastError = String(error);
@@ -653,10 +627,6 @@ export async function setEnabled(_: unknown, enabled: boolean): Promise<boolean>
 
 /** Relaunches Discord so a toggled redirect takes effect. */
 export async function relaunchApp(_: unknown): Promise<boolean> {
-    if (!await ensureStereoLoaderEnabled()) {
-        throw new Error("StereoLoader plugin is disabled.");
-    }
-
     log("Relaunch requested.");
     app.relaunch();
     app.exit(0);
@@ -664,13 +634,9 @@ export async function relaunchApp(_: unknown): Promise<boolean> {
 }
 
 export async function readLogs(_: unknown): Promise<string[]> {
-    if (!await ensureStereoLoaderEnabled()) {
-        throw new Error("StereoLoader plugin is disabled.");
-    }
-
     try {
         const lines = readFileSync(logFilePath(), "utf8").split(/\r?\n/).filter(Boolean);
-        return lines.length ? lines.slice(-MAX_LOG_LINES) : [...logs];
+        return lines.slice(-MAX_LOG_LINES);
     } catch {
         return [...logs];
     }

@@ -11,32 +11,19 @@ const SCRIPT_URL = "https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.mjs";
 const STYLE_URL = "https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css";
 
 let theKatex: undefined | any = undefined;
-let style: HTMLLinkElement | undefined;
-
-function ensureStyle() {
-    if (style?.isConnected) return;
-    style = document.createElement("link");
-    style.rel = "stylesheet";
-    style.href = STYLE_URL;
-    document.head.appendChild(style);
-}
-
 export const loadKatex = makeLazy(async () => {
-    ensureStyle();
+    const style = document.createElement("link");
+    style.setAttribute("rel", "stylesheet");
+    style.setAttribute("href", STYLE_URL);
+    document.head.appendChild(style);
     return theKatex = (await import(SCRIPT_URL)).default;
 });
-
-export function removeKatexStyle() {
-    style?.remove();
-    style = undefined;
-}
 
 export function useKatex() {
     const [katex, setKatex] = useState(theKatex);
     useEffect(() => {
-        ensureStyle();
         if (theKatex === undefined)
-            loadKatex().then(setKatex).catch(() => { });
+            loadKatex().then(setKatex);
     }, []);
     return katex;
 }

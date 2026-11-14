@@ -8,7 +8,7 @@ import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { FluxDispatcher, RelationshipStore, Toasts, UserStore } from "@webpack/common";
+import { FluxDispatcher, Toasts, UserStore } from "@webpack/common";
 
 const languageKeywords: Record<string, string[]> = {
     es: [
@@ -196,7 +196,6 @@ const settings = definePluginSettings({
         type: OptionType.NUMBER,
         description: "Minimum keyword matches required to trigger a block (recommended: 2-3)",
         default: 2,
-        min: 1,
     },
     blockBots: {
         type: OptionType.BOOLEAN,
@@ -211,48 +210,18 @@ const settings = definePluginSettings({
 });
 
 const RelationshipActions = findByPropsLazy("addRelationship", "removeRelationship");
-const CJK_LANGUAGES = new Set(["ja", "zh"]);
-const compiledKeywords = new Map<string, RegExp[]>();
-const pendingBlocks = new Set<string>();
-
-function escapeRegex(text: string): string {
-    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
-}
-
-function getKeywordMatchers(lang: string): RegExp[] {
-    const cached = compiledKeywords.get(lang);
-    if (cached) return cached;
-
-    const keywords = languageKeywords[lang];
-    if (!keywords || keywords.length === 0) return [];
-
-    const isCjk = CJK_LANGUAGES.has(lang);
-    const matchers = keywords.map(keyword =>
-        isCjk
-            ? new RegExp(escapeRegex(keyword), "u")
-            : new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(keyword)}(?![\\p{L}\\p{N}])`, "iu")
-    );
-    compiledKeywords.set(lang, matchers);
-    return matchers;
-}
 
 function detectLanguage(content: string, lang: string, minMatches: number): boolean {
-    const matchers = getKeywordMatchers(lang);
-    if (matchers.length === 0) return false;
+    const keywords = languageKeywords[lang];
+    if (!keywords || keywords.length === 0) return false;
 
-    const cleaned = content
-        .replace(/https?:\/\/\S+/gi, " ")
-        .replace(/<(?:a?:\w+:\d+|@!?\d+|#\d+|@&\d+)>/g, " ")
-        .trim();
-    if (!cleaned) return false;
-
-    const requiredMatches = Math.max(1, Math.floor(Number(minMatches) || 2));
+    const normalized = content.toLowerCase().trim();
     let matches = 0;
 
-    for (const matcher of matchers) {
-        if (matcher.test(cleaned)) {
+    for (const keyword of keywords) {
+        if (normalized.includes(keyword)) {
             matches++;
-            if (matches >= requiredMatches) return true;
+            if (matches >= minMatches) return true;
         }
     }
 
@@ -260,25 +229,21 @@ function detectLanguage(content: string, lang: string, minMatches: number): bool
 }
 
 const handleMessage = (payload: any) => {
-    if (!settings.store.isEnabled || payload?.optimistic) return;
+    if (!settings.store.isEnabled) return;
 
-    const { message } = payload ?? {};
-    if (!message?.content || typeof message.content !== "string" || !message?.author?.id) return;
-    if (message.webhook_id || message.author.system || message.author.discriminator === "0000") return;
+    const { message } = payload;
+    if (!message?.content || !message?.author) return;
 
-    const authorId: string = message.author.id;
     const currentUser = UserStore.getCurrentUser();
-    if (!currentUser || authorId === currentUser.id) return;
+    if (!currentUser || message.author.id === currentUser.id) return;
 
     if (message.author.bot && !settings.store.blockBots) return;
-    if (RelationshipStore.isFriend(authorId) || RelationshipStore.isBlocked(authorId) || pendingBlocks.has(authorId)) return;
 
     if (message.content.trim().length < 3) return;
 
     const { bannedLanguage, minMatches, logToConsole } = settings.store;
-    const safeMinMatches = Math.max(1, Math.floor(Number(minMatches) || 2));
 
-    const detected = detectLanguage(message.content, bannedLanguage ?? "", safeMinMatches);
+    const detected = detectLanguage(message.content, bannedLanguage ?? "", minMatches);
 
     if (logToConsole) {
         console.log(
@@ -289,29 +254,24 @@ const handleMessage = (payload: any) => {
     if (!detected) return;
 
     if (RelationshipActions?.addRelationship) {
-        pendingBlocks.add(authorId);
-        Promise.resolve()
-            .then(() => RelationshipActions.addRelationship({ userId: authorId, type: 2 }))
-            .then(() => {
-                const displayName = message.author.globalName ?? message.author.username;
+        try {
+            RelationshipActions.addRelationship({ userId: message.author.id, type: 2 });
 
-                Toasts.show({
-                    message: `🚫 Blocked: ${displayName} (detected language: ${(bannedLanguage ?? "").toUpperCase()})`,
-                    type: Toasts.Type.FAILURE,
-                    id: Toasts.genId(),
-                });
-            })
-            .catch(err => {
-                console.error("[AutoLanguageBlock] Failed to block user:", err);
-                Toasts.show({
-                    message: "❌ An error occurred while trying to block the user",
-                    type: Toasts.Type.FAILURE,
-                    id: Toasts.genId(),
-                });
-            })
-            .finally(() => {
-                pendingBlocks.delete(authorId);
+            const displayName = message.author.globalName ?? message.author.username;
+
+            Toasts.show({
+                message: `🚫 Blocked: ${displayName} (detected language: ${(bannedLanguage ?? "").toUpperCase()})`,
+                type: Toasts.Type.FAILURE,
+                id: Toasts.genId(),
             });
+        } catch (err) {
+            console.error("[AutoLanguageBlock] Failed to block user:", err);
+            Toasts.show({
+                message: "❌ An error occurred while trying to block the user",
+                type: Toasts.Type.FAILURE,
+                id: Toasts.genId(),
+            });
+        }
     } else {
         Toasts.show({
             message: "❌ RelationshipActions API not available",
@@ -347,6 +307,5 @@ export default definePlugin({
 
     stop() {
         FluxDispatcher.unsubscribe("MESSAGE_CREATE", handleMessage);
-        pendingBlocks.clear();
     },
 });

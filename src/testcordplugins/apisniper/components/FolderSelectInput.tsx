@@ -8,11 +8,14 @@ import { Button } from "@components/Button";
 import { Heading } from "@components/Heading";
 import { copyWithToast } from "@utils/discord";
 import { PluginNative } from "@utils/types";
+import { findCssClassesLazy } from "@webpack";
 import { Toasts } from "@webpack/common";
 
 import { settings } from "../settings";
 
-const Native = VencordNative?.pluginHelpers?.ApiSniper as PluginNative<typeof import("../native")> | undefined;
+const Native = VencordNative.pluginHelpers.ApiSniper as PluginNative<typeof import("../native")>;
+
+const inputClasses = findCssClassesLazy("input", "inputWrapper", "editable");
 
 interface Props {
     settingsKey: "sniperDir";
@@ -44,7 +47,6 @@ export function SelectFolderInput({ settingsKey, successMessage }: Props) {
 
     async function onFolderSelect() {
         try {
-            if (!Native) throw new Error("Native helper unavailable");
             const res = await Native.chooseDir(settingsKey);
             settings.store[settingsKey] = res;
             return Toasts.show({

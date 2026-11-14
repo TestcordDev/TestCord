@@ -18,13 +18,6 @@ const DISCORD_HOSTS = [
     "discord.media"
 ] as const;
 
-const FINGERPRINT_HOSTS = [
-    "fpjs.io",
-    "openfpcdn.io",
-    "fingerprint.com",
-    "fingerprintjs.com"
-] as const;
-
 const SAFE_EXTERNAL_PROTOCOLS = new Set(["https:", "http:", "mailto:", "tel:", "sms:"]);
 
 const settings = definePluginSettings({
@@ -54,7 +47,7 @@ const settings = definePluginSettings({
     allowDeviceEnumeration: {
         type: OptionType.BOOLEAN,
         description: "Allow Discord to list media devices.",
-        default: true,
+        default: false,
     },
     blockNotifications: {
         type: OptionType.BOOLEAN,
@@ -70,11 +63,6 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Hide Discord desktop download prompts.",
         default: true,
-        onChange(value: boolean) {
-            if (!active) return;
-            if (value) setHideNag();
-            else restoreHideNag();
-        },
     },
     logBlockedRequests: {
         type: OptionType.BOOLEAN,
@@ -95,9 +83,6 @@ interface WebKitRTCWindow {
     webkitRTCPeerConnection?: typeof RTCPeerConnection;
 }
 
-let active = false;
-let setHideNagByPlugin = false;
-let previousHideNag: string | null = null;
 let originalFetch: typeof window.fetch | null = null;
 let originalXhrOpen: XhrOpen | null = null;
 let originalXhrSend: XhrSend | null = null;
@@ -106,11 +91,7 @@ let originalWindowOpen: typeof window.open | null = null;
 let originalEnumerateDevices: MediaDevices["enumerateDevices"] | null = null;
 let originalNotificationRequestPermission: typeof Notification.requestPermission | null = null;
 let originalNotificationPermissionDescriptor: PropertyDescriptor | undefined;
-let patchedConnections: Array<{
-    name: "RTCPeerConnection" | "webkitRTCPeerConnection";
-    original: typeof RTCPeerConnection;
-    patched: typeof RTCPeerConnection;
-}> = [];
+let originalConnections: Array<{ name: keyof Window | "webkitRTCPeerConnection"; ctor: typeof RTCPeerConnection; }> = [];
 
 const blockedXhrUrls = new WeakMap<XMLHttpRequest, string>();
 
@@ -154,8 +135,8 @@ function getBlockedRequestKind(url: URL | null): string | null {
     }
 
     if (settings.store.blockFingerprinting && (
-        (isDiscordHost(url.hostname) && path.startsWith("/cdn-cgi/")) ||
-        FINGERPRINT_HOSTS.some(root => matchesHost(url.hostname, root))
+        path.startsWith("/cdn-cgi/") ||
+        (path.endsWith("/api.js") && !url.hostname.endsWith(".hcaptcha.com"))
     )) {
         return "fingerprinting";
     }
@@ -309,7 +290,7 @@ function patchWindowOpen(): void {
 }
 
 function getWebRtcConfiguration(configuration?: RTCConfiguration): RTCConfiguration | undefined {
-    if (!active || settings.store.webRtcIcePolicy !== "relay") return configuration;
+    if (settings.store.webRtcIcePolicy !== "relay") return configuration;
 
     return {
         ...configuration,
@@ -325,7 +306,6 @@ function createPatchedConnection(OriginalConnection: typeof RTCPeerConnection): 
 
         setConfiguration(configuration: RTCConfiguration): void {
             if (
-                active &&
                 settings.store.warnOnIcePolicyOverride &&
                 settings.store.webRtcIcePolicy === "relay" &&
                 configuration?.iceTransportPolicy &&
@@ -340,19 +320,17 @@ function createPatchedConnection(OriginalConnection: typeof RTCPeerConnection): 
 }
 
 function patchWebRtc(): void {
-    if (patchedConnections.length) return;
+    if (originalConnections.length) return;
 
     if (typeof RTCPeerConnection !== "undefined") {
-        const patched = createPatchedConnection(RTCPeerConnection);
-        patchedConnections.push({ name: "RTCPeerConnection", original: RTCPeerConnection, patched });
-        window.RTCPeerConnection = patched;
+        originalConnections.push({ name: "RTCPeerConnection", ctor: RTCPeerConnection });
+        window.RTCPeerConnection = createPatchedConnection(RTCPeerConnection);
     }
 
     const win = window as Window & WebKitRTCWindow;
     if (typeof win.webkitRTCPeerConnection !== "undefined") {
-        const patched = createPatchedConnection(win.webkitRTCPeerConnection);
-        patchedConnections.push({ name: "webkitRTCPeerConnection", original: win.webkitRTCPeerConnection, patched });
-        win.webkitRTCPeerConnection = patched;
+        originalConnections.push({ name: "webkitRTCPeerConnection", ctor: win.webkitRTCPeerConnection });
+        win.webkitRTCPeerConnection = createPatchedConnection(win.webkitRTCPeerConnection);
     }
 }
 
@@ -361,34 +339,10 @@ function setHideNag(): void {
 
     try {
         if (typeof window !== "undefined" && window?.localStorage) {
-            const existing = window.localStorage.getItem("hideNag");
-            if (existing !== "true") {
-                previousHideNag = existing;
-                window.localStorage.setItem("hideNag", "true");
-                setHideNagByPlugin = true;
-            }
+            window.localStorage.setItem("hideNag", "true");
         }
     } catch (error) {
         logger.warn("Could not hide Discord download prompts.", error);
-    }
-}
-
-function restoreHideNag(): void {
-    if (!setHideNagByPlugin) return;
-
-    try {
-        if (typeof window !== "undefined" && window?.localStorage) {
-            if (previousHideNag === null) {
-                window.localStorage.removeItem("hideNag");
-            } else {
-                window.localStorage.setItem("hideNag", previousHideNag);
-            }
-        }
-    } catch (error) {
-        logger.warn("Could not restore Discord download prompt setting.", error);
-    } finally {
-        setHideNagByPlugin = false;
-        previousHideNag = null;
     }
 }
 
@@ -442,21 +396,19 @@ function restoreWindowOpen(): void {
 }
 
 function restoreWebRtc(): void {
-    if (!patchedConnections.length) return;
+    if (!originalConnections.length) return;
 
     const win = window as Window & WebKitRTCWindow;
 
-    for (const { name, original, patched } of patchedConnections) {
+    for (const { name, ctor } of originalConnections) {
         if (name === "webkitRTCPeerConnection") {
-            if (win.webkitRTCPeerConnection === patched) {
-                win.webkitRTCPeerConnection = original;
-            }
-        } else if (window.RTCPeerConnection === patched) {
-            window.RTCPeerConnection = original;
+            win.webkitRTCPeerConnection = ctor;
+        } else {
+            window.RTCPeerConnection = ctor;
         }
     }
 
-    patchedConnections = [];
+    originalConnections = [];
 }
 
 export default definePlugin({
@@ -469,7 +421,6 @@ export default definePlugin({
     startAt: StartAt.Init,
 
     start() {
-        active = true;
         patchFetch();
         patchXhr();
         patchBeacon();
@@ -481,11 +432,9 @@ export default definePlugin({
     },
 
     stop() {
-        active = false;
         restoreNetwork();
         restorePermissions();
         restoreWindowOpen();
         restoreWebRtc();
-        restoreHideNag();
     },
 });

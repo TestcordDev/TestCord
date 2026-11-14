@@ -74,9 +74,9 @@ export function OverviewTab({ guild }: { guild: Guild; }) {
         );
     };
 
-    const features: string[] = g.features instanceof Set || Array.isArray(g.features)
-        ? Array.from(g.features)
-        : g.features && typeof g.features[Symbol.iterator] === "function"
+    const features: string[] = Array.isArray(g.features)
+        ? g.features
+        : g.features?.length != null
             ? Array.from(g.features)
             : [];
 

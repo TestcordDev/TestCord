@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { safeFetch } from "@main/utils/safeFetch";
 import { IpcMainInvokeEvent } from "electron";
 
 export interface WaybackSnapshot {
@@ -27,12 +26,11 @@ export interface WaybackResponse {
 
 export async function queryWayback(_: IpcMainInvokeEvent, url: string): Promise<{ status: number; data: WaybackResponse | null; error?: string; }> {
     try {
-        const res = await safeFetch(`https://archive.org/wayback/available?url=${encodeURIComponent(url)}`, {
+        const res = await fetch(`https://archive.org/wayback/available?url=${encodeURIComponent(url)}`, {
             headers: {
                 "accept": "application/json",
                 "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
-            },
-            signal: AbortSignal.timeout(15_000)
+            }
         });
 
         if (!res.ok) {

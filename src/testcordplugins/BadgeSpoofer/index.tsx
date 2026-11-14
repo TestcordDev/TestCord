@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
@@ -11,9 +13,8 @@ import { Toasts } from "@webpack/common";
 
 import { openBadgeSpooferModal } from "./components/BadgeSpooferModal";
 import { badgeSpooferEngine } from "./engine";
-import { applyHouse, type HouseId, HOUSES } from "./hypesquad";
+import { applyHouse, type HouseId,HOUSES } from "./hypesquad";
 import { settings } from "./settings";
-import style from "./styles.css?managed";
 
 export default definePlugin({
     id: "BadgeSpoofer",
@@ -22,7 +23,6 @@ export default definePlugin({
     authors: [TestcordDevs.sirphantom89],
     tags: ["Customisation", "Appearance", "Utility", "Commands"],
     settings,
-    managedStyle: style,
 
     toolboxActions: {
         "Open Badge Spoofer": () => openBadgeSpooferModal()

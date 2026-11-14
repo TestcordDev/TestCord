@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
@@ -14,8 +16,6 @@ import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy,findStoreLazy } from "@webpack";
 import { Button, ChannelStore, FluxDispatcher, Forms, Menu, React, TextInput, Toasts, UserStore } from "@webpack/common";
 
-import managedStyle from "./style.css?managed";
-
 const logger = new Logger("vcOwnerDetector");
 
 const Flex = ({ children, style, ...props }: React.PropsWithChildren<{ style?: React.CSSProperties; }>) => (
@@ -25,6 +25,7 @@ const Flex = ({ children, style, ...props }: React.PropsWithChildren<{ style?: R
 const vc = findStoreLazy("VoiceStateStore");
 const voiceshit = findByPropsLazy("getVoiceChannelId");
 const veryimportantmap = new Set<string>();
+let checkInterval: ReturnType<typeof setInterval> | null = null;
 let ownerCheckTimeout: ReturnType<typeof setTimeout> | null = null;
 
 const settings = definePluginSettings({
@@ -199,8 +200,6 @@ function ChannelMakeContextMenuPatch(): NavContextMenuPatchCallback {
 }
 
 function Kbind(e: KeyboardEvent) {
-    const { target } = e;
-    if (target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
     if (e.altKey && e.key.toLowerCase() === "v") {
         openModal((modalProps: any) => <EncModals modalProps={modalProps} />);
     }
@@ -215,7 +214,6 @@ export default definePlugin({
     tags: ["Voice", "Utility"],
     authors: [TestcordDevs.dot],
     settings,
-    managedStyle,
 
     contextMenus: {
         "channel-context": ChannelMakeContextMenuPatch(),
@@ -235,13 +233,14 @@ export default definePlugin({
         try {
             FluxDispatcher.unsubscribe("VOICE_STATE_UPDATES", this.handleVoiceStateUpdate);
             document.removeEventListener("keydown", Kbind);
+            if (checkInterval) {
+                clearInterval(checkInterval);
+                checkInterval = null;
+            }
             if (ownerCheckTimeout) {
                 clearTimeout(ownerCheckTimeout);
                 ownerCheckTimeout = null;
             }
-            veryimportantmap.clear();
-            clientOldChannelId = undefined;
-            settings.store.amivcowner = false;
         } catch (e) {
             logger.error("Plugin stop error:", e);
         }
@@ -274,8 +273,6 @@ export default definePlugin({
                 veryimportantmap.delete(userId);
             }
 
-            if (channelId) this.silentOwnerCheck(guildId, channelId);
-
             if ((oldChannelId && !channelId) && (userId === clientUserId)) {
                 if (settings.store.amivcowner) {
                     logger.info("You (owner) left VC");
@@ -288,11 +285,22 @@ export default definePlugin({
     initializePlugin() {
         settings.store.amivcowner = false;
 
-        const guild = getCurrentGuild();
-        if (!guild) return;
+        // Check VC ownership periodically (but don't show toasts)
+        if (checkInterval) clearInterval(checkInterval);
+        checkInterval = setInterval(() => {
+            try {
+                const guild = getCurrentGuild();
+                if (!guild) return;
 
-        const voiceState = vc?.getVoiceStateForUser?.(UserStore.getCurrentUser().id);
-        if (voiceState?.channelId) this.silentOwnerCheck(guild.id, voiceState.channelId);
+                const voiceState = vc?.getVoiceStateForUser?.(UserStore.getCurrentUser().id);
+                if (!voiceState?.channelId) return;
+
+                // Silent check - only update internal state, no toasts
+                this.silentOwnerCheck(guild.id, voiceState.channelId);
+            } catch (e) {
+                logger.error("Periodic check error:", e);
+            }
+        }, 2000);
     },
 
     silentOwnerCheck(guildId: string, channelId?: string) {
@@ -336,14 +344,17 @@ export default definePlugin({
             find: ".usernameSpeaking",
             replacement: {
                 match: /(className:)([^,}]+)(username[^,}]*)/,
-                replace: "$1$self.addOwnerClass($2$3,arguments[0]?.user?.id)"
+                replace: "$1$self.addOwnerClass($2$3)"
             }
         }
     ],
 
-    addOwnerClass(originalClass: string, userId?: string) {
-        if (!userId) return originalClass;
-        return veryimportantmap.has(userId) ? `${originalClass} vc-owner-yellow` : originalClass;
+    addOwnerClass(originalClass: string) {
+        const currentUser = UserStore.getCurrentUser();
+        if (!currentUser) return originalClass;
+
+        const isOwner = veryimportantmap.has(currentUser.id);
+        return isOwner ? `${originalClass} vc-owner-yellow` : originalClass;
     }
 });
 

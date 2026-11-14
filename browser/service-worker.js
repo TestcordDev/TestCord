@@ -7,13 +7,11 @@
 chrome.commands.onCommand.addListener(async command => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 
-  if (tab?.id >= 0) {
-    chrome.tabs.sendMessage(tab.id, { command });
-  }
+  chrome.tabs.sendMessage(tab.id, { command });
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === "openShortcuts") {
-    chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
+    chrome.tabs.create({ url: "about://extensions/shortcuts" });
   }
 });

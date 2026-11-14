@@ -17,7 +17,7 @@ interface BotCacheEntry {
     expiresAt: number;
 }
 
-export const analyzedBots = new Map<string, BotCacheEntry>();
+const analyzedBots = new Map<string, BotCacheEntry>();
 
 function pruneBotCache(now: number) {
     pruneMap(analyzedBots, entry => entry.expiresAt <= now, BOT_CACHE_MAX_SIZE);

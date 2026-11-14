@@ -17,8 +17,7 @@ const logger = new Logger("AutoThemeSwitcher", "#BBBBBB");
  * @param input Any object that needs to be checked for the type customTheme
  * @returns A boolean; true if it is a custom Nitro theme, false if otherwise
  */
-const isOfTypeCustomTheme = (input: unknown): input is CustomTheme =>
-    input != null && typeof input === "object" && (input as CustomTheme).theme !== undefined && (input as CustomTheme).customUserThemeSettings !== undefined;
+const isOfTypeCustomTheme = (input: any): input is CustomTheme => input.theme !== undefined && input.customUserThemeSettings !== undefined;
 
 /**
  * Formatting of the request to send to the settings update payload to change the theme
@@ -76,19 +75,13 @@ export function changeDiscordTheme(theme: string | CustomTheme) {
  * @param urls The new CSS URLs (1 per line)
  */
 export function changeCustomCssUrls(urls: string) {
-    const nextLinks = [...new Set(
+    Settings.themeLinks = [...new Set(
         urls
             .trim()
-            .split(/\r?\n/)
+            .split(/\n+/)
             .map(s => s.trim())
             .filter(Boolean)
     )];
 
-    if (
-        Settings.themeLinks.length !== nextLinks.length ||
-        Settings.themeLinks.some((link, i) => link !== nextLinks[i])
-    ) {
-        Settings.themeLinks = nextLinks;
-        logger.info("Vencord Theme Links changed to", Settings.themeLinks);
-    }
+    logger.info("Vencord Theme Links changed to", Settings.themeLinks);
 }

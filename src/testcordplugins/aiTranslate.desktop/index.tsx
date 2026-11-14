@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { ChatBarButton, type ChatBarButtonFactory } from "@api/ChatButtons";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { TestcordDevs } from "@utils/constants";
@@ -13,7 +15,6 @@ import { showToast, Toasts, useEffect, useState } from "@webpack/common";
 
 import { getAutoTranslateToggleLabel, getTranslationStatusMessage, shouldTranslateOutgoingContent } from "./helpers";
 import { settings } from "./settings";
-import managedStyle from "./style.css?managed";
 import { abortActiveTranslations, clearContentTranslationCache, getTranslationGeneration, getTranslationRateLimitMs, isTranslationGenerationCurrent, translateText } from "./utils";
 
 const cl = classNameFactory("vc-aitrans-");
@@ -112,9 +113,7 @@ export default definePlugin({
     description: "Translate your messages with free OpenCode Zen AI models before Discord sends them.",
     tags: ["Chat", "Utility"],
     authors: [TestcordDevs.MasuRii],
-    dependencies: ["ChatInputButtonAPI", "MessageEventsAPI"],
     settings,
-    managedStyle,
     chatBarButton: {
         icon: AITranslateIcon,
         render: AITranslateChatButton,

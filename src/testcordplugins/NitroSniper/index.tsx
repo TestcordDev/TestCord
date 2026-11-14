@@ -37,15 +37,7 @@ const settings = definePluginSettings({
     }
 });
 
-function clearActiveClaim() {
-    if (activeClaim) {
-        releaseExternalClaim(activeClaim.code);
-        activeClaim = undefined;
-    }
-    claiming = false;
-}
-
-async function processQueue() {
+function processQueue() {
     if (isPluginEnabled("AutoRedeem")) return;
     if (!pluginActive || claiming || activeClaim || !codeQueue.length) return;
 
@@ -54,54 +46,73 @@ async function processQueue() {
     const { code, channelId, guildId, messageId } = codeQueue.shift()!;
     activeClaim = { code, generation: claimGeneration };
     markExternalClaim(code);
+    let finished = false;
+    const finish = () => {
+        if (finished) return;
+        finished = true;
+        if (activeClaim?.generation === claimGeneration) {
+            releaseExternalClaim(code);
+            activeClaim = undefined;
+        }
+        claiming = false;
+        if (pluginActive) processQueue();
+    };
 
     logger.log(`Attempting to redeem code: ${code} (channel: ${channelId}, guild: ${guildId ?? "dm"})`);
 
     try {
-        const result = await GiftActions.redeemGiftCode({ code });
-        if (!pluginActive || claimGeneration !== generation) return;
+        GiftActions.redeemGiftCode({
+            code,
+            onRedeemed: (gift: any) => {
+                try {
+                    if (!pluginActive || claimGeneration !== generation) return;
+                    logger.log(`Successfully redeemed code: ${code} (channel: ${channelId}, guild: ${guildId ?? "dm"})`);
 
-        logger.log(`Successfully redeemed code: ${code} (channel: ${channelId}, guild: ${guildId ?? "dm"})`);
+                    if (settings.store.notifyOnRedeem) {
+                        const user = UserStore.getCurrentUser();
+                        const giftType = gift?.subscription_plan?.name || "Nitro";
 
-        if (settings.store.notifyOnRedeem) {
-            const user = UserStore.getCurrentUser();
-            const gift = result?.entitlement?.body ?? result?.entitlement ?? result;
-            const giftType = gift?.subscription_plan?.name || "Nitro";
-
-            showNotification({
-                title: "Nitro Sniped! 🎉",
-                body: `Successfully redeemed ${giftType} code`,
-                color: "#5865F2",
-                icon: user?.getAvatarURL(),
-                onClick: () => {
-                    NavigationRouter.transitionTo(`/channels/${guildId ?? "@me"}/${channelId}/${messageId}`);
+                        showNotification({
+                            title: "Nitro Sniped! 🎉",
+                            body: `Successfully redeemed ${giftType} code`,
+                            color: "#5865F2",
+                            icon: user.getAvatarURL(),
+                            onClick: () => {
+                                NavigationRouter.transitionTo(`/channels/${guildId ?? "@me"}/${channelId}/${messageId}`);
+                            }
+                        });
+                    }
+                } finally {
+                    finish();
                 }
-            });
-        }
-    } catch (err) {
-        if (!pluginActive || claimGeneration !== generation) return;
-        logger.error(`Failed to redeem code: ${code} (channel: ${channelId}, guild: ${guildId ?? "dm"})`, err);
+            },
 
-        if (settings.store.notifyOnFail) {
-            const user = UserStore.getCurrentUser();
+            onError: (err: Error) => {
+                try {
+                    if (!pluginActive || claimGeneration !== generation) return;
+                    logger.error(`Failed to redeem code: ${code} (channel: ${channelId}, guild: ${guildId ?? "dm"})`, err);
 
-            showNotification({
-                title: "Nitro Redeem Failed ❌",
-                body: `Failed to redeem code: ${code}`,
-                color: "#ED4245",
-                icon: user?.getAvatarURL(),
-                onClick: () => {
-                    NavigationRouter.transitionTo(`/channels/${guildId ?? "@me"}/${channelId}/${messageId}`);
+                    if (settings.store.notifyOnFail) {
+                        const user = UserStore.getCurrentUser();
+
+                        showNotification({
+                            title: "Nitro Redeem Failed ❌",
+                            body: `Failed to redeem code: ${code}`,
+                            color: "#ED4245",
+                            icon: user.getAvatarURL(),
+                            onClick: () => {
+                                NavigationRouter.transitionTo(`/channels/${guildId ?? "@me"}/${channelId}/${messageId}`);
+                            }
+                        });
+                    }
+                } finally {
+                    finish();
                 }
-            });
-        }
-    } finally {
-        if (activeClaim?.generation === claimGeneration) {
-            releaseExternalClaim(code);
-            activeClaim = undefined;
-            claiming = false;
-            if (pluginActive) void processQueue();
-        }
+            }
+        });
+    } catch (error) {
+        logger.error(`Failed to start redeeming code: ${code}`, error);
+        finish();
     }
 }
 
@@ -121,15 +132,15 @@ export default definePlugin({
         pluginActive = true;
         generation++;
         startTime = Date.now();
-        codeQueue.length = 0;
-        clearActiveClaim();
+        if (!isPluginEnabled("AutoRedeem")) codeQueue.length = 0;
+        claiming = false;
     },
 
     stop() {
         pluginActive = false;
         generation++;
-        codeQueue.length = 0;
-        clearActiveClaim();
+        if (!isPluginEnabled("AutoRedeem")) codeQueue.length = 0;
+        claiming = false;
     },
 
     flux: {

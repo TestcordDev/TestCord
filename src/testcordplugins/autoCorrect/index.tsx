@@ -8,6 +8,7 @@ import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
 import { showApiKeyWarning } from "@utils/apiKeyWarning";
+import { sleep } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { React } from "@webpack/common";
 
@@ -146,33 +147,29 @@ function AutoCorrectIcon({ enabled }: { enabled: boolean; }) {
     );
 }
 
-function ReactiveAutoCorrectIcon() {
-    const { isActive } = settings.use(["isActive"]);
-    return <AutoCorrectIcon enabled={Boolean(isActive)} />;
-}
-
-async function toggleAutoCorrect() {
-    if (!settings.store.isActive) {
-        if (effectiveProviderRequiresGroqKey(settings.store.provider) && !await getGroqKey()) {
-            showApiKeyWarning("AutoCorrect");
-            return;
-        }
-    }
-    settings.store.isActive = !settings.store.isActive;
-}
-
 const AutoCorrectChatBarButton: ChatBarButtonFactory = ({ type }) => {
-    const { isActive, location } = settings.use(["isActive", "location"]);
-    const validChat = ["normal", "sidebar"].some(x => type?.analyticsName === x);
-    if (!validChat || location !== "chatbar") return null;
+    const [enabled, setEnabled] = React.useState(settings.store.isActive);
+    const validChat = ["normal", "sidebar"].some(x => type.analyticsName === x);
+    if (!validChat || settings.store.location !== "chatbar") return null;
 
-    const enabled = Boolean(isActive);
+    const toggle = async () => {
+        if (!enabled) {
+            if (effectiveProviderRequiresGroqKey(settings.store.provider) && !await getGroqKey()) {
+                showApiKeyWarning("AutoCorrect");
+                return;
+            }
+        }
+        settings.store.isActive = !settings.store.isActive;
+
+        setEnabled(settings.store.isActive);
+    };
+
     const tooltip = enabled
         ? "AutoCorrect: enabled — click to disable"
         : "AutoCorrect: disabled — click to enable";
 
     return (
-        <ChatBarButton tooltip={tooltip} onClick={toggleAutoCorrect}>
+        <ChatBarButton tooltip={tooltip} onClick={toggle}>
             <AutoCorrectIcon enabled={enabled} />
         </ChatBarButton>
     );
@@ -184,33 +181,27 @@ export default definePlugin({
     description: "Automatically corrects spelling and grammar before sending. Requires a free Groq API key configured in TestcordAI.",
     tags: ["Chat", "Utility", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
-    dependencies: ["HeaderBarAPI", "ChatInputButtonAPI", "MessageEventsAPI"],
+    dependencies: ["HeaderBarAPI"],
     settings,
 
     start() {
         const { location } = settings.store;
         if (location === "headerbar") {
-            addHeaderBarButton("AutoCorrect", () => {
-                const { isActive } = settings.use(["isActive"]);
-                return (
-                    <HeaderBarButton
-                        icon={() => <AutoCorrectIcon enabled={Boolean(isActive)} />}
-                        tooltip="AutoCorrect"
-                        onClick={toggleAutoCorrect}
-                    />
-                );
-            }, 5);
+            addHeaderBarButton("AutoCorrect", () => (
+                <HeaderBarButton
+                    icon={() => <AutoCorrectIcon enabled={settings.store.isActive} />}
+                    tooltip="AutoCorrect"
+                    onClick={() => { settings.store.isActive = !settings.store.isActive; }}
+                />
+            ), 5);
         } else if (location === "channeltoolbar") {
-            addChannelToolbarButton("AutoCorrect", () => {
-                const { isActive } = settings.use(["isActive"]);
-                return (
-                    <ChannelToolbarButton
-                        icon={() => <AutoCorrectIcon enabled={Boolean(isActive)} />}
-                        tooltip="AutoCorrect"
-                        onClick={toggleAutoCorrect}
-                    />
-                );
-            }, 5);
+            addChannelToolbarButton("AutoCorrect", () => (
+                <ChannelToolbarButton
+                    icon={() => <AutoCorrectIcon enabled={settings.store.isActive} />}
+                    tooltip="AutoCorrect"
+                    onClick={() => { settings.store.isActive = !settings.store.isActive; }}
+                />
+            ), 5);
         }
     },
 
@@ -220,7 +211,7 @@ export default definePlugin({
     },
 
     chatBarButton: {
-        icon: ReactiveAutoCorrectIcon,
+        icon: () => <AutoCorrectIcon enabled={settings.store.isActive} />,
         render: AutoCorrectChatBarButton,
     },
 
@@ -229,20 +220,12 @@ export default definePlugin({
         if (!message.content || message.content.trim().length < 3) return;
         if (message.content.startsWith("/") || message.content.length > 2000) return;
 
-        const originalContent = message.content;
-        let timeoutId: ReturnType<typeof setTimeout> | undefined;
-        try {
-            const corrected = await Promise.race([
-                correctText(originalContent),
-                new Promise<string>(resolve => {
-                    timeoutId = setTimeout(() => resolve(originalContent), AUTO_CORRECT_TIMEOUT);
-                }),
-            ]);
-            if (corrected && corrected !== originalContent) {
-                message.content = corrected;
-            }
-        } finally {
-            if (timeoutId !== undefined) clearTimeout(timeoutId);
+        const corrected = await Promise.race([
+            correctText(message.content),
+            sleep(AUTO_CORRECT_TIMEOUT).then(() => message.content)
+        ]);
+        if (corrected && corrected !== message.content) {
+            message.content = corrected;
         }
     },
 });

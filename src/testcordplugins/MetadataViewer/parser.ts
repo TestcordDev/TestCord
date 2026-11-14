@@ -5,34 +5,9 @@
  */
 
 import { Logger } from "@utils/Logger";
-import { Inflate } from "fflate";
+import { inflateSync } from "fflate";
 
 const logger = new Logger("MetadataScanner");
-
-const MAX_IFD_ENTRIES = 512;
-const MAX_TAG_ARRAY_COUNT = 4096;
-const MAX_TAG_BYTE_COUNT = 256 * 1024;
-const MAX_INFLATE_OUTPUT_BYTES = 1024 * 1024; // 1 MB cap against PNG text zip bombs
-
-function inflateCapped(compressed: Uint8Array, maxOutputLength = MAX_INFLATE_OUTPUT_BYTES): Uint8Array {
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    const inflator = new Inflate(chunk => {
-        total += chunk.byteLength;
-        if (total > maxOutputLength) {
-            throw new Error(`Compressed metadata chunk exceeds ${maxOutputLength} bytes`);
-        }
-        chunks.push(chunk);
-    });
-    inflator.push(compressed, true);
-    const out = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-        out.set(chunk, offset);
-        offset += chunk.byteLength;
-    }
-    return out;
-}
 
 // EXIF tags database
 const EXIF_TAGS: Record<number, string> = {
@@ -235,35 +210,25 @@ export function parseTiffAt(view: DataView, tiffOffset: number): Record<string, 
             10: 8, // SRATIONAL
         };
 
-        const visitedOffsets = new Set<number>();
-
-        const parseIFD = (offset: number, depth = 0): Record<string, unknown> => {
+        const parseIFD = (offset: number): Record<string, unknown> => {
             const currentTags: Record<string, unknown> = {};
-            if (depth > 8 || offset <= 0 || visitedOffsets.has(offset) || tiffOffset + offset + 2 > view.byteLength) {
-                return currentTags;
-            }
-            visitedOffsets.add(offset);
+            if (offset <= 0 || offset + 2 > view.byteLength) return currentTags;
 
-            const numEntries = Math.min(view.getUint16(tiffOffset + offset, isLittle), MAX_IFD_ENTRIES);
+            const numEntries = view.getUint16(tiffOffset + offset, isLittle);
             for (let i = 0; i < numEntries; i++) {
                 const entryOffset = tiffOffset + offset + 2 + i * 12;
                 if (entryOffset + 12 > view.byteLength) break;
 
                 const tag = view.getUint16(entryOffset, isLittle);
                 const type = view.getUint16(entryOffset + 2, isLittle);
-                const rawCount = view.getUint32(entryOffset + 4, isLittle);
+                const count = view.getUint32(entryOffset + 4, isLittle);
                 const valOffset = view.getUint32(entryOffset + 8, isLittle);
 
                 const size = typeSizes[type] || 1;
-                const dataSize = size * rawCount;
-                if (!Number.isSafeInteger(dataSize) || dataSize < 0) continue;
+                const dataSize = size * count;
                 const valueAddr = dataSize <= 4 ? (entryOffset + 8) : (tiffOffset + valOffset);
 
-                if (valueAddr < 0 || valueAddr + dataSize > view.byteLength) continue;
-
-                const count = type === 2 || !(type in typeSizes)
-                    ? Math.min(rawCount, MAX_TAG_BYTE_COUNT)
-                    : Math.min(rawCount, MAX_TAG_ARRAY_COUNT);
+                if (valueAddr + dataSize > view.byteLength) continue;
 
                 let value: unknown = null;
                 if (type === 2) {
@@ -338,10 +303,10 @@ export function parseTiffAt(view: DataView, tiffOffset: number): Record<string, 
                 currentTags[tagName] = value;
 
                 if (tag === 0x8769 && typeof valOffset === "number") {
-                    const subTags = parseIFD(valOffset, depth + 1);
+                    const subTags = parseIFD(valOffset);
                     Object.assign(currentTags, subTags);
                 } else if (tag === 0x8825 && typeof valOffset === "number") {
-                    const subTags = parseIFD(valOffset, depth + 1);
+                    const subTags = parseIFD(valOffset);
                     Object.assign(currentTags, subTags);
                 }
             }
@@ -487,10 +452,8 @@ export function parseMetadata(buffer: ArrayBuffer, name: string, mimeType: strin
                     const compMethod = view.getUint8(dataAddr + kwLen + 1);
                     if (compMethod === 0) {
                         try {
-                            const compLen = length - kwLen - 2;
-                            if (compLen <= 0) continue;
-                            const compBytes = new Uint8Array(view.buffer as ArrayBuffer, view.byteOffset + dataAddr + kwLen + 2, compLen);
-                            const decompBytes = inflateCapped(compBytes);
+                            const compBytes = new Uint8Array(view.buffer as ArrayBuffer, view.byteOffset + dataAddr + kwLen + 2, length - kwLen - 2);
+                            const decompBytes = inflateSync(compBytes);
                             const text = new TextDecoder("utf-8").decode(decompBytes);
                             chunks.push({ keyword, text, compressed: true });
                             result.rawTags[keyword] = text;
@@ -530,7 +493,7 @@ export function parseMetadata(buffer: ArrayBuffer, name: string, mimeType: strin
                         try {
                             const textBytes = new Uint8Array(view.buffer as ArrayBuffer, view.byteOffset + textOffset, textLen);
                             const finalBytes = (compFlag === 1 && compMethod === 0)
-                                ? inflateCapped(textBytes)
+                                ? inflateSync(textBytes)
                                 : textBytes;
                             const text = new TextDecoder("utf-8").decode(finalBytes);
                             chunks.push({ keyword, text, compressed: compFlag === 1 });

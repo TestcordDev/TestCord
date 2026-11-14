@@ -172,15 +172,12 @@ async function launchGhostSource(): Promise<void> {
     }
 }
 
-let autoLaunchTimer: ReturnType<typeof setTimeout> | null = null;
-
 export default definePlugin({
     id: "GhostSelfbot",
     name: "GhostSelfbot",
     description: "Launch Ghost Selfbot (exe or source code) with optional auto-token fill from your current Discord session",
     authors: [{ name: "irritably", id: 928787166916640838n }],
     tags: ["Utility", "Customisation"],
-    dependencies: ["CommandsAPI"],
     enabledByDefault: false,
     settings,
 
@@ -304,9 +301,7 @@ export default definePlugin({
         }
 
         if (settings.store.autoLaunch) {
-            if (autoLaunchTimer) clearTimeout(autoLaunchTimer);
-            autoLaunchTimer = setTimeout(() => {
-                autoLaunchTimer = null;
+            setTimeout(() => {
                 logger.log("Auto-launching Ghost Selfbot on startup...");
                 if (settings.store.launchMode === "exe") {
                     void launchGhostExe();
@@ -318,10 +313,6 @@ export default definePlugin({
     },
 
     stop() {
-        if (autoLaunchTimer) {
-            clearTimeout(autoLaunchTimer);
-            autoLaunchTimer = null;
-        }
         logger.log("Ghost Selfbot plugin stopped.");
     }
 });

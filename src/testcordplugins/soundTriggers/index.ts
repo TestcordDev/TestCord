@@ -5,15 +5,14 @@
  */
 
 import { definePluginSettings } from "@api/Settings";
+import { classNameFactory } from "@api/Styles";
 import { TestcordDevs } from "@utils/constants";
-import { classNameFactory } from "@utils/css";
 import definePlugin, { OptionType } from "@utils/types";
 import { Message } from "@vencord/discord-types";
 import { SelectedChannelStore } from "@webpack/common";
 
-import { findAndPlayTriggers, startAudioEngine, stopAllSounds } from "./audio";
+import { findAndPlayTriggers } from "./audio";
 import { SoundTriggerSettings } from "./components/SoundTriggerSettings";
-import managedStyle from "./components/styles.css?managed";
 
 interface IMessageCreate {
     type: string;
@@ -50,16 +49,11 @@ export default definePlugin({
     tags: ["Voice", "Utility"],
     authors: [TestcordDevs.x2b],
     settings,
-    managedStyle,
     start() {
-        startAudioEngine();
         if (Array.isArray(settings.store.soundTriggers)) {
             return;
         }
         settings.store.soundTriggers = DEFAULT_SETTINGS;
-    },
-    stop() {
-        stopAllSounds();
     },
     flux: {
         MESSAGE_CREATE({ optimistic, type, message, channelId }: IMessageCreate) {

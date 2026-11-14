@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
@@ -14,7 +16,6 @@ import {
     handleHintKey,
     scrollChannelHistory,
     scrollChat } from "./hintEngine";
-import managedStyle from "./style.css?managed";
 
 export const settings = definePluginSettings({
     hintKey: {
@@ -77,16 +78,6 @@ function isTypingTarget(target: EventTarget | null): boolean {
     return target.closest("input, textarea, [contenteditable='true'], [role='textbox']") !== null;
 }
 
-function hasOpenOverlayOrEdit(typingEl: Element | null): boolean {
-    if (document.querySelector("[role='dialog'], [aria-modal='true'], [role='menu'], [role='listbox'], [id^='popout_']")) {
-        return true;
-    }
-    if (typingEl?.closest("li[id^='chat-messages-'], [class*='messageContent']")) {
-        return true;
-    }
-    return document.querySelector("li[id^='chat-messages-'] [role='textbox'], [class*='operations_']") !== null;
-}
-
 export default definePlugin({
     id: "Vimium",
     name: "Vimium",
@@ -94,7 +85,6 @@ export default definePlugin({
     tags: ["Utility", "Shortcuts", "Accessibility"],
     authors: [TestcordDevs.sirphantom89],
     settings,
-    managedStyle,
 
     start() {
         document.addEventListener("keydown", this.onKeydown as EventListener, true);
@@ -116,22 +106,20 @@ export default definePlugin({
 
         if (handleHintKey(e)) return;
 
-        if (settings.store.disableWhileTyping && (isTypingTarget(e.target) || isTypingTarget(document.activeElement))) return;
-
         if (e.key === "Escape") {
             const typingEl = (e.target instanceof Element
                 ? e.target.closest<HTMLElement>("input, textarea, [contenteditable='true'], [role='textbox']")
                 : null) ?? (isTypingTarget(document.activeElement) ? (document.activeElement as HTMLElement) : null);
 
-            if (typingEl && !hasOpenOverlayOrEdit(typingEl)) {
+            if (typingEl) {
                 typingEl.blur();
                 e.preventDefault();
                 e.stopPropagation();
+                return;
             }
-            return;
         }
 
-        if (isTypingTarget(e.target)) return;
+        if (settings.store.disableWhileTyping && isTypingTarget(e.target)) return;
 
         const key = e.key.toLowerCase();
 

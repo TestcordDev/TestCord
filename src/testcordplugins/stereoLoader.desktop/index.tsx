@@ -40,8 +40,6 @@ const STEREO_PROFILE = "STUDIO";
 const NORMAL_PROFILE = "VOICE_ISOLATION";
 
 let settingsRef: ReturnType<typeof definePluginSettings> | null = null;
-let pluginStarted = false;
-let stereoRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
 function currentInputProfile(): string {
     try {
@@ -145,7 +143,6 @@ function LoaderPanel() {
     }
 
     React.useEffect(() => {
-        if (!pluginStarted) return;
         void refresh();
         // Poll while the panel is open so the redirect counters and log
         // update live (e.g. right after you join a voice channel).
@@ -177,10 +174,6 @@ function LoaderPanel() {
             "Patched voice module cached. Restart Discord (or rejoin voice after a restart) for it to load."
         );
         settings.store.redirectEnabled = true;
-    }
-
-    if (!pluginStarted) {
-        return <Paragraph>Enable StereoLoader first to download and manage the stereo voice payload.</Paragraph>;
     }
 
     if (!status) {
@@ -316,7 +309,6 @@ const settings = definePluginSettings({
         description: "Use the stereo voice module instead of the stock one. Needs a Discord restart to apply.",
         default: false,
         onChange: (newValue: boolean) => {
-            if (!pluginStarted) return;
             void Native.setEnabled(newValue);
         }
     },
@@ -354,12 +346,6 @@ export default definePlugin({
     },
 
     start() {
-        pluginStarted = true;
-        if (stereoRetryTimer !== null) {
-            clearTimeout(stereoRetryTimer);
-            stereoRetryTimer = null;
-        }
-
         // Re-assert the redirect gate so it exactly mirrors this plugin's
         // enabled + user toggle state. Disabling the plugin removes the flag
         // in stop(), so a stale flag can never outlive the plugin.
@@ -371,9 +357,7 @@ export default definePlugin({
             try {
                 setStereoMode(true);
             } catch { // webpack modules may not be ready yet; retry shortly
-                stereoRetryTimer = setTimeout(() => {
-                    stereoRetryTimer = null;
-                    if (!pluginStarted) return;
+                setTimeout(() => {
                     try {
                         setStereoMode(true);
                     } catch { /* give up silently */ }
@@ -382,7 +366,7 @@ export default definePlugin({
         }
 
         void Native.getStatus().then(status => {
-            if (!pluginStarted || !status.hookInstalled) return;
+            if (!status.hookInstalled) return;
 
             if (!status.payloadNodeExists) {
                 showNotification({
@@ -401,12 +385,6 @@ export default definePlugin({
     },
 
     stop() {
-        pluginStarted = false;
-        if (stereoRetryTimer !== null) {
-            clearTimeout(stereoRetryTimer);
-            stereoRetryTimer = null;
-        }
-
         // Plugin off = redirect off. The preload hook only acts while this
         // flag file exists.
         void Native.setEnabled(false).catch(() => void 0);

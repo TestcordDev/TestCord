@@ -4,14 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { Button, MessageStore, useState } from "@webpack/common";
-
-import managedStyle from "./style.css?managed";
 
 const MarkdownRules = findByPropsLazy("RULES", "PROFILE_BIO_RULES");
 
@@ -29,7 +29,7 @@ const settings = definePluginSettings({
 });
 
 interface CodeBlock {
-    lang?: string | null;
+    lang: string;
     content: string;
 }
 interface Context {
@@ -37,16 +37,12 @@ interface Context {
     messageId: string | undefined;
 }
 
-function sanitizeCssComment(str: string): string {
-    return str.replace(/\*\//g, "* /").replace(/\/\*/g, "/ *");
-}
-
 function trimCodeBlocks(str: string) {
     let index = 0;
     let output = "";
     while (index < str.length) {
         const char = str[index];
-        if (MarkdownRules.RULES?.codeBlock?.requiredFirstCharacters?.includes(char)) {
+        if (MarkdownRules.RULES.codeBlock.requiredFirstCharacters.includes(char)) {
             const match = MarkdownRules.RULES.codeBlock.match(str.slice(index));
             if (match) {
                 index += (match[0].length - 1);
@@ -62,7 +58,7 @@ function trimCodeBlocks(str: string) {
 const AppendButton = ErrorBoundary.wrap(function AppendButton(props: { code: CodeBlock; context: Context; }) {
     const { code, context } = props;
     const [appended, setAppended] = useState(false);
-    if (code?.lang?.toLowerCase() !== "css" || (!settings.store.whitelistChannels.includes(context?.channelId || "undefined") && !settings.store.whitelistChannels.includes("all"))) return null;
+    if (code.lang.toLowerCase() !== "css" || !settings.store.whitelistChannels.includes(context.channelId || "undefined") && !settings.store.whitelistChannels.includes("all")) return null;
 
     return <Button
         look={Button.Looks.FILLED}
@@ -70,7 +66,7 @@ const AppendButton = ErrorBoundary.wrap(function AppendButton(props: { code: Cod
             let trimedMessage = "";
             if (context.channelId && context.messageId) {
                 const message = MessageStore.getMessage(context.channelId, context.messageId);
-                if (message?.content) trimedMessage = sanitizeCssComment(trimCodeBlocks(message.content));
+                if (message) trimedMessage = trimCodeBlocks(message.content);
             }
             const description = trimedMessage && settings.store.descriptions ? `/* \n${trimedMessage}\n*/\n\n` : "";
             VencordNative.quickCss.get().then(r => VencordNative.quickCss.set(r + "\n\n" + description + code.content));
@@ -87,7 +83,6 @@ export default definePlugin({
     tags: ["Chat", "Shortcuts"],
     authors: [TestcordDevs.x2b],
     settings: settings,
-    managedStyle,
     patches: [
         {
             find: "codeBlock:{react(",

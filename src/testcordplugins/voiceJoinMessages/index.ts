@@ -74,7 +74,7 @@ function sendVoiceStatusMessage(channelId: string, content: string, userId: stri
     message.author = UserStore.getUser(userId);
     // If we try to send a message into an unloaded channel, the client-sided messages get overwritten when the channel gets loaded
     // This might be messy but It Works:tm:
-    const messagesLoaded: Promise<any> = MessageStore.hasPresent(channelId) ? Promise.resolve() : MessageActions.fetchMessages({ channelId });
+    const messagesLoaded: Promise<any> = MessageStore.hasPresent(channelId) ? new Promise<void>(r => r()) : MessageActions.fetchMessages({ channelId });
     messagesLoaded.then(() => {
         FluxDispatcher.dispatch({
             type: "MESSAGE_CREATE",
@@ -84,7 +84,7 @@ function sendVoiceStatusMessage(channelId: string, content: string, userId: stri
             sendMessageOptions: {},
             isPushNotification: false
         });
-    }).catch(() => {});
+    });
     return message;
 }
 
@@ -111,8 +111,7 @@ export default definePlugin({
     settings,
     flux: {
         VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
-            const clientUserId = UserStore.getCurrentUser()?.id;
-            if (!clientUserId) return;
+            const clientUserId = UserStore.getCurrentUser().id;
             for (const state of voiceStates) {
                 // mmmm hacky workaround
                 const { userId, channelId } = state;
@@ -139,7 +138,7 @@ export default definePlugin({
                         if (otherMembersCount <= 0) {
                             memberListContent += ", nobody else is in the voice channel";
                         } else if (settings.store.friendDirectMessagesShowMemberCount) {
-                            memberListContent += ` with ${otherMembersCount} other member${otherMembersCount === 1 ? "" : "s"}`;
+                            memberListContent += ` with ${otherMembersCount} other member${otherMembersCount === 1 ? "s" : ""}`;
                         }
                         if (settings.store.friendDirectMessagesShowMembers && otherMembersCount > 0) {
                             memberListContent += settings.store.friendDirectMessagesShowMemberCount ? ", " : " with ";

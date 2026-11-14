@@ -9,8 +9,7 @@ interface StoredPluginSettings {
     [setting: string]: unknown;
 }
 
-export function migrateOptimizerSettings(plugins: Record<string, StoredPluginSettings> | undefined): boolean {
-    if (!plugins) return false;
+export function migrateOptimizerSettings(plugins: Record<string, StoredPluginSettings>): boolean {
     const legacy = plugins.optimizerPremium;
     if (!legacy) return false;
 

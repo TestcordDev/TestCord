@@ -7,8 +7,8 @@
 import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
-import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal, type RenderModalProps } from "@utils/modal";
-import { Forms, showToast, TextInput, Toasts, useState } from "@webpack/common";
+import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
+import { Forms, TextInput } from "@webpack/common";
 
 interface Props {
     username: string;
@@ -16,62 +16,51 @@ interface Props {
     onSubmit: (duration: string, reason: string) => Promise<void>;
 }
 
-function PunishModal({ modalProps, username, presetDuration, onSubmit }: Props & { modalProps: RenderModalProps; }) {
-    const [duration, setDuration] = useState(presetDuration ?? "");
-    const [reason, setReason] = useState("");
-    const [sending, setSending] = useState(false);
-    const trimmedDuration = presetDuration ?? duration.trim();
+export function openPunishModal({ username, presetDuration, onSubmit }: Props) {
+    let duration = presetDuration ?? "";
+    let reason = "";
+    let sending = false;
 
-    return (
-        <ModalRoot {...modalProps} size={ModalSize.DYNAMIC}>
-            <ModalHeader>
-                <Forms.FormText>Mute {username}</Forms.FormText>
-            </ModalHeader>
-            <ModalContent>
-                <Flex flexDirection="column">
-                    {!presetDuration && (
-                        <TextInput
-                            placeholder="Duration, for example 2h"
-                            value={duration}
-                            onChange={setDuration}
-                        />
-                    )}
-                    <TextInput
-                        placeholder="Reason (optional)"
-                        value={reason}
-                        onChange={setReason}
-                    />
-                </Flex>
-            </ModalContent>
-            <ModalFooter>
-                <Flex justifyContent="flex-end">
-                    <Button
-                        variant="primary"
-                        disabled={sending || !trimmedDuration}
-                        onClick={async () => {
-                            setSending(true);
-                            try {
-                                await onSubmit(trimmedDuration, reason);
-                                modalProps.onClose();
-                            } catch (e) {
-                                showToast(e instanceof Error ? e.message : "Failed to send punishment command", Toasts.Type.FAILURE);
-                            } finally {
-                                setSending(false);
-                            }
-                        }}
-                    >
-                        Send
-                    </Button>
-                </Flex>
-            </ModalFooter>
-        </ModalRoot>
-    );
-}
-
-export function openPunishModal(props: Props) {
-    openModal(modalProps => (
+    openModal(props => (
         <ErrorBoundary>
-            <PunishModal {...props} modalProps={modalProps} />
+            <ModalRoot {...props} size={ModalSize.DYNAMIC}>
+                <ModalHeader>
+                    <Forms.FormText>Mute {username}</Forms.FormText>
+                </ModalHeader>
+                <ModalContent>
+                    <Flex flexDirection="column">
+                        {!presetDuration && (
+                            <TextInput
+                                placeholder="Duration, for example 2h"
+                                onChange={value => { duration = value; }}
+                            />
+                        )}
+                        <TextInput
+                            placeholder="Reason (optional)"
+                            onChange={value => { reason = value; }}
+                        />
+                    </Flex>
+                </ModalContent>
+                <ModalFooter>
+                    <Flex justifyContent="flex-end">
+                        <Button
+                            variant="primary"
+                            disabled={sending || (!presetDuration && !duration)}
+                            onClick={async () => {
+                                sending = true;
+                                try {
+                                    await onSubmit(duration, reason);
+                                    props.onClose();
+                                } finally {
+                                    sending = false;
+                                }
+                            }}
+                        >
+                            Send
+                        </Button>
+                    </Flex>
+                </ModalFooter>
+            </ModalRoot>
         </ErrorBoundary>
     ));
 }

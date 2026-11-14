@@ -24,15 +24,8 @@ const settings = definePluginSettings({
     }
 });
 
-function parseHexColor(hex: string): number | null {
-    const cleaned = (hex || "").trim().replace(/^#/, "");
-    if (!/^[0-9a-fA-F]{1,6}$/.test(cleaned)) return null;
-    const parsed = parseInt(cleaned, 16);
-    return Number.isFinite(parsed) && parsed >= 0 && parsed <= 0xFFFFFF ? parsed : null;
-}
-
 function hexToDecimal(hex: string): number {
-    return parseHexColor(hex) ?? parseHexColor(settings.store.defaultColor) ?? 0x5865F2;
+    return parseInt(hex.replace("#", ""), 16);
 }
 
 function reply(channelId: string, json: string) {
@@ -42,11 +35,7 @@ function reply(channelId: string, json: string) {
         ? t("✅ نُسِخ إلى الحافظة! الصقه في https://discohook.org/", "✅ Copied to clipboard! Paste into https://discohook.org/")
         : t("انسخ هذا الـJSON والصقه في https://discohook.org/", "Copy this JSON and paste into https://discohook.org/");
 
-    const matches = json.match(/`+/g);
-    const maxRun = matches ? Math.max(...matches.map(m => m.length)) : 0;
-    const ticks = "`".repeat(Math.max(3, maxRun + 1));
-
-    sendBotMessage(channelId, { content: `${ticks}json\n${json}\n${ticks}\n${note}` });
+    sendBotMessage(channelId, { content: `\`\`\`json\n${json}\n\`\`\`\n${note}` });
 }
 
 export default definePlugin({
@@ -55,7 +44,6 @@ export default definePlugin({
     description: "Generate embed JSON quickly for use with webhooks or bots.",
     authors: [{ name: "Mifu", id: 1309909311618814005n }, TestcordDevs.LOSTSTR],
     tags: ["Chat", "Utility"],
-    dependencies: ["CommandsAPI"],
     enabledByDefault: false,
     settings,
     commands: [
@@ -101,10 +89,8 @@ export default definePlugin({
             ],
             execute: async (args, ctx) => {
                 const fields = findOption(args, "fields", "").split("|").map(field => {
-                    const colonIdx = field.indexOf(":");
-                    const name = colonIdx === -1 ? field : field.slice(0, colonIdx);
-                    const value = colonIdx === -1 ? "" : field.slice(colonIdx + 1);
-                    return { name: name.trim() || "Field", value: value.trim() || "Value", inline: false };
+                    const [name, value] = field.split(":");
+                    return { name: name?.trim() || "Field", value: value?.trim() || "Value", inline: false };
                 });
 
                 const embed = {

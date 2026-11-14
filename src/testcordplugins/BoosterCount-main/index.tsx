@@ -4,49 +4,32 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { classNameFactory } from "@utils/css";
 import { openUserProfile } from "@utils/discord";
 import { Logger } from "@utils/Logger";
-import { ModalCloseButton, ModalContent, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
+import { ModalContent, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
-import { FluxDispatcher, GuildMemberStore, IconUtils, Menu, RestAPI, ScrollerThin, showToast, Text, Toasts, useEffect, UserStore, useStateFromStores } from "@webpack/common";
-
-import managedStyle from "./style.css?managed";
+import { FluxDispatcher, GuildMemberStore, Menu, Modal, RestAPI, ScrollerThin, Text, useEffect, UserStore, useStateFromStores } from "@webpack/common";
 
 const cl = classNameFactory("bc-");
 
 const logger = new Logger("showBoostCounts");
 async function openViewBoosters(guild: string) {
     logger.info("Viewing boosters for guild", guild);
-    let boosters: Record<string, number>;
-    try {
-        boosters = await fetchBoosters(guild);
-    } catch (err: unknown) {
-        const status = (err as { status?: number; httpStatus?: number; } | null)?.status
-            ?? (err as { status?: number; httpStatus?: number; } | null)?.httpStatus;
-        if (status === 403) {
-            showToast("Missing Manage Server permission to view boosters.", Toasts.Type.FAILURE);
-        } else {
-            logger.error("Failed to fetch boosters for guild", guild, err);
-            showToast("Failed to fetch server boosters.", Toasts.Type.FAILURE);
-        }
-        return;
-    }
-
+    const boosters = await fetchBoosters(guild);
+    logger.info(boosters);
     openModal(props => (
         <ErrorBoundary>
-            <ModalRoot {...props} size={ModalSize.LARGE} className={cl("modal")}>
-                <ModalHeader>
-                    <Text variant="heading-lg/semibold" style={{ flexGrow: 1 }}>Boosters</Text>
-                    <ModalCloseButton onClick={props.onClose} />
-                </ModalHeader>
+            <Modal {...props} size="lg" title="Boosters">
                 <ModalContent>
                     <UserList guildId={guild} boosters={boosters} />
                 </ModalContent>
-            </ModalRoot>
+            </Modal>
         </ErrorBoundary>
     ));
 }
@@ -81,28 +64,29 @@ export default definePlugin({
     name: "BoostCounts",
     description: "Shows all the boosters in the server and the number of boosts for each booster.",
     tags: ["Servers", "Utility"],
+    dependencies: ["MessagePopoverAPI"],
     authors: [{
         name: "Raf", id: 121253596753952768n
     }],
-    managedStyle,
     contextMenus: {
         "guild-context": MakeContextCallback()
     }
 });
 
-async function fetchBoosters(guildId: string): Promise<Record<string, number>> {
+async function fetchBoosters(guildId: string) {
     const { body } = await RestAPI.get({ url: `/guilds/${guildId}/premium/subscriptions` });
     const boosts = Array.isArray(body) ? body : body?.subscriptions ?? [];
-    const boosters: Record<string, number> = {};
+    const boosters = {};
     for (const boost of boosts) {
-        const userId = boost?.user?.id ?? boost?.user_id;
-        if (!userId) continue;
-        boosters[userId] = (boosters[userId] ?? 0) + 1;
+        if (boost.user.id in boosters)
+            boosters[boost.user.id] += 1;
+        else
+            boosters[boost.user.id] = 1;
     }
     return boosters;
 }
 
-function UserList({ guildId, boosters }: { guildId: string; boosters: Record<string, number>; }) {
+function UserList({ guildId, boosters }: { guildId: string, boosters: any; }) {
     const missing = [] as string[];
     const members = [] as string[];
 
@@ -140,9 +124,9 @@ function UserList({ guildId, boosters }: { guildId: string; boosters: Record<str
                     return null;
                 }
 
-                const avatarUrl = IconUtils.getUserAvatarURL?.(user, true, 64)
-                    ?? user.getAvatarURL?.(guildId, 64, true)
-                    ?? IconUtils.getDefaultAvatarURL(user.id);
+                // Fallback avatar logic in case getAvatarURL is stubborn
+                const avatarUrl = user.getAvatarURL?.()
+                    ?? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png`;
 
                 return (
                     <Flex key={id} style={{ alignItems: "center", marginBottom: "10px", gap: "12px" }}>

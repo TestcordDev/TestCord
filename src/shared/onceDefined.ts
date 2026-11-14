@@ -18,8 +18,6 @@
 
 import type { LiteralUnion } from "type-fest";
 
-const listenersMap = new WeakMap<object, Map<PropertyKey, Set<(v: any) => void>>>();
-
 /**
  * Wait for a property to be defined on the target, then call the callback with
  * the value
@@ -33,31 +31,15 @@ export function onceDefined<T extends object, P extends LiteralUnion<keyof T, Pr
     target: T, property: P, callback: (v: P extends keyof T ? T[P] : any) => void
 ): void {
     const propertyAsAny = property as any;
-    let propListeners = listenersMap.get(target);
-    const pending = propListeners?.get(propertyAsAny);
-
-    if (pending) {
-        pending.add(callback);
-        return;
-    }
 
     if (property in target)
         return void callback(target[propertyAsAny]);
 
-    if (!propListeners) {
-        propListeners = new Map();
-        listenersMap.set(target, propListeners);
-    }
-    const callbacks = new Set<(v: any) => void>([callback]);
-    propListeners.set(propertyAsAny, callbacks);
-
     Object.defineProperty(target, property, {
         set(v) {
-            propListeners?.delete(propertyAsAny);
-            if (propListeners?.size === 0) listenersMap.delete(target);
             delete target[propertyAsAny];
             target[propertyAsAny] = v;
-            for (const cb of callbacks) cb(v);
+            callback(v);
         },
         configurable: true,
         enumerable: false

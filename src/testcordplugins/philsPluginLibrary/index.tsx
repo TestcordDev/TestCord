@@ -18,15 +18,12 @@
 
 import definePlugin from "@utils/types";
 
-import managedStyle from "./components/settingsModal/style.css?managed";
-
 const plugin = definePlugin({
     id: "PhilsPluginLibrary",
     name: "PhilsPluginLibrary",
     description: "A library for phil's plugins",
     tags: ["Utility", "Developers"],
     authors: [{ name: "philhk", id: 0n }],
-    managedStyle,
     patches: [
         {
             find: "Unknown frame rate",

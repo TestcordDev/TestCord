@@ -50,9 +50,12 @@ export const ModalFooter = LazyComponent(() => (Modals as any).ModalFooter) as a
 const DiscordCloseButton = findComponentByCodeLazy("CLOSE_BUTTON_LABEL");
 
 export function CloseButton(props: { onClick?: (e?: any) => void; className?: string; style?: any; [key: string]: any; }) {
-    const Wrapped = DiscordCloseButton.$$vencordGetWrappedComponent?.();
-    if (Wrapped) {
-        return <Wrapped {...props} />;
+    const Component = DiscordCloseButton as any;
+    if (Component && typeof Component === "function") {
+        try {
+            const res = Component(props);
+            if (res) return res;
+        } catch {}
     }
     const { onClick, className, style, ...rest } = props;
     return (

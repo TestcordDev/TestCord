@@ -6,7 +6,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
@@ -23,9 +23,7 @@ let errors = 0;
 let warnings = 0;
 
 for (const rel of tracked) {
-    const path = join(ROOT, rel);
-    if (!existsSync(path)) continue;
-    const text = readFileSync(path, "utf8");
+    const text = readFileSync(join(ROOT, rel), "utf8");
     if (!text.includes("#{intl::") && !text.includes("find:") && !text.includes("match:")) continue;
 
     const lines = text.split("\n");

@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { DataStore } from "@api/index";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
@@ -11,8 +13,6 @@ import { Logger } from "@utils/Logger";
 import { isArabicMode, t } from "@utils/testcordI18n";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelActions, ChannelStore, Menu, RestAPI, SelectedChannelStore, Toasts, UserStore } from "@webpack/common";
-
-import managedStyle from "./style.css?managed";
 
 const logger = new Logger("VoiceGuard");
 const PIN_KEY = "VoiceGuard_pinnedChannel";
@@ -34,7 +34,6 @@ let lastChannelId: string | null = null;
 /** Set when YOU hit disconnect, so leaving on purpose is never undone. */
 let leftOnPurpose = false;
 let busy = false;
-let cooldownTimer: ReturnType<typeof setTimeout> | null = null;
 let lastActionAt = 0;
 const DEBOUNCE = 1500;
 
@@ -89,15 +88,11 @@ function toast(message: string, ok = true) {
 
 function startCooldown() {
     busy = true;
-    cooldownTimer = setTimeout(() => {
-        busy = false;
-        cooldownTimer = null;
-    }, settings.store.cooldown * 1000);
+    setTimeout(() => { busy = false; }, settings.store.cooldown * 1000);
 }
 
 function undoServerState(guildId: string, myId: string, key: "deaf" | "mute") {
-    void RestAPI.patch({ url: `/guilds/${guildId}/members/${myId}`, body: { [key]: false } })
-        .catch(error => logger.error(`failed to undo server ${key}`, error));
+    RestAPI.patch({ url: `/guilds/${guildId}/members/${myId}`, body: { [key]: false } });
 }
 
 /** Join a channel, guarding against a channel that no longer exists. */
@@ -190,7 +185,6 @@ export default definePlugin({
     description: "Resist server voice moderation: auto-rejoin, auto-unmute/undeafen, and stay in a pinned channel if moved. ⚠️ May violate Discord ToS. Use at your own risk — Esharq disclaims all liability.",
     authors: [TestcordDevs.LOSTSTR],
     settings,
-    managedStyle,
 
     flux: {
         VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
@@ -225,9 +219,6 @@ export default definePlugin({
         // Keep the pin on disk; only clear the in-memory session state.
         pinnedChannelId = null;
         lastChannelId = null;
-        leftOnPurpose = false;
-        if (cooldownTimer) clearTimeout(cooldownTimer);
-        cooldownTimer = null;
         busy = false;
         lastActionAt = 0;
     }

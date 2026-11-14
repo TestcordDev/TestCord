@@ -14,10 +14,8 @@ interface RTCPeerConnectionWithWebKit {
     webkitRTCPeerConnection?: typeof RTCPeerConnection;
 }
 
-type RtcGlobalName = "RTCPeerConnection" | "webkitRTCPeerConnection";
-
-const getRTCPeerConnections = (): Array<{ name: RtcGlobalName; ctor: typeof RTCPeerConnection; }> => {
-    const connections: Array<{ name: RtcGlobalName; ctor: typeof RTCPeerConnection; }> = [];
+const getRTCPeerConnections = (): Array<{ name: string; ctor: typeof RTCPeerConnection; }> => {
+    const connections: Array<{ name: string; ctor: typeof RTCPeerConnection; }> = [];
 
     if (typeof RTCPeerConnection !== "undefined") {
         connections.push({ name: "RTCPeerConnection", ctor: RTCPeerConnection });
@@ -31,29 +29,22 @@ const getRTCPeerConnections = (): Array<{ name: RtcGlobalName; ctor: typeof RTCP
     return connections;
 };
 
-let active = false;
-let patchedConnections: Array<{
-    name: RtcGlobalName;
-    original: typeof RTCPeerConnection;
-    patched: typeof RTCPeerConnection;
-}> = [];
-
-function applyIcePolicy(configuration?: RTCConfiguration): RTCConfiguration | undefined {
-    if (!active || settings.store.icePolicy !== "relay") return configuration;
-    return {
-        ...configuration,
-        iceTransportPolicy: "relay",
-    };
-}
+let originalConnections: Array<{ name: string; ctor: typeof RTCPeerConnection; }> = [];
 
 function createPatchedConnection(
-    OriginalConnection: typeof RTCPeerConnection
+    OriginalConnection: typeof RTCPeerConnection,
+    icePolicy: string
 ): typeof RTCPeerConnection {
     return class extends OriginalConnection {
         constructor(configuration?: RTCConfiguration) {
-            super(applyIcePolicy(configuration));
+            const patchedConfig: RTCConfiguration = {
+                ...configuration,
+                iceTransportPolicy: icePolicy as RTCIceTransportPolicy,
+            };
 
-            if (active && settings.store.enableLogs) {
+            super(patchedConfig);
+
+            if (settings.store.enableLogs) {
                 const actualConfig = this.getConfiguration();
                 logger.info(
                     `RTCPeerConnection created - ICE policy: ${actualConfig.iceTransportPolicy}`,
@@ -64,17 +55,21 @@ function createPatchedConnection(
         }
 
         setConfiguration(configuration: RTCConfiguration): void {
-            const { icePolicy } = settings.store;
-            if (active && settings.store.enableLogs && icePolicy === "relay" && configuration?.iceTransportPolicy !== "relay") {
+            const patchedConfig: RTCConfiguration = {
+                ...configuration,
+                iceTransportPolicy: icePolicy as RTCIceTransportPolicy,
+            };
+
+            if (settings.store.enableLogs && configuration.iceTransportPolicy !== icePolicy) {
                 logger.warn(
                     "Discord attempted to change ICE policy to:",
-                    configuration?.iceTransportPolicy,
+                    configuration.iceTransportPolicy,
                     "- forcing back to:",
                     icePolicy
                 );
             }
 
-            super.setConfiguration(applyIcePolicy(configuration) ?? configuration);
+            super.setConfiguration(patchedConfig);
         }
     };
 }
@@ -105,8 +100,10 @@ export default definePlugin({
     settings,
 
     start() {
-        active = true;
-        if (patchedConnections.length > 0) return;
+        if (settings.store.icePolicy === "all") {
+            if (settings.store.enableLogs) logger.info("Plugin disabled - allowing all ICE candidates");
+            return;
+        }
 
         const connections = getRTCPeerConnections();
         if (connections.length === 0) {
@@ -114,18 +111,19 @@ export default definePlugin({
             return;
         }
 
+        originalConnections = connections;
+        const { icePolicy } = settings.store;
+
         if (settings.store.enableLogs) {
             logger.info(`Patching ${connections.length} RTCPeerConnection API(s)`);
-            logger.info(`Configured ICE policy: ${settings.store.icePolicy}`);
+            logger.info(`Forcing ICE policy to: ${icePolicy}`);
         }
 
-        const win = window as Window & RTCPeerConnectionWithWebKit;
         for (const { name, ctor } of connections) {
-            const PatchedConnection = createPatchedConnection(ctor);
-            patchedConnections.push({ name, original: ctor, patched: PatchedConnection });
+            const PatchedConnection = createPatchedConnection(ctor, icePolicy);
 
             if (name === "webkitRTCPeerConnection") {
-                win.webkitRTCPeerConnection = PatchedConnection;
+                (window as Window & RTCPeerConnectionWithWebKit).webkitRTCPeerConnection = PatchedConnection;
             } else {
                 window.RTCPeerConnection = PatchedConnection;
             }
@@ -141,21 +139,17 @@ export default definePlugin({
     },
 
     stop() {
-        active = false;
-        if (patchedConnections.length === 0) return;
+        if (originalConnections.length === 0) return;
 
-        const win = window as Window & RTCPeerConnectionWithWebKit;
-        for (const { name, original, patched } of patchedConnections) {
+        for (const { name, ctor } of originalConnections) {
             if (name === "webkitRTCPeerConnection") {
-                if (win.webkitRTCPeerConnection === patched) {
-                    win.webkitRTCPeerConnection = original;
-                }
-            } else if (window.RTCPeerConnection === patched) {
-                window.RTCPeerConnection = original;
+                (window as Window & RTCPeerConnectionWithWebKit).webkitRTCPeerConnection = ctor;
+            } else {
+                window.RTCPeerConnection = ctor;
             }
         }
 
-        patchedConnections = [];
+        originalConnections = [];
 
         if (settings.store.enableLogs) {
             logger.info("WebRTC leak prevention disabled");

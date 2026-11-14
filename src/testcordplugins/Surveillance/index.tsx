@@ -17,8 +17,7 @@ import type { Activity, Channel, Guild, GuildMember, Message, OnlineStatus, Role
 import { ActivityType } from "@vencord/discord-types/enums";
 import { ChannelStore, GuildStore, IconUtils, Menu, PresenceStore, SettingsRouter, UserStore, VoiceStateStore } from "@webpack/common";
 
-import managedStyle from "./components/styles.css?managed";
-import { loadEvents, recordEvent, recordEvents, trimEvents } from "./store";
+import { loadEvents, recordEvent, trimEvents } from "./store";
 import type { IdentityHistoryEntry, MessageAttachmentSnapshot, MessageSnapshot, SurveillanceEvent, SurveillanceEventType, SurveillanceScope, VoiceParticipantSnapshot, VoiceState, VoiceStateFlag } from "./types";
 
 const SETTINGS_ENTRY_KEY = "surveillance";
@@ -28,10 +27,6 @@ const TYPING_COOLDOWN = 15_000;
 const MEMBER_JOIN_FRESHNESS = 300_000;
 const URL_REGEX = /https?:\/\/[^\s<>)"']+/gi;
 const IDENTITY_HISTORY_LIMIT = 24;
-const USER_STATE_LIMIT = 3000;
-const PROFILE_CACHE_LIMIT = 2000;
-const TYPING_COOLDOWN_LIMIT = 2000;
-const GUILD_SNAPSHOT_LIMIT = 500;
 
 let targets: string[] = [];
 let serverTargets: string[] = [];
@@ -50,27 +45,6 @@ const getTodayPrefix = () => {
     }
     return cachedTodayPrefix;
 };
-
-const setBounded = <K, V>(map: Map<K, V>, key: K, value: V, limit: number, onEvict?: (evictedKey: K) => void) => {
-    if (map.has(key)) map.delete(key);
-    map.set(key, value);
-    while (map.size > limit) {
-        const oldest = map.keys().next().value;
-        if (oldest === undefined) break;
-        map.delete(oldest);
-        onEvict?.(oldest);
-    }
-};
-
-interface GuildSnapshot {
-    name: string | null;
-    icon: string | null;
-    banner: string | null;
-    vanityURLCode: string | null;
-    description: string | null;
-    verificationLevel: number | null;
-}
-
 const targetListeners = new Set<() => void>();
 const serverTargetListeners = new Set<() => void>();
 const messageCache = new Map<string, MessageSnapshot>();
@@ -85,7 +59,6 @@ const userCoreProfiles = new Map<string, ProfileSnapshot>();
 const userDetailProfiles = new Map<string, ProfileSnapshot>();
 const guildMemberProfiles = new Map<string, ProfileSnapshot>();
 const identityHistories = new Map<string, IdentityHistoryEntry[]>();
-const guildSnapshots = new Map<string, GuildSnapshot>();
 
 type ProfileValue = string | number | boolean | null;
 type ProfileSnapshot = Record<string, ProfileValue>;
@@ -173,41 +146,9 @@ const voiceStateLabels: Array<[VoiceStateFlag, string, string]> = [
     ["suppress", "Suppressed by stage", "Unsuppressed by stage"],
 ];
 
-const snapshotGuild = (guild: Guild): GuildSnapshot => {
-    const raw = guild as Guild & { vanity_url_code?: string | null; verification_level?: number | null; };
-    return {
-        name: guild.name ?? null,
-        icon: guild.icon ?? null,
-        banner: guild.banner ?? null,
-        vanityURLCode: guild.vanityURLCode ?? raw.vanity_url_code ?? null,
-        description: guild.description ?? null,
-        verificationLevel: guild.verificationLevel ?? raw.verification_level ?? null,
-    };
-};
-
-const syncGuildSnapshots = () => {
-    for (const guildId of guildSnapshots.keys()) {
-        if (!serverTargetSet.has(guildId)) guildSnapshots.delete(guildId);
-    }
-    for (const guildId of serverTargets) {
-        if (guildSnapshots.has(guildId)) continue;
-        const guild = GuildStore.getGuild?.(guildId);
-        if (guild) setBounded(guildSnapshots, guildId, snapshotGuild(guild), GUILD_SNAPSHOT_LIMIT);
-    }
-};
-
 const updateTargets = (value: string): string[] => {
     targets = [...new Set(value.match(/\d+/g) ?? [])];
     targetSet = new Set(targets);
-    const statuses = PresenceStore.getState?.()?.statuses;
-    if (statuses) {
-        for (const userId of targets) {
-            if (!lastStatuses.has(userId)) {
-                setBounded(lastStatuses, userId, statuses[userId] ?? "offline", USER_STATE_LIMIT);
-                setBounded(lastActivities, userId, getActivityMap(userId), USER_STATE_LIMIT);
-            }
-        }
-    }
     targetListeners.forEach(listener => listener());
     return targets;
 };
@@ -215,7 +156,6 @@ const updateTargets = (value: string): string[] => {
 const updateServerTargets = (value: string): string[] => {
     serverTargets = [...new Set(value.match(/\d+/g) ?? [])];
     serverTargetSet = new Set(serverTargets);
-    syncGuildSnapshots();
     serverTargetListeners.forEach(listener => listener());
     return serverTargets;
 };
@@ -392,7 +332,7 @@ const getAttachmentProxyUrl = (attachment: MessageAttachmentLike) =>
     attachment.proxy_url ?? attachment.proxyUrl;
 
 const getMessageAttachments = (message: Message): MessageAttachmentSnapshot[] | undefined => {
-    const attachments = (message.attachments ?? []).map(attachment => ({
+    const attachments = message.attachments.map(attachment => ({
         id: attachment.id,
         filename: attachment.filename,
         url: attachment.url,
@@ -475,21 +415,20 @@ const getChannelEventInfo = (event: ChannelFluxEvent): ChannelInfo => {
 const rememberServerUser = (userId: string, guildId?: string) => {
     if (isCurrentUser(userId)) return;
     if (shouldIgnoreUser(userId)) return;
-    if (!guildId || !serverTargetSet.has(guildId)) return;
+    if (!guildId || !serverTargets.includes(guildId)) return;
 
-    const guildIds = seenServerUsers.get(userId) ?? new Set<string>();
+    let guildIds = seenServerUsers.get(userId);
+    if (!guildIds) {
+        guildIds = new Set();
+        seenServerUsers.set(userId, guildIds);
+    }
+
     guildIds.add(guildId);
-    setBounded(seenServerUsers, userId, guildIds, USER_STATE_LIMIT, evictedUserId => {
-        if (!targetSet.has(evictedUserId)) {
-            lastStatuses.delete(evictedUserId);
-            lastActivities.delete(evictedUserId);
-        }
-    });
 
     if (!lastStatuses.has(userId)) {
         const statuses = PresenceStore.getState()?.statuses ?? {};
-        setBounded(lastStatuses, userId, statuses[userId] ?? "offline", USER_STATE_LIMIT);
-        setBounded(lastActivities, userId, getActivityMap(userId), USER_STATE_LIMIT);
+        lastStatuses.set(userId, statuses[userId] ?? "offline");
+        lastActivities.set(userId, getActivityMap(userId));
     }
 };
 
@@ -498,7 +437,7 @@ const getSeenServerGuildId = (userId: string) => {
     if (!guildIds) return undefined;
 
     for (const guildId of guildIds) {
-        if (serverTargetSet.has(guildId)) return guildId;
+        if (serverTargets.includes(guildId)) return guildId;
     }
 };
 
@@ -682,7 +621,7 @@ const snapshotGuildMemberProfile = (member: GuildMember) => {
     putProfileValue(snapshot, "server profile loaded at", member.fullProfileLoadedTimestamp);
     putProfileValue(snapshot, "server display name styles", member.displayNameStyles);
     putProfileValue(snapshot, "color role", member.colorRoleId);
-    putProfileValue(snapshot, "role count", member.roles?.length ?? 0);
+    putProfileValue(snapshot, "role count", member.roles.length);
 
     return snapshot;
 };
@@ -737,7 +676,7 @@ const pushIdentityHistory = (userId: string, updates: IdentityHistoryEntry[]) =>
     if (!updates.length) return;
 
     const next = [...(identityHistories.get(userId) ?? []), ...updates].slice(-IDENTITY_HISTORY_LIMIT);
-    setBounded(identityHistories, userId, next, PROFILE_CACHE_LIMIT);
+    identityHistories.set(userId, next);
 };
 
 const formatProfileLabel = (label: string) =>
@@ -750,8 +689,7 @@ const logProfileChanges = (
     userId: string,
     current: ProfileSnapshot,
     store: Map<string, ProfileSnapshot>,
-    extra: Partial<SurveillanceEvent> = {},
-    storeKey: string = userId
+    extra: Partial<SurveillanceEvent> = {}
 ) => {
     if (!settings.store.logProfileChanges) return;
     if (shouldIgnoreUser(userId)) return;
@@ -759,11 +697,11 @@ const logProfileChanges = (
     const scope = extra.scope ?? getScope(userId, extra.guildId);
     if (!scope) return;
 
-    const previous = store.get(storeKey);
+    const previous = store.get(userId);
     const changes = getChangedProfileFields(previous, current);
     const timestamp = Date.now();
     const identityUpdates = getIdentityUpdates(previous, current, timestamp, extra);
-    setBounded(store, storeKey, current, PROFILE_CACHE_LIMIT);
+    store.set(userId, current);
     if (!changes.length) return;
 
     pushIdentityHistory(userId, identityUpdates);
@@ -814,8 +752,6 @@ const logGuildMemberProfile = (event: GuildMemberProfileFluxEvent) => {
 
     rememberServerUser(userId, guildId);
 
-    const profileKey = `${guildId ?? "global"}:${userId}`;
-
     logProfileChanges(userId, snapshotGuildMemberProfile(member), guildMemberProfiles, {
         username: getUsername(userId, event.user?.globalName ?? event.user?.username),
         avatarUrl: getAvatarUrl(userId, event.user),
@@ -823,7 +759,7 @@ const logGuildMemberProfile = (event: GuildMemberProfileFluxEvent) => {
         metadata: {
             serverProfile: true,
         },
-    }, profileKey);
+    });
 };
 
 const seedPresence = () => {
@@ -832,91 +768,82 @@ const seedPresence = () => {
     lastActivities = new Map();
 
     for (const userId of getPresenceUserIds()) {
-        setBounded(lastStatuses, userId, statuses[userId] ?? "offline", USER_STATE_LIMIT);
-        setBounded(lastActivities, userId, getActivityMap(userId), USER_STATE_LIMIT);
+        lastStatuses.set(userId, statuses[userId] ?? "offline");
+        lastActivities.set(userId, getActivityMap(userId));
     }
 };
 
-const handleUserPresenceUpdate = (userId: string) => {
-    if (!userId) return;
-    if (targetSet.size === 0 && serverTargetSet.size === 0) return;
+const handlePresenceChange = () => {
+    if (targets.length === 0 && serverTargets.length === 0) return;
+    const statuses = PresenceStore.getState()?.statuses ?? {};
 
-    const isTarget = targetSet.has(userId);
-    const guildId = getSeenServerGuildId(userId);
-    if (!isTarget && !guildId) return;
+    for (const userId of getPresenceUserIds()) {
+        const guildId = getSeenServerGuildId(userId);
+        const scope = getScope(userId, guildId);
+        if (!scope) continue;
 
-    const scope = getScope(userId, guildId);
-    if (!scope) return;
+        const guildInfo = scope === "server" ? getGuildInfo(guildId) : {};
 
-    const guildInfo = scope === "server" ? getGuildInfo(guildId) : {};
-    const statuses = PresenceStore.getState()?.statuses;
-    const currentStatus: OnlineStatus = statuses?.[userId] ?? PresenceStore.getStatus?.(userId, null, "offline") ?? "offline";
+        const previousStatus = lastStatuses.get(userId) ?? "offline";
+        const currentStatus = statuses[userId] ?? "offline";
 
-    if (!lastStatuses.has(userId)) {
-        setBounded(lastStatuses, userId, currentStatus, USER_STATE_LIMIT);
-        setBounded(lastActivities, userId, getActivityMap(userId), USER_STATE_LIMIT);
-        return;
-    }
+        if (settings.store.logStatus && previousStatus !== currentStatus) {
+            addUserEvent("status", userId, `Status changed from ${previousStatus} to ${currentStatus}.`, {
+                scope,
+                ...guildInfo,
+                metadata: {
+                    from: previousStatus,
+                    to: currentStatus,
+                },
+            });
+        }
 
-    const previousStatus = lastStatuses.get(userId) ?? "offline";
+        const previousActivities = lastActivities.get(userId) ?? new Map<string, string>();
+        const currentActivities = getActivityMap(userId);
 
-    if (settings.store.logStatus && previousStatus !== currentStatus) {
-        addUserEvent("status", userId, `Status changed from ${previousStatus} to ${currentStatus}.`, {
-            scope,
-            ...guildInfo,
-            metadata: {
-                from: previousStatus,
-                to: currentStatus,
-            },
-        });
-    }
+        if (settings.store.logActivities) {
+            for (const [key, activity] of currentActivities) {
+                const previousActivity = previousActivities.get(key);
 
-    setBounded(lastStatuses, userId, currentStatus, USER_STATE_LIMIT);
+                if (!previousActivity) {
+                    addUserEvent("activity_start", userId, `Started ${activity}.`, {
+                        scope,
+                        ...guildInfo,
+                        metadata: {
+                            activity,
+                        },
+                    });
+                    continue;
+                }
 
-    const previousActivities = lastActivities.get(userId) ?? new Map<string, string>();
-    const currentActivities = getActivityMap(userId);
-
-    if (settings.store.logActivities) {
-        for (const [key, activity] of currentActivities) {
-            const previousActivity = previousActivities.get(key);
-
-            if (!previousActivity) {
-                addUserEvent("activity_start", userId, `Started ${activity}.`, {
-                    scope,
-                    ...guildInfo,
-                    metadata: {
-                        activity,
-                    },
-                });
-                continue;
+                if (previousActivity !== activity) {
+                    addUserEvent("activity_update", userId, `Changed activity from ${previousActivity} to ${activity}.`, {
+                        scope,
+                        ...guildInfo,
+                        metadata: {
+                            from: previousActivity,
+                            to: activity,
+                        },
+                    });
+                }
             }
 
-            if (previousActivity !== activity) {
-                addUserEvent("activity_update", userId, `Changed activity from ${previousActivity} to ${activity}.`, {
-                    scope,
-                    ...guildInfo,
-                    metadata: {
-                        from: previousActivity,
-                        to: activity,
-                    },
-                });
+            for (const [key, activity] of previousActivities) {
+                if (!currentActivities.has(key)) {
+                    addUserEvent("activity_stop", userId, `Stopped ${activity}.`, {
+                        scope,
+                        ...guildInfo,
+                        metadata: {
+                            activity,
+                        },
+                    });
+                }
             }
         }
 
-        for (const [key, activity] of previousActivities) {
-            if (!currentActivities.has(key)) {
-                addUserEvent("activity_stop", userId, `Stopped ${activity}.`, {
-                    scope,
-                    ...guildInfo,
-                    metadata: {
-                        activity,
-                    },
-                });
-            }
-        }
-
+        lastStatuses.set(userId, currentStatus);
+        lastActivities.set(userId, currentActivities);
     }
-    setBounded(lastActivities, userId, currentActivities, USER_STATE_LIMIT);
 };
 
 const getVoiceChanges = (previousState: VoiceState, currentState: VoiceState) => {
@@ -993,7 +920,7 @@ const handleVoiceState = (state: VoiceState) => {
     if (oldChannelId !== channelId) {
         if (!oldChannelId && channelId) {
             const channelInfo = getChannelInfo(channelId);
-            setBounded(voiceSessions, userId, { channelId, startedAt: Date.now() }, USER_STATE_LIMIT);
+            voiceSessions.set(userId, { channelId, startedAt: Date.now() });
             addUserEvent("voice_join", userId, `Joined voice channel ${channelInfo.channelName ?? "Unknown channel"}.`, {
                 ...channelInfo,
                 voiceParticipants: getVoiceParticipants(channelId, userId),
@@ -1012,7 +939,7 @@ const handleVoiceState = (state: VoiceState) => {
             const oldChannel = getChannelInfo(oldChannelId).channelName ?? "Unknown channel";
             const channelInfo = getChannelInfo(channelId);
             const durationMs = getVoiceDuration(userId, oldChannelId);
-            setBounded(voiceSessions, userId, { channelId, startedAt: Date.now() }, USER_STATE_LIMIT);
+            voiceSessions.set(userId, { channelId, startedAt: Date.now() });
             addUserEvent("voice_move", userId, `Moved from ${oldChannel} to ${channelInfo.channelName ?? "Unknown channel"}${durationMs != null ? ` after ${formatDurationLabel(durationMs)}` : ""}.`, {
                 ...channelInfo,
                 voiceParticipants: getVoiceParticipants(channelId, userId),
@@ -1034,14 +961,13 @@ const handleVoiceState = (state: VoiceState) => {
     }
 
     if (channelId) {
-        setBounded(previousVoiceStates, userId, state, USER_STATE_LIMIT);
-        if (!voiceSessions.has(userId)) setBounded(voiceSessions, userId, { channelId, startedAt: Date.now() }, USER_STATE_LIMIT);
+        previousVoiceStates.set(userId, state);
+        if (!voiceSessions.has(userId)) voiceSessions.set(userId, { channelId, startedAt: Date.now() });
     } else previousVoiceStates.delete(userId);
 };
 
 const logMessage = (message: Message) => {
     const { author } = message;
-    if (!author?.id) return;
     if (!settings.store.logMessages && !settings.store.logMessageChanges) return;
     if (shouldIgnoreUser(author.id, author)) return;
 
@@ -1053,17 +979,16 @@ const logMessage = (message: Message) => {
 
     rememberServerUser(author.id, info.guildId);
 
-    const rawContent = message.content ?? "";
-    const content = settings.store.captureMessageContent ? preview(rawContent) : undefined;
+    const content = settings.store.captureMessageContent ? preview(message.content) : undefined;
     const attachments = getMessageAttachments(message);
-    const links = getMessageLinks(rawContent);
+    const links = getMessageLinks(message.content);
 
     messageCache.set(message.id, {
         userId: author.id,
         username: author.username,
         channelId: message.channel_id,
         guildId: info.guildId,
-        content: rawContent,
+        content: message.content,
         attachments,
         links,
     });
@@ -1086,8 +1011,8 @@ const logMessage = (message: Message) => {
         ...info,
         metadata: {
             messageId: message.id,
-            hasContent: rawContent.length > 0,
-            attachmentCount: (message.attachments ?? []).length,
+            hasContent: message.content.length > 0,
+            attachmentCount: message.attachments.length,
             linkCount: links.length,
         },
     });
@@ -1095,7 +1020,6 @@ const logMessage = (message: Message) => {
 
 const logMessageUpdate = (message: Message) => {
     if (!settings.store.logMessageChanges) return;
-    if (!message?.author?.id) return;
     if (shouldIgnoreUser(message.author.id, message.author)) return;
 
     const previousMessage = messageCache.get(message.id);
@@ -1105,18 +1029,17 @@ const logMessageUpdate = (message: Message) => {
 
     rememberServerUser(message.author.id, guildId);
 
-    const rawContent = message.content ?? previousMessage?.content ?? "";
-    const content = settings.store.captureMessageContent ? preview(rawContent) : undefined;
+    const content = settings.store.captureMessageContent ? preview(message.content) : undefined;
     const previousContent = previousMessage?.content;
-    const attachments = message.attachments == null ? previousMessage?.attachments : getMessageAttachments(message);
-    const links = getMessageLinks(rawContent);
+    const attachments = getMessageAttachments(message);
+    const links = getMessageLinks(message.content);
 
     messageCache.set(message.id, {
         userId: message.author.id,
         username: message.author.username,
         channelId: message.channel_id,
         guildId: info.guildId,
-        content: rawContent,
+        content: message.content,
         attachments,
         links,
     });
@@ -1139,7 +1062,7 @@ const logMessageUpdate = (message: Message) => {
         metadata: {
             messageId: message.id,
             hadCachedOriginal: Boolean(previousContent),
-            attachmentCount: attachments?.length ?? 0,
+            attachmentCount: message.attachments.length,
             linkCount: links.length,
         },
     });
@@ -1149,8 +1072,6 @@ const logMessageDelete = (messageId: string, channelId: string) => {
     if (!settings.store.logMessageChanges) return;
 
     const snapshot = messageCache.get(messageId);
-    if (!snapshot && serverTargetSet.size === 0) return;
-
     const info = getChannelInfo(channelId);
 
     if (!snapshot) {
@@ -1164,8 +1085,6 @@ const logMessageDelete = (messageId: string, channelId: string) => {
         });
         return;
     }
-
-    messageCache.delete(messageId);
 
     const guildId = snapshot.guildId ?? info.guildId;
     if (!shouldTrackEvent(snapshot.userId, guildId)) return;
@@ -1191,90 +1110,16 @@ const logMessageDelete = (messageId: string, channelId: string) => {
             linkCount: snapshot.links?.length ?? 0,
         },
     });
-};
 
-const logMessageDeleteBulk = (ids: string[], channelId: string) => {
-    if (!settings.store.logMessageChanges || ids.length === 0) return;
-
-    const info = getChannelInfo(channelId);
-    const trackServer = shouldTrackServer(info.guildId);
-    const hasCached = ids.some(id => messageCache.has(id));
-    if (!trackServer && !hasCached) return;
-
-    const batch: SurveillanceEvent[] = [];
-    const now = Date.now();
-    let uncachedCount = 0;
-
-    for (const messageId of ids) {
-        const snapshot = messageCache.get(messageId);
-        if (!snapshot) {
-            uncachedCount++;
-            continue;
-        }
-
-        messageCache.delete(messageId);
-
-        const guildId = snapshot.guildId ?? info.guildId;
-        const scope = getScope(snapshot.userId, guildId);
-        if (!scope) continue;
-
-        rememberServerUser(snapshot.userId, guildId);
-
-        const content = settings.store.captureMessageContent ? preview(snapshot.content) : undefined;
-        batch.push({
-            id: makeId(),
-            timestamp: now,
-            type: "message_delete",
-            userId: snapshot.userId,
-            username: snapshot.username,
-            details: content ? `Deleted message: ${content}` : "Deleted a message.",
-            scope,
-            content,
-            attachments: snapshot.attachments,
-            links: snapshot.links,
-            ...info,
-            metadata: {
-                messageId,
-                cached: true,
-                bulk: true,
-                attachmentCount: snapshot.attachments?.length ?? 0,
-                linkCount: snapshot.links?.length ?? 0,
-            },
-        });
-    }
-
-    if (uncachedCount > 0 && trackServer) {
-        batch.push({
-            id: makeId(),
-            timestamp: now,
-            type: "message_delete",
-            userId: info.guildId ?? "server",
-            username: "Unknown user",
-            details: uncachedCount === 1
-                ? "Bulk-deleted 1 uncached message."
-                : `Bulk-deleted ${uncachedCount} uncached messages.`,
-            scope: "server",
-            ...getGuildInfo(info.guildId),
-            ...info,
-            metadata: {
-                cached: false,
-                bulk: true,
-                deletedCount: uncachedCount,
-            },
-        });
-    }
-
-    if (batch.length > 0) {
-        void recordEvents(batch, settings.store.maxEvents);
-    }
+    messageCache.delete(messageId);
 };
 
 const logTyping = (userId: string, channelId: string) => {
     if (!settings.store.logTyping) return;
     if (shouldIgnoreUser(userId)) return;
 
-    const isTargetUser = targetSet.has(userId);
-    if (!isTargetUser && serverTargetSet.size === 0) return;
+    const isTargetUser = targets.includes(userId);
+    if (!isTargetUser && serverTargets.length === 0) return;
 
     const info = getChannelInfo(channelId);
     if (!shouldTrackEvent(userId, info.guildId)) return;
@@ -1285,12 +1130,7 @@ const logTyping = (userId: string, channelId: string) => {
 
     if (now - lastTypedAt < TYPING_COOLDOWN) return;
 
-    if (typingCooldowns.size >= TYPING_COOLDOWN_LIMIT) {
-        for (const [k, ts] of typingCooldowns) {
-            if (now - ts >= TYPING_COOLDOWN) typingCooldowns.delete(k);
-        }
-    }
-    setBounded(typingCooldowns, key, now, TYPING_COOLDOWN_LIMIT);
+    typingCooldowns.set(key, now);
     rememberServerUser(userId, info.guildId);
     addUserEvent("typing", userId, "Started typing.", info);
 };
@@ -1425,39 +1265,19 @@ const logGuildMemberEvent = (
             joinedAt: event.member?.joinedAt ?? null,
             realJoin: type === "guild_member_add" ? isFreshJoin : null,
             nick: event.member?.nick ?? null,
-            roleCount: event.member?.roles?.length ?? 0,
+            roleCount: event.member?.roles.length ?? null,
         },
     });
 };
 
 const logGuildEvent = (event: GuildFluxEvent) => {
     const guildId = event.guild?.id ?? event.guildId;
-    if (!guildId || !shouldTrackServer(guildId)) return;
+    if (!shouldTrackServer(guildId)) return;
 
-    const guild = GuildStore.getGuild(guildId) ?? event.guild;
-    if (!guild) return;
+    const guildName = event.guild?.name ?? GuildStore.getGuild(guildId ?? "")?.name;
 
-    const next = snapshotGuild(guild);
-    const prev = guildSnapshots.get(guildId);
-    setBounded(guildSnapshots, guildId, next, GUILD_SNAPSHOT_LIMIT);
-    if (!prev) return;
-
-    const changedFields: string[] = [];
-    if (prev.name !== next.name) changedFields.push("name");
-    if (prev.icon !== next.icon) changedFields.push("icon");
-    if (prev.banner !== next.banner) changedFields.push("banner");
-    if (prev.vanityURLCode !== next.vanityURLCode) changedFields.push("vanityURLCode");
-    if (prev.description !== next.description) changedFields.push("description");
-    if (prev.verificationLevel !== next.verificationLevel) changedFields.push("verificationLevel");
-    if (!changedFields.length) return;
-
-    const guildName = next.name ?? undefined;
-
-    addServerEvent("guild_update", guildId, `Server settings changed (${changedFields.join(", ")})${guildName ? ` for ${guildName}` : ""}.`, {
+    addServerEvent("guild_update", guildId, `Server settings changed${guildName ? ` for ${guildName}` : ""}.`, {
         guildName,
-        metadata: {
-            changedFields: changedFields.join(","),
-        },
     });
 };
 
@@ -1477,7 +1297,7 @@ const logRoleEvent = (type: "role_create" | "role_delete" | "role_update", event
 const patchUserContext: NavContextMenuPatchCallback = (children, { user }: UserContextProps) => {
     if (!settings.store.addContextMenu || !user) return;
 
-    const tracked = targetSet.has(user.id);
+    const tracked = targets.includes(user.id);
     const group = findGroupChildrenByChildId("apps", children) ?? children;
     let index = group.findLastIndex(child => child?.props?.id === "ignore");
     if (index < 0) index = group.length - 1;
@@ -1501,7 +1321,6 @@ export default definePlugin({
     tags: ["Friends", "Utility"],
     authors: [{ name: "irritably", id: 928787166916640838n }, TestcordDevs.x2b, EquicordDevs.omaw],
     enabledByDefault: false,
-    managedStyle,
     settings,
     contextMenus: {
         "user-context": patchUserContext,
@@ -1520,8 +1339,8 @@ export default definePlugin({
         updateTargets(settings.store.targets);
         updateServerTargets(settings.store.serverTargets);
         seedPresence();
-        syncGuildSnapshots();
         void loadEvents(settings.store.maxEvents);
+        PresenceStore.addChangeListener(handlePresenceChange);
 
         if (!SettingsPlugin.customEntries.some(entry => entry.key === SETTINGS_ENTRY_KEY)) {
             SettingsPlugin.customEntries.push({
@@ -1539,6 +1358,7 @@ export default definePlugin({
             clearTimeout(startupTimer);
             startupTimer = null;
         }
+        PresenceStore.removeChangeListener(handlePresenceChange);
         removeFromArray(SettingsPlugin.customEntries, entry => entry.key === SETTINGS_ENTRY_KEY);
         previousVoiceStates.clear();
         messageCache.clear();
@@ -1551,30 +1371,9 @@ export default definePlugin({
         guildMemberProfiles.clear();
         identityHistories.clear();
         voiceSessions.clear();
-        guildSnapshots.clear();
     },
 
     flux: {
-        PRESENCE_UPDATE(event: { user?: { id?: string; }; }) {
-            if (targetSet.size === 0 && serverTargetSet.size === 0) return;
-            if (event?.user?.id) handleUserPresenceUpdate(event.user.id);
-        },
-
-        PRESENCE_UPDATES({ updates }: { updates?: Array<{ user?: { id?: string; }; }>; }) {
-            if (targetSet.size === 0 && serverTargetSet.size === 0) return;
-            if (!Array.isArray(updates)) return;
-            let seen: Set<string> | undefined;
-            for (const update of updates) {
-                const userId = update?.user?.id;
-                if (!userId) continue;
-                if (!targetSet.has(userId) && !seenServerUsers.has(userId)) continue;
-                seen ??= new Set();
-                if (seen.has(userId)) continue;
-                seen.add(userId);
-                handleUserPresenceUpdate(userId);
-            }
-        },
-
         MESSAGE_CREATE({ message }: { message: Message; }) {
             if (targetSet.size === 0 && serverTargetSet.size === 0) return;
             if (!message || !message.author) return;
@@ -1596,7 +1395,9 @@ export default definePlugin({
         MESSAGE_DELETE_BULK({ ids = [], channelId }: { ids: string[]; channelId: string; }) {
             if (targetSet.size === 0 && serverTargetSet.size === 0) return;
             if (Array.isArray(ids) && channelId) {
-                logMessageDeleteBulk(ids, channelId);
+                for (const id of ids) {
+                    logMessageDelete(id, channelId);
+                }
             }
         },
 

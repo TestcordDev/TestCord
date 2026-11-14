@@ -7,7 +7,10 @@
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
+import { findByPropsLazy } from "@webpack";
 import { FluxDispatcher, UserStore } from "@webpack/common";
+
+const PresenceStore = findByPropsLazy("getStatus", "isMobileOnline", "getActivities");
 
 const settings = definePluginSettings({
     freezeList: {
@@ -34,10 +37,12 @@ const settings = definePluginSettings({
 
 let _fakeOnlineActive = false;
 
-const _suppressedTypes = new Set(["PRESENCES_REPLACE"]);
+const _suppressedTypes = new Set(["PRESENCES_REPLACE", "PASSIVE_UPDATE_V1"]);
 
-function fakeOnlineInterceptor(payload: any): false | undefined {
-    if (_suppressedTypes.has(payload?.type)) return false;
+function fakeOnlineInterceptor(payload: any) {
+    if (_suppressedTypes.has(payload.type)) {
+        return false;
+    }
 }
 
 function applyFakeOnline() {
@@ -50,11 +55,7 @@ function applyFakeOnline() {
 
 function removeFakeOnline() {
     if (!_fakeOnlineActive) return;
-    const arr = (FluxDispatcher as any)._interceptors;
-    if (Array.isArray(arr)) {
-        const idx = arr.indexOf(fakeOnlineInterceptor);
-        if (idx !== -1) arr.splice(idx, 1);
-    }
+    (FluxDispatcher as any).removeInterceptor(fakeOnlineInterceptor);
     _fakeOnlineActive = false;
     FluxDispatcher.dispatch({ type: "PRESENCE_UPDATES", updates: [] });
 }

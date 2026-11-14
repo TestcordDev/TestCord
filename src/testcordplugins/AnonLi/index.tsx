@@ -69,11 +69,7 @@ function AnonLiIcon({ className, height = 20, width = 20 }: IconProps) {
 }
 
 function openExternal(url: string) {
-    if (VencordNative?.native?.openExternal) {
-        VencordNative.native.openExternal(url);
-    } else {
-        window.open(url, "_blank", "noopener,noreferrer");
-    }
+    VencordNative.native.openExternal(url);
 }
 
 function AnonLiSettingsAbout() {
@@ -103,55 +99,50 @@ function AnonLiSettingsAbout() {
 const SafeAnonLiSettingsAbout = ErrorBoundary.wrap(AnonLiSettingsAbout, { noop: true });
 
 async function uploadAnonLiDrop() {
-    try {
-        const apiKey = settings.store.apiKey.trim();
-        if (!apiKey) {
-            showToast("Set your Anon.li API key in plugin settings first.", Toasts.Type.FAILURE);
-            return;
-        }
-
-        if (!Native) {
-            showToast("AnonLi native helper is not available. Restart Discord.", Toasts.Type.FAILURE);
-            return;
-        }
-
-        const channel = getCurrentChannel();
-        if (!channel) {
-            showToast("Open a channel before uploading with Anon.li Drop.", Toasts.Type.FAILURE);
-            return;
-        }
-
-        const file = await chooseFile("*/*");
-        if (!file) return;
-
-        showToast(`Uploading ${file.name} to Anon.li.`, Toasts.Type.MESSAGE);
-
-        const result = await Native.uploadDrop(
-            apiKey,
-            file.name,
-            file.type || "application/octet-stream",
-            await file.arrayBuffer(),
-            settings.store.expiryDays ?? 3,
-            settings.store.maxDownloads ?? 0
-        );
-
-        if (!result.success) {
-            showToast(result.error, Toasts.Type.FAILURE);
-            return;
-        }
-
-        if (settings.store.copyAfterUpload) await copyWithToast(result.url, "Anon.li link copied.");
-
-        if (settings.store.sendAfterUpload) {
-            await sendMessage(channel.id, { content: result.url });
-            return;
-        }
-
-        insertTextIntoChatInputBox(result.url);
-    } catch (error) {
-        console.error("[AnonLi] Drop upload failed:", error);
-        showToast(error instanceof Error ? error.message : "Anon.li upload failed.", Toasts.Type.FAILURE);
+    const apiKey = settings.store.apiKey.trim();
+    if (!apiKey) {
+        showToast("Set your Anon.li API key in plugin settings first.", Toasts.Type.FAILURE);
+        return;
     }
+
+    if (!Native) {
+        showToast("AnonLi native helper is not available. Restart Discord.", Toasts.Type.FAILURE);
+        return;
+    }
+
+    const channel = getCurrentChannel();
+    if (!channel) {
+        showToast("Open a channel before uploading with Anon.li Drop.", Toasts.Type.FAILURE);
+        return;
+    }
+
+    const file = await chooseFile("*/*");
+    if (!file) return;
+
+    showToast(`Uploading ${file.name} to Anon.li.`, Toasts.Type.MESSAGE);
+
+    const result = await Native.uploadDrop(
+        apiKey,
+        file.name,
+        file.type || "application/octet-stream",
+        await file.arrayBuffer(),
+        settings.store.expiryDays ?? 3,
+        settings.store.maxDownloads ?? 0
+    );
+
+    if (!result.success) {
+        showToast(result.error, Toasts.Type.FAILURE);
+        return;
+    }
+
+    if (settings.store.copyAfterUpload) await copyWithToast(result.url, "Anon.li link copied.");
+
+    if (settings.store.sendAfterUpload) {
+        await sendMessage(channel.id, { content: result.url });
+        return;
+    }
+
+    insertTextIntoChatInputBox(result.url);
 }
 
 const channelAttachContextMenuPatch: NavContextMenuPatchCallback = children => {

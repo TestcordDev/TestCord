@@ -199,7 +199,7 @@
     color: #fff !important;
 }
 
-.vc-webhooksend-modal .vc-webhooksend-modal-content {
+.vc-webhooksend-modal [class*="modalContent"] {
     color: #fff !important;
 }
 

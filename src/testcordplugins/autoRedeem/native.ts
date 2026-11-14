@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { readCappedText, safeFetch } from "@main/utils/safeFetch";
+import { safeFetch } from "@main/utils/safeFetch";
 import { IpcMainInvokeEvent } from "electron";
 import { setTimeout as sleep } from "timers/promises";
 
@@ -358,30 +358,17 @@ export function cancelCaptchaSolves() {
     activeSolves.clear();
 }
 
-const WEBHOOK_PATH_REGEX = /^\/api(?:\/v\d+)?\/webhooks\/\d+\/[A-Za-z0-9_-]+$/;
-const MAX_WEBHOOK_PAYLOAD_LENGTH = 32_768;
-
 export async function sendWebhook(_: IpcMainInvokeEvent, webhookUrl: string, payload: string): Promise<{ status: number; data: string }> {
     try {
-        if (typeof webhookUrl !== "string" || webhookUrl.length > 2048) {
-            return { status: -1, data: "Webhook URL is invalid." };
-        }
-        if (typeof payload !== "string" || payload.length > MAX_WEBHOOK_PAYLOAD_LENGTH) {
-            return { status: -1, data: "Webhook payload is too large." };
-        }
         const url = new URL(webhookUrl);
-        if (!WEBHOOK_PATH_REGEX.test(url.pathname)) {
-            return { status: -1, data: "Webhook URL path is invalid." };
-        }
         url.searchParams.set("wait", "true");
         const response = await safeFetch(url.toString(), {
             allowedHosts: ["discord.com", "discordapp.com"],
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: payload,
-            signal: AbortSignal.timeout(10_000)
+            body: payload
         });
-        return { status: response.status, data: await readCappedText(response, MAX_RESPONSE_BYTES) };
+        return { status: response.status, data: await response.text() };
     } catch (error) {
         return { status: -1, data: error instanceof Error ? error.message : String(error) };
     }

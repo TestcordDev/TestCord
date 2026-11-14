@@ -13,25 +13,7 @@ import { getLyricsSpicyLyrics } from "./providers/SpicyLyricsAPI";
 import { getLyricsSpotify } from "./providers/SpotifyAPI";
 import { LyricsData, Provider, SyncedLyric } from "./providers/types";
 
-const LyricsCacheKey = "vc-panel-spotify-lyrics-v2";
-const LegacyLyricsCacheKey = "1";
-const MAX_LYRICS_CACHE_ENTRIES = 75;
-
-function readLyricsCache(): Promise<Record<string, LyricsData | null>> {
-    return DataStore.get<Record<string, LyricsData | null>>(LyricsCacheKey)
-        .then(v => (v && typeof v === "object" ? v : {}))
-        .catch(() => ({}));
-}
-
-async function writeLyricsCache(next: Record<string, LyricsData | null>): Promise<void> {
-    const keys = Object.keys(next);
-    if (keys.length > MAX_LYRICS_CACHE_ENTRIES) {
-        for (const k of keys.slice(0, keys.length - MAX_LYRICS_CACHE_ENTRIES)) {
-            delete next[k];
-        }
-    }
-    await DataStore.set(LyricsCacheKey, next).catch(() => { });
-}
+const LyricsCacheKey = "1";
 
 interface NullLyricCacheEntry {
     [Provider.Lrclib]?: boolean;
@@ -53,7 +35,7 @@ export async function getLyrics(track: Track | null): Promise<LyricsData | null>
     if (!track || !track.id) return null;
 
     const cacheKey = track.id;
-    const cached = await readLyricsCache();
+    const cached = await DataStore.get(LyricsCacheKey) as Record<string, LyricsData | null>;
     const requestedProvider = settings.store.lyricsProvider;
     const fallbackEnabled = settings.store.fallbackProvider;
 
@@ -104,10 +86,7 @@ export async function getLyrics(track: Track | null): Promise<LyricsData | null>
                     ...(lyricsInfo.attributions ?? {})
                 }
             };
-            const nextCache = { ...cached };
-            delete nextCache[cacheKey];
-            nextCache[cacheKey] = mergedInfo;
-            await writeLyricsCache(nextCache);
+            await DataStore.set(LyricsCacheKey, { ...cached, [cacheKey]: mergedInfo });
             return mergedInfo;
         }
 
@@ -120,33 +99,34 @@ export async function getLyrics(track: Track | null): Promise<LyricsData | null>
 
 export async function clearLyricsCache() {
     nullLyricCache.clear();
-    await DataStore.set(LyricsCacheKey, {}).catch(() => { });
-    await DataStore.del(LegacyLyricsCacheKey).catch(() => { });
+    await DataStore.set(LyricsCacheKey, {});
 }
 
 export async function getLyricsCount(): Promise<number> {
-    const cache = await readLyricsCache();
-    return Object.keys(cache).length;
+    const cache = await DataStore.get(LyricsCacheKey) as Record<string, LyricsData | null>;
+    return Object.keys(cache ?? {}).length;
 }
 
 export async function updateLyrics(trackId: string, newLyrics: SyncedLyric[], provider: Provider) {
-    const cache = await readLyricsCache();
+    const cache = await DataStore.get(LyricsCacheKey) as Record<string, LyricsData | null>;
     const current = cache[trackId];
-    const nextCache = { ...cache };
-    delete nextCache[trackId];
-    nextCache[trackId] = {
-        ...current,
-        useLyric: provider,
-        lyricsVersions: {
-            ...current?.lyricsVersions,
-            [provider]: newLyrics
+
+    await DataStore.set(LyricsCacheKey,
+        {
+            ...cache, [trackId]: {
+                ...current,
+                useLyric: provider,
+                lyricsVersions: {
+                    ...current?.lyricsVersions,
+                    [provider]: newLyrics
+                }
+            }
         }
-    };
-    await writeLyricsCache(nextCache);
+    );
 }
 
 export async function removeTranslations() {
-    const cache = await readLyricsCache();
+    const cache = await DataStore.get(LyricsCacheKey) as Record<string, LyricsData | null>;
     const newCache = {} as Record<string, LyricsData | null>;
 
     for (const [trackId, trackData] of Object.entries(cache)) {
@@ -160,16 +140,15 @@ export async function removeTranslations() {
         newCache[trackId] = { lyricsVersions, useLyric: newUseLyric };
     }
 
-    await writeLyricsCache(newCache);
+    await DataStore.set(LyricsCacheKey, newCache);
 }
 
 export async function migrateOldLyrics() {
-    await DataStore.del(LegacyLyricsCacheKey).catch(() => { });
-    const oldCache = await DataStore.get("SpotifyLyricsCache").catch(() => null);
-    if (!oldCache || typeof oldCache !== "object" || !Object.entries(oldCache).length) return;
+    const oldCache = await DataStore.get("SpotifyLyricsCache");
+    if (!oldCache || !Object.entries(oldCache).length) return;
 
-    const filteredCache = Object.entries(oldCache).filter(lrc => Array.isArray(lrc[1]));
-    const result: Record<string, LyricsData | null> = {};
+    const filteredCache = Object.entries(oldCache).filter(lrc => lrc[1]);
+    const result = {};
 
     filteredCache.forEach(([trackId, lyrics]) => {
         result[trackId] = {
@@ -177,10 +156,10 @@ export async function migrateOldLyrics() {
                 // @ts-ignore
                 LRCLIB: lyrics.map(({ time, text }) => ({ time, text }))
             },
-            useLyric: Provider.Lrclib
+            useLyric: "LRCLIB"
         };
     });
 
-    await writeLyricsCache(result);
-    await DataStore.del("SpotifyLyricsCache").catch(() => { });
+    await DataStore.set(LyricsCacheKey, result);
+    await DataStore.set("SpotifyLyricsCache", {});
 }

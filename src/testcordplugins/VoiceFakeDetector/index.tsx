@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
@@ -12,8 +14,6 @@ import definePlugin, { OptionType } from "@utils/types";
 import { User } from "@vencord/discord-types";
 import { FluxDispatcher, React, SelectedChannelStore, Tooltip, UserStore, VoiceStateStore } from "@webpack/common";
 
-import managedStyle from "./style.css?managed";
-
 interface FakeState {
     mute: boolean;
     deaf: boolean;
@@ -21,10 +21,10 @@ interface FakeState {
 }
 
 const caught = new Map<string, FakeState>();
-const updaters = new Map<string, Set<() => void>>();
+const updaters = new Set<() => void>();
 
-function rerender(userId: string) {
-    updaters.get(userId)?.forEach(update => update());
+function rerender() {
+    updaters.forEach(update => update());
 }
 
 function label({ mute, deaf, video }: FakeState) {
@@ -51,11 +51,11 @@ function mark(userId: string, state: FakeState) {
     if (prev && prev.mute === state.mute && prev.deaf === state.deaf && prev.video === state.video) return;
     caught.set(userId, state);
     if (!prev) announce(userId, state);
-    rerender(userId);
+    rerender();
 }
 
 function clear(userId: string) {
-    if (caught.delete(userId)) rerender(userId);
+    if (caught.delete(userId)) rerender();
 }
 
 const SPEAKING_VOICE = 1 << 0;
@@ -102,8 +102,7 @@ function onVoiceStateUpdates({ voiceStates }: { voiceStates: Array<{ userId: str
     for (const voiceState of voiceStates) {
         const { userId } = voiceState;
         if (userId === meId) continue;
-        if (voiceState.channelId) lastChange.set(userId, Date.now());
-        else lastChange.delete(userId);
+        lastChange.set(userId, Date.now());
 
         clearTimeout(videoTimers.get(userId));
         if (settings.store.fakeCamera && voiceState.channelId && voiceState.selfVideo)
@@ -126,14 +125,9 @@ function FakeIndicator({ userId, small }: { userId: string; small?: boolean; }) 
     const update = useForceUpdater();
 
     React.useEffect(() => {
-        let userUpdaters = updaters.get(userId);
-        if (!userUpdaters) updaters.set(userId, userUpdaters = new Set());
-        userUpdaters.add(update);
-        return () => {
-            userUpdaters.delete(update);
-            if (userUpdaters.size === 0) updaters.delete(userId);
-        };
-    }, [update, userId]);
+        updaters.add(update);
+        return () => void updaters.delete(update);
+    }, [update]);
 
     const state = caught.get(userId);
     if (!state) return null;
@@ -198,7 +192,6 @@ export default definePlugin({
     dependencies: ["MemberListDecoratorsAPI", "NicknameIconsAPI"],
     tags: ["Voice", "Utility"],
     settings,
-    managedStyle,
 
     patches: [
         {
@@ -235,7 +228,6 @@ export default definePlugin({
         realVideo.clear();
         lastChange.clear();
         caught.clear();
-        updaters.forEach(userUpdaters => userUpdaters.forEach(update => update()));
-        updaters.clear();
+        rerender();
     }
 });

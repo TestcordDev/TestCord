@@ -129,26 +129,17 @@ function detectText(text: string): boolean {
     return false;
 }
 
-let cachedBlockedUsersRaw = "";
-let cachedBlockedUsersSet = new Set<string>();
-
-function getCustomBlockedUsersSet(): Set<string> {
-    const raw = settings.store.customBlockedUsers ?? "";
-    if (raw !== cachedBlockedUsersRaw) {
-        cachedBlockedUsersRaw = raw;
-        cachedBlockedUsersSet = new Set(raw.split(",").map(id => id.trim()).filter(Boolean));
-    }
-    return cachedBlockedUsersSet;
-}
-
-function shouldHideUser(userId?: string): boolean {
-    if (!userId) return false;
-
+function shouldHideUser(userId: string): boolean {
     // Check Discord's native block list
     if (RelationshipStore.isBlocked(userId)) return true;
 
     // Check manually added user IDs
-    return getCustomBlockedUsersSet().has(userId);
+    if (settings.store.customBlockedUsers.length > 0) {
+        const customUsers = settings.store.customBlockedUsers.split(", ").filter(Boolean);
+        if (customUsers.includes(userId)) return true;
+    }
+
+    return false;
 }
 
 function hiddenReplyComponent() {
@@ -174,8 +165,6 @@ export default definePlugin({
 
     stop() {
         hebrewCheckCache.clear();
-        cachedBlockedUsersRaw = "";
-        cachedBlockedUsersSet.clear();
     },
 
     flux: {
@@ -197,9 +186,13 @@ export default definePlugin({
             if (!hasHebrew) return;
 
             // Add user to custom blocked list if not already there
-            const blockedSet = getCustomBlockedUsersSet();
-            if (!blockedSet.has(userId)) {
-                const blockedList = [...blockedSet, userId];
+            const currentBlocked = settings.store.customBlockedUsers;
+            const blockedList = currentBlocked.length > 0
+                ? currentBlocked.split(", ").filter(Boolean)
+                : [];
+
+            if (!blockedList.includes(userId)) {
+                blockedList.push(userId);
                 settings.store.customBlockedUsers = blockedList.join(", ");
             }
         }
@@ -211,7 +204,7 @@ export default definePlugin({
             find: ".NITRO_NOTIFICATION,[",
             replacement: {
                 match: /hideActivityInvite:\i\}=\i;/,
-                replace: "$&if($self.shouldHideUser(arguments[0]?.message?.author?.id)) return null; "
+                replace: "$&if($self.shouldHideUser(arguments[0].message.author.id)) return null; "
             }
         },
         {
@@ -227,7 +220,7 @@ export default definePlugin({
             replacement: [
                 {
                     match: /(?=let \i,\{repliedAuthor:)/,
-                    replace: "if(arguments[0]?.referencedMessage?.message?.author?.id && $self.shouldHideUser(arguments[0].referencedMessage.message.author.id)) { return $self.hiddenReplyComponent(); }"
+                    replace: "if(arguments[0]?.referencedMessage?.message && $self.shouldHideUser(arguments[0].referencedMessage.message.author.id)) { return $self.hiddenReplyComponent(); }"
                 }
             ],
             predicate: () => settings.store.hideReplies
@@ -236,8 +229,8 @@ export default definePlugin({
             find: "this.updateMaxContentFeedRowSeen()",
             replacement: [
                 {
-                    match: /(?<=user:(\i),guildId:\i,channel:(\i).{0,500}?)BOOST_GEM_ICON.{0,10}\);/,
-                    replace: "$&if($self.shouldHideUser($1?.id)) return null; "
+                    match: /(?<=user:(\i),guildId:\i,channel:(\i).*?)BOOST_GEM_ICON.{0,10}\);/,
+                    replace: "$&if($self.shouldHideUser($1.id)) return null; "
                 }
             ]
         },
@@ -245,14 +238,14 @@ export default definePlugin({
             find: "peopleListItemRef.current.componentWillLeave",
             replacement: {
                 match: /\i}=this.state;/,
-                replace: "$&if($self.shouldHideUser(this.props?.user?.id)) return null; "
+                replace: "$&if($self.shouldHideUser(this.props.user.id)) return null; "
             }
         },
         {
             find: "PrivateChannel.renderAvatar",
             replacement: {
-                match: /(return \i\.isMultiUserDM\(\))(?<=function\(\i,(\i),\i\)\{.{0,500})/,
-                replace: "if($2?.rawRecipients?.[0]?.id && $self.shouldHideUser($2.rawRecipients[0].id)) return null;$1"
+                match: /(return \i\.isMultiUserDM\(\))(?<=function\(\i,(\i),\i\){.*)/,
+                replace: "if($2.rawRecipients[0] && $2.rawRecipients[0]?.id){if($self.shouldHideUser($2.rawRecipients[0].id)) return null;}$1"
             }
         },
         {

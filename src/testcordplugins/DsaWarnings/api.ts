@@ -242,12 +242,6 @@ export async function openLookupWindow(parsedId: string) {
     return { ok: true };
 }
 
-export function closeLookupWindow() {
-    if (Native?.closeCaptchaWindow) {
-        void Native.closeCaptchaWindow();
-    }
-}
-
 function parseReadyResponse(parsedId: string, body: string): DsaLookupResult | null {
     const payload: unknown = JSON.parse(body);
     if (!isRecord(payload)) return null;
@@ -320,9 +314,26 @@ export async function fetchActiveWarnings(parsedId: string): Promise<DsaLookupRe
         }
 
         if (nativeResult.status === 401 || nativeResult.status === 403) {
-            const msg = `CordCat returned HTTP ${nativeResult.status}. Check your API key or click to verify in the lookup window.`;
-            logger.warn(msg);
-            return setCache(parsedId, { kind: "error", error: msg });
+            logger.warn(`CordCat returned ${nativeResult.status}, opening captcha window to authenticate`);
+            try {
+                await openLookupWindow(parsedId);
+            } catch (e) {
+                logger.warn("Failed to open captcha window:", e);
+            }
+            try {
+                const retryResult = await fetchQuery(parsedId);
+                if (retryResult?.ok && retryResult.status >= 200 && retryResult.status < 300) {
+                    const parsed = parseReadyResponse(parsedId, retryResult.body);
+                    if (parsed) return setCache(parsedId, parsed);
+                }
+                const msg = `CordCat returned ${retryResult?.ok ? retryResult.status : "unknown"} after captcha authentication`;
+                logger.warn(msg);
+                return setCache(parsedId, { kind: "error", error: msg });
+            } catch (e) {
+                const msg = `Retry failed after captcha: ${e instanceof Error ? e.message : String(e)}`;
+                logger.warn(msg);
+                return setCache(parsedId, { kind: "error", error: msg });
+            }
         }
 
         if (nativeResult.status < 200 || nativeResult.status >= 300) {

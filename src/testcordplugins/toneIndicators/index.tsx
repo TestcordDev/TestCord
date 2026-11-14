@@ -4,11 +4,15 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./tooltip.css";
+
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { React, Tooltip } from "@webpack/common";
 
-import managedStyle from "./tooltip.css?managed";
+const test = (data, output) => {
+    return <span>{output(data.content)} skiibid</span>;
+};
 
 function toneIndicator(short: string[], long: string) {
     return {
@@ -61,7 +65,7 @@ const toneIndicators = [
     toneIndicator(["nav"], "not a vent"),
     toneIndicator(["a"], "affectionate")
 ];
-const f: Record<string, ToneIndicator> = toneIndicators.reduce((ret, cur) => {
+const f = toneIndicators.reduce((ret, cur) => {
     return {
         ...ret,
         ...cur.short.reduce((ret, cur_s) => {
@@ -88,7 +92,6 @@ export default definePlugin({
     tags: ["Notifications", "Accessibility"],
     nexulien: true,
     authors: [TestcordDevs.x2b],
-    managedStyle,
 
     patches: [
         {
@@ -118,7 +121,7 @@ export default definePlugin({
             },
             parse: (matchedContent: RegExpExecArray, _, parseProps: Record<string, any>): ParseReturn => {
                 try {
-                    if (Object.hasOwn(f, matchedContent[1]) && parseProps.messageId) {
+                    if (f[matchedContent[1]] !== undefined && parseProps.messageId) {
                         return {
                             type: "tonetag",
                             text: matchedContent[0],

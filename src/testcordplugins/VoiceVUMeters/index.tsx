@@ -15,7 +15,7 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
-import { FluxDispatcher, MediaEngineStore, React, SelectedChannelStore, UserStore, VoiceStateStore } from "@webpack/common";
+import { MediaEngineStore, React, SelectedChannelStore, UserStore, VoiceStateStore } from "@webpack/common";
 
 import meterStyle from "./style.css?managed";
 
@@ -131,7 +131,6 @@ const ssrcUserCache = new Map<number, string>();
 
 let connection: VoiceConnection | null = null;
 let intervalId: ReturnType<typeof setInterval> | undefined;
-let pluginStarted = false;
 let lastScanAt = 0;
 let lastNotifyAt = 0;
 let lastMeterCount = 0;
@@ -905,42 +904,9 @@ function checkSelfMismatch(meter: Meter, muted: boolean, raw: number, now: numbe
     if (inputMismatchDrops >= 2) inputSuspendKey = MediaEngineStore.getInputDeviceId();
 }
 
-function stopPolling() {
-    if (intervalId !== undefined) {
-        clearInterval(intervalId);
-        intervalId = undefined;
-    }
-    if (connection || meters.size) {
-        dropAll();
-        connection = null;
-        lastScanAt = 0;
-        statsFailed = false;
-        updateAudioActive();
-        parkFrameLoop();
-        if (lastMeterCount !== 0) {
-            lastMeterCount = 0;
-            notifySubscribers();
-        }
-    }
-}
-
-function syncPolling() {
-    if (!pluginStarted) return;
-    if (!SelectedChannelStore.getVoiceChannelId() && !getConnection()) {
-        stopPolling();
-        return;
-    }
-    intervalId ??= setInterval(tick, POLL_MS);
-    tick();
-}
-
 function tick() {
     try {
         const conn = getConnection();
-        if (!conn && !SelectedChannelStore.getVoiceChannelId()) {
-            stopPolling();
-            return;
-        }
         if (conn !== connection) {
             dropAll();
             connection = conn;
@@ -1303,24 +1269,21 @@ export default definePlugin({
     },
 
     start() {
-        pluginStarted = true;
         if (!settings.store.peakHoldEnabled) {
             settings.store.showPeak = true;
             settings.store.peakHoldEnabled = true;
         }
         document.addEventListener("visibilitychange", onVisibilityChange);
-        FluxDispatcher.subscribe("VOICE_CHANNEL_SELECT", syncPolling);
-        FluxDispatcher.subscribe("RTC_CONNECTION_STATE", syncPolling);
-        syncPolling();
+        intervalId = setInterval(tick, POLL_MS);
     },
 
     stop() {
-        pluginStarted = false;
         document.removeEventListener("visibilitychange", onVisibilityChange);
-        FluxDispatcher.unsubscribe("VOICE_CHANNEL_SELECT", syncPolling);
-        FluxDispatcher.unsubscribe("RTC_CONNECTION_STATE", syncPolling);
 
-        stopPolling();
+        if (intervalId !== undefined) {
+            clearInterval(intervalId);
+            intervalId = undefined;
+        }
 
         parkFrameLoop();
         domResize?.disconnect();

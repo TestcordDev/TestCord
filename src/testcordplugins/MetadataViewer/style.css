@@ -1,5 +1,4 @@
-.vc-mds-modal.theme-dark,
-.theme-dark .vc-mds-modal {
+.theme-dark {
     --mds-text-normal: var(--text-normal, #dbdee1);
     --mds-header-primary: var(--header-primary, #fff);
     --mds-text-muted: var(--text-muted, #949ba4);
@@ -17,8 +16,7 @@
     --mds-button-secondary-hover: var(--button-secondary-background-hover, rgb(255 255 255 / 16%));
 }
 
-.vc-mds-modal.theme-light,
-.theme-light .vc-mds-modal {
+.theme-light {
     --mds-text-normal: var(--text-normal, #313338);
     --mds-header-primary: var(--header-primary, #060607);
     --mds-text-muted: var(--text-muted, #4e5058);
@@ -262,7 +260,7 @@
     color: var(--mds-header-primary);
 }
 
-.vc-mds-table tr:hover .vc-mds-copy-btn {
+tr:hover .vc-mds-copy-btn {
     opacity: 0.7;
 }
 
@@ -473,7 +471,7 @@
     filter: invert(1) !important;
 }
 
-.vc-mds-modal button[class*="closeButton"] {
+button[class*="closeButton"] {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -482,10 +480,10 @@
     transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.vc-mds-modal button[class*="closeButton"]:hover {
+button[class*="closeButton"]:hover {
     background-color: var(--background-modifier-hover);
 }
 
-.vc-mds-modal button[class*="closeButton"]:active {
+button[class*="closeButton"]:active {
     background-color: var(--background-modifier-active);
 }

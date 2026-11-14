@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import * as DataStore from "@api/DataStore";
 import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
@@ -12,9 +14,7 @@ import { ModalContent, openModal } from "@utils/modal";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { ChannelStore, FluxDispatcher, GuildMemberStore, MessageStore, Modal, React, ReactDOM, SelectedChannelStore, UserStore } from "@webpack/common";
 
-import managedStyle from "./styles.css?managed";
-
-const Native = VencordNative.pluginHelpers.FakeDM as PluginNative<typeof import("./native")>;
+const Native = VencordNative.pluginHelpers.fakeDM as PluginNative<typeof import("./native")>;
 const STORAGE_KEY = "fakedm_fakes";
 
 // ─── Unique Snowflake Generator ─────────────────────────────────────────────
@@ -106,7 +106,6 @@ type PersistedFake = PersistedMessage | PersistedCall;
 
 // ─── Data Persistence & Migration ──────────────────────────────────────────
 let _persistedFakes: PersistedFake[] = [];
-let saveQueue: Promise<void> = Promise.resolve();
 
 async function loadPersisted(): Promise<PersistedFake[]> {
     try {
@@ -135,14 +134,11 @@ async function loadPersisted(): Promise<PersistedFake[]> {
     return [];
 }
 
-function savePersisted(fakes: PersistedFake[]): Promise<void> {
+async function savePersisted(fakes: PersistedFake[]) {
     _persistedFakes = fakes;
-    saveQueue = saveQueue.then(async () => {
-        try { await DataStore.set(STORAGE_KEY, fakes); } catch { }
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(fakes)); } catch { }
-        try { await Native?.saveFakes(JSON.stringify(fakes)); } catch { }
-    });
-    return saveQueue;
+    try { await DataStore.set(STORAGE_KEY, fakes); } catch { }
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(fakes)); } catch { }
+    try { Native?.saveFakes(JSON.stringify(fakes)); } catch { }
 }
 
 async function removePersistedItem(snowflakeId: string) {
@@ -189,16 +185,9 @@ function clearChannelFakes(channelId: string): number {
 function getAvatarUrl(user: any): string {
     if (!user) return "";
     if (user.avatar) return `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.webp?size=64`;
-    let idx = 0;
-    if (user.discriminator && user.discriminator !== "0") {
-        idx = parseInt(user.discriminator, 10) % 5;
-    } else {
-        try {
-            idx = Math.abs(Number((BigInt(user.id) >> 22n) % 6n));
-        } catch {
-            idx = 0;
-        }
-    }
+    const idx = user.discriminator && user.discriminator !== "0"
+        ? parseInt(user.discriminator) % 5
+        : Number(BigInt(user.id) >> 22n) % 6;
     return `https://cdn.discordapp.com/embed/avatars/${idx}.png`;
 }
 
@@ -430,28 +419,18 @@ function restoreAllFakes() {
 }
 
 let _unsubscribeOpen: (() => void) | null = null;
-let _running = false;
-const _restorationTimers = new Set<ReturnType<typeof setTimeout>>();
-
-function scheduleRestoration(fn: () => void, delayMs: number) {
-    const timer = setTimeout(() => {
-        _restorationTimers.delete(timer);
-        if (_running) fn();
-    }, delayMs);
-    _restorationTimers.add(timer);
-}
 
 function setupRestorationListeners() {
     const handleLoadMessages = (action: any) => {
-        if (action.channelId) scheduleRestoration(() => restoreChannelFakes(action.channelId), 50);
+        if (action.channelId) setTimeout(() => restoreChannelFakes(action.channelId), 50);
     };
 
     const handleSelectChannel = (action: any) => {
-        if (action.channelId) scheduleRestoration(() => restoreChannelFakes(action.channelId), 50);
+        if (action.channelId) setTimeout(() => restoreChannelFakes(action.channelId), 50);
     };
 
     const handleConnectionOpen = () => {
-        scheduleRestoration(() => restoreAllFakes(), 800);
+        setTimeout(() => restoreAllFakes(), 800);
     };
 
     FluxDispatcher.subscribe("LOAD_MESSAGES_SUCCESS", handleLoadMessages);
@@ -465,7 +444,6 @@ function setupRestorationListeners() {
     };
 
     loadPersisted().then(() => {
-        if (!_running) return;
         const activeCh = SelectedChannelStore.getChannelId();
         if (activeCh) restoreChannelFakes(activeCh);
     });
@@ -554,20 +532,19 @@ function UserPicker({ participants, selectedId, onSelect }: { participants: any[
                             <span className="fakedm-user-name">{user.globalName || user.username} (@{user.username})</span>
                         </div>
                     ))}
-                    {/^\d{17,20}$/.test(query.trim()) && !filtered.length && (
+                    {query.length > 3 && !filtered.length && (
                         <div
                             className="fakedm-dropdown-item"
                             onMouseDown={e => {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                const id = query.trim();
-                                const customUser = { id, username: `User_${id.slice(0, 4)}`, globalName: `User (${id.slice(0, 6)})` };
+                                const customUser = { id: query, username: `User_${query.slice(0, 4)}`, globalName: `User (${query.slice(0, 6)})` };
                                 onSelect(customUser);
                                 setQuery("");
                                 setIsOpen(false);
                             }}
                         >
-                            Use User ID: {query.trim()}
+                            Use User ID: {query}
                         </div>
                     )}
                 </div>
@@ -1164,7 +1141,6 @@ export default definePlugin({
     authors: [{ name: "Testcord", id: 0n }],
     dependencies: ["ChatInputButtonAPI", "HeaderBarAPI"],
     settings: fakeDMSettings,
-    managedStyle,
 
     chatBarButton: {
         icon: FakeDMIcon,
@@ -1172,7 +1148,6 @@ export default definePlugin({
     },
 
     start() {
-        _running = true;
         const { location } = fakeDMSettings.store;
         if (location === "headerbar") {
             addHeaderBarButton("FakeDM", () => <FakeDMHeaderButton />, 5);
@@ -1183,17 +1158,12 @@ export default definePlugin({
     },
 
     stop() {
-        _running = false;
         removeHeaderBarButton("FakeDM");
         removeChannelToolbarButton("FakeDM");
         if (_unsubscribeOpen) {
             _unsubscribeOpen();
             _unsubscribeOpen = null;
         }
-        for (const timer of _restorationTimers) {
-            clearTimeout(timer);
-        }
-        _restorationTimers.clear();
         fakeIds.clear();
         _idCounter = 0;
     },

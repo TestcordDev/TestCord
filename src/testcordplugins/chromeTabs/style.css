@@ -368,7 +368,7 @@
 
 
 
-.tc-chrometabs-leading-host {
+[class*="leading_"]:has(.tc-chrometabs-container-titlebar) {
     flex: 1 1 auto !important;
     min-width: 0 !important;
     max-width: calc(100% - 130px) !important;
@@ -377,7 +377,7 @@
     overflow: hidden !important;
 }
 
-.tc-chrometabs-leading-host + [class*="title_"] {
+[class*="leading_"]:has(.tc-chrometabs-container-titlebar) + [class*="title_"] {
     display: none !important;
 }
 

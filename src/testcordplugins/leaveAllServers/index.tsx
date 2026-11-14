@@ -4,21 +4,18 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { addContextMenuPatch, NavContextMenuPatchCallback, removeContextMenuPatch } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
 import { sleep } from "@utils/misc";
 import { ModalCloseButton, ModalContent, ModalHeader, ModalRoot, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
-import { findByPropsLazy, findStoreLazy } from "@webpack";
-import { Alerts, Forms, Menu, React, showToast, Toasts, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
-
-import managedStyle from "./styles.css?managed";
+import { findByProps, findByPropsLazy, findStoreLazy } from "@webpack";
+import { Forms, Menu, React, showToast, Toasts, useEffect, useMemo, useState } from "@webpack/common";
 
 const GuildStore = findStoreLazy("GuildStore");
 const GuildActions = findByPropsLazy("leaveGuild");
-
-let pluginActive = false;
-let leaveGeneration = 0;
 
 interface GuildEntry {
     id: string;
@@ -46,20 +43,13 @@ function SearchIcon() {
 
 /* ── Modal ── */
 function LeaveAllServersModal({ rootProps }: { rootProps: any; }) {
-    const [selected, setSelected] = useState<Set<string>>(() => new Set());
+    const [selected, setSelected] = useState<Set<string>>(new Set());
     const [search, setSearch] = useState("");
     const [status, setStatus] = useState<"idle" | "running" | "done" | "error">("idle");
     const [progress, setProgress] = useState("");
     const [currentIdx, setCurrentIdx] = useState(0);
-    const mountedRef = useRef(true);
 
-    useEffect(() => {
-        return () => {
-            mountedRef.current = false;
-        };
-    }, []);
-
-    const myId = useMemo(() => UserStore.getCurrentUser()?.id, []);
+    const myId = useMemo(() => findByProps("getCurrentUser").getCurrentUser().id, []);
 
     const allGuilds = useMemo<GuildEntry[]>(() => {
         const raw = GuildStore?.getGuilds?.() ?? {};
@@ -68,7 +58,7 @@ function LeaveAllServersModal({ rootProps }: { rootProps: any; }) {
 
     // Exclude owned servers if safeMode
     const availableGuilds = useMemo(() =>
-        settings.store.safeMode && myId ? allGuilds.filter(g => g.ownerId !== myId) : allGuilds,
+        settings.store.safeMode ? allGuilds.filter(g => g.ownerId !== myId) : allGuilds,
         [allGuilds, myId]
     );
 
@@ -77,6 +67,11 @@ function LeaveAllServersModal({ rootProps }: { rootProps: any; }) {
         const q = search.toLowerCase();
         return availableGuilds.filter(g => g.name.toLowerCase().includes(q));
     }, [availableGuilds, search]);
+
+    // Select all by default
+    useEffect(() => {
+        setSelected(new Set(availableGuilds.map(g => g.id)));
+    }, [availableGuilds]);
 
     const toggleGuild = (id: string) => {
         if (status === "running") return;
@@ -90,13 +85,13 @@ function LeaveAllServersModal({ rootProps }: { rootProps: any; }) {
     const selectAll = () => setSelected(new Set(availableGuilds.map(g => g.id)));
     const selectNone = () => setSelected(new Set());
 
-    const executeLeave = async (ids: string[], generation: number) => {
-        if (!pluginActive || !mountedRef.current || generation !== leaveGeneration) return;
+    const handleLeave = async () => {
+        if (selected.size === 0) return;
         setStatus("running");
+        const ids = Array.from(selected);
         let count = 0;
 
         for (let i = 0; i < ids.length; i++) {
-            if (!pluginActive || !mountedRef.current || generation !== leaveGeneration) return;
             const guild = GuildStore.getGuild(ids[i]);
             if (!guild) continue;
             setCurrentIdx(i + 1);
@@ -110,24 +105,9 @@ function LeaveAllServersModal({ rootProps }: { rootProps: any; }) {
             await sleep(800);
         }
 
-        if (!pluginActive || !mountedRef.current || generation !== leaveGeneration) return;
         setStatus("done");
         setProgress(`${count} server${count > 1 ? "s" : ""} left successfully`);
         showToast(`${count} servers left successfully!`, Toasts.Type.SUCCESS);
-    };
-
-    const handleLeave = () => {
-        if (selected.size === 0 || status === "running") return;
-        const ids = Array.from(selected);
-        const generation = ++leaveGeneration;
-        Alerts.show({
-            title: "Leave Selected Servers",
-            body: `Are you sure you want to leave ${ids.length} selected server${ids.length > 1 ? "s" : ""}? This action cannot be undone.`,
-            confirmColor: "danger",
-            confirmText: `Leave ${ids.length} server${ids.length > 1 ? "s" : ""}`,
-            cancelText: "Cancel",
-            onConfirm: () => void executeLeave(ids, generation)
-        });
     };
 
     function getGuildIcon(g: GuildEntry) {
@@ -258,18 +238,13 @@ export default definePlugin({
     tags: ["Servers", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
     dependencies: ["ContextMenuAPI"],
-    managedStyle,
     settings,
 
     start() {
-        pluginActive = true;
-        leaveGeneration++;
         addContextMenuPatch("guild-context", patchGuildContext);
     },
 
     stop() {
-        pluginActive = false;
-        leaveGeneration++;
         removeContextMenuPatch("guild-context", patchGuildContext);
     }
 });

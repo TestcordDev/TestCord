@@ -212,10 +212,8 @@ function translateIds(content: string, channelId?: string): string {
 }
 
 // Function to modify incoming messages
-function modifyIncomingMessage<T>(rawContent: T, message?: Message): T | string {
-  if (!message?.content) return rawContent;
-
-  const content = typeof rawContent === "string" ? rawContent : message.content;
+function modifyIncomingMessage(message: Message): string {
+  if (!message.content) return message.content || "";
 
   // Check if message comes from current user
   const currentUser = UserStore.getCurrentUser();
@@ -225,16 +223,16 @@ function modifyIncomingMessage<T>(rawContent: T, message?: Message): T | string 
 
   // Don't modify current user's messages unless option is enabled
   if (isOwnMessage && !settings.store.translateOwnMessages) {
-    return content;
+    return message.content;
   }
 
   // Don't modify messages that already contain Discord mentions
   // to avoid duplicates (except if it's just a message link)
-  if (content.includes("<@") || content.includes("<#")) {
-    return content;
+  if (message.content.includes("<@") || message.content.includes("<#")) {
+    return message.content;
   }
 
-  return translateIds(content, message.channel_id);
+  return translateIds(message.content, message.channel_id);
 }
 
 export default definePlugin({
@@ -256,7 +254,7 @@ export default definePlugin({
       replacement: {
         match: /(let{toAST:.{0,125}?\i=)(?:\(null!=\i\?\i:\i\)|\(\i\?\?\i\)|\i)(?:\.content)?/,
         replace:
-          "const idTranslaterContent=$self.modifyIncomingMessage(arguments[0],arguments[2]?.contentMessage);$1idTranslaterContent",
+          "const idTranslaterContent=$self.modifyIncomingMessage(arguments[2]?.contentMessage??arguments[1]);$1idTranslaterContent",
       },
     },
   ],

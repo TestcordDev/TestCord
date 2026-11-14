@@ -94,16 +94,16 @@ function cap(textInput: string): string {
 
     const sentences = textInput.split(/(?<=\w\.)\s/);
 
-    const blockedWordsArray: string[] = (settings.store.blockedWords || "")
-        .split(",")
-        .map(w => w.trim().toLowerCase())
-        .filter(Boolean);
+    const blockedWordsArray: string[] = (settings.store.blockedWords || "").split(", ");
 
     return sentences.map(element => {
-        const lower = element.toLowerCase();
-        if (!blockedWordsArray.some(word => lower.startsWith(word))) {
+
+        if (!blockedWordsArray.some(word => element.toLowerCase().startsWith(word.toLowerCase()))) {
             return element.charAt(0).toUpperCase() + element.slice(1);
         }
-        return element;
+        else {
+            return element;
+        }
+
     }).join(" ");
 }

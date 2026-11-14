@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { ProfileBadge } from "@api/Badges";
 import { addContextMenuPatch, NavContextMenuPatchCallback, removeContextMenuPatch } from "@api/ContextMenu";
 import { addHeaderBarButton, HeaderBarButton, removeHeaderBarButton } from "@api/HeaderBar";
@@ -14,7 +16,6 @@ import { AuthenticationStore, Button, FluxDispatcher, IconUtils, Menu, PresenceS
 import virtualMerge from "virtual-merge";
 
 import { t } from "../autoTranslateNightcord";
-import managedStyle from "./styles.css?managed";
 
 const DS_KEY = "customProfile_data";
 const DS_ENABLED = "customProfile_enabled";
@@ -322,6 +323,8 @@ function onAccountSwitch() {
     forceAccountPanelRerender();
 }
 
+loadDataSync();
+
 const HIDE_STYLE_ID = "cp-hide-during-load";
 function injectHideStyle() {
     if (!isEnabled) return;
@@ -346,6 +349,7 @@ function injectHideStyle() {
 function removeHideStyle() {
     document.getElementById(HIDE_STYLE_ID)?.remove();
 }
+if (isEnabled) injectHideStyle();
 
 let _avatarPatchApplied = false;
 function applyAvatarPatchEarly() {
@@ -496,15 +500,6 @@ async function copyUserProfile(userId: string) {
         newData.copiedUserId = userId;
         storedData = newData;
         isEnabled = true;
-        const myId = AuthenticationStore?.getId?.();
-        if (myId) {
-            allAccountsData[myId] = newData;
-            allAccountsEnabled[myId] = true;
-        }
-        cachedFakeUser = null;
-        cachedOriginalUser = null;
-        _dataVersion++;
-        saveAllDataSync();
         saveDataSync(newData, true);
         DataStore.set(DS_ALL_DATA, allAccountsData).catch(() => { });
         DataStore.set(DS_ALL_ENABLED, allAccountsEnabled).catch(() => { });
@@ -605,7 +600,7 @@ function getRealDateVariants(): string[] {
         const mS = monthsShort[d.getMonth()]; const mL = monthsLong[d.getMonth()];
         const patterns = [`${day} ${mS} ${year}`, `${day} ${mL} ${year}`, `${mS} ${day}, ${year}`, `${mL} ${day}, ${year}`, d.toISOString().slice(0, 10)];
         for (const p of patterns) { variants.add(p); variants.add(p.replace(/ /g, "\u00a0")); variants.add(p.replace(/\u00a0/g, " ")); }
-        _realDateVariants = [...variants].filter(v => v.length >= 6); return _realDateVariants;
+        variants.add(year.toString()); _realDateVariants = [...variants].filter(v => v.length >= 4); return _realDateVariants;
     } catch { return []; }
 }
 
@@ -667,43 +662,9 @@ function scanTextNode(node: Text) {
     if (replaced && result !== node.nodeValue) { if ((node as any).__cp_orig === undefined) (node as any).__cp_orig = val; node.nodeValue = result; }
 }
 
-const EXCLUDED_TEXT_SCAN_SELECTOR = [
-    "[id^='chat-messages-']",
-    "[class*='chatContent']",
-    "[class*='messageContent']",
-    "[class*='channelTextArea']",
-    "[contenteditable='true']",
-    "textarea",
-    "input",
-    "pre",
-    "code"
-].join(",");
-
-function isExcludedFromTextScan(el: Element | null): boolean {
-    if (!el) return false;
-    try {
-        return el.closest(EXCLUDED_TEXT_SCAN_SELECTOR) !== null;
-    } catch {
-        return false;
-    }
-}
-
 function scanNode(node: Node) {
-    if (node.nodeType === Node.TEXT_NODE) {
-        if (!isExcludedFromTextScan(node.parentElement)) scanTextNode(node as Text);
-        return;
-    }
-    if (node instanceof Element && isExcludedFromTextScan(node)) return;
-    const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-        acceptNode(candidate) {
-            if (candidate.nodeType === Node.ELEMENT_NODE) {
-                return (candidate as Element).matches(EXCLUDED_TEXT_SCAN_SELECTOR)
-                    ? NodeFilter.FILTER_REJECT
-                    : NodeFilter.FILTER_SKIP;
-            }
-            return NodeFilter.FILTER_ACCEPT;
-        }
-    });
+    if (node.nodeType === Node.TEXT_NODE) { scanTextNode(node as Text); return; }
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
     let n: Node | null;
     while ((n = walker.nextNode())) scanTextNode(n as Text);
 }
@@ -1190,7 +1151,6 @@ export default definePlugin({
     tags: ["Appearance", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
     dependencies: ["HeaderBarAPI", "ContextMenuAPI"],
-    managedStyle,
 
     patches: [
         {
@@ -1207,7 +1167,7 @@ export default definePlugin({
         {
             find: "disableUserProfileLink:",
             replacement: {
-                match: /function (\i)\((\i)\)\{let\{(?=.{0,250}?disableUserProfileLink:)/,
+                match: /function (\i)\((\i)\)\{let\{(?=.*?disableUserProfileLink:)/,
                 replace: "function $1($2){$2={...$2,user:$self.fakeCurrentUser($2?.user)};let{"
             }
         },
@@ -1216,7 +1176,7 @@ export default definePlugin({
             replacement: [
                 {
                     match: /function\((\i)\)\{let\{user:/,
-                    replace: "function($1){$1={...$1,user:$self.fakeCurrentUser($1?.user)};let{user:"
+                    replace: "function($1){$1={...$1,user:$self.fakeCurrentUser($1.user)};let{user:"
                 }
             ]
         }
@@ -1464,8 +1424,6 @@ export default definePlugin({
 
     async start() {
         const generation = ++customProfileGeneration;
-        loadDataSync();
-        if (isEnabled) injectHideStyle();
         applyAvatarPatchEarly();
         patchPresence();
         addHeaderBarButton("custom-profile-btn", () => <CustomProfileButton />, 10);
@@ -1846,7 +1804,6 @@ export default definePlugin({
             (IconUtils as any).getUserAvatarURL = this._origGetUserAvatarURL;
             this._origGetUserAvatarURL = null;
         }
-        _avatarPatchApplied = false;
         // Clean up the avatarDecoration patch
         try {
             const myUser = UserStore.getCurrentUser() as any;

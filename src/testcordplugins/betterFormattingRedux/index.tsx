@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
@@ -12,8 +14,6 @@ import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { Clickable, Popout, React } from "@webpack/common";
-
-import managedStyle from "./styles.css?managed";
 
 const logger = new Logger("BetterFormattingRedux");
 
@@ -305,41 +305,24 @@ const wrapperMap: Record<string, (text: string) => string> = {
     "<<": text => text.toLowerCase(),
 };
 
-const PROTECTED_REGEX = /(```[\s\S]*?```|`+[^`\n]+?`+|<https?:\/\/[^\s<>]+>|https?:\/\/[^\s<>]+)/gi;
-const ESCAPE_REGEX = /\\\^\\\^|\\\+\\\+|\\\$\\\$|\\(\^\^|%%|##|&&|==|\+\+|\$\$|--|>>|<<)/g;
-const WRAPPER_REGEX = /\^\^((?=\S).+?(?<=\S))\^\^|%%((?=\S).+?(?<=\S))%%|##((?=\S).+?(?<=\S))##|&&((?=\S).+?(?<=\S))&&|==((?=\S).+?(?<=\S))==|\+\+((?=\S).+?(?<=\S))\+\+|\$\$((?=\S).+?(?<=\S))\$\$|--((?=\S).+?(?<=\S))--|>>((?=\S).+?(?<=\S))>>|<<((?=\S).+?(?<=\S))<</g;
+const WRAPPER_REGEX = /\^^(.+?)\^\^|%%(.+?)%%|##(.+?)##|&&(.+?)&&|==(.+?)==|\+\+(.+?)\+\+|\$\$(.+?)\$\$|--(.+?)--|>>(.+?)>>|<<(.+?)<</g;
 const wrapperKeys = Object.keys(wrapperMap);
 
-function transformPlainSegment(segment: string): string {
-    const escapes = new Map<string, string>();
-    let nextPua = 0xE000;
-    let prepared = segment.replace(ESCAPE_REGEX, m => {
-        while (nextPua <= 0xF8FF && segment.includes(String.fromCharCode(nextPua))) {
-            nextPua++;
-        }
-        const token = String.fromCharCode(nextPua++);
-        escapes.set(token, m.replace(/\\/g, ""));
-        return token;
+function transformSendTime(text: string): string {
+    const escapes: string[] = [];
+    const SENTINEL = "\u0000";
+    let prepared = text.replace(/\\\^\\\^|\\%%|\\##|\\&&|\\==|\\\+\\\+|\\\$\$|\\--|\\>>|\\<</g, m => {
+        escapes.push(m.slice(1));
+        return SENTINEL;
     });
-
     prepared = prepared.replace(WRAPPER_REGEX, (...args) => {
         for (let i = 1; i <= wrapperKeys.length; i++) {
             if (args[i] !== undefined) return wrapperMap[wrapperKeys[i - 1]](args[i]);
         }
         return args[0];
     });
-
-    for (const [token, literal] of escapes) {
-        prepared = prepared.split(token).join(literal);
-    }
-    return prepared;
-}
-
-function transformSendTime(text: string): string {
-    return text
-        .split(PROTECTED_REGEX)
-        .map((part, idx) => (idx % 2 === 0 ? transformPlainSegment(part) : part))
-        .join("");
+    let escapeIdx = 0;
+    return prepared.replace(new RegExp(SENTINEL, "g"), () => escapes[escapeIdx++] ?? "");
 }
 
 export default definePlugin({
@@ -350,7 +333,6 @@ export default definePlugin({
     authors: [TestcordDevs.x2b, EquicordDevs.omaw],
     dependencies: ["ChatInputButtonAPI", "MessageEventsAPI", "HeaderBarAPI"],
     settings,
-    managedStyle,
 
     onBeforeMessageSend(_, message) {
         if (!settings.store.enableWrapperSyntax || !message.content) return;

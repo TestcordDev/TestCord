@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { EquicordDevs } from "@utils/constants";
@@ -12,7 +14,6 @@ import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { ChannelStore, DraftType, Menu, React, SelectedChannelStore, showToast, UploadHandler, useEffect, useState } from "@webpack/common";
 import { zipSync } from "fflate";
 
-import managedStyle from "./styles.css?managed";
 import ZipPreview from "./ZipPreview";
 
 const settings = definePluginSettings({
@@ -541,7 +542,6 @@ export default definePlugin({
     description: "Preview and navigate inside zip files, plus auto-zip uploads.",
     tags: ["Utility", "Chat"],
     authors: [EquicordDevs.justjxke, EquicordDevs.SSnowly, EquicordDevs.benjii],
-    managedStyle,
 
     settings,
 

@@ -14,7 +14,7 @@ import definePlugin, { OptionType, type PluginNative } from "@utils/types";
 import { MediaEngineStore, UserStore, VoiceStateStore } from "@webpack/common";
 
 const logger = new Logger("CallRecorder");
-const Native = VencordNative.pluginHelpers.RecordUrMic as PluginNative<typeof import("./native")>;
+const Native = VencordNative.pluginHelpers.CallRecorder as PluginNative<typeof import("./native")>;
 
 const settings = definePluginSettings({
     autoStart: {
@@ -61,7 +61,8 @@ function resolveOutputFolder() {
     const path = getPathModule();
     const os = getOsModule();
     if (path && os) return path.join(os.homedir(), "Downloads");
-    return "";
+    const username = process.env?.USERNAME;
+    return username ? `C:/Users/${username}/Downloads` : null;
 }
 
 function getFolderToOpen(lastSavedFile: string, outputFolder: string) {
@@ -80,6 +81,10 @@ function getFileName() {
 
 async function saveRecordingFile(sourcePath: string) {
     const folder = resolveOutputFolder();
+    if (!folder) {
+        showNotification({ title: "CallRecorder", body: "No output folder." });
+        return;
+    }
     try {
         await sleep(300);
         const fileData = await Native.readRecording(sourcePath);
@@ -89,8 +94,7 @@ async function saveRecordingFile(sourcePath: string) {
             return;
         }
         logger.info("Recording:", fileData.length, "bytes");
-        const exactBuffer = fileData.buffer.slice(fileData.byteOffset, fileData.byteOffset + fileData.byteLength) as ArrayBuffer;
-        const filePath = await Native.saveRecording(exactBuffer, folder, getFileName());
+        const filePath = await Native.saveRecording(fileData.buffer as ArrayBuffer, folder, getFileName());
         settings.store.lastSavedFile = filePath;
         logger.info("Saved:", filePath);
         showNotification({ title: "CallRecorder", body: `Saved to ${filePath}` });

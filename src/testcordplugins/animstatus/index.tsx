@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./index.css";
+
 import { HeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
 import { getUserSettingLazy } from "@api/UserSettings";
@@ -13,8 +15,6 @@ import { classNameFactory } from "@utils/css";
 import { ModalCloseButton, ModalContent, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { Button, Forms, TabBar, Text, TextInput, Toasts, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
-
-import managedStyle from "./index.css?managed";
 
 const cl = classNameFactory("vc-as-");
 const MIN_INTERVAL = 5, MAX_INTERVAL = 300, DEFAULT_INTERVAL = 10, START_DELAY = 3000;
@@ -29,16 +29,7 @@ type StatusType = typeof STATUS_OPTIONS[number]["value"];
 enum Tab { STATUSES = "statuses", PRESETS = "presets", SETTINGS = "settings", INFO = "info" }
 interface StatusStep { text: string; emojiName?: string; emojiId?: string; animated?: boolean; preset?: string; status?: StatusType; }
 interface Preset { id: string; name: string; emojiName?: string; emojiId?: string; animated?: boolean; }
-interface EditState {
-    index: number;
-    text: string;
-    preset: string;
-    status: StatusType;
-    emojiName?: string;
-    emojiId?: string;
-    animated?: boolean;
-    hadInlineEmoji?: boolean;
-}
+interface EditState { index: number; text: string; preset: string; status: StatusType; }
 
 const I = {
     Clock: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75 1.23-4.25-2.58V7z" /></svg>,
@@ -76,23 +67,12 @@ const StatusIndicator = ({ type }: { type: StatusType; }) => <span className={cl
 const CustomStatus = getUserSettingLazy<{ text: string; emojiId: string; emojiName: string; }>("status", "customStatus")!;
 const StatusSetting = getUserSettingLazy<string>("status", "status")!;
 const settings = definePluginSettings({
-    interval: { type: OptionType.NUMBER, description: "Interval between status changes (seconds)", default: DEFAULT_INTERVAL, min: MIN_INTERVAL, max: MAX_INTERVAL },
+    interval: { type: OptionType.NUMBER, description: "Interval between status changes (seconds)", default: DEFAULT_INTERVAL, minimum: MIN_INTERVAL, maximum: MAX_INTERVAL },
     statuses: { type: OptionType.STRING, description: "JSON array of statuses", default: JSON.stringify([{ text: "Hey there!" }]) },
     presets: { type: OptionType.STRING, description: "JSON array of presets", default: "[]" },
     randomize: { type: OptionType.BOOLEAN, description: "Shuffle status order", default: false },
     autoStart: { type: OptionType.BOOLEAN, description: "Start automatically when Discord loads", default: false }
 });
-
-function resolveEditedStepFields(editing: EditState): Omit<StatusStep, "preset" | "status"> {
-    const parsed = parseEmoji(editing.text);
-    if (parsed.emojiId || editing.hadInlineEmoji) return parsed;
-    return {
-        ...parsed,
-        emojiName: editing.emojiName,
-        emojiId: editing.emojiId,
-        animated: editing.animated
-    };
-}
 
 let _statusesCache: StatusStep[] | null = null;
 let _statusesRaw: string | null = null;
@@ -109,29 +89,11 @@ function getParsedStatuses(): StatusStep[] {
     return _statusesCache;
 }
 
-const pendingTimeouts = new Set<ReturnType<typeof setTimeout>>();
-function scheduleTrackedTimeout(fn: () => void, ms: number) {
-    const id = setTimeout(() => {
-        pendingTimeouts.delete(id);
-        fn();
-    }, ms);
-    pendingTimeouts.add(id);
-    return id;
-}
-
-function clearTrackedTimeouts() {
-    for (const id of pendingTimeouts) clearTimeout(id);
-    pendingTimeouts.clear();
-}
-
 const state = {
     currentIndex: 0,
-    interval: null as ReturnType<typeof setInterval> | null,
+    interval: null as NodeJS.Timeout | null,
     isRunning: false,
-    preset: null as string | null,
-    inFlight: false,
-    backoffUntil: 0,
-    consecutiveErrors: 0
+    preset: null as string | null
 };
 
 const runningListeners = new Set<() => void>();
@@ -211,7 +173,6 @@ export default definePlugin({
     id: "AnimatedStatus",
     name: "AnimatedStatus", description: "Cycle through status messages automatically",
     tags: ["Activity", "Customisation"], authors: [{ id: 705545572299571220n, name: "shxdes69" }], settings,
-    managedStyle,
     dependencies: ["HeaderBarAPI", "UserSettingsAPI"],
     headerBarButton: {
         icon: AnimatedStatusIcon,
@@ -225,47 +186,27 @@ export default definePlugin({
             await (customStatus.updateSetting as any)({ text: step.text ?? "", emojiName: step.emojiName ?? "", emojiId: step.emojiId ?? "0", createdAtMs: Date.now().toString(), expiresAtMs: "0" });
             const statusSetting = StatusSetting;
             if (step.status && statusSetting) await statusSetting.updateSetting(step.status);
-            state.consecutiveErrors = 0;
-            state.backoffUntil = 0;
             return true;
-        } catch (err: any) {
-            state.consecutiveErrors++;
-            const status = err?.status ?? err?.httpStatus;
-            const retryAfterSec = Number(err?.body?.retry_after ?? err?.headers?.["retry-after"] ?? 0);
-            const delayMs = status === 429 && retryAfterSec > 0
-                ? retryAfterSec * 1000
-                : Math.min(60_000, 5_000 * (2 ** Math.min(state.consecutiveErrors, 4)));
-            state.backoffUntil = Date.now() + delayMs;
-            return false;
-        }
+        } catch { return false; }
     },
     schedule(preset: string | null, intervalSeconds: number) {
         if (state.interval) clearInterval(state.interval);
         state.interval = setInterval(() => {
             this.next(preset ?? undefined).catch(() => {
-                this.stop();
+                if (state.interval) { clearInterval(state.interval); state.interval = null; }
+                setRunningState(false, null);
                 Toasts.show({ message: "Animated status stopped after an error", type: Toasts.Type.FAILURE, id: Toasts.genId() });
             });
         }, Math.max(intervalSeconds * 1000, MIN_INTERVAL * 1000));
     },
     async begin(preset?: string) {
-        if (state.inFlight) return;
         const all = getParsedStatuses();
         if (!all.length) return Toasts.show({ message: "Add some statuses first!", type: Toasts.Type.FAILURE, id: Toasts.genId() });
         const items = preset ? all.filter(s => s.preset === preset) : all;
         if (!items.length) return Toasts.show({ message: `No "${preset}" statuses found`, type: Toasts.Type.FAILURE, id: Toasts.genId() });
         if (state.interval) { clearInterval(state.interval); state.interval = null; }
         state.currentIndex = 0;
-        state.consecutiveErrors = 0;
-        state.backoffUntil = 0;
-        state.inFlight = true;
-        let ok = false;
-        try {
-            ok = await this.setStatus(items[0]);
-        } finally {
-            state.inFlight = false;
-        }
-        if (!ok) {
+        if (!await this.setStatus(items[0])) {
             return Toasts.show({ message: "Couldn't apply the status. Is UserSettingsAPI enabled?", type: Toasts.Type.FAILURE, id: Toasts.genId() });
         }
         lastShuffledIndex = 0;
@@ -275,44 +216,29 @@ export default definePlugin({
         Toasts.show({ message: "Animated status started!", type: Toasts.Type.SUCCESS, id: Toasts.genId() });
     },
     async next(preset?: string) {
-        if (state.inFlight || Date.now() < state.backoffUntil) return;
         const all = getParsedStatuses();
         const items = preset ? all.filter(s => s.preset === preset) : all;
         if (!items.length) return this.stop();
-        const nextIndex = getNextIndex(items.length);
-        state.inFlight = true;
-        try {
-            const ok = await this.setStatus(items[nextIndex]);
-            if (!ok) {
-                if (state.consecutiveErrors >= 5) {
-                    this.stop();
-                    Toasts.show({ message: "Animated status stopped after repeated errors", type: Toasts.Type.FAILURE, id: Toasts.genId() });
-                }
-                return;
-            }
-            state.currentIndex = nextIndex;
-        } finally {
-            state.inFlight = false;
-        }
+        state.currentIndex = getNextIndex(items.length);
+        await this.setStatus(items[state.currentIndex]);
     },
     updateInterval(newInterval: number) {
         if (!state.isRunning) return;
         this.schedule(state.preset, newInterval);
     },
+    _autoStartTimer: null as ReturnType<typeof setTimeout> | null,
     start() {
         if (settings.store.autoStart) {
-            scheduleTrackedTimeout(() => {
+            this._autoStartTimer = setTimeout(() => {
+                this._autoStartTimer = null;
                 this.begin().catch(() => { });
             }, START_DELAY);
         }
     },
     stop() {
-        clearTrackedTimeouts();
+        if (this._autoStartTimer) { clearTimeout(this._autoStartTimer); this._autoStartTimer = null; }
         if (state.interval) { clearInterval(state.interval); state.interval = null; }
         state.currentIndex = 0;
-        state.inFlight = false;
-        state.backoffUntil = 0;
-        state.consecutiveErrors = 0;
         shuffleBag = [];
         shuffleBagLength = -1;
         lastShuffledIndex = -1;
@@ -359,7 +285,7 @@ function SettingsModal({ onClose, transitionState }: { onClose: () => void; tran
     const presets = useMemo(() => safeParse<Preset[]>(settings.store.presets, []), [settings.store.presets, presetListTrigger]);
     const presetNames = useMemo(() => presets.map(p => p.name), [presets]);
     const filteredStatuses = useMemo(() => filterPreset ? statuses.filter(s => s.preset === filterPreset) : statuses, [statuses, filterPreset]);
-    const previewData = useMemo(() => editing ? { ...resolveEditedStepFields(editing), status: editing.status } : { ...parseEmoji(inputText), status: selectedStatus }, [inputText, selectedStatus, editing]);
+    const previewData = useMemo(() => editing ? { ...parseEmoji(editing.text), status: editing.status } : { ...parseEmoji(inputText), status: selectedStatus }, [inputText, selectedStatus, editing]);
     const addStatus = () => {
         if (!inputText.trim()) return;
         const parsed = parseEmoji(inputText);
@@ -376,38 +302,20 @@ function SettingsModal({ onClose, transitionState }: { onClose: () => void; tran
         const updated = statuses.filter((_, i) => i !== index);
         setStatuses(updated);
         settings.store.statuses = JSON.stringify(updated);
-        setEditing(prev => {
-            if (!prev || prev.index === index) return null;
-            return prev.index > index ? { ...prev, index: prev.index - 1 } : prev;
-        });
+        if (editing?.index === index) setEditing(null);
         Toasts.show({ message: "Status deleted", type: Toasts.Type.SUCCESS, id: Toasts.genId() });
     };
     const startEdit = (index: number) => {
         const status = statuses[index];
         if (!status) return;
-        const inlineTag = status.emojiId ? `<${status.animated ? "a" : ""}:${status.emojiName || "emoji"}:${status.emojiId}>` : "";
-        const editText = inlineTag ? (status.text ? `${inlineTag} ${status.text}` : inlineTag) : (status.text ?? "");
-        setEditing({
-            index,
-            text: editText,
-            preset: status.preset ?? "",
-            status: status.status ?? "online",
-            emojiName: status.emojiName,
-            emojiId: status.emojiId,
-            animated: status.animated,
-            hadInlineEmoji: Boolean(status.emojiId)
-        });
+        setEditing({ index, text: status.text ?? "", preset: status.preset ?? "", status: status.status ?? "online" });
     };
     const updateEdit = (patch: Partial<EditState>) => setEditing(current => current ? { ...current, ...patch } : current);
     const saveEdit = () => {
         if (!editing) return;
-        const parsed = resolveEditedStepFields(editing);
+        const parsed = parseEmoji(editing.text);
         if (!parsed.text.trim().length && !(parsed.emojiId || parsed.emojiName)) return Toasts.show({ message: "Please enter some text or an emoji!", type: Toasts.Type.FAILURE, id: Toasts.genId() });
         const updated = [...statuses];
-        if (editing.index < 0 || editing.index >= updated.length) {
-            setEditing(null);
-            return;
-        }
         updated[editing.index] = { ...parsed, preset: editing.preset.trim() || undefined, status: editing.status };
         setStatuses(updated);
         settings.store.statuses = JSON.stringify(updated);
@@ -418,7 +326,7 @@ function SettingsModal({ onClose, transitionState }: { onClose: () => void; tran
     const startAnimation = (preset: string | null) => {
         setFilterPreset(preset);
         plugin?.stop();
-        scheduleTrackedTimeout(() => plugin?.begin(preset ?? undefined), 100);
+        setTimeout(() => plugin?.begin(preset ?? undefined), 100);
     };
     const stopAnimation = () => plugin?.stop();
     return (

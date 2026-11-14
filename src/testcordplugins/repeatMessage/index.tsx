@@ -41,7 +41,7 @@ function RepeatMessageIcon({ className }: { className?: string; }) {
 
 let shift = false;
 
-function repeatMessage(channelId: string, id: string, content: string, stickers: { id: string; }[] = [], replyWithShift = shift) {
+function repeatMessage(channelId: string, id: string, content: string, stickers: { id: string; }[]) {
     sendMessage(channelId, {
         content
     }, true, {
@@ -49,7 +49,7 @@ function repeatMessage(channelId: string, id: string, content: string, stickers:
             parse: [],
             replied_user: false
         },
-        messageReference: replyWithShift ? {
+        messageReference: shift ? {
             channel_id: channelId,
             message_id: id
         } : undefined,
@@ -58,7 +58,7 @@ function repeatMessage(channelId: string, id: string, content: string, stickers:
 }
 
 const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { message: Message; }) => {
-    if (!message.content && (message.stickerItems?.length ?? 0) === 0) return;
+    if (!message.content && message.stickerItems.length === 0) return;
 
     const group = findGroupChildrenByChildId("copy-text", children);
     if (!group) return;
@@ -66,9 +66,9 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
     group.splice(group.findIndex(c => c?.props?.id === "reply") + 1, 0, (
         <Menu.MenuItem
             id="vc-repeat"
-            label={shift ? "Repeat and Reply" : "Repeat"}
+            label="Repeat"
             icon={RepeatMessageIcon}
-            action={(e?: { shiftKey?: boolean; }) => repeatMessage(message.channel_id, message.id, message.content, message.stickerItems, e?.shiftKey ?? shift)}
+            action={async () => repeatMessage(message.channel_id, message.id, message.content, message.stickerItems)}
         />
     ));
 };
@@ -78,21 +78,18 @@ function setTitle(title: string) {
     if (contextMenuOption) contextMenuOption.textContent = title;
 }
 
-function resetShift() {
-    if (!shift) return;
-    shift = false;
-    setTitle("Repeat");
-}
-
 const keyupListener = (event: KeyboardEvent) => {
-    if (event.key === "Shift" || (shift && !event.shiftKey)) {
-        resetShift();
+    if (event.key === "Shift") {
+        shift = false;
+
+        setTitle("Repeat");
     }
 };
 
 const keydownListener = (event: KeyboardEvent) => {
-    if (event.key === "Shift" && !shift) {
+    if (event.key === "Shift") {
         shift = true;
+
         setTitle("Repeat and Reply");
     }
 };
@@ -103,34 +100,29 @@ export default definePlugin({
     description: "Allows you to repeat messages quickly. If you hold shift while clicking the Repeat option, it will reply to the message.",
     tags: ["Chat", "Utility"],
     authors: [TestcordDevs.x2b],
-    dependencies: ["MessagePopoverAPI"],
     contextMenus: {
         "message": messageCtxPatch
     },
     start() {
-        shift = false;
         addMessagePopoverButton("vc-repeat", message => {
-            if (!message.content && (message.stickerItems?.length ?? 0) === 0) return null;
+            if (!message.content && message.stickerItems.length === 0) return null;
 
             return {
                 label: "Repeat (Click) / Repeat and Reply (Shift + Click)",
                 icon: RepeatMessageIcon,
                 message,
                 channel: ChannelStore.getChannel(message.channel_id),
-                onClick: e => repeatMessage(message.channel_id, message.id, message.content, message.stickerItems, e.shiftKey || shift)
+                onClick: async () => repeatMessage(message.channel_id, message.id, message.content, message.stickerItems)
             };
         }, RepeatMessageIcon);
 
         document.addEventListener("keyup", keyupListener);
         document.addEventListener("keydown", keydownListener);
-        window.addEventListener("blur", resetShift);
     },
     stop() {
         removeMessagePopoverButton("vc-repeat");
 
         document.removeEventListener("keyup", keyupListener);
         document.removeEventListener("keydown", keydownListener);
-        window.removeEventListener("blur", resetShift);
-        resetShift();
     },
 });

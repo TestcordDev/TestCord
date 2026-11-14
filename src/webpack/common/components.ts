@@ -28,7 +28,6 @@ import * as t from "@vencord/discord-types";
 import { filters, find, findCssClassesLazy, mapMangledCssClasses, mapMangledModuleLazy, proxyLazyWebpack, waitFor } from "@webpack";
 
 import { waitForComponent } from "./internal";
-import { React } from "./react";
 
 export const Forms = {
     // TODO: Stop using this and use Heading/Paragraph directly
@@ -55,9 +54,7 @@ export const Button = ButtonCompat;
 /** @deprecated Use FormSwitch from Vencord */
 export const Switch = FormSwitchCompat as never;
 
-const isManaCheckbox = filters.componentByCode('"data-mana-component":"checkbox"');
-const isLegacyCheckbox = filters.componentByCode('"data-toggleable-component":"checkbox');
-export const Checkbox = waitForComponent<t.Checkbox>("Checkbox", m => isManaCheckbox(m) || isLegacyCheckbox(m));
+export const Checkbox = waitForComponent<t.Checkbox>("Checkbox", filters.componentByCode('"data-toggleable-component":"checkbox'));
 
 export const Tooltip = waitForComponent<t.Tooltip>("Tooltip", m => m.prototype?.shouldShowTooltip && m.prototype.render, TooltipFallback);
 
@@ -65,75 +62,7 @@ export const Tooltip = waitForComponent<t.Tooltip>("Tooltip", m => m.prototype?.
 export const TextInput = waitForComponent<t.TextInput>("TextInput", filters.componentByCode('setHasValue?.(""!==', '="text",'));
 export const TextArea = waitForComponent<t.TextArea>("TextArea", filters.componentByCode("!0,rows:", "showRemainingCharacterCount:"));
 export const Select = waitForComponent<t.Select>("Select", filters.componentByCode('selectionMode:"single",onSelectionChange:', "isSelected:"));
-
-const isLegacySearchableSelect = filters.componentByCode('?"multiple":"single",required:');
-const isManaCombobox = filters.componentByCode("hideTags:", "wrapTags:", "maxOptionsVisible:");
-const isManaSelect = filters.componentByCode('"data-mana-component":"select"');
-const RawSearchableSelect = waitForComponent<t.SearchableSelect>(
-    "SearchableSelect",
-    m => isLegacySearchableSelect(m) || isManaCombobox(m) || isManaSelect(m)
-);
-
-// Adapts legacy Void SearchableSelect props (options without id, multi, onChange, renderOptionPrefix)
-// onto Discord's Mana Combobox when the legacy component has been removed.
-export const SearchableSelect: t.SearchableSelect = ((props: any) => {
-    const Wrapped = RawSearchableSelect.$$vencordGetWrappedComponent?.();
-    if (Wrapped && isLegacySearchableSelect(Wrapped)) {
-        return React.createElement(RawSearchableSelect, props);
-    }
-
-    const {
-        options,
-        value,
-        onChange,
-        onSearchChange,
-        multi,
-        isDisabled,
-        maxVisibleItems,
-        renderOptionPrefix,
-        renderOptionSuffix,
-        ...rest
-    } = props;
-
-    const idByValue = new Map<any, string>();
-    const valueById = new Map<string, any>();
-    const adaptedOptions = Array.isArray(options)
-        ? options.map((opt: any, idx: number) => {
-            const id = String(opt?.id ?? opt?.key ?? (opt?.value !== "" && (typeof opt?.value === "string" || typeof opt?.value === "number") ? opt.value : idx));
-            idByValue.set(opt?.value, id);
-            valueById.set(id, opt?.value);
-            return { ...opt, id };
-        })
-        : options;
-    const toId = (value: any) => idByValue.has(value) ? idByValue.get(value) : value;
-    const toValue = (id: any) => id != null && valueById.has(String(id)) ? valueById.get(String(id)) : id;
-
-    const formatOption = rest.formatOption ?? ((renderOptionPrefix || renderOptionSuffix)
-        ? (opt: any) => ({
-            ...opt,
-            leading: renderOptionPrefix ? renderOptionPrefix(opt) : opt?.leading,
-            trailing: renderOptionSuffix ? renderOptionSuffix(opt) : opt?.trailing,
-        })
-        : undefined);
-
-    return React.createElement(RawSearchableSelect as any, {
-        ...rest,
-        options: adaptedOptions,
-        value: multi && Array.isArray(value) ? value.map(toId) : toId(value),
-        selectionMode: rest.selectionMode ?? (multi ? "multiple" : "single"),
-        wrapTags: rest.wrapTags ?? (multi ? true : undefined),
-        disabled: rest.disabled ?? isDisabled,
-        maxOptionsVisible: rest.maxOptionsVisible ?? maxVisibleItems,
-        formatOption,
-        onQueryChange: rest.onQueryChange ?? onSearchChange,
-        onSearchChange,
-        onSelectionChange: rest.onSelectionChange ?? (onChange
-            ? (selected: any) => onChange(multi
-                ? (Array.isArray(selected) ? selected : selected == null ? [] : [selected]).map(toValue)
-                : toValue(selected))
-            : undefined),
-    });
-}) as t.SearchableSelect;
+export const SearchableSelect = waitForComponent<t.SearchableSelect>("SearchableSelect", filters.componentByCode('?"multiple":"single",required:'));
 export const Slider = waitForComponent<t.Slider>("Slider", filters.componentByCode("markDash", "this.renderMark("));
 export const Popout = waitForComponent<t.Popout>("Popout", filters.componentByCode("ref:this.ref,", "renderPopout:this.renderPopout,"));
 export const Dialog = waitForComponent<t.Dialog>("Dialog", filters.componentByCode('role:"dialog",tabIndex:-1'));
@@ -182,8 +111,8 @@ export const ScrollerNone = LazyComponent(() => createScroller?.(scrollerClasses
 export const ScrollerThin = LazyComponent(() => createScroller?.(scrollerClasses.thin, scrollerClasses.fade, scrollerClasses.customTheme)!);
 export const ScrollerAuto = LazyComponent(() => createScroller?.(scrollerClasses.auto, scrollerClasses.fade, scrollerClasses.customTheme)!);
 
-export const ListScrollerThin = LazyComponent(() => createListScroller?.(listScrollerClasses.thin, listScrollerClasses.fade, "", ResizeObserver)!);
-export const ListScrollerAuto = LazyComponent(() => createListScroller?.(listScrollerClasses.auto, listScrollerClasses.fade, "", ResizeObserver)!);
+export const ListScrollerThin = LazyComponent(() => createListScroller(listScrollerClasses.thin, listScrollerClasses.fade, "", ResizeObserver));
+export const ListScrollerAuto = LazyComponent(() => createListScroller(listScrollerClasses.auto, listScrollerClasses.fade, "", ResizeObserver));
 
 export const FocusLock = waitForComponent<t.FocusLock>("FocusLock", filters.componentByCode(".containerRef,{disableReturn:"));
 

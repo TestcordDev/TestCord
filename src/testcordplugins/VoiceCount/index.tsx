@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { TestcordDevs } from "@utils/constants";
@@ -12,8 +14,6 @@ import definePlugin, { OptionType } from "@utils/types";
 import type { Channel } from "@vencord/discord-types";
 import { ChannelType } from "@vencord/discord-types/enums";
 import { useStateFromStores, VoiceStateStore } from "@webpack/common";
-
-import managedStyle from "./style.css?managed";
 
 const cl = classNameFactory("vc-voicecount-");
 const SETTING_KEYS: ("showUserLimit" | "hideEmpty")[] = ["showUserLimit", "hideEmpty"];
@@ -36,7 +36,7 @@ function VoiceCount({ channel }: { channel: Channel; }) {
 
     const count = useStateFromStores(
         [VoiceStateStore],
-        () => Object.keys(VoiceStateStore.getVoiceStatesForChannel(channel.id) ?? {}).length,
+        () => Object.keys(VoiceStateStore.getVoiceStatesForChannel(channel.id)).length,
         [channel.id]
     );
 
@@ -60,7 +60,6 @@ export default definePlugin({
     authors: [TestcordDevs.sirphantom89],
     tags: ["Voice", "Servers"],
     settings,
-    managedStyle,
 
     patches: [
         {

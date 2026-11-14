@@ -4,21 +4,19 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { ApplicationAssetUtils, FluxDispatcher, showToast, Toasts } from "@webpack/common";
 
-import { APPLICATION_ID, coverArtUrl, getNowPlaying, type NowPlaying, stripUrlCredentials } from "./api";
+import { APPLICATION_ID, coverArtUrl, getNowPlaying, type NowPlaying } from "./api";
 import { ServerConfig } from "./components/ServerConfig";
-import managedStyle from "./style.css?managed";
 
 const SOCKET_ID = "NavidromeRPC";
 const RETRY_DELAY = 5000;
 const MIN_POLL = 500;
-const MAX_ASSET_CACHE = 100;
-
-const assetCache = new Map<string, string | null>();
 
 export const settings = definePluginSettings({
     serverURL: {
@@ -70,43 +68,16 @@ function fill(template: string, track: NowPlaying) {
         .replaceAll("%ALBUM%", track.album);
 }
 
-function cacheAsset(key: string, value: string | null) {
-    if (!assetCache.has(key) && assetCache.size >= MAX_ASSET_CACHE) {
-        const oldest = assetCache.keys().next().value;
-        if (oldest !== undefined) assetCache.delete(oldest);
-    }
-    assetCache.set(key, value);
-}
-
-async function resolveArtworkAsset(track: NowPlaying): Promise<string | undefined> {
-    if (!track.coverId) return undefined;
-    const cacheKey = `${settings.plain.serverURL}|${track.coverId}`;
-    if (assetCache.has(cacheKey)) {
-        return assetCache.get(cacheKey) ?? undefined;
-    }
-
-    try {
-        const rawCoverUrl = await coverArtUrl(track);
-        const safeUrl = rawCoverUrl ? stripUrlCredentials(rawCoverUrl) : null;
-        if (!safeUrl) {
-            cacheAsset(cacheKey, null);
-            return undefined;
-        }
-        const [assetId] = await ApplicationAssetUtils.fetchAssetIds(APPLICATION_ID, [safeUrl]);
-        cacheAsset(cacheKey, assetId ?? null);
-        return assetId;
-    } catch {
-        // artwork is a nice to have, a failed upload should not cost us the whole activity
-        return undefined;
-    }
-}
-
 async function buildActivity(track: NowPlaying) {
     const { name, shouldCalculateTimestamps, showArtwork } = settings.plain;
 
     let largeImage: string | undefined;
     if (showArtwork && track.coverId) {
-        largeImage = await resolveArtworkAsset(track);
+        try {
+            [largeImage] = await ApplicationAssetUtils.fetchAssetIds(APPLICATION_ID, [await coverArtUrl(track.coverId)]);
+        } catch {
+            // artwork is a nice to have, a failed upload should not cost us the whole activity
+        }
     }
 
     const activity: Record<string, unknown> = {
@@ -172,7 +143,6 @@ async function tick() {
 /** Used by the login form once the credentials check out. */
 export function restart() {
     window.clearTimeout(timer);
-    assetCache.clear();
     if (running) void tick();
 }
 
@@ -183,7 +153,6 @@ export default definePlugin({
     tags: ["Activity", "Media"],
     authors: [TestcordDevs.x2b],
     settings,
-    managedStyle,
 
     start() {
         if (!settings.plain.serverURL || !settings.plain.username) {
@@ -199,7 +168,6 @@ export default definePlugin({
         running = false;
         window.clearTimeout(timer);
         timer = undefined;
-        assetCache.clear();
         clearActivity();
         settings.store.trackId = "";
     }

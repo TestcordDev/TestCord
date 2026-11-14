@@ -7,17 +7,14 @@
 import { BaseText } from "@components/BaseText";
 import { TooltipContainer } from "@components/TooltipContainer";
 import { settings } from "@testcordplugins/PanelLayout/modules/musicControls/settings";
-import { ContextMenuApi, openModalLazy, React, useEffect, useStateFromStores } from "@webpack/common";
+import { ContextMenuApi, openModalLazy, React, useStateFromStores } from "@webpack/common";
 
 import { StrawberryStore } from "../../StrawberryStore";
-import { StrawberryLrcStore } from "../providers/store";
 import { LyricsContextMenu } from "./ctxMenu";
 import { LyricsModal } from "./modal";
 import { cl, NoteSvg, useLyrics } from "./util";
 
 export function StrawberryLyrics({ scroll = true }: { scroll?: boolean; }) {
-    StrawberryLrcStore.init();
-    useEffect(() => { StrawberryStore.connect(); }, []);
     const { showMusicNoteOnNoLyrics } = settings.use(["showMusicNoteOnNoLyrics"]);
     const { lyrics, lyricRefs, currLrcIndex } = useLyrics({ scroll });
     const currentLyrics = lyrics || null;

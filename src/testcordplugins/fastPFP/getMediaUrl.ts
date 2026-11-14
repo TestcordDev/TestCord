@@ -4,12 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-const imageExtensions = ["png", "apng", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "avif", "svg"];
-const supportedExtensions = imageExtensions;
+const imageExtensions = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "avif", "svg"];
+const videoExtensions = ["mp4", "webm", "ogg", "avi", "wmv", "flv", "mov", "mkv", "m4v"];
+const supportedExtensions = [...imageExtensions, ...videoExtensions];
 
 const mimeToExtension: Record<string, string> = {
     "image/png": "png",
-    "image/apng": "apng",
     "image/jpeg": "jpg",
     "image/gif": "gif",
     "image/webp": "webp",
@@ -17,7 +17,15 @@ const mimeToExtension: Record<string, string> = {
     "image/x-icon": "ico",
     "image/tiff": "tiff",
     "image/avif": "avif",
-    "image/svg+xml": "svg"
+    "image/svg+xml": "svg",
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+    "video/ogg": "ogg",
+    "video/x-msvideo": "avi",
+    "video/x-ms-wmv": "wmv",
+    "video/x-flv": "flv",
+    "video/quicktime": "mov",
+    "video/x-matroska": "mkv"
 };
 
 export function getExtensionFromMime(mimeType: string): string | undefined {
@@ -36,7 +44,15 @@ const extensionToMime: Record<string, string> = {
     "ico": "image/x-icon",
     "tiff": "image/tiff",
     "avif": "image/avif",
-    "svg": "image/svg+xml"
+    "svg": "image/svg+xml",
+    "mp4": "video/mp4",
+    "webm": "video/webm",
+    "ogg": "video/ogg",
+    "avi": "video/x-msvideo",
+    "wmv": "video/x-ms-wmv",
+    "flv": "video/x-flv",
+    "mov": "video/quicktime",
+    "mkv": "video/x-matroska"
 };
 
 export function getMimeFromExtension(ext?: string): string {
@@ -103,7 +119,8 @@ export function getMediaUrl(props: { src?: string; href?: string; itemSrc?: stri
 
     if (props.target?.closest) {
         const img = props.target.closest("img") || props.target.querySelector?.("img");
-        const src = img?.src;
+        const video = props.target.closest("video") || props.target.querySelector?.("video");
+        const src = img?.src || video?.src;
         if (src && isSupported(src)) return src;
     }
 

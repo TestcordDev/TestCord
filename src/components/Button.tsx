@@ -67,7 +67,7 @@ export function TextButton({ variant = "primary", className, ...restProps }: Tex
 }
 
 // Compat for legacy consumers. Ponytail: delete once ported to Button.
-export const ButtonCompat: any = function ButtonCompat({ look, color = "BRAND", size = "medium", variant: _variant, ...restProps }) {
+export const ButtonCompat: any = function ButtonCompat({ look, color = "BRAND", size = "medium", ...restProps }) {
     return look === "LINK"
         ? <TextButton variant={TextButtonPropsColorMapping[color]} {...restProps as TextButtonProps} />
         : <Button variant={ButtonColorMapping[color]} size={size as ButtonSize} {...restProps as ButtonProps} />;

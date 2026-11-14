@@ -4,14 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { DataStore } from "@api/index";
 import { UserAreaButton, UserAreaButtonFactory, UserAreaRenderProps } from "@api/UserArea";
 import { sleep } from "@utils/misc";
 import definePlugin, { PluginNative } from "@utils/types";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
-import { React, ReactDOM, Toasts, useEffect, useRef, useState } from "@webpack/common";
-
-import managedStyle from "./styles.css?managed";
+import { React, ReactDOM, Toasts, useEffect, useRef,useState } from "@webpack/common";
 
 const VoiceStateStore = findStoreLazy("VoiceStateStore");
 const ChannelStore = findStoreLazy("ChannelStore");
@@ -31,8 +31,6 @@ let ghostMicLabel: string = "default";
 const Native = VencordNative.pluginHelpers.GhostClient as PluginNative<typeof import("./native")>;
 
 function GhostIcon({ width = 20, height = 20, className, active }: { width?: number; height?: number; className?: string; active?: boolean }) {
-    const rawMaskId = React.useId();
-    const maskId = `ghostClientLine-${rawMaskId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
     const lineLength = 30;
     const lineStyle: React.CSSProperties = {
         strokeDasharray: lineLength,
@@ -42,7 +40,7 @@ function GhostIcon({ width = 20, height = 20, className, active }: { width?: num
 
     return (
         <svg aria-hidden="true" role="img" xmlns="http://www.w3.org/2000/svg" width={width} height={height} className={className} fill="none" viewBox="0 0 24 24">
-            <mask id={maskId}>
+            <mask id="ghostClientLine">
                 <rect width="100%" height="100%" fill="#ffffff" />
                 <line
                     className="blackLine"
@@ -57,7 +55,7 @@ function GhostIcon({ width = 20, height = 20, className, active }: { width?: num
                 />
             </mask>
 
-            <g mask={`url(#${maskId})`}>
+            <g mask="url(#ghostClientLine)">
                 <path fill={!active ? "var(--status-danger)" : "currentColor"} d="M16 6a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM2 20.53A9.53 9.53 0 0 1 11.53 11h.94c1.28 0 2.5.25 3.61.7.41.18.36.77-.05.96a7 7 0 0 0-3.65 8.6c.11.36-.13.74-.5.74H6.15a.5.5 0 0 1-.5-.55l.27-2.6c.02-.26-.27-.37-.41-.16-.48.74-1.03 1.8-1.32 2.9a.53.53 0 0 1-.5.41h-.22C2.66 22 2 21.34 2 20.53Z" />
                 <path fill={!active ? "var(--status-danger)" : "currentColor"} d="M24 19a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z" />
             </g>
@@ -811,8 +809,6 @@ export default definePlugin({
     description: "Discord ghost accounts — left-click to enable/disable, right-click to configure.",
     tags: ["Privacy", "Voice", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
-    dependencies: ["UserAreaAPI"],
-    managedStyle,
     userAreaButton: { icon: GhostIcon, render: GhostUserAreaButton, priority: 1 },
 
     async start() {

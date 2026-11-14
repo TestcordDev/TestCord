@@ -68,7 +68,6 @@ const sandbox = {
     },
     // the banner fetch queue paces itself and retries with timers
     setTimeout: (fn: () => void) => setImmediate(fn),
-    clearTimeout: (timer: NodeJS.Immediate) => clearImmediate(timer),
     isPluginEnabled: () => usrbgState.enabled,
     usrbg: { name: "USRBG", userHasBackground: () => usrbgState.hasBackground },
     // Discord's Flux useStateFromStores subscribes through addReactChangeListener

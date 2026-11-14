@@ -94,25 +94,16 @@ async function fetchOpenCodeFreeModels(): Promise<string[]> {
     return parseOpenCodeFreeModelsResponse(response.body);
 }
 
-function getFallbackModelList(candidate: unknown): string[] {
-    const saved = typeof candidate === "string" && isOpenCodeFreeModel(candidate)
-        ? candidate.trim()
-        : DEFAULT_OPENCODE_ZEN_MODEL;
-    return saved === DEFAULT_OPENCODE_ZEN_MODEL
-        ? [DEFAULT_OPENCODE_ZEN_MODEL]
-        : [DEFAULT_OPENCODE_ZEN_MODEL, saved];
-}
-
 function OpenCodeModelSelector({ setValue }: PluginSettingComponentProps) {
     const { model } = settings.use(MODEL_KEYS);
     const selectedModel = typeof model === "string" && isOpenCodeFreeModel(model)
-        ? model.trim()
+        ? model
         : DEFAULT_OPENCODE_ZEN_MODEL;
-    const [state, setState] = useState<ModelSelectorState>(() => ({
+    const [state, setState] = useState<ModelSelectorState>({
         type: "loading",
         message: "Fetching free OpenCode Zen models.",
-        models: getFallbackModelList(selectedModel),
-    }));
+        models: [DEFAULT_OPENCODE_ZEN_MODEL],
+    });
 
     useEffect(() => {
         let mounted = true;
@@ -134,13 +125,13 @@ function OpenCodeModelSelector({ setValue }: PluginSettingComponentProps) {
                 if (!mounted) return;
 
                 logger.warn("OpenCode Zen model discovery failed.", error);
-                const fallbackModels = getFallbackModelList(settings.store.model);
-                const preservedModel = fallbackModels[fallbackModels.length - 1];
                 setState({
                     type: "failure",
-                    message: `Could not fetch free models. Keeping ${preservedModel}.`,
-                    models: fallbackModels,
+                    message: "Could not fetch free models. Big Pickle is still selected.",
+                    models: [DEFAULT_OPENCODE_ZEN_MODEL],
                 });
+
+                if (settings.store.model !== DEFAULT_OPENCODE_ZEN_MODEL) setValue(DEFAULT_OPENCODE_ZEN_MODEL);
             });
 
         return () => { mounted = false; };

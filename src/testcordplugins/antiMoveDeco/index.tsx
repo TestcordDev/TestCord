@@ -7,95 +7,46 @@
 import { UserAreaButton, UserAreaRenderProps } from "@api/UserArea";
 import definePlugin from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { AuthenticationStore, ChannelStore, FluxDispatcher, PermissionsBits, PermissionStore, React, Toasts, UserStore } from "@webpack/common";
+import { FluxDispatcher, React, Toasts, UserStore } from "@webpack/common";
 
 // Webpack Modules
 const ChannelActions = findByPropsLazy("selectVoiceChannel", "disconnect");
 const SelectedChannelStore = findByPropsLazy("getVoiceChannelId", "getChannelId");
 
-const MAX_RETRIES = 3;
-const RETRY_WINDOW_MS = 30_000;
-
 let enabled = false;
 let targetChannelId: string | null = null;
-let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-let retryCount = 0;
-let retryWindowStart = 0;
 
-function clearReconnectTimer() {
-    if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-    }
-}
-
-function canJoinTargetChannel(channelId: string): boolean {
-    const ch = ChannelStore.getChannel(channelId);
-    if (!ch) return false;
-    return !ch.guild_id || PermissionStore.can(PermissionsBits.CONNECT, ch);
-}
-
-function onVoiceStateUpdate({ voiceStates }: { voiceStates?: any[]; }) {
+function onVoiceStateUpdate({ voiceStates }: { voiceStates: any[]; }) {
     if (!enabled || !targetChannelId) return;
 
     const currentUser = UserStore.getCurrentUser();
     if (!currentUser) return;
     const myId = currentUser.id;
-    const mySessionId = AuthenticationStore?.getSessionId?.();
-    if (!mySessionId) return;
 
-    // Check if my state changed in this update on THIS client session
-    const myState = voiceStates?.find(s => s?.userId === myId && s.sessionId === mySessionId);
+    // Check if my state changed in this update
+    const myState = voiceStates.find(s => s.userId === myId);
 
     // If there's an update concerning me
     if (myState) {
         // If the new channelId is different from the one we're protecting (or null if disconnected)
         if (myState.channelId !== targetChannelId) {
-            if (!canJoinTargetChannel(targetChannelId)) {
-                enabled = false;
-                targetChannelId = null;
-                clearReconnectTimer();
-                return;
-            }
-
-            const now = Date.now();
-            if (now - retryWindowStart > RETRY_WINDOW_MS) {
-                retryCount = 0;
-                retryWindowStart = now;
-            }
-            if (retryCount >= MAX_RETRIES) {
-                console.warn("[AntiMoveDeco] Max reconnect retries reached within 30s, backing off.");
-                return;
-            }
-
-            const attempt = retryCount++;
-            const delayMs = 500 * (2 ** attempt);
-
             console.log(`[AntiMoveDeco] Movement or disconnect detected! Returning to channel ${targetChannelId}...`);
 
-            clearReconnectTimer();
-            // Delay with exponential backoff to let Discord finish its clean disconnection before reconnecting
-            reconnectTimer = setTimeout(() => {
-                reconnectTimer = null;
+            // Small delay to let Discord finish its clean disconnection before reconnecting
+            setTimeout(() => {
                 if (enabled && targetChannelId) {
-                    if (!canJoinTargetChannel(targetChannelId)) {
-                        enabled = false;
-                        targetChannelId = null;
-                        return;
-                    }
                     try {
                         ChannelActions?.selectVoiceChannel?.(targetChannelId);
                     } catch (e) {
                         console.error("[AntiMoveDeco] Error while reconnecting:", e);
                     }
                 }
-            }, delayMs);
+            }, 500);
         }
     }
 }
 
 function AntiMoveDecoIcon({ className, enabled }: { className?: string; enabled: boolean; }) {
-    const maskId = React.useId();
     const lineLength = 30;
     const lineStyle: React.CSSProperties = {
         strokeDasharray: lineLength,
@@ -105,7 +56,7 @@ function AntiMoveDecoIcon({ className, enabled }: { className?: string; enabled:
 
     return (
         <svg className={className} width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <mask id={maskId}>
+            <mask id="antiMoveDecoLine">
                 <rect width="100%" height="100%" fill="#ffffff" />
                 <line
                     className="blackLine"
@@ -120,7 +71,7 @@ function AntiMoveDecoIcon({ className, enabled }: { className?: string; enabled:
                 />
             </mask>
 
-            <g mask={`url(#${maskId})`}>
+            <g mask="url(#antiMoveDecoLine)">
                 <path
                     fill={!enabled ? "var(--status-danger)" : "currentColor"}
                     d="M2 7.4A5.4 5.4 0 0 1 7.4 2c.36 0 .7.22.83.55l1.93 4.64a1 1 0 0 1-.43 1.25L7 10a8.52 8.52 0 0 0 7 7l1.12-2.24a1 1 0 0 1 1.19-.51l5.06 1.56c.38.11.63.46.63.85C22 19.6 19.6 22 16.66 22h-.37C8.39 22 2 15.6 2 7.71V7.4ZM13 3a1 1 0 0 1 1-1 8 8 0 0 1 8 8 1 1 0 1 1-2 0 6 6 0 0 0-6-6 1 1 0 0 1-1-1Z"
@@ -151,21 +102,16 @@ function AntiMoveDecoButton({ iconForeground, hideTooltips, nameplate }: UserAre
     const toggle = () => {
         if (!enabled) {
             const channelId = SelectedChannelStore?.getVoiceChannelId?.();
-            if (!channelId || !canJoinTargetChannel(channelId)) {
-                // Not in voice or missing CONNECT permission, cannot activate
+            if (!channelId) {
+                // Not in voice, cannot activate
                 return;
             }
             targetChannelId = channelId;
             enabled = true;
-            retryCount = 0;
-            retryWindowStart = 0;
             console.log(`[AntiMoveDeco] Enabled. Protected channel: ${targetChannelId}`);
         } else {
             enabled = false;
             targetChannelId = null;
-            retryCount = 0;
-            retryWindowStart = 0;
-            clearReconnectTimer();
             console.log("[AntiMoveDeco] Disabled.");
         }
 
@@ -198,7 +144,6 @@ export default definePlugin({
     description: "Adds a button to prevent being moved or disconnected from a voice channel.",
     tags: ["Voice", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
-    dependencies: ["UserAreaAPI"],
 
     userAreaButton: {
         icon: () => <AntiMoveDecoIcon enabled={enabled} />,
@@ -210,10 +155,7 @@ export default definePlugin({
     },
     stop() {
         FluxDispatcher.unsubscribe("VOICE_STATE_UPDATES", onVoiceStateUpdate);
-        clearReconnectTimer();
         enabled = false;
         targetChannelId = null;
-        retryCount = 0;
-        retryWindowStart = 0;
     }
 });

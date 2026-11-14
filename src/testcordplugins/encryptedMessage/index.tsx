@@ -144,24 +144,6 @@ function autoDecrypt(ciphertext: string): { text: string; technique: number; } |
 }
 
 let encryptionEnabled = false;
-const encryptionListeners = new Set<(enabled: boolean) => void>();
-
-function setEncryptionState(next: boolean) {
-    encryptionEnabled = next;
-    for (const listener of encryptionListeners) listener(next);
-}
-
-function useEncryptionEnabled() {
-    const [enabled, setEnabled] = useState(encryptionEnabled);
-    useEffect(() => {
-        setEnabled(encryptionEnabled);
-        encryptionListeners.add(setEnabled);
-        return () => {
-            encryptionListeners.delete(setEnabled);
-        };
-    }, []);
-    return enabled;
-}
 
 function LockIcon({ enabled, width = 20, height = 20 }: { enabled: boolean; width?: number; height?: number; }) {
     return (
@@ -175,7 +157,7 @@ function LockIcon({ enabled, width = 20, height = 20 }: { enabled: boolean; widt
 }
 
 const EncryptButton: ChatBarButtonFactory = ({ type }) => {
-    const enabled = useEncryptionEnabled();
+    const [enabled, setEnabled] = React.useState(encryptionEnabled);
 
     if (!["normal", "sidebar"].some(n => type.analyticsName === n) || encryptSettings.store.location !== "chatbar") return null;
 
@@ -186,36 +168,15 @@ const EncryptButton: ChatBarButtonFactory = ({ type }) => {
     return (
         <ChatBarButton
             tooltip={tooltip}
-            onClick={() => setEncryptionState(!encryptionEnabled)}
+            onClick={() => {
+                encryptionEnabled = !encryptionEnabled;
+                setEnabled(encryptionEnabled);
+            }}
         >
             <LockIcon enabled={enabled} />
         </ChatBarButton>
     );
 };
-
-function EncryptHeaderBarButton() {
-    const enabled = useEncryptionEnabled();
-    return (
-        <HeaderBarButton
-            icon={() => <LockIcon enabled={enabled} />}
-            tooltip={enabled ? "Encryption active — random technique" : "Encryption disabled"}
-            selected={enabled}
-            onClick={() => setEncryptionState(!encryptionEnabled)}
-        />
-    );
-}
-
-function EncryptChannelToolbarButton() {
-    const enabled = useEncryptionEnabled();
-    return (
-        <ChannelToolbarButton
-            icon={() => <LockIcon enabled={enabled} />}
-            tooltip={enabled ? "Encryption active — random technique" : "Encryption disabled"}
-            selected={enabled}
-            onClick={() => setEncryptionState(!encryptionEnabled)}
-        />
-    );
-}
 
 /* ── Inline decryption accessory (like translate) ── */
 const DecryptionSetters = new Map<string, (v: string | undefined) => void>();
@@ -311,18 +272,27 @@ export default definePlugin({
         render: EncryptButton,
     },
 
-    renderMessageAccessory: (props: any) =>
-        props?.message?.content && isEncrypted(props.message.content)
-            ? <DecryptionAccessory message={props.message} />
-            : null,
+    renderMessageAccessory: (props: any) => props?.message ? <DecryptionAccessory message={props.message} /> : null,
 
     start() {
         addContextMenuPatch("message", messageContextPatch);
         const { location } = encryptSettings.store;
         if (location === "headerbar") {
-            addHeaderBarButton("EncryptedMessage", () => <EncryptHeaderBarButton />, 5);
+            addHeaderBarButton("EncryptedMessage", () => (
+                <HeaderBarButton
+                    icon={() => <LockIcon enabled={encryptionEnabled} />}
+                    tooltip="Encryption"
+                    onClick={() => { encryptionEnabled = !encryptionEnabled; }}
+                />
+            ), 5);
         } else if (location === "channeltoolbar") {
-            addChannelToolbarButton("EncryptedMessage", () => <EncryptChannelToolbarButton />, 5);
+            addChannelToolbarButton("EncryptedMessage", () => (
+                <ChannelToolbarButton
+                    icon={() => <LockIcon enabled={encryptionEnabled} />}
+                    tooltip="Encryption"
+                    onClick={() => { encryptionEnabled = !encryptionEnabled; }}
+                />
+            ), 5);
         }
     },
 
@@ -330,9 +300,7 @@ export default definePlugin({
         removeContextMenuPatch("message", messageContextPatch);
         removeHeaderBarButton("EncryptedMessage");
         removeChannelToolbarButton("EncryptedMessage");
-        setEncryptionState(false);
-        encryptionListeners.clear();
-        DecryptionSetters.clear();
+        encryptionEnabled = false;
     },
 
     async onBeforeMessageSend(_channelId: string, messageObj: { content: string; }) {

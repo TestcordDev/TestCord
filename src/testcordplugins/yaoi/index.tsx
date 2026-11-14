@@ -24,15 +24,13 @@ interface BooruPost {
 interface ApiSource {
     name: string;
     endpoint: string;
-    nsfw: boolean;
     parse: (data: unknown) => string | null;
 }
 
-function booru(name: string, url: string, nsfw: boolean): ApiSource {
+function booru(name: string, url: string): ApiSource {
     return {
         name,
         endpoint: CORS_PROXY + encodeURIComponent(url),
-        nsfw,
         parse: data => {
             if (!Array.isArray(data) || data.length === 0) return null;
             const post = data[Math.floor(Math.random() * data.length)] as BooruPost;
@@ -45,25 +43,21 @@ const API_LIST: ApiSource[] = [
     {
         name: "PurrBot",
         endpoint: CORS_PROXY + encodeURIComponent("https://api.purrbot.site/v2/img/nsfw/yaoi/gif"),
-        nsfw: true,
         parse: data => {
             const link = (data as { error?: boolean; link?: string })?.link;
             return typeof link === "string" ? link : null;
         }
     },
-    booru("yande.re", "https://yande.re/post.json?tags=yaoi+rating%3Ageneral&limit=20", false),
-    booru("Safebooru", "https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=20&tags=yaoi+solo", false),
-    booru("XBooru", "https://xbooru.com/index.php?page=dapi&s=post&q=index&tags=yaoi+solo&limit=20&json=1", true),
+    booru("yande.re", "https://yande.re/post.json?tags=yaoi+rating%3Ageneral&limit=20"),
+    booru("Safebooru", "https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=20&tags=yaoi+solo"),
+    booru("XBooru", "https://xbooru.com/index.php?page=dapi&s=post&q=index&tags=yaoi+solo&limit=20&json=1"),
     {
         name: "TBIB",
         endpoint: CORS_PROXY + encodeURIComponent("https://tbib.org/index.php?page=dapi&s=post&q=index&tags=yaoi+solo&limit=20&json=1"),
-        nsfw: true,
         parse: data => {
             if (!Array.isArray(data) || data.length === 0) return null;
             const post = data[Math.floor(Math.random() * data.length)] as BooruPost;
-            return post?.directory && post?.image
-                ? `https://tbib.org/images/${post.directory}/${post.image}`
-                : (post?.file_url ?? post?.sample_url ?? null);
+            return post?.directory && post?.image ? `https://tbib.org/images/${post.directory}/${post.image}` : null;
         }
     }
 ];
@@ -77,16 +71,11 @@ function shuffle<T>(arr: T[]): T[] {
     return a;
 }
 
-async function fetchYaoi(preferSfw: boolean): Promise<{ url: string; source: string; nsfw: boolean; } | null> {
-    const ordered = preferSfw
-        ? [...shuffle(API_LIST.filter(a => !a.nsfw)), ...shuffle(API_LIST.filter(a => a.nsfw))]
-        : shuffle(API_LIST);
-
-    for (const api of ordered) {
+async function fetchYaoi(): Promise<{ url: string; source: string; } | null> {
+    for (const api of shuffle(API_LIST)) {
         try {
             const res = await fetch(api.endpoint, {
-                headers: { Accept: "application/json" },
-                signal: AbortSignal.timeout(10_000),
+                headers: { Accept: "application/json" }
             });
             if (!res.ok) {
                 logger.warn(`${api.name} returned HTTP ${res.status}`);
@@ -94,7 +83,7 @@ async function fetchYaoi(preferSfw: boolean): Promise<{ url: string; source: str
             }
             const data = await res.json();
             const url = api.parse(data);
-            if (url) return { url, source: api.name, nsfw: api.nsfw };
+            if (url) return { url, source: api.name };
             logger.warn(`${api.name} returned no usable URL`);
         } catch (e) {
             logger.error(`${api.name} failed:`, e);
@@ -128,9 +117,8 @@ export default definePlugin({
             ],
             execute: async (args, ctx) => {
                 const mode = (findOption(args, "mode", "send") as string).toLowerCase();
-                const isNsfwChannel = Boolean(ctx.channel?.nsfw || ctx.channel?.isNSFW?.());
 
-                const result = await fetchYaoi(mode === "send" && !isNsfwChannel);
+                const result = await fetchYaoi();
                 if (!result) {
                     sendBotMessage(ctx.channel.id, {
                         content: "❌ Couldn't fetch a yaoi picture — all APIs failed. Try again in a moment."
@@ -141,13 +129,6 @@ export default definePlugin({
                 if (mode === "preview") {
                     sendBotMessage(ctx.channel.id, {
                         content: `${result.url}\n-# Source: ${result.source}`
-                    });
-                    return;
-                }
-
-                if (!isNsfwChannel && result.nsfw) {
-                    sendBotMessage(ctx.channel.id, {
-                        content: `⚠️ This channel is not marked NSFW — showing preview only (from ${result.source}):\n${result.url}`
                     });
                     return;
                 }

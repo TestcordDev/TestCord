@@ -5,9 +5,9 @@
  */
 
 import { definePluginSettings } from "@api/Settings";
-import { EquicordDevs, TestcordDevs } from "@utils/constants";
+import { EquicordDevs,TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { FluxDispatcher, SelectedChannelStore } from "@webpack/common";
+import { FluxDispatcher } from "@webpack/common";
 
 const settings = definePluginSettings({
     volume: {
@@ -25,8 +25,7 @@ const settings = definePluginSettings({
 });
 
 let audioContext: AudioContext | null = null;
-let buffersLoaded = false;
-let buffersLoading: Promise<void> | null = null;
+let currentChannelId: string | null = null;
 const activeSources = new Set<AudioBufferSourceNode>();
 const MAX_SOUND_BYTES = 512 * 1024;
 const FETCH_TIMEOUT_MS = 10000;
@@ -46,25 +45,10 @@ async function initSoundBuffers() {
     if (!audioContext) audioContext = new AudioContext();
     for (const file of highSounds) {
         const nameWithoutExt = file.replace(".wav", "");
-        if (soundBuffers[nameWithoutExt]) continue;
         soundBuffers[nameWithoutExt] = await loadSound(
             `${BASE_URL_HIGH}/${file}`
         );
     }
-}
-
-function ensureSoundBuffers(): Promise<void> {
-    if (buffersLoaded) return Promise.resolve();
-    if (!buffersLoading) {
-        buffersLoading = initSoundBuffers()
-            .then(() => {
-                buffersLoaded = true;
-            })
-            .finally(() => {
-                buffersLoading = null;
-            });
-    }
-    return buffersLoading;
 }
 
 async function loadSound(url: string): Promise<AudioBuffer> {
@@ -84,7 +68,9 @@ async function loadSound(url: string): Promise<AudioBuffer> {
     }
 }
 
-async function generateAnimalese(text: string): Promise<AudioBuffer | null> {
+async function generateAnimalese(text: string): Promise<AudioBuffer> {
+    if (!audioContext) audioContext = new AudioContext();
+
     const soundIndices: string[] = [];
     const text_lower = text.toLowerCase();
 
@@ -105,22 +91,16 @@ async function generateAnimalese(text: string): Promise<AudioBuffer | null> {
             soundIndices.push("sound30");
         } else if (char === text_lower[i - 1]) {
             continue;
-        } else if (/[a-z]/.test(char)) {
+        } else if (char.match(/[a-z]/)) {
             const index = char.charCodeAt(0) - 96;
             soundIndices.push(`sound${String(index).padStart(2, "0")}`);
         }
     }
 
-    if (soundIndices.length === 0) return null;
-
-    if (!audioContext) audioContext = new AudioContext();
-    if (!buffersLoaded) await ensureSoundBuffers();
-
     const totalDuration = soundIndices.length * 0.1;
-    const frameCount = Math.max(1, Math.floor(audioContext.sampleRate * totalDuration));
     const outputBuffer = audioContext.createBuffer(
         1,
-        frameCount,
+        audioContext.sampleRate * totalDuration,
         audioContext.sampleRate
     );
     const outputData = outputBuffer.getChannelData(0);
@@ -184,18 +164,18 @@ export default definePlugin({
     start() {
         // Only subscribe once!
         this._clickInit = async () => {
+            if (!audioContext) {
+                audioContext = new AudioContext();
+                await initSoundBuffers();
+            }
             document.removeEventListener("click", this._clickInit);
-            if (!audioContext) audioContext = new AudioContext();
-            if (audioContext.state === "suspended") {
-                await audioContext.resume().catch(() => {});
-            }
-            try {
-                await ensureSoundBuffers();
-            } catch (err) {
-                console.error("[Animalese]", err);
-            }
         };
         document.addEventListener("click", this._clickInit);
+
+        this.channelSelectListener = ({ channelId }) => {
+            currentChannelId = channelId;
+        };
+        FluxDispatcher.subscribe("CHANNEL_SELECT", this.channelSelectListener);
 
         this.messageCreateListener = async ({ optimistic, type, message }) => {
             // DO NOT REMOVE THIS OR EELSE IT WILL BE YAP CENTRAL
@@ -204,14 +184,13 @@ export default definePlugin({
             if (
                 !message?.content ||
                 message.author?.bot ||
-                message.channel_id !== SelectedChannelStore.getChannelId()
+                message.channel_id !== currentChannelId
             ) {
                 return;
             }
 
             try {
                 const buffer = await generateAnimalese(message.content.slice(0, 200));
-                if (!buffer) return;
                 await playSound(buffer, settings.store.volume);
             } catch (err) {
                 console.error("[Animalese]", err);
@@ -223,6 +202,10 @@ export default definePlugin({
     stop() {
         document.removeEventListener("click", this._clickInit);
         delete this._clickInit;
+        FluxDispatcher.unsubscribe(
+            "CHANNEL_SELECT",
+            this.channelSelectListener
+        );
         FluxDispatcher.unsubscribe(
             "MESSAGE_CREATE",
             this.messageCreateListener
@@ -239,8 +222,7 @@ export default definePlugin({
             audioContext.close();
             audioContext = null;
         }
-        buffersLoaded = false;
-        buffersLoading = null;
         for (const key of Object.keys(soundBuffers)) delete soundBuffers[key];
+        currentChannelId = null;
     },
 });

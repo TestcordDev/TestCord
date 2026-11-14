@@ -22,16 +22,13 @@ export function Validator({ link, onValidate }: { link: string; onValidate: (val
         if (res.status > 300) throw `${res.status} ${res.statusText}`;
         const contentType = res.headers.get("Content-Type");
         if (!contentType?.startsWith("text/css") && !contentType?.startsWith("text/plain")) {
+            onValidate(false);
             throw "Not a CSS file. Remember to use the raw link!";
         }
 
+        onValidate(true);
         return "Okay!";
-    }), {
-        fallbackValue: null,
-        deps: [link],
-        onSuccess: () => onValidate(true),
-        onError: () => onValidate(false)
-    });
+    }));
 
     const text = pending
         ? "Checking..."
@@ -84,10 +81,7 @@ export function OnlineThemesSection({
                 <TextInput
                     placeholder="https://example.com/theme.css"
                     value={currentThemeLink}
-                    onChange={value => {
-                        setCurrentThemeLink(value);
-                        setThemeLinkValid(false);
-                    }}
+                    onChange={setCurrentThemeLink}
                     disabled={!enableOnlineThemes}
                 />
                 <Button onClick={() => addThemeLink(currentThemeLink)} disabled={!themeLinkValid || !enableOnlineThemes}>

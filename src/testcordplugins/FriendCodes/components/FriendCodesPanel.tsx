@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { Flex } from "@components/Flex";
 import { copyToClipboard } from "@utils/clipboard";
 import { findByPropsLazy } from "@webpack";
@@ -66,16 +68,15 @@ export default function FriendCodesPanel() {
     useEffect(() => {
         setLoading(true);
         getAllFriendInvites()
-            .then((res: FriendInvite[]) => setInvites(Array.isArray(res) ? res : []))
-            .catch(() => { })
-            .finally(() => setLoading(false));
+            .then(setInvites)
+            .then(() => setLoading(false));
     }, []);
 
     return (
-        <header className={FormStyles?.header}>
+        <header className={FormStyles.header}>
             <Forms.FormTitle
                 tag="h2"
-                className={FormStyles?.title}
+                className={FormStyles.title}
             >
                 Your Friend Codes
             </Forms.FormTitle>
@@ -88,9 +89,7 @@ export default function FriendCodesPanel() {
                     <Button
                         color={Button.Colors.GREEN}
                         look={Button.Looks.FILLED}
-                        onClick={() => createFriendInvite().then((invite: FriendInvite) => {
-                            if (invite) setInvites(prev => [...prev, invite]);
-                        }).catch(() => { })}
+                        onClick={() => createFriendInvite().then((invite: FriendInvite) => setInvites([...invites, invite]))}
                     >
                         Create Friend Code
                     </Button>
@@ -99,7 +98,7 @@ export default function FriendCodesPanel() {
                         color={Button.Colors.RED}
                         look={Button.Looks.FILLED}
                         disabled={!invites.length}
-                        onClick={() => revokeFriendInvites().then(() => setInvites([])).catch(() => { })}
+                        onClick={() => revokeFriendInvites().then(setInvites([]))}
                     >
                         Revoke all Friend Codes
                     </Button>

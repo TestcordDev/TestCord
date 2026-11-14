@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { ErrorCard } from "@components/ErrorCard";
@@ -16,20 +18,6 @@ import theme from "file://ace/theme.js?minify";
 
 import { RuleRow } from "./components/RuleRow";
 import { applyRules, makeEmptyRule, type Rule } from "./rules";
-import managedStyle from "./style.css?managed";
-
-let aceInitialized = false;
-
-export function ensureAceLoaded() {
-    if (aceInitialized || window.ace) {
-        aceInitialized = true;
-        return;
-    }
-    aceInitialized = true;
-    (0, eval)(ace);
-    (0, eval)(theme);
-    (0, eval)(highlighter);
-}
 
 const settings = definePluginSettings({
     addRule: {
@@ -57,7 +45,7 @@ const settings = definePluginSettings({
                         ? <Paragraph size="xs">No rules yet.</Paragraph>
                         : list.map((rule, index) => (
                             <RuleRow
-                                key={rule.id ?? index}
+                                key={index}
                                 index={index}
                                 onDelete={() => { settings.store.rules = list.filter((_, i) => i !== index); }}
                             />
@@ -80,7 +68,6 @@ export default definePlugin({
     description: "Rewrite your outgoing messages with JavaScript",
     tags: ["Chat", "Utility"],
     authors: [TestcordDevs.x2b],
-    managedStyle,
     settings,
 
     settingsAboutComponent: () => (
@@ -91,6 +78,12 @@ export default definePlugin({
             </Paragraph>
         </ErrorCard>
     ),
+
+    start() {
+        (0, eval)(ace);
+        (0, eval)(theme);
+        (0, eval)(highlighter);
+    },
 
     async onBeforeMessageSend(channelId, message) {
         message.content = await applyRules(channelId, message.content);

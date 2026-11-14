@@ -143,7 +143,6 @@ interface Fbo {
 class KawarpRenderer {
     private gl: WebGLRenderingContext;
     private programs: Record<"tint" | "blur" | "warp", WebGLProgram>;
-    private shaders: WebGLShader[] = [];
     private uniforms = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
     private quad: WebGLBuffer;
     private source: WebGLTexture;
@@ -155,11 +154,6 @@ class KawarpRenderer {
     private blend = 1;
     private fadeStart = 0;
     private hasContent = false;
-    private drawnOnce = false;
-
-    get needsRender(): boolean {
-        return this.hasContent && (!this.drawnOnce || this.blend < 1);
-    }
 
     constructor(private canvas: HTMLCanvasElement) {
         const gl = canvas.getContext("webgl", { antialias: false, alpha: false, powerPreference: "low-power" });
@@ -194,21 +188,15 @@ class KawarpRenderer {
             gl.shaderSource(shader, src);
             gl.compileShader(shader);
             if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-                const info = gl.getShaderInfoLog(shader);
-                gl.deleteShader(shader);
-                throw new Error(info || "shader compile failed");
+                throw new Error(gl.getShaderInfoLog(shader) || "shader compile failed");
             }
-            this.shaders.push(shader);
             return shader;
         };
         const program = gl.createProgram()!;
         gl.attachShader(program, compile(gl.VERTEX_SHADER, VERTEX));
         gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragment));
         gl.linkProgram(program);
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-            gl.deleteProgram(program);
-            throw new Error("program link failed");
-        }
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("program link failed");
         return program;
     }
 
@@ -296,13 +284,11 @@ class KawarpRenderer {
             this.curI = this.nextI = spareI;
             this.blend = 1;
             this.hasContent = true;
-            this.drawnOnce = false;
         } else {
             this.curI = this.nextI;
             this.nextI = spareI;
             this.blend = 0;
             this.fadeStart = now;
-            this.drawnOnce = false;
         }
     }
 
@@ -337,7 +323,6 @@ class KawarpRenderer {
         gl.uniform1f(this.loc(p, "u_brightness"), CSS_BRIGHTNESS);
         gl.uniform1f(this.loc(p, "u_dithering"), DITHERING);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        this.drawnOnce = true;
     }
 
     dispose() {
@@ -349,8 +334,6 @@ class KawarpRenderer {
         gl.deleteTexture(this.source);
         gl.deleteBuffer(this.quad);
         Object.values(this.programs).forEach(p => gl.deleteProgram(p));
-        this.shaders.forEach(s => gl.deleteShader(s));
-        this.shaders.length = 0;
         gl.getExtension("WEBGL_lose_context")?.loseContext();
     }
 }
@@ -377,7 +360,6 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 export function DynamicBackground({ imageUrl, isPlaying, lite = false }: { imageUrl?: string | null; isPlaying: boolean; lite?: boolean; }) {
     const canvasRef = React.useRef<HTMLCanvasElement>(null);
     const rendererRef = React.useRef<KawarpRenderer | null>(null);
-    const wakeRef = React.useRef<(() => void) | null>(null);
     const playingRef = React.useRef(isPlaying);
     playingRef.current = isPlaying;
     const [fallback, setFallback] = useState(false);
@@ -403,76 +385,32 @@ export function DynamicBackground({ imageUrl, isPlaying, lite = false }: { image
         let speed = PLAYING_SPEED;
 
         const frame = (now: number) => {
-            raf = 0;
-            if (document.hidden) {
-                last = 0;
-                return;
-            }
+            raf = requestAnimationFrame(frame);
+            if (document.hidden) { last = 0; return; }
 
             const playing = playingRef.current;
-            const active = playing || renderer.needsRender;
-            if (!active) {
-                last = 0;
-                return;
-            }
+            if (now - lastDraw < (playing ? 1000 / 30 : 1000 / 15)) return;
+            lastDraw = now;
 
-            if (now - lastDraw >= (playing ? 1000 / 30 : 1000 / 15) || renderer.needsRender) {
-                lastDraw = now;
-                const dt = last ? Math.min((now - last) / 1000, 0.1) : 0;
-                last = now;
-                speed += ((playing ? PLAYING_SPEED : PAUSED_SPEED) - speed) * Math.min(dt * 2, 1);
-                time += dt * speed;
+            const dt = last ? Math.min((now - last) / 1000, 0.1) : 0;
+            last = now;
+            speed += ((playing ? PLAYING_SPEED : PAUSED_SPEED) - speed) * Math.min(dt * 2, 1);
+            time += dt * speed;
 
-                renderer.resize(
-                    Math.max(16, Math.round(canvas.clientWidth * pixelScale)),
-                    Math.max(16, Math.round(canvas.clientHeight * pixelScale))
-                );
-                renderer.render(time, now);
-            }
-
-            if (!document.hidden && (playingRef.current || renderer.needsRender)) {
-                raf = requestAnimationFrame(frame);
-            } else {
-                last = 0;
-            }
+            renderer.resize(
+                Math.max(16, Math.round(canvas.clientWidth * pixelScale)),
+                Math.max(16, Math.round(canvas.clientHeight * pixelScale))
+            );
+            renderer.render(time, now);
         };
-
-        const wake = () => {
-            if (raf || document.hidden) return;
-            if (playingRef.current || renderer.needsRender) {
-                last = 0;
-                raf = requestAnimationFrame(frame);
-            }
-        };
-        wakeRef.current = wake;
-
-        const onVisibilityChange = () => {
-            if (document.hidden) {
-                if (raf) {
-                    cancelAnimationFrame(raf);
-                    raf = 0;
-                }
-                last = 0;
-            } else {
-                wake();
-            }
-        };
-
-        document.addEventListener("visibilitychange", onVisibilityChange);
-        wake();
+        raf = requestAnimationFrame(frame);
 
         return () => {
-            document.removeEventListener("visibilitychange", onVisibilityChange);
-            if (raf) cancelAnimationFrame(raf);
-            wakeRef.current = null;
+            cancelAnimationFrame(raf);
             renderer.dispose();
             rendererRef.current = null;
         };
     }, [lite]);
-
-    useEffect(() => {
-        if (isPlaying) wakeRef.current?.();
-    }, [isPlaying]);
 
     useEffect(() => {
         if (!imageUrl) return;
@@ -481,7 +419,6 @@ export function DynamicBackground({ imageUrl, isPlaying, lite = false }: { image
             if (cancelled) return;
             try {
                 rendererRef.current?.setSource(img, performance.now());
-                wakeRef.current?.();
             } catch {
                 setFallback(true);
             }

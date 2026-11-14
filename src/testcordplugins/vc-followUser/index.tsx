@@ -347,7 +347,7 @@ interface UserContextProps {
 }
 
 const UserContext: NavContextMenuPatchCallback = (children, { user }: UserContextProps) => {
-    if (!user || user.id === UserStore.getCurrentUser()?.id) return;
+    if (!user || user.id === UserStore.getCurrentUser().id) return;
     const isFollowed = settings.store.followUserId === user.id;
     const label = isFollowed ? "Unfollow User" : "Follow User";
     const icon = isFollowed ? UnfollowIcon : FollowIcon;
@@ -427,7 +427,7 @@ export default definePlugin({
             }
             for (const { userId, channelId, oldChannelId } of voiceStates) {
                 if (channelId !== oldChannelId) {
-                    const isMe = userId === UserStore.getCurrentUser()?.id;
+                    const isMe = userId === UserStore.getCurrentUser().id;
                     // move back if the setting is on and you were moved
                     if (settings.store.autoMoveBack && isMe && channelId && oldChannelId) {
                         triggerFollow();
@@ -476,12 +476,11 @@ export default definePlugin({
     },
 
     FollowIndicator() {
-        const { plugins: { FollowUser: { followUserId } } } = useSettings(["plugins.FollowUser.followUserId", "plugins.FollowUser.followedUsername"]);
+        const { plugins: { FollowUser: { followUserId } } } = useSettings(["plugins.FollowUser.followUserId"]);
         if (followUserId) {
-            const followedName = UserStore.getUser(followUserId)?.username || settings.store.followedUsername || followUserId;
             return (
                 <HeaderBarIcon
-                    tooltip={`Following ${followedName} (click to trigger manually, right-click to unfollow)`}
+                    tooltip={`Following ${UserStore.getUser(followUserId).username} (click to trigger manually, right-click to unfollow)`}
                     icon={UnfollowIcon}
                     className="vc-plugin-icon-button"
                     iconClassName="vc-plugin-icon-button"

@@ -6,34 +6,13 @@
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { sendBotMessage } from "@api/Commands";
-import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
-import { addMessagePreSendListener, MessageSendListener, removeMessagePreSendListener } from "@api/MessageEvents";
+import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton } from "@api/HeaderBar";
+import { addMessagePreSendListener, MessageSendListener,removeMessagePreSendListener } from "@api/MessageEvents";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { Message } from "@vencord/discord-types";
-import { Toasts, UserStore } from "@webpack/common";
-
-const ENCRYPTED_PREFIX = "🔒ENCRYPTED:";
-const ENCRYPTED_SUFFIX = ":ENDLOCK";
-const BASE64_CHUNK_SIZE = 0x2000;
-
-function uint8ToBase64(bytes: Uint8Array): string {
-    const chunks: string[] = [];
-    for (let i = 0; i < bytes.length; i += BASE64_CHUNK_SIZE) {
-        chunks.push(String.fromCharCode(...bytes.subarray(i, i + BASE64_CHUNK_SIZE)));
-    }
-    return btoa(chunks.join(""));
-}
-
-function base64ToUint8(encoded: string): Uint8Array {
-    const binary = atob(encoded);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-        bytes[i] = binary.charCodeAt(i);
-    }
-    return bytes;
-}
+import { Toasts } from "@webpack/common";
 
 interface IMessageCreate {
     type: "MESSAGE_CREATE";
@@ -228,24 +207,12 @@ class BlazingOpossumCipher {
         return outputData;
     }
 
-    public static deriveKey(password: string): Uint8Array {
-        const encoder = new TextEncoder();
-        const data = encoder.encode(password);
-        if (data.length === 0) {
-            throw new Error("Encryption password must not be empty");
-        }
-        const key = new Uint8Array(BlazingOpossumCipher.KEY_SIZE);
-
-        for (let i = 0; i < key.length; i++) {
-            key[i] = data[i % data.length] ^ (i % 256);
-        }
-
-        return key;
-    }
-
-    public encrypt(plaintext: string): string {
+    public encrypt(plaintext: string, password: string): string {
         const encoder = new TextEncoder();
         const data = encoder.encode(plaintext);
+
+        // Derive key from password using PBKDF2 or simple hash
+        const keyMaterial = this.deriveKey(password);
 
         // Generate random IV
         const iv = crypto.getRandomValues(new Uint8Array(BlazingOpossumCipher.IV_SIZE));
@@ -262,12 +229,12 @@ class BlazingOpossumCipher {
         result.set(processed, BlazingOpossumCipher.IV_SIZE);
         result.set(tag, BlazingOpossumCipher.IV_SIZE + processed.length);
 
-        return uint8ToBase64(result);
+        return btoa(String.fromCharCode(...result));
     }
 
-    public decrypt(encrypted: string): string {
+    public decrypt(encrypted: string, password: string): string {
         try {
-            const data = base64ToUint8(encrypted);
+            const data = new Uint8Array(atob(encrypted).split("").map(c => c.charCodeAt(0)));
 
             if (data.length < BlazingOpossumCipher.IV_SIZE + BlazingOpossumCipher.TAG_SIZE) {
                 throw new Error("Data too short");
@@ -281,12 +248,15 @@ class BlazingOpossumCipher {
             const computedTag = this.computeTag(encryptedData, iv);
 
             // Verify tag (constant-time comparison)
-            let diff = 0;
+            let tagValid = true;
             for (let i = 0; i < BlazingOpossumCipher.TAG_SIZE; i++) {
-                diff |= receivedTag[i] ^ computedTag[i];
+                if (receivedTag[i] !== computedTag[i]) {
+                    tagValid = false;
+                    break;
+                }
             }
 
-            if (diff !== 0) {
+            if (!tagValid) {
                 throw new Error("Integrity check failed");
             }
 
@@ -296,35 +266,28 @@ class BlazingOpossumCipher {
             const decoder = new TextDecoder();
             return decoder.decode(processed);
         } catch (error) {
-            if (settings.store.enableLogging) {
-                console.error("Decryption error:", error);
-            }
+            console.error("Decryption error:", error);
             throw new Error("Decryption failed");
         }
     }
+
+    private deriveKey(password: string): Uint8Array {
+        // Simple key derivation (in a real implementation, use PBKDF2 or similar)
+        const encoder = new TextEncoder();
+        const data = encoder.encode(password);
+        const key = new Uint8Array(BlazingOpossumCipher.KEY_SIZE);
+
+        // Use a simple hash-like approach
+        for (let i = 0; i < key.length; i++) {
+            key[i] = data[i % data.length] ^ (i % 256);
+        }
+
+        return key;
+    }
 }
 
-// Global cipher instance & tracked password
+// Global cipher instance
 let cipher: BlazingOpossumCipher | null = null;
-let cipherPassword: string | null = null;
-const sentEncryptedPayloads = new Set<string>();
-const SENT_CACHE_LIMIT = 200;
-
-function resetCipher() {
-    cipher = null;
-    cipherPassword = null;
-}
-
-function getCipher(password: string): BlazingOpossumCipher {
-    if (!password) {
-        throw new Error("Encryption password is not set");
-    }
-    if (!cipher || cipherPassword !== password) {
-        cipher = new BlazingOpossumCipher(BlazingOpossumCipher.deriveKey(password));
-        cipherPassword = password;
-    }
-    return cipher;
-}
 
 // SVG icons for the button
 type IconProps = {
@@ -419,59 +382,6 @@ const EncryptionToggleButton: ChatBarButtonFactory = ({ channel, type }) => {
     );
 };
 
-function handleToolbarToggle() {
-    if (!settings.store.pluginActivated) {
-        settings.store.pluginActivated = true;
-        if (settings.store.enableToastConfirmation) {
-            Toasts.show({
-                message: "Activated Securecord Opossum",
-                id: "SecurecordOpossumToast",
-                type: Toasts.Type.MESSAGE
-            });
-        }
-        return;
-    }
-
-    const nextValue = !settings.store.encryptionEnabled;
-    settings.store.encryptionEnabled = nextValue;
-
-    if (settings.store.enableToastConfirmation) {
-        Toasts.show({
-            message: nextValue ? "Enabled Encryption" : "Disabled Encryption",
-            id: "SecurecordOpossumToast",
-            type: Toasts.Type.MESSAGE
-        });
-    }
-}
-
-function HeaderBarEncryptionButton() {
-    const { pluginActivated, encryptionEnabled } = settings.use(["pluginActivated", "encryptionEnabled"]);
-    const active = pluginActivated && encryptionEnabled;
-
-    return (
-        <HeaderBarButton
-            icon={active ? EncryptionEnabledIcon : EncryptionDisabledIcon}
-            tooltip={!pluginActivated ? "Activate Securecord Opossum Plugin" : (encryptionEnabled ? "Disable Encryption" : "Enable Encryption")}
-            selected={active}
-            onClick={handleToolbarToggle}
-        />
-    );
-}
-
-function ChannelToolbarEncryptionButton() {
-    const { pluginActivated, encryptionEnabled } = settings.use(["pluginActivated", "encryptionEnabled"]);
-    const active = pluginActivated && encryptionEnabled;
-
-    return (
-        <ChannelToolbarButton
-            icon={active ? EncryptionEnabledIcon : EncryptionDisabledIcon}
-            tooltip={!pluginActivated ? "Activate Securecord Opossum Plugin" : (encryptionEnabled ? "Disable Encryption" : "Enable Encryption")}
-            selected={active}
-            onClick={handleToolbarToggle}
-        />
-    );
-}
-
 // Plugin settings definition
 const settings = definePluginSettings({
     location: {
@@ -494,8 +404,7 @@ const settings = definePluginSettings({
         type: OptionType.STRING,
         description: "BlazingOpossum encryption password (shared with other users)",
         default: "",
-        placeholder: "Enter shared password...",
-        onChange: resetCipher,
+        placeholder: "Enter shared password..."
     },
     encryptionEnabled: {
         type: OptionType.BOOLEAN,
@@ -515,11 +424,9 @@ const settings = definePluginSettings({
     enableLogging: {
         type: OptionType.BOOLEAN,
         description: "Enable/disable console logs (for debugging)",
-        default: false
+        default: true
     }
 });
-
-let preSendListener: MessageSendListener | null = null;
 
 export default definePlugin({
     id: "SecurecordOpossum",
@@ -527,33 +434,53 @@ export default definePlugin({
     description: "High-Performance, Post-Quantum Resilient end-to-end encryption for Discord based on BlazingOpossum cipher. Share the same password with other users to communicate securely.",
     tags: ["Privacy", "Utility"],
     authors: [{ name: "irritably", id: 928787166916640838n }, TestcordDevs.nnenaza],
-    dependencies: ["HeaderBarAPI", "ChatButtonsAPI", "MessageEventsAPI"],
+    dependencies: ["HeaderBarAPI"],
     settings,
-    chatBarButton: { render: EncryptionToggleButton, icon: EncryptionDisabledIcon },
+    chatBarButton: { render: EncryptionToggleButton, icon: () => (settings.store.encryptionEnabled ? <EncryptionEnabledIcon /> : <EncryptionDisabledIcon />) },
 
     start() {
         const { location } = settings.store;
         if (location === "headerbar") {
-            addHeaderBarButton("SecurecordOpossum", () => <HeaderBarEncryptionButton />, 5);
+            addHeaderBarButton("SecurecordOpossum", () => (
+                <HeaderBarButton
+                    icon={() => settings.store.encryptionEnabled ? <EncryptionEnabledIcon /> : <EncryptionDisabledIcon />}
+                    tooltip={settings.store.encryptionEnabled ? "Disable Encryption" : "Enable Encryption"}
+                    onClick={() => { settings.store.encryptionEnabled = !settings.store.encryptionEnabled; }}
+                />
+            ), 5);
         } else if (location === "channeltoolbar") {
-            addChannelToolbarButton("SecurecordOpossum", () => <ChannelToolbarEncryptionButton />, 5);
+            addChannelToolbarButton("SecurecordOpossum", () => (
+                <ChannelToolbarButton
+                    icon={() => settings.store.encryptionEnabled ? <EncryptionEnabledIcon /> : <EncryptionDisabledIcon />}
+                    tooltip={settings.store.encryptionEnabled ? "Disable Encryption" : "Enable Encryption"}
+                    onClick={() => { settings.store.encryptionEnabled = !settings.store.encryptionEnabled; }}
+                />
+            ), 5);
         }
 
         // Add listener to encrypt messages before sending
         const listener: MessageSendListener = async (_, message) => {
-            const password = settings.store.encryptionPassword;
-            if (settings.store.pluginActivated && settings.store.encryptionEnabled && password && message.content) {
+            if (settings.store.pluginActivated && settings.store.encryptionEnabled && settings.store.encryptionPassword) {
+                // Initialize cipher if needed
+                if (!cipher) {
+                    const encoder = new TextEncoder();
+                    const passwordBytes = encoder.encode(settings.store.encryptionPassword);
+                    const key = new Uint8Array(32);
+
+                    // Derive key from password
+                    for (let i = 0; i < key.length; i++) {
+                        key[i] = passwordBytes[i % passwordBytes.length] ^ (i % 256);
+                    }
+
+                    cipher = new BlazingOpossumCipher(key);
+                }
+
                 // Encrypt message only if not already encrypted
-                if (!message.content.startsWith(ENCRYPTED_PREFIX) || !message.content.endsWith(ENCRYPTED_SUFFIX)) {
+                if (!message.content.startsWith("🔒ENCRYPTED:") && !message.content.endsWith(":ENDLOCK")) {
                     try {
-                        const activeCipher = getCipher(password);
-                        const encryptedMessage = activeCipher.encrypt(message.content);
-                        sentEncryptedPayloads.add(encryptedMessage);
-                        if (sentEncryptedPayloads.size > SENT_CACHE_LIMIT) {
-                            const oldest = sentEncryptedPayloads.values().next().value;
-                            if (oldest !== undefined) sentEncryptedPayloads.delete(oldest);
-                        }
-                        message.content = `${ENCRYPTED_PREFIX}${encryptedMessage}${ENCRYPTED_SUFFIX}`;
+                        const encryptedMessage = cipher.encrypt(message.content, settings.store.encryptionPassword);
+                        // Replace message content with encrypted version
+                        message.content = `🔒ENCRYPTED:${encryptedMessage}:ENDLOCK`;
 
                         if (settings.store.enableLogging) {
                             console.log("Securecord BlazingOpossum: Message encrypted");
@@ -566,78 +493,98 @@ export default definePlugin({
         };
 
         addMessagePreSendListener(listener);
-        preSendListener = listener;
+        // Save listener to remove it later
+        (this as any)._listener = listener;
 
-        if (settings.store.enableLogging) {
-            console.log("Securecord BlazingOpossum: Plugin loaded successfully");
-        }
+        console.log("Securecord BlazingOpossum: Plugin loaded successfully");
     },
 
     stop() {
-        removeHeaderBarButton("SecurecordOpossum");
-        removeChannelToolbarButton("SecurecordOpossum");
-
-        if (preSendListener) {
-            removeMessagePreSendListener(preSendListener);
-            preSendListener = null;
+        // Remove listener when plugin is stopped
+        if ((this as any)._listener) {
+            removeMessagePreSendListener((this as any)._listener);
         }
 
-        resetCipher();
-        sentEncryptedPayloads.clear();
+        // Clean up cipher
+        cipher = null;
 
-        if (settings.store.enableLogging) {
-            console.log("Securecord BlazingOpossum: Plugin stopped");
-        }
+        console.log("Securecord BlazingOpossum: Plugin stopped");
     },
 
     flux: {
         async MESSAGE_CREATE({ optimistic, type, message, channelId }: IMessageCreate) {
             if (optimistic || type !== "MESSAGE_CREATE") return;
-            if (!settings.store.pluginActivated) return;
-            if (!message || message.state === "SENDING" || !message.content) return;
+            if (message.state === "SENDING") return;
+            if (!message.content) return;
 
-            if (!message.content.startsWith(ENCRYPTED_PREFIX) || !message.content.endsWith(ENCRYPTED_SUFFIX)) {
-                return;
-            }
-
-            const password = settings.store.encryptionPassword;
-            if (!password) {
+            // Check if message is encrypted
+            if (message.content.startsWith("🔒ENCRYPTED:") && message.content.endsWith(":ENDLOCK")) {
                 if (settings.store.enableLogging) {
-                    console.log("Securecord BlazingOpossum: No password set");
-                }
-                return;
-            }
-
-            const encryptedPart = message.content.slice(ENCRYPTED_PREFIX.length, -ENCRYPTED_SUFFIX.length);
-            const currentUserId = UserStore.getCurrentUser()?.id;
-            if (currentUserId && message.author?.id === currentUserId && sentEncryptedPayloads.delete(encryptedPart)) {
-                return;
-            }
-
-            const authorName = message.author?.username ?? "Unknown";
-            if (settings.store.enableLogging) {
-                console.log("Securecord BlazingOpossum: Received encrypted message from", authorName, "length:", encryptedPart.length);
-            }
-
-            try {
-                const activeCipher = getCipher(password);
-                const decryptedMessage = activeCipher.decrypt(encryptedPart);
-
-                if (settings.store.enableLogging) {
-                    console.log("Securecord BlazingOpossum: Decrypted message metadata (chars:", decryptedMessage.length, ")");
+                    console.log("Securecord BlazingOpossum: Received encrypted message from", message.author.username);
                 }
 
-                sendBotMessage(channelId, {
-                    content: `🔐 **Decrypted message from ${authorName}**: ${decryptedMessage}`
-                });
-            } catch (error) {
-                if (settings.store.enableLogging) {
+                // Initialize cipher if needed
+                if (!cipher) {
+                    const encoder = new TextEncoder();
+                    const passwordBytes = encoder.encode(settings.store.encryptionPassword);
+                    const key = new Uint8Array(32);
+
+                    // Derive key from password
+                    for (let i = 0; i < key.length; i++) {
+                        key[i] = passwordBytes[i % passwordBytes.length] ^ (i % 256);
+                    }
+
+                    cipher = new BlazingOpossumCipher(key);
+                }
+
+                // Get password from settings
+                const password = settings.store.encryptionPassword;
+
+                if (!password) {
+                    if (settings.store.enableLogging) {
+                        console.log("Securecord BlazingOpossum: No password set");
+                    }
+                    return;
+                }
+
+                try {
+                    // Extract encrypted message (removing extra characters)
+                    const encryptedPart = message.content.substring(12, message.content.length - 8);
+
+                    if (settings.store.enableLogging) {
+                        console.log("Securecord BlazingOpossum: Extracted encrypted part:", encryptedPart);
+                        console.log("Securecord BlazingOpossum: Encrypted part length:", encryptedPart.length);
+                    }
+
+                    // Decode message using BlazingOpossum cipher
+                    const decryptedMessage = cipher.decrypt(encryptedPart, password);
+
+                    if (settings.store.enableLogging) {
+                        console.log("Securecord BlazingOpossum: Successfully decrypted message", decryptedMessage);
+                    }
+
+                    // Show decrypted message as bot message (Clyde)
+                    sendBotMessage(channelId, {
+                        content: `🔐 **Decrypted message from ${message.author.username}**: ${decryptedMessage}`
+                    });
+
+                    if (settings.store.enableLogging) {
+                        console.log("Securecord BlazingOpossum: Sent bot message with decrypted content");
+                    }
+                } catch (error) {
                     console.error("Decryption error:", error);
+
+                    // Show error message
+                    sendBotMessage(channelId, {
+                        content: `🔒 Decryption error for message from ${message.author.username}. Details: ${(error as Error).message}`
+                    });
                 }
 
-                sendBotMessage(channelId, {
-                    content: `🔒 Decryption error for message from ${authorName}. Details: ${(error as Error).message}`
-                });
+                // Prevent display of original encrypted message
+                return;
+            } else {
+                // Don't log non-encrypted messages
+                return;
             }
         },
     }

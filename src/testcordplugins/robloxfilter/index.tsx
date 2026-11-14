@@ -433,50 +433,34 @@ function toAsterisks(str: string): string {
     return str.replace(/[^\s]/g, "*");
 }
 
-function toGlobalInsensitive(re: RegExp): RegExp {
-    let { flags } = re;
-    if (!flags.includes("g")) flags += "g";
-    if (!flags.includes("i")) flags += "i";
-    return new RegExp(re.source, flags);
-}
-
 function censorContent(content: string, violations: ViolationPattern[]): { newContent: string; censored: boolean; } {
     const action = settings.store.actionOnViolation;
     let modified = content;
-    const placeholders: string[] = [];
-    const nonce = Math.random().toString(36).slice(2, 10);
 
     for (const violation of violations) {
         if (violation.replacements && violation.replacements.length > 0) {
-            // Apply specific word-level replacements across all occurrences first
+            // Has specific word-level replacements
             for (const rep of violation.replacements) {
-                const wordRegex = toGlobalInsensitive(rep.word);
+                if (rep.word.test(modified)) {
+                    if (action === "censor") {
+                        // Replace each match with asterisks, preserving spaces
+                        modified = modified.replace(rep.word, match => toAsterisks(match));
+                    } else if (action === "replace") {
+                        modified = modified.replace(rep.word, rep.sfw);
+                    }
+                }
+            }
+        } else {
+            // No specific replacements — censor the whole match
+            const match = modified.match(violation.regex);
+            if (match) {
                 if (action === "censor") {
-                    modified = modified.replace(wordRegex, match => toAsterisks(match));
+                    modified = modified.replace(violation.regex, m => toAsterisks(m));
                 } else if (action === "replace") {
-                    modified = modified.replace(wordRegex, () => {
-                        const idx = placeholders.push(rep.sfw) - 1;
-                        return `\0RF_${nonce}_${idx}\0`;
-                    });
+                    modified = modified.replace(violation.regex, "[content removed by RobloxFilter]");
                 }
             }
         }
-
-        // Always run the violation regex fallback pass so unmapped phrases and 2nd+ matches are caught too
-        const violationRegex = toGlobalInsensitive(violation.regex);
-        if (action === "censor") {
-            modified = modified.replace(violationRegex, m => toAsterisks(m));
-        } else if (action === "replace") {
-            modified = modified.replace(violationRegex, () => {
-                const idx = placeholders.push("[content removed by RobloxFilter]") - 1;
-                return `\0RF_${nonce}_${idx}\0`;
-            });
-        }
-    }
-
-    if (placeholders.length > 0) {
-        const restoreRegex = new RegExp(`\0RF_${nonce}_(\\d+)\0`, "g");
-        modified = modified.replace(restoreRegex, (_, idx: string) => placeholders[Number(idx)] ?? "");
     }
 
     return { newContent: modified, censored: modified !== content };

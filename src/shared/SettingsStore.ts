@@ -25,7 +25,6 @@ type ResolvePropDeep<T, P> =
 
 interface SettingsStoreOptions {
     readOnly?: boolean;
-    resolveKey?: (target: any, key: string, path: string) => string;
     getDefaultValue?: (data: {
         target: any;
         key: string;
@@ -94,19 +93,6 @@ export class SettingsStore<T extends object> {
 
                 const { root, path } = proxyContext;
 
-                if (typeof key === "string" && self.resolveKey != null) {
-                    const resolvedKey = self.resolveKey(target, key, path);
-                    if (resolvedKey !== key) {
-                        key = resolvedKey;
-                        v = Reflect.get(target, key);
-                        if (v === null || typeof v !== "object") {
-                            if (key in target) return v;
-                        } else if (v[SYM_IS_PROXY]) {
-                            return v;
-                        }
-                    }
-                }
-
                 if (!(key in target) && self.getDefaultValue != null) {
                     v = self.getDefaultValue({
                         target,
@@ -128,11 +114,6 @@ export class SettingsStore<T extends object> {
                     value = value[SYM_GET_RAW_TARGET];
                 }
 
-                const proxyContext = self.proxyContexts.get(target);
-                if (proxyContext != null && typeof key === "string" && self.resolveKey != null) {
-                    key = self.resolveKey(target, key, proxyContext.path);
-                }
-
                 if (target[key] === value) {
                     return true;
                 }
@@ -141,6 +122,7 @@ export class SettingsStore<T extends object> {
                     return false;
                 }
 
+                const proxyContext = self.proxyContexts.get(target);
                 if (proxyContext == null) {
                     return true;
                 }
@@ -153,15 +135,11 @@ export class SettingsStore<T extends object> {
                 return true;
             },
             deleteProperty(target, key: string) {
-                const proxyContext = self.proxyContexts.get(target);
-                if (proxyContext != null && typeof key === "string" && self.resolveKey != null) {
-                    key = self.resolveKey(target, key, proxyContext.path);
-                }
-
                 if (!Reflect.deleteProperty(target, key)) {
                     return false;
                 }
 
+                const proxyContext = self.proxyContexts.get(target);
                 if (proxyContext == null) {
                     return true;
                 }
@@ -223,7 +201,7 @@ export class SettingsStore<T extends object> {
         if (paths.length > 3 && paths[0] === "plugins") {
             const settingPath = paths.slice(0, 3);
             const settingPathStr = settingPath.join(".");
-            const settingValue = settingPath.reduce((acc: any, curr) => acc?.[curr], root);
+            const settingValue = settingPath.reduce((acc, curr) => acc[curr], root);
 
             this.globalListeners.forEach(cb => cb(root, settingPathStr));
             this.pathListeners.get(settingPathStr)?.forEach(cb => cb(settingValue));
@@ -250,25 +228,21 @@ export class SettingsStore<T extends object> {
         this.store = this.makeProxy(value);
 
         if (pathToNotify) {
-            let v: any = value;
-            let validPath = true;
+            let v = value;
 
             const path = pathToNotify.split(".");
             for (const p of path) {
-                if (v == null) {
+                if (!v) {
                     console.warn(
-                        `Settings#setData: Path ${pathToNotify} does not exist in new data. Not dispatching path update`
+                        `Settings#setData: Path ${pathToNotify} does not exist in new data. Not dispatching update`
                     );
-                    validPath = false;
-                    break;
+                    return;
                 }
                 v = v[p];
             }
 
-            if (validPath) {
-                this.pathListeners.get(pathToNotify)?.forEach(cb => cb(v));
-                this.notifyPrefixListeners(pathToNotify, path, v);
-            }
+            this.pathListeners.get(pathToNotify)?.forEach(cb => cb(v));
+            this.notifyPrefixListeners(pathToNotify, path, v);
         }
 
         this.markAsChanged();

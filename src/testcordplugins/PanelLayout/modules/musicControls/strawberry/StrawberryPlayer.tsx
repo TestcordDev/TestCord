@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { Settings } from "@api/Settings";
 import { BaseText } from "@components/BaseText";
 import { Flex } from "@components/Flex";
 import { CopyIcon, ImageIcon, OpenExternalIcon } from "@components/Icons";
@@ -13,7 +14,6 @@ import { copyWithToast, openImageModal } from "@utils/discord";
 import { classes } from "@utils/misc";
 import { ContextMenuApi, FluxDispatcher, Menu, React, useEffect, useState, useStateFromStores } from "@webpack/common";
 
-import { settings } from "../settings";
 import { usePlayerStyle } from "../usePlayerStyle";
 import { StrawberryStore, type StrawberryTrack } from "./StrawberryStore";
 import strawberryStyles from "./strawberryStyles.css?managed";
@@ -115,9 +115,7 @@ function CopyContextMenu({ name, value, path }: { name: string; value: string; p
 function Controls() {
     const [isPlaying, shuffle, repeat] = useStateFromStores(
         [StrawberryStore],
-        () => [StrawberryStore.isPlaying, StrawberryStore.shuffle, StrawberryStore.repeat],
-        null,
-        (prev, next) => prev?.[0] === next?.[0] && prev?.[1] === next?.[1] && prev?.[2] === next?.[2]
+        () => [StrawberryStore.isPlaying, StrawberryStore.shuffle, StrawberryStore.repeat]
     );
 
     const [nextRepeat, repeatClassName] = (() => {
@@ -140,7 +138,7 @@ function Controls() {
             </Button>
             <Button
                 onClick={() => {
-                    const restartEnabled = settings.store.previousButtonRestartsTrack;
+                    const restartEnabled = Settings.plugins.MusicControls?.previousButtonRestartsTrack;
                     if (restartEnabled && StrawberryStore.position > 3000) {
                         StrawberryStore.seek(0);
                     } else {
@@ -184,9 +182,7 @@ function StrawberrySeekBar() {
 
     const [storePosition, isPlaying] = useStateFromStores(
         [StrawberryStore],
-        () => [StrawberryStore.mPosition, StrawberryStore.isPlaying],
-        null,
-        (prev, next) => prev?.[0] === next?.[0] && prev?.[1] === next?.[1]
+        () => [StrawberryStore.mPosition, StrawberryStore.isPlaying]
     );
 
     const [position, setPosition] = useState<number>(storePosition);

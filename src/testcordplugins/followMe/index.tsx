@@ -18,14 +18,6 @@ const DS_KEY = "followme-target-v1";
 // ── Global state ──────────────────────────────────────────────────────────────
 let targetId: string | null = null;
 let targetName: string = "";
-let pluginRunning = false;
-let moveInFlight = false;
-let moveCooldownUntil = 0;
-let moveTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingMove: { targetId: string; guildId: string; channelId: string; } | null = null;
-let moveGeneration = 0;
-
-const MOVE_COOLDOWN_MS = 2000;
 
 const listeners = new Set<() => void>();
 function notifyAll() { listeners.forEach(fn => fn()); }
@@ -44,55 +36,27 @@ async function persist() {
     await DataStore.set(DS_KEY, targetId ? { id: targetId, name: targetName } : null);
 }
 
-function moveTargetTo(guildId: string, channelId: string) {
+async function moveTargetTo(guildId: string, channelId: string) {
     if (!targetId || !guildId || !channelId) return;
-    pendingMove = { targetId, guildId, channelId };
-    scheduleMove();
-}
 
-function scheduleMove() {
-    if (moveTimer !== null || moveInFlight || !pendingMove || !pluginRunning) return;
-    moveTimer = setTimeout(() => {
-        moveTimer = null;
-        void flushMove();
-    }, Math.max(0, moveCooldownUntil - Date.now()));
-}
+    const targetState = VoiceStateStore.getVoiceStateForUser(targetId);
+    if (!targetState) return;
 
-async function flushMove() {
-    const move = pendingMove;
-    pendingMove = null;
-    if (!move || !pluginRunning || targetId !== move.targetId) return;
+    if (targetState.channelId === channelId) return;
 
-    const targetState = VoiceStateStore.getVoiceStateForUser(move.targetId);
-    if (targetState?.guildId !== move.guildId || !targetState.channelId || targetState.channelId === move.channelId) return;
+    const channel = ChannelStore.getChannel(channelId);
+    if (!channel) return;
+    const canMove = PermissionStore.can(PermissionsBits.MOVE_MEMBERS, channel);
 
-    const channel = ChannelStore.getChannel(move.channelId);
-    if (!channel || !PermissionStore.can(PermissionsBits.MOVE_MEMBERS, channel)) return;
+    if (!canMove) return;
 
-    const generation = moveGeneration;
-    moveInFlight = true;
-    moveCooldownUntil = Date.now() + MOVE_COOLDOWN_MS;
     try {
         await RestAPI.patch({
-            url: Constants.Endpoints.GUILD_MEMBER(move.guildId, move.targetId),
-            body: { channel_id: move.channelId }
+            url: Constants.Endpoints.GUILD_MEMBER(guildId, targetId),
+            body: { channel_id: channelId }
         });
-    } catch (e: any) {
-        if (generation !== moveGeneration) return;
-        const status = e?.status ?? e?.httpStatus;
-        if (status === 429) {
-            const retryAfter = Number(e?.body?.retry_after);
-            const waitMs = Math.ceil((Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 5) * 1000);
-            moveCooldownUntil = Math.max(moveCooldownUntil, Date.now() + waitMs);
-        } else if (status === 400 || status === 403) {
-            moveCooldownUntil = Math.max(moveCooldownUntil, Date.now() + 10_000);
-        }
+    } catch (e) {
         console.error("[FollowMe] Failed to move user:", e);
-    } finally {
-        if (generation === moveGeneration) {
-            moveInFlight = false;
-            scheduleMove();
-        }
     }
 }
 
@@ -180,7 +144,7 @@ export default definePlugin({
     description: "Forces a user to follow you in voice channels (if you have permissions). Right-click a user -> Follow Me.",
     tags: ["Voice", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
-    dependencies: ["ContextMenuAPI", "HeaderBarAPI"],
+    dependencies: ["ContextMenuAPI"],
 
     headerBarButton: {
         icon: () => <FollowMeIcon filled={true} />,
@@ -212,30 +176,17 @@ export default definePlugin({
     },
 
     async start() {
-        pluginRunning = true;
-        addContextMenuPatch("user-context", ctxPatch);
-        addContextMenuPatch("user-profile-actions", ctxPatch);
         const saved = await DataStore.get(DS_KEY) as { id: string; name: string; } | null;
-        if (!pluginRunning) return;
         if (saved?.id) {
             targetId = saved.id;
             targetName = saved.name ?? saved.id;
-            notifyAll();
         }
+        addContextMenuPatch("user-context", ctxPatch);
+        addContextMenuPatch("user-profile-actions", ctxPatch);
     },
 
     stop() {
-        pluginRunning = false;
-        moveGeneration++;
-        if (moveTimer !== null) {
-            clearTimeout(moveTimer);
-            moveTimer = null;
-        }
-        pendingMove = null;
-        moveInFlight = false;
-        moveCooldownUntil = 0;
         targetId = null; targetName = "";
-        notifyAll();
         removeContextMenuPatch("user-context", ctxPatch);
         removeContextMenuPatch("user-profile-actions", ctxPatch);
     },

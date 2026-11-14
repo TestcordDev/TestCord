@@ -44,35 +44,10 @@ export let totalFiles = 0;
 export let completedFiles = 0;
 
 // Reference to Native helpers
-const Native = VencordNative?.pluginHelpers?.BigFileUpload as any;
+const Native = VencordNative.pluginHelpers.BigFileUpload as any;
 
 // Store polling interval ID for cleanup
 let progressPollingInterval: ReturnType<typeof setInterval> | null = null;
-let batchActive = false;
-const completedUploadIds = new Set<string>();
-let forceHideResetTimer: ReturnType<typeof setTimeout> | null = null;
-const activityListeners = new Set<() => void>();
-
-function notifyActivityListeners(): void {
-    for (const listener of activityListeners) {
-        try {
-            listener();
-        } catch (error) {
-            log.error("Upload activity listener error:", error);
-        }
-    }
-}
-
-export function hasActiveUploadWork(): boolean {
-    return batchActive || activeUploads.size > 0;
-}
-
-export function subscribeUploadActivity(listener: () => void): () => void {
-    activityListeners.add(listener);
-    return () => {
-        activityListeners.delete(listener);
-    };
-}
 
 /**
  * Start polling for progress updates from the native layer
@@ -81,10 +56,6 @@ export function subscribeUploadActivity(listener: () => void): () => void {
  */
 export function startProgressPolling(): () => void {
     if (typeof window === "undefined") return () => {};
-
-    if (!hasActiveUploadWork()) {
-        return () => stopProgressPolling();
-    }
 
     // Don't start multiple polling intervals
     if (progressPollingInterval !== null) {
@@ -97,12 +68,7 @@ export function startProgressPolling(): () => void {
     // Poll for progress updates every 1000ms (1 second)
     // Avoids rate limits and reduces overhead
     progressPollingInterval = setInterval(async () => {
-        if (!hasActiveUploadWork()) {
-            stopProgressPolling();
-            return;
-        }
-
-        const progress = await Native?.getLatestProgress?.();
+        const progress = await Native.getLatestProgress();
 
         if (progress) {
             const existing = activeUploads.get(progress.uploadId);
@@ -116,13 +82,11 @@ export function startProgressPolling(): () => void {
             // Also update on completion (100%) or when starting (0%)
             const isCompletionOrStart = progress.percent >= 100 || progress.percent === 0;
 
-            let updated = false;
             if (isNewUpload || isSignificantChange || isCompletionOrStart) {
                 activeUploads.set(progress.uploadId, {
                     ...progress,
                     transferred: progress.loaded
                 });
-                updated = true;
 
                 if (isNewUpload) {
                     log.debug(`New upload tracked: ${progress.uploadId}`);
@@ -132,18 +96,10 @@ export function startProgressPolling(): () => void {
             // If no current upload is selected, set this as current
             if (!currentUploadId || !activeUploads.has(currentUploadId)) {
                 currentUploadId = progress.uploadId;
-                updated = true;
-            }
-
-            if (updated) {
-                notifyActivityListeners();
             }
         } else if (!isComplete && activeUploads.size === 0) {
             // No progress and no active uploads
             currentUploadId = null;
-            if (!batchActive && !forceHide) {
-                stopProgressPolling();
-            }
         }
     }, 1000);
 
@@ -167,12 +123,13 @@ export function stopProgressPolling(): void {
 export function completeUpload(uploadId: string) {
     const before = { active: activeUploads.size, completed: completedFiles, total: totalFiles };
 
-    // A very fast upload can finish before the first progress poll observes it.
-    if (completedUploadIds.has(uploadId) || (!activeUploads.has(uploadId) && !batchActive)) {
+    // Check if already removed (prevent double completion)
+    if (!activeUploads.has(uploadId)) {
         log.debug("completeUpload skipped (already completed)", { uploadId });
         return;
     }
-    completedUploadIds.add(uploadId);
+
+    // Remove from active uploads
     activeUploads.delete(uploadId);
 
     // Increment completed files with validation
@@ -182,19 +139,13 @@ export function completeUpload(uploadId: string) {
         completedFiles = totalFiles;
     }
 
-    const allFilesComplete = totalFiles > 0 ? completedFiles >= totalFiles : activeUploads.size === 0;
-    // Sequential uploads may have no observed map entry between files.
-    if (allFilesComplete) {
-        batchActive = false;
+    // If all files are complete, show completion state
+    if (activeUploads.size === 0) {
         isComplete = true;
-        // Non-atomic completions have no later dispatch step; let the UI hide.
-        isDispatched = true;
         completionLogReported = false;
         // Clear native-side progress immediately to prevent re-polling stale data
-        Native?.clearProgress?.();
-        stopProgressPolling();
+        Native.clearProgress();
     } else {
-        if (activeUploads.size === 0) Native?.clearProgress?.();
         // Switch to next upload if current one completed
         if (currentUploadId === uploadId) {
             const nextUpload = activeUploads.keys().next().value;
@@ -202,7 +153,6 @@ export function completeUpload(uploadId: string) {
         }
     }
 
-    notifyActivityListeners();
     log.debug("completeUpload", { uploadId, before, after: { active: activeUploads.size, completed: completedFiles }, allDone: activeUploads.size === 0 });
 }
 
@@ -215,12 +165,13 @@ export function completeUpload(uploadId: string) {
 export function completeAndDispatch(uploadId: string): void {
     const before = { active: activeUploads.size, completed: completedFiles, total: totalFiles };
 
-    // A very fast upload can finish before the first progress poll observes it.
-    if (completedUploadIds.has(uploadId) || (!activeUploads.has(uploadId) && !batchActive)) {
+    // Check if already removed (prevent double completion)
+    if (!activeUploads.has(uploadId)) {
         log.debug("completeAndDispatch skipped (already completed)", { uploadId });
         return;
     }
-    completedUploadIds.add(uploadId);
+
+    // Remove from active uploads
     activeUploads.delete(uploadId);
 
     // Increment completed files with validation
@@ -230,18 +181,14 @@ export function completeAndDispatch(uploadId: string): void {
         completedFiles = totalFiles;
     }
 
-    const allFilesComplete = totalFiles > 0 ? completedFiles >= totalFiles : activeUploads.size === 0;
     // Set both states atomically (no timing gap between them)
-    if (allFilesComplete) {
-        batchActive = false;
+    if (activeUploads.size === 0) {
         isComplete = true;
         isDispatched = true; // Set dispatch at same time to prevent race condition
         completionLogReported = false;
         // Clear native-side progress immediately
-        Native?.clearProgress?.();
-        stopProgressPolling();
+        Native.clearProgress();
     } else {
-        if (activeUploads.size === 0) Native?.clearProgress?.();
         // Multiple files: switch to next upload, don't mark dispatched yet
         if (currentUploadId === uploadId) {
             const nextUpload = activeUploads.keys().next().value;
@@ -249,7 +196,6 @@ export function completeAndDispatch(uploadId: string): void {
         }
     }
 
-    notifyActivityListeners();
     log.debug("completeAndDispatch", { uploadId, before, after: { active: activeUploads.size, completed: completedFiles }, dispatched: isDispatched });
 }
 
@@ -290,7 +236,6 @@ export function getIsDispatched(): boolean {
 export function markDispatched(): void {
     log.debug("markDispatched() called - URL has been pasted");
     isDispatched = true;
-    notifyActivityListeners();
 }
 
 // Export force hide state
@@ -302,44 +247,32 @@ export function getForceHide(): boolean {
 export function setForceHide(value: boolean): void {
     log.debug(`Setting forceHide to ${value}`);
     forceHide = value;
-    notifyActivityListeners();
 }
 
 // Clear all global state (called when progress bar hides)
-export function clearGlobalState(preserveForceHide = false): void {
+export function clearGlobalState(): void {
     log.debug("clearGlobalState() called");
-    batchActive = false;
     activeUploads.clear();
-    completedUploadIds.clear();
     currentUploadId = null;
     isComplete = false;
     isDispatched = false;
     completionLogReported = false;
-    if (!preserveForceHide) {
-        forceHide = false; // Don't force hide by default
-    }
+    forceHide = false; // Don't force hide by default
     totalFiles = 0;
     completedFiles = 0;
 
-    stopProgressPolling();
     // Also clear native progress to ensure clean state
-    Native?.clearProgress?.();
-    notifyActivityListeners();
+    Native.clearProgress();
 }
 
 // Clear state and force hide (for errors only)
 export function clearAndForceHide(): void {
     forceHide = true; // Force immediate hide
-    clearGlobalState(true);
+    clearGlobalState();
 
-    if (forceHideResetTimer !== null) {
-        clearTimeout(forceHideResetTimer);
-    }
     // Reset forceHide after a short delay to allow component to react
-    forceHideResetTimer = setTimeout(() => {
+    setTimeout(() => {
         forceHide = false;
-        forceHideResetTimer = null;
-        notifyActivityListeners();
     }, 500);
 }
 
@@ -348,29 +281,17 @@ export function startUploadBatch(fileCount: number): void {
     const previousState = { totalFiles, completedFiles, activeUploads: activeUploads.size, isComplete };
     const wasComplete = isComplete;
 
-    if (forceHideResetTimer !== null) {
-        clearTimeout(forceHideResetTimer);
-        forceHideResetTimer = null;
-    }
-
     // Clear any lingering completion state from previous uploads
     if (isComplete) {
         clearGlobalState();
     }
 
-    batchActive = fileCount > 0;
     totalFiles = fileCount;
     completedFiles = 0;
-    completedUploadIds.clear();
     isComplete = false;
     isDispatched = false;
     completionLogReported = false;
     forceHide = false; // Reset force hide when starting new upload
-
-    if (batchActive) {
-        startProgressPolling();
-    }
-    notifyActivityListeners();
 
     log.debug("startUploadBatch", { fileCount, previousState, clearedPrevious: wasComplete });
 }
@@ -379,7 +300,6 @@ export function startUploadBatch(fileCount: number): void {
 export function switchToUpload(uploadId: string): void {
     if (activeUploads.has(uploadId)) {
         currentUploadId = uploadId;
-        notifyActivityListeners();
     }
 }
 
@@ -388,32 +308,24 @@ export async function cancelUploadTracking(uploadId: string): Promise<boolean> {
     log.debug(`Cancelling upload: ${uploadId}`);
 
     try {
-        if (!Native?.cancelUpload) return false;
         // Call native cancel function
         const result = await Native.cancelUpload(uploadId);
 
         if (result.success) {
-            // Count cancellation as settled so a multi-file batch cannot wait forever.
-            if (!completedUploadIds.has(uploadId)) {
-                completedUploadIds.add(uploadId);
-                completedFiles++;
-                if (totalFiles > 0) completedFiles = Math.min(completedFiles, totalFiles);
-            }
+            // Remove from active uploads
             activeUploads.delete(uploadId);
 
             // If this was the current upload, switch to next one or clear
             if (currentUploadId === uploadId) {
                 const nextUpload = activeUploads.keys().next().value;
                 currentUploadId = nextUpload || null;
+
+                // If no more uploads, clear everything immediately
+                if (!currentUploadId) {
+                    clearGlobalState();
+                }
             }
 
-            if (activeUploads.size === 0 && (totalFiles === 0 || completedFiles >= totalFiles)) {
-                clearGlobalState();
-                log.info(`Upload ${uploadId} cancelled successfully`);
-                return true;
-            }
-
-            notifyActivityListeners();
             log.info(`Upload ${uploadId} cancelled successfully`);
             return true;
         } else {

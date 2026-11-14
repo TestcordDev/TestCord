@@ -74,9 +74,9 @@ function isUrlInMessage(message: Message, url: string): boolean {
             return true;
         }
     }
-    for (const embed of message.embeds ?? []) {
+    for (const embed of message.embeds) {
         // check if the embed content contains the url but not the embed.url property itself
-        if (embed.url !== url && (embed.rawDescription?.includes(url) || embed.fields?.some((field: any) => field?.value?.includes(url)))) {
+        if (embed.url !== url && (embed.rawDescription?.includes(url) || embed.fields.some((field: any) => field.value.includes(url)))) {
             return true;
         }
     }
@@ -91,8 +91,7 @@ function normaliseUrl(url: string): string {
     const youtubeRegex = /(https?:\/\/)?(?:m\.|www\.)?(youtu\.be|youtube\.com)\/(embed\/|v\/|watch\?v=|watch\?.+&v=|shorts\/)?((\w|-){11})(?:\S+)?/;
 
     if (youtubeRegex.test(url)) {
-        const urlWithProtocol = /^https?:\/\//i.test(url) ? url : `https://${url}`;
-        const urlObj = new URL(urlWithProtocol);
+        const urlObj = new URL(url);
         const params = new URLSearchParams(urlObj.search);
         let start = 0;
 
@@ -136,7 +135,7 @@ const convertEmbed = findByCodeLazy(".uniqueId(\"embed_\")");
 async function unfurlEmbed(url: string, message: Message) {
     const channel = ChannelStore.getChannel(message.channel_id);
 
-    if (!channel?.id || !parseUrl(url)) {
+    if (!parseUrl(url)) {
         return;
     }
 
@@ -202,7 +201,7 @@ export default definePlugin({
         {
             find: "className:\"attachmentLink\",",
             replacement: {
-                match: /(?:(\i)\.noStyleAndInteraction.{0,250}?)attachmentName:\i\.attachmentName/,
+                match: /(?:(\i).noStyleAndInteraction.*?)attachmentName:\i.attachmentName/,
                 replace: "$&,channelId:$1.channelId,messageId:$1.messageId",
             }
         }

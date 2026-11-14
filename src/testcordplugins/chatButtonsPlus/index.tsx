@@ -4,10 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { ChatBarButton } from "@api/ChatButtons";
 import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { DataStore } from "@api/index";
-import { definePluginSettings, Settings } from "@api/Settings";
+import { definePluginSettings, migratePluginSettings, Settings } from "@api/Settings";
 import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
@@ -16,8 +18,6 @@ import { getCurrentChannel, sendMessage } from "@utils/discord";
 import { useForceUpdater } from "@utils/react";
 import definePlugin, { OptionType } from "@utils/types";
 import { Button, React, TextInput } from "@webpack/common";
-
-import managedStyle from "./styles.css?managed";
 
 type ButtonEntry = {
     id: string;
@@ -50,68 +50,10 @@ function PlusIcon() {
     );
 }
 
-const ALLOWED_SVG_TAGS = new Set([
-    "svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon",
-    "defs", "lineargradient", "radialgradient", "stop", "clippath", "mask", "title", "desc"
-]);
-
-const BLOCKED_SVG_TAGS = new Set([
-    "script", "foreignobject", "iframe", "object", "embed",
-    "animate", "set", "animatetransform", "animatemotion",
-    "use", "image", "feimage", "style", "a"
-]);
-
-function sanitizeSvg(rawSvg: string): string {
-    const trimmed = typeof rawSvg === "string" ? rawSvg.trim() : "";
-    if (!trimmed) return "";
-
-    try {
-        const parser = new DOMParser();
-        const doc = parser.parseFromString(
-            `<svg xmlns="http://www.w3.org/2000/svg">${trimmed}</svg>`,
-            "image/svg+xml"
-        );
-        if (doc.querySelector("parsererror")) return "";
-
-        const root = doc.documentElement;
-        const cleanElement = (parent: Element) => {
-            for (const child of Array.from(parent.children)) {
-                const tag = child.tagName.toLowerCase();
-                if (BLOCKED_SVG_TAGS.has(tag) || !ALLOWED_SVG_TAGS.has(tag)) {
-                    child.remove();
-                    continue;
-                }
-                for (const attr of Array.from(child.attributes)) {
-                    const name = attr.name.toLowerCase();
-                    const val = attr.value.trim();
-                    if (
-                        name.startsWith("on") ||
-                        (name === "style" && /url\s*\(|expression\s*\(|javascript:/i.test(val)) ||
-                        ((name === "href" || name === "xlink:href") && (!val.startsWith("#") || /javascript:|data:/i.test(val))) ||
-                        /javascript:|data:\s*text\/html|data:\s*image\/svg/i.test(val)
-                    ) {
-                        child.removeAttribute(attr.name);
-                    }
-                }
-                cleanElement(child);
-            }
-        };
-
-        cleanElement(root);
-        if (root.children.length === 1 && root.firstElementChild?.tagName.toLowerCase() === "svg") {
-            return root.firstElementChild.innerHTML;
-        }
-        return root.innerHTML;
-    } catch {
-        return "";
-    }
-}
-
 function CustomButtonIcon({ svg }: { svg: string; }) {
-    const safeSvg = React.useMemo(() => sanitizeSvg(svg), [svg]);
     return (
         <svg xmlns="http://www.w3.org/2000/svg" width="20px" height="20px" viewBox="0 0 24 24">
-            <g dangerouslySetInnerHTML={{ __html: safeSvg }} />
+            <g dangerouslySetInnerHTML={{ __html: svg }} />
         </svg>
     );
 }
@@ -195,13 +137,8 @@ function ButtonEntries() {
     React.useEffect(() => {
         const loadEntries = async () => {
             try {
-                const rawEntries = await DataStore.get(BUTTON_ENTRIES_KEY) ?? [];
-                buttonEntries = Array.isArray(rawEntries)
-                    ? rawEntries.map((entry: ButtonEntry) => ({
-                        ...entry,
-                        svg: sanitizeSvg(entry?.svg ?? "")
-                    }))
-                    : [];
+                const storedEntries = await DataStore.get(BUTTON_ENTRIES_KEY) ?? [];
+                buttonEntries = storedEntries;
                 update();
             } catch (error) {
                 console.error("ChatButtonsPlus: Failed to load entries:", error);
@@ -240,9 +177,8 @@ function ButtonEntries() {
         try {
             const index = buttonEntries.findIndex(entry => entry.id === id);
             if (index !== -1) {
-                const sanitized = sanitizeSvg(value);
-                if (value.trim() === "" || sanitized !== "") {
-                    buttonEntries[index].svg = sanitized;
+                if (value.trim() === "" || isValidSvg(value.trim())) {
+                    buttonEntries[index].svg = value.trim();
                     await DataStore.set(BUTTON_ENTRIES_KEY, buttonEntries);
                     update();
                 }
@@ -263,6 +199,34 @@ function ButtonEntries() {
         } catch (error) {
             console.error("ChatButtonsPlus: Failed to update enabled state:", error);
         }
+    }
+
+    function isValidSvg(svg: string): boolean {
+        if (!svg) return true;
+
+        const dangerousPatterns = [
+            /<script/i,
+            /javascript:/i,
+            /on\w+=/i,
+            /<iframe/i,
+            /<object/i,
+            /<embed/i,
+            /<link/i,
+            /<meta/i
+        ];
+
+        if (dangerousPatterns.some(pattern => pattern.test(svg))) {
+            return false;
+        }
+
+        return svg.includes("<") && (
+            svg.includes("path") ||
+            svg.includes("svg") ||
+            svg.includes("circle") ||
+            svg.includes("rect") ||
+            svg.includes("polygon") ||
+            svg.includes("g")
+        );
     }
 
     const elements = buttonEntries.map((entry, i) => {
@@ -361,6 +325,7 @@ const settings = definePluginSettings({
     }
 });
 
+migratePluginSettings("ChatButtonsPlus", "Meow", "Woof");
 export default definePlugin({
     id: "ChatButtonsPlus",
     name: "ChatButtonsPlus",
@@ -368,7 +333,6 @@ export default definePlugin({
     tags: ["Chat", "Customisation", "Utility"],
     authors: [TestcordDevs.x2b],
     dependencies: ["HeaderBarAPI"],
-    managedStyle,
     settings,
 
     chatBarButton: {
@@ -394,13 +358,7 @@ export default definePlugin({
     },
 
     async start() {
-        const rawEntries = await DataStore.get(BUTTON_ENTRIES_KEY) ?? [];
-        const storedEntries: ButtonEntry[] = Array.isArray(rawEntries)
-            ? rawEntries.map((entry: ButtonEntry) => ({
-                ...entry,
-                svg: sanitizeSvg(entry?.svg ?? "")
-            }))
-            : [];
+        const storedEntries = await DataStore.get(BUTTON_ENTRIES_KEY) ?? [];
 
         if (Settings.plugins?.Woof?.enabled) {
             storedEntries.push({

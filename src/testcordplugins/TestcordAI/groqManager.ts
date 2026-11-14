@@ -14,7 +14,6 @@
  */
 
 import { DataStore } from "@api/index";
-import { Settings } from "@api/Settings";
 import { sleep } from "@utils/misc";
 
 import type { NativeGroqResponse } from "./native";
@@ -76,10 +75,8 @@ export function registerSettingsFallback(fn: () => string) {
 export async function getGroqKey(): Promise<string> {
     const key = await DataStore.get(DS_GROQ_KEY) as string | null;
     if (key?.trim()) return key.trim();
-    const settingsKey = (Settings.plugins.TestcordAI as { groqApiKey?: string; } | undefined)?.groqApiKey?.trim();
-    if (settingsKey) return settingsKey;
     if (_settingsFallback) {
-        const fallback = _settingsFallback()?.trim();
+        const fallback = _settingsFallback();
         if (fallback) return fallback;
     }
     return "";

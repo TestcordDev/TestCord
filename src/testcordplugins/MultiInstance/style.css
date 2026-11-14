@@ -4,14 +4,16 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-.vc-multi-instance-modal {
+.vc-multi-instance-modal,
+:is([class*="container_"], [class*="root_"]):has(.vc-multi-instance-modal-content) {
     width: 460px !important;
     max-width: min(460px, calc(100vw - 32px)) !important;
     min-height: 460px !important;
     box-sizing: border-box !important;
 }
 
-.vc-multi-instance-dialog {
+.vc-multi-instance-dialog,
+:is([class*="container_"], [class*="root_"]):has(.vc-multi-instance-dialog-content) {
     width: 420px !important;
     max-width: min(420px, calc(100vw - 32px)) !important;
     box-sizing: border-box !important;

@@ -7,7 +7,6 @@
 import { release } from "node:os";
 
 import { RendererSettings } from "@main/settings";
-import { addBeforeSendHeadersListener, patchWebRequestMultiplexer } from "@main/utils/webRequestMultiplexer";
 import { app, BrowserWindow, session } from "electron";
 
 // ─────────────────────────────────────────────────────────────────── helpers
@@ -42,27 +41,9 @@ const DEFAULT_BLOCKLIST = [
     "https://www.youtube.com/youtubei/v*/log_event?*",
 ];
 const DEFAULT_BLOCKED_STRINGS = ["sentry", "google", "tracking", "stats", "\\.spotify", "pagead", "analytics", "doubleclick"];
-const DEFAULT_ALLOWED_STRINGS = ["source=badge_spoofer", "x-badge-spoofer", "videoplayback", "discord-attachments", "googleapis", "search", "api.spotify", "discord.com/assets/sentry.", "sentry-ipc"];
+const DEFAULT_ALLOWED_STRINGS = ["videoplayback", "discord-attachments", "googleapis", "search", "api.spotify", "discord.com/assets/sentry.", "sentry-ipc"];
 
 const log = (...args: unknown[]) => console.log("[GoofcordSecurity]", ...args);
-
-function compileRegexList(items: string[], label: string): RegExp | null {
-    if (!items.length) return null;
-    try {
-        return new RegExp(items.join("|"), "i");
-    } catch {
-        const valid: string[] = [];
-        for (const item of items) {
-            try {
-                new RegExp(item, "i");
-                valid.push(`(?:${item})`);
-            } catch (err) {
-                console.warn(`[GoofcordSecurity] Ignoring invalid ${label} pattern "${item}":`, err);
-            }
-        }
-        return valid.length ? new RegExp(valid.join("|"), "i") : null;
-    }
-}
 
 function getStore(): PluginStore {
     return (RendererSettings.store.plugins as Record<string, PluginStore> | undefined)?.GoofcordSecurity ?? {};
@@ -101,16 +82,26 @@ function initFirewall() {
     const blockedStrings = useCustom ? splitList(store.blockedStrings, DEFAULT_BLOCKED_STRINGS) : DEFAULT_BLOCKED_STRINGS;
     const allowedStrings = useCustom ? splitList(store.allowedStrings, DEFAULT_ALLOWED_STRINGS) : DEFAULT_ALLOWED_STRINGS;
 
-    const allowRegex = compileRegexList(allowedStrings, "allowedStrings");
-    const blockRegex = compileRegexList(blockedStrings, "blockedStrings");
-    const blocklistMatchers = blocklist
-        .filter(Boolean)
-        .map(pattern => {
-            const escaped = pattern.split("*").map(part => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*");
-            return new RegExp(`^${escaped}$`, "i");
-        });
+    const allowRegex = allowedStrings.length ? new RegExp(allowedStrings.join("|"), "i") : null;
 
-    addBeforeSendHeadersListener((details, callback) => {
+    if (blocklist.length && blocklist[0] !== "") {
+        session.defaultSession.webRequest.onBeforeRequest({ urls: blocklist }, (details, callback) => {
+            // Whitelist wins over the blocklist so Badge Spoofer science events
+            // aren't cancelled mid-flight. Only this plugin's traffic matches,
+            // real telemetry still gets blocked.
+            if (allowRegex && allowRegex.test(details.url)) {
+                log("firewall allow:", details.url);
+                return callback({ cancel: false });
+            }
+            callback({ cancel: true });
+        });
+    }
+
+    const blockRegex = blockedStrings.length ? new RegExp(blockedStrings.join("|"), "i") : null;
+    // ⚠️ Electron only allows ONE listener per webRequest event.
+    // We combine the firewall's substring filter with anti-tracking header
+    // mutation in the same onBeforeSendHeaders call below.
+    session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["<all_urls>"] }, (details, callback) => {
         const headers: Record<string, string> = { ...details.requestHeaders };
 
         // Anti-tracking headers
@@ -122,20 +113,14 @@ function initFirewall() {
             headers.DNT = "1";
         }
 
-        const isAllowed = !!(allowRegex && allowRegex.test(details.url));
-
-        // URL blocklist (runs via multiplexed onBeforeSendHeaders so TestCord core's trafficGuard onBeforeRequest stays intact)
-        if (!isAllowed && blocklistMatchers.some(re => re.test(details.url))) {
-            return callback({ cancel: true, requestHeaders: headers });
-        }
-
         // Firewall (XHR-only substring filter)
-        if (blockRegex && details.resourceType === "xhr" && !isAllowed && blockRegex.test(details.url)) {
-            return callback({ cancel: true, requestHeaders: headers });
+        if (blockRegex && details.resourceType === "xhr") {
+            if (blockRegex.test(details.url) && !(allowRegex && allowRegex.test(details.url))) {
+                return callback({ cancel: true, requestHeaders: headers });
+            }
         }
-
         callback({ cancel: false, requestHeaders: headers });
-    }, { urls: ["<all_urls>"] });
+    });
 
     firewallInstalled = true;
     log("Firewall initialized (custom rules:", useCustom, ")");
@@ -145,25 +130,22 @@ function initFirewall() {
 
 let cspInstalled = false;
 function initCspUnstricter() {
-    if (cspInstalled || !getStore().unstrictCsp) return;
+    if (cspInstalled) return;
+    if (!getStore().unstrictCsp) return;
 
-    // The patched method composes listeners instead of replacing TestCord core's CSP handler.
-    patchWebRequestMultiplexer();
     session.defaultSession.webRequest.onHeadersReceived(({ responseHeaders, resourceType }, done) => {
-        if (!responseHeaders) return done({ responseHeaders });
+        if (!responseHeaders) return done({});
         if (resourceType === "mainFrame" || resourceType === "subFrame") {
-            const cspHeader = Object.keys(responseHeaders).find(h => h.toLowerCase() === "content-security-policy");
-            if (cspHeader) responseHeaders[cspHeader] = [""];
-            const reportOnly = Object.keys(responseHeaders).find(h => h.toLowerCase() === "content-security-policy-report-only");
-            if (reportOnly) delete responseHeaders[reportOnly];
+            responseHeaders["content-security-policy"] = [""];
         } else if (resourceType === "stylesheet") {
-            const ctHeader = Object.keys(responseHeaders).find(h => h.toLowerCase() === "content-type") ?? "content-type";
-            responseHeaders[ctHeader] = ["text/css"];
+            // Some CDNs serve CSS with the wrong MIME (e.g. raw.githubusercontent.com) — fix it.
+            responseHeaders["content-type"] = ["text/css"];
         }
         done({ responseHeaders });
     });
 
     cspInstalled = true;
+    log("CSP unstricter installed");
 }
 
 // ─────────────────────────────────────────────────── chrome spoofer
@@ -288,7 +270,7 @@ const REQUEST_INTERCEPTOR_SCRIPT = `
         /\\/bad-domains/,
         /analytics/,
         /tracking/,
-        /(?:^|[/?&._-])stats(?:[/?&._=-]|$)/,
+        /stats/,
         /pagead/,
         /doubleclick/,
         /youtubei\\/v\\d\\/log_event/,
@@ -305,27 +287,15 @@ const REQUEST_INTERCEPTOR_SCRIPT = `
     // Intercept XMLHttpRequest
     const _xhrOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function(method, url, ...rest) {
-        if (shouldBlock(String(url ?? ""))) {
+        if (shouldBlock(url)) {
             this._gcBlocked = true;
             return;
         }
-        this._gcBlocked = false;
         return _xhrOpen.call(this, method, url, ...rest);
     };
     const _xhrSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.send = function(...args) {
-        if (this._gcBlocked) {
-            queueMicrotask(() => {
-                try {
-                    Object.defineProperty(this, "readyState", { value: 4, configurable: true });
-                    Object.defineProperty(this, "status", { value: 0, configurable: true });
-                } catch {}
-                try { this.dispatchEvent(new Event("readystatechange")); } catch {}
-                try { this.dispatchEvent(new ProgressEvent("error")); } catch {}
-                try { this.dispatchEvent(new ProgressEvent("loadend")); } catch {}
-            });
-            return;
-        }
+        if (this._gcBlocked) return;
         return _xhrSend.call(this, ...args);
     };
     const _xhrSetHeader = XMLHttpRequest.prototype.setRequestHeader;
@@ -375,9 +345,7 @@ function injectInvidiousReplacer(win: BrowserWindow) {
 // ────────────────────────────────────────────────────────── request interceptor injection
 
 function injectRequestInterceptor(win: BrowserWindow) {
-    if (!getStore().firewall) return;
     void win.webContents.once("dom-ready", () => {
-        if (!getStore().firewall) return;
         void win.webContents.executeJavaScript(REQUEST_INTERCEPTOR_SCRIPT).catch(() => { /* noop */ });
     });
 }

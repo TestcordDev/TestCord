@@ -6,32 +6,11 @@
 
 import { ApplicationCommandInputType, findOption, RequiredMessageOption } from "@api/Commands";
 import { definePluginSettings } from "@api/Settings";
-import { TestcordDevs } from "@utils/constants";
+import { TestcordDevs } from "@utils/constants"; // Ensure this exists in your constants, otherwise replace with VencordDevs FIX: Imported from correct location
 import { sendMessage } from "@utils/discord";
-import { sleep } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { CommandArgument, CommandContext } from "@vencord/discord-types";
 import { ChannelStore, RelationshipStore } from "@webpack/common";
-
-let isPluginRunning = false;
-
-const settings = definePluginSettings({
-    sendToAllDMs: {
-        type: OptionType.BOOLEAN,
-        description: "If true, send to all DMs. If false, send only to friends.",
-        default: false
-    },
-    useWhitelist: {
-        type: OptionType.BOOLEAN,
-        description: "If true, use whitelist mode (only send to listed IDs). If false, use blacklist mode (exclude listed IDs).",
-        default: false
-    },
-    userIds: {
-        type: OptionType.STRING,
-        description: "Comma-separated list of user IDs for blacklist/whitelist",
-        default: ""
-    }
-});
 
 export default definePlugin({
     id: "SendToAllDMs",
@@ -39,57 +18,57 @@ export default definePlugin({
     description: "Adds a command to send a message to all friends' DMs with blacklist/whitelist settings. WE CANNOT GUARANTEE THIS PLUGIN WON'T GET YOU BANNED.",
     tags: ["Chat", "Utility"],
     authors: [TestcordDevs.x2b],
-    dependencies: ["CommandsAPI"],
-    settings,
-    start() {
-        isPluginRunning = true;
-    },
-    stop() {
-        isPluginRunning = false;
-    },
+    settings: definePluginSettings({
+        sendToAllDMs: {
+            type: OptionType.BOOLEAN,
+            description: "If true, send to all DMs. If false, send only to friends.",
+            default: false
+        },
+        useWhitelist: {
+            type: OptionType.BOOLEAN,
+            description: "If true, use whitelist mode (only send to listed IDs). If false, use blacklist mode (exclude listed IDs).",
+            default: false
+        },
+        userIds: {
+            type: OptionType.STRING,
+            description: "Comma-separated list of user IDs for blacklist/whitelist",
+            default: ""
+        }
+    }),
     commands: [
         {
             name: "sendtoalldms",
             description: "Send a message to all friends' DMs",
             inputType: ApplicationCommandInputType.BUILT_IN,
             options: [RequiredMessageOption],
-            execute: async (opts: CommandArgument[], _ctx: CommandContext) => {
-                if (!isPluginRunning) return;
+            execute: async (opts: CommandArgument[], ctx: CommandContext) => {
                 const message = findOption(opts, "message", "");
                 if (!message) return;
 
-                const { sendToAllDMs, useWhitelist, userIds } = settings.store;
-                const idSet = new Set(userIds.split(",").map(id => id.trim()).filter(Boolean));
-                const shouldInclude = (userId: string) => (useWhitelist ? idSet.has(userId) : !idSet.has(userId));
+                let friends = RelationshipStore.getFriendIDs();
 
-                const targets: Array<{ userId: string; channelId: string }> = [];
-                const seenChannels = new Set<string>();
+                // Access settings safely.
+                // Note: If this crashes, 'settings' might not be initialized correctly,
+                // but usually this works if the plugin loads.
+                const { useWhitelist, userIds } = (Vencord.Plugins.plugins.SendToAllDMs as any).settings.store;
+                const idList = userIds.split(",").map(id => id.trim()).filter(id => id);
 
-                if (sendToAllDMs) {
-                    const privateChannels = Object.values(ChannelStore.getMutablePrivateChannels());
-                    for (const ch of privateChannels) {
-                        if (ch?.type !== 1 || !ch.id || seenChannels.has(ch.id)) continue;
-                        const recipientId = ch.recipients?.[0];
-                        if (!recipientId || !shouldInclude(recipientId)) continue;
-                        seenChannels.add(ch.id);
-                        targets.push({ userId: recipientId, channelId: ch.id });
-                    }
+                if (useWhitelist) {
+                    friends = friends.filter(id => idList.includes(id));
                 } else {
-                    for (const userId of RelationshipStore.getFriendIDs()) {
-                        if (!shouldInclude(userId)) continue;
-                        const channelId = ChannelStore.getDMFromUserId(userId);
-                        if (channelId && !seenChannels.has(channelId)) {
-                            seenChannels.add(channelId);
-                            targets.push({ userId, channelId });
-                        }
-                    }
+                    friends = friends.filter(id => !idList.includes(id));
                 }
 
-                for (const { userId, channelId } of targets) {
-                    if (!isPluginRunning) break;
+                const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+                for (const userId of friends) {
                     try {
-                        await sendMessage(channelId, { content: message });
-                        await sleep(1000);
+                        const channelId = ChannelStore.getDMFromUserId(userId);
+                        if (channelId) {
+                            await sendMessage(channelId, { content: message });
+                            // Rate limit delay to prevent account action
+                            await sleep(1000);
+                        }
                     } catch (e) {
                         console.error(`Failed to send message to ${userId}:`, e);
                     }

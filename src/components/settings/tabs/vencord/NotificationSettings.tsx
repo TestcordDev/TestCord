@@ -117,7 +117,7 @@ function NotificationSettings() {
             <Heading className={Margins.top16 + " " + Margins.bottom8}>Notification Log Limit</Heading>
             <Paragraph className={Margins.bottom16}>
                 The amount of notifications to save in the log until old ones are removed.
-                Set to <code>0</code> to disable Notification log.
+                Set to <code>0</code> to disable Notification log and <code>∞</code> to never automatically remove old Notifications
             </Paragraph>
             <Slider
                 markers={[0, 25, 50, 75, 100, 200]}
@@ -126,6 +126,8 @@ function NotificationSettings() {
                 stickToMarkers={true}
                 initialValue={settings.logLimit}
                 onValueChange={v => settings.logLimit = v}
+                onValueRender={v => v === 200 ? "∞" : v}
+                onMarkerRender={v => v === 200 ? "∞" : v}
             />
         </>
     );

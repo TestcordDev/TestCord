@@ -15,7 +15,7 @@ import { actionLabels, allActions, defaultKeybinds, getKeybindSettingKey, HyprTi
 import { defaultRulesTemplate } from "./utils/rulesTemplate";
 
 const Native = IS_DISCORD_DESKTOP
-    ? VencordNative.pluginHelpers.HyprTiles as PluginNative<typeof import("../hyprTiles/native")>
+    ? VencordNative.pluginHelpers.HyprTiles as PluginNative<typeof import("./native")>
     : null;
 
 function RulesFileControl({ setValue }: { setValue(value: boolean): void; }) {

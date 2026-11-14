@@ -89,9 +89,9 @@ img[class*="emoji"][src*="gif"] {
 
     if (s.noActivities) {
         css += `
-[class*="membersWrap"] [class*="activity"],
-[class*="membersWrap"] [class*="activityText"],
-[class*="membersWrap"] [class*="Game"] {
+[class*="activity"],
+[class*="activityText"],
+[class*="Game"] {
     display: none !important;
 }
 `;
@@ -149,74 +149,103 @@ function removeCss() {
 let disposeRAF: (() => void) | null = null;
 let disposeCancelRAF: (() => void) | null = null;
 let bgFpsActive = false;
-const rafCallbacks = new Map<number, FrameRequestCallback>();
-let bgRafTimer: ReturnType<typeof setTimeout> | null = null;
-let rafSeq = 0x4000_0000;
-let lastBgFrameTime = 0;
+const rafMap = new Map<number, ReturnType<typeof setTimeout>>();
+let rafSeq = 0;
+// Electron's hasFocus() lies on some window managers (e.g. Hyprland), which made the
+// throttle engage during real use and drop the whole client to ~10 FPS. Real input
+// events are ground truth, so any of them counts as active for a grace period.
+let lastRealInput = 0;
+
+function markRealInput() {
+    lastRealInput = performance.now();
+}
+
+function isClientInUse() {
+    return !document.hidden && (
+        document.hasFocus()
+        || document.documentElement.matches(":hover")
+        || performance.now() - lastRealInput < 5000
+    );
+}
 
 function bgFrameIntervalMs(): number {
     return settings.store.lowEndMode ? 200 : 100;
 }
 
-function flushBgRaf() {
-    bgRafTimer = null;
-    if (rafCallbacks.size === 0) return;
-    const ids = Array.from(rafCallbacks.keys());
-    const ts = performance.now();
-    lastBgFrameTime = ts;
-    for (const id of ids) {
-        const cb = rafCallbacks.get(id);
-        if (!cb) continue;
-        rafCallbacks.delete(id);
-        try {
-            cb(ts);
-        } catch (err) {
-            log.warn("background rAF callback failed", err);
-        }
-    }
-    if (rafCallbacks.size > 0 && bgRafTimer === null && bgFpsActive && document.hidden) {
-        scheduleBgRaf();
-    }
-}
-
-function scheduleBgRaf() {
-    if (bgRafTimer !== null) return;
-    const delay = Math.max(0, bgFrameIntervalMs() - (performance.now() - lastBgFrameTime));
-    bgRafTimer = setTimeout(flushBgRaf, delay);
-}
-
 function onVisibilityChange() {
     if (document.hidden) {
         installRafThrottle();
-    } else {
-        uninstallRafThrottle(true);
+    } else if (document.hasFocus()) {
+        uninstallRafThrottle();
     }
+}
+
+function onWindowBlur() {
+    installRafThrottle();
+}
+
+function onWindowFocus() {
+    if (!document.hidden) uninstallRafThrottle();
+}
+
+function onPointerEnter() {
+    if (!document.hidden) uninstallRafThrottle();
+}
+
+function onPointerLeave() {
+    if (!document.hasFocus()) installRafThrottle();
 }
 
 function applyBgFpsPatch(enable: boolean) {
     if (enable && !bgFpsActive) {
         bgFpsActive = true;
         document.addEventListener("visibilitychange", onVisibilityChange);
-        if (document.hidden) installRafThrottle();
+        document.addEventListener("pointermove", markRealInput, { passive: true, capture: true });
+        document.addEventListener("pointerdown", markRealInput, { passive: true, capture: true });
+        document.addEventListener("wheel", markRealInput, { passive: true, capture: true });
+        document.addEventListener("keydown", markRealInput, { capture: true });
+        window.addEventListener("blur", onWindowBlur);
+        window.addEventListener("focus", onWindowFocus);
+        window.addEventListener("pointerenter", onPointerEnter, { passive: true });
+        window.addEventListener("pointerleave", onPointerLeave, { passive: true });
+        if (document.hidden || !document.hasFocus()) installRafThrottle();
     } else if (!enable && bgFpsActive) {
         bgFpsActive = false;
         document.removeEventListener("visibilitychange", onVisibilityChange);
-        uninstallRafThrottle(false);
+        document.removeEventListener("pointermove", markRealInput, { capture: true } as any);
+        document.removeEventListener("pointerdown", markRealInput, { capture: true } as any);
+        document.removeEventListener("wheel", markRealInput, { capture: true } as any);
+        document.removeEventListener("keydown", markRealInput, { capture: true });
+        window.removeEventListener("blur", onWindowBlur);
+        window.removeEventListener("focus", onWindowFocus);
+        window.removeEventListener("pointerenter", onPointerEnter);
+        window.removeEventListener("pointerleave", onPointerLeave);
+        uninstallRafThrottle();
     }
 }
 
 function installRafThrottle() {
     if (disposeRAF || !bgFpsActive) return;
+    let lastT = 0;
 
     disposeRAF = RuntimeInterposition.register({
         owner: "FastDiscord",
         hook: "requestAnimationFrame",
         priority: RuntimeInterpositionPriority.BEHAVIOR,
         wrap: next => cb => {
-            if (!document.hidden || RuntimeInteractions.isActive()) return next(cb);
+            // Fast path: a focused visible window pays two property reads instead of
+            // the full activity probe (hasFocus()/matches(":hover") force style work).
+            if (!document.hidden) return next(cb);
+            if (RuntimeInteractions.isActive() || isClientInUse()) return next(cb);
             const id = ++rafSeq;
-            rafCallbacks.set(id, cb);
-            scheduleBgRaf();
+            const now = performance.now();
+            const delay = Math.max(0, bgFrameIntervalMs() - (now - lastT));
+            const timer = setTimeout(() => {
+                rafMap.delete(id);
+                lastT = performance.now();
+                cb(performance.now());
+            }, delay);
+            rafMap.set(id, timer);
             return id;
         }
     });
@@ -225,29 +254,21 @@ function installRafThrottle() {
         hook: "cancelAnimationFrame",
         priority: RuntimeInterpositionPriority.BEHAVIOR,
         wrap: next => id => {
-            if (!rafCallbacks.delete(id)) return next(id);
-            if (rafCallbacks.size === 0 && bgRafTimer !== null) {
-                clearTimeout(bgRafTimer);
-                bgRafTimer = null;
-            }
+            const timer = rafMap.get(id);
+            if (timer === undefined) return next(id);
+            clearTimeout(timer);
+            rafMap.delete(id);
         }
     });
 }
 
-function uninstallRafThrottle(flushPending = false) {
+function uninstallRafThrottle() {
     disposeRAF?.();
     disposeCancelRAF?.();
     disposeRAF = null;
     disposeCancelRAF = null;
-    if (bgRafTimer !== null) {
-        clearTimeout(bgRafTimer);
-        bgRafTimer = null;
-    }
-    if (flushPending) {
-        flushBgRaf();
-    } else {
-        rafCallbacks.clear();
-    }
+    for (const tId of rafMap.values()) clearTimeout(tId);
+    rafMap.clear();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -284,10 +305,7 @@ function patchedDispatch(event: any): Promise<void> {
     }
 
     const existing = pendingPresenceDispatch.get(event.type);
-    if (existing) {
-        existing.event = event;
-        return Promise.resolve();
-    }
+    if (existing) clearTimeout(existing.timer);
 
     const timer = setTimeout(() => flushPresenceDispatch(event.type), presenceDebounceMs());
     pendingPresenceDispatch.set(event.type, { event, timer });
@@ -462,7 +480,7 @@ export default definePlugin({
 
     start() {
         started = true;
-        if (settings.store.limitMsgCache) settings.store.limitMsgCache = false;
+        settings.store.limitMsgCache = false;
 
         if (settings.store.disableSpringAnimations && !isPluginEnabled("DisableAnimations")) {
             loadSprings();

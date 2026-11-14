@@ -9,40 +9,14 @@ import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { RestAPI, showToast, Toasts, UserStore } from "@webpack/common";
 
-const REACTION_COOLDOWN_MS = 3000;
-
-let cachedChannelRaw = "";
-let cachedChannelSet = new Set<string>();
-let cachedUserRaw = "";
-let cachedUserSet = new Set<string>();
-let lastReactionAt = 0;
-
-function getChannelIdSet(raw = settings.store.channelIDs ?? ""): Set<string> {
-    if (raw !== cachedChannelRaw) {
-        cachedChannelRaw = raw;
-        cachedChannelSet = new Set(raw.split(",").map(id => id.trim()).filter(Boolean));
-    }
-    return cachedChannelSet;
-}
-
-function getUserIdSet(raw = settings.store.userIDs ?? ""): Set<string> {
-    if (raw !== cachedUserRaw) {
-        cachedUserRaw = raw;
-        cachedUserSet = new Set(raw.split(",").map(id => id.trim()).filter(Boolean));
-    }
-    return cachedUserSet;
-}
-
 const settings = definePluginSettings({
     channelIDs: {
-        description: "Only watch these channels (comma separated, required)",
-        type: OptionType.STRING,
-        default: ""
+        description: "Only watch these channels (comma separated, empty for all)",
+        type: OptionType.STRING
     },
     userIDs: {
         description: "Never react to these users (comma separated)",
-        type: OptionType.STRING,
-        default: ""
+        type: OptionType.STRING
     },
     emoji: {
         description: "Reaction to use. Custom emoji work too, in the name:id form.",
@@ -130,39 +104,24 @@ export default definePlugin({
     authors: [TestcordDevs.x2b],
     settings,
 
-    stop() {
-        cachedChannelRaw = "";
-        cachedChannelSet.clear();
-        cachedUserRaw = "";
-        cachedUserSet.clear();
-        lastReactionAt = 0;
-    },
-
     flux: {
         MESSAGE_CREATE({ message }) {
-            if (message?.author?.bot || message?.webhook_id || !message?.content || !message?.author?.id) return;
+            if (message?.bot || !message?.content || !message?.author) return;
             if (message.author.id === UserStore.getCurrentUser()?.id) return;
 
             const { emoji, threshold, maxChars, channelIDs, userIDs } = settings.store;
             if (!emoji) return;
             if (message.content.length > maxChars) return;
 
-            const watchedChannels = getChannelIdSet(channelIDs);
-            if (watchedChannels.size === 0 || !watchedChannels.has(message.channel_id)) return;
-
-            const ignoredUsers = getUserIdSet(userIDs);
-            if (ignoredUsers.has(message.author.id)) return;
+            if (channelIDs && !channelIDs.split(",").some(id => id.trim() === message.channel_id)) return;
+            if (userIDs && userIDs.split(",").some(id => id.trim() === message.author.id)) return;
             if (huskiness(message.content) < threshold) return;
-
-            const now = Date.now();
-            if (now - lastReactionAt < REACTION_COOLDOWN_MS) return;
 
             const path = reactionPath(emoji)
                 .replace("{channel}", message.channel_id)
                 .replace("{message}", message.id);
             if (!path) return;
 
-            lastReactionAt = now;
             RestAPI.put({
                 url: path
             }).catch(() => showToast("Could not add the husk reaction", Toasts.Type.FAILURE));

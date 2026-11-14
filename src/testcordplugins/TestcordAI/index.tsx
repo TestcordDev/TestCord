@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { findGroupChildrenByChildId } from "@api/ContextMenu";
 import { DataStore } from "@api/index";
 import { definePluginSettings } from "@api/Settings";
@@ -11,10 +13,9 @@ import { sleep } from "@utils/misc";
 import { ModalCloseButton, ModalRoot, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { Alerts, ChannelStore, FluxDispatcher, Menu, React, RelationshipStore, RestAPI, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
+import { ChannelStore, FluxDispatcher, Menu, React, RelationshipStore, RestAPI, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
 
 import { discoverModels, GROQ_MODEL_OPTIONS, PROVIDER_OPTIONS, testcordChat } from "./aiProvider";
-import style from "./styles.css?managed";
 
 // ── Settings ───────────────────────────────────────────────────────────────────
 
@@ -39,7 +40,6 @@ const settings = definePluginSettings({
         description: "Groq API Key (console.groq.com/keys)",
         default: "",
         restartNeeded: false,
-        componentProps: { type: "password" },
         hidden: () => settings.store.provider !== "groq",
     },
     systemPrompt: {
@@ -165,9 +165,8 @@ interface DiscordAction {
 
 function findFriend(name: string): { id: string; username: string; } | null {
     try {
-        const query = name.toLowerCase().trim();
-        if (!query) return null;
         const friends: string[] = RelationshipStore.getFriendIDs();
+        const query = name.toLowerCase().trim();
         for (const id of friends) {
             const user = UserStore.getUser(id);
             if (!user) continue;
@@ -253,14 +252,11 @@ async function callUser(userId: string): Promise<void> {
     });
 }
 
-function findVoiceChannel(name: string): { id: string; name: string; } {
+function joinVoiceChannel(name: string): void {
     const query = name.toLowerCase().trim();
     // Extract only digits/words from the name (ignore the mentioned server)
     // e.g.: "222 sur shibuya" → we just search for "222"
     const queryWords = query.split(/\s+(?:sur|in|on|dans|du|de|le|la|les)\s+/)[0].trim();
-    if (!queryWords) {
-        throw new Error("Voice channel name is empty.");
-    }
 
     function matchesChannel(channelName: string): boolean {
         const cn = channelName.toLowerCase();
@@ -285,16 +281,16 @@ function findVoiceChannel(name: string): { id: string; name: string; } {
             );
             if (match) {
                 const channelId = match?.channel?.id ?? match?.id;
-                const channelName = match?.channel?.name ?? match?.name ?? queryWords;
-                return { id: channelId, name: channelName };
+                VoiceActions.selectVoiceChannel(channelId);
+                return;
             }
         }
-    } catch (e) { console.warn("[TestcordAI] findVoiceChannel guild search:", e); }
+    } catch (e) { console.warn("[TestcordAI] joinVoiceChannel guild search:", e); }
 
     // Fallback: search in ChannelStore directly
     const allChannels: any[] = Object.values((ChannelStore as any).getChannels?.() ?? {});
     const match = allChannels.find((c: any) => c?.type === 2 && matchesChannel(c.name ?? ""));
-    if (match) return { id: match.id, name: match.name ?? queryWords };
+    if (match) { VoiceActions.selectVoiceChannel(match.id); return; }
 
     // List available channels in the error for debugging
     const voiceList = allChannels
@@ -305,81 +301,23 @@ function findVoiceChannel(name: string): { id: string; name: string; } {
     throw new Error(`Voice channel "${queryWords}" not found. Available channels: ${voiceList || "none"}`);
 }
 
-function joinVoiceChannel(channelId: string): void {
-    VoiceActions.selectVoiceChannel(channelId);
-}
-
-const DISCORD_ACTION_RE = /\b(?:envoie|envoyer|env|msg|message\s+(?:to|a)|tell|dis\s+a|dm|appelle?|appeler|call|rejoins|rejoindre|rej|voc|vocal|connecte(?:-toi)?|salon|voice)\b/i;
-
-function isDiscordActionPrompt(text: string): boolean {
-    const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    return DISCORD_ACTION_RE.test(normalized);
-}
-
-function confirmDiscordAction(title: string, body: string, confirmText: string): Promise<boolean> {
-    return new Promise(resolve => {
-        let settled = false;
-        const finish = (ok: boolean) => {
-            if (settled) return;
-            settled = true;
-            resolve(ok);
-        };
-        if (!Alerts?.show) {
-            finish(false);
-            return;
-        }
-        Alerts.show({
-            title,
-            body,
-            confirmText,
-            cancelText: "Cancel",
-            onConfirm: () => finish(true),
-            onCancel: () => finish(false),
-            onCloseCallback: () => setTimeout(() => finish(false), 0),
-        });
-    });
-}
-
 // detectAction is now merged into callAI to save an API request
 
 async function executeAction(action: DiscordAction): Promise<string> {
     const friend = action.target ? findFriend(action.target) : null;
     try {
         switch (action.type) {
-            case "send_dm": {
+            case "send_dm":
                 if (!friend) return `❌ Friend « ${action.target} » not found in your friends list.`;
-                const msgContent = (action.message ?? "").trim() || "Hello!";
-                const confirmed = await confirmDiscordAction(
-                    "Confirm Direct Message",
-                    `Send DM to ${friend.username}?\n\n"${msgContent}"`,
-                    "Send DM",
-                );
-                if (!confirmed) return "🚫 Direct message cancelled.";
-                await sendDM(friend.id, msgContent);
+                await sendDM(friend.id, action.message ?? "Hello!");
                 return action.reply ?? `✅ Message sent to **${friend.username}** !`;
-            }
-            case "call": {
+            case "call":
                 if (!friend) return `❌ Friend « ${action.target} » not found in your friends list.`;
-                const confirmed = await confirmDiscordAction(
-                    "Confirm Call",
-                    `Start a voice call with ${friend.username}?`,
-                    "Start Call",
-                );
-                if (!confirmed) return "🚫 Call cancelled.";
                 await callUser(friend.id);
                 return action.reply ?? `📞 Call in progress to **${friend.username}**...`;
-            }
-            case "join_voice": {
-                const channel = findVoiceChannel(action.target ?? "");
-                const confirmed = await confirmDiscordAction(
-                    "Confirm Voice Channel Join",
-                    `Join voice channel "${channel.name}"?`,
-                    "Join Voice",
-                );
-                if (!confirmed) return "🚫 Voice channel join cancelled.";
-                joinVoiceChannel(channel.id);
-                return action.reply ?? `🔊 Voice channel **${channel.name}** joined!`;
-            }
+            case "join_voice":
+                joinVoiceChannel(action.target ?? "");
+                return action.reply ?? "🔊 Voice channel joined!";
             default: return "Unknown action.";
         }
     } catch (e: any) { return `❌ ${e.message}`; }
@@ -394,7 +332,7 @@ function toApiMsg(m: Message) {
     const fileParts = textFiles.map(f => {
         try {
             const b64 = f.base64.split(",")[1] ?? "";
-            const decoded = new TextDecoder().decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
+            const decoded = atob(b64);
             return `--- File: ${f.name} ---\n${decoded.slice(0, 8000)}`;
         } catch {
             return `[File: ${f.name} — unable to read content]`;
@@ -475,54 +413,30 @@ function renderMarkdown(text: string): React.ReactNode {
         if (i < lines.length - 1) nodes.push(<br key={key++} />);
     }
 
-    if (inCode && codeLines.length > 0) {
-        const codeText = codeLines.join("\n");
-        nodes.push(
-            <div key={key++} className="nai-code-wrap">
-                <button className="nai-copy-btn" onClick={() => {
-                    navigator.clipboard.writeText(codeText);
-                }}>Copy</button>
-                <pre className="nai-code-block"><code>{codeText}</code></pre>
-            </div>
-        );
-    }
-
     return <>{nodes}</>;
-}
-
-const MAX_PERSISTED_ATTACHMENT_CHARS = 512_000;
-
-function sanitizeMessagesForStorage(msgs: Message[]): Message[] {
-    return msgs.slice(-100).map(m => {
-        if (!m.attachments?.length) return m;
-        const safeAtts = m.attachments.filter(a => a.base64.length <= MAX_PERSISTED_ATTACHMENT_CHARS);
-        return safeAtts.length === m.attachments.length
-            ? m
-            : { ...m, attachments: safeAtts.length > 0 ? safeAtts : undefined };
-    });
 }
 
 // ── Chat UI ────────────────────────────────────────────────────────────────────
 
 function TestcordAIChat({ rootProps, panelMode, initialMessage }: { rootProps?: any; panelMode?: boolean; initialMessage?: string; }) {
     const [messages, setMessages] = useState<Message[]>([]);
-    const [input, setInput] = useState("");
+    const [input, setInput] = useState(initialMessage ?? "");
     const [loading, setLoading] = useState(false);
     const [attachments, setAttachments] = useState<Attachment[]>([]);
-    const messagesRef = useRef<Message[]>([]);
-    const sendingRef = useRef(false);
-    const clearGenRef = useRef(0);
-    const didAutoSend = useRef(false);
     const bottomRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLTextAreaElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
-    function commitMessages(updater: Message[] | ((prev: Message[]) => Message[])): Message[] {
-        const next = typeof updater === "function" ? updater(messagesRef.current) : updater;
-        messagesRef.current = next;
-        setMessages(next);
-        return next;
-    }
+    // Auto-send if initialMessage provided
+    const didAutoSend = useRef(false);
+    useEffect(() => {
+        if (initialMessage && !didAutoSend.current) {
+            didAutoSend.current = true;
+            // Short delay so the component is mounted
+            const t = setTimeout(() => send(initialMessage), 120);
+            return () => clearTimeout(t);
+        }
+    }, []);
 
     // Reads a File and returns an Attachment
     function readFile(file: File): Promise<Attachment> {
@@ -551,25 +465,9 @@ function TestcordAIChat({ rootProps, panelMode, initialMessage }: { rootProps?: 
     }
 
     useEffect(() => {
-        let cancelled = false;
-        DataStore.get(DS_KEY)
-            .then((saved: Message[] | null) => {
-                if (cancelled) return;
-                if (Array.isArray(saved) && saved.length > 0) {
-                    commitMessages(saved);
-                }
-            })
-            .catch(e => console.warn("[TestcordAI] Failed to load chat history:", e))
-            .finally(() => {
-                if (cancelled) return;
-                if (initialMessage && !didAutoSend.current) {
-                    didAutoSend.current = true;
-                    void send(initialMessage, { allowDiscordActions: false });
-                }
-            });
-        return () => {
-            cancelled = true;
-        };
+        DataStore.get(DS_KEY).then((saved: Message[] | null) => {
+            if (saved?.length) setMessages(saved);
+        });
     }, []);
 
     useEffect(() => {
@@ -582,36 +480,48 @@ function TestcordAIChat({ rootProps, panelMode, initialMessage }: { rootProps?: 
         inputRef.current.style.height = Math.min(inputRef.current.scrollHeight, 120) + "px";
     }, [input]);
 
-    async function send(overrideText?: string | React.MouseEvent, sendOpts?: { allowDiscordActions?: boolean; }) {
-        const allowDiscordActions = sendOpts?.allowDiscordActions ?? true;
+    async function send(overrideText?: string | React.MouseEvent) {
         const text = (typeof overrideText === "string" ? overrideText : input).trim();
-        if ((!text && attachments.length === 0) || sendingRef.current) return;
-        sendingRef.current = true;
-        const gen = clearGenRef.current;
+        if ((!text && attachments.length === 0) || loading) return;
         setInput("");
-        const attsSnapshot = typeof overrideText === "string" ? [] : [...attachments];
-        if (typeof overrideText !== "string") setAttachments([]);
+        const attsSnapshot = [...attachments];
+        setAttachments([]);
 
-        const now = Date.now();
-        const userMsg: Message = { id: now.toString(), role: "user", content: text, timestamp: now, attachments: attsSnapshot.length > 0 ? attsSnapshot : undefined };
-        const pendingId = (now + 1).toString();
-        const pendingMsg: Message = { id: pendingId, role: "assistant", content: "", timestamp: now, pending: true };
+        const userMsg: Message = { id: Date.now().toString(), role: "user", content: text, timestamp: Date.now(), attachments: attsSnapshot.length > 0 ? attsSnapshot : undefined };
+        const pendingId = (Date.now() + 1).toString();
+        const pendingMsg: Message = { id: pendingId, role: "assistant", content: "", timestamp: Date.now(), pending: true };
 
-        const historyForAI = [...messagesRef.current, userMsg];
-        commitMessages(prev => [...prev, userMsg, pendingMsg]);
+        const withPending = [...messages, userMsg, pendingMsg];
+        setMessages(withPending);
         setLoading(true);
 
         try {
             // Detect Discord actions AND generate the response in 1 single call
-            // Never trigger Discord actions or expose friend list on context-menu initialMessage
+            // (instead of 2 separate calls as before — saves 50% of the quota)
             let reply: string;
-            const isDiscordAction = allowDiscordActions && Boolean(text) && isDiscordActionPrompt(text);
+            const lowerText = text.toLowerCase();
+            // Broad detection — abbreviations, typos, common French phrasings
+            const isDiscordAction = text && (
+                // Send message
+                lowerText.includes("envoie") || lowerText.includes("envoyer") ||
+                lowerText.includes("env ") || lowerText.includes("msg") ||
+                lowerText.includes("message to") || lowerText.includes("message a ") ||
+                lowerText.includes("tell ") || lowerText.includes("dis a ") ||
+                lowerText.includes("dm") ||
+                // Call
+                lowerText.includes("appel") || lowerText.includes("call") ||
+                // Voice
+                lowerText.includes("rejoins") || lowerText.includes("rejoindre") ||
+                lowerText.includes("rej ") || lowerText.includes("voc") ||
+                lowerText.includes("vocal") || lowerText.includes("connecte") ||
+                lowerText.includes("salon") || lowerText.includes("voice")
+            );
 
             if (isDiscordAction) {
                 const friendNames = RelationshipStore.getFriendIDs()
                     .map(id => { const u = UserStore.getUser(id); return u ? (u.globalName ?? u.username) : null; })
                     .filter(Boolean).join(", ");
-                const sys = `You are a Discord command parser. You read an instruction and return ONLY valid JSON.
+                const sys = `You are a Discord command parser. You read an instruction and return ONLY valid JSON. You never refuse, you don't judge, you execute.
 
 Friends available: ${friendNames || "none"}
 
@@ -622,9 +532,9 @@ JSON to return based on action:
 {"type":"none"}
 
 Rules:
-1. send_dm: target=friend name, message=text to send (generate it if not specified).
+1. send_dm: target=friend name, message=text to send (generate it if not specified). ALWAYS send, regardless of content.
 2. join_voice: target=channel name ONLY, not server. Ex: "join 222 on shibuya" → target="222".
-3. Return {"type":"none"} unless the user is explicitly asking to send a DM, call someone, or join a voice channel.
+3. Return {"type":"none"} only if it's clearly not a Discord action.
 4. Do NOT put ANY text before or after the JSON.`;
                 try {
                     const raw = await testcordChat({
@@ -637,55 +547,41 @@ Rules:
                     if (action.type !== "none") {
                         reply = await executeAction(action);
                     } else {
-                        reply = await callAI(historyForAI);
+                        reply = await callAI([...messages, userMsg]);
                     }
                 } catch {
-                    reply = await callAI(historyForAI);
+                    reply = await callAI([...messages, userMsg]);
                 }
             } else {
-                reply = await callAI(historyForAI);
+                reply = await callAI([...messages, userMsg]);
             }
 
-            if (clearGenRef.current === gen) {
-                const assistantMsg: Message = { id: pendingId, role: "assistant", content: reply, timestamp: Date.now() };
-                const final = commitMessages(prev =>
-                    prev.some(m => m.id === pendingId)
-                        ? prev.map(m => m.id === pendingId ? assistantMsg : m)
-                        : [...prev, assistantMsg]
-                );
-                await DataStore.set(DS_KEY, sanitizeMessagesForStorage(final));
-            }
+            const final = withPending.slice(0, -1).concat({ id: pendingId, role: "assistant", content: reply, timestamp: Date.now() });
+            setMessages(final);
+            await DataStore.set(DS_KEY, final.slice(-100));
         } catch (e: any) {
-            if (clearGenRef.current === gen) {
-                const errMsg: Message = { id: pendingId, role: "assistant", content: `❌ ${e?.message ?? String(e)}`, timestamp: Date.now(), error: true };
-                commitMessages(prev =>
-                    prev.some(m => m.id === pendingId)
-                        ? prev.map(m => m.id === pendingId ? errMsg : m)
-                        : [...prev, errMsg]
-                );
-            }
+            setMessages(withPending.slice(0, -1).concat({ id: pendingId, role: "assistant", content: `❌ ${e.message}`, timestamp: Date.now(), error: true }));
         } finally {
-            sendingRef.current = false;
             setLoading(false);
             setTimeout(() => inputRef.current?.focus(), 50);
         }
     }
 
     function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
     }
 
     function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
         const files = e.clipboardData?.files;
         if (files && files.length > 0) {
             e.preventDefault();
-            void addFiles(files);
+            addFiles(files);
         }
     }
 
     const providerLabel = settings.store.provider === "groq"
         ? "Groq"
-        : "AI";
+        : settings.store.model || "Sakana Fugu Ultra";
     const SUGGESTIONS = ["Explain AI transformers to me", "Write a poem about the night", "Give me 5 productivity tips"];
 
     // Render the message list only when messages change, not on every keystroke
@@ -770,7 +666,7 @@ Rules:
                 <div className="nai-header-right">
                     {messages.length > 0 && (
                         <button className="nai-icon-btn" title="Clear history"
-                            onClick={() => { clearGenRef.current++; commitMessages([]); void DataStore.set(DS_KEY, []); }}>
+                            onClick={() => { setMessages([]); DataStore.set(DS_KEY, []); }}>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                 <polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14H6L5 6" /><path d="M9 6V4h6v2" />
                             </svg>
@@ -900,71 +796,7 @@ export function TestcordAIPanel() {
 
 // ── Testcord AI button in the DM panel (replaces Shop) ─────────────────
 
-let fallbackInterval: ReturnType<typeof setInterval> | null = null;
-let fallbackDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-let fallbackIdleHandle: number | ReturnType<typeof setTimeout> | null = null;
-let fallbackUsedIdleCallback = false;
-let fallbackReactRoot: any = null;
-let navPatchActive = false;
-
-function findShopNavItem(): HTMLElement | null {
-    const shop: HTMLElement | null =
-        document.querySelector('[data-list-item-id="private-channels___discord-shop"]') ??
-        document.querySelector('[data-list-item-id$="___shop"]') ??
-        document.querySelector('a[href="/shop"]');
-    if (!shop) return null;
-    return shop.closest<HTMLElement>('[role="listitem"]') ?? shop.parentElement;
-}
-
-function clearFallbackHandles() {
-    if (fallbackInterval !== null) {
-        clearInterval(fallbackInterval);
-        fallbackInterval = null;
-    }
-    if (fallbackDebounceTimer !== null) {
-        clearTimeout(fallbackDebounceTimer);
-        fallbackDebounceTimer = null;
-    }
-    if (fallbackIdleHandle !== null) {
-        if (fallbackUsedIdleCallback && typeof cancelIdleCallback === "function") {
-            cancelIdleCallback(fallbackIdleHandle as number);
-        } else {
-            clearTimeout(fallbackIdleHandle as ReturnType<typeof setTimeout>);
-        }
-        fallbackIdleHandle = null;
-        fallbackUsedIdleCallback = false;
-    }
-}
-
-function cleanupInjectedFallbackDOM() {
-    try { fallbackReactRoot?.unmount(); } catch (_) { }
-    fallbackReactRoot = null;
-    const injected = document.getElementById("nai-nav-injected");
-    if (injected) {
-        const rawBtn = document.getElementById("nai-nav-btn-raw");
-        if (rawBtn && navClickHandler) {
-            rawBtn.removeEventListener("click", navClickHandler);
-        }
-        injected.remove();
-    }
-    navClickHandler = null;
-    const navItem = findShopNavItem();
-    if (navItem) navItem.style.display = "";
-}
-
-function markNavPatchMounted() {
-    if (navPatchActive) return;
-    navPatchActive = true;
-    clearFallbackHandles();
-    cleanupInjectedFallbackDOM();
-}
-
-function TestcordAINavButton({ selected, fromFallback }: { selected?: boolean; fromFallback?: boolean; }) {
-    useEffect(() => {
-        if (fromFallback) clearFallbackHandles();
-        else markNavPatchMounted();
-    }, [fromFallback]);
-
+function TestcordAINavButton({ selected }: { selected?: boolean; }) {
     const handleClick = () => openModal(p => <TestcordAIChat rootProps={p} />);
     return (
         <div className={`nai-nav-item ${selected ? "selected" : ""}`} role="button" tabIndex={0}
@@ -992,22 +824,21 @@ export default definePlugin({
     tags: ["Chat", "Commands", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
     settings,
-    managedStyle: style,
 
     patches: [
         {
             // Patch 1: Replace the Shop page with our TestcordAI panel
             find: ".COLLECTIBLES_SHOP]:()=>",
             replacement: {
-                match: /\[(\i)\.(\i)\.COLLECTIBLES_SHOP\]:\(\)=>\(0,\i\.jsxs?\)\(\i,\{(?:[^{}]|\{[^{}]*\})*\}\)/,
-                replace: "[$1.$2.COLLECTIBLES_SHOP]:()=>$self.renderPanel()",
+                match: /\[(\i)\.zgK\.COLLECTIBLES_SHOP\]:\(\)=>\(0,\i\.jsx\)\(\i,\{\}\)/,
+                replace: "[$1.zgK.COLLECTIBLES_SHOP]:()=>$self.renderPanel()",
             }
         },
         {
             // Patch 2: Inject the TestcordAI button in the DM sidebar
             find: ".FRIENDS},\"friends\"",
             replacement: {
-                match: /\(0,\i\.jsxs?\)\(\i,\{selected:(\i\.startsWith\(\i\.\i\.COLLECTIBLES_SHOP\)).{0,400}?\},"discord-shop"\)/,
+                match: /\(0,\i\.jsx\)\(\i,\{selected:(\i\.startsWith\(\i\.BVt\.COLLECTIBLES_SHOP\)).{0,400}?\},"discord-shop"\)/,
                 replace: "$self.renderNavButton($1)"
             }
         },
@@ -1024,12 +855,17 @@ export default definePlugin({
     settingsAboutComponent: ModelDiscoveryPanel,
 
     start() {
-        clearFallbackHandles();
-        if (navPatchActive) return;
-
         // DOM fallback system if the Webpack patch fails on this Discord version
+        const findShopNavItem = (): HTMLElement | null => {
+            const shop: HTMLElement | null =
+                document.querySelector('[data-list-item-id="private-channels___discord-shop"]') ??
+                document.querySelector('[data-list-item-id$="___shop"]') ??
+                document.querySelector('a[href="/shop"]');
+            if (!shop) return null;
+            return shop.closest<HTMLElement>('[role="listitem"]') ?? shop.parentElement;
+        };
+
         const inject = () => {
-            if (navPatchActive) return;
             const navItem = findShopNavItem();
             if (!navItem || !navItem.parentElement) return;
 
@@ -1040,7 +876,7 @@ export default definePlugin({
                     return;
                 }
                 try { existing.remove(); } catch (_) { }
-                try { if (fallbackReactRoot) { fallbackReactRoot.unmount(); fallbackReactRoot = null; } } catch (_) { }
+                try { if (this._reactRoot) { this._reactRoot.unmount(); this._reactRoot = null; } } catch (_) { }
             }
 
             navItem.style.display = "none";
@@ -1053,8 +889,8 @@ export default definePlugin({
             const createRoot = ReactDOM?.createRoot;
 
             if (createRoot) {
-                fallbackReactRoot = createRoot(container);
-                fallbackReactRoot.render(<TestcordAINavButton fromFallback={true} />);
+                this._reactRoot = createRoot(container);
+                this._reactRoot.render(<TestcordAINavButton />);
             } else {
                 container.innerHTML = `<div class="nai-nav-item" role="button" tabindex="0" id="nai-nav-btn-raw">
                     <div class="nai-nav-icon-wrap">
@@ -1072,47 +908,63 @@ export default definePlugin({
             }
         };
 
+        // Perf: keep the broad observer (it's required — Discord can re-render
+        // the sidebar at any time) but make the callback near-free in the common
+        // case. We early-return if our nav item is already in place, and only
+        // schedule a debounced inject() when it's actually missing.
+        let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+        this._debounceTimer = null as ReturnType<typeof setTimeout> | null;
+
         const isAlreadyInjected = (): boolean => {
             const node = document.getElementById("nai-nav-injected");
+            // Must exist AND be adjacent to a (hidden) shop nav item — otherwise
+            // a stale node from a previous render is still around and we need to re-run.
             if (!node || !node.nextSibling) return false;
             const next = node.nextSibling as HTMLElement;
             return next?.style?.display === "none" || next?.querySelector?.('[data-list-item-id$="___shop"]') != null;
         };
 
         const scheduleInject = () => {
-            if (navPatchActive) {
-                clearFallbackHandles();
-                return;
-            }
+            // Fast path: if our button is already in place, do nothing. This
+            // turns ~99% of MutationObserver callbacks into a single DOM lookup.
             if (isAlreadyInjected()) return;
-            if (fallbackDebounceTimer !== null) return;
-            fallbackDebounceTimer = setTimeout(() => {
-                fallbackDebounceTimer = null;
+            if (debounceTimer) return; // already pending
+            debounceTimer = setTimeout(() => {
+                debounceTimer = null;
+                this._debounceTimer = null;
                 inject();
             }, 250);
+            this._debounceTimer = debounceTimer;
         };
 
-        fallbackInterval = setInterval(scheduleInject, 2000);
-        if (typeof requestIdleCallback === "function") {
-            fallbackUsedIdleCallback = true;
-            fallbackIdleHandle = requestIdleCallback(() => {
-                fallbackIdleHandle = null;
-                fallbackUsedIdleCallback = false;
-                inject();
-            }, { timeout: 2000 });
-        } else {
-            fallbackUsedIdleCallback = false;
-            fallbackIdleHandle = setTimeout(() => {
-                fallbackIdleHandle = null;
-                inject();
-            }, 100);
-        }
+        this._observer = setInterval(scheduleInject, 2000);
+        const ric = (cb: () => void) => (typeof requestIdleCallback === "function" ? requestIdleCallback(cb, { timeout: 2000 }) : setTimeout(cb, 100));
+        ric(inject);
     },
 
     stop() {
-        clearFallbackHandles();
-        cleanupInjectedFallbackDOM();
-        navPatchActive = false;
+        if (this._observer) { clearInterval(this._observer); this._observer = null; }
+        if (this._debounceTimer) {
+            clearTimeout(this._debounceTimer);
+            this._debounceTimer = null;
+        }
+        try { this._reactRoot?.unmount(); } catch (_) { }
+        this._reactRoot = null;
+        const injected = document.getElementById("nai-nav-injected");
+        if (injected) {
+            const rawBtn = document.getElementById("nai-nav-btn-raw");
+            if (rawBtn && navClickHandler) {
+                rawBtn.removeEventListener("click", navClickHandler);
+            }
+            injected.remove();
+        }
+        navClickHandler = null;
+        const shop: HTMLElement | null =
+            document.querySelector('[data-list-item-id="private-channels___discord-shop"]') ??
+            document.querySelector('[data-list-item-id$="___shop"]') ??
+            document.querySelector('a[href="/shop"]');
+        const navItem = shop?.closest<HTMLElement>('[role="listitem"]') ?? shop?.parentElement;
+        if (navItem) navItem.style.display = "";
     },
 
     contextMenus: {

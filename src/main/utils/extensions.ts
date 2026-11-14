@@ -43,8 +43,6 @@ async function extract(data: Buffer, outDir: string) {
 
                 if (f.includes("\0")) throw new Error(`Invalid filename: "${f}"`);
 
-                if (f === "./") return;
-
                 if (f.endsWith("/")) {
                     const dir = ensureSafePath(outDir, f);
                     if (!dir) throw new Error(`Path traversal detected: "${f}"`);
@@ -54,14 +52,15 @@ async function extract(data: Buffer, outDir: string) {
                 const pathElements = f.split("/");
                 const directories = pathElements.slice(0, -1).join("/");
 
-                if (directories) {
-                    const dir = ensureSafePath(outDir, directories);
-                    if (!dir) throw new Error(`Path traversal detected: "${f}"`);
-                    await mkdir(dir, { recursive: true });
-                }
+                const dir = ensureSafePath(outDir, directories);
+                if (!dir) throw new Error(`Path traversal detected: "${f}"`);
 
                 const filePath = ensureSafePath(outDir, f);
                 if (!filePath) throw new Error(`Path traversal detected: "${f}"`);
+
+                if (directories) {
+                    await mkdir(dir, { recursive: true });
+                }
 
                 await writeFile(filePath, files[f]);
             }))

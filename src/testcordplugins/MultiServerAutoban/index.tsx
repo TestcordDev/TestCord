@@ -152,80 +152,213 @@ function ServerConfigManager() {
         }
     };
 
+    // Aggressive channel scanning function - attempts to find ALL channels regardless of permissions
     const loadChannelsForServer = (guildId: string) => {
         if (!guildId) return;
 
         setLoadingChannels(true);
         try {
+            console.log(`[Multi-Ban] Aggressively scanning channels for guild: ${guildId}`);
+
             const channelList: any[] = [];
-            const foundChannels = new Set<string>();
+            const foundChannels = new Set<any>(); // Track found channel IDs to avoid duplicates
 
-            const selectable = GuildChannelStore.getChannels(guildId)?.SELECTABLE ?? [];
-            for (const entry of selectable) {
-                const channel = (entry as any)?.channel ?? entry;
-                if (channel?.id && channel?.name && !foundChannels.has(channel.id)) {
-                    foundChannels.add(channel.id);
-                    const parent = channel.parent_id ? ChannelStore.getChannel(channel.parent_id) : null;
-                    channelList.push({
-                        id: channel.id,
-                        name: channel.name,
-                        type: "Text Channel",
-                        category: parent?.name || (channel.parent_id ? "Categorized" : "Uncategorized")
-                    });
-                }
-            }
+            // Method 1: GuildChannelStore with all possible structure variations
+            try {
+                const guildChannels = GuildChannelStore.getChannels(guildId);
+                console.log("[Multi-Ban] GuildChannelStore raw data:", guildChannels);
 
-            if (channelList.length === 0) {
-                const allChannels = (ChannelStore as any).getMutableGuildChannelsForGuild?.(guildId)
-                    ?? (ChannelStore as any).getAllChannels?.()
-                    ?? {};
-                for (const channel of Object.values(allChannels) as any[]) {
-                    if (
-                        channel &&
-                        channel.guild_id === guildId &&
-                        (channel.type === 0 || channel.type === 5 || channel.type === 10 || channel.type === 11 || channel.type === 12) &&
-                        channel.id &&
-                        channel.name &&
-                        !foundChannels.has(channel.id)
-                    ) {
-                        foundChannels.add(channel.id);
-                        const parent = channel.parent_id ? ChannelStore.getChannel(channel.parent_id) : null;
-                        channelList.push({
-                            id: channel.id,
-                            name: channel.name,
-                            type: `Type ${channel.type}`,
-                            category: parent?.name || (channel.parent_id ? "Categorized" : "Uncategorized")
+                if (guildChannels) {
+                    // Recursively scan all properties for channel-like objects
+                    const scanObject = (obj: any, path: string = "") => {
+                        if (!obj || typeof obj !== "object") return;
+
+                        Object.keys(obj).forEach(key => {
+                            const value = obj[key];
+                            const currentPath = path ? `${path}.${key}` : key;
+
+                            if (Array.isArray(value)) {
+                                value.forEach((item, index) => {
+                                    if (item && typeof item === "object" && item.id && item.name && (item.type === 0 || item.type === undefined)) {
+                                        if (!foundChannels.has(item.id)) {
+                                            foundChannels.add(item.id);
+                                            channelList.push({
+                                                id: item.id,
+                                                name: item.name,
+                                                type: "Text Channel",
+                                                category: item.parent_id ? "In Category" : currentPath || "No Category"
+                                            });
+                                            console.log(`[Multi-Ban] Found channel via ${currentPath}[${index}]:`, item.name, item.id);
+                                        }
+                                    } else if (typeof item === "object") {
+                                        scanObject(item, `${currentPath}[${index}]`);
+                                    }
+                                });
+                            } else if (value && typeof value === "object" && value.id && value.name && (value.type === 0 || value.type === undefined)) {
+                                if (!foundChannels.has(value.id)) {
+                                    foundChannels.add(value.id);
+                                    channelList.push({
+                                        id: value.id,
+                                        name: value.name,
+                                        type: "Text Channel",
+                                        category: value.parent_id ? "In Category" : currentPath || "No Category"
+                                    });
+                                    console.log(`[Multi-Ban] Found channel via ${currentPath}:`, value.name, value.id);
+                                }
+                            } else if (typeof value === "object") {
+                                scanObject(value, currentPath);
+                            }
                         });
-                    }
+                    };
+
+                    scanObject(guildChannels);
                 }
+            } catch (e) {
+                console.warn("[Multi-Ban] GuildChannelStore scanning failed:", e);
             }
 
-            if (channelList.length === 0) {
+            // Method 2: Brute force through ALL Discord channels
+            try {
+                console.log("[Multi-Ban] Brute force scanning all Discord channels...");
+                const allChannels = (ChannelStore as any).getAllChannels?.() || {};
+                let totalScanned = 0;
+                let guildMatches = 0;
+
+                Object.values(allChannels).forEach((channel: any) => {
+                    totalScanned++;
+                    if (channel && channel.guild_id === guildId) {
+                        guildMatches++;
+                        // Accept any channel type that might be text-like (0 = GUILD_TEXT, but also try others)
+                        if ((channel.type === 0 || channel.type === 5 || channel.type === 10 || channel.type === 11 || channel.type === 12) && channel.id && channel.name) {
+                            if (!foundChannels.has(channel.id)) {
+                                foundChannels.add(channel.id);
+                                channelList.push({
+                                    id: channel.id,
+                                    name: channel.name,
+                                    type: `Type ${channel.type}`,
+                                    category: channel.parent_id ? "Categorized" : "Uncategorized"
+                                });
+                                console.log("[Multi-Ban] Found channel via brute force:", channel.name, channel.id, `type: ${channel.type}`);
+                            }
+                        }
+                    }
+                });
+
+                console.log(`[Multi-Ban] Brute force results: ${totalScanned} total channels scanned, ${guildMatches} belonging to guild ${guildId}`);
+            } catch (e) {
+                console.warn("[Multi-Ban] Brute force channel scan failed:", e);
+            }
+
+            // Method 3: Try to enumerate channel IDs by pattern (experimental)
+            try {
+                console.log("[Multi-Ban] Attempting pattern-based channel discovery...");
                 const guild = GuildStore.getGuild(guildId);
-                if (guild?.systemChannelId) {
-                    const systemChannel = ChannelStore.getChannel(guild.systemChannelId);
-                    if (systemChannel?.id && !foundChannels.has(systemChannel.id)) {
-                        foundChannels.add(systemChannel.id);
-                        channelList.push({
-                            id: systemChannel.id,
-                            name: systemChannel.name || "system-channel",
-                            type: "System Channel",
-                            category: "Guild Default"
+                if (guild) {
+                    // Try to find channels in any guild properties
+                    const scanGuildObject = (obj: any, path: string = "") => {
+                        if (!obj || typeof obj !== "object") return;
+
+                        Object.keys(obj).forEach(key => {
+                            const value = obj[key];
+                            const currentPath = path ? `${path}.${key}` : key;
+
+                            // Look for anything that looks like a channel ID (Discord snowflakes are ~18-20 digits)
+                            if (typeof value === "string" && /^\d{17,20}$/.test(value)) {
+                                try {
+                                    const possibleChannel = ChannelStore.getChannel(value);
+                                    if (possibleChannel && possibleChannel.guild_id === guildId && possibleChannel.name) {
+                                        if (!foundChannels.has(possibleChannel.id)) {
+                                            foundChannels.add(possibleChannel.id);
+                                            channelList.push({
+                                                id: possibleChannel.id,
+                                                name: possibleChannel.name,
+                                                type: "Discovered",
+                                                category: "Pattern Found"
+                                            });
+                                            console.log("[Multi-Ban] Pattern discovered channel:", possibleChannel.name, possibleChannel.id);
+                                        }
+                                    }
+                                } catch (e) {
+                                    // Ignore failed lookups
+                                }
+                            } else if (Array.isArray(value)) {
+                                value.forEach((item, index) => {
+                                    scanGuildObject(item, `${currentPath}[${index}]`);
+                                });
+                            } else if (typeof value === "object") {
+                                scanGuildObject(value, currentPath);
+                            }
                         });
+                    };
+
+                    scanGuildObject(guild);
+                }
+            } catch (e) {
+                console.warn("[Multi-Ban] Pattern-based discovery failed:", e);
+            }
+
+            // Method 4: If still no channels, create some common channel IDs to test
+            if (channelList.length === 0) {
+                console.log("[Multi-Ban] No channels found, attempting to guess common channel names...");
+
+                // Try to find channels by common names (this is a last resort)
+                const commonNames = ["general", "chat", "main", "lobby", "welcome", "announcements", "rules"];
+                // This method is limited since we can't actually guess channel IDs
+
+                // Instead, let's try one more approach - check if we can access the guild's system channel
+                try {
+                    const guild = GuildStore.getGuild(guildId);
+                    if (guild && guild.systemChannelId) {
+                        const systemChannel = ChannelStore.getChannel(guild.systemChannelId);
+                        if (systemChannel && !foundChannels.has(systemChannel.id)) {
+                            foundChannels.add(systemChannel.id);
+                            channelList.push({
+                                id: systemChannel.id,
+                                name: systemChannel.name || "system-channel",
+                                type: "System Channel",
+                                category: "Guild Default"
+                            });
+                            console.log("[Multi-Ban] Found system channel:", systemChannel.name, systemChannel.id);
+                        }
                     }
+                } catch (e) {
+                    console.warn("[Multi-Ban] System channel lookup failed:", e);
                 }
             }
 
-            channelList.sort((a, b) => {
+            // Remove duplicates and sort
+            const uniqueChannels = channelList.filter((channel, index, self) =>
+                index === self.findIndex(c => c.id === channel.id)
+            );
+
+            uniqueChannels.sort((a, b) => {
                 if (a.category !== b.category) {
                     return a.category.localeCompare(b.category);
                 }
                 return a.name.localeCompare(b.name);
             });
 
-            setAvailableChannels(channelList);
+            console.log(`[Multi-Ban] Aggressive scan complete! Found ${uniqueChannels.length} unique channels for guild ${guildId}:`, uniqueChannels);
+            setAvailableChannels(uniqueChannels);
+
+            if (uniqueChannels.length === 0) {
+                // Create a fallback option for manual entry
+                setAvailableChannels([{
+                    id: "manual-entry",
+                    name: "Manual Entry Required",
+                    type: "Fallback",
+                    category: "No channels found"
+                }]);
+
+                Toasts.show({
+                    message: "No channels discovered automatically. You may need to manually enter a channel ID.",
+                    type: Toasts.Type.FAILURE,
+                    options: { position: Toasts.Position.BOTTOM }
+                });
+            }
+
         } catch (e) {
-            console.error("[Multi-Ban] Error loading channels:", e);
+            console.error("[Multi-Ban] Error during aggressive channel scan:", e);
             setAvailableChannels([]);
             Toasts.show({
                 message: `Channel scanning error: ${(e as any).message}`,
@@ -568,8 +701,7 @@ function hasPermissionInServer(serverId: string, requireBanPermission: boolean =
 
 // Helper function to get current server configuration
 function getCurrentServerConfig() {
-    const currentUserId = UserStore.getCurrentUser()?.id;
-    if (!currentUserId) return null;
+    const currentUserId = UserStore.getCurrentUser().id;
     const currentVoiceState = VoiceStateStore.getVoiceStateForUser(currentUserId);
 
     if (!currentVoiceState?.channelId) return null;
@@ -583,7 +715,7 @@ function getCurrentServerConfig() {
 
 function makeContextMenuPatch(): NavContextMenuPatchCallback {
     return (children, props) => {
-        if (!props?.user?.id) return;
+        if (!props) return;
         const ban = MenuItem(props.user.id);
         if (!ban) return;
         children.splice(-1, 0, <Menu.MenuGroup>{ban}</Menu.MenuGroup>);
@@ -591,8 +723,7 @@ function makeContextMenuPatch(): NavContextMenuPatchCallback {
 }
 
 function MenuItem(id: string) {
-    const myId = UserStore.getCurrentUser()?.id;
-    if (!id || !myId || myId === id) return;
+    if (UserStore.getCurrentUser().id === id) return;
     const bannedUsers = settings.store.users.split("/").filter(item => item !== "");
     const isCurrentlyBanned = bannedUsers.includes(id);
 
@@ -607,8 +738,8 @@ function MenuItem(id: string) {
                     settings.store.users = updatedList.join("/");
 
                     // Check if they're in current VC and ban them immediately
-                    const currentUserId = UserStore.getCurrentUser()?.id;
-                    const currentVoiceState = currentUserId ? VoiceStateStore.getVoiceStateForUser(currentUserId) : null;
+                    const currentUserId = UserStore.getCurrentUser().id;
+                    const currentVoiceState = VoiceStateStore.getVoiceStateForUser(currentUserId);
 
                     if (currentVoiceState?.channelId) {
                         const targetVoiceState = VoiceStateStore.getVoiceStateForUser(id);
@@ -628,7 +759,6 @@ function MenuItem(id: string) {
 
                                 const t = setTimeout(() => {
                                     pendingBanTimeouts.delete(t);
-                                    if (!pluginActive) return;
                                     sendBanCommand(id, serverConfig.channelId, serverConfig.voiceCommand, " (added to list while in VC)");
                                 }, 200);
                                 pendingBanTimeouts.add(t);
@@ -777,10 +907,9 @@ function banUserInCurrentServer(userId: string) {
 
 // Function to check existing users in voice channel
 function checkExistingUsersInVC(channelId: string) {
-    const currentUserId = UserStore.getCurrentUser()?.id;
-    if (!currentUserId) return;
     const voiceStates = VoiceStateStore.getVoiceStatesForChannel(channelId) ?? {};
     const bannedUsers = settings.store.users.split("/").filter(item => item !== "");
+    const currentUserId = UserStore.getCurrentUser().id;
 
     // Check if current user is in the voice channel
     if (!Object.keys(voiceStates).includes(currentUserId)) return;
@@ -817,17 +946,6 @@ function checkExistingUsersInVC(channelId: string) {
 
 // Keyboard shortcut handler
 function handleKeyDown(event: KeyboardEvent) {
-    const target = event.target as HTMLElement | null;
-    if (
-        target &&
-        (target.tagName === "INPUT" ||
-            target.tagName === "TEXTAREA" ||
-            target.tagName === "SELECT" ||
-            target.isContentEditable)
-    ) {
-        return;
-    }
-
     // Alt + B to open settings
     if (event.altKey && event.code === "KeyB") {
         event.preventDefault();
@@ -841,7 +959,6 @@ export default definePlugin({
     description: "dot's Multi-server automatic ban system. Press Alt+B to open settings.",
     tags: ["Servers", "Utility"],
     authors: [TestcordDevs.dot],
-    dependencies: ["ContextMenuAPI"],
     settings,
     contextMenus: {
         "user-context": makeContextMenuPatch()
@@ -884,75 +1001,71 @@ function getBannedUsers(): string[] {
 }
 
 const voiceStateCallback = async (e: any) => {
-    const currentUserId = UserStore.getCurrentUser()?.id;
-    if (!currentUserId) return;
+    const state = e.voiceStates[0];
+    if (!state?.channelId) return;
 
-    for (const state of e?.voiceStates ?? []) {
-        if (!state?.channelId) continue;
-        const { channelId, oldChannelId, userId } = state;
+    const currentUserId = UserStore.getCurrentUser().id;
+    const voiceStates = VoiceStateStore.getVoiceStatesForChannel(state?.channelId) ?? {};
 
-        const voiceStates = VoiceStateStore.getVoiceStatesForChannel(channelId) ?? {};
+    // Check if current user just joined a voice channel
+    if (state.userId === currentUserId && state?.channelId !== state?.oldChannelId && state?.channelId) {
+        // Small delay to ensure voice state is fully updated
+        const t = setTimeout(() => {
+            pendingBanTimeouts.delete(t);
+            if (!pluginActive) return;
+            checkExistingUsersInVC(state.channelId);
+        }, 500);
+        pendingBanTimeouts.add(t);
+        return;
+    }
 
-        // Check if current user just joined a voice channel
-        if (userId === currentUserId && channelId !== oldChannelId) {
-            // Small delay to ensure voice state is fully updated
-            const t = setTimeout(() => {
-                pendingBanTimeouts.delete(t);
-                if (!pluginActive) return;
-                checkExistingUsersInVC(channelId);
-            }, 500);
-            pendingBanTimeouts.add(t);
-            continue;
-        }
+    // Original logic for when someone else joins
+    if (state?.channelId === state?.oldChannelId) return;
+    // Key presence check without allocating Object.keys on every voice event.
+    if ((voiceStates as Record<string, unknown>)[currentUserId] == null) return;
 
-        // Original logic for when someone else joins
-        if (channelId === oldChannelId) continue;
-        // Key presence check without allocating Object.keys on every voice event.
-        if ((voiceStates as Record<string, unknown>)[currentUserId] == null) continue;
-
-        const bannedUsers = getBannedUsers();
-        if (bannedUsers.includes(userId)) {
-            const serverConfig = getCurrentServerConfig();
-            if (!serverConfig) {
-                Toasts.show({
-                    message: `User ${userId} is on ban list but no server config found`,
-                    id: "multi-ban-no-config",
-                    type: Toasts.Type.FAILURE,
-                    options: {
-                        position: Toasts.Position.BOTTOM
-                    }
-                });
-                continue;
-            }
-
-            if (!hasPermissionInServer(serverConfig.serverId, serverConfig.requireBanPermission)) {
-                Toasts.show({
-                    message: `User ${userId} joined but you lack permission to ban (missing Ban Members permission)`,
-                    id: "multi-ban-no-permission",
-                    type: Toasts.Type.FAILURE,
-                    options: {
-                        position: Toasts.Position.BOTTOM
-                    }
-                });
-                continue;
-            }
-
+    const bannedUsers = getBannedUsers();
+    if (bannedUsers.includes(state.userId)) {
+        const serverConfig = getCurrentServerConfig();
+        if (!serverConfig) {
             Toasts.show({
-                message: `Auto banning User ${userId} via multi-server system`,
-                id: "multi-auto-ban-trigger",
-                type: Toasts.Type.SUCCESS,
+                message: `User ${state.userId} is on ban list but no server config found`,
+                id: "multi-ban-no-config",
+                type: Toasts.Type.FAILURE,
                 options: {
                     position: Toasts.Position.BOTTOM
                 }
             });
-
-            // Send ban command with working logic from original
-            const t = setTimeout(() => {
-                pendingBanTimeouts.delete(t);
-                if (!pluginActive) return;
-                sendBanCommand(userId, serverConfig.channelId, serverConfig.voiceCommand, " (joined voice channel)");
-            }, 100);
-            pendingBanTimeouts.add(t);
+            return;
         }
+
+        if (!hasPermissionInServer(serverConfig.serverId, serverConfig.requireBanPermission)) {
+            Toasts.show({
+                message: `User ${state.userId} joined but you lack permission to ban (missing Ban Members permission)`,
+                id: "multi-ban-no-permission",
+                type: Toasts.Type.FAILURE,
+                options: {
+                    position: Toasts.Position.BOTTOM
+                }
+            });
+            return;
+        }
+
+        Toasts.show({
+            message: `Auto banning User ${state.userId} via multi-server system`,
+            id: "multi-auto-ban-trigger",
+            type: Toasts.Type.SUCCESS,
+            options: {
+                position: Toasts.Position.BOTTOM
+            }
+        });
+
+        // Send ban command with working logic from original
+        const t = setTimeout(() => {
+            pendingBanTimeouts.delete(t);
+            if (!pluginActive) return;
+            sendBanCommand(state.userId, serverConfig.channelId, serverConfig.voiceCommand, " (joined voice channel)");
+        }, 100);
+        pendingBanTimeouts.add(t);
     }
 };

@@ -73,16 +73,6 @@ export function setFakeVoiceVisual(next: FakeVisualState) {
     emitStoreChanges();
 }
 
-export function isRealSelfMute(): boolean {
-    const raw = originals?.isSelfMute as ((this: unknown) => unknown) | undefined;
-    return raw ? Boolean(raw.call(MediaEngineStore)) : Boolean(MediaEngineStore?.isSelfMute?.());
-}
-
-export function isRealSelfDeaf(): boolean {
-    const raw = originals?.isSelfDeaf as ((this: unknown) => unknown) | undefined;
-    return raw ? Boolean(raw.call(MediaEngineStore)) : Boolean(MediaEngineStore?.isSelfDeaf?.());
-}
-
 export function uninstallFakeVoiceVisual() {
     installCount = Math.max(0, installCount - 1);
     if (installCount > 0 || !originals) return;

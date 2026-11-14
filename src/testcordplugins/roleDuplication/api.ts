@@ -15,46 +15,29 @@ async function fetchBlob(url: string) {
     return res.blob();
 }
 
-function blobToDataUrl(blob: Blob): Promise<string> {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.onerror = () => reject(reader.error ?? new Error("Failed to read role icon"));
-        reader.readAsDataURL(blob);
-    });
-}
-
-export async function createRole(guild: Guild, role?: Role, icon?: string | Blob | null, customName?: string) {
+export async function createRole(guild: Guild, role?: Role, icon?: string | null) {
     if (!role) throw new Error("No guild or role provided");
 
-    const roleName = customName ?? role.name;
-    let dataUrl: string | undefined;
+    const data = new FormData();
+    data.append("name", role.name);
+    data.append("color", role.color.toString());
+    data.append("permissions", role.permissions.toString());
+    data.append("mentionable", String(role.mentionable));
+    data.append("hoist", String(role.hoist));
 
-    const iconSource = icon !== undefined
-        ? icon
-        : role.icon
-            ? (role.icon.startsWith("data:") ? role.icon : `https://cdn.discordapp.com/role-icons/${role.id}/${role.icon}.webp`)
-            : null;
+    if (icon && guild.features.has("ROLE_ICONS")) {
+        const iconData = await fetchBlob(icon);
 
-    if (iconSource && guild.features.has("ROLE_ICONS")) {
-        if (typeof iconSource === "string") {
-            dataUrl = iconSource.startsWith("data:")
-                ? iconSource
-                : await blobToDataUrl(await fetchBlob(iconSource));
-        } else {
-            dataUrl = await blobToDataUrl(iconSource);
-        }
+        const dataUrl = await new Promise<string>(resolve => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result as string);
+            reader.readAsDataURL(iconData);
+        });
+        data.append("icon", iconData);
     }
 
     await RestAPI.post({
         url: Constants.Endpoints.GUILD_ROLES(guild.id),
-        body: {
-            name: roleName,
-            color: role.color,
-            permissions: role.permissions.toString(),
-            hoist: role.hoist,
-            mentionable: role.mentionable,
-            icon: dataUrl
-        }
+        body: Object.fromEntries(data.entries())
     });
 }

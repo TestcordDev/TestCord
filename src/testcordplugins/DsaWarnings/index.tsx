@@ -15,7 +15,7 @@ import type { User } from "@vencord/discord-types";
 import { findCssClassesLazy } from "@webpack";
 import { Clickable, useState } from "@webpack/common";
 
-import { buildDsaBrowseUrl, closeLookupWindow, fetchActiveWarnings, getActionTags, getActiveRestrictionLabels, invalidateWarnings, openLookupWindow } from "./api";
+import { buildDsaBrowseUrl, fetchActiveWarnings, getActionTags, getActiveRestrictionLabels, invalidateWarnings, openLookupWindow } from "./api";
 import { settings } from "./settings";
 import managedStyle from "./style.css?managed";
 import type { BreachRecord, CordCatUserInfo, DsaAction } from "./types";
@@ -232,8 +232,8 @@ const DsaWarningsCollection = ErrorBoundary.wrap(function DsaWarningsCollection(
         setRefreshKey(current => current + 1);
     };
     const openCaptchaWindow = async () => {
-        const result = await openLookupWindow(user.id);
-        if (result.ok) retryFetch();
+        await openLookupWindow(user.id);
+        retryFetch();
     };
     const visibleActions = isReady && isExpanded ? actions : isReady ? actions.slice(0, MAX_VISIBLE_CARDS) : [];
     const visibleBreaches = isExpanded ? breaches : breaches.slice(0, MAX_VISIBLE_CARDS);
@@ -464,9 +464,5 @@ export default definePlugin({
     renderProfileCollection: {
         priority: 0,
         render: (props: { user: User; isSideBar?: boolean; displayProfile?: { themeColors?: number[] | null; accentColor?: number | null; }; }) => <DsaWarningsCollection {...props} />,
-    },
-    stop() {
-        invalidateWarnings();
-        closeLookupWindow();
     },
 });

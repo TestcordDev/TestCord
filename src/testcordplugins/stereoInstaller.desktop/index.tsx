@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -16,7 +18,6 @@ import definePlugin, { OptionType, PluginNative, ReporterTestable } from "@utils
 import { Alerts, Button, React, Select, SettingsRouter, showToast, TextInput, Toasts } from "@webpack/common";
 
 import type { ActionInfo, InstallInfo, NativeResult, StereoMethod2Quality } from "./native";
-import managedStyle from "./style.css?managed";
 
 const Native = VencordNative.pluginHelpers.StereoInstaller as PluginNative<typeof import("./native")>;
 const SETTINGS_ENTRY_KEY = "illegalcord_stereo_installer";
@@ -55,7 +56,6 @@ const METHOD_2_QUALITY_OPTIONS = [
 
 let lastRepatchNotificationKey = "";
 let nextLogId = 0;
-let pluginStarted = false;
 
 function appendLogs(existingLogs: LogEntry[], newLogs: string[] | undefined): LogEntry[] {
     return [...existingLogs, ...(newLogs ?? []).map(line => ({ id: nextLogId++, line }))];
@@ -322,10 +322,6 @@ function StereoInstallerPanel() {
     }
 
     React.useEffect(() => {
-        if (!pluginStarted) {
-            setStatus("Enable StereoInstaller first to detect or patch Discord voice.");
-            return;
-        }
         void loadLogs().then(autoDetect);
     }, []);
 
@@ -529,7 +525,6 @@ export default definePlugin({
     tags: ["Utility"],
     authors: [{ name: "irritably", id: 928787166916640838n }],
     reporterTestable: ReporterTestable.None,
-    managedStyle,
     settings,
     settingsAboutComponent: ErrorBoundary.wrap(StereoWarning, { noop: true }),
     toolboxActions: {
@@ -537,7 +532,6 @@ export default definePlugin({
     },
 
     start() {
-        pluginStarted = true;
         if (!SettingsPlugin.customEntries.some(entry => entry.key === SETTINGS_ENTRY_KEY)) {
             SettingsPlugin.customEntries.push({
                 key: SETTINGS_ENTRY_KEY,
@@ -548,12 +542,11 @@ export default definePlugin({
         }
 
         void Native.autoDetect().then(result => {
-            if (pluginStarted && result.success) notifyRepatchIfNeeded(result.data);
+            if (result.success) notifyRepatchIfNeeded(result.data);
         }, () => void 0);
     },
 
     stop() {
-        pluginStarted = false;
         removeFromArray(SettingsPlugin.customEntries, entry => entry.key === SETTINGS_ENTRY_KEY);
     }
 });

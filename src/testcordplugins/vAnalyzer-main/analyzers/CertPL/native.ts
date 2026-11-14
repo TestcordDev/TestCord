@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { safeFetch } from "@main/utils/safeFetch";
 import { IpcMainInvokeEvent } from "electron";
 
 let cachedText: string | null = null;
@@ -17,12 +16,11 @@ async function fetchList(): Promise<string> {
         return cachedText;
     }
 
-    const res = await safeFetch("https://hole.cert.pl/domains/v2/domains.json", {
+    const res = await fetch("https://hole.cert.pl/domains/v2/domains.json", {
         headers: {
             "accept": "application/json",
             "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
-        },
-        signal: AbortSignal.timeout(15_000)
+        }
     });
 
     if (!res.ok) {

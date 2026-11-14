@@ -32,7 +32,6 @@ export default definePlugin({
     name: "Freaky",
     description: "freaky.",
     authors: [TestcordDevs.x2b],
-    dependencies: ["CommandsAPI"],
     commands: [
         {
             name: "freakytransform",
@@ -44,8 +43,8 @@ export default definePlugin({
                 type: ApplicationCommandOptionType.STRING,
                 required: true
             }],
-            execute: async (opts, ctx) => {
-                await sendMessage(ctx.channel.id, { content: makeFreaky(findOption(opts, "message", "")) });
+            execute: (opts, ctx) => {
+                sendMessage(ctx.channel.id, { content: makeFreaky(findOption(opts, "message", "")) });
             }
         }
     ]

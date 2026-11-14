@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
@@ -36,7 +38,6 @@ import {
     VoiceStateStore,
 } from "@webpack/common";
 
-import managedStyle from "./styles.css?managed";
 import {
     addUserToList,
     addUserToStateChangeFilterList,
@@ -219,16 +220,10 @@ function CustomSoundSettings({ soundKey, nameKey }: { soundKey: string; nameKey:
 
         setBusy(true);
         const audio = new Audio(customSound);
-        const stop = () => {
-            audio.pause();
-            activeAudioStops.delete(stop);
-            setBusy(false);
-        };
-        activeAudioStops.add(stop);
         audio.volume = settings.store.volume;
-        audio.onended = stop;
-        audio.onerror = stop;
-        audio.play().catch(stop);
+        audio.onended = () => setBusy(false);
+        audio.onerror = () => setBusy(false);
+        audio.play().catch(() => setBusy(false));
     };
 
     return (
@@ -293,29 +288,24 @@ let onQueueChange: (() => void) | null = null;
 let currentAudio: HTMLAudioElement | null = null;
 let currentInterruptKey: string | undefined;
 let currentStop: (() => void) | null = null;
-const activeAudioStops = new Set<() => void>();
-let lifecycleGeneration = 0;
 
 const COMMON_ACTIONS = ["myooted", "un-myooted", "deafind", "un-deafind", "started streaming", "stopped streaming"];
 const DEFAULT_VOICE = "en_us_001";
 let preCacheInitialized = false;
 
-async function preCacheCommonActions(generation: number) {
-    if (preCacheInitialized || generation !== lifecycleGeneration) return;
+async function preCacheCommonActions() {
+    if (preCacheInitialized) return;
     preCacheInitialized = true;
 
     await new Promise(r => setTimeout(r, 3000));
-    if (generation !== lifecycleGeneration) return;
 
     for (const action of COMMON_ACTIONS) {
-        if (generation !== lifecycleGeneration) return;
         const cacheKey = `${DEFAULT_VOICE}_${action}`;
 
         if (ttsCache.has(cacheKey)) continue;
 
         try {
             const cachedBlob = await getCachedVoiceFromDB(cacheKey);
-            if (generation !== lifecycleGeneration) return;
             if (cachedBlob) {
                 ttsCache.set(cacheKey, URL.createObjectURL(cachedBlob));
                 continue;
@@ -328,12 +318,9 @@ async function preCacheCommonActions(generation: number) {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ text: action, voice: DEFAULT_VOICE, base64: true }),
             });
-            if (generation !== lifecycleGeneration) return;
             recordApiResponse(response);
             if (response.ok) {
-                const responseText = await response.text();
-                if (generation !== lifecycleGeneration) return;
-                const audioData = atob(responseText.trim());
+                const audioData = atob((await response.text()).trim());
                 const binaryData = new Uint8Array(audioData.length);
                 for (let i = 0; i < audioData.length; i++) {
                     binaryData[i] = audioData.charCodeAt(i);
@@ -363,7 +350,6 @@ function interruptPlayback(key: string) {
 }
 
 async function processQueue() {
-    const generation = lifecycleGeneration;
     if (isSpeaking) return;
 
     if (mainQueue.length === 1 && stateQueue.length === 1 &&
@@ -392,10 +378,8 @@ async function processQueue() {
         console.error("TTS Error:", e);
     }
 
-    if (generation !== lifecycleGeneration) return;
     const delay = item.interruptKey ? 800 : 500;
     setTimeout(() => {
-        if (generation !== lifecycleGeneration) return;
         isSpeaking = false;
         onQueueChange?.();
         processQueue();
@@ -425,41 +409,33 @@ function queueSpeak(text: string, userId?: string, interruptKey?: string, queue:
 }
 
 async function speak(text: string, userId?: string, interruptKey?: string, useDefaultVoice?: boolean, sound?: string): Promise<void> {
-    const generation = lifecycleGeneration;
     return new Promise(resolve => {
-        const playAudio = (url: string, playbackRate: number) => generation !== lifecycleGeneration
-            ? Promise.resolve(false)
-            : new Promise<boolean>(resolveAudio => {
-                const audio = new Audio(url);
-                let settled = false;
+        const playAudio = (url: string, playbackRate: number) => new Promise<boolean>(resolveAudio => {
+            const audio = new Audio(url);
+            let settled = false;
 
-                const finish = (completed: boolean) => {
-                    if (settled) return;
-                    settled = true;
-                    activeAudioStops.delete(stop);
-                    if (currentStop === stop) {
-                        currentAudio = null;
-                        currentInterruptKey = undefined;
-                        currentStop = null;
-                    }
-                    resolveAudio(completed);
-                };
+            const finish = (completed: boolean) => {
+                if (settled) return;
+                settled = true;
+                if (currentStop === stop) {
+                    currentAudio = null;
+                    currentInterruptKey = undefined;
+                    currentStop = null;
+                }
+                resolveAudio(completed);
+            };
 
-                const stop = () => {
-                    audio.pause();
-                    finish(false);
-                };
+            const stop = () => finish(false);
 
-                activeAudioStops.add(stop);
-                audio.volume = settings.store.volume;
-                audio.playbackRate = playbackRate;
-                audio.onended = () => finish(true);
-                audio.onerror = stop;
-                currentAudio = audio;
-                currentInterruptKey = interruptKey;
-                currentStop = stop;
-                audio.play().catch(stop);
-            });
+            audio.volume = settings.store.volume;
+            audio.playbackRate = playbackRate;
+            audio.onended = () => finish(true);
+            audio.onerror = stop;
+            currentAudio = audio;
+            currentInterruptKey = interruptKey;
+            currentStop = stop;
+            audio.play().catch(stop);
+        });
 
         const getTtsUrl = async (speechText: string, voice: string) => {
             const cacheKey = `${voice}_${speechText}`;
@@ -470,7 +446,6 @@ async function speak(text: string, userId?: string, interruptKey?: string, useDe
 
             try {
                 const cachedBlob = await getCachedVoiceFromDB(cacheKey);
-                if (generation !== lifecycleGeneration) return null;
                 if (cachedBlob) {
                     const url = URL.createObjectURL(cachedBlob);
                     ttsCache.set(cacheKey, url);
@@ -493,7 +468,6 @@ async function speak(text: string, userId?: string, interruptKey?: string, useDe
                         base64: true,
                     }),
                 });
-                if (generation !== lifecycleGeneration) return null;
                 recordApiResponse(response);
 
                 if (!response.ok) {
@@ -501,9 +475,7 @@ async function speak(text: string, userId?: string, interruptKey?: string, useDe
                     return null;
                 }
 
-                const responseText = await response.text();
-                if (generation !== lifecycleGeneration) return null;
-                const audioData = atob(responseText.trim());
+                const audioData = atob((await response.text()).trim());
                 const binaryData = new Uint8Array(audioData.length);
                 for (let i = 0; i < audioData.length; i++) {
                     binaryData[i] = audioData.charCodeAt(i);
@@ -693,15 +665,6 @@ function getTypeAndChannelId(
     return ["", ""];
 }
 
-const STATE_PREVIEWS: Record<string, [StateActionType, boolean]> = {
-    mute: ["mute", true],
-    unmute: ["mute", false],
-    deafen: ["deaf", true],
-    undeafen: ["deaf", false],
-    streamStart: ["stream", true],
-    streamStop: ["stream", false],
-};
-
 function playSample(tempSettings: any, type: string) {
     const settingsobj = Object.assign(
         {},
@@ -710,23 +673,14 @@ function playSample(tempSettings: any, type: string) {
     );
     const currentUser = UserStore.getCurrentUser();
     const myGuildId = SelectedGuildStore.getGuildId();
-    const displayName = currentUser.globalName ?? currentUser.username;
-    const nickname = (myGuildId ? GuildMemberStore.getNick(myGuildId, currentUser.id) : null) ?? currentUser.username;
-
-    const statePreview = STATE_PREVIEWS[type];
-    if (statePreview) {
-        const seg = buildStateSegments(statePreview[0], statePreview[1], nickname, true);
-        queueStateSplitAnnouncement(currentUser.id, seg.intro, seg.action);
-        return;
-    }
 
     queueSpeak(
         formatText(
             settingsobj[type + "Message"],
             currentUser.username,
             "general",
-            displayName,
-            nickname,
+            currentUser.globalName ?? currentUser.username,
+            (myGuildId ? GuildMemberStore.getNick(myGuildId, currentUser.id) : null) ?? currentUser.username,
             settingsobj.latinOnly
         ),
         undefined,
@@ -913,7 +867,6 @@ function VoiceSelectModal({ modalProps, user }: { modalProps: RenderModalProps; 
 
     const previewVoice = async (text: string) => {
         setBusy(true);
-        const generation = lifecycleGeneration;
         const voice = currentValue === DEFAULT_VALUE
             ? (settings.store.customVoice ?? "en_us_001")
             : currentValue;
@@ -923,43 +876,21 @@ function VoiceSelectModal({ modalProps, user }: { modalProps: RenderModalProps; 
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ text, voice, base64: true }),
             });
-            if (generation !== lifecycleGeneration) {
-                setBusy(false);
-                return;
-            }
             recordApiResponse(response);
             if (response.ok) {
-                const responseText = await response.text();
-                if (generation !== lifecycleGeneration) {
-                    setBusy(false);
-                    return;
-                }
-                const audioData = atob(responseText.trim());
+                const audioData = atob((await response.text()).trim());
                 const binaryData = new Uint8Array(audioData.length);
                 for (let i = 0; i < audioData.length; i++) {
                     binaryData[i] = audioData.charCodeAt(i);
                 }
                 const blob = new Blob([binaryData], { type: "audio/mpeg" });
-                const url = URL.createObjectURL(blob);
-                const audio = new Audio(url);
-                const stop = () => {
-                    audio.pause();
-                    URL.revokeObjectURL(url);
-                    activeAudioStops.delete(stop);
-                    setBusy(false);
-                };
-                activeAudioStops.add(stop);
+                const audio = new Audio(URL.createObjectURL(blob));
                 audio.volume = settings.store.volume ?? 1;
                 audio.playbackRate = settings.store.rate ?? 1;
-                audio.onended = stop;
-                audio.onerror = stop;
-                try {
-                    await audio.play();
-                    return;
-                } catch (e) {
-                    stop();
-                    throw e;
-                }
+                audio.onended = () => setBusy(false);
+                audio.onerror = () => setBusy(false);
+                await audio.play();
+                return;
             }
         } catch (e) {
             recordApiError(e);
@@ -1119,30 +1050,13 @@ export default definePlugin({
     tags: ["Accessibility", "Voice"],
     authors: [Devs.Ven, Devs.Nyako, TestcordDevs.Loukios, TestcordDevs.examplegit, TestcordDevs.qdnx],
     settings,
-    managedStyle,
     contextMenus: {
         "user-context": UserContextMenuPatch,
         "user-profile-actions": UserContextMenuPatch
     },
 
     start() {
-        preCacheCommonActions(lifecycleGeneration);
-    },
-
-    stop() {
-        lifecycleGeneration++;
-        preCacheInitialized = false;
-        mainQueue.length = 0;
-        stateQueue.length = 0;
-        isSpeaking = false;
-        for (const stop of [...activeAudioStops]) stop();
-        activeAudioStops.clear();
-        currentAudio = null;
-        currentInterruptKey = undefined;
-        currentStop = null;
-        onQueueChange?.();
-        for (const url of ttsCache.values()) URL.revokeObjectURL(url);
-        ttsCache.clear();
+        preCacheCommonActions();
     },
 
     flux: {
@@ -1229,9 +1143,8 @@ export default definePlugin({
 
                         if (!throttled) {
                             const template = settings.store[type + "Message"];
-                            const user = UserStore.getUser(userId);
-                            const u = isMe && !settings.store.sayOwnName ? "" : user?.username ?? "";
-                            const displayName = u && (user?.globalName ?? u);
+                            const u = isMe && !settings.store.sayOwnName ? "" : UserStore.getUser(userId).username;
+                            const displayName = u && (UserStore.getUser(userId).globalName ?? u);
                             const nickname = u && ((myGuildId ? GuildMemberStore.getNick(myGuildId, userId) : null) ?? displayName);
                             const channel = ChannelStore.getChannel(id)?.name ?? "channel";
 
@@ -1264,9 +1177,8 @@ export default definePlugin({
                 if (shouldSkipAnnouncement) continue;
                 if (!allowStateChange(userId, isMe)) continue;
 
-                const user = UserStore.getUser(userId);
-                const userObj = isMe && !settings.store.sayOwnName ? "" : user?.username ?? "";
-                const displayName = userObj && (user?.globalName ?? userObj);
+                const userObj = isMe && !settings.store.sayOwnName ? "" : UserStore.getUser(userId).username;
+                const displayName = userObj && (UserStore.getUser(userId).globalName ?? userObj);
                 const nickname = userObj && ((myGuildId ? GuildMemberStore.getNick(myGuildId, userId) : null) ?? displayName);
                 const preferredName = nickname || displayName || userObj || (isMe ? "You" : "Someone");
 

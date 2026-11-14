@@ -39,7 +39,7 @@ export default definePlugin({
             replacement: [
                 {
                     match: /function \i\((\i),\i\){return/,
-                    replace: "$& $self.shouldSpoiler($1?.originalItem?.filename) || "
+                    replace: "$& $self.shouldSpoiler($1.originalItem.filename) || "
                 },
                 {
                     match: /(\i)=\(0,\i\.getOb.{27,35}\);(?=if\((\i).type)/,

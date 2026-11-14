@@ -20,11 +20,8 @@ export {
     musicControlsPatches,
     MusicControlsSettingsModal,
     openMusicControlsSettings,
-    SpotifyStore,
     startMusicControls,
     stopMusicControls,
-    stopSpotifyLrcStore,
-    stopSpotifyStore,
 } from "./musicControls";
 export * from "./registry";
 export * from "./types";

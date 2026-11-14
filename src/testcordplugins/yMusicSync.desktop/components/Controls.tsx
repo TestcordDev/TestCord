@@ -8,15 +8,11 @@ import { BaseText } from "@components/BaseText";
 import { makeLazy } from "@utils/lazy";
 import { formatDurationMs } from "@utils/text";
 import { Button, React, Slider, Tooltip, useEffect, useRef, useState } from "@webpack/common";
-import type { ComponentProps, ComponentType } from "react";
 
 import { ICONS, TEXT } from "../constants";
 import { cl } from "../css";
 import { YMusicSyncStore } from "../store";
 import type { PlayerSnapshot } from "../types";
-
-type ControlledSliderProps = ComponentProps<typeof Slider> & { value?: number; };
-const ControlledSlider: ComponentType<ControlledSliderProps> = Slider;
 
 export function Icon({ path }: { path: string; }) {
     return (
@@ -79,65 +75,59 @@ export function ProgressSlider({ snapshot, disabled }: { snapshot: PlayerSnapsho
 
     const dragPositionRef = useRef(YMusicSyncStore.positionMs);
     if (!dragging) dragPositionRef.current = YMusicSyncStore.positionMs;
-    const position = Math.min(dragPositionRef.current, duration);
+    const position = dragPositionRef.current;
 
-    useEffect(() => {
-        if (!dragging) return;
+    const endDrag = () => {
+        window.setTimeout(() => setDragging(false), 0);
+    };
 
-        const finish = () => {
-            window.setTimeout(() => setDragging(false), 0);
-        };
-        window.addEventListener("pointerup", finish, true);
-        window.addEventListener("pointercancel", finish, true);
-        return () => {
-            window.removeEventListener("pointerup", finish, true);
-            window.removeEventListener("pointercancel", finish, true);
-        };
-    }, [dragging]);
+    const keySecondRef = useRef(0);
+    if (!dragging) keySecondRef.current = Math.floor(position / 1000);
+    const key = `${snapshot.trackId}-${snapshot.isPlaying}-${keySecondRef.current}`;
 
     useEffect(() => {
         if (!snapshot.isPlaying || dragging) return;
 
-        let timer: number;
-        const schedule = () => {
-            const remainder = 1000 - (YMusicSyncStore.positionMs % 1000);
-            timer = window.setTimeout(() => {
-                if (!document.hidden) setTick(current => current + 1);
-                schedule();
-            }, Math.max(50, remainder));
+        let frame: number;
+        let lastSecond = -1;
+
+        const step = () => {
+            if (!document.hidden) {
+                const second = Math.floor(YMusicSyncStore.positionMs / 1000);
+                if (second !== lastSecond) {
+                    lastSecond = second;
+                    setTick(current => current + 1);
+                }
+            }
+            frame = requestAnimationFrame(step);
         };
 
-        schedule();
-        return () => window.clearTimeout(timer);
-    }, [snapshot.isPlaying, snapshot.positionMs, snapshot.trackId, dragging]);
+        frame = requestAnimationFrame(step);
+        return () => cancelAnimationFrame(frame);
+    }, [snapshot.isPlaying, dragging]);
 
     return (
         <div className={cl("progress")}>
             <div
                 className={cl("progress-track")}
                 onPointerDownCapture={() => setDragging(true)}
+                onPointerUpCapture={endDrag}
+                onPointerCancelCapture={endDrag}
             >
-                <ControlledSlider
-                    key={snapshot.trackId}
+                <Slider
+                    key={key}
                     aria-label={TEXT.trackPosition}
                     disabled={disabled}
                     mini
                     hideBubble
-                    initialValue={position}
-                    value={position}
+                    initialValue={Math.min(position, duration)}
                     minValue={0}
                     maxValue={duration}
                     keyboardStep={5000}
                     onValueRender={(value: number) => formatDurationMs(value)}
-                    asValueChanges={(value: number) => {
-                        dragPositionRef.current = value;
-                        setDragging(true);
-                        setTick(current => current + 1);
-                    }}
                     onValueChange={(value: number) => {
                         dragPositionRef.current = value;
                         YMusicSyncStore.seek(value);
-                        setDragging(false);
                     }}
                 />
             </div>
@@ -159,29 +149,19 @@ function volumeIcon(volume: number): string {
 }
 
 export function VolumeSlider({ snapshot, disabled }: { snapshot: PlayerSnapshot; disabled: boolean; }) {
-    const [, setTick] = useState(0);
     const [dragging, setDragging] = useState(false);
     const dragVolumeRef = useRef(snapshot.volume);
     if (!dragging) dragVolumeRef.current = snapshot.volume;
 
-    useEffect(() => {
-        if (!dragging) return;
-
-        const finish = () => {
-            window.setTimeout(() => setDragging(false), 0);
-        };
-        window.addEventListener("pointerup", finish, true);
-        window.addEventListener("pointercancel", finish, true);
-        return () => {
-            window.removeEventListener("pointerup", finish, true);
-            window.removeEventListener("pointercancel", finish, true);
-        };
-    }, [dragging]);
+    const keyVolumeRef = useRef(snapshot.volume);
+    if (!dragging) keyVolumeRef.current = snapshot.volume;
 
     return (
         <div
             className={cl("volume")}
             onPointerDownCapture={() => setDragging(true)}
+            onPointerUpCapture={() => setDragging(false)}
+            onPointerCancelCapture={() => setDragging(false)}
         >
             <IconButton
                 label={snapshot.volume <= 0 ? TEXT.unmute : TEXT.mute}
@@ -190,24 +170,18 @@ export function VolumeSlider({ snapshot, disabled }: { snapshot: PlayerSnapshot;
                 disabled={disabled}
             />
             <div className={cl("volume-track")}>
-                <ControlledSlider
+                <Slider
+                    key={keyVolumeRef.current}
                     aria-label={TEXT.volume}
                     disabled={disabled}
                     mini
                     initialValue={dragVolumeRef.current}
-                    value={dragVolumeRef.current}
                     minValue={0}
                     maxValue={100}
                     onValueRender={(value: number) => `${Math.round(value)}%`}
-                    asValueChanges={(value: number) => {
-                        dragVolumeRef.current = value;
-                        setDragging(true);
-                        setTick(current => current + 1);
-                    }}
                     onValueChange={(value: number) => {
                         dragVolumeRef.current = value;
                         YMusicSyncStore.setVolume(value);
-                        setDragging(false);
                     }}
                 />
             </div>

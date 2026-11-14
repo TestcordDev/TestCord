@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
@@ -13,7 +15,6 @@ import { Guild } from "@vencord/discord-types";
 import { Menu, React } from "@webpack/common";
 
 import { openCopyModal } from "./CopyModal";
-import managedStyle from "./style.css?managed";
 import { openXRayModal } from "./XRayModal";
 
 export const logger = new Logger("ServerToolkit");
@@ -106,7 +107,6 @@ export default definePlugin({
         "All-in-one server utility. Right-click any guild for an X-Ray inspector and a powerful Duplicate/Clone modal (roles, channels, emojis, stickers, webhooks, server settings, optional overwrite of an existing target).",
     authors: [TestcordDevs.sirphantom89],
     tags: ["Servers", "Utility"],
-    managedStyle,
     settings,
     contextMenus: {
         "guild-context": guildContextPatch,

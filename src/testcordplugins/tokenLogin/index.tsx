@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { DataStore } from "@api/index";
 import { Flex } from "@components/Flex";
 import SettingsPlugin from "@plugins/_core/settings";
@@ -11,8 +13,6 @@ import { TestcordDevs } from "@utils/constants";
 import * as Modal from "@utils/modal";
 import definePlugin, { type IconProps } from "@utils/types";
 import { Button, React, Text, TextInput } from "@webpack/common";
-
-import managedStyle from "./styles.css?managed";
 
 function KeyIcon({ height = 20, width = 20, className }: IconProps) {
     return (
@@ -22,44 +22,21 @@ function KeyIcon({ height = 20, width = 20, className }: IconProps) {
     );
 }
 
-let activeLoginCleanup: (() => void) | null = null;
-
 const loginWithToken = (token: string) => {
-    activeLoginCleanup?.();
-
-    const serializedToken = JSON.stringify(token);
     const iframe = document.createElement("iframe");
-    iframe.style.display = "none";
     document.body.appendChild(iframe);
-
     const { contentWindow } = iframe;
-    if (!contentWindow) {
-        iframe.remove();
+    if (contentWindow) {
+        const interval = setInterval(() => {
+            contentWindow.localStorage.token = `"${token}"`;
+        }, 50);
+        setTimeout(() => {
+            clearInterval(interval);
+            location.reload();
+        }, 2500);
+    } else {
         console.error("Failed to access iframe contentWindow");
-        return;
     }
-
-    const writeToken = () => {
-        try {
-            contentWindow.localStorage.token = serializedToken;
-        } catch { }
-    };
-
-    writeToken();
-    const interval = setInterval(writeToken, 50);
-    const timeout = setTimeout(() => {
-        cleanup();
-        location.reload();
-    }, 2500);
-
-    function cleanup() {
-        clearInterval(interval);
-        clearTimeout(timeout);
-        iframe.remove();
-        if (activeLoginCleanup === cleanup) activeLoginCleanup = null;
-    }
-
-    activeLoginCleanup = cleanup;
 };
 
 interface Account {
@@ -82,15 +59,15 @@ class TokenLoginManager {
         await DataStore.set("tokenLoginManager.data", this.accounts);
     }
 
-    async addAccount(account: Omit<Account, "id">) {
+    addAccount(account: Omit<Account, "id">) {
         const id = crypto.randomUUID();
         this.accounts[id] = { ...account, id };
-        await this.save();
+        this.save();
     }
 
-    async deleteAccount(id: string) {
+    deleteAccount(id: string) {
         delete this.accounts[id];
-        await this.save();
+        this.save();
     }
 }
 
@@ -126,8 +103,8 @@ const AddAccountModal = ({ manager, onClose, ...props }: { manager: TokenLoginMa
                     <Button
                         color={Button.Colors.BRAND}
                         disabled={!username || !token}
-                        onClick={async () => {
-                            await manager.addAccount({ username, token });
+                        onClick={() => {
+                            manager.addAccount({ username, token });
                             onClose();
                         }}
                     >
@@ -175,8 +152,8 @@ const AccountEntryComponent = ({ account, manager, onDelete }: {
                 <Button
                     size={Button.Sizes.SMALL}
                     color={Button.Colors.RED}
-                    onClick={async () => {
-                        await manager.deleteAccount(account.id);
+                    onClick={() => {
+                        manager.deleteAccount(account.id);
                         onDelete();
                     }}
                 >
@@ -240,7 +217,6 @@ export default definePlugin({
     description: "Manage and login with user tokens",
     tags: ["Privacy", "Utility"],
     authors: [TestcordDevs.x2b, TestcordDevs.nnenaza],
-    managedStyle,
 
     tokenLoginManager: null as TokenLoginManager | null,
     ui: null as TokenLoginManagerUI | null,
@@ -270,7 +246,6 @@ export default definePlugin({
     },
 
     stop() {
-        activeLoginCleanup?.();
         const { customEntries, customSections } = SettingsPlugin;
         const entry = customEntries.findIndex(entry => entry.key === "tokenLoginManager");
         if (entry !== -1) customEntries.splice(entry, 1);

@@ -231,28 +231,6 @@ const GuildedServerListItemPillComponent = findComponentByCodeLazy("overlay:d=!1
 const DeveloperMode = getUserSettingLazy("appearance", "developerMode");
 let favoriteGifPickerInstance: FavoriteGifPickerInstance | null = null;
 let isServerSearchButtonRegistered = false;
-let isPluginActive = false;
-const activeSearchControllers = new Set<AbortController>();
-
-export function createSearchAbortController(): AbortController {
-    const controller = new AbortController();
-    if (!isPluginActive) {
-        controller.abort();
-        return controller;
-    }
-    activeSearchControllers.add(controller);
-    controller.signal.addEventListener("abort", () => {
-        activeSearchControllers.delete(controller);
-    }, { once: true });
-    return controller;
-}
-
-function abortAllActiveSearches() {
-    for (const controller of activeSearchControllers) {
-        controller.abort();
-    }
-    activeSearchControllers.clear();
-}
 
 function renderServerSearchButton() {
     return <SearchServerButton />;
@@ -351,9 +329,7 @@ export const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Show the search button above the server list.",
         default: true,
-        onChange: value => {
-            if (isPluginActive) syncServerSearchButton(Boolean(value));
-        }
+        onChange: value => syncServerSearchButton(Boolean(value))
     },
     quickSwitcherFrequentEnabled: {
         type: OptionType.BOOLEAN,
@@ -486,57 +462,24 @@ function openSearchModal() {
     openModal(modalProps => React.createElement(SearchModal, { modalProps: modalProps as any }));
 }
 
-const EXCLUDED_CLICK_CONTAINER_SELECTOR = [
-    '[role="dialog"]',
-    '[role="menu"]',
-    '[role="listbox"]',
-    '[aria-modal="true"]',
-    '[class*="layerContainer"]',
-    '[class*="popout"]',
-    '[class*="standardSidebarView"]',
-    '[class*="sidebar"]',
-    '[class*="guilds"]',
-    '[class*="privateChannels"]',
-    '[data-list-id="chat-messages"]',
-    '[id^="chat-messages-"]',
-    '[class*="channelTextArea"]',
-    "nav",
-    "aside",
-    ".vc-search-utility-root"
-].join(", ");
+function isAdvancedSearchButton(button: HTMLButtonElement) {
+    const searchableText = `${button.textContent ?? ""} ${button.ariaLabel ?? ""}`.toLowerCase();
 
-function isChannelHeaderSearchTarget(target: Element): boolean {
-    if (target.closest(EXCLUDED_CLICK_CONTAINER_SELECTOR)) return false;
-
-    const channelHeader = target.closest('section[aria-label], header[aria-label], section[class*="title"], header[class*="header"]');
-    const toolbar = target.closest('[aria-label][class*="toolbar"], [class*="toolbar"]');
-    if (!channelHeader || !toolbar || !channelHeader.contains(toolbar)) return false;
-
-    const searchContainer = target.closest('[role="search"], [class*="searchBar"]');
-    if (searchContainer && toolbar.contains(searchContainer)) {
-        const innerBtn = target.closest('button, [role="button"]');
-        if (innerBtn && searchContainer.contains(innerBtn) && innerBtn !== searchContainer) {
-            const innerLabel = (innerBtn.getAttribute("aria-label") ?? "").toLowerCase();
-            if (innerLabel.includes("clear") || innerLabel.includes("effacer") || innerLabel.includes("close")) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    const button = target.closest('button, [role="button"]');
-    if (!button || !toolbar.contains(button)) return false;
-
-    const label = (button.getAttribute("aria-label") ?? "").trim().toLowerCase();
-    return /^(search|rechercher)\b/.test(label);
+    return searchableText.includes("rechercher")
+        || searchableText.includes("lancer une conversation")
+        || searchableText.includes("search")
+        || searchableText.includes("start a conversation");
 }
 
 function onDocumentClick(event: Event) {
-    if (!isPluginActive || settings.store.disableCustomSearchPopup) return;
+    if (settings.store.disableCustomSearchPopup) return;
 
     const { target } = event;
     if (!(target instanceof Element)) return;
-    if (!isChannelHeaderSearchTarget(target)) return;
+
+    const button = target.closest("button");
+    if (!(button instanceof HTMLButtonElement)) return;
+    if (!isAdvancedSearchButton(button)) return;
 
     event.preventDefault();
     event.stopPropagation();
@@ -627,14 +570,11 @@ function collectStoredMessages(channelId: string) {
     return messages;
 }
 
-const MAX_CHANNEL_SEARCH_PAGES = 10;
-
-async function searchGuildMessages(guildId: string, query: QueryOptions, signal?: AbortSignal) {
+async function searchGuildMessages(guildId: string, query: QueryOptions) {
     const maxResults = settings.store.maxResults ?? 100;
     const collected = new Map<string, Message>();
 
     for (let offset = 0; offset < maxResults; offset += 25) {
-        if (signal?.aborted) break;
         const requestQuery = buildSearchQueryRequest(query, offset);
         const response = await TestcordRequestCoordinator.request<{ body?: SearchApiResponseBody; }>({
             key: `discord:guild-search:${guildId}:${JSON.stringify(requestQuery)}`,
@@ -644,7 +584,6 @@ async function searchGuildMessages(guildId: string, query: QueryOptions, signal?
                 query: requestQuery
             }) as Promise<{ body?: SearchApiResponseBody; }>,
         });
-        if (signal?.aborted) break;
 
         const messageGroups = response.body?.messages ?? [];
         if (!messageGroups.length) break;
@@ -662,7 +601,7 @@ async function searchGuildMessages(guildId: string, query: QueryOptions, signal?
     return sortMessages(Array.from(collected.values()));
 }
 
-async function searchChannelMessages(channelId: string, query: QueryOptions, signal?: AbortSignal) {
+async function searchChannelMessages(channelId: string, query: QueryOptions) {
     const maxResults = settings.store.maxResults ?? 100;
     const targetChannelId = query.channel_id?.[0] ?? channelId;
     const collected = new Map<string, Message>();
@@ -674,10 +613,8 @@ async function searchChannelMessages(channelId: string, query: QueryOptions, sig
     }
 
     let before: string | undefined;
-    let page = 0;
 
-    while (collected.size < maxResults && page < MAX_CHANNEL_SEARCH_PAGES && !signal?.aborted) {
-        page++;
+    while (collected.size < maxResults) {
         const messages = await TestcordRequestCoordinator.request<Message[]>({
             key: `discord:messages:${targetChannelId}:before:${before ?? ""}:limit:100`,
             ttlMs: 30_000,
@@ -695,7 +632,7 @@ async function searchChannelMessages(channelId: string, query: QueryOptions, sig
             },
             cacheable: Array.isArray,
         });
-        if (signal?.aborted || !messages.length) break;
+        if (!messages.length) break;
 
         for (const message of messages) {
             if (!message.id || collected.has(message.id) || !messageMatchesQuery(message, query)) continue;
@@ -728,32 +665,32 @@ const QuickSearchResultsModal = ErrorBoundary.wrap(({
     });
 
     useEffect(() => {
-        const controller = createSearchAbortController();
+        let cancelled = false;
 
         void (async () => {
             try {
                 const nextResults = guildId
-                    ? await searchGuildMessages(guildId, query, controller.signal)
+                    ? await searchGuildMessages(guildId, query)
                     : channelId
-                        ? await searchChannelMessages(channelId, query, controller.signal)
+                        ? await searchChannelMessages(channelId, query)
                         : [];
 
-                if (controller.signal.aborted) return;
+                if (cancelled) return;
                 setResults(nextResults);
                 setError(null);
             } catch {
-                if (controller.signal.aborted) return;
+                if (cancelled) return;
                 setError("Failed to search messages.");
                 setResults([]);
             } finally {
-                if (!controller.signal.aborted) {
+                if (!cancelled) {
                     setLoading(false);
                 }
             }
         })();
 
         return () => {
-            controller.abort();
+            cancelled = true;
         };
     }, [searchKey]);
 
@@ -847,7 +784,7 @@ const QuickSearchResultsModal = ErrorBoundary.wrap(({
                     <div className={classes(cl("results", "message-results"), cl("quick-search-results"))}>
                         {results.map(message => {
                             const channel = ChannelStore.getChannel(message.channel_id);
-                            const user = (message.author?.id ? UserStore.getUser(message.author.id) : undefined) ?? message.author;
+                            const user = UserStore.getUser(message.author.id) ?? message.author;
 
                             return (
                                 <div
@@ -1483,9 +1420,9 @@ export default definePlugin({
     description: "Combines the web, message, media, quick switcher, and advanced search plugins into one utility.",
     tags: ["Utility", "Servers"],
     authors: [TestcordDevs.x2b],
-    dependencies: ["CommandsAPI", "ContextMenuAPI", "ServerListAPI"],
+    dependencies: ["CommandsAPI"],
     settings,
-    managedStyle: styles,
+    styles,
     patches: [
         {
             find: "onClick:this.handleMessageClick,",
@@ -1689,7 +1626,6 @@ export default definePlugin({
         return filteredFavorites.length !== favorites.length ? filteredFavorites : favorites;
     },
     start() {
-        isPluginActive = true;
         addContextMenuPatch(["message", "channel-context", "user-context"], quickSearchContextMenuPatch);
         addContextMenuPatch("user-context", userMessageSearchContextMenuPatch);
         addContextMenuPatch("message", selectedTextSearchContextMenuPatch);
@@ -1700,8 +1636,6 @@ export default definePlugin({
         document.addEventListener("click", onDocumentClick, true);
     },
     stop() {
-        isPluginActive = false;
-        abortAllActiveSearches();
         removeContextMenuPatch(["message", "channel-context", "user-context"], quickSearchContextMenuPatch);
         removeContextMenuPatch("user-context", userMessageSearchContextMenuPatch);
         removeContextMenuPatch("message", selectedTextSearchContextMenuPatch);

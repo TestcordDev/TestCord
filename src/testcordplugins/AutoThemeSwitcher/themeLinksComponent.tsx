@@ -18,7 +18,7 @@ import { React, TextArea } from "@webpack/common";
  */
 export function ThemeLinksComponent({ setValue }: PluginSettingComponentProps, id: string, description: string) {
     // Get the current state of the specific setting referenced by id, as well as the method to change it
-    const [state, setState] = React.useState(Settings.plugins.AutoThemeSwitcher?.[id] ?? "");
+    const [state, setState] = React.useState(Settings.plugins.AutoThemeSwitcher?.[id] ?? null);
     const [error, setError] = React.useState<string | null>(null);
 
     // Internal function to check if the URL(s) is/are valid
@@ -31,10 +31,10 @@ export function ThemeLinksComponent({ setValue }: PluginSettingComponentProps, i
     function handleChange(newValue: string) {
         // Check validity on our own terms
         // This behemoth of a line checks every newline if it is a URL, removes newline characters, then returns true if all newline URLs are valid, false otherwise
-        const isValid = newValue.split(/\r?\n/)
-            .map(line => line.trim())
-            .filter(line => line.length > 0)
-            .every(line => regexValidateCheck(line));
+        const isValid = (newValue.split(/(\r?\n)/)
+            .filter(line => ["\n", ""].indexOf(line) < 0)
+            .map((line: string) => regexValidateCheck(line)))
+            .every(value => value);
 
         setState(newValue);
         setError(resolveError(isValid));

@@ -137,7 +137,7 @@
 }
 
 /* Banner pages hold 4 wide results; a shorter window avoids an empty strip. */
-.vc-pinterest-tool-profile-modal-content-banner {
+.vc-pinterest-tool-profile-modal-content:has(.vc-pinterest-tool-profile-browser-banner) {
     height: min(418px, 82vh) !important;
 }
 
@@ -618,7 +618,7 @@
 
 .vc-pinterest-tool-card:hover,
 .vc-pinterest-tool-card:focus-visible,
-.vc-pinterest-tool-card-menu-open {
+.vc-pinterest-tool-card:has(.vc-pinterest-tool-menu-button[aria-expanded="true"]) {
     border-color: var(--pt-accent-text);
     box-shadow: 0 0 0 1px var(--pt-accent-text);
     outline: none;

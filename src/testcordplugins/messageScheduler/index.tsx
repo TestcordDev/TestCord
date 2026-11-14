@@ -34,7 +34,6 @@ import {
     onAccountChange,
     parseDuration,
     parseWhen,
-    phantomMessageMap,
     readAttachments,
     recreatePhantoms,
     removeEntry,
@@ -69,8 +68,6 @@ async function addSchedule(channelId: string, content: string, when: string, rep
     return result.ok ? null : result.error ?? "Could not save the schedule.";
 }
 
-const pendingReactionTimers = new Set<ReturnType<typeof setTimeout>>();
-
 function handleReactionEvent(event: FluxReactionEvent): void {
     const { messageId, channelId, emoji } = event;
     if (!messageId || !channelId || !emoji || !isPhantomMessage(messageId)) return;
@@ -78,11 +75,7 @@ function handleReactionEvent(event: FluxReactionEvent): void {
         if (event.type === "MESSAGE_REACTION_ADD") handleReactionAdd(messageId, channelId, emoji);
         else handleReactionRemove(messageId, channelId, emoji);
     } else {
-        const timer = setTimeout(() => {
-            pendingReactionTimers.delete(timer);
-            resyncPhantomReactions(messageId, channelId);
-        }, 50);
-        pendingReactionTimers.add(timer);
+        setTimeout(() => resyncPhantomReactions(messageId, channelId), 50);
     }
 }
 
@@ -214,11 +207,7 @@ export default definePlugin({
         find: "}addReaction(",
         replacement: { match: /this\.channel_id=(\i)\.channel_id,/, replace: "$&this.scheduledMessageData=$1.scheduledMessageData," }
     }],
-    renderMessageAccessory(props: Record<string, any>) {
-        const { message } = props;
-        if ((phantomMessageMap.size === 0 || !phantomMessageMap.has(message?.id)) && !message?.scheduledMessageData) return null;
-        return <MessageAccessory message={message} />;
-    },
+    renderMessageAccessory: (props: Record<string, any>) => <MessageAccessory message={props.message} />,
     async onBeforeMessageSend(channelId: string, messageObj: MessageObject, options: SendMessageOptions) {
         if (!isScheduleModeEnabled) return;
         try {
@@ -252,8 +241,6 @@ export default definePlugin({
         currentAccount = UserStore.getCurrentUser()?.id;
     },
     stop() {
-        for (const timer of pendingReactionTimers) clearTimeout(timer);
-        pendingReactionTimers.clear();
         stopScheduler();
         setScheduleModeEnabled(false);
     }

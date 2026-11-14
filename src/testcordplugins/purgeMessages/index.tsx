@@ -21,38 +21,7 @@ import { TestcordDevs } from "@utils/constants";
 import { sleep } from "@utils/misc";
 import definePlugin from "@utils/types";
 import { Channel, Message } from "@vencord/discord-types";
-import { Constants, Forms, MessageStore, RestAPI, UserStore } from "@webpack/common";
-
-import managedStyle from "./style.css?managed";
-
-const MIN_DELETE_DELAY_MS = 200;
-const DELETABLE_TYPES = new Set([0, 19]);
-const activePurges = new Set<{ cancelled: boolean; }>();
-
-async function deleteSingleMessage(channelId: string, messageId: string, token: { cancelled: boolean; }): Promise<boolean> {
-    const url = Constants.Endpoints.MESSAGE(channelId, messageId);
-    for (let attempt = 0; attempt < 6; attempt++) {
-        if (token.cancelled) return false;
-        try {
-            await RestAPI.del({ url });
-            return true;
-        } catch (error: any) {
-            if (token.cancelled) return false;
-            if (error?.status === 429) {
-                const retryAfter = Number(error?.body?.retry_after);
-                const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
-                    ? Math.ceil(retryAfter * 1000) + 100
-                    : 1000;
-                await sleep(waitMs);
-                continue;
-            }
-            if (error?.status === 404) return false;
-            console.error("[PurgeMessages] Failed to delete message:", messageId, error);
-            return false;
-        }
-    }
-    return false;
-}
+import { Forms, MessageActions, MessageStore, UserStore } from "@webpack/common";
 
 async function deleteMessages(amount: number, channel: Channel, delay: number = 1500): Promise<number> {
     let deleted = 0;
@@ -74,7 +43,7 @@ async function deleteMessages(amount: number, channel: Channel, delay: number = 
         return 0;
     }
 
-    const allMessages = messagesData._array.filter((m: Message) => m.author?.id === userId && (m.type === undefined || DELETABLE_TYPES.has(m.type)));
+    const allMessages = messagesData._array.filter((m: Message) => m.author?.id === userId);
     const messages: Message[] = [...allMessages].reverse().slice(0, amount);
 
     if (messages.length === 0) {
@@ -82,27 +51,18 @@ async function deleteMessages(amount: number, channel: Channel, delay: number = 
         return 0;
     }
 
-    const safeDelay = Math.max(MIN_DELETE_DELAY_MS, Number.isFinite(delay) ? delay : 1500);
-    const token = { cancelled: false };
-    activePurges.add(token);
-
     console.log("[PurgeMessages] Attempting to delete", messages.length, "messages from channel", channelId);
 
-    try {
-        for (let i = 0; i < messages.length; i++) {
-            if (token.cancelled) break;
-            const message = messages[i];
+    for (const message of messages) {
+        try {
             if (!message.id) continue;
-
-            const ok = await deleteSingleMessage(channelId, message.id, token);
-            if (ok) deleted++;
-            if (deleted >= amount || token.cancelled) break;
-            if (i < messages.length - 1) {
-                await sleep(safeDelay);
-            }
+            MessageActions.deleteMessage(channelId, message.id);
+            deleted++;
+            if (deleted >= amount) break;
+            await sleep(delay);
+        } catch (error) {
+            console.error("[PurgeMessages] Failed to delete message:", message.id, error);
         }
-    } finally {
-        activePurges.delete(token);
     }
 
     console.log("[PurgeMessages] Deleted", deleted, "messages");
@@ -114,20 +74,12 @@ export default definePlugin({
     name: "PurgeMessages",
     description: "Purges messages from a channel",
     tags: ["Chat", "Utility"],
-    dependencies: ["CommandsAPI"],
     authors: [TestcordDevs.x2b],
-    managedStyle,
     settingsAboutComponent: () => <>
-        <Forms.FormText className="purge-warning">
+        <Forms.FormText className="plugin-warning">
             We can't guarantee this plugin won't get you warned or banned.
         </Forms.FormText>
     </>,
-    stop() {
-        for (const token of activePurges) {
-            token.cancelled = true;
-        }
-        activePurges.clear();
-    },
     commands: [
         {
             name: "purge",

@@ -1,12 +1,12 @@
 div[data-selenium-video-tile],
-div[data-selenium-video-tile] div[class*="videoWrapper"],
-div[data-selenium-video-tile] div[class*="media-engine-video"],
-div[data-selenium-video-tile] video {
+div[class*="videoWrapper"],
+div[class*="media-engine-video"],
+video {
     border-radius: var(--vc-pfp-radius, 12px) !important;
 }
 
 div[data-selenium-video-tile],
-div[data-selenium-video-tile] div[class*="videoWrapper"] {
+div[class*="videoWrapper"] {
     overflow: hidden !important;
 }
 

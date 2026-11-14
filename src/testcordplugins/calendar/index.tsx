@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { HeaderBarButton } from "@api/HeaderBar";
 import { DataStore } from "@api/index";
 import { showNotification } from "@api/Notifications";
@@ -14,8 +16,6 @@ import { copyWithToast } from "@utils/discord";
 import { closeModal, ModalCloseButton, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { moment, React, ScrollerThin, Tooltip, useEffect, useMemo, useRef, useState } from "@webpack/common";
-
-import managedStyle from "./style.css?managed";
 
 const cl = classNameFactory("vc-cal-");
 const STORE_KEY = "Calendar_notes_v2";
@@ -94,139 +94,13 @@ export const settings = definePluginSettings({
     },
 });
 
-let _cachedLocalNotes: NotesMap | null = null;
-let _cachedGoogleNotes: NotesMap | null = null;
-let reminderInterval: ReturnType<typeof setInterval> | null = null;
-const firedReminderKeys = new Set<string>();
-
-const VALID_RECURRING = new Set<CalendarNote["recurring"]>(["none", "daily", "weekly", "monthly", "yearly"]);
-
-function sanitizeNotesMap(raw: unknown): NotesMap | null {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const out: NotesMap = {};
-    for (const [dateKey, arr] of Object.entries(raw as Record<string, unknown>)) {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !Array.isArray(arr)) return null;
-        const validNotes: CalendarNote[] = [];
-        for (const item of arr) {
-            if (!item || typeof item !== "object" || Array.isArray(item)) return null;
-            const n = item as Record<string, unknown>;
-            if (typeof n.text !== "string" || typeof n.timestamp !== "number" || !Number.isFinite(n.timestamp)) {
-                return null;
-            }
-            const category = typeof n.category === "string" && Object.prototype.hasOwnProperty.call(CATEGORY_DEFS, n.category)
-                ? n.category
-                : "personal";
-            const color = typeof n.color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(n.color)
-                ? n.color
-                : CATEGORY_DEFS[category].color;
-            const format = typeof n.format === "string" && ["f", "F", "d", "D", "t", "T", "R", "U"].includes(n.format)
-                ? n.format
-                : "f";
-            const recurring = typeof n.recurring === "string" && VALID_RECURRING.has(n.recurring as CalendarNote["recurring"])
-                ? (n.recurring as CalendarNote["recurring"])
-                : "none";
-            const reminderMinutes = typeof n.reminderMinutes === "number" && Number.isFinite(n.reminderMinutes) && n.reminderMinutes > 0
-                ? n.reminderMinutes
-                : undefined;
-            validNotes.push({
-                id: typeof n.id === "string" && n.id ? n.id : crypto.randomUUID(),
-                text: n.text,
-                timestamp: n.timestamp,
-                format,
-                color,
-                category,
-                recurring,
-                ...(reminderMinutes ? { reminderMinutes } : {}),
-                ...(typeof n.isGoogle === "boolean" ? { isGoogle: n.isGoogle } : {}),
-                ...(typeof n.googleLocation === "string" ? { googleLocation: n.googleLocation } : {}),
-            });
-        }
-        if (validNotes.length > 0) out[dateKey] = validNotes;
-    }
-    return out;
-}
-
-function getNextOccurrenceForReminder(note: CalendarNote, nowMs: number): number | null {
-    if (!note.reminderMinutes || note.reminderMinutes <= 0) return null;
-    const offsetMs = note.reminderMinutes * 60_000;
-    if (!note.recurring || note.recurring === "none") {
-        return note.timestamp;
-    }
-    const base = new Date(note.timestamp);
-    if (Number.isNaN(base.getTime())) return null;
-    const targetEventDate = new Date(nowMs + offsetMs);
-    const candidate = new Date(
-        targetEventDate.getFullYear(),
-        targetEventDate.getMonth(),
-        targetEventDate.getDate(),
-        base.getHours(),
-        base.getMinutes(),
-        0,
-        0
-    );
-    if (candidate.getTime() < base.getTime()) return null;
-    switch (note.recurring) {
-        case "daily":
-            return candidate.getTime();
-        case "weekly":
-            return candidate.getDay() === base.getDay() ? candidate.getTime() : null;
-        case "monthly":
-            return candidate.getDate() === base.getDate() ? candidate.getTime() : null;
-        case "yearly":
-            return candidate.getMonth() === base.getMonth() && candidate.getDate() === base.getDate()
-                ? candidate.getTime()
-                : null;
-        default:
-            return null;
-    }
-}
-
-async function checkCalendarReminders(): Promise<void> {
-    try {
-        const local = _cachedLocalNotes ?? await loadNotes();
-        const google = _cachedGoogleNotes ?? await loadGoogleNotes();
-        const nowMs = Date.now();
-
-        for (const map of [local, google]) {
-            for (const arr of Object.values(map)) {
-                if (!Array.isArray(arr)) continue;
-                for (const n of arr) {
-                    if (!n?.reminderMinutes) continue;
-                    const occTs = getNextOccurrenceForReminder(n, nowMs);
-                    if (occTs == null) continue;
-                    const remindAt = occTs - n.reminderMinutes * 60_000;
-                    if (nowMs >= remindAt && nowMs < remindAt + 60_000) {
-                        const fireKey = `${n.id}:${remindAt}`;
-                        if (firedReminderKeys.has(fireKey)) continue;
-                        firedReminderKeys.add(fireKey);
-                        if (firedReminderKeys.size > 1000) {
-                            const oldest = firedReminderKeys.values().next().value;
-                            if (oldest) firedReminderKeys.delete(oldest);
-                        }
-                        const cat = CATEGORY_DEFS[n.category]?.label ?? "Note";
-                        showNotification({ title: `${cat} reminder`, body: String(n.text ?? "").slice(0, 120) });
-                    }
-                }
-            }
-        }
-    } catch { }
-}
-
 async function loadNotes(): Promise<NotesMap> {
-    const v2Raw = await DataStore.get(STORE_KEY);
-    const v2 = sanitizeNotesMap(v2Raw);
-    if (v2) {
-        _cachedLocalNotes = v2;
-        return v2;
-    }
+    const v2: NotesMap | undefined = await DataStore.get(STORE_KEY);
+    if (v2) return v2;
     const legacy = await DataStore.get<Record<string, { id: string; text: string; timestamp: number; format: string; }[]>>(STORE_KEY_LEGACY);
-    if (!legacy || typeof legacy !== "object" || Array.isArray(legacy)) {
-        _cachedLocalNotes = {};
-        return {};
-    }
+    if (!legacy) return {};
     const migrated: NotesMap = {};
     for (const [k, arr] of Object.entries(legacy)) {
-        if (!Array.isArray(arr)) continue;
         migrated[k] = arr.map(n => ({
             ...n,
             color: CATEGORY_DEFS.personal.color,
@@ -235,29 +109,22 @@ async function loadNotes(): Promise<NotesMap> {
         }));
     }
     await DataStore.set(STORE_KEY, migrated);
-    _cachedLocalNotes = migrated;
     return migrated;
 }
 
 async function saveNotes(notes: NotesMap): Promise<void> {
-    _cachedLocalNotes = notes;
     await DataStore.set(STORE_KEY, notes);
 }
 
 async function loadGoogleNotes(): Promise<NotesMap> {
-    const raw = await DataStore.get<NotesMap>(STORE_KEY_GOOGLE);
-    const sanitized = sanitizeNotesMap(raw) ?? {};
-    _cachedGoogleNotes = sanitized;
-    return sanitized;
+    return (await DataStore.get<NotesMap>(STORE_KEY_GOOGLE)) ?? {};
 }
 
 async function saveGoogleNotes(notes: NotesMap): Promise<void> {
-    _cachedGoogleNotes = notes;
     await DataStore.set(STORE_KEY_GOOGLE, notes);
 }
 
 async function clearGoogleNotes(): Promise<void> {
-    _cachedGoogleNotes = {};
     await DataStore.del(STORE_KEY_GOOGLE);
     await DataStore.del(STORE_KEY_LAST_SYNC);
 }
@@ -1459,6 +1326,24 @@ function CalendarModal({ transitionState, onClose }: { transitionState: any; onC
         return merged;
     }, [notesMap, googleNotesMap]);
 
+    useEffect(() => {
+        const id = setInterval(() => {
+            const nowMs = Date.now();
+            for (const arr of Object.values(mergedNotesMap)) {
+                for (const n of arr) {
+                    if (!n.reminderMinutes) continue;
+                    const remindAt = n.timestamp - n.reminderMinutes * 60_000;
+                    const diff = Math.abs(nowMs - remindAt);
+                    if (diff < 60_000 && nowMs >= remindAt - 60_000 && nowMs < remindAt + 60_000) {
+                        const cat = CATEGORY_DEFS[n.category]?.label ?? "Note";
+                        showNotification({ title: `${cat} reminder`, body: n.text.slice(0, 120) });
+                    }
+                }
+            }
+        }, 60_000);
+        return () => clearInterval(id);
+    }, [mergedNotesMap]);
+
     const monthName = new Date(year, month).toLocaleDateString("en-US", { month: "long" });
     const weekStartMonday = (() => { try { return settings.store.weekStartsOnMonday; } catch { return false; } })();
     const weekdays = weekStartMonday
@@ -1621,13 +1506,8 @@ function CalendarModal({ transitionState, onClose }: { transitionState: any; onC
             try {
                 const text = await file.text();
                 const parsed = JSON.parse(text);
-                const sanitized = sanitizeNotesMap(parsed);
-                if (!sanitized) {
-                    copyWithToast("Invalid calendar JSON format.");
-                    return;
-                }
-                await saveNotes(sanitized);
-                setNotesMap(sanitized);
+                await saveNotes(parsed);
+                setNotesMap(parsed);
                 copyWithToast("Calendar data imported successfully.");
             } catch {
                 copyWithToast("Failed to import calendar data.");
@@ -1639,7 +1519,6 @@ function CalendarModal({ transitionState, onClose }: { transitionState: any; onC
 
     const handleClearAll = async () => {
         if (!confirm("Are you sure you want to delete ALL calendar notes? This action cannot be undone.")) return;
-        _cachedLocalNotes = {};
         await DataStore.del(STORE_KEY);
         setNotesMap({});
         setShowToolsMenu(false);
@@ -2018,26 +1897,8 @@ export default definePlugin({
     tags: ["Utility"],
     authors: [{ name: "x2b", id: 996137713432530976n }],
     dependencies: ["HeaderBarAPI"],
-    managedStyle,
     settings,
     headerBarButton: { icon: CalendarIcon, render: CalendarButton, priority: 1000 },
-    start() {
-        void checkCalendarReminders();
-        if (!reminderInterval) {
-            reminderInterval = setInterval(() => {
-                void checkCalendarReminders();
-            }, 30_000);
-        }
-    },
-    stop() {
-        if (reminderInterval) {
-            clearInterval(reminderInterval);
-            reminderInterval = null;
-        }
-        firedReminderKeys.clear();
-        if (modalKey) {
-            closeModal(modalKey);
-            modalKey = null;
-        }
-    },
+    start() { },
+    stop() { if (modalKey) modalKey = null; },
 });

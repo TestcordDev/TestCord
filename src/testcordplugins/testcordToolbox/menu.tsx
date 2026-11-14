@@ -33,6 +33,12 @@ function getThemesListSync(): UserThemeHeader[] {
     return cachedThemes;
 }
 
+if (typeof VencordNative !== "undefined" && VencordNative.themes?.getThemesList) {
+    VencordNative.themes.getThemesList().then(t => {
+        if (Array.isArray(t)) cachedThemes = t;
+    }).catch(() => {});
+}
+
 let sortedPluginsCache: Plugin[] | null = null;
 let sortedPluginsCacheSize = 0;
 
@@ -330,9 +336,9 @@ function buildCustomPluginEntries() {
 }
 
 export function ToolboxMenu({ onClose }: { onClose: () => void; }) {
-    useSettings(["useQuickCss", "enabledThemes", "plugins.*"]);
+    useSettings();
     const { showPluginMenu } = settings.use(["showPluginMenu"]);
-    const [themes, setThemes] = useState<UserThemeHeader[]>(() => cachedThemes);
+    const [themes, setThemes] = useState<UserThemeHeader[]>(() => getThemesListSync());
 
     useEffect(() => {
         if (typeof VencordNative !== "undefined" && VencordNative.themes?.getThemesList) {

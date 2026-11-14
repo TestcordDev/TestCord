@@ -165,35 +165,11 @@ const DefaultSettings: Settings = {
     separateSettingsByClient: false,
 };
 
-function cloneDefaultValue<T>(val: T): T {
-    if (val === null || typeof val !== "object") return val;
-    try {
-        return structuredClone(val);
-    } catch {
-        return (Array.isArray(val) ? [...val] : { ...val }) as T;
-    }
-}
-
 const settings = !IS_REPORTER ? VencordNative.settings.get() : {} as Settings;
 mergeDefaults(settings, DefaultSettings);
 
 export const SettingsStore = new SettingsStoreClass(settings, {
     readOnly: true,
-    resolveKey(target, key, path) {
-        if (!plugins || path !== "plugins" || typeof key !== "string") return key;
-        const pl = findPlugin(key, plugins as any);
-        if (!pl) return key;
-        const cid = (pl as any).id ?? (pl as any).name;
-        if (cid !== key && key in target) {
-            if (!(cid in target)) {
-                target[cid] = target[key];
-            } else if (target[key]?.enabled !== undefined && target[cid]?.enabled === undefined) {
-                target[cid].enabled = target[key].enabled;
-            }
-            delete target[key];
-        }
-        return cid;
-    },
     getDefaultValue({
         target,
         key,
@@ -245,13 +221,13 @@ export const SettingsStore = new SettingsStoreClass(settings, {
                 if (!setting) return v;
 
                 if ("default" in setting)
-                    // normal setting with a default value (cloned so object/array defaults are never mutated)
-                    return (target[key] = cloneDefaultValue(setting.default));
+                    // normal setting with a default value
+                    return (target[key] = setting.default);
 
                 if (setting.type === OptionType.SELECT) {
                     const def = setting.options?.find(o => o.default);
                     if (def)
-                        target[key] = cloneDefaultValue(def.value);
+                        target[key] = def.value;
                     return def?.value;
                 }
             }
@@ -375,10 +351,10 @@ export function migratePluginSetting(pluginName: string, newSetting: string, old
 
 export function migratePluginToSettings(deleteOldSettings: boolean, newName: string, oldName: string, ...settingNames: string[]) {
     const { plugins } = SettingsStore.plain;
+    const newPlugin = plugins[newName];
     const oldPlugin = plugins[oldName];
 
-    if (oldPlugin?.enabled) {
-        const newPlugin = (plugins[newName] ??= { enabled: false });
+    if (newPlugin && oldPlugin?.enabled) {
         for (const settingName of settingNames) {
             logger.info(`Migrating plugin to setting from old name ${oldName} to ${newName} as ${settingName}`);
             newPlugin[settingName] = true;
@@ -392,11 +368,11 @@ export function migratePluginToSettings(deleteOldSettings: boolean, newName: str
 
 export function migrateSettingToPlugin(newName: string, oldName: string, settingName: string) {
     const { plugins } = SettingsStore.plain;
+    const newPlugin = plugins[newName];
     const oldPlugin = plugins[oldName];
 
-    if (oldPlugin?.enabled && oldPlugin?.[settingName]) {
+    if (newPlugin && oldPlugin?.enabled && oldPlugin?.[settingName]) {
         logger.info(`Migrating setting ${settingName} from ${oldName} to seperate plugin ${newName}`);
-        const newPlugin = (plugins[newName] ??= { enabled: false });
         delete oldPlugin[settingName];
         newPlugin.enabled = true;
         SettingsStore.markAsChanged();
@@ -406,31 +382,29 @@ export function migrateSettingToPlugin(newName: string, oldName: string, setting
 export function migrateSettingsFromPlugin(newPlugin: string, oldPlugin: string, ...settings: string[]) {
     const { plugins } = SettingsStore.plain;
     const oldSettings = plugins[oldPlugin];
-    if (!oldSettings) return;
+    const newSettings = plugins[newPlugin];
+    if (!oldSettings || !newSettings) return;
 
-    let migrated = false;
     for (const setting of settings) {
         if (!Object.hasOwn(oldSettings, setting)) continue;
-        const newSettings = (plugins[newPlugin] ??= { enabled: false });
         if (Object.hasOwn(newSettings, setting)) continue;
 
         logger.info(`Migrating plugin setting "${setting}" from ${oldPlugin} to ${newPlugin}`);
 
         newSettings[setting] = oldSettings[setting];
         delete oldSettings[setting];
-        migrated = true;
     }
 
-    if (migrated) SettingsStore.markAsChanged();
+    SettingsStore.markAsChanged();
 }
 
 export function migrateOldSettingToNewPlugin(newPlugin: string, newSetting: string, oldPlugin: string, oldSetting: string) {
     const { plugins } = SettingsStore.plain;
     const oldSettings = plugins[oldPlugin];
-    if (!oldSettings || !Object.hasOwn(oldSettings, oldSetting)) return;
+    const newSettings = plugins[newPlugin];
+    if (!oldSettings || !newSettings) return;
 
-    const newSettings = (plugins[newPlugin] ??= { enabled: false });
-    if (Object.hasOwn(newSettings, newSetting)) return;
+    if (!Object.hasOwn(oldSettings, oldSetting) || Object.hasOwn(newSettings, newSetting)) return;
 
     logger.info(`Migrating plugin setting "${oldSetting}" from ${oldPlugin} to "${newSetting}" on ${newPlugin}`);
 
@@ -464,10 +438,14 @@ export function definePluginSettings<
                     if (!(key in target)) {
                         const setting = def[key];
                         if ("default" in setting) {
-                            target[key] = cloneDefaultValue(setting.default);
+                            target[key] = Array.isArray(setting.default)
+                                ? [...setting.default]
+                                : typeof setting.default === "object" && setting.default !== null
+                                ? { ...setting.default }
+                                : setting.default;
                         } else if (setting.type === OptionType.SELECT) {
                             const optDef = setting.options?.find(o => o.default);
-                            if (optDef) target[key] = cloneDefaultValue(optDef.value);
+                            if (optDef) target[key] = optDef.value;
                         }
                     }
                 }

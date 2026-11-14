@@ -18,9 +18,8 @@ let DecorationGridItem: React.ComponentType<any> | null = null;
 let DecorationGridDecoration: React.ComponentType<any> | null = null;
 let AvatarDecorationModalPreview: React.ComponentType<any> | null = null;
 
-import { GAME_TIME_TIERS, GAME_VARIETY_TIERS, getCachedTarget, getManualProfile, isActive, isCurrentUser, loadData, loadTarget, logger, makeDateInRange, restoreManualProfileIfNeeded, restoreStoredTarget, setEnabled, settings, STREAMING_TIERS, subscribe, type TieredBadge } from "./data";
+import { GAME_TIME_TIERS, GAME_VARIETY_TIERS, getCachedTarget, getManualProfile, isActive, isCurrentUser, loadData, loadTarget, logger, makeDateInRange, restoreManualProfileIfNeeded, restoreStoredTarget, setEnabled, settings, STREAMING_TIERS, subscribe,type TieredBadge } from "./data";
 import { FakeUserProfileModal, setCapturedComponents } from "./modal";
-import managedStyle from "./styles.css?managed";
 
 const FLAG_BADGES: { flag: number; image: string; description: string; }[] = [
     { flag: 1 << 0, image: "https://cdn.discordapp.com/badge-icons/5e74e9b61934fc1f67c65515d1f7e60d.png", description: "Discord Staff" },
@@ -452,13 +451,19 @@ function patchUtils() {
     };
 
     UsernameUtils.useName = function (user: User) {
-        const target = isActive() && user && isCurrentUser(user.id) ? getTargetUser() : null;
-        return originalUseName!.call(this, target ?? user);
+        if (isActive() && user && isCurrentUser(user.id)) {
+            const t = getTargetUser();
+            if (t) return originalUseName!.call(this, t);
+        }
+        return originalUseName!.call(this, user);
     };
 
     UsernameUtils.useUserTag = function (user: User, options?: any) {
-        const target = isActive() && user && isCurrentUser(user.id) ? getTargetUser() : null;
-        return originalUseUserTag!.call(this, target ?? user, options);
+        if (isActive() && user && isCurrentUser(user.id)) {
+            const t = getTargetUser();
+            if (t) return originalUseUserTag!.call(this, t, options);
+        }
+        return originalUseUserTag!.call(this, user, options);
     };
 
     originalExtractTimestamp = SnowflakeUtils.extractTimestamp;
@@ -578,9 +583,6 @@ function patchCustomStatus() {
     customStatusGetter = CustomStatus.getSetting.bind(CustomStatus);
     customStatusHook = CustomStatus.useSetting.bind(CustomStatus);
 
-    let cachedGetFake: { key: string; value: any; } | null = null;
-    let cachedUseFake: { key: string; storeRef: any; value: any; } | null = null;
-
     const buildFake = () => {
         if (!isActive()) return null;
         if (settings.store.spoofStatus === false) return null;
@@ -591,12 +593,8 @@ function patchCustomStatus() {
         const emojiName = manual.statusEmojiName || "";
         const isCustom = !!manual.statusEmojiId;
         const emojiNameForSetting = isCustom ? emojiName : "";
-        if (!text && !emojiName && !manual.statusEmojiId) return null;
-        const key = `${text}\0${emojiId}\0${emojiNameForSetting}`;
-        if (cachedGetFake && cachedGetFake.key === key) return cachedGetFake.value;
-        const value = { text, emojiId, emojiName: emojiNameForSetting, createdAtMs: Date.now().toString(), expiresAtMs: "0" };
-        cachedGetFake = { key, value };
-        return value;
+        if (!text && !emojiName && !emojiId) return null;
+        return { text, emojiId, emojiName: emojiNameForSetting, createdAtMs: Date.now().toString(), expiresAtMs: "0" };
     };
 
     CustomStatus.getSetting = () => {
@@ -611,14 +609,11 @@ function patchCustomStatus() {
             settings.use(["spoofStatus", "spoofActive", "targetId", "targetMode"]);
             const realStatus = orig();
             const fake = buildFake();
-            if (fake && cachedGetFake) {
-                if (cachedUseFake && cachedUseFake.key === cachedGetFake.key && cachedUseFake.storeRef === realStatus) {
-                    return cachedUseFake.value;
-                }
+            if (fake) {
                 const storeValue = realStatus ?? {};
-                const merged = { ...storeValue, ...fake };
-                cachedUseFake = { key: cachedGetFake.key, storeRef: realStatus, value: merged };
-                return merged;
+                // Return a fresh object every render so Discord's memoized components
+                // actually re-render with the fake status (same-ref returns are ignored).
+                return { ...storeValue, ...fake };
             }
             return realStatus;
         };
@@ -687,7 +682,6 @@ function syncSpoofState() {
 }
 
 function FakeUserProfileIcon({ className, style }: { className?: string; style?: React.CSSProperties; }) {
-    const maskId = `fakeUserProfileLine-${React.useId().replace(/:/g, "")}`;
     const lineLength = 30;
     const lineStyle: React.CSSProperties = {
         strokeDasharray: lineLength,
@@ -697,7 +691,7 @@ function FakeUserProfileIcon({ className, style }: { className?: string; style?:
 
     return (
         <svg className={className} style={style} width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-            <mask id={maskId}>
+            <mask id="fakeUserProfileLine">
                 <rect width="100%" height="100%" fill="#ffffff" />
                 <line
                     className="blackLine"
@@ -712,7 +706,7 @@ function FakeUserProfileIcon({ className, style }: { className?: string; style?:
                 />
             </mask>
 
-            <path mask={`url(#${maskId})`} fill={!isActive() ? "var(--status-danger)" : "currentColor"} d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-4.42 0-8 2.24-8 5v2h16v-2c0-2.76-3.58-5-8-5Zm5.5-3.5 2.3 2.3a1 1 0 0 1-1.42 1.42L16.08 12l-2.3 2.3a1 1 0 1 1-1.42-1.42l2.3-2.3-2.3-2.3a1 1 0 0 1 1.42-1.42l2.3 2.3 2.3-2.3a1 1 0 0 1 1.42 1.42L17.5 10.5Z" />
+            <path mask="url(#fakeUserProfileLine)" fill={!isActive() ? "var(--status-danger)" : "currentColor"} d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-4.42 0-8 2.24-8 5v2h16v-2c0-2.76-3.58-5-8-5Zm5.5-3.5 2.3 2.3a1 1 0 0 1-1.42 1.42L16.08 12l-2.3 2.3a1 1 0 1 1-1.42-1.42l2.3-2.3-2.3-2.3a1 1 0 0 1 1.42-1.42l2.3 2.3 2.3-2.3a1 1 0 0 1 1.42 1.42L17.5 10.5Z" />
 
             <line
                 x1="22"
@@ -937,33 +931,6 @@ const dynamicBadge: ProfileBadge = {
             }
         }
 
-        const customBadgeIds = Array.isArray(manual?.customBadgeIds) ? manual.customBadgeIds : [];
-        if (customBadgeIds.includes("quest")) {
-            badges.push({
-                id: "fakeUserProfile-quest",
-                description: "Completed a quest",
-                iconSrc: "https://cdn.discordapp.com/badge-icons/7d9ae358c8c5e118768335dbe68b4fb8.png",
-                position: BadgePosition.END,
-            });
-        }
-        if (customBadgeIds.includes("orbs")) {
-            badges.push({
-                id: "fakeUserProfile-orbs",
-                description: "Orbs — Apprentice",
-                iconSrc: "https://cdn.discordapp.com/badge-icons/83d8a1eb09a8d64e59233eec5d4d5c2d.png",
-                position: BadgePosition.END,
-            });
-        }
-        if (customBadgeIds.includes("oldname")) {
-            const oldName = typeof manual?.oldName === "string" ? manual.oldName.trim() : "";
-            badges.push({
-                id: "fakeUserProfile-oldname",
-                description: oldName ? `Originally known as ${oldName}` : "Originally known as",
-                iconSrc: "https://cdn.discordapp.com/badge-icons/6de6d34650760ba5551a79732e98ed60.png",
-                position: BadgePosition.END,
-            });
-        }
-
         cachedBadges = badges;
         cachedBadgesTarget = target;
         cachedBadgesManual = manual;
@@ -1031,7 +998,6 @@ export default definePlugin({
     tags: ["Customisation", "Privacy", "Fun"],
     authors: [TestcordDevs.x2b],
     dependencies: ["UserAreaAPI", "BadgeAPI", "MessageEventsAPI"],
-    managedStyle,
 
     settings,
 
@@ -1117,7 +1083,7 @@ export default definePlugin({
         {
             find: "UserProfileStore",
             replacement: {
-                match: /(?<=getUserProfile\(\i\){return )(.{1,200}?)(?=})/,
+                match: /(?<=getUserProfile\(\i\){return )(.+?)(?=})/,
                 replace: "$self.profileHook(arguments[0],$1)"
             }
         },
@@ -1133,11 +1099,11 @@ export default definePlugin({
             group: true,
             replacement: [
                 {
-                    match: /(?<=\.avatarDecoration,guildId:\i\}\)\),)(?<=user:(\i).{0,350}?)/,
+                    match: /(?<=\.avatarDecoration,guildId:\i\}\)\),)(?<=user:(\i).+?)/,
                     replace: "vcFupAvatarDecoration=$self.useUserAvatarDecoration($1),"
                 },
                 {
-                    match: /(?<={avatarDecoration:).{1,100}?(?=,)(?<=avatarDecorationOverride:(\i).{0,350}?)/,
+                    match: /(?<={avatarDecoration:).{1,100}?(?=,)(?<=avatarDecorationOverride:(\i).+?)/,
                     replace: "$1??vcFupAvatarDecoration??($&)"
                 },
                 {
@@ -1150,7 +1116,7 @@ export default definePlugin({
             find: "renderNameTag",
             replacement: [
                 {
-                    match: /(?<=\i\)\({avatarDecoration:)\i(?=,)(?<=currentUser:(\i).{0,250}?)/,
+                    match: /(?<=\i\)\({avatarDecoration:)\i(?=,)(?<=currentUser:(\i).+?)/,
                     replace: "$self.useUserAvatarDecoration($1)??$&"
                 }
             ]

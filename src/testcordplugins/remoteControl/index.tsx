@@ -28,30 +28,24 @@ import {
 interface MessageCreatePayload {
     optimistic?: boolean;
     channelId: string;
-    message?: Message;
+    message: Message;
 }
 
 async function handleMessage({ optimistic, channelId, message }: MessageCreatePayload) {
     if (optimistic) return;
-    const messageId = message?.id;
-    const authorId = message?.author?.id;
-    const content = message?.content;
-    if (!messageId || !authorId || typeof content !== "string") return;
-    if (messageId.startsWith("-")) return;
-
-    const prefix = settings.plain.prefix || ".";
-    if (!content.startsWith(prefix)) return;
+    if (message.id.startsWith("-")) return;
 
     const currentUser = UserStore.getCurrentUser();
     if (!currentUser) return;
 
-    const isSelf = authorId === currentUser.id;
-    if (!isSelf && !getAllowedUserIds().has(authorId)) return;
+    const isSelf = message.author.id === currentUser.id;
+    if (!isSelf && !getAllowedUserIds().has(message.author.id)) return;
 
-    const parsed = parseCommand(content, prefix);
+    const prefix = settings.store.prefix || ".";
+    const parsed = parseCommand(message.content, prefix);
     if (!parsed) return;
 
-    if (consumeRecentSend(channelId, content)) return;
+    if (consumeRecentSend(channelId, message.content)) return;
 
     const channel = ChannelStore.getChannel(channelId);
     if (!channel) return;
@@ -61,13 +55,13 @@ async function handleMessage({ optimistic, channelId, message }: MessageCreatePa
 
     if (isSelf && settings.store.deleteCommandMessages) {
         const delay = Math.max(0, settings.store.commandDeleteDelay) * 1000;
-        if (delay > 0) scheduleDeletion(() => deleteMessage(channelId, messageId), delay);
-        else deleteMessage(channelId, messageId);
+        if (delay > 0) scheduleDeletion(() => deleteMessage(channelId, message.id), delay);
+        else deleteMessage(channelId, message.id);
     }
 
     const ctx: RemoteContext = {
         channelId,
-        messageId,
+        messageId: message.id,
         channel,
         guildId: channel.guild_id,
         parsed
@@ -95,12 +89,6 @@ export default definePlugin({
 
     flux: {
         MESSAGE_CREATE(payload: MessageCreatePayload) {
-            if (payload.optimistic) return;
-            const content = payload.message?.content;
-            if (!payload.message?.id || !payload.message.author?.id || typeof content !== "string") return;
-            const prefix = settings.plain.prefix || ".";
-            if (!content.startsWith(prefix)) return;
-
             handleMessage(payload).catch(error => logger.error("Remote command handler failed", error));
         }
     },

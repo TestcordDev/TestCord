@@ -27,13 +27,8 @@ let messageEntries: MessageEntry[] = [];
 const MESSAGE_ENTRIES_KEY = "AutoMessageRepeater_messageEntries";
 
 let isRepeating = false;
-let runGeneration = 0;
-let targetChannelId: string | null = null;
 let activeTimers: NodeJS.Timeout[] = []; // Track all active timers for cleanup
 const repeatListeners = new Set<() => void>();
-
-const MIN_DELAY_MS = 1000;
-const MAX_DELAY_MS = 2_000_000_000;
 
 // Logic for random sentence injection
 let commandsSinceLastRandom = 0;
@@ -46,24 +41,12 @@ function generateId(): string {
 // Expanded word list for more natural looking sentences
 const DEFAULT_WORD_LIST = "the and or but if while at by for with from into during including until against among throughout despite towards upon concerning of to in for on with at by from into during including until against among throughout despite towards upon concerning also however therefore moreover besides meanwhile otherwise nevertheless thus hence accordingly regardless although though even though because since unless until while where whereas wherever whether if provided that assuming that in order to so as to about above across after against along among around at before behind below beneath beside between beyond by down during except for from in inside into like near of off on onto out over past since through throughout to toward under underneath until up upon with within without agree allow announce appear argue arrange ask assert assume attend avoid believe bind blow break build buy call care carry catch cause change check claim clean clear climb close collect come compare complain confirm connect consider consist contain continue contribute control cook count cover create cross cry cut damage dance decide declare define deliver describe desire destroy determine develop die disagree discover discuss distinguish do draw drink drive eat enjoy enter establish estimate evaluate exist expect explain express fall feed feel fight fill find finish fly fold forget forgive freeze get give go grow guess hang happen have hear help hide hit hold hope hunt hurry identify imagine imply include indicate inform injure insist intend interrupt introduce invest invite join jump keep kick kill know lack laugh lead learn leave lend let lie like listen live look lose love make manage mark match mean meet miss move name need notice offer open order own pass pay pick place plan play point prefer prepare present press produce promise protect prove pull push put raise reach read receive recognize record refer refuse relax release remain remember remove repair repeat replace reply report represent request require respect respond rest return reveal ring rise roll run rush save say see sell send separate serve shake share shine shoot show shut sing sit sleep slide smile speak stand start stay step stop study succeed suffer suggest supply support suppose survive suspect take talk teach tell think throw touch trade train travel treat trust try turn understand use visit wait walk want warn wash watch wear win wish wonder work worry write write";
 
-const DEFAULT_WORDS = DEFAULT_WORD_LIST.split(/\s+/).filter(w => w.length > 0);
-let cachedCustomWords: { raw: string; words: string[]; } | null = null;
-
-function getWordArray(wordList: string): string[] {
-    if (!wordList || wordList === DEFAULT_WORD_LIST) return DEFAULT_WORDS;
-    if (cachedCustomWords?.raw === wordList) return cachedCustomWords.words;
-    const words = wordList.split(/\s+/).filter(w => w.length > 0);
-    cachedCustomWords = { raw: wordList, words };
-    return words;
-}
-
 // Parse delay string to milliseconds
 function parseDelay(delayStr: string): number {
-    const match = delayStr.trim().match(/^(\d+)(ms|s|m|h)$/);
-    if (!match) return MIN_DELAY_MS; // default 1s
+    const match = delayStr.match(/^(\d+)(ms|s|m|h)$/);
+    if (!match) return 1000; // default 1s
 
-    const value = parseInt(match[1], 10);
-    if (!Number.isFinite(value)) return MAX_DELAY_MS;
+    const value = parseInt(match[1]);
     const unit = match[2];
 
     switch (unit) {
@@ -71,13 +54,13 @@ function parseDelay(delayStr: string): number {
         case "s": return value * 1000;
         case "m": return value * 60000;
         case "h": return value * 3600000;
-        default: return MIN_DELAY_MS;
+        default: return 1000;
     }
 }
 
 // Generate random sentence from word list
 function generateRandomSentence(wordList: string): string {
-    const words = getWordArray(wordList);
+    const words = wordList.split(/\s+/).filter(w => w.length > 0);
     if (words.length === 0) return "Hello world";
 
     const sentenceLength = Math.floor(Math.random() * 5) + 4; // 4-8 words for better variety
@@ -95,22 +78,19 @@ function generateRandomSentence(wordList: string): string {
 
 const emitRepeaterChange = () => repeatListeners.forEach(listener => listener());
 
-function isEntryActive(entry: MessageEntry, gen: number): boolean {
-    return isRepeating && gen === runGeneration && Boolean(targetChannelId) && messageEntries.some(e => e.id === entry.id);
-}
+async function sendMessageEntry(entry: MessageEntry) {
+    if (!isRepeating) return;
 
-async function sendMessageEntry(entry: MessageEntry, channelId: string, gen: number) {
-    if (!isEntryActive(entry, gen) || !entry.message.trim()) return;
+    const currentChannel = getCurrentChannel();
+    if (!currentChannel) return;
 
     // 1. Send the main message
     try {
-        await sendMessage(channelId, { content: entry.message });
+        await sendMessage(currentChannel.id, { content: entry.message });
     } catch (err) {
         console.error("AutoMessageRepeater: Failed to send message", err);
         return; // Don't proceed if main message failed
     }
-
-    if (!isEntryActive(entry, gen)) return;
 
     // 2. Handle Random Sentence Injection
     const { randomWordsEnabled, wordList } = settings.store;
@@ -120,11 +100,10 @@ async function sendMessageEntry(entry: MessageEntry, channelId: string, gen: num
         if (commandsSinceLastRandom >= targetCommandsForRandom) {
             // Wait 500ms as requested
             await wait(500);
-            if (!isEntryActive(entry, gen)) return;
 
             try {
                 const randomSentence = generateRandomSentence(wordList || DEFAULT_WORD_LIST);
-                await sendMessage(channelId, { content: randomSentence });
+                await sendMessage(currentChannel.id, { content: randomSentence });
             } catch (err) {
                 console.error("AutoMessageRepeater: Failed to send random sentence", err);
             }
@@ -136,8 +115,8 @@ async function sendMessageEntry(entry: MessageEntry, channelId: string, gen: num
     }
 }
 
-function scheduleNextMessage(entry: MessageEntry, channelId: string, gen: number) {
-    if (!isEntryActive(entry, gen)) return;
+function scheduleNextMessage(entry: MessageEntry) {
+    if (!isRepeating) return;
 
     // Calculate the specific delay for THIS entry
     let delay = parseDelay(entry.delay);
@@ -147,18 +126,15 @@ function scheduleNextMessage(entry: MessageEntry, channelId: string, gen: number
     if (variableDelayEnabled) {
         const variation = Math.floor(Math.random() * 51) - 25; // -25 to +25 ms
         delay += variation;
+        delay = Math.max(100, delay); // minimum 100ms
     }
-
-    delay = Math.min(MAX_DELAY_MS, Math.max(MIN_DELAY_MS, Number.isNaN(delay) ? MIN_DELAY_MS : delay));
 
     const timerId = setTimeout(async () => {
         // Drop this fired handle so activeTimers only holds still-pending timers, not every timer ever created
         activeTimers = activeTimers.filter(timer => timer !== timerId);
-        if (!isEntryActive(entry, gen)) return;
-        await sendMessageEntry(entry, channelId, gen);
-        if (!isEntryActive(entry, gen)) return;
+        await sendMessageEntry(entry);
         // Recursively schedule the next message for this specific entry
-        scheduleNextMessage(entry, channelId, gen);
+        scheduleNextMessage(entry);
     }, delay);
 
     activeTimers.push(timerId);
@@ -168,11 +144,9 @@ async function startRepeating() {
     if (isRepeating) return; // Already running
     if (messageEntries.length === 0) return;
 
-    const channelId = getCurrentChannel()?.id;
-    if (!channelId) return;
+    const currentChannel = getCurrentChannel();
+    if (!currentChannel) return;
 
-    targetChannelId = channelId;
-    const gen = ++runGeneration;
     isRepeating = true;
     emitRepeaterChange();
     activeTimers = [];
@@ -185,11 +159,9 @@ async function startRepeating() {
 
         const timerId = setTimeout(async () => {
             activeTimers = activeTimers.filter(timer => timer !== timerId);
-            if (!isEntryActive(entry, gen)) return;
-            await sendMessageEntry(entry, channelId, gen);
-            if (!isEntryActive(entry, gen)) return;
+            await sendMessageEntry(entry);
             // 2. After the initial send, start the individual timer loop for this entry
-            scheduleNextMessage(entry, channelId, gen);
+            scheduleNextMessage(entry);
         }, initialDelay);
 
         activeTimers.push(timerId);
@@ -197,9 +169,7 @@ async function startRepeating() {
 }
 
 function stopRepeating() {
-    runGeneration++;
     isRepeating = false;
-    targetChannelId = null;
     emitRepeaterChange();
     // Clear all running timers
     activeTimers.forEach(timer => clearTimeout(timer));
@@ -409,7 +379,7 @@ export default definePlugin({
     description: "Automatically repeat messages/commands with customizable delays and anti-detection features",
     tags: ["Chat", "Utility"],
     authors: [TestcordDevs.x2b],
-    dependencies: ["ChatInputButtonAPI", "HeaderBarAPI"],
+    dependencies: ["HeaderBarAPI"],
     settings,
 
     chatBarButton: {

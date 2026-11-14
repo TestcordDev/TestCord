@@ -23,15 +23,13 @@ const DIGIT_MAP: Record<string, string> = {
     "9": "𝟿",
 };
 
-const PROTECTED_TOKEN_RE = /```[\s\S]*?```|`+[^`\n]+`+|https?:\/\/[^\s<>"{}|\\^`[\]]+|<(?:@[!&]?\d+|#\d+|\/[^>\s]+|t:-?\d+(?::[a-zA-Z])?|a?:\w+:\d+|https?:\/\/[^\s>]+)>|\b0[xX][0-9a-fA-F_]+\b|#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g;
-
 function replaceDigits(content: string): string {
     const parts: string[] = [];
     let lastIndex = 0;
 
-    PROTECTED_TOKEN_RE.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = PROTECTED_TOKEN_RE.exec(content)) !== null) {
+    const combinedRegex = /<[^>]+>|https?:\/\/[^\s<>"{}|\\^`[\]]+/g;
+    let match;
+    while ((match = combinedRegex.exec(content)) !== null) {
         if (match.index > lastIndex) {
             parts.push(content.slice(lastIndex, match.index).replace(/\d/g, d => DIGIT_MAP[d] ?? d));
         }

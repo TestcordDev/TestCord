@@ -16,11 +16,10 @@ const Native = VencordNative.pluginHelpers.Eval as PluginNative<typeof import(".
 async function run(code: string) {
     const { lines, fake } = createConsole();
     const script = prepare(code);
-    const runner = new Function("console", "return eval(arguments[1]);");
 
     let result: unknown;
     try {
-        result = await runner(fake, script);
+        result = await (0, eval)(script);
     } catch (error) {
         result = error;
     }
@@ -34,7 +33,6 @@ export default definePlugin({
     description: "Adds a slash command to run JavaScript on your own client",
     tags: ["Developers", "Console"],
     authors: [TestcordDevs.x2b],
-    dependencies: ["CommandsAPI"],
     commands: [
         {
             name: "eval",

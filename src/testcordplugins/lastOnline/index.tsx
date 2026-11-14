@@ -5,13 +5,12 @@
  */
 
 import * as DataStore from "@api/DataStore";
-import { addMemberListDecorator, removeMemberListDecorator } from "@api/MemberListDecorators";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import type { User } from "@vencord/discord-types";
-import { PresenceStore, React, useStateFromStores } from "@webpack/common";
+import { React } from "@webpack/common";
 
 import { delPresenceBatch, getAllPresence, putPresenceBatch } from "./db";
 
@@ -53,16 +52,7 @@ interface PresenceStatus {
 const recentlyOnlineList: Map<string, PresenceStatus> = new Map();
 const dirtyEntries = new Map<string, PresenceStatus>();
 const pendingDeletes = new Set<string>();
-const batchTimers = new Set<ReturnType<typeof setTimeout>>();
-const decoratorListeners = new Set<() => void>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
-let isPluginRunning = false;
-
-function notifyDecorators() {
-    for (const listener of decoratorListeners) {
-        listener();
-    }
-}
 
 function pruneOnlineList() {
     // Time-based pruning doesn't need per-flush precision. The map can hold
@@ -113,7 +103,6 @@ async function loadOnlineList() {
     if (!settings.store.persistAcrossRestarts) return;
     try {
         const storedData = await getAllPresence();
-        if (!isPluginRunning) return;
         for (const [userId, status] of Object.entries(storedData)) {
             recentlyOnlineList.set(userId, status);
         }
@@ -124,7 +113,6 @@ async function loadOnlineList() {
     // One-time migration from the old DataStore key
     try {
         const legacy = await DataStore.get<Record<string, PresenceStatus>>(LEGACY_DATASTORE_KEY);
-        if (!isPluginRunning) return;
         if (legacy && typeof legacy === "object") {
             let migrated = 0;
             for (const [userId, status] of Object.entries(legacy)) {
@@ -142,10 +130,6 @@ async function loadOnlineList() {
         }
     } catch (e) {
         log.error("Failed to migrate legacy presence data:", e);
-    }
-
-    if (isPluginRunning) {
-        notifyDecorators();
     }
 }
 
@@ -192,79 +176,12 @@ function formatTime(time: number) {
     return "1m";
 }
 
-function shouldShowUserOffline(user: User): boolean {
-    const presenceStatus = recentlyOnlineList.get(user.id);
-    if (!presenceStatus) {
-        return false;
-    }
-
-    const shouldShow = presenceStatus.hasBeenOnline && presenceStatus.lastOffline !== null;
-    if (shouldShow) {
-        const timeSinceOffline = Date.now() - (presenceStatus.lastOffline || 0);
-        // Only show if offline for less than 7 days (604800000 ms)
-        if (timeSinceOffline > MAX_DISPLAY_AGE) {
-            return false;
-        }
-    }
-
-    return shouldShow;
-}
-
-function renderRecentlyOffline(user: User) {
-    const presenceStatus = recentlyOnlineList.get(user.id);
-    if (!presenceStatus) {
-        return null;
-    }
-
-    let text: string;
-    if (presenceStatus.lastOffline === null) {
-        text = "now";
-    } else {
-        const formattedTime = formatTime(presenceStatus.lastOffline);
-        text = `${formattedTime} ago`;
-    }
-
-    return (
-        <div
-            style={{
-                color: "var(--text-muted)",
-                fontSize: "12px",
-                lineHeight: "16px",
-                marginTop: "2px"
-            }}
-        >
-            Last online <strong>{text}</strong>
-        </div>
-    );
-}
-
-function LastOnlineDecorator({ user }: { user: User; }) {
-    const status = useStateFromStores([PresenceStore], () => PresenceStore.getStatus(user.id), [user.id]);
-    const [, forceUpdate] = React.useReducer(x => x + 1, 0);
-
-    React.useEffect(() => {
-        decoratorListeners.add(forceUpdate);
-        return () => {
-            decoratorListeners.delete(forceUpdate);
-        };
-    }, []);
-
-    if (status && status !== "offline") {
-        return null;
-    }
-    if (!shouldShowUserOffline(user)) {
-        return null;
-    }
-    return renderRecentlyOffline(user);
-}
-
 export default definePlugin({
     id: "LastOnline",
     name: "LastOnline",
     description: "Adds a last online indicator under usernames in your DM list",
     tags: ["Friends", "Utility"],
     authors: [TestcordDevs.x2b],
-    dependencies: ["MemberListDecoratorsAPI"],
     settings,
     flux: {
         PRESENCE_UPDATES({ updates }: { updates?: Array<{ user?: { id?: string; }; status?: string; }>; }) {
@@ -276,17 +193,13 @@ export default definePlugin({
             // only delayed by a tick.
             if (updates.length > 200) {
                 const batch = updates;
-                const timer = setTimeout(() => {
-                    batchTimers.delete(timer);
-                    if (!isPluginRunning) return;
+                setTimeout(() => {
                     for (const update of batch) {
                         if (update?.user?.id) {
                             handlePresenceUpdate(update.status ?? "offline", update.user.id);
                         }
                     }
-                    notifyDecorators();
                 }, 0);
-                batchTimers.add(timer);
                 return;
             }
             for (const update of updates) {
@@ -298,22 +211,34 @@ export default definePlugin({
     },
 
     start() {
-        isPluginRunning = true;
         log.info("LastOnline plugin started");
 
         void loadOnlineList();
 
         try {
+            // Lazy import to avoid early execution
+            const { addMemberListDecorator } = require("@api/MemberListDecorators");
+
             // DM member list is the default surface
             addMemberListDecorator("last-online-indicator", props => {
-                if (!props.user) return null;
-                return <LastOnlineDecorator user={props.user} />;
+                if (!props.user) {
+                    return null;
+                }
+                if (this.shouldShowRecentlyOffline(props.user)) {
+                    return this.buildRecentlyOffline(props.user);
+                }
+                return null;
             }, "dms");
 
             if (settings.store.showInServers) {
                 addMemberListDecorator("last-online-indicator-servers", props => {
-                    if (!props.user) return null;
-                    return <LastOnlineDecorator user={props.user} />;
+                    if (!props.user) {
+                        return null;
+                    }
+                    if (this.shouldShowRecentlyOffline(props.user)) {
+                        return this.buildRecentlyOffline(props.user);
+                    }
+                    return null;
                 }, "guilds");
             }
 
@@ -323,14 +248,8 @@ export default definePlugin({
         }
     },
     stop() {
-        isPluginRunning = false;
-        for (const timer of batchTimers) {
-            clearTimeout(timer);
-        }
-        batchTimers.clear();
-        decoratorListeners.clear();
-
         try {
+            const { removeMemberListDecorator } = require("@api/MemberListDecorators");
             removeMemberListDecorator("last-online-indicator");
             removeMemberListDecorator("last-online-indicator-servers");
         } catch (e) {
@@ -344,12 +263,49 @@ export default definePlugin({
         lastPrune = 0; // force the final prune below despite throttling
         pruneOnlineList();
         flushWrites();
-        recentlyOnlineList.clear();
     },
     shouldShowRecentlyOffline(user: User) {
-        return shouldShowUserOffline(user);
+        const presenceStatus = recentlyOnlineList.get(user.id);
+        if (!presenceStatus) {
+            return false;
+        }
+
+        const shouldShow = presenceStatus.hasBeenOnline && presenceStatus.lastOffline !== null;
+        if (shouldShow) {
+            const timeSinceOffline = Date.now() - (presenceStatus.lastOffline || 0);
+            // Only show if offline for less than 7 days (604800000 ms)
+            if (timeSinceOffline > MAX_DISPLAY_AGE) {
+                return false;
+            }
+        }
+
+        return shouldShow;
     },
     buildRecentlyOffline(user: User) {
-        return renderRecentlyOffline(user);
+        const presenceStatus = recentlyOnlineList.get(user.id);
+        if (!presenceStatus) {
+            return null;
+        }
+
+        let text: string;
+        if (presenceStatus.lastOffline === null) {
+            text = "now";
+        } else {
+            const formattedTime = formatTime(presenceStatus.lastOffline);
+            text = `${formattedTime} ago`;
+        }
+
+        return (
+            <div
+                style={{
+                    color: "var(--text-muted)",
+                    fontSize: "12px",
+                    lineHeight: "16px",
+                    marginTop: "2px"
+                }}
+            >
+                Last online <strong>{text}</strong>
+            </div>
+        );
     }
 });

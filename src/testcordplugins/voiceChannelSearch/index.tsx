@@ -4,38 +4,25 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { addHeaderBarButton, HeaderBarButton, removeHeaderBarButton } from "@api/HeaderBar";
-import { definePluginSettings } from "@api/Settings";
 import { disableStyle, enableStyle } from "@api/Styles";
 import { sleep } from "@utils/misc";
-import { ModalCloseButton, ModalContent, ModalHeader, ModalRoot, openModal } from "@utils/modal";
-import definePlugin, { OptionType } from "@utils/types";
+import { ModalCloseButton,ModalContent, ModalHeader, ModalRoot, openModal } from "@utils/modal";
+import definePlugin from "@utils/types";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
-import { Forms, PermissionsBits, React, useEffect, useRef, UserStore, useState } from "@webpack/common";
+import { Forms, React, useEffect,useRef, UserStore, useState } from "@webpack/common";
 
 import { t } from "../autoTranslateNightcord";
 import sidebarStyle from "./sidebar.css?managed";
-import managedStyle from "./styles.css?managed";
 
 const GuildStore = findStoreLazy("GuildStore");
 const GuildChannelStore = findStoreLazy("GuildChannelStore");
 const VoiceStateStore = findStoreLazy("VoiceStateStore");
+const ChannelStore = findStoreLazy("ChannelStore");
 const PermissionStore = findStoreLazy("PermissionStore");
 const ChannelActions = findByPropsLazy("selectVoiceChannel", "selectChannel");
-
-let isPluginStarted = false;
-
-const settings = definePluginSettings({
-    hideSidebarLocks: {
-        type: OptionType.BOOLEAN,
-        description: "Hide lock icons and dim styling on locked channels in the server sidebar",
-        default: false,
-        onChange(newValue: boolean) {
-            if (isPluginStarted && newValue) enableStyle(sidebarStyle);
-            else disableStyle(sidebarStyle);
-        },
-    },
-});
 
 interface VoiceChannel {
     channelId: string;
@@ -108,7 +95,7 @@ async function scan(): Promise<VoiceChannel[]> {
                             guildName: gName,
                             guildIcon: gIcon,
                             memberCount: memberCount[ch.id] ?? 0,
-                            canAccess: PermissionStore.can(PermissionsBits.CONNECT, ch),
+                            canAccess: true,
                             searchIndex: `${cName.toLowerCase()} ${gName.toLowerCase()}`,
                         });
                     }
@@ -160,10 +147,6 @@ function VoiceSearchModal({ rootProps, channels }: { rootProps: any; channels: V
     useEffect(() => {
         if (channels !== null) setFiltered(channels);
     }, [channels]);
-
-    useEffect(() => () => {
-        if (debounceTimer.current) clearTimeout(debounceTimer.current);
-    }, []);
 
     function handleQueryChange(e: React.ChangeEvent<HTMLInputElement>) {
         const val = e.target.value;
@@ -231,7 +214,7 @@ function VoiceSearchModal({ rootProps, channels }: { rootProps: any; channels: V
                                 onChange={handleQueryChange}
                             />
                             {query && (
-                                <button className="vcs-search-clear" onClick={() => { if (debounceTimer.current) clearTimeout(debounceTimer.current); setQuery(""); setFiltered(channels); }}>
+                                <button className="vcs-search-clear" onClick={() => { setQuery(""); setFiltered(channels); }}>
                                     <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>
                                 </button>
                             )}
@@ -330,18 +313,12 @@ export default definePlugin({
     tags: ["Voice", "Utility", "Nightcord"],
     authors: [{ name: "Nightcord", id: 0n }],
     dependencies: ["HeaderBarAPI"],
-    settings,
-    managedStyle,
 
     start() {
-        isPluginStarted = true;
-        if (settings.store.hideSidebarLocks) {
-            enableStyle(sidebarStyle);
-        }
+        enableStyle(sidebarStyle);
         addHeaderBarButton("nightcord-voice-channel-search", () => <VCSHeaderButton />, 9);
     },
     stop() {
-        isPluginStarted = false;
         disableStyle(sidebarStyle);
         removeHeaderBarButton("nightcord-voice-channel-search");
         scanCache = null;

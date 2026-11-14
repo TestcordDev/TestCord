@@ -92,12 +92,12 @@ const settings = definePluginSettings({
 
 const AUTO_MUTE_KEYS = ["isEnabled", "timeout", "nonFriendJoinsChannel"] as const;
 
-const AudioDeviceContextMenuPatch: NavContextMenuPatchCallback = (children, props?: { renderInputVolume?: boolean; } | null) => {
+const AudioDeviceContextMenuPatch: NavContextMenuPatchCallback = (children, props: { renderInputVolume?: boolean; }) => {
     const { isEnabled } = settings.store;
     const { timeout } = settings.store;
     const { nonFriendJoinsChannel } = settings.store;
 
-    if ("renderInputVolume" in (props ?? {})) {
+    if ("renderInputVolume" in props) {
         children.splice(children.length - 1, 0,
             <Menu.MenuGroup
                 label="Auto Mute"
@@ -185,19 +185,15 @@ let clientOldChannelId: string | undefined;
 
 const trustedUsers = new Set<string>();
 function isTrusted(userId: string) {
-    const currentUserId = UserStore.getCurrentUser()?.id;
     return trustedUsers.has(userId) ||
         RelationshipStore.isFriend(userId) ||
-        (Boolean(currentUserId) && currentUserId === userId) ||
-        Boolean(UserStore.getUser(userId)?.bot);
+        UserStore.getCurrentUser().id === userId ||
+        UserStore.getUser(userId).bot;
 }
 function trustEveryone() {
-    const vcId = SelectedChannelStore.getVoiceChannelId();
-    if (!vcId) return;
-    const states = VoiceStateStore.getVoiceStatesForChannel(vcId) ?? {};
-    const allVoiceStates: VoiceState[] = Object.values(states);
+    const allVoiceStates: VoiceState[] = Object.values(VoiceStateStore.getVoiceStatesForChannel(SelectedChannelStore.getVoiceChannelId()));
     allVoiceStates.forEach(({ userId }) => {
-        if (userId) trustedUsers.add(userId);
+        trustedUsers.add(userId);
     });
 }
 
@@ -210,26 +206,19 @@ export default definePlugin({
     settings,
     flux: {
         SPEAKING(s: SpeakingState) {
-            const currentUserId = UserStore.getCurrentUser()?.id;
-            if (!currentUserId || s.userId !== currentUserId) return;
-            isSpeaking = (s.speakingFlags & SpeakingFlagsMask.VOICE) === SpeakingFlagsMask.VOICE;
-            if (!settings.store.isEnabled) {
-                cancelAutoMute();
-                return;
-            }
-            updateAutoMute();
+            if (s.userId !== UserStore.getCurrentUser().id) return;
+            isSpeaking = (s.speakingFlags & SpeakingFlagsMask.VOICE) === 1;
+            isSpeaking ? cancelAutoMute() : setAutoMute();
         },
         VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
             // Blatantly stolen from my other unfinished plugin
             if (!voiceStates) return;
-            const currentUserId = UserStore.getCurrentUser()?.id;
-            if (!currentUserId) return;
             // flags for non friend mute
             let movingChannel = false;
             let clearTrustedUsers = false;
 
             voiceStates.forEach(state => {
-                if (state.userId !== currentUserId) return;
+                if (state.userId !== UserStore.getCurrentUser().id) return;
                 const { channelId } = state;
                 let { oldChannelId } = state;
                 if (channelId !== clientOldChannelId) {
@@ -250,13 +239,9 @@ export default definePlugin({
                 }
             });
 
-            const vcId = SelectedChannelStore.getVoiceChannelId();
-            if (!vcId) return;
-            const states = VoiceStateStore.getVoiceStatesForChannel(vcId) ?? {};
-            const allVoiceStates: VoiceState[] = Object.values(states);
+            const allVoiceStates: VoiceState[] = Object.values(VoiceStateStore.getVoiceStatesForChannel(SelectedChannelStore.getVoiceChannelId()));
             const untrustedUsers = new Set<string>();
             if (!clearTrustedUsers) allVoiceStates.forEach(({ userId }) => {
-                if (!userId) return;
                 if (movingChannel) {
                     if (!MediaEngineStore.isSelfMute()) trustedUsers.add(userId);
                 } else {
@@ -266,13 +251,10 @@ export default definePlugin({
                 }
             });
             if (untrustedUsers.size && settings.store.nonFriendJoinsChannel) {
-                const guildId = ChannelStore.getChannel(vcId)?.getGuildId?.() ?? undefined;
+                const guildId = ChannelStore.getChannel(SelectedChannelStore.getVoiceChannelId()!).getGuildId();
                 const users = [...untrustedUsers].map(userId => {
                     const user = UserStore.getUser(userId);
-                    return (guildId ? GuildMemberStore.getNick(guildId, userId) : null)
-                        ?? (user as any)?.globalName
-                        ?? user?.username
-                        ?? userId;
+                    return GuildMemberStore.getNick(guildId, userId) ?? (user as any).globalName ?? user.username;
                 });
                 autoMute(AutoMuteReasons.NonFriend.replaceAll("[USER]", humanFriendlyJoin(users)));
             }
@@ -296,15 +278,10 @@ export default definePlugin({
         "audio-device-context": AudioDeviceContextMenuPatch
     },
     start() {
-        clientOldChannelId = SelectedChannelStore.getVoiceChannelId() ?? undefined;
-        trustEveryone();
         updateTimeout(settings.store.timeout);
     },
     stop() {
         cancelAutoMute();
-        isSpeaking = false;
-        clientOldChannelId = undefined;
-        trustedUsers.clear();
     },
     trustedUsers
 });

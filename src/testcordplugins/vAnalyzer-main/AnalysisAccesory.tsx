@@ -79,10 +79,6 @@ export function flushPending(messageId: string, setter: AnalysisSetter) {
     }
 }
 
-export function clearPendingResults() {
-    pendingResults.clear();
-}
-
 function normalizeSearchText(value: string) {
     return value
         .toLowerCase()

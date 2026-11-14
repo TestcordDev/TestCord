@@ -4,10 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { IpcEvents } from "@shared/IpcEvents";
-import { ipcRenderer } from "electron/renderer";
-import { existsSync, mkdirSync, readFileSync } from "fs";
-import { appendFile, mkdir } from "fs/promises";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "fs";
 import { homedir } from "os";
 import { basename, dirname, join } from "path";
 
@@ -48,18 +45,11 @@ function enabledPath(): string {
     return join(dataDir(), "enabled.flag");
 }
 
-let logWriteChain = Promise.resolve();
-
 function log(line: string): void {
-    const dir = dataDir();
-    const file = join(dir, "stereoloader.log");
-    const stamped = `[${new Date().toISOString()}] [renderer] ${line}\n`;
-    logWriteChain = logWriteChain
-        .then(async () => {
-            await mkdir(dir, { recursive: true });
-            await appendFile(file, stamped, "utf8");
-        })
-        .catch(() => { /* logging must never break boot */ });
+    try {
+        mkdirSync(dataDir(), { recursive: true });
+        appendFileSync(join(dataDir(), "stereoloader.log"), `[${new Date().toISOString()}] [renderer] ${line}\n`, "utf8");
+    } catch { /* logging must never break boot */ }
 }
 
 function readMeta(): PayloadMeta | null {
@@ -167,14 +157,11 @@ function noteRedirect(): void {
 }
 
 export function installStereoLoaderPreloadHook(): void {
-    let pluginEnabled = false;
     try {
-        // Zero-cost exit when the plugin is disabled or has no active cached payload:
-        // return immediately with zero monkey-patching and zero disk writes.
-        pluginEnabled = (ipcRenderer.sendSync(IpcEvents.GET_SETTINGS) as { plugins?: { StereoLoader?: { enabled?: boolean; }; }; } | null)?.plugins?.StereoLoader?.enabled === true;
-        if (!pluginEnabled || !existsSync(enabledPath()) || !existsSync(payloadPath(VOICE_NODE_BASENAME)) || !readMeta()) {
-            return;
-        }
+        // Zero-cost exit for users who never used this plugin: without a
+        // cached payload there is nothing to redirect, so don't wrap any
+        // module loader at all.
+        if (!existsSync(payloadPath(VOICE_NODE_BASENAME)) || !readMeta()) return;
 
         const Module = require("node:module") as unknown as {
             _extensions: Record<string, (this: unknown, module: unknown, filename: string) => void>;
@@ -200,6 +187,7 @@ export function installStereoLoaderPreloadHook(): void {
         Module._extensions[".node"] = function (module, filename) {
             const redirected = resolveRedirect(String(filename));
             if (!redirected) {
+                if (/voice/i.test(String(filename))) log(`TRACE: node load: ${filename}`);
                 return originalNode.call(this, module, filename);
             }
             tryLoad(
@@ -223,8 +211,6 @@ export function installStereoLoaderPreloadHook(): void {
 
         log(`Preload hook installed. abi=${process.versions.modules} arch=${process.arch}`);
     } catch (error) {
-        if (pluginEnabled) {
-            log(`WARN: Could not install preload hook: ${String(error)}`);
-        }
+        log(`WARN: Could not install preload hook: ${String(error)}`);
     }
 }

@@ -6,7 +6,7 @@
 
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
-import { ChannelRouter, NavigationRouter, UserStore } from "@webpack/common";
+import { ChannelRouter, UserStore } from "@webpack/common";
 
 export default definePlugin({
     id: "AutoJumpToMention",
@@ -18,7 +18,7 @@ export default definePlugin({
 
     flux: {
         MESSAGE_CREATE({ message }: { message: any; }) {
-            if (!message?.content || !message.channel_id) return;
+            if (!message?.content) return;
 
             const me = UserStore.getCurrentUser();
             if (!me) return;
@@ -29,10 +29,12 @@ export default definePlugin({
 
             if (message.author?.id === me.id) return;
 
-            if (message.id) {
-                NavigationRouter.transitionTo(`/channels/${message.guild_id ?? "@me"}/${message.channel_id}/${message.id}`);
-            } else {
-                ChannelRouter.transitionToChannel(message.channel_id);
+            try {
+
+                (ChannelRouter as any).transitionToChannel(message.channel_id, message.id);
+            } catch (e) {
+
+                (ChannelRouter as any).transitionTo(`/channels/${message.guild_id || "@me"}/${message.channel_id}/${message.id}`);
             }
         }
     },

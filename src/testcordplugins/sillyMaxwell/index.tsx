@@ -11,24 +11,6 @@ import definePlugin from "@utils/types";
 import { settings } from "./settings";
 
 let maxwellRunning = false;
-let currentRunId = 0;
-const activeCleanups = new Set<() => void>();
-
-function waitAbortable(ms: number, runId: number): Promise<void> {
-    if (!maxwellRunning || runId !== currentRunId) return Promise.resolve();
-    return new Promise(resolve => {
-        let settled = false;
-        const finish = () => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            activeCleanups.delete(finish);
-            resolve();
-        };
-        const timer = setTimeout(finish, Math.max(0, ms));
-        activeCleanups.add(finish);
-    });
-}
 
 export default definePlugin({
     id: "Maxwell :3",
@@ -39,28 +21,26 @@ export default definePlugin({
     dependencies: ["CommandsAPI"],
     settings,
     async start() {
-        const runId = ++currentRunId;
         maxwellRunning = true;
         await sleep(5);
-        if (!maxwellRunning || runId !== currentRunId) return;
-        const count = Math.max(0, Math.min(Number(settings.store.concurrentMaxwells) || 0, 50));
-        for (let i = 0; i < count; i += 1) {
-            addGifToScreen(runId);
+        for (let i = 0; i < settings.store.concurrentMaxwells ; i +=1) {
+            addGifToScreen();
         }
     },
     stop() {
         maxwellRunning = false;
-        currentRunId++;
-        for (const cleanup of activeCleanups) cleanup();
-        activeCleanups.clear();
-        document.querySelectorAll(".moving-gif").forEach(el => el.remove());
+        let gifElement = document.querySelector(".moving-gif");
+        while (gifElement) {
+            if (gifElement) {
+                gifElement.remove();
+            }
+            gifElement = document.querySelector(".moving-gif");
+        }
     }
 
 });
 
-export async function addGifToScreen(runId = currentRunId) {
-    if (!maxwellRunning || runId !== currentRunId || !document.body) return;
-
+export async function addGifToScreen() {
     // Make Maxwell happy spot :3
     const gifElement = document.createElement("img");
     gifElement.src = settings.store.gifLink2; // Start with spinny car
@@ -90,43 +70,27 @@ export async function addGifToScreen(runId = currentRunId) {
     };
 
     const timeToGetReallySilly = async () => {
-        while (maxwellRunning && runId === currentRunId && gifElement.isConnected) {
+        while (maxwellRunning) {
             // spinny spinny spinny spinny spinny spinny spinny
             gifElement.src = settings.store.gifLink2;
             gifElement.style.transition = "none";
-            await waitAbortable(getRandTime(4000, 8000), runId);
-            if (!maxwellRunning || runId !== currentRunId || !gifElement.isConnected) break;
+            await sleep(getRandTime(4000, 8000));
+            if (!maxwellRunning) break;
 
             // dancy dancy dancy dancy dancy dancy dancy
             const { x, y } = getRandPos();
-            const durationSec = getRandTime(4, 8);
             gifElement.src = settings.store.gifLink1;
-            gifElement.style.transition = `all ${durationSec}s ease`;
+            gifElement.style.transition = `all ${getRandTime(4, 8)}s ease`;
             gifElement.style.left = `${x}px`;
             gifElement.style.bottom = `${y}px`;
 
+            if (!gifElement.parentNode) break;
             await new Promise<void>(resolve => {
-                if (!maxwellRunning || runId !== currentRunId || !gifElement.isConnected) {
-                    resolve();
-                    return;
-                }
-                let settled = false;
-                const finish = () => {
-                    if (settled) return;
-                    settled = true;
-                    clearTimeout(fallbackTimer);
-                    gifElement.removeEventListener("transitionend", finish);
-                    activeCleanups.delete(finish);
-                    resolve();
-                };
-                const fallbackTimer = setTimeout(finish, Math.ceil(durationSec * 1000) + 250);
-                activeCleanups.add(finish);
-                gifElement.addEventListener("transitionend", finish, { once: true });
+                if (!gifElement.parentNode) return resolve();
+                gifElement.addEventListener("transitionend", () => resolve(), { once: true });
             });
         }
     };
 
-    if (maxwellRunning && runId === currentRunId) {
-        void timeToGetReallySilly();
-    }
+    if (maxwellRunning) timeToGetReallySilly();
 }

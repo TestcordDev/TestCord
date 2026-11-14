@@ -121,10 +121,6 @@ export function getReplaceableVideoTransportationOptions(connection: types.Conne
         width,
     } = currentProfile;
 
-    const soundsharePid = audioSourceEnabled && audioSource
-        ? utils?.getPidFromDesktopSource?.(audioSource)
-        : undefined;
-
     return {
         ...(videoBitrateEnabled && videoBitrate
             ? {
@@ -165,9 +161,9 @@ export function getReplaceableVideoTransportationOptions(connection: types.Conne
             }
             : {}
         ),
-        ...(soundsharePid
+        ...(audioSourceEnabled && audioSource && utils.getPidFromDesktopSource(audioSource)
             ? {
-                soundsharePid,
+                soundsharePid: utils.getPidFromDesktopSource(audioSource),
                 soundshareEventDriven: true,
                 soundshareLoopback: true
             }
@@ -193,16 +189,11 @@ export function getReplaceableVideoDesktopSourceOptions(get: ProfilableStore<Scr
     };
 }
 
-const activeDesktopSourceCleanups = new WeakMap<types.Connection, () => void>();
-const activeTransportCleanups = new WeakMap<types.Connection, () => void>();
-
 export function patchConnectionVideoSetDesktopSourceWithOptions(
     connection: types.Connection,
     get: ProfilableStore<ScreenshareStore, ScreenshareProfile>["get"],
     logger?: Logger
 ) {
-    activeDesktopSourceCleanups.get(connection)?.();
-
     const oldSetDesktopSourceWithOptions = connection.conn.setDesktopSourceWithOptions;
 
     connection.conn.setDesktopSourceWithOptions = function (this: any, options: Record<string, any>) {
@@ -214,25 +205,17 @@ export function patchConnectionVideoSetDesktopSourceWithOptions(
         return Reflect.apply(oldSetDesktopSourceWithOptions, this, [options]);
     };
 
-    const unpatchDesktopSourceOptions = () => {
-        connection.conn.setDesktopSourceWithOptions = oldSetDesktopSourceWithOptions;
-        activeDesktopSourceCleanups.delete(connection);
-    };
-    activeDesktopSourceCleanups.set(connection, unpatchDesktopSourceOptions);
-    connection.emitter?.once?.("destroy", unpatchDesktopSourceOptions);
-
     const forceUpdateDesktopSourceOptions = () => {
         const desktopSourceOptions = lodash.merge({ ...getDefaultVideoDesktopSourceOptions(connection) }, getReplaceableVideoDesktopSourceOptions(get));
 
         logger?.info("Force Updated Desktop Source Options", desktopSourceOptions);
 
-        oldSetDesktopSourceWithOptions.call(connection.conn, desktopSourceOptions);
+        oldSetDesktopSourceWithOptions(desktopSourceOptions);
     };
 
     return {
         oldSetDesktopSourceWithOptions,
-        forceUpdateDesktopSourceOptions,
-        unpatchDesktopSourceOptions
+        forceUpdateDesktopSourceOptions
     };
 }
 
@@ -241,8 +224,6 @@ export function patchConnectionVideoTransportOptions(
     get: ProfilableStore<ScreenshareStore, ScreenshareProfile>["get"],
     logger?: Logger
 ) {
-    activeTransportCleanups.get(connection)?.();
-
     const oldSetTransportOptions = connection.conn.setTransportOptions;
     const oldGetQuality = connection.videoQualityManager.getQuality;
 
@@ -252,17 +233,17 @@ export function patchConnectionVideoTransportOptions(
 
         const quality = oldGetQuality.call(this, src);
 
-        if (videoBitrateEnabled && videoBitrate) {
-            quality.bitrateMax = Math.round(videoBitrate * 1000);
-            quality.bitrateMin = Math.round(videoBitrate * 1000);
-            quality.bitrateTarget = Math.round(videoBitrate * 1000);
+        if (videoBitrateEnabled) {
+            quality.bitrateMax = Math.round(videoBitrate! * 1000);
+            quality.bitrateMin = Math.round(videoBitrate! * 1000);
+            quality.bitrateTarget = Math.round(videoBitrate! * 1000);
         }
 
         quality.localWant = 100;
-        quality.capture.framerate = (framerateEnabled && framerate) ? framerate : quality.capture.framerate;
+        quality.capture.framerate = framerateEnabled ? framerate : quality.capture.framerate;
 
-        quality.capture.width = (resolutionEnabled && width) ? width : quality.capture.width;
-        quality.capture.height = (resolutionEnabled && height) ? height : quality.capture.height;
+        quality.capture.width = resolutionEnabled ? width : quality.capture.width;
+        quality.capture.height = resolutionEnabled ? height : quality.capture.height;
         quality.capture.pixelCount = quality.capture.width * quality.capture.height;
 
         quality.encode = quality.capture;
@@ -285,26 +266,16 @@ export function patchConnectionVideoTransportOptions(
         return Reflect.apply(oldSetTransportOptions, this, [options]);
     };
 
-    const unpatchTransportOptions = () => {
-        connection.videoQualityManager.getQuality = oldGetQuality;
-        connection.conn.setTransportOptions = oldSetTransportOptions;
-        activeTransportCleanups.delete(connection);
-    };
-    activeTransportCleanups.set(connection, unpatchTransportOptions);
-    connection.emitter?.once?.("destroy", unpatchTransportOptions);
-
     const forceUpdateTransportationOptions = () => {
         const transportOptions = lodash.merge({ ...getDefaultVideoTransportationOptions(connection) }, getReplaceableVideoTransportationOptions(connection, get));
 
         logger?.info("Force Updated Transport Options", transportOptions);
 
-        oldSetTransportOptions.call(connection.conn, transportOptions);
+        oldSetTransportOptions(transportOptions);
     };
 
     return {
         oldSetTransportOptions,
-        oldGetQuality,
         forceUpdateTransportationOptions,
-        unpatchTransportOptions,
     };
 }

@@ -372,11 +372,11 @@ class TrafficGuardEngine {
         const num = Math.max(50, Math.min(20000, Math.floor(limit)));
         this.maxLogs = num;
         this.maxAllowedLogs = num;
-        if (this.logs.length > this.maxLogs) {
-            this.logs = this.logs.slice(-this.maxLogs);
+        while (this.logs.length > this.maxLogs) {
+            this.logs.pop();
         }
-        if (this.allowedLogs.length > this.maxAllowedLogs) {
-            this.allowedLogs = this.allowedLogs.slice(-this.maxAllowedLogs);
+        while (this.allowedLogs.length > this.maxAllowedLogs) {
+            this.allowedLogs.pop();
         }
         this.saveHostRules();
         return this.maxLogs;
@@ -523,7 +523,6 @@ class TrafficGuardEngine {
             }
 
             // Remote-code guard: inspect fetchable code from non-first-party hosts.
-            let remoteCodeObserved = false;
             if (this.shields.remoteCodeGuard && !isFirstParty(host) && CODE_EXTENSION_REGEX.test(loweredPath)) {
                 const keyword = this.scanPathForThreat(loweredPath);
                 if (keyword) {
@@ -535,9 +534,12 @@ class TrafficGuardEngine {
                     this.raiseAlert(url, host, keyword);
                     return callback({ cancel: true });
                 }
-                // Continue through telemetry/Sentry shields before permitting
-                // third-party code URLs so tracker SDKs are still blocked.
-                remoteCodeObserved = true;
+                // No signature — log for visibility and let it through. Counted
+                // and logged only here so the request isn't double-bookkept in
+                // the allowed list as well.
+                this.logBlockedEvent(url, "Remote Code Observed", "remoteCode", "monitored");
+                this.trackOutboundRoute(url, false);
+                return callback({ cancel: false });
             }
 
             // Telemetry blocking. Each surface owns its patterns exclusively:
@@ -623,12 +625,6 @@ class TrafficGuardEngine {
                 }
             }
 
-            if (remoteCodeObserved) {
-                this.logBlockedEvent(url, "Remote Code Observed", "remoteCode", "monitored");
-                this.trackOutboundRoute(url, false);
-                return callback({ cancel: false });
-            }
-
             this.trackOutboundRoute(url, false);
             this.logAllowedEvent(url, details.method, details.resourceType, host);
             callback({ cancel: false });
@@ -706,9 +702,9 @@ class TrafficGuardEngine {
             outcome
         };
 
-        this.logs.push(log);
-        if (this.logs.length >= this.maxLogs * 2) {
-            this.logs = this.logs.slice(-this.maxLogs);
+        this.logs.unshift(log);
+        if (this.logs.length > this.maxLogs) {
+            this.logs.pop();
         }
     }
 
@@ -740,14 +736,14 @@ class TrafficGuardEngine {
             routeGroup
         };
 
-        this.allowedLogs.push(log);
-        if (this.allowedLogs.length >= this.maxAllowedLogs * 2) {
-            this.allowedLogs = this.allowedLogs.slice(-this.maxAllowedLogs);
+        this.allowedLogs.unshift(log);
+        if (this.allowedLogs.length > this.maxAllowedLogs) {
+            this.allowedLogs.pop();
         }
     }
 
     public getAllowedLogs(): AllowedEventLog[] {
-        return this.allowedLogs.slice(-this.maxAllowedLogs).reverse();
+        return [...this.allowedLogs];
     }
 
     public clearAllowedLogs() {
@@ -755,14 +751,13 @@ class TrafficGuardEngine {
     }
 
     public incrementCounter(key: keyof typeof this.counters, amount = 1, url?: string) {
-        if (Object.hasOwn(this.counters, key)) {
-            const safeAmount = Number.isFinite(amount) ? Math.max(1, Math.min(100, Math.floor(amount))) : 1;
-            this.counters[key] += safeAmount;
+        if (this.counters[key] !== undefined) {
+            this.counters[key] += amount;
 
             const isStrip = key === "tokens";
             if (key !== "totalBlocked" && key !== "totalStripped") {
-                if (isStrip) this.counters.totalStripped += safeAmount;
-                else this.counters.totalBlocked += safeAmount;
+                if (isStrip) this.counters.totalStripped += amount;
+                else this.counters.totalBlocked += amount;
             }
 
             // Renderer-patch reports carry no real request URL. Use a synthetic
@@ -775,7 +770,7 @@ class TrafficGuardEngine {
             else if (key === "sentry") action = "Sentry Telemetry Blocked";
             else if (key === "metrics") action = "Metrics Reporting Disabled";
 
-            for (let i = 0; i < safeAmount; i++) {
+            for (let i = 0; i < amount; i++) {
                 this.logBlockedEvent(targetUrl, action, key as string, outcome);
             }
         }
@@ -790,7 +785,7 @@ class TrafficGuardEngine {
     }
 
     public setShield(key: keyof CoveredSurfacesState, value: boolean) {
-        if (Object.hasOwn(this.shields, key) && typeof value === "boolean") {
+        if (this.shields[key] !== undefined) {
             this.shields[key] = value;
             // Persist so a shield's state survives restarts, like host rules.
             this.saveHostRules();
@@ -802,7 +797,7 @@ class TrafficGuardEngine {
     }
 
     public getLogs(): BlockedEventLog[] {
-        return this.logs.slice(-this.maxLogs).reverse();
+        return [...this.logs];
     }
 
     public clearLogs() {

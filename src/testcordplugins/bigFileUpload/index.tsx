@@ -25,9 +25,9 @@ import { UploadProgressBar } from "./renderer/components/UploadProgressBar";
 import { disableDragDropOverride, enableDragDropOverride, setNitroLimitChecker, setUploadFunction } from "./renderer/dragDrop";
 import { formatFileSize } from "./renderer/formatting";
 import { showUploadNotification } from "./renderer/notifications";
-import { clearAndForceHide, completeAndDispatch, completeUpload as completeUploadTracking, hasActiveUploadWork, markDispatched, startProgressPolling, startUploadBatch, stopProgressPolling, subscribeUploadActivity } from "./renderer/progress";
+import { clearAndForceHide, completeAndDispatch, completeUpload as completeUploadTracking, markDispatched, startProgressPolling, startUploadBatch, stopProgressPolling } from "./renderer/progress";
 
-const Native = VencordNative?.pluginHelpers?.BigFileUpload as PluginNative<typeof import("./native")>;
+const Native = VencordNative.pluginHelpers.BigFileUpload as PluginNative<typeof import("./native")>;
 
 // Type for upload result from native functions
 interface UploadResult {
@@ -133,11 +133,10 @@ function handleNativeNotification(notification: NativeNotification) {
 }
 
 let nativeNotificationInterval: number | null = null;
-let unsubscribeUploadActivity: (() => void) | null = null;
 
 async function pollNativeNotifications() {
     try {
-        const notifications = await Native?.getPendingNotifications?.();
+        const notifications = await Native.getPendingNotifications?.();
         if (!notifications?.length) return;
         for (const notification of notifications) {
             handleNativeNotification(notification);
@@ -148,17 +147,11 @@ async function pollNativeNotifications() {
 }
 
 function startNativeNotificationPolling() {
-    if (!hasActiveUploadWork()) return;
     if (nativeNotificationInterval !== null) return;
     // Poll immediately once to catch queued notifications
     void pollNativeNotifications();
-    // Poll every 2000ms for fallback notifications while uploads are active
+    // Poll every 2000ms for fallback notifications
     nativeNotificationInterval = window.setInterval(() => {
-        if (!hasActiveUploadWork()) {
-            void pollNativeNotifications();
-            stopNativeNotificationPolling();
-            return;
-        }
         void pollNativeNotifications();
     }, 2000);
 }
@@ -1561,30 +1554,18 @@ export default definePlugin({
             find: "formWithLoadedChatInput",
             replacement: {
                 // Insert progress bar before the form
-                match: /\(0,\i\.jsxs\)\("form",\{ref:this\.inputFormRef/,
-                replace: "$self.renderProgressBar(),$&"
+                // The actual webpack code: (0,i.jsxs)("form",{ref:this.inputFormRef,onSubmit:e4,className:
+                match: /\(0,i\.jsxs\)\("form",\{ref:this\.inputFormRef/,
+                replace: '$self.renderProgressBar(),(0,i.jsxs)("form",{ref:this.inputFormRef'
             }
         }
     ],
 
     start() {
-        // Gate polling intervals so they only run while uploads are active
-        unsubscribeUploadActivity?.();
-        unsubscribeUploadActivity = subscribeUploadActivity(() => {
-            if (hasActiveUploadWork()) {
-                startProgressPolling();
-                startNativeNotificationPolling();
-            } else {
-                void pollNativeNotifications();
-                stopNativeNotificationPolling();
-            }
-        });
-
-        if (hasActiveUploadWork()) {
-            startProgressPolling();
-            startNativeNotificationPolling();
-        }
-        log.debug("Progress polling listener initialized from plugin start");
+        // Start progress polling for the progress bar
+        startProgressPolling();
+        startNativeNotificationPolling();
+        log.debug("Progress polling initialized from plugin start");
 
         // Enable drag-and-drop if enabled in settings
         if (settings.store.dragAndDropEnabled !== "No") {
@@ -1604,9 +1585,6 @@ export default definePlugin({
     },
 
     stop() {
-        unsubscribeUploadActivity?.();
-        unsubscribeUploadActivity = null;
-
         // Stop progress polling to prevent memory leaks
         stopProgressPolling();
 

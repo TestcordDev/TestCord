@@ -5,21 +5,6 @@
  */
 
 import definePlugin from "@utils/types";
-import { UserStore } from "@webpack/common";
-
-let previousAgeStatus: { userId: string; status: number | undefined; } | null = null;
-
-function applyAgeVerification() {
-    const currentUser = UserStore.getCurrentUser();
-    if (!currentUser) return;
-    if (!previousAgeStatus || previousAgeStatus.userId !== currentUser.id) {
-        previousAgeStatus = {
-            userId: currentUser.id,
-            status: currentUser.ageVerificationStatus
-        };
-    }
-    currentUser.ageVerificationStatus = 3;
-}
 
 export default definePlugin({
     id: "TrustMeBro",
@@ -28,19 +13,12 @@ export default definePlugin({
     tags: ["Privacy", "Utility"],
     authors: [{ name: "Menhera.st Team", id: 1325012503419420734n }],
 
-    flux: {
-        CONNECTION_OPEN: applyAgeVerification
-    },
-
     start() {
-        applyAgeVerification();
+        const modules = Object.values((window as any).webpackChunkdiscord_app.push([[Symbol()], {}, (r: any) => r.c])) as any[];
+        const userStore = modules.find((x: any) => x?.exports?.default?.getCurrentUser);
+        const currentUser = userStore.exports.default.getCurrentUser();
+        currentUser.ageVerificationStatus = 3;
     },
 
-    stop() {
-        const currentUser = UserStore.getCurrentUser();
-        if (currentUser && previousAgeStatus && previousAgeStatus.userId === currentUser.id) {
-            (currentUser as { ageVerificationStatus?: number; }).ageVerificationStatus = previousAgeStatus.status;
-        }
-        previousAgeStatus = null;
-    },
+    stop() {},
 });

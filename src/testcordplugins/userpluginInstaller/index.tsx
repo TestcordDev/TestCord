@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
@@ -16,62 +18,13 @@ import { TestcordDevs } from "@utils/constants";
 import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import { useAwaiter, useForceUpdater } from "@utils/react";
 import definePlugin, { OptionType, PluginNative, StartAt } from "@utils/types";
-import { showToast, Toasts, useEffect, useRef, useState } from "@webpack/common";
+import { showToast, Toasts, useState } from "@webpack/common";
 
-import { type Commit, isRepoLink, parseRepoLink, type PluginMeta, type RepoRef } from "./repo";
-import managedStyle from "./style.css?managed";
+import { type Commit, isRepoLink, type PluginMeta } from "./repo";
 
 const Native = VencordNative.pluginHelpers.UserpluginInstaller as PluginNative<typeof import("./native")>;
 
 const WHITELISTED_SHARE_CHANNELS = ["1256395889354997771", "1032200195582197831", "1301947896601509900", "1322935137591365683"];
-
-function GitPathSetting() {
-    const [configuredPath, setConfiguredPath] = useState("");
-
-    useEffect(() => {
-        void Native.getGitPath().then(setConfiguredPath).catch(() => { });
-    }, []);
-
-    return (
-        <Flex flexDirection="column" gap="6px">
-            <Paragraph size="xs">
-                Path to git, if it is not on your PATH: {configuredPath ? configuredPath : "default (git on PATH)"}
-            </Paragraph>
-            <Flex gap="6px">
-                <Button
-                    variant="secondary"
-                    size="small"
-                    onClick={async () => {
-                        try {
-                            const res = await Native.setGitPath();
-                            if (res.ok) {
-                                setConfiguredPath(res.path);
-                                showToast(`Git path set to ${res.path}`, Toasts.Type.SUCCESS);
-                            }
-                        } catch (error) {
-                            showToast((error as Error).message, Toasts.Type.FAILURE);
-                        }
-                    }}
-                >
-                    Choose git executable
-                </Button>
-                {configuredPath && (
-                    <Button
-                        variant="secondary"
-                        size="small"
-                        onClick={async () => {
-                            await Native.resetGitPath();
-                            setConfiguredPath("");
-                            showToast("Reset git path to default", Toasts.Type.SUCCESS);
-                        }}
-                    >
-                        Reset
-                    </Button>
-                )}
-            </Flex>
-        </Flex>
-    );
-}
 
 const settings = definePluginSettings({
     allowlistedChannels: {
@@ -90,9 +43,13 @@ const settings = definePluginSettings({
         default: ""
     },
     gitPath: {
-        type: OptionType.COMPONENT,
-        description: "",
-        component: GitPathSetting
+        type: OptionType.STRING,
+        description: "Path to git, if it is not on your PATH. Leave empty to use whatever git resolves to.",
+        default: "",
+        // git runs in the main process, so mirror it into the store that side reads
+        async onChange(value) {
+            await Native.setGitPath(value);
+        }
     },
     checkGit: {
         type: OptionType.COMPONENT,
@@ -122,126 +79,59 @@ function reloadSoon() {
     window.setTimeout(() => window.location.reload(), 1200);
 }
 
-function InstallPluginModal({ parsed, modalProps }: { parsed: RepoRef; modalProps: any; }) {
-    const [meta, setMeta] = useState<PluginMeta | null>(null);
-    const [busy, setBusy] = useState(false);
-    const unconfirmedDirRef = useRef<string | null>(null);
-    const closedRef = useRef(false);
+async function install(link: string) {
+    let meta: PluginMeta;
+    try {
+        meta = await Native.clonePlugin(link);
+    } catch (error) {
+        showToast((error as Error).message, Toasts.Type.FAILURE);
+        return;
+    }
 
-    useEffect(() => () => {
-        closedRef.current = true;
-        const pendingDir = unconfirmedDirRef.current;
-        if (pendingDir) {
-            unconfirmedDirRef.current = null;
-            void Native.discardPlugin(pendingDir).catch(() => { });
-        }
-    }, []);
-
-    const finishBuild = async (pluginMeta: PluginMeta) => {
-        setBusy(true);
-        try {
-            await Native.build();
-            unconfirmedDirRef.current = null;
-            modalProps.onClose();
-            showToast(`${pluginMeta.name} installed, reloading`, Toasts.Type.SUCCESS);
-            reloadSoon();
-        } catch (error) {
-            unconfirmedDirRef.current = null;
-            await Native.discardPlugin(pluginMeta.directory).catch(() => { });
-            modalProps.onClose();
-            showToast(`The build failed, nothing was installed: ${(error as Error).message}`, Toasts.Type.FAILURE);
-        }
-    };
-
-    const handleConfirm = async () => {
-        if (meta) {
-            await finishBuild(meta);
-            return;
-        }
-
-        setBusy(true);
-        let cloned: PluginMeta;
-        try {
-            cloned = await Native.clonePlugin(parsed.link);
-        } catch (error) {
-            setBusy(false);
-            showToast((error as Error).message, Toasts.Type.FAILURE);
-            modalProps.onClose();
-            return;
-        }
-
-        if (closedRef.current) {
-            await Native.discardPlugin(cloned.directory).catch(() => { });
-            return;
-        }
-
-        unconfirmedDirRef.current = cloned.directory;
-        if (cloned.usesNative || cloned.usesPreSend) {
-            setMeta(cloned);
-            setBusy(false);
-            return;
-        }
-
-        await finishBuild(cloned);
-    };
-
-    const handleCancel = async () => {
-        const pendingDir = unconfirmedDirRef.current;
-        if (pendingDir) {
-            unconfirmedDirRef.current = null;
-            await Native.discardPlugin(pendingDir).catch(() => { });
-        }
-        modalProps.onClose();
-    };
-
-    return (
-        <ModalRoot {...modalProps} size={ModalSize.DYNAMIC}>
+    openModal(props => (
+        <ModalRoot {...props} size={ModalSize.DYNAMIC}>
             <ModalHeader>
-                <Paragraph>Install {meta ? meta.name : `${parsed.owner}/${parsed.repo}`}?</Paragraph>
+                <Paragraph>Install {meta.name}?</Paragraph>
             </ModalHeader>
             <ModalContent>
-                {meta ? (
-                    <>
-                        <Paragraph size="sm">{meta.description}</Paragraph>
-                        {meta.remote && <Paragraph size="xs">From {meta.remote}</Paragraph>}
-                        <ErrorCard>
-                            <Paragraph size="xs">
-                                {meta.usesPreSend
-                                    ? "This plugin reads and rewrites messages before they are sent."
-                                    : "This plugin ships native code that runs on your machine."}
-                                {" "}Only install it if you trust the author.
-                            </Paragraph>
-                        </ErrorCard>
-                    </>
-                ) : (
-                    <>
-                        <Paragraph size="sm">From {parsed.link}</Paragraph>
+                <Paragraph size="sm">{meta.description}</Paragraph>
+                {meta.remote && <Paragraph size="xs">From {meta.remote}</Paragraph>}
+
+                {(meta.usesNative || meta.usesPreSend) && (
+                    <ErrorCard>
                         <Paragraph size="xs">
-                            Cloning and building a third-party userplugin executes code from this repository. Only continue if you trust {parsed.owner}.
+                            {meta.usesPreSend
+                                ? "This plugin reads and rewrites messages before they are sent."
+                                : "This plugin ships native code that runs on your machine."}
+                            {" "}Only install it if you trust the author.
                         </Paragraph>
-                    </>
+                    </ErrorCard>
                 )}
             </ModalContent>
             <ModalFooter>
                 <Flex gap="4px" justifyContent="end">
-                    <Button variant="secondary" disabled={busy} onClick={handleCancel}>Cancel</Button>
-                    <Button variant="primary" disabled={busy} onClick={handleConfirm}>
-                        {meta ? "Install Anyway" : "Install"}
+                    <Button variant="secondary" onClick={() => props.onClose()}>Cancel</Button>
+                    <Button
+                        variant="primary"
+                        onClick={async () => {
+                            props.onClose();
+                            try {
+                                await Native.build();
+                            } catch (error) {
+                                await Native.discardPlugin(meta.directory);
+                                showToast(`The build failed, nothing was installed: ${(error as Error).message}`, Toasts.Type.FAILURE);
+                                return;
+                            }
+                            showToast(`${meta.name} installed, reloading`, Toasts.Type.SUCCESS);
+                            reloadSoon();
+                        }}
+                    >
+                        Install
                     </Button>
                 </Flex>
             </ModalFooter>
         </ModalRoot>
-    );
-}
-
-function install(link: string) {
-    const parsed = parseRepoLink(link);
-    if (!parsed) {
-        showToast("That does not look like a supported git repository", Toasts.Type.FAILURE);
-        return;
-    }
-
-    openModal(props => <InstallPluginModal parsed={parsed} modalProps={props} />);
+    ));
 }
 
 function PluginRow({ plugin }: { plugin: PluginMeta }) {
@@ -318,7 +208,6 @@ export default definePlugin({
     description: "Install and update userplugins without leaving Discord",
     tags: ["Utility", "Developers"],
     authors: [TestcordDevs.x2b],
-    managedStyle,
     settings,
     startAt: StartAt.WebpackReady,
 

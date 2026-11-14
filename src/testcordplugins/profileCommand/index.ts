@@ -28,10 +28,7 @@ export default definePlugin({
                 required: false,
                 type: ApplicationCommandOptionType.USER
             }],
-            execute: (args, _ctx) => {
-                const userId = findOption(args, "user", UserStore.getCurrentUser()?.id);
-                if (userId) openUserProfile(userId);
-            }
+            execute: (args, _ctx) => openUserProfile(findOption(args, "user", UserStore.getCurrentUser().id))
         }
     ]
 });

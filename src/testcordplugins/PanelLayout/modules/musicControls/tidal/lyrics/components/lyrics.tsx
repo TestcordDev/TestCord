@@ -66,7 +66,6 @@ function LyricsDisplay({ scroll = true }: { scroll?: boolean; }) {
 
 export function TidalLyrics({ scroll = true }: { scroll?: boolean; } = {}) {
     TidalLrcStore.init();
-    useEffect(() => { TidalStore.connect(); }, []);
     const track = useStateFromStores(
         [TidalStore],
         () => TidalStore.track,

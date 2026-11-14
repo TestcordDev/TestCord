@@ -46,19 +46,11 @@ const settings = definePluginSettings({
     },
 });
 
-const MAX_PAGES = 10;
-const PAGE_SIZE = 100;
-const MAX_PROMPT_CHARS = 24_000;
-const MAX_DISCORD_MESSAGE_LENGTH = 1950;
-let isStopped = false;
-let operationGeneration = 0;
-
 async function fetchMessages(
     channelId: string,
     limit: number,
-    timeframeHours: number | undefined,
-    authorId: string | undefined,
-    generation: number,
+    timeframeHours?: number,
+    authorId?: string,
 ): Promise<Message[]> {
     const messages: Message[] = [];
     let before: string | undefined = undefined;
@@ -66,68 +58,39 @@ async function fetchMessages(
         ? SnowflakeUtils.fromTimestamp(Date.now() - timeframeHours * 3600_000)
         : undefined;
 
-    for (let page = 0; page < MAX_PAGES && messages.length < limit; page++) {
-        if (isStopped || generation !== operationGeneration) break;
-
+    while (messages.length < limit) {
+        const batchSize = Math.min(100, limit - messages.length);
         const res = await RestAPI.get({
             url: Constants.Endpoints.MESSAGES(channelId),
-            query: { limit: PAGE_SIZE, ...(before ? { before } : {}) },
+            query: { limit: batchSize, ...(before ? { before } : {}) },
             retries: 2,
         }).catch(() => null as any);
-
-        if (isStopped || generation !== operationGeneration) break;
 
         const batch: Message[] = res?.body ?? [];
         if (!batch.length) break;
 
-        let reachedCutoff = false;
         for (const msg of batch) {
-            if (cutoffSnowflake && msg.id < cutoffSnowflake) {
-                reachedCutoff = true;
-                break;
-            }
+            if (cutoffSnowflake && msg.id < cutoffSnowflake) return messages;
             if (!authorId || msg.author?.id === authorId) {
                 messages.push(msg);
-                if (messages.length >= limit) break;
             }
         }
 
-        if (reachedCutoff || messages.length >= limit || batch.length < PAGE_SIZE) break;
         before = batch[batch.length - 1].id;
+        if (batch.length < batchSize) break;
         await sleep(250);
     }
 
-    return messages.reverse();
+    return messages;
 }
 
 function formatMessages(messages: Message[]): string {
-    const joined = messages.map(m => {
+    return messages.map(m => {
         const author = m.author?.globalName || m.author?.username || "Unknown";
         const time = new Date(m.timestamp).toLocaleString();
         const content = m.content || "(no text)";
         return `[${time}] ${author}: ${content}`;
     }).join("\n");
-
-    if (joined.length <= MAX_PROMPT_CHARS) return joined;
-
-    const tail = joined.slice(-MAX_PROMPT_CHARS);
-    const newlineIdx = tail.indexOf("\n");
-    return "[...earlier messages omitted due to prompt length cap...]\n" + (newlineIdx !== -1 ? tail.slice(newlineIdx + 1) : tail);
-}
-
-function splitMessageChunks(text: string, maxLen = MAX_DISCORD_MESSAGE_LENGTH): string[] {
-    if (text.length <= maxLen) return [text];
-    const chunks: string[] = [];
-    let remaining = text;
-    while (remaining.length > maxLen) {
-        let splitIdx = remaining.lastIndexOf("\n", maxLen);
-        if (splitIdx <= 0) splitIdx = remaining.lastIndexOf(" ", maxLen);
-        if (splitIdx <= 0) splitIdx = maxLen;
-        chunks.push(remaining.slice(0, splitIdx));
-        remaining = remaining.slice(splitIdx).replace(/^\n/, "");
-    }
-    if (remaining.length > 0) chunks.push(remaining);
-    return chunks;
 }
 
 interface ChatMessage {
@@ -241,7 +204,6 @@ export default definePlugin({
                 },
             ],
             execute: async (opts, ctx) => {
-                const generation = operationGeneration;
                 const channelId: string = findOption(opts, "channel", ctx.channel?.id);
                 const channel = ChannelStore.getChannel(channelId);
                 if (!channel) {
@@ -266,10 +228,7 @@ export default definePlugin({
                         msgLimit,
                         timeframe,
                         personId || undefined,
-                        generation,
                     );
-
-                    if (isStopped || generation !== operationGeneration) return;
 
                     if (messages.length === 0) {
                         sendBotMessage(ctx.channel.id, {
@@ -286,14 +245,11 @@ export default definePlugin({
                     const personName = person?.globalName || person?.username;
                     const prompt = buildSummaryPrompt(formatted, style, channelName, personName);
                     const summary = await summarize(prompt);
-                    if (isStopped || generation !== operationGeneration) return;
 
-                    const fullResponse = `**Summary of #${channelName}** (${messages.length} messages${timeframe ? `, last ${timeframe}h` : ""}${person ? `, from ${personName}` : ""}):\n\n${summary}`;
-                    for (const chunk of splitMessageChunks(fullResponse)) {
-                        sendBotMessage(ctx.channel.id, { content: chunk });
-                    }
+                    sendBotMessage(ctx.channel.id, {
+                        content: `**Summary of #${channelName}** (${messages.length} messages${timeframe ? `, last ${timeframe}h` : ""}${person ? `, from ${personName}` : ""}):\n\n${summary}`,
+                    });
                 } catch (err: any) {
-                    if (isStopped || generation !== operationGeneration) return;
                     sendBotMessage(ctx.channel.id, {
                         content: `> Error: ${err?.message || "Failed to generate summary"}`,
                     });
@@ -301,13 +257,4 @@ export default definePlugin({
             },
         },
     ],
-
-    start() {
-        isStopped = false;
-    },
-
-    stop() {
-        isStopped = true;
-        operationGeneration++;
-    },
 });

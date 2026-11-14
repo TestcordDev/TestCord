@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { HeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
@@ -16,7 +18,6 @@ import { Avatar, ContextMenuApi, Menu, Modal, openModal, React, showToast, TextI
 import type { MouseEvent as ReactMouseEvent, SVGProps } from "react";
 
 import type { InstanceMode, InstanceStatus, InstanceUser } from "./native";
-import managedStyle from "./style.css?managed";
 
 const Native = VencordNative?.pluginHelpers?.MultiInstance as PluginNative<typeof import("./native")> | undefined;
 
@@ -360,7 +361,6 @@ function TokenModal({
                     Enter a Discord account token to log into <strong>{profile.name}</strong> automatically when launching.
                 </div>
                 <TextInput
-                    type="password"
                     value={tokenVal}
                     placeholder="Discord user token"
                     onChange={setTokenVal}
@@ -917,7 +917,6 @@ export default definePlugin({
     tags: ["Utility"],
     dependencies: ["HeaderBarAPI"],
     enabledByDefault: true,
-    managedStyle,
     settings,
     headerBarButton: {
         icon: MultiInstanceIcon,

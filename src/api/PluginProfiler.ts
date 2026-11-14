@@ -228,14 +228,6 @@ function ensureSurface(metrics: RawPluginMetrics, surface: string): SurfaceStats
 let notifyTimer: ReturnType<typeof setTimeout> | null = null;
 
 function notifySubscribers(immediate = false) {
-    if (listeners.size === 0) {
-        if (notifyTimer) {
-            clearTimeout(notifyTimer);
-            notifyTimer = null;
-        }
-        return;
-    }
-
     if (immediate) {
         if (notifyTimer) {
             clearTimeout(notifyTimer);
@@ -365,8 +357,6 @@ function changeListenerCount(pluginName: string, delta: 1 | -1) {
 }
 
 function rememberListener(target: EventTarget, type: string, listener: EventListenerOrEventListenerObject, pluginName: string, options?: boolean | AddEventListenerOptions) {
-    if (typeof options === "object" && options?.once) return;
-
     const key = getEventKey(type, options);
     let targetListeners = listenerOwners.get(target);
 
@@ -655,7 +645,7 @@ export const PluginProfiler = {
 
             if (isPromiseLike(result)) {
                 const asyncStart = performance.now();
-                const onFinish = () => {
+                void Promise.resolve(result).finally(() => {
                     const duration = performance.now() - asyncStart;
                     rollPerformanceWindow(metrics, asyncStart);
                     metrics.asyncTimeMs += duration;
@@ -663,8 +653,7 @@ export const PluginProfiler = {
                     const surf = ensureSurface(metrics, category);
                     surf.asyncMs += duration;
                     notifySubscribers();
-                };
-                Promise.resolve(result).then(onFinish, onFinish);
+                });
             }
 
             return result;
@@ -890,14 +879,7 @@ export const PluginProfiler = {
     subscribe(listener: () => void): () => void {
         listeners.add(listener);
         heapTrackingEnabled = true;
-        return () => {
-            listeners.delete(listener);
-            heapTrackingEnabled = listeners.size > 0;
-            if (!heapTrackingEnabled && notifyTimer) {
-                clearTimeout(notifyTimer);
-                notifyTimer = null;
-            }
-        };
+        return () => listeners.delete(listener);
     }
 };
 

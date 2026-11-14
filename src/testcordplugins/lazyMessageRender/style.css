@@ -5,6 +5,8 @@
 }
 
 [--messageListItem]:hover + [--messageListItem],
-[--messageListItem]:focus-within + [--messageListItem] {
+[--messageListItem]:focus-within + [--messageListItem],
+[--messageListItem]:has(+ [--messageListItem]:hover),
+[--messageListItem]:has(+ [--messageListItem]:focus-within) {
     z-index: 1;
 }

@@ -91,8 +91,8 @@ export default definePlugin({
             // Patch to force overlay module installation if Discord hesitates
             find: "window.DiscordNative.nativeModules.install",
             replacement: {
-                match: /\.install\("discord_desktop_overlay"\)/,
-                replace: '.install("discord_desktop_overlay", {force: true})'
+                match: /"discord_desktop_overlay"/,
+                replace: "\"discord_desktop_overlay\", {force: true}"
             }
         }
     ]

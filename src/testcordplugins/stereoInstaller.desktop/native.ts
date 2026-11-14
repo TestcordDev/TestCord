@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { RendererSettings } from "@main/settings";
 import { VENCORD_USER_AGENT } from "@shared/vencordUserAgent";
 import { spawn } from "child_process";
 import { app, dialog, type IpcMainInvokeEvent } from "electron";
@@ -123,16 +122,6 @@ interface PatchMeta {
 
 const allowedDiscordRoots = new Set<string>();
 
-function isStereoInstallerEnabled(): boolean {
-    return RendererSettings.store.plugins?.StereoInstaller?.enabled === true;
-}
-
-async function ensureStereoInstallerEnabled(): Promise<boolean> {
-    if (isStereoInstallerEnabled()) return true;
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
-    return isStereoInstallerEnabled();
-}
-
 class ActionLog {
     public readonly lines: string[] = [];
 
@@ -160,10 +149,6 @@ class ActionLog {
 }
 
 export async function autoDetect(_: IpcMainInvokeEvent): Promise<NativeResult<InstallInfo>> {
-    if (!await ensureStereoInstallerEnabled()) {
-        return fail("StereoInstaller plugin is disabled.", []);
-    }
-
     const log = new ActionLog();
 
     try {
@@ -181,10 +166,6 @@ export async function autoDetect(_: IpcMainInvokeEvent): Promise<NativeResult<In
 }
 
 export async function chooseDiscordRoot(_: IpcMainInvokeEvent): Promise<NativeResult<InstallInfo | null>> {
-    if (!await ensureStereoInstallerEnabled()) {
-        return fail("StereoInstaller plugin is disabled.", []);
-    }
-
     const log = new ActionLog();
 
     try {
@@ -213,10 +194,6 @@ export async function chooseDiscordRoot(_: IpcMainInvokeEvent): Promise<NativeRe
 }
 
 export async function readLogs(_: IpcMainInvokeEvent): Promise<NativeResult<string[]>> {
-    if (!await ensureStereoInstallerEnabled()) {
-        return fail("StereoInstaller plugin is disabled.", []);
-    }
-
     for (const pathValue of logPaths()) {
         if (!await isFile(pathValue)) continue;
 
@@ -229,10 +206,6 @@ export async function readLogs(_: IpcMainInvokeEvent): Promise<NativeResult<stri
 }
 
 export async function clearLogs(_: IpcMainInvokeEvent): Promise<NativeResult<true>> {
-    if (!await ensureStereoInstallerEnabled()) {
-        return fail("StereoInstaller plugin is disabled.", []);
-    }
-
     try {
         for (const pathValue of logPaths()) {
             await mkdir(dirname(pathValue), { recursive: true });
@@ -246,10 +219,6 @@ export async function clearLogs(_: IpcMainInvokeEvent): Promise<NativeResult<tru
 }
 
 export async function patch(_: IpcMainInvokeEvent, rootPath: string): Promise<NativeResult<ActionInfo>> {
-    if (!await ensureStereoInstallerEnabled()) {
-        return fail("StereoInstaller plugin is disabled.", []);
-    }
-
     const log = new ActionLog();
 
     try {
@@ -271,10 +240,6 @@ export async function patch(_: IpcMainInvokeEvent, rootPath: string): Promise<Na
 }
 
 export async function patchMethod2(_: IpcMainInvokeEvent, rootPath: string, quality: StereoMethod2Quality): Promise<NativeResult<ActionInfo>> {
-    if (!await ensureStereoInstallerEnabled()) {
-        return fail("StereoInstaller plugin is disabled.", []);
-    }
-
     const log = new ActionLog();
 
     try {
@@ -304,10 +269,6 @@ export async function patchMethod2(_: IpcMainInvokeEvent, rootPath: string, qual
 }
 
 export async function patchMethod2Index(_: IpcMainInvokeEvent, rootPath: string): Promise<NativeResult<ActionInfo>> {
-    if (!await ensureStereoInstallerEnabled()) {
-        return fail("StereoInstaller plugin is disabled.", []);
-    }
-
     const log = new ActionLog();
 
     try {
@@ -336,10 +297,6 @@ export async function patchMethod2Index(_: IpcMainInvokeEvent, rootPath: string)
 }
 
 export async function revert(_: IpcMainInvokeEvent, rootPath: string): Promise<NativeResult<ActionInfo>> {
-    if (!await ensureStereoInstallerEnabled()) {
-        return fail("StereoInstaller plugin is disabled.", []);
-    }
-
     const log = new ActionLog();
 
     try {
@@ -1016,9 +973,7 @@ async function downloadBytes(url: string, timeoutMs: number, accept?: string): P
 
     if (accept) headers.Accept = accept;
 
-    const token = parsedUrl.hostname === "api.github.com"
-        ? (process.env.DISCORD_STEREO_GITHUB_TOKEN || process.env.GITHUB_TOKEN || "").trim()
-        : "";
+    const token = (process.env.DISCORD_STEREO_GITHUB_TOKEN || process.env.GITHUB_TOKEN || "").trim();
     if (token) headers.Authorization = token.startsWith("github_pat_") ? `Bearer ${token}` : `token ${token}`;
 
     try {
@@ -1287,13 +1242,10 @@ async function startWindowsWorker(launcherScript: string, taskName: string, log:
         log.warn(`Task Scheduler create failed: ${createTask.output || `exit ${createTask.code}`}`);
     }
 
-    const cleanEnv = { ...process.env };
-    delete cleanEnv.ELECTRON_RUN_AS_NODE;
     const child = spawn(commandProcessorPath(), ["/d", "/s", "/c", "start", "\"\"", "/min", launcherScript], {
         detached: true,
         stdio: "ignore",
-        windowsHide: true,
-        env: cleanEnv
+        windowsHide: true
     });
 
     child.once("error", (error: Error) => log.fail(`Windows launcher failed to start: ${errorMessage(error)}`));
@@ -1486,7 +1438,6 @@ function Copy-SingleFile {
 }
 
 function Start-DiscordAgain {
-    Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
     $root = [string] $config.relaunch.discordRoot
     $exe = [string] $config.relaunch.exeName
     if (-not $exe) { $exe = "Discord.exe" }
@@ -1657,14 +1608,11 @@ async function copySingleFile(srcDir, dstDir, fileName) {
 }
 
 function spawnDetached(file, args, cwd) {
-    const env = Object.assign({}, process.env);
-    delete env.ELECTRON_RUN_AS_NODE;
     const child = spawn(file, args, {
         cwd,
         detached: true,
         stdio: "ignore",
-        windowsHide: true,
-        env
+        windowsHide: true
     });
     child.once("error", error => {
         void error;

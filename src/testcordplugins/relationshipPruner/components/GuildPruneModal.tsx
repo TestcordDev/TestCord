@@ -36,49 +36,40 @@ function ServerInfoComponent(props) {
 }
 
 export function GuildPruneModal(props) {
-    const [joinedServers] = useState(() => {
-        const currentUserId = UserStore.getCurrentUser()?.id;
-        return Object.values(GuildStore.getGuilds()).filter(e => e && e.ownerId !== currentUserId);
-    });
+    const joinedServers = Object.values(GuildStore.getGuilds()).filter(e => e.ownerId !== UserStore.getCurrentUser().id);
 
     const [index, setIndex] = useState(0);
-    const currentServer = joinedServers[index];
 
     const [messages, setMessages] = useState("");
     const [recentMessages, setRecentMessages] = useState("");
 
     const [waited, setWaited] = useState(false);
-    function ProcessNext(shouldLeave: boolean) {
-        if (!currentServer) {
-            props.onClose();
-            return;
-        }
+    function ProcessNext(shouldLeave) {
         if (shouldLeave) {
-            leaveGuild(currentServer.id);
+            leaveGuild(joinedServers[index].id);
         }
         if (joinedServers[index + 1]) {
             setIndex(index + 1);
             setMessages("??");
             setRecentMessages("??");
             setWaited(false);
-        } else {
+        }
+        else {
             props.onClose();
         }
     }
 
     useEffect(() => {
-        if (!currentServer) return;
         const timer = setTimeout(() => {
             setWaited(true);
         }, 2000);
         return () => clearTimeout(timer);
-    }, [index, currentServer]);
+    }, [index]);
 
     useAwaiter(async () => {
-        const userId = UserStore.getCurrentUser()?.id;
-        if (!currentServer || !userId) return null;
-        const totalUrl = `/guilds/${currentServer.id}/messages/search?author_id=${userId}`;
-        const recentUrl = `/guilds/${currentServer.id}/messages/search?author_id=${userId}&min_id=${SnowflakeUtils.fromTimestamp(Date.now() - (7 * 24 * 60 * 60 * 1000))}`;
+        const userId = UserStore.getCurrentUser().id;
+        const totalUrl = `/guilds/${joinedServers[index].id}/messages/search?author_id=${userId}`;
+        const recentUrl = `/guilds/${joinedServers[index].id}/messages/search?author_id=${userId}&min_id=${SnowflakeUtils.fromTimestamp(Date.now() - (7 * 24 * 60 * 60 * 1000))}`;
 
         // Independent counts; parallelize under the TestcordHelper network
         // optimizations toggle (one RTT instead of two). Default stays sequential.
@@ -87,40 +78,34 @@ export function GuildPruneModal(props) {
                 RestAPI.get({ url: totalUrl }),
                 RestAPI.get({ url: recentUrl }),
             ]);
-            setMessages((response.body?.total_results ?? 0).toString());
-            setRecentMessages((recentResponse.body?.total_results ?? 0).toString());
+            setMessages(response.body.total_results.toString());
+            setRecentMessages(recentResponse.body.total_results.toString());
         } else {
             const response = await RestAPI.get({ url: totalUrl });
             const recentResponse = await RestAPI.get({ url: recentUrl });
-            setMessages((response.body?.total_results ?? 0).toString());
-            setRecentMessages((recentResponse.body?.total_results ?? 0).toString());
+            setMessages(response.body.total_results.toString());
+            setRecentMessages(recentResponse.body.total_results.toString());
         }
-        return null;
-    }, {
-        deps: [index],
-        fallbackValue: null
-    });
+    },
+        {
+            deps: [index],
+            fallbackValue: null
+        });
 
     return (
         <ModalRoot {...props} size={ModalSize.MEDIUM}>
             <ModalHeader separator={false}>
                 <Text color="header-primary" variant="heading-lg/semibold" tag="h1" style={{ flexGrow: 1 }}>
-                    Server Prune ({currentServer ? index + 1 : 0}/{joinedServers.length})
+                    Server Prune ({index + 1}/{joinedServers.length})
                 </Text>
                 <ModalCloseButton onClick={props.onClose} />
             </ModalHeader>
             <ModalContent scrollbarType="none">
-                {currentServer ? (
-                    <>
-                        <ServerInfoComponent server={currentServer} messages={messages} recentMessages={recentMessages} />
-                        <div className={cl("buttongroup")}>
-                            <Button onClick={() => ProcessNext(false)} disabled={!waited} color={Button.Colors.GREEN}>Keep</Button>
-                            <Button onClick={() => ProcessNext(true)} disabled={!waited} color={Button.Colors.RED}>Leave</Button>
-                        </div>
-                    </>
-                ) : (
-                    <Text color="header-primary" variant="heading-md/normal">No servers to prune.</Text>
-                )}
+                <ServerInfoComponent server={joinedServers[index]} messages={messages} recentMessages={recentMessages} />
+                <div className={cl("buttongroup")}>
+                    <Button onClick={() => ProcessNext(false)} disabled={!waited} color={Button.Colors.GREEN}>Keep</Button>
+                    <Button onClick={() => ProcessNext(true)} disabled={!waited} color={Button.Colors.RED}>Leave</Button>
+                </div>
             </ModalContent>
         </ModalRoot>
     );

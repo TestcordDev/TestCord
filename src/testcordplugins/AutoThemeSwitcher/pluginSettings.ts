@@ -6,6 +6,7 @@
 
 import { definePluginSettings } from "@api/Settings";
 import { OptionType, PluginSettingSelectOption, SettingsDefinition } from "@utils/types";
+import { onceReady } from "@webpack";
 
 import { ThemeLinksComponent } from "./themeLinksComponent";
 import * as themeLister from "./themeLister";
@@ -30,14 +31,12 @@ function getToggledThemeSettings(theme: ToggledTheme, onChange: () => void): Set
             default: defaultStartTime,
             onChange,
             // TimeComponent is necessary, see TimeComponent.tsx
-            component: props => {
-                return timeComponent(
-                    props,
-                    theme === ToggledTheme.Light ? "lightThemeStartTime" : "darkThemeStartTime",
-                    defaultStartTime,
-                    `In HH:MM format. For example: ${defaultStartTime}`,
-                );
-            }
+            component: props => timeComponent(
+                props,
+                theme === ToggledTheme.Light ? "lightThemeStartTime" : "darkThemeStartTime",
+                defaultStartTime,
+                `In HH:MM format. For example: ${defaultStartTime}`,
+            )
         },
         theme: {
             description: "",
@@ -47,26 +46,24 @@ function getToggledThemeSettings(theme: ToggledTheme, onChange: () => void): Set
         },
         themeURLs: {
             type: OptionType.COMPONENT,
-            default: "",
             onChange,
             component: props => ThemeLinksComponent(
                 props,
-                theme === ToggledTheme.Light ? "lightThemeURLs" : "darkThemeURLs",
+                theme === ToggledTheme.Light ? "lightThemeURLS" : "darkThemeURLS",
                 "One per line, HTTP or HTTPS only"
             ),
         },
     };
 }
 
-let listsInitialized = false;
+async function initializeListsInThemeSettingsWhenReady() {
+    await onceReady;
 
-export function initializeListsInThemeSettings() {
-    if (listsInitialized) return;
     Object.entries(themeLists).forEach(([theme, list]) => {
-        const themes = themeLister.getSelectOptions(Number(theme) as ToggledTheme);
-        list.splice(0, list.length, ...themes);
+        // we're guaranteed that theme is ToggledTheme because of themeLists's type, silly TypeScript
+        const themes = themeLister.getSelectOptions(theme as unknown as ToggledTheme);
+        themes.forEach(t => list.push(t));
     });
-    listsInitialized = true;
 }
 
 /**
@@ -92,5 +89,6 @@ export function getPluginSettings(onChange: () => void) {
         darkThemeURLs: darkThemeSettings.themeURLs
     });
 
+    initializeListsInThemeSettingsWhenReady();
     return settings;
 }

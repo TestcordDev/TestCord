@@ -45,10 +45,9 @@ function CopyModal({ modalProps, guild }: { modalProps: ModalProps; guild: AnyGu
     const me = UserStore.getCurrentUser();
 
     const ownedGuilds = useMemo(() => {
-        if (!me?.id) return [];
         const all: Record<string, AnyGuild> = (GuildStore as any).getGuilds?.() ?? {};
         return Object.values(all).filter(g => g.ownerId === me.id && g.id !== guild.id);
-    }, [guild.id, me?.id]);
+    }, [guild.id, me.id]);
 
     const [targetMode, setTargetMode] = useState<"new" | "existing">("new");
     const [newName, setNewName] = useState<string>(guild.name);
@@ -63,7 +62,6 @@ function CopyModal({ modalProps, guild }: { modalProps: ModalProps; guild: AnyGu
         "defaultIncludeServerSettings",
         "defaultIncludeOwnNickname",
         "defaultIncludeBots",
-        "nicknameBudgetThreshold",
         "emojiCount",
         "stickerCount",
     ]);
@@ -104,7 +102,7 @@ function CopyModal({ modalProps, guild }: { modalProps: ModalProps; guild: AnyGu
         confirmOk &&
         newName.trim().length >= 2 &&
         (targetMode === "new" ? true : !!existingId) &&
-        (incRoles || incChannels || incEmojis || incStickers || incWebhooks || incServerSettings || incOwnNick || incOtherNicks || incBots);
+        (incRoles || incChannels || incEmojis || incStickers || incWebhooks || incServerSettings || incOwnNick || incBots);
 
     const append = (line: string) => setLog(prev => [...prev, line]);
 
@@ -139,7 +137,6 @@ function CopyModal({ modalProps, guild }: { modalProps: ModalProps; guild: AnyGu
             limits: {
                 emojis: s.emojiCount,
                 stickers: s.stickerCount,
-                nicknameBudgetThreshold: s.nicknameBudgetThreshold,
             },
             signal: controller.signal,
             onLog: append,

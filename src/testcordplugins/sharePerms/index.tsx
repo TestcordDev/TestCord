@@ -8,7 +8,6 @@ import { sendBotMessage } from "@api/Commands";
 import { addHeaderBarButton, HeaderBarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
 import { FolderIcon as VFolderIcon, SafetyIcon as VSafetyIcon } from "@components/Icons";
-import { sleep } from "@utils/misc";
 import { ModalCloseButton,ModalContent, ModalHeader, ModalRoot, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
@@ -79,27 +78,16 @@ function parseDuration(str: string): number {
     }
 }
 
-let cachedSharedUsersRaw: string | null = null;
-let cachedSharedUsers: SharedUser[] = [];
-
 function getSharedUsers(): SharedUser[] {
-    const raw = settings.store.sharedUsers;
-    if (raw === cachedSharedUsersRaw) return cachedSharedUsers;
-    cachedSharedUsersRaw = raw;
     try {
-        const parsed = JSON.parse(raw);
-        cachedSharedUsers = Array.isArray(parsed) ? parsed : [];
+        return JSON.parse(settings.store.sharedUsers);
     } catch {
-        cachedSharedUsers = [];
+        return [];
     }
-    return cachedSharedUsers;
 }
 
 function saveSharedUsers(users: SharedUser[]) {
-    const serialized = JSON.stringify(users);
-    cachedSharedUsersRaw = serialized;
-    cachedSharedUsers = users;
-    settings.store.sharedUsers = serialized;
+    settings.store.sharedUsers = JSON.stringify(users);
 }
 
 function getLogs(): ShareLog[] {
@@ -226,7 +214,7 @@ function SharePermsModal({ rootProps }: { rootProps: any; }) {
                         // Create it via API if not found
                         const resp = await RestAPI.post({
                             url: "/users/@me/channels",
-                            body: { recipients: [userId] }
+                            body: { recipient_id: userId }
                         });
                         dmChannelId = resp.body?.id;
                     }
@@ -280,7 +268,7 @@ function SharePermsModal({ rootProps }: { rootProps: any; }) {
                 if (!dmChannelId) {
                     const resp = await RestAPI.post({
                         url: "/users/@me/channels",
-                        body: { recipients: [userToRemove.id] }
+                        body: { recipient_id: userToRemove.id }
                     });
                     dmChannelId = resp.body?.id;
                 }
@@ -307,7 +295,6 @@ function SharePermsModal({ rootProps }: { rootProps: any; }) {
         { label: "Ban", value: "ban" },
         { label: "Kick", value: "kick" },
         { label: "Timeout", value: "timeout" },
-        { label: "Clear Messages", value: "clear" },
         { label: "Add Role", value: "add_role" },
         { label: "Mute Voice", value: "mute_voice" },
         { label: "Disconnect Voice", value: "disconnect_voice" },
@@ -575,34 +562,24 @@ export default definePlugin({
     },
 
     onMessage: async ({ message }: any) => {
-        if (!message?.content || !message?.author?.id) return;
+        if (!message || !message.content) return;
 
         const users = getSharedUsers();
-        if (users.length === 0) return;
-
-        const channel = ChannelStore.getChannel(message.channel_id);
-        const isDM = channel?.type === 1; // Type 1 = DM
-
-        const configIndex = users.findIndex(u => {
-            if (u.id !== message.author.id) return false;
-            const prefix = u.prefix || "+";
-            if (!message.content.startsWith(prefix)) return false;
-            const duration = parseDuration(u.validUntil);
-            if (duration !== 0 && Date.now() > u.startTime + duration) return false;
-            if (u.channelId) {
-                return message.channel_id === u.channelId && (!channel || channel.guild_id === u.guildId);
-            }
-            return isDM || channel?.guild_id === u.guildId;
-        });
+        const configIndex = users.findIndex(u => u.id === message.author.id);
         if (configIndex === -1) return;
 
         const config = users[configIndex];
-        if (config.channelId && message.channel_id !== config.channelId) return;
+        const duration = parseDuration(config.validUntil);
+        if (duration !== 0 && Date.now() > config.startTime + duration) return;
 
+        // Restriction check: Commands only in DM OR in the specified server's channels
+        const channel = ChannelStore.getChannel(message.channel_id);
+        const isDM = channel?.type === 1; // Type 1 = DM
         const isTargetGuild = channel?.guild_id === config.guildId;
+
         if (!isDM && !isTargetGuild) return;
 
-        const prefix = config.prefix || "+";
+        const { prefix } = config;
         if (!message.content.startsWith(prefix)) return;
 
         const args = message.content.slice(prefix.length).trim().split(/ +/);
@@ -731,50 +708,6 @@ export default definePlugin({
                 sendBotMessage(channelId, { content: `✅ User <@${targetId}> disconnected from voice.` });
                 success = true;
             }
-            else if (command === "clear") {
-                if (!hasAll && !permsList.includes("clear") && !permsList.includes("clear_messages")) return;
-                const parsedAmount = parseInt(args[0], 10);
-                if (!parsedAmount || parsedAmount < 1) {
-                    sendBotMessage(channelId, { content: "❌ Error: Specify a valid message amount (1-50)." });
-                    return;
-                }
-                const amount = Math.min(parsedAmount, 50);
-                const explicitChannelId = args[1] ? args[1].replace(/[<#>]/g, "") : "";
-                const candidateChannelId = channel?.guild_id === guildId
-                    ? message.channel_id
-                    : (config.channelId || explicitChannelId);
-                const targetChannel = candidateChannelId ? ChannelStore.getChannel(candidateChannelId) : null;
-                if (!targetChannel || targetChannel.guild_id !== guildId) {
-                    sendBotMessage(channelId, { content: "❌ Error: Use +clear inside the server channel you want to clear." });
-                    return;
-                }
-
-                targetId = `#${targetChannel.name || targetChannel.id} (${amount})`;
-                const resp = await RestAPI.get({
-                    url: `/channels/${targetChannel.id}/messages`,
-                    query: { limit: Math.min(amount, 100) }
-                });
-                const msgs = Array.isArray(resp.body) ? resp.body.slice(0, amount) : [];
-                let deleted = 0;
-                for (let i = 0; i < msgs.length; i++) {
-                    const msg = msgs[i];
-                    if (!msg?.id) continue;
-                    try {
-                        await RestAPI.del({ url: `/channels/${targetChannel.id}/messages/${msg.id}` });
-                        deleted++;
-                    } catch (delErr: any) {
-                        if (delErr?.status === 429) {
-                            const retryAfter = Number(delErr?.body?.retry_after ?? 1);
-                            await sleep(Math.min(Math.max(retryAfter * 1000 + 150, 300), 10_000));
-                            await RestAPI.del({ url: `/channels/${targetChannel.id}/messages/${msg.id}` });
-                            deleted++;
-                        }
-                    }
-                    if (i < msgs.length - 1) await sleep(350);
-                }
-                sendBotMessage(channelId, { content: `✅ Cleared ${deleted} message(s) in <#${targetChannel.id}>.` });
-                success = true;
-            }
             else if (command === "move") {
                 if (!hasAll && !permsList.includes("move_voice")) return;
                 targetId = resolveId(args[0]);
@@ -794,17 +727,11 @@ export default definePlugin({
             }
 
             if (success) {
-                const nextUsesMap = {
-                    ...config.usesMap,
-                    [command]: (config.usesMap?.[command] || 0) + 1
-                };
-                const updatedUsers = users.slice();
-                updatedUsers[configIndex] = {
-                    ...config,
-                    uses: config.uses + 1,
-                    usesMap: nextUsesMap
-                };
-                saveSharedUsers(updatedUsers);
+                if (!config.usesMap) config.usesMap = {};
+                config.usesMap[command] = (config.usesMap[command] || 0) + 1;
+                config.uses++; // Still increment global for UI reference
+                users[configIndex] = config;
+                saveSharedUsers(users);
                 saveLog({
                     userId: message.author.id,
                     command,

@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./styles.css";
+
 import { plugins } from "@api/PluginManager";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { HeadingPrimary, HeadingTertiary } from "@components/Heading";
@@ -876,12 +878,16 @@ function EventRow({ event }: { event: SurveillanceEvent; }) {
 }
 
 function OsintAnalysisPanel({ events, selectedUserId }: { events: SurveillanceEvent[]; selectedUserId?: string; }) {
+    const [result, setResult] = useState<OsintAnalysisResult | null>(null);
     const [expanded, setExpanded] = useState(false);
 
-    const result = useMemo<OsintAnalysisResult | null>(() => {
-        if (!selectedUserId) return null;
+    useEffect(() => {
+        if (!selectedUserId) {
+            setResult(null);
+            return;
+        }
         const userEvents = events.filter(e => e.userId === selectedUserId);
-        return analyzeSurveillanceEvents(userEvents);
+        setResult(analyzeSurveillanceEvents(userEvents));
     }, [events, selectedUserId]);
 
     if (!selectedUserId || !result || result.sections.length === 0) return null;

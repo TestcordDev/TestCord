@@ -42,41 +42,14 @@ function hasOutgoingRequests(): boolean {
 function getUserIdFromOutgoingRelationships(): string | null {
     try {
         const rels = (RelationshipStore as any).getRelationships?.() ?? {};
-        let foundUid: string | null = null;
-        let count = 0;
         for (const [uid, type] of Object.entries(rels)) {
-            if (type === OUTGOING_REQUEST) {
-                foundUid = uid;
-                count++;
-                if (count > 1) return null;
-            }
-        }
-        return count === 1 ? foundUid : null;
-    } catch {}
-    return null;
-}
-
-function getUserIdFromFiber(el: HTMLElement): string | null {
-    try {
-        let curr: HTMLElement | null = el;
-        for (let depth = 0; curr && depth < 10; depth++, curr = curr.parentElement) {
-            const fiberKey = Object.keys(curr).find(k => k.startsWith("__reactFiber$"));
-            if (!fiberKey) continue;
-            let fiber = (curr as any)[fiberKey];
-            for (let fDepth = 0; fiber && fDepth < 15; fDepth++, fiber = fiber.return) {
-                const props = fiber.memoizedProps;
-                const uid = props?.user?.id ?? props?.userId ?? props?.channel?.recipients?.[0];
-                if (typeof uid === "string" && /^\d{17,20}$/.test(uid)) {
-                    if ((RelationshipStore as any).getRelationshipType?.(uid) === OUTGOING_REQUEST) {
-                        return uid;
-                    }
-                }
-            }
+            if (type === OUTGOING_REQUEST) return uid;
         }
     } catch {}
     return null;
 }
 
+let observer: ReturnType<typeof setInterval> | null = null;
 const patchedButtons = new Set<HTMLElement>();
 
 function patchBtn(btn: HTMLElement, userId: string) {
@@ -117,8 +90,8 @@ function scan(root: Document | Element = document) {
             const m = avatarImg.getAttribute("src")?.match(/avatars\/(\d+)\//);
             if (m) { patchBtn(btn, m[1]); return; }
         }
-        // Fallback: React fiber user ID or single outgoing relationship
-        const uid = getUserIdFromFiber(btn) ?? getUserIdFromOutgoingRelationships();
+        // Fallback: look via pending relationships (if only 1 outgoing request)
+        const uid = getUserIdFromOutgoingRelationships();
         if (uid) patchBtn(btn, uid);
     });
 
@@ -140,8 +113,8 @@ function scan(root: Document | Element = document) {
             }
         }
 
-        // Fallback: React fiber user ID or single outgoing relationship
-        const uid = getUserIdFromFiber(btn) ?? getUserIdFromOutgoingRelationships();
+        // Fallback: via outgoing relationships
+        const uid = getUserIdFromOutgoingRelationships();
         if (uid) {
             const relType = (RelationshipStore as any).getRelationshipType(uid);
             if (relType === OUTGOING_REQUEST) patchBtn(btn, uid);
@@ -168,6 +141,10 @@ export default definePlugin({
         if (document.body) {
             this.observer.observe(document.body, { childList: true, subtree: true });
         }
+        observer = setInterval(() => {
+            if (!hasOutgoingRequests()) return;
+            scan(document);
+        }, 5000);
         scan(document);
     },
 
@@ -177,6 +154,7 @@ export default definePlugin({
             clearTimeout(scanTimer);
             scanTimer = null;
         }
+        if (observer) { clearInterval(observer); observer = null; }
         for (const btn of patchedButtons) {
             const handler = (btn as any)._cfpHandler;
             if (handler) {

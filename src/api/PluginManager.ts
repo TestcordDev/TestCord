@@ -29,7 +29,7 @@ import { addNicknameIcon, removeNicknameIcon } from "@api/NicknameIcons";
 import { PluginHealth } from "@api/PluginHealth";
 import { PluginProfiler } from "@api/PluginProfiler";
 import { PlainSettings, Settings, SettingsStore } from "@api/Settings";
-import { disableStyle, enableStyle } from "@api/Styles";
+import { disableStyle, enableStyle, removeStyle } from "@api/Styles";
 import { traceFunction } from "@debug/Tracer";
 import { Logger } from "@utils/Logger";
 import { sleep } from "@utils/misc";
@@ -291,28 +291,21 @@ export const startAllPlugins = traceFunction("startAllPlugins", async function s
     }
 });
 
-export function startDependenciesRecursive(p: Plugin, visited = new Set<string>()) {
+export function startDependenciesRecursive(p: Plugin) {
+    const settings = Settings.plugins as Record<string, any>;
     let restartNeeded = false;
     const failures: string[] = [];
-
-    const selfId = getPluginId(p);
-    if (visited.has(selfId) || visited.has(p.name)) return { restartNeeded, failures };
-    visited.add(selfId);
-    visited.add(p.name);
 
     p.dependencies?.forEach(d => {
         const dep = (Plugins as any)[d];
         const canonicalD = dep ? getPluginId(dep) : d;
-        if (visited.has(canonicalD) || visited.has(d)) return;
         const enabled = isPluginEnabled(canonicalD) || isPluginEnabled(d);
         if (!enabled) {
             if (!dep) {
                 logger.warn(`Plugin ${p.name} has unresolved dependency ${d}`);
                 return;
             }
-            const sub = startDependenciesRecursive(dep, visited);
-            if (sub.restartNeeded) restartNeeded = true;
-            failures.push(...sub.failures);
+            startDependenciesRecursive(dep);
 
             // If the plugin has patches, don't start the plugin, just enable it.
             (Settings.plugins as any)[canonicalD] = (Settings.plugins as any)[canonicalD] ?? {};
@@ -400,12 +393,8 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
         pluginStartTimings.set(p.name, { duration: performance.now() - startedAt, success });
         return success;
     };
-
-    PluginProfiler.instrumentPlugin(p);
-    PluginProfiler.registerPlugin(p.name);
-
     const {
-        name, commands, contextMenus, managedStyle, userProfileBadge, userProfileBadges,
+        name, commands, contextMenus, managedStyle, userProfileBadges,
         onBeforeMessageEdit, onBeforeMessageSend, onMessageClick,
         chatBarButton, renderMemberListDecorator, renderMessageAccessory, renderMessageDecoration, messagePopoverButton,
         renderChatBarButton,
@@ -414,6 +403,9 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
         renderProfileSection
     } = p;
 
+    PluginProfiler.instrumentPlugin(p);
+    PluginProfiler.registerPlugin(name);
+
     if (p.start) {
         logger.info("Starting plugin", name);
         if (p.started) {
@@ -421,18 +413,7 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
             return finish(false);
         }
         try {
-            const res: unknown = PluginProfiler.profileExecution(name, "start", () => p.start!());
-            if (res && typeof (res as PromiseLike<unknown>).then === "function") {
-                Promise.resolve(res).catch((e: any) => {
-                    logger.error(`Failed to start ${name} (async)\n`, e);
-                    PluginHealth.recordRuntimeError(name, "start", e);
-                    PluginHealth.recordCrash({
-                        pluginName: name,
-                        reason: `Failed to start: ${e?.message ?? String(e)}`,
-                        stack: e?.stack
-                    });
-                });
-            }
+            PluginProfiler.profileExecution(name, "start", () => p.start!());
         } catch (e: any) {
             logger.error(`Failed to start ${name}\n`, e);
             PluginHealth.recordRuntimeError(name, "start", e);
@@ -472,7 +453,6 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
 
     if (managedStyle) enableStyle(managedStyle);
 
-    if (userProfileBadge) addProfileBadge(userProfileBadge);
     if (userProfileBadges) userProfileBadges.forEach(e => addProfileBadge(e));
 
     if (onBeforeMessageEdit) addMessagePreEditListener(onBeforeMessageEdit);
@@ -506,7 +486,7 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
 
 export const stopPlugin = traceFunction("stopPlugin", function stopPlugin(p: Plugin) {
     const {
-        name, commands, contextMenus, managedStyle, userProfileBadge, userProfileBadges,
+        name, commands, contextMenus, managedStyle, userProfileBadges,
         onBeforeMessageEdit, onBeforeMessageSend, onMessageClick,
         chatBarButton, renderMemberListDecorator, renderMessageAccessory, renderMessageDecoration, messagePopoverButton,
         renderChatBarButton,
@@ -534,6 +514,8 @@ export const stopPlugin = traceFunction("stopPlugin", function stopPlugin(p: Plu
 
     removePatchesByPlugin(name);
 
+    if (managedStyle) removeStyle(managedStyle);
+
     if (commands?.length) {
         logger.debug("Unregistering commands of plugin", name);
         for (const cmd of commands) {
@@ -557,7 +539,6 @@ export const stopPlugin = traceFunction("stopPlugin", function stopPlugin(p: Plu
 
     if (managedStyle) disableStyle(managedStyle);
 
-    if (userProfileBadge) removeProfileBadge(userProfileBadge);
     if (userProfileBadges) userProfileBadges.forEach(e => removeProfileBadge(e));
 
     if (onBeforeMessageEdit) removeMessagePreEditListener(onBeforeMessageEdit);
@@ -680,7 +661,7 @@ export const initPluginManager = onlyOnce(function init() {
         if (p.renderMessageAccessory) neededApiPlugins.add("MessageAccessoriesAPI");
         if (p.renderMessageDecoration) neededApiPlugins.add("MessageDecorationsAPI");
         if (p.messagePopoverButton) neededApiPlugins.add("MessagePopoverAPI");
-        if (p.userProfileBadge || p.userProfileBadges?.length) neededApiPlugins.add("BadgeAPI");
+        if (p.userProfileBadge) neededApiPlugins.add("BadgeAPI");
 
         // Custom
         if (p.renderNicknameIcon) neededApiPlugins.add("NicknameIconsAPI");
@@ -724,15 +705,9 @@ export const initPluginManager = onlyOnce(function init() {
     }
 
     // Keep the isPluginEnabled memo honest. Every `enabled` write, safe-mode flip
-    // and quarantine change lands here; non-`enabled` plugin setting writes are ignored.
+    // and quarantine change lands here; nothing else can change the answer.
     SettingsStore.addGlobalChangeListener((_, path) => {
-        if (
-            path === ""
-            || path === "plugins"
-            || (path.startsWith("plugins.") && (path.endsWith(".enabled") || path.indexOf(".", 8) === -1 || path.slice(8) in (PlainSettings?.plugins ?? {})))
-        ) {
-            invalidatePluginEnabledCache();
-        }
+        if (path === "" || path.startsWith("plugins.")) invalidatePluginEnabledCache();
     });
     PluginHealth.subscribe(invalidatePluginEnabledCache);
 });

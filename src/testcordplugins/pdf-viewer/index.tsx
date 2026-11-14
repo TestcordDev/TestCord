@@ -14,12 +14,8 @@ import { Tooltip, useEffect, useMemo, useRef, useState } from "@webpack/common";
 
 import managedStyle from "./styles.css?managed";
 
-const Native = VencordNative.pluginHelpers.PdfViewer as PluginNative<typeof import("./native")> | undefined;
+const Native = VencordNative.pluginHelpers.PdfViewer as PluginNative<typeof import("./native")>;
 const logger = new Logger("PdfViewer");
-
-const ALLOWED_CDN_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]);
-const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46];
-const FETCH_TIMEOUT_MS = 30_000;
 
 const PDFJS_VERSION = "3.11.174";
 const PDFJS_LIB = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.min.js`;
@@ -102,68 +98,6 @@ function loadPdfjs() {
     });
 }
 
-async function fetchPdfFallback(rawUrl: string, limitBytes: number): Promise<Uint8Array> {
-    const url = new URL(rawUrl);
-    if (url.protocol !== "https:") throw new Error("Not an https URL");
-    if (!ALLOWED_CDN_HOSTS.has(url.hostname)) throw new Error("Not a Discord CDN host");
-
-    const path = decodeURIComponent(url.pathname).toLowerCase();
-    if (!path.startsWith("/attachments/") && !path.startsWith("/ephemeral-attachments/")) {
-        throw new Error("Not an attachment path");
-    }
-    if (!path.endsWith(".pdf")) throw new Error("Not a PDF");
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-
-    try {
-        const res = await fetch(url.toString(), {
-            signal: controller.signal,
-            headers: { Accept: "application/pdf,*/*;q=0.1" },
-        });
-        if (!res.ok) throw new Error(`CDN returned ${res.status}`);
-
-        const declared = Number(res.headers.get("content-length"));
-        if (Number.isFinite(declared) && declared > limitBytes) {
-            throw new Error(`PDF is ${(declared / 1024 / 1024).toFixed(1)} MB which exceeds the limit`);
-        }
-        if (!res.body) throw new Error("Empty response body");
-
-        const reader = res.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let total = 0;
-
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (!value) continue;
-
-            total += value.byteLength;
-            if (total > limitBytes) {
-                void reader.cancel().catch(() => { });
-                throw new Error("PDF exceeded the size limit mid-download");
-            }
-            chunks.push(value);
-        }
-
-        const out = new Uint8Array(total);
-        let offset = 0;
-        for (const chunk of chunks) {
-            out.set(chunk, offset);
-            offset += chunk.byteLength;
-        }
-
-        if (total < PDF_MAGIC.length) throw new Error("Downloaded data is not a valid PDF");
-        for (let i = 0; i < PDF_MAGIC.length; i++) {
-            if (out[i] !== PDF_MAGIC[i]) throw new Error("Downloaded data is not a valid PDF");
-        }
-
-        return out;
-    } finally {
-        clearTimeout(timeout);
-    }
-}
-
 async function loadBytes(att: MessageAttachment) {
     const key = `${att.id}:${att.url}`;
     let bytes: Uint8Array;
@@ -173,11 +107,8 @@ async function loadBytes(att: MessageAttachment) {
         cache.set(key, hit);
         bytes = hit;
     } else {
-        const limit = maxBytes();
-        bytes = !IS_WEB && Native?.fetchPdf
-            ? await Native.fetchPdf(att.url, limit) as Uint8Array
-            : await fetchPdfFallback(att.url, limit);
-        if (bytes.byteLength > limit) throw new Error("PDF exceeds size limit");
+        bytes = await Native.fetchPdf(att.url, maxBytes()) as Uint8Array;
+        if (bytes.byteLength > maxBytes()) throw new Error("PDF exceeds size limit");
 
         if (settings.store.cacheEntries > 0) {
             setCache(key, bytes);
@@ -531,7 +462,8 @@ function PdfBody({ attachment }: { attachment: MessageAttachment; }) {
 
 const MAX_FILE_SIZE_KEYS = ["maxFileSizeMb"] as const;
 
-function Preview({ attachment, maxFileSizeMb }: { attachment: MessageAttachment; maxFileSizeMb: number; }) {
+function Preview({ attachment }: { attachment: MessageAttachment; }) {
+    const { maxFileSizeMb } = settings.use(MAX_FILE_SIZE_KEYS);
     const tooLarge = attachment.size > maxFileSizeMb * 1024 * 1024;
     const [open, setOpen] = useState(false);
 
@@ -571,15 +503,6 @@ function Preview({ attachment, maxFileSizeMb }: { attachment: MessageAttachment;
 
 const SafePreview = ErrorBoundary.wrap(Preview, { noop: true });
 
-function PdfAttachmentStack({ pdfs }: { pdfs: MessageAttachment[]; }) {
-    const { maxFileSizeMb } = settings.use(MAX_FILE_SIZE_KEYS);
-    return (
-        <div className="vc-pdfViewer-stack">
-            {pdfs.map(att => <SafePreview attachment={att} maxFileSizeMb={maxFileSizeMb} key={att.id} />)}
-        </div>
-    );
-}
-
 function isPdf(att: MessageAttachment) {
     return att.content_type === "application/pdf" || (att.filename?.toLowerCase().endsWith(".pdf") ?? false);
 }
@@ -590,7 +513,6 @@ export default definePlugin({
     description: "Preview PDF attachments inline without downloading them first",
     authors: [{ name: "vp9", id: 0n }, { name: "semon009", id: 0n }],
     tags: ["Media", "Utility", "Chat"],
-    dependencies: ["MessageAccessoriesAPI"],
     managedStyle,
     settings,
 
@@ -599,7 +521,11 @@ export default definePlugin({
         const pdfs = msg?.attachments?.filter(isPdf);
         if (!pdfs?.length) return null;
 
-        return <PdfAttachmentStack pdfs={pdfs} />;
+        return (
+            <div className="vc-pdfViewer-stack">
+                {pdfs.map(att => <SafePreview attachment={att} key={att.id} />)}
+            </div>
+        );
     },
 
     stop() {

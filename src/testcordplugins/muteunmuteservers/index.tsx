@@ -8,37 +8,9 @@ import { addContextMenuPatch, removeContextMenuPatch } from "@api/ContextMenu";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { Alerts, Menu, RestAPI, Toasts } from "@webpack/common";
+import { Menu, RestAPI, Toasts } from "@webpack/common";
 
 const GuildStoreModule = findByPropsLazy("getGuilds");
-const PACE_DELAY_MS = 300;
-const MAX_RETRIES = 3;
-
-let shouldAbort = false;
-let isRunning = false;
-let pendingTimeout: ReturnType<typeof setTimeout> | null = null;
-let pendingResolve: (() => void) | null = null;
-
-function waitAbortable(ms: number): Promise<void> {
-    if (shouldAbort) return Promise.resolve();
-    return new Promise(resolve => {
-        pendingResolve = resolve;
-        pendingTimeout = setTimeout(() => {
-            pendingTimeout = null;
-            pendingResolve = null;
-            resolve();
-        }, ms);
-    });
-}
-
-function cancelWait() {
-    if (pendingTimeout !== null) {
-        clearTimeout(pendingTimeout);
-        pendingTimeout = null;
-    }
-    pendingResolve?.();
-    pendingResolve = null;
-}
 
 function MuteIcon() {
     return (
@@ -57,21 +29,9 @@ function UnmuteIcon() {
 }
 
 async function setAllGuildsMuted(muted: boolean) {
-    if (isRunning) {
-        Toasts.show({
-            message: "Mute/unmute operation is already in progress.",
-            type: Toasts.Type.MESSAGE,
-            id: Toasts.genId(),
-        });
-        return;
-    }
-
-    const guilds = GuildStoreModule.getGuilds() ?? {};
+    const guilds = GuildStoreModule.getGuilds();
     const guildIds = Object.keys(guilds);
     const label = muted ? "Muting" : "Unmuting";
-
-    isRunning = true;
-    shouldAbort = false;
 
     Toasts.show({
         message: `${label} all servers…`,
@@ -80,62 +40,32 @@ async function setAllGuildsMuted(muted: boolean) {
     });
 
     let count = 0;
-    try {
-        for (let i = 0; i < guildIds.length; i++) {
-            if (shouldAbort) break;
-            const id = guildIds[i];
-
-            for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-                if (shouldAbort) break;
-                try {
-                    await RestAPI.patch({
-                        url: `/users/@me/guilds/${id}/settings`,
-                        body: { muted },
-                    });
-                    count++;
-                    break;
-                } catch (e: any) {
-                    const retryAfter = e?.body?.retry_after ?? e?.retry_after;
-                    if ((e?.status === 429 || typeof retryAfter === "number") && attempt < MAX_RETRIES) {
-                        const waitMs = typeof retryAfter === "number" && retryAfter > 0
-                            ? Math.ceil(retryAfter * 1000) + 100
-                            : 1500;
-                        await waitAbortable(waitMs);
-                        continue;
-                    }
-                    console.warn(`[MuteUnmuteServers] Error ${label.toLowerCase()} ${id}:`, e);
-                    break;
-                }
-            }
-
-            if (i < guildIds.length - 1 && !shouldAbort) {
-                await waitAbortable(PACE_DELAY_MS);
-            }
+    for (const id of guildIds) {
+        try {
+            const settings = {
+                muted,
+                mute_config: muted
+                    ? { selected_time_window: -1, end_time: null }
+                    : null,
+                suppress_everyone: muted,
+                suppress_roles: muted,
+                message_notifications: muted ? 2 : 0,
+                mobile_push: !muted,
+            };
+            await RestAPI.patch({
+                url: `/users/@me/guilds/${id}/settings`,
+                body: settings,
+            });
+            count++;
+        } catch (e) {
+            console.warn(`[MuteUnmuteServers] Error ${label.toLowerCase()} ${id}:`, e);
         }
-    } finally {
-        isRunning = false;
     }
 
-    if (!shouldAbort) {
-        Toasts.show({
-            message: `${label} done! ${count}/${guildIds.length} servers updated.`,
-            type: Toasts.Type.SUCCESS,
-            id: Toasts.genId(),
-        });
-    }
-}
-
-function confirmSetAllGuildsMuted(muted: boolean) {
-    const guildCount = Object.keys(GuildStoreModule.getGuilds() ?? {}).length;
-    const actionWord = muted ? "Mute" : "Unmute";
-    Alerts.show({
-        title: `${actionWord} All Servers`,
-        body: `Are you sure you want to ${actionWord.toLowerCase()} all ${guildCount} servers?`,
-        confirmText: `${actionWord} All`,
-        cancelText: "Cancel",
-        onConfirm: () => {
-            void setAllGuildsMuted(muted);
-        },
+    Toasts.show({
+        message: `${label} done! ${count}/${guildIds.length} servers updated.`,
+        type: Toasts.Type.SUCCESS,
+        id: Toasts.genId(),
     });
 }
 
@@ -143,18 +73,18 @@ const guildContextPatch = (children: any, { guild }: { guild?: any }) => {
     if (!children || !Array.isArray(children) || !guild) return;
     try {
         children.splice(-1, 0, (
-            <Menu.MenuGroup key="tc-muteunmuteservers-group">
+            <Menu.MenuGroup key="nc-muteunmute-group">
                 <Menu.MenuItem
-                    id="tc-muteunmuteservers-mute-all"
+                    id="nc-mute-all-servers"
                     label="Mute all servers"
                     icon={() => <MuteIcon />}
-                    action={() => confirmSetAllGuildsMuted(true)}
+                    action={() => setAllGuildsMuted(true)}
                 />
                 <Menu.MenuItem
-                    id="tc-muteunmuteservers-unmute-all"
+                    id="nc-unmute-all-servers"
                     label="Unmute all servers"
                     icon={() => <UnmuteIcon />}
-                    action={() => confirmSetAllGuildsMuted(false)}
+                    action={() => setAllGuildsMuted(false)}
                 />
             </Menu.MenuGroup>
         ));
@@ -172,14 +102,11 @@ export default definePlugin({
     dependencies: ["ContextMenuAPI"],
 
     start() {
-        shouldAbort = false;
         addContextMenuPatch("guild-context", guildContextPatch);
         addContextMenuPatch("guild-header-popout", guildContextPatch);
     },
 
     stop() {
-        shouldAbort = true;
-        cancelWait();
         removeContextMenuPatch("guild-context", guildContextPatch);
         removeContextMenuPatch("guild-header-popout", guildContextPatch);
     },

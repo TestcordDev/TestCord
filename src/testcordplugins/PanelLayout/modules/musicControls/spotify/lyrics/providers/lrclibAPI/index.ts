@@ -27,44 +27,35 @@ function lyricTimeToSeconds(time: string) {
 }
 
 export async function getLyricsLrclib(track: Track): Promise<LyricsData | null> {
-    const artistName = track.artists?.[0]?.name ?? "";
-    if (!track.name || !artistName) return null;
-
     const info = {
         track_name: track.name,
-        artist_name: artistName,
-        album_name: track.album?.name ?? "",
+        artist_name: track.artists[0].name,
+        album_name: track.album.name,
         duration: String(track.duration / 1000)
     };
 
     const params = new URLSearchParams(info);
     const url = `${baseUrlLrclib}?${params.toString()}`;
-    let data: LrcLibResponse;
-    try {
-        const response = await fetch(url, {
-            headers: {
-                "User-Agent": "SpotifyLyrics for Equicord (https://github.com/Masterjoona/vc-spotifylyrics)"
-            }
-        });
+    const response = await fetch(url, {
+        headers: {
+            "User-Agent": "SpotifyLyrics for Equicord (https://github.com/Masterjoona/vc-spotifylyrics)"
+        }
+    });
 
-        if (!response.ok) return null;
-        data = await response.json() as LrcLibResponse;
-    } catch {
-        return null;
-    }
+    if (!response.ok) return null;
 
-    if (!data?.syncedLyrics) return null;
+    const data = await response.json() as LrcLibResponse;
+    if (!data.syncedLyrics) return null;
 
-    const lines = data.syncedLyrics.split("\n").filter(line => line.includes("]") && line.trim() !== "");
-    if (!lines.length) return null;
+    const lyrics = data.syncedLyrics;
+    const lines = lyrics.split("\n").filter(line => line.trim() !== "");
 
     return {
         useLyric: Provider.Lrclib,
         lyricsVersions: {
             LRCLIB: lines.map(line => {
-                const sepIdx = line.indexOf("]");
-                const lrcTime = line.slice(0, sepIdx + 1);
-                const trimmedText = line.slice(sepIdx + 1).trim();
+                const [lrcTime, text] = line.split("]");
+                const trimmedText = text.trim();
                 return {
                     time: lyricTimeToSeconds(lrcTime),
                     text: (trimmedText === "" || trimmedText === "♪") ? null : trimmedText

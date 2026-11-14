@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
 import { DataStore } from "@api/index";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
@@ -12,8 +14,6 @@ import { pluralize } from "@utils/misc";
 import { useAwaiter } from "@utils/react";
 import definePlugin, { OptionType } from "@utils/types";
 import { MessageStore, Parser, showToast, Toasts, UserStore } from "@webpack/common";
-
-import managedStyle from "./style.css?managed";
 
 const DATA_KEY = "ReactionTracker_data";
 const LEGACY_KEY = "huskchart";
@@ -28,30 +28,18 @@ function emptyCounts(): Counts {
     return { users: {}, channels: {} };
 }
 
-function mergeCountsRecord(target: Record<string, number>, source?: Record<string, number>) {
-    if (!source || typeof source !== "object") return;
-    for (const [id, count] of Object.entries(source)) {
-        if (typeof count === "number" && Number.isFinite(count) && count > 0) {
-            target[id] = (target[id] ?? 0) + count;
-        }
-    }
-}
-
 /** the old build kept a 5000 entry event log under `huskchart`, this folds its totals in */
 async function migrateLegacy() {
     const legacy = await DataStore.get(LEGACY_KEY);
-    if (!legacy || typeof legacy !== "object") return;
+    if (!legacy || typeof legacy !== "object") return null;
 
-    const { userCounts, channelCounts } = legacy as { userCounts?: Record<string, number>; channelCounts?: Record<string, number>; };
-    if (userCounts || channelCounts) {
-        await DataStore.update(DATA_KEY, value => {
-            const counts = normalize(value);
-            mergeCountsRecord(counts.users, userCounts);
-            mergeCountsRecord(counts.channels, channelCounts);
-            return counts;
-        });
-    }
+    const { userCounts, channelCounts } = legacy as { userCounts?: Record<string, number>; channelCounts?: Record<string, number> };
+    if (!userCounts && !channelCounts) return null;
+
+    const migrated = { users: { ...userCounts }, channels: { ...channelCounts } };
+    await DataStore.set(DATA_KEY, migrated);
     await DataStore.del(LEGACY_KEY);
+    return migrated;
 }
 
 function normalize(value: unknown): Counts {
@@ -114,7 +102,7 @@ function Leaderboard({ title, counts, mention }: { title: string; counts: Record
 
 function Stats() {
     const [counts] = useAwaiter(
-        async () => normalize(await DataStore.get(DATA_KEY)),
+        async () => (await migrateLegacy()) ?? normalize(await DataStore.get(DATA_KEY)),
         { fallbackValue: emptyCounts() }
     );
 
@@ -170,21 +158,13 @@ export default definePlugin({
     description: "Count who reacts to your messages with a given emoji",
     tags: ["Reactions", "Utility"],
     authors: [TestcordDevs.x2b],
-    managedStyle,
     settings,
 
-    start() {
-        void migrateLegacy();
-    },
-
     flux: {
-        MESSAGE_REACTION_ADD({ channelId, messageId, userId, emoji, optimistic }) {
-            if (optimistic) return;
-            const target = settings.store.emojiToTrack?.trim();
-            if (!target) return;
+        MESSAGE_REACTION_ADD({ channelId, messageId, userId, emoji }) {
             const message = MessageStore.getMessage(channelId, messageId);
-            if (!message || message.author?.id !== UserStore.getCurrentUser()?.id) return;
-            if (!emoji?.name?.includes(target)) return;
+            if (!message || message.author.id !== UserStore.getCurrentUser()?.id) return;
+            if (!emoji.name?.includes(settings.plain.emojiToTrack)) return;
 
             void DataStore.update(DATA_KEY, value => {
                 const counts = normalize(value);
@@ -193,13 +173,10 @@ export default definePlugin({
             });
         },
 
-        MESSAGE_REACTION_REMOVE({ channelId, messageId, userId, emoji, optimistic }) {
-            if (optimistic) return;
-            const target = settings.store.emojiToTrack?.trim();
-            if (!target) return;
+        MESSAGE_REACTION_REMOVE({ channelId, messageId, userId, emoji }) {
             const message = MessageStore.getMessage(channelId, messageId);
-            if (!message || message.author?.id !== UserStore.getCurrentUser()?.id) return;
-            if (!emoji?.name?.includes(target)) return;
+            if (!message || message.author.id !== UserStore.getCurrentUser()?.id) return;
+            if (!emoji.name?.includes(settings.plain.emojiToTrack)) return;
 
             void DataStore.update(DATA_KEY, value => {
                 const counts = normalize(value);
