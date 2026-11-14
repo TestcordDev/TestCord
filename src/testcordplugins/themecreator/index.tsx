@@ -202,6 +202,7 @@ export default definePlugin({
     name: "ThemeCreator",
     description: "A tool to create themes",
     authors: [TestcordDevs.Aviv],
+    tags: ["Utility", "Customisation"],
     settings,
 
     start() {
