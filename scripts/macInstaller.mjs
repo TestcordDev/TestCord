@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { createPackageFromStreams } from "@electron/asar";
-import { existsSync, renameSync, rmSync, statSync } from "node:fs";
+import { createPackageFromStreams, extractFile, listPackage, uncache } from "@electron/asar";
+import { existsSync, lstatSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import { Readable } from "node:stream";
@@ -28,33 +28,82 @@ export function findMacDiscords(directories = ["/Applications", join(homedir(), 
         }));
 }
 
+function archiveType(path) {
+    if (!existsSync(path)) return "missing";
+    const stats = lstatSync(path);
+    const directory = stats.isDirectory();
+    try {
+        if (!directory && !stats.isFile()) return "unknown";
+        const read = name => directory ? readFileSync(join(path, name)) : extractFile(path, name);
+        if (!directory) uncache(path);
+        const pkg = JSON.parse(read("package.json").toString());
+        if (pkg.name !== "discord" || typeof pkg.main !== "string" || !/^[\w./-]+\.js$/.test(pkg.main) || pkg.main.startsWith("/") || pkg.main.includes("..")) return "unknown";
+        const mainPath = pkg.main.replace(/^\.\//, "");
+        const main = read(mainPath).toString();
+        const hook = main.match(/^\s*require\(("(?:[^"\\]|\\.)*"|'[^']*')\);?\s*$/);
+        if (hook) {
+            const target = hook[1][0] === '"' ? JSON.parse(hook[1]) : hook[1].slice(1, -1);
+            if (/[/\\]dist[/\\](?:desktop[/\\])?patcher\.js$/.test(target)) return "hook";
+        }
+        const files = directory ? [] : listPackage(path).map(file => file.replaceAll("\\", "/"));
+        const entryDir = dirname(mainPath).replaceAll("\\", "/");
+        const splash = `/${entryDir === "." ? "" : `${entryDir}/`}splash/index.html`;
+        if (files.includes(splash) && ((main.includes("discord_desktop_core") && main.includes("build_info.json")) || (entryDir === "app_bootstrap" && main.includes("NEW_UPDATE_ENDPOINT")))) return "discord-candidate";
+    } catch {
+        return "unknown";
+    } finally {
+        if (!directory) uncache(path);
+    }
+    return "unknown";
+}
+
 export async function patchMacDiscord(appPath, patcher, uninstall = false) {
     const resources = join(appPath, "Contents", "Resources");
     const app = join(resources, "app.asar");
     const backup = join(resources, "_app.asar");
     if (!existsSync(app) && !existsSync(backup)) throw new Error(`Invalid Discord install: ${appPath}`);
+    const current = archiveType(app);
+    const original = archiveType(backup);
+    if (original !== "missing" && (original !== "discord-candidate" || !statSync(backup).isFile())) {
+        throw new Error("Discord's original _app.asar backup is invalid or unrecognized. Nothing was changed.");
+    }
+    if (current === "unknown") throw new Error("Discord's app.asar is invalid or unrecognized. Nothing was changed.");
+    if (current === "discord-candidate" && !statSync(app).isFile()) throw new Error("Discord's app.asar is not a file. Nothing was changed.");
+    if (current === "discord-candidate" && original !== "missing") {
+        throw new Error("Both Discord archives exist and app.asar is not a recognized hook. Nothing was changed. Verify which archive is current before continuing.");
+    }
     if (uninstall) {
-        if (!existsSync(backup) || !statSync(backup).isFile()) {
-            throw new Error("Discord's original _app.asar backup is missing. Nothing was changed.");
-        }
+        if (original === "missing") throw new Error("Discord's original _app.asar backup is missing. Nothing was changed.");
         console.log(`[INFO] Restoring Discord from ${backup}`);
-        if (existsSync(app)) rmSync(app, { recursive: true });
-        renameSync(backup, app);
+        if (current !== "hook" || statSync(app).isFile()) {
+            renameSync(backup, app);
+        } else {
+            const previous = join(resources, "app.asar.testcord-old");
+            if (existsSync(previous)) throw new Error(`Temporary path already exists: ${previous}. Nothing was changed.`);
+            renameSync(app, previous);
+            try {
+                renameSync(backup, app);
+            } catch (error) {
+                renameSync(previous, app);
+                throw error;
+            }
+            rmSync(previous, { recursive: true });
+        }
         return;
     }
     if (!existsSync(patcher) || !statSync(patcher).isFile()) {
         throw new Error("Testcord has not been built. Run pnpm build before pnpm inject.");
     }
-    if (!existsSync(backup) && !statSync(app).isFile()) {
+    if (original === "missing" && current !== "discord-candidate") {
         throw new Error("Discord's original app.asar backup is missing. Reinstall Discord before injecting.");
-    }
-    if (existsSync(backup) && !statSync(backup).isFile()) {
-        throw new Error("Discord's _app.asar backup is invalid. Nothing was changed.");
     }
     console.log(`[INFO] Using local Testcord build: ${resolve(patcher)}`);
     console.log(existsSync(backup) ? "[INFO] Discord is already patched. Replacing the hook." : "[INFO] Installing the Testcord hook.");
     const staged = join(resources, "app.asar.testcord-new");
+    const previous = join(resources, "app.asar.testcord-old");
+    if (existsSync(staged) || existsSync(previous)) throw new Error("A temporary installer path already exists. Nothing was changed.");
     let backedUp = false;
+    let movedHook = false;
     try {
         console.log("[INFO] Creating app.asar hook...");
         await createPackageFromStreams(staged, [
@@ -67,13 +116,14 @@ export async function patchMacDiscord(appPath, patcher, uninstall = false) {
             stat: { size: Buffer.byteLength(content), mode: 0o644 },
             streamGenerator: () => Readable.from([content])
         })));
-        if (!existsSync(backup) || (existsSync(app) && statSync(app).isFile() && statSync(app).size >= 1_000_000)) {
+        if (current === "discord-candidate") {
             console.log(`[INFO] Saving original Discord archive: ${backup}`);
             renameSync(app, backup);
             backedUp = true;
-        } else if (existsSync(app) && statSync(app).isDirectory()) {
-            console.log("[INFO] Removing the legacy directory hook.");
-            rmSync(app, { recursive: true });
+        } else if (current === "hook" && statSync(app).isDirectory()) {
+            console.log("[INFO] Replacing the legacy directory hook.");
+            renameSync(app, previous);
+            movedHook = true;
         }
         console.log(`[INFO] Writing hook: ${app}`);
         renameSync(staged, app);
@@ -81,11 +131,14 @@ export async function patchMacDiscord(appPath, patcher, uninstall = false) {
         if (backedUp) {
             console.error("[ERROR] Injection failed. Restoring Discord's original archive.");
             renameSync(backup, app);
+        } else if (movedHook) {
+            renameSync(previous, app);
         }
         throw error;
     } finally {
         rmSync(staged, { force: true });
     }
+    if (movedHook) rmSync(previous, { recursive: true });
 }
 
 async function selectDiscord(items, action) {
@@ -179,6 +232,6 @@ export async function runMacInstaller(args, baseDir) {
     }
     console.log(`[INFO] Selected Discord: ${appPath}`);
     await patchMacDiscord(appPath, join(baseDir, "dist", "desktop", "patcher.js"), actions[0] === "--uninstall");
-    console.log(actions[0] === "--uninstall" ? "Testcord removed. Discord's original app.asar restored." : "Testcord injected. Restart Discord to load it.");
+    console.log(actions[0] === "--uninstall" ? "Testcord removed. Restart Discord to unload it." : "Testcord injected. Restart Discord to load it.");
     console.log(`[INFO] Completed in ${Math.round(performance.now() - started)} ms. Discord was left running.`);
 }
