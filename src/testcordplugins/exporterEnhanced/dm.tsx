@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
+import "./dm.css";
 
 import { addHeaderBarButton, HeaderBarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { TestcordRequestCoordinator } from "@api/index";
@@ -14,7 +14,7 @@ import definePlugin from "@utils/types";
 import { findStoreLazy } from "@webpack";
 import { Forms, React, useEffect, useState } from "@webpack/common";
 
-import { t } from "../autoTranslateNightcord";
+import { t } from "@testcordplugins/autoTranslateNightcord";
 
 const ChannelStore = findStoreLazy("ChannelStore");
 const UserStore = findStoreLazy("UserStore");

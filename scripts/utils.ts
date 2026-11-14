@@ -18,9 +18,9 @@
 
 import { Dirent, readdirSync, readFileSync, writeFileSync } from "fs";
 import { access, readFile } from "fs/promises";
-import { join, sep } from "path";
+import { dirname, join, sep } from "path";
 import { normalize as posixNormalize, sep as posixSep } from "path/posix";
-import { BigIntLiteral, createSourceFile, Identifier, isArrayLiteralExpression, isCallExpression, isExportAssignment, isIdentifier, isObjectLiteralExpression, isPropertyAccessExpression, isPropertyAssignment, isSatisfiesExpression, isStringLiteral, isVariableStatement, NamedDeclaration, NodeArray, ObjectLiteralExpression, PropertyAssignment, ScriptTarget, StringLiteral, SyntaxKind, isNoSubstitutionTemplateLiteral } from "typescript";
+import { BigIntLiteral, createSourceFile, Identifier, isArrayLiteralExpression, isCallExpression, isExportAssignment, isIdentifier, isImportDeclaration, isObjectLiteralExpression, isPropertyAccessExpression, isPropertyAssignment, isSatisfiesExpression, isShorthandPropertyAssignment, isSpreadAssignment, isStringLiteral, isVariableStatement, NamedDeclaration, NodeArray, ObjectLiteralExpression, PropertyAssignment, ScriptTarget, StringLiteral, SyntaxKind, isNoSubstitutionTemplateLiteral } from "typescript";
 
 import { getPluginTarget } from "./utils.mjs";
 import { PluginTarget, PluginTargets } from "@utils/pluginTargets";
@@ -224,6 +224,52 @@ export async function parseFile(fileName: string) {
     } as PluginData;
 
     for (const prop of pluginObj.properties) {
+        if (!isSpreadAssignment(prop) || !isCallExpression(prop.expression)) continue;
+        const call = prop.expression;
+        if (!isIdentifier(call.expression) || call.expression.text !== "mergePluginFeatures") continue;
+        const features = call.arguments[1];
+        if (!features || !isArrayLiteralExpression(features)) throw fail("merged feature list is not an array literal");
+
+        const members: PluginData[] = [];
+        for (const feature of features.elements) {
+            if (!isObjectLiteralExpression(feature)) throw fail("merged feature is not an object literal");
+            const plugin = getObjectProp(feature, "plugin");
+            const identifier = plugin && isShorthandPropertyAssignment(plugin) ? plugin.name : plugin;
+            if (!identifier || !isIdentifier(identifier)) throw fail("merged feature plugin is not an imported identifier");
+
+            const declaration = file.statements.find(statement => isImportDeclaration(statement)
+                && statement.importClause?.name?.text === identifier.text);
+            if (!declaration || !isImportDeclaration(declaration) || !isStringLiteral(declaration.moduleSpecifier)) {
+                throw fail(`merged feature ${identifier.text} has no default import`);
+            }
+
+            const path = join(dirname(fileName), declaration.moduleSpecifier.text);
+            let entry: string | undefined;
+            for (const candidate of [`${path}.ts`, `${path}.tsx`]) {
+                try {
+                    await access(candidate);
+                    entry = candidate;
+                    break;
+                } catch {
+                    continue;
+                }
+            }
+            if (!entry) throw fail(`merged feature ${identifier.text} source was not found`);
+            const [member] = await parseFile(entry);
+            members.push(member);
+        }
+
+        data.authors = [...new Map(members.flatMap(member => member.authors).map(author => [author.id, author])).values()];
+        data.tags = [...new Set(members.flatMap(member => member.tags))];
+        data.searchTerms = members.map(member => member.name);
+        data.dependencies = [...new Set(members.flatMap(member => member.dependencies ?? []))];
+        data.hasPatches = members.some(member => member.hasPatches);
+        data.hasCommands = members.some(member => member.hasCommands);
+        data.commands = members.flatMap(member => member.commands ?? []);
+        data.aliases = [...new Set(members.flatMap(member => [member.name, member.id ?? member.name]))];
+    }
+
+    for (const prop of pluginObj.properties) {
         const key = getName(prop);
         const value = isPropertyAssignment(prop) ? prop.initializer : prop;
 
@@ -325,6 +371,7 @@ export async function parseFile(fileName: string) {
     }
 
     if (!data.name || !data.description || !data.authors) throw fail("name, description or authors are missing");
+    if (data.aliases) data.aliases = data.aliases.filter(alias => alias !== data.name && alias !== data.id);
     if ((data as any).id && typeof (data as any).id !== "string") throw fail("id must be a string");
 
     const target = getPluginTarget(fileName);

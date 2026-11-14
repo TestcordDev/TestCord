@@ -59,5 +59,8 @@ tests/*
 !tests/debugReportGitlab.test.ts
 !tests/fakeVoiceLocalState.test.ts
 !tests/serverListPatches.test.ts
+!tests/mergedPluginSettings.test.ts
+!tests/mergedPlugins.test.ts
+!tests/mergedPluginCatalog.test.ts
 !tests/updater*.test.ts
 !tests/updaterHarness.ts

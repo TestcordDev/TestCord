@@ -372,4 +372,3 @@ button[class*="closeButton"]:hover {
 button[class*="closeButton"]:active {
     background-color: var(--background-modifier-active);
 }
-

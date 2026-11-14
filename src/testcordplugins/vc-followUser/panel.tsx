@@ -19,7 +19,7 @@ import {
     VoiceStateStore
 } from "@webpack/common";
 
-import { getAllUsersInVoice, getPinnedUserIds, settings, toggleFollow, togglePin, triggerFollow } from "./index";
+import { getAllUsersInVoice, getPinnedUserIds, settings, toggleFollow, togglePin, triggerFollow } from "./implementation";
 
 interface FriendInVoice {
     userId: string;
