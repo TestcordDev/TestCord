@@ -30,7 +30,6 @@ import {
 import { openSaveModal } from "./SaveModal";
 
 type DropIntent = "before" | "merge" | "after";
-const PRESET_DND_TYPE = "text/x-testcord-preset";
 const logger = new Logger("Presets");
 
 // Sync animation prefs to <body> classes so both the tab and the modal portals
@@ -122,13 +121,23 @@ function PresetRow({ preset, globalDefault, forceDefault, hideDuplicate, draggin
 
     const onDragStart = (event: React.DragEvent<HTMLDivElement>) => {
         // Don't hijack drags that start on the row's own controls.
-        if ((event.target as HTMLElement).closest("button, input, select, textarea, a")) {
+        if ((event.target as HTMLElement).closest("button, input, select, textarea, a")?.closest(".vc-presets-row") === event.currentTarget) {
             event.preventDefault();
             return;
         }
 
+        const row = event.currentTarget;
+        const rect = row.getBoundingClientRect();
+        const clone = row.cloneNode(true) as HTMLElement;
+        clone.classList.add("vc-presets-drag-image");
+        clone.style.width = `${rect.width}px`;
+        document.body.append(clone);
+        clone.getBoundingClientRect();
+        event.dataTransfer.setDragImage(clone, event.clientX - rect.left, event.clientY - rect.top);
+        setTimeout(() => clone.remove(), 100);
+
         event.dataTransfer.effectAllowed = "move";
-        event.dataTransfer.setData(PRESET_DND_TYPE, preset.name);
+        event.dataTransfer.setData("text/plain", preset.name);
 
         setDraggingName(preset.name);
     };
@@ -139,10 +148,10 @@ function PresetRow({ preset, globalDefault, forceDefault, hideDuplicate, draggin
     };
 
     const onDragOver = (event: React.DragEvent<HTMLDivElement>) => {
-        if (!event.dataTransfer.types.includes(PRESET_DND_TYPE)) return;
-        if (draggingName === preset.name) return;
+        if (!draggingName || draggingName === preset.name) return;
 
         event.preventDefault();
+        event.stopPropagation();
         event.dataTransfer.dropEffect = "move";
 
         const intent = getDropIntent(event.currentTarget.getBoundingClientRect(), event.clientY);
@@ -159,10 +168,11 @@ function PresetRow({ preset, globalDefault, forceDefault, hideDuplicate, draggin
     };
 
     const onDrop = (event: React.DragEvent<HTMLDivElement>) => {
-        const sourceName = event.dataTransfer.getData(PRESET_DND_TYPE) || draggingName;
+        const sourceName = draggingName;
         if (!sourceName || sourceName === preset.name) return;
 
         event.preventDefault();
+        event.stopPropagation();
         const intent = getDropIntent(event.currentTarget.getBoundingClientRect(), event.clientY);
         clearDragTarget();
 
@@ -180,6 +190,7 @@ function PresetRow({ preset, globalDefault, forceDefault, hideDuplicate, draggin
             draggable
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
+            onDragEnter={onDragOver}
             onDragOver={onDragOver}
             onDragLeave={onDragLeave}
             onDrop={onDrop}

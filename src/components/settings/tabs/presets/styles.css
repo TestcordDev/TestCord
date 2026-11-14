@@ -198,6 +198,13 @@
     transform: scale(.985);
 }
 
+.vc-presets-drag-image {
+    position: fixed;
+    top: -9999px;
+    left: -9999px;
+    pointer-events: none;
+}
+
 .vc-presets-row-drop-target {
     border-color: var(--brand, var(--brand-experiment, var(--background-brand)));
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand, var(--brand-experiment, var(--background-brand))) 35%, transparent), var(--elevation-medium);
