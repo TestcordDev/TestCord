@@ -18,7 +18,7 @@
 
 import { RendererSettings } from "@main/settings";
 import { IpcEvents } from "@shared/IpcEvents";
-import { isOfficialTestcordRepo, normalizeGitRemoteToUrl, ORDERED_FORGES, PRIMARY_FORGE } from "@shared/repo";
+import { isOfficialTestcordRepo, normalizeGitRemoteToUrl, TESTCORD_REPO_URL } from "@shared/repo";
 import { execFile as cpExecFile } from "child_process";
 import { ipcMain } from "electron";
 import { existsSync } from "fs";
@@ -96,13 +96,7 @@ async function getOriginUrl() {
 }
 
 async function getRepo() {
-    try {
-        const raw = await getOriginUrl();
-        if (!raw) return PRIMARY_FORGE.repoUrl;
-        return normalizeGitRemoteToUrl(raw);
-    } catch {
-        return PRIMARY_FORGE.repoUrl;
-    }
+    return normalizeGitRemoteToUrl(await getOriginUrl());
 }
 
 function extractBranch(branchOrEvent?: any, maybeBranch?: string) {
@@ -146,44 +140,10 @@ async function isDirty() {
  * two is what made a failed check silently report a current version.
  */
 async function fetchBranch(branch: string) {
+    await git("check-ref-format", "--branch", branch);
     const originUrl = await getOriginUrl();
     const isOfficial = !originUrl || isOfficialTestcordRepo(originUrl);
-    let firstError: any;
-
-    if (!isOfficial) {
-        try {
-            await git("fetch", "origin", branch, "--prune");
-            return;
-        } catch (err) {
-            firstError ??= err;
-        }
-    }
-
-    for (const forge of ORDERED_FORGES) {
-        try {
-            await git("fetch", forge.gitCloneUrl, `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
-            return;
-        } catch (err) {
-            firstError ??= err;
-        }
-    }
-
-    try {
-        await git("fetch", "origin", branch, "--prune");
-        return;
-    } catch (originErr: any) {
-        firstError ??= originErr;
-        try {
-            await git("fetch", "--all", "--prune");
-            return;
-        } catch {
-            const reason =
-                firstError?.stderr?.toString().trim() ||
-                firstError?.message ||
-                "network error";
-            throw new Error(`Could not reach the remote to check for updates: ${reason}`);
-        }
-    }
+    await git("fetch", "--no-tags", isOfficial ? `${TESTCORD_REPO_URL}.git` : "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
 }
 
 async function remoteRefExists(branch: string) {

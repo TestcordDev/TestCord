@@ -51,4 +51,6 @@ misc/bundle
 misc/scripts
 
 # local test harness
-tests/
+tests/*
+!tests/updater*.test.ts
+!tests/updaterHarness.ts

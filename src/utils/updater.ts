@@ -36,9 +36,14 @@ export async function checkForUpdates(branch?: string) {
     const targetBranch = branch ?? Settings.updaterBranch;
     const result = await Unwrap(VencordNative.updater.getUpdates(targetBranch));
 
-    changes = result.changes;
-    isNewer = result.diverged;
-    return (isOutdated = (changes?.length ?? 0) > 0);
+    const outdated = result.changes.length > 0;
+    if (targetBranch === Settings.updaterBranch) {
+        changes = result.changes;
+        isNewer = result.diverged;
+        isOutdated = outdated;
+        if (IS_DISCORD_DESKTOP) VencordNative.tray.setUpdateState(outdated);
+    }
+    return outdated;
 }
 
 /** true when a plain update would destroy local commits or uncommitted work. */
@@ -46,7 +51,7 @@ export function hasDiverged() {
     return isNewer;
 }
 
-async function finishUpdate() {
+async function finishUpdate(branch: string) {
     // only clear isOutdated once the new code has actually been built. the
     // old order cleared it *before* rebuilding, so any build failure left the
     // working tree on the new commit with stale dist output and the updater
@@ -54,8 +59,11 @@ async function finishUpdate() {
     if (!await Unwrap(VencordNative.updater.rebuild()))
         throw new Error("The Build failed. Please try manually building the new update");
 
-    isOutdated = false;
-    isNewer = false;
+    if (branch === Settings.updaterBranch) {
+        isOutdated = false;
+        isNewer = false;
+        if (IS_DISCORD_DESKTOP) VencordNative.tray.setUpdateState(false);
+    }
     return true;
 }
 
@@ -74,19 +82,22 @@ export async function update(branch?: string) {
     }
 
     if (outcome === "upToDate") {
-        isOutdated = false;
-        isNewer = false;
+        if (targetBranch === Settings.updaterBranch) {
+            isOutdated = false;
+            isNewer = false;
+            if (IS_DISCORD_DESKTOP) VencordNative.tray.setUpdateState(false);
+        }
         return true;
     }
 
-    return finishUpdate();
+    return finishUpdate(targetBranch);
 }
 
 export async function forceUpdate(branch?: string) {
     const targetBranch = branch ?? Settings.updaterBranch;
     await Unwrap(VencordNative.updater.forceUpdate(targetBranch));
 
-    return finishUpdate();
+    return finishUpdate(targetBranch);
 }
 
 export const getRepo = () => Unwrap(VencordNative.updater.getRepo());

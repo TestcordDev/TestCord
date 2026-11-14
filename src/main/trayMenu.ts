@@ -6,15 +6,17 @@
 
 import { IpcEvents } from "@shared/IpcEvents";
 import { gitHash } from "@shared/vencordUserAgent";
-import { BrowserWindow, ipcMain, Menu, MenuItemConstructorOptions, shell } from "electron";
+import { BrowserWindow, ipcMain, Menu, MenuItem, MenuItemConstructorOptions, shell } from "electron";
 import aboutHtml from "file://about.html?minify";
 
 import { SETTINGS_DIR, THEMES_DIR } from "./utils/constants";
 
 let cachedUpdateAvailable = false;
+let trayUpdateItem: MenuItem | null = null;
 
 ipcMain.on(IpcEvents.SET_TRAY_UPDATE_STATE, (_, available: boolean) => {
     cachedUpdateAvailable = available;
+    if (trayUpdateItem) trayUpdateItem.label = available ? "Update Testcord" : "Check for Updates";
 });
 
 function getMainWindow(): BrowserWindow | undefined {
@@ -75,6 +77,7 @@ function createVencordMenuItems(): MenuItemConstructorOptions[] {
                     click: () => openAboutWindow()
                 },
                 {
+                    id: "testcord-update",
                     label: cachedUpdateAvailable ? "Update Testcord" : "Check for Updates",
                     click: () => sendToRenderer(IpcEvents.TRAY_CHECK_UPDATES)
                 },
@@ -106,6 +109,8 @@ export function patchTrayMenu(): void {
             template.splice(insertIndex, 0, ...createVencordMenuItems());
         }
 
-        return originalBuildFromTemplate.call(this, template);
+        const menu = originalBuildFromTemplate.call(this, template);
+        if (isTrayMenu(template)) trayUpdateItem = menu.getMenuItemById("testcord-update") ?? null;
+        return menu;
     };
 }
