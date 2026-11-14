@@ -23,7 +23,8 @@ const groups = [
     { folder: "voiceGuard", extension: "tsx", name: "VoiceGuard", aliases: ["AntiDisconnect", "AntiMoveDeco", "AutoUnmute"], oldFolders: ["antiDeco", "antiMoveDeco", "autoUnmute"] },
     { folder: "exporterEnhanced", extension: "tsx", name: "ExporterEnhanced", aliases: ["Exporter", "ExportDM"], oldFolders: ["exporter", "exportDM"] },
     { folder: "vc-followUser", extension: "tsx", name: "FollowUser", aliases: ["FollowVoiceUser-Extand"], oldFolders: ["followVoiceUser-advanced"] },
-    { folder: "ReactionTracker", extension: "tsx", name: "ReactionTracker", aliases: ["ReactionLogger"], oldFolders: ["ReactionLogger"] }
+    { folder: "ReactionTracker", extension: "tsx", name: "ReactionTracker", aliases: ["ReactionLogger"], oldFolders: ["ReactionLogger"] },
+    { folder: "RoundedVcPfp", extension: "tsx", name: "RoundedVCPFP", aliases: ["FullVCPFP"], oldFolders: [] }
 ];
 
 const warningSource = readFileSync("src/utils/pluginWarnings.ts", "utf8");
@@ -55,4 +56,10 @@ test("All three excluded uploaders and known legacy plugins retain their entry p
     for (const folder of ["bigFileUpload", "BigFileUploadEnhanced", "bypassUpload", "NitroSniper", "fakeMuteDeafen", "FakeAccounts", "fakeUserProfile", "forcemono"]) {
         assert.equal(existsSync(`src/testcordplugins/${folder}/index.tsx`), true, folder);
     }
+});
+
+test("FullVCPFP is now internal to RoundedVCPFP instead of a second Equicord plugin", () => {
+    assert.equal(existsSync("src/equicordplugins/fullVcPfp/index.tsx"), false);
+    assert.equal(existsSync("src/testcordplugins/RoundedVcPfp/full.tsx"), true);
+    assert.equal(existsSync("src/testcordplugins/RoundedVcPfp/full.css"), true);
 });

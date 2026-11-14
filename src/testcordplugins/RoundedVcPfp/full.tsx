@@ -9,7 +9,7 @@ import { getUserAvatarUrl } from "@utils/misc";
 import definePlugin from "@utils/types";
 import { ChannelRTCStore, ChannelStore, UserStore, VoiceStateStore } from "@webpack/common";
 
-import style from "./style.css?managed";
+import style from "./full.css?managed";
 
 export default definePlugin({
     id: "FullVCPFP",

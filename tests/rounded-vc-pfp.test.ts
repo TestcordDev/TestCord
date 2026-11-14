@@ -11,9 +11,10 @@ import vm from "node:vm";
 
 import { transformSync } from "esbuild";
 
+import { isMergedFeatureEnabled, migrateMergedPluginSettings, type PluginConfiguration } from "../src/utils/mergedPluginSettings.ts";
 import { makeRange } from "../src/utils/types";
 
-const source = readFileSync(new URL("../src/testcordplugins/RoundedVcPfp/index.tsx", import.meta.url), "utf8")
+const source = readFileSync(new URL("../src/testcordplugins/RoundedVcPfp/implementation.tsx", import.meta.url), "utf8")
     .replace(/^import .*;\r?\n/gm, "")
     .replace("export default definePlugin(", "globalThis.plugin = definePlugin(");
 let lookups = 0;
@@ -344,4 +345,72 @@ test("The audio-activity window listener is added on start and removed on stop",
     assert.equal(windowListeners.get("testcord-vu-audio-change")?.size, 1);
     plugin.stop();
     assert.equal(windowListeners.get("testcord-vu-audio-change")?.size, 0);
+});
+
+test("FullVCPFP mode retains the original avatar styles without rounded effects", () => {
+    const source = readFileSync(new URL("../src/testcordplugins/RoundedVcPfp/full.tsx", import.meta.url), "utf8")
+        .replace(/^import .*;\r?\n/gm, "")
+        .replace("export default definePlugin(", "globalThis.plugin = definePlugin(");
+    let hasVoiceState = true;
+    const fullSandbox = {
+        EquicordDevs: { mochienya: {} },
+        definePlugin: (plugin: unknown) => plugin,
+        style: "full-style",
+        UserStore: { getUser: () => ({ id: "participant" }) },
+        VoiceStateStore: { getVoiceStateForUser: () => hasVoiceState ? { channelId: "channel" } : undefined },
+        ChannelStore: { getChannel: () => ({ guild_id: "guild" }) },
+        ChannelRTCStore: { getSpeakingParticipants: () => [{ user: { id: "participant" }, speaking: true }] },
+        getUserAvatarUrl: (_user: unknown, guildId: string, speaking: boolean, size: number) => {
+            assert.equal(guildId, "guild");
+            assert.equal(speaking, true);
+            assert.equal(size, 1024);
+            return "original-avatar";
+        }
+    };
+    vm.createContext(fullSandbox);
+    vm.runInContext(transformSync(source, { loader: "tsx", format: "cjs" }).code, fullSandbox);
+    const fullPlugin = (fullSandbox as typeof fullSandbox & { plugin: {
+        managedStyle: string;
+        getVoiceBackgroundStyles(props: { className?: string; participantUserId?: string }): Record<string, string> | undefined;
+    } }).plugin;
+    const styles = fullPlugin.getVoiceBackgroundStyles({ className: "tile", participantUserId: "participant" });
+    assert.equal(styles?.["--full-res-avatar"], "url(original-avatar)");
+    assert.deepEqual(Object.keys(styles ?? {}), ["--full-res-avatar"]);
+    assert.equal(fullPlugin.managedStyle, "full-style");
+    hasVoiceState = false;
+    assert.equal(fullPlugin.getVoiceBackgroundStyles({ className: "tile", participantUserId: "participant" }), undefined);
+    assert.equal(fullPlugin.getVoiceBackgroundStyles({ className: "other", participantUserId: "participant" }), undefined);
+});
+
+test("FullVCPFP's managed stylesheet keeps the original square rendering", () => {
+    const css = readFileSync(new URL("../src/testcordplugins/RoundedVcPfp/full.css", import.meta.url), "utf8");
+    assert.match(css, /border-radius:\s*unset\s*!important/);
+    assert.match(css, /background:\s*center\s*\/\s*contain\s*no-repeat/);
+    assert.match(css, /background-image:\s*var\(--full-res-avatar\)/);
+    assert.doesNotMatch(css, /mask|glow|vc-pfp-radius|::before/);
+});
+
+test("The avatar plugin merge preserves original enabled states and rounded settings", () => {
+    const features = [
+        { key: "full", name: "FullVCPFP", id: "FullVCPFP" },
+        { key: "current", name: "RoundedVCPFP", id: "RoundedVCPFP" }
+    ];
+    for (const [fullEnabled, roundedEnabled] of [[true, false], [false, true], [true, true], [false, false]]) {
+        const configurations: Record<string, PluginConfiguration> = {
+            FullVCPFP: { enabled: fullEnabled },
+            RoundedVCPFP: { enabled: roundedEnabled, avatarRadius: 24, cornerRadius: 18, zoom: 75, enableGlow: false }
+        };
+        migrateMergedPluginSettings(configurations, "RoundedVCPFP", features);
+        const merged = configurations.RoundedVCPFP;
+        assert.equal(merged.enabled, fullEnabled || roundedEnabled);
+        assert.equal(isMergedFeatureEnabled(merged, "full"), fullEnabled);
+        assert.equal(isMergedFeatureEnabled(merged, "current"), roundedEnabled || !fullEnabled);
+        assert.equal(merged.avatarRadius, 24);
+        assert.equal(merged.cornerRadius, 18);
+        assert.equal(merged.zoom, 75);
+        assert.equal(merged.enableGlow, false);
+        merged.mergeBehavior = "full";
+        assert.equal(isMergedFeatureEnabled(merged, "full"), true);
+        assert.equal(isMergedFeatureEnabled(merged, "current"), false);
+    }
 });
