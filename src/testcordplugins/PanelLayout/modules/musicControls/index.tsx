@@ -14,7 +14,6 @@ import { Flex } from "@components/Flex";
 import { FormSwitch } from "@components/FormSwitch";
 import { Paragraph } from "@components/Paragraph";
 import { Devs, EquicordDevs } from "@utils/constants";
-import { makeRange } from "@utils/types";
 import type { RenderModalProps } from "@vencord/discord-types";
 import { Modal, openModalLazy, React, Select, showToast, Slider, Toasts, useState } from "@webpack/common";
 
@@ -255,6 +254,24 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
     const [tab, setTab] = useState<"spotify" | "tidal" | "strawberry" | "lyrics">("spotify");
     const handleClose = () => (modalProps?.onClose ?? onClose)?.();
     const [, forceUpdate] = React.useReducer(x => x + 1, 0);
+    const [sliderKey, setSliderKey] = useState(0);
+    const [inputKey, setInputKey] = useState(0);
+    const setDelay = (n: number) => { settings.store.lyricDelay = Math.max(-2500, Math.min(2500, Math.round(n))); };
+    const nudgeButton = (n: number) => (
+        <Button
+            key={n}
+            variant="secondary"
+            size="small"
+            onClick={() => {
+                setDelay(settings.store.lyricDelay + n);
+                setSliderKey(k => k + 1);
+                setInputKey(k => k + 1);
+                forceUpdate();
+            }}
+        >
+            {n > 0 ? `+${n}` : n}
+        </Button>
+    );
 
     return (
         <Modal title="Music Controls Settings" size="lg" {...modalProps!} actionBarInput={
@@ -532,11 +549,46 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
                                     Universal Lyrics Delay:
                                 </Paragraph>
                                 <Slider
-                                    markers={makeRange(-2500, 2500, 250)}
+                                    key={sliderKey}
+                                    minValue={-2500}
+                                    maxValue={2500}
                                     initialValue={settings.store.lyricDelay}
-                                    stickToMarkers={true}
-                                    onValueChange={v => { settings.store.lyricDelay = Math.round(v); forceUpdate(); }}
+                                    onValueRender={v => `${Math.round(v)}ms`}
+                                    onValueChange={v => { settings.store.lyricDelay = Math.round(v); setInputKey(k => k + 1); forceUpdate(); }}
                                 />
+                                <Flex gap={8} style={{ marginTop: "8px", justifyContent: "center", alignItems: "center" }}>
+                                    {[-100, -10, -1].map(nudgeButton)}
+                                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                        <div style={{ width: "90px" }}>
+                                            <Input
+                                                key={inputKey}
+                                                placeholder="0"
+                                                initialValue={String(settings.store.lyricDelay)}
+                                                onChange={v => {
+                                                    const n = Number(v);
+                                                    if (!v.trim() || Number.isNaN(n)) return;
+                                                    setDelay(n);
+                                                    setSliderKey(k => k + 1);
+                                                    forceUpdate();
+                                                }}
+                                            />
+                                        </div>
+                                        <Paragraph style={{ fontSize: "12px", color: "var(--text-muted)" }}>ms</Paragraph>
+                                    </div>
+                                    {[1, 10, 100].map(nudgeButton)}
+                                    <Button
+                                        variant="secondary"
+                                        size="small"
+                                        onClick={() => {
+                                            setDelay(0);
+                                            setSliderKey(k => k + 1);
+                                            setInputKey(k => k + 1);
+                                            forceUpdate();
+                                        }}
+                                    >
+                                        Reset
+                                    </Button>
+                                </Flex>
                             </div>
                             <div style={{ padding: "10px 0", display: `${settings.store.lyricsProvider === Provider.Spotify ? "unset" : "none"}` }}>
                                 <Paragraph style={{ fontSize: "12px", color: "var(--text-muted)", marginBottom: "4px" }}>
