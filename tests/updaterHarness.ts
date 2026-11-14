@@ -69,6 +69,7 @@ export function loadNativeUpdater(file: "git" | "http", directory: string, hash:
     return {
         check: (branch?: string) => invoke<UpdateCheckResult>(IpcEvents.GET_UPDATES, branch),
         update: (branch?: string) => invoke<UpdateOutcome>(IpcEvents.UPDATE, branch),
+        forceUpdate: (branch?: string) => invoke<UpdateOutcome>(IpcEvents.FORCE_UPDATE, branch),
         rebuild: () => invoke<boolean>(IpcEvents.BUILD)
     };
 }

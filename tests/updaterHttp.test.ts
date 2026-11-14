@@ -6,18 +6,21 @@
 
 import { createPackage } from "@electron/asar";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { createWriteStream, promises as fs } from "node:fs";
 import { join } from "node:path";
 import test, { TestContext } from "node:test";
+import { promisify } from "node:util";
 
 import * as repo from "../src/shared/repo.ts";
-import { loadNativeUpdater, temporaryDirectory } from "./updaterHarness.ts";
+import { loadModule, loadNativeUpdater, temporaryDirectory } from "./updaterHarness.ts";
 
 const oldHash = "a".repeat(40);
 const nextHash = "b".repeat(40);
+const execute = promisify(execFile);
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, runGit?: (args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; }) => Promise<{ stdout: string; stderr: string; }>) {
     const root = await temporaryDirectory();
     t.after(() => fs.rm(root, { recursive: true, force: true }));
     const source = join(root, "source");
@@ -30,45 +33,53 @@ async function fixture(t: TestContext) {
     await fs.writeFile(target, "original install");
     const requests: string[] = [];
     const commits: { id: string; author_name: string; message: string; }[] = [];
+    const commands: { file: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; }[] = [];
     const buildCommit = "c".repeat(40);
-    const assetUrl = "https://git.testcord.dev/testcord-devs/testcord-builds/-/raw/latest/desktop.asar";
-    const downloadUrl = assetUrl.replace("/raw/latest/", `/raw/${buildCommit}/`);
+    const buildsApi = "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftestcord-builds";
+    const downloadUrl = `https://git.testcord.dev/testcord-devs/testcord-builds/-/raw/${buildCommit}/desktop.asar`;
     const config = {
         hash: nextHash,
-        releaseMissing: false,
+        branchMissing: false,
+        branchStatus: 404,
+        buildMissing: false,
+        buildSourceHash: nextHash,
+        metadataMissing: false,
+        buildFails: false,
+        gitMissing: false,
+        localArchive: archive,
         download: archive,
-        assetUrl,
         metadataSize: archive.length,
         metadataDigest: createHash("sha256").update(archive).digest("hex"),
         compareFails: false,
         renameFails: false,
-        title: "Testcord main"
+        message: "Fix updater\nMore details",
+        author: "Testcord Developer"
     };
     const updater = loadNativeUpdater("http", target, oldHash, {
         "@shared/repo": repo,
         "@shared/vencordUserAgent": { VENCORD_USER_AGENT: "Updater Test" },
+        "@main/utils/constants": { DATA_DIR: join(root, "data") },
         "@main/utils/http": {
             fetchJson: async (url: string) => {
                 requests.push(url);
-                assert.ok(url.startsWith(repo.TESTCORD_API_BASE));
+                assert.ok(!url.includes("/releases"));
                 if (url.includes("/repository/compare?")) {
                     if (config.compareFails) throw new Error("Comparison unavailable");
                     return { commits };
                 }
-                if (config.releaseMissing) throw new Error("Release unavailable");
-                return {
-                    name: `${config.title} ${config.hash}`,
-                    assets: { links: [{
-                        name: "desktop.asar",
-                        url: config.assetUrl,
-                        direct_asset_url: config.assetUrl
-                    }] }
-                };
+                if (url.startsWith(`${buildsApi}/repository/branches/`)) {
+                    if (config.buildMissing) throw Object.assign(new Error("Build branch unavailable"), { status: 404 });
+                    return { commit: { id: buildCommit, author_name: "Testcord CI", message: `Build ${config.buildSourceHash}\n` } };
+                }
+                assert.ok(url.startsWith(`${repo.TESTCORD_API_BASE}/repository/branches/`));
+                if (config.branchMissing) throw Object.assign(new Error("Branch unavailable"), { status: config.branchStatus });
+                return { commit: { id: config.hash, author_name: config.author, message: config.message } };
             },
             checkedFetch: async (url: string, options: RequestInit) => {
                 requests.push(url);
                 assert.equal(options.method, "HEAD");
-                assert.equal(url, "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftestcord-builds/repository/files/desktop.asar?ref=latest");
+                assert.equal(url, `${buildsApi}/repository/files/desktop.asar?ref=${buildCommit}`);
+                if (config.metadataMissing) throw Object.assign(new Error("Archive unavailable"), { status: 404 });
                 return { headers: new Headers({
                     "x-gitlab-size": String(config.metadataSize),
                     "x-gitlab-content-sha256": config.metadataDigest,
@@ -81,6 +92,21 @@ async function fixture(t: TestContext) {
                 return config.download;
             }
         },
+        child_process: {
+            execFile: Object.assign(() => undefined, {
+                [promisify.custom]: async (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; }) => {
+                    commands.push({ file, args, cwd: options.cwd, env: options.env });
+                    if (config.gitMissing) throw new Error("Git executable not found");
+                    if (file === "git" && runGit) return runGit(args, options);
+                    if (args.includes("buildStandalone")) {
+                        if (config.buildFails) throw new Error("Build failed");
+                        await fs.mkdir(join(options.cwd, "dist"));
+                        await fs.writeFile(join(options.cwd, "dist", "desktop.asar"), config.localArchive);
+                    }
+                    return { stdout: "", stderr: "" };
+                }
+            })
+        },
         "original-fs": {
             promises: {
                 ...fs,
@@ -91,7 +117,7 @@ async function fixture(t: TestContext) {
             }
         }
     });
-    return { root, target, archive, requests, config, updater, downloadUrl, commits };
+    return { root, target, archive, requests, config, updater, downloadUrl, buildsApi, commits, commands };
 }
 
 test("packaged updates remain available when the comparison is empty or unavailable", async t => {
@@ -104,16 +130,19 @@ test("packaged updates remain available when the comparison is empty or unavaila
         assert.equal(result.value.changes[0].hash, nextHash);
     }
     assert.ok(f.requests.includes(`${repo.TESTCORD_API_BASE}/repository/compare?from=${oldHash}&to=${nextHash}&straight=true`));
+    assert.ok(!f.requests.some(url => url.startsWith(f.buildsApi)));
+    assert.equal(f.commands.length, 0);
     assert.equal(await fs.readFile(f.target, "utf8"), "original install");
 });
 
-test("packaged branch selection uses its own release and installation is remembered before restart", async t => {
+test("packaged branch selection uses its commits and installation is remembered before restart", async t => {
     const f = await fixture(t);
     const result = await f.updater.update("dev2");
     assert.ok(result.ok);
     assert.equal(result.value, "updated");
-    assert.ok(f.requests.some(url => url.endsWith("/releases/dev2")));
-    assert.ok(!f.requests.some(url => url.endsWith("/releases/latest")));
+    assert.ok(f.requests.includes(`${repo.TESTCORD_API_BASE}/repository/branches/dev2`));
+    assert.ok(f.requests.includes(`${f.buildsApi}/repository/branches/dev2`));
+    assert.ok(!f.requests.some(url => url.endsWith("/repository/branches/latest")));
     assert.deepEqual(await fs.readFile(f.target), f.archive);
     const check = await f.updater.check("dev2");
     assert.ok(check.ok);
@@ -133,13 +162,15 @@ test("a truncated GitLab download preserves the current installation", async t =
     assert.ok(!f.requests.some(url => /codeberg\.org|api\.github\.com/.test(url)));
 });
 
-test("release assets outside Testcord GitLab cannot replace the installation", async t => {
+test("outdated prebuilt archives cannot be installed as the latest source commit", async t => {
     const f = await fixture(t);
-    f.config.assetUrl = "https://other.invalid/testcord-devs/testcord-builds/-/raw/latest/desktop.asar";
+    f.config.buildSourceHash = oldHash;
     const result = await f.updater.update();
-    assert.equal(result.ok, false);
-    assert.equal(await fs.readFile(f.target, "utf8"), "original install");
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    assert.deepEqual(await fs.readFile(f.target), f.archive);
     assert.ok(!f.requests.includes(f.downloadUrl));
+    assert.ok(f.commands.some(command => command.args.includes("buildStandalone")));
 });
 
 test("checksum failures preserve the current installation", async t => {
@@ -165,14 +196,50 @@ test("locked installations survive replacement failures and can be retried", asy
     assert.equal(retried.value, "updated");
 });
 
-test("unpublished branches report an error rather than claiming to be up to date", async t => {
+test("missing source branches report an error rather than switching channels", async t => {
     const f = await fixture(t);
-    f.config.releaseMissing = true;
-    const check = await f.updater.check("dev");
-    assert.equal(check.ok, false);
-    if (!check.ok) assert.match(check.error.message, /dev release on Testcord GitLab/);
+    f.config.branchMissing = true;
+    for (const branch of ["dev", "dev2"]) {
+        const check = await f.updater.check(branch);
+        assert.equal(check.ok, false);
+        if (!check.ok) {
+            assert.match(check.error.message, new RegExp(`The ${branch} branch does not exist`));
+            assert.doesNotMatch(check.error.message, /release|connection|404/);
+        }
+    }
     assert.equal(await fs.readFile(f.target, "utf8"), "original install");
     assert.ok(!f.requests.some(url => /codeberg\.org|api\.github\.com/.test(url)));
+    assert.ok(!f.requests.some(url => url.endsWith("/repository/branches/main")));
+});
+
+test("commit checks succeed without releases or build archives", async t => {
+    const f = await fixture(t);
+    f.config.buildMissing = true;
+    f.config.metadataDigest = "";
+    const check = await f.updater.check("dev2");
+    assert.ok(check.ok);
+    assert.equal(check.value.changes[0].hash, nextHash);
+    assert.ok(!f.requests.some(url => url.startsWith(f.buildsApi) || url.includes("/releases")));
+    assert.equal(f.commands.length, 0);
+});
+
+test("GitLab server failures are not mistaken for missing branches or current versions", async t => {
+    const f = await fixture(t);
+    f.config.branchMissing = true;
+    f.config.branchStatus = 503;
+    const check = await f.updater.check("dev2");
+    assert.equal(check.ok, false);
+    if (!check.ok) {
+        assert.match(check.error.message, /Could not check the dev2 branch/);
+        assert.doesNotMatch(check.error.message, /does not exist/);
+    }
+});
+
+test("HTTP errors retain their status for missing branch detection", async () => {
+    const http = loadModule<{ checkedFetch: (url: string) => Promise<Response>; }>("main/utils/http.ts", {
+        "original-fs": { createWriteStream }
+    }, { fetch: async () => new Response('{"message":"404 Not Found"}', { status: 404, statusText: "Not Found" }) });
+    await assert.rejects(http.checkedFetch(`${repo.TESTCORD_API_BASE}/repository/branches/dev2`), { status: 404 });
 });
 
 test("missing GitLab integrity metadata blocks the download", async t => {
@@ -184,11 +251,11 @@ test("missing GitLab integrity metadata blocks the download", async t => {
     assert.ok(!f.requests.includes(f.downloadUrl));
 });
 
-test("GitLab release checks use the migrated repository", async t => {
+test("GitLab commit checks use the migrated repository", async t => {
     const f = await fixture(t);
     const check = await f.updater.check();
     assert.ok(check.ok);
-    assert.equal(f.requests[0], "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftestcord/releases/latest");
+    assert.equal(f.requests[0], "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftestcord/repository/branches/main");
     assert.ok(!f.requests.some(url => /codeberg\.org|api\.github\.com/.test(url)));
 });
 
@@ -198,4 +265,156 @@ test("GitLab comparisons provide the commit hash, author and first message line"
     const check = await f.updater.check();
     assert.ok(check.ok);
     assert.deepEqual(Array.from(check.value.changes, commit => ({ ...commit })), [{ hash: nextHash, author: "Testcord", message: "Fix updater" }]);
+});
+
+test("comparison failures still show the actual branch tip commit", async t => {
+    const f = await fixture(t);
+    f.config.compareFails = true;
+    const check = await f.updater.check("dev2");
+    assert.ok(check.ok);
+    assert.deepEqual(Array.from(check.value.changes, commit => ({ ...commit })), [{ hash: nextHash, author: f.config.author, message: "Fix updater" }]);
+});
+
+test("packaged installs build the exact source commit when the branch has no prebuilt archive", async t => {
+    const f = await fixture(t);
+    f.config.buildMissing = true;
+    const result = await f.updater.update("dev2");
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    assert.deepEqual(await fs.readFile(f.target), f.archive);
+    assert.ok(!f.requests.includes(f.downloadUrl));
+    assert.deepEqual(f.commands.filter(command => command.file === "git").map(command => Array.from(command.args)), [
+        ["init"],
+        ["fetch", "--depth=1", "--no-tags", `${repo.TESTCORD_REPO_URL}.git`, nextHash],
+        ["checkout", "--detach", "FETCH_HEAD"]
+    ]);
+    const install = f.commands.findIndex(command => command.args.includes("install"));
+    const build = f.commands.findIndex(command => command.args.includes("buildStandalone"));
+    assert.ok(install >= 0 && build > install);
+    for (const command of f.commands) {
+        assert.equal(command.env.TESTCORD_HASH, nextHash);
+        assert.equal(command.env.TESTCORD_BRANCH, "dev2");
+        assert.equal(command.env.CI, "true");
+        await assert.rejects(fs.stat(command.cwd), { code: "ENOENT" });
+    }
+    const check = await f.updater.check("dev2");
+    assert.ok(check.ok);
+    assert.equal(check.value.changes.length, 0);
+});
+
+test("missing files in a matching builds branch fall back to a source build", async t => {
+    const f = await fixture(t);
+    f.config.metadataMissing = true;
+    const result = await f.updater.update("dev");
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    assert.ok(f.commands.some(command => command.args.includes("buildStandalone")));
+    assert.ok(!f.requests.includes(f.downloadUrl));
+});
+
+test("source builds fetch the pinned commit even if the branch moves before updating", async t => {
+    const remote = await temporaryDirectory();
+    t.after(() => fs.rm(remote, { recursive: true, force: true }));
+    const gitEnv = {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Updater Test", GIT_AUTHOR_EMAIL: "updater@example.invalid",
+        GIT_COMMITTER_NAME: "Updater Test", GIT_COMMITTER_EMAIL: "updater@example.invalid"
+    };
+    const git = (args: string[]) => execute("git", args, { cwd: remote, env: gitEnv });
+    await git(["init", "-b", "dev2"]);
+    await fs.writeFile(join(remote, "source-marker.txt"), "Checked source commit");
+    await git(["add", "."]);
+    await git(["-c", "commit.gpgsign=false", "commit", "-m", "Checked commit"]);
+    const hash = (await git(["rev-parse", "HEAD"])).stdout.trim();
+    await fs.writeFile(join(remote, "source-marker.txt"), "Newer branch head");
+    await git(["add", "."]);
+    await git(["-c", "commit.gpgsign=false", "commit", "-m", "Newer commit"]);
+    let checkedSource = "";
+    const f = await fixture(t, async (args, options) => {
+        const localArgs = Array.from(args);
+        if (localArgs[0] === "fetch") localArgs[3] = remote;
+        const result = await execute("git", localArgs, options);
+        if (localArgs[0] === "checkout")
+            checkedSource = await fs.readFile(join(options.cwd, "source-marker.txt"), "utf8");
+        return result;
+    });
+    f.config.hash = hash;
+    f.config.buildMissing = true;
+    const result = await f.updater.update("dev2");
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    assert.equal(checkedSource, "Checked source commit");
+});
+
+test("failed source builds preserve the installation and remain retryable", async t => {
+    const f = await fixture(t);
+    f.config.buildMissing = true;
+    f.config.buildFails = true;
+    const failed = await f.updater.update("dev2");
+    assert.equal(failed.ok, false);
+    assert.equal(await fs.readFile(f.target, "utf8"), "original install");
+    await assert.rejects(fs.stat(f.commands[0].cwd), { code: "ENOENT" });
+    const check = await f.updater.check("dev2");
+    assert.ok(check.ok);
+    assert.equal(check.value.changes.length, 1);
+    f.config.buildFails = false;
+    const retry = await f.updater.update("dev2");
+    assert.ok(retry.ok);
+    assert.equal(retry.value, "updated");
+});
+
+test("missing build tools explain the source build requirement without requesting a release", async t => {
+    const f = await fixture(t);
+    f.config.buildMissing = true;
+    f.config.gitMissing = true;
+    const result = await f.updater.update("dev2");
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+        assert.match(result.error.message, /Git, Node\.js 22 or newer, and pnpm/);
+        assert.doesNotMatch(result.error.message, /release/);
+    }
+    assert.equal(await fs.readFile(f.target, "utf8"), "original install");
+});
+
+test("invalid locally built archives cannot replace the installation", async t => {
+    const f = await fixture(t);
+    f.config.buildMissing = true;
+    f.config.localArchive = Buffer.from("not an archive");
+    const result = await f.updater.update("dev2");
+    assert.equal(result.ok, false);
+    assert.equal(await fs.readFile(f.target, "utf8"), "original install");
+});
+
+test("current source commits do not fetch builds or start compilation", async t => {
+    const f = await fixture(t);
+    f.config.hash = oldHash;
+    f.config.buildMissing = true;
+    const check = await f.updater.check("dev2");
+    assert.ok(check.ok);
+    assert.equal(check.value.changes.length, 0);
+    const result = await f.updater.update("dev2");
+    assert.ok(result.ok);
+    assert.equal(result.value, "upToDate");
+    assert.ok(!f.requests.some(url => url.startsWith(f.buildsApi)));
+    assert.equal(f.commands.length, 0);
+});
+
+test("force update rebuilds a current source commit without a release", async t => {
+    const f = await fixture(t);
+    f.config.hash = oldHash;
+    f.config.buildMissing = true;
+    const result = await f.updater.forceUpdate("dev2");
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    assert.ok(f.commands.some(command => command.args.includes("buildStandalone")));
+});
+
+test("invalid branch commits fail before any subprocess can run", async t => {
+    const f = await fixture(t);
+    f.config.hash = "invalid";
+    const result = await f.updater.update("dev2");
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.error.message, /invalid commit/);
+    assert.equal(f.commands.length, 0);
+    assert.equal(await fs.readFile(f.target, "utf8"), "original install");
 });

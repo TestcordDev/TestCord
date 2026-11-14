@@ -593,6 +593,3 @@ export default definePlugin({
         return this.getEquicordDonorBadges(userId);
     }
 });
-
-
-

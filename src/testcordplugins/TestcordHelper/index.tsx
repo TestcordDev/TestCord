@@ -20,7 +20,7 @@ import { AddonCard } from "@components/settings";
 import { ExcludedReasons, PluginDependencyList } from "@components/settings/tabs/plugins";
 import { PluginCard } from "@components/settings/tabs/plugins/PluginCard";
 import { TooltipContainer } from "@components/TooltipContainer";
-import { getRepoSourceUrl, isOfficialTestcordRepo } from "@shared/repo";
+import { getRepoSourceUrl, isOfficialTestcordRepo, TESTCORD_OG_BADGE_URL } from "@shared/repo";
 import { gitHashShort, gitRemote } from "@shared/vencordUserAgent";
 import { TESTCORD_GUILD_ID } from "@utils/constants";
 import { fetchUserProfile, openUserProfile } from "@utils/discord";
@@ -703,7 +703,7 @@ export const settings = definePluginSettings({
                     const userId = message?.author?.id;
                     if (!userId) return null;
                     if (!isTestcordOG(userId)) return null;
-                    return <span className="og-icon" title="OG (joined before 2027)">⚔️</span>;
+                    return <img className="og-icon" src={TESTCORD_OG_BADGE_URL} alt="OG" title="OG (joined before 2027)" width={16} height={16} />;
                 });
             } else {
                 removeMessageDecoration("og-icon");
@@ -2103,7 +2103,7 @@ export default definePlugin({
                 const userId = message?.author?.id;
                 if (!userId) return null;
                 if (!isTestcordOG(userId)) return null;
-                return <span className="og-icon" title="OG (joined before 2027)">⚔️</span>;
+                return <img className="og-icon" src={TESTCORD_OG_BADGE_URL} alt="OG" title="OG (joined before 2027)" width={16} height={16} />;
             });
         } else {
             removeMessageDecoration("og-icon");
