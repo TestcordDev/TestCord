@@ -361,7 +361,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
     {
         find: "type:\"set_source_type\",sourceType:",
         replacement: {
-            match: /return ((\i)\|\|(\i)\.splice\(1,0,\{name:.{0,160}?value:\i\.fS\.SCREEN,icon:\i\.k\}\)),\3\},\[\2\]\)/,
+            match: /return ((\i)\|\|(\i)\.splice\(1,0,\{name:.{0,160}?value:\i\.\i\.SCREEN,icon:\i\.\i\}\)),\3\},\[\2\]\)/,
             replace: "return $1,$3.some(option=>option.value===$self.getGoLiveStreamEnhanceSourceType())?$3:[...$3,$self.getGoLiveStreamEnhanceSourceOption()]},[$2])"
         }
     },
