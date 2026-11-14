@@ -57,6 +57,7 @@ tests/*
 !tests/notificationSounds.test.ts
 !tests/notificationSoundsAudio.test.ts
 !tests/streamingStatus.test.ts
+!tests/testcordPluginEmbeds.test.ts
 !tests/debugReportGitlab.test.ts
 !tests/fakeVoiceLocalState.test.ts
 !tests/serverListPatches.test.ts

@@ -593,8 +593,8 @@ const MB = 1024 * 1024;
 // prose ("tcp:AntiDelete later") is never swallowed into the link.
 const PLUGIN_PATTERN = /(?:testcordplugin|tcp|vencordplugin|vcp|equicordplugin|eqp|plugins?|plg?|testcordmodified|tcm):([^\s,;\n]+(?:\s+[^\s,;\n]+)?)/gi;
 const PLUGIN_MATCH_PATTERN = /(testcordplugin|tcp|vencordplugin|vcp|equicordplugin|eqp|plugins?|plg?|testcordmodified|tcm):([^\s,;\n]+(?:\s+[^\s,;\n]+)?)/i;
-const PLUGIN_LINK_PATTERN = /\[([^\]]+)]\(<?https:\/\/(?:github\.com\/TestcordDev\/Testcord\/tree\/main|codeberg\.org\/Testcord\/TestCord\/(?:src\/branch|tree)\/main)\/src\/(?:plugins|equicordplugins|testcordplugins)\/[^>)]+>?\)/gi;
-const PLUGIN_CARD_MARKER_PATTERN = /(?:testcordplugin|tcp|vencordplugin|vcp|equicordplugin|eqp|plugins?|plg?|testcordmodified|tcm):|(?:github\.com\/TestcordDev\/Testcord\/tree\/main|codeberg\.org\/Testcord\/TestCord\/(?:src\/branch|tree)\/main)\/src\/(?:plugins|equicordplugins|testcordplugins)\//i;
+const PLUGIN_LINK_PATTERN = /\[([^\]]+)]\(<?https:\/\/(?:git\.testcord\.dev\/testcord-devs\/testcord\/-\/tree\/main|github\.com\/TestcordDev\/Testcord\/tree\/main|codeberg\.org\/Testcord\/TestCord\/(?:src\/branch|tree)\/main)\/src\/(?:plugins|equicordplugins|testcordplugins)\/[^>)]+>?\)/gi;
+const PLUGIN_CARD_MARKER_PATTERN = /(?:testcordplugin|tcp|vencordplugin|vcp|equicordplugin|eqp|plugins?|plg?|testcordmodified|tcm):|(?:git\.testcord\.dev\/testcord-devs\/testcord\/-\/tree\/main|github\.com\/TestcordDev\/Testcord\/tree\/main|codeberg\.org\/Testcord\/TestCord\/(?:src\/branch|tree)\/main)\/src\/(?:plugins|equicordplugins|testcordplugins)\//i;
 const PLUGIN_RESOLVE_CACHE_LIMIT = 500;
 const pluginResolveCache = new Map<string, ResolvedPlugin | null>();
 const USER_PATTERN = /dcp:([^\s,;\n]+)/gi;
