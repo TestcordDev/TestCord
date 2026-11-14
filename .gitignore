@@ -66,3 +66,6 @@ tests/*
 !tests/mergedPluginCatalog.test.ts
 !tests/updater*.test.ts
 !tests/updaterHarness.ts
+!tests/loggerCloneRetry.test.ts
+!tests/toastModuleResolution.test.ts
+!tests/serverDiffPermissions.test.ts

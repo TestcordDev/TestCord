@@ -4,11 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { proxyLazy } from "@utils/lazy";
 import { PermissionsBits } from "@webpack/common";
 
-export const PERMS: Array<[string, bigint]> = Object.entries(PermissionsBits as Record<string, any>)
+export const PERMS: Array<[string, bigint]> = proxyLazy(() => Object.entries(PermissionsBits)
     .filter(([, v]) => typeof v === "bigint" || typeof v === "number")
-    .map(([k, v]) => [k, BigInt(v)] as [string, bigint]);
+    .map(([k, v]): [string, bigint] => [k, BigInt(v)]));
 
 export const DANGEROUS = new Set([
     "ADMINISTRATOR", "MANAGE_GUILD", "MANAGE_ROLES", "MANAGE_CHANNELS", "BAN_MEMBERS", "KICK_MEMBERS",
