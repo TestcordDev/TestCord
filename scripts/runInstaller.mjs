@@ -276,33 +276,43 @@ function sanitizeDiscordInstall(installPath) {
     }
 }
 
-const installerBin = await ensureBinary();
-
 const argStart = process.argv.indexOf("--");
 const args = argStart === -1 ? [] : process.argv.slice(argStart + 1).filter(a => a !== "--");
 
-await resolveDiscordLocation(args);
+if (process.platform === "darwin") {
+    try {
+        const { runMacInstaller } = await import("./macInstaller.mjs");
+        await runMacInstaller(args, BASE_DIR);
+    } catch (error) {
+        console.error(error.message);
+        process.exitCode = 1;
+    }
+} else {
+    const installerBin = await ensureBinary();
 
-const locIdx = args.indexOf("--location");
-if (locIdx !== -1 && args[locIdx + 1]) {
-    sanitizeDiscordInstall(args[locIdx + 1]);
-}
+    await resolveDiscordLocation(args);
 
-console.log("Now running Installer...");
+    const locIdx = args.indexOf("--location");
+    if (locIdx !== -1 && args[locIdx + 1]) {
+        sanitizeDiscordInstall(args[locIdx + 1]);
+    }
 
-try {
-    execFileSync(installerBin, args, {
-        stdio: "inherit",
-        env: {
-            ...process.env,
-            TESTCORD_USER_DATA_DIR: BASE_DIR,
-            TESTCORD_DIRECTORY: join(BASE_DIR, "dist/desktop"),
-            TESTCORD_DEV_INSTALL: "1",
-            EQUICORD_USER_DATA_DIR: BASE_DIR,
-            EQUICORD_DIRECTORY: join(BASE_DIR, "dist/desktop"),
-            EQUICORD_DEV_INSTALL: "1"
-        }
-    });
-} catch {
-    console.error("Something went wrong. Please check the logs above.");
+    console.log("Now running Installer...");
+
+    try {
+        execFileSync(installerBin, args, {
+            stdio: "inherit",
+            env: {
+                ...process.env,
+                TESTCORD_USER_DATA_DIR: BASE_DIR,
+                TESTCORD_DIRECTORY: join(BASE_DIR, "dist/desktop"),
+                TESTCORD_DEV_INSTALL: "1",
+                EQUICORD_USER_DATA_DIR: BASE_DIR,
+                EQUICORD_DIRECTORY: join(BASE_DIR, "dist/desktop"),
+                EQUICORD_DEV_INSTALL: "1"
+            }
+        });
+    } catch {
+        console.error("Something went wrong. Please check the logs above.");
+    }
 }
