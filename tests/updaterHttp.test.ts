@@ -6,9 +6,9 @@
 
 import { createPackage } from "@electron/asar";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createWriteStream, promises as fs } from "node:fs";
+import { constants, createWriteStream, promises as fs, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { TestContext } from "node:test";
 import { promisify } from "node:util";
@@ -20,7 +20,7 @@ const oldHash = "a".repeat(40);
 const nextHash = "b".repeat(40);
 const execute = promisify(execFile);
 
-async function fixture(t: TestContext, runGit?: (args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; }) => Promise<{ stdout: string; stderr: string; }>) {
+async function fixture(t: TestContext, runGit?: (args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; }) => Promise<{ stdout: string; stderr: string; }>, platform = process.platform) {
     const root = await temporaryDirectory();
     t.after(() => fs.rm(root, { recursive: true, force: true }));
     const source = join(root, "source");
@@ -52,6 +52,9 @@ async function fixture(t: TestContext, runGit?: (args: string[], options: { cwd:
         metadataDigest: createHash("sha256").update(archive).digest("hex"),
         compareFails: false,
         renameFails: false,
+        renameErrorCode: "",
+        backupFails: false,
+        writeFailures: 0,
         message: "Fix updater\nMore details",
         author: "Testcord Developer"
     };
@@ -108,15 +111,33 @@ async function fixture(t: TestContext, runGit?: (args: string[], options: { cwd:
             })
         },
         "original-fs": {
+            constants,
+            readFileSync,
+            writeFileSync: (file: string, data: Buffer, options: { flush: boolean; }) => {
+                assert.equal(file, target);
+                assert.equal(options.flush, true);
+                if (config.writeFailures > 0) {
+                    config.writeFailures--;
+                    writeFileSync(file, "partial update");
+                    throw Object.assign(new Error("Archive write failed"), { code: "EIO" });
+                }
+                writeFileSync(file, data, options);
+            },
             promises: {
                 ...fs,
+                copyFile: async (from: string, to: string, flags: number) => {
+                    assert.equal(from, target);
+                    assert.equal(flags, constants.COPYFILE_EXCL);
+                    if (config.backupFails) throw new Error("Backup failed");
+                    return fs.copyFile(from, to, flags);
+                },
                 rename: async (from: string, to: string) => {
-                    if (config.renameFails) throw new Error("File is locked");
+                    if (config.renameFails) throw Object.assign(new Error("File is locked"), { code: config.renameErrorCode });
                     return fs.rename(from, to);
                 }
             }
         }
-    });
+    }, { process: { ...process, platform } });
     return { root, target, archive, requests, config, updater, downloadUrl, buildsApi, commits, commands };
 }
 
@@ -194,6 +215,116 @@ test("locked installations survive replacement failures and can be retried", asy
     const retried = await f.updater.update();
     assert.ok(retried.ok);
     assert.equal(retried.value, "updated");
+});
+
+test("Windows archive locks fall back to a flushed write and remember the installed commit", async t => {
+    for (const code of ["EPERM", "EACCES", "EBUSY"]) {
+        const f = await fixture(t, undefined, "win32");
+        f.config.renameFails = true;
+        f.config.renameErrorCode = code;
+        const result = await f.updater.update();
+        assert.ok(result.ok);
+        assert.equal(result.value, "updated");
+        assert.deepEqual(await fs.readFile(f.target), f.archive);
+        assert.ok(!(await fs.readdir(f.root)).some(name => name.includes(".tmp")));
+        const check = await f.updater.check();
+        assert.ok(check.ok);
+        assert.equal(check.value.changes.length, 0);
+        const repeated = await f.updater.update();
+        assert.ok(repeated.ok);
+        assert.equal(repeated.value, "upToDate");
+    }
+});
+
+test("non Windows rename failures never overwrite the running archive", async t => {
+    const f = await fixture(t, undefined, "linux");
+    f.config.renameFails = true;
+    f.config.renameErrorCode = "EPERM";
+    const result = await f.updater.update();
+    assert.equal(result.ok, false);
+    assert.equal(await fs.readFile(f.target, "utf8"), "original install");
+    assert.ok(!(await fs.readdir(f.root)).some(name => name.includes(".tmp")));
+});
+
+test("Windows fallback preserves the installation if its backup cannot be created", async t => {
+    const f = await fixture(t, undefined, "win32");
+    f.config.renameFails = true;
+    f.config.renameErrorCode = "EPERM";
+    f.config.backupFails = true;
+    const result = await f.updater.update();
+    assert.equal(result.ok, false);
+    assert.equal(await fs.readFile(f.target, "utf8"), "original install");
+    assert.ok(!(await fs.readdir(f.root)).some(name => name.includes(".tmp")));
+});
+
+test("partial Windows writes restore the original archive and remain retryable", async t => {
+    const f = await fixture(t, undefined, "win32");
+    f.config.renameFails = true;
+    f.config.renameErrorCode = "EPERM";
+    f.config.writeFailures = 1;
+    const failed = await f.updater.update();
+    assert.equal(failed.ok, false);
+    assert.equal(await fs.readFile(f.target, "utf8"), "original install");
+    assert.ok(!(await fs.readdir(f.root)).some(name => name.includes(".tmp")));
+    const check = await f.updater.check();
+    assert.ok(check.ok);
+    assert.equal(check.value.changes.length, 1);
+    const retried = await f.updater.update();
+    assert.ok(retried.ok);
+    assert.equal(retried.value, "updated");
+    assert.deepEqual(await fs.readFile(f.target), f.archive);
+});
+
+test("failed Windows restoration retains the original backup and reports its location", async t => {
+    const f = await fixture(t, undefined, "win32");
+    f.config.renameFails = true;
+    f.config.renameErrorCode = "EPERM";
+    f.config.writeFailures = 2;
+    const failed = await f.updater.update();
+    assert.equal(failed.ok, false);
+    const backups = (await fs.readdir(f.root)).filter(name => name.endsWith(".bak"));
+    assert.equal(backups.length, 1);
+    const backup = join(f.root, backups[0]);
+    assert.equal(await fs.readFile(backup, "utf8"), "original install");
+    if (!failed.ok) {
+        assert.match(failed.error.message, /could not be updated or restored/);
+        assert.ok(failed.error.message.includes(backup));
+    }
+    assert.ok(!(await fs.readdir(f.root)).some(name => name.endsWith(".tmp")));
+    const check = await f.updater.check();
+    assert.ok(check.ok);
+    assert.equal(check.value.changes.length, 1);
+});
+
+test("Windows updates work with a real Electron style archive handle", { skip: process.platform !== "win32" }, async t => {
+    let locker: ReturnType<typeof spawn> | undefined;
+    t.after(async () => {
+        if (!locker || locker.exitCode !== null || locker.signalCode !== null) return;
+        const child = locker;
+        const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+        child.kill();
+        await closed;
+    });
+    const f = await fixture(t);
+    const script = "$stream = [IO.File]::Open($env:UPDATER_TEST_ARCHIVE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite); Write-Output 'locked'; [Console]::ReadLine() | Out-Null; $stream.Dispose()";
+    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+        env: { ...process.env, UPDATER_TEST_ARCHIVE: f.target },
+        windowsHide: true
+    });
+    locker = child;
+    await new Promise<void>((resolve, reject) => {
+        child.stdout.once("data", output => String(output).trim() === "locked" ? resolve() : reject(new Error("Archive lock was not acquired")));
+        child.once("error", reject);
+        child.once("exit", code => reject(new Error(`Archive locker exited before acquiring the lock with code ${code}`)));
+    });
+    await assert.rejects(fs.rename(f.target, `${f.target}.moved`), error =>
+        error instanceof Error && "code" in error && ["EPERM", "EBUSY"].includes(String(error.code))
+    );
+    const result = await f.updater.update();
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    assert.deepEqual(await fs.readFile(f.target), f.archive);
+    assert.ok(!(await fs.readdir(f.root)).some(name => name.includes(".tmp")));
 });
 
 test("missing source branches report an error rather than switching channels", async t => {

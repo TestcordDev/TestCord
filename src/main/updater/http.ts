@@ -25,7 +25,7 @@ import { VENCORD_USER_AGENT } from "@shared/vencordUserAgent";
 import { execFile } from "child_process";
 import { createHash, randomUUID } from "crypto";
 import { ipcMain } from "electron";
-import { promises as fs } from "original-fs";
+import { constants, promises as fs, readFileSync, writeFileSync } from "original-fs";
 import { join } from "path";
 import { promisify } from "util";
 
@@ -172,7 +172,27 @@ async function applyUpdate(_event: unknown, requestedBranch?: string, force = fa
     try {
         const { mode } = await fs.stat(__dirname);
         await fs.writeFile(temporaryFile, data, { mode, flag: "wx", flush: true });
-        await fs.rename(temporaryFile, __dirname);
+        try {
+            await fs.rename(temporaryFile, __dirname);
+        } catch (error) {
+            if (process.platform !== "win32" || !(error instanceof Error) || !("code" in error) || !["EPERM", "EACCES", "EBUSY"].includes(String(error.code)))
+                throw error;
+
+            const backupFile = `${temporaryFile}.bak`;
+            await fs.copyFile(__dirname, backupFile, constants.COPYFILE_EXCL);
+            try {
+                writeFileSync(__dirname, data, { flush: true });
+            } catch (writeError) {
+                try {
+                    writeFileSync(__dirname, readFileSync(backupFile), { flush: true });
+                } catch {
+                    throw new Error(`Testcord could not be updated or restored. Your previous installation is saved at ${backupFile}. Close Discord before restoring this backup.`);
+                }
+                await fs.rm(backupFile, { force: true });
+                throw writeError;
+            }
+            await fs.rm(backupFile, { force: true });
+        }
     } finally {
         await fs.rm(temporaryFile, { force: true });
     }
