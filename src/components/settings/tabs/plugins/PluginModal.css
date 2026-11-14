@@ -142,11 +142,6 @@
     border-radius: 50%;
 }
 
-.vc-plugin-modal-footer {
-    padding-top: 14px;
-    border-top: 1px solid var(--border-subtle);
-}
-
 .vc-plugin-modal-about-box {
     padding: 16px;
     border-radius: 8px;

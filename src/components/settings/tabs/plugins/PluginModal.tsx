@@ -48,7 +48,7 @@ import Plugins, { PluginMeta } from "~plugins";
 import { OptionComponentMap } from "./components";
 import { openContributorModal } from "./ContributorModal";
 import { jumpToPlugin } from "./jumpToPlugin";
-import { FavoriteButton, WebsiteButton } from "./PluginModalButtons";
+import { FavoriteButton, GithubButton, WebsiteButton } from "./PluginModalButtons";
 
 const cl = classNameFactory("vc-plugin-modal-");
 
@@ -197,6 +197,7 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
 
     const pluginMeta = PluginMeta[plugin.name];
     const isEquicordPlugin = pluginMeta?.folderName.startsWith("src/equicordplugins/") ?? false;
+    const isTestcordPlugin = pluginMeta?.folderName.startsWith("src/testcordplugins/") ?? false;
     const isTestcordMod = isTestcordModified(plugin, pluginMeta?.folderName);
     const modalTags = useMemo(() => {
         const list = [...(plugin.tags ?? [])];
@@ -224,6 +225,74 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
             transitionState={transitionState}
             onClose={onClose}
             size="lg"
+            actionBarInput={
+                <div className={cl("footer")}>
+                    <Flex flexDirection="column" style={{ width: "100%" }}>
+                        <Flex style={{ justifyContent: "space-between", alignItems: "center" }}>
+                            {hasSettings ? (
+                                <Tooltip text="Reset to default settings" shouldShow={!isObjectEmpty(pluginSettings)}>
+                                    {({ onMouseEnter, onMouseLeave }) => (
+                                        <Button
+                                            variant="dangerPrimary"
+                                            size="small"
+                                            onClick={handleResetClick}
+                                            onMouseEnter={onMouseEnter}
+                                            onMouseLeave={onMouseLeave}
+                                        >
+                                            Reset
+                                        </Button>
+                                    )}
+                                </Tooltip>
+                            ) : <div />}
+                            <Flex style={{ gap: 8, alignItems: "center" }}>
+                                <Tooltip text="Open a pre-filled GitHub issue for this plugin">
+                                    {({ onMouseEnter, onMouseLeave }) => (
+                                        <Button
+                                            size="small"
+                                            variant="secondary"
+                                            onMouseEnter={onMouseEnter}
+                                            onMouseLeave={onMouseLeave}
+                                            onClick={() => {
+                                                try {
+                                                    const body = generateGitHubIssueBody({ pluginName: plugin.name });
+                                                    const url = buildIssueUrl(`[${plugin.name}] Bug report`, body, ["bug"]);
+                                                    VencordNative.native.openExternal(url);
+                                                } catch (e) {
+                                                    console.error("Failed to build issue URL", e);
+                                                    Toasts.show({
+                                                        id: Toasts.genId(),
+                                                        message: "Failed to build issue URL",
+                                                        type: Toasts.Type.FAILURE,
+                                                        options: { position: Toasts.Position.TOP }
+                                                    });
+                                                }
+                                            }}
+                                        >
+                                            Report Issue
+                                        </Button>
+                                    )}
+                                </Tooltip>
+                                {!pluginMeta.userPlugin && (
+                                     <div className={cl("links")}>
+                                        <FavoriteButton
+                                            isFavorite={pluginSettings.isFavorite ?? false}
+                                            onClick={() => pluginSettings.isFavorite = !pluginSettings.isFavorite}
+                                        />
+                                        <GithubButton
+                                            text="Source Code"
+                                            href={isEquicordPlugin ? `https://equicord.org/plugins/${plugin.name}` : isTestcordPlugin ? getRepoSourceUrl(pluginMeta.folderName, gitRemote) : `https://vencord.dev/plugins/${plugin.name}`}
+                                        />
+                                        <WebsiteButton
+                                            text="Website"
+                                            href={isEquicordPlugin ? "https://equicord.org/" : isTestcordPlugin ? "https://testcord.dev" : "http://vencord.dev/"}
+                                        />
+                                    </div>
+                                )}
+                            </Flex>
+                        </Flex>
+                    </Flex>
+                </div>
+            }
             title={
                 <div className={cl("header")}>
                     <BaseText tag="h1" weight="semibold" size="lg">{(TestcordHelperSettings?.store?.splitPluginNames ?? true) ? splitPluginsNamesSyntax(plugin.name) : plugin.name}</BaseText>                    {warning && (
@@ -320,72 +389,6 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                     <BaseText size="lg" weight="semibold" color="text-strong" className={Margins.bottom8}>Settings</BaseText>
                     {renderSettings()}
                 </section>
-            </div>
-            <div className={cl("footer")}>
-                <Flex flexDirection="column" style={{ width: "100%" }}>
-                    <Flex style={{ justifyContent: "space-between", alignItems: "center" }}>
-                        {hasSettings ? (
-                            <Tooltip text="Reset to default settings" shouldShow={!isObjectEmpty(pluginSettings)}>
-                                {({ onMouseEnter, onMouseLeave }) => (
-                                    <Button
-                                        variant="dangerPrimary"
-                                        size="small"
-                                        onClick={handleResetClick}
-                                        onMouseEnter={onMouseEnter}
-                                        onMouseLeave={onMouseLeave}
-                                    >
-                                        Reset
-                                    </Button>
-                                )}
-                            </Tooltip>
-                        ) : <div />}
-                        <Flex style={{ gap: 8, alignItems: "center" }}>
-                            <Tooltip text="Open a pre-filled GitHub issue for this plugin">
-                                {({ onMouseEnter, onMouseLeave }) => (
-                                    <Button
-                                        size="small"
-                                        variant="secondary"
-                                        onMouseEnter={onMouseEnter}
-                                        onMouseLeave={onMouseLeave}
-                                        onClick={() => {
-                                            try {
-                                                const body = generateGitHubIssueBody({ pluginName: plugin.name });
-                                                const url = buildIssueUrl(`[${plugin.name}] Bug report`, body, ["bug"]);
-                                                VencordNative.native.openExternal(url);
-                                            } catch (e) {
-                                                console.error("Failed to build issue URL", e);
-                                                Toasts.show({
-                                                    id: Toasts.genId(),
-                                                    message: "Failed to build issue URL",
-                                                    type: Toasts.Type.FAILURE,
-                                                    options: { position: Toasts.Position.TOP }
-                                                });
-                                            }
-                                        }}
-                                    >
-                                        Report Issue
-                                    </Button>
-                                )}
-                            </Tooltip>
-                            {!pluginMeta.userPlugin && (
-                                <div className={cl("links")}>
-                                    <FavoriteButton
-                                        isFavorite={pluginSettings.isFavorite ?? false}
-                                        onClick={() => pluginSettings.isFavorite = !pluginSettings.isFavorite}
-                                    />
-                                    <WebsiteButton
-                                        text="Website"
-                                        href={isEquicordPlugin ? `https://equicord.org/plugins/${plugin.name}` : `https://vencord.dev/plugins/${plugin.name}`}
-                                    />
-                                    <WebsiteButton
-                                        text="Source Code"
-                                        href={getRepoSourceUrl(pluginMeta.folderName, gitRemote)}
-                                    />
-                                </div>
-                            )}
-                        </Flex>
-                    </Flex>
-                </Flex>
             </div>
         </Modal >
     );
