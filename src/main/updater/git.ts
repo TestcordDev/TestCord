@@ -184,7 +184,7 @@ async function calculateGitChanges(branchOrEvent?: unknown, maybeBranch?: string
                 i === 0
                     ? currentBranch !== branch
                         ? `Switch to ${branch} branch (current: ${currentBranch}): ${message}`
-                        : `Rebuild the downloaded update: ${message}`
+                        : message
                     : message
             );
         } catch {
