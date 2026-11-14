@@ -22,6 +22,8 @@ function getNotificationContainer() {
     if (!RootContainer) {
         ToastContainer = document.createElement("div");
         ToastContainer.id = "vc-toast-notifications-container";
+        // Apply positioning class BEFORE appending to DOM to prevent flashing at wrong position
+        ToastContainer.className = `vc-toast-notifications-position-${PluginSettings.store.position ?? "bottom-left"}`;
         document.body.append(ToastContainer);
         RootContainer = createRoot(ToastContainer);
     }
