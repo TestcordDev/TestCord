@@ -162,6 +162,9 @@ export const settings = definePluginSettings({
     fixProfileNameplate: { type: OptionType.BOOLEAN, default: false, description: "Fixes the rounding of the profile nameplate", onChange: () => apply() },
     showUserAndStatus: { type: OptionType.BOOLEAN, default: false, description: "Show the user and the status at the same time", onChange: () => apply() },
     showDrawerLabel: { type: OptionType.BOOLEAN, default: false, description: "Show a 'P' label next to the plugin drawer toggle so it's clear what the arrow opens", onChange: () => apply() },
+    drawerLabelText: { type: OptionType.STRING, default: "P", description: "Custom symbol or letter shown next to the plugin drawer toggle (any character, emoji or short text)", onChange: () => apply() },
+    drawerImageShown: { type: OptionType.STRING, default: "", hidden: true, description: "Uploaded image used as the plugin drawer toggle icon while the plugin panel is shown", onChange: () => apply() },
+    drawerImageHidden: { type: OptionType.STRING, default: "", hidden: true, description: "Uploaded image used as the plugin drawer toggle icon while the plugin panel is hidden", onChange: () => apply() },
 });
 
 // ─── Selectors & Constants ────────────────────────────────────────────────────
@@ -1124,7 +1127,7 @@ function buildCustomCSS(): string {
         }
 
         ${settings.store.showDrawerLabel
-            ? "\n        .vc-panel-collapse-button {\n            display: flex !important;\n            align-items: center !important;\n            gap: 6px !important;\n        }\n        .vc-drawer-label {\n            font-weight: 700 !important;\n            font-size: 10px !important;\n            color: var(--text-muted, #8e9397) !important;\n            text-transform: uppercase !important;\n            letter-spacing: 0.4px !important;\n            white-space: nowrap !important;\n        }"
+            ? "\n        .vc-panel-collapse-button {\n            display: flex !important;\n            align-items: center !important;\n            gap: 6px !important;\n        }\n        .vc-drawer-label {\n            font-weight: 700 !important;\n            font-size: 10px !important;\n            color: var(--text-muted, #8e9397) !important;\n            letter-spacing: 0.4px !important;\n            white-space: nowrap !important;\n        }"
             : ""}
     `);
 
@@ -3009,6 +3012,68 @@ function SettingModalItem({
             <div style={{ display: "flex", flexDirection: "row-reverse", gap: "24px", height: `${MODAL_BODY_HEIGHT}px` }}>
                 <div className="deracul-scrollbar" style={{ flex: 1, height: "100%", overflowY: "auto", paddingRight: "4px" }}>
                     <Flex flexDirection="column" gap={16}>
+                        {isTogglePluginPanel && (
+                            <>
+                                <FormSwitch title="Show Drawer Label" description="Show a label next to the plugin drawer toggle so it's clear what the arrow opens." value={settings.store.showDrawerLabel} onChange={v => {
+                                    settings.store.showDrawerLabel = v;
+                                    apply(); forceUpdate();
+                                }} />
+                                <Flex flexDirection="column" gap={8} style={{ width: "100%", marginBottom: "16px" }}>
+                                    <BaseText size="md" weight="medium" color="text-default">Drawer Label Symbol</BaseText>
+                                    <input
+                                        value={settings.store.drawerLabelText}
+                                        onChange={e => {
+                                            settings.store.drawerLabelText = e.target.value;
+                                            apply(); forceUpdate();
+                                        }}
+                                        placeholder="P"
+                                        spellCheck={false}
+                                        style={{
+                                            height: "28px", padding: "0 8px", borderRadius: "6px",
+                                            border: "1px solid var(--background-modifier-accent, var(--border-muted))",
+                                            background: "var(--background-secondary-alt, var(--background-mod-subtle))",
+                                            color: "var(--text-default)", fontSize: "12px",
+                                        }}
+                                    />
+                                    {([
+                                        { key: "drawerImageShown", title: "Icon Image (Panel Shown)" },
+                                        { key: "drawerImageHidden", title: "Icon Image (Panel Hidden)" },
+                                    ] as const).map(({ key, title }) => (
+                                        <Flex key={key} flexDirection="column" gap={8}>
+                                            <BaseText size="md" weight="medium" color="text-default">{title}</BaseText>
+                                            <Flex alignItems="center" gap={8}>
+                                                {settings.store[key] && <img src={settings.store[key]} alt="" style={{ width: "28px", height: "28px", objectFit: "contain", borderRadius: "6px" }} />}
+                                                <Button
+                                                    size="small"
+                                                    variant="secondary"
+                                                    onClick={async () => {
+                                                        const dataUrl = await pickDrawerImage();
+                                                        if (dataUrl) {
+                                                            settings.store[key] = dataUrl;
+                                                            apply(); forceUpdate();
+                                                        }
+                                                    }}
+                                                >
+                                                    {settings.store[key] ? "Replace Image" : "Upload Image"}
+                                                </Button>
+                                                {settings.store[key] && (
+                                                    <Button
+                                                        size="small"
+                                                        variant="secondary"
+                                                        onClick={() => {
+                                                            settings.store[key] = "";
+                                                            apply(); forceUpdate();
+                                                        }}
+                                                    >
+                                                        Remove Image
+                                                    </Button>
+                                                )}
+                                            </Flex>
+                                        </Flex>
+                                    ))}
+                                </Flex>
+                            </>
+                        )}
                         {!isUserSettings && !isPanelLayout && !isActivity && !isSoundboard && (
                             <>
                                 <FormSwitch title={"Colorful InActive button"} description={isMute || isDeafen ? "Enable a colorful background when enabled" : "Enable a colorful background when disabled"} value={cfg.colorfulInActiveButton ?? false} onChange={v => {
@@ -3114,6 +3179,7 @@ function SettingModalItem({
                                         "--custom-nameplate-neutral-hovered": customNameplateNeutralHovered,
                                         "--custom-nameplate-neutral": customNameplateNeutral,
                                         width: targetSize.width,
+                                        minWidth: "fit-content",
                                         height: targetSize.height,
                                         borderRadius: "8px",
                                         background:  "transparent",
@@ -3137,8 +3203,11 @@ function SettingModalItem({
                                     {isCamera && (
                                         <CameraOffIcon width={20} height={20} size="smmd" />
                                     )}
-                                    {isTogglePluginPanel && (
-                                        <CollapseOffIcon width={20} height={20} size="smmd" />
+                                    {isTogglePluginPanel && (settings.store.drawerImageShown
+                                        ? <img src={settings.store.drawerImageShown} alt="" style={{ width: "20px", height: "20px", objectFit: "contain", flexShrink: 0 }} />
+                                        : <CollapseOffIcon width={20} height={20} size="smmd" style={{ flexShrink: 0 }} />)}
+                                    {isTogglePluginPanel && settings.store.showDrawerLabel && (
+                                        <span className="vc-drawer-label" style={{ marginLeft: "6px" }}>{settings.store.drawerLabelText || "P"}</span>
                                     )}
                                     {isMute && (
                                         <MuteOffIcon width={20} height={20} size="smmd" />
@@ -3167,6 +3236,7 @@ function SettingModalItem({
                                     "--custom-nameplate-neutral-hovered": customNameplateNeutralHovered,
                                     "--custom-nameplate-neutral": customNameplateNeutral,
                                     width: targetSize.width,
+                                    minWidth: "fit-content",
                                     height: targetSize.height,
                                     borderRadius: "8px",
                                     background:  "transparent",
@@ -3193,8 +3263,11 @@ function SettingModalItem({
                                 {isUserSettings && (
                                     <SettingsIcon width={20} height={20} size="smmd" />
                                 )}
-                                {isTogglePluginPanel && (
-                                    <CollapseIcon width={20} height={20} size="smmd" />
+                                {isTogglePluginPanel && (settings.store.drawerImageHidden
+                                    ? <img src={settings.store.drawerImageHidden} alt="" style={{ width: "20px", height: "20px", objectFit: "contain", flexShrink: 0 }} />
+                                    : <CollapseIcon width={20} height={20} size="smmd" style={{ flexShrink: 0 }} />)}
+                                {isTogglePluginPanel && settings.store.showDrawerLabel && (
+                                    <span className="vc-drawer-label" style={{ marginLeft: "6px" }}>{settings.store.drawerLabelText || "P"}</span>
                                 )}
                                 {isMute && (
                                     <MuteIcon width={20} height={20} size="smmd" />
@@ -3292,6 +3365,36 @@ function SettingModal({ modalProps, label, icon }: { modalProps: RenderModalProp
             ))}
         </>
     );
+}
+
+function pickDrawerImage(): Promise<string | null> {
+    return new Promise(resolve => {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = "image/*";
+        input.onchange = () => {
+            const file = input.files?.[0];
+            if (!file) return resolve(null);
+            const reader = new FileReader();
+            reader.onerror = () => resolve(null);
+            reader.onload = () => {
+                const img = new Image();
+                img.onerror = () => resolve(null);
+                img.onload = () => {
+                    const max = 64;
+                    const ratio = Math.min(1, max / Math.max(img.width, img.height));
+                    const canvas = document.createElement("canvas");
+                    canvas.width = Math.max(1, Math.round(img.width * ratio));
+                    canvas.height = Math.max(1, Math.round(img.height * ratio));
+                    canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    resolve(canvas.toDataURL("image/png"));
+                };
+                img.src = reader.result as string;
+            };
+            reader.readAsDataURL(file);
+        };
+        input.click();
+    });
 }
 
 function PanelLayoutModal({ modalProps }: { modalProps: RenderModalProps; }) {
@@ -3542,16 +3645,22 @@ function PanelLayoutButton({ iconForeground, hideTooltips, nameplate }: UserArea
     );
 }
 
+const COLLAPSE_BUTTON_SETTINGS_KEYS = ["userPanelLayout", "pluginsCollapsed", "showDrawerLabel", "drawerLabelText", "drawerImageShown", "drawerImageHidden", "iconSize"] as const;
+
 function CollapseToggleButton({ iconForeground, hideTooltips, nameplate }: UserAreaRenderProps) {
-    const { userPanelLayout, pluginsCollapsed, showDrawerLabel } = settings.store;
+    const { userPanelLayout, pluginsCollapsed, showDrawerLabel, drawerLabelText, drawerImageShown, drawerImageHidden, iconSize } = settings.use(COLLAPSE_BUTTON_SETTINGS_KEYS);
     if (!userPanelLayout.startsWith("split_")) return null;
 
     const label = pluginsCollapsed ? "Show Plugin Panel" : "Hide Plugin Panel";
 
+    const customImage = pluginsCollapsed ? drawerImageHidden : drawerImageShown;
+
     const drawerIcon = (
         <>
-            {pluginsCollapsed ? <CollapseIcon style={{ color: iconForeground }} /> : <CollapseOffIcon style={{ color: iconForeground }}/>}
-            {showDrawerLabel && <span className="vc-drawer-label">P</span>}
+            {customImage
+                ? <img className="vc-drawer-icon-image" src={customImage} alt="" style={{ width: `${iconSize}px`, height: `${iconSize}px`, objectFit: "contain", flexShrink: 0 }} />
+                : pluginsCollapsed ? <CollapseIcon style={{ color: iconForeground, flexShrink: 0 }} /> : <CollapseOffIcon style={{ color: iconForeground, flexShrink: 0 }}/>}
+            {showDrawerLabel && <span className="vc-drawer-label">{drawerLabelText || "P"}</span>}
         </>
     );
 
@@ -3565,7 +3674,8 @@ function CollapseToggleButton({ iconForeground, hideTooltips, nameplate }: UserA
             icon={drawerIcon}
             plated={nameplate != null}
             onClick={() => {
-                settings.store.pluginsCollapsed = !pluginsCollapsed;
+                settings.store.pluginsCollapsed = !settings.store.pluginsCollapsed;
+                apply();
             }}
         />
     );
