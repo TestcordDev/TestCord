@@ -11,6 +11,8 @@ import vm from "node:vm";
 
 import esbuild from "esbuild";
 
+import { indexRecords, upsertInPlace } from "../src/testcordplugins/messageLoggerTestcord/mirrorIndex";
+
 const root = new URL("../", import.meta.url);
 const source = (path: string) => readFileSync(new URL(path, root), "utf8");
 
@@ -96,4 +98,66 @@ test("raid retries average observed delays without dropping channels", async () 
     assert.ok(file.includes('FluxDispatcher.unsubscribe("CONNECTION_OPEN", resumeRaid)'));
     const persistent = file.match(/persistentRaid:\s*\{[\s\S]*?default:\s*(true|false)/);
     assert.equal(persistent?.[1], "true");
+});
+
+test("logger mirrors use indexed upserts without rescanning rows", () => {
+    const file = source("src/testcordplugins/messageLoggerTestcord/engine.ts");
+    const start = file.indexOf("function upsertChannelMirror");
+    const end = file.indexOf("function queueRecord", start);
+    assert.ok(start >= 0 && end > start);
+    const snippet = file.slice(start, end);
+    assert.ok(!snippet.includes("findIndex"));
+    const compiled = esbuild.transformSync(snippet, { loader: "ts", format: "cjs", target: "es2022" }).code;
+    const sandbox = { indexRecords, upsertInPlace, mirrorIndexes: new WeakMap(), result: undefined as unknown };
+    vm.runInNewContext(`${compiled}\nresult = upsertChannelMirror;`, sandbox);
+    const upsert = sandbox.result as (map: Map<string, any[]>, record: any) => void;
+    const rows = [{ message_id: "a", channel_id: "c", content: "old" }];
+    const map = new Map([["c", rows]]);
+    upsert(map, { message_id: "a", channel_id: "c", content: "new" });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].content, "new");
+    upsert(map, { message_id: "b", channel_id: "c", content: "added" });
+    assert.equal(rows.length, 2);
+    assert.equal(rows[1].message_id, "b");
+});
+
+test("profiler listener accounting does not strongly retain event targets", () => {
+    const file = source("src/api/PluginProfiler.ts");
+    assert.ok(!file.includes("activeListeners: Set<"));
+    assert.ok(!file.includes("metrics.activeListeners"));
+    assert.ok(file.includes("listenerCountByPlugin.get(pluginName) ?? 0"));
+});
+
+test("plugin stop failures still run managed cleanup", () => {
+    const file = source("src/api/PluginManager.ts");
+    const start = file.indexOf("export const stopPlugin");
+    const end = file.indexOf("/**\n * Migrate legacy", start);
+    assert.ok(start >= 0 && end > start);
+    const snippet = file.slice(start, end).replace("export const stopPlugin", "const stopPlugin");
+    const compiled = esbuild.transformSync(snippet, { loader: "ts", format: "cjs", target: "es2022" }).code;
+    const calls: string[] = [];
+    const sandbox = {
+        traceFunction: (_name: string, fn: unknown) => fn,
+        logger: { info() { }, warn() { }, error() { }, debug() { } },
+        PluginProfiler: { profileExecution: (_name: string, _category: string, fn: () => unknown) => fn() },
+        PluginHealth: { recordRuntimeError() { } },
+        FluxDispatcher: {},
+        unsubscribePluginFluxEvents: () => { calls.push("flux"); },
+        removePatchesByPlugin: () => { calls.push("patches"); },
+        unregisterCommand: (name: string) => { calls.push(`command:${name}`); },
+        removeMessagePreSendListener: () => { calls.push("preSend"); },
+        result: undefined as unknown
+    };
+    vm.runInNewContext(`${compiled}\nresult = stopPlugin;`, sandbox);
+    const stopPlugin = sandbox.result as (plugin: any) => boolean;
+    const plugin = {
+        name: "Broken",
+        started: true,
+        stop() { throw new Error("stop failed"); },
+        commands: [{ name: "broken" }],
+        onBeforeMessageSend() { }
+    };
+    assert.equal(stopPlugin(plugin), false);
+    assert.equal(plugin.started, false);
+    assert.deepEqual(calls, ["patches", "command:broken", "flux", "preSend"]);
 });

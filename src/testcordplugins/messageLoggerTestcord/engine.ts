@@ -10,6 +10,7 @@ import type { Channel, Message, MessageJSON } from "@vencord/discord-types";
 import { ChannelStore, FluxDispatcher, MessageStore, SelectedChannelStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
 import { applyBatch, clearLogs, clearUnprotectedLogs, getAllHistoryForChannel, getChannelLogsAfter, getDatabase, getGuildLogs, getLogById, repairEditedRecords, runMaintenance, stripUncloneable } from "./db";
+import { indexRecords, upsertInPlace } from "./mirrorIndex";
 import { invalidateMessageClassCache } from "./render";
 import { ensureAttachmentSaved, pruneSavedAttachments } from "./saveImage";
 import { settings } from "./settings";
@@ -233,6 +234,7 @@ export function cacheChannelMessages(records: LogRecord[]) {
 export const channelAllDeleted = new Map<string, LogRecord[]>();
 export const channelAllEdited = new Map<string, LogRecord[]>();
 export const channelSnapshotVersions = new Map<string, number>();
+const mirrorIndexes = new WeakMap<LogRecord[], Map<string, number>>();
 
 export function snapshotVersion(channelId: string) {
     return channelSnapshotVersions.get(channelId) ?? 0;
@@ -627,9 +629,12 @@ function upsertChannelMirror(map: Map<string, LogRecord[]>, record: LogRecord) {
     // next fetch to replay a full-channel DB cursor walk (the long-uptime lag).
     const rows = map.get(record.channel_id);
     if (!rows) return;
-    const index = rows.findIndex(row => row.message_id === record.message_id);
-    if (index >= 0) rows[index] = record;
-    else rows.push(record);
+    let positions = mirrorIndexes.get(rows);
+    if (!positions) {
+        positions = indexRecords(rows);
+        mirrorIndexes.set(rows, positions);
+    }
+    upsertInPlace(rows, positions, record);
 }
 
 function queueRecord(message: LoggedMessage, status: LogStatus) {

@@ -495,6 +495,8 @@ export const stopPlugin = traceFunction("stopPlugin", function stopPlugin(p: Plu
         renderProfileSection
     } = p;
 
+    let stoppedCleanly = true;
+
     if (p.stop) {
         logger.info("Stopping plugin", name);
         if (!p.started) {
@@ -506,7 +508,7 @@ export const stopPlugin = traceFunction("stopPlugin", function stopPlugin(p: Plu
         } catch (e) {
             logger.error(`Failed to stop ${name}\n`, e);
             PluginHealth.recordRuntimeError(name, "stop", e);
-            return false;
+            stoppedCleanly = false;
         }
     }
 
@@ -523,7 +525,7 @@ export const stopPlugin = traceFunction("stopPlugin", function stopPlugin(p: Plu
                 unregisterCommand(cmd.name);
             } catch (e) {
                 logger.error(`Failed to unregister command ${cmd.name}\n`, e);
-                return false;
+                stoppedCleanly = false;
             }
         }
     }
@@ -567,7 +569,7 @@ export const stopPlugin = traceFunction("stopPlugin", function stopPlugin(p: Plu
     if (chatBarButtonWrapper) removeChatBarButtonWrapper(name);
     if (renderProfileSection) removeProfileSection(name);
 
-    return true;
+    return stoppedCleanly;
 }, p => `stopPlugin ${p.name}`);
 
 /**
