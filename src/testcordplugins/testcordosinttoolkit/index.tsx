@@ -1601,7 +1601,7 @@ async function raidLoop(channelIds: string[], content: string) {
     const averageDelay = (value: number) => {
         delays.push(value);
         if (delays.length > 10) delays.shift();
-        return Math.max(250, Math.min(5000, Math.round(delays.reduce((sum, item) => sum + item, 0) / delays.length)));
+        return Math.max(250, Math.min(2000, Math.round(delays.reduce((sum, item) => sum + item, 0) / delays.length)));
     };
     if (settings.store.persistentRaid) await DataStore.set(RAID_STATE_KEY, { channels: channelIds, content } satisfies RaidState);
     while (raiding && channelIds.length > 0) {
