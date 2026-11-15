@@ -88,6 +88,28 @@ function parseUserInfo(payload: Record<string, unknown>): CordCatUserInfo | null
     };
 }
 
+import {
+    buildDsaBrowseUrlString,
+    DEFAULT_DSA_BROWSE_BASE_URL,
+    getDsaActionBrowseUrlString,
+    OLD_DSA_RECORD_REGEX,
+    parseDsaRecordId,
+    ParsedDsaRecordInfo,
+    resolveDsaSearchId,
+    SNOWFLAKE_REGEX
+} from "./recordParser";
+
+export {
+    buildDsaBrowseUrlString,
+    DEFAULT_DSA_BROWSE_BASE_URL,
+    getDsaActionBrowseUrlString,
+    OLD_DSA_RECORD_REGEX,
+    parseDsaRecordId,
+    resolveDsaSearchId,
+    SNOWFLAKE_REGEX
+};
+export type { ParsedDsaRecordInfo };
+
 function normalizeCordCatStatement(value: unknown, parsedId: string): DsaAction | null {
     if (!isRecord(value)) return null;
 
@@ -95,9 +117,28 @@ function normalizeCordCatStatement(value: unknown, parsedId: string): DsaAction 
     const decisionProvision = getNullableString(value, "decision_provision");
     if (!category && !decisionProvision) return null;
 
+    const rawId = getString(value, "uuid") || getString(value, "id");
+    const rawParsedId = getString(value, "parsedId") || getString(value, "parsed_id");
+    const recordInfo = parseDsaRecordId(rawId || rawParsedId, parsedId);
+
+    // Dummy "100000000000000000" in parsedId indicates Actioned ID was missing in new transparency reports
+    const isNewFormatDummy = rawParsedId === "100000000000000000" || rawId === "100000000000000000";
+    const isOldRecord = recordInfo.isOldRecord && !isNewFormatDummy;
+
+    const actionId = recordInfo.actionId || (isNewFormatDummy ? rawId : undefined);
+    const targetId = isOldRecord ? (recordInfo.targetId || parsedId) : undefined;
+    // New records search by action ID from now on; old records stay the same (searched by target ID)
+    const searchId = isOldRecord ? (targetId || parsedId) : (actionId || rawId || parsedId);
+    const uuid = rawId || (actionId ? actionId : `${parsedId}-${category}-${getString(value, "application_date")}`);
+
     return {
-        uuid: getString(value, "uuid") || getString(value, "id") || `${parsedId}-${category}-${getString(value, "application_date")}`,
-        parsedId,
+        uuid,
+        parsedId: searchId,
+        actionId,
+        targetId,
+        targetType: recordInfo.targetType,
+        searchId,
+        isOldRecord,
         decisionVisibility: getNullableString(value, "decision_visibility"),
         endDateVisibilityRestriction: getNullableString(value, "end_date_visibility_restriction"),
         decisionMonetary: getNullableString(value, "decision_monetary"),
@@ -183,12 +224,27 @@ export function invalidateWarnings(parsedId?: string) {
     resultCache.clear();
 }
 
-export function buildDsaBrowseUrl(parsedId: string) {
+export function buildDsaBrowseUrl(recordOrId: string, fallbackTargetId?: string) {
+    const searchId = resolveDsaSearchId(recordOrId, fallbackTargetId);
     const url = new URL(`${settings.store.dsaBrowseBaseUrl}/browse`);
-    url.searchParams.set("parsedId", parsedId);
+    if (searchId) {
+        url.searchParams.set("parsedId", searchId);
+    }
     url.searchParams.set("sort", "applicationDate");
     url.searchParams.set("order", "desc");
     return url.toString();
+}
+
+export function getDsaActionBrowseUrl(action: DsaAction): string {
+    // For old records, search by target/user ID so old records stay the same
+    if (action.isOldRecord && action.targetId) {
+        return buildDsaBrowseUrl(action.targetId);
+    }
+    // For new records, search by action ID (this is the way it will search from now on)
+    if (!action.isOldRecord && (action.actionId || action.uuid)) {
+        return buildDsaBrowseUrl(action.actionId || action.uuid);
+    }
+    return buildDsaBrowseUrl(action.searchId || action.parsedId);
 }
 
 async function readCappedText(response: Response) {

@@ -7,6 +7,7 @@
 import { RendererSettings } from "@main/settings";
 import { BrowserWindow, IpcMainInvokeEvent, net, session, shell } from "electron";
 
+import { resolveDsaSearchId } from "./recordParser";
 import type { NativeCordCatResult, NativeCordCatResultOk } from "./types";
 
 const CORS_PROXY = "https://cors.keiran0.workers.dev";
@@ -63,7 +64,10 @@ async function readCappedText(response: Response) {
 
 function buildBrowseUrl(parsedId?: string) {
     const url = new URL("/browse", getBaseUrl());
-    if (parsedId) url.searchParams.set("parsedId", parsedId);
+    if (parsedId) {
+        const searchId = resolveDsaSearchId(parsedId);
+        if (searchId) url.searchParams.set("parsedId", searchId);
+    }
     url.searchParams.set("sort", "applicationDate");
     url.searchParams.set("order", "desc");
     return url.toString();

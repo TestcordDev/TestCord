@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { ApplicationCommandInputType, ApplicationCommandOptionType, sendBotMessage } from "@api/Commands";
 import { BaseText } from "@components/BaseText";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { EquicordDevs } from "@utils/constants";
@@ -15,7 +16,16 @@ import type { User } from "@vencord/discord-types";
 import { findCssClassesLazy } from "@webpack";
 import { Clickable, useState } from "@webpack/common";
 
-import { buildDsaBrowseUrl, fetchActiveWarnings, getActionTags, getActiveRestrictionLabels, invalidateWarnings, openLookupWindow } from "./api";
+import {
+    buildDsaBrowseUrl,
+    fetchActiveWarnings,
+    getActionTags,
+    getActiveRestrictionLabels,
+    getDsaActionBrowseUrl,
+    invalidateWarnings,
+    openLookupWindow,
+    resolveDsaSearchId
+} from "./api";
 import { settings } from "./settings";
 import managedStyle from "./style.css?managed";
 import type { BreachRecord, CordCatUserInfo, DsaAction } from "./types";
@@ -237,6 +247,17 @@ const DsaWarningsCollection = ErrorBoundary.wrap(function DsaWarningsCollection(
     const visibleActions = isReady && isExpanded ? actions : isReady ? actions.slice(0, MAX_VISIBLE_CARDS) : [];
     const visibleBreaches = isExpanded ? breaches : breaches.slice(0, MAX_VISIBLE_CARDS);
 
+    const openDsaLookup = () => {
+        // If all available actions are new records (Actioned ID no longer available from Discord),
+        // searching by user ID will return no results. Instead search by the latest action ID directly.
+        // For old records, search by user ID so existing historical records are displayed.
+        const hasOnlyNewActions = actions.length > 0 && actions.every(a => !a.isOldRecord && (a.actionId || a.uuid));
+        const targetUrl = hasOnlyNewActions
+            ? getDsaActionBrowseUrl(actions[0])
+            : buildDsaBrowseUrl(user.id);
+        VencordNative.native.openExternal(targetUrl);
+    };
+
     const content = (
         <section className={classes(cl("section"))}>
             <div className={cl("header")}>
@@ -244,7 +265,7 @@ const DsaWarningsCollection = ErrorBoundary.wrap(function DsaWarningsCollection(
                     <BaseText className={cl("title")} size="md" weight="bold" defaultColor>Active DSA Warnings</BaseText>
                     <BaseText className={cl("count")} size="xs" weight="semibold" defaultColor>{subtitle}</BaseText>
                 </div>
-                <Clickable className={cl("open")} onClick={() => VencordNative.native.openExternal(buildDsaBrowseUrl(user.id))} aria-label="Open DSA lookup">
+                <Clickable className={cl("open")} onClick={openDsaLookup} aria-label="Open DSA lookup">
                     <BaseText className={cl("open")} tag="span" size="xs" weight="bold" defaultColor>Open DSA Lookup</BaseText>
                 </Clickable>
             </div>
@@ -269,7 +290,7 @@ const DsaWarningsCollection = ErrorBoundary.wrap(function DsaWarningsCollection(
                         <Clickable
                             className={cl("card")}
                             key={action.uuid}
-                            onClick={() => VencordNative.native.openExternal(buildDsaBrowseUrl(action.parsedId))}
+                            onClick={() => VencordNative.native.openExternal(getDsaActionBrowseUrl(action))}
                             aria-label={`Open DSA warning ${formatLabel(action.category)}`}
                         >
                             <div className={cl("card-top")}>
@@ -332,6 +353,11 @@ const DsaWarningsCollection = ErrorBoundary.wrap(function DsaWarningsCollection(
                                 <BaseText className={cl("date")} size="xs" weight="bold" defaultColor={false}>
                                     {formatDate(action.applicationDate)}
                                 </BaseText>
+                                {action.actionId && (
+                                    <BaseText className={cl("id")} size="xs" weight="medium" defaultColor={false}>
+                                        {action.isOldRecord ? `Action: ${action.actionId}` : `ID: ${action.actionId}`}
+                                    </BaseText>
+                                )}
                                 {action.createdAt && action.createdAt !== action.applicationDate && (
                                     <BaseText className={cl("date")} size="xs" weight="medium" defaultColor={false}>
                                         Created {formatDate(action.createdAt)}
@@ -400,7 +426,7 @@ const DsaWarningsCollection = ErrorBoundary.wrap(function DsaWarningsCollection(
                     <StatusCard
                         title="No Intelligence Results"
                         message="No active warnings or breach results were returned for this profile."
-                        onClick={() => VencordNative.native.openExternal(buildDsaBrowseUrl(user.id))}
+                        onClick={openDsaLookup}
                     />
                 )}
                 {isReady && breachStatus === "error" && (
@@ -421,7 +447,7 @@ const DsaWarningsCollection = ErrorBoundary.wrap(function DsaWarningsCollection(
                     <StatusCard
                         title="Lookup Unavailable"
                         message={result.error ?? "The DSA service is temporarily unavailable. Click to retry in the public lookup page."}
-                        onClick={() => VencordNative.native.openExternal(buildDsaBrowseUrl(user.id))}
+                        onClick={openDsaLookup}
                     />
                 )}
                 {isError && (
@@ -457,9 +483,34 @@ export default definePlugin({
     description: "Shows active DSA standing warnings on user profiles.",
     tags: ["Privacy", "Utility"],
     authors: [EquicordDevs.omaw],
+    dependencies: ["CommandsAPI"],
     settings,
     settingsAboutComponent: ApiKeyNotice,
     managedStyle,
+    commands: [
+        {
+            name: "dsalookup",
+            description: "Search Discord EU DSA transparency records by action ID, user/server ID, or record string.",
+            inputType: ApplicationCommandInputType.BUILT_IN,
+            options: [
+                {
+                    name: "id",
+                    description: "Action ID (e.g. 100000000000000000), User/Server ID, or old record string",
+                    type: ApplicationCommandOptionType.STRING,
+                    required: false,
+                }
+            ],
+            execute: async (args, ctx) => {
+                const rawInput = args.find(a => a.name === "id")?.value as string | undefined;
+                const searchId = rawInput ? resolveDsaSearchId(rawInput) : undefined;
+                const targetUrl = searchId ? buildDsaBrowseUrl(searchId) : `${settings.store.dsaBrowseBaseUrl}/browse`;
+                VencordNative.native.openExternal(targetUrl);
+                sendBotMessage(ctx.channel.id, {
+                    content: `Opened DSA Lookup for \`${searchId || "all actions"}\`: ${targetUrl}`
+                });
+            }
+        }
+    ],
     renderProfileCollection: {
         priority: 0,
         render: (props: { user: User; isSideBar?: boolean; displayProfile?: { themeColors?: number[] | null; accentColor?: number | null; }; }) => <DsaWarningsCollection {...props} />,
