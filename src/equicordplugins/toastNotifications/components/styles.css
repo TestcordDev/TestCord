@@ -29,7 +29,7 @@
 
     /* Progress Bar */
     --vc-toast-notifications-progressbar-height: 0.25rem;
-    --vc-toast-notifications-progressbar-color: var(--brand-500);
+    --vc-toast-notifications-progressbar-color: var(--background-brand);
 
     /* Position Offset - Global inherited offset by all positions */
     --vc-toast-notifications-position-offset: 1rem;
