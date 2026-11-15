@@ -280,11 +280,11 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                                         />
                                         <GithubButton
                                             text="Source Code"
-                                            href={isEquicordPlugin ? `https://equicord.org/plugins/${plugin.name}` : isTestcordPlugin ? getRepoSourceUrl(pluginMeta.folderName, gitRemote) : `https://vencord.dev/plugins/${plugin.name}`}
+                                            href={getRepoSourceUrl(pluginMeta.folderName, gitRemote)}
                                         />
                                         <WebsiteButton
                                             text="Website"
-                                            href={isEquicordPlugin ? "https://equicord.org/" : isTestcordPlugin ? "https://testcord.dev" : "http://vencord.dev/"}
+                                            href={isEquicordPlugin ? "https://equicord.org/plugins/${plugin.name}" : isTestcordPlugin ? "https://testcord.dev/plugins" : "https://vencord.dev/plugins/${plugin.name}"}
                                         />
                                     </div>
                                 )}
