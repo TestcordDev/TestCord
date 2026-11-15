@@ -127,7 +127,7 @@
     padding: 6px 8px;
     border: 1px solid var(--border-subtle);
     border-radius: 8px;
-    background-color: var(--background-surface-high);
+    background-color: var(--background-base-low);
     color: var(--text-default);
 }
 
