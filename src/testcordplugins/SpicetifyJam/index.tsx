@@ -485,7 +485,7 @@ function JamAccessory({ message }: { message: Msg; }) {
 
 function JamIcon({ path, width = 24, height = 24, className, color }: { path: string; width?: number; height?: number; className?: string; color?: string; }) {
     return (
-        <svg width={width} height={height} viewBox="0 0 24 24" className={className}>
+        <svg style={{ color: "var(--interactive-text-default)" }} width={width} height={height} viewBox="0 0 24 24" className={className}>
             <path d={path} fill={color || "currentColor"} />
         </svg>
     );
