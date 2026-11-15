@@ -75,12 +75,12 @@
 }
 
 .vc-testcord-tab-editor {
-    border: 1px solid color-mix(in srgb, var(--brand-500) 35%, var(--border-subtle));
+    border: 1px solid color-mix(in srgb, var(--orange-500) 35%, var(--border-subtle));
     border-radius: 18px;
     padding: 16px;
     margin-bottom: 20px;
     background:
-        radial-gradient(circle at top right, color-mix(in srgb, var(--brand-500) 24%, transparent) 0, transparent 36%),
+        radial-gradient(circle at top right, color-mix(in srgb, var(--orange-500) 24%, transparent) 0, transparent 36%),
         linear-gradient(135deg, var(--background-base-low), var(--background-base-lower));
     box-shadow: 0 12px 36px rgb(0 0 0 / 18%);
     overflow: hidden;
@@ -88,7 +88,7 @@
 }
 
 .vc-testcord-tab-editor-open {
-    border-color: color-mix(in srgb, var(--brand-500) 70%, var(--border-subtle));
+    border-color: color-mix(in srgb, var(--orange-500) 70%, var(--border-subtle));
     transform: translateY(-1px);
     box-shadow: 0 16px 44px rgb(0 0 0 / 24%);
 }
@@ -143,11 +143,11 @@
 
 .vc-testcord-tab-editor-toggle-on {
     color: var(--white-500);
-    background: var(--brand-500);
+    background: var(--orange-500);
 }
 
 .vc-testcord-tab-editor-toggle-on:hover {
-    background: var(--brand-560);
+    background: var(--orange-560);
 }
 
 .vc-testcord-tab-editor-toggle-dot {
@@ -253,7 +253,7 @@
 
 .vc-testcord-tab-editor-chip:hover:not([aria-disabled="true"]) {
     transform: translateY(-2px);
-    border-color: color-mix(in srgb, var(--brand-500) 55%, var(--border-subtle));
+    border-color: color-mix(in srgb, var(--orange-500) 55%, var(--border-subtle));
     color: var(--text-primary);
 }
 
@@ -264,8 +264,8 @@
 }
 
 .vc-testcord-tab-editor-chip-drop-target {
-    border-color: var(--brand-500);
-    box-shadow: inset 4px 0 0 var(--brand-500), 0 0 0 1px color-mix(in srgb, var(--brand-500) 40%, transparent);
+    border-color: var(--orange-500);
+    box-shadow: inset 4px 0 0 var(--orange-500), 0 0 0 1px color-mix(in srgb, var(--orange-500) 40%, transparent);
     transform: translateX(4px);
 }
 
@@ -292,9 +292,9 @@
 }
 
 .vc-testcord-tab-editor-chip-on {
-    border-color: color-mix(in srgb, var(--brand-500) 65%, var(--border-subtle));
+    border-color: color-mix(in srgb, var(--orange-500) 65%, var(--border-subtle));
     color: var(--text-primary);
-    background: color-mix(in srgb, var(--brand-500) 18%, var(--background-base-lowest));
+    background: color-mix(in srgb, var(--orange-500) 18%, var(--background-base-lowest));
 }
 
 .vc-testcord-tab-editor-drag-handle {
@@ -329,7 +329,7 @@
 
 .vc-testcord-tab-editor-pin-on {
     color: var(--white-500);
-    background: color-mix(in srgb, var(--brand-500) 78%, var(--background-modifier-accent));
+    background: color-mix(in srgb, var(--orange-500) 78%, var(--background-modifier-accent));
 }
 
 .vc-testcord-tab-editor-chip-state {
@@ -344,13 +344,13 @@
 
 .vc-testcord-tab-editor-chip-on .vc-testcord-tab-editor-chip-state {
     color: var(--white-500);
-    background: var(--brand-500);
+    background: var(--orange-500);
 }
 
 .vc-testcord-tab-editor-drag-image .vc-testcord-tab-editor-chip-state,
 .vc-testcord-tab-editor-drag-image .vc-testcord-tab-editor-pin {
     color: var(--white-500) !important;
-    background: var(--brand-500) !important;
+    background: var(--orange-500) !important;
 }
 
 .vc-testcord-tab-editor-show-all,
