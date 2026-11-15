@@ -928,15 +928,15 @@ function buildCSS(): string {
 
     if (st.showUserAndStatus) {
         lines.push(`
-            .hoverRoll_Dq3ch1 .hovered_Dq3ch1,
-                .hoverRoll_Dq3ch1 .default_Dq3ch1 {
-                    opacity: 1 !important;
-                    transform: none !important;
-                }
+            [class*=panelSubtextContainer_] [class*=hoverRoll] [class*=hovered_],
+            [class*=panelSubtextContainer_] [class*=hoverRoll] [class*=default_]{
+                opacity: 1 !important;
+                transform: none !important;
+            }
 
-                [class*=hoverRoll]:not([class*="rtcConnectionStatusConnected"])>[class*=default] {
-                    margin-top: 15px;
-                }
+            [class*=panelSubtextContainer_] [class*=hoverRoll]:not([class*="rtcConnectionStatusConnected"])>[class*=default] {
+                margin-top: 15px;
+            }
         `);
     }
 
