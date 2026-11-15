@@ -23,7 +23,7 @@ import { ModalContent, ModalFooter, openModal } from "@utils/modal";
 import { formatDurationVerbose, makeCodeblock } from "@utils/text";
 import definePlugin, { OptionType, type PluginNative } from "@utils/types";
 import type { CommandArgument, CommandContext, Message, User } from "@vencord/discord-types";
-import { Button, ChannelStore, Constants, GuildMemberStore, GuildStore, IconUtils, Menu, Modal, PermissionsBits, PermissionStore, Popout, React, RelationshipStore, RestAPI, SelectedChannelStore, SettingsRouter, showToast, TextInput, Toasts, useCallback, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
+import { Button, ChannelStore, Constants, FluxDispatcher, GuildMemberStore, GuildStore, IconUtils, Menu, Modal, PermissionsBits, PermissionStore, Popout, React, RelationshipStore, RestAPI, SelectedChannelStore, SettingsRouter, showToast, TextInput, Toasts, useCallback, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
 import type { ComponentProps } from "react";
 
 import { executeLocalCommand } from "../remoteControl/local";
@@ -1596,26 +1596,37 @@ async function sendRaidContent(channelId: string, content: string) {
 }
 async function raidLoop(channelIds: string[], content: string) {
     let i = 0;
+    let delay = 1000;
+    const delays: number[] = [];
+    const averageDelay = (value: number) => {
+        delays.push(value);
+        if (delays.length > 10) delays.shift();
+        return Math.max(250, Math.min(5000, Math.round(delays.reduce((sum, item) => sum + item, 0) / delays.length)));
+    };
     if (settings.store.persistentRaid) await DataStore.set(RAID_STATE_KEY, { channels: channelIds, content } satisfies RaidState);
     while (raiding && channelIds.length > 0) {
         const channelId = channelIds[i % channelIds.length];
         try {
             await sendRaidContent(channelId, content);
             i++;
+            delay = 1000;
         } catch (e) {
-            logger.error("Raid send failed,", e);
             const rateLimit = e as { status?: number, retryAfter?: number, body?: { retry_after?: number; }; };
             if (rateLimit.status === 429) {
-                await sleep(Math.max(0, rateLimit.body?.retry_after ?? rateLimit.retryAfter ?? 1) * 1000 + 250);
+                const retryAfterMs = Math.max(0, rateLimit.body?.retry_after ?? rateLimit.retryAfter ?? 1) * 1000;
+                delay = averageDelay(retryAfterMs);
+                await sleep(delay);
                 continue;
             }
-            await sleep(1000);
+            logger.error("Raid send failed,", e);
+            delay = averageDelay(delay);
+            await sleep(delay);
         }
     }
 }
 
 async function resumeRaid() {
-    if (!settings.store.persistentRaid) return;
+    if (!settings.store.persistentRaid || raiding) return;
 
     const state = await DataStore.get<RaidState>(RAID_STATE_KEY);
     if (!state?.channels?.length || !state.content) return;
@@ -1801,12 +1812,13 @@ export default definePlugin({
                 Icon: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" /></svg>
             });
         }
-        void resumeRaid();
+        FluxDispatcher.subscribe("CONNECTION_OPEN", resumeRaid);
     },
 
     stop() {
         pluginActive = false;
         raiding = false;
+        FluxDispatcher.unsubscribe("CONNECTION_OPEN", resumeRaid);
         abortActiveRequests();
         removeFromArray(SettingsPlugin.customEntries, entry => entry.key === SETTINGS_ENTRY_KEY);
     },
