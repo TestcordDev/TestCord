@@ -498,7 +498,7 @@ const attachMenu: NavContextMenuPatchCallback = (children, props: { channel?: { 
     const action = jamAction(channelId, findInvite(channelId));
     if (!action) return;
 
-    const label = <span style={{ display: "flex", alignItems: "center", gap: 8 }}><JamIcon path={ICONS[action.label] ?? ICONS.Start} width={18} height={18} defaultColor={action.label === "Start" || action.label === undefined} />{action.label} Jam</span>;
+    const label = <span style={{ display: "flex", alignItems: "center", gap: 8 }}><JamIcon path={ICONS[action.label] ?? ICONS.Start} width={18} height={18} defaultColor={action.label !== "End" && action.label !== "Leave"} />{action.label} Jam</span>;
     children.push(<Menu.MenuItem id="vc-jam" label={label as unknown as string} color={action.danger ? "danger" : undefined} action={action.run} />);
 };
 
