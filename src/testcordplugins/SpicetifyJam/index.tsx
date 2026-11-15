@@ -472,6 +472,7 @@ export default definePlugin({
     name: "SpicetifyJam",
     description: "Invite people from Discord to a fake Jam that syncs playback and queue through Spicetify",
     authors: [TestcordDevs.Aviv],
+    tags: ["Utility", "Chat", "Friends", "Fun"],
     settings,
     contextMenus: { "channel-attach": attachMenu },
 
