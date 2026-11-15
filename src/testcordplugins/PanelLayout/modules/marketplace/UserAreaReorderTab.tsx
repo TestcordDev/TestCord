@@ -88,7 +88,7 @@ const DeafenIcon = getDiscordIcon(["Deafen"], PhoneHangUpIconFallback);
 const MuteIcon = getDiscordIcon(["Mute"], PhoneHangUpIconFallback);
 
 import { ActivityIcon, ActivityInfo, PresenceStore } from "../activityBanner";
-import { getBtnItems } from "../buttonDetection";
+import { getBtnItems, S } from "../buttonDetection";
 import {
     ChevronDownIcon,
     CodeIcon,
@@ -991,15 +991,15 @@ function ActionButtonsRow({ pluginSettings }: { pluginSettings?: any; }) {
 function getActiveNameplate(user: any): { src?: string; video?: string; poster?: string; bg?: string; neutral?: string; neutralHovered?: string; } | null {
     try {
         const realPanels = document.querySelectorAll(
-            'section[class*="panels_"]:not(.vc-panels-preview), .panels__5e434:not(.vc-panels-preview), [class*="sidebar_"] [class*="panels_"]'
+            `${S.panelsContainer}:not(.vc-panels-preview)`
         );
 
         for (const p of Array.from(realPanels)) {
             const video = p.querySelector<HTMLVideoElement>(
-                '.container_df39b2 video, [class*="container_df39b2"] video, [class*="nameplate"] video'
+                `${S.nameplateContainer} video, ${S.nameplateWrapper} video, ${S.nameplateContainer} [class*=nameplate] video`
             );
             if (video?.poster || video?.currentSrc || video?.src) {
-                const parent = video.closest('.container_df39b2, [class*="container_df39b2"], .container__37e49') || video.parentElement;
+                const parent = video.closest(`${S.nameplateContainer}, ${S.nameplateWrapper}`) || video.parentElement;
                 const computed = parent ? window.getComputedStyle(parent) : null;
                 return {
                     video: video.currentSrc || video.src || undefined,
@@ -1009,7 +1009,7 @@ function getActiveNameplate(user: any): { src?: string; video?: string; poster?:
                 };
             }
 
-            const nameplateContainer = p.querySelector<HTMLElement>('.container_df39b2, [class*="container_df39b2"], [class*="nameplate"]');
+            const nameplateContainer = p.querySelector<HTMLElement>(`${S.nameplateContainer}, ${S.nameplateWrapper}, ${S.nameplateContainer} [class*=nameplate]`);
             if (nameplateContainer) {
                 const computed = window.getComputedStyle(nameplateContainer);
                 const bg = computed.backgroundImage;
@@ -1022,7 +1022,7 @@ function getActiveNameplate(user: any): { src?: string; video?: string; poster?:
                 }
             }
 
-            const userArea = p.querySelector<HTMLElement>('.container__37e49, [class*="container__37e49"]');
+            const userArea = p.querySelector<HTMLElement>(`${S.nameplateContainer}, ${S.nameplateWrapper}`);
             if (userArea) {
                 const computed = window.getComputedStyle(userArea);
                 const bg = computed.backgroundImage;
@@ -1039,7 +1039,7 @@ function getActiveNameplate(user: any): { src?: string; video?: string; poster?:
 
         // Also check document-wide for any active user area nameplate video
         const anyNameplateVideo = document.querySelector<HTMLVideoElement>(
-            '.container_df39b2 video, [class*="container_df39b2"] video, .container__37e49 [class*="nameplate"] video'
+            `${S.nameplateContainer} video, ${S.nameplateWrapper} video, ${S.nameplateContainer} [class*=nameplate] video`
         );
         if (anyNameplateVideo?.poster || anyNameplateVideo?.currentSrc || anyNameplateVideo?.src) {
             return {
@@ -1088,7 +1088,7 @@ function getActiveNameplate(user: any): { src?: string; video?: string; poster?:
 function getActiveNameplateBackground(user: any): string | null {
     try {
         const realPanels = document.querySelectorAll(
-            'section[class*="panels_"]:not(.vc-panels-preview), .panels__5e434:not(.vc-panels-preview), [class*="sidebar_"] [class*="panels_"]'
+            `${S.panelsContainer}:not(.vc-panels-preview)`
         );
 
         const readBackground = (container: HTMLElement | null): string | null => {
@@ -1110,21 +1110,14 @@ function getActiveNameplateBackground(user: any): string | null {
         };
 
         for (const p of Array.from(realPanels)) {
-            const video = p.querySelector<HTMLVideoElement>(
-                '.container_df39b2 video, [class*="container_df39b2"] video, [class*="nameplate"] video'
-            );
-            const container = video
-                ? (video.closest('.container_df39b2, [class*="container_df39b2"], .container__37e49') as HTMLElement | null)
-                : p.querySelector<HTMLElement>('.container_df39b2, [class*="container_df39b2"], [class*="nameplate"]');
+            const container = p.querySelector<HTMLElement>(S.nameplateWrapper);
 
             const bg = readBackground(container);
             if (bg) return bg;
         }
 
         // Document-wide fallback, mirroring getActiveNameplate's fallback search.
-        const anyContainer = document.querySelector<HTMLElement>(
-            '.container_df39b2, [class*="container_df39b2"]'
-        );
+        const anyContainer = document.querySelector<HTMLElement>(S.nameplateContainer);
         const bg = readBackground(anyContainer);
         if (bg) return bg;
     } catch { }

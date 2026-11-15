@@ -29,6 +29,9 @@ export const S = {
     pingIcon: "[class*=\"clickablePing_\"]",
     disconnect: "[class*=\"voiceButtonsContainer_\"]",
     accountWrapper: "[class*=\"accountPopoutButtonWrapper_\"]",
+    panelsContainer: ".panels_pog62O",
+    nameplateContainer: ".container_g6VwXp",
+    nameplateWrapper: ".container_AFi54G",
 };
 
 export const TOGGLE_LABELS: Record<string, string[]> = {
