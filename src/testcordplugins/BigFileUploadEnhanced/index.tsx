@@ -611,12 +611,12 @@ async function runUploadFlow(channelId: string) {
 }
 
 const ctxMenuPatch: NavContextMenuPatchCallback = (children, props) => {
-    if (children.find(c => c?.props?.id === "vc-big-file-upload")) return;
+    if (children.find(c => c?.props?.id === "vc-big-file-upload-enhanced")) return;
     if (props.channel.guild_id && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, props.channel)) return;
 
     children.splice(1, 0,
         <Menu.MenuItem
-            id="vc-big-file-upload"
+            id="vc-big-file-upload-enhanced"
             label={
                 <div>
                     <OpenExternalIcon height={24} width={24} />
