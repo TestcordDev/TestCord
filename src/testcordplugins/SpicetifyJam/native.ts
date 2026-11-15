@@ -380,6 +380,7 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         if (key === panel.membersKey) return;
         panel.membersKey = key;
         panel.members.textContent = info.members.length ? "" : "No one invited yet";
+        var seen = {};
         info.members.forEach(function (x) {
             var node = el("div", "display:flex;align-items:center;gap:12px;padding:8px;border-radius:6px;" + CARD);
             var playBox = toggle("Controls", function (on) { perm(x.id, "play", on); });
@@ -387,6 +388,13 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
             playBox.box.checked = x.play;
             addBox.box.checked = x.add;
             node.append(el("div", "flex:1;min-width:0;font-weight:600;" + CLIP, x.name + (x.joined ? "" : " (invited)")), playBox, addBox);
+            if (!seen[x.chat]) {
+                seen[x.chat] = 1;
+                var cancel = el("button", "border:0;background:transparent;color:#e91429;cursor:pointer;font-size:13px", "Cancel invite");
+                cancel.title = "Cancels the invite for this whole chat";
+                cancel.onclick = function () { send({ type: "action", action: "cancel", id: x.chat }); };
+                node.append(cancel);
+            }
             panel.members.append(node);
         });
     }
@@ -443,7 +451,7 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         var role = m.role === "host" || m.role === "guest" ? m.role : "idle";
         var host = typeof m.host === "string" ? m.host.slice(0, 40) : "";
         var members = Array.isArray(m.members) ? m.members.slice(0, 20).map(function (x) {
-            return { id: String(x.id), name: String(x.name).slice(0, 40), joined: x.joined === true, play: x.play === true, add: x.add === true };
+            return { id: String(x.id), chat: String(x.chat), name: String(x.name).slice(0, 40), joined: x.joined === true, play: x.play === true, add: x.add === true };
         }) : [];
 
         if (role !== info.role) {
@@ -668,6 +676,7 @@ export function connected(_: IpcMainInvokeEvent) {
 }
 
 const run = promisify(execFile);
+const applySpicetify = (bin: string, options: object) => run(bin, ["backup", "apply"], options).catch(() => run(bin, ["apply"], options));
 
 function extensionsDir() {
     if (process.platform === "win32") return join(process.env.APPDATA ?? "", "spicetify", "Extensions");
@@ -731,7 +740,7 @@ export async function installExtension(_: IpcMainInvokeEvent, port: number, toke
     try {
         if (hadLegacy) await run(bin, ["config", "extensions", `${LEGACY_FILE}-`], options).catch(() => { });
         await run(bin, ["config", "extensions", EXTENSION_FILE], options);
-        await run(bin, ["apply"], options);
+        await applySpicetify(bin, options);
         return { ok: true, changed: true, message: installed === null && !hadLegacy ? "Extension installed. Spotify is restarting with it." : "Extension updated. Spotify is restarting with it." };
     } catch (e) {
         return { ok: false, changed: true, message: `Copied the extension, but running spicetify failed (${e instanceof Error ? e.message.split("\n")[0] : e}). Run "spicetify config extensions ${EXTENSION_FILE}" and "spicetify apply" yourself.` };
@@ -759,7 +768,7 @@ export async function uninstallExtension(_: IpcMainInvokeEvent): Promise<{ ok: b
     const options = { windowsHide: true, timeout: 120000 };
     try {
         for (const name of removed) await run(bin, ["config", "extensions", `${name}-`], options).catch(() => { });
-        await run(bin, ["apply"], options);
+        await applySpicetify(bin, options);
         return { ok: true, message: "Extension removed. Spotify is restarting without it." };
     } catch (e) {
         return { ok: false, message: `Removed the file, but running spicetify failed (${e instanceof Error ? e.message.split("\n")[0] : e}). Run "spicetify apply" yourself.` };

@@ -15,9 +15,10 @@ import { ChannelStore, Constants, FluxDispatcher, Menu, MessageStore, React, Res
 const Native = VencordNative.pluginHelpers.SpicetifyJam as PluginNative<typeof import("./native")>;
 
 type Msg = { id: string; channel_id: string; content: string; timestamp?: unknown; editedTimestamp?: unknown; author: { id: string; username: string; }; };
-interface Payload { v: 1; tr: string | null; n: string; a: string; c: string; pb: 0 | 1; ad: 0 | 1; p: 0 | 1; pos: number; at: number; q: string[]; end?: 1; }
+interface Payload { v: 1; tr: string | null; n: string; a: string; c: string; pb: 0 | 1; ad: 0 | 1; pu: string[]; au: string[]; p: 0 | 1; pos: number; at: number; q: string[]; end?: 1; }
 interface LocalState { tr: string | null; title: string; artist: string; cover: string; playing: boolean; pos: number; at: number; q: string[]; }
-interface Guest { messageId: string; joined: boolean; play: boolean; add: boolean; }
+interface Member { joined: boolean; play: boolean; add: boolean; }
+interface Guest { messageId: string; users: Map<string, Member>; }
 interface Hosting { guests: Map<string, Guest>; play: boolean; add: boolean; lastSent: Payload | null; lastSig: string; lastPublish: number; timer: number; }
 interface Following { channelId: string; messageId: string; host: string; play: boolean; add: boolean; }
 
@@ -26,7 +27,7 @@ const ID = /^[A-Za-z0-9]{22}$/;
 const STALE_MS = 30000;
 const CMDS = ["toggle", "next", "prev"];
 const style = document.createElement("style");
-style.textContent = '[id^="message-content-"]:has(a[href^="https://jam.invalid/#"]), li[id^="chat-messages-"]:has(a[href^="https://jam.invalid/c#"]) { display: none; }';
+style.textContent = ".vc-jam-hide { display: none !important; }";
 const listeners = new Set<() => void>();
 let hosting: Hosting | null = null;
 let following: Following | null = null;
@@ -123,18 +124,17 @@ const isMove = (x: unknown): x is [number, number] => Array.isArray(x) && x.leng
 const isPrivate = (channelId: string) => !!ChannelStore.getChannel(channelId)?.isPrivate();
 const isEnded = (message: Msg, payload: Payload) => !!payload.end || Date.now() - Number(message.editedTimestamp ?? message.timestamp) > STALE_MS;
 const sig = (p: Payload) => `${p.tr}|${p.p}|${p.q.join(",")}`;
-const emptyPayload = (): Payload => ({ v: 1, tr: null, n: "", a: "", c: "", pb: 0, ad: 0, p: 0, pos: 0, at: Date.now(), q: [] });
-const toPayload = (s: LocalState): Payload => ({ v: 1, tr: s.tr, n: s.title, a: s.artist, c: s.cover, pb: 0, ad: 0, p: s.playing ? 1 : 0, pos: Math.round(s.pos), at: s.at, q: s.q });
+const emptyPayload = (): Payload => ({ v: 1, tr: null, n: "", a: "", c: "", pb: 0, ad: 0, pu: [], au: [], p: 0, pos: 0, at: Date.now(), q: [] });
+const toPayload = (s: LocalState): Payload => ({ v: 1, tr: s.tr, n: s.title, a: s.artist, c: s.cover, pb: 0, ad: 0, pu: [], au: [], p: s.playing ? 1 : 0, pos: Math.round(s.pos), at: s.at, q: s.q });
 
 function randomToken() {
     return Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, "0")).join("");
 }
 
-function nameOf(channelId: string) {
-    const channel = ChannelStore.getChannel(channelId);
-    const user = channel?.recipients?.length === 1 ? UserStore.getUser(channel.recipients[0]) : null;
-    return cleanText(user ? user.globalName || user.username : channel?.name || "Group chat", 40);
-}
+const userName = (id: string) => cleanText(UserStore.getUser(id)?.globalName || UserStore.getUser(id)?.username || "Unknown", 40);
+const usersOf = (channelId: string) => new Map<string, Member>((ChannelStore.getChannel(channelId)?.recipients ?? []).map((id: string): [string, Member] => [id, { joined: false, play: false, add: false }]));
+const ids = (x: unknown) => Array.isArray(x) ? x.filter((i): i is string => typeof i === "string" && /^\d{1,25}$/.test(i)).slice(0, 20) : [];
+const allowed = (p: Payload, key: "pb" | "ad") => p[key] === 1 || (key === "pb" ? p.pu : p.au).includes(UserStore.getCurrentUser().id);
 
 function sendStatus() {
     const h = hosting;
@@ -145,7 +145,7 @@ function sendStatus() {
         play: following?.play ?? false,
         add: following?.add ?? false,
         all: h ? { play: h.play, add: h.add } : null,
-        members: h ? [...h.guests].map(([id, g]) => ({ id, name: nameOf(id), joined: g.joined, play: g.play, add: g.add })) : []
+        members: h ? [...h.guests].flatMap(([chat, g]) => [...g.users].map(([id, u]) => ({ id, chat, name: userName(id), ...u }))) : []
     }));
 }
 
@@ -169,7 +169,7 @@ function sanitizePayload(raw: unknown): Payload | null {
     if (r.tr !== null && !isId(r.tr)) return null;
     if (!Array.isArray(r.q) || r.q.length > 20 || !r.q.every(isId)) return null;
     if (typeof r.pos !== "number" || !Number.isFinite(r.pos) || typeof r.at !== "number" || !Number.isFinite(r.at)) return null;
-    return { v: 1, tr: r.tr as string | null, n: cleanText(r.n, 80), a: cleanText(r.a, 80), c: isCover(r.c) ? r.c : "", pb: r.pb === 1 ? 1 : 0, ad: r.ad === 1 ? 1 : 0, p: r.p === 1 ? 1 : 0, pos: clamp(r.pos, 0, 1e8), at: r.at, q: r.q as string[], ...(r.end === 1 ? { end: 1 as const } : {}) };
+    return { v: 1, tr: r.tr as string | null, n: cleanText(r.n, 80), a: cleanText(r.a, 80), c: isCover(r.c) ? r.c : "", pb: r.pb === 1 ? 1 : 0, ad: r.ad === 1 ? 1 : 0, pu: ids(r.pu), au: ids(r.au), p: r.p === 1 ? 1 : 0, pos: clamp(r.pos, 0, 1e8), at: r.at, q: r.q as string[], ...(r.end === 1 ? { end: 1 as const } : {}) };
 }
 
 function parse(content: string | undefined): Payload | null {
@@ -194,17 +194,17 @@ function sanitizeState(raw: unknown): LocalState | null {
 
 const encode = (data: object) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(data))));
 const decode = (text: string) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(text), c => c.charCodeAt(0))));
-const can = (h: Hosting, g: Guest, key: "play" | "add") => h[key] || g[key];
+const can = (h: Hosting, u: Member, key: "play" | "add") => h[key] || u[key];
+const withKey = (g: Guest, key: "play" | "add") => [...g.users].filter(([, u]) => u[key]).map(([id]) => id).slice(0, 10);
 
-function contentFor(h: Hosting, g: Guest, payload: Payload) {
-    return `[Spotify Jam](<https://jam.invalid/#${encode({ ...payload, pb: can(h, g, "play") ? 1 : 0, ad: can(h, g, "add") ? 1 : 0 })}>)`;
-}
+const link = (path: string, data: object) => `[Enable the Spicetify Jam plugin to interact with this (Testcord)](<https://jam.invalid/${path}#${encode(data)}>)`;
+const contentFor = (h: Hosting, g: Guest, payload: Payload) => link("", { ...payload, pb: h.play ? 1 : 0, ad: h.add ? 1 : 0, pu: withKey(g, "play"), au: withKey(g, "add") });
 
 async function command(channelId: string, c: string, v?: unknown) {
     try {
         const res = await RestAPI.post({
             url: Constants.Endpoints.MESSAGES(channelId),
-            body: { content: `[Spotify Jam](<https://jam.invalid/c#${encode({ c, v })}>)`, flags: 4096, allowed_mentions: { parse: [] } }
+            body: { content: link("c", { c, v }), flags: 4096, allowed_mentions: { parse: [] } }
         });
         setTimeout(() => RestAPI.del({ url: Constants.Endpoints.MESSAGE(channelId, res.body.id) }).catch(() => { }), 2000);
         return true;
@@ -264,7 +264,7 @@ async function joinJam(message: Msg) {
         return showToast("Spicetify isn't connected. Install the extension from the SpicetifyJam plugin settings.", Toasts.Type.FAILURE);
     }
     if (hosting) endJam();
-    following = { channelId: message.channel_id, messageId: message.id, host: cleanText(message.author.username, 40), play: payload.pb === 1, add: payload.ad === 1 };
+    following = { channelId: message.channel_id, messageId: message.id, host: cleanText(message.author.username, 40), play: allowed(payload, "pb"), add: allowed(payload, "ad") };
     command(message.channel_id, "join");
     applyRemote(payload);
     notify();
@@ -299,7 +299,7 @@ async function inviteChannel(channelId: string) {
 
     try {
         const payload = local ? toPayload(local) : emptyPayload();
-        const guest: Guest = { messageId: "", joined: false, play: false, add: false };
+        const guest: Guest = { messageId: "", users: usersOf(channelId) };
         const res = await RestAPI.post({
             url: Constants.Endpoints.MESSAGES(channelId),
             body: { content: contentFor(h, guest, payload), allowed_mentions: { parse: [] } }
@@ -310,7 +310,7 @@ async function inviteChannel(channelId: string) {
         h.lastSig = sig(payload);
         h.lastPublish = Date.now();
         notify();
-        showToast("Jam started", Toasts.Type.SUCCESS);
+        showToast(h.guests.size > 1 ? "Invite sent" : "Jam started", Toasts.Type.SUCCESS);
     } catch {
         if (!h.guests.size) hosting = null;
         showToast("Couldn't send the invite", Toasts.Type.FAILURE);
@@ -330,8 +330,8 @@ function onMessageUpdate({ message }: { message: { id: string; channel_id: strin
         return;
     }
     applyRemote(payload);
-    const play = payload.pb === 1;
-    const add = payload.ad === 1;
+    const play = allowed(payload, "pb");
+    const add = allowed(payload, "ad");
     if (play !== f.play || add !== f.add) {
         f.play = play;
         f.add = add;
@@ -339,12 +339,31 @@ function onMessageUpdate({ message }: { message: { id: string; channel_id: strin
     }
 }
 
+async function cancelInvite(channelId: unknown) {
+    const h = hosting;
+    const g = typeof channelId === "string" ? h?.guests.get(channelId) : undefined;
+    if (!h || !g || typeof channelId !== "string") return;
+
+    h.guests.delete(channelId);
+    if (!h.guests.size) {
+        hosting = null;
+        clearTimeout(h.timer);
+    }
+    notify();
+    showToast("Invite cancelled", Toasts.Type.MESSAGE);
+
+    const url = Constants.Endpoints.MESSAGE(channelId, g.messageId);
+    const payload: Payload = { ...(local ? toPayload(local) : emptyPayload()), p: 0, end: 1 };
+    await RestAPI.patch({ url, body: { content: contentFor(h, g, payload), allowed_mentions: { parse: [] } } }).catch(() => { });
+    setTimeout(() => RestAPI.del({ url }).catch(() => { }), 2000);
+}
+
 async function setPerm(id: unknown, key: unknown, on: boolean) {
     const h = hosting;
     if (!h || (key !== "play" && key !== "add")) return;
-    const target = id === "*" ? h : h.guests.get(id as string);
-    if (!target) return;
-    target[key] = on;
+    const targets: { play: boolean; add: boolean; }[] = id === "*" ? [h] : [...h.guests.values()].flatMap(g => g.users.get(id as string) ?? []);
+    if (!targets.length) return;
+    targets.forEach(t => t[key] = on);
     notify();
     showToast("Updating permissions…", Toasts.Type.MESSAGE);
     const ok = await publishTo(h, false);
@@ -355,6 +374,7 @@ function onAction(m: { action: string; id?: unknown; key?: unknown; on?: unknown
     if (m.action === "leave" && following) leaveJam();
     else if (m.action === "end" && hosting) endJam();
     else if (m.action === "uninstall") uninstall();
+    else if (m.action === "cancel") cancelInvite(m.id);
     else if (m.action === "perm") setPerm(m.id, m.key, m.on === true);
     else if (m.action === "cmd" && following && CMDS.includes(m.v as string)) command(following.channelId, "cmd", m.v as string);
     else if (m.action === "add" && following && isId(m.v)) addSong(following.channelId, m.v);
@@ -365,19 +385,20 @@ function onMessageCreate({ message, optimistic }: { message: { channel_id: strin
     const h = hosting;
     const g = h?.guests.get(message.channel_id);
     const match = /jam\.invalid\/c#(eyJ[A-Za-z0-9+/=]{1,400})/.exec(message.content ?? "");
-    if (!h || !g || !match || optimistic || message.author.id === UserStore.getCurrentUser().id) return;
+    const u = g?.users.get(message.author.id);
+    if (!h || !u || !match || optimistic || message.author.id === UserStore.getCurrentUser().id) return;
 
     let cmd: { c?: unknown; v?: unknown; };
     try { cmd = decode(match[1]) ?? {}; } catch { return; }
 
     if (cmd.c === "join" || cmd.c === "leave") {
-        g.joined = cmd.c === "join";
+        u.joined = cmd.c === "join";
         notify();
-    } else if (cmd.c === "cmd" && CMDS.includes(cmd.v as string) && can(h, g, "play")) {
+    } else if (cmd.c === "cmd" && CMDS.includes(cmd.v as string) && can(h, u, "play")) {
         Native.send(JSON.stringify({ type: "command", cmd: cmd.v }));
-    } else if (cmd.c === "add" && isId(cmd.v) && can(h, g, "add")) {
+    } else if (cmd.c === "add" && isId(cmd.v) && can(h, u, "add")) {
         Native.send(JSON.stringify({ type: "command", cmd: "add", id: cmd.v }));
-    } else if (cmd.c === "move" && isMove(cmd.v) && can(h, g, "add")) {
+    } else if (cmd.c === "move" && isMove(cmd.v) && can(h, u, "add")) {
         Native.send(JSON.stringify({ type: "command", cmd: "move", from: cmd.v[0], to: cmd.v[1] }));
     }
 }
@@ -397,20 +418,20 @@ async function poll() {
     if (latest) onLocalState(latest);
 }
 
-const ICONS = {
+const ICONS: Record<string, string> = {
     Start: "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z",
     Join: "M11 7L9.6 8.4l2.6 2.6H2v2h10.2l-2.6 2.6L11 17l5-5-5-5zm9 12h-8v2h8c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2h-8v2h8v14z",
     Leave: "M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z",
     End: "M12 2C6.47 2 2 6.47 2 12s4.47 10 10 10 10-4.47 10-10S17.53 2 12 2zm5 13.59L15.59 17 12 13.41 8.41 17 7 15.59 10.59 12 7 8.41 8.41 7 12 10.59 15.59 7 17 8.41 13.41 12 17 15.59z"
 };
 
-const act = (label: keyof typeof ICONS, run: () => void, danger = false) => ({ label, run, danger });
+const act = (label: string, run: () => void, danger = false) => ({ label, run, danger });
 
 function jamAction(channelId: string, message?: Msg) {
     const mine = hosting?.guests.get(channelId)?.messageId;
     if (following && (!message || following.messageId === message.id)) return act("Leave", leaveJam, true);
     if (mine && (!message || mine === message.id)) return act("End", endJam, true);
-    if (!message) return act("Start", () => inviteChannel(channelId));
+    if (!message) return act(hosting ? "Invite to" : "Start", () => inviteChannel(channelId));
     const payload = parse(message.content);
     if (payload && message.author.id !== UserStore.getCurrentUser().id && !isEnded(message, payload)) return act("Join", () => joinJam(message));
     return null;
@@ -424,27 +445,40 @@ function findInvite(channelId: string): Msg | undefined {
     }
 }
 
-const clip = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
+const Stat = ({ on, children }: { on?: boolean; children: React.ReactNode; }) => (
+    <span style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
+        <i style={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0, background: on ? "var(--status-positive-background, #23a559)" : "var(--text-muted)" }} />
+        <span>{children}</span>
+    </span>
+);
 
 function JamAccessory({ message }: { message: Msg; }) {
     useJamState();
+    const ref = React.useRef<HTMLDivElement>(null);
+    React.useEffect(() => ref.current?.closest('[id^="chat-messages-"]')?.querySelector('[id^="message-content-"]')?.classList.add("vc-jam-hide"));
     const payload = parse(message.content);
     if (!payload || !isPrivate(message.channel_id)) return null;
     const ended = isEnded(message, payload);
     const action = ended ? null : jamAction(message.channel_id, message);
+    const playing = !ended && payload.p === 1;
+    const head = ended ? "This Jam has ended" : message.author.id === UserStore.getCurrentUser().id ? "You sent an invite to join a Jam" : "You've been invited to join a Jam";
 
     return (
-        <div style={{ display: "flex", alignItems: "center", gap: 12, padding: 16, marginTop: 4, maxWidth: 432, borderRadius: 8, border: "1px solid var(--border-subtle, var(--background-modifier-accent))", background: "var(--background-surface-high, var(--background-secondary))" }}>
-            {payload.c
-                ? <img src={`https://i.scdn.co/image/${payload.c}`} width={50} height={50} style={{ borderRadius: 12, objectFit: "cover", flexShrink: 0 }} />
-                : <div style={{ width: 50, height: 50, borderRadius: 12, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "var(--background-modifier-hover)" }}><JamIcon path={ICONS.Start} /></div>}
-            <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ ...clip, fontWeight: 600, color: "var(--text-strong, var(--header-primary))" }}>{payload.n || "Jam"}</div>
-                {payload.a && <div style={{ ...clip, fontSize: 14, color: "var(--text-muted)" }}>{payload.a}</div>}
+        <div ref={ref} data-jam-card="" style={{ marginTop: 4, padding: 16, maxWidth: 432, borderRadius: 8, border: "1px solid var(--border-subtle, var(--background-modifier-accent))", background: "var(--background-surface-high, var(--background-secondary))" }}>
+            <div style={{ marginBottom: 12, fontSize: 12, fontWeight: 700, lineHeight: "16px", textTransform: "uppercase", letterSpacing: ".02em", color: "var(--text-muted)" }}>{head}</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+                {payload.c
+                    ? <img src={`https://i.scdn.co/image/${payload.c}`} width={50} height={50} style={{ borderRadius: 15, objectFit: "cover", flexShrink: 0 }} />
+                    : <div style={{ width: 50, height: 50, borderRadius: 15, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "#1ed760" }}><JamIcon path={ICONS.Start} color="#000" /></div>}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 16, fontWeight: 600, color: "var(--text-strong, var(--header-primary))" }}>{payload.n || "Jam"}</div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 12, color: "var(--text-muted)" }}>
+                        {payload.a && <span>{payload.a}</span>}
+                        <Stat on={playing}>{ended ? "Ended" : playing ? "Playing" : "Paused"}</Stat>
+                    </div>
+                </div>
+                {action && <button onClick={action.run} style={{ border: 0, borderRadius: 8, padding: "6px 16px", fontSize: 14, fontWeight: 500, cursor: "pointer", color: "#fff", background: action.danger ? "var(--status-danger-background, #da373c)" : "var(--status-positive-background, #248046)" }}>{action.label}</button>}
             </div>
-            {ended
-                ? <div style={{ fontWeight: 600, color: "var(--text-muted)" }}>Jam ended</div>
-                : action && <Button size="small" variant={action.danger ? "dangerPrimary" : "primary"} onClick={action.run}>{action.label}</Button>}
         </div>
     );
 }
@@ -464,7 +498,7 @@ const attachMenu: NavContextMenuPatchCallback = (children, props: { channel?: { 
     const action = jamAction(channelId, findInvite(channelId));
     if (!action) return;
 
-    const label = <span style={{ display: "flex", alignItems: "center", gap: 8 }}><JamIcon path={ICONS[action.label]} width={18} height={18} />{action.label} Jam</span>;
+    const label = <span style={{ display: "flex", alignItems: "center", gap: 8 }}><JamIcon path={ICONS[action.label] ?? ICONS.Start} width={18} height={18} />{action.label} Jam</span>;
     children.push(<Menu.MenuItem id="vc-jam" label={label as unknown as string} color={action.danger ? "danger" : undefined} action={action.run} />);
 };
 
