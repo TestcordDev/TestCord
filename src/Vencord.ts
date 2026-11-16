@@ -19,7 +19,7 @@
 // DO NOT REMOVE UNLESS YOU WISH TO FACE THE WRATH OF THE CIRCULAR DEPENDENCY DEMON!!!!!!!
 import "~plugins";
 
-import fixServerHubStyles from "./fixServerHub.css?managed";
+import avivFixesStyles from "./avivFixes.css?managed";
 import fixWeirdAppRegionBugStyles from "./fixWeirdAppRegionBug.css?managed";
 import nativeTitleBarStyles from "./nativeTitleBar.css?managed";
 
@@ -362,7 +362,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     enableStyle(fixWeirdAppRegionBugStyles);
-    enableStyle(fixServerHubStyles);
+    enableStyle(avivFixesStyles);
     // Mark the titlebar so CSS can make it draggable without expensive :has().
     // Discord's Visual Refresh uses hashed classes like bar_c38106. Match a class
     // token starting with "bar_" (not substring "bar_", which also matches "sidebar_")
