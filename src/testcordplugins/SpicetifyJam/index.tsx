@@ -28,7 +28,7 @@ const STALE_MS = 30000;
 const CMDS = ["toggle", "next", "prev"];
 const REACTIONS = { join: "🎧", leave: "🚪", toggle: "🎶", next: "⏩", prev: "⏪" };
 const style = document.createElement("style");
-style.textContent = ".vc-jam-hide, [id^=\"chat-messages-\"]:has([data-jam-card]) [id^=\"message-reactions-\"] { display: none !important; }";
+style.textContent = ".vc-jam-hide { display: none !important; } [id^=\"chat-messages-\"]:has([data-jam-card]) [id^=\"message-reactions-\"] { display: none !important; }";
 const listeners = new Set<() => void>();
 let hosting: Hosting | null = null;
 let following: Following | null = null;
