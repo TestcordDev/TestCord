@@ -19,19 +19,13 @@ import type { ReactNode } from "react";
 import { settings } from ".";
 
 let cachedThemes: UserThemeHeader[] = [];
-let isFetchingThemes = false;
 
 function getThemesListSync(): UserThemeHeader[] {
-    if (typeof VencordNative !== "undefined" && VencordNative.themes?.getThemesList && !isFetchingThemes) {
-        isFetchingThemes = true;
-        VencordNative.themes.getThemesList().then(t => {
-            if (Array.isArray(t)) cachedThemes = t;
-            isFetchingThemes = false;
-        }).catch(() => {
-            isFetchingThemes = false;
-        });
-    }
     return cachedThemes;
+}
+
+function sameThemes(a: UserThemeHeader[], b: UserThemeHeader[]) {
+    return a.length === b.length && a.every((t, i) => t.fileName === b[i].fileName && t.name === b[i].name);
 }
 
 if (typeof VencordNative !== "undefined" && VencordNative.themes?.getThemesList) {
@@ -54,7 +48,7 @@ function getSortedPlugins(): Plugin[] {
     return sortedPluginsCache;
 }
 
-function buildPluginMenu(showPluginMenu = true) {
+function buildPluginMenu(showPluginMenu: boolean, query: string, setQuery: (q: string) => void) {
     if (!showPluginMenu) return null;
 
     return (
@@ -63,16 +57,31 @@ function buildPluginMenu(showPluginMenu = true) {
             label="Plugins"
             action={() => openSettingsTabModal(PluginsTab)}
         >
-            {buildPluginMenuEntries()}
+            {Menu.MenuSearchControl && Menu.MenuControlItem && (
+                <Menu.MenuControlItem
+                    id="plugins-search"
+                    control={(props, ref) => (
+                        <Menu.MenuSearchControl
+                            {...props}
+                            ref={ref}
+                            query={query}
+                            onChange={setQuery}
+                            placeholder="Search plugins"
+                        />
+                    )}
+                />
+            )}
+            {buildPluginMenuEntries(false, query)}
         </Menu.MenuItem>
     );
 }
 
-export function buildPluginMenuEntries(includeEmpty = false) {
+export function buildPluginMenuEntries(includeEmpty = false, query = "") {
     const pluginSettings = Settings.plugins;
+    const q = query.trim().toLowerCase();
 
     const candidates = getSortedPlugins()
-        .filter(p => isPluginEnabled(p.name) && !p.name.endsWith("API"));
+        .filter(p => isPluginEnabled(p.name) && !p.name.endsWith("API") && (!q || p.name.toLowerCase().includes(q)));
 
     return (
         <>
@@ -340,14 +349,14 @@ export function ToolboxMenu({ onClose }: { onClose: () => void; }) {
     useSettings();
     const { showPluginMenu } = settings.use(["showPluginMenu"]);
     const [themes, setThemes] = useState<UserThemeHeader[]>(() => getThemesListSync());
+    const [query, setQuery] = useState("");
 
     useEffect(() => {
         if (typeof VencordNative !== "undefined" && VencordNative.themes?.getThemesList) {
             VencordNative.themes.getThemesList().then(t => {
-                if (Array.isArray(t)) {
-                    cachedThemes = t;
-                    setThemes(t);
-                }
+                if (!Array.isArray(t)) return;
+                cachedThemes = t;
+                setThemes(prev => sameThemes(prev, t) ? prev : t);
             }).catch(() => {});
         }
     }, []);
@@ -366,7 +375,7 @@ export function ToolboxMenu({ onClose }: { onClose: () => void; }) {
             {buildLiveFixToggle()}
 
             {buildThemeMenu(themes)}
-            {buildPluginMenu(showPluginMenu)}
+            {buildPluginMenu(showPluginMenu, query, setQuery)}
 
             {buildCustomPluginEntries()}
         </Menu.Menu>
