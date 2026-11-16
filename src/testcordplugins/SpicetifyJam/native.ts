@@ -273,7 +273,7 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
     async function move(from, to) {
         var list = currentQueue().slice();
         var queued = list.filter(function (t) { return t.provider === "queue"; }).length;
-        if (from === to || from >= queued || to >= queued) return;
+        if (from === to || !list[from] || !list[to]) return;
         list.splice(to, 0, list.splice(from, 1)[0]);
         view = list;
         expected = list.map(uriOf).join(",");
@@ -284,7 +284,7 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         applying = true;
         try {
             await clearQueued();
-            await Spicetify.addToQueue(list.slice(0, queued).map(function (t) { return { uri: uriOf(t) }; }));
+            await Spicetify.addToQueue(list.slice(0, Math.max(from, to, queued - 1) + 1).map(function (t) { return { uri: uriOf(t) }; }));
             lastQueue = list.map(function (t) { return idOf(uriOf(t)); }).join(",");
         } catch (error) {
             console.error("[SpicetifyJam]", error);
@@ -333,7 +333,7 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         return p;
     }
 
-    function grab(e, node, from, rows, queued) {
+    function grab(e, node, from, rows) {
         if (e.button !== 0) return;
         var scroller = panel.list;
         var startY = e.clientY;
@@ -347,7 +347,7 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
 
         function update() {
             var delta = dy + scroller.scrollTop - startScroll;
-            to = Math.max(0, Math.min(queued - 1, from + Math.round(delta / step)));
+            to = Math.max(0, Math.min(rows.length - 1, from + Math.round(delta / step)));
             node.style.transform = "translateY(" + delta + "px)";
             rows.forEach(function (r, k) {
                 if (r !== node) r.style.transform = k > from && k <= to ? "translateY(" + -step + "px)" : k < from && k >= to ? "translateY(" + step + "px)" : "";
@@ -375,18 +375,16 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         if (dragging) return;
         var items = currentQueue();
         var drag = info.role !== "guest" || info.add;
-        var queued = items.filter(function (t) { return t.provider === "queue"; }).length;
-        var key = drag + "," + queued + "," + items.map(uriOf).join(",");
+        var key = drag + items.map(uriOf).join(",");
         if (key === shown) return;
         shown = key;
         panel.list.textContent = items.length ? "" : "Queue is empty";
         var rows = [];
         items.forEach(function (t, i) {
-            var movable = drag && i < queued;
-            var node = row(t.contextTrack, CARD + ";user-select:none;transition:transform .15s" + (movable ? ";cursor:grab;touch-action:none" : ""));
+            var node = row(t.contextTrack, CARD + ";user-select:none;transition:transform .15s" + (drag ? ";cursor:grab;touch-action:none" : ""));
             rows.push(node);
             node.ondragstart = function (e) { e.preventDefault(); };
-            if (movable) node.onpointerdown = function (e) { grab(e, node, i, rows, queued); };
+            if (drag) node.onpointerdown = function (e) { grab(e, node, i, rows); };
             panel.list.append(node);
         });
     }
