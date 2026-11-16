@@ -71,6 +71,7 @@ declare global {
 
     interface Window extends Record<PropertyKey, any> {
         GLOBAL_ENV?: any;
+        launchQueue?: LaunchQueue;
     }
 
     interface MediaTrackConstraintSet {
@@ -94,6 +95,14 @@ declare global {
         monitorTypeSurfaces?: "include" | "exclude";
         controller?: CaptureController;
         preferCurrentTab?: boolean;
+    }
+
+    interface LaunchParams {
+        readonly targetURL?: string;
+    }
+
+    interface LaunchQueue {
+        setConsumer(consumer: (params: LaunchParams) => void): void;
     }
 }
 
