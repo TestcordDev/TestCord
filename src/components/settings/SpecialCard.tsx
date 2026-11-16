@@ -41,8 +41,7 @@ interface StyledCardProps {
 
 export function SpecialCard({ title, subtitle, description, cardImage, backgroundImage, backgroundColor, buttonTitle, buttonOnClick: onClick, children }: PropsWithChildren<StyledCardProps>) {
     const cardStyle: React.CSSProperties = {
-        backgroundColor: backgroundColor || "#9c85ef",
-        backgroundImage: `url(${backgroundImage || ""})`,
+        backgroundImage: `url(${backgroundImage || ""}), radial-gradient(circle at right, color-mix(in srgb, ${backgroundColor || "#9c85ef"} 24%, transparent) 0, transparent 36%), linear-gradient(135deg, var(--background-base-low), var(--background-base-lower))`,
     };
 
     return (

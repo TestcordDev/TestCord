@@ -88,6 +88,7 @@
     margin-bottom: 1em;
     background-size: cover;
     background-position: center;
+    border: 1px solid color-mix(in srgb, var(--orange-500) 35%, var(--border-subtle));
 }
 
 .vc-special-card-flex {
