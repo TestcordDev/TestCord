@@ -65,7 +65,7 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
     var expected = "";
     var until = 0;
     var dragging = false;
-    var info ={ role: "idle", host: "", members: [], play: false, add: false, all: { play: false, add: false } };
+    var info = { role: "idle", host: "", groups: [], members: [], play: false, add: false, all: { play: false, add: false } };
 
     function idOf(uri) {
         return typeof uri === "string" && uri.indexOf("spotify:track:") === 0 && ID.test(uri.slice(14)) ? uri.slice(14) : null;
@@ -272,7 +272,8 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
 
     async function move(from, to) {
         var list = currentQueue().slice();
-        if (from === to || !list[from] || !list[to]) return;
+        var queued = list.filter(function (t) { return t.provider === "queue"; }).length;
+        if (from === to || from >= queued || to >= queued) return;
         list.splice(to, 0, list.splice(from, 1)[0]);
         view = list;
         expected = list.map(uriOf).join(",");
@@ -283,7 +284,7 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         applying = true;
         try {
             await clearQueued();
-            await Spicetify.addToQueue(list.map(function (t) { return { uri: uriOf(t) }; }));
+            await Spicetify.addToQueue(list.slice(0, queued).map(function (t) { return { uri: uriOf(t) }; }));
             lastQueue = list.map(function (t) { return idOf(uriOf(t)); }).join(",");
         } catch (error) {
             console.error("[SpicetifyJam]", error);
@@ -332,23 +333,36 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         return p;
     }
 
-    function grab(e, node, from, rows) {
+    function grab(e, node, from, rows, queued) {
         if (e.button !== 0) return;
+        var scroller = panel.list;
         var startY = e.clientY;
+        var startScroll = scroller.scrollTop;
         var step = node.offsetHeight + 4;
         var to = from;
+        var dy = 0;
         dragging = true;
         node.setPointerCapture(e.pointerId);
         node.style.cssText += ";transition:none;z-index:1;position:relative;cursor:grabbing;opacity:.85";
-        node.onpointermove = function (ev) {
-            var dy = ev.clientY - startY;
-            to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / step)));
-            node.style.transform = "translateY(" + dy + "px)";
+
+        function update() {
+            var delta = dy + scroller.scrollTop - startScroll;
+            to = Math.max(0, Math.min(queued - 1, from + Math.round(delta / step)));
+            node.style.transform = "translateY(" + delta + "px)";
             rows.forEach(function (r, k) {
                 if (r !== node) r.style.transform = k > from && k <= to ? "translateY(" + -step + "px)" : k < from && k >= to ? "translateY(" + step + "px)" : "";
             });
+        }
+
+        scroller.addEventListener("scroll", update);
+        node.onpointermove = function (ev) {
+            dy = ev.clientY - startY;
+            var box = scroller.getBoundingClientRect();
+            scroller.scrollTop += ev.clientY < box.top + 24 ? -12 : ev.clientY > box.bottom - 24 ? 12 : 0;
+            update();
         };
         node.onpointerup = node.onpointercancel = function () {
+            scroller.removeEventListener("scroll", update);
             node.onpointermove = node.onpointerup = node.onpointercancel = null;
             dragging = false;
             move(from, to);
@@ -361,41 +375,44 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         if (dragging) return;
         var items = currentQueue();
         var drag = info.role !== "guest" || info.add;
-        var key = drag + items.map(uriOf).join(",");
+        var queued = items.filter(function (t) { return t.provider === "queue"; }).length;
+        var key = drag + "," + queued + "," + items.map(uriOf).join(",");
         if (key === shown) return;
         shown = key;
         panel.list.textContent = items.length ? "" : "Queue is empty";
         var rows = [];
         items.forEach(function (t, i) {
-            var node = row(t.contextTrack, CARD + ";user-select:none;transition:transform .15s" + (drag ? ";cursor:grab;touch-action:none" : ""));
+            var movable = drag && i < queued;
+            var node = row(t.contextTrack, CARD + ";user-select:none;transition:transform .15s" + (movable ? ";cursor:grab;touch-action:none" : ""));
             rows.push(node);
             node.ondragstart = function (e) { e.preventDefault(); };
-            if (drag) node.onpointerdown = function (e) { grab(e, node, i, rows); };
+            if (movable) node.onpointerdown = function (e) { grab(e, node, i, rows, queued); };
             panel.list.append(node);
         });
     }
 
     function renderMembers() {
-        var key = JSON.stringify(info.members);
+        var key = JSON.stringify([info.groups, info.members]);
         if (key === panel.membersKey) return;
         panel.membersKey = key;
-        panel.members.textContent = info.members.length ? "" : "No one invited yet";
-        var seen = {};
-        info.members.forEach(function (x) {
-            var node = el("div", "display:flex;align-items:center;gap:12px;padding:8px;border-radius:6px;" + CARD);
-            var playBox = toggle("Controls", function (on) { perm(x.id, "play", on); });
-            var addBox = toggle("Add songs", function (on) { perm(x.id, "add", on); });
-            playBox.box.checked = x.play;
-            addBox.box.checked = x.add;
-            node.append(el("div", "flex:1;min-width:0;font-weight:600;" + CLIP, x.name + (x.joined ? "" : " (invited)")), playBox, addBox);
-            if (!seen[x.chat]) {
-                seen[x.chat] = 1;
-                var cancel = el("button", "border:0;background:transparent;color:#e91429;cursor:pointer;font-size:13px", "Cancel invite");
-                cancel.title = "Cancels the invite for this whole chat";
-                cancel.onclick = function () { send({ type: "action", action: "cancel", id: x.chat }); };
-                node.append(cancel);
-            }
-            panel.members.append(node);
+        panel.members.textContent = info.groups.length ? "" : "No one invited yet";
+        info.groups.forEach(function (g) {
+            var group = el("div", "display:flex;flex-direction:column;gap:4px");
+            var head = el("div", "display:flex;align-items:center;gap:12px;padding:4px 8px");
+            var cancel = el("button", "border:0;background:transparent;color:#e91429;cursor:pointer;font-size:13px", "Cancel invite");
+            cancel.onclick = function () { send({ type: "action", action: "cancel", id: g.id }); };
+            head.append(el("div", MUTED + ";flex:1;min-width:0;font-weight:700;" + CLIP, g.name), cancel);
+            group.append(head);
+            info.members.filter(function (x) { return x.chat === g.id; }).forEach(function (x) {
+                var node = el("div", "display:flex;align-items:center;gap:12px;padding:8px;border-radius:6px;" + CARD);
+                var playBox = toggle("Controls", function (on) { perm(x.id, "play", on); });
+                var addBox = toggle("Add songs", function (on) { perm(x.id, "add", on); });
+                playBox.box.checked = x.play;
+                addBox.box.checked = x.add;
+                node.append(el("div", "flex:1;min-width:0;font-weight:600;" + CLIP, x.name + (x.joined ? "" : " (invited)")), playBox, addBox);
+                group.append(node);
+            });
+            panel.members.append(group);
         });
     }
 
@@ -450,7 +467,10 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
     function setInfo(m) {
         var role = m.role === "host" || m.role === "guest" ? m.role : "idle";
         var host = typeof m.host === "string" ? m.host.slice(0, 40) : "";
-        var members = Array.isArray(m.members) ? m.members.slice(0, 20).map(function (x) {
+        var groups = Array.isArray(m.groups) ? m.groups.slice(0, 20).map(function (g) {
+            return { id: String(g.id), name: String(g.name).slice(0, 60) };
+        }) : [];
+        var members = Array.isArray(m.members) ? m.members.slice(0, 100).map(function (x) {
             return { id: String(x.id), chat: String(x.chat), name: String(x.name).slice(0, 40), joined: x.joined === true, play: x.play === true, add: x.add === true };
         }) : [];
 
@@ -459,7 +479,7 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
             else if (role === "host") Spicetify.showNotification("Jam: hosting");
             else Spicetify.showNotification("Jam: ended");
         }
-        info = { role: role, host: host, members: members, play: m.play === true, add: m.add === true, all: { play: !!(m.all && m.all.play), add: !!(m.all && m.all.add) } };
+        info = { role: role, host: host, groups: groups, members: members, play: m.play === true, add: m.add === true, all: { play: !!(m.all && m.all.play), add: !!(m.all && m.all.add) } };
         refresh();
     }
 

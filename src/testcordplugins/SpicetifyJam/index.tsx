@@ -26,8 +26,9 @@ const ACCESSORY_ID = "SpicetifyJam";
 const ID = /^[A-Za-z0-9]{22}$/;
 const STALE_MS = 30000;
 const CMDS = ["toggle", "next", "prev"];
+const REACTIONS = { join: "🎧", leave: "🚪", toggle: "🎶", next: "⏩", prev: "⏪" };
 const style = document.createElement("style");
-style.textContent = ".vc-jam-hide { display: none !important; }";
+style.textContent = ".vc-jam-hide, [id^=\"chat-messages-\"]:has([data-jam-card]) [id^=\"message-reactions-\"] { display: none !important; }";
 const listeners = new Set<() => void>();
 let hosting: Hosting | null = null;
 let following: Following | null = null;
@@ -133,6 +134,10 @@ function randomToken() {
 
 const userName = (id: string) => cleanText(UserStore.getUser(id)?.globalName || UserStore.getUser(id)?.username || "Unknown", 40);
 const usersOf = (channelId: string, h: Hosting) => new Map<string, Member>((ChannelStore.getChannel(channelId)?.recipients ?? []).map((id: string): [string, Member] => [id, { joined: false, play: h.play, add: h.add }]));
+const chatName = (id: string) => {
+    const channel = ChannelStore.getChannel(id);
+    return cleanText(channel?.name || (channel?.recipients ?? []).map(userName).join(", ") || "Chat", 60);
+};
 const ids = (x: unknown) => Array.isArray(x) ? x.filter((i): i is string => typeof i === "string" && /^\d{1,25}$/.test(i)).slice(0, 20) : [];
 const allowed = (p: Payload, key: "pb" | "ad") => (p[key] === 1) !== (key === "pb" ? p.pu : p.au).includes(UserStore.getCurrentUser().id);
 
@@ -145,6 +150,7 @@ function sendStatus() {
         play: following?.play ?? false,
         add: following?.add ?? false,
         all: h ? { play: h.play, add: h.add } : null,
+        groups: h ? [...h.guests.keys()].map(id => ({ id, name: chatName(id) })) : [],
         members: h ? [...h.guests].flatMap(([chat, g]) => [...g.users].map(([id, u]) => ({ id, chat, name: userName(id), ...u }))) : []
     }));
 }
@@ -212,6 +218,15 @@ async function command(channelId: string, c: string, v?: unknown) {
     }
 }
 
+async function react(channelId: string, messageId: string, name: keyof typeof REACTIONS) {
+    const url = `${Constants.Endpoints.MESSAGE(channelId, messageId)}/reactions/${encodeURIComponent(REACTIONS[name])}/@me`;
+    try {
+        await RestAPI.del({ url }).catch(() => { });
+        await RestAPI.put({ url });
+        setTimeout(() => RestAPI.del({ url }).catch(() => { }), 1500);
+    } catch { }
+}
+
 async function addSong(channelId: string, id: string) {
     showToast("Adding song to the jam…", Toasts.Type.MESSAGE);
     const ok = await command(channelId, "add", id);
@@ -264,14 +279,14 @@ async function joinJam(message: Msg) {
     }
     if (hosting) endJam();
     following = { channelId: message.channel_id, messageId: message.id, host: cleanText(message.author.username, 40), play: allowed(payload, "pb"), add: allowed(payload, "ad") };
-    command(message.channel_id, "join");
+    react(message.channel_id, message.id, "join");
     applyRemote(payload);
     notify();
     showToast("Joined the jam", Toasts.Type.SUCCESS);
 }
 
 function leaveJam() {
-    if (following) command(following.channelId, "leave");
+    if (following) react(following.channelId, following.messageId, "leave");
     following = null;
     notify();
     showToast("Left the jam", Toasts.Type.MESSAGE);
@@ -376,7 +391,7 @@ function onAction(m: { action: string; id?: unknown; key?: unknown; on?: unknown
     else if (m.action === "uninstall") uninstall();
     else if (m.action === "cancel") cancelInvite(m.id);
     else if (m.action === "perm") setPerm(m.id, m.key, m.on === true);
-    else if (m.action === "cmd" && following && CMDS.includes(m.v as string)) command(following.channelId, "cmd", m.v as string);
+    else if (m.action === "cmd" && following && CMDS.includes(m.v as string)) react(following.channelId, following.messageId, m.v as keyof typeof REACTIONS);
     else if (m.action === "add" && following && isId(m.v)) addSong(following.channelId, m.v);
     else if (m.action === "move" && following && isMove(m.v)) command(following.channelId, "move", m.v);
 }
@@ -391,15 +406,25 @@ function onMessageCreate({ message, optimistic }: { message: { channel_id: strin
     let cmd: { c?: unknown; v?: unknown; };
     try { cmd = decode(match[1]) ?? {}; } catch { return; }
 
-    if (cmd.c === "join" || cmd.c === "leave") {
-        u.joined = cmd.c === "join";
-        notify();
-    } else if (cmd.c === "cmd" && CMDS.includes(cmd.v as string) && u.play) {
-        Native.send(JSON.stringify({ type: "command", cmd: cmd.v }));
-    } else if (cmd.c === "add" && isId(cmd.v) && u.add) {
+    if (cmd.c === "add" && isId(cmd.v) && u.add) {
         Native.send(JSON.stringify({ type: "command", cmd: "add", id: cmd.v }));
     } else if (cmd.c === "move" && isMove(cmd.v) && u.add) {
         Native.send(JSON.stringify({ type: "command", cmd: "move", from: cmd.v[0], to: cmd.v[1] }));
+    }
+}
+
+function onReaction({ channelId, messageId, userId, emoji, optimistic }: { channelId: string; messageId: string; userId: string; emoji?: { name?: string; }; optimistic?: boolean; }) {
+    const h = hosting;
+    const g = h?.guests.get(channelId);
+    const u = g?.users.get(userId);
+    const name = (Object.keys(REACTIONS) as (keyof typeof REACTIONS)[]).find(k => REACTIONS[k] === emoji?.name);
+    if (!h || !g || !u || !name || optimistic || g.messageId !== messageId || userId === UserStore.getCurrentUser().id) return;
+
+    if (name === "join" || name === "leave") {
+        u.joined = name === "join";
+        notify();
+    } else if (u.play) {
+        Native.send(JSON.stringify({ type: "command", cmd: name }));
     }
 }
 
@@ -528,6 +553,7 @@ export default definePlugin({
         document.head.append(style);
         FluxDispatcher.subscribe("MESSAGE_UPDATE", onMessageUpdate);
         FluxDispatcher.subscribe("MESSAGE_CREATE", onMessageCreate);
+        FluxDispatcher.subscribe("MESSAGE_REACTION_ADD", onReaction);
         addMessageAccessory(ACCESSORY_ID, props => <JamAccessory message={props.message as unknown as Msg} />);
         pollTimer = window.setInterval(poll, 500);
         heartbeat = window.setInterval(() => {
@@ -559,6 +585,7 @@ export default definePlugin({
         style.remove();
         FluxDispatcher.unsubscribe("MESSAGE_UPDATE", onMessageUpdate);
         FluxDispatcher.unsubscribe("MESSAGE_CREATE", onMessageCreate);
+        FluxDispatcher.unsubscribe("MESSAGE_REACTION_ADD", onReaction);
         removeMessageAccessory(ACCESSORY_ID);
         endJam();
         following = null;
