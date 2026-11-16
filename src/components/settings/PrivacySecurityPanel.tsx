@@ -492,7 +492,7 @@ export function PrivacySecurityPanel() {
                     if (data.selectedDnsProvider) setSelectedDns(data.selectedDnsProvider);
                     if (typeof data.dnsEnabled === "boolean") setDnsEngineEnabled(data.dnsEnabled);
                     if (typeof data.dnsApplied === "boolean") setDnsApplied(data.dnsApplied);
-                    if (typeof data.dnsLastError === "string") setDnsError(data.dnsLastError);
+                    if (data.dnsLastError === null || typeof data.dnsLastError === "string") setDnsError(data.dnsLastError);
                     if (data.dnsCacheStats) setDnsCacheStats(data.dnsCacheStats);
 
                     const fetchedLogs: BlockedLog[] = data.logs || [];
@@ -635,9 +635,12 @@ export function PrivacySecurityPanel() {
         if (VencordNative?.privacy?.setDnsProvider) {
             const applied = await VencordNative.privacy.setDnsProvider(name);
             setDnsApplied(applied);
-            if (typeof applied === "boolean" && !applied && dnsEngineEnabled) {
+            if (applied) {
+                setDnsError(null);
+            } else if (typeof applied === "boolean" && dnsEngineEnabled) {
                 setDiagnosticLogs(prev => [...prev, `[ERROR] ${name} could not be verified; the system resolver is still in use.`]);
             }
+            await fetchData();
         }
     };
 
