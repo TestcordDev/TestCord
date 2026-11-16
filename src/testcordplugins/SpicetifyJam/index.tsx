@@ -132,9 +132,9 @@ function randomToken() {
 }
 
 const userName = (id: string) => cleanText(UserStore.getUser(id)?.globalName || UserStore.getUser(id)?.username || "Unknown", 40);
-const usersOf = (channelId: string) => new Map<string, Member>((ChannelStore.getChannel(channelId)?.recipients ?? []).map((id: string): [string, Member] => [id, { joined: false, play: false, add: false }]));
+const usersOf = (channelId: string, h: Hosting) => new Map<string, Member>((ChannelStore.getChannel(channelId)?.recipients ?? []).map((id: string): [string, Member] => [id, { joined: false, play: h.play, add: h.add }]));
 const ids = (x: unknown) => Array.isArray(x) ? x.filter((i): i is string => typeof i === "string" && /^\d{1,25}$/.test(i)).slice(0, 20) : [];
-const allowed = (p: Payload, key: "pb" | "ad") => p[key] === 1 || (key === "pb" ? p.pu : p.au).includes(UserStore.getCurrentUser().id);
+const allowed = (p: Payload, key: "pb" | "ad") => (p[key] === 1) !== (key === "pb" ? p.pu : p.au).includes(UserStore.getCurrentUser().id);
 
 function sendStatus() {
     const h = hosting;
@@ -194,11 +194,10 @@ function sanitizeState(raw: unknown): LocalState | null {
 
 const encode = (data: object) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(data))));
 const decode = (text: string) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(text), c => c.charCodeAt(0))));
-const can = (h: Hosting, u: Member, key: "play" | "add") => h[key] || u[key];
-const withKey = (g: Guest, key: "play" | "add") => [...g.users].filter(([, u]) => u[key]).map(([id]) => id).slice(0, 10);
+const except = (h: Hosting, g: Guest, key: "play" | "add") => [...g.users].filter(([, u]) => u[key] !== h[key]).map(([id]) => id).slice(0, 10);
 
 const link = (path: string, data: object) => `[Enable the Spicetify Jam plugin to interact with this (Testcord)](<https://jam.invalid/${path}#${encode(data)}>)`;
-const contentFor = (h: Hosting, g: Guest, payload: Payload) => link("", { ...payload, pb: h.play ? 1 : 0, ad: h.add ? 1 : 0, pu: withKey(g, "play"), au: withKey(g, "add") });
+const contentFor = (h: Hosting, g: Guest, payload: Payload) => link("", { ...payload, pb: h.play ? 1 : 0, ad: h.add ? 1 : 0, pu: except(h, g, "play"), au: except(h, g, "add") });
 
 async function command(channelId: string, c: string, v?: unknown) {
     try {
@@ -299,7 +298,7 @@ async function inviteChannel(channelId: string) {
 
     try {
         const payload = local ? toPayload(local) : emptyPayload();
-        const guest: Guest = { messageId: "", users: usersOf(channelId) };
+        const guest: Guest = { messageId: "", users: usersOf(channelId, h) };
         const res = await RestAPI.post({
             url: Constants.Endpoints.MESSAGES(channelId),
             body: { content: contentFor(h, guest, payload), allowed_mentions: { parse: [] } }
@@ -361,7 +360,8 @@ async function cancelInvite(channelId: unknown) {
 async function setPerm(id: unknown, key: unknown, on: boolean) {
     const h = hosting;
     if (!h || (key !== "play" && key !== "add")) return;
-    const targets: { play: boolean; add: boolean; }[] = id === "*" ? [h] : [...h.guests.values()].flatMap(g => g.users.get(id as string) ?? []);
+    const members = [...h.guests.values()].flatMap(g => [...g.users.values()]);
+    const targets: { play: boolean; add: boolean; }[] = id === "*" ? [h, ...members] : [...h.guests.values()].flatMap(g => g.users.get(id as string) ?? []);
     if (!targets.length) return;
     targets.forEach(t => t[key] = on);
     notify();
@@ -394,11 +394,11 @@ function onMessageCreate({ message, optimistic }: { message: { channel_id: strin
     if (cmd.c === "join" || cmd.c === "leave") {
         u.joined = cmd.c === "join";
         notify();
-    } else if (cmd.c === "cmd" && CMDS.includes(cmd.v as string) && can(h, u, "play")) {
+    } else if (cmd.c === "cmd" && CMDS.includes(cmd.v as string) && u.play) {
         Native.send(JSON.stringify({ type: "command", cmd: cmd.v }));
-    } else if (cmd.c === "add" && isId(cmd.v) && can(h, u, "add")) {
+    } else if (cmd.c === "add" && isId(cmd.v) && u.add) {
         Native.send(JSON.stringify({ type: "command", cmd: "add", id: cmd.v }));
-    } else if (cmd.c === "move" && isMove(cmd.v) && can(h, u, "add")) {
+    } else if (cmd.c === "move" && isMove(cmd.v) && u.add) {
         Native.send(JSON.stringify({ type: "command", cmd: "move", from: cmd.v[0], to: cmd.v[1] }));
     }
 }
@@ -483,13 +483,19 @@ function JamAccessory({ message }: { message: Msg; }) {
     );
 }
 
-function JamIcon({ path, width = 24, height = 24, className, color, defaultColor }: { path: string; width?: number; height?: number; className?: string; color?: string; defaultColor?: boolean }) {
+function JamIcon({ path, width = 24, height = 24, className, color }: { path: string; width?: number; height?: number; className?: string; color?: string; }) {
     return (
-        <svg style={defaultColor ? { color: "var(--interactive-text-default)" } : {}} width={width} height={height} viewBox="0 0 24 24" className={className}>
+        <svg width={width} height={height} viewBox="0 0 24 24" className={className}>
             <path d={path} fill={color || "currentColor"} />
         </svg>
     );
 }
+
+const menuIcons = new Map<string, (props: object) => React.ReactElement>();
+const menuIcon = (path: string) => {
+    if (!menuIcons.has(path)) menuIcons.set(path, props => <JamIcon path={path} width={20} height={20} {...props} />);
+    return menuIcons.get(path)!;
+};
 
 const attachMenu: NavContextMenuPatchCallback = (children, props: { channel?: { id: string; }; channelId?: string; }) => {
     const channelId = props?.channel?.id ?? props?.channelId;
@@ -498,8 +504,13 @@ const attachMenu: NavContextMenuPatchCallback = (children, props: { channel?: { 
     const action = jamAction(channelId, findInvite(channelId));
     if (!action) return;
 
-    const label = <span style={{ display: "flex", alignItems: "center", gap: 8 }}><JamIcon path={ICONS[action.label] ?? ICONS.Start} width={18} height={18} defaultColor={action.label !== "End" && action.label !== "Leave"} />{action.label} Jam</span>;
-    children.push(<Menu.MenuItem id="vc-jam" label={label as unknown as string} color={action.danger ? "danger" : undefined} action={action.run} />);
+    const actions = [action];
+    if (hosting && action.label === "Invite to") actions.push(act("End", endJam, true));
+
+    for (const { label, run, danger } of actions) {
+        const Icon = menuIcon(ICONS[label] ?? ICONS.Start);
+        children.push(<Menu.MenuItem id={`vc-jam-${label}`} label={`${label} Jam`} icon={Icon} leadingAccessory={{ type: "icon", icon: Icon }} color={danger ? "danger" : undefined} action={run} />);
+    }
 };
 
 export default definePlugin({
