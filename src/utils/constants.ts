@@ -1702,6 +1702,10 @@ export const TestcordDevs = /* #__PURE__*/ Object.freeze({
     dsghwww_41599: {
         name: "dsghwww_41599",
         id: 1335340360733294682n
+    },
+    grandesorciere: {
+        name: "grandesorciere",
+        id: 756967256180654090n
     }
 } satisfies Record<string, Dev>);
 
