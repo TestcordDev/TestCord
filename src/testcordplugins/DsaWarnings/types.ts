@@ -26,6 +26,11 @@ export interface CordCatGuildIdentity {
 export interface DsaAction {
     uuid: string;
     parsedId: string;
+    actionId?: string;
+    targetId?: string;
+    targetType?: string;
+    searchId?: string;
+    isOldRecord?: boolean;
     decisionVisibility: string | string[] | null;
     endDateVisibilityRestriction: string | null;
     decisionMonetary: string | null;

@@ -95,6 +95,16 @@ function getAttachmentKey(attachment: ZipAttachmentLike) {
         ?? "archive.zip";
 }
 
+export function isZipAttachment(attachment?: ZipAttachmentLike): boolean {
+    if (!attachment) return false;
+    const filename = attachment.filename || attachment.title || attachment.name || "";
+    const contentType = (attachment.content_type || "").toLowerCase();
+    const url = attachment.url || attachment.proxy_url || "";
+    return contentType.includes("zip")
+        || /\.zip(?:$|\?)/i.test(filename)
+        || /\.zip(?:$|\?)/i.test(url);
+}
+
 function findAttachment(message: ZipMessageLike, mediaItem: ZipMediaItemLike) {
     return (message.attachments ?? []).find(attachment => (
         attachment.proxy_url === mediaItem.proxyUrl
@@ -380,7 +390,8 @@ function MessageContextMenu(children: React.ReactNode[], props: ZipMessageContex
 
         const filename = attachment?.filename || attachment?.title || mediaItem?.filename || mediaItem?.name || "";
         const contentType = (attachment?.content_type || mediaItem?.contentType || "").toLowerCase();
-        const looksLikeZip = contentType.includes("zip") || filename.toLowerCase().endsWith(".zip") || (mediaItem?.url || "").toLowerCase().endsWith(".zip");
+        const url = attachment?.url || attachment?.proxy_url || mediaItem?.url || mediaItem?.proxyUrl || "";
+        const looksLikeZip = isZipAttachment({ filename, content_type: contentType, url });
         if (!looksLikeZip) return;
 
         children.push(
@@ -457,6 +468,8 @@ function cacheBlob(key: string, blob: Blob) {
 
 // Component to render inside each zip attachment
 function ZipAttachmentPreviewInner({ attachment }: { attachment: ZipAttachmentLike; }) {
+    if (!isZipAttachment(attachment)) return null;
+
     const cacheKey = getAttachmentKey(attachment);
     const [blob, setBlob] = useState<Blob | null>(() => blobCache.get(cacheKey) || null);
     const [error, setError] = useState<string | null>(null);
@@ -532,7 +545,7 @@ const ZipAttachmentPreviewSafe = ErrorBoundary.wrap(ZipAttachmentPreviewInner, {
 // function inside Discord's render. This must only create an element so hooks run
 // in their own component context. On error renders nothing instead of crashing.
 function ZipAttachmentPreview(props: { attachment: ZipAttachmentLike; }) {
-    if (!props?.attachment) return null;
+    if (!props?.attachment || !isZipAttachment(props.attachment)) return null;
     return <ZipAttachmentPreviewSafe {...props} />;
 }
 

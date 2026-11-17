@@ -6,12 +6,17 @@
 
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
+import { disableStyle, enableStyle, isStyleEnabled } from "@api/Styles";
+import { BaseText } from "@components/BaseText";
 import { Button } from "@components/Button";
+import { Card } from "@components/Card";
 import { Divider } from "@components/Divider";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { ErrorCard } from "@components/ErrorCard";
+import { Flex } from "@components/Flex";
 import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
+import { Paragraph } from "@components/Paragraph";
 import { classNameFactory } from "@utils/css";
 import { Logger } from "@utils/Logger";
 import { OptionType } from "@utils/types";
@@ -22,16 +27,12 @@ import type { ReactNode } from "react";
 
 import { advertiseBadge, badgeFps, badgeFpsPresets, badgeResolution, badgeResolutionPresets, maxBadgeFps, maxBadgeHeight, normalizeBadgeConfig, sanitizeBadgeVisibility } from "./badge";
 import { clearLocalPreview, getLocalPreviewUrl, requestLocalPreview, saveLocalPreview } from "./customPreviewImage";
-import { isMicEffectActive, type MicEffectSettings } from "./micEffects";
-import { installMicrophoneInterceptor, syncLiveMicrophoneEffects } from "./microphone";
 import { previewCoverChanged } from "./previewSender";
 import { badgeSize, choiceAt, nearestChoice, showChoiceLabel, sliderChoices } from "./slider";
+import managedStyle from "./styles.css?managed";
 
 export type StreamCodec = "auto" | "av1" | "vp9" | "h264";
-type StreamQualityPreset = "efficient" | "balanced" | "maxDetail" | "extreme" | "adaptiveMax";
-type MicQualityPreset = "shittyMic" | "voice" | "studio" | "broadcast" | "hiFi" | "polished";
-type ShittyMicEffectPreset = "none" | "robot" | "deep" | "echo" | "static" | "demon" | "telephone" | "underwater" | "glitch" | "bullhorn" | "chipmunk";
-export type MicChannelRouting = "stereo" | "swapStereo" | "dualMonoLeft" | "dualMonoRight" | "monoMix";
+export type StreamQualityPreset = "efficient" | "balanced" | "maxDetail" | "extreme" | "adaptiveMax";
 type GoLiveSourceTypeLike = {
     CAMERA: string;
     SCREEN: string;
@@ -43,12 +44,6 @@ type VideoCodecEnumLike = {
     H265?: string;
     VP8: string;
     VP9: string;
-};
-type MicCodecLike = {
-    channels?: number;
-    pacsize?: number;
-    params?: Record<string, string>;
-    rate?: number;
 };
 type GoLiveQualityShape = {
     bitrateTarget?: number;
@@ -164,15 +159,6 @@ interface MediaEngineStoreLike {
     getMediaEngine?: () => MediaEngineLike;
 }
 
-interface LiveMicActionCreatorsLike {
-    setAutomaticGainControl?: (enabled: boolean, location?: string) => void;
-    setBypassSystemInputProcessing?: (enabled: boolean, location?: string) => void;
-    setEchoCancellation?: (enabled: boolean, location?: string) => void;
-    setInputVolume?: (volume: number) => void;
-    setNoiseCancellation?: (enabled: boolean, location?: string) => void;
-    setNoiseSuppression?: (enabled: boolean, location?: string) => void;
-}
-
 interface NumberEditorProps {
     label: string;
     value: number;
@@ -189,41 +175,6 @@ interface SettingsSectionProps {
 }
 
 export const defaultStreamEnhancerConfig = {
-    micTweaksEnabled: true,
-    micBitrateKbps: 160,
-    micStereo: true,
-    micChannelRouting: "stereo" as MicChannelRouting,
-    micDtx: false,
-    micFec: true,
-    micSampleRate: 48000,
-    micChannelCount: 2,
-    micGainPercent: 100,
-    micEchoCancellation: false,
-    micNoiseSuppression: false,
-    micAutoGainControl: false,
-    micForceCbr: true,
-    micBuiltInEchoCancellation: false,
-    micNativeNoiseCancellation: false,
-    micNativeKrisp: false,
-    micShittyVoiceBoostPercent: 0,
-    micShittyBassBoostPercent: 0,
-    micShittyBassResonancePercent: 0,
-    micShittyBitcrushPercent: 0,
-    micShittyFlutterPercent: 0,
-    micShittyMufflePercent: 0,
-    micShittyStaticPercent: 0,
-    micShittyDropoutPercent: 0,
-    micShittyClippingPercent: 0,
-    micShittyPitchShiftPercent: 0,
-    micShittyEchoPercent: 0,
-    micShittyHardCutout: false,
-    micOpusComplexity: 10,
-    micPacketLossPercent: 1,
-    micPtimeMs: 20,
-    micMaxPlaybackRate: 48000,
-    micPriorityBoost: true,
-    receiveStereoAudio: true,
-    forceRemoteMonoAudio: false,
     streamTweaksEnabled: true,
     streamVideoBitrateKbps: 24000,
     streamMinVideoBitrateKbps: 12000,
@@ -255,7 +206,6 @@ export const defaultStreamEnhancerConfig = {
     previewFlipX: false,
     previewFlipY: false,
     viewerResizeSliderEnabled: false,
-    outgoingVideoFilterEnabled: true,
 };
 
 export type StreamEnhancerConfig = typeof defaultStreamEnhancerConfig;
@@ -265,8 +215,7 @@ const channelRtcStore = findStoreLazy("ChannelRTCStore") as ChannelRTCStoreLike 
 const mediaEngineStore = findStoreLazy("MediaEngineStore") as MediaEngineStoreLike | undefined;
 const goLiveSourceStore = findByPropsLazy("getGoLiveSource") as GoLiveSourceStoreLike;
 const goLiveActionCreators = findByPropsLazy("setGoLiveSource") as GoLiveActionCreatorsLike;
-const liveMicActionCreators = findByPropsLazy("setAutomaticGainControl", "setEchoCancellation", "setInputVolume") as LiveMicActionCreatorsLike;
-const conflictingPlugins = ["BetterMicrophone", "BetterScreenshare", "LimitlessScreenshare", "CustomStreamQuality", "CustomStreamPreview"] as const;
+const conflictingPlugins = ["BetterScreenshare", "LimitlessScreenshare", "CustomStreamQuality", "CustomStreamPreview"] as const;
 const cl = classNameFactory("vc-stream-enhancer-settings-");
 const coverCl = classNameFactory("vc-stream-enhancer-");
 const logger = new Logger("StreamEnhancer");
@@ -277,13 +226,8 @@ const minStreamWidth = 128;
 const maxStreamWidth = 7680;
 const minStreamHeight = 72;
 const maxStreamHeight = 4320;
-const defaultMicInputVolume = 100;
-const maxMicInputVolume = 300;
-const liveMicrophoneRefreshSwapDelayMs = 200;
-let pendingLiveMicrophoneRefresh: ReturnType<typeof setTimeout> | null = null;
 const availableVideoCodecNames = new Set<string>();
 
-const streamFpsMarkers = [0, 5, 15, 30, 60, 90, 120, 144, 240, 420];
 export const streamPresetButtons = [
     ["efficient", "Efficient"],
     ["balanced", "Balanced"],
@@ -291,40 +235,11 @@ export const streamPresetButtons = [
     ["extreme", "Extreme"],
     ["adaptiveMax", "Adaptive Max"]
 ] as const satisfies ReadonlyArray<readonly [StreamQualityPreset, string]>;
-export const micPresetButtons = [
-    ["shittyMic", "Shitty Mic"],
-    ["voice", "Voice"],
-    ["studio", "Studio"],
-    ["broadcast", "Broadcast"],
-    ["hiFi", "Hi-Fi"],
-    ["polished", "Polished"]
-] as const satisfies ReadonlyArray<readonly [MicQualityPreset, string]>;
-export const shittyMicEffectPresetButtons = [
-    ["none", "None"],
-    ["robot", "Robot / 8-bit"],
-    ["deep", "Deep Voice"],
-    ["echo", "Echo Chamber"],
-    ["static", "Radio Static"],
-    ["demon", "Demon"],
-    ["telephone", "Telephone"],
-    ["underwater", "Underwater"],
-    ["glitch", "Glitch"],
-    ["bullhorn", "Bullhorn"],
-    ["chipmunk", "Chipmunk"]
-] as const satisfies ReadonlyArray<readonly [ShittyMicEffectPreset, string]>;
-export const micChannelRoutingOptions: SelectOption[] = [
-    { label: "Stereo passthrough", value: "stereo" },
-    { label: "Swap left and right", value: "swapStereo" },
-    { label: "Dual mono from channel 1", value: "dualMonoLeft" },
-    { label: "Dual mono from channel 2", value: "dualMonoRight" },
-    { label: "Mono mix from both channels", value: "monoMix" }
-] as const;
 export const badgeVisibilityOptions: SelectOption[] = [
     { label: "Show badge", value: "shown" },
     { label: "Hide for me", value: "local" },
     { label: "Hide for everyone", value: "all" }
 ] as const;
-const codecButtons = ["auto", "av1", "vp9", "h264"] as const satisfies readonly StreamCodec[];
 export const streamResolutionOptions = [
     "128 x 72",
     "320 x 180",
@@ -347,13 +262,6 @@ export const streamResolutionOptions = [
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-function compactMarker(value: number): string {
-    if (value < 1000) return String(Math.round(value));
-    const compact = value % 1000 === 0 ? String(value / 1000) : (value / 1000).toFixed(1).replace(/\.0$/, "");
-    return `${compact}k`;
-}
-
-const hzMarker = (value: number) => compactMarker(value).replace(".1k", "k");
 const isObjectRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value != null;
 const getNumericValue = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
 const getPositiveNumericValue = (value: unknown) => {
@@ -403,14 +311,6 @@ function sanitizeCodec(value: unknown): StreamCodec {
     return "auto";
 }
 
-function sanitizeMicChannelRouting(value: unknown): MicChannelRouting {
-    if (value === "swapStereo" || value === "dualMonoLeft" || value === "dualMonoRight" || value === "monoMix") {
-        return value;
-    }
-
-    return "stereo";
-}
-
 const toGoLiveResolution = (height: number): 480 | 720 | 1080 | 1440 => {
     if (height <= 480) return 480;
     if (height <= 720) return 720;
@@ -425,7 +325,7 @@ const toGoLiveFps = (fps: number): 5 | 15 | 30 | 60 => {
     return 60;
 };
 
-function sanitizePreviewUrl(value: string): string {
+export function sanitizePreviewUrl(value: string): string {
     const trimmed = value.trim();
     if (!trimmed) return "";
     if (trimmed.startsWith("data:image/")) return trimmed;
@@ -439,70 +339,9 @@ function sanitizePreviewUrl(value: string): string {
     }
 }
 
-const getEffectiveMicProcessing = (config: StreamEnhancerConfig) => {
-    const amplifiedShittyMic = isShittyMicMode(config) && config.micShittyVoiceBoostPercent > 0;
-
-    return {
-        autoGainControl: amplifiedShittyMic ? false : config.micAutoGainControl,
-        bypassSystemInputProcessing: amplifiedShittyMic,
-        builtInEchoCancellation: amplifiedShittyMic ? false : config.micBuiltInEchoCancellation,
-        echoCancellation: amplifiedShittyMic ? false : config.micEchoCancellation,
-        nativeKrisp: amplifiedShittyMic ? false : config.micNativeKrisp,
-        nativeNoiseCancellation: amplifiedShittyMic ? false : config.micNativeNoiseCancellation,
-        noiseSuppression: amplifiedShittyMic ? false : config.micNoiseSuppression
-    };
-};
-
-const getSelectedResolution = (width: number, height: number) => `${width} x ${height}`;
-
-function applySelectedResolution(value: string, normalized: StreamEnhancerConfig) {
-    const [width, height] = value.split(" x ").map(Number);
-    if (!Number.isFinite(width) || !Number.isFinite(height)) return;
-    streamEnhancerSettings.store.config = normalizeConfig({
-        ...normalized,
-        streamWidth: width,
-        streamHeight: height,
-    });
-}
-
 export function normalizeConfig(input: Partial<StreamEnhancerConfig> | undefined): StreamEnhancerConfig {
     const source = input ?? {};
     return {
-        micTweaksEnabled: source.micTweaksEnabled ?? defaultStreamEnhancerConfig.micTweaksEnabled,
-        micBitrateKbps: clamp(Math.round(source.micBitrateKbps ?? defaultStreamEnhancerConfig.micBitrateKbps), 1, 512),
-        micStereo: source.micStereo ?? defaultStreamEnhancerConfig.micStereo,
-        micChannelRouting: sanitizeMicChannelRouting(source.micChannelRouting ?? defaultStreamEnhancerConfig.micChannelRouting),
-        micDtx: source.micDtx ?? defaultStreamEnhancerConfig.micDtx,
-        micFec: source.micFec ?? defaultStreamEnhancerConfig.micFec,
-        micSampleRate: clamp(Math.round(source.micSampleRate ?? defaultStreamEnhancerConfig.micSampleRate), 8000, 192000),
-        micChannelCount: clamp(Math.round(source.micChannelCount ?? defaultStreamEnhancerConfig.micChannelCount), 1, 2),
-        micGainPercent: clamp(Math.round(source.micGainPercent ?? defaultStreamEnhancerConfig.micGainPercent), 25, 300),
-        micEchoCancellation: source.micEchoCancellation ?? defaultStreamEnhancerConfig.micEchoCancellation,
-        micNoiseSuppression: source.micNoiseSuppression ?? defaultStreamEnhancerConfig.micNoiseSuppression,
-        micAutoGainControl: source.micAutoGainControl ?? defaultStreamEnhancerConfig.micAutoGainControl,
-        micForceCbr: source.micForceCbr ?? defaultStreamEnhancerConfig.micForceCbr,
-        micBuiltInEchoCancellation: source.micBuiltInEchoCancellation ?? defaultStreamEnhancerConfig.micBuiltInEchoCancellation,
-        micNativeNoiseCancellation: source.micNativeNoiseCancellation ?? defaultStreamEnhancerConfig.micNativeNoiseCancellation,
-        micNativeKrisp: source.micNativeKrisp ?? defaultStreamEnhancerConfig.micNativeKrisp,
-        micShittyVoiceBoostPercent: clamp(Math.round(source.micShittyVoiceBoostPercent ?? defaultStreamEnhancerConfig.micShittyVoiceBoostPercent), 0, 100),
-        micShittyBassBoostPercent: clamp(Math.round(source.micShittyBassBoostPercent ?? defaultStreamEnhancerConfig.micShittyBassBoostPercent), 0, 100),
-        micShittyBassResonancePercent: clamp(Math.round(source.micShittyBassResonancePercent ?? defaultStreamEnhancerConfig.micShittyBassResonancePercent), 0, 100),
-        micShittyBitcrushPercent: clamp(Math.round(source.micShittyBitcrushPercent ?? defaultStreamEnhancerConfig.micShittyBitcrushPercent), 0, 100),
-        micShittyFlutterPercent: clamp(Math.round(source.micShittyFlutterPercent ?? defaultStreamEnhancerConfig.micShittyFlutterPercent), 0, 100),
-        micShittyMufflePercent: clamp(Math.round(source.micShittyMufflePercent ?? defaultStreamEnhancerConfig.micShittyMufflePercent), 0, 100),
-        micShittyStaticPercent: clamp(Math.round(source.micShittyStaticPercent ?? defaultStreamEnhancerConfig.micShittyStaticPercent), 0, 100),
-        micShittyDropoutPercent: clamp(Math.round(source.micShittyDropoutPercent ?? defaultStreamEnhancerConfig.micShittyDropoutPercent), 0, 100),
-        micShittyClippingPercent: clamp(Math.round(source.micShittyClippingPercent ?? defaultStreamEnhancerConfig.micShittyClippingPercent), 0, 100),
-        micShittyPitchShiftPercent: clamp(Math.round(source.micShittyPitchShiftPercent ?? defaultStreamEnhancerConfig.micShittyPitchShiftPercent), -50, 100),
-        micShittyEchoPercent: clamp(Math.round(source.micShittyEchoPercent ?? defaultStreamEnhancerConfig.micShittyEchoPercent), 0, 100),
-        micShittyHardCutout: source.micShittyHardCutout ?? defaultStreamEnhancerConfig.micShittyHardCutout,
-        micOpusComplexity: clamp(Math.round(source.micOpusComplexity ?? defaultStreamEnhancerConfig.micOpusComplexity), 0, 10),
-        micPacketLossPercent: clamp(Math.round(source.micPacketLossPercent ?? defaultStreamEnhancerConfig.micPacketLossPercent), 0, 30),
-        micPtimeMs: clamp(Math.round(source.micPtimeMs ?? defaultStreamEnhancerConfig.micPtimeMs), 10, 60),
-        micMaxPlaybackRate: clamp(Math.round(source.micMaxPlaybackRate ?? defaultStreamEnhancerConfig.micMaxPlaybackRate), 8000, 192000),
-        micPriorityBoost: source.micPriorityBoost ?? defaultStreamEnhancerConfig.micPriorityBoost,
-        receiveStereoAudio: source.forceRemoteMonoAudio ? false : (source.receiveStereoAudio ?? defaultStreamEnhancerConfig.receiveStereoAudio),
-        forceRemoteMonoAudio: source.forceRemoteMonoAudio ?? defaultStreamEnhancerConfig.forceRemoteMonoAudio,
         streamTweaksEnabled: source.streamTweaksEnabled ?? defaultStreamEnhancerConfig.streamTweaksEnabled,
         streamVideoBitrateKbps: clamp(Math.round(source.streamVideoBitrateKbps ?? defaultStreamEnhancerConfig.streamVideoBitrateKbps), 250, 120000),
         streamMinVideoBitrateKbps: clamp(Math.round(source.streamMinVideoBitrateKbps ?? defaultStreamEnhancerConfig.streamMinVideoBitrateKbps), 250, 120000),
@@ -539,8 +378,7 @@ export function normalizeConfig(input: Partial<StreamEnhancerConfig> | undefined
         previewStretchFill: source.previewStretchFill ?? defaultStreamEnhancerConfig.previewStretchFill,
         previewFlipX: source.previewFlipX ?? defaultStreamEnhancerConfig.previewFlipX,
         previewFlipY: source.previewFlipY ?? defaultStreamEnhancerConfig.previewFlipY,
-        viewerResizeSliderEnabled: source.viewerResizeSliderEnabled ?? false,
-        outgoingVideoFilterEnabled: source.outgoingVideoFilterEnabled ?? defaultStreamEnhancerConfig.outgoingVideoFilterEnabled
+        viewerResizeSliderEnabled: source.viewerResizeSliderEnabled ?? false
     };
 }
 
@@ -604,324 +442,23 @@ export function applyStreamPreset(config: StreamEnhancerConfig, preset: StreamQu
     }
 }
 
-export function applyMicPreset(config: StreamEnhancerConfig, preset: MicQualityPreset): StreamEnhancerConfig {
-    switch (preset) {
-        case "shittyMic":
-            return normalizeConfig({
-                ...config,
-                micTweaksEnabled: true,
-                micBitrateKbps: 2,
-                micSampleRate: 8000,
-                micChannelCount: 1,
-                micStereo: false,
-                micChannelRouting: "monoMix",
-                micDtx: true,
-                micFec: false,
-                micEchoCancellation: true,
-                micNoiseSuppression: true,
-                micAutoGainControl: true,
-                micBuiltInEchoCancellation: true,
-                micNativeNoiseCancellation: true,
-                micNativeKrisp: true,
-                micShittyVoiceBoostPercent: 35,
-                micShittyBassBoostPercent: 45,
-                micShittyBassResonancePercent: 55,
-                micShittyBitcrushPercent: 70,
-                micShittyFlutterPercent: 40,
-                micShittyMufflePercent: 60,
-                micShittyStaticPercent: 35,
-                micShittyDropoutPercent: 80,
-                micShittyClippingPercent: 75,
-                micShittyPitchShiftPercent: 0,
-                micShittyHardCutout: true,
-                micForceCbr: false,
-                micOpusComplexity: 0,
-                micPacketLossPercent: 30,
-                micPtimeMs: 60,
-                micMaxPlaybackRate: 8000,
-                micPriorityBoost: false,
-                receiveStereoAudio: false,
-                forceRemoteMonoAudio: false
-            });
-        case "voice":
-            return normalizeConfig({
-                ...config,
-                micTweaksEnabled: true,
-                micBitrateKbps: 128,
-                micSampleRate: 48000,
-                micChannelCount: 1,
-                micStereo: false,
-                micChannelRouting: "monoMix",
-                micDtx: true,
-                micFec: true,
-                micOpusComplexity: 8,
-                micPacketLossPercent: 3,
-                micPtimeMs: 20,
-                micMaxPlaybackRate: 48000,
-                micPriorityBoost: true,
-                micShittyVoiceBoostPercent: 0,
-                micShittyBassBoostPercent: 0,
-                micShittyBassResonancePercent: 0,
-                micShittyBitcrushPercent: 0,
-                micShittyFlutterPercent: 0,
-                micShittyMufflePercent: 0,
-                micShittyStaticPercent: 0,
-                micShittyDropoutPercent: 0,
-                micShittyClippingPercent: 0,
-                micShittyPitchShiftPercent: 0,
-                micShittyHardCutout: false,
-                receiveStereoAudio: false,
-                forceRemoteMonoAudio: false
-            });
-        case "studio":
-            return normalizeConfig({
-                ...config,
-                micTweaksEnabled: true,
-                micBitrateKbps: 256,
-                micSampleRate: 48000,
-                micChannelCount: 2,
-                micStereo: true,
-                micChannelRouting: "stereo",
-                micDtx: false,
-                micFec: true,
-                micOpusComplexity: 10,
-                micPacketLossPercent: 1,
-                micPtimeMs: 20,
-                micMaxPlaybackRate: 48000,
-                micPriorityBoost: true,
-                micShittyVoiceBoostPercent: 0,
-                micShittyBassBoostPercent: 0,
-                micShittyBassResonancePercent: 0,
-                micShittyBitcrushPercent: 0,
-                micShittyFlutterPercent: 0,
-                micShittyMufflePercent: 0,
-                micShittyStaticPercent: 0,
-                micShittyDropoutPercent: 0,
-                micShittyClippingPercent: 0,
-                micShittyPitchShiftPercent: 0,
-                micShittyHardCutout: false,
-                receiveStereoAudio: true,
-                forceRemoteMonoAudio: false
-            });
-        case "broadcast":
-            return normalizeConfig({
-                ...config,
-                micTweaksEnabled: true,
-                micBitrateKbps: 320,
-                micSampleRate: 48000,
-                micChannelCount: 2,
-                micStereo: true,
-                micChannelRouting: "stereo",
-                micEchoCancellation: false,
-                micNoiseSuppression: false,
-                micAutoGainControl: false,
-                micBuiltInEchoCancellation: false,
-                micNativeNoiseCancellation: false,
-                micNativeKrisp: false,
-                micForceCbr: true,
-                micDtx: false,
-                micFec: true,
-                micOpusComplexity: 10,
-                micPacketLossPercent: 1,
-                micPtimeMs: 20,
-                micMaxPlaybackRate: 48000,
-                micPriorityBoost: true,
-                micShittyVoiceBoostPercent: 0,
-                micShittyBassBoostPercent: 0,
-                micShittyBassResonancePercent: 0,
-                micShittyBitcrushPercent: 0,
-                micShittyFlutterPercent: 0,
-                micShittyMufflePercent: 0,
-                micShittyStaticPercent: 0,
-                micShittyDropoutPercent: 0,
-                micShittyClippingPercent: 0,
-                micShittyPitchShiftPercent: 0,
-                micShittyHardCutout: false,
-                receiveStereoAudio: true,
-                forceRemoteMonoAudio: false
-            });
-        case "hiFi":
-            return normalizeConfig({
-                ...config,
-                micTweaksEnabled: true,
-                micBitrateKbps: 512,
-                micSampleRate: 48000,
-                micChannelCount: 2,
-                micStereo: true,
-                micChannelRouting: "stereo",
-                micEchoCancellation: false,
-                micNoiseSuppression: false,
-                micAutoGainControl: false,
-                micBuiltInEchoCancellation: false,
-                micNativeNoiseCancellation: false,
-                micNativeKrisp: false,
-                micForceCbr: true,
-                micDtx: false,
-                micFec: false,
-                micOpusComplexity: 10,
-                micPacketLossPercent: 0,
-                micPtimeMs: 10,
-                micMaxPlaybackRate: 48000,
-                micPriorityBoost: true,
-                micShittyVoiceBoostPercent: 0,
-                micShittyBassBoostPercent: 0,
-                micShittyBassResonancePercent: 0,
-                micShittyBitcrushPercent: 0,
-                micShittyFlutterPercent: 0,
-                micShittyMufflePercent: 0,
-                micShittyStaticPercent: 0,
-                micShittyDropoutPercent: 0,
-                micShittyClippingPercent: 0,
-                micShittyPitchShiftPercent: 0,
-                micShittyHardCutout: false,
-                receiveStereoAudio: true,
-                forceRemoteMonoAudio: false
-            });
-        case "polished":
-            return normalizeConfig({
-                ...config,
-                micTweaksEnabled: true,
-                micBitrateKbps: 320,
-                micSampleRate: 48000,
-                micChannelCount: 2,
-                micStereo: true,
-                micChannelRouting: "stereo",
-                micEchoCancellation: true,
-                micNoiseSuppression: true,
-                micAutoGainControl: true,
-                micBuiltInEchoCancellation: true,
-                micNativeNoiseCancellation: true,
-                micNativeKrisp: true,
-                micForceCbr: true,
-                micDtx: false,
-                micFec: true,
-                micOpusComplexity: 10,
-                micPacketLossPercent: 2,
-                micPtimeMs: 20,
-                micMaxPlaybackRate: 48000,
-                micPriorityBoost: true,
-                micShittyVoiceBoostPercent: 0,
-                micShittyBassBoostPercent: 0,
-                micShittyBassResonancePercent: 0,
-                micShittyBitcrushPercent: 0,
-                micShittyFlutterPercent: 0,
-                micShittyMufflePercent: 0,
-                micShittyStaticPercent: 0,
-                micShittyDropoutPercent: 0,
-                micShittyClippingPercent: 0,
-                micShittyPitchShiftPercent: 0,
-                micShittyHardCutout: false,
-                receiveStereoAudio: true,
-                forceRemoteMonoAudio: false
-            });
+export function getActiveStreamPreset(config: StreamEnhancerConfig): StreamQualityPreset | null {
+    for (const [preset] of streamPresetButtons) {
+        const expected = applyStreamPreset(config, preset);
+        if (
+            config.streamWidth === expected.streamWidth
+            && config.streamHeight === expected.streamHeight
+            && config.streamMaxFps === expected.streamMaxFps
+            && config.streamVideoBitrateKbps === expected.streamVideoBitrateKbps
+            && config.streamMinVideoBitrateKbps === expected.streamMinVideoBitrateKbps
+            && config.streamScalePercent === expected.streamScalePercent
+            && config.streamCodec === expected.streamCodec
+        ) {
+            return preset;
+        }
     }
+    return null;
 }
-
-const noShittyMicEffects = {
-    micShittyVoiceBoostPercent: 0,
-    micShittyBassBoostPercent: 0,
-    micShittyBassResonancePercent: 0,
-    micShittyBitcrushPercent: 0,
-    micShittyFlutterPercent: 0,
-    micShittyMufflePercent: 0,
-    micShittyStaticPercent: 0,
-    micShittyDropoutPercent: 0,
-    micShittyClippingPercent: 0,
-    micShittyPitchShiftPercent: 0,
-    micShittyEchoPercent: 0,
-    micShittyHardCutout: false
-} satisfies Partial<StreamEnhancerConfig>;
-
-// Each preset sets its effect values and its transport (Opus bitrate, sample rate, packet time).
-// Effects run at any transport setting; the transport values only shape the encoded stream.
-const shittyMicEffectValues = {
-    none: {},
-    robot: { micBitrateKbps: 8, micSampleRate: 8000, micPtimeMs: 20, micShittyFlutterPercent: 80, micShittyBitcrushPercent: 50, micShittyClippingPercent: 30, micShittyVoiceBoostPercent: 25, micShittyMufflePercent: 15 },
-    deep: { micBitrateKbps: 3, micSampleRate: 8000, micPtimeMs: 40, micShittyPitchShiftPercent: -35, micShittyVoiceBoostPercent: 40, micShittyBassBoostPercent: 100, micShittyBassResonancePercent: 60, micShittyMufflePercent: 60 },
-    echo: { micBitrateKbps: 8, micSampleRate: 16000, micPtimeMs: 60, micShittyEchoPercent: 70, micShittyVoiceBoostPercent: 15, micShittyMufflePercent: 35, micShittyBitcrushPercent: 20 },
-    static: { micBitrateKbps: 2, micSampleRate: 8000, micPtimeMs: 60, micShittyStaticPercent: 100, micShittyDropoutPercent: 95, micShittyBitcrushPercent: 80, micShittyClippingPercent: 70, micShittyMufflePercent: 70, micShittyVoiceBoostPercent: 10, micShittyHardCutout: true },
-    demon: { micBitrateKbps: 2, micSampleRate: 8000, micPtimeMs: 45, micShittyPitchShiftPercent: -20, micShittyVoiceBoostPercent: 65, micShittyBassBoostPercent: 95, micShittyBassResonancePercent: 100, micShittyBitcrushPercent: 45, micShittyStaticPercent: 18, micShittyDropoutPercent: 20, micShittyClippingPercent: 100, micShittyMufflePercent: 85 },
-    telephone: { micBitrateKbps: 6, micSampleRate: 8000, micPtimeMs: 20, micShittyVoiceBoostPercent: 8, micShittyBitcrushPercent: 38, micShittyClippingPercent: 55, micShittyStaticPercent: 10, micShittyDropoutPercent: 4, micShittyMufflePercent: 82 },
-    underwater: { micBitrateKbps: 4, micSampleRate: 8000, micPtimeMs: 60, micShittyPitchShiftPercent: -10, micShittyVoiceBoostPercent: 18, micShittyBassBoostPercent: 35, micShittyBassResonancePercent: 35, micShittyEchoPercent: 30, micShittyMufflePercent: 92, micShittyBitcrushPercent: 20 },
-    glitch: { micBitrateKbps: 2, micSampleRate: 8000, micPtimeMs: 60, micShittyVoiceBoostPercent: 22, micShittyBassBoostPercent: 5, micShittyBassResonancePercent: 10, micShittyBitcrushPercent: 100, micShittyFlutterPercent: 30, micShittyMufflePercent: 48, micShittyStaticPercent: 52, micShittyDropoutPercent: 100, micShittyClippingPercent: 92, micShittyHardCutout: true },
-    bullhorn: { micBitrateKbps: 12, micSampleRate: 16000, micPtimeMs: 20, micShittyVoiceBoostPercent: 70, micShittyBitcrushPercent: 28, micShittyMufflePercent: 58, micShittyStaticPercent: 6, micShittyClippingPercent: 85 },
-    chipmunk: { micBitrateKbps: 64, micSampleRate: 48000, micPtimeMs: 20, micShittyPitchShiftPercent: 70, micShittyVoiceBoostPercent: 20 }
-} satisfies Record<ShittyMicEffectPreset, Partial<StreamEnhancerConfig>>;
-
-export function applyShittyMicEffectPreset(config: StreamEnhancerConfig, preset: ShittyMicEffectPreset): StreamEnhancerConfig {
-    const base = applyMicPreset(config, "shittyMic");
-    return normalizeConfig({ ...base, ...noShittyMicEffects, ...shittyMicEffectValues[preset] });
-}
-
-const syncLiveMicPresetSettings = (config: StreamEnhancerConfig, preset: MicQualityPreset) => {
-    const location = "StreamEnhancer";
-    const processing = getEffectiveMicProcessing(config);
-    const bypassSystemInputProcessing = processing.bypassSystemInputProcessing || preset !== "shittyMic";
-
-    liveMicActionCreators.setAutomaticGainControl?.(processing.autoGainControl, location);
-    liveMicActionCreators.setEchoCancellation?.(processing.echoCancellation, location);
-    liveMicActionCreators.setNoiseSuppression?.(processing.noiseSuppression, location);
-    liveMicActionCreators.setNoiseCancellation?.(processing.nativeNoiseCancellation, location);
-    liveMicActionCreators.setBypassSystemInputProcessing?.(bypassSystemInputProcessing, location);
-};
-
-const syncLiveMicConnections = (config: StreamEnhancerConfig) => {
-    const mediaEngine = mediaEngineStore?.getMediaEngine?.();
-    const liveBitrate = Math.max(1000, config.micBitrateKbps * 1000);
-    const processing = getEffectiveMicProcessing(config);
-    const liveInputVolume = clamp(defaultMicInputVolume + config.micShittyVoiceBoostPercent * 2, defaultMicInputVolume, maxMicInputVolume);
-    let synced = false;
-
-    if (liveMicActionCreators.setInputVolume) {
-        liveMicActionCreators.setInputVolume(liveInputVolume);
-        synced = true;
-    }
-
-    liveMicActionCreators.setAutomaticGainControl?.(processing.autoGainControl, "StreamEnhancer");
-    liveMicActionCreators.setEchoCancellation?.(processing.echoCancellation, "StreamEnhancer");
-    liveMicActionCreators.setNoiseSuppression?.(processing.noiseSuppression, "StreamEnhancer");
-    liveMicActionCreators.setNoiseCancellation?.(processing.nativeNoiseCancellation, "StreamEnhancer");
-    liveMicActionCreators.setBypassSystemInputProcessing?.(processing.bypassSystemInputProcessing, "StreamEnhancer");
-
-    mediaEngine?.eachConnection?.(connection => {
-        synced = true;
-        connection.setVoiceBitRate?.(liveBitrate);
-        connection.setAutomaticGainControl?.(processing.autoGainControl);
-        connection.setEchoCancellation?.(processing.echoCancellation);
-        connection.setNoiseSuppression?.(processing.noiseSuppression);
-        connection.setNoiseCancellation?.(processing.nativeNoiseCancellation);
-    });
-
-    return synced;
-};
-
-export const syncCurrentLiveMicConnections = () => {
-    return syncLiveMicConnections(normalizeConfig(streamEnhancerSettings.store.config));
-};
-
-const refreshLiveMicrophoneInput = () => {
-    const inputDeviceId = mediaEngineStore?.getInputDeviceId?.();
-    const mediaEngine = mediaEngineStore?.getMediaEngine?.();
-    if (!inputDeviceId || !mediaEngine?.setAudioInputDevice) return;
-
-    const inputDevices = Object.values(mediaEngineStore?.getInputDevices?.() ?? {});
-    const alternateInputDeviceId = inputDevices.find(device => device.id && !device.disabled && device.id !== inputDeviceId)?.id;
-    if (!alternateInputDeviceId) {
-        mediaEngine.setAudioInputDevice(inputDeviceId);
-        return;
-    }
-
-    mediaEngine.setAudioInputDevice(alternateInputDeviceId);
-    setTimeout(() => mediaEngine.setAudioInputDevice?.(inputDeviceId), liveMicrophoneRefreshSwapDelayMs);
-};
-
-export const scheduleLiveMicrophoneRefresh = () => {
-    if (pendingLiveMicrophoneRefresh != null) clearTimeout(pendingLiveMicrophoneRefresh);
-    pendingLiveMicrophoneRefresh = setTimeout(() => {
-        pendingLiveMicrophoneRefresh = null;
-        refreshLiveMicrophoneInput();
-    }, 120);
-};
 
 export const syncCurrentGoLiveSource = (config: StreamEnhancerConfig) => {
     if (!shouldOverrideStreamResolution()) return;
@@ -959,59 +496,11 @@ export const syncCurrentGoLiveSource = (config: StreamEnhancerConfig) => {
     });
 };
 
-export const applyMicPresetAndSync = (config: StreamEnhancerConfig, preset: MicQualityPreset) => {
-    installMicrophoneInterceptor();
-    const next = applyMicPreset(config, preset);
-    streamEnhancerSettings.store.config = next;
-    const syncedEffects = syncLiveMicrophoneEffects();
-    const syncedConnections = syncLiveMicConnections(next);
-
-    if (!syncedEffects && !syncedConnections) {
-        syncLiveMicPresetSettings(next, preset);
-        refreshLiveMicrophoneInput();
-    }
-
-    return next;
-};
-
-export const applyShittyMicEffectPresetAndSync = (config: StreamEnhancerConfig, preset: ShittyMicEffectPreset) => {
-    installMicrophoneInterceptor();
-    const next = applyShittyMicEffectPreset(config, preset);
-    streamEnhancerSettings.store.config = next;
-    const syncedEffects = syncLiveMicrophoneEffects();
-    const syncedConnections = syncLiveMicConnections(next);
-    scheduleLiveMicrophoneRefresh();
-
-    if (!syncedEffects && !syncedConnections) refreshLiveMicrophoneInput();
-
-    return next;
-};
-
-const toMicEffectSettings = (config: StreamEnhancerConfig): MicEffectSettings => ({
-    pitchPercent: config.micShittyPitchShiftPercent,
-    echoPercent: config.micShittyEchoPercent,
-    ringPercent: config.micShittyFlutterPercent,
-    staticPercent: config.micShittyStaticPercent,
-    dropoutPercent: config.micShittyDropoutPercent,
-    bitcrushPercent: config.micShittyBitcrushPercent,
-    clippingPercent: config.micShittyClippingPercent,
-    voiceBoostPercent: config.micShittyVoiceBoostPercent,
-    hardCutout: config.micShittyHardCutout
-});
-
-// Bass, resonance and muffle also run on the effect path, so they count as effects.
-const hasMicEffects = (config: StreamEnhancerConfig) => isMicEffectActive(toMicEffectSettings(config))
-    || config.micShittyBassBoostPercent > 0
-    || config.micShittyBassResonancePercent > 0
-    || config.micShittyMufflePercent > 0;
-
-export const isShittyMicMode = (config: StreamEnhancerConfig) => config.micTweaksEnabled && hasMicEffects(config);
-
-function getActiveConflicts(): string[] {
+export function getActiveConflicts(): string[] {
     return conflictingPlugins.filter(name => isPluginEnabled(name));
 }
 
-function forceRefreshStreamPreview() {
+export function forceRefreshStreamPreview() {
     const currentUser = UserStore.getCurrentUser();
     const currentUserId = currentUser?.id != null ? String(currentUser.id) : null;
     if (!currentUserId) return;
@@ -1021,7 +510,7 @@ function forceRefreshStreamPreview() {
     if (!ownStream || ownStream.channelId == null) {
         Toasts.show({
             id: Toasts.genId(),
-            message: "StreamEnhancer: No active stream found to refresh preview.",
+            message: "Stream settings: No active stream found to refresh preview.",
             type: Toasts.Type.FAILURE
         });
         return;
@@ -1039,7 +528,7 @@ function forceRefreshStreamPreview() {
     if (streamId == null) {
         Toasts.show({
             id: Toasts.genId(),
-            message: "StreamEnhancer: Preview refresh needs an active stream ID. Try again after the stream stabilizes.",
+            message: "Stream settings: Preview refresh needs an active stream ID. Try again after the stream stabilizes.",
             type: Toasts.Type.FAILURE
         });
         return;
@@ -1056,12 +545,25 @@ function forceRefreshStreamPreview() {
 
     Toasts.show({
         id: Toasts.genId(),
-        message: "StreamEnhancer: Requested immediate stream preview refresh.",
+        message: "Stream settings: Requested immediate stream preview refresh.",
         type: Toasts.Type.SUCCESS
     });
 }
 
-function NumberEditor({
+export function SectionHeading({ children }: { children: ReactNode; }) {
+    return (
+        <Flex alignItems="center" gap={8} style={{ marginTop: "4px" }}>
+            <div style={{
+                width: "3px", height: "13px", borderRadius: "2px",
+                background: "var(--brand-experiment, var(--background-brand))",
+                flexShrink: 0,
+            }} />
+            <Heading tag="h5" style={{ margin: 0 }}>{children}</Heading>
+        </Flex>
+    );
+}
+
+export function NumberEditor({
     label,
     value,
     min,
@@ -1071,50 +573,134 @@ function NumberEditor({
     markerFormatter
 }: NumberEditorProps) {
     const choices = sliderChoices(markers, min, max);
+    const lastEmittedRef = useRef(value);
+    const revRef = useRef(0);
+    if (value !== lastEmittedRef.current) {
+        lastEmittedRef.current = value;
+        revRef.current += 1;
+    }
     const format = (position: number) => markerFormatter?.(choiceAt(position, choices)) ?? String(choiceAt(position, choices));
+    const displayValue = markerFormatter?.(value) ?? String(value);
     return (
-        <div className={cl("control")}>
-            <div className={cl("label")}>
-                {label}: <span className={cl("label-value")}>{value}</span>
-            </div>
+        <Flex flexDirection="column" gap={8} style={{ width: "100%" }}>
+            <Flex justifyContent="space-between">
+                <BaseText size="md" weight="medium" color="text-default">{label}</BaseText>
+                <BaseText size="sm" weight="semibold" color="text-muted">{displayValue}</BaseText>
+            </Flex>
             <Slider
+                key={`${label}-${revRef.current}`}
                 minValue={0}
                 maxValue={choices.length - 1}
                 markers={choices.map((_, index) => index)}
                 initialValue={nearestChoice(value, choices)}
                 keyboardStep={1}
                 stickToMarkers={true}
-                onValueChange={next => onChange(choiceAt(next, choices))}
+                onValueChange={next => {
+                    const picked = choiceAt(next, choices);
+                    lastEmittedRef.current = picked;
+                    onChange(picked);
+                }}
                 onMarkerRender={next => <span className="vc-stream-enhancer-slider-marker">{showChoiceLabel(next, choices.length) ? format(next) : ""}</span>}
                 onValueRender={format}
             />
-        </div>
+        </Flex>
     );
 }
 
-function SettingsSection({ title, children }: SettingsSectionProps) {
+export function PreviewUrlEditor({
+    value,
+    onChange
+}: {
+    value: string;
+    onChange: (sanitizedUrl: string) => void;
+}) {
+    const [draft, setDraft] = useState(value);
+
+    useEffect(() => {
+        setDraft(value);
+    }, [value]);
+
+    const commit = (raw: string) => {
+        const sanitized = sanitizePreviewUrl(raw);
+        if (!raw.trim()) {
+            setDraft("");
+            onChange("");
+            return;
+        }
+        if (sanitized) {
+            setDraft(sanitized);
+            onChange(sanitized);
+        }
+    };
+
+    const isInvalidDraft = draft.trim().length > 0 && !sanitizePreviewUrl(draft);
+
     return (
-        <div className={cl("group")}>
-            <Heading tag="h4" className={cl("section-title")}>{title}</Heading>
-            {children}
-        </div>
+        <>
+            <BaseText size="md" weight="medium" color="text-default">Preview Image URL</BaseText>
+            <TextInput
+                value={draft}
+                placeholder="https://example.com/preview.png or data:image/..."
+                onChange={next => {
+                    setDraft(next);
+                    if (!next.trim() || sanitizePreviewUrl(next)) {
+                        onChange(sanitizePreviewUrl(next));
+                    }
+                }}
+                onBlur={() => commit(draft)}
+            />
+            {isInvalidDraft && (
+                <Paragraph style={{ color: "var(--status-warning, #f0b232)", fontSize: "12px" }}>
+                    Enter a valid http://, https://, or data:image/... URL.
+                </Paragraph>
+            )}
+            <Flex gap={8}>
+                <Button
+                    size="small"
+                    variant="secondary"
+                    disabled={!draft && !value}
+                    onClick={() => {
+                        setDraft("");
+                        onChange("");
+                    }}
+                >
+                    Clear Preview URL
+                </Button>
+            </Flex>
+        </>
     );
+}
+
+export type PickerTab = "apps" | "screens" | "devices";
+export const pickerTabs: Array<{ label: string; value: PickerTab; }> = [
+    { label: "Applications", value: "apps" },
+    { label: "Entire Screen", value: "screens" },
+    { label: "Devices", value: "devices" }
+];
+
+let modalStyleLocks = 0;
+let modalEnabledStyle = false;
+
+export function useStreamEnhancerModalStyle() {
+    useEffect(() => {
+        if (modalStyleLocks++ === 0) {
+            modalEnabledStyle = !isStyleEnabled(managedStyle);
+            if (modalEnabledStyle) enableStyle(managedStyle);
+        }
+        return () => {
+            if (--modalStyleLocks === 0 && modalEnabledStyle) {
+                modalEnabledStyle = false;
+                disableStyle(managedStyle);
+            }
+        };
+    }, []);
 }
 
 export function StreamEnhancerControlPanel() {
+    useStreamEnhancerModalStyle();
     const { config } = streamEnhancerSettings.use(["config"]);
     const normalized = normalizeConfig(config);
-    const [availableCodecs, setAvailableCodecs] = useState<Record<StreamCodec, boolean>>({
-        auto: true,
-        av1: false,
-        vp9: false,
-        h264: true
-    });
     const conflicts = getActiveConflicts();
-    const selectedResolution = getSelectedResolution(normalized.streamWidth, normalized.streamHeight);
-    const resolutionOptions = streamResolutionOptions.some(option => option.value === selectedResolution)
-        ? streamResolutionOptions
-        : [{ label: selectedResolution, value: selectedResolution }, ...streamResolutionOptions];
     const set = <K extends keyof StreamEnhancerConfig>(key: K, next: StreamEnhancerConfig[K]) => {
         const updated = normalizeConfig({ ...normalized, [key]: next });
         streamEnhancerSettings.store.config = updated;
@@ -1125,210 +711,129 @@ export function StreamEnhancerControlPanel() {
         }
     };
 
-    useEffect(() => {
-        installMicrophoneInterceptor();
-    }, []);
-
-    useEffect(() => {
-        void refreshAvailableVideoCodecs().then(() => {
-            setAvailableCodecs({
-                auto: true,
-                av1: isStreamCodecAvailable("av1"),
-                vp9: isStreamCodecAvailable("vp9"),
-                h264: true
-            });
-        });
-    }, []);
-
     return (
-        <div className={cl("card")}>
-            <ErrorCard>
-                StreamEnhancer overrides Discord's normal stream and microphone pipeline. Keep only one stream tuning plugin enabled and restart Discord after changing overlapping plugins.
-                {conflicts.length > 0 ? ` Active conflicts: ${conflicts.join(", ")}.` : ""}
-            </ErrorCard>
+        <Flex flexDirection="column" gap={16} className={cl("card")}>
+            {conflicts.length > 0 && (
+                <ErrorCard>
+                    StreamEnhancer replaces Discord's normal stream pipeline. Keep other stream tuning plugins off and restart Discord after changing them.
+                    {` Active conflicts: ${conflicts.join(", ")}.`}
+                </ErrorCard>
+            )}
 
-            <SettingsSection title="Screenshare Quality">
-                <FormSwitch value={normalized.streamTweaksEnabled} onChange={value => set("streamTweaksEnabled", value)} title="Override FPS and resolution" />
-                <div className={cl("label")}>Quick preset</div>
-                <div className={cl("preset-row")}>
-                    {streamPresetButtons.map(([preset, label]) => (
-                        <Button key={preset} size="small" variant="secondary" onClick={() => { streamEnhancerSettings.store.config = applyStreamPreset(normalized, preset); }}>
-                            {label}
+            <SectionHeading>Spoofed Stream Badge</SectionHeading>
+            <Card variant="primary">
+                <Flex flexDirection="column" gap={12}>
+                    <Flex flexDirection="column" gap={8} style={{ width: "100%" }}>
+                        <BaseText size="md" weight="medium" color="text-default">Badge Visibility</BaseText>
+                        <Select
+                            options={badgeVisibilityOptions}
+                            select={option => set("badgeVisibility", sanitizeBadgeVisibility(option))}
+                            isSelected={option => option === normalized.badgeVisibility}
+                            serialize={option => option}
+                            closeOnSelect={true}
+                        />
+                    </Flex>
+                    <FormSwitch
+                        value={normalized.spoofBadgeEnabled}
+                        onChange={value => set("spoofBadgeEnabled", value)}
+                        title="Show Spoofed Resolution and FPS"
+                        description="Changes your screen-share badge for you and viewers. Actual capture quality, bitrate, and camera settings stay the same. Start a new screen share after changing these values to update viewers."
+                    />
+                    <NumberEditor label="Badge Resolution" value={normalized.spoofBadgeHeight} min={144} max={maxBadgeHeight} markers={badgeResolutionPresets} markerFormatter={next => `${next}p`} onChange={next => { streamEnhancerSettings.store.config = normalizeConfig({ ...normalized, ...badgeSize(next) }); }} />
+                    <NumberEditor label="Badge FPS" value={normalized.spoofBadgeFps} min={1} max={maxBadgeFps} markers={badgeFpsPresets} onChange={next => set("spoofBadgeFps", next)} />
+                </Flex>
+            </Card>
+
+            <SectionHeading>Preview Appearance</SectionHeading>
+            <Card variant="primary">
+                <Flex flexDirection="column" gap={12}>
+                    <FormSwitch value={normalized.previewTweaksEnabled} onChange={value => set("previewTweaksEnabled", value)} title="Enable Stream Preview Tweaks" />
+                    <FormSwitch value={normalized.previewStretchFill} onChange={value => set("previewStretchFill", value)} title="Stretch Custom Preview to Fill" />
+                    <FormSwitch value={normalized.previewFlipX} onChange={value => set("previewFlipX", value)} title="Flip Custom Preview Horizontally" />
+                    <FormSwitch value={normalized.previewFlipY} onChange={value => set("previewFlipY", value)} title="Flip Custom Preview Vertically" />
+                    <NumberEditor label="Preview Scale" value={normalized.previewScalePercent} min={80} max={160} markers={[80, 90, 100, 110, 120, 140, 160]} markerFormatter={v => `${v}%`} onChange={next => set("previewScalePercent", next)} />
+                    <NumberEditor label="Preview Saturation" value={normalized.previewSaturationPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} markerFormatter={v => `${v}%`} onChange={next => set("previewSaturationPercent", next)} />
+                    <NumberEditor label="Preview Contrast" value={normalized.previewContrastPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} markerFormatter={v => `${v}%`} onChange={next => set("previewContrastPercent", next)} />
+                </Flex>
+            </Card>
+
+            <SectionHeading>Preview Upload Pipeline</SectionHeading>
+            <Card variant="primary">
+                <Flex flexDirection="column" gap={12}>
+                    <NumberEditor label="Preview Upload Width" value={normalized.previewUploadWidth} min={320} max={3840} markers={[640, 960, 1280, 1600, 1920, 2560, 3840]} markerFormatter={v => `${v}px`} onChange={next => set("previewUploadWidth", next)} />
+                    <NumberEditor label="Preview Upload Height" value={normalized.previewUploadHeight} min={180} max={2160} markers={[360, 540, 720, 900, 1080, 1440, 2160]} markerFormatter={v => `${v}px`} onChange={next => set("previewUploadHeight", next)} />
+                    <NumberEditor label="Preview JPEG Quality" value={normalized.previewJpegQualityPercent} min={10} max={100} markers={[10, 25, 40, 55, 70, 85, 100]} markerFormatter={v => `${v}%`} onChange={next => set("previewJpegQualityPercent", next)} />
+                    <NumberEditor label="Preview Refresh Interval" value={normalized.previewRefreshIntervalSec} min={5} max={300} markers={[5, 15, 30, 60, 120, 300]} markerFormatter={v => `${v}s`} onChange={next => set("previewRefreshIntervalSec", next)} />
+                    <NumberEditor label="Preview Retry Interval" value={normalized.previewRetryIntervalSec} min={3} max={120} markers={[3, 5, 10, 15, 30, 60, 120]} markerFormatter={v => `${v}s`} onChange={next => set("previewRetryIntervalSec", next)} />
+                    <FormSwitch value={normalized.previewUploadFilterEnabled} onChange={value => set("previewUploadFilterEnabled", value)} title="Enable Upload Contrast & Sharpness Filter" />
+                    <NumberEditor label="Upload Filter Contrast" value={normalized.previewUploadFilterContrastPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} markerFormatter={v => `${v}%`} onChange={next => set("previewUploadFilterContrastPercent", next)} />
+                    <Flex gap={8}>
+                        <Button size="small" variant="secondary" style={{ backgroundColor: "#174b71", color: "#fff" }} onClick={forceRefreshStreamPreview}>
+                            Force Refresh Preview
                         </Button>
-                    ))}
-                </div>
-                <div className={cl("label")}>Video codec</div>
-                <div className={cl("preset-row")}>
-                    {codecButtons.map(codec => (
-                        <Button
-                            key={codec}
-                            size="small"
-                            variant={codec === normalized.streamCodec ? "primary" : "secondary"}
-                            className={codec === normalized.streamCodec ? cl("codec-active") : ""}
-                            disabled={!availableCodecs[codec]}
-                            onClick={() => set("streamCodec", getSupportedStreamCodec(codec))}
-                        >
-                            {codec.toUpperCase()}
+                    </Flex>
+                </Flex>
+            </Card>
+
+            <SectionHeading>Custom Stream Preview Image</SectionHeading>
+            <Card variant="primary">
+                <Flex flexDirection="column" gap={10}>
+                    <Paragraph style={{ color: "var(--text-muted)", fontSize: "13px" }}>
+                        {normalized.customPreviewFileName ? `Using file: ${normalized.customPreviewFileName}` : "No file chosen. The URL below is used if set."}
+                    </Paragraph>
+                    <Flex gap={8} style={{ flexWrap: "wrap" }}>
+                        <Button size="small" variant="secondary" style={{ backgroundColor: "#174b71", color: "#fff" }} onClick={() => chooseCustomPreviewFile(name => set("customPreviewFileName", name))}>
+                            Choose Image File
                         </Button>
-                    ))}
-                </div>
-                <Divider />
-                <FormSwitch value={normalized.streamHdrExperimentEnabled} onChange={value => set("streamHdrExperimentEnabled", value)} title="Enable HDR Go Live experiment" description="Forces Discord's 2026-02 Go Live HDR experiment into its HDR-enabled treatment." />
-                <FormSwitch value={normalized.streamHdrCaptureMode} onChange={value => set("streamHdrCaptureMode", value)} title="Use HDR capture mode" description="Passes Discord's HDR capture mode through to the native capture pipeline." />
-                <NumberEditor label="Max stream FPS" value={normalized.streamMaxFps} min={minStreamFps} max={maxStreamFps} markers={streamFpsMarkers} onChange={next => set("streamMaxFps", next)} />
-                <div className={cl("label")}>Stream resolution</div>
-                <Select
-                    options={resolutionOptions}
-                    isSelected={value => value === selectedResolution}
-                    select={value => applySelectedResolution(value, normalized)}
-                    serialize={value => value}
-                />
-                <NumberEditor label="Resolution scale (%)" value={normalized.streamScalePercent} min={50} max={400} markers={[50, 75, 100, 125, 150, 200, 250, 300, 400]} onChange={next => set("streamScalePercent", next)} />
-                <NumberEditor label="Video bitrate (kbps)" value={normalized.streamVideoBitrateKbps} min={250} max={120000} markers={[5000, 20000, 50000, 120000]} markerFormatter={compactMarker} onChange={next => set("streamVideoBitrateKbps", next)} />
-                <NumberEditor label="Minimum video bitrate (kbps)" value={normalized.streamMinVideoBitrateKbps} min={250} max={120000} markers={[5000, 20000, 50000, 120000]} markerFormatter={compactMarker} onChange={next => set("streamMinVideoBitrateKbps", next)} />
-            </SettingsSection>
-
-            <SettingsSection title="Microphone Quality">
-                <FormSwitch value={normalized.micTweaksEnabled} onChange={value => set("micTweaksEnabled", value)} title="Improve microphone quality" />
-                <div className={cl("note")}>Discord still encodes voice chat, so this aims for the cleanest path Discord will allow rather than true lossless audio.</div>
-                <div className={cl("label")}>Quick preset</div>
-                <div className={cl("preset-row")}>
-                    {micPresetButtons.map(([preset, label]) => (
-                        <Button key={preset} size="small" variant="secondary" onClick={() => { applyMicPresetAndSync(normalized, preset); }}>
-                            {label}
+                        <Button size="small" variant="secondary" onClick={() => clearChosenPreviewFile(() => set("customPreviewFileName", ""))}>
+                            Clear Image File
                         </Button>
-                    ))}
-                </div>
-                <Divider />
-                <NumberEditor label="Upload bitrate (kbps)" value={normalized.micBitrateKbps} min={1} max={512} markers={[1, 2, 4, 8, 12, 16, 24, 32, 64, 96, 128, 256, 320, 512]} onChange={next => set("micBitrateKbps", next)} />
-                <NumberEditor label="Sample rate (Hz)" value={normalized.micSampleRate} min={8000} max={192000} markers={[16000, 48000, 96000, 192000]} markerFormatter={hzMarker} onChange={next => set("micSampleRate", next)} />
-                <NumberEditor label="Input channels" value={normalized.micChannelCount} min={1} max={2} markers={[1, 2]} onChange={next => set("micChannelCount", next)} />
-                <NumberEditor label="Mic gain (%)" value={normalized.micGainPercent} min={25} max={300} markers={[25, 50, 75, 100, 125, 150, 200, 250, 300]} onChange={next => { set("micGainPercent", next); syncLiveMicrophoneEffects(); syncCurrentLiveMicConnections(); scheduleLiveMicrophoneRefresh(); }} />
-                <div className={cl("label")}>Input routing</div>
-                <Select
-                    options={micChannelRoutingOptions}
-                    select={option => set("micChannelRouting", sanitizeMicChannelRouting(option))}
-                    isSelected={option => option === normalized.micChannelRouting}
-                    serialize={option => option}
-                />
-                <NumberEditor label="Encoder quality" value={normalized.micOpusComplexity} min={0} max={10} markers={[0, 2, 4, 6, 8, 10]} onChange={next => set("micOpusComplexity", next)} />
-                <NumberEditor label="Packet loss protection (%)" value={normalized.micPacketLossPercent} min={0} max={30} markers={[0, 2, 5, 10, 15, 20, 30]} onChange={next => set("micPacketLossPercent", next)} />
-                <NumberEditor label="Packet duration (ms)" value={normalized.micPtimeMs} min={10} max={60} markers={[10, 20, 30, 40, 50, 60]} onChange={next => set("micPtimeMs", next)} />
-                <NumberEditor label="Playback rate hint (Hz)" value={normalized.micMaxPlaybackRate} min={8000} max={192000} markers={[16000, 48000, 96000, 192000]} markerFormatter={hzMarker} onChange={next => set("micMaxPlaybackRate", next)} />
-                <Divider />
-                <div className={cl("label")}>Voice effect</div>
-                <div className={cl("preset-row")}>
-                    {shittyMicEffectPresetButtons.map(([preset, label]) => (
-                        <Button key={preset} size="small" variant="secondary" onClick={() => { applyShittyMicEffectPresetAndSync(normalized, preset); }}>
-                            {label}
-                        </Button>
-                    ))}
-                </div>
-                {normalized.micTweaksEnabled && (
-                    <>
-                        <Divider />
-                        <div className={cl("grid")}>
-                            <NumberEditor label="Bad mic amplifier (%)" value={normalized.micShittyVoiceBoostPercent} min={0} max={100} markers={[0, 10, 20, 30, 40, 50, 60, 75, 100]} onChange={next => { set("micShittyVoiceBoostPercent", next); syncLiveMicrophoneEffects(); syncCurrentLiveMicConnections(); scheduleLiveMicrophoneRefresh(); }} />
-                            <NumberEditor label="Voice pitch (%)" value={normalized.micShittyPitchShiftPercent} min={-50} max={100} markers={[-50, -35, -20, 0, 20, 50, 70, 100]} onChange={next => { set("micShittyPitchShiftPercent", next); syncLiveMicrophoneEffects(); scheduleLiveMicrophoneRefresh(); }} />
-                            <NumberEditor label="Echo (%)" value={normalized.micShittyEchoPercent} min={0} max={100} markers={[0, 10, 20, 30, 40, 50, 60, 75, 100]} onChange={next => { set("micShittyEchoPercent", next); syncLiveMicrophoneEffects(); scheduleLiveMicrophoneRefresh(); }} />
-                            <NumberEditor label="Bad mic bass boost (%)" value={normalized.micShittyBassBoostPercent} min={0} max={100} markers={[0, 10, 20, 30, 40, 50, 60, 75, 100]} onChange={next => { set("micShittyBassBoostPercent", next); syncLiveMicrophoneEffects(); scheduleLiveMicrophoneRefresh(); }} />
-                            <NumberEditor label="Bad mic bass resonance (%)" value={normalized.micShittyBassResonancePercent} min={0} max={100} markers={[0, 10, 20, 30, 40, 50, 60, 75, 100]} onChange={next => { set("micShittyBassResonancePercent", next); syncLiveMicrophoneEffects(); scheduleLiveMicrophoneRefresh(); }} />
-                            <NumberEditor label="Bad mic bitcrush (%)" value={normalized.micShittyBitcrushPercent} min={0} max={100} markers={[0, 10, 20, 30, 40, 50, 60, 75, 100]} onChange={next => { set("micShittyBitcrushPercent", next); syncLiveMicrophoneEffects(); scheduleLiveMicrophoneRefresh(); }} />
-                            <NumberEditor label="Robot ring mod (%)" value={normalized.micShittyFlutterPercent} min={0} max={100} markers={[0, 10, 20, 30, 40, 50, 60, 75, 100]} onChange={next => { set("micShittyFlutterPercent", next); syncLiveMicrophoneEffects(); scheduleLiveMicrophoneRefresh(); }} />
-                            <NumberEditor label="Bad mic muffle (%)" value={normalized.micShittyMufflePercent} min={0} max={100} markers={[0, 10, 20, 30, 40, 50, 60, 75, 100]} onChange={next => { set("micShittyMufflePercent", next); syncLiveMicrophoneEffects(); scheduleLiveMicrophoneRefresh(); }} />
-                            <NumberEditor label="Bad mic static (%)" value={normalized.micShittyStaticPercent} min={0} max={100} markers={[0, 10, 20, 30, 40, 50, 60, 75, 100]} onChange={next => { set("micShittyStaticPercent", next); syncLiveMicrophoneEffects(); scheduleLiveMicrophoneRefresh(); }} />
-                            <NumberEditor label="Bad mic dropout (%)" value={normalized.micShittyDropoutPercent} min={0} max={100} markers={[0, 10, 20, 30, 40, 50, 60, 75, 100]} onChange={next => { set("micShittyDropoutPercent", next); syncLiveMicrophoneEffects(); scheduleLiveMicrophoneRefresh(); }} />
-                            <NumberEditor label="Bad mic clipping (%)" value={normalized.micShittyClippingPercent} min={0} max={100} markers={[0, 10, 20, 30, 40, 50, 60, 75, 100]} onChange={next => { set("micShittyClippingPercent", next); syncLiveMicrophoneEffects(); scheduleLiveMicrophoneRefresh(); }} />
-                            <FormSwitch value={normalized.micShittyHardCutout} onChange={value => { set("micShittyHardCutout", value); syncLiveMicrophoneEffects(); scheduleLiveMicrophoneRefresh(); }} title="Cut out more aggressively" />
-                        </div>
-                    </>
-                )}
-                <Divider />
-                <div className={cl("grid")}>
-                    <FormSwitch value={normalized.micStereo} onChange={value => set("micStereo", value)} title="Ask Discord for stereo" />
-                    <FormSwitch value={normalized.receiveStereoAudio} onChange={value => set("receiveStereoAudio", value)} title="Prefer stereo playback" />
-                    <FormSwitch value={normalized.forceRemoteMonoAudio} onChange={value => set("forceRemoteMonoAudio", value)} title="Force incoming voices to mono" />
-                    <FormSwitch value={normalized.micDtx} onChange={value => set("micDtx", value)} title="Silence compression" />
-                    <FormSwitch value={normalized.micFec} onChange={value => set("micFec", value)} title="Forward error correction" />
-                    <FormSwitch value={normalized.micEchoCancellation} onChange={value => set("micEchoCancellation", value)} title="Echo cancellation" />
-                    <FormSwitch value={normalized.micNoiseSuppression} onChange={value => set("micNoiseSuppression", value)} title="Noise suppression" />
-                    <FormSwitch value={normalized.micAutoGainControl} onChange={value => set("micAutoGainControl", value)} title="Auto gain control" />
-                    <FormSwitch value={normalized.micForceCbr} onChange={value => set("micForceCbr", value)} title="Use constant bitrate" />
-                    <FormSwitch value={normalized.micPriorityBoost} onChange={value => set("micPriorityBoost", value)} title="Favor mic quality" />
-                </div>
-            </SettingsSection>
+                    </Flex>
+                    <Divider />
+                    <PreviewUrlEditor value={normalized.customPreviewUrl} onChange={url => set("customPreviewUrl", url)} />
+                    <Paragraph style={{ color: "var(--text-muted)", fontSize: "12px" }}>
+                        A chosen file takes priority over the URL. Some image hosts block cross-origin loads, so a local file always works. Changes apply live to outgoing media and stream previews.
+                    </Paragraph>
+                </Flex>
+            </Card>
 
-            <SettingsSection title="Spoofed stream badge">
-                <div className={cl("label")}>Badge visibility</div>
-                <Select
-                    options={badgeVisibilityOptions}
-                    select={option => set("badgeVisibility", sanitizeBadgeVisibility(option))}
-                    isSelected={option => option === normalized.badgeVisibility}
-                    serialize={option => option}
-                />
-                <FormSwitch value={normalized.spoofBadgeEnabled} onChange={value => set("spoofBadgeEnabled", value)} title="Show spoofed resolution and FPS" />
-                <div>Changes your screen-share badge for you and viewers. Actual capture quality, bitrate, and camera settings stay the same. Start a new screen share after changing these values to update viewers.</div>
-                <NumberEditor label="Badge resolution" value={normalized.spoofBadgeHeight} min={144} max={maxBadgeHeight} markers={badgeResolutionPresets} markerFormatter={next => `${next}p`} onChange={next => { streamEnhancerSettings.store.config = normalizeConfig({ ...normalized, ...badgeSize(next) }); }} />
-                <NumberEditor label="Badge FPS" value={normalized.spoofBadgeFps} min={1} max={maxBadgeFps} markers={badgeFpsPresets} onChange={next => set("spoofBadgeFps", next)} />
-            </SettingsSection>
-
-            <SettingsSection title="Preview Controls">
-                <FormSwitch value={normalized.previewTweaksEnabled} onChange={value => set("previewTweaksEnabled", value)} title="Enable stream preview tweaks" />
-                <FormSwitch value={normalized.previewStretchFill} onChange={value => set("previewStretchFill", value)} title="Stretch custom preview to fill" />
-                <FormSwitch value={normalized.previewFlipX} onChange={value => set("previewFlipX", value)} title="Flip custom preview horizontally" />
-                <FormSwitch value={normalized.previewFlipY} onChange={value => set("previewFlipY", value)} title="Flip custom preview vertically" />
-                <NumberEditor label="Preview scale (%)" value={normalized.previewScalePercent} min={80} max={160} markers={[80, 90, 100, 110, 120, 140, 160]} onChange={next => set("previewScalePercent", next)} />
-                <NumberEditor label="Preview saturation (%)" value={normalized.previewSaturationPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} onChange={next => set("previewSaturationPercent", next)} />
-                <NumberEditor label="Preview contrast (%)" value={normalized.previewContrastPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} onChange={next => set("previewContrastPercent", next)} />
-                <Divider />
-                <Heading tag="h5" className={cl("section-subtitle")}>Upload pipeline</Heading>
-                <NumberEditor label="Preview upload width" value={normalized.previewUploadWidth} min={320} max={3840} markers={[640, 960, 1280, 1600, 1920, 2560, 3840]} onChange={next => set("previewUploadWidth", next)} />
-                <NumberEditor label="Preview upload height" value={normalized.previewUploadHeight} min={180} max={2160} markers={[360, 540, 720, 900, 1080, 1440, 2160]} onChange={next => set("previewUploadHeight", next)} />
-                <NumberEditor label="Preview JPEG quality (%)" value={normalized.previewJpegQualityPercent} min={10} max={100} markers={[10, 25, 40, 55, 70, 85, 100]} onChange={next => set("previewJpegQualityPercent", next)} />
-                <NumberEditor label="Preview refresh interval (sec)" value={normalized.previewRefreshIntervalSec} min={5} max={300} markers={[5, 15, 30, 60, 120, 300]} onChange={next => set("previewRefreshIntervalSec", next)} />
-                <NumberEditor label="Preview retry interval (sec)" value={normalized.previewRetryIntervalSec} min={3} max={120} markers={[3, 5, 10, 15, 30, 60, 120]} onChange={next => set("previewRetryIntervalSec", next)} />
-                <FormSwitch value={normalized.previewUploadFilterEnabled} onChange={value => set("previewUploadFilterEnabled", value)} title="Enable upload contrast and sharpness filter" />
-                <NumberEditor label="Upload filter contrast (%)" value={normalized.previewUploadFilterContrastPercent} min={50} max={200} markers={[50, 75, 100, 125, 150, 175, 200]} onChange={next => set("previewUploadFilterContrastPercent", next)} />
-                <Button size="small" variant="secondary" onClick={forceRefreshStreamPreview}>Force Refresh Preview</Button>
-                <Divider />
-                <Heading tag="h5" className={cl("section-subtitle")}>Custom stream preview image</Heading>
-                <div className={cl("note")}>{normalized.customPreviewFileName ? `Using file: ${normalized.customPreviewFileName}` : "No file chosen. The URL below is used if set."}</div>
-                <Button size="small" variant="secondary" onClick={() => chooseCustomPreviewFile(name => set("customPreviewFileName", name))}>Choose image file</Button>
-                <Button size="small" variant="secondary" onClick={() => clearChosenPreviewFile(() => set("customPreviewFileName", ""))}>Clear image file</Button>
-                <TextInput value={normalized.customPreviewUrl} placeholder="https://example.com/preview.png or data:image/..." onChange={value => set("customPreviewUrl", sanitizePreviewUrl(value))} />
-                <Button size="small" variant="secondary" onClick={() => set("customPreviewUrl", "")}>Clear Preview URL</Button>
-                <div className={cl("note")}>A chosen file takes priority over the URL. Some image hosts block the cross-origin load a URL needs, so a file always works. Changes apply live to outgoing media and stream previews.</div>
-            </SettingsSection>
-
-            <SettingsSection title="Viewer Controls">
+            <SectionHeading>Viewer Controls</SectionHeading>
+            <Card variant="primary">
                 <FormSwitch
                     value={normalized.viewerResizeSliderEnabled}
                     onChange={value => set("viewerResizeSliderEnabled", value)}
-                    title="Show resize slider in stream menu"
-                    description="Adds a video size slider to the in-viewer stream menu."
+                    title="Show Resize Slider in Stream Menu"
+                    description="Adds a video size slider to the in-viewer stream context menu."
+                    hideBorder
                 />
-                <FormSwitch
-                    value={normalized.outgoingVideoFilterEnabled}
-                    onChange={value => set("outgoingVideoFilterEnabled", value)}
-                    title="Apply video filters to your outgoing stream"
-                    description="Re-encodes your capture through a canvas so the viewer Video Filters (brightness, contrast, saturation, hue, tint) are baked into what viewers actually receive, instead of only being graded on your own screen. Adds a small amount of CPU per frame."
-                />
-            </SettingsSection>
-        </div>
+            </Card>
+        </Flex>
     );
 }
 
 export const streamEnhancerSettings = definePluginSettings({
     showPanelButton: {
         type: OptionType.BOOLEAN,
-        description: "Show a StreamEnhancer settings button in the user panel.",
+        description: "Show a stream settings button in the user panel.",
         default: true
     },
     config: {
         type: OptionType.CUSTOM,
-        description: "Persistent StreamEnhancer tuning values.",
+        description: "Saved stream tuning values.",
         default: defaultStreamEnhancerConfig,
     },
+    // Screen share picker choices (components/SharePicker.tsx); 0 height means the screen's own size.
+    shareHeight: { type: OptionType.NUMBER, description: "Screen share resolution", default: 1080, hidden: true },
+    shareMute: { type: OptionType.BOOLEAN, description: "Mute stream audio", default: false, hidden: true },
+    shareAudio: { type: OptionType.STRING, description: "Screen share audio source", default: "default", hidden: true },
+    sharePan: { type: OptionType.NUMBER, description: "Screen share audio pan, -1 left to 1 right", default: 0, hidden: true },
+    // On: clicking a window or screen in the picker starts the stream, like Discord desktop. Off: pick, then Go Live.
+    shareInstant: { type: OptionType.BOOLEAN, description: "Start sharing on the first click", default: true, hidden: true },
+    // Tab the share picker opens on: one of pickerTabs' values.
+    pickerTab: { type: OptionType.STRING, description: "Share picker opens on", default: "apps", hidden: true },
+    // Video Settings (components/CameraSettings.tsx).
+    cameraPreview: { type: OptionType.BOOLEAN, description: "Camera preview in Video Settings", default: false, hidden: true },
+    noMirroredCamera: { type: OptionType.BOOLEAN, description: "Show your own camera unmirrored", default: false, hidden: true },
     controlPanel: {
         type: OptionType.COMPONENT,
         component: StreamEnhancerControlPanel
@@ -1366,30 +871,6 @@ const getStreamConfig = () => {
         height: config.streamTweaksEnabled ? scaled.height : defaultStreamEnhancerConfig.streamHeight,
     };
 };
-const getMicConfig = () => {
-    const config = getConfig();
-    const processing = getEffectiveMicProcessing(config);
-
-    return {
-        autoGainControl: processing.autoGainControl,
-        builtInEchoCancellation: processing.builtInEchoCancellation,
-        channelCount: config.micChannelCount,
-        cleanGain: config.micGainPercent / 100,
-        effects: toMicEffectSettings(config),
-        effectsActive: config.micTweaksEnabled && hasMicEffects(config),
-        echoCancellation: processing.echoCancellation,
-        nativeKrisp: processing.nativeKrisp,
-        nativeNoiseCancellation: processing.nativeNoiseCancellation,
-        noiseSuppression: processing.noiseSuppression,
-        ptimeSeconds: clamp(Math.round(config.micPtimeMs), 10, 60) / 1000,
-        routing: config.micChannelRouting,
-        sampleRate: config.micSampleRate,
-        shittyBassBoostDb: config.micShittyBassBoostPercent / 4,
-        shittyBassResonancePercent: config.micShittyBassResonancePercent,
-        shittyLowPassHz: 3600 - config.micShittyMufflePercent * 24,
-        tweaksEnabled: config.micTweaksEnabled
-    };
-};
 const getParticipantSize = (value: Record<string, unknown>, key: "width" | "height") => getNumericValue(value[key]) ?? 0;
 const makeScaledCanvas = (source: HTMLCanvasElement, width: number, height: number) => {
     const canvas = document.createElement("canvas");
@@ -1400,8 +881,6 @@ const makeScaledCanvas = (source: HTMLCanvasElement, width: number, height: numb
 };
 
 export const shouldShowViewerResizeSlider = () => getConfig().viewerResizeSliderEnabled;
-
-export const getOutgoingVideoFilterEnabled = () => getConfig().outgoingVideoFilterEnabled;
 
 export const getConfiguredStreamFps = (fallback?: number) => {
     if (!shouldOverrideStreamResolution()) {
@@ -1430,21 +909,6 @@ export const getConfiguredStreamPixelCount = (fallback?: number) => {
     }
     const { width, height } = getStreamConfig();
     return width * height;
-};
-
-export const getConfiguredMicBitrate = () => {
-    const config = getConfig();
-    const bitrate = config.micTweaksEnabled
-        ? Math.max(1, config.micBitrateKbps)
-        : defaultStreamEnhancerConfig.micBitrateKbps;
-    return bitrate * 1000;
-};
-
-export const getMaxMicInputVolume = () => {
-    const config = getConfig();
-    return isShittyMicMode(config) && config.micShittyVoiceBoostPercent > 0
-        ? maxMicInputVolume
-        : defaultMicInputVolume;
 };
 
 export const getConfiguredStreamBitrateTarget = () => getConfig().streamVideoBitrateKbps * 1000;
@@ -1518,93 +982,6 @@ export const getPreferredVideoCodecName = (fallbackCodec: string, includeH265: b
 
     return fallbackCodec;
 };
-
-export const getMicBuiltInEchoCancellationEnabled = () => getConfig().micBuiltInEchoCancellation;
-
-export const getMicEchoCancellationEnabled = () => getConfig().micEchoCancellation;
-
-export const getMicNoiseSuppressionEnabled = () => getConfig().micNoiseSuppression;
-
-export const getMicAutoGainControlEnabled = () => getConfig().micAutoGainControl;
-
-export const getMicNativeNoiseCancellationEnabled = () => getConfig().micNativeNoiseCancellation;
-
-export const getMicNativeKrispEnabled = () => getConfig().micNativeKrisp;
-
-export const getMicTweaksEnabled = () => getConfig().micTweaksEnabled;
-
-export const getMicDtxEnabled = () => getConfig().micDtx;
-
-export const getMicFecEnabled = () => getConfig().micFec;
-
-export const getMicForceCbrEnabled = () => getConfig().micForceCbr;
-
-export const getMicStereoEnabled = () => {
-    const config = getConfig();
-    return config.micTweaksEnabled && config.micStereo && config.micChannelCount > 1;
-};
-
-export const getMicChannelRouting = () => getConfig().micChannelRouting;
-
-export const getMicSampleRate = () => getConfig().micSampleRate;
-
-export const getMicChannelCount = () => getConfig().micChannelCount;
-
-export const getMicGainFactor = () => getConfig().micGainPercent / 100;
-
-export const getMicPtimeSeconds = () => clamp(Math.round(getConfig().micPtimeMs), 10, 60) / 1000;
-
-export const getMicPacketSize = () => Math.max(120, Math.round(getMicSampleRate() * getMicPtimeSeconds()));
-
-export const getMicPacketLossRate = () => clamp(Math.round(getConfig().micPacketLossPercent), 0, 30) / 100;
-
-export const getConfiguredMicOpusBitrate = () => clamp(getConfiguredMicBitrate(), 6000, 510000);
-export const getMicrophoneRuntimeConfig = getMicConfig;
-
-const getMicCodecParams = (stereo: boolean) => ({
-    stereo: stereo ? "1" : "0",
-    "sprop-stereo": stereo ? "1" : "0",
-    maxaveragebitrate: String(getConfiguredMicOpusBitrate()),
-    cbr: getMicForceCbrEnabled() ? "1" : "0",
-    useinbandfec: getMicFecEnabled() ? "1" : "0",
-    usedtx: getMicDtxEnabled() ? "1" : "0",
-    minptime: String(Math.max(10, Math.round(getMicPtimeSeconds() * 1e3)))
-});
-
-export const getMicOpusFmtpConfig = () => {
-    const params = getMicCodecParams(getMicStereoEnabled());
-    return Object.entries(params)
-        .map(([key, value]) => `${key}=${value}`)
-        .join(";");
-};
-
-export const applyMicCodecPreference = (
-    primaryCodec: MicCodecLike,
-    audioCodecs: MicCodecLike[],
-    mediaType: unknown,
-    streamMediaType: unknown
-) => {
-    const stereo = mediaType === streamMediaType || getMicStereoEnabled();
-    const channels = stereo ? 2 : 1;
-    const params = getMicCodecParams(stereo);
-    const rate = getConfiguredMicOpusBitrate();
-    const pacsize = getMicPacketSize();
-
-    primaryCodec.channels = channels;
-    primaryCodec.rate = rate;
-    primaryCodec.pacsize = pacsize;
-    primaryCodec.params = { ...(primaryCodec.params ?? {}), ...params };
-
-    for (const codec of audioCodecs) {
-        codec.channels = channels;
-        codec.params = { ...(codec.params ?? {}), ...params };
-    }
-};
-
-export const getMicTransportAutomaticGainControlConfig = (currentConfig: Record<string, unknown>) => ({
-    ...currentConfig,
-    enabled: getMicAutoGainControlEnabled()
-});
 
 export const normalizeGoLiveQualityOverride = (quality: GoLiveQualityShape) => {
     if (!shouldOverrideStreamResolution()) return quality;
@@ -2048,8 +1425,6 @@ export const streamEnhancerRuntime = {
         return badgeResolution(resolution, getConfig());
     },
     shouldOverrideStreamResolution,
-    getConfiguredMicBitrate,
-    getMaxMicInputVolume,
     getConfiguredStreamFps,
     getConfiguredStreamWidth,
     getConfiguredStreamHeight,
@@ -2064,24 +1439,6 @@ export const streamEnhancerRuntime = {
     getDefaultGoLiveSourceTypeValue,
     getPreferredVideoCodecOrder,
     getPreferredVideoCodecName,
-    getMicBuiltInEchoCancellationEnabled,
-    getMicEchoCancellationEnabled,
-    getMicNoiseSuppressionEnabled,
-    getMicAutoGainControlEnabled,
-    getMicNativeNoiseCancellationEnabled,
-    getMicNativeKrispEnabled,
-    getMicDtxEnabled,
-    getMicFecEnabled,
-    getMicForceCbrEnabled,
-    getMicStereoEnabled,
-    getMicGainFactor,
-    getMicPacketSize,
-    getMicPacketLossRate,
-    getConfiguredMicOpusBitrate,
-    getMicPtimeSeconds,
-    getMicOpusFmtpConfig,
-    applyMicCodecPreference,
-    getMicTransportAutomaticGainControlConfig,
     normalizeGoLiveQualityOverride,
     getDefaultGoLiveQualityOptions,
     getPreviewUploadWidth,

@@ -25,13 +25,16 @@ export const S = {
     panelButton: "[class*=\"button_\"]",
     audioParent: "[class*=\"audioButtonParent_\"]",
     chevron: "[class*=\"buttonChevron_\"]",
-    callContainer: ".container_e131a9",
+    callContainer: "[class*=\"panels_\"] [class*=\"container_\"]",
     callControls: "[class*=\"actionButtons_\"]",
     callButton: "[class*=\"button_\"]",
     voiceStatus: "[class*=\"rtcConnectionStatus_\"]",
     pingIcon: "[class*=\"clickablePing_\"]",
     disconnect: "[class*=\"voiceButtonsContainer_\"]",
     accountWrapper: "[class*=\"accountPopoutButtonWrapper_\"]",
+    panelsContainer: ".panels_pog62O",
+    nameplateContainer: ".container_g6VwXp",
+    nameplateWrapper: ".container_AFi54G",
 };
 
 /** Match a class token by its stable prefix — hashes (plateMuted__67645) change per build. */

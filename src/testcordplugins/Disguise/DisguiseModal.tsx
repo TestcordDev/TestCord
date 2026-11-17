@@ -21,7 +21,11 @@ async function resolveUser(id: string) {
     const cached = UserStore.getUser(id);
     if (cached) return cached;
 
-    await fetchUserProfile(id, undefined, false);
+    try {
+        await fetchUserProfile(id, undefined, false);
+    } catch {
+        return undefined;
+    }
     return UserStore.getUser(id);
 }
 
@@ -43,29 +47,38 @@ export function DisguiseModal({ modalProps, userId }: { modalProps: RenderModalP
         }
 
         setBusy(true);
-        const template = await resolveUser(templateId);
-        if (!template) {
-            setBusy(false);
-            showToast("No account with that ID exists.", "failure");
-            return;
-        }
+        try {
+            const template = await resolveUser(templateId);
+            if (!template) {
+                setBusy(false);
+                showToast("No account with that ID exists.", "failure");
+                return;
+            }
 
-        setDisguise(userId, {
-            templateId,
-            username: template.username,
-            globalName: template.globalName,
-            discriminator: template.discriminator,
-            avatar: template.avatar,
-            banner: template.banner
-        });
-        await fetchUserProfile(userId, undefined, false);
-        modalProps.onClose();
+            setDisguise(userId, {
+                templateId,
+                username: template.username,
+                globalName: template.globalName,
+                discriminator: template.discriminator,
+                avatar: template.avatar,
+                banner: template.banner
+            });
+            try {
+                await fetchUserProfile(userId, undefined, false);
+            } catch { }
+            modalProps.onClose();
+        } catch {
+            setBusy(false);
+            showToast("Failed to resolve user account.", "failure");
+        }
     }
 
     async function drop() {
         setBusy(true);
         removeDisguise(userId);
-        await fetchUserProfile(userId, undefined, false);
+        try {
+            await fetchUserProfile(userId, undefined, false);
+        } catch { }
         modalProps.onClose();
     }
 

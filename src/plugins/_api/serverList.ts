@@ -29,11 +29,18 @@ export default definePlugin({
     patches: [
         {
             // Exports Discord's guildless item for the shared server-list component.
-            find: '"DOWNLOAD_APPS"',
-            replacement: {
-                match: /(?<=\i\.\i\(\i,\{)(?=\i:\(\)=>\i.{0,30000}?let (\i)=function\(\i\)\{let\{ref:)/,
-                replace: "GuildlessServerListItemComponent:()=>$1,"
-            }
+            find: "app-download-button",
+            group: true,
+            replacement: [
+                {
+                    match: /(?<=\i\.\i\(\i,\{)(?=\i:\(\)=>)/,
+                    replace: "GuildlessServerListItemComponent:()=>vcGuildlessServerListItem,"
+                },
+                {
+                    match: /(?<=let )(\i)(?==function\(\i\)\{.{0,350}?lowerBadgeSize:)/,
+                    replace: "vcGuildlessServerListItem,$1=vcGuildlessServerListItem"
+                }
+            ]
         },
         {
             find: "#{intl::DISCODO_DISABLED}",

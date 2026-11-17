@@ -1,0 +1,506 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+export const PROTOCOL_VERSION = 0x01;
+export const ENVELOPE_BUCKET_BYTES = 2048;
+export const BADGE_BLOB_BUCKET_BYTES = 512;
+export const MAX_BATCH_HASHES = 20;
+
+export interface EncryptedBadgeRecord {
+    tooltip: string;
+    badge: string;
+    name?: string;
+    detail?: string;
+    infoLabel?: string;
+    largeIconSrc?: string;
+    link?: string;
+    obtainedAt?: string;
+    rarity?: number;
+}
+
+export interface HandshakeChallengeResponse {
+    type: "challenge";
+    challenge: string;
+    powPrefix: string;
+    difficulty: number;
+    serverTime: number;
+}
+
+export interface HandshakeSessionResponse {
+    type: "session";
+    sessionToken: string;
+    expiresAt: number;
+    clientBlindSalt: string;
+    badgeClientKey: string;
+}
+
+export interface BadgeQueryResponse {
+    badges: Record<string, string[]>;
+}
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+const X25519_PKCS8_PREFIX = new Uint8Array([
+    0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
+    0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20
+]);
+
+const DISCORD_SNOWFLAKE_RE = /^\d{15,22}$/;
+
+export function isValidSnowflake(discordId: string): boolean {
+    return typeof discordId === "string" && DISCORD_SNOWFLAKE_RE.test(discordId.trim());
+}
+
+export function utf8ToBytes(value: string): Uint8Array {
+    return textEncoder.encode(value);
+}
+
+export function bytesToUtf8(bytes: Uint8Array): string {
+    return textDecoder.decode(bytes);
+}
+
+export function toBufferSource(bytes: Uint8Array): ArrayBuffer {
+    if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer) {
+        return bytes.buffer;
+    }
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
+export function concatBytes(...arrays: Uint8Array[]): Uint8Array {
+    let total = 0;
+    for (const arr of arrays) total += arr.length;
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const arr of arrays) {
+        out.set(arr, offset);
+        offset += arr.length;
+    }
+    return out;
+}
+
+export function randomBytes(length: number): Uint8Array {
+    const out = new Uint8Array(length);
+    const maxChunk = 65_536;
+    for (let offset = 0; offset < length; offset += maxChunk) {
+        const end = Math.min(offset + maxChunk, length);
+        globalThis.crypto.getRandomValues(out.subarray(offset, end));
+    }
+    return out;
+}
+
+export function randomNonceHex(byteLength = 16): string {
+    const bytes = randomBytes(byteLength);
+    let hex = "";
+    for (let i = 0; i < bytes.length; i++) {
+        hex += bytes[i].toString(16).padStart(2, "0");
+    }
+    return hex;
+}
+
+export function bytesToBase64Url(bytes: Uint8Array): string {
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+        const chunk = bytes.subarray(i, i + chunkSize);
+        for (let j = 0; j < chunk.length; j++) {
+            binary += String.fromCharCode(chunk[j]);
+        }
+    }
+    return globalThis.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+export function base64UrlToBytes(input: string): Uint8Array {
+    const normalized = input.trim().replace(/-/g, "+").replace(/_/g, "/");
+    const padLen = (4 - (normalized.length % 4)) % 4;
+    const padded = normalized + "=".repeat(padLen);
+    const binary = globalThis.atob(padded);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+        out[i] = binary.charCodeAt(i);
+    }
+    return out;
+}
+
+// RFC 7748 Pure-BigInt X25519 Fallback for older Electron / Chromium builds
+const P25519 = (1n << 255n) - 19n;
+const A24 = 121665n;
+
+function modP(value: bigint): bigint {
+    const r = value % P25519;
+    return r < 0n ? r + P25519 : r;
+}
+
+function powModP(base: bigint, exp: bigint): bigint {
+    let result = 1n;
+    let b = modP(base);
+    let e = exp;
+    while (e > 0n) {
+        if ((e & 1n) === 1n) result = modP(result * b);
+        b = modP(b * b);
+        e >>= 1n;
+    }
+    return result;
+}
+
+function cswap25519(swap: bigint, a: bigint, b: bigint): [bigint, bigint] {
+    const mask = 0n - swap;
+    const dummy = mask & (a ^ b);
+    return [a ^ dummy, b ^ dummy];
+}
+
+function decodeScalar25519(scalarBytes: Uint8Array): bigint {
+    const clamped = new Uint8Array(scalarBytes);
+    clamped[0] &= 248;
+    clamped[31] &= 127;
+    clamped[31] |= 64;
+    let k = 0n;
+    for (let i = 0; i < 32; i++) {
+        k |= BigInt(clamped[i]) << BigInt(i * 8);
+    }
+    return k;
+}
+
+function decodeU25519(uBytes: Uint8Array): bigint {
+    const masked = new Uint8Array(uBytes);
+    masked[31] &= 127;
+    let u = 0n;
+    for (let i = 0; i < 32; i++) {
+        u |= BigInt(masked[i]) << BigInt(i * 8);
+    }
+    return modP(u);
+}
+
+function encodeU25519(value: bigint): Uint8Array {
+    let v = modP(value);
+    const out = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) {
+        out[i] = Number(v & 0xffn);
+        v >>= 8n;
+    }
+    return out;
+}
+
+function x25519ScalarMultPure(privateKey32: Uint8Array, peerPublicKey32: Uint8Array): Uint8Array {
+    const k = decodeScalar25519(privateKey32);
+    const x1 = decodeU25519(peerPublicKey32);
+
+    let x2 = 1n;
+    let z2 = 0n;
+    let x3 = x1;
+    let z3 = 1n;
+    let swap = 0n;
+
+    for (let t = 254n; t >= 0n; t--) {
+        const kt = (k >> t) & 1n;
+        swap ^= kt;
+        [x2, x3] = cswap25519(swap, x2, x3);
+        [z2, z3] = cswap25519(swap, z2, z3);
+        swap = kt;
+
+        const A = modP(x2 + z2);
+        const AA = modP(A * A);
+        const B = modP(x2 - z2);
+        const BB = modP(B * B);
+        const E = modP(AA - BB);
+        const C = modP(x3 + z3);
+        const D = modP(x3 - z3);
+        const DA = modP(D * A);
+        const CB = modP(C * B);
+        const sum = modP(DA + CB);
+        const diff = modP(DA - CB);
+
+        x3 = modP(sum * sum);
+        z3 = modP(x1 * modP(diff * diff));
+        x2 = modP(AA * BB);
+        z2 = modP(E * modP(AA + modP(A24 * E)));
+    }
+
+    [x2, x3] = cswap25519(swap, x2, x3);
+    [z2, z3] = cswap25519(swap, z2, z3);
+
+    return encodeU25519(modP(x2 * powModP(z2, P25519 - 2n)));
+}
+
+function x25519PublicFromPrivatePure(privateKey32: Uint8Array): Uint8Array {
+    const basePoint = new Uint8Array(32);
+    basePoint[0] = 9;
+    return x25519ScalarMultPure(privateKey32, basePoint);
+}
+
+type SubtleKey = Parameters<typeof globalThis.crypto.subtle.exportKey>[1];
+
+let webCryptoX25519Supported: boolean | null = null;
+
+async function hasNativeX25519(): Promise<boolean> {
+    if (webCryptoX25519Supported !== null) return webCryptoX25519Supported;
+    try {
+        await globalThis.crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]);
+        webCryptoX25519Supported = true;
+    } catch {
+        webCryptoX25519Supported = false;
+    }
+    return webCryptoX25519Supported;
+}
+
+async function generateX25519KeyPairRaw(): Promise<{ privateKey: Uint8Array; publicKey: Uint8Array; }> {
+    if (await hasNativeX25519()) {
+        const kp = await globalThis.crypto.subtle.generateKey(
+            { name: "X25519" },
+            true,
+            ["deriveBits"]
+        ) as unknown as { privateKey: SubtleKey; publicKey: SubtleKey; };
+        const pkcs8 = new Uint8Array(await globalThis.crypto.subtle.exportKey("pkcs8", kp.privateKey));
+        const publicKey = new Uint8Array(await globalThis.crypto.subtle.exportKey("raw", kp.publicKey));
+        const privateKey = pkcs8.slice(pkcs8.length - 32);
+        return { privateKey, publicKey };
+    }
+    const privateKey = randomBytes(32);
+    const publicKey = x25519PublicFromPrivatePure(privateKey);
+    return { privateKey, publicKey };
+}
+
+async function deriveX25519SharedSecret(privateKey32: Uint8Array, peerPublicKey32: Uint8Array): Promise<Uint8Array> {
+    let shared: Uint8Array;
+    if (await hasNativeX25519()) {
+        try {
+            const pkcs8 = concatBytes(X25519_PKCS8_PREFIX, privateKey32);
+            const [privKey, pubKey] = await Promise.all([
+                globalThis.crypto.subtle.importKey("pkcs8", toBufferSource(pkcs8), { name: "X25519" }, false, ["deriveBits"]),
+                globalThis.crypto.subtle.importKey("raw", toBufferSource(peerPublicKey32), { name: "X25519" }, false, [])
+            ]);
+            const bits = await globalThis.crypto.subtle.deriveBits({ name: "X25519", public: pubKey }, privKey, 256);
+            shared = new Uint8Array(bits);
+        } catch {
+            throw new Error("Rejected low-order X25519 public key");
+        }
+    } else {
+        shared = x25519ScalarMultPure(privateKey32, peerPublicKey32);
+    }
+
+    let nonZero = 0;
+    for (let i = 0; i < shared.length; i++) nonZero |= shared[i];
+    if (nonZero === 0) throw new Error("Rejected low-order X25519 public key");
+    return shared;
+}
+
+async function sha256Bytes(data: Uint8Array): Promise<Uint8Array> {
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", toBufferSource(data));
+    return new Uint8Array(digest);
+}
+
+async function hmacSha256(keyBytes: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
+    const key = await globalThis.crypto.subtle.importKey(
+        "raw",
+        toBufferSource(keyBytes),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"]
+    );
+    const sig = await globalThis.crypto.subtle.sign("HMAC", key, toBufferSource(data));
+    return new Uint8Array(sig);
+}
+
+async function hkdfSha256(ikm: Uint8Array, salt: Uint8Array, info: string, byteLength = 32): Promise<Uint8Array> {
+    const baseKey = await globalThis.crypto.subtle.importKey("raw", toBufferSource(ikm), "HKDF", false, ["deriveBits"]);
+    const bits = await globalThis.crypto.subtle.deriveBits(
+        {
+            name: "HKDF",
+            hash: "SHA-256",
+            salt: toBufferSource(salt),
+            info: toBufferSource(utf8ToBytes(info))
+        },
+        baseKey,
+        byteLength * 8
+    );
+    return new Uint8Array(bits);
+}
+
+async function aes256GcmEncrypt(
+    keyBytes32: Uint8Array,
+    iv12: Uint8Array,
+    plaintext: Uint8Array,
+    aad?: Uint8Array
+): Promise<Uint8Array> {
+    const key = await globalThis.crypto.subtle.importKey(
+        "raw",
+        toBufferSource(keyBytes32),
+        { name: "AES-GCM" },
+        false,
+        ["encrypt"]
+    );
+    const ct = await globalThis.crypto.subtle.encrypt(
+        {
+            name: "AES-GCM",
+            iv: toBufferSource(iv12),
+            tagLength: 128,
+            ...(aad ? { additionalData: toBufferSource(aad) } : {})
+        },
+        key,
+        toBufferSource(plaintext)
+    );
+    return new Uint8Array(ct);
+}
+
+async function aes256GcmDecrypt(
+    keyBytes32: Uint8Array,
+    iv12: Uint8Array,
+    ciphertextWithTag: Uint8Array,
+    aad?: Uint8Array
+): Promise<Uint8Array> {
+    const key = await globalThis.crypto.subtle.importKey(
+        "raw",
+        toBufferSource(keyBytes32),
+        { name: "AES-GCM" },
+        false,
+        ["decrypt"]
+    );
+    const pt = await globalThis.crypto.subtle.decrypt(
+        {
+            name: "AES-GCM",
+            iv: toBufferSource(iv12),
+            tagLength: 128,
+            ...(aad ? { additionalData: toBufferSource(aad) } : {})
+        },
+        key,
+        toBufferSource(ciphertextWithTag)
+    );
+    return new Uint8Array(pt);
+}
+
+function padToBucket(payload: Uint8Array, bucketSize: number): Uint8Array {
+    const headerAndPayload = 4 + payload.length;
+    const totalBytes = Math.max(bucketSize, Math.ceil(headerAndPayload / bucketSize) * bucketSize);
+    const frame = randomBytes(totalBytes);
+    const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+    view.setUint32(0, payload.length, false);
+    frame.set(payload, 4);
+    return frame;
+}
+
+function unpadFromBucket(frame: Uint8Array, bucketSize: number): Uint8Array {
+    if (frame.length < bucketSize || frame.length % bucketSize !== 0) {
+        throw new Error("Invalid padded frame size");
+    }
+    const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+    const payloadLength = view.getUint32(0, false);
+    if (payloadLength > frame.length - 4) {
+        throw new Error("Corrupted padded frame length");
+    }
+    return frame.subarray(4, 4 + payloadLength);
+}
+
+export interface SealedClientEnvelope {
+    wireBytes: Uint8Array;
+    openResponse: <T>(responseWireBytes: Uint8Array) => Promise<T>;
+}
+
+export async function sealClientEnvelope(
+    serverPublicKey32: Uint8Array,
+    endpointPath: string,
+    payload: unknown
+): Promise<SealedClientEnvelope> {
+    const eph = await generateX25519KeyPairRaw();
+    const sharedSecret = await deriveX25519SharedSecret(eph.privateKey, serverPublicKey32);
+    const salt = concatBytes(eph.publicKey, serverPublicKey32);
+    const [reqKey, resKey] = await Promise.all([
+        hkdfSha256(sharedSecret, salt, "testcord:envelope:req:v1", 32),
+        hkdfSha256(sharedSecret, salt, "testcord:envelope:res:v1", 32)
+    ]);
+
+    const reqNonce = randomBytes(12);
+    const padded = padToBucket(utf8ToBytes(JSON.stringify(payload)), ENVELOPE_BUCKET_BYTES);
+    const reqAad = concatBytes(new Uint8Array([PROTOCOL_VERSION]), eph.publicKey, utf8ToBytes(endpointPath));
+    const ciphertext = await aes256GcmEncrypt(reqKey, reqNonce, padded, reqAad);
+
+    const wireBytes = concatBytes(new Uint8Array([PROTOCOL_VERSION]), eph.publicKey, reqNonce, ciphertext);
+
+    return {
+        wireBytes,
+        openResponse: async <T>(responseWireBytes: Uint8Array): Promise<T> => {
+            if (responseWireBytes.length < 1 + 12 + ENVELOPE_BUCKET_BYTES + 16) {
+                throw new Error("Encrypted response envelope truncated");
+            }
+            if (responseWireBytes[0] !== PROTOCOL_VERSION) {
+                throw new Error("Unsupported envelope protocol version");
+            }
+            const resNonce = responseWireBytes.subarray(1, 13);
+            const resCiphertext = responseWireBytes.subarray(13);
+            const resAad = concatBytes(new Uint8Array([PROTOCOL_VERSION]), eph.publicKey, reqNonce);
+            const resPadded = await aes256GcmDecrypt(resKey, resNonce, resCiphertext, resAad);
+            const resJsonBytes = unpadFromBucket(resPadded, ENVELOPE_BUCKET_BYTES);
+            return JSON.parse(bytesToUtf8(resJsonBytes)) as T;
+        }
+    };
+}
+
+export async function computeClientBlindToken(discordId: string, clientBlindSalt: Uint8Array): Promise<string> {
+    const cleanId = discordId.trim();
+    const mac = await hmacSha256(clientBlindSalt, utf8ToBytes(`testcord:blind:v1:${cleanId}`));
+    return bytesToBase64Url(mac);
+}
+
+export async function decryptUserBadgeBlob(
+    discordId: string,
+    blob: Uint8Array,
+    badgeClientKey: Uint8Array
+): Promise<EncryptedBadgeRecord> {
+    const cleanId = discordId.trim();
+    if (blob.length < 1 + 12 + BADGE_BLOB_BUCKET_BYTES + 16) {
+        throw new Error("Badge blob truncated");
+    }
+    if (blob[0] !== PROTOCOL_VERSION) {
+        throw new Error("Unsupported badge blob version");
+    }
+    const iv = blob.subarray(1, 13);
+    const ciphertext = blob.subarray(13);
+    const recordKey = await hkdfSha256(utf8ToBytes(cleanId), badgeClientKey, "testcord:badge-blob:v1", 32);
+    const aad = utf8ToBytes(`testcord:badge-aad:v1:${cleanId}`);
+    const padded = await aes256GcmDecrypt(recordKey, iv, ciphertext, aad);
+    const jsonBytes = unpadFromBucket(padded, BADGE_BLOB_BUCKET_BYTES);
+    return JSON.parse(bytesToUtf8(jsonBytes)) as EncryptedBadgeRecord;
+}
+
+function countLeadingZeroBits(bytes: Uint8Array): number {
+    let count = 0;
+    for (let i = 0; i < bytes.length; i++) {
+        const b = bytes[i];
+        if (b === 0) {
+            count += 8;
+        } else {
+            count += Math.clz32(b) - 24;
+            break;
+        }
+    }
+    return count;
+}
+
+export async function solvePowChallenge(powPrefix: string, difficultyBits: number): Promise<string> {
+    let counter = 0;
+    while (true) {
+        const candidate = counter.toString(36);
+        const digest = await sha256Bytes(utf8ToBytes(`${powPrefix}:${candidate}`));
+        if (countLeadingZeroBits(digest) >= difficultyBits) {
+            return candidate;
+        }
+        counter++;
+        if ((counter & 511) === 0) {
+            await new Promise<void>(resolve => setTimeout(resolve, 0));
+        }
+    }
+}
+
+export async function computeClientAttestation(
+    attestationKey: Uint8Array,
+    powPrefix: string,
+    solution: string,
+    clientVersion: string,
+    buildHash: string
+): Promise<string> {
+    const msg = utf8ToBytes(`testcord:attest:v1:${powPrefix}:${solution}:${clientVersion}:${buildHash}`);
+    const mac = await hmacSha256(attestationKey, msg);
+    return bytesToBase64Url(mac);
+}

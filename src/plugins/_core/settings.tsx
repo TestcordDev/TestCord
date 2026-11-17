@@ -868,7 +868,7 @@ export default definePlugin({
         const testcordSection: SettingsLayoutNode = {
             key: "testcord_section",
             type: LayoutTypes.SECTION,
-            useTitle: () => "TestCord Settings",
+            useTitle: () => "Testcord Settings",
             buildLayout: () => orderedTestcordEntries
         };
 

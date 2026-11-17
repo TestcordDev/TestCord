@@ -5,9 +5,10 @@
  */
 
 import { DataStore } from "@api/index";
-import { definePluginSettings } from "@api/Settings";
+import { definePluginSettings, migratePluginSettings } from "@api/Settings";
 import { UserAreaButton, UserAreaRenderProps } from "@api/UserArea";
 import { getUserSettingLazy } from "@api/UserSettings";
+import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import { ModalContent, ModalFooter, ModalHeader, ModalRoot, openModal,RenderModalProps } from "@utils/modal";
 import { useForceUpdater } from "@utils/react";
@@ -47,12 +48,33 @@ const AR_EXT_COLORS: Record<string, string> = {
     gif: "#faa61a", webp: "#9c67ff", avif: "#00b0f4",
 };
 interface CropParams { ox: number; oy: number; zoom: number; rot: number; }
-interface AvatarEntry { id: string; label: string; data: string; cropParams?: CropParams; previewData?: string; }
+type ArOrderMode = "sequential" | "shuffle" | "random";
+interface AvatarEntry {
+    id: string;
+    label: string;
+    data: string;
+    cropParams?: CropParams;
+    previewData?: string;
+    enabled?: boolean;
+    pairedStatus?: string;
+}
+interface ArOriginalSnapshot {
+    userId: string;
+    none: boolean;
+    dataUrl?: string;
+    savedAt: number;
+    customStatus?: { text: string; emojiName?: string; emojiId?: string; } | null;
+}
 interface ArStoreData { avatars: AvatarEntry[]; seqIndex: number; shuffleQueue: number[]; }
 let arAvatars: AvatarEntry[] = [];
 let arSeqIndex = 0;
 let arShuffleQueue: number[] = [];
 let arRotatorTimer: ReturnType<typeof setTimeout> | null = null;
+let arHistory: string[] = [];
+let arPendingId: string | null = null;
+let arRateLimitedUntil = 0;
+let arOriginalMeta: { savedAt: number; none: boolean; } | null = null;
+const arOrigKey = (uid: string) => `RotatorSuite:originalAvatar:v2:${uid}`;
 const PALETTE = ["#7c4dff","#9c67ff","#b24df7","#6a1fff","#a855f7","#8b5cf6","#7e22ce","#c084fc","#d946ef","#a21caf","#6d28d9","#4c1d95"];
 const UNICODE_EMOJI_RE = /^(\p{Emoji_Presentation}|\p{Extended_Pictographic})\s*/u;
 const CUSTOM_EMOJI_RE = /^:([^:]+):(\d{17,20}):\s*/;
@@ -1322,6 +1344,17 @@ const settings = definePluginSettings({
     avatarEnabled: { type: OptionType.BOOLEAN, default: false, description: "Avatar rotator enabled (configure in Avatar tab)." },
     avatarIntervalSeconds: { type: OptionType.NUMBER, default: AR_DEFAULT_S, description: "Seconds between avatar changes (min 60 recommended - Discord rate-limits)." },
     avatarRandom: { type: OptionType.BOOLEAN, default: true, description: "Random avatar order - no repeats until all shown once." },
+    avatarOrderMode: {
+        type: OptionType.SELECT,
+        description: "Avatar rotation order mode (Merged AvatarRotator).",
+        options: [
+            { label: "Shuffle (no repeats per round)", value: "shuffle", default: true },
+            { label: "Sequential", value: "sequential" },
+            { label: "True Random", value: "random" }
+        ]
+    },
+    avatarRestoreOnStop: { type: OptionType.BOOLEAN, default: false, description: "Restore your saved original avatar when stopping the avatar rotator." },
+    avatarPairedStatus: { type: OptionType.BOOLEAN, default: true, description: "Apply per-avatar paired custom status when set on an avatar." },
     avatarShowToast: { type: OptionType.BOOLEAN, default: false, description: "Show toast notifications for avatar changes." },
     avatarNitroCheck: { type: OptionType.BOOLEAN, default: true, description: "Skip GIF avatars automatically if no Nitro detected. Toggle in the Avatar tab." },
     avatarExcludedExtensions: { type: OptionType.STRING, default: "", description: "Comma-separated extensions to skip during avatar rotation (e.g. gif,avif)." },
@@ -2835,7 +2868,105 @@ function arHasCrop(cp: CropParams | undefined): boolean {
     return cp.ox !== 0 || cp.oy !== 0 || cp.rot !== 0;
 }
 
-async function arApplyAvatar(entry: AvatarEntry): Promise<void> {
+function arIsRateLimitError(e: any): { limited: boolean; retryMs: number; message: string; } {
+    const status = Number(e?.status ?? e?.statusCode ?? e?.response?.status ?? 0);
+    const body = e?.body ?? e?.response?.body;
+    const msg = String(body?.errors?.avatar?._errors?.[0]?.message ?? body?.message ?? e?.message ?? "Unknown");
+    const raw = (() => { try { return JSON.stringify(body ?? ""); } catch { return ""; } })();
+    if (status === 429) {
+        const ra = Number(body?.retry_after ?? e?.headers?.["retry-after"]);
+        const ms = Number.isFinite(ra) && ra > 0 ? Math.min(Math.ceil(ra * 1000) + 1500, 2 * 3600_000) : 15_000;
+        return { limited: true, retryMs: ms, message: "Discord rate limit (429)" };
+    }
+    if (/AVATAR_RATE_LIMIT|changing your avatar too fast/i.test(raw) || /changing your avatar too fast/i.test(msg)) {
+        return { limited: true, retryMs: 30_000, message: "Discord avatar rate limit" };
+    }
+    return { limited: false, retryMs: 0, message: msg };
+}
+
+async function arRefreshOriginalMeta(): Promise<void> {
+    const me = UserStore.getCurrentUser();
+    if (!me?.id) { arOriginalMeta = null; return; }
+    try {
+        const snap = await DataStore.get<ArOriginalSnapshot>(arOrigKey(me.id));
+        arOriginalMeta = snap && snap.userId === me.id ? { savedAt: snap.savedAt, none: snap.none } : null;
+    } catch {
+        arOriginalMeta = null;
+    }
+}
+
+async function arCaptureOriginal(force = false): Promise<boolean> {
+    const me = UserStore.getCurrentUser();
+    if (!me?.id) return false;
+    const existing = await DataStore.get<ArOriginalSnapshot>(arOrigKey(me.id));
+    if (existing && existing.userId === me.id && !force) {
+        arOriginalMeta = { savedAt: existing.savedAt, none: existing.none };
+        return true;
+    }
+    let dataUrl: string | undefined;
+    if (me.avatar) {
+        const ext = String(me.avatar).startsWith("a_") ? "gif" : "png";
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 15_000);
+        try {
+            const res = await fetch(`https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.${ext}?size=1024`, { signal: ctrl.signal });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const blob = await res.blob();
+            if (blob.size > 12_000_000) throw new Error("Original avatar exceeds 12 MB");
+            dataUrl = await arBlobToDataUrl(blob);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+    const curStatus = CustomStatusSetting?.getSetting?.();
+    const customStatus = curStatus && (curStatus.text || curStatus.emojiName || (curStatus.emojiId && curStatus.emojiId !== "0"))
+        ? { text: curStatus.text || "", emojiName: curStatus.emojiName || undefined, emojiId: curStatus.emojiId && curStatus.emojiId !== "0" ? curStatus.emojiId : undefined }
+        : null;
+    const snap: ArOriginalSnapshot = {
+        userId: me.id,
+        none: !me.avatar,
+        dataUrl,
+        savedAt: Date.now(),
+        customStatus
+    };
+    await DataStore.set(arOrigKey(me.id), snap);
+    arOriginalMeta = { savedAt: snap.savedAt, none: snap.none };
+    return true;
+}
+
+async function arRestoreOriginal(quiet = false): Promise<boolean> {
+    const me = UserStore.getCurrentUser();
+    if (!me?.id) return false;
+    const snap = await DataStore.get<ArOriginalSnapshot>(arOrigKey(me.id));
+    if (!snap || snap.userId !== me.id) {
+        if (!quiet) arToast("No saved original avatar for this account yet.", Toasts.Type.FAILURE);
+        return false;
+    }
+    try {
+        await RestAPI.patch({ url: "/users/@me", body: { avatar: snap.none ? null : (snap.dataUrl ?? null) } });
+        if (settings.store.avatarPairedStatus && snap.customStatus !== undefined) {
+            if (snap.customStatus) void applyStatus({ text: snap.customStatus.text, emojiName: snap.customStatus.emojiName ?? null, emojiId: snap.customStatus.emojiId ?? null });
+            else void applyStatus({ text: "", emojiName: null, emojiId: null });
+        }
+        arHistory = [];
+        arPendingId = null;
+        arRateLimitedUntil = 0;
+        arToast("Original avatar restored");
+        return true;
+    } catch (e: any) {
+        const rl = arIsRateLimitError(e);
+        arToast(`Restore failed: ${rl.message}`, Toasts.Type.FAILURE);
+        return false;
+    }
+}
+
+function arApplyPairedStatus(entry: AvatarEntry) {
+    if (!settings.store.avatarPairedStatus || !entry.pairedStatus?.trim()) return;
+    const parsed = parseDiscordEmoji(entry.pairedStatus.trim());
+    void applyStatus({ ...parsed });
+}
+
+async function arApplyAvatar(entry: AvatarEntry, recordHistory = true): Promise<"ok" | "ratelimit" | "fail"> {
     try {
         const isGif = arIsGif(entry.data);
         if (isGif) {
@@ -2848,70 +2979,148 @@ async function arApplyAvatar(entry: AvatarEntry): Promise<void> {
             }
             try {
                 await RestAPI.patch({ url: "/users/@me", body: { avatar: uploadData } });
-                if (!pluginActive) return;
+                if (!pluginActive) return "fail";
+                if (recordHistory) { arHistory.push(entry.id); if (arHistory.length > 50) arHistory.shift(); }
+                arPendingId = null;
+                arRateLimitedUntil = 0;
+                arApplyPairedStatus(entry);
                 arToast(`Avatar → ${entry.label}`);
-                return;
+                return "ok";
             } catch (gifErr: any) {
                 const code = gifErr?.body?.code ?? gifErr?.status;
                 const isNitroErr = code === 50035 || code === 10002 || String(gifErr?.body?.message ?? "").toLowerCase().includes("nitro");
                 if (!isNitroErr) throw gifErr;
                 const fb = await arGifFirstFramePng(entry.data, entry.cropParams);
-                if (!pluginActive) return;
+                if (!pluginActive) return "fail";
                 await RestAPI.patch({ url: "/users/@me", body: { avatar: fb } });
-                if (!pluginActive) return;
+                if (!pluginActive) return "fail";
+                if (recordHistory) { arHistory.push(entry.id); if (arHistory.length > 50) arHistory.shift(); }
+                arPendingId = null;
+                arRateLimitedUntil = 0;
+                arApplyPairedStatus(entry);
                 arToast(`Avatar → ${entry.label} (static, Nitro required for animated)`);
-                return;
+                return "ok";
             }
         }
         const data = await arPrepareForDiscord(entry.data);
-        if (!pluginActive) return;
+        if (!pluginActive) return "fail";
         if (!data?.split(",")[1] || data.split(",")[1].length < 10) throw new Error("Invalid image data");
         await RestAPI.patch({ url: "/users/@me", body: { avatar: data } });
-        if (!pluginActive) return;
+        if (!pluginActive) return "fail";
+        if (recordHistory) { arHistory.push(entry.id); if (arHistory.length > 50) arHistory.shift(); }
+        arPendingId = null;
+        arRateLimitedUntil = 0;
+        arApplyPairedStatus(entry);
         arToast(`Avatar → ${entry.label}`);
+        return "ok";
     } catch (e: any) {
-        const msg = e?.body?.errors?.avatar?._errors?.[0]?.message ?? e?.body?.message ?? e?.message ?? "Unknown";
-        arToast(`Failed: ${msg}`, Toasts.Type.FAILURE);
+        const rl = arIsRateLimitError(e);
+        if (rl.limited) {
+            arPendingId = entry.id;
+            arRateLimitedUntil = Date.now() + rl.retryMs;
+            arToast(`${rl.message} - retrying "${entry.label}" in ${Math.ceil(rl.retryMs / 1000)}s`, Toasts.Type.MESSAGE);
+            return "ratelimit";
+        }
+        arToast(`Failed: ${rl.message}`, Toasts.Type.FAILURE);
+        return "fail";
     }
 }
 
 function arGetActive(): AvatarEntry[] {
     const excl = arGetExcluded();
-    return excl.length ? arAvatars.filter(a => !excl.includes(arGetExt(a.data))) : [...arAvatars];
+    return arAvatars.filter(a => a.enabled !== false && (!excl.length || !excl.includes(arGetExt(a.data))));
+}
+
+function arGetOrderMode(): ArOrderMode {
+    const m = settings.store.avatarOrderMode as ArOrderMode | undefined;
+    if (m === "sequential" || m === "shuffle" || m === "random") return m;
+    return settings.store.avatarRandom ? "shuffle" : "sequential";
+}
+
+async function arRotatePrev(): Promise<void> {
+    if (arHistory.length < 2) {
+        arToast("No previous avatar in this session history.", Toasts.Type.MESSAGE);
+        return;
+    }
+    const prevId = arHistory[arHistory.length - 2];
+    const target = arAvatars.find(a => a.id === prevId);
+    if (!target) {
+        arToast("Previous avatar was removed from the list.", Toasts.Type.FAILURE);
+        return;
+    }
+    const res = await arApplyAvatar(target, false);
+    if (res === "ok") arHistory.pop();
 }
 
 async function arRotateNext(): Promise<void> {
     if (!pluginActive) return;
     const active = arGetActive();
     if (!active.length) { arSchedule(); return; }
-    let idx: number;
-    if (settings.store.avatarRandom) { if (!arShuffleQueue.length) arShuffleQueue = arSfShuffle(active.length); idx = arShuffleQueue.shift()!; }
-    else { idx = arSeqIndex % active.length; arSeqIndex = (arSeqIndex + 1) % active.length; }
-    if (idx >= active.length) idx = 0;
-    await arApplyAvatar(active[idx]);
+
+    let target: AvatarEntry | undefined;
+    if (arPendingId) {
+        target = active.find(a => a.id === arPendingId);
+        if (!target) arPendingId = null;
+    }
+
+    if (!target) {
+        const mode = arGetOrderMode();
+        const lastId = arHistory[arHistory.length - 1];
+        if (mode === "random") {
+            const pool = active.length > 1 ? active.filter(a => a.id !== lastId) : active;
+            target = pool[Math.floor(Math.random() * pool.length)];
+        } else if (mode === "shuffle") {
+            if (!arShuffleQueue.length) arShuffleQueue = arSfShuffle(active.length);
+            let idx = arShuffleQueue.shift()!;
+            if (idx >= active.length) idx = 0;
+            target = active[idx];
+        } else {
+            const idx = arSeqIndex % active.length;
+            arSeqIndex = (arSeqIndex + 1) % active.length;
+            target = active[idx];
+        }
+    }
+
+    const res = await arApplyAvatar(target);
     if (!pluginActive) return;
     await arSaveData();
     if (!pluginActive) return;
+    if (res === "ratelimit" && arRateLimitedUntil > Date.now()) {
+        if (arRotatorTimer) clearTimeout(arRotatorTimer);
+        if (settings.store.avatarEnabled && pluginActive) {
+            arRotatorTimer = setTimeout(arRotateNext, Math.max(5_000, arRateLimitedUntil - Date.now()));
+        }
+        return;
+    }
     arSchedule();
 }
 
 function arSchedule() {
     if (arRotatorTimer) clearTimeout(arRotatorTimer);
     if (!settings.store.avatarEnabled || !pluginActive || !arGetActive().length) return;
-    arRotatorTimer = setTimeout(arRotateNext, Math.max(1, settings.store.avatarIntervalSeconds || AR_DEFAULT_S) * 1000);
+    const waitMs = arRateLimitedUntil > Date.now()
+        ? Math.max(5_000, arRateLimitedUntil - Date.now())
+        : Math.max(1, settings.store.avatarIntervalSeconds || AR_DEFAULT_S) * 1000;
+    arRotatorTimer = setTimeout(arRotateNext, waitMs);
 }
 
 function arStartRotator(immediate = false) {
     if (!pluginActive) return;
     if (arRotatorTimer) clearTimeout(arRotatorTimer);
+    void arCaptureOriginal(false).catch(() => undefined);
     const active = arGetActive();
-    if (settings.store.avatarRandom) arShuffleQueue = arSfShuffle(active.length);
-    if (immediate && active.length) arRotateNext(); else arSchedule();
+    if (arGetOrderMode() === "shuffle") arShuffleQueue = arSfShuffle(active.length);
+    if (immediate && active.length) void arRotateNext(); else arSchedule();
     arToast("Avatar Rotator started");
 }
 
-function arStopRotator() {
+function arStopRotator(restore = false) {
     if (arRotatorTimer) { clearTimeout(arRotatorTimer); arRotatorTimer = null; }
+    arPendingId = null;
+    arRateLimitedUntil = 0;
+    if (restore && settings.store.avatarRestoreOnStop) {
+        void arRestoreOriginal(true);
+    }
 }
 
 function arExportJSON() {
@@ -3296,19 +3505,26 @@ function arOpenCropFor(data: string, onDone: (d: string, cropParams?: CropParams
 function ArAvatarCard({
     entry, isDragged, isDragOver, isExcluded,
     onDragStart, onDragOver, onDragLeave, onDrop, onDragEnd,
-    onRemove, onApplyNow, onCrop, onRename,
+    onRemove, onApplyNow, onCrop, onRename, onToggleEnabled, onSetPairedStatus,
 }: {
     entry: AvatarEntry; isDragged: boolean; isDragOver: boolean; isExcluded: boolean;
     onDragStart: (e: React.DragEvent) => void; onDragOver: (e: React.DragEvent) => void;
     onDragLeave: () => void; onDrop: (e: React.DragEvent) => void; onDragEnd: () => void;
     onRemove: () => void; onApplyNow: () => void; onCrop?: () => void;
     onRename: (l: string) => void;
+    onToggleEnabled: () => void;
+    onSetPairedStatus: (status: string) => void;
 }) {
     const [editing, setEditing] = React.useState(false);
     const [editText, setEditText] = React.useState(entry.label);
+    const [editingStatus, setEditingStatus] = React.useState(false);
+    const [statusText, setStatusText] = React.useState(entry.pairedStatus ?? "");
     const ext = arGetExt(entry.data);
+    const isDisabled = entry.enabled === false;
+    const isSkipped = isExcluded || isDisabled;
 
     React.useEffect(() => { setEditText(entry.label); }, [entry.label]);
+    React.useEffect(() => { setStatusText(entry.pairedStatus ?? ""); }, [entry.pairedStatus]);
 
     const commit = () => {
         const t = editText.trim();
@@ -3316,12 +3532,17 @@ function ArAvatarCard({
         setEditing(false);
     };
 
+    const commitStatus = () => {
+        onSetPairedStatus(statusText.trim());
+        setEditingStatus(false);
+    };
+
     const iStyle: React.CSSProperties = { flex: 1, background: "rgba(0,0,0,.38)", border: "1px solid rgba(255,255,255,.08)", borderRadius: 6, color: AR.text, fontSize: 12, padding: "2px 6px", outline: "none", minWidth: 0 };
 
     return (
-        <div draggable={!editing} onDragStart={editing ? undefined : onDragStart}
+        <div draggable={!editing && !editingStatus} onDragStart={(editing || editingStatus) ? undefined : onDragStart}
             onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop} onDragEnd={onDragEnd}
-            style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 9px", borderRadius: 8, marginBottom: 4, background: isDragOver ? AR.bg2 : AR.bg1, border: `1px solid ${isDragOver ? AR.accent : AR.line}`, opacity: isDragged ? 0.3 : isExcluded ? 0.5 : 1, cursor: editing ? "default" : "grab", userSelect: "none" as const }}>
+            style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 9px", borderRadius: 8, marginBottom: 4, background: isDragOver ? AR.bg2 : AR.bg1, border: `1px solid ${isDragOver ? AR.accent : AR.line}`, opacity: isDragged ? 0.3 : isSkipped ? 0.5 : 1, cursor: (editing || editingStatus) ? "default" : "grab", userSelect: "none" as const }}>
             <svg width="11" height="11" viewBox="0 0 12 12" fill="var(--text-muted)" style={{ flexShrink: 0 }}>
                 <rect y="1" width="12" height="1.8" rx="0.9"/>
                 <rect y="5" width="12" height="1.8" rx="0.9"/>
@@ -3364,20 +3585,28 @@ function ArAvatarCard({
                     ? <input autoFocus value={editText} onChange={e => setEditText(e.target.value)} onBlur={commit}
                         onKeyDown={e => { if (e.key === "Enter") commit(); if (e.key === "Escape") { setEditText(entry.label); setEditing(false); } e.stopPropagation(); }}
                         onClick={e => e.stopPropagation()} style={iStyle} />
-                    : (
-                        <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                            <span title="Double-click to rename" onDoubleClick={e => { e.stopPropagation(); setEditing(true); setEditText(entry.label); }}
-                                style={{ fontSize: 13, color: isExcluded ? AR.sub : AR.text, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", cursor: "text" }}>
-                                {entry.label}
-                            </span>
-                            <ArExtBadge ext={ext} excluded={isExcluded} />
-                            {ext === "gif" && !isExcluded && <span style={{ fontSize: 10, color: AR.warn, flexShrink: 0 }}>⚠ Nitro</span>}
-                            {isExcluded && <span style={{ fontSize: 10, color: AR.sub, flexShrink: 0 }}>skipped</span>}
-                        </div>
-                    )}
+                    : editingStatus
+                        ? <input autoFocus placeholder="Paired status (emoji + text, empty to clear)" value={statusText} onChange={e => setStatusText(e.target.value)} onBlur={commitStatus}
+                            onKeyDown={e => { if (e.key === "Enter") commitStatus(); if (e.key === "Escape") { setStatusText(entry.pairedStatus ?? ""); setEditingStatus(false); } e.stopPropagation(); }}
+                            onClick={e => e.stopPropagation()} style={iStyle} />
+                        : (
+                            <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" as const }}>
+                                <span title="Double-click to rename" onDoubleClick={e => { e.stopPropagation(); setEditing(true); setEditText(entry.label); }}
+                                    style={{ fontSize: 13, color: isSkipped ? AR.sub : AR.text, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", cursor: "text" }}>
+                                    {entry.label}
+                                </span>
+                                <ArExtBadge ext={ext} excluded={isSkipped} />
+                                {entry.pairedStatus && <span title={`Paired status: ${entry.pairedStatus}`} style={{ fontSize: 10, padding: "1px 5px", borderRadius: 4, background: "rgba(88,101,242,.2)", color: "#a5b4fc", maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>💬 {entry.pairedStatus}</span>}
+                                {ext === "gif" && !isSkipped && <span style={{ fontSize: 10, color: AR.warn, flexShrink: 0 }}>⚠ Nitro</span>}
+                                {isDisabled && <span style={{ fontSize: 10, color: AR.sub, flexShrink: 0 }}>paused</span>}
+                                {!isDisabled && isExcluded && <span style={{ fontSize: 10, color: AR.sub, flexShrink: 0 }}>skipped</span>}
+                            </div>
+                        )}
             </div>
             <div style={{ display: "flex", gap: 3, flexShrink: 0 }}>
                 {[
+                    { color: isDisabled ? "#6b7280" : AR.green, title: isDisabled ? "Enable in rotation" : "Pause in rotation", onClick: onToggleEnabled, icon: isDisabled ? <path d="M8 5v14l11-7z"/> : <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/> },
+                    { color: entry.pairedStatus ? "#818cf8" : "#64748b", title: "Set paired custom status", onClick: () => setEditingStatus(v => !v), icon: <path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/> },
                     { color: AR.accent, title: "Use now", onClick: onApplyNow, icon: <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/> },
                     { color: arIsGif(entry.data) ? "#4a5568" : "#00b0f4", title: arIsGif(entry.data) ? "Crop unavailable for GIFs" : "Edit/Crop", onClick: arIsGif(entry.data) ? undefined : onCrop, icon: <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/> },
                     { color: AR.red, title: "Remove", onClick: onRemove, icon: <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/> },
@@ -3399,14 +3628,20 @@ function AvatarTab({ forceUpdate }: { forceUpdate: () => void }) {
     const [loading, setLoading] = React.useState(false);
     const [running, setRunning] = React.useState(() => arRotatorTimer !== null);
     const [lSecStr, setLSecStr] = React.useState(() => String(settings.store.avatarIntervalSeconds ?? AR_DEFAULT_S));
-    const [lRandom, setLRandom] = React.useState(() => settings.store.avatarRandom ?? true);
+    const [orderMode, setOrderModeS] = React.useState<ArOrderMode>(() => arGetOrderMode());
+    const [restoreOnStop, setRestoreOnStopS] = React.useState(() => !!settings.store.avatarRestoreOnStop);
+    const [origMeta, setOrigMeta] = React.useState(arOriginalMeta);
     const [lToast, setLToast] = React.useState(() => settings.store.avatarShowToast ?? true);
     const [excluded, setExcludedS] = React.useState(() => arGetExcluded());
     const [draggedIdx, setDraggedIdx] = React.useState<number | null>(null);
     const [dragOverIdx, setDragOverIdx] = React.useState<number | null>(null);
 
+    React.useEffect(() => {
+        void arRefreshOriginalMeta().then(() => setOrigMeta(arOriginalMeta));
+    }, []);
+
     const sec = parseInt(lSecStr) || AR_DEFAULT_S;
-    const activeCount = list.filter(a => !excluded.includes(arGetExt(a.data))).length;
+    const activeCount = list.filter(a => a.enabled !== false && !excluded.includes(arGetExt(a.data))).length;
     const warnSec = sec > 0 && sec < AR_WARN_S;
     const hasGifs = list.some(e => arIsGif(e.data) && !excluded.includes("gif"));
 
@@ -3436,14 +3671,22 @@ function AvatarTab({ forceUpdate }: { forceUpdate: () => void }) {
             if (settings.store.avatarNitroCheck) startAvatarNitroWatcher();
             arStartRotator(false); setRunning(true);
         } else {
-            stopAvatarNitroWatcher(); arStopRotator(); setRunning(false);
+            stopAvatarNitroWatcher(); arStopRotator(true); setRunning(false);
         }
         forceUpdate();
     };
 
-    const toggleRandom = () => {
-        const n = !lRandom; setLRandom(n); settings.store.avatarRandom = n;
-        if (n) arShuffleQueue = arSfShuffle(activeCount);
+    const changeOrderMode = (m: ArOrderMode) => {
+        setOrderModeS(m);
+        settings.store.avatarOrderMode = m;
+        settings.store.avatarRandom = m !== "sequential";
+        if (m === "shuffle") arShuffleQueue = arSfShuffle(activeCount);
+    };
+
+    const toggleRestoreOnStop = () => {
+        const next = !restoreOnStop;
+        setRestoreOnStopS(next);
+        settings.store.avatarRestoreOnStop = next;
     };
 
     const toggleToast = () => {
@@ -3539,7 +3782,11 @@ function AvatarTab({ forceUpdate }: { forceUpdate: () => void }) {
                 <div style={{ flex: 1 }}>
                     <div style={{ fontSize: 15, fontWeight: 700, color: running ? AR.green : AR.text, marginBottom: 2 }}>{running ? "Rotation active" : "Rotation stopped"}</div>
                     <div style={{ fontSize: 12, color: AR.sub }}>
-                        {running ? `Cycling every ${arFmtSec(sec)} - ${lRandom ? "Random" : "Sequential"} - ${activeCount} active` : activeCount === 0 ? "Add avatars or unexclude extensions to start" : "Press Start to begin cycling"}
+                        {running
+                            ? arRateLimitedUntil > Date.now()
+                                ? `Discord rate-limited - retrying automatically in ${Math.max(1, Math.ceil((arRateLimitedUntil - Date.now()) / 1000))}s`
+                                : `Cycling every ${arFmtSec(sec)} - ${orderMode} - ${activeCount} active`
+                            : activeCount === 0 ? "Add avatars or unexclude extensions to start" : "Press Start to begin cycling"}
                     </div>
                 </div>
                 <button onClick={toggleEnabled} disabled={!running && !activeCount}
@@ -3578,9 +3825,37 @@ function AvatarTab({ forceUpdate }: { forceUpdate: () => void }) {
                     )}
                 </div>
                 <div className="ar-card-row">
-                    <span style={{ fontSize: 13, color: AR.text }}>{lRandom ? "🔀 Random (no repeats)" : "🔁 Sequential"}</span>
-                    <div onClick={toggleRandom} style={{ width: 34, height: 18, borderRadius: 9, flexShrink: 0, cursor: "pointer", background: lRandom ? AR.accent : "rgba(255,255,255,.13)", position: "relative", userSelect: "none" as const }}>
-                        <div style={{ position: "absolute", top: 2, left: lRandom ? 16 : 2, width: 14, height: 14, borderRadius: "50%", background: "#fff" }} />
+                    <span style={{ fontSize: 13, color: AR.text }}>Order mode</span>
+                    <div style={{ display: "flex", gap: 4 }}>
+                        {([
+                            ["sequential", "🔁 Sequential"],
+                            ["shuffle", "🔀 Shuffle"],
+                            ["random", "🎲 Random"],
+                        ] as [ArOrderMode, string][]).map(([m, lbl]) => (
+                            <button key={m} onClick={() => changeOrderMode(m)}
+                                style={{ padding: "3px 8px", borderRadius: 5, fontSize: 11, cursor: "pointer", outline: "none", border: `1px solid ${orderMode === m ? AR.accent : AR.line}`, background: orderMode === m ? AR.aD : "transparent", color: orderMode === m ? AR.accent : AR.sub }}>
+                                {lbl}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+                <div className="ar-card-row">
+                    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                        <span style={{ fontSize: 13, color: AR.text }}>Restore original avatar on Stop</span>
+                        <span style={{ fontSize: 10, color: AR.sub }}>{origMeta ? `Saved for this account (${origMeta.none ? "default avatar" : "custom avatar"})` : "Captures automatically on first Start"}</span>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <button onClick={() => void arCaptureOriginal(true).then(ok => { setOrigMeta(arOriginalMeta); if (ok) arToast("Saved current avatar & status as original"); })}
+                            style={{ padding: "3px 8px", borderRadius: 5, fontSize: 11, cursor: "pointer", border: `1px solid ${AR.line}`, background: "transparent", color: AR.text }}>
+                            Save Current
+                        </button>
+                        <button onClick={() => void arRestoreOriginal(false)} disabled={!origMeta}
+                            style={{ padding: "3px 8px", borderRadius: 5, fontSize: 11, cursor: origMeta ? "pointer" : "not-allowed", opacity: origMeta ? 1 : 0.45, border: `1px solid ${AR.accent}44`, background: AR.aD, color: AR.accent }}>
+                            Restore Now
+                        </button>
+                        <div onClick={toggleRestoreOnStop} style={{ width: 34, height: 18, borderRadius: 9, flexShrink: 0, cursor: "pointer", background: restoreOnStop ? AR.accent : "rgba(255,255,255,.13)", position: "relative", userSelect: "none" as const }}>
+                            <div style={{ position: "absolute", top: 2, left: restoreOnStop ? 16 : 2, width: 14, height: 14, borderRadius: "50%", background: "#fff" }} />
+                        </div>
                     </div>
                 </div>
                 <div className="ar-card-row">
@@ -3673,12 +3948,18 @@ function AvatarTab({ forceUpdate }: { forceUpdate: () => void }) {
                             onApplyNow={() => void arApplyAvatar(entry)}
                             onCrop={() => arOpenCropFor(entry.data, async (d, cropParams) => { const previewData = await arGenPreview(d, cropParams); commit(arAvatars.map(a => a.id === entry.id ? { ...a, data: d, cropParams, previewData } : a)); arToast("Updated"); })}
                             onRename={l => commit(arAvatars.map(a => a.id === entry.id ? { ...a, label: l } : a))}
+                            onToggleEnabled={() => commit(arAvatars.map(a => a.id === entry.id ? { ...a, enabled: a.enabled === false } : a))}
+                            onSetPairedStatus={st => commit(arAvatars.map(a => a.id === entry.id ? { ...a, pairedStatus: st || undefined } : a))}
                         />
                     ))
                 }
             </div>
 
             <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10, paddingTop: 10, borderTop: `1px solid ${AR.line}` }}>
+                <button onClick={() => void arRotatePrev()} disabled={arHistory.length < 2}
+                    style={{ padding: "8px 14px", borderRadius: 7, fontSize: 13, fontWeight: 600, background: arHistory.length >= 2 ? AR.aD : "rgba(156,103,255,.1)", border: `1px solid ${AR.accent}44`, color: arHistory.length >= 2 ? AR.accent : AR.sub, cursor: arHistory.length < 2 ? "not-allowed" : "pointer", opacity: arHistory.length < 2 ? 0.5 : 1, outline: "none" }}>
+                    ⏮ Prev
+                </button>
                 <button onClick={() => void arRotateNext()} disabled={!activeCount}
                     style={{ padding: "8px 18px", borderRadius: 7, fontSize: 13, fontWeight: 600, background: activeCount ? AR.aD : "rgba(156,103,255,.1)", border: `1px solid ${AR.accent}44`, color: activeCount ? AR.accent : AR.sub, cursor: !activeCount ? "not-allowed" : "pointer", opacity: !activeCount ? 0.5 : 1, outline: "none" }}>
                     ⏭ Skip
@@ -5132,11 +5413,13 @@ function RSUserAreaButton({ iconForeground, hideTooltips, nameplate }: UserAreaR
     );
 }
 
+migratePluginSettings("Rotator Suite", "AvatarRotator");
 export default definePlugin({
     id: "Rotator Suite",
     name: "Rotator Suite",
-    description: "All-in-one Discord identity rotator. Cycles status, clan, bio, global pronouns, display name, server nicknames, per-server pronouns, avatar, and banner color (26 modes, HSV picker, favorites). Master Sync, DataStore-persisted, drag-to-reorder, JSON import/export.",
-    authors: [{ name: "zfrancesck1", id: 456195985404592149n }],
+    aliases: ["AvatarRotator"],
+    description: "All-in-one Discord identity rotator. Cycles status, clan, bio, global pronouns, display name, server nicknames, per-server pronouns, avatar (with rate-limit guard, paired status & original restore), and banner color (26 modes, HSV picker, favorites).",
+    authors: [{ name: "zfrancesck1", id: 456195985404592149n }, TestcordDevs.dsghwww_41599],
     tags: ["Appearance", "Customisation"],
     enabledByDefault: false,
     settings,
@@ -5224,6 +5507,7 @@ export default definePlugin({
         arAvatars = arStored.avatars ?? [];
         arSeqIndex = arStored.seqIndex ?? 0;
         arShuffleQueue = arStored.shuffleQueue ?? [];
+        await arRefreshOriginalMeta();
         if (settings.store.avatarEnabled && arGetActive().length) arStartRotator(false);
 
         const bcrStored: BcrStoreData = (await DataStore.get(BCR_SK)) ?? { favorites: [], usedFavs: [], wasRunning: false, currentColor: null };

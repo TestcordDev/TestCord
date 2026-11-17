@@ -163,6 +163,9 @@ export const settings = definePluginSettings({
     fixProfileNameplate: { type: OptionType.BOOLEAN, default: false, description: "Fixes the rounding of the profile nameplate", onChange: () => apply() },
     showUserAndStatus: { type: OptionType.BOOLEAN, default: false, description: "Show the user and the status at the same time", onChange: () => apply() },
     showDrawerLabel: { type: OptionType.BOOLEAN, default: false, description: "Show a 'P' label next to the plugin drawer toggle so it's clear what the arrow opens", onChange: () => apply() },
+    drawerLabelText: { type: OptionType.STRING, default: "P", description: "Custom symbol or letter shown next to the plugin drawer toggle (any character, emoji or short text)", onChange: () => apply() },
+    drawerImageShown: { type: OptionType.STRING, default: "", hidden: true, description: "Uploaded image used as the plugin drawer toggle icon while the plugin panel is shown", onChange: () => apply() },
+    drawerImageHidden: { type: OptionType.STRING, default: "", hidden: true, description: "Uploaded image used as the plugin drawer toggle icon while the plugin panel is hidden", onChange: () => apply() },
 });
 
 // ─── Selectors & Constants ────────────────────────────────────────────────────
@@ -275,10 +278,9 @@ function getBtnSelector(canonical: string): string {
     // its button outside the scanned containers). The aria-label fallbacks make
     // hide/reorder/keybind work regardless of whether injection ran yet.
     return [
-        `html body ${S.panelContainer} ${S.panelButtons} > [data-deracul-label=${label}]`,
-        `html body div${S.panelContainer} ${S.panelButtons} > [data-deracul-label=${label}]`,
+        `html body ${S.panelButtons} > [data-deracul-label=${label}]`,
+        `html body ${S.panelButtons} [data-deracul-label=${label}]`,
         `html body ${S.panelContainer} [data-deracul-label=${label}]`,
-        `html body div${S.panelContainer} [data-deracul-label=${label}]`,
         `html body ${S.callControls} > [data-deracul-label=${label}]`,
         `html body ${S.callControls} [data-deracul-label=${label}]`,
         `html body section[class*="panels_"] ${S.panelButtons} [aria-label=${label}]`,
@@ -332,7 +334,7 @@ function isBtnActive(label: string): boolean | null {
     if (ariaPressed === "true") return true;
     if (ariaPressed === "false") return false;
 
-    if (hasClassPrefix(el, "plateMuted__") || hasClassPrefix(scope, "plateMuted__")) return true;
+    if (hasClassPrefix(el, "plateMuted_") || hasClassPrefix(scope, "plateMuted_")) return true;
 
     return null;
 }
@@ -471,7 +473,7 @@ function gridCSS(selector: string, cols: number, gap: number) {
             justify-content: start !important;
             flex-shrink: 0 !important;
         }
-        ${selector} .audioButtonParent__5e764 {
+        ${selector} ${S.audioParent} {
             display: flex !important;
             flex-direction: row !important;
             align-items: center !important;
@@ -765,10 +767,10 @@ function buildCSS(): string {
                     order: 30000 !important; flex: 1 1 auto !important; min-width: 0 !important; margin-right: auto !important;
                 }
                 ${S.panelButtons} { display: contents !important; }
-                ${S.panelButtons} > *:not(${S.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button) {
+                ${S.panelButtons} > :where(*:not(${S.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button)) {
                     order: 10000; justify-content: center !important; align-items: center !important; flex: ${flexSize} !important;
                 }
-                ${S.panelButtons} > *:not(${S.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button) > button {
+                ${S.panelButtons} > :where(*:not(${S.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button)) > button {
                     width: 100% !important; display: flex !important; justify-content: center !important; align-items: center !important;
                 }
                 ${S.panelButtons} > ${S.audioParent},
@@ -895,7 +897,7 @@ function buildCSS(): string {
     }
 
     if ((st.buttonStyle === "outlineold" || st.buttonStyle === "outlined") && st.hoverEffect === "glow") {
-        lines.push(`${S.panelButtons} ${S.panelButton}[class*="plated__"]:not([class*="plateMuted__"]) { background: transparent !important }`);
+        lines.push(`${S.panelButtons} ${S.panelButton}[class*="plated_"]:not([class*="plateMuted_"]) { background: transparent !important }`);
     }
 
     if (st.buttonStyle === "outlineold" || st.buttonStyle === "outlined") {
@@ -928,31 +930,21 @@ function buildCSS(): string {
 
     if (st.fixProfileNameplate) {
         lines.push(`
-            ${S.panelContainer} .container_df39b2 { border-radius: 0px !important; }
+            ${S.panelContainer} [class*="container_"] { border-radius: 0px !important; }
             ${S.panelContainer} { border-radius: 0px !important; }
-            .panels__5e434 { overflow: hidden !important; }
+            section[class*="panels_"], .panels__5e434 { overflow: hidden !important; }
         `);
     }
 
     if (st.showUserAndStatus) {
         lines.push(`
-            */ [class*=avatarWrapper] [class*=nameTag] [class*=hovered]::before {
-                color: var(--text-muted);
-                content: "@";
-            }
-
-            [class*=avatarWrapper] [class*=nameTag] [class*=hovered]::after {
-                color: var(--text-muted);
-                font-family: var(--font-code) !important;
-            }
-
-            .container__37e49 .hovered__0263c,
-            .hoverRoll__0263c.forceHover__0263c:not(.disabled__0263c) .default__0263c {
+            [class*=panelSubtextContainer_] [class*=hoverRoll] [class*=hovered_],
+            [class*=panelSubtextContainer_] [class*=hoverRoll] [class*=default_]{
                 opacity: 1 !important;
-                transform: none;
+                transform: none !important;
             }
 
-            [class*=hoverRoll]:not([class*="rtcConnectionStatusConnected"])>[class*=default] {
+            [class*=panelSubtextContainer_] [class*=hoverRoll]:not([class*="rtcConnectionStatusConnected"])>[class*=default] {
                 margin-top: 15px;
             }
         `);
@@ -1141,9 +1133,9 @@ function buildCustomCSS(): string {
             background-color: transparent !important;
         }
 
-        settings.store.showDrawerLabel
-            ? "\n        .vc-panel-collapse-button {\n            display: flex !important;\n            align-items: center !important;\n            gap: 6px !important;\n        }\n        .vc-drawer-label {\n            font-weight: 700 !important;\n            font-size: 10px !important;\n            color: var(--text-muted, #8e9397) !important;\n            text-transform: uppercase !important;\n            letter-spacing: 0.4px !important;\n            white-space: nowrap !important;\n        }"
-            : ""
+        ${settings.store.showDrawerLabel
+            ? "\n        .vc-panel-collapse-button {\n            display: flex !important;\n            align-items: center !important;\n            gap: 6px !important;\n        }\n        .vc-drawer-label {\n            font-weight: 700 !important;\n            font-size: 10px !important;\n            color: var(--text-muted, #8e9397) !important;\n            letter-spacing: 0.4px !important;\n            white-space: nowrap !important;\n        }"
+            : ""}
     `);
 
     return lines.join("\n");
@@ -3027,6 +3019,68 @@ function SettingModalItem({
             <div style={{ display: "flex", flexDirection: "row-reverse", gap: "24px", height: `${MODAL_BODY_HEIGHT}px` }}>
                 <div className="deracul-scrollbar" style={{ flex: 1, height: "100%", overflowY: "auto", paddingRight: "4px" }}>
                     <Flex flexDirection="column" gap={16}>
+                        {isTogglePluginPanel && (
+                            <>
+                                <FormSwitch title="Show Drawer Label" description="Show a label next to the plugin drawer toggle so it's clear what the arrow opens." value={settings.store.showDrawerLabel} onChange={v => {
+                                    settings.store.showDrawerLabel = v;
+                                    apply(); forceUpdate();
+                                }} />
+                                <Flex flexDirection="column" gap={8} style={{ width: "100%", marginBottom: "16px" }}>
+                                    <BaseText size="md" weight="medium" color="text-default">Drawer Label Symbol</BaseText>
+                                    <input
+                                        value={settings.store.drawerLabelText}
+                                        onChange={e => {
+                                            settings.store.drawerLabelText = e.target.value;
+                                            apply(); forceUpdate();
+                                        }}
+                                        placeholder="P"
+                                        spellCheck={false}
+                                        style={{
+                                            height: "28px", padding: "0 8px", borderRadius: "6px",
+                                            border: "1px solid var(--background-modifier-accent, var(--border-muted))",
+                                            background: "var(--background-secondary-alt, var(--background-mod-subtle))",
+                                            color: "var(--text-default)", fontSize: "12px",
+                                        }}
+                                    />
+                                    {([
+                                        { key: "drawerImageShown", title: "Icon Image (Panel Shown)" },
+                                        { key: "drawerImageHidden", title: "Icon Image (Panel Hidden)" },
+                                    ] as const).map(({ key, title }) => (
+                                        <Flex key={key} flexDirection="column" gap={8}>
+                                            <BaseText size="md" weight="medium" color="text-default">{title}</BaseText>
+                                            <Flex alignItems="center" gap={8}>
+                                                {settings.store[key] && <img src={settings.store[key]} alt="" style={{ width: "28px", height: "28px", objectFit: "contain", borderRadius: "6px" }} />}
+                                                <Button
+                                                    size="small"
+                                                    variant="secondary"
+                                                    onClick={async () => {
+                                                        const dataUrl = await pickDrawerImage();
+                                                        if (dataUrl) {
+                                                            settings.store[key] = dataUrl;
+                                                            apply(); forceUpdate();
+                                                        }
+                                                    }}
+                                                >
+                                                    {settings.store[key] ? "Replace Image" : "Upload Image"}
+                                                </Button>
+                                                {settings.store[key] && (
+                                                    <Button
+                                                        size="small"
+                                                        variant="secondary"
+                                                        onClick={() => {
+                                                            settings.store[key] = "";
+                                                            apply(); forceUpdate();
+                                                        }}
+                                                    >
+                                                        Remove Image
+                                                    </Button>
+                                                )}
+                                            </Flex>
+                                        </Flex>
+                                    ))}
+                                </Flex>
+                            </>
+                        )}
                         {!isUserSettings && !isPanelLayout && !isActivity && !isSoundboard && (
                             <>
                                 <FormSwitch title={"Colorful InActive button"} description={isMute || isDeafen ? "Enable a colorful background when enabled" : "Enable a colorful background when disabled"} value={cfg.colorfulInActiveButton ?? false} onChange={v => {
@@ -3132,6 +3186,7 @@ function SettingModalItem({
                                         "--custom-nameplate-neutral-hovered": customNameplateNeutralHovered,
                                         "--custom-nameplate-neutral": customNameplateNeutral,
                                         width: targetSize.width,
+                                        minWidth: "fit-content",
                                         height: targetSize.height,
                                         borderRadius: "8px",
                                         background:  "transparent",
@@ -3155,8 +3210,11 @@ function SettingModalItem({
                                     {isCamera && (
                                         <CameraOffIcon width={20} height={20} size="smmd" />
                                     )}
-                                    {isTogglePluginPanel && (
-                                        <CollapseOffIcon width={20} height={20} size="smmd" />
+                                    {isTogglePluginPanel && (settings.store.drawerImageShown
+                                        ? <img src={settings.store.drawerImageShown} alt="" style={{ width: "20px", height: "20px", objectFit: "contain", flexShrink: 0 }} />
+                                        : <CollapseOffIcon width={20} height={20} size="smmd" style={{ flexShrink: 0 }} />)}
+                                    {isTogglePluginPanel && settings.store.showDrawerLabel && (
+                                        <span className="vc-drawer-label" style={{ marginLeft: "6px" }}>{settings.store.drawerLabelText || "P"}</span>
                                     )}
                                     {isMute && (
                                         <MuteOffIcon width={20} height={20} size="smmd" />
@@ -3185,6 +3243,7 @@ function SettingModalItem({
                                     "--custom-nameplate-neutral-hovered": customNameplateNeutralHovered,
                                     "--custom-nameplate-neutral": customNameplateNeutral,
                                     width: targetSize.width,
+                                    minWidth: "fit-content",
                                     height: targetSize.height,
                                     borderRadius: "8px",
                                     background:  "transparent",
@@ -3211,8 +3270,11 @@ function SettingModalItem({
                                 {isUserSettings && (
                                     <SettingsIcon width={20} height={20} size="smmd" />
                                 )}
-                                {isTogglePluginPanel && (
-                                    <CollapseIcon width={20} height={20} size="smmd" />
+                                {isTogglePluginPanel && (settings.store.drawerImageHidden
+                                    ? <img src={settings.store.drawerImageHidden} alt="" style={{ width: "20px", height: "20px", objectFit: "contain", flexShrink: 0 }} />
+                                    : <CollapseIcon width={20} height={20} size="smmd" style={{ flexShrink: 0 }} />)}
+                                {isTogglePluginPanel && settings.store.showDrawerLabel && (
+                                    <span className="vc-drawer-label" style={{ marginLeft: "6px" }}>{settings.store.drawerLabelText || "P"}</span>
                                 )}
                                 {isMute && (
                                     <MuteIcon width={20} height={20} size="smmd" />
@@ -3310,6 +3372,36 @@ function SettingModal({ modalProps, label, icon }: { modalProps: RenderModalProp
             ))}
         </>
     );
+}
+
+function pickDrawerImage(): Promise<string | null> {
+    return new Promise(resolve => {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = "image/*";
+        input.onchange = () => {
+            const file = input.files?.[0];
+            if (!file) return resolve(null);
+            const reader = new FileReader();
+            reader.onerror = () => resolve(null);
+            reader.onload = () => {
+                const img = new Image();
+                img.onerror = () => resolve(null);
+                img.onload = () => {
+                    const max = 64;
+                    const ratio = Math.min(1, max / Math.max(img.width, img.height));
+                    const canvas = document.createElement("canvas");
+                    canvas.width = Math.max(1, Math.round(img.width * ratio));
+                    canvas.height = Math.max(1, Math.round(img.height * ratio));
+                    canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    resolve(canvas.toDataURL("image/png"));
+                };
+                img.src = reader.result as string;
+            };
+            reader.readAsDataURL(file);
+        };
+        input.click();
+    });
 }
 
 function PanelLayoutModal({ modalProps }: { modalProps: RenderModalProps; }) {
@@ -3539,10 +3631,8 @@ function PanelLayoutModal({ modalProps }: { modalProps: RenderModalProps; }) {
 
 // ─── Panel Button ─────────────────────────────────────────────────────────────
 
-const PANEL_BUTTON_SETTINGS_KEYS = ["hideUserPanelButton"] as const;
-
 function PanelLayoutButton({ iconForeground, hideTooltips, nameplate }: UserAreaRenderProps) {
-    const { hideUserPanelButton } = settings.use(PANEL_BUTTON_SETTINGS_KEYS);
+    const { hideUserPanelButton } = settings.store;
     if (hideUserPanelButton) return null;
 
     const handleOpen = () => openModalLazy(async () => modalProps => <PanelLayoutModal modalProps={modalProps} />);
@@ -3561,15 +3651,19 @@ function PanelLayoutButton({ iconForeground, hideTooltips, nameplate }: UserArea
 }
 
 function CollapseToggleButton({ iconForeground, hideTooltips, nameplate }: UserAreaRenderProps) {
-    const { userPanelLayout, pluginsCollapsed, showDrawerLabel } = settings.store;
+    const { userPanelLayout, pluginsCollapsed, showDrawerLabel, drawerLabelText, drawerImageShown, drawerImageHidden, iconSize } = settings.store;
     if (!userPanelLayout.startsWith("split_")) return null;
 
     const label = pluginsCollapsed ? "Show Plugin Panel" : "Hide Plugin Panel";
 
+    const customImage = pluginsCollapsed ? drawerImageHidden : drawerImageShown;
+
     const drawerIcon = (
         <>
-            {pluginsCollapsed ? <CollapseIcon style={{ color: iconForeground }} /> : <CollapseOffIcon style={{ color: iconForeground }}/>}
-            {showDrawerLabel && <span className="vc-drawer-label">P</span>}
+            {customImage
+                ? <img className="vc-drawer-icon-image" src={customImage} alt="" style={{ width: `${iconSize}px`, height: `${iconSize}px`, objectFit: "contain", flexShrink: 0 }} />
+                : pluginsCollapsed ? <CollapseIcon style={{ color: iconForeground, flexShrink: 0 }} /> : <CollapseOffIcon style={{ color: iconForeground, flexShrink: 0 }}/>}
+            {showDrawerLabel && <span className="vc-drawer-label">{drawerLabelText || "P"}</span>}
         </>
     );
 
@@ -3583,7 +3677,8 @@ function CollapseToggleButton({ iconForeground, hideTooltips, nameplate }: UserA
             icon={drawerIcon}
             plated={nameplate != null}
             onClick={() => {
-                settings.store.pluginsCollapsed = !pluginsCollapsed;
+                settings.store.pluginsCollapsed = !settings.store.pluginsCollapsed;
+                apply();
             }}
         />
     );
@@ -3596,6 +3691,7 @@ export default definePlugin({
     name: "PanelLayout",
     description: "Customize the layout, style, and visibility of panel and call buttons, and manage user area modules.",
     authors: [TestcordDevs.deracul, TestcordDevs.Aviv, TestcordDevs.x2b, TestcordDevs.sirphantom89],
+    tags: ["Utility", "Customisation"],
     dependencies: ["UserSettingsAPI", "UserAreaAPI"],
     settings,
     settingsAboutComponent: () => (

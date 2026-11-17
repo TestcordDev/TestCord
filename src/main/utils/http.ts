@@ -43,7 +43,7 @@ export async function checkedFetch(url: Url, options?: RequestInit) {
         message += `\n${reason}`;
     } catch { }
 
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: res.status });
 }
 
 export async function fetchJson<T = any>(url: Url, options?: RequestInit) {

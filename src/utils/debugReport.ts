@@ -28,11 +28,12 @@
 import { PluginHealth, type PluginHealthEntry } from "@api/PluginHealth";
 import { isPluginEnabled } from "@api/PluginManager";
 import { platformName } from "@equicordplugins/equicordHelper/utils";
-import { getRepoCommitUrl, getRepoNewIssueUrl, getRepoSourceUrl } from "@shared/repo";
-import { gitHash, gitHashShort, gitRemote } from "@shared/vencordUserAgent";
+import { gitHash, gitHashShort } from "@shared/vencordUserAgent";
 import { tryOrElse } from "@utils/misc";
 
 import Plugins, { PluginMeta } from "~plugins";
+
+const TESTCORD_GITLAB_REPO = "https://git.testcord.dev/testcord-devs/testcord";
 
 interface ClientInfo {
     name: string;
@@ -61,7 +62,7 @@ function detectClient(): ClientInfo {
 }
 
 function getEnabledPlugins() {
-    const isApiPlugin = (plugin: string) => plugin.endsWith("API") || Plugins[plugin]?.required;
+    const isApiPlugin = (plugin: string) => plugin.endsWith("API") || Plugins[plugin]?.required || Plugins[plugin]?.hidden;
     const allEnabled = Object.keys(PluginMeta).filter(p => isPluginEnabled(p) && !isApiPlugin(p));
 
     const stock = allEnabled.filter(p => !PluginMeta[p].userPlugin).sort();
@@ -151,7 +152,7 @@ export function generateGitHubIssueBody(options: DebugReportOptions = {}): strin
 
     lines.push("## Environment");
     lines.push("");
-    lines.push(`- **TestCord**: v${VERSION} (${gitHashShort}, ${getRepoCommitUrl(gitHash, gitRemote)})`);
+    lines.push(`- **TestCord**: v${VERSION} (${gitHashShort}, ${TESTCORD_GITLAB_REPO}/-/commit/${gitHash})`);
     lines.push(`- **Build date**: ${new Date(BUILD_TIMESTAMP).toISOString()}`);
     lines.push(`- **Client**: ${client.name}${client.version ? ` v${client.version}` : ""}${client.hash ? ` (${client.hash.slice(0, 7)})` : ""}`);
     lines.push(`- **Platform**: ${platformName()}`);
@@ -173,7 +174,7 @@ export function generateGitHubIssueBody(options: DebugReportOptions = {}): strin
             lines.push(`- **Description**: ${plugin.description}`);
             lines.push(`- **Enabled**: ${isPluginEnabled(plugin.name) ? "yes" : "no"}`);
             if (meta?.folderName) {
-                lines.push(`- **Source**: ${getRepoSourceUrl(meta.folderName, gitRemote)}`);
+                lines.push(`- **Source**: ${TESTCORD_GITLAB_REPO}/-/tree/main/${meta.folderName.replace(/^\/+/, "")}`);
             }
             lines.push(`- **Authors**: ${plugin.authors.map(a => a.name).join(", ")}`);
             lines.push("");
@@ -215,10 +216,10 @@ export function generateGitHubIssueBody(options: DebugReportOptions = {}): strin
  * @param body  The markdown body to prefill.
  * @param labels Optional labels to apply.
  */
-export function buildIssueUrl(title: string, body: string, labels: string[] = []): string {
+export function buildIssueUrl(title: string, body: string, _labels: string[] = []): string {
     const params = new URLSearchParams();
-    params.set("title", title);
-    params.set("body", body);
-    if (labels.length) params.set("labels", labels.join(","));
-    return getRepoNewIssueUrl(params, gitRemote);
+    params.set("type", "Issue");
+    params.set("issue[title]", title);
+    params.set("issue[description]", body);
+    return `${TESTCORD_GITLAB_REPO}/-/work_items/new?${params.toString()}`;
 }

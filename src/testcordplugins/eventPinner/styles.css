@@ -1,0 +1,390 @@
+/* ── header bar button ── */
+.vc-ep-hbtn {
+    position: relative;
+}
+
+.vc-ep-hbtn.vc-ep-alert::after {
+    content: "";
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--status-danger, #f23f43);
+    box-shadow: 0 0 0 2px var(--background-base-lowest, var(--background-tertiary, #1e1f22));
+    pointer-events: none;
+}
+
+/* ── modal ── */
+.vc-ep-content {
+    --ep-text: var(--text-default, var(--text-normal, #dbdee1));
+    --ep-muted: var(--text-muted, var(--text-secondary, #949ba4));
+    --ep-bg: var(--background-base-low, var(--background-secondary, #2b2d31));
+    --ep-bg2: var(--background-base-lower, var(--background-tertiary, #1e1f22));
+    --ep-border: var(--border-subtle, var(--background-modifier-accent, rgba(255, 255, 255, 0.08)));
+    --ep-accent: var(--brand-500, var(--brand-experiment, #5865f2));
+    --ep-good: var(--status-positive, #23a55a);
+    --ep-bad: var(--status-danger, #f23f43);
+    --ep-warn: var(--status-warning, #f0b232);
+
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 4px 16px 16px;
+    color: var(--ep-text);
+}
+
+.vc-ep-head {
+    flex: 1;
+    min-width: 0;
+}
+
+.vc-ep-title {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--header-primary, var(--ep-text));
+}
+
+.vc-ep-sub {
+    font-size: 13px;
+    color: var(--text-muted, #949ba4);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-ep-auto {
+    margin-right: 8px;
+}
+
+/* buttons */
+.vc-ep-btn {
+    border: 0;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+    cursor: pointer;
+    white-space: nowrap;
+    color: #fff;
+    background: var(--ep-accent);
+    transition: filter 0.1s;
+}
+
+.vc-ep-btn:hover:not(:disabled) { filter: brightness(1.12); }
+.vc-ep-btn:disabled { opacity: 0.5; cursor: default; }
+
+.vc-ep-btn--ghost {
+    color: var(--ep-text);
+    background: var(--ep-bg2);
+    border: 1px solid var(--ep-border);
+}
+
+.vc-ep-btn--good { background: var(--ep-good); }
+.vc-ep-btn--danger { background: var(--ep-bad); }
+.vc-ep-btn--sm { padding: 3px 10px; font-size: 12px; }
+
+/* stats */
+.vc-ep-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 8px;
+}
+
+.vc-ep-stat {
+    background: var(--ep-bg2);
+    border: 1px solid var(--ep-border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    min-width: 0;
+}
+
+.vc-ep-stat b {
+    display: block;
+    font-size: 20px;
+    line-height: 24px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-ep-stat span {
+    font-size: 12px;
+    color: var(--ep-muted);
+}
+
+.vc-ep-top {
+    font-size: 12px;
+    color: var(--ep-muted);
+}
+
+/* tabs and toolbar */
+.vc-ep-tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--ep-border);
+}
+
+.vc-ep-tab {
+    border: 0;
+    background: transparent;
+    color: var(--ep-muted);
+    font-size: 14px;
+    font-weight: 600;
+    padding: 8px 12px;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+}
+
+.vc-ep-tab:hover { color: var(--ep-text); }
+.vc-ep-tab--active { color: var(--ep-text); border-bottom-color: var(--ep-accent); }
+
+.vc-ep-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.vc-ep-toolbar .vc-ep-grow { flex: 1; }
+.vc-ep-toolbar--wrap { flex-wrap: wrap; }
+
+.vc-ep-fchips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.vc-ep-fchip {
+    border: 1px solid var(--ep-border);
+    background: var(--ep-bg2);
+    color: var(--ep-muted);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.vc-ep-fchip:hover { color: var(--ep-text); }
+.vc-ep-fchip b { margin-left: 2px; }
+
+.vc-ep-fchip--active {
+    color: #fff;
+    background: var(--ep-accent);
+    border-color: var(--ep-accent);
+}
+
+.vc-ep-tabcount {
+    margin-left: 4px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    background: var(--ep-bg2);
+    border: 1px solid var(--ep-border);
+}
+
+.vc-ep-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--ep-border);
+    background: var(--ep-bg2);
+    color: var(--ep-text);
+    font-size: 14px;
+    outline: none;
+}
+
+.vc-ep-input:focus { border-color: var(--ep-accent); }
+
+.vc-ep-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--ep-muted);
+    cursor: pointer;
+    user-select: none;
+}
+
+/* event list */
+.vc-ep-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.vc-ep-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px;
+    background: var(--ep-bg2);
+    border: 1px solid var(--ep-border);
+    border-radius: 8px;
+}
+
+.vc-ep-row {
+    transition: background 0.12s, border-color 0.12s;
+}
+
+.vc-ep-row:hover { background: var(--ep-bg); }
+.vc-ep-row--pinned { border-color: var(--ep-accent); box-shadow: inset 3px 0 0 var(--ep-accent); }
+.vc-ep-row--missing { border-color: var(--ep-warn); box-shadow: inset 3px 0 0 var(--ep-warn); }
+
+.vc-ep-thumb {
+    flex: 0 0 96px;
+    width: 96px;
+    height: 54px;
+    border-radius: 6px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--ep-bg);
+    border: 1px solid var(--ep-border);
+    font-size: 22px;
+}
+
+.vc-ep-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.vc-ep-when { color: var(--ep-accent); font-weight: 600; }
+
+.vc-ep-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+}
+
+.vc-ep-chip {
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--ep-bg);
+    border: 1px solid var(--ep-border);
+}
+
+.vc-ep-chip--bad { color: var(--ep-bad); border-color: var(--ep-bad); }
+
+.vc-ep-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.vc-ep-name {
+    font-size: 15px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.vc-ep-meta {
+    font-size: 13px;
+    color: var(--ep-muted);
+    overflow-wrap: anywhere;
+}
+
+.vc-ep-desc {
+    font-size: 13px;
+    color: var(--ep-muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.vc-ep-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+.vc-ep-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.vc-ep-badge {
+    font-size: 11px;
+    font-weight: 700;
+    border-radius: 4px;
+    padding: 1px 6px;
+    background: var(--ep-bg);
+    border: 1px solid var(--ep-border);
+    color: var(--ep-muted);
+}
+
+.vc-ep-badge--pin { color: var(--ep-accent); border-color: var(--ep-accent); }
+.vc-ep-badge--warn { color: var(--ep-warn); border-color: var(--ep-warn); }
+.vc-ep-badge--bad { color: var(--ep-bad); border-color: var(--ep-bad); }
+.vc-ep-badge--good { color: var(--ep-good); border-color: var(--ep-good); }
+
+.vc-ep-bad { color: var(--ep-bad); }
+
+/* log */
+.vc-ep-log {
+    display: flex;
+    gap: 12px;
+    padding: 10px 12px;
+    background: var(--ep-bg2);
+    border: 1px solid var(--ep-border);
+    border-left-width: 3px;
+    border-radius: 8px;
+}
+
+.vc-ep-log--ok { border-left-color: var(--ep-good); }
+.vc-ep-log--fail { border-left-color: var(--ep-bad); }
+
+.vc-ep-log-time {
+    flex: 0 0 92px;
+    font-size: 12px;
+    color: var(--ep-muted);
+}
+
+.vc-ep-log-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.vc-ep-empty {
+    padding: 24px 12px;
+    text-align: center;
+    color: var(--ep-muted);
+    font-size: 14px;
+}
+
+.vc-ep-empty-icon {
+    font-size: 28px;
+    margin-bottom: 6px;
+}
+
+.vc-ep-log-kind {
+    margin-left: 6px;
+    vertical-align: middle;
+}
+
+.vc-ep-foot {
+    font-size: 12px;
+    color: var(--ep-muted);
+    text-align: center;
+}

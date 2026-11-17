@@ -30,18 +30,7 @@ import {
 import { openSaveModal } from "./SaveModal";
 
 type DropIntent = "before" | "merge" | "after";
-const PRESET_DND_TYPE = "text/x-testcord-preset";
 const logger = new Logger("Presets");
-
-interface DragPreviewPoint {
-    x: number;
-    y: number;
-}
-
-interface DragPreviewOffset {
-    x: number;
-    y: number;
-}
 
 // Sync animation prefs to <body> classes so both the tab and the modal portals
 // (which render outside this subtree) can key off them. master off => all off.
@@ -71,39 +60,7 @@ function formatDate(ts: number) {
     return new Intl.DateTimeFormat(navigator.language, { dateStyle: "medium", timeStyle: "short" }).format(ts);
 }
 
-function PresetDragPreview({ preset, point, offset }: { preset: Preset | undefined; point: DragPreviewPoint | null; offset: DragPreviewOffset; }) {
-    if (!preset || !point) return null;
-
-    const count = Object.values(preset.plugins).filter(p => p.enabled).length;
-
-    return (
-        <div
-            className="vc-presets-row vc-presets-drag-preview"
-            style={{ transform: `translate3d(${point.x - offset.x}px, ${point.y - offset.y}px, 0)` }}
-        >
-            <button className="vc-presets-row-gear" aria-label="Preset settings" tabIndex={-1}>
-                <MainSettingsIcon />
-            </button>
-
-            <div className="vc-presets-row-info">
-                <span className="vc-presets-row-name">{preset.name}</span>
-                <span className="vc-presets-row-meta">
-                    {count} enabled · {formatDate(preset.createdAt)}
-                    {preset.liveBackup && <span className="vc-presets-row-badge">● live</span>}
-                </span>
-            </div>
-
-            <div className="vc-presets-row-actions">
-                <Button size="small">Apply</Button>
-                <Button size="small" variant="secondary">Rename</Button>
-                <Button size="small" variant="secondary">Duplicate</Button>
-                <Button size="small" variant="dangerPrimary">Delete</Button>
-            </div>
-        </div>
-    );
-}
-
-function PresetRow({ preset, globalDefault, forceDefault, hideDuplicate, draggingName, dragOverName, dropIntent, setDraggingName, setDragOverName, setDropIntent, setDragPreviewPoint, setDragPreviewOffset, onChange }: { preset: Preset; globalDefault: boolean; forceDefault: boolean; hideDuplicate: boolean; draggingName: string | null; dragOverName: string | null; dropIntent: DropIntent | null; setDraggingName: (name: string | null) => void; setDragOverName: (name: string | null) => void; setDropIntent: (intent: DropIntent | null) => void; setDragPreviewPoint: (point: DragPreviewPoint | null) => void; setDragPreviewOffset: (offset: DragPreviewOffset) => void; onChange: () => void; }) {
+function PresetRow({ preset, globalDefault, forceDefault, hideDuplicate, draggingName, dragOverName, dropIntent, setDraggingName, setDragOverName, setDropIntent, onChange }: { preset: Preset; globalDefault: boolean; forceDefault: boolean; hideDuplicate: boolean; draggingName: string | null; dragOverName: string | null; dropIntent: DropIntent | null; setDraggingName: (name: string | null) => void; setDragOverName: (name: string | null) => void; setDropIntent: (intent: DropIntent | null) => void; onChange: () => void; }) {
     const effectiveRestore = preset.restoreSettings ?? globalDefault;
     const effectiveForce = preset.forceApply ?? forceDefault;
 
@@ -164,38 +121,38 @@ function PresetRow({ preset, globalDefault, forceDefault, hideDuplicate, draggin
 
     const onDragStart = (event: React.DragEvent<HTMLDivElement>) => {
         // Don't hijack drags that start on the row's own controls.
-        if ((event.target as HTMLElement).closest("button, input, select, textarea, a")) {
+        if ((event.target as HTMLElement).closest("button, input, select, textarea, a")?.closest(".vc-presets-row") === event.currentTarget) {
             event.preventDefault();
             return;
         }
 
+        const row = event.currentTarget;
+        const rect = row.getBoundingClientRect();
+        const clone = row.cloneNode(true) as HTMLElement;
+        clone.classList.add("vc-presets-drag-image");
+        clone.style.width = `${rect.width}px`;
+        document.body.append(clone);
+        clone.getBoundingClientRect();
+        event.dataTransfer.setDragImage(clone, event.clientX - rect.left, event.clientY - rect.top);
+        setTimeout(() => clone.remove(), 100);
+
         event.dataTransfer.effectAllowed = "move";
-        event.dataTransfer.setData(PRESET_DND_TYPE, preset.name);
+        event.dataTransfer.setData("text/plain", preset.name);
 
-        // The custom PresetDragPreview follows the cursor; suppress the default ghost.
-        // An unloaded image renders as nothing in Chromium-based browsers.
-        event.dataTransfer.setDragImage(new Image(), 0, 0);
-
-        const rect = event.currentTarget.getBoundingClientRect();
-        setDragPreviewOffset({ x: event.clientX - rect.left, y: event.clientY - rect.top });
         setDraggingName(preset.name);
-        setDragPreviewPoint({ x: event.clientX, y: event.clientY });
     };
 
     const onDragEnd = () => {
         setDraggingName(null);
-        setDragPreviewPoint(null);
         clearDragTarget();
     };
 
     const onDragOver = (event: React.DragEvent<HTMLDivElement>) => {
-        if (!event.dataTransfer.types.includes(PRESET_DND_TYPE)) return;
-        if (draggingName === preset.name) return;
+        if (!draggingName || draggingName === preset.name) return;
 
         event.preventDefault();
+        event.stopPropagation();
         event.dataTransfer.dropEffect = "move";
-
-        setDragPreviewPoint({ x: event.clientX, y: event.clientY });
 
         const intent = getDropIntent(event.currentTarget.getBoundingClientRect(), event.clientY);
         if (dragOverName !== preset.name || dropIntent !== intent) {
@@ -211,11 +168,11 @@ function PresetRow({ preset, globalDefault, forceDefault, hideDuplicate, draggin
     };
 
     const onDrop = (event: React.DragEvent<HTMLDivElement>) => {
-        const sourceName = event.dataTransfer.getData(PRESET_DND_TYPE) || draggingName;
+        const sourceName = draggingName;
         if (!sourceName || sourceName === preset.name) return;
 
         event.preventDefault();
-        setDragPreviewPoint({ x: event.clientX, y: event.clientY });
+        event.stopPropagation();
         const intent = getDropIntent(event.currentTarget.getBoundingClientRect(), event.clientY);
         clearDragTarget();
 
@@ -233,6 +190,7 @@ function PresetRow({ preset, globalDefault, forceDefault, hideDuplicate, draggin
             draggable
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
+            onDragEnter={onDragOver}
             onDragOver={onDragOver}
             onDragLeave={onDragLeave}
             onDrop={onDrop}
@@ -269,8 +227,6 @@ function PresetsTab() {
     const [draggingName, setDraggingName] = React.useState<string | null>(null);
     const [dragOverName, setDragOverName] = React.useState<string | null>(null);
     const [dropIntent, setDropIntent] = React.useState<DropIntent | null>(null);
-    const [dragPreviewPoint, setDragPreviewPoint] = React.useState<DragPreviewPoint | null>(null);
-    const [dragPreviewOffset, setDragPreviewOffset] = React.useState<DragPreviewOffset>({ x: 16, y: 16 });
 
     // Hydrate the cache from the shared native file once on mount, then render.
     React.useEffect(() => { loadPresets().then(() => setReady(true)); }, []);
@@ -278,24 +234,12 @@ function PresetsTab() {
     // Keep <body> animation classes in sync on every render (cheap, idempotent).
     React.useEffect(syncAnimClasses);
 
-    React.useEffect(() => {
-        if (!draggingName) return;
-
-        const updatePreview = (event: DragEvent) => {
-            setDragPreviewPoint({ x: event.clientX, y: event.clientY });
-        };
-
-        document.addEventListener("dragover", updatePreview);
-        return () => document.removeEventListener("dragover", updatePreview);
-    }, [draggingName]);
-
     const globalDefault = getRestoreDefault();
     const forceDefault = getForceApplyDefault();
     const hideDuplicate = getHideDuplicate();
     const animMaster = getAnimMaster();
 
     const presets = listPresets();
-    const dragPreviewPreset = draggingName ? presets.find(preset => preset.name === draggingName) : undefined;
 
     const onSave = () => openSaveModal("", (name, scope) => {
         const exists = hasPreset(name);
@@ -404,8 +348,7 @@ function PresetsTab() {
                     ? <Paragraph className={Margins.top16} style={{ opacity: 0.6 }}>No presets yet. Save your current loadout to create one.</Paragraph>
                     : (
                         <div className={`vc-presets-list ${Margins.top16}`}>
-                            {presets.map(p => <PresetRow key={p.name} preset={p} globalDefault={globalDefault} forceDefault={forceDefault} hideDuplicate={hideDuplicate} draggingName={draggingName} dragOverName={dragOverName} dropIntent={dropIntent} setDraggingName={setDraggingName} setDragOverName={setDragOverName} setDropIntent={setDropIntent} setDragPreviewPoint={setDragPreviewPoint} setDragPreviewOffset={setDragPreviewOffset} onChange={forceUpdate} />)}
-                            <PresetDragPreview preset={dragPreviewPreset} point={dragPreviewPoint} offset={dragPreviewOffset} />
+                            {presets.map(p => <PresetRow key={p.name} preset={p} globalDefault={globalDefault} forceDefault={forceDefault} hideDuplicate={hideDuplicate} draggingName={draggingName} dragOverName={dragOverName} dropIntent={dropIntent} setDraggingName={setDraggingName} setDragOverName={setDragOverName} setDropIntent={setDropIntent} onChange={forceUpdate} />)}
                         </div>
                     )}
         </SettingsTab>

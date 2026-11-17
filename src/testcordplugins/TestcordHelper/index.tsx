@@ -20,8 +20,8 @@ import { AddonCard } from "@components/settings";
 import { ExcludedReasons, PluginDependencyList } from "@components/settings/tabs/plugins";
 import { PluginCard } from "@components/settings/tabs/plugins/PluginCard";
 import { TooltipContainer } from "@components/TooltipContainer";
-import { getRepoSourceUrl } from "@shared/repo";
-import { gitHashShort } from "@shared/vencordUserAgent";
+import { getRepoSourceUrl, isOfficialTestcordRepo, TESTCORD_OG_BADGE_URL } from "@shared/repo";
+import { gitHashShort, gitRemote } from "@shared/vencordUserAgent";
 import { TESTCORD_GUILD_ID } from "@utils/constants";
 import { fetchUserProfile, openUserProfile } from "@utils/discord";
 import { buildPronounsWithMarkers } from "@utils/installDate";
@@ -680,8 +680,8 @@ const MB = 1024 * 1024;
 // prose ("tcp:AntiDelete later") is never swallowed into the link.
 const PLUGIN_PATTERN = /(?:testcordplugin|tcp|vencordplugin|vcp|equicordplugin|eqp|plugins?|plg?|testcordmodified|tcm):([^\s,;\n]+(?:\s+[^\s,;\n]+)?)/gi;
 const PLUGIN_MATCH_PATTERN = /(testcordplugin|tcp|vencordplugin|vcp|equicordplugin|eqp|plugins?|plg?|testcordmodified|tcm):([^\s,;\n]+(?:\s+[^\s,;\n]+)?)/i;
-const PLUGIN_LINK_PATTERN = /\[([^\]]+)]\(<?https:\/\/(?:github\.com\/TestcordDev\/Testcord\/tree\/main|codeberg\.org\/Testcord\/TestCord\/(?:src\/branch|tree)\/main|git\.testcord\.dev\/testcord-devs\/testcord\/-\/tree\/main)\/src\/(?:plugins|equicordplugins|testcordplugins)\/[^>)]+>?\)/gi;
-const PLUGIN_CARD_MARKER_PATTERN = /(?:testcordplugin|tcp|vencordplugin|vcp|equicordplugin|eqp|plugins?|plg?|testcordmodified|tcm):|(?:github\.com\/TestcordDev\/Testcord\/tree\/main|codeberg\.org\/Testcord\/TestCord\/(?:src\/branch|tree)\/main|git\.testcord\.dev\/testcord-devs\/testcord\/-\/tree\/main)\/src\/(?:plugins|equicordplugins|testcordplugins)\//i;
+const PLUGIN_LINK_PATTERN = /\[([^\]]+)]\(<?https:\/\/(?:git\.testcord\.dev\/testcord-devs\/testcord\/-\/tree\/main|github\.com\/TestcordDev\/Testcord\/tree\/main|codeberg\.org\/Testcord\/TestCord\/(?:src\/branch|tree)\/main)\/src\/(?:plugins|equicordplugins|testcordplugins)\/[^>)]+>?\)/gi;
+const PLUGIN_CARD_MARKER_PATTERN = /(?:testcordplugin|tcp|vencordplugin|vcp|equicordplugin|eqp|plugins?|plg?|testcordmodified|tcm):|(?:git\.testcord\.dev\/testcord-devs\/testcord\/-\/tree\/main|github\.com\/TestcordDev\/Testcord\/tree\/main|codeberg\.org\/Testcord\/TestCord\/(?:src\/branch|tree)\/main)\/src\/(?:plugins|equicordplugins|testcordplugins)\//i;
 const PLUGIN_RESOLVE_CACHE_LIMIT = 500;
 const pluginResolveCache = new Map<string, ResolvedPlugin | null>();
 const USER_PATTERN = /dcp:([^\s,;\n]+)/gi;
@@ -753,6 +753,8 @@ function getMemoryUsage(): string {
     return `${round2(mem.usedJSHeapSize / MB)}MB used / ${round2(mem.totalJSHeapSize / MB)}MB total (limit: ${round2(mem.jsHeapSizeLimit / MB)}MB)`;
 }
 
+export const splitPluginsNamesSyntax = name => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z]{2,})/g, "$1 $2");
+
 export const settings = definePluginSettings({
     tcpAutocomplete: {
         type: OptionType.BOOLEAN,
@@ -788,7 +790,7 @@ export const settings = definePluginSettings({
                     const userId = message?.author?.id;
                     if (!userId) return null;
                     if (!isTestcordOG(userId)) return null;
-                    return <span className="og-icon" title="OG (joined before 2027)">⚔️</span>;
+                    return <img className="og-icon" src={TESTCORD_OG_BADGE_URL} alt="OG" title="OG (joined before 2027)" width={16} height={16} />;
                 });
             } else {
                 removeMessageDecoration("og-icon");
@@ -1113,7 +1115,7 @@ async function buildDebugReport() {
     const flags = {
         "Activity Sharing Disabled": tryOrElse(() => !ShowCurrentGame.getSetting(), false),
         "Link Embeds Disabled": tryOrElse(() => !RenderEmbeds.getSetting(), false),
-        "TestCord DevBuild": !IS_STANDALONE,
+        "TestCord DevBuild": IS_DEV || (!IS_STANDALONE && !isOfficialTestcordRepo(gitRemote)),
         "Equibop DevBuild": IS_EQUIBOP && tryOrElse(() => VesktopNative.app.isDevBuild?.(), false),
         "Platform Spoofed": (IS_EQUIBOP && tryOrElse(() => VesktopNative.app.getPlatformSpoofInfo?.(), null)?.spoofed) ?? false,
         ">2 Weeks Outdated": (globalThis as any).BUILD_TIMESTAMP < Date.now() - 12096e5,
@@ -1177,7 +1179,7 @@ async function sendDebugReport() {
         await sendMessage(channelId, report);
     }
 
-    const isApi = (name: string) => name.endsWith("API") || plugins[name]?.required;
+    const isApi = (name: string) => name.endsWith("API") || plugins[name]?.required || plugins[name]?.hidden;
     const enabled = Object.keys(PluginMeta).filter(p => isPluginEnabled(p) && !isApi(p));
     const stock = enabled.filter(p => !PluginMeta[p].userPlugin).sort();
     const user = enabled.filter(p => PluginMeta[p].userPlugin).sort();
@@ -2182,7 +2184,7 @@ export default definePlugin({
 
         const current: string | undefined = profile.pronouns;
         const desired = buildPronounsWithMarkers(current, settings.store.pronounsBadge);
-        if (current === desired) return;
+        if (current === desired || desired.length > 40) return;
 
         RestAPI?.patch?.({
             url: Constants.Endpoints.USER_PROFILE("@me"),
@@ -2196,7 +2198,7 @@ export default definePlugin({
                 const userId = message?.author?.id;
                 if (!userId) return null;
                 if (!isTestcordOG(userId)) return null;
-                return <span className="og-icon" title="OG (joined before 2027)">⚔️</span>;
+                return <img className="og-icon" src={TESTCORD_OG_BADGE_URL} alt="OG" title="OG (joined before 2027)" width={16} height={16} />;
             });
         } else {
             removeMessageDecoration("og-icon");

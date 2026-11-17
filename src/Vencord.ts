@@ -19,6 +19,7 @@
 // DO NOT REMOVE UNLESS YOU WISH TO FACE THE WRATH OF THE CIRCULAR DEPENDENCY DEMON!!!!!!!
 import "~plugins";
 
+import avivFixesStyles from "./avivFixes.css?managed";
 import fixWeirdAppRegionBugStyles from "./fixWeirdAppRegionBug.css?managed";
 import nativeTitleBarStyles from "./nativeTitleBar.css?managed";
 
@@ -207,8 +208,7 @@ function initTrayIpc() {
 
     VencordNative.tray.onRepair(async () => {
         try {
-            await update();
-            relaunch();
+            if (await update()) relaunch();
         } catch (err) {
             UpdateLogger.error("Failed to repair Equicord", err);
         }
@@ -351,42 +351,33 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     enableStyle(fixWeirdAppRegionBugStyles);
+    enableStyle(avivFixesStyles);
     // Mark the titlebar so CSS can make it draggable without expensive :has().
-    // Discord's Visual Refresh uses hashed classes like title_c38106, bar_c38106,
-    // etc. Match on the stable substrings to find the titlebar bar ancestor
-    // that owns the window buttons.
-    const markTitlebar = (root: ParentNode) => {
-        // Find window buttons area (Discord classes include winButtons_, winButton_, etc.).
-        // PanelLayout's buttons also match "buttons_" (substring games: "sidebar_" contains
-        // "bar_"), so stay narrow — never query [class*="buttons_"].
-        const buttons = root.querySelectorAll
-            ? root.querySelectorAll('[class*="winButtons_"], [class*="winButton_"]')
-            : [];
+    // Cache the connected bar to avoid querying the document on every DOM mutation.
+    let markedTitlebar: Element | null = null;
+    const markTitlebar = () => {
+        if (markedTitlebar?.isConnected) return;
+        // Never query broad "buttons_" selectors: PanelLayout buttons also match them.
+        const buttons = document.querySelectorAll('[class*="winButtons_"], [class*="winButton_"]');
         for (const wb of buttons) {
-            // Walk up manually and only accept an ancestor whose class list has a token that
-            // STARTS with "bar_" (never "sidebar_", "guildsbar_", etc.), and that is not
-            // contained in any sidebar/guilds/stack/tree/channelList container.
             let cur: Element | null = wb.parentElement;
-            let bar: Element | null = null;
             while (cur && cur !== document.body) {
-                const isNoDragContainer = cur.classList && (
-                    [...cur.classList].some(c => /^(sidebar|guilds|stack|tree|channelList|friends|scroller)_/.test(c))
-                );
-                if (isNoDragContainer) { cur = null; break; }
-                const hasBarToken = cur.classList && [...cur.classList].some(c => /^bar_/.test(c));
-                if (hasBarToken) { bar = cur; break; }
+                // A substring match for "bar_" also matches "sidebar_". Require a class
+                // token starting with "bar_" and refuse to mark navigation containers.
+                const isNoDragContainer = [...cur.classList].some(c => /^(sidebar|guilds|stack|tree|channelList|friends|scroller)_/.test(c));
+                if (isNoDragContainer) break;
+                if ([...cur.classList].some(c => /^bar_/.test(c))) {
+                    cur.classList.add("vc-titlebar-drag");
+                    markedTitlebar = cur;
+                    break;
+                }
                 cur = cur.parentElement;
             }
-            if (bar && !bar.classList.contains("vc-titlebar-drag")) bar.classList.add("vc-titlebar-drag");
         }
     };
-    markTitlebar(document);
-    const titlebarObserver = new MutationObserver(mutations => {
-        // Short-circuit: once the titlebar is marked and still connected, skip the
-        // querySelectorAll sweep on every DOM insertion.
-        const marked = document.querySelector(".vc-titlebar-drag");
-        if (marked?.isConnected) return;
-        for (const m of mutations) for (const n of m.addedNodes) if (n.nodeType === 1) markTitlebar(n as ParentNode);
+    markTitlebar();
+    const titlebarObserver = new MutationObserver(() => {
+        if (!markedTitlebar?.isConnected) markTitlebar();
     });
     titlebarObserver.observe(document.body, { childList: true, subtree: true });
 }, { once: true });

@@ -44,7 +44,8 @@ async function fixture(t: TestContext, shallow = false) {
     await git(root, "clone", ...(shallow ? ["--depth=1"] : []), pathToFileURL(remote).href, local);
     const commands: string[][] = [];
     let originUrl: string | undefined;
-    const updater = loadNativeUpdater("git", join(local, "dist/desktop"), hash, {
+    let buildAction: () => Promise<void> = async () => undefined;
+    const restart = (builtHash = hash) => loadNativeUpdater("git", join(local, "dist/desktop"), builtHash, {
         "@shared/repo": repo,
         child_process: {
             execFile: Object.assign(() => undefined, {
@@ -55,11 +56,13 @@ async function fixture(t: TestContext, shallow = false) {
                         if (originUrl !== undefined && args[0] === "fetch") return { stdout: "", stderr: "" };
                         return execute(file, args, opts);
                     }
+                    if (args.includes("build")) await buildAction();
                     return { stdout: "", stderr: "" };
                 }
             })
         }
     });
+    const updater = restart();
     async function publish(branch = "main") {
         if (branch !== "main") await git(remote, "checkout", "-b", branch);
         await writeFile(join(remote, "package.json"), `{"name":"updated-${branch}"}\n`);
@@ -67,10 +70,87 @@ async function fixture(t: TestContext, shallow = false) {
         await git(remote, "commit", "-m", `Update ${branch}`);
         return git(remote, "rev-parse", "HEAD");
     }
-    return { local, hash, updater, commands, publish, setOrigin: (url: string) => { originUrl = url; } };
+    return { remote, local, hash, updater, commands, publish, restart, setBuild: (action: () => Promise<void>) => { buildAction = action; }, setOrigin: (url: string) => { originUrl = url; } };
 }
 
-test("a shallow source install can switch to a newly fetched branch", async t => {
+test("source updates install dependencies before building and do not rebuild twice", async t => {
+    const f = await fixture(t);
+    const next = await f.publish();
+    await writeFile(join(f.local, "personal-notes.txt"), "Keep this file");
+    const result = await f.updater.update();
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    assert.equal(await git(f.local, "rev-parse", "HEAD"), next);
+    assert.equal(await readFile(join(f.local, "personal-notes.txt"), "utf8"), "Keep this file");
+    const subprocesses = f.commands.filter(([file]) => file !== "git");
+    assert.equal(subprocesses.length, 2);
+    assert.ok(subprocesses[0].includes("install"));
+    assert.ok(subprocesses[0].includes("--frozen-lockfile"));
+    assert.ok(subprocesses[1].includes("build"));
+    assert.ok((await f.updater.rebuild()).ok);
+    assert.equal(f.commands.filter(([file]) => file !== "git").length, 2);
+    const check = await f.updater.check();
+    assert.ok(check.ok);
+    assert.equal(check.value.changes.length, 0);
+});
+
+test("a failed build remains available and retries even after HEAD has advanced", async t => {
+    const f = await fixture(t);
+    const next = await f.publish();
+    f.setBuild(async () => { throw new Error("Build failed"); });
+    const failed = await f.updater.update();
+    assert.equal(failed.ok, false);
+    assert.equal(await git(f.local, "rev-parse", "HEAD"), next);
+    const check = await f.updater.check();
+    assert.ok(check.ok);
+    assert.ok(check.value.changes.length > 0);
+    f.setBuild(async () => undefined);
+    const retried = await f.updater.update();
+    assert.ok(retried.ok);
+    assert.equal(retried.value, "updated");
+    assert.equal(f.commands.filter(args => args.includes("build")).length, 2);
+});
+
+test("checks wait for the complete pull and build transaction", async t => {
+    const f = await fixture(t);
+    await f.publish();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    t.after(() => release.resolve());
+    f.setBuild(async () => {
+        entered.resolve();
+        await release.promise;
+    });
+    const update = f.updater.update();
+    await entered.promise;
+    const count = f.commands.length;
+    const check = f.updater.check();
+    await Promise.resolve();
+    assert.equal(f.commands.length, count);
+    release.resolve();
+    assert.ok((await update).ok);
+    const result = await check;
+    assert.ok(result.ok);
+    assert.equal(result.value.changes.length, 0);
+});
+
+test("a partially written build stays retryable after restarting on the new main bundle", async t => {
+    const f = await fixture(t);
+    const next = await f.publish();
+    f.setBuild(async () => { throw new Error("Renderer build failed after main was written"); });
+    assert.equal((await f.updater.update()).ok, false);
+    const restarted = f.restart(next);
+    const check = await restarted.check();
+    assert.ok(check.ok);
+    assert.ok(check.value.changes.length > 0);
+    f.setBuild(async () => undefined);
+    const result = await restarted.update();
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    await assert.rejects(readFile(join(f.local, "dist/.updater-pending-build")), { code: "ENOENT" });
+});
+
+test("a shallow single-branch install can switch to a newly fetched branch", async t => {
     const f = await fixture(t, true);
     const next = await f.publish("dev");
     const check = await f.updater.check("dev");
@@ -96,7 +176,7 @@ test("missing branches fail instead of using stale refs or a different repositor
     assert.ok(fetches[0].includes("+refs/heads/dev2:refs/remotes/origin/dev2"));
 });
 
-test("tracked local edits are preserved during source updates", async t => {
+test("tracked local edits are preserved and reported as divergence", async t => {
     const f = await fixture(t);
     await f.publish();
     await writeFile(join(f.local, "package.json"), "local edits\n");
@@ -105,6 +185,7 @@ test("tracked local edits are preserved during source updates", async t => {
     assert.equal(result.value, "diverged");
     assert.equal(await readFile(join(f.local, "package.json"), "utf8"), "local edits\n");
     assert.equal(await git(f.local, "rev-parse", "HEAD"), f.hash);
+    assert.equal(f.commands.filter(([file]) => file !== "git").length, 0);
 });
 
 test("official source installs fetch GitLab even with a legacy origin", async t => {
@@ -130,5 +211,7 @@ test("official repository and commit links point at GitLab", () => {
     assert.equal(repo.normalizeGitRemoteToUrl("https://codeberg.org/Testcord/TestCord.git"), repo.TESTCORD_REPO_URL);
     assert.equal(repo.getRepoCommitUrl("123456789"), "https://git.testcord.dev/testcord-devs/testcord/-/commit/123456789");
     assert.equal(repo.getRepoSourceUrl("src/utils/updater.ts"), "https://git.testcord.dev/testcord-devs/testcord/-/tree/main/src/utils/updater.ts");
+    assert.equal(repo.getRepoSourceUrl("src/testcordplugins/TestcordHelper", "http://localhost:8080/testcord-devs/testcord.git"), "https://git.testcord.dev/testcord-devs/testcord/-/tree/main/src/testcordplugins/TestcordHelper");
+    assert.equal(repo.getRepoSourceUrl("src/plugins/example", "https://github.com/custom/fork.git"), "https://github.com/custom/fork/tree/main/src/plugins/example");
     assert.equal(repo.normalizeGitRemoteToUrl("https://github.com/custom/fork.git"), "https://github.com/custom/fork");
 });

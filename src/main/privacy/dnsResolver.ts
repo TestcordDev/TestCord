@@ -10,6 +10,7 @@ import { join } from "path";
 import { connect as tlsConnect } from "tls";
 
 import { SETTINGS_DIR } from "../utils/constants";
+import { buildDnsQuery, parseDnsAnswer, queryDoH as queryDoHOverFetch } from "./dohWire";
 
 const PRIVACY_SETTINGS_FILE = join(SETTINGS_DIR, "privacy.json");
 
@@ -299,21 +300,11 @@ class DnsResolverEngine {
     private async pingEndpoint(dohUrl: string): Promise<number> {
         const start = Date.now();
         try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 1500);
-
-            const res = await net.fetch(dohUrl, {
-                method: "HEAD",
-                signal: controller.signal
-            }).catch(() => null);
-
-            clearTimeout(timeoutId);
-            if (res) {
-                return Date.now() - start;
-            }
+            await this.queryDoH(dohUrl, VERIFY_HOSTNAME, 1500);
+            return Date.now() - start;
         } catch {
+            return -1;
         }
-        return -1;
     }
 
     public async resolveHostname(hostname: string): Promise<string | null> {
@@ -360,94 +351,17 @@ class DnsResolverEngine {
     }
 
     private async queryDoH(dohUrl: string, hostname: string, timeoutMs: number): Promise<string | null> {
-        const url = `${dohUrl}?name=${encodeURIComponent(hostname)}&type=A`;
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-        const res = await net.fetch(url, {
-            headers: { "Accept": "application/dns-json" },
-            signal: controller.signal
-        });
-        clearTimeout(timeoutId);
-
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json() as { Answer?: Array<{ data: string; }>; };
-
-        if (data.Answer && data.Answer.length > 0) {
-            const ipRecord = data.Answer.find(a => /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(a.data));
-            if (ipRecord) return ipRecord.data;
-        }
-        return null;
-    }
-
-    private buildDnsQuery(hostname: string): Buffer {
-        const id = Math.floor(Math.random() * 0xffff);
-        const header = Buffer.alloc(12);
-        header.writeUInt16BE(id, 0);
-        header.writeUInt16BE(0x0100, 2);
-        header.writeUInt16BE(1, 4);
-
-        const labels = hostname.split(".").filter(Boolean);
-        const qnameParts: Buffer[] = [];
-        for (const label of labels) {
-            const len = Buffer.byteLength(label, "ascii");
-            const buf = Buffer.alloc(1 + len);
-            buf.writeUInt8(len, 0);
-            buf.write(label, 1, "ascii");
-            qnameParts.push(buf);
-        }
-        qnameParts.push(Buffer.from([0]));
-
-        const qtypeClass = Buffer.alloc(4);
-        qtypeClass.writeUInt16BE(1, 0);
-        qtypeClass.writeUInt16BE(1, 2);
-
-        return Buffer.concat([header, ...qnameParts, qtypeClass]);
-    }
-
-    private parseDnsAnswer(msg: Buffer): string | null {
-        if (msg.length < 12) return null;
-        const qdcount = msg.readUInt16BE(4);
-        const ancount = msg.readUInt16BE(6);
-        if (ancount === 0) return null;
-
-        let offset = 12;
-        for (let q = 0; q < qdcount; q++) {
-            while (offset < msg.length) {
-                const len = msg.readUInt8(offset);
-                if (len === 0) { offset += 1; break; }
-                if ((len & 0xc0) === 0xc0) { offset += 2; break; }
-                offset += 1 + len;
-            }
-            offset += 4;
-        }
-
-        for (let a = 0; a < ancount; a++) {
-            if (offset >= msg.length) break;
-            if ((msg.readUInt8(offset) & 0xc0) === 0xc0) {
-                offset += 2;
-            } else {
-                while (offset < msg.length) {
-                    const len = msg.readUInt8(offset);
-                    if (len === 0) { offset += 1; break; }
-                    offset += 1 + len;
-                }
-            }
-            if (offset + 10 > msg.length) break;
-            const type = msg.readUInt16BE(offset);
-            const rdlength = msg.readUInt16BE(offset + 8);
-            offset += 10;
-            if (type === 1 && rdlength === 4 && offset + 4 <= msg.length) {
-                return `${msg.readUInt8(offset)}.${msg.readUInt8(offset + 1)}.${msg.readUInt8(offset + 2)}.${msg.readUInt8(offset + 3)}`;
-            }
-            offset += rdlength;
-        }
-        return null;
+        return await queryDoHOverFetch(
+            (url, init) => net.fetch(url, init as any) as unknown as Promise<Response>,
+            dohUrl,
+            hostname,
+            timeoutMs
+        );
     }
 
     private queryDoT(dotHost: string, serverIp: string, hostname: string, timeoutMs: number): Promise<string | null> {
         return new Promise((resolve, reject) => {
-            const query = this.buildDnsQuery(hostname);
+            const query = buildDnsQuery(hostname);
             const framed = Buffer.alloc(2 + query.length);
             framed.writeUInt16BE(query.length, 0);
             query.copy(framed, 2);
@@ -498,7 +412,7 @@ class DnsResolverEngine {
                 }
                 if (expectedLen >= 0 && responseBuf.length >= expectedLen + 2) {
                     const dnsMsg = responseBuf.subarray(2, 2 + expectedLen);
-                    finish(this.parseDnsAnswer(dnsMsg));
+                    finish(parseDnsAnswer(dnsMsg));
                 }
             });
 

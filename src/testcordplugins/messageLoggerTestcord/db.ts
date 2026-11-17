@@ -303,13 +303,15 @@ export async function repairEditedRecords(): Promise<number> {
  * clean. Without this a Discord helper function that slipped past the snapshot path
  * silently ate logs.
  */
-function putRecord(store: { put(value: unknown, key?: unknown): Promise<unknown>; }, record: LogRecord) {
-    return store.put(record).catch((error: { name?: string; }) => {
-        if (error?.name !== "DataCloneError") throw error;
+async function putRecord(store: { put(value: unknown, key?: unknown): Promise<unknown>; }, record: LogRecord) {
+    try {
+        return await store.put(record);
+    } catch (error) {
+        if (!(error instanceof Error) || error.name !== "DataCloneError") throw error;
         const safe = lodash.cloneDeep(record);
         stripUncloneable(safe, new WeakSet());
         return store.put(safe);
-    });
+    }
 }
 
 function stateKey(content: unknown, embeds: unknown): string {

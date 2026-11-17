@@ -22,10 +22,6 @@
     transition: transform .12s ease, box-shadow .12s ease, filter .12s ease;
 }
 
-.vc-presets-drag-preview button {
-    pointer-events: none;
-}
-
 .vc-presets-toolbar button:hover,
 .vc-presets-row-actions button:hover,
 .vc-presets-modal-actions button:hover,
@@ -198,8 +194,15 @@
 }
 
 .vc-presets-row-dragging {
-    opacity: 0;
+    opacity: .5;
     transform: scale(.985);
+}
+
+.vc-presets-drag-image {
+    position: fixed;
+    top: -9999px;
+    left: -9999px;
+    pointer-events: none;
 }
 
 .vc-presets-row-drop-target {
@@ -251,31 +254,6 @@
     font-size: 12px;
     font-weight: 700;
     box-shadow: 0 8px 24px rgb(0 0 0 / 24%);
-}
-
-.vc-presets-drag-preview {
-    position: fixed;
-    top: 0;
-    left: 0;
-    z-index: 10000;
-    width: min(360px, calc(100vw - 32px));
-    color: var(--text-default);
-    box-shadow: 0 22px 60px rgb(0 0 0 / 42%), 0 1px 0 rgb(255 255 255 / 8%) inset;
-    opacity: .96;
-    pointer-events: none;
-    animation: vc-presets-drag-preview-lift .14s ease-out;
-}
-
-@keyframes vc-presets-drag-preview-lift {
-    from {
-        opacity: 0;
-        scale: .96;
-    }
-
-    to {
-        opacity: .96;
-        scale: 1;
-    }
 }
 
 .vc-presets-row-info {

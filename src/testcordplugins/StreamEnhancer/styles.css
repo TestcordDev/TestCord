@@ -19,7 +19,7 @@
 }
 
 .vc-stream-enhancer-go-live-modal-subtitle {
-    color: var(--text-muted);
+    color: var(--text-subtle, var(--text-muted));
     line-height: 1.4;
 }
 
@@ -78,7 +78,7 @@
 }
 
 .vc-stream-enhancer-go-live-hero-subtitle {
-    color: var(--text-muted);
+    color: var(--text-subtle, var(--text-muted));
     line-height: 1.5;
     max-width: 72ch;
 }
@@ -111,7 +111,7 @@
 }
 
 .vc-stream-enhancer-go-live-card-subtitle {
-    color: var(--text-muted);
+    color: var(--text-subtle, var(--text-muted));
     line-height: 1.45;
 }
 
@@ -146,7 +146,7 @@
 }
 
 .vc-stream-enhancer-go-live-slider-value {
-    color: var(--text-muted);
+    color: var(--text-subtle, var(--text-muted));
     font-size: 13px;
     font-weight: 500;
 }
@@ -164,7 +164,7 @@
 }
 
 .vc-stream-enhancer-go-live-stat-label {
-    color: var(--text-muted);
+    color: var(--text-subtle, var(--text-muted));
     font-size: 12px;
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -184,7 +184,7 @@
 }
 
 .vc-stream-enhancer-go-live-empty-state {
-    color: var(--text-muted);
+    color: var(--text-subtle, var(--text-muted));
     line-height: 1.45;
     padding: 8px 0;
 }
@@ -248,7 +248,7 @@
 }
 
 .vc-stream-enhancer-settings-note {
-    color: var(--text-muted);
+    color: var(--text-subtle, var(--text-muted));
     line-height: 1.4;
 }
 
@@ -273,7 +273,7 @@
     align-items: center;
     justify-content: center;
     min-width: 24px;
-    color: var(--interactive-normal);
+    color: var(--interactive-text-default, var(--interactive-normal));
     font-size: 14px;
     font-weight: 700;
 }
@@ -294,7 +294,7 @@
 }
 
 .vc-stream-enhancer-viewer-action-button:hover {
-    color: var(--interactive-hover);
+    color: var(--interactive-text-hover, var(--interactive-hover));
 }
 
 .vc-stream-enhancer-viewer-action-button-disabled {
@@ -446,4 +446,358 @@ html:has(:fullscreen) :is(.vc-stream-enhancer-wrapper-contain, .vc-stream-enhanc
    the whole tile so the custom preview covers the entire rounded area. */
 img[src*="/streams/"] {
     object-fit: fill !important;
+}
+
+/* PanelLayout-style subtabs and scrollbar for StreamEnhancer modals */
+.vc-se-subtab-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--background-modifier-accent, var(--border-muted));
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.vc-se-subtab-bar::-webkit-scrollbar {
+    display: none;
+}
+
+.vc-se-subtab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    margin-bottom: -1px;
+    cursor: pointer;
+    border-radius: 6px 6px 0 0;
+    border-bottom: 2px solid transparent;
+    background-color: transparent !important;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    user-select: none;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.vc-se-subtab:hover {
+    background-color: var(--background-modifier-hover, var(--background-mod-subtle)) !important;
+}
+
+.vc-se-subtab:focus-visible {
+    outline: 2px solid var(--brand-experiment, var(--background-brand));
+    outline-offset: -2px;
+}
+
+.vc-se-subtab.active,
+.vc-se-subtab.active:hover {
+    border-bottom: 2px solid var(--brand-experiment, var(--background-brand)) !important;
+    background-color: transparent !important;
+}
+
+/* Normalize FormSwitch spacing inside StreamEnhancer cards so flex gap handles vertical rhythm */
+:is(.vc-se-modal-root, .vc-stream-enhancer-settings-card, .vc-stream-enhancer-go-live-panel) .vc-form-switch-container {
+    margin-bottom: 0;
+    padding-bottom: 12px;
+}
+
+:is(.vc-se-modal-root, .vc-stream-enhancer-settings-card, .vc-stream-enhancer-go-live-panel) .vc-form-switch-no-border {
+    padding-bottom: 0;
+    margin-bottom: 0;
+}
+
+.deracul-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thin-thumb, var(--background-modifier-accent)) transparent;
+}
+
+.deracul-scrollbar::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+.deracul-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.deracul-scrollbar::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thin-thumb, var(--background-modifier-accent));
+    border-radius: 999px;
+}
+
+/* Screen share picker grid and tiles (components/SharePicker.tsx) */
+.vc-stream-enhancer-share-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    align-content: start;
+    gap: 16px;
+    padding: 4px 0;
+}
+
+.vc-stream-enhancer-share-empty {
+    grid-column: 1 / -1;
+    padding: 80px 0;
+    text-align: center;
+    color: var(--text-subtle, var(--text-muted));
+}
+
+.vc-stream-enhancer-share-tile {
+    min-width: 0;
+    background: var(--background-secondary-alt, var(--background-mod-subtle));
+    border: 1px solid var(--background-modifier-accent, var(--border-muted));
+    border-radius: 10px;
+    padding: 10px;
+    text-align: left;
+    cursor: pointer;
+    color: var(--text-default, var(--text-normal));
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.vc-stream-enhancer-share-tile:hover {
+    border-color: color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 60%, transparent);
+    background: var(--background-modifier-hover, var(--background-mod-normal));
+}
+
+.vc-stream-enhancer-share-tile-on,
+.vc-stream-enhancer-share-tile-on:hover {
+    border-color: var(--brand-experiment, var(--background-brand));
+    background: color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 12%, transparent);
+}
+
+.vc-stream-enhancer-share-thumb {
+    aspect-ratio: 16 / 9;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--background-base-lower, var(--background-tertiary));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.vc-stream-enhancer-share-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.vc-stream-enhancer-share-cam {
+    font-size: 32px;
+}
+
+.vc-stream-enhancer-share-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.vc-stream-enhancer-share-name span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.vc-stream-enhancer-share-icon {
+    width: 16px;
+    height: 16px;
+    flex: none;
+}
+
+.vc-stream-enhancer-share-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--background-secondary-alt, var(--background-mod-subtle));
+    border: 1px solid var(--background-modifier-accent, var(--border-muted));
+    padding: 6px 12px;
+    border-radius: 8px;
+    color: var(--text-default, var(--text-normal));
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.vc-stream-enhancer-share-summary:hover {
+    background: var(--background-modifier-hover, var(--background-mod-normal));
+    border-color: var(--brand-experiment, var(--background-brand));
+}
+
+.vc-stream-enhancer-share-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    background: var(--background-secondary-alt, var(--background-mod-subtle));
+    border: 1px solid var(--background-modifier-accent, var(--border-muted));
+    padding: 8px 10px;
+    border-radius: 8px;
+    color: var(--text-default, var(--text-normal));
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.vc-stream-enhancer-share-row:hover {
+    background: var(--background-modifier-hover, var(--background-mod-normal));
+    border-color: color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 50%, transparent);
+}
+
+.vc-stream-enhancer-share-row-on {
+    border-color: var(--brand-experiment, var(--background-brand));
+    background: color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 12%, transparent);
+    color: var(--text-strong);
+}
+
+.vc-stream-enhancer-share-row:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
+.vc-stream-enhancer-share-note {
+    margin-left: auto;
+    color: var(--text-subtle, var(--text-muted));
+    font-size: 12px;
+}
+
+.vc-stream-enhancer-share-summary .vc-stream-enhancer-share-note {
+    margin-left: 0;
+}
+
+.vc-stream-enhancer-share-radio {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid currentcolor;
+    box-sizing: border-box;
+    flex: none;
+}
+
+.vc-stream-enhancer-share-row-on .vc-stream-enhancer-share-radio {
+    border: 5px solid var(--brand-experiment, var(--background-brand));
+}
+
+.vc-stream-enhancer-camera-preview {
+    aspect-ratio: 16 / 9;
+    max-height: 260px;
+    align-self: center;
+    width: 100%;
+    border-radius: 8px;
+    border: 1px solid var(--background-modifier-accent, var(--border-muted));
+    overflow: hidden;
+    background: var(--background-base-lower, var(--background-tertiary));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-subtle, var(--text-muted));
+}
+
+.vc-stream-enhancer-camera-preview video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.vc-stream-enhancer-camera-preview-mirror video {
+    transform: scaleX(-1);
+}
+
+/* Segmented pills and warning callout */
+.vc-stream-enhancer-share-seg {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.vc-stream-enhancer-share-seg-item {
+    flex: 1 1 0;
+    min-width: 96px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 8px 10px;
+    border: 1px solid var(--background-modifier-accent, var(--border-muted));
+    border-radius: 8px;
+    background: var(--background-secondary-alt, var(--background-mod-subtle));
+    color: var(--text-default, var(--text-normal));
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color .15s ease, background-color .15s ease, color .15s ease;
+}
+
+.vc-stream-enhancer-share-seg-item:hover {
+    border-color: color-mix(in srgb, var(--brand-experiment, var(--background-brand)) 60%, transparent);
+    background: var(--background-modifier-hover, var(--background-mod-normal));
+}
+
+.vc-stream-enhancer-share-seg-on,
+.vc-stream-enhancer-share-seg-on:hover {
+    border-color: var(--brand-experiment, var(--background-brand));
+    background: var(--brand-experiment, var(--background-brand));
+    color: #fff;
+}
+
+.vc-stream-enhancer-share-seg-on .vc-stream-enhancer-share-seg-note {
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.vc-stream-enhancer-share-seg-item:disabled {
+    opacity: .45;
+    cursor: not-allowed;
+}
+
+.vc-stream-enhancer-share-seg-item:focus-visible {
+    outline: 2px solid var(--brand-experiment, var(--background-brand));
+    outline-offset: 2px;
+}
+
+.vc-stream-enhancer-share-seg-note {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+.vc-stream-enhancer-share-radios {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.vc-stream-enhancer-share-warn {
+    margin: 0;
+    padding: 9px 11px;
+    border: 1px solid color-mix(in srgb, var(--status-warning, #f0b232) 35%, transparent);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--status-warning, #f0b232) 10%, transparent);
+    color: var(--status-warning, #f0b232);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+/* Labelled pill switches (ToggleRow in components/StreamSettings.tsx) */
+.vc-stream-enhancer-share-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px;
+    color: var(--text-default, var(--text-normal));
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.vc-stream-enhancer-share-toggle:hover {
+    color: var(--interactive-text-hover, var(--interactive-hover));
+}
+
+.vc-stream-enhancer-share-toggle-off,
+.vc-stream-enhancer-share-toggle-off:hover {
+    color: var(--text-muted);
+    cursor: not-allowed;
 }

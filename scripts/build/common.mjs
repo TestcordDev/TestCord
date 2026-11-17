@@ -408,6 +408,9 @@ export const PluginMeta = new Proxy(rawMeta, {
     }
 });
 export const ExcludedPlugins = {${excludedCode}};
+for (const name of Object.keys(ExcludedPlugins)) {
+    if (plugins[name]) delete ExcludedPlugins[name];
+}
 `;
 
             return {

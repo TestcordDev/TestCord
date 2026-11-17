@@ -7,13 +7,18 @@
 import { IpcEvents } from "@shared/IpcEvents";
 import { normalizeGitRemoteToUrl } from "@shared/repo";
 import { ipcMain } from "electron";
+import { existsSync } from "fs";
+import { join } from "path";
 
 import gitRemote from "~git-remote";
 
 import { serializeErrors } from "./common";
 
 if (!IS_UPDATER_DISABLED) {
-    require(IS_STANDALONE ? "./http" : "./git");
+    const hasSource = [join(__dirname, "../.."), join(__dirname, "..")].some(root =>
+        existsSync(join(root, ".git")) && existsSync(join(root, "scripts/build/build.mjs"))
+    );
+    require(IS_STANDALONE && !hasSource ? "./http" : "./git");
 } else {
     ipcMain.handle(IpcEvents.GET_REPO, serializeErrors(() => normalizeGitRemoteToUrl(gitRemote)));
     ipcMain.handle(IpcEvents.GET_UPDATES, serializeErrors(() => ({ changes: [], diverged: false })));

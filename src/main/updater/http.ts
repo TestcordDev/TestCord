@@ -17,35 +17,41 @@
 */
 
 import { RendererSettings } from "@main/settings";
+import { DATA_DIR } from "@main/utils/constants";
 import { checkedFetch, fetchBuffer, fetchJson } from "@main/utils/http";
 import { IpcEvents } from "@shared/IpcEvents";
 import { normalizeGitRemoteToUrl, TESTCORD_API_BASE, TESTCORD_REPO_URL } from "@shared/repo";
 import { VENCORD_USER_AGENT } from "@shared/vencordUserAgent";
+import { execFile } from "child_process";
 import { createHash, randomUUID } from "crypto";
 import { ipcMain } from "electron";
-import { promises as fs } from "original-fs";
+import { constants, promises as fs, readFileSync, writeFileSync } from "original-fs";
+import { join } from "path";
+import { promisify } from "util";
 
 import gitHash from "~git-hash";
 import gitRemote from "~git-remote";
 
 import { ASAR_FILE, serializeErrors, UpdateCommit, UpdateOutcome, withUpdateLock } from "./common";
 
-interface Release {
-    name: string;
-    assets: { links: { name: string; url: string; direct_asset_url?: string; }[]; };
+interface GitCommit {
+    id: string;
+    author_name: string;
+    message: string;
+}
+
+interface Branch {
+    commit: GitCommit;
 }
 
 interface CompareResult {
-    commits?: {
-        id: string;
-        author_name: string;
-        message: string;
-    }[];
+    commits?: GitCommit[];
 }
 
 let installedHash = gitHash;
 
 const headers = { Accept: "application/json", "User-Agent": VENCORD_USER_AGENT };
+const execFileAsync = promisify(execFile);
 
 function getBranch(branch?: string) {
     const value = branch ?? RendererSettings.store.updaterBranch ?? "main";
@@ -53,47 +59,85 @@ function getBranch(branch?: string) {
     return value;
 }
 
-async function fetchRelease(branch: string) {
-    const tag = branch === "main" ? "latest" : branch;
-    let release: Release;
+async function fetchBranch(branch: string) {
+    let data: Branch;
     try {
-        release = await fetchJson<Release>(`${TESTCORD_API_BASE}/releases/${tag}`, { headers, signal: AbortSignal.timeout(30_000) });
+        data = await fetchJson<Branch>(`${TESTCORD_API_BASE}/repository/branches/${branch}`, { headers, signal: AbortSignal.timeout(30_000) });
     } catch (error) {
-        throw new Error(`Could not check the ${branch} release on Testcord GitLab. Please check your connection or select a published branch.\n${error instanceof Error ? error.message : String(error)}`);
+        if (error instanceof Error && "status" in error && error.status === 404)
+            throw new Error(`The ${branch} branch does not exist on Testcord GitLab. Please select a different update branch.`);
+        throw new Error(`Could not check the ${branch} branch on Testcord GitLab. Please check your connection and try again.\n${error instanceof Error ? error.message : String(error)}`);
     }
-    const hash = release.name?.match(/\b([a-f0-9]{7,40})$/i)?.[1].toLowerCase();
-    if (!hash) throw new Error(`The ${branch} release on Testcord GitLab is missing its build commit. Please try again once publishing finishes.`);
+    if (!data.commit?.id || !/^[a-f0-9]{40}$/i.test(data.commit.id))
+        throw new Error(`The ${branch} branch returned an invalid commit. Please try again.`);
+    return data.commit;
+}
 
-    const link = release.assets?.links?.find(asset => asset.name === ASAR_FILE);
-    if (!link) throw new Error(`The ${branch} release on Testcord GitLab is missing ${ASAR_FILE}. Please try again once publishing finishes.`);
-    const url = new URL(link.direct_asset_url ?? link.url);
-    const path = url.pathname.match(/^\/([^?#]+)\/-\/raw\/([^/]+)\/(.+)$/);
-    if (url.origin !== new URL(TESTCORD_REPO_URL).origin || !path)
-        throw new Error("The Testcord update has an invalid download link.");
-
-    const [, project, ref, file] = path;
-    const metadata = await checkedFetch(`${url.origin}/api/v4/projects/${encodeURIComponent(project)}/repository/files/${encodeURIComponent(file)}?ref=${encodeURIComponent(ref)}`, {
-        method: "HEAD", headers, signal: AbortSignal.timeout(30_000)
-    });
+async function fetchBuild(branch: string, hash: string) {
+    const ref = branch === "main" ? "latest" : branch;
+    const { origin } = new URL(TESTCORD_REPO_URL);
+    const project = "testcord-devs/testcord-builds";
+    const base = `${origin}/api/v4/projects/${encodeURIComponent(project)}`;
+    let metadata: Response;
+    try {
+        const build = await fetchJson<Branch>(`${base}/repository/branches/${ref}`, { headers, signal: AbortSignal.timeout(30_000) });
+        const sourceHash = build.commit.message.trim().match(/\b([a-f0-9]{7,40})$/i)?.[1].toLowerCase();
+        if (!sourceHash || !hash.toLowerCase().startsWith(sourceHash)) return;
+        metadata = await checkedFetch(`${base}/repository/files/${ASAR_FILE}?ref=${build.commit.id}`, {
+            method: "HEAD", headers, signal: AbortSignal.timeout(30_000)
+        });
+    } catch (error) {
+        if (error instanceof Error && "status" in error && error.status === 404) return;
+        throw error;
+    }
     const size = Number(metadata.headers.get("x-gitlab-size"));
     const digest = metadata.headers.get("x-gitlab-content-sha256");
     const commit = metadata.headers.get("x-gitlab-commit-id");
     if (!Number.isSafeInteger(size) || size <= 0 || !digest || !/^[a-f0-9]{64}$/i.test(digest) || !commit || !/^[a-f0-9]{40}$/i.test(commit))
-        throw new Error("The Testcord update is missing its download verification details. Please try again once publishing finishes.");
+        throw new Error("The Testcord build is missing its download verification details. Please try again.");
 
-    url.pathname = `/${project}/-/raw/${commit}/${file}`;
-    url.search = "";
-    return { hash, asset: { browser_download_url: url.toString(), size, digest } };
+    return { url: `${origin}/${project}/-/raw/${commit}/${ASAR_FILE}`, size, digest };
+}
+
+async function buildFromSource(branch: string, hash: string) {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    const directory = await fs.mkdtemp(join(DATA_DIR, "updater-"));
+    const isFlatpak = process.platform === "linux" && !!process.env.FLATPAK_ID;
+    const env = {
+        ...process.env,
+        PATH: process.platform === "darwin" ? `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}` : process.env.PATH,
+        CI: "true", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never",
+        TESTCORD_HASH: hash, TESTCORD_BRANCH: branch, TESTCORD_REMOTE: TESTCORD_REPO_URL
+    };
+    const run = (file: string, args: string[], timeout = 120_000) => execFileAsync(
+        isFlatpak ? "flatpak-spawn" : file,
+        isFlatpak ? ["--host", "--env=CI=true", "--env=GIT_TERMINAL_PROMPT=0", "--env=GCM_INTERACTIVE=never", `--env=TESTCORD_HASH=${hash}`, `--env=TESTCORD_BRANCH=${branch}`, `--env=TESTCORD_REMOTE=${TESTCORD_REPO_URL}`, file, ...args] : args,
+        { cwd: directory, env, timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true }
+    );
+    try {
+        await run("git", ["init"]);
+        await run("git", ["fetch", "--depth=1", "--no-tags", `${TESTCORD_REPO_URL}.git`, hash]);
+        await run("git", ["checkout", "--detach", "FETCH_HEAD"]);
+        const pnpm = process.platform === "win32" ? "cmd.exe" : "pnpm";
+        const prefix = process.platform === "win32" ? ["/d", "/s", "/c", "pnpm"] : [];
+        await run(pnpm, [...prefix, "install", "--frozen-lockfile"], 15 * 60_000);
+        await run(pnpm, [...prefix, "buildStandalone", ...(IS_DEV ? ["--dev"] : [])], 15 * 60_000);
+        return await fs.readFile(join(directory, "dist", ASAR_FILE));
+    } catch (error) {
+        throw new Error(`Could not build the ${branch} update from its source commit. Make sure Git, Node.js 22 or newer, and pnpm are installed.\n${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+        await fs.rm(directory, { recursive: true, force: true });
+    }
 }
 
 async function calculateGitChanges(_event: unknown, requestedBranch?: string) {
     const branch = getBranch(requestedBranch);
-    const release = await fetchRelease(branch);
-    if (installedHash.startsWith(release.hash) || release.hash.startsWith(installedHash)) return { changes: [], diverged: false };
+    const commit = await fetchBranch(branch);
+    if (installedHash.startsWith(commit.id) || commit.id.startsWith(installedHash)) return { changes: [], diverged: false };
 
     let changes: UpdateCommit[] = [];
     try {
-        const data = await fetchJson<CompareResult>(`${TESTCORD_API_BASE}/repository/compare?from=${installedHash}&to=${release.hash}&straight=true`, {
+        const data = await fetchJson<CompareResult>(`${TESTCORD_API_BASE}/repository/compare?from=${installedHash}&to=${commit.id}&straight=true`, {
             headers, signal: AbortSignal.timeout(30_000)
         });
         changes = (data.commits ?? []).map(c => ({
@@ -104,7 +148,7 @@ async function calculateGitChanges(_event: unknown, requestedBranch?: string) {
     } catch {
         changes = [];
     }
-    if (!changes.length) changes.push({ hash: release.hash, author: "Testcord", message: `Update ${branch} to ${release.hash.slice(0, 7)}.` });
+    if (!changes.length) changes.push({ hash: commit.id, author: commit.author_name, message: commit.message.split("\n")[0] });
 
     return {
         diverged: false,
@@ -114,26 +158,46 @@ async function calculateGitChanges(_event: unknown, requestedBranch?: string) {
 
 async function applyUpdate(_event: unknown, requestedBranch?: string, force = false): Promise<UpdateOutcome> {
     const branch = getBranch(requestedBranch);
-    const release = await fetchRelease(branch);
-    if (!force && (installedHash.startsWith(release.hash) || release.hash.startsWith(installedHash))) return "upToDate";
+    const commit = await fetchBranch(branch);
+    if (!force && (installedHash.startsWith(commit.id) || commit.id.startsWith(installedHash))) return "upToDate";
 
-    const { asset } = release;
-    const data = await fetchBuffer(asset.browser_download_url, { signal: AbortSignal.timeout(120_000) });
-    if (data.length !== asset.size || data.length < 16 || data.readUInt32LE(0) !== 4 || data.readUInt32LE(4) > data.length - 8)
-        throw new Error("The update downloaded from Testcord GitLab is incomplete or invalid.");
-    if (createHash("sha256").update(data).digest("hex") !== asset.digest)
+    const asset = await fetchBuild(branch, commit.id);
+    const data = asset ? await fetchBuffer(asset.url, { signal: AbortSignal.timeout(120_000) }) : await buildFromSource(branch, commit.id);
+    if ((asset && data.length !== asset.size) || data.length < 16 || data.readUInt32LE(0) !== 4 || data.readUInt32LE(4) > data.length - 8)
+        throw new Error("The Testcord update is incomplete or invalid.");
+    if (asset && createHash("sha256").update(data).digest("hex") !== asset.digest)
         throw new Error("The update downloaded from Testcord GitLab failed its checksum check.");
 
     const temporaryFile = `${__dirname}.${randomUUID()}.tmp`;
     try {
         const { mode } = await fs.stat(__dirname);
         await fs.writeFile(temporaryFile, data, { mode, flag: "wx", flush: true });
-        await fs.rename(temporaryFile, __dirname);
+        try {
+            await fs.rename(temporaryFile, __dirname);
+        } catch (error) {
+            if (process.platform !== "win32" || !(error instanceof Error) || !("code" in error) || !["EPERM", "EACCES", "EBUSY"].includes(String(error.code)))
+                throw error;
+
+            const backupFile = `${temporaryFile}.bak`;
+            await fs.copyFile(__dirname, backupFile, constants.COPYFILE_EXCL);
+            try {
+                writeFileSync(__dirname, data, { flush: true });
+            } catch (writeError) {
+                try {
+                    writeFileSync(__dirname, readFileSync(backupFile), { flush: true });
+                } catch {
+                    throw new Error(`Testcord could not be updated or restored. Your previous installation is saved at ${backupFile}. Close Discord before restoring this backup.`);
+                }
+                await fs.rm(backupFile, { force: true });
+                throw writeError;
+            }
+            await fs.rm(backupFile, { force: true });
+        }
     } finally {
         await fs.rm(temporaryFile, { force: true });
     }
 
-    installedHash = release.hash;
+    installedHash = commit.id;
     return "updated";
 }
 

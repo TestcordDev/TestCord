@@ -12,7 +12,7 @@ import { Button } from "@components/Button";
 import { Divider } from "@components/Divider";
 import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
-import { DiscordIcon, FolderIcon, GithubIcon, LogIcon, PaintbrushIcon, RestartIcon } from "@components/Icons";
+import { FolderIcon, GithubIcon, LogIcon, PaintbrushIcon, RestartIcon, WebsiteIcon } from "@components/Icons";
 import { Notice } from "@components/Notice";
 import { Paragraph } from "@components/Paragraph";
 import { openContributorModal, openPluginModal, SettingsTab, wrapTab } from "@components/settings";
@@ -21,7 +21,6 @@ import { SpecialCard } from "@components/settings/SpecialCard";
 import BadgeAPI from "@plugins/_api/badges";
 import NoTrack from "@plugins/_core/noTrack";
 import SettingsPlugin from "@plugins/_core/settings";
-import { gitRemote } from "@shared/vencordUserAgent";
 import { DONOR_ROLE_ID, EQUICORD_GUILD_ID, IS_WINDOWS, VC_DONOR_ROLE_ID, VC_GUILD_ID } from "@utils/constants";
 import { Margins } from "@utils/margins";
 import { isAnyPluginDev } from "@utils/misc";
@@ -275,16 +274,16 @@ function EquicordSettings() {
                     text="View Source Code"
                     action={() =>
                         VencordNative.native.openExternal(
-                            "https://github.com/" + gitRemote,
+                            "https://git.testcord.dev/testcord-devs/testcord",
                         )
                     }
                 />
                 <QuickAction
-                    Icon={DiscordIcon}
-                    text="Discord Server"
+                    Icon={WebsiteIcon}
+                    text="Open Website"
                     action={() =>
                         VencordNative.native.openExternal(
-                            "https://discord.gg/UjAbZCgXtB",
+                            "https://testcord.dev",
                         )
                     }
                 />

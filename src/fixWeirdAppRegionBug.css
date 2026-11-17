@@ -8,30 +8,18 @@ body {
 
 /* keep titlebar draggable.
    The JS titlebar patcher (Vencord.ts markTitlebar) adds .vc-titlebar-drag
-   to the bar element that owns the window buttons. */
-.vc-titlebar-drag {
-    -webkit-app-region: drag !important;
-    app-region: drag !important;
-}
-
-/* trailing spans the full titlebar width — must be drag for dragging to work.
-   Direct-child rules only: universal `*` descendant rules made Chromium match
-   substring attribute selectors across every ancestor on each style recalc. */
+   to the bar element that owns the window buttons. Direct-child rules avoid
+   expensive universal descendant matching during style recalculation. */
+.vc-titlebar-drag,
 .vc-titlebar-drag > [class*="trailing_"],
-.vc-titlebar-drag > .backForwardButtons,
 .vc-titlebar-drag > [class*="title_"],
-.vc-titlebar-drag > [class*="leading_"] {
+.vc-titlebar-drag > [class*="leading_"],
+.vc-titlebar-drag > .backForwardButtons {
     -webkit-app-region: drag !important;
     app-region: drag !important;
 }
 
-/* leading_ must be drag even under Discord's native no-drag rule */
-.vc-titlebar-drag > [class*="leading_"] {
-    -webkit-app-region: drag !important;
-    app-region: drag !important;
-}
-
-/* All interactive elements inside the titlebar must be clickable (no-drag) */
+/* All interactive elements inside the titlebar (and overlays) must be clickable (no-drag) */
 .vc-titlebar-drag a,
 .vc-titlebar-drag button,
 .vc-titlebar-drag [role="button"],
@@ -39,10 +27,16 @@ body {
 .vc-titlebar-drag [class*="clickable"],
 .vc-titlebar-drag [class*="winButton"],
 .vc-titlebar-drag [class*="winButtons"],
+.vc-titlebar-drag .tc-chrometabs-tab,
 .vc-titlebar-drag input,
 .vc-titlebar-drag textarea,
 .vc-titlebar-drag [contenteditable="true"],
-.vc-titlebar-drag [role="textbox"] {
+.vc-titlebar-drag [contenteditable="plaintext-only"],
+.vc-titlebar-drag [role="textbox"],
+[role="menu"],
+[role="dialog"],
+[class*="popout_"],
+[class*="backdrop_"] {
     -webkit-app-region: no-drag !important;
     app-region: no-drag !important;
 }

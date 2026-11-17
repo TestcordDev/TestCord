@@ -96,6 +96,7 @@ export default definePlugin({
     description: "Animates anything that can be animated",
     tags: ["Appearance", "Fun"],
     authors: [Devs.FieryFlames],
+    isModified: true,
     settings,
     patches: [
         {

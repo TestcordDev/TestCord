@@ -488,12 +488,12 @@ export default definePlugin({
             replacement: [
                 {
                     // Subscribes each Quest tile to Questify's manual rerender trigger.
-                    match: /(?=\(0,\i\.jsxs\)\("article",\{id:)/,
+                    match: /(?=return\(0,\i\.\i\)\(\i\.\i\.Provider)/,
                     replace: "void $self.useQuestRerender();"
                 },
                 {
                     // Adds Questify tile classes and inline CSS variables.
-                    match: /(?<=className:)(\i\(\)\(\i\.\i,\i\))(?=,onMouseEnter)/,
+                    match: /(?<=className:)(\i\(\)\(\i(?:\.\i)?,\i,\{[^}]*\}\))(?=,onMouseEnter)/,
                     replace: "$self.getQuestTileClasses($1,arguments[0].quest),style:$self.getQuestTileStyle(arguments[0].quest)"
                 },
                 {

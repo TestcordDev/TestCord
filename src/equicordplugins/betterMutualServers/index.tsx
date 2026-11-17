@@ -77,10 +77,10 @@ export default definePlugin({
     authors: [EquicordDevs.Z1xus],
     patches: [
         {
-            find: "v.t.Ce2iXp",
+            find: "formatToPlainString(v.t.Ce2iXp",
             replacement: {
-                match: "children:y})})]",
-                replace: "children:y})}),$self.MemberDetails(arguments[0])]"
+                match: /children:\i[}][)][}][)]/,
+                replace: "$&,React.createElement($self.MemberDetails, arguments[0])"
             }
         }
     ],

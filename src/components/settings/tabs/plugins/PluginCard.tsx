@@ -11,7 +11,7 @@ import { Settings, useSettings } from "@api/Settings";
 import { CogWheel, InfoIcon } from "@components/Icons";
 import { Paragraph } from "@components/Paragraph";
 import { AddonCard } from "@components/settings/AddonCard";
-import { settings as TestcordHelperSettings } from "@testcordplugins/TestcordHelper";
+import { settings as TestcordHelperSettings, splitPluginsNamesSyntax } from "@testcordplugins/TestcordHelper";
 import { classNameFactory } from "@utils/css";
 import { Logger } from "@utils/Logger";
 import { Margins } from "@utils/margins";
@@ -414,7 +414,7 @@ showToast(msg, Toasts.Type.FAILURE, {
 
     return (
         <AddonCard
-            name={(TestcordHelperSettings?.store?.splitPluginNames ?? true) ? plugin.name.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/([a-z])([A-Z])/g, "$1 $2") : plugin.name}
+            name={(TestcordHelperSettings?.store?.splitPluginNames ?? true) ? splitPluginsNamesSyntax(plugin.name) : plugin.name}
             tooltip={tooltip}
             description={plugin.description}
             isNew={isNew}

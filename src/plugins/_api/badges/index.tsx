@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -16,8 +16,7 @@ import { Devs } from "@utils/constants";
 import { copyWithToast, fetchUserProfile } from "@utils/discord";
 import { buildPronounsWithMarkers } from "@utils/installDate";
 import { Logger } from "@utils/Logger";
-import { isTestcordOG,shouldShowContributorBadge, shouldShowEquicordContributorBadge, shouldShowTestcordAdminBadge, shouldShowTestcordContributorBadge } from "@utils/misc";
-import { isTestcordArtist, isTestcordDeveloper, isTestcordOwner } from "@utils/testcordAdmins";
+import { isTestcordOG, shouldShowContributorBadge, shouldShowEquicordContributorBadge } from "@utils/misc";
 import { ZWSP } from "@utils/text";
 import definePlugin from "@utils/types";
 import { Constants, ContextMenuApi, Menu, RestAPI, showToast, UserProfileStore, UserStore } from "@webpack/common";
@@ -25,6 +24,14 @@ import testcordArtistIconBase64 from "file://../../../../browser/TestcordArtist.
 
 import Plugins, { PluginMeta } from "~plugins";
 
+import {
+    bindEncryptedBadgesState,
+    enqueueEncryptedBadgeLookup,
+    getEncryptedCustomBadgesSync,
+    refetchEncryptedBadges,
+    stopEncryptedBadges,
+    warmUpEncryptedBadges
+} from "./encryptedBadges";
 import { TestCordDonorModal, TestcordTranslatorModal, VencordDonorModal } from "./modals";
 
 const CONTRIBUTOR_BADGE = "https://cdn.discordapp.com/emojis/1092089799109775453.png?size=64";
@@ -32,20 +39,11 @@ const EQUICORD_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/favicon.png";
 const TESTCORD_CONTRIBUTOR_BADGE_URLS = getRawAssetUrls("browser/icon.png");
 const TESTCORD_CONTRIBUTOR_BADGE = TESTCORD_CONTRIBUTOR_BADGE_URLS[0];
 const USERPLUGIN_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/icons/misc/userplugin.png";
-const TESTCORD_ADMIN_BADGE_URLS = getTbadgesRawUrls("adm.png");
-const TESTCORD_OWNER_BADGE_URLS = getTbadgesRawUrls("owner.png");
-const TESTCORD_DEV_BADGE_URLS = getTbadgesRawUrls("dev.png");
-const TESTCORD_ADMIN_BADGE = TESTCORD_ADMIN_BADGE_URLS[0];
-const TESTCORD_OWNER_BADGE = TESTCORD_OWNER_BADGE_URLS[0];
-const TESTCORD_DEV_BADGE = TESTCORD_DEV_BADGE_URLS[0];
 const TESTCORD_ARTIST_BADGE_URLS = getRawAssetUrls("browser/TestcordArtist.png");
-const TESTCORD_ARTIST_BADGE_URL = TESTCORD_ARTIST_BADGE_URLS[0];
 
 const TESTCORD_ARTIST_BADGE = `data:image/png;base64,${testcordArtistIconBase64}`;
 
-// URLs for custom testcord badges (managed by /badge command)
-const TBADGES_JSON_URLS = getTbadgesRawUrls("badges.json");
-let activeTbadgesRawBase = PRIMARY_FORGE.tbadgesRawBase;
+const activeTbadgesRawBase = PRIMARY_FORGE.tbadgesRawBase;
 
 function withImageFallbackProps(urls: string[], style: React.CSSProperties) {
     return {
@@ -62,33 +60,6 @@ function withImageFallbackProps(urls: string[], style: React.CSSProperties) {
             }
             : undefined
     };
-}
-
-function normalizeCustomBadgesMap(
-    raw: Record<string, any>,
-    preferredRawBase: string
-): Record<string, Array<Record<"tooltip" | "badge", string>>> {
-    if (!raw || typeof raw !== "object") return {};
-    const normalized: Record<string, Array<Record<"tooltip" | "badge", string>>> = {};
-    for (const [userId, userBadges] of Object.entries(raw)) {
-        const list = Array.isArray(userBadges)
-            ? userBadges
-            : userBadges && typeof userBadges === "object"
-                ? Object.values(userBadges)
-                : [];
-        normalized[userId] = list
-            .filter((b): b is { tooltip: string; badge: string; } => !!b && typeof b === "object")
-            .map(b => {
-                const urls = typeof b.badge === "string"
-                    ? getTbadgesAssetUrls(b.badge, preferredRawBase)
-                    : [];
-                return {
-                    ...b,
-                    badge: urls[0] ?? b.badge
-                };
-            });
-    }
-    return normalized;
 }
 
 const HEART_BADGE_ICON = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
@@ -125,19 +96,6 @@ const EquicordContributorBadge: ProfileBadge = {
     },
 };
 
-const TestcordContributorBadge: ProfileBadge = {
-    id: "testcord_contributor",
-    description: "Testcord Contributor",
-    iconSrc: TESTCORD_CONTRIBUTOR_BADGE,
-    position: BadgePosition.START,
-    shouldShow: ({ userId }) => shouldShowTestcordContributorBadge(userId),
-    onClick: (_, { userId }) => openContributorModal(UserStore.getUser(userId)),
-    props: withImageFallbackProps(TESTCORD_CONTRIBUTOR_BADGE_URLS, {
-        borderRadius: "50%",
-        transform: "scale(0.9)"
-    }),
-};
-
 const TestcordUserBadge: ProfileBadge = {
     id: "testcord_user",
     description: "Testcord User",
@@ -146,56 +104,6 @@ const TestcordUserBadge: ProfileBadge = {
     shouldShow: ({ userId }) => !!UserProfileStore.getUserProfile(userId)?.pronouns?.includes(ZWSP),
     props: {
         style: {
-            transform: "scale(0.9)"
-        }
-    },
-};
-
-const TestcordAdminBadge: ProfileBadge = {
-    id: "testcord_admin",
-    description: "Testcord Admin",
-    iconSrc: TESTCORD_ADMIN_BADGE,
-    position: BadgePosition.START,
-    shouldShow: ({ userId }) => shouldShowTestcordAdminBadge(userId),
-    props: withImageFallbackProps(TESTCORD_ADMIN_BADGE_URLS, {
-        borderRadius: "50%",
-        transform: "scale(0.9)"
-    }),
-};
-
-const TestcordOwnerBadge: ProfileBadge = {
-    id: "testcord_owner",
-    description: "Testcord Owner",
-    iconSrc: TESTCORD_OWNER_BADGE,
-    position: BadgePosition.START,
-    shouldShow: ({ userId }) => isTestcordOwner(userId),
-    props: withImageFallbackProps(TESTCORD_OWNER_BADGE_URLS, {
-        borderRadius: "50%",
-        transform: "scale(0.9)"
-    }),
-};
-
-const TestcordDevBadge: ProfileBadge = {
-    id: "testcord_developer",
-    description: "Testcord Dev",
-    iconSrc: TESTCORD_DEV_BADGE,
-    position: BadgePosition.START,
-    shouldShow: ({ userId }) => isTestcordDeveloper(userId),
-    props: withImageFallbackProps(TESTCORD_DEV_BADGE_URLS, {
-        borderRadius: "50%",
-        transform: "scale(0.9)"
-    }),
-};
-
-const TestcordArtistBadge: ProfileBadge = {
-    id: "testcord_artist",
-    description: "Testcord Artist",
-    iconSrc: TESTCORD_ARTIST_BADGE,
-    position: BadgePosition.START,
-    shouldShow: ({ userId }) => isTestcordArtist(userId),
-    props: {
-        style: {
-            borderRadius: "50%",
             transform: "scale(0.9)"
         }
     },
@@ -259,7 +167,7 @@ interface DonorBadge {
 
 let DonorBadges = {} as Record<string, Array<DonorBadge>>;
 let EquicordDonorBadges = {} as Record<string, Array<Record<"tooltip" | "badge", string>>>;
-let TestcordCustomBadges = {} as Record<string, Array<Record<"tooltip" | "badge", string>>>;
+const TestcordCustomBadges = {} as Record<string, Array<Record<"tooltip" | "badge", string>>>;
 let DirectoryBadges = {} as Record<string, DirectoryBadge>;
 
 async function loadBadges(url: string, noCache = false) {
@@ -268,29 +176,10 @@ async function loadBadges(url: string, noCache = false) {
     return await fetch(url, init).then(r => r.ok ? r.json() : {}).catch(() => ({}));
 }
 
-async function loadTbadgesWithFallback(noCache = false) {
-    for (const url of TBADGES_JSON_URLS) {
-        const data = await loadBadges(url, noCache);
-        if (data && typeof data === "object" && Object.keys(data).length > 0) {
-            const resolvedBase = url.replace(/\/badges\.json$/, "");
-            if (resolvedBase !== activeTbadgesRawBase) {
-                activeTbadgesRawBase = resolvedBase;
-                TestcordAdminBadge.iconSrc = getTbadgesRawUrls("adm.png", activeTbadgesRawBase)[0];
-                TestcordOwnerBadge.iconSrc = getTbadgesRawUrls("owner.png", activeTbadgesRawBase)[0];
-                TestcordDevBadge.iconSrc = getTbadgesRawUrls("dev.png", activeTbadgesRawBase)[0];
-                DirectoryBadges = {};
-            }
-            return normalizeCustomBadgesMap(data, activeTbadgesRawBase);
-        }
-    }
-    return {};
-}
-
 async function loadAllBadges(noCache = false) {
     const urls = [
         { key: "vencord", loader: () => loadBadges("https://badges.vencord.dev/badges.json", noCache) },
-        { key: "equicord", loader: () => loadBadges("https://badge.equicord.org/badges.json", noCache) },
-        { key: "testcord", loader: () => loadTbadgesWithFallback(noCache) }
+        { key: "equicord", loader: () => loadBadges("https://badge.equicord.org/badges.json", noCache) }
     ];
 
     const results = await Promise.allSettled(urls.map(({ loader }) => loader()));
@@ -303,13 +192,18 @@ async function loadAllBadges(noCache = false) {
                 DonorBadges = result.value;
             } else if (key === "equicord") {
                 EquicordDonorBadges = result.value;
-            } else if (key === "testcord") {
-                TestcordCustomBadges = result.value;
             }
         } else {
             logger.error(`Failed to fetch ${key} badges:`, result.reason);
         }
     });
+
+    const selfId = UserStore.getCurrentUser()?.id;
+    if (noCache) {
+        await refetchEncryptedBadges(selfId);
+    } else {
+        await warmUpEncryptedBadges(selfId);
+    }
 }
 
 let intervalId: any;
@@ -328,7 +222,7 @@ async function ensurePronounsMarker() {
         if (!profile) return;
         const current: string | undefined = profile.pronouns;
         const desired = buildPronounsWithMarkers(current, true);
-        if (current === desired) return;
+        if (current === desired || desired.length > 40) return;
 
         await RestAPI.patch({
             url: Constants.Endpoints.USER_PROFILE("@me"),
@@ -465,9 +359,26 @@ export default definePlugin({
         }
     },
 
-    userProfileBadges: [ContributorBadge, EquicordContributorBadge, TestcordContributorBadge, TestcordUserBadge, TestcordAdminBadge, TestcordOwnerBadge, TestcordDevBadge, TestcordArtistBadge, TestcordOGBadge, UserPluginContributorBadge],
+    flux: {
+        USER_PROFILE_FETCH_START({ userId }: { userId?: string; }) {
+            if (userId && (Settings as any).plugins?.TestcordHelper?.enableCustomBadges !== false) {
+                enqueueEncryptedBadgeLookup(userId);
+            }
+        },
+        USER_PROFILE_MODAL_OPEN({ userId }: { userId?: string; }) {
+            if (userId && (Settings as any).plugins?.TestcordHelper?.enableCustomBadges !== false) {
+                enqueueEncryptedBadgeLookup(userId, true);
+            }
+        }
+    },
+
+    userProfileBadges: [ContributorBadge, EquicordContributorBadge, TestcordUserBadge, TestcordOGBadge, UserPluginContributorBadge],
 
     async start() {
+        bindEncryptedBadgesState(TestcordCustomBadges, () => {
+            DirectoryBadges = {};
+            (UserProfileStore as any)?.emitChange?.();
+        });
         setTimeout(() => ensurePronounsMarker(), 100);
         await loadAllBadges();
         clearInterval(intervalId);
@@ -476,6 +387,7 @@ export default definePlugin({
 
     async stop() {
         clearInterval(intervalId);
+        stopEncryptedBadges();
         DirectoryBadges = {};
     },
 
@@ -603,38 +515,68 @@ export default definePlugin({
         } satisfies ProfileBadge));
     },
 
-    // Get custom testcord badges (managed by /badge command)
+    // Get Zero-Snitch encrypted custom Testcord badges from api.testcord.dev
     getTestCordCustomBadges(userId: string) {
         if ((Settings as any).plugins?.TestcordHelper?.enableCustomBadges === false) return [];
 
-        const userBadges = TestcordCustomBadges[userId];
-        if (!userBadges) return [];
+        const encryptedBadges = getEncryptedCustomBadgesSync(userId);
+        let badgesArray: Array<{
+            tooltip: string;
+            badge: string;
+            name?: string;
+            detail?: string;
+            infoLabel?: string;
+            largeIconSrc?: string;
+            link?: string;
+            obtainedAt?: string;
+            rarity?: BadgeRarity;
+        }>;
 
-        // Handle both array format and object format (with numeric keys like "0", "1")
-        let badgesArray: Array<{ tooltip: string; badge: string; }>;
-        if (Array.isArray(userBadges)) {
-            badgesArray = userBadges;
-        } else if (typeof userBadges === "object") {
-            // Convert object with numeric keys to array
-            badgesArray = Object.values(userBadges);
+        if (encryptedBadges.length > 0) {
+            badgesArray = encryptedBadges as typeof badgesArray;
         } else {
-            return [];
+            const fallbackBadges = TestcordCustomBadges[userId];
+            if (!fallbackBadges) return [];
+            if (Array.isArray(fallbackBadges)) {
+                badgesArray = fallbackBadges;
+            } else if (typeof fallbackBadges === "object") {
+                badgesArray = Object.values(fallbackBadges);
+            } else {
+                return [];
+            }
         }
 
-        return badgesArray.map(badge => {
-            const assetUrls = typeof badge.badge === "string"
-                ? getTbadgesAssetUrls(badge.badge, activeTbadgesRawBase)
-                : [];
+        return badgesArray.map((badge, idx) => {
+            const isArtist = badge.tooltip === "Testcord Artist";
+            const isContributor = badge.tooltip === "Testcord Contributor";
+            const assetUrls = isArtist
+                ? [TESTCORD_ARTIST_BADGE, ...TESTCORD_ARTIST_BADGE_URLS]
+                : isContributor
+                    ? TESTCORD_CONTRIBUTOR_BADGE_URLS
+                    : typeof badge.badge === "string"
+                        ? getTbadgesAssetUrls(badge.badge, activeTbadgesRawBase)
+                        : [];
             const iconSrc = assetUrls[0]
                 ?? (typeof badge.badge === "string" && badge.badge.startsWith("http")
                     ? badge.badge
                     : `${activeTbadgesRawBase}/${badge.badge}`);
 
             return {
-                id: `external_badge_${badge.badge}`,
+                id: `external_badge_${idx}_${badge.badge}`,
                 iconSrc,
+                largeIconSrc: badge.largeIconSrc,
                 description: badge.tooltip,
+                name: badge.name ?? badge.tooltip,
+                detail: badge.detail,
+                infoLabel: badge.infoLabel ?? "Testcord",
+                link: badge.link,
+                obtainedAt: badge.obtainedAt,
+                rarity: badge.rarity,
                 position: BadgePosition.START,
+                onClick: isContributor ? (_, { userId: uId }) => openContributorModal(UserStore.getUser(uId)) : undefined,
+                onContextMenu(event, badgeProps) {
+                    ContextMenuApi.openContextMenu(event, () => <BadgeContextMenu badge={badgeProps} />);
+                },
                 props: withImageFallbackProps(assetUrls, {
                     borderRadius: "50%",
                     transform: "scale(0.9)"

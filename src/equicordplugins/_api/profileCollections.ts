@@ -17,10 +17,10 @@ export default definePlugin({
         // Discord's widgets component. Only matches the module that renders this
         // popout variant; the other one ("ConjureBotProfileFooter") is patched below.
         {
-            find: "UserProfilePopout",
+            find: '"UserProfilePopout"',
             replacement: {
-                match: /user:\i,widgets:\i\?\.\i+,onOpenUserProfileModal:\i\}\)/,
-                replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections(arguments[0])",
+                match: /user:(\i),widgets:(\i)\??\.widgets,onOpenUserProfileModal:\i\}\)/,
+                replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:false})",
             },
         },
         // second popout variant (has no widgets strip) — inject after the bio
@@ -35,8 +35,8 @@ export default definePlugin({
         {
             find: '"UserProfileAccountPopout"',
             replacement: {
-                match: /onOpenUserProfileModal:\i\}\)(?=,)/,
-                replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:t,displayProfile:h,isSideBar:false})",
+                match: /user:(\i),widgets:(\i)\??\.widgets,onOpenUserProfileModal:\i\}\)/,
+                replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:false})",
             },
         },
         // dm sidebar

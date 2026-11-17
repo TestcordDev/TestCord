@@ -127,7 +127,7 @@
     padding: 6px 8px;
     border: 1px solid var(--border-subtle);
     border-radius: 8px;
-    background-color: var(--background-surface-high);
+    background-color: var(--background-base-low);
     color: var(--text-default);
 }
 
@@ -140,11 +140,6 @@
     height: 28px;
     flex: 0 0 auto;
     border-radius: 50%;
-}
-
-.vc-plugin-modal-footer {
-    padding-top: 14px;
-    border-top: 1px solid var(--border-subtle);
 }
 
 .vc-plugin-modal-about-box {

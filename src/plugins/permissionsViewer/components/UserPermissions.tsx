@@ -20,7 +20,7 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
 import { PermissionsSortOrder, settings } from "@plugins/permissionsViewer";
-import { cl, getGuildPermissionSpecMap, getSortedRolesForMember, sortUserRoles } from "@plugins/permissionsViewer/utils";
+import { cl, getGuildPermissionSpecMap, getPermissionTitle, getSortedRolesForMember, sortUserRoles } from "@plugins/permissionsViewer/utils";
 import { getIntlMessage } from "@utils/discord";
 import { classes } from "@utils/misc";
 import type { Guild, GuildMember, RoleOrUserPermission } from "@vencord/discord-types";
@@ -85,7 +85,13 @@ function GrantedByTooltip({ roleName, roleColor }: GrantedByTooltipProps) {
 function UserPermissionsComponent({ guild, guildMember, closePopout }: { guild: Guild; guildMember: GuildMember; closePopout: () => void; }) {
     const { permissionsSortOrder } = settings.use(["permissionsSortOrder"]);
 
-    const guildPermissionSpecMap = useMemo(() => getGuildPermissionSpecMap(guild), [guild.id]);
+    const guildPermissionSpecMap = useMemo(() => {
+        try {
+            return getGuildPermissionSpecMap?.(guild);
+        } catch {
+            return undefined;
+        }
+    }, [guild.id]);
 
     const [rolePermissions, userPermissions] = useMemo(() => {
         const userPermissions: UserPermissions = [];
@@ -118,7 +124,7 @@ function UserPermissionsComponent({ guild, guildMember, closePopout }: { guild: 
             for (const { permissions, colorString, position, name } of userRoles) {
                 if ((permissions & bit) === bit) {
                     userPermissions.push({
-                        permission: guildPermissionSpecMap[String(bit)].title,
+                        permission: getPermissionTitle(bit, guildPermissionSpecMap),
                         roleName: name,
                         roleColor: colorString || "var(--primary-300)",
                         rolePosition: position

@@ -244,6 +244,7 @@
 }
 
 .vc-plugins-settings {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 1.25em;

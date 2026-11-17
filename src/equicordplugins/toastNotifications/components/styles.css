@@ -29,7 +29,7 @@
 
     /* Progress Bar */
     --vc-toast-notifications-progressbar-height: 0.25rem;
-    --vc-toast-notifications-progressbar-color: var(--brand-500);
+    --vc-toast-notifications-progressbar-color: var(--background-brand);
 
     /* Position Offset - Global inherited offset by all positions */
     --vc-toast-notifications-position-offset: 1rem;
@@ -42,6 +42,9 @@
     gap: 0.75rem;
     pointer-events: none;
     max-height: calc(100vh - var(--vc-toast-notifications-position-offset) * 2);
+    /* Default position fallback in case class hasn't been applied yet */
+    bottom: var(--vc-toast-notifications-position-offset);
+    left: var(--vc-toast-notifications-position-offset);
 }
 
 #vc-toast-notifications-container.vc-toast-notifications-position-bottom-left,

@@ -3,6 +3,8 @@ on:
     push:
         branches:
             - main
+            - dev
+            - dev2
 
 env:
     FORCE_COLOR: true
@@ -13,6 +15,10 @@ env:
 
 permissions:
     contents: write
+
+concurrency:
+    group: release-${{ github.ref }}
+    cancel-in-progress: false
 
 jobs:
     Build:
@@ -67,13 +73,19 @@ jobs:
 
             - name: Create or update release
               run: |
-                  if gh release view latest >/dev/null 2>&1; then
-                      echo "Release 'latest' exists, uploading files..."
-                  else
-                      echo "Creating release 'latest'..."
-                      gh release create latest --title "Testcord Latest" --notes "Automated release" --generate-notes
+                  TAG="${GITHUB_REF_NAME}"
+                  if [ "$TAG" = main ]; then TAG=latest; fi
+                  echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+                  if ! gh release view "$TAG" >/dev/null 2>&1; then
+                      gh release create "$TAG" --target "$GITHUB_SHA" --title "Publishing Testcord ${GITHUB_REF_NAME}" --notes "Automated release" --prerelease
                   fi
 
             - name: Upload to latest release
               run: |
-                  gh release upload latest --clobber dist/release/*
+                  gh release edit "$RELEASE_TAG" --title "Publishing Testcord ${GITHUB_REF_NAME}"
+                  gh release upload "$RELEASE_TAG" --clobber dist/release/*
+                  if [ "$GITHUB_REF_NAME" = main ]; then
+                      gh release edit "$RELEASE_TAG" --title "Testcord ${GITHUB_REF_NAME} ${GITHUB_SHA}" --prerelease=false --latest
+                  else
+                      gh release edit "$RELEASE_TAG" --title "Testcord ${GITHUB_REF_NAME} ${GITHUB_SHA}" --prerelease
+                  fi

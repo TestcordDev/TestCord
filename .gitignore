@@ -52,5 +52,21 @@ misc/scripts
 
 # local test harness
 tests/*
+!tests/betterPlusReactsAutocomplete.test.ts
+!tests/betterDownload.test.ts
+!tests/notificationSounds.test.ts
+!tests/notificationSoundsAudio.test.ts
+!tests/streamingStatus.test.ts
+!tests/streamEnhancerPatches.test.ts
+!tests/testcordPluginEmbeds.test.ts
+!tests/debugReportGitlab.test.ts
+!tests/fakeVoiceLocalState.test.ts
+!tests/serverListPatches.test.ts
+!tests/mergedPluginSettings.test.ts
+!tests/mergedPlugins.test.ts
+!tests/mergedPluginCatalog.test.ts
 !tests/updater*.test.ts
 !tests/updaterHarness.ts
+!tests/loggerCloneRetry.test.ts
+!tests/toastModuleResolution.test.ts
+!tests/serverDiffPermissions.test.ts

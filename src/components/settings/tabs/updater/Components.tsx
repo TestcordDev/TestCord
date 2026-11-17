@@ -14,11 +14,11 @@ import { Span } from "@components/Span";
 import { getRepoCommitUrl } from "@shared/repo";
 import { Margins } from "@utils/margins";
 import { relaunch } from "@utils/native";
-import { changes, checkForUpdates, forceUpdate, hasDiverged, isNewer, update, updateError } from "@utils/updater";
+import { changes, checkForUpdates, forceUpdate, hasDiverged, isNewer, update, updateError, UpdateLogger } from "@utils/updater";
 import { ToastPosition } from "@vencord/discord-types/enums";
 import { ConfirmModal, openModal, React, showToast, useState } from "@webpack/common";
 
-import { runWithDispatch } from "./runWithDispatch";
+import { getErrorMessage, runWithDispatch } from "./runWithDispatch";
 
 export interface CommonProps {
     repo: string;
@@ -78,7 +78,7 @@ export function Newer(props: CommonProps) {
                     onConfirm={() => resolve(true)}
                     onCancel={() => resolve(false)}
                 />
-            ));
+            ), { onCloseCallback: () => resolve(false) });
         });
     }
 
@@ -122,7 +122,7 @@ export function Newer(props: CommonProps) {
                                         }}
                                         onCancel={r}
                                     />
-                                ));
+                                ), { onCloseCallback: r });
                             });
                         }
                     })}
@@ -136,27 +136,32 @@ export function Newer(props: CommonProps) {
 }
 
 export function Updatable(props: CommonProps) {
-    const [updates, setUpdates] = useState(changes);
-    const [isChecking, setIsChecking] = useState(false);
+    const [updates, setUpdates] = useState<typeof changes>([]);
+    const [isChecking, setIsChecking] = useState(true);
     const [isUpdating, setIsUpdating] = useState(false);
     const [showDiscardLocalChanges, setShowDiscardLocalChanges] = useState(false);
     // mirrors the module-level divergence flag so re-renders pick it up
-    const [diverged, setDiverged] = useState(isNewer);
+    const [diverged, setDiverged] = useState(false);
 
     React.useEffect(() => {
+        let cancelled = false;
         checkForUpdates()
             .then(outdated => {
+                if (cancelled) return;
                 setUpdates(outdated ? changes : []);
                 setDiverged(isNewer);
             })
-            .catch(() => { });
+            .catch(error => UpdateLogger.error("Failed to check for updates", error))
+            .finally(() => {
+                if (!cancelled) setIsChecking(false);
+            });
+        return () => { cancelled = true; };
     }, []);
 
     const isOutdated = (updates?.length ?? 0) > 0;
 
-    function showDiscardForError(error: any) {
-        const gitFailed = typeof error?.cmd === "string" && error.cmd.includes("git");
-        if (gitFailed || hasDiverged())
+    function showDiscardForError() {
+        if (hasDiverged())
             setShowDiscardLocalChanges(true);
     }
 
@@ -173,7 +178,7 @@ export function Updatable(props: CommonProps) {
                     onConfirm={() => resolve(true)}
                     onCancel={() => resolve(false)}
                 />
-            ));
+            ), { onCloseCallback: () => resolve(false) });
         });
     }
 
@@ -193,7 +198,7 @@ export function Updatable(props: CommonProps) {
                             setShowDiscardLocalChanges(false);
                             setUpdates([]);
 
-showToast(
+                            showToast(
                                 hasDiverged() ? "Local copy has diverged from remote!" : "No updates found!",
                                 "message",
                                 { position: ToastPosition.BOTTOM }
@@ -231,7 +236,7 @@ showToast(
                                             }}
                                             onCancel={r}
                                         />
-                                    ));
+                                    ), { onCloseCallback: r });
                                 });
                                 return;
                             }
@@ -275,7 +280,7 @@ showToast(
                                             }}
                                             onCancel={r}
                                         />
-                                    ));
+                                    ), { onCloseCallback: r });
 
                                 });
                             }
@@ -285,11 +290,13 @@ showToast(
                     </Button>
                 )}
             </Flex>
-            {updateError ? (
+            {isChecking ? (
+                <Paragraph>Checking for updates...</Paragraph>
+            ) : updateError ? (
                 <>
-                    <Span size="md" weight="medium" color="text-strong">Error checking for updates</Span>
+                    <Span size="md" weight="medium" color="text-strong">Update failed</Span>
                     <ErrorCard className={Margins.top8} style={{ padding: "1em" }}>
-                        <p>{updateError.message || updateError.stderr || updateError.stdout || "An unknown error occurred"}</p>
+                        <p>{getErrorMessage(updateError)}</p>
                     </ErrorCard>
                 </>
             ) : isOutdated ? (

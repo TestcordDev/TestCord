@@ -211,33 +211,42 @@ export default definePlugin({
 
     patches: [
         {
-            find: "canUseCustomStickersEverywhere:",
-            replacement: [
-                // Rename to _can* and replace with () => true
-                {
-                    match: /canUseCustomStickersEverywhere:/,
-                    replace: "$&()=>true,_$&",
-                    predicate: () => settings.store.enableStickerBypass
-                },
-                {
-                    match: /canUseHighVideoUploadQuality:/,
-                    replace: "$&()=>true,_$&",
-                    predicate: () => settings.store.enableStreamQualityBypass
-                },
-                {
-                    match: /canStreamQuality:/,
-                    replace: "$&()=>true,_$&",
-                    predicate: () => settings.store.enableStreamQualityBypass
-                },
-                {
-                    match: /canUseClientThemes:/,
-                    replace: "$&()=>true,_$&"
-                },
-                {
-                    match: /canUsePremiumAppIcons:/,
-                    replace: "$&()=>true,_$&"
-                }
-            ],
+            find: "return f(r.bb.STICKERS_EVERYWHERE,e)",
+            replacement: {
+                match: /function B\(e\)\{return f\(r\.bb\.STICKERS_EVERYWHERE,e\)\}/,
+                replace: "function B(e){return true;return f(r.bb.STICKERS_EVERYWHERE,e)}",
+            },
+            predicate: () => settings.store.enableStickerBypass
+        },
+        {
+            find: "return f(r.bb.INCREASED_VIDEO_UPLOAD_QUALITY,e)",
+            replacement: {
+                match: /function O\(e\)\{return f\(r\.bb\.INCREASED_VIDEO_UPLOAD_QUALITY,e\)\}/,
+                replace: "function O(e){return true;return f(r.bb.INCREASED_VIDEO_UPLOAD_QUALITY,e)}",
+            },
+            predicate: () => settings.store.enableStreamQualityBypass
+        },
+        {
+            find: "function x(e,t){return\"high\"===e?",
+            replacement: {
+                match: /function x\(e,t\)\{return"high"===e\?/,
+                replace: 'function x(e,t){return true;return"high"===e?'
+            },
+            predicate: () => settings.store.enableStreamQualityBypass
+        },
+        {
+            find: "return f(r.bb.CLIENT_THEMES,e)",
+            replacement: {
+                match: /function G\(e\)\{return f\(r\.bb\.CLIENT_THEMES,e\)\}/,
+                replace: "function G(e){return true;return f(r.bb.CLIENT_THEMES,e)}",
+            }
+        },
+        {
+            find: "return f(r.bb.APP_ICONS,e)",
+            replacement: {
+                match: /function U\(e\)\{return f\(r\.bb\.APP_ICONS,e\)\}/,
+                replace: "function U(e){return true;return f(r.bb.APP_ICONS,e)}",
+            }
         },
         // Patch the emoji picker in voice calls to not be bypassed by fake nitro
         {

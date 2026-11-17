@@ -13,10 +13,10 @@ import { TestcordDevs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
 import { Logger } from "@utils/Logger";
 import { sleep } from "@utils/misc";
-import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal, RenderModalProps } from "@utils/modal";
+import { openModal, RenderModalProps } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import type { User } from "@vencord/discord-types";
-import { Button, ChannelActionCreators, ChannelStore, Constants, Menu, React, RestAPI, Text, useEffect, UserStore, useState } from "@webpack/common";
+import { Button, ChannelActionCreators, ChannelStore, Constants, Menu, Modal, React, RestAPI, Text, useEffect, UserStore, useState } from "@webpack/common";
 
 const cl = classNameFactory("vc-purgedms-");
 const logger = new Logger("PurgeDMs");
@@ -164,70 +164,12 @@ function PurgeModal({ rootProps, user }: { rootProps: RenderModalProps; user: Us
     const username = user.globalName || user.username || "user";
 
     return (
-        <ModalRoot {...rootProps} size={ModalSize.MEDIUM}>
-            <ModalHeader>
-                <Text variant="heading-lg/semibold" style={{ flexGrow: 1 }}>
-                    Purge DMs — @{username}
-                </Text>
-            </ModalHeader>
-
-            <ModalContent>
-                <div className={cl("modal")}>
-                    {!armed ? (
-                        <Text variant="text-md/normal">
-                            This will permanently delete <b>every message you sent</b> in your DM with{" "}
-                            <b>@{username}</b>. This cannot be undone.
-                        </Text>
-                    ) : (
-                        <>
-                            <div className={cl("stats")}>
-                                <div className={cl("stat")}>
-                                    <span className={cl("stat-num")}>{deleted}</span>
-                                    <span className={cl("stat-label")}>Deleted</span>
-                                </div>
-                                <div className={cl("stat")}>
-                                    <span className={cl("stat-num")}>{scanned}</span>
-                                    <span className={cl("stat-label")}>Scanned</span>
-                                </div>
-                                <span className={cl("status")} data-state={state}>
-                                    {state === "running" && "Purging…"}
-                                    {state === "done" && "Done. DM cleared."}
-                                    {state === "stopped" && "Stopped."}
-                                    {state === "error" && "No DM channel found."}
-                                </span>
-                            </div>
-
-                            <div className={cl("feed")}>
-                                {lines.length === 0 && state === "running" && (
-                                    <Text variant="text-sm/normal" style={{ color: "var(--text-muted)" }}>
-                                        scanning history…
-                                    </Text>
-                                )}
-                                {lines.map(line => (
-                                    <div
-                                        key={line.id}
-                                        className={cl("line") + " " + cl(line.ok ? "line-killed" : "line-failed")}
-                                    >
-                                        <span className={cl("tag")}>{line.ok ? "DEL" : "FAIL"}</span>
-                                        <span className={cl("content")}>{line.content}</span>
-                                    </div>
-                                ))}
-                            </div>
-                        </>
-                    )}
-                </div>
-            </ModalContent>
-
-            <ModalFooter>
+        <Modal title={"Purge DMs — @" + username} {...rootProps} size="md" actionBarInput={
+            <>
                 {!armed ? (
-                    <>
-                        <Button color={Button.Colors.RED} onClick={() => setArmed(true)}>
-                            Purge everything
-                        </Button>
-                        <Button color={Button.Colors.PRIMARY} look={Button.Looks.LINK} onClick={rootProps.onClose}>
-                            Cancel
-                        </Button>
-                    </>
+                    <Button style={{ width: "100%" }} color={Button.Colors.RED} onClick={() => setArmed(true)}>
+                        Purge everything
+                    </Button>
                 ) : state === "running" ? (
                     <Button color={Button.Colors.RED} onClick={stop}>
                         Stop
@@ -237,8 +179,53 @@ function PurgeModal({ rootProps, user }: { rootProps: RenderModalProps; user: Us
                         Close
                     </Button>
                 )}
-            </ModalFooter>
-        </ModalRoot>
+            </>
+        }>
+            <div className={cl("modal")}>
+                {!armed ? (
+                    <Text variant="text-md/normal">
+                        This will permanently delete <b>every message you sent</b> in your DM with{" "}
+                        <b>@{username}</b>. This cannot be undone.
+                    </Text>
+                ) : (
+                    <>
+                        <div className={cl("stats")}>
+                            <div className={cl("stat")}>
+                                <span className={cl("stat-num")}>{deleted}</span>
+                                <span className={cl("stat-label")}>Deleted</span>
+                            </div>
+                            <div className={cl("stat")}>
+                                <span className={cl("stat-num")}>{scanned}</span>
+                                <span className={cl("stat-label")}>Scanned</span>
+                            </div>
+                            <span className={cl("status")} data-state={state}>
+                                {state === "running" && "Purging…"}
+                                {state === "done" && "Done. DM cleared."}
+                                {state === "stopped" && "Stopped."}
+                                {state === "error" && "No DM channel found."}
+                            </span>
+                        </div>
+
+                        <div className={cl("feed")}>
+                            {lines.length === 0 && state === "running" && (
+                                <Text variant="text-sm/normal" style={{ color: "var(--text-muted)" }}>
+                                    scanning history…
+                                </Text>
+                            )}
+                            {lines.map(line => (
+                                <div
+                                    key={line.id}
+                                    className={cl("line") + " " + cl(line.ok ? "line-killed" : "line-failed")}
+                                >
+                                    <span className={cl("tag")}>{line.ok ? "DEL" : "FAIL"}</span>
+                                    <span className={cl("content")}>{line.content}</span>
+                                </div>
+                            ))}
+                        </div>
+                    </>
+                )}
+            </div>
+        </Modal>
     );
 }
 

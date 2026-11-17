@@ -4,13 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { transformSync } from "esbuild";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
+
+import { transformSync } from "esbuild";
 
 import type { UpdateCheckResult, UpdateOutcome } from "../src/main/updater/common.ts";
 import { IpcEvents } from "../src/shared/IpcEvents.ts";
@@ -47,7 +48,7 @@ export function loadModule<T>(file: string, dependencies: Record<string, unknown
 
 type Response<T> = { ok: true; value: T; } | { ok: false; error: { message: string; }; };
 
-export function loadNativeUpdater(file: "git" | "http", directory: string, hash: string, dependencies: Record<string, unknown> = {}) {
+export function loadNativeUpdater(file: "git" | "http", directory: string, hash: string, dependencies: Record<string, unknown> = {}, globals: Record<string, unknown> = {}) {
     const handlers = new Map<string, (event: unknown, branch?: string) => Promise<Response<unknown>>>();
     const common = loadModule("main/updater/common.ts", {});
     loadModule(`main/updater/${file}.ts`, {
@@ -58,7 +59,7 @@ export function loadNativeUpdater(file: "git" | "http", directory: string, hash:
         "@shared/IpcEvents": { IpcEvents },
         electron: { ipcMain: { handle: (name: string, callback: (event: unknown, branch?: string) => Promise<Response<unknown>>) => handlers.set(name, callback) } },
         ...dependencies
-    }, { __dirname: directory });
+    }, { __dirname: directory, ...globals });
 
     function invoke<T>(event: IpcEvents, branch = "main") {
         const handler = handlers.get(event);
@@ -69,6 +70,7 @@ export function loadNativeUpdater(file: "git" | "http", directory: string, hash:
     return {
         check: (branch?: string) => invoke<UpdateCheckResult>(IpcEvents.GET_UPDATES, branch),
         update: (branch?: string) => invoke<UpdateOutcome>(IpcEvents.UPDATE, branch),
+        forceUpdate: (branch?: string) => invoke<UpdateOutcome>(IpcEvents.FORCE_UPDATE, branch),
         rebuild: () => invoke<boolean>(IpcEvents.BUILD)
     };
 }

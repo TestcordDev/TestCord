@@ -1,0 +1,24 @@
+[package]
+name = "testcord-manager"
+version = "2.0.0"
+edition = "2021"
+description = "One-click build and inject for TestCord"
+authors = ["visiuun (github.com/visiuun) <legal@visiuun.com>", "dxrx99"]
+license-file = "LICENSE"
+
+[[bin]]
+name = "TestCordManager"
+path = "src/main.rs"
+
+# Cargo.lock pins parking_lot, parking_lot_core, libloading, arboard and webbrowser to
+# older versions: newer ones need dlltool plus an assembler, which this windows-gnu
+# toolchain lacks. A plain `cargo update` undoes the pins and breaks the build.
+[dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "s"

@@ -24,18 +24,16 @@ let observer: MutationObserver | null;
 
 const logger = new Logger("FixDiscordCss");
 
-/* Unconfined-descendant :has — i.e. :has( NOT starting with a combinator.
-   :has(> x), :has(+ x), :has(~ x) are confined to the element's own
-   children/siblings, so they don't force document-wide recalcs. */
-const UNCONFINED_HAS = /:has\(\s*(?![>+~])/;
+const DESCENDANT_HAS_RE = /:has\(\s*(?![>+~])/;
 
-/* Recursively walk a sheet's rules and delete any whose selector contains :has().
-   stripAll=true (Discord's <link> sheets): remove every :has() rule.
-   stripAll=false (plugin <style> sheets): only remove :has() rules whose :has is
-   unconfined-descendant — a :has([class*="contentColumn"]) on a root container forces
-   a full-tree recalc on every DOM mutation; :has(> child) stays cheap. */
-function stripSheet(sheet: CSSStyleSheet, stripAll: boolean): number {
+/* Recursively walk a sheet's rules and delete expensive :has() rules.
+   For Discord <link> sheets, strip all :has() rules.
+   For <style> sheets (including vencord-css-core), strip unconfined descendant
+   :has(.foo) rules while keeping cheap direct-child/sibling :has(> ...)/:has(+ ...) rules. */
+function stripSheet(sheet: CSSStyleSheet): number {
     let removed = 0;
+    const ownerTag = (sheet.ownerNode as HTMLElement | null)?.tagName;
+    const isStyleTag = ownerTag === "STYLE";
 
     const walk = (owner: CSSStyleSheet | CSSGroupingRule, rules: CSSRuleList) => {
         for (let i = rules.length - 1; i >= 0; i--) {
@@ -49,23 +47,26 @@ function stripSheet(sheet: CSSStyleSheet, stripAll: boolean): number {
             } catch {
                 /* inaccessible rule — skip */
             }
-            if (selector && selector.includes(":has(") && (stripAll || UNCONFINED_HAS.test(selector))) {
-                /* Never strip rules that control window dragging — these are
-                   needed for the titlebar to remain draggable when no overlay
-                   (menu/dialog/popout) is open. Stripping them breaks dragging. */
-                try {
-                    if (rule.cssText && rule.cssText.includes("app-region")) {
+            if (selector && selector.includes(":has(")) {
+                const shouldStrip = !isStyleTag || DESCENDANT_HAS_RE.test(selector);
+                if (shouldStrip) {
+                    /* Never strip rules that control window dragging — these are
+                       needed for the titlebar to remain draggable when no overlay
+                       (menu/dialog/popout) is open. Stripping them breaks dragging. */
+                    try {
+                        if (rule.cssText && rule.cssText.includes("app-region")) {
+                            continue;
+                        }
+                    } catch { /* ignore */ }
+                    try {
+                        const text = rule.cssText;
+                        owner.deleteRule(i);
+                        logger.info("Removed :has() CSS rule", text);
+                        removed++;
                         continue;
+                    } catch {
+                        /* not deletable at this level, leave it */
                     }
-                } catch { /* ignore */ }
-                try {
-                    const text = rule.cssText;
-                    owner.deleteRule(i);
-                    logger.info("Removed Discord :has() CSS rule", text);
-                    removed++;
-                    continue;
-                } catch {
-                    /* not deletable at this level, leave it */
                 }
             }
             let nested: CSSRuleList | null = null;
@@ -86,8 +87,8 @@ function stripSheet(sheet: CSSStyleSheet, stripAll: boolean): number {
     return removed;
 }
 
-function cleanSheet(sheet: CSSStyleSheet, stripAll: boolean) {
-    const removed = stripSheet(sheet, stripAll);
+function cleanSheet(sheet: CSSStyleSheet) {
+    const removed = stripSheet(sheet);
     if (removed > 0) {
         logger.info(`FixDiscordCss: removed ${removed} :has() rule(s) from a stylesheet`);
     }
@@ -101,21 +102,19 @@ function handleNode(node: Node) {
     if (element.matches('link[rel="stylesheet"]')) {
         const link = element as HTMLLinkElement;
         if (link.sheet) {
-            cleanSheet(link.sheet, true);
+            cleanSheet(link.sheet);
         } else {
             link.addEventListener(
                 "load",
                 () => {
-                    if (link.sheet) cleanSheet(link.sheet, true);
+                    if (link.sheet) cleanSheet(link.sheet);
                 },
                 { once: true }
             );
         }
     } else if (element.matches("style")) {
-        /* Plugin-managed <style> sheets: strip only unconfined-descendant :has()
-           (keeps cheap :has(> child) rules intact). */
-        const { sheet } = element;
-        if (sheet) cleanSheet(sheet, false);
+        const style = element as HTMLStyleElement;
+        if (style.sheet) cleanSheet(style.sheet);
     }
 }
 
@@ -129,24 +128,15 @@ export default definePlugin({
     startAt: StartAt.DOMContentLoaded,
 
     start() {
-        /* Rescan every existing stylesheet once at start: Discord's <link> sheets get
-           every :has() rule stripped, plugin <style> sheets get only the unconfined
-           descendant ones. */
-        const sheets = Array.from(document.styleSheets)
-            .map(sheet => {
-                const owner = (sheet as CSSStyleSheet).ownerNode as HTMLElement | null;
-                if (owner?.tagName === "LINK") return { sheet, stripAll: true };
-                if (owner?.tagName === "STYLE") return { sheet, stripAll: false };
-                return null;
-            })
-            .filter((entry): entry is { sheet: CSSStyleSheet; stripAll: boolean; } => entry != null);
+        /* Rescan every existing stylesheet once at start */
+        const sheets = Array.from(document.styleSheets);
         let totalRemoved = 0;
         let next = 0;
         const scanNext = () => {
             while (next < sheets.length) {
-                const { sheet, stripAll } = sheets[next++];
+                const sheet = sheets[next++];
                 try {
-                    totalRemoved += stripSheet(sheet, stripAll);
+                    totalRemoved += stripSheet(sheet);
                 } catch {
                     /* sheet may be inaccessible (cross-origin) — skip */
                 }
@@ -164,10 +154,18 @@ export default definePlugin({
 
         observer = new MutationObserver(mutations => {
             for (const m of mutations) {
-                m.addedNodes.forEach(handleNode);
+                if (m.type === "childList") {
+                    if (m.target instanceof HTMLStyleElement && m.target.sheet) {
+                        cleanSheet(m.target.sheet);
+                    } else {
+                        m.addedNodes.forEach(handleNode);
+                    }
+                }
             }
         });
-        observer.observe(document.head, { childList: true });
+        observer.observe(document.head, { childList: true, subtree: true });
+        const vcRoot = document.querySelector("vencord-root");
+        if (vcRoot) observer.observe(vcRoot, { childList: true, subtree: true });
     },
     stop() {
         observer?.disconnect();

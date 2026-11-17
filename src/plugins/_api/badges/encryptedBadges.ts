@@ -1,0 +1,438 @@
+﻿/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import { gitHashShort } from "@shared/vencordUserAgent";
+import { Logger } from "@utils/Logger";
+
+import {
+    BadgeQueryResponse,
+    base64UrlToBytes,
+    computeClientAttestation,
+    computeClientBlindToken,
+    decryptUserBadgeBlob,
+    EncryptedBadgeRecord,
+    HandshakeChallengeResponse,
+    HandshakeSessionResponse,
+    isValidSnowflake,
+    MAX_BATCH_HASHES,
+    randomNonceHex,
+    sealClientEnvelope,
+    solvePowChallenge,
+    toBufferSource
+} from "./badgeCrypto";
+
+const logger = new Logger("BadgeAPI#ZeroSnitch");
+
+export const TESTCORD_BADGE_API_BASE = "https://api.testcord.dev";
+
+// Pinned X25519 Server Public Key & Build Attestation Key (synced via `npm run keys:generate -- --sync-client`)
+export const TESTCORD_BADGE_SERVER_PUB_KEY = "1blDvJtHjHg-C05br5Akhvf_XLOEUauRJV-xPePkV0w";
+export const TESTCORD_BADGE_ATTESTATION_KEY = "AYBBN1Ce-2RLhpPqY5VHhndcZ5EUT6U7mITfnXyZHN8";
+
+const CACHE_TTL_MS = 60 * 1000;
+const MAX_CACHE_ENTRIES = 2000;
+const BATCH_DEBOUNCE_MS = 80;
+const CLIENT_RATE_BUDGET_PER_MIN = 24;
+const SESSION_RENEW_MARGIN_MS = 120 * 1000;
+
+interface ActiveBadgeSession {
+    sessionToken: string;
+    expiresAt: number;
+    clientBlindSalt: Uint8Array;
+    badgeClientKey: Uint8Array;
+}
+
+interface CacheEntry {
+    badges: EncryptedBadgeRecord[];
+    expiresAt: number;
+}
+
+let activeSession: ActiveBadgeSession | null = null;
+let sessionPromise: Promise<ActiveBadgeSession | null> | null = null;
+
+let circuitBackoffUntil = 0;
+let consecutiveFailures = 0;
+
+const decryptedCache = new Map<string, CacheEntry>();
+const pendingQueue = new Set<string>();
+const inFlightIds = new Set<string>();
+const recentLookupTimestamps: number[] = [];
+
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let flushInProgress = false;
+let badgesMirrorTarget: Record<string, Array<Record<"tooltip" | "badge", string>>> = {};
+let updateListener: (() => void) | null = null;
+
+function isConfigured(): boolean {
+    return TESTCORD_BADGE_SERVER_PUB_KEY.length >= 42 && TESTCORD_BADGE_ATTESTATION_KEY.length >= 42;
+}
+
+function getServerPublicKeyBytes(): Uint8Array {
+    return base64UrlToBytes(TESTCORD_BADGE_SERVER_PUB_KEY);
+}
+
+function getAttestationKeyBytes(): Uint8Array {
+    return base64UrlToBytes(TESTCORD_BADGE_ATTESTATION_KEY);
+}
+
+function recordFailure(): void {
+    consecutiveFailures++;
+    const delayMs = Math.min(5 * 60 * 1000, 15_000 * (2 ** Math.min(consecutiveFailures - 1, 5)));
+    circuitBackoffUntil = Date.now() + delayMs;
+}
+
+function recordSuccess(): void {
+    consecutiveFailures = 0;
+    circuitBackoffUntil = 0;
+}
+
+function setCachedUserBadges(userId: string, badges: EncryptedBadgeRecord[]): void {
+    if (decryptedCache.size >= MAX_CACHE_ENTRIES && !decryptedCache.has(userId)) {
+        const oldestKey = decryptedCache.keys().next().value;
+        if (oldestKey !== undefined) {
+            decryptedCache.delete(oldestKey);
+            delete badgesMirrorTarget[oldestKey];
+        }
+    }
+    decryptedCache.set(userId, {
+        badges,
+        expiresAt: Date.now() + CACHE_TTL_MS
+    });
+    if (badges.length > 0) {
+        badgesMirrorTarget[userId] = badges.map(b => ({
+            tooltip: b.tooltip,
+            badge: b.badge
+        }));
+    } else {
+        delete badgesMirrorTarget[userId];
+    }
+}
+
+async function performHandshake(): Promise<ActiveBadgeSession | null> {
+    if (!isConfigured()) return null;
+    if (Date.now() < circuitBackoffUntil) return null;
+
+    const serverPubKey = getServerPublicKeyBytes();
+    const attestationKey = getAttestationKeyBytes();
+    const clientVersion = typeof VERSION === "string" ? VERSION : "2.3.6";
+    const buildHash = gitHashShort || "unknown";
+    const platform = IS_WEB ? "web" : "desktop";
+
+    try {
+        // Phase 1: Request signed PoW challenge inside X25519 envelope
+        const initEnv = await sealClientEnvelope(serverPubKey, "/v1/badges/handshake", {
+            type: "init",
+            ts: Date.now(),
+            nonce: randomNonceHex(16),
+            clientVersion,
+            buildHash,
+            platform
+        });
+
+        const initRes = await fetch(`${TESTCORD_BADGE_API_BASE}/v1/badges/handshake`, {
+            method: "POST",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: toBufferSource(initEnv.wireBytes),
+            cache: "no-store"
+        });
+
+        if (!initRes.ok) {
+            recordFailure();
+            return null;
+        }
+
+        const challengeMsg = await initEnv.openResponse<HandshakeChallengeResponse>(
+            new Uint8Array(await initRes.arrayBuffer())
+        );
+        if (challengeMsg.type !== "challenge") {
+            recordFailure();
+            return null;
+        }
+
+        // Phase 2: Solve PoW & compute client build attestation
+        const solution = await solvePowChallenge(challengeMsg.powPrefix, challengeMsg.difficulty);
+        const attestation = await computeClientAttestation(
+            attestationKey,
+            challengeMsg.powPrefix,
+            solution,
+            clientVersion,
+            buildHash
+        );
+
+        const verifyEnv = await sealClientEnvelope(serverPubKey, "/v1/badges/handshake", {
+            type: "verify",
+            ts: Date.now(),
+            nonce: randomNonceHex(16),
+            challenge: challengeMsg.challenge,
+            solution,
+            clientVersion,
+            buildHash,
+            attestation
+        });
+
+        const verifyRes = await fetch(`${TESTCORD_BADGE_API_BASE}/v1/badges/handshake`, {
+            method: "POST",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: toBufferSource(verifyEnv.wireBytes),
+            cache: "no-store"
+        });
+
+        if (!verifyRes.ok) {
+            recordFailure();
+            return null;
+        }
+
+        const sessionMsg = await verifyEnv.openResponse<HandshakeSessionResponse>(
+            new Uint8Array(await verifyRes.arrayBuffer())
+        );
+        if (sessionMsg.type !== "session") {
+            recordFailure();
+            return null;
+        }
+
+        recordSuccess();
+        const established: ActiveBadgeSession = {
+            sessionToken: sessionMsg.sessionToken,
+            expiresAt: sessionMsg.expiresAt,
+            clientBlindSalt: base64UrlToBytes(sessionMsg.clientBlindSalt),
+            badgeClientKey: base64UrlToBytes(sessionMsg.badgeClientKey)
+        };
+        activeSession = established;
+        return established;
+    } catch (err) {
+        recordFailure();
+        logger.debug("Encrypted badge handshake failed:", err);
+        return null;
+    }
+}
+
+async function ensureBadgeSession(forceRefresh = false): Promise<ActiveBadgeSession | null> {
+    if (!forceRefresh && activeSession && Date.now() + SESSION_RENEW_MARGIN_MS < activeSession.expiresAt) {
+        return activeSession;
+    }
+    if (forceRefresh) {
+        activeSession = null;
+    }
+    if (sessionPromise) {
+        return sessionPromise;
+    }
+    sessionPromise = performHandshake().finally(() => {
+        sessionPromise = null;
+    });
+    return sessionPromise;
+}
+
+function availableRateBudget(): number {
+    const cutoff = Date.now() - 60_000;
+    while (recentLookupTimestamps.length > 0 && recentLookupTimestamps[0] <= cutoff) {
+        recentLookupTimestamps.shift();
+    }
+    return Math.max(0, CLIENT_RATE_BUDGET_PER_MIN - recentLookupTimestamps.length);
+}
+
+function scheduleFlush(delayMs = BATCH_DEBOUNCE_MS): void {
+    if (flushTimer !== null || pendingQueue.size === 0) return;
+    flushTimer = setTimeout(() => {
+        flushTimer = null;
+        void flushBadgeQueue();
+    }, delayMs);
+}
+
+async function executeQueryBatch(
+    batchUserIds: string[],
+    session: ActiveBadgeSession,
+    allowRetryOn403: boolean
+): Promise<boolean> {
+    const serverPubKey = getServerPublicKeyBytes();
+    const tokenToUserId = new Map<string, string>();
+    const hashes: string[] = [];
+
+    for (const userId of batchUserIds) {
+        const blindToken = await computeClientBlindToken(userId, session.clientBlindSalt);
+        tokenToUserId.set(blindToken, userId);
+        hashes.push(blindToken);
+    }
+
+    const queryEnv = await sealClientEnvelope(serverPubKey, "/v1/badges/query", {
+        ts: Date.now(),
+        nonce: randomNonceHex(16),
+        hashes
+    });
+
+    const queryRes = await fetch(`${TESTCORD_BADGE_API_BASE}/v1/badges/query`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/octet-stream",
+            "X-Session-Token": session.sessionToken
+        },
+        body: toBufferSource(queryEnv.wireBytes),
+        cache: "no-store"
+    });
+
+    // Session expired or user toggled VPN / switched network IP -> re-handshake once
+    if (queryRes.status === 403 && allowRetryOn403) {
+        const refreshed = await ensureBadgeSession(true);
+        if (!refreshed) return false;
+        return executeQueryBatch(batchUserIds, refreshed, false);
+    }
+
+    if (!queryRes.ok) {
+        recordFailure();
+        return false;
+    }
+
+    const decoded = await queryEnv.openResponse<BadgeQueryResponse>(
+        new Uint8Array(await queryRes.arrayBuffer())
+    );
+    recordSuccess();
+
+    const returnedMap = decoded?.badges ?? {};
+
+    for (const [blindToken, userId] of tokenToUserId.entries()) {
+        const encryptedBlobsB64 = returnedMap[blindToken];
+        if (!Array.isArray(encryptedBlobsB64) || encryptedBlobsB64.length === 0) {
+            setCachedUserBadges(userId, []);
+            continue;
+        }
+
+        const decryptedList: EncryptedBadgeRecord[] = [];
+        for (const blobB64 of encryptedBlobsB64) {
+            try {
+                const record = await decryptUserBadgeBlob(
+                    userId,
+                    base64UrlToBytes(blobB64),
+                    session.badgeClientKey
+                );
+                if (record && typeof record.badge === "string") {
+                    decryptedList.push(record);
+                }
+            } catch (err) {
+                logger.debug("Failed to decrypt badge blob for viewed user:", err);
+            }
+        }
+
+        setCachedUserBadges(userId, decryptedList);
+    }
+
+    if (updateListener) {
+        updateListener();
+    }
+    return true;
+}
+
+async function flushBadgeQueue(): Promise<void> {
+    if (flushInProgress || pendingQueue.size === 0 || !isConfigured()) return;
+    if (Date.now() < circuitBackoffUntil) {
+        scheduleFlush(Math.max(1000, circuitBackoffUntil - Date.now()));
+        return;
+    }
+
+    const budget = availableRateBudget();
+    if (budget <= 0) {
+        scheduleFlush(2500);
+        return;
+    }
+
+    flushInProgress = true;
+    const batchSize = Math.min(MAX_BATCH_HASHES, budget, pendingQueue.size);
+    const batch: string[] = [];
+
+    for (const id of pendingQueue) {
+        if (batch.length >= batchSize) break;
+        pendingQueue.delete(id);
+        inFlightIds.add(id);
+        batch.push(id);
+    }
+
+    try {
+        const session = await ensureBadgeSession();
+        if (!session) {
+            for (const id of batch) pendingQueue.add(id);
+            return;
+        }
+
+        const now = Date.now();
+        for (let i = 0; i < batch.length; i++) {
+            recentLookupTimestamps.push(now);
+        }
+
+        await executeQueryBatch(batch, session, true);
+    } catch (err) {
+        recordFailure();
+        logger.debug("Encrypted badge batch query failed:", err);
+    } finally {
+        for (const id of batch) {
+            inFlightIds.delete(id);
+        }
+        flushInProgress = false;
+        if (pendingQueue.size > 0) {
+            scheduleFlush(BATCH_DEBOUNCE_MS);
+        }
+    }
+}
+
+export function bindEncryptedBadgesState(
+    mirrorObj: Record<string, Array<Record<"tooltip" | "badge", string>>>,
+    onBadgesDiscovered: () => void
+): void {
+    badgesMirrorTarget = mirrorObj;
+    updateListener = onBadgesDiscovered;
+}
+
+export function enqueueEncryptedBadgeLookup(userId: string, force = false): void {
+    if (!isConfigured() || !isValidSnowflake(userId)) return;
+    const cleanId = userId.trim();
+    if (!force) {
+        const cached = decryptedCache.get(cleanId);
+        if (cached && Date.now() < cached.expiresAt) return;
+    }
+    if (pendingQueue.has(cleanId) || inFlightIds.has(cleanId)) return;
+
+    pendingQueue.add(cleanId);
+    scheduleFlush();
+}
+
+export function getEncryptedCustomBadgesSync(userId: string): EncryptedBadgeRecord[] {
+    if (!isValidSnowflake(userId)) return [];
+    const cleanId = userId.trim();
+    const cached = decryptedCache.get(cleanId);
+    if (cached && Date.now() < cached.expiresAt) {
+        return cached.badges;
+    }
+    enqueueEncryptedBadgeLookup(cleanId);
+    return cached?.badges ?? [];
+}
+
+export async function warmUpEncryptedBadges(initialUserId?: string): Promise<void> {
+    if (!isConfigured()) return;
+    await ensureBadgeSession();
+    if (initialUserId && isValidSnowflake(initialUserId)) {
+        enqueueEncryptedBadgeLookup(initialUserId);
+    }
+}
+
+export async function refetchEncryptedBadges(currentUserId?: string): Promise<void> {
+    decryptedCache.clear();
+    for (const key of Object.keys(badgesMirrorTarget)) {
+        delete badgesMirrorTarget[key];
+    }
+    consecutiveFailures = 0;
+    circuitBackoffUntil = 0;
+    await ensureBadgeSession(true);
+    if (currentUserId && isValidSnowflake(currentUserId)) {
+        enqueueEncryptedBadgeLookup(currentUserId);
+    }
+}
+
+export function stopEncryptedBadges(): void {
+    if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+    }
+    pendingQueue.clear();
+    inFlightIds.clear();
+    updateListener = null;
+}

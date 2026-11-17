@@ -7,6 +7,8 @@
 import { definePluginSettings } from "@api/Settings";
 import { OptionType } from "@utils/types";
 
+import { DEFAULT_BADGE_FPS, DEFAULT_BADGE_HEIGHT } from "./badge";
+import { FakeBadgeSettings } from "./FakeBadgeSettings";
 import { SettingsPresetList } from "./SettingsPresetList";
 
 // 0 FPS freezes (obviously) and anything less than 2p doesn't work
@@ -43,6 +45,27 @@ export const settings = definePluginSettings({
         description: "Round resolution to the nearest 10p",
         default: false,
         type: OptionType.BOOLEAN
+    },
+    fakeBadgeEnabled: {
+        description: "Fake badge: show a custom resolution and FPS on your stream badge (for you and viewers)",
+        default: false,
+        type: OptionType.BOOLEAN
+    },
+    fakeBadgeComponent: {
+        type: OptionType.COMPONENT,
+        component: () => <FakeBadgeSettings />
+    },
+    fakeBadgeHeight: {
+        type: OptionType.CUSTOM,
+        description: "",
+        hidden: true,
+        default: DEFAULT_BADGE_HEIGHT,
+    },
+    fakeBadgeFps: {
+        type: OptionType.CUSTOM,
+        description: "",
+        hidden: true,
+        default: DEFAULT_BADGE_FPS,
     },
     resolutions: {
         type: OptionType.CUSTOM,

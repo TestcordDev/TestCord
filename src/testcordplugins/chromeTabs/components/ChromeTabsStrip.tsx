@@ -209,6 +209,18 @@ export function ChromeTabsStrip({
 
     const isTitle = position === "titlebar" || titleBar;
 
+    useLayoutEffect(() => {
+        if (!isTitle) return;
+        const leading = containerRef.current?.parentElement;
+        const bar = leading?.parentElement;
+        leading?.classList.add("tc-chrometabs-leading-host");
+        bar?.classList.add("tc-chrometabs-bar-host");
+        return () => {
+            leading?.classList.remove("tc-chrometabs-leading-host");
+            bar?.classList.remove("tc-chrometabs-bar-host");
+        };
+    }, [isTitle]);
+
     const recalculateTabWidth = useCallback(() => {
         const strip = stripRef.current;
         if (!strip || tabCount === 0 || isVertical) return;

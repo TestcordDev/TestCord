@@ -21,8 +21,7 @@ export const ASAR_FILE = IS_VESKTOP ? "vesktop.asar" : IS_EQUIBOP ? "equibop.asa
 /**
  * outcome of an update attempt.
  *
- * - `updated`: working tree now matches the remote, and the client must be
- *   rebuilt before the new code takes effect.
+ * - `updated`: the update has been built and installed, ready for a restart.
  * - `upToDate`: already on the remote commit, nothing to pull.
  * - `diverged`: the local copy has commits the remote doesn't (or the working
  *   tree is dirty in a way that blocks switching branches). updating would
@@ -50,6 +49,16 @@ export interface UpdateCheckResult {
 
 let updateQueue: Promise<unknown> = Promise.resolve();
 
+/**
+ * serialise every git/build operation.
+ *
+ * these all mutate the same working tree and the same `dist/` output, and they
+ * are triggered from five independent places (startup check, a 30 minute
+ * interval, the updater tab, the tray menu, and the crash handler). running
+ * them concurrently produces `index.lock` contention, and worse, a `git reset`
+ * landing in the middle of an esbuild run so the client compiles a
+ * half-updated tree straight into the asar it is running from.
+ */
 export function withUpdateLock<T>(action: () => Promise<T>): Promise<T> {
     const result = updateQueue.then(action);
     updateQueue = result.catch(() => undefined);

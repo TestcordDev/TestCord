@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * ServerToolkit — styles for X-Ray inspector and Duplicate modal
+ * ServerToolkit: styles for X-Ray inspector and Duplicate modal
  */
 
 /* ============================================================
@@ -115,7 +115,7 @@
 }
 
 /* ============================================================
-   Overview tab — key/value rows + feature pills
+   Overview tab: key/value rows + feature pills
    ============================================================ */
 .gt-overview {
     display: flex;
@@ -635,7 +635,7 @@
 }
 
 /* ============================================================
-   Copy modal — target toggles & log
+   Copy modal: target toggles & log
    ============================================================ */
 .gt-target-toggle {
     display: flex;
@@ -981,3 +981,173 @@ button[class*="closeButton"]:active {
     background-color: var(--background-modifier-active);
 }
 
+
+/* ===================================================================
+ * Message cloning / import / live clone
+ * =================================================================== */
+
+.mc-modal {
+    --mc-radius: 8px;
+    --mc-border: var(--background-modifier-accent, rgba(255, 255, 255, 0.08));
+    --mc-muted: var(--text-muted, #949ba4);
+    --mc-text: var(--text-default, var(--text-normal, #dbdee1));
+    --mc-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.mc-content {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding-bottom: 16px;
+}
+
+.mc-hint {
+    color: var(--mc-muted);
+    margin: 8px 0;
+}
+
+.mc-mode {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+
+.mc-input {
+    width: 100%;
+}
+
+.mc-toolbar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.mc-filter {
+    flex: 1;
+}
+
+.mc-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 320px;
+    overflow-y: auto;
+    border: 1px solid var(--mc-border);
+    border-radius: var(--mc-radius);
+    padding: 4px;
+    background: var(--background-secondary, transparent);
+}
+
+.mc-row {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1.2fr) minmax(0, 1fr) 90px;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border-radius: 6px;
+}
+
+.mc-row:hover {
+    background: var(--background-modifier-hover);
+}
+
+.mc-row-main {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.mc-name {
+    color: var(--mc-text);
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mc-cat {
+    color: var(--mc-muted);
+    font-size: 11px;
+}
+
+.mc-badge {
+    font-size: 10px;
+    text-transform: uppercase;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--background-modifier-accent);
+    color: var(--mc-muted);
+}
+
+.mc-bad {
+    background: rgba(242, 63, 67, 0.18);
+    color: var(--status-danger, #f23f43);
+}
+
+.mc-select {
+    width: 100%;
+    min-width: 0;
+    background: var(--input-background, var(--background-tertiary));
+    color: var(--mc-text);
+    border: 1px solid var(--mc-border);
+    border-radius: 4px;
+    padding: 4px 6px;
+    font-size: 12px;
+}
+
+.mc-status {
+    font-size: 11px;
+    color: var(--mc-muted);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.mc-log {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 260px;
+    overflow-y: auto;
+    padding: 10px 12px;
+    background: var(--background-tertiary);
+    border: 1px solid var(--mc-border);
+    border-radius: var(--mc-radius);
+    font-family: var(--mc-mono);
+    font-size: 12px;
+    line-height: 1.5;
+    user-select: text;
+}
+
+.mc-log-line {
+    color: var(--mc-text);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.mc-footer {
+    display: flex;
+    gap: 12px;
+    margin-left: auto;
+    align-items: center;
+}
+
+.mc-wide {
+    width: 100%;
+    margin-top: 6px;
+}
+
+.mc-startup-line {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
+    border-radius: 6px;
+}
+
+.mc-startup-line + .mc-startup-line {
+    border-top: 1px solid var(--mc-border, rgba(255, 255, 255, 0.08));
+}

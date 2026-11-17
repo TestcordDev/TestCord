@@ -8,6 +8,7 @@ export type ForgeId = "codeberg" | "github";
 
 export const TESTCORD_REPO_URL = "https://git.testcord.dev/testcord-devs/testcord";
 export const TESTCORD_API_BASE = "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftestcord";
+export const TESTCORD_OG_BADGE_URL = "https://git.testcord.dev/testcord-devs/tbadges/-/raw/main/ogbadge.png";
 
 export interface ForgeConfig {
     id: ForgeId;
@@ -175,6 +176,7 @@ export function getRawAssetUrls(relativePath: string): string[] {
 
 export function getTbadgesRawUrls(relativePath: string, preferredRawBase?: string): string[] {
     const cleanPath = relativePath.replace(/^\/+/, "");
+    if (cleanPath === "ogbadge.png") return [TESTCORD_OG_BADGE_URL];
     const bases = [
         ...(preferredRawBase ? [preferredRawBase] : []),
         ...ORDERED_FORGES.map(f => f.tbadgesRawBase),

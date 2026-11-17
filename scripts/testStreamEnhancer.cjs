@@ -147,7 +147,7 @@ const indexSource = fs.readFileSync(path.join(root, "index.tsx"), "utf8");
 const buttonSource = indexSource.slice(indexSource.indexOf("export function StreamEnhancerButton"), indexSource.indexOf("const streamEnhancer ="));
 let visible = true, opened = null;
 const plugin = {};
-const buttonSandbox = { module: { exports: {} }, streamEnhancerSettings: { use: () => ({ showPanelButton: visible }) }, UserAreaButton: {}, ScreenshareIcon: {}, plugins: { StreamEnhancer: plugin }, openPluginModal: p => { opened = p; }, React: { createElement: (type, props) => ({ type, props }) } };
+const buttonSandbox = { module: { exports: {} }, streamEnhancerSettings: { use: () => ({ showPanelButton: visible }) }, UserAreaButton: {}, ScreenshareIcon: {}, plugins: { StreamEnhancer: plugin }, openPluginModal: p => { opened = p; }, openStreamSettings: () => { opened = plugin; }, React: { createElement: (type, props) => ({ type, props }) } };
 vm.runInNewContext(esbuild.transformSync(buttonSource, {loader:"tsx",format:"cjs",jsxFactory:"React.createElement"}).code, buttonSandbox);
 const renderButton = buttonSandbox.module.exports.StreamEnhancerButton;
 const button = renderButton({iconForeground:"native-icon",hideTooltips:false,nameplate:{}});

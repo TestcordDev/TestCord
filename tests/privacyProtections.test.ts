@@ -24,13 +24,21 @@ function evaluateTelemetryRules(urlStr: string, shields: {
     experimentalTracing: boolean;
     experimentalRtcDiagnostics: boolean;
     experimentalRemoteLogging: boolean;
-}) {
+}, uploadDataStr?: string) {
     const url = new URL(urlStr);
     const host = url.hostname;
     const path = url.pathname.toLowerCase();
 
     const isDiscordApi = isFirstParty(host) && path.includes("/api/");
-    const isBadgeSpoofer = isDiscordApi && (urlStr.includes("source=badge_spoofer") || urlStr.includes("badge_spoofer=true") || urlStr.includes("badge_spoofer=1"));
+    const isGameBadgePayload = path.includes("/science") && (
+        uploadDataStr ? (uploadDataStr.includes("running_game_heartbeat") || uploadDataStr.includes("launch_game")) : false
+    );
+    const isBadgeSpoofer = isDiscordApi && (
+        urlStr.includes("source=badge_spoofer") ||
+        urlStr.includes("badge_spoofer=true") ||
+        urlStr.includes("badge_spoofer=1") ||
+        isGameBadgePayload
+    );
 
     if (isBadgeSpoofer) {
         return { blocked: false, category: "badge_spoofer_allowed" };
@@ -161,6 +169,19 @@ test("badge spoofer requests bypass telemetry shields", () => {
         experimentalRtcDiagnostics: true,
         experimentalRemoteLogging: true
     }), { blocked: false, category: "badge_spoofer_allowed" });
+
+    // Console / external GitHub scripts posting to /api/v9/science without query param
+    const scienceUrl = "https://discord.com/api/v9/science";
+    const samplePayload = JSON.stringify({
+        token: "sample",
+        events: [{ type: "running_game_heartbeat" }, { type: "launch_game" }]
+    });
+
+    assert.deepEqual(evaluateTelemetryRules(scienceUrl, {
+        experimentalTracing: true,
+        experimentalRtcDiagnostics: true,
+        experimentalRemoteLogging: true
+    }, samplePayload), { blocked: false, category: "badge_spoofer_allowed" });
 });
 
 test("renderer-patch events are classified as first-party internal Discord telemetry", () => {

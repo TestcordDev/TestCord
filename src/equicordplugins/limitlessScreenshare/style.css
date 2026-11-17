@@ -12,3 +12,29 @@
 
     width: 5em;
 }
+
+.vc-limitlessScreenshare-badge-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5em;
+}
+
+.vc-limitlessScreenshare-badge-control {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+}
+
+.vc-limitlessScreenshare-badge-label {
+    font-variant-numeric: tabular-nums;
+}
+
+.vc-limitlessScreenshare-badge-note {
+    color: var(--text-muted);
+}
+
+.vc-limitlessScreenshare-badge-slider-marker {
+    white-space: nowrap;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}

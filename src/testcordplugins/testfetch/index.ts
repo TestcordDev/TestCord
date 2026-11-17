@@ -15,7 +15,7 @@ import definePlugin, { PluginNative } from "@utils/types";
 import { GuildMemberStore, LocaleStore, ThemeStore, UserStore } from "@webpack/common";
 
 import gitBranch from "~git-branch";
-import { PluginMeta } from "~plugins";
+import Plugins, { PluginMeta } from "~plugins";
 
 import { getUserSettingLazy } from "../../api/UserSettings";
 
@@ -125,11 +125,11 @@ function guildRoles() {
 function pluginCounts() {
     const counts = { official: [0, 0], user: [0, 0] } satisfies Record<string, number[]>;
 
-    for (const plugin of Object.values(Vencord.Plugins.plugins)) {
-        if (plugin.name?.endsWith("API") || plugin.required) continue;
+    for (const plugin of Object.values(Plugins)) {
+        if (!plugin?.name || plugin.name.endsWith("API") || plugin.required || plugin.hidden) continue;
         const bucket = PluginMeta[plugin.name]?.userPlugin ? counts.user : counts.official;
         bucket[1]++;
-        if (plugin.started) bucket[0]++;
+        if (isPluginEnabled(plugin.name)) bucket[0]++;
     }
 
     const official = `${counts.official[0]} / ${counts.official[1]}`;

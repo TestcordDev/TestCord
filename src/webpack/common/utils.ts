@@ -226,8 +226,8 @@ function resolveToasts(): ToastsExports | undefined {
     lastToastLookup = now;
 
     try {
-        const mod = mapMangledModule(".currentToastMap.has(", {
-            showToast: filters.byCode(".currentToastMap.has("),
+        const mod = mapMangledModule("queuedToastsMap:new Map", {
+            showToast: filters.byCode(".currentToastMap.get(", ".toastKey"),
             popToast: filters.byCode(".delete(")
         }) as Partial<ToastsExports>;
         if (isToastsModule(mod)) return (cachedToasts = mod);

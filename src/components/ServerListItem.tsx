@@ -7,13 +7,13 @@
 import "./ServerListItem.css";
 
 import { classes } from "@utils/misc";
-import { findByCodeLazy, findComponentByCodeLazy } from "@webpack";
+import { findByCodeLazy, findComponentByCodeLazy, findExportedComponentLazy } from "@webpack";
 import { useMemo, useState } from "@webpack/common";
 import type { ComponentType, CSSProperties, MouseEventHandler, ReactNode } from "react";
 
 import ErrorBoundary from "./ErrorBoundary";
 
-const GuildlessServerListItem = findComponentByCodeLazy("tooltip:", "lowerBadgeSize:");
+const GuildlessServerListItem = findExportedComponentLazy("GuildlessServerListItemComponent");
 const ServerListItemPill = findComponentByCodeLazy("=!1,hovered:", "=!1,unread:", "=!1,disabled:");
 const NumberBadge = findComponentByCodeLazy("BADGE_NOTIFICATION_BACKGROUND", "let{count:");
 const getBadgeWidth = findByCodeLazy("?16:", "?22:30") as (count: number) => number;
