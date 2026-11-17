@@ -29,7 +29,7 @@ export default definePlugin({
     patches: [
         {
             // Exports Discord's guildless item for the shared server-list component.
-            find: "app-download-button",
+            find: '="DOWNLOAD_APPS"',
             group: true,
             replacement: [
                 {
