@@ -25,11 +25,13 @@ function patch(path: string, marker: string, last = false) {
 
 test("ServerListAPI captures the real guildless item export", () => {
     const api = source("src/plugins/_api/serverList.ts");
-    assert.ok(api.includes('find: \'"DOWNLOAD_APPS"\''));
-    const { pattern, replace } = patch("src/plugins/_api/serverList.ts", "DOWNLOAD_APPS");
+    assert.ok(api.includes('find: \'="DOWNLOAD_APPS"\''));
+    const exportPatch = patch("src/plugins/_api/serverList.ts", "DOWNLOAD_APPS");
+    const bindingPatch = patch("src/plugins/_api/serverList.ts", "match: /(?<=let )");
     const fixture = '656232(e,t,n){n.d(t,{A:()=>i4});var x=1;let tY=function(e){let{ref:t,...n}=e,{id:a,tooltip:_,lowerBadgeSize:f};return n},tK="DOWNLOAD_APPS",';
-    const patched = fixture.replace(pattern, replace);
-    assert.ok(patched.includes("GuildlessServerListItemComponent:()=>tY"));
+    const patched = fixture.replace(exportPatch.pattern, exportPatch.replace).replace(bindingPatch.pattern, bindingPatch.replace);
+    assert.ok(patched.includes("GuildlessServerListItemComponent:()=>vcGuildlessServerListItem"));
+    assert.ok(patched.includes("let vcGuildlessServerListItem,tY=vcGuildlessServerListItem=function"));
 });
 
 test("Questify subscribes to the current nested article renderer", () => {
