@@ -4,13 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { execFile } from "child_process";
-import { createHash, timingSafeEqual } from "crypto";
+import { ChildProcess, execFile, spawn } from "child_process";
+import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { IpcMainInvokeEvent } from "electron";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "fs";
 import { createServer, Server } from "http";
-import { Socket } from "net";
-import { homedir } from "os";
+import { get as httpsGet, request as httpsRequest } from "https";
+import { AddressInfo, Socket } from "net";
+import { arch, homedir } from "os";
 import { join } from "path";
 import { promisify } from "util";
 
@@ -21,13 +22,25 @@ const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME = 65536;
 const MAX_CLIENTS = 4;
 const MAX_INBOX = 200;
+const MAX_GUESTS = 10;
+const MAX_DOWNLOAD = 150 * 1024 * 1024;
+const GITHUB_HOST = /(^|\.)(github\.com|githubusercontent\.com)$/;
+const CLOUDFLARED_DIR = join(homedir(), ".vencord-spicetify-jam");
+const OWN_CLOUDFLARED = join(CLOUDFLARED_DIR, process.platform === "win32" ? "cloudflared.exe" : "cloudflared");
 
 interface Client { buffer: Buffer; authed: boolean; timer: ReturnType<typeof setTimeout>; }
 
+interface Guest { buffer: Buffer; id: string; name: string | null; timer: ReturnType<typeof setTimeout>; }
+
 const clients = new Map<Socket, Client>();
+const guests = new Map<Socket, Guest>();
 let server: Server | null = null;
+let jamServer: Server | null = null;
+let tunnel: ChildProcess | null = null;
+let upstream: Socket | null = null;
 let tokenDigest: Buffer | null = null;
 let inbox: string[] = [];
+let jamInbox: string[] = [];
 
 const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord SpicetifyJam plugin. Remove it with the plugin's Uninstall button.
 (async function SpicetifyJam() {
@@ -65,7 +78,7 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
     var expected = "";
     var until = 0;
     var dragging = false;
-    var info = { role: "idle", host: "", groups: [], members: [], play: false, add: false, all: { play: false, add: false } };
+    var info = { role: "idle", host: "", members: [], play: false, add: false, all: { play: false, add: false } };
 
     function idOf(uri) {
         return typeof uri === "string" && uri.indexOf("spotify:track:") === 0 && ID.test(uri.slice(14)) ? uri.slice(14) : null;
@@ -211,16 +224,46 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         return node;
     }
 
-    function heading(text) {
-        return el("div", MUTED + ";font-weight:700;text-transform:uppercase;letter-spacing:.08em", text);
+    function heading(text, css) {
+        return el("div", MUTED + ";font-weight:700;text-transform:uppercase;letter-spacing:.08em;" + (css || ""), text);
     }
 
-    function toggle(label, onChange) {
-        var node = el("label", "display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px");
-        node.box = el("input");
-        node.box.type = "checkbox";
-        node.box.onchange = function () { onChange(node.box.checked); };
-        node.append(node.box, label);
+    function sw(onChange) {
+        var on = false;
+        var track = el("div", "position:relative;flex:none;width:36px;height:20px;border-radius:10px;transition:background .15s");
+        var knob = el("div", "position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s");
+        var box = {};
+        function paint() {
+            track.style.background = on ? "#1ed760" : "#535353";
+            knob.style.transform = on ? "translateX(16px)" : "";
+        }
+        Object.defineProperty(box, "checked", { get: function () { return on; }, set: function (v) { on = !!v; paint(); } });
+        track.setAttribute("role", "switch");
+        track.append(knob);
+        track.box = box;
+        track.flip = function () { on = !on; paint(); onChange(on); };
+        paint();
+        return track;
+    }
+
+    function toggle(label, onChange, hint) {
+        var node = el("div", "display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;user-select:none");
+        var text = el("div", "min-width:0");
+        var s = sw(onChange);
+        text.append(el("div", "font-weight:600", label));
+        if (hint) text.append(el("div", MUTED, hint));
+        node.append(text, s);
+        node.box = s.box;
+        node.onclick = s.flip;
+        return node;
+    }
+
+    function chip(label, onChange) {
+        var node = el("div", "display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;user-select:none");
+        var s = sw(onChange);
+        node.append(s, el("span", "", label));
+        node.box = s.box;
+        node.onclick = s.flip;
         return node;
     }
 
@@ -293,9 +336,43 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         pushState();
     }
 
+    async function remove(index) {
+        var list = currentQueue().slice();
+        var item = list[index];
+        if (!item) return;
+        list.splice(index, 1);
+        view = list;
+        expected = list.map(uriOf).join(",");
+        until = Date.now() + 6000;
+        shown = null;
+        refresh();
+        if (info.role === "guest") return send({ type: "action", action: "remove", v: index });
+        applying = true;
+        try {
+            if (Spicetify.removeFromQueue) await Spicetify.removeFromQueue([{ uri: uriOf(item), uid: item.contextTrack.uid }]);
+            lastQueue = list.map(function (t) { return idOf(uriOf(t)); }).join(",");
+        } catch (error) {
+            console.error("[SpicetifyJam]", error);
+        }
+        applying = false;
+        pushState();
+    }
+
+    function tool(label, title, disabled, onClick) {
+        var node = el("button", "border:0;background:transparent;color:inherit;cursor:pointer;padding:4px 6px;font-size:12px;opacity:" + (disabled ? ".3" : "1"), label);
+        node.title = title;
+        node.disabled = disabled;
+        node.onpointerdown = node.onmousedown = node.onmouseup = function (e) { e.stopPropagation(); };
+        node.onclick = function (e) {
+            e.stopPropagation();
+            onClick();
+        };
+        return node;
+    }
+
     function buildPanel() {
         var p = {
-            root: el("div", "display:flex;flex-direction:column;gap:12px;width:440px;max-width:100%;max-height:70vh;overflow-y:auto;color:var(--text-base,#fff)"),
+            root: el("div", "display:flex;flex-direction:column;gap:12px;width:440px;max-width:100%;max-height:80vh;overflow-y:auto;color:var(--text-base,#fff)"),
             role: el("div", MUTED),
             now: el("div"),
             nowKey: undefined,
@@ -304,12 +381,12 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
             play: control("play", true, function () { playback("toggle"); }),
             playing: null,
             add: el("div", MUTED, "Right-click any song and choose Add to Jam queue."),
-            list: el("div", "display:flex;flex-direction:column;gap:4px;max-height:240px;overflow-y:auto"),
-            host: el("div", "display:flex;flex-direction:column;gap:8px"),
-            members: el("div", "display:flex;flex-direction:column;gap:4px"),
+            list: el("div", "display:flex;flex-direction:column;gap:4px;flex:none;max-height:min(400px,45vh);overflow-y:auto"),
+            host: el("div", "display:flex;flex-direction:column;gap:12px"),
+            members: el("div", "display:flex;flex-direction:column;gap:12px"),
             membersKey: null,
-            allPlay: toggle("Everyone can control playback", function (on) { perm("*", "play", on); }),
-            allAdd: toggle("Everyone can add songs", function (on) { perm("*", "add", on); }),
+            allPlay: toggle("Everyone can control playback", function (on) { perm("*", "play", on); }, "Play, pause and skip for the whole jam"),
+            allAdd: toggle("Everyone can add songs", function (on) { perm("*", "add", on); }, "Add, remove and reorder the queue"),
             resync: pill("Resync", false, function () { if (lastRemote) apply(lastRemote); }),
             leave: pill("", true, function () { send({ type: "action", action: info.role === "host" ? "end" : "leave" }); })
         };
@@ -325,10 +402,13 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         });
         p.uninstall.style.cssText += ";background:transparent;color:#e91429;border:1px solid #e91429";
 
-        p.host.append(heading("Members"), p.allPlay, p.allAdd, p.members);
+        var settings = el("div", "display:flex;flex-direction:column;gap:14px;padding:12px;border-radius:8px;" + CARD);
+        settings.append(p.allPlay, p.allAdd);
+        p.host.append(heading("Permissions"), settings, heading("Members", "margin-top:16px"), p.members);
         p.controls.append(control("prev", false, function () { playback("prev"); }), p.play, control("next", false, function () { playback("next"); }));
         var actions = el("div", "display:flex;gap:8px");
         actions.append(p.resync, p.leave);
+        p.root.onclick = p.root.onmousedown = p.root.onmouseup = function (e) { e.stopPropagation(); };
         p.root.append(p.role, heading("Now playing"), p.now, p.sync, p.controls, p.add, heading("Up next"), p.list, p.host, actions, p.uninstall);
         return p;
     }
@@ -384,33 +464,38 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
             var node = row(t.contextTrack, CARD + ";user-select:none;transition:transform .15s" + (drag ? ";cursor:grab;touch-action:none" : ""));
             rows.push(node);
             node.ondragstart = function (e) { e.preventDefault(); };
-            if (drag) node.onpointerdown = function (e) { grab(e, node, i, rows); };
+            if (drag) {
+                node.onpointerdown = function (e) { grab(e, node, i, rows); };
+                node.append(
+                    tool("\u25B2", "Move up", i === 0, function () { move(i, i - 1); }),
+                    tool("\u25BC", "Move down", i === items.length - 1, function () { move(i, i + 1); }),
+                    tool("\u2715", "Remove from queue", false, function () { remove(i); })
+                );
+            }
             panel.list.append(node);
         });
     }
 
     function renderMembers() {
-        var key = JSON.stringify([info.groups, info.members]);
+        var key = JSON.stringify(info.members);
         if (key === panel.membersKey) return;
         panel.membersKey = key;
-        panel.members.textContent = info.groups.length ? "" : "No one invited yet";
-        info.groups.forEach(function (g) {
-            var group = el("div", "display:flex;flex-direction:column;gap:4px");
-            var head = el("div", "display:flex;align-items:center;gap:12px;padding:4px 8px");
-            var cancel = el("button", "border:0;background:transparent;color:#e91429;cursor:pointer;font-size:13px", "Cancel invite");
-            cancel.onclick = function () { send({ type: "action", action: "cancel", id: g.id }); };
-            head.append(el("div", MUTED + ";flex:1;min-width:0;font-weight:700;" + CLIP, g.name), cancel);
-            group.append(head);
-            info.members.filter(function (x) { return x.chat === g.id; }).forEach(function (x) {
-                var node = el("div", "display:flex;align-items:center;gap:12px;padding:8px;border-radius:6px;" + CARD);
-                var playBox = toggle("Controls", function (on) { perm(x.id, "play", on); });
-                var addBox = toggle("Add songs", function (on) { perm(x.id, "add", on); });
-                playBox.box.checked = x.play;
-                addBox.box.checked = x.add;
-                node.append(el("div", "flex:1;min-width:0;font-weight:600;" + CLIP, x.name + (x.joined ? "" : " (invited)")), playBox, addBox);
-                group.append(node);
-            });
-            panel.members.append(group);
+        panel.members.textContent = "";
+        if (!info.members.length) panel.members.append(el("div", MUTED, "No one has joined yet"));
+        info.members.forEach(function (x) {
+            var hue = 0;
+            for (var i = 0; i < x.name.length; i++) hue = (hue * 31 + x.name.charCodeAt(i)) % 360;
+            var node = el("div", "display:flex;flex-direction:column;gap:10px;padding:10px 12px;border-radius:8px;" + CARD);
+            var top = el("div", "display:flex;align-items:center;gap:10px");
+            var perms = el("div", "display:flex;gap:20px;flex-wrap:wrap");
+            var playBox = chip("Controls", function (on) { perm(x.id, "play", on); });
+            var addBox = chip("Add songs", function (on) { perm(x.id, "add", on); });
+            playBox.box.checked = x.play;
+            addBox.box.checked = x.add;
+            top.append(el("div", "flex:none;width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff;background:hsl(" + hue + ",45%,38%)", (x.name.charAt(0) || "?").toUpperCase()), el("div", "min-width:0;flex:1;font-weight:600;" + CLIP, x.name));
+            perms.append(playBox, addBox);
+            node.append(top, perms);
+            panel.members.append(node);
         });
     }
 
@@ -419,7 +504,7 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         if (!panel) return;
 
         var guest = info.role === "guest";
-        var joined = info.members.filter(function (x) { return x.joined; }).length;
+        var joined = info.members.length;
         panel.role.textContent = !authed ? "Waiting for Discord\u2026"
             : info.role === "host" ? "Hosting a jam \u00B7 " + joined + " joined"
             : guest ? "Following " + (info.host || "the host")
@@ -465,11 +550,8 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
     function setInfo(m) {
         var role = m.role === "host" || m.role === "guest" ? m.role : "idle";
         var host = typeof m.host === "string" ? m.host.slice(0, 40) : "";
-        var groups = Array.isArray(m.groups) ? m.groups.slice(0, 20).map(function (g) {
-            return { id: String(g.id), name: String(g.name).slice(0, 60) };
-        }) : [];
         var members = Array.isArray(m.members) ? m.members.slice(0, 100).map(function (x) {
-            return { id: String(x.id), chat: String(x.chat), name: String(x.name).slice(0, 40), joined: x.joined === true, play: x.play === true, add: x.add === true };
+            return { id: String(x.id), name: String(x.name).slice(0, 40), play: x.play === true, add: x.add === true };
         }) : [];
 
         if (role !== info.role) {
@@ -477,7 +559,7 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
             else if (role === "host") Spicetify.showNotification("Jam: hosting");
             else Spicetify.showNotification("Jam: ended");
         }
-        info = { role: role, host: host, groups: groups, members: members, play: m.play === true, add: m.add === true, all: { play: !!(m.all && m.all.play), add: !!(m.all && m.all.add) } };
+        info = { role: role, host: host, members: members, play: m.play === true, add: m.add === true, all: { play: !!(m.all && m.all.play), add: !!(m.all && m.all.add) } };
         refresh();
     }
 
@@ -499,6 +581,7 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         } else if (m.type === "command" && info.role === "host") {
             if (m.cmd === "add" && typeof m.id === "string" && ID.test(m.id)) addTrack(m.id);
             else if (m.cmd === "move" && Number.isInteger(m.from) && Number.isInteger(m.to)) move(m.from, m.to);
+            else if (m.cmd === "remove" && Number.isInteger(m.index)) remove(m.index);
             else if (m.cmd === "toggle" || m.cmd === "next" || m.cmd === "prev") playback(m.cmd);
         }
     }
@@ -528,6 +611,13 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
     new Spicetify.Topbar.Button("Jam", ICON, openPanel);
     Spicetify.Player.addEventListener("songchange", pushState);
     Spicetify.Player.addEventListener("onplaypause", pushState);
+    function guard(e) {
+        var modal = panel && panel.root.isConnected && panel.root.closest('.GenericModal, [role="dialog"]');
+        if (!modal) return;
+        var inside = e.target instanceof Node && e.target.isConnected && modal.contains(e.target);
+        if (e.type === "keydown" ? e.key === "Escape" : !inside) e.stopPropagation();
+    }
+    ["click", "mousedown", "mouseup", "pointerdown", "keydown"].forEach(function (name) { document.addEventListener(name, guard, true); });
     setInterval(function () { pushState(); refresh(); }, 1000);
     connect();
 })();
@@ -538,19 +628,17 @@ const validToken = (token: unknown): token is string => typeof token === "string
 const digest = (text: string) => createHash("sha256").update(text).digest();
 const push = (text: string) => { inbox.push(text); if (inbox.length > MAX_INBOX) inbox.shift(); };
 
-function encode(text: string) {
+const bytes = (chunk: string | Buffer) => typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+const jamPush = (event: object) => { jamInbox.push(JSON.stringify(event)); if (jamInbox.length > MAX_INBOX) jamInbox.shift(); };
+const validCode = (code: unknown): code is string => typeof code === "string" && code.length <= 63 && /^[a-z0-9]+(?:-[a-z0-9]+){2,}$/.test(code);
+
+function encode(text: string, mask = false) {
     const data = Buffer.from(text);
     const n = data.length;
-    let head: Buffer;
-    if (n < 126) head = Buffer.from([0x81, n]);
-    else if (n < 65536) head = Buffer.from([0x81, 126, n >> 8, n & 255]);
-    else {
-        head = Buffer.alloc(10);
-        head[0] = 0x81;
-        head[1] = 127;
-        head.writeBigUInt64BE(BigInt(n), 2);
-    }
-    return Buffer.concat([head, data]);
+    const bit = mask ? 128 : 0;
+    const key = randomBytes(4);
+    const head = n < 126 ? Buffer.from([0x81, bit | n]) : Buffer.from([0x81, bit | 126, n >> 8, n & 255]);
+    return Buffer.concat(mask ? [head, key, data.map((b, i) => b ^ key[i % 4])] : [head, data]);
 }
 
 function onText(socket: Socket, client: Client, text: string) {
@@ -569,8 +657,8 @@ function onText(socket: Socket, client: Client, text: string) {
     socket.destroy();
 }
 
-function readFrames(socket: Socket, client: Client) {
-    let buf = client.buffer;
+function readFrames(socket: Socket, holder: { buffer: Buffer; }, onFrame: (text: string) => void) {
+    let buf = holder.buffer;
     while (buf.length >= 2 && !socket.destroyed) {
         const opcode = buf[0] & 15;
         const masked = (buf[1] & 128) !== 0;
@@ -600,11 +688,11 @@ function readFrames(socket: Socket, client: Client) {
         }
         buf = buf.subarray(total);
 
-        if (opcode === 1) onText(socket, client, payload.toString());
+        if (opcode === 1) onFrame(payload.toString());
         else if (opcode === 8) socket.end();
         else if (opcode === 9 && payload.length < 126) socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload]));
     }
-    client.buffer = buf;
+    holder.buffer = buf;
 }
 
 function originAllowed(origin?: string) {
@@ -654,9 +742,8 @@ export function start(_: IpcMainInvokeEvent, port: number, token: string) {
             clients.set(socket, client);
 
             socket.on("data", (chunk: string | Buffer) => {
-                const data = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-                client.buffer = Buffer.concat([client.buffer, data]);
-                readFrames(socket, client);
+                client.buffer = Buffer.concat([client.buffer, bytes(chunk)]);
+                readFrames(socket, client, text => onText(socket, client, text));
             });
             const drop = () => {
                 clearTimeout(client.timer);
@@ -674,6 +761,9 @@ export function start(_: IpcMainInvokeEvent, port: number, token: string) {
 
 export function stop(_: IpcMainInvokeEvent) {
     closeAll();
+    closeHost();
+    closeGuest();
+    jamInbox = [];
 }
 
 export function poll(_: IpcMainInvokeEvent) {
@@ -691,6 +781,285 @@ export function send(_: IpcMainInvokeEvent, message: string) {
 export function connected(_: IpcMainInvokeEvent) {
     for (const client of clients.values()) if (client.authed) return true;
     return false;
+}
+
+function closeHost() {
+    const child = tunnel;
+    tunnel = null;
+    if (child) setTimeout(() => child.kill(), 1000);
+    for (const [socket, guest] of guests) {
+        clearTimeout(guest.timer);
+        socket.end();
+    }
+    guests.clear();
+    jamServer?.close();
+    jamServer = null;
+}
+
+function closeGuest() {
+    const socket = upstream;
+    upstream = null;
+    socket?.destroy();
+}
+
+function onGuestText(socket: Socket, guest: Guest, text: string) {
+    try {
+        const m = JSON.parse(text);
+        if (text.length > 1024) throw new Error();
+        if (guest.name !== null) return jamPush({ t: "msg", id: guest.id, m });
+        if (m?.type !== "hello" || typeof m.name !== "string") throw new Error();
+        guest.name = m.name.slice(0, 40);
+        clearTimeout(guest.timer);
+        jamPush({ t: "join", id: guest.id, name: guest.name });
+    } catch {
+        socket.destroy();
+    }
+}
+
+function openJamServer() {
+    return new Promise<number>((resolve, reject) => {
+        const s = createServer((_req, res) => {
+            res.statusCode = 426;
+            res.end();
+        });
+
+        s.on("upgrade", (req, socket: Socket) => {
+            const key = req.headers["sec-websocket-key"];
+            if (typeof key !== "string" || guests.size >= MAX_GUESTS) {
+                socket.destroy();
+                return;
+            }
+
+            const accept = createHash("sha1").update(key + GUID).digest("base64");
+            socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+
+            const guest: Guest = { buffer: Buffer.alloc(0), id: randomBytes(6).toString("hex"), name: null, timer: setTimeout(() => socket.destroy(), 3000) };
+            guests.set(socket, guest);
+
+            socket.on("data", (chunk: string | Buffer) => {
+                guest.buffer = Buffer.concat([guest.buffer, bytes(chunk)]);
+                readFrames(socket, guest, text => onGuestText(socket, guest, text));
+            });
+            socket.on("end", () => socket.destroy());
+            const drop = () => {
+                clearTimeout(guest.timer);
+                if (guests.delete(socket) && guest.name !== null) jamPush({ t: "leave", id: guest.id });
+            };
+            socket.on("close", drop);
+            socket.on("error", drop);
+        });
+
+        s.once("error", reject);
+        s.listen(0, "127.0.0.1", () => resolve((s.address() as AddressInfo).port));
+        jamServer = s;
+    });
+}
+
+function assetName() {
+    const cpu = arch();
+    if (process.platform === "win32") return `cloudflared-windows-${cpu === "ia32" ? "386" : "amd64"}.exe`;
+    if (process.platform === "darwin") return `cloudflared-darwin-${cpu === "arm64" ? "arm64" : "amd64"}.tgz`;
+    return `cloudflared-linux-${cpu === "arm64" ? "arm64" : cpu === "arm" ? "arm" : cpu === "ia32" ? "386" : "amd64"}`;
+}
+
+function download(url: string, hops = 0): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+        const target = new URL(url);
+        if (target.protocol !== "https:" || !GITHUB_HOST.test(target.hostname)) return reject(new Error("blocked download address"));
+
+        httpsGet(url, { headers: { "User-Agent": "vencord-spicetify-jam" } }, res => {
+            const status = res.statusCode ?? 0;
+            if (status >= 300 && status < 400 && res.headers.location && hops < 5) {
+                res.resume();
+                return resolve(download(new URL(res.headers.location, url).href, hops + 1));
+            }
+            if (status !== 200) {
+                res.resume();
+                return reject(new Error(`HTTP ${status}`));
+            }
+
+            const chunks: Buffer[] = [];
+            let size = 0;
+            res.on("data", (chunk: Buffer) => {
+                size += chunk.length;
+                if (size > MAX_DOWNLOAD) res.destroy(new Error("download too large"));
+                else chunks.push(chunk);
+            });
+            res.on("end", () => resolve(Buffer.concat(chunks)));
+            res.on("error", reject);
+        }).on("error", reject);
+    });
+}
+
+async function ensureCloudflared() {
+    const known = [OWN_CLOUDFLARED, join(process.env["ProgramFiles(x86)"] ?? "", "cloudflared", "cloudflared.exe"), "/opt/homebrew/bin/cloudflared", "/usr/local/bin/cloudflared"].find(existsSync);
+    if (known) return known;
+    try {
+        await run("cloudflared", ["--version"], { windowsHide: true });
+        return "cloudflared";
+    } catch { }
+
+    const name = assetName();
+    const release = JSON.parse((await download("https://api.github.com/repos/cloudflare/cloudflared/releases/latest")).toString());
+    const asset = (release.assets ?? []).find((a: { name: string; }) => a.name === name);
+    if (typeof asset?.digest !== "string" || !asset.digest.startsWith("sha256:") || typeof asset.browser_download_url !== "string") throw new Error("no verified download for this system");
+
+    const data = await download(asset.browser_download_url);
+    if (createHash("sha256").update(data).digest("hex") !== asset.digest.slice(7)) throw new Error("the download didn't match its checksum");
+
+    mkdirSync(CLOUDFLARED_DIR, { recursive: true });
+    if (name.endsWith(".tgz")) {
+        const archive = join(CLOUDFLARED_DIR, name);
+        writeFileSync(archive, data);
+        try {
+            await run("tar", ["-xzf", archive, "-C", CLOUDFLARED_DIR]);
+        } finally {
+            unlinkSync(archive);
+        }
+    } else {
+        writeFileSync(OWN_CLOUDFLARED, data, { mode: 0o755 });
+    }
+    return OWN_CLOUDFLARED;
+}
+
+const cloudflaredError = (e: unknown) => `Couldn't install cloudflared (${e instanceof Error ? e.message : e}). Install it yourself (Windows: winget install Cloudflare.cloudflared).`;
+
+export async function installCloudflared(_: IpcMainInvokeEvent): Promise<{ ok: boolean; message: string; }> {
+    try {
+        await ensureCloudflared();
+        return { ok: true, message: "cloudflared is ready." };
+    } catch (e) {
+        return { ok: false, message: cloudflaredError(e) };
+    }
+}
+
+export const hasCloudflared = (_: IpcMainInvokeEvent) => existsSync(OWN_CLOUDFLARED);
+
+export function removeCloudflared(_: IpcMainInvokeEvent): { ok: boolean; message: string; } {
+    try {
+        if (existsSync(OWN_CLOUDFLARED)) unlinkSync(OWN_CLOUDFLARED);
+        try { rmdirSync(CLOUDFLARED_DIR); } catch { }
+        return { ok: true, message: "Removed the downloaded cloudflared." };
+    } catch (e) {
+        return { ok: false, message: `Couldn't remove cloudflared: ${e instanceof Error ? e.message : e}` };
+    }
+}
+
+export async function hostStart(_: IpcMainInvokeEvent): Promise<{ ok: boolean; code: string; message: string; }> {
+    closeHost();
+    let bin: string;
+    try {
+        bin = await ensureCloudflared();
+    } catch (e) {
+        return { ok: false, code: "", message: cloudflaredError(e) };
+    }
+
+    let port: number;
+    try {
+        port = await openJamServer();
+    } catch {
+        return { ok: false, code: "", message: "Couldn't open a local port for the jam." };
+    }
+
+    return new Promise(resolve => {
+        let settled = false;
+        const finish = (code: string, message: string) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            if (!code) closeHost();
+            resolve({ ok: !!code, code, message });
+        };
+
+        const child = spawn(bin, ["tunnel", "--url", `http://127.0.0.1:${port}`, "--no-autoupdate"], { windowsHide: true });
+        tunnel = child;
+        const timer = setTimeout(() => finish("", "Cloudflare took too long to open the tunnel."), 30000);
+
+        const scan = (chunk: Buffer) => {
+            const match = /https:\/\/(?!api\.)([a-z0-9-]+)\.trycloudflare\.com/.exec(chunk.toString());
+            if (match) finish(match[1], "");
+        };
+        child.stdout.on("data", scan);
+        child.stderr.on("data", scan);
+        child.once("error", () => finish("", "Couldn't start cloudflared."));
+        child.once("exit", () => {
+            if (tunnel !== child) return;
+            if (!settled) return finish("", "The tunnel closed unexpectedly.");
+            jamPush({ t: "down" });
+            closeHost();
+        });
+    });
+}
+
+export function hostStop(_: IpcMainInvokeEvent) {
+    closeHost();
+}
+
+export function hostSend(_: IpcMainInvokeEvent, id: string, message: string) {
+    if (typeof id !== "string" || typeof message !== "string" || message.length > 8192) return;
+    const frame = encode(message);
+    for (const [socket, guest] of guests) if (guest.id === id && guest.name !== null) socket.write(frame);
+}
+
+export function guestJoin(_: IpcMainInvokeEvent, code: string, name: string) {
+    closeGuest();
+    if (!validCode(code) || typeof name !== "string") return Promise.resolve(false);
+
+    return new Promise<boolean>(resolve => {
+        const key = randomBytes(16).toString("base64");
+        const req = httpsRequest({ host: `${code}.trycloudflare.com`, timeout: 10000, headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Key": key, "Sec-WebSocket-Version": "13" } });
+
+        req.once("upgrade", (res, socket: Socket, head: Buffer) => {
+            if (res.headers["sec-websocket-accept"] !== createHash("sha1").update(key + GUID).digest("base64")) {
+                socket.destroy();
+                return resolve(false);
+            }
+
+            const holder = { buffer: head };
+            const feed = () => readFrames(socket, holder, text => { try { jamPush({ t: "msg", m: JSON.parse(text) }); } catch { } });
+            const drop = () => {
+                if (upstream !== socket) return;
+                upstream = null;
+                jamPush({ t: "closed" });
+            };
+
+            upstream = socket;
+            socket.setTimeout(0);
+            socket.write(encode(JSON.stringify({ type: "hello", name: name.slice(0, 40) }), true));
+            socket.on("data", (chunk: string | Buffer) => {
+                holder.buffer = Buffer.concat([holder.buffer, bytes(chunk)]);
+                feed();
+            });
+            socket.on("close", drop);
+            socket.on("error", drop);
+            feed();
+            resolve(true);
+        });
+        req.once("response", res => {
+            res.destroy();
+            resolve(false);
+        });
+        req.once("timeout", () => {
+            req.destroy();
+            resolve(false);
+        });
+        req.once("error", () => resolve(false));
+        req.end();
+    });
+}
+
+export function guestSend(_: IpcMainInvokeEvent, message: string) {
+    if (typeof message === "string" && message.length <= 1024) upstream?.write(encode(message, true));
+}
+
+export function guestLeave(_: IpcMainInvokeEvent) {
+    closeGuest();
+}
+
+export function jamPoll(_: IpcMainInvokeEvent) {
+    const out = jamInbox;
+    jamInbox = [];
+    return out;
 }
 
 const run = promisify(execFile);
