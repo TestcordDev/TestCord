@@ -1363,16 +1363,16 @@ export default definePlugin({
             find: ",getUserTag:",
             replacement: [
                 {
-                    match: /function u\(e\)\{return c\(e\.global_name\)/,
-                    replace: "function u(e){const vcFupName=$self.getUsername(e);if(vcFupName)return vcFupName;$&"
+                    match: /(?<=function u\(e\)\{)(?=return c\(e\.global_name\))/,
+                    replace: "const vcFupName=$self.getUsername(e);if(vcFupName)return vcFupName;"
                 },
                 {
-                    match: /function I\(e,t,n\)\{/,
-                    replace: "function I(e,t,n){const vcFupName=$self.getUsername(e);if(vcFupName)return vcFupName;$&"
+                    match: /(?<=function I\(e,t,n\)\{)/,
+                    replace: "const vcFupName=$self.getUsername(e);if(vcFupName)return vcFupName;"
                 },
                 {
-                    match: /function A\(e\)\{if\(null!=e\)/,
-                    replace: "function A(e){const vcFupName=$self.getUsername(e);if(vcFupName)return vcFupName;$&"
+                    match: /(?<=function A\(e\)\{)(?=if\(null!=e\))/,
+                    replace: "const vcFupName=$self.getUsername(e);if(vcFupName)return vcFupName;"
                 }
             ]
         },
