@@ -21,6 +21,110 @@ const LS_KEY_ENABLED = "FakeUP_enabled";
 
 const CONTENT_CDN = "https://cdn.discordapp.com/assets/content";
 
+export interface NitroBadgeLevel {
+    key: string;
+    name: string;
+    label: string;
+    milestone: string;
+    months: number;
+    rarity: number;
+    icon: string;
+    menuIcon: string;
+    complexIcon: string;
+    animatedIcon?: string;
+}
+
+// Discord's current Nitro catalog art. The popout and customizer deliberately use
+// different assets; using the old badge-icons tenure set makes both look wrong.
+export const NITRO_LEVELS: NitroBadgeLevel[] = [
+    { key: "starter", name: "Starter", label: "Nitro", milestone: "", months: 0, rarity: 1, icon: "https://cdn.discordapp.com/badge-icons/7294f50817c5fe9fd98631d230ac2e5d.png", menuIcon: `${CONTENT_CDN}/f61ddf640d11d9bdfaf9de265eb862edf28986b659e545f293b54adf229433af.svg`, complexIcon: `${CONTENT_CDN}/a6c7aa95118d579d8a26d16b79cf5761a6fa95d3f4ec24c12907e32223e26a20.svg` },
+    { key: "bronze", name: "Bronze", label: "Bronze (1 mo)", milestone: "1 month", months: 1, rarity: 2, icon: `${CONTENT_CDN}/05bee0b1bb4a1f9bfd4209f5d3a790b8cc02cecde73256eba3ecea751f1767f9.png`, menuIcon: `${CONTENT_CDN}/9226534d23ce85818ab0a768771c3083eaaa640c1ae5224b933945f0deefc310.svg`, complexIcon: `${CONTENT_CDN}/448f4eadeff74512c378c180dcbb686af9c9cd94dc6694d5180d34c7ed05ecc1.svg`, animatedIcon: `${CONTENT_CDN}/a0837200c383ca7b9e9b2e91358f6871ce8c7f3dd5ba98bbbb86305a205ac6ac.png` },
+    { key: "silver", name: "Silver", label: "Silver (3 mo)", milestone: "3 months", months: 3, rarity: 2, icon: `${CONTENT_CDN}/ce00ed106a8f38879901531c00788820327ae1c33fa5a5838d61628f02583765.png`, menuIcon: `${CONTENT_CDN}/8b4b79fdb42105846a2f238bf24e64bc7ff7f1c8f5b1f23f33354eaf2be152b8.svg`, complexIcon: `${CONTENT_CDN}/b9a8bbb8b1efc9565d11061402662cc77dda584247d873d2302021a3253e4d0a.svg`, animatedIcon: `${CONTENT_CDN}/e97f6077a973b27a4abe03c0c3b0a52cb597beb6a048e84963e66ccd7c5b3f09.png` },
+    { key: "gold", name: "Gold", label: "Gold (6 mo)", milestone: "6 months", months: 6, rarity: 2, icon: `${CONTENT_CDN}/6ecb8ab48a8abb284c3392dd956f8809fefca5f78c00e672454c16292051d576.png`, menuIcon: `${CONTENT_CDN}/8adb5e57de66f9e2bf9b764fb973a47fb3552466f0c32ed73b0f503c286abd98.svg`, complexIcon: `${CONTENT_CDN}/6fdeb3399fcded8ab71eb6e4940e8de94e653edf21edb74edd9899354919625d.svg`, animatedIcon: `${CONTENT_CDN}/1518ef16d0790bcc0d2a409db2e71a25d7b8726703150612a9b06b45219f4066.png` },
+    { key: "platinum", name: "Platinum", label: "Platinum (12 mo)", milestone: "1 year", months: 12, rarity: 2, icon: `${CONTENT_CDN}/8506db9c753ce9205cccbfcc17c1a60d2ad517eec52dc6d4ae3bb5eec5233db6.png`, menuIcon: `${CONTENT_CDN}/79b503085598b92dba50758bca96744efd6255155eadf85a53f3b96e80cf1884.svg`, complexIcon: `${CONTENT_CDN}/c26c5facef36a5cb3be583f1fc127e9c02e91f4c765ae6070e91259a8c245bb3.svg`, animatedIcon: `${CONTENT_CDN}/cc06a548690262c78f8389f6efec9c70bad9f9ab42062b796da90639e98a0f92.png` },
+    { key: "diamond", name: "Diamond", label: "Diamond (24 mo)", milestone: "2 years", months: 24, rarity: 3, icon: `${CONTENT_CDN}/4f8a09a0cb53da23542326685cd8786e989e654362edf844bfeb970f3da1aa00.png`, menuIcon: `${CONTENT_CDN}/75f77bbb354870ee41d9dd0973994e4f143fe429e418695c05e1530902b61dd5.svg`, complexIcon: `${CONTENT_CDN}/4532350c490989a448d09aab87c54924c6e7096acd5402feaf23984f75f3b6ee.svg`, animatedIcon: `${CONTENT_CDN}/5c8d9feecf9b0160e9eeb1081c10be271ad7a7df3c47e1b0b8b99af02288f9bc.png` },
+    { key: "emerald", name: "Emerald", label: "Emerald (36 mo)", milestone: "3 years", months: 36, rarity: 3, icon: `${CONTENT_CDN}/397d0f42ea7745d64690105c939008f0b53c02d4d8b4bee1447c525d459db93f.png`, menuIcon: `${CONTENT_CDN}/1619408cf7b7dba0a006701e4bc6e407e6b39de092c5b77f6f9f78e94de78bf4.svg`, complexIcon: `${CONTENT_CDN}/9dda0fda371344b6d84248839a6acadd86a4749586f64056a58825b9dde24375.svg`, animatedIcon: `${CONTENT_CDN}/46e8d5a4a45dad7f45c494188397d3f59efc3a382f276cc5aee2eb404dbe10f1.png` },
+    { key: "ruby", name: "Ruby", label: "Ruby (60 mo)", milestone: "5 years", months: 60, rarity: 5, icon: `${CONTENT_CDN}/615b989f8ef87e4f13521e9a78a23d2687ac9bba8a3a496d6c645002df94869b.png`, menuIcon: `${CONTENT_CDN}/21a7703be2d8407380960daa610d47299f4aeab889a1d1a615886771f669fa8a.svg`, complexIcon: `${CONTENT_CDN}/52b82fb00416531c5cf9840843f67c4ec2e1fd3318b03e61cc272167cab9a156.svg`, animatedIcon: `${CONTENT_CDN}/68f1ae1d703c96eb430767dfffe4357aeace5c503fe89fa03ea73e1c313f8cab.png` },
+    { key: "opal", name: "Opal", label: "Opal (72+ mo)", milestone: "6+ years", months: 72, rarity: 5, icon: `${CONTENT_CDN}/0ea657f714e23f68c889d023035f9ea16ddf59acef5800ab95f041505aa7158d.png`, menuIcon: `${CONTENT_CDN}/6aa7b974e34694c46a1cdfff1778d4f033a6eb4ea1a000bc22d11860d3ed3215.svg`, complexIcon: `${CONTENT_CDN}/83549e3a5ac2555d3b2d0f9d2015bd11f144549464c3af0943c617617ee1bbff.svg`, animatedIcon: `${CONTENT_CDN}/c58e6f71e0d8336956b188961d65e7431eb3a2c2edc4709273ef9804a85343a5.png` },
+];
+
+export function replaceNitroDirectoryBadges(badges: any[], fakeNitro: any): any[] {
+    const rest = badges.filter(b => b.badge_id !== 1);
+    return fakeNitro ? [fakeNitro, ...rest] : rest;
+}
+
+export function buildNitroDirectoryBadge(base: any, levelIndex: number, since: Date): any {
+    const index = Math.max(0, Math.min(NITRO_LEVELS.length - 1, levelIndex));
+    const level = NITRO_LEVELS[index];
+    const nativeTier = base?.tiers?.find((t: any) => t.key === level.key);
+    const tier = {
+        key: level.key,
+        name: level.name,
+        rarity: level.rarity,
+        simple_icon_url: level.menuIcon,
+        simple_icon_raster_url: level.icon,
+        complex_icon_static_url: level.complexIcon,
+        complex_icon_animated_url: level.animatedIcon,
+        requirements: [{ progress_type: 1, threshold: level.months, unit: "months" }],
+        milestone_text: level.milestone || undefined,
+        ...nativeTier,
+        owned: true,
+    };
+    const obtainedAt = since.toISOString();
+    const tiers = base?.tiers?.length
+        ? base.tiers.map((t: any, i: number) => ({ ...t, owned: i <= index }))
+        : [tier];
+
+    return {
+        ...base,
+        badge_id: 1,
+        name: "Nitro",
+        description: "Stay subscribed to Nitro to level up this badge.",
+        leveling_instructions: "Unlock more levels the longer you have Nitro.",
+        info_label: `Subscriber since ${since.getMonth() + 1}/${since.getDate()}/${String(since.getFullYear()).slice(-2)}`,
+        rarity: tier.rarity,
+        simple_icon_url: tier.simple_icon_url,
+        simple_icon_raster_url: tier.simple_icon_raster_url,
+        complex_icon_static_url: tier.complex_icon_static_url,
+        complex_icon_animated_url: tier.complex_icon_animated_url,
+        is_earnable: true,
+        owned: true,
+        hidden: false,
+        obtained_at: obtainedAt,
+        current_tier: level.key,
+        next_tier: NITRO_LEVELS[index + 1]?.key,
+        tier_obtained_at: { ...base?.tier_obtained_at, [level.key]: obtainedAt },
+        tiers,
+    };
+}
+
+export function buildNativeDirectoryBadge(
+    base: any,
+    directoryId: number,
+    tierIndex = 0,
+    overrides: { infoLabel?: string; obtainedAt?: string; } = {},
+): any {
+    if (!base) return undefined;
+    const tiers = base.tiers ?? [];
+    const index = Math.max(0, Math.min(Math.max(0, tiers.length - 1), tierIndex));
+    const tier = tiers[index];
+    return {
+        ...base,
+        badge_id: directoryId,
+        owned: true,
+        hidden: false,
+        info_label: overrides.infoLabel ?? base.info_label,
+        obtained_at: overrides.obtainedAt === "" ? null : overrides.obtainedAt ?? base.obtained_at,
+        current_tier: tier?.key ?? base.current_tier,
+        next_tier: tiers[index + 1]?.key ?? base.next_tier,
+        simple_icon_url: tier?.simple_icon_url ?? base.simple_icon_url,
+        simple_icon_raster_url: tier?.simple_icon_raster_url ?? base.simple_icon_raster_url,
+        complex_icon_static_url: tier?.complex_icon_static_url ?? base.complex_icon_static_url,
+        complex_icon_animated_url: tier?.complex_icon_animated_url ?? base.complex_icon_animated_url,
+        tiers: tiers.length ? tiers.map((t: any, i: number) => ({ ...t, owned: i <= index })) : base.tiers,
+    };
+}
+
 export interface TieredBadge {
     name: string;
     threshold: number;
@@ -69,6 +173,7 @@ export const GAME_VARIETY_TIERS: TieredBadge[] = [
 const COLLECTIBLES_CDN = "https://cdn.discordapp.com/media/v1/collectibles-shop";
 
 function buildProfileEffectConfig(profile: ManualProfileData): any {
+    if (profile.profileEffectConfig) return profile.profileEffectConfig;
     const id = profile.profileEffectId;
     if (!id) return undefined;
     const asset = profile.profileEffectAsset || id;
@@ -138,12 +243,15 @@ export interface ManualProfileData {
     giftingBadgeIds: string[];
     avatarDecoration: string;
     decorationAsset: string;
+    avatarDecorationSkuId?: string;
     nameplateAsset: string;
     nameplateSkuId: string;
     nameplatePalette: string;
     nameplateLabel: string;
     profileEffectId: string;
     profileEffectAsset: string;
+    profileEffectConfig?: any;
+    profileFrameConfig?: any;
     createdAt: string;
     email: string;
     phone: string;
@@ -257,12 +365,15 @@ function getDefaultManualProfile(): ManualProfileData {
         giftingBadgeIds: [],
         avatarDecoration: "",
         decorationAsset: "",
+        avatarDecorationSkuId: "",
         nameplateAsset: "",
         nameplateSkuId: "",
         nameplatePalette: "",
         nameplateLabel: "",
         profileEffectId: "",
         profileEffectAsset: "",
+        profileEffectConfig: undefined,
+        profileFrameConfig: undefined,
         createdAt: "",
         email: "",
         phone: "",
@@ -357,6 +468,11 @@ function createManualUser(profile: ManualProfileData): User {
     const me = UserStore.getCurrentUser();
     const id = profile.id || me?.id || "";
     const base = me && id === me.id ? me : (UserStore.getUser(id) || me);
+    const collectibles = [
+        ...(profile.nameplateAsset ? [{ skuId: profile.nameplateSkuId || profile.nameplateAsset, type: 2 }] : []),
+        ...(profile.profileEffectConfig ? [{ skuId: profile.profileEffectConfig.skuId ?? profile.profileEffectId, type: 1 }] : []),
+        ...(profile.profileFrameConfig ? [{ skuId: profile.profileFrameConfig.skuId, type: 3 }] : []),
+    ];
 
     const user = {
         id,
@@ -367,25 +483,14 @@ function createManualUser(profile: ManualProfileData): User {
         banner: profile.bannerDataUrl ? profile.bannerHash : ((base as any)?.banner ?? null),
         publicFlags: profile.publicFlags || (base as any)?.publicFlags || 0,
         flags: profile.publicFlags || (base as any)?.flags || 0,
-        premiumType: profile.premiumType || (base as any)?.premiumType || 0,
+        premiumType: profile.premiumType,
         accentColor: parseAccentColor(profile.accentColor) ?? ((base as any)?.accentColor ?? null),
         usernameNormalized: (profile.username || (base as any)?.username || "").toLowerCase(),
         bot: profile.bot || (base as any)?.bot || false,
         avatarDecorationData: (profile.avatarDecoration || profile.decorationAsset)
-            ? { asset: profile.avatarDecoration || profile.decorationAsset, skuId: profile.avatarDecoration || profile.decorationAsset, animated: (profile.avatarDecoration || profile.decorationAsset).startsWith("a_") }
+            ? { asset: profile.avatarDecoration || profile.decorationAsset, skuId: profile.avatarDecorationSkuId || profile.avatarDecoration || profile.decorationAsset, animated: (profile.avatarDecoration || profile.decorationAsset).startsWith("a_") }
             : ((base as any)?.avatarDecorationData ?? undefined),
-        collectibles: profile.nameplateAsset
-            ? {
-                nameplate: {
-                    asset: profile.nameplateAsset,
-                    skuId: profile.nameplateSkuId || profile.nameplateAsset,
-                    palette: profile.nameplatePalette || undefined,
-                    label: profile.nameplateLabel || undefined,
-                    type: 2,
-                    expires_at: null,
-                },
-            }
-            : ((base as any)?.collectibles ?? null),
+        collectibles: collectibles.length ? collectibles : ((base as any)?.collectibles ?? null),
         createdAt: (() => {
             if (profile.createdAt) {
                 const dateStr = profile.createdAt.includes("T") ? profile.createdAt : profile.createdAt + "T12:00:00Z";
@@ -395,8 +500,8 @@ function createManualUser(profile: ManualProfileData): User {
             return (base as any)?.createdAt ?? new Date(SnowflakeUtils.extractTimestamp(id));
         })(),
         premiumSince: profile.premiumType > 0
-            ? makeDateForUser(id, [1, 3, 6, 12, 24, 36, 60, 72][profile.nitroLevel] ?? 1)
-            : ((base as any)?.premiumSince ?? undefined),
+            ? makeDateForUser(id, NITRO_LEVELS[profile.nitroLevel]?.months ?? 0)
+            : null,
         premiumGuildSince: profile.boostMonths >= 0
             ? makeDateForUser(id, [1, 2, 3, 6, 9, 12, 15, 18, 24][profile.boostMonths] ?? 1)
             : ((base as any)?.premiumGuildSince ?? undefined),
@@ -417,11 +522,9 @@ function createManualTarget(profile: ManualProfileData): CachedTarget {
     const accentColor2 = parseAccentColor(profile.accentColor2);
     const themeColors = accentColor != null ? [accentColor, accentColor2 ?? accentColor] : undefined;
 
-    const hasNitro = profile.premiumType > 0 || (realProfile.premiumType ?? 0) > 0;
-    const { nitroLevel } = profile;
-    const NITRO_M = [1, 3, 6, 12, 24, 36, 60, 72];
+    const hasNitro = profile.premiumType > 0;
     const premiumSince = hasNitro
-        ? (profile.premiumType > 0 ? makeDateForUser(id, NITRO_M[nitroLevel] ?? 1) : (realProfile.premiumSince ?? null))
+        ? makeDateForUser(id, NITRO_LEVELS[profile.nitroLevel]?.months ?? 0)
         : null;
 
     const BOOST_M = [1, 2, 3, 6, 9, 12, 15, 18, 24];
@@ -439,7 +542,7 @@ function createManualTarget(profile: ManualProfileData): CachedTarget {
             accentColor,
             themeColors,
             banner: profile.bannerDataUrl ? profile.bannerHash : (realProfile.banner ?? (user as any).banner ?? null),
-            premiumType: profile.premiumType || realProfile.premiumType || 0,
+            premiumType: profile.premiumType,
             premiumSince,
             premiumGuildSince,
             publicFlags: profile.publicFlags || (user as any).publicFlags || 0,
@@ -450,11 +553,12 @@ function createManualTarget(profile: ManualProfileData): CachedTarget {
                 pronouns: profile.pronouns || realProfile.pronouns || null,
             },
             avatarDecorationData: (profile.avatarDecoration || profile.decorationAsset)
-                ? { asset: profile.avatarDecoration || profile.decorationAsset, skuId: profile.avatarDecoration || profile.decorationAsset, animated: (profile.avatarDecoration || profile.decorationAsset).startsWith("a_") }
+                ? { asset: profile.avatarDecoration || profile.decorationAsset, skuId: profile.avatarDecorationSkuId || profile.avatarDecoration || profile.decorationAsset, animated: (profile.avatarDecoration || profile.decorationAsset).startsWith("a_") }
                 : undefined,
             profileEffect: buildProfileEffectConfig(profile),
             profileEffectId: profile.profileEffectId || undefined,
             profileEffectExpiresAt: profile.profileEffectId ? null : undefined,
+            profileFrame: profile.profileFrameConfig,
             connectedAccounts: realProfile.connectedAccounts ?? undefined,
             legacyApplications: realProfile.legacyApplications ?? undefined,
             applicationRoleConnections: realProfile.applicationRoleConnections ?? undefined,
@@ -609,14 +713,28 @@ export const settings = definePluginSettings({
         description: "Show the manual profile's custom status (text + emoji) locally.",
         default: true,
     },
+    spoofAvatarDecoration: {
+        type: OptionType.BOOLEAN,
+        description: "Mirror the chosen avatar decoration onto your client-side profile.",
+        default: true,
+        onChange: notify,
+    },
     spoofNameplate: {
         type: OptionType.BOOLEAN,
         description: "Mirror the chosen nameplate onto your client-side profile.",
         default: true,
+        onChange: notify,
     },
     spoofProfileEffect: {
         type: OptionType.BOOLEAN,
         description: "Mirror the chosen profile effect onto your client-side profile.",
         default: true,
+        onChange: notify,
+    },
+    spoofProfileFrame: {
+        type: OptionType.BOOLEAN,
+        description: "Mirror the chosen profile frame onto your client-side profile.",
+        default: true,
+        onChange: notify,
     },
 });

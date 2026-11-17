@@ -6,13 +6,14 @@
 
 import { Settings } from "@api/Settings";
 
-import { groqChat, groqFetch } from "./groqManager";
+import { groqChat, groqFetch, readProviderResponse } from "./groqManager";
 
 // ── Provider registry ────────────────────────────────────────────────────────
 // Groq is the kept provider. Kilo Code and Cline are added via live model discovery.
 
 export const PROVIDER_OPTIONS = [
     { label: "Groq (API key)", value: "groq" },
+    { label: "Custom (OpenAI-compatible)", value: "custom" },
 ] as const;
 
 export const LOCAL_PROVIDER_OPTIONS = [
@@ -47,6 +48,9 @@ interface TestcordAISettings {
     model?: string;
     groqModel?: string;
     groqApiKey?: string;
+    customBaseUrl?: string;
+    customApiKey?: string;
+    customModel?: string;
     temperature?: number;
 }
 
@@ -160,12 +164,74 @@ export function resetModelDiscovery(): void {
     _discoveryCache = null;
 }
 
+// ── Custom (OpenAI-compatible) provider ──────────────────────────────────────
+
+export interface CustomChatOptions {
+    messages: ChatMessage[];
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    temperature?: number;
+    maxTokens?: number;
+}
+
+function normalizeBaseUrl(baseUrl: string): string {
+    return baseUrl.trim().replace(/\/+$/, "");
+}
+
+export async function customChat(opts: CustomChatOptions): Promise<string> {
+    const base = normalizeBaseUrl(opts.baseUrl);
+    if (!base) throw new Error("Missing custom provider base URL. Set it in TestcordAI settings.");
+    if (!opts.model) throw new Error("Missing custom provider model. Set it in TestcordAI settings.");
+
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (opts.apiKey.trim()) headers.Authorization = `Bearer ${opts.apiKey.trim()}`;
+
+    const res = await groqFetch(`${base}/chat/completions`, "POST", headers, JSON.stringify({
+        model: opts.model,
+        temperature: opts.temperature ?? 0.7,
+        max_tokens: opts.maxTokens ?? 1000,
+        messages: opts.messages,
+    }));
+
+    if (!res.ok) {
+        const body = await res.text().catch(() => "");
+        throw new Error(`Custom provider ${res.status}: ${body.slice(0, 200)}`);
+    }
+    return readProviderResponse(res);
+}
+
+/** Fetches available models from an OpenAI-compatible endpoint (GET /models). */
+export async function fetchCustomModels(baseUrl: string, apiKey: string): Promise<DiscoveredModelChoice[]> {
+    const base = normalizeBaseUrl(baseUrl);
+    if (!base) throw new Error("Set the custom provider base URL first.");
+
+    const headers: Record<string, string> = {};
+    if (apiKey.trim()) headers.Authorization = `Bearer ${apiKey.trim()}`;
+
+    const res = await groqFetch(`${base}/models`, "GET", headers);
+    if (!res.ok) {
+        const body = await res.text().catch(() => "");
+        throw new Error(`Models ${res.status}: ${body.slice(0, 200)}`);
+    }
+
+    const data = await res.json();
+    const models: any[] = data?.data ?? data?.models ?? data ?? [];
+    return models
+        .map((m: any) => (typeof m === "string" ? m : m?.id ?? m?.name ?? ""))
+        .filter(Boolean)
+        .map(id => ({ label: id, value: id }));
+}
+
 // ── Provider option resolution ───────────────────────────────────────────────
 
 export function resolveProviderOptions(opts: TestcordChatOptions): {
     provider: string;
     model: string;
     groqModel: string;
+    customBaseUrl: string;
+    customApiKey: string;
+    customModel: string;
     groqApiKey: string;
     temperature?: number;
 } {
@@ -178,6 +244,9 @@ export function resolveProviderOptions(opts: TestcordChatOptions): {
         groqModel: useTestcord ? testcord?.groqModel ?? "llama-3.3-70b-versatile" : opts.groqModel ?? "llama-3.3-70b-versatile",
         groqApiKey: useTestcord ? (testcord?.groqApiKey ?? "") : "",
         temperature: opts.temperature ?? (useTestcord ? testcord?.temperature : undefined),
+        customBaseUrl: testcord?.customBaseUrl ?? "",
+        customApiKey: testcord?.customApiKey ?? "",
+        customModel: opts.forceModel ?? testcord?.customModel ?? "",
     };
 }
 
@@ -192,6 +261,17 @@ export async function testcordChat(opts: TestcordChatOptions): Promise<string> {
             messages: opts.messages,
             apiKey: resolved.groqApiKey,
             model: opts.forceModel ?? resolved.groqModel,
+            temperature,
+            maxTokens: opts.maxTokens,
+        });
+    }
+
+    if (resolved.provider === "custom") {
+        return customChat({
+            messages: opts.messages,
+            baseUrl: resolved.customBaseUrl,
+            apiKey: resolved.customApiKey,
+            model: opts.forceModel ?? resolved.customModel,
             temperature,
             maxTokens: opts.maxTokens,
         });

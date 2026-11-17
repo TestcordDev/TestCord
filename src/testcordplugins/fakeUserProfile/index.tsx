@@ -12,28 +12,31 @@ import { TestcordDevs } from "@utils/constants";
 import { openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import type { User } from "@vencord/discord-types";
-import { ComponentDispatch, FluxDispatcher, IconUtils, PresenceStore, React, SnowflakeUtils, UsernameUtils, UserStore } from "@webpack/common";
+import { findByPropsLazy, waitFor } from "@webpack";
+import { ComponentDispatch, FluxDispatcher, IconUtils, PresenceStore, React, SnowflakeUtils, UsernameUtils, UserProfileStore, UserStore } from "@webpack/common";
+
+const { openBadgeDirectoryModal } = findByPropsLazy("openBadgeDirectoryModal");
 
 let DecorationGridItem: React.ComponentType<any> | null = null;
 let DecorationGridDecoration: React.ComponentType<any> | null = null;
 let AvatarDecorationModalPreview: React.ComponentType<any> | null = null;
 
-import { GAME_TIME_TIERS, GAME_VARIETY_TIERS, getCachedTarget, getManualProfile, isActive, isCurrentUser, loadData, loadTarget, logger, makeDateInRange, restoreManualProfileIfNeeded, restoreStoredTarget, setEnabled, settings, STREAMING_TIERS, subscribe,type TieredBadge } from "./data";
+import { buildNativeDirectoryBadge, buildNitroDirectoryBadge, GAME_TIME_TIERS, GAME_VARIETY_TIERS, getCachedTarget, getManualProfile, isActive, isCurrentUser, loadData, loadTarget, logger, makeDateForUser, makeDateInRange, NITRO_LEVELS, restoreManualProfileIfNeeded, restoreStoredTarget, setEnabled, settings, STREAMING_TIERS, subscribe,type TieredBadge } from "./data";
 import { FakeUserProfileModal, setCapturedComponents } from "./modal";
 
-const FLAG_BADGES: { flag: number; image: string; description: string; }[] = [
-    { flag: 1 << 0, image: "https://cdn.discordapp.com/badge-icons/5e74e9b61934fc1f67c65515d1f7e60d.png", description: "Discord Staff" },
-    { flag: 1 << 1, image: "https://cdn.discordapp.com/badge-icons/3f9748e53446a137a052f3454e2de41e.png", description: "Partnered Server Owner" },
-    { flag: 1 << 2, image: "https://cdn.discordapp.com/badge-icons/bf01d1073931f921909045f3a39fd264.png", description: "HypeSquad Events" },
-    { flag: 1 << 3, image: "https://cdn.discordapp.com/badge-icons/2717692c7dca7289b35297368a940dd0.png", description: "Discord Bug Hunter" },
-    { flag: 1 << 6, image: "https://cdn.discordapp.com/badge-icons/8a88d63823d8a71cd5e390baa45efa02.png", description: "HypeSquad Bravery" },
-    { flag: 1 << 7, image: "https://cdn.discordapp.com/badge-icons/011940fd013da3f7fb926e4a1cd2e618.png", description: "HypeSquad Brilliance" },
-    { flag: 1 << 8, image: "https://cdn.discordapp.com/badge-icons/3aa41de486fa12454c3761e8e223442e.png", description: "HypeSquad Balance" },
-    { flag: 1 << 9, image: "https://cdn.discordapp.com/badge-icons/7060786766c9c840eb3019e725d2b358.png", description: "Early Supporter" },
-    { flag: 1 << 14, image: "https://cdn.discordapp.com/badge-icons/848f79194d4be5ff5f81505cbd0ce1e6.png", description: "Golden Discord Bug Hunter" },
-    { flag: 1 << 17, image: "https://cdn.discordapp.com/badge-icons/6df5892e0f35b051f8b61eace34f4967.png", description: "Early Verified Bot Developer" },
-    { flag: 1 << 18, image: "https://cdn.discordapp.com/badge-icons/fee1624003e2fee35cb398e125dc479b.png", description: "Moderator Programs Alumni" },
-    { flag: 1 << 22, image: "https://cdn.discordapp.com/badge-icons/6bdc42827a38498929a4920da12695d9.png", description: "Active Developer" },
+const FLAG_BADGES: { flag: number; id: string; image: string; description: string; }[] = [
+    { flag: 1 << 0, id: "staff", image: "https://cdn.discordapp.com/badge-icons/5e74e9b61934fc1f67c65515d1f7e60d.png", description: "Discord Staff" },
+    { flag: 1 << 1, id: "partner", image: "https://cdn.discordapp.com/badge-icons/3f9748e53446a137a052f3454e2de41e.png", description: "Partnered Server Owner" },
+    { flag: 1 << 2, id: "hypesquad", image: "https://cdn.discordapp.com/badge-icons/bf01d1073931f921909045f3a39fd264.png", description: "HypeSquad Events" },
+    { flag: 1 << 3, id: "bug_hunter_level_1", image: "https://cdn.discordapp.com/badge-icons/2717692c7dca7289b35297368a940dd0.png", description: "Discord Bug Hunter" },
+    { flag: 1 << 6, id: "hypesquad_house_1", image: "https://cdn.discordapp.com/badge-icons/8a88d63823d8a71cd5e390baa45efa02.png", description: "HypeSquad Bravery" },
+    { flag: 1 << 7, id: "hypesquad_house_2", image: "https://cdn.discordapp.com/badge-icons/011940fd013da3f7fb926e4a1cd2e618.png", description: "HypeSquad Brilliance" },
+    { flag: 1 << 8, id: "hypesquad_house_3", image: "https://cdn.discordapp.com/badge-icons/3aa41de486fa12454c3761e8e223442e.png", description: "HypeSquad Balance" },
+    { flag: 1 << 9, id: "early_supporter", image: "https://cdn.discordapp.com/badge-icons/7060786766c9c840eb3019e725d2b358.png", description: "Early Supporter" },
+    { flag: 1 << 14, id: "bug_hunter_level_2", image: "https://cdn.discordapp.com/badge-icons/848f79194d4be5ff5f81505cbd0ce1e6.png", description: "Golden Discord Bug Hunter" },
+    { flag: 1 << 17, id: "verified_developer", image: "https://cdn.discordapp.com/badge-icons/6df5892e0f35b051f8b61eace34f4967.png", description: "Early Verified Bot Developer" },
+    { flag: 1 << 18, id: "certified_moderator", image: "https://cdn.discordapp.com/badge-icons/fee1624003e2fee35cb398e125dc479b.png", description: "Moderator Programs Alumni" },
+    { flag: 1 << 22, id: "active_developer", image: "https://cdn.discordapp.com/badge-icons/6bdc42827a38498929a4920da12695d9.png", description: "Active Developer" },
 ];
 
 const CONTENT_CDN = "https://cdn.discordapp.com/assets/content";
@@ -41,8 +44,8 @@ const CONTENT_CDN = "https://cdn.discordapp.com/assets/content";
 const ACCOUNT_AGE_TIERS: TieredBadge[] = [
     { name: "Seed", threshold: 1, icon: `${CONTENT_CDN}/dda73966211a0c16533f8fcd9f1f27c27a628ef562927270e79df9b9c5e6cb12.svg` },
     { name: "Sprout", threshold: 2, icon: `${CONTENT_CDN}/74e1884f930b0d69986f92aeea77d3ff3d3d00c540f386b63e6ebb382d5e927d.svg` },
-    { name: "Bud", threshold: 3, icon: `${CONTENT_CDN}/217dab12dcb72d4c95f2863e9dddd5c42003345a001684ea55a736172f32eea1.svg` },
-    { name: "Sapling", threshold: 4, icon: `${CONTENT_CDN}/26b89419a4f562ab31a1a72eac04833aa1026af937f1d53c088ec258df3db84b.svg` },
+    { name: "Sapling", threshold: 3, icon: `${CONTENT_CDN}/217dab12dcb72d4c95f2863e9dddd5c42003345a001684ea55a736172f32eea1.svg` },
+    { name: "Bud", threshold: 4, icon: `${CONTENT_CDN}/26b89419a4f562ab31a1a72eac04833aa1026af937f1d53c088ec258df3db84b.svg` },
     { name: "Blossom", threshold: 5, icon: `${CONTENT_CDN}/1db184b6d10a61a37dc30efdc74d587560fac5291c8bb329977e93bb5a312602.svg` },
     { name: "Redwood", threshold: 6, icon: `${CONTENT_CDN}/6b0f2ed5be272942eeabea3a0289027d164c7b1ce6a76166d1c928a57db762c5.svg` },
     { name: "Sequoia", threshold: 7, icon: `${CONTENT_CDN}/c095e3e73591843a22dc979d1fcfe3d6cf6841d1f51387d208d19f8bed01deb7.svg` },
@@ -124,9 +127,9 @@ function buildOverrides(target: any): Record<string, unknown> {
         system: target.system ?? false,
     };
     if (target.primaryGuild !== undefined) overrides.primaryGuild = target.primaryGuild;
-    if (target.avatarDecorationData !== undefined) overrides.avatarDecorationData = target.avatarDecorationData;
+    if (settings.store.spoofAvatarDecoration && target.avatarDecorationData !== undefined) overrides.avatarDecorationData = target.avatarDecorationData;
     if (target.clan !== undefined) overrides.clan = target.clan;
-    if (settings.store.spoofNameplate && target.collectibles !== undefined) overrides.collectibles = target.collectibles;
+    if ((settings.store.spoofAvatarDecoration || settings.store.spoofNameplate || settings.store.spoofProfileEffect || settings.store.spoofProfileFrame) && target.collectibles !== undefined) overrides.collectibles = target.collectibles;
     if (target.displayNameStyles !== undefined) overrides.displayNameStyles = target.displayNameStyles;
     if (target.createdAt !== undefined) overrides.createdAt = target.createdAt;
     overrides.tag = `${target.username}${target.discriminator && target.discriminator !== "0" ? `#${target.discriminator}` : ""}`;
@@ -239,7 +242,7 @@ function mergeUser(base: any, overrides: Record<string, unknown>): any {
 }
 
 function useUserAvatarDecoration(user: User) {
-    if (!isActive()) return undefined;
+    if (!settings.store.spoofAvatarDecoration || !isActive()) return undefined;
     if (!isCurrentUser(user?.id)) return undefined;
     const t = getTargetUser() as any;
     const manual = getCachedTarget()?.manualProfile;
@@ -247,7 +250,7 @@ function useUserAvatarDecoration(user: User) {
     if (!decoAsset) return undefined;
     return {
         asset: decoAsset,
-        skuId: t?.avatarDecorationData?.skuId || decoAsset,
+        skuId: t?.avatarDecorationData?.skuId || manual?.avatarDecorationSkuId || decoAsset,
         animated: t?.avatarDecorationData?.animated ?? decoAsset.startsWith("a_"),
     };
 }
@@ -316,20 +319,28 @@ let presencePatched = false;
 let customStatusGetter: (() => any) | null = null;
 let customStatusHook: (() => any) | null = null;
 
+function hasManualFakeStatus(): boolean {
+    const manual = getCachedTarget()?.manualProfile;
+    return !!(manual && (manual.statusText || manual.statusEmojiId || manual.statusEmojiName));
+}
+
 // Build a CUSTOM_STATUS (type 4) activity from the manual profile's fake status.
-function injectFakeStatus(activities: any[]): any[] {
+function injectFakeStatus(activities: any[], realActivities: any[] = activities): any[] {
     if (settings.store.spoofStatus === false) return activities;
     const manual = getCachedTarget()?.manualProfile;
-    if (!manual || (!manual.statusText && !manual.statusEmojiId && !manual.statusEmojiName)) return activities;
     const list = Array.isArray(activities) ? activities : [];
+    if (!hasManualFakeStatus()) {
+        const realStatus = realActivities?.find(a => a?.type === 4);
+        return realStatus ? [realStatus, ...list.filter(a => a?.type !== 4)] : list;
+    }
     if (list.some(a => a?.type === 4 && a?.name === "Custom Status" && a?.vcFakeUserProfile)) return list;
     return [
         {
             type: 4,
             name: "Custom Status",
-            state: manual.statusText || undefined,
-            emoji: (manual.statusEmojiId || manual.statusEmojiName)
-                ? { id: manual.statusEmojiId || null, name: manual.statusEmojiName || null, animated: manual.statusEmojiAnimated }
+            state: manual!.statusText || undefined,
+            emoji: (manual!.statusEmojiId || manual!.statusEmojiName)
+                ? { id: manual!.statusEmojiId || null, name: manual!.statusEmojiName || null, animated: manual!.statusEmojiAnimated }
                 : null,
             created_at: Date.now(),
             vcFakeUserProfile: true,
@@ -530,7 +541,10 @@ function patchPresence() {
         if (isActive() && isCurrentUser(userId)) {
             if (settings.store.spoofActivities) {
                 const target = getTargetUser();
-                if (target) return injectFakeStatus(originalGetActivities!.call(this, target.id, guildId));
+                if (target) return injectFakeStatus(
+                originalGetActivities!.call(this, target.id, guildId),
+                originalGetActivities!.call(this, userId, guildId)
+            );
             }
             return injectFakeStatus(originalGetActivities!.call(this, userId, guildId));
         }
@@ -541,7 +555,12 @@ function patchPresence() {
         if (isActive() && isCurrentUser(userId)) {
             if (settings.store.spoofActivities) {
                 const target = getTargetUser();
-                if (target) return originalGetPrimaryActivity!.call(this, target.id, guildId);
+                if (target) {
+                    const primary = originalGetPrimaryActivity!.call(this, target.id, guildId);
+                    return !hasManualFakeStatus() && primary == null
+                        ? originalGetPrimaryActivity!.call(this, userId, guildId)
+                        : primary;
+                }
             }
             return originalGetPrimaryActivity!.call(this, userId, guildId);
         }
@@ -552,7 +571,10 @@ function patchPresence() {
         if (isActive() && isCurrentUser(userId)) {
             if (settings.store.spoofActivities) {
                 const target = getTargetUser();
-                if (target) return injectFakeStatus(originalGetUnfilteredActivities!.call(this, target.id, guildId));
+                if (target) return injectFakeStatus(
+                originalGetUnfilteredActivities!.call(this, target.id, guildId),
+                originalGetUnfilteredActivities!.call(this, userId, guildId)
+            );
             }
             return injectFakeStatus(originalGetUnfilteredActivities!.call(this, userId, guildId));
         }
@@ -562,7 +584,12 @@ function patchPresence() {
     PresenceStore.findActivity = function (userId: string, predicate: any, guildId?: string): any {
         if (isActive() && isCurrentUser(userId) && settings.store.spoofActivities) {
             const target = getTargetUser();
-            if (target) return originalFindActivity!.call(this, target.id, predicate, guildId);
+            if (target) {
+                const found = originalFindActivity!.call(this, target.id, predicate, guildId);
+                return !hasManualFakeStatus() && found == null
+                    ? originalFindActivity!.call(this, userId, predicate, guildId)
+                    : found;
+            }
         }
         return originalFindActivity!.call(this, userId, predicate, guildId);
     };
@@ -640,28 +667,267 @@ function unpatchPresence() {
     presencePatched = false;
 }
 
+interface FakeNitroData {
+    level: number;
+    since: Date;
+    native: any;
+}
+
+function inferNitroLevel(since: Date): number {
+    const now = new Date();
+    let months = (now.getFullYear() - since.getFullYear()) * 12 + now.getMonth() - since.getMonth();
+    if (now.getDate() < since.getDate()) months--;
+    let level = 0;
+    for (let i = 1; i < NITRO_LEVELS.length; i++) {
+        if (months < NITRO_LEVELS[i].months) break;
+        level = i;
+    }
+    return level;
+}
+
+function getFakeNitro(): FakeNitroData | null {
+    const target = getTargetUser() as any;
+    if (!target) return null;
+    const profile = getTargetProfile();
+    const manual = getCachedTarget()?.manualProfile;
+    const premiumType = target.premiumType ?? profile?.premiumType ?? 0;
+    if (premiumType < 1 || (manual && manual.nitroLevel < 0)) return null;
+
+    const rawSince = target.premiumSince ?? profile?.premiumSince;
+    const parsedSince = rawSince ? new Date(rawSince) : null;
+    const hasValidSince = parsedSince && !Number.isNaN(parsedSince.getTime());
+    const level = manual
+        ? Math.max(0, Math.min(NITRO_LEVELS.length - 1, manual.nitroLevel))
+        : hasValidSince ? inferNitroLevel(parsedSince) : 0;
+    const since = hasValidSince
+        ? parsedSince
+        : makeDateForUser(target.id, NITRO_LEVELS[level].months);
+    const native = profile?.badges?.find((b: any) => b.id === "premium" || b.id?.startsWith("premium_tenure"));
+    return { level, since, native };
+}
+
+let BadgeDirectoryStore: any = null;
+let originalGetDirectoryBadges: any = null;
+let originalGetDirectoryBadgeById: any = null;
+let directoryPatched = false;
+let directoryWatchEnabled = false;
+
+const NATIVE_DIRECTORY_IDS: Record<string, number> = {
+    premium: 1,
+    partner: 2,
+    certified_moderator: 3,
+    hypesquad: 4,
+    hypesquad_house_1: 5,
+    hypesquad_house_2: 6,
+    hypesquad_house_3: 7,
+    bug_hunter_level_1: 8,
+    bug_hunter_level_2: 9,
+    verified_developer: 10,
+    early_supporter: 11,
+    guild_booster_lvl1: 12,
+    guild_booster_lvl2: 12,
+    guild_booster_lvl3: 12,
+    guild_booster_lvl4: 12,
+    guild_booster_lvl5: 12,
+    guild_booster_lvl6: 12,
+    guild_booster_lvl7: 12,
+    guild_booster_lvl8: 12,
+    guild_booster_lvl9: 12,
+    legacy_username: 13,
+    quest_completed: 14,
+    orb_profile_badge: 16,
+    gifting: 17,
+    account_age: 18,
+    streaming: 19,
+    game_time: 20,
+    game_variety: 21,
+    staff: 22,
+};
+
+function openNativeBadgeDirectory(legacyId: string, userId: string) {
+    const initialBadgeId = NATIVE_DIRECTORY_IDS[legacyId];
+    const user = UserStore.getUser(userId);
+    openBadgeDirectoryModal({
+        initialBadgeId,
+        targetUserId: userId,
+        targetUsername: user?.globalName ?? user?.username,
+    });
+}
+
+function getNativeBase(directoryId: number, userId: string) {
+    return originalGetDirectoryBadgeById?.call(BadgeDirectoryStore, directoryId, userId);
+}
+
+function getNativeTierIndex(badge: ProfileBadge, base: any): number {
+    const tiers = base?.tiers ?? [];
+    if (badge.id?.startsWith("guild_booster_lvl")) {
+        return Math.max(0, Number(badge.id.slice("guild_booster_lvl".length)) - 1);
+    }
+    const index = tiers.findIndex((t: any) => t.name && badge.description?.includes(t.name));
+    return index >= 0 ? index : 0;
+}
+
+function enrichNativeBadge(badge: ProfileBadge, userId: string): ProfileBadge {
+    const directoryId = NATIVE_DIRECTORY_IDS[badge.id];
+    if (!directoryId || directoryId === 1) return { ...badge, infoLabel: badge.infoLabel ?? "" };
+    const base = getNativeBase(directoryId, userId);
+    const native = buildNativeDirectoryBadge(base, directoryId, getNativeTierIndex(badge, base), {
+        infoLabel: badge.infoLabel ?? badge.description,
+        obtainedAt: badge.obtainedAt ?? "",
+    });
+    return {
+        ...badge,
+        name: native?.name ?? badge.name ?? badge.description,
+        detail: native?.description ?? badge.detail ?? badge.description,
+        infoLabel: badge.infoLabel ?? badge.description ?? native?.info_label ?? "",
+        iconSrc: native?.simple_icon_raster_url ?? badge.iconSrc,
+        largeIconSrc: native?.complex_icon_static_url ?? badge.largeIconSrc ?? badge.iconSrc,
+        rarity: native?.rarity ?? badge.rarity,
+        obtainedAt: badge.obtainedAt ?? native?.obtained_at,
+        onClick: badge.onClick ?? ((_, { userId: id }) => openNativeBadgeDirectory(badge.id, id)),
+    };
+}
+
+function getFakeDirectoryNitro(userId: string) {
+    const nitro = getFakeNitro();
+    if (!nitro) return undefined;
+    const base = getNativeBase(1, userId);
+    return buildNitroDirectoryBadge(base, nitro.level, nitro.since);
+}
+
+function nativeBaseOrFallback(badge: ProfileBadge, directoryId: number, base: any) {
+    return base ?? {
+        badge_id: directoryId,
+        name: badge.name ?? badge.description ?? "",
+        description: badge.detail ?? badge.description ?? "",
+        info_label: badge.infoLabel ?? badge.description ?? "",
+        rarity: badge.rarity ?? 1,
+        simple_icon_url: badge.iconSrc,
+        simple_icon_raster_url: badge.iconSrc,
+        complex_icon_static_url: badge.largeIconSrc ?? badge.iconSrc,
+        obtained_at: badge.obtainedAt,
+        is_earnable: false,
+        owned: true,
+        hidden: false,
+        tiers: [],
+    };
+}
+
+function getFakeDirectoryBadges(userId: string): any[] {
+    return dynamicBadge.getBadges!({ userId, guildId: "" }).flatMap(badge => {
+        const directoryId = NATIVE_DIRECTORY_IDS[badge.id];
+        if (!directoryId) return [];
+        if (directoryId === 1) {
+            const nitro = getFakeDirectoryNitro(userId);
+            return nitro ? [nitro] : [];
+        }
+        const base = nativeBaseOrFallback(badge, directoryId, getNativeBase(directoryId, userId));
+        const native = buildNativeDirectoryBadge(base, directoryId, getNativeTierIndex(badge, base), {
+            infoLabel: badge.infoLabel ?? badge.description,
+            obtainedAt: badge.obtainedAt ?? "",
+        });
+        return native ? [native] : [];
+    });
+}
+
+function patchBadgeDirectory(store: any) {
+    if (directoryPatched || !store?.getBadges || !store?.getBadgeById) return;
+    BadgeDirectoryStore = store;
+    originalGetDirectoryBadges = store.getBadges;
+    originalGetDirectoryBadgeById = store.getBadgeById;
+    directoryPatched = true;
+
+    store.getBadges = function (userId?: string) {
+        const id = userId ?? UserStore.getCurrentUser()?.id;
+        const badges = originalGetDirectoryBadges.call(this, userId);
+        if (!settings.store.spoofBadges || !isActive() || !isCurrentUser(id)) return badges;
+        return getFakeDirectoryBadges(id!);
+    };
+    store.getBadgeById = function (badgeId: number, userId?: string) {
+        const id = userId ?? UserStore.getCurrentUser()?.id;
+        if (settings.store.spoofBadges && isActive() && isCurrentUser(id)) {
+            return getFakeDirectoryBadges(id!).find(b => b.badge_id === badgeId);
+        }
+        return originalGetDirectoryBadgeById.call(this, badgeId, userId);
+    };
+    store.emitChange?.();
+}
+
+function watchBadgeDirectory() {
+    directoryWatchEnabled = true;
+    waitFor(["getBadgeById", "hasCatalogFor"], store => {
+        if (directoryWatchEnabled) patchBadgeDirectory(store);
+    });
+}
+
+function unpatchBadgeDirectory() {
+    directoryWatchEnabled = false;
+    if (!directoryPatched || !BadgeDirectoryStore) return;
+    BadgeDirectoryStore.getBadges = originalGetDirectoryBadges;
+    BadgeDirectoryStore.getBadgeById = originalGetDirectoryBadgeById;
+    BadgeDirectoryStore.emitChange?.();
+    directoryPatched = false;
+    BadgeDirectoryStore = null;
+    originalGetDirectoryBadges = null;
+    originalGetDirectoryBadgeById = null;
+}
+
+export function prioritizeFakeBadges<T extends { id?: string; key?: string; }>(badges: T[]): T[] {
+    const isFake = (b: T) => b.id?.startsWith("fakeUserProfile-") || b.key?.startsWith("fakeUserProfile-");
+    return [...badges.filter(b => isFake(b)), ...badges.filter(b => !isFake(b))];
+}
+
 // Redirect custom Testcord badges (managed by /badge, NOT the hardcoded admin/owner/dev/contributor
 // ones — those have their own shouldShow() against fixed user-id lists, so they remain unspoofable).
 let originalGetTestcordCustomBadges: any = null;
+let originalGetBadges: any = null;
+let originalGetDirectoryBadgesForUser: any = null;
 let badgesPatched = false;
 
 function patchBadges() {
     if (badgesPatched) return;
-    if (typeof BadgeAPIPlugin?.getTestCordCustomBadges !== "function") return;
     badgesPatched = true;
-    originalGetTestcordCustomBadges = BadgeAPIPlugin.getTestCordCustomBadges.bind(BadgeAPIPlugin);
-    BadgeAPIPlugin.getTestCordCustomBadges = function (userId: string) {
-        if (settings.store.spoofBadges && isActive() && isCurrentUser(userId)) {
-            const target = getTargetUser();
-            if (target) return originalGetTestcordCustomBadges(target.id);
-        }
-        return originalGetTestcordCustomBadges(userId);
+
+    if (typeof BadgeAPIPlugin?.getTestCordCustomBadges === "function") {
+        originalGetTestcordCustomBadges = BadgeAPIPlugin.getTestCordCustomBadges.bind(BadgeAPIPlugin);
+        BadgeAPIPlugin.getTestCordCustomBadges = function (userId: string) {
+            if (settings.store.spoofBadges && isActive() && isCurrentUser(userId)) {
+                const target = getTargetUser();
+                if (target) return originalGetTestcordCustomBadges(target.id);
+            }
+            return originalGetTestcordCustomBadges(userId);
+        };
+    }
+
+    originalGetBadges = BadgeAPIPlugin.getBadges.bind(BadgeAPIPlugin);
+    BadgeAPIPlugin.getBadges = function (profile: { userId: string; guildId: string; }) {
+        const badges = originalGetBadges(profile);
+        return settings.store.spoofBadges && isActive() && isCurrentUser(profile.userId)
+            ? prioritizeFakeBadges(badges)
+            : badges;
     };
+
+    if (typeof BadgeAPIPlugin.getDirectoryBadges === "function") {
+        originalGetDirectoryBadgesForUser = BadgeAPIPlugin.getDirectoryBadges.bind(BadgeAPIPlugin);
+        BadgeAPIPlugin.getDirectoryBadges = function (userId: string) {
+            const badges = originalGetDirectoryBadgesForUser(userId);
+            if (!settings.store.spoofBadges || !isActive() || !isCurrentUser(userId)) return badges;
+            const nativeIds = new Set(dynamicBadge.getBadges!({ userId, guildId: "" })
+                .filter(b => NATIVE_DIRECTORY_IDS[b.id])
+                .map(b => `vc-${userId}-${b.id}`));
+            return badges.filter((b: any) => !nativeIds.has(b.badge_id));
+        };
+    }
 }
 
 function unpatchBadges() {
     if (!badgesPatched) return;
     if (originalGetTestcordCustomBadges) BadgeAPIPlugin.getTestCordCustomBadges = originalGetTestcordCustomBadges;
+    if (originalGetBadges) BadgeAPIPlugin.getBadges = originalGetBadges;
+    if (originalGetDirectoryBadgesForUser) BadgeAPIPlugin.getDirectoryBadges = originalGetDirectoryBadgesForUser;
+    originalGetTestcordCustomBadges = null;
+    originalGetBadges = null;
+    originalGetDirectoryBadgesForUser = null;
     badgesPatched = false;
 }
 
@@ -679,6 +945,8 @@ function notifyUpdate() {
 function syncSpoofState() {
     clearWrapCache();
     notifyUpdate();
+    BadgeDirectoryStore?.emitChange?.();
+    UserProfileStore.emitChange?.();
 }
 
 function FakeUserProfileIcon({ className, style }: { className?: string; style?: React.CSSProperties; }) {
@@ -775,7 +1043,7 @@ function clearBadgeCache() {
 const dynamicBadge: ProfileBadge = {
     id: "fakeUserProfile-target",
     description: "Fake User Profile",
-    position: BadgePosition.END,
+    position: BadgePosition.START,
     shouldShow: ({ userId }) => settings.store.spoofBadges && isActive() && isCurrentUser(userId),
     getBadges: () => {
         const target = getTargetUser();
@@ -788,11 +1056,36 @@ const dynamicBadge: ProfileBadge = {
 
         const flags = (target as any).publicFlags ?? (target as any).flags ?? 0;
         const badges: ProfileBadge[] = [];
+        const nitro = getFakeNitro();
+
+        if (nitro) {
+            const level = NITRO_LEVELS[nitro.level];
+            const description = nitro.native?.description?.startsWith("Subscriber since")
+                ? nitro.native.description
+                : `Subscriber since ${nitro.since.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
+            badges.push({
+                id: "premium",
+                key: "fakeUserProfile-nitro",
+                name: "Nitro",
+                detail: "Stay subscribed to Nitro to level up this badge.",
+                description,
+                iconSrc: nitro.native?.iconSrc ?? (nitro.native?.icon
+                    ? `https://cdn.discordapp.com/badge-icons/${nitro.native.icon}.png`
+                    : level.icon),
+                largeIconSrc: level.complexIcon,
+                link: nitro.native?.link ?? "https://discord.com/settings/premium",
+                infoLabel: `Subscriber since ${nitro.since.getMonth() + 1}/${nitro.since.getDate()}/${String(nitro.since.getFullYear()).slice(-2)}`,
+                obtainedAt: nitro.since.toISOString(),
+                rarity: level.rarity as ProfileBadge["rarity"],
+                position: BadgePosition.START,
+            });
+        }
 
         for (const fb of FLAG_BADGES) {
             if ((flags & fb.flag) === fb.flag) {
                 badges.push({
-                    id: `fakeUserProfile-flag-${fb.flag}`,
+                    id: fb.id,
+                    key: `fakeUserProfile-flag-${fb.flag}`,
                     description: fb.description,
                     iconSrc: fb.image,
                     position: BadgePosition.END,
@@ -800,55 +1093,19 @@ const dynamicBadge: ProfileBadge = {
             }
         }
 
-        const premium = (target as any).premiumType ?? 0;
-        if (premium >= 1) {
-            const NITRO_ICONS = [
-                "https://cdn.discordapp.com/badge-icons/2ba85e8026a8614b640c2837bcdfe21b.png",
-                "https://cdn.discordapp.com/badge-icons/4f33c4a9c64ce221936bd256c356f91f.png",
-                "https://cdn.discordapp.com/badge-icons/4514fab914bdbfb4ad2fa23df76121a6.png",
-                "https://cdn.discordapp.com/badge-icons/2895086c18d5531d499862e41d1155a6.png",
-                "https://cdn.discordapp.com/badge-icons/0334688279c8359120922938dcb1d6f8.png",
-                "https://cdn.discordapp.com/badge-icons/0d61871f72bb9a33a7ae568c1fb4f20a.png",
-                "https://cdn.discordapp.com/badge-icons/11e2d339068b55d3a506cff34d3780f3.png",
-                "https://cdn.discordapp.com/badge-icons/cd5e2cfd9d7f27a8cdcd3e8a8d5dc9f4.png",
-                "https://cdn.discordapp.com/badge-icons/5b154df19c53dce2af92c9b61e6be5e2.png",
-            ];
-            const NITRO_M = [1, 3, 6, 12, 24, 36, 60, 72];
-            const nitroLevel = manual?.nitroLevel ?? -1;
-            const icon = nitroLevel >= 0 && nitroLevel < NITRO_ICONS.length ? NITRO_ICONS[nitroLevel] : NITRO_ICONS[0];
-            const NITRO_TIER_NAMES = ["", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Emerald", "Ruby", "Opal"];
-            const tierName = nitroLevel >= 0 && nitroLevel < NITRO_TIER_NAMES.length ? NITRO_TIER_NAMES[nitroLevel] : "";
-            let dateStr = "";
-            if (manual?.nitroLevel != null && manual.nitroLevel >= 0) {
-                const minMonths = NITRO_M[manual.nitroLevel] ?? 1;
-                const maxMonths = NITRO_M[manual.nitroLevel + 1] ?? minMonths + 12;
-                const nitroDate = makeDateInRange(target.id, minMonths, maxMonths);
-                const month = nitroDate.getMonth() + 1;
-                const day = nitroDate.getDate();
-                const year = nitroDate.getFullYear();
-                dateStr = `${month}/${day}/${String(year).slice(-2)}`;
-            }
-            const description = dateStr ? `NITRO ${tierName}\nSubscriber since ${dateStr}` : (tierName ? `NITRO ${tierName}` : "Discord Nitro");
-            const style = { width: "22px", height: "22px" };
-            badges.push({
-                id: "fakeUserProfile-nitro",
-                description,
-                iconSrc: icon,
-                position: BadgePosition.END,
-                props: { style },
-            });
-        }
-
         // Account age badge — tier follows the fake account age set in the menu
         if (manual?.showAccountAgeBadge) {
             const createdAt = (target as any).createdAt instanceof Date
                 ? (target as any).createdAt
                 : new Date(SnowflakeUtils.extractTimestamp(target.id));
-            const years = Math.max(1, Math.floor((Date.now() - createdAt.getTime()) / (365.25 * 86_400_000)));
+            const years = Math.max(0, Math.floor((Date.now() - createdAt.getTime()) / (365.25 * 86_400_000)));
             const tier = pickTier(ACCOUNT_AGE_TIERS, years);
             badges.push({
-                id: "fakeUserProfile-account-age",
+                id: "account_age",
+                key: "fakeUserProfile-account-age",
                 description: `Account Age ${tier.name}\nSince ${createdAt.toLocaleDateString()}`,
+                infoLabel: years < 1 ? "<1 year old" : `${years === 1 ? "1 year" : `${years} years`} old`,
+                obtainedAt: createdAt.toISOString(),
                 iconSrc: tier.icon,
                 position: BadgePosition.END,
             });
@@ -859,8 +1116,10 @@ const dynamicBadge: ProfileBadge = {
         if (gameTimeHours >= 0) {
             const tier = pickTier(GAME_TIME_TIERS, gameTimeHours);
             badges.push({
-                id: "fakeUserProfile-game-time",
+                id: "game_time",
+                key: "fakeUserProfile-game-time",
                 description: `Game Time ${tier.name}\n${Math.floor(gameTimeHours).toLocaleString()} hours played`,
+                infoLabel: `${Math.floor(gameTimeHours).toLocaleString()} hours of games played`,
                 iconSrc: tier.icon,
                 position: BadgePosition.END,
             });
@@ -871,8 +1130,10 @@ const dynamicBadge: ProfileBadge = {
         if (streamHours >= 0) {
             const tier = pickTier(STREAMING_TIERS, streamHours);
             badges.push({
-                id: "fakeUserProfile-streaming",
+                id: "streaming",
+                key: "fakeUserProfile-streaming",
                 description: `Streaming ${tier.name}\n${Math.floor(streamHours).toLocaleString()} hours streamed`,
+                infoLabel: `${Math.floor(streamHours).toLocaleString()} hours streamed`,
                 iconSrc: tier.icon,
                 position: BadgePosition.END,
             });
@@ -883,20 +1144,52 @@ const dynamicBadge: ProfileBadge = {
         if (gameVarietyCount >= 0) {
             const tier = pickTier(GAME_VARIETY_TIERS, gameVarietyCount);
             badges.push({
-                id: "fakeUserProfile-game-variety",
+                id: "game_variety",
+                key: "fakeUserProfile-game-variety",
                 description: `Game Variety ${tier.name}\n${Math.floor(gameVarietyCount).toLocaleString()} games played`,
+                infoLabel: `${Math.floor(gameVarietyCount).toLocaleString()} games played`,
                 iconSrc: tier.icon,
                 position: BadgePosition.END,
             });
         }
 
-        // Gifting badges
-        for (const gifting of GIFTING_BADGES) {
-            if (!manual?.giftingBadgeIds?.includes(gifting.id)) continue;
+        // Discord displays only the highest unlocked Gifting tier.
+        const gifting = [...GIFTING_BADGES].reverse().find(g => manual?.giftingBadgeIds?.includes(g.id));
+        if (gifting) {
             badges.push({
-                id: `fakeUserProfile-${gifting.id}`,
+                id: "gifting",
+                key: `fakeUserProfile-${gifting.id}`,
                 description: gifting.label,
+                infoLabel: gifting.label,
                 iconSrc: gifting.icon,
+                position: BadgePosition.END,
+            });
+        }
+
+        if (manual?.customBadgeIds?.includes("quest")) {
+            badges.push({
+                id: "quest_completed",
+                key: "fakeUserProfile-quest",
+                description: "Completed a quest",
+                iconSrc: "https://cdn.discordapp.com/badge-icons/7d9ae358c8c5e118768335dbe68b4fb8.png",
+                position: BadgePosition.END,
+            });
+        }
+        if (manual?.customBadgeIds?.includes("orbs")) {
+            badges.push({
+                id: "orb_profile_badge",
+                key: "fakeUserProfile-orbs",
+                description: "Orbs — Apprentice",
+                iconSrc: "https://cdn.discordapp.com/badge-icons/83d8a1eb09a8d64e59233eec5d4d5c2d.png",
+                position: BadgePosition.END,
+            });
+        }
+        if (manual?.customBadgeIds?.includes("oldname")) {
+            badges.push({
+                id: "legacy_username",
+                key: "fakeUserProfile-oldname",
+                description: manual.oldName ? `Old username: ${manual.oldName}` : "Old username",
+                iconSrc: "https://cdn.discordapp.com/badge-icons/6de6d34650760ba5551a79732e98ed60.png",
                 position: BadgePosition.END,
             });
         }
@@ -923,18 +1216,23 @@ const dynamicBadge: ProfileBadge = {
                 const BOOST_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
                 const dateStr = `${BOOST_MONTHS[boostDate.getMonth()]} ${boostDate.getDate()}, ${boostDate.getFullYear()}`;
                 badges.push({
-                    id: "fakeUserProfile-boost",
+                    id: `guild_booster_lvl${boostMonths + 1}`,
+                    key: "fakeUserProfile-boost",
                     description: `Server boosting since ${dateStr}`,
+                    infoLabel: `Server boosting since ${dateStr}`,
+                    obtainedAt: boostDate.toISOString(),
                     iconSrc: BOOST_ICONS[boostMonths],
                     position: BadgePosition.END,
                 });
             }
         }
 
-        cachedBadges = badges;
+        const selfId = UserStore.getCurrentUser()?.id ?? target.id;
+        const enriched = badges.map(badge => enrichNativeBadge(badge, selfId));
+        cachedBadges = enriched;
         cachedBadgesTarget = target;
         cachedBadgesManual = manual;
-        return badges;
+        return enriched;
     },
 };
 
@@ -961,7 +1259,7 @@ function buildFakeMessage(channelId: string, content: string, replyMessageRefere
                 banner: u.banner,
                 accent_color: u.accentColor ?? null,
                 global_name: u.globalName ?? null,
-                avatar_decoration_data: u.avatarDecorationData
+                avatar_decoration_data: settings.store.spoofAvatarDecoration && u.avatarDecorationData
                     ? { asset: u.avatarDecorationData.asset, sku_id: u.avatarDecorationData.skuId }
                     : null,
                 banner_color: null,
@@ -1012,6 +1310,7 @@ export default definePlugin({
         patchStore();
         patchUtils();
         patchBadges();
+        watchBadgeDirectory();
         patchPresence();
         patchCustomStatus();
 
@@ -1041,6 +1340,7 @@ export default definePlugin({
         clearWrapCache();
         unpatchPresence();
         unpatchBadges();
+        unpatchBadgeDirectory();
         unpatchCustomStatus();
         unpatchUtils();
         unpatchStore();
@@ -1189,7 +1489,7 @@ export default definePlugin({
     },
 
     getAvatarDecorationURL(args: { user?: User; avatarDecoration?: any; canAnimate?: boolean; }) {
-        if (!isActive()) return undefined;
+        if (!settings.store.spoofAvatarDecoration || !isActive()) return undefined;
         const { user, avatarDecoration, canAnimate } = args ?? {};
         const t = getTargetUser() as any;
         const manual = getCachedTarget()?.manualProfile;
@@ -1199,10 +1499,14 @@ export default definePlugin({
         const isOurUser = user?.id != null && isCurrentUser(user.id);
         const isOurDecoration = callerAsset === spoofedAsset;
         if (!isOurUser && !isOurDecoration) return undefined;
+        const skuId = t?.avatarDecorationData?.skuId || manual?.avatarDecorationSkuId;
+        if (skuId && /^\d{17,20}$/.test(skuId)) {
+            const format = canAnimate && spoofedAsset.startsWith("a_") ? "animated" : "static";
+            return `https://cdn.discordapp.com/media/v1/collectibles-shop/${skuId}/${format}`;
+        }
         const asset = canAnimate && spoofedAsset.startsWith("a_") ? spoofedAsset : spoofedAsset.replace(/^a_/, "");
         const passthrough = canAnimate && spoofedAsset.startsWith("a_") ? "" : "?passthrough=false";
-        const url = `https://cdn.discordapp.com/avatar-decoration-presets/${asset}.png${passthrough}`;
-        return url;
+        return `https://cdn.discordapp.com/avatar-decoration-presets/${asset}.png${passthrough}`;
     },
 
     profileHook(userId: string, original: any) {
@@ -1219,7 +1523,8 @@ export default definePlugin({
         // Always override banner / accentColor so a target without one actually clears ours.
         overrides.banner = targetProfile.banner ?? (target as any).banner ?? null;
         overrides.accentColor = targetProfile.accentColor ?? (target as any).accentColor ?? null;
-        if (settings.store.spoofProfileEffect && targetProfile.profileEffect) overrides.profileEffect = targetProfile.profileEffect;
+        if (settings.store.spoofProfileEffect) overrides.profileEffect = targetProfile.profileEffect ?? null;
+        if (settings.store.spoofProfileFrame) overrides.profileFrame = targetProfile.profileFrame ?? null;
         if (settings.store.spoofProfileEffect && targetProfile.popoutAnimationParticleType != null) overrides.popoutAnimationParticleType = targetProfile.popoutAnimationParticleType;
         if (settings.store.spoofProfileEffect && targetProfile.profileEffectExpiresAt != null) overrides.profileEffectExpiresAt = targetProfile.profileEffectExpiresAt;
         if (targetProfile.premiumType != null) overrides.premiumType = targetProfile.premiumType;
@@ -1258,6 +1563,9 @@ export default definePlugin({
 
         if (settings.store.spoofBadges) {
             overrides.badges = [];
+            overrides.legacyUsername = manual?.customBadgeIds?.includes("oldname")
+                ? manual.oldName || null
+                : targetProfile.legacyUsername ?? null;
         }
 
         if (settings.store.spoofActivities) {

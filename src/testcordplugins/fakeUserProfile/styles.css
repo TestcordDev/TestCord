@@ -432,3 +432,21 @@
     overflow-y: auto;
     padding-top: 10px;
 }
+
+/* Match Discord's rounded badge-row background when bot/system profiles omit it. */
+[aria-label="User Badges"]:not([class*="managed"]) {
+    position: relative;
+    border-radius: 8px;
+    isolation: isolate;
+}
+
+[aria-label="User Badges"]:not([class*="managed"])::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    border-radius: 8px;
+    background: rgba(151, 151, 159, 0.12);
+    pointer-events: none;
+}
+

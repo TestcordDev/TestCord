@@ -15,7 +15,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { ChannelStore, FluxDispatcher, Menu, React, RelationshipStore, RestAPI, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
 
-import { discoverModels, GROQ_MODEL_OPTIONS, PROVIDER_OPTIONS, testcordChat } from "./aiProvider";
+import { discoverModels, fetchCustomModels, GROQ_MODEL_OPTIONS, PROVIDER_OPTIONS, testcordChat } from "./aiProvider";
 
 // ── Settings ───────────────────────────────────────────────────────────────────
 
@@ -41,6 +41,33 @@ const settings = definePluginSettings({
         default: "",
         restartNeeded: false,
         hidden: () => settings.store.provider !== "groq",
+    },
+    customBaseUrl: {
+        type: OptionType.STRING,
+        description: "Custom provider base URL (OpenAI-compatible, e.g. https://api.openai.com/v1)",
+        default: "",
+        restartNeeded: false,
+        hidden: () => settings.store.provider !== "custom",
+    },
+    customApiKey: {
+        type: OptionType.STRING,
+        description: "Custom provider API key (sent as Bearer token)",
+        default: "",
+        restartNeeded: false,
+        hidden: () => settings.store.provider !== "custom",
+    },
+    customModel: {
+        type: OptionType.STRING,
+        description: "Custom provider model ID",
+        default: "",
+        restartNeeded: false,
+        hidden: () => settings.store.provider !== "custom",
+    },
+    customModelPicker: {
+        type: OptionType.COMPONENT,
+        description: "Fetch available models from the custom endpoint, then click one to select it",
+        component: () => <CustomModelPicker />,
+        hidden: () => settings.store.provider !== "custom",
     },
     systemPrompt: {
         type: OptionType.STRING,
@@ -141,6 +168,57 @@ function ModelDiscoveryPanel() {
                     </div>
                 ))}
             </div>
+        </div>
+    );
+}
+
+// ── Custom provider model picker ─────────────────────────────────────────────
+
+function CustomModelPicker() {
+    const [models, setModels] = useState<{ label: string; value: string; }[]>([]);
+    const [selected, setSelected] = useState(settings.store.customModel ?? "");
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    const fetchModels = async () => {
+        setLoading(true);
+        setError(null);
+        try {
+            setModels(await fetchCustomModels(settings.store.customBaseUrl ?? "", settings.store.customApiKey ?? ""));
+        } catch (e: any) {
+            setError(e?.message ?? "Failed to fetch models");
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <button
+                className="nai-send"
+                disabled={loading}
+                onClick={fetchModels}
+                style={{ alignSelf: "flex-start", padding: "6px 14px" }}
+            >
+                {loading ? "Fetching…" : "Fetch available models"}
+            </button>
+            {error && <div style={{ color: "#f04747", fontSize: "13px" }}>⚠ {error}</div>}
+            {selected && <div style={{ fontSize: "13px", opacity: 0.8 }}>Selected: <strong>{selected}</strong></div>}
+            {models.map(m => (
+                <div
+                    key={m.value}
+                    onClick={() => { settings.store.customModel = m.value; setSelected(m.value); }}
+                    style={{
+                        padding: "6px 10px",
+                        cursor: "pointer",
+                        fontSize: "13px",
+                        borderRadius: 4,
+                        background: selected === m.value ? "var(--background-modifier-selected, rgba(88,101,242,0.2))" : "transparent",
+                    }}
+                >
+                    {m.label}{selected === m.value ? "  ✓" : ""}
+                </div>
+            ))}
         </div>
     );
 }
@@ -581,7 +659,9 @@ Rules:
 
     const providerLabel = settings.store.provider === "groq"
         ? "Groq"
-        : settings.store.model || "Sakana Fugu Ultra";
+        : settings.store.provider === "custom"
+            ? (settings.store.customModel || "Custom")
+            : settings.store.model || "Sakana Fugu Ultra";
     const SUGGESTIONS = ["Explain AI transformers to me", "Write a poem about the night", "Give me 5 productivity tips"];
 
     // Render the message list only when messages change, not on every keystroke
