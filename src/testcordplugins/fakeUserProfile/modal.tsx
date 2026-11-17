@@ -4,28 +4,39 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { Flex } from "@components/Flex";
 import { FormSwitch } from "@components/FormSwitch";
 import { Margins } from "@utils/margins";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalProps, ModalRoot, ModalSize } from "@utils/modal";
-import { Button, Forms, IconUtils, React, showToast, Text, Toasts, useEffect, useState } from "@webpack/common";
+import { EmojiIntention } from "@vencord/discord-types/enums";
+import { findComponentByCodeLazy } from "@webpack";
+import { Button, Constants, EmojiStore, Forms, IconUtils, React, RestAPI, ScrollerThin, showToast, Slider, Text, TextInput, Toasts, useEffect, useState, useStateFromStores } from "@webpack/common";
 
-import { clearTarget, type FlairType,getCachedTarget, getManualProfile, loadTarget, logger, saveManualProfile, setEnabled, settings } from "./data";
+import { clearTarget, type FlairType, GAME_TIME_TIERS, GAME_VARIETY_TIERS, getCachedTarget, getManualProfile, loadTarget, logger, NITRO_LEVELS, saveManualProfile, setEnabled, settings,STREAMING_TIERS, type TieredBadge } from "./data";
 
-const DECORATIONS_API = "https://fakeprofile.sampath.me/decorations";
-const EFFECTS_API = "https://fakeprofile.sampath.me/profile-effects";
-const NAMEPLATES_API = "https://fakeprofile.sampath.me/nameplates";
-interface NameplatePreset { name: string; src: string; asset: string | null; }
+const NativeProfileFramePreview = findComponentByCodeLazy("DT/PwH");
 
-function extractNameplateAsset(src: string): string | null {
-    const shop = /collectibles-shop\/(\d+)\//.exec(src);
-    if (shop) return shop[1];
-    const asset = /assets\/collectibles\/nameplates\/(.+?)\/static/.exec(src);
-    if (asset) return asset[1];
-    return null;
+let liveProductsPromise: Promise<any[]> | null = null;
+function loadLiveProducts() {
+    if (!liveProductsPromise) {
+        liveProductsPromise = RestAPI.get({
+            url: Constants.Endpoints.COLLECTIBLES_CATEGORIES_V2,
+            query: { variants_return_style: 2, include_bundles: true, include_dynamic_blocks: true },
+        }).then(response => response.body.categories.flatMap((category: any) => category.products))
+            .catch(error => {
+                liveProductsPromise = null;
+                throw error;
+            });
+    }
+    return liveProductsPromise;
 }
+
+function collectiblePreviewUrl(skuId: string, animated = false) {
+    return `https://cdn.discordapp.com/media/v1/collectibles-shop/${skuId}/${animated ? "animated" : "static"}`;
+}
+
+interface NameplatePreset { name: string; src: string; asset: string; skuId: string; palette: string; label: string; }
+interface ProfileFramePreset { skuId: string; name: string; config: any; }
 
 let DecorationGridItem: React.ComponentType<any> | null = null;
 let DecorationGridDecoration: React.ComponentType<any> | null = null;
@@ -170,18 +181,105 @@ function BadgeBtn({ label, icon, active, onClick }: { label: string; icon?: stri
     );
 }
 
-const NITRO_LEVELS = [
-    { label: "None", icon: "" },
-    { label: "Nitro", icon: "https://cdn.discordapp.com/badge-icons/2ba85e8026a8614b640c2837bcdfe21b.png" },
-    { label: "Bronze (1 mo)", icon: "https://cdn.discordapp.com/badge-icons/4f33c4a9c64ce221936bd256c356f91f.png" },
-    { label: "Silver (3 mo)", icon: "https://cdn.discordapp.com/badge-icons/4514fab914bdbfb4ad2fa23df76121a6.png" },
-    { label: "Gold (6 mo)", icon: "https://cdn.discordapp.com/badge-icons/2895086c18d5531d499862e41d1155a6.png" },
-    { label: "Platinum (12 mo)", icon: "https://cdn.discordapp.com/badge-icons/0334688279c8359120922938dcb1d6f8.png" },
-    { label: "Diamond (24 mo)", icon: "https://cdn.discordapp.com/badge-icons/0d61871f72bb9a33a7ae568c1fb4f20a.png" },
-    { label: "Emerald (36 mo)", icon: "https://cdn.discordapp.com/badge-icons/11e2d339068b55d3a506cff34d3780f3.png" },
-    { label: "Ruby (60 mo)", icon: "https://cdn.discordapp.com/badge-icons/cd5e2cfd9d7f27a8cdcd3e8a8d5dc9f4.png" },
-    { label: "Opal (72+ mo)", icon: "https://cdn.discordapp.com/badge-icons/5b154df19c53dce2af92c9b61e6be5e2.png" },
-];
+// Discord-style tier slider: the badge toggle enables it, the slider picks one of
+// the real tier thresholds (the only values Discord itself displays).
+function TierPicker({ label, unit, tiers, value, onChange }: { label: string; unit: string; tiers: TieredBadge[]; value: number; onChange: (v: number) => void; }) {
+    const on = value >= 0;
+    const idx = on ? Math.max(0, tiers.findIndex(t => t.threshold >= value)) : 0;
+    return (
+        <div className="fup-field">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: on ? 8 : 0 }}>
+                <span className="fup-section-label" style={{ marginBottom: 0 }}>{label}</span>
+                <button
+                    type="button"
+                    className={`fup-badge ${on ? "fup-badge--on" : ""}`}
+                    onClick={() => onChange(on ? -1 : tiers[0].threshold)}
+                >
+                    {on ? `On — ${tiers[idx].name} (${tiers[idx].threshold.toLocaleString()} ${unit})` : "Off"}
+                </button>
+            </div>
+            {on && (
+                <Slider
+                    key={`${label}-${value}`}
+                    minValue={0}
+                    maxValue={tiers.length - 1}
+                    initialValue={idx}
+                    markers={tiers.map((_, i) => i)}
+                    stickToMarkers={true}
+                    keyboardStep={1}
+                    onValueChange={(v: number) => onChange(tiers[Math.round(v)].threshold)}
+                    onValueRender={(v: number) => `${tiers[Math.round(v)].name} — ${tiers[Math.round(v)].threshold.toLocaleString()} ${unit}`}
+                    onMarkerRender={(v: number) => <span style={{ fontSize: 9, opacity: 0.6 }}>{tiers[v].name}</span>}
+                />
+            )}
+        </div>
+    );
+}
+
+// Emoji picker for the fake status. Same loading path AutoReact uses:
+// guild (incl. nitro-boosted) emoji + the full unicode set, searchable.
+const EMOJI_GRID_LIMIT = 150;
+const EMOJI_SEARCH_LIMIT = 60;
+
+interface PickedEmoji { name: string; id: string | null; animated: boolean; surrogates?: string; }
+
+function StatusEmojiPicker({ onPick }: { onPick: (emoji: PickedEmoji) => void; }) {
+    const [query, setQuery] = useState("");
+    const [limit, setLimit] = useState(EMOJI_GRID_LIMIT);
+
+    const results = useStateFromStores(
+        [EmojiStore],
+        () => {
+            const custom = Object.values(EmojiStore.getGuilds()).flatMap(guild => guild.usableEmojis);
+            const all = [...custom, ...EmojiStore.getDisambiguatedEmojiContext().getDisambiguatedEmoji()];
+            const trimmed = query.trim();
+            return trimmed
+                ? EmojiStore.getSearchResultsOrder(all, trimmed, EMOJI_SEARCH_LIMIT, EmojiIntention.REACTION)
+                : all;
+        },
+        [query]
+    );
+
+    const visible = results.length > limit ? results.slice(0, limit) : results;
+    const remaining = results.length - visible.length;
+
+    return (
+        <div className="fup-emoji-picker">
+            <TextInput
+                value={query}
+                onChange={(text: string) => { setQuery(text); setLimit(EMOJI_GRID_LIMIT); }}
+                placeholder="Search all Discord emoji"
+            />
+            <ScrollerThin fade className="fup-emoji-grid">
+                {visible.map((emoji: any, i: number) => (
+                    <button
+                        key={emoji.type === 1 ? emoji.id : `${emoji.name}:${i}`}
+                        type="button"
+                        title={`:${emoji.name}:`}
+                        className="fup-emoji-cell"
+                        onClick={() => onPick(emoji.type === 1
+                            ? { name: emoji.name, id: emoji.id, animated: emoji.animated }
+                            : { name: emoji.surrogates || emoji.name, id: null, animated: false })}
+                    >
+                        {emoji.type === 1
+                            ? <img src={IconUtils.getEmojiURL({ id: emoji.id, animated: emoji.animated, size: 32 })} alt={emoji.name} width={28} height={28} />
+                            : emoji.surrogates}
+                    </button>
+                ))}
+            </ScrollerThin>
+            {remaining > 0 && (
+                <Button
+                    size={Button.Sizes.SMALL}
+                    color={Button.Colors.TRANSPARENT}
+                    look={Button.Looks.LINK}
+                    onClick={() => setLimit(l => l + EMOJI_GRID_LIMIT)}
+                >
+                    Load more ({remaining} left)
+                </Button>
+            )}
+        </div>
+    );
+}
 
 const BOOST_LEVELS = [
     { label: "None", icon: "" },
@@ -259,53 +357,49 @@ export function FakeUserProfileModal({ modalProps }: { modalProps: ModalProps; }
     const [decorations, setDecorations] = useState<DecorationPreset[]>([]);
     const [effects, setEffects] = useState<ProfileEffectPreset[]>([]);
     const [nameplates, setNameplates] = useState<NameplatePreset[]>([]);
+    const [frames, setFrames] = useState<ProfileFramePreset[]>([]);
     const [nameplatesLoaded, setNameplatesLoaded] = useState(false);
     const [decoOpen, setDecoOpen] = useState(false);
     const [effectOpen, setEffectOpen] = useState(false);
     const [nameplateOpen, setNameplateOpen] = useState(false);
-
-    useEffect(() => {
-        const normalizeItems = (data: any) => {
-            if (Array.isArray(data)) return data;
-            if (data && typeof data === "object") return Object.values(data);
-            return [];
-        };
-        fetch(DECORATIONS_API)
-            .then(r => r.json())
-            .then((data: any) => {
-                const items = normalizeItems(data);
-                if (!items.length) logger.warn("Decorations API returned no usable data", data);
-                setDecorations(items as DecorationPreset[]);
-            })
-            .catch(e => logger.error("Failed to fetch decorations", e));
-        fetch(EFFECTS_API)
-            .then(r => r.json())
-            .then((data: any) => {
-                const items = normalizeItems(data);
-                if (!items.length) logger.warn("Effects API returned no usable data at fakeprofile.sampath.me/profile-effects", data);
-                setEffects(items as ProfileEffectPreset[]);
-            })
-            .catch(e => logger.error("Failed to fetch effects", e));
-    }, []);
+    const [frameOpen, setFrameOpen] = useState(false);
 
     useEffect(() => {
         let cancelled = false;
-        async function loadNameplates() {
-            try {
-                const res = await fetch(NAMEPLATES_API);
-                const data = await res.json();
-                if (cancelled) return;
-                const raw = Array.isArray(data) ? data : (data && typeof data === "object" ? Object.values(data) : []);
-                const items = (raw as any[])
-                    .filter((n: any) => n && typeof n.src === "string")
-                    .map((n: any) => ({ name: n.name ?? "Nameplate", src: n.src as string, asset: extractNameplateAsset(n.src) }));
-                setNameplates(items as NameplatePreset[]);
-                setNameplatesLoaded(true);
-            } catch (e) {
-                logger.error("Failed to fetch nameplates", e);
-            }
-        }
-        loadNameplates();
+        loadLiveProducts().then(products => {
+            if (cancelled) return;
+            setDecorations(products.filter(p => p.type === 0 && p.items?.[0]?.asset).map(p => ({
+                asset: p.items[0].asset,
+                skuId: p.sku_id,
+                name: p.name,
+                animated: p.items[0].asset.startsWith("a_"),
+            })));
+            setEffects(products.filter(p => p.type === 1 && p.items?.[0]).map(p => ({
+                id: p.sku_id,
+                skuId: p.sku_id,
+                config: p.items[0],
+            })));
+            setNameplates(products.filter(p => p.type === 2 && p.items?.[0]?.asset).map(p => ({
+                name: p.name,
+                src: collectiblePreviewUrl(p.sku_id),
+                asset: p.items[0].asset,
+                skuId: p.items[0].sku_id,
+                palette: p.items[0].palette ?? "",
+                label: p.items[0].label ?? p.name,
+            })));
+            setFrames(products.filter(p => p.type === 3 && p.items?.[0]?.layers?.length).map(p => ({
+                skuId: p.sku_id,
+                name: p.name,
+                config: {
+                    ...p.items[0],
+                    innerWidth: p.items[0].inner_width,
+                    overflowTop: p.items[0].overflow_top,
+                    overflowBottom: p.items[0].overflow_bottom,
+                    overflowHorizontal: p.items[0].overflow_horizontal,
+                },
+            })));
+            setNameplatesLoaded(true);
+        }).catch(e => logger.error("Failed to fetch Discord collectibles", e));
         return () => { cancelled = true; };
     }, []);
 
@@ -338,14 +432,25 @@ export function FakeUserProfileModal({ modalProps }: { modalProps: ModalProps; }
     const [manualStreamHours, setManualStreamHours] = useState(String(initialManual.streamHours ?? -1));
     const [manualGameVarietyCount, setManualGameVarietyCount] = useState(String(initialManual.gameVarietyCount ?? -1));
     const [manualGiftingBadgeIds, setManualGiftingBadgeIds] = useState<string[]>(initialManual.giftingBadgeIds ?? []);
+    const [manualStatusText, setManualStatusText] = useState(initialManual.statusText ?? "");
+    const [manualStatusEmoji, setManualStatusEmoji] = useState<{ name: string; id: string | null; animated: boolean; } | null>(
+        initialManual.statusEmojiId || initialManual.statusEmojiName
+            ? { name: initialManual.statusEmojiName, id: initialManual.statusEmojiId || null, animated: initialManual.statusEmojiAnimated }
+            : null
+    );
+    const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+    const [spoofStatus, setSpoofStatus] = useState(settings.store.spoofStatus ?? true);
     const [manualNameplateAsset, setManualNameplateAsset] = useState(initialManual.nameplateAsset);
     const [manualNameplateSkuId, setManualNameplateSkuId] = useState(initialManual.nameplateSkuId);
     const [manualNameplatePalette, setManualNameplatePalette] = useState(initialManual.nameplatePalette);
     const [manualNameplateLabel, setManualNameplateLabel] = useState(initialManual.nameplateLabel);
     const [manualProfileEffectId, setManualProfileEffectId] = useState(initialManual.profileEffectId);
     const [manualProfileEffectAsset, setManualProfileEffectAsset] = useState(initialManual.profileEffectAsset);
+    const [manualProfileFrameSkuId, setManualProfileFrameSkuId] = useState(initialManual.profileFrameConfig?.skuId ?? "");
+    const [spoofAvatarDecoration, setSpoofAvatarDecoration] = useState(settings.store.spoofAvatarDecoration);
     const [spoofNameplate, setSpoofNameplate] = useState(settings.store.spoofNameplate);
     const [spoofProfileEffect, setSpoofProfileEffect] = useState(settings.store.spoofProfileEffect);
+    const [spoofProfileFrame, setSpoofProfileFrame] = useState(settings.store.spoofProfileFrame);
 
     async function apply() {
         settings.store.targetMode = "lookup";
@@ -379,13 +484,10 @@ export function FakeUserProfileModal({ modalProps }: { modalProps: ModalProps; }
             return;
         }
 
+        // Tier sliders already snap to real tier thresholds — values are always valid.
         const gameTimeHours = Number(manualGameTimeHours);
         const streamHours = Number(manualStreamHours);
         const gameVarietyCount = Number(manualGameVarietyCount);
-        if ([gameTimeHours, streamHours, gameVarietyCount].some(v => !Number.isFinite(v))) {
-            showToast("Badge amounts must be numbers. Use -1 to turn a badge off.", Toasts.Type.FAILURE);
-            return;
-        }
 
         const manual = saveManualProfile({
             id,
@@ -414,15 +516,22 @@ export function FakeUserProfileModal({ modalProps }: { modalProps: ModalProps; }
             giftingBadgeIds: manualGiftingBadgeIds,
             avatarDecoration: manualAvatarDecoration,
             decorationAsset: manualDecorationAsset,
+            avatarDecorationSkuId: decorations.find(d => d.asset === manualAvatarDecoration)?.skuId ?? manualDecorationAsset,
             nameplateAsset: manualNameplateAsset,
             nameplateSkuId: manualNameplateSkuId,
             nameplatePalette: manualNameplatePalette,
             nameplateLabel: manualNameplateLabel,
             profileEffectId: manualProfileEffectId,
             profileEffectAsset: manualProfileEffectAsset,
+            profileEffectConfig: effects.find(e => e.skuId === manualProfileEffectId)?.config,
+            profileFrameConfig: frames.find(f => f.skuId === manualProfileFrameSkuId)?.config,
             createdAt: manualCreatedAt,
             email: manualEmail,
             phone: manualPhone,
+            statusText: manualStatusText.trim(),
+            statusEmojiId: manualStatusEmoji?.id ?? "",
+            statusEmojiName: manualStatusEmoji?.name ?? "",
+            statusEmojiAnimated: manualStatusEmoji?.animated ?? false,
             customBadgeIds: manualCustomBadgeIds,
             oldName: manualOldName,
             copiedUserId: "",
@@ -562,7 +671,7 @@ export function FakeUserProfileModal({ modalProps }: { modalProps: ModalProps; }
 
                         <SectionLabel>Nitro badge tier</SectionLabel>
                         <div className="fup-badges" style={{ marginBottom: 14 }}>
-                            {NITRO_LEVELS.map((n, i) => (
+                            {[{ label: "None", icon: "" }, ...NITRO_LEVELS].map((n, i) => (
                                 <BadgeBtn key={i} label={n.label} icon={n.icon || undefined} active={manualNitroLevel === (i - 1)} onClick={() => {
                                     const level = i - 1;
                                     setManualNitroLevel(level);
@@ -608,9 +717,61 @@ export function FakeUserProfileModal({ modalProps }: { modalProps: ModalProps; }
                         <div className="fup-field">
                             <FormSwitch value={manualShowAccountAgeBadge} onChange={setManualShowAccountAgeBadge} description="Shows the Account Age badge with the tier matching the creation date above." title="Account Age badge" />
                         </div>
-                        <Field label="Game Time hours (-1 = off)" value={manualGameTimeHours} placeholder="-1" onChange={setManualGameTimeHours} />
-                        <Field label="Streaming hours (-1 = off)" value={manualStreamHours} placeholder="-1" onChange={setManualStreamHours} />
-                        <Field label="Game Variety games played (-1 = off)" value={manualGameVarietyCount} placeholder="-1" onChange={setManualGameVarietyCount} />
+                        <TierPicker
+                            label="Game Time"
+                            unit="hours"
+                            tiers={GAME_TIME_TIERS}
+                            value={Number(manualGameTimeHours)}
+                            onChange={v => setManualGameTimeHours(String(v))}
+                        />
+                        <TierPicker
+                            label="Streaming"
+                            unit="hours"
+                            tiers={STREAMING_TIERS}
+                            value={Number(manualStreamHours)}
+                            onChange={v => setManualStreamHours(String(v))}
+                        />
+                        <TierPicker
+                            label="Games Played"
+                            unit="games"
+                            tiers={GAME_VARIETY_TIERS}
+                            value={Number(manualGameVarietyCount)}
+                            onChange={v => setManualGameVarietyCount(String(v))}
+                        />
+
+                        <SectionLabel>Fake status</SectionLabel>
+                        <div className="fup-field">
+                            <input
+                                className="fup-input"
+                                value={manualStatusText}
+                                onChange={e => setManualStatusText(e.target.value)}
+                                placeholder="Status text (e.g. playing a game...)"
+                                maxLength={128}
+                            />
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+                                {manualStatusEmoji && (
+                                    <div className="fup-status-emoji">
+                                        {manualStatusEmoji.id
+                                            ? <img src={IconUtils.getEmojiURL({ id: manualStatusEmoji.id, animated: manualStatusEmoji.animated, size: 32 })} alt={manualStatusEmoji.name} width={28} height={28} />
+                                            : <span className="fup-status-emoji-unicode">{manualStatusEmoji.name}</span>}
+                                    </div>
+                                )}
+                                <button type="button" className="fup-badge" onClick={() => setEmojiPickerOpen(o => !o)}>
+                                    {emojiPickerOpen ? "Close emoji picker" : (manualStatusEmoji ? `: ${manualStatusEmoji.name} :` : "Pick status emoji")}
+                                </button>
+                                {manualStatusEmoji && (
+                                    <button type="button" className="fup-badge" onClick={() => setManualStatusEmoji(null)}>
+                                        Clear
+                                    </button>
+                                )}
+                            </div>
+                            {emojiPickerOpen && (
+                                <StatusEmojiPicker
+                                    onPick={e => { setManualStatusEmoji(e); setEmojiPickerOpen(false); }}
+                                />
+                            )}
+                            <div className="fup-hint">Emoji is shown next to your fake status in the member list and profile. Animated / guild emoji work too (nitro emoji) — no real status is sent anywhere.</div>
+                        </div>
 
                         <SectionLabel>Gifting badges</SectionLabel>
                         <div className="fup-badges" style={{ marginBottom: 14 }}>
@@ -657,7 +818,7 @@ export function FakeUserProfileModal({ modalProps }: { modalProps: ModalProps; }
                                     >
                                         <div className="fup-decoration-preview">
                                             <img
-                                                src={`https://cdn.discordapp.com/avatar-decoration-presets/${d.asset}.png`}
+                                                src={collectiblePreviewUrl(d.skuId, d.animated)}
                                                 alt={d.name || d.asset}
                                                 className="fup-decoration-img"
                                                 onError={e => {
@@ -696,9 +857,11 @@ export function FakeUserProfileModal({ modalProps }: { modalProps: ModalProps; }
                                             key={n.src}
                                             className={`fup-decoration-item ${manualNameplateAsset === n.asset ? "fup-decoration-item--selected" : ""}`}
                                             onClick={() => {
-                                                const newval = manualNameplateAsset === n.asset ? "" : n.asset!;
+                                                const newval = manualNameplateAsset === n.asset ? "" : n.asset;
                                                 setManualNameplateAsset(newval);
-                                                setManualNameplateSkuId(newval);
+                                                setManualNameplateSkuId(newval ? n.skuId : "");
+                                                setManualNameplatePalette(newval ? n.palette : "");
+                                                setManualNameplateLabel(newval ? n.label : "");
                                             }}
                                         >
                                             <div className="fup-decoration-preview" style={{ height: 40, borderRadius: 6 }}>
@@ -736,6 +899,37 @@ export function FakeUserProfileModal({ modalProps }: { modalProps: ModalProps; }
                                 </div>
                             </div>
                             <Field label="Label (optional)" value={manualNameplateLabel} placeholder="Display name" onChange={setManualNameplateLabel} />
+                        </Collapsible>
+
+                        <div className="fup-divider" />
+
+                        <Collapsible label="Profile frame" count={frames.length} open={frameOpen} onToggle={() => setFrameOpen(!frameOpen)}>
+                            <div className="fup-effect-grid">
+                                <div
+                                    className={`fup-effect-item ${!manualProfileFrameSkuId ? "fup-effect-item--selected" : ""}`}
+                                    onClick={() => setManualProfileFrameSkuId("")}
+                                >
+                                    <div className="fup-effect-preview">
+                                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <circle cx="12" cy="12" r="10" />
+                                            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+                                        </svg>
+                                    </div>
+                                    <span className="fup-effect-label">None</span>
+                                </div>
+                                {frames.map(frame => (
+                                    <div
+                                        key={frame.skuId}
+                                        className={`fup-effect-item ${manualProfileFrameSkuId === frame.skuId ? "fup-effect-item--selected" : ""}`}
+                                        onClick={() => setManualProfileFrameSkuId(manualProfileFrameSkuId === frame.skuId ? "" : frame.skuId)}
+                                    >
+                                        <div className="fup-effect-preview">
+                                            <NativeProfileFramePreview frame={frame.config} />
+                                        </div>
+                                        <span className="fup-effect-label">{frame.name}</span>
+                                    </div>
+                                ))}
+                            </div>
                         </Collapsible>
 
                         <div className="fup-divider" />
@@ -839,8 +1033,11 @@ export function FakeUserProfileModal({ modalProps }: { modalProps: ModalProps; }
                 <FormSwitch value={sendRealToo} onChange={v => { settings.store.sendRealToo = v; setSendRealToo(v); }} description="Also send the real message in addition to the local fake." disabled={!fakeMessages} title="Send real message too" />
                 <FormSwitch value={spoofBadges} onChange={v => { settings.store.spoofBadges = v; setSpoofBadges(v); }} description="Mirror the target's badges onto your client-side profile." title="Spoof badges" />
                 <FormSwitch value={spoofActivities} onChange={v => { settings.store.spoofActivities = v; setSpoofActivities(v); }} description="Mirror the target's connected accounts and game collection." title="Spoof activities and connections" />
+                <FormSwitch value={spoofStatus} onChange={v => { settings.store.spoofStatus = v; setSpoofStatus(v); }} description="Show the manual profile's fake custom status (text + emoji) locally." title="Spoof fake status" />
+                <FormSwitch value={spoofAvatarDecoration} onChange={v => { settings.store.spoofAvatarDecoration = v; setSpoofAvatarDecoration(v); }} description="Mirror the chosen avatar decoration onto your client-side profile." title="Spoof avatar decoration" />
                 <FormSwitch value={spoofNameplate} onChange={v => { settings.store.spoofNameplate = v; setSpoofNameplate(v); }} description="Mirror the chosen nameplate onto your client-side profile." title="Spoof nameplate" />
-                <FormSwitch value={spoofProfileEffect} onChange={v => { settings.store.spoofProfileEffect = v; setSpoofProfileEffect(v); }} description="Mirror the chosen profile effect onto your client-side profile." hideBorder title="Spoof profile effect" />
+                <FormSwitch value={spoofProfileEffect} onChange={v => { settings.store.spoofProfileEffect = v; setSpoofProfileEffect(v); }} description="Mirror the chosen profile effect onto your client-side profile." title="Spoof profile effect" />
+                <FormSwitch value={spoofProfileFrame} onChange={v => { settings.store.spoofProfileFrame = v; setSpoofProfileFrame(v); }} description="Mirror the chosen profile frame onto your client-side profile." hideBorder title="Spoof profile frame" />
             </ModalContent>
             <ModalFooter className="fup-footer">
                 <button className="fup-btn fup-btn-danger" onClick={clear} disabled={!target}>Clear</button>

@@ -230,7 +230,7 @@ async function processMessageFetch(response: FetchMessagesResponse) {
         for (const message of [...response.body, ...(response.body.extra ?? [])]) {
             if (isEditHistoryTempCleared(message.id)) continue;
             const record = historyMap.get(message.id);
-            if (!record?.message.editHistory?.length || !isEditHistoryNewer(record.message, message)) continue;
+            if (!record?.message?.editHistory?.length || !isEditHistoryNewer(record.message, message)) continue;
             message.editHistory = record.message.editHistory;
             try {
                 renderApi?.invalidateMessageClassCache(message.id);
@@ -815,7 +815,11 @@ function onFluxMessageCreate(payload: MessageCreatePayload) {
 
 async function onFluxMessageUpdate(payload: MessageUpdatePayload) {
     const channelId = payload.message?.channel_id;
-    if (channelId) invalidateChannelSnapshots(channelId);
+    // An update never removes logged rows, so keep the DB mirrors and just bump
+    // the version — mirror-based reads stay free and the queueRecord upsert below
+    // keeps them current. Dropping them here (like MESSAGE_DELETE) made every
+    // fetch in an active channel repay a full-channel DB cursor walk.
+    if (channelId) touchChannelSnapshot(channelId);
     await handleMessageUpdate(payload);
 }
 

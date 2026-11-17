@@ -1,0 +1,609 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/* ------------------------------------------------------------- phantom message */
+
+.vc-scheduled-msg-phantom {
+    opacity: 0.5 !important;
+}
+
+.vc-scheduled-msg-phantom:hover {
+    opacity: 0.72 !important;
+}
+
+.vc-scheduled-msg-accessory {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: fit-content;
+    margin-top: 4px;
+    padding: 3px 8px;
+    color: var(--text-muted);
+    background: color-mix(in srgb, var(--text-strong) 8%, transparent);
+    border-radius: 4px;
+    font-size: 12px;
+    pointer-events: none;
+}
+
+/* ---------------------------------------------------------------------- panel */
+
+.vc-ms-panel {
+    display: flex;
+    min-height: 420px;
+    flex-direction: column;
+    gap: 12px;
+    padding: 2px 2px 4px;
+}
+
+.vc-ms-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.vc-ms-header-icon {
+    display: flex;
+    width: 38px;
+    height: 38px;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-strong);
+    background: var(--bg-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+}
+
+.vc-ms-header-text {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.vc-ms-header-title {
+    color: var(--text-strong);
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+
+.vc-ms-header-sub {
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.vc-ms-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    background: var(--bg-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+}
+
+.vc-ms-tab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    justify-content: center;
+    flex: 1;
+    padding: 7px 12px;
+    color: var(--text-muted);
+    background: transparent;
+    border: none;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.vc-ms-tab:hover {
+    color: var(--text-default);
+    background: color-mix(in srgb, var(--text-strong) 8%, transparent);
+}
+
+.vc-ms-tab.vc-ms-active {
+    color: var(--text-strong);
+    background: var(--bg-1, var(--bg-2));
+    box-shadow: 0 1px 0 rgb(0 0 0 / 20%), 0 0 0 1px var(--border-subtle);
+}
+
+.vc-ms-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.vc-ms-search-input,
+.vc-ms-picker-input {
+    box-sizing: border-box;
+    min-width: 0;
+    flex: 1;
+    width: 100%;
+    padding: 9px 10px;
+    color: var(--text-default);
+    background: var(--bg-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    font-family: var(--font-primary);
+    font-size: 13px;
+    outline: none;
+    transition: border-color 120ms ease;
+}
+
+.vc-ms-search-input::placeholder,
+.vc-ms-picker-input::placeholder {
+    color: var(--text-muted);
+}
+
+.vc-ms-search-input:focus,
+.vc-ms-picker-input:focus {
+    border-color: var(--brand-500);
+}
+
+.vc-ms-segment {
+    display: flex;
+    padding: 3px;
+    background: var(--bg-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+}
+
+.vc-ms-segment-btn {
+    padding: 5px 10px;
+    color: var(--text-muted);
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.vc-ms-segment-btn:hover {
+    color: var(--text-default);
+}
+
+.vc-ms-segment-btn.vc-ms-active {
+    color: #fff;
+    background: var(--brand-500);
+}
+
+.vc-ms-list {
+    display: flex;
+    max-height: 46vh;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+    padding-right: 4px;
+    scrollbar-color: var(--icon-default) transparent;
+}
+
+.vc-ms-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 12px 12px 14px;
+    background: var(--bg-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: 11px;
+    transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+.vc-ms-card:hover {
+    background: var(--bg-1, var(--bg-2));
+    border-color: color-mix(in srgb, var(--brand-500) 45%, var(--border-subtle));
+}
+
+.vc-ms-card-main {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.vc-ms-card-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.vc-ms-avatar {
+    width: 22px;
+    height: 22px;
+    flex: none;
+    border-radius: 6px;
+    object-fit: cover;
+}
+
+.vc-ms-avatar-fallback {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    background: color-mix(in srgb, var(--text-strong) 12%, transparent);
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.vc-ms-card-guild {
+    overflow: hidden;
+    max-width: 40%;
+    color: var(--text-strong);
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-ms-card-sep {
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.vc-ms-card-channel {
+    overflow: hidden;
+    color: var(--text-default);
+    font-size: 13px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-ms-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    margin-left: auto;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+}
+
+.vc-ms-badge-once {
+    color: var(--text-muted);
+    background: color-mix(in srgb, var(--text-strong) 10%, transparent);
+}
+
+.vc-ms-badge-repeat {
+    color: #fff;
+    background: color-mix(in srgb, var(--brand-500) 78%, transparent);
+}
+
+.vc-ms-card-content {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--text-default);
+    font-size: 13px;
+    line-height: 1.4;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.vc-ms-card-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted);
+    font-size: 11px;
+}
+
+.vc-ms-meta-dot {
+    opacity: 0.6;
+}
+
+.vc-ms-card-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+}
+
+.vc-ms-icon-btn {
+    display: flex;
+    width: 28px;
+    height: 28px;
+    align-items: center;
+    justify-content: center;
+    color: var(--icon-default, var(--text-muted));
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.vc-ms-icon-btn:hover {
+    color: var(--text-strong);
+    background: color-mix(in srgb, var(--text-strong) 10%, transparent);
+}
+
+.vc-ms-icon-btn.vc-ms-active {
+    color: var(--text-strong);
+    background: color-mix(in srgb, var(--text-strong) 12%, transparent);
+}
+
+.vc-ms-meta-error {
+    overflow: hidden;
+    color: var(--status-danger);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-ms-card:focus-visible,
+.vc-ms-icon-btn:focus-visible,
+.vc-ms-tab:focus-visible,
+.vc-ms-segment-btn:focus-visible,
+.vc-ms-picker-item:focus-visible {
+    outline: 2px solid var(--brand-500);
+    outline-offset: 1px;
+}
+
+.vc-ms-icon-btn-danger:hover {
+    color: #fff;
+    background: var(--status-danger);
+}
+
+.vc-ms-icon-btn-danger.vc-ms-confirming {
+    color: #fff;
+    background: var(--status-danger);
+    border-color: color-mix(in srgb, var(--status-danger) 70%, #fff);
+}
+
+.vc-ms-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 56px 24px;
+    color: var(--text-muted);
+    font-size: 13px;
+}
+
+.vc-ms-empty svg {
+    opacity: 0.45;
+}
+
+/* ----------------------------------------------------------------------- form */
+
+.vc-ms-form {
+    display: flex;
+    max-height: 56vh;
+    flex-direction: column;
+    gap: 14px;
+    overflow-y: auto;
+    padding-right: 4px;
+    scrollbar-color: var(--icon-default) transparent;
+}
+
+.vc-ms-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.vc-ms-label {
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.vc-ms-hint {
+    color: var(--text-muted);
+    font-size: 11px;
+}
+
+.vc-ms-textarea,
+.vc-ms-input,
+.vc-ms-select {
+    padding: 9px 10px;
+    color: var(--text-default);
+    background: var(--bg-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    font-family: var(--font-primary);
+    font-size: 13px;
+    outline: none;
+    transition: border-color 120ms ease;
+}
+
+.vc-ms-textarea {
+    min-height: 84px;
+    line-height: 1.45;
+    resize: vertical;
+}
+
+.vc-ms-textarea:focus,
+.vc-ms-input:focus,
+.vc-ms-select:focus {
+    border-color: var(--brand-500);
+}
+
+.vc-ms-input-narrow {
+    width: 84px;
+    flex: none;
+}
+
+.vc-ms-select {
+    padding-right: 6px;
+}
+
+.vc-ms-file-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 4px 8px;
+    color: var(--text-default);
+    background: var(--bg-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    overflow-wrap: anywhere;
+}
+
+.vc-ms-file-remove {
+    color: var(--text-muted);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+}
+
+.vc-ms-file-remove:focus-visible {
+    outline: 2px solid var(--brand-500);
+}
+
+.vc-ms-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.vc-ms-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-default);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.vc-ms-check input {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--brand-500);
+}
+
+.vc-ms-error {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 11px;
+    color: var(--text-strong);
+    background: color-mix(in srgb, var(--status-danger) 18%, transparent);
+    border: 1px solid color-mix(in srgb, var(--status-danger) 45%, transparent);
+    border-radius: 8px;
+    font-size: 12px;
+}
+
+.vc-ms-form-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 4px;
+    border-top: 1px solid var(--border-subtle);
+    padding-bottom: 4px;
+}
+
+/* -------------------------------------------------------------------- picker */
+
+.vc-ms-picker {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.vc-ms-picker-col {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.vc-ms-picker-list {
+    display: flex;
+    max-height: 168px;
+    flex-direction: column;
+    gap: 2px;
+    overflow-y: auto;
+    padding: 4px;
+    background: var(--bg-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: 9px;
+    scrollbar-color: var(--icon-default) transparent;
+}
+
+.vc-ms-picker-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 7px;
+    color: var(--text-default);
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.vc-ms-picker-item:hover {
+    background: color-mix(in srgb, var(--text-strong) 9%, transparent);
+}
+
+.vc-ms-picker-item.vc-ms-active {
+    color: #fff;
+    background: color-mix(in srgb, var(--brand-500) 32%, transparent);
+}
+
+.vc-ms-picker-img {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    border-radius: 5px;
+    object-fit: cover;
+}
+
+.vc-ms-picker-img-fallback {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    background: color-mix(in srgb, var(--text-strong) 12%, transparent);
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.vc-ms-picker-item.vc-ms-active .vc-ms-picker-img-fallback {
+    color: #fff;
+    background: color-mix(in srgb, #fff 22%, transparent);
+}
+
+.vc-ms-picker-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-ms-picker-empty {
+    padding: 10px;
+    color: var(--text-muted);
+    font-size: 12px;
+    text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vc-ms-card,
+    .vc-ms-tab,
+    .vc-ms-icon-btn {
+        transition: none;
+    }
+}

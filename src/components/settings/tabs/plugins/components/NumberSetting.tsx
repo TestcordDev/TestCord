@@ -20,7 +20,7 @@ import { isSettingDisabled } from "@api/PluginManager";
 import { OptionType, PluginSettingBigIntDef, PluginSettingNumberDef } from "@utils/types";
 import { React, TextInput, useState } from "@webpack/common";
 
-import { resolveError, SettingProps, SettingsSection } from "./Common";
+import { resolveError, SettingProps, SettingsSection, useSettingState } from "./Common";
 
 const MAX_SAFE_NUMBER = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -30,12 +30,20 @@ export function NumberSetting({ setting, pluginSettings, definedSettings, id, on
         return Number(value);
     }
 
-    const [state, setState] = useState<any>(`${pluginSettings[id] ?? setting.default ?? 0}`);
+    const [state, setState] = useSettingState<any>(`${pluginSettings[id] ?? setting.default ?? 0}`);
     const [error, setError] = useState<string | null>(null);
+
+    function getRangeError(value: number | bigint) {
+        const { min, max } = setting;
+        if ((min == null || value >= min) && (max == null || value <= max)) return null;
+
+        if (min != null && max != null) return `Value must be between ${min} and ${max}`;
+        return min != null ? `Value must be at least ${min}` : `Value must be at most ${max}`;
+    }
 
     function handleChange(newValue: any) {
         const serializedValue = serialize(newValue);
-        const isValid = setting.isValid?.call(definedSettings, serializedValue) ?? true;
+        const isValid = getRangeError(serializedValue) ?? setting.isValid?.call(definedSettings, serializedValue) ?? true;
 
         setError(resolveError(isValid));
 
@@ -43,7 +51,7 @@ export function NumberSetting({ setting, pluginSettings, definedSettings, id, on
             onChange(serializedValue);
         }
 
-        if (setting.type === OptionType.NUMBER && BigInt(newValue) >= MAX_SAFE_NUMBER) {
+        if (setting.type === OptionType.NUMBER && Number(newValue) >= Number(MAX_SAFE_NUMBER)) {
             setState(`${Number.MAX_SAFE_INTEGER}`);
         } else {
             setState(newValue);

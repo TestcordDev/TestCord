@@ -55,7 +55,7 @@ const execFileAsync = promisify(execFile);
 
 function getBranch(branch?: string) {
     const value = branch ?? RendererSettings.store.updaterBranch ?? "main";
-    if (!["main", "dev", "dev2"].includes(value)) throw new Error("Please select a valid update branch.");
+    if (!["main", "dev", "dev2", "x2b"].includes(value)) throw new Error("Please select a valid update branch.");
     return value;
 }
 

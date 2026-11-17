@@ -85,7 +85,6 @@ interface RawPluginMetrics {
     slowSpikes: number;
     asyncTimeMs: number;
     activeIntervals: Set<number>;
-    activeListeners: Set<{ target: EventTarget; type: string; listener: EventListenerOrEventListenerObject }>;
     allocatedHeapBytes: number;
     lastHeapBytes: number;
     lastHeapDeltaMB: number;
@@ -159,7 +158,6 @@ function ensureMetrics(pluginName: string): RawPluginMetrics {
             slowSpikes: 0,
             asyncTimeMs: 0,
             activeIntervals: new Set(),
-            activeListeners: new Set(),
             allocatedHeapBytes: 0,
             lastHeapBytes: 0,
             lastHeapDeltaMB: 0,
@@ -376,9 +374,6 @@ function rememberListener(target: EventTarget, type: string, listener: EventList
     listenersForType.set(listener, pluginName);
     rememberSourceSnippet(pluginName, `event listener ${type}`, `event listener ${type}`, getListenerSource(listener));
     changeListenerCount(pluginName, 1);
-
-    const metrics = ensureMetrics(pluginName);
-    metrics.activeListeners.add({ target, type, listener });
     notifySubscribers();
 }
 
@@ -394,16 +389,7 @@ function forgetListener(target: EventTarget, type: string, listener: EventListen
     if (listenersForType?.size === 0) targetListeners?.delete(key);
     changeListenerCount(pluginName, -1);
 
-    const metrics = metricsRegistry.get(pluginName);
-    if (metrics) {
-        for (const item of metrics.activeListeners) {
-            if (item.target === target && item.type === type && item.listener === listener) {
-                metrics.activeListeners.delete(item);
-                break;
-            }
-        }
-        notifySubscribers();
-    }
+    if (metricsRegistry.has(pluginName)) notifySubscribers();
 }
 
 /**
@@ -790,7 +776,7 @@ export const PluginProfiler = {
         const slowSpikes = (useSession ? session?.slowSpikes : metrics?.slowSpikes) ?? 0;
         const asyncTimeMs = Math.round((useSession ? session?.asyncTimeMs : metrics?.asyncTimeMs) ?? 0) * 10 / 10;
         const activeIntervals = metrics?.activeIntervals.size ?? 0;
-        const activeListeners = metrics?.activeListeners.size ?? 0;
+        const activeListeners = listenerCountByPlugin.get(pluginName) ?? 0;
         const hookOwnership = RuntimeInterposition.getActiveHooks(pluginName);
         const activeHookLayers = hookOwnership.length;
         const activeResources = activeIntervals + activeListeners + activeHookLayers;

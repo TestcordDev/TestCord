@@ -114,13 +114,14 @@ function Updater() {
 
             <Heading className={Margins.top20}>Branch</Heading>
             <Paragraph className={Margins.bottom8}>
-                Choose which branch to receive updates from. Main is stable, dev is experimental, dev2 is the most unstable but gets updates fastest.
+                Choose which branch to receive updates from. Main is stable, dev is experimental, dev2 gets updates fastest, and x2b contains x2b's builds. Updates require the selected branch to exist on the remote.
             </Paragraph>
             <Select
                 options={[
                     { label: "main - The main and stable branch", value: "main" },
                     { label: "dev - More experimental branch, something might break", value: "dev" },
-                    { label: "dev2 - Most exp branch, can brick ur whole updater but also u get updates the fastest", value: "dev2" }
+                    { label: "dev2 - Most exp branch, can brick ur whole updater but also u get updates the fastest", value: "dev2" },
+                    { label: "x2b - x2b's development branch", value: "x2b" }
                 ]}
                 placeholder="Select a branch"
                 select={v => settings.updaterBranch = v}

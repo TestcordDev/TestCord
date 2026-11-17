@@ -26,23 +26,23 @@ export const settings = definePluginSettings({
     },
     defaultHours: {
         type: OptionType.NUMBER,
-        description: "Default hours of playtime to spoof per game",
-        default: 333,
+        description: "Default claimed playtime per game (capped at 24)",
+        default: 24,
     },
     defaultStreamHours: {
         type: OptionType.NUMBER,
-        description: "Default hours of streaming to spoof per game",
-        default: 234,
+        description: "Hours to auto-stream (real Go Live in an empty voice channel)",
+        default: 2,
     },
     batchSize: {
         type: OptionType.NUMBER,
-        description: "Number of game events to bundle per /science request batch",
-        default: 50,
+        description: "Games farmed per wave",
+        default: 3,
     },
     batchDelay: {
         type: OptionType.NUMBER,
-        description: "Delay between /science request batches in milliseconds",
-        default: 300,
+        description: "Delay between waves in milliseconds",
+        default: 90_000,
     },
     customFingerprint: {
         type: OptionType.STRING,

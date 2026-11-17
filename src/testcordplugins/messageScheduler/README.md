@@ -1,44 +1,54 @@
 # Message Scheduler
 
-A Vencord plugin that allows you to schedule Discord messages to be sent at a specific time or after a delay.
+A Testcord scheduler that keeps one durable queue for one-off and repeating messages.
 
 ## Features
 
-- Schedule messages to be sent later using relative time (e.g., "1h30m", "2d", "45s") or exact time (e.g., "3:30pm", "15:45")
-- List all scheduled messages for the current channel
-- Cancel scheduled messages
-- Optional notifications when messages are scheduled and sent
+- Schedule after a delay (`1h30m`, `2d`, `45s`) or at a clock time (`3:30pm`, `15:45`)
+- Repeat the same message with `/sendevery`, optionally with a total send count
+- Header-bar control panel with search, server/channel destinations, edit, pause/resume, send now, delete, and clear
+- Composer schedule mode with attachment capture
+- Faded in-chat previews and local reaction editing
+- Durable IndexedDB storage, legacy-queue migration, retry/backoff, nonce reuse, permissions, slowmode, and Discord rate-limit handling
 
 ## Commands
 
 ### `/schedule`
-Schedule a message to be sent later.
+Schedule one message.
 
-**Options:**
-- `message`: The message content to send
-- `time`: When to send the message (e.g., "1h30m", "3:30pm")
+- `message`: message content
+- `time`: delay or clock time
+
+### `/sendevery`
+Repeat the same message.
+
+- `message`: message content
+- `time`: interval (`30s`, `5m`, `1h`)
+- `start`: optional first-send delay or clock time; defaults to the interval
+- `count`: optional total sends; omit for indefinite repeats
 
 ### `/scheduled`
-List all scheduled messages for the current channel.
+List entries for the current channel.
 
 ### `/cancel-scheduled`
-Cancel a scheduled message.
+Delete an entry by the index shown by `/scheduled`.
 
-**Options:**
-- `index`: The index of the message to cancel (use `/scheduled` to see indices)
+### `/pause-scheduled`
+Pause or resume an entry by index.
 
 ## Settings
 
-- **Show Notifications**: Toggle notifications when messages are scheduled and sent
+- **Check interval**: maximum scheduler sleep between checks
+- **Show notifications**: toast after sends and failures
+- **Faded previews**: show pending messages in chat
 
-## Notes
+## Persistence
 
-- Scheduled messages are cleared when the plugin is disabled
-- Times specified as exact times (like "3:30pm") that are in the past will be scheduled for the next day
-- Relative time format supports days (d), hours (h), minutes (m), and seconds (s)
+The queue is written to IndexedDB and is not cleared when the plugin is disabled or Discord closes. Messages due while Discord is closed are handled when it opens; missed repeat slots are skipped instead of sent in a burst. An interrupted network send is paused for manual review so a confirmed message is not replayed after a reboot.
 
 ## Examples
 
-- `/schedule message: Hello world! time: 30m` - Send "Hello world!" in 30 minutes
-- `/schedule message: Good morning! time: 8:00am` - Send "Good morning!" at 8:00 AM
-- `/schedule message: Meeting reminder time: 1h15m` - Send "Meeting reminder" in 1 hour and 15 minutes
+- `/schedule message: Hello world! time: 30m`
+- `/schedule message: Good morning! time: 8:00am`
+- `/sendevery message: bump time: 1h`
+- `/sendevery message: bump time: 1h count: 5`

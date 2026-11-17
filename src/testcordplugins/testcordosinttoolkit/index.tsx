@@ -23,7 +23,7 @@ import { ModalContent, ModalFooter, openModal } from "@utils/modal";
 import { formatDurationVerbose, makeCodeblock } from "@utils/text";
 import definePlugin, { OptionType, type PluginNative } from "@utils/types";
 import type { CommandArgument, CommandContext, Message, User } from "@vencord/discord-types";
-import { Button, ChannelStore, Constants, GuildMemberStore, GuildStore, IconUtils, Menu, Modal, PermissionsBits, PermissionStore, Popout, React, RelationshipStore, RestAPI, SelectedChannelStore, SettingsRouter, showToast, TextInput, Toasts, useCallback, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
+import { Button, ChannelStore, Constants, FluxDispatcher, GuildMemberStore, GuildStore, IconUtils, Menu, Modal, PermissionsBits, PermissionStore, Popout, React, RelationshipStore, RestAPI, SelectedChannelStore, SettingsRouter, showToast, TextInput, Toasts, useCallback, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
 import type { ComponentProps } from "react";
 
 import { executeLocalCommand } from "../remoteControl/local";
@@ -405,12 +405,12 @@ function parseProviderResponse(data: Record<string, unknown>, ip?: string): IPIn
                 datacenterName: (data.datacenter as Record<string, unknown>)?.datacenter, datacenterDomain: (data.datacenter as Record<string, unknown>)?.domain,
                 datacenterNetwork: (data.datacenter as Record<string, unknown>)?.network, datacenterRegion: (data.datacenter as Record<string, unknown>)?.region,
                 datacenterService: (data.datacenter as Record<string, unknown>)?.service,
-                companyName: (data.company as Record<string, unknown>)?.name, companyAbuserScore: (data.company as Record<string, unknown>)?.abuser_score,
+                companyName: typeof data.company === "string" ? data.company : (data.company as Record<string, unknown>)?.name, companyAbuserScore: (data.company as Record<string, unknown>)?.abuser_score,
                 companyDomain: (data.company as Record<string, unknown>)?.domain, companyType: (data.company as Record<string, unknown>)?.type,
                 companyNetwork: (data.company as Record<string, unknown>)?.network, companyNetname: (data.company as Record<string, unknown>)?.netname,
                 abuseName: (data.abuse as Record<string, unknown>)?.name, abuseAddress: (data.abuse as Record<string, unknown>)?.address,
                 abuseEmail: (data.abuse as Record<string, unknown>)?.email, abusePhone: (data.abuse as Record<string, unknown>)?.phone,
-                asn: (data.asn as Record<string, unknown>)?.asn, asnAbuserScore: (data.asn as Record<string, unknown>)?.abuser_score,
+                asn: typeof data.asn === "string" ? data.asn : (data.asn as Record<string, unknown>)?.asn, asnAbuserScore: (data.asn as Record<string, unknown>)?.abuser_score,
                 asnRoute: (data.asn as Record<string, unknown>)?.route, asnDescr: (data.asn as Record<string, unknown>)?.descr,
                 asnCountry: (data.asn as Record<string, unknown>)?.country, asnActive: (data.asn as Record<string, unknown>)?.active,
                 asnOrg: (data.asn as Record<string, unknown>)?.org, asnDomain: (data.asn as Record<string, unknown>)?.domain,
@@ -419,10 +419,10 @@ function parseProviderResponse(data: Record<string, unknown>, ip?: string): IPIn
                 asnRir: (data.asn as Record<string, unknown>)?.rir,
                 isEU: (data.location as Record<string, unknown>)?.is_eu_member, callingCode: (data.location as Record<string, unknown>)?.calling_code,
                 currencyCode: (data.location as Record<string, unknown>)?.currency_code, continent: (data.location as Record<string, unknown>)?.continent,
-                country: (data.location as Record<string, unknown>)?.country, countryCode: (data.location as Record<string, unknown>)?.country_code,
-                state: (data.location as Record<string, unknown>)?.state, city: (data.location as Record<string, unknown>)?.city,
-                lat: (data.location as Record<string, unknown>)?.latitude, lon: (data.location as Record<string, unknown>)?.longitude,
-                zip: (data.location as Record<string, unknown>)?.zip, timezone: (data.location as Record<string, unknown>)?.timezone,
+                country: (data.location as Record<string, unknown>)?.country ?? data.country, countryCode: (data.location as Record<string, unknown>)?.country_code,
+                state: (data.location as Record<string, unknown>)?.state ?? data.region, city: (data.location as Record<string, unknown>)?.city ?? data.city,
+                lat: (data.location as Record<string, unknown>)?.latitude ?? data.lat, lon: (data.location as Record<string, unknown>)?.longitude ?? data.lon,
+                zip: (data.location as Record<string, unknown>)?.zip, timezone: (data.location as Record<string, unknown>)?.timezone ?? data.timezone,
                 localTime: (data.location as Record<string, unknown>)?.local_time, localTimeUnix: (data.location as Record<string, unknown>)?.local_time_unix,
                 isDst: (data.location as Record<string, unknown>)?.is_dst, utcOffset: (data.location as Record<string, unknown>)?.utcoffset,
                 accuracy: (data.location as Record<string, unknown>)?.accuracy,
@@ -1596,29 +1596,33 @@ async function sendRaidContent(channelId: string, content: string) {
 }
 async function raidLoop(channelIds: string[], content: string) {
     let i = 0;
+    let delay = 1000;
     if (settings.store.persistentRaid) await DataStore.set(RAID_STATE_KEY, { channels: channelIds, content } satisfies RaidState);
     while (raiding && channelIds.length > 0) {
         const channelId = channelIds[i % channelIds.length];
         try {
             await sendRaidContent(channelId, content);
             i++;
+            delay = 1000;
         } catch (e) {
-            logger.error("Raid send failed,", e);
             const rateLimit = e as { status?: number, retryAfter?: number, body?: { retry_after?: number; }; };
             if (rateLimit.status === 429) {
-                await sleep(Math.max(0, rateLimit.body?.retry_after ?? rateLimit.retryAfter ?? 1) * 1000 + 250);
+                const retryAfterMs = Math.max(0, rateLimit.body?.retry_after ?? rateLimit.retryAfter ?? 1) * 1000;
+                delay = Math.max(1000, retryAfterMs);
+                await sleep(delay);
                 continue;
             }
-            await sleep(1000);
+            logger.error("Raid send failed,", e);
+            await sleep(delay);
         }
     }
 }
 
 async function resumeRaid() {
-    if (!settings.store.persistentRaid) return;
+    if (!pluginActive || !settings.store.persistentRaid || raiding) return;
 
     const state = await DataStore.get<RaidState>(RAID_STATE_KEY);
-    if (!state?.channels?.length || !state.content) return;
+    if (!pluginActive || raiding || !state?.channels?.length || !state.content) return;
 
     raiding = true;
     void raidLoop(state.channels, state.content);
@@ -1801,12 +1805,14 @@ export default definePlugin({
                 Icon: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" /></svg>
             });
         }
+        FluxDispatcher.subscribe("CONNECTION_OPEN", resumeRaid);
         void resumeRaid();
     },
 
     stop() {
         pluginActive = false;
         raiding = false;
+        FluxDispatcher.unsubscribe("CONNECTION_OPEN", resumeRaid);
         abortActiveRequests();
         removeFromArray(SettingsPlugin.customEntries, entry => entry.key === SETTINGS_ENTRY_KEY);
     },

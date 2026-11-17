@@ -104,11 +104,26 @@ export function getBtnLabel(el: HTMLElement): string | null {
 
 export function getAllButtons(): HTMLElement[] {
     const out: HTMLElement[] = [];
-    const pBtns = document.querySelector(S.panelButtons) as HTMLElement | null;
-    const cBtns = document.querySelector(S.callControls) as HTMLElement | null;
-    if (pBtns) out.push(...(Array.from(pBtns.children) as HTMLElement[]));
-    if (cBtns) out.push(...(Array.from(cBtns.children) as HTMLElement[]));
+    collectButtons(document.querySelector(S.panelButtons) as HTMLElement | null, out);
+    collectButtons(document.querySelector(S.callControls) as HTMLElement | null, out);
     return out;
+}
+
+/**
+ * Collect the elements PanelLayout addresses by their canonical label.
+ *
+ * A wrapper that holds several distinct labelled buttons — Discord's audio
+ * settings parent (Input Options / Output Options) — must yield each inner
+ * button, not itself. Treating it as one element labelled it after the first
+ * button only, so Output Options never appeared in the list and hiding
+ * "Input Options" hid both.
+ */
+function collectButtons(container: HTMLElement | null, out: HTMLElement[]): void {
+    if (!container) return;
+    for (const child of Array.from(container.children) as HTMLElement[]) {
+        const inner = Array.from(child.querySelectorAll("button")) as HTMLElement[];
+        out.push(...(inner.length > 1 ? inner : [child]));
+    }
 }
 
 let btnItemsCache: BtnItem[] | null = null;

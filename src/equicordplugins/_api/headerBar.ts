@@ -17,14 +17,14 @@ export default definePlugin({
         {
             find: '?"BACK_FORWARD_NAVIGATION":',
             replacement: {
-                match: /(?<="HELP"===.{0,75}\{\}\))(?=\])/,
-                replace: ",...Vencord.Api.HeaderBar._addHeaderBarButtons()"
+                match: /(trailing:\(0,\i\.jsxs\)\(\i\.Fragment,\{children:\[[^\]]*)(\])/,
+                replace: "$1,...Vencord.Api.HeaderBar._addHeaderBarButtons()$2"
             }
         },
         {
             find: "Missing channel in Channel.renderHeaderToolbar",
             replacement: {
-                match: /(?<=renderHeaderToolbar"\);let (\i)=\[\];)/,
+                match: /(?<="Missing channel in Channel\.renderHeaderToolbar"\);let (\i)=\[\];)/,
                 replace: "Vencord.Api.HeaderBar._addChannelToolbarButtons($1);"
             }
         }

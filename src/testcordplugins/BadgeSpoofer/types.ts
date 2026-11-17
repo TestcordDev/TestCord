@@ -77,3 +77,13 @@ export interface SpoofJob {
         fingerprint?: string;
     };
 }
+
+export interface ServerProgress {
+    games: number;
+    hours: number;
+    streamHours: number;
+    gameVarietyLabel: string | null;
+    gameTimeLabel: string | null;
+    streamingLabel: string | null;
+    fetchedAt: number;
+}

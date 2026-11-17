@@ -15,7 +15,7 @@ import type { Channel } from "@vencord/discord-types";
 import { ChannelType } from "@vencord/discord-types/enums";
 import { ChannelStore, GuildStore, IconUtils, RelationshipStore, SelectedChannelStore, showToast, UserStore } from "@webpack/common";
 
-import { beginDrag as beginSessionDrag, clearDragState, getLastDropAt, hasActiveDrag, isGuildDragActive, isInputDragSource, isUserDragActive, markDrop, markInputDragSource, scheduleGuildCleanup, shouldIgnoreDrop, startDragWatchdog, stopDragState, touchDrag } from "./dragState";
+import { beginDrag as beginSessionDrag, clearDragState, hasActiveDrag, isGuildDragActive, isInputDragSource, isUserDragActive, markInputDragSource, scheduleGuildCleanup, shouldIgnoreDrop, startDragWatchdog, stopDragState, touchDrag } from "./dragState";
 import { type GhostState, hideGhost as hideDragGhost, isGhostVisible, mountGhost as mountDragGhost, scheduleGhostPosition as scheduleDragGhostPosition, showGhost as showDragGhost, unmountGhost as unmountDragGhost } from "./ghost";
 import { clearInviteCache, createInvite, isGroupMessageChannel } from "./invite";
 import { type ChannelTarget, inspectDragEvent, type ResolvedDragTarget } from "./targets";
@@ -30,14 +30,13 @@ type DragifyRuntime = {
     onChannelDragStart(event: DragEvent, channel?: ChannelTarget): void;
     onDmDragStart(event: DragEvent, channel?: Channel | null): void;
     onGuildDragStart(event: DragEvent, guildId: string): void;
-    beginDrag(event: DragEvent, entity: DropEntity, options?: { effectAllowed?: DataTransfer["effectAllowed"]; }): void;
+    beginDrag(event: DragEvent, entity: DropEntity): void;
     showGhost(entity: DropEntity, event?: DragEvent): void;
     getDmRecipientId(channel?: Channel | null): string | null;
 };
 
 let pluginInstance: DragifyRuntime | null = null;
 let transparentDragImage: HTMLCanvasElement | null = null;
-let dragEndTimer: number | undefined;
 
 function getTransparentDragImage(): HTMLCanvasElement | null {
     if (typeof document === "undefined") return null;
@@ -58,16 +57,7 @@ function suppressDefaultDragPreview(event: DragEvent) {
 function setDragifyDataTransfer(dataTransfer: DataTransfer | null, entity: DropEntity) {
     if (!dataTransfer) return;
 
-    if (dataTransfer.clearData) {
-        dataTransfer.clearData("text/plain");
-        dataTransfer.clearData("text/uri-list");
-        dataTransfer.clearData("text/html");
-    }
-
-    const payload = serializeDragEntity(entity);
-    dataTransfer.setData("application/json", payload);
-    dataTransfer.setData("application/dragify", payload);
-    dataTransfer.setData("text/plain", "");
+    dataTransfer.setData("application/dragify", serializeDragEntity(entity));
 }
 
 function hasDragifyTransfer(dataTransfer?: DataTransfer | null) {
@@ -339,10 +329,9 @@ export default definePlugin({
         }
     },
 
-    beginDrag(event: DragEvent, entity: DropEntity, options?: { effectAllowed?: DataTransfer["effectAllowed"]; }) {
-        if (!event.dataTransfer) return;
+    beginDrag(event: DragEvent, entity: DropEntity) {
+        if (!event.dataTransfer || hasDragifyTransfer(event.dataTransfer)) return;
         suppressDefaultDragPreview(event);
-        if (options?.effectAllowed) event.dataTransfer.effectAllowed = options.effectAllowed;
         beginSessionDrag(entity);
         this.showGhost(entity, event);
         setDragifyDataTransfer(event.dataTransfer, entity);
@@ -415,7 +404,7 @@ export default definePlugin({
     },
 
     onGuildDragStart(event: DragEvent, guildId: string) {
-        this.beginDrag(event, { kind: "guild", id: guildId }, { effectAllowed: "copyMove" });
+        this.beginDrag(event, { kind: "guild", id: guildId });
     },
 
     start() {
@@ -437,10 +426,6 @@ export default definePlugin({
         window.removeEventListener("drag", this.globalDragMove, true);
         window.removeEventListener("dragover", this.globalDragMove, true);
         window.removeEventListener("dragend", this.globalDragEnd, true);
-        if (dragEndTimer !== undefined) {
-            clearTimeout(dragEndTimer);
-            dragEndTimer = undefined;
-        }
         stopDragState();
         clearInviteCache();
         this.unmountGhost();
@@ -465,14 +450,20 @@ export default definePlugin({
 
     globalDrop: async (event: DragEvent) => {
         const inst = pluginInstance;
-        if (!inst || !inst.isMessageInputEvent(event)) return;
+        if (!inst) return;
         if (isInputDragSource()) return;
         const { dataTransfer } = event;
         if (!dataTransfer) return;
 
+        hideDragGhost();
+
+        if (!inst.isMessageInputEvent(event)) {
+            clearDragState();
+            return;
+        }
+
         if (dataTransfer.files?.length) {
             clearDragState();
-            hideDragGhost();
             return;
         }
 
@@ -487,15 +478,12 @@ export default definePlugin({
         const channel = ChannelStore.getChannel(channelId);
         if (!channel) {
             clearDragState();
-            hideDragGhost();
             return;
         }
 
-        markDrop();
         event.preventDefault();
         event.stopPropagation();
         await inst.onDrop(event, channel);
-        hideDragGhost();
     },
 
     globalDragStart: (event: DragEvent) => {
@@ -543,13 +531,8 @@ export default definePlugin({
     },
 
     globalDragEnd: (_event: DragEvent) => {
-        if (dragEndTimer !== undefined) clearTimeout(dragEndTimer);
-        dragEndTimer = window.setTimeout(() => {
-            dragEndTimer = undefined;
-            if (Date.now() - getLastDropAt() < 100) return;
-            clearDragState();
-            hideDragGhost();
-        }, 0);
+        clearDragState();
+        hideDragGhost();
     },
 
     globalDragMove: (event: DragEvent | MouseEvent) => {

@@ -8,9 +8,10 @@ import { RendererSettings } from "@main/settings";
 import { randomBytes } from "crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
 import { createServer } from "http";
+import { tmpdir } from "os";
 import { join } from "path";
 
-const QUEUE_DIR = "/tmp/opencode/livefix";
+const QUEUE_DIR = join(tmpdir(), "opencode", "livefix");
 const CMD_FILE = join(QUEUE_DIR, "command.json");
 const RESP_FILE = join(QUEUE_DIR, "response.json");
 const TOKEN_FILE = join(QUEUE_DIR, "token");

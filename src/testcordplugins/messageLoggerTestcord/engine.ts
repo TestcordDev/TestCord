@@ -10,12 +10,12 @@ import type { Channel, Message, MessageJSON } from "@vencord/discord-types";
 import { ChannelStore, FluxDispatcher, MessageStore, SelectedChannelStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
 import { applyBatch, clearLogs, clearUnprotectedLogs, getAllHistoryForChannel, getChannelLogsAfter, getDatabase, getGuildLogs, getLogById, repairEditedRecords, runMaintenance, stripUncloneable } from "./db";
+import { indexRecords, upsertInPlace } from "./mirrorIndex";
 import { invalidateMessageClassCache } from "./render";
 import { ensureAttachmentSaved, pruneSavedAttachments } from "./saveImage";
 import { settings } from "./settings";
 import { EditRecord, LoggedMessage, LogRecord, LogStatus, MessageCreatePayload, MessageDeleteBulkPayload, MessageDeletePayload, MessageUpdatePayload } from "./types";
-import { deepClone } from "./utils";
-import { embedFingerprint, embedHasBody, withValidEmbedTimestamps } from "./utils";
+import { deepClone, embedFingerprint, embedHasBody, withValidEmbedTimestamps } from "./utils";
 
 const log = new Logger("MessageLoggerTestcord");
 const recentMessages = new Map<string, LoggedMessage>();
@@ -234,6 +234,7 @@ export function cacheChannelMessages(records: LogRecord[]) {
 export const channelAllDeleted = new Map<string, LogRecord[]>();
 export const channelAllEdited = new Map<string, LogRecord[]>();
 export const channelSnapshotVersions = new Map<string, number>();
+const mirrorIndexes = new WeakMap<LogRecord[], Map<string, number>>();
 
 export function snapshotVersion(channelId: string) {
     return channelSnapshotVersions.get(channelId) ?? 0;
@@ -623,6 +624,19 @@ function scheduleFlush() {
     }, settings.store.batchDelayMs);
 }
 
+function upsertChannelMirror(map: Map<string, LogRecord[]>, record: LogRecord) {
+    // Keep the session mirror in sync without dropping it: dropping forced the
+    // next fetch to replay a full-channel DB cursor walk (the long-uptime lag).
+    const rows = map.get(record.channel_id);
+    if (!rows) return;
+    let positions = mirrorIndexes.get(rows);
+    if (!positions) {
+        positions = indexRecords(rows);
+        mirrorIndexes.set(rows, positions);
+    }
+    upsertInPlace(rows, positions, record);
+}
+
 function queueRecord(message: LoggedMessage, status: LogStatus) {
     const pending = pendingWrites.get(message.id);
     const finalStatus = pending && STATUS_PRIORITY[pending.status] > STATUS_PRIORITY[status]
@@ -633,14 +647,18 @@ function queueRecord(message: LoggedMessage, status: LogStatus) {
     if (pendingHistory.length > messageHistory.length) message.editHistory = pendingHistory;
 
     pendingDeletes.delete(message.id);
-    pendingWrites.set(message.id, {
+    const record: LogRecord = {
         message_id: message.id,
         channel_id: message.channel_id,
         status: finalStatus,
         message,
         protected: pending?.protected,
         hidden: pending?.hidden
-    });
+    };
+    pendingWrites.set(message.id, record);
+    if (record.channel_id) {
+        upsertChannelMirror(finalStatus === LogStatus.EDITED ? channelAllEdited : channelAllDeleted, record);
+    }
     invalidateLoggedCaches(message.id);
     scheduleFlush();
 }

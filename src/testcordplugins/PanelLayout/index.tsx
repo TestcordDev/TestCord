@@ -278,6 +278,8 @@ function getBtnSelector(canonical: string): string {
         `html body ${S.panelContainer} [data-deracul-label=${label}]`,
         `html body ${S.callControls} > [data-deracul-label=${label}]`,
         `html body ${S.callControls} [data-deracul-label=${label}]`,
+        `html body ${S.panelButtons} [aria-label=${label}]`,
+        `html body ${S.callControls} [aria-label=${label}]`,
     ].join(", ");
 }
 

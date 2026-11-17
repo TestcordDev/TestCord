@@ -30,11 +30,12 @@ import { handleTranslate, TranslationAccessory } from "./TranslationAccessory";
 import { translate } from "./utils";
 
 const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { message: Message; }) => {
-    const content = document.getSelection()?.toString() || getMessageContent(message);
-    if (!content) return;
+    // Nothing translatable in this message, so don't pay for the group lookup.
+    if (!getMessageContent(message)) return;
 
     const group = findGroupChildrenByChildId("copy-text", children);
     if (!group) return;
+    const selectedRange = getSelectedRange();
 
     group.splice(group.findIndex(c => c?.props?.id === "copy-text") + 1, 0, (
         <Menu.MenuItem
@@ -43,12 +44,24 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
             icon={TranslateIcon}
             leadingAccessory={{ type: "icon", icon: TranslateIcon }}
             action={async () => {
+                // `Selection.toString()` copies every selected character, and this
+                // patch runs on every message menu build — dragging a selection over a
+                // long channel made a single menu open cost hundreds of ms. Snapshot the
+                // Range instead (cheap) and only serialise it once the user clicks.
+                const content = selectedRange?.toString() || getMessageContent(message);
+                if (!content) return;
                 const trans = await translate("received", content);
                 handleTranslate(message.id, trans);
             }}
         />
     ));
 };
+
+function getSelectedRange(): Range | undefined {
+    const selection = document.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return undefined;
+    return selection.getRangeAt(0).cloneRange();
+}
 
 function getMessageContent(message: Message) {
     // Message snapshots is an array, which allows for nested snapshots, which Discord does not do yet.
@@ -75,7 +88,10 @@ export default definePlugin({
     // not used, just here in case some other plugin wants it or w/e
     translate,
 
-    renderMessageAccessory: props => <TranslationAccessory message={props.message} />,
+    renderMessageAccessory: props =>
+        !props.isMessageSnapshot
+            ? <TranslationAccessory message={props.message} />
+            : null,
 
     chatBarButton: {
         icon: TranslateIcon,

@@ -6,7 +6,7 @@
 
 import { app } from "electron";
 import { cpSync, existsSync, readFileSync } from "fs";
-import { basename, isAbsolute, join, resolve } from "path";
+import { basename, dirname, isAbsolute, join, resolve } from "path";
 
 // Dev builds use a dedicated TestCord-dev dir that never reads or writes the
 // production TestCord dir; prod keeps suffix "" -> "TestCord".
@@ -23,10 +23,31 @@ export const GENERIC_DATA_DIR = process.env.TESTCORD_USER_DATA_DIR ?? process.en
 );
 
 export const releaseChannel = (): "stable" | "ptb" | "canary" | "development" => {
-    // ponytail: env var first so CI/tests can pin the variant; fallback to the
-    // userData folder name Discord/Electron gives us (DiscordPTB -> ptb, etc.).
+    // ponytail: env var first so CI/tests can pin the variant.
     const env = process.env.TC_RELEASE_CHANNEL;
     if (env === "stable" || env === "ptb" || env === "canary" || env === "development") return env;
+
+    // The injected loader package.json is name "discord", and Discord's own
+    // bootstrap sets the real per-channel userData only after our injector has
+    // already resolved DATA_DIR — so userData would always read "discord".
+    // The host's resources/build_info.json sits next to the injected app.asar
+    // and carries the exact channel, so read it first.
+    try {
+        const resourcesDir = join(dirname(require.main?.filename ?? ""), "..");
+        const info = JSON.parse(readFileSync(join(resourcesDir, "build_info.json"), "utf-8"));
+        const ch = info?.releaseChannel;
+        if (ch === "stable" || ch === "ptb" || ch === "canary" || ch === "development") return ch;
+    } catch { /* browser builds / different loaders; fall through */ }
+
+    // Host install dir, e.g. ~/.config/discorddevelopment/app-1.0.1026/DiscordDevelopment
+    try {
+        const installLeaf = basename(dirname(dirname(process.execPath))).toLowerCase();
+        if (installLeaf.includes("canary")) return "canary";
+        if (installLeaf.includes("ptb")) return "ptb";
+        if (installLeaf.includes("development")) return "development";
+    } catch { /* fall through */ }
+
+    // Legacy fallback: userData leaf (correct once Discord has renamed it)
     try {
         const leaf = basename(app.getPath("userData")).toLowerCase();
         if (leaf.includes("canary")) return "canary";
@@ -88,8 +109,10 @@ export function resolveDataDir(): string {
         : GENERIC_DATA_DIR;
     const genericPrefs = readConfigPrefs(join(generic, "settings", "settings.json"));
 
-    // Derived per-client folder for this Discord variant.
-    const derivedPerClientDir = join(generic, "..", clientDirName(releaseChannel()));
+    // Client folders are siblings of TestCord; dev builds live inside each
+    // client's dev subdirectory rather than ignoring the per-client setting.
+    const clientBase = join(generic, "..", IS_DEV ? ".." : "");
+    const derivedPerClientDir = join(clientBase, clientDirName(releaseChannel()), suffix);
     const derivedPerClientPrefs = existsSync(join(derivedPerClientDir, "settings", "settings.json"))
         ? readConfigPrefs(join(derivedPerClientDir, "settings", "settings.json"))
         : undefined;
@@ -97,9 +120,9 @@ export function resolveDataDir(): string {
     // Custom folder (from generic or per-client prefs) wins over the derived folder.
     const customDir = resolveCustomDir(
         derivedPerClientPrefs?.customConfigDir || genericPrefs.customConfigDir,
-        join(generic, ".."),
+        clientBase,
     );
-    const finalPerClientDir = customDir ?? derivedPerClientDir;
+    const finalPerClientDir = customDir ? join(customDir, suffix) : derivedPerClientDir;
     const perClientPrefs = customDir
         ? (existsSync(join(finalPerClientDir, "settings", "settings.json"))
             ? readConfigPrefs(join(finalPerClientDir, "settings", "settings.json"))
@@ -111,15 +134,18 @@ export function resolveDataDir(): string {
     if (perClientPrefs?.separateSettingsByClient === false) return generic;
     if (!genericPrefs.separateSettingsByClient && perClientPrefs?.separateSettingsByClient !== true) return generic;
 
-    // ponytail: dev never migrates from the production config; it only copies
-    // its own generic dir, so re-enabling is lossless and prod stays untouched.
-    if (IS_DEV) return generic;
-
-    // Copy-only migration: files already present in the per-client dir win,
-    // so re-enabling never overwrites per-client edits.
+    // Copy only this build's generic config; production settings are never
+    // used as the migration source for a dev build.
+    // Files already present in the per-client dir win on re-enable.
     if (!existsSync(finalPerClientDir) && existsSync(generic)) {
         try {
             cpSync(generic, finalPerClientDir, { recursive: true });
+            // Presets live one level above the build-specific dir so they are
+            // shared across build flags; the plain dir copy misses them for dev
+            // builds, whose generic presets sit in TestCord/ not TestCord/dev/.
+            const presetsSource = join(generic, IS_DEV ? ".." : ".", "presets.json");
+            const presetsTarget = join(finalPerClientDir, IS_DEV ? ".." : ".", "presets.json");
+            if (!existsSync(presetsTarget) && existsSync(presetsSource)) cpSync(presetsSource, presetsTarget);
             console.log(`[Testcord] Migrated config from ${generic} to ${finalPerClientDir}`);
         } catch (err) {
             console.error("[Testcord] Failed to migrate config into per-client dir:", err);

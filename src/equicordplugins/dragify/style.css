@@ -31,7 +31,7 @@
     background: rgb(0 0 0 / 70%);
     border: 1px solid rgb(255 255 255 / 10%);
     box-shadow: 0 12px 40px rgb(0 0 0 / 35%);
-    backdrop-filter: blur(12px);
+    backdrop-filter: none;
     transform: translateZ(0);
     color: var(--text-default, #fff);
     font-family: var(--font-code);

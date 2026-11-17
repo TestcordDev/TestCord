@@ -66,6 +66,19 @@ function addDeleteStyle() {
     }
 }
 
+const buttonsToRemove = [
+    "edit",
+    "reply",
+    "forward",
+    "thread",
+    "pin",
+    "delete",
+    "mark-unread",
+    "apps",
+    "bookmark",
+    "reminder"
+];
+
 /**
  * Clears a message's history (edit + attachments)
  *
@@ -100,13 +113,19 @@ function doesMessageHaveHistory(message: MLMessage): boolean {
 const REMOVE_HISTORY_ID = "ml-remove-history";
 const TOGGLE_DELETE_STYLE_ID = "ml-toggle-style";
 const TOGGLE_DIFF_VIEW_ID = "ml-toggle-diff";
-const patchMessageContextMenu: NavContextMenuPatchCallback = (
-    children,
-    props,
-) => {
-    const { message } = props;
+const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { message }) => {
     const { deleted, id, channel_id } = message;
     if (!doesMessageHaveHistory(message)) return;
+
+    if (deleted) {
+        for (const id of buttonsToRemove) {
+            const group = findGroupChildrenByChildId(id, children);
+            if (group) {
+                const index = group.findIndex(c => c?.props?.id === id);
+                group.splice(index, 1);
+            }
+        }
+    }
 
     toggle: {
         if (!deleted) break toggle;
@@ -505,6 +524,11 @@ export default definePlugin({
             );
 
             const { showEditDiffs, inlineEdits, separatedDiffs } = settings.use(["showEditDiffs", "inlineEdits", "separatedDiffs"]);
+            // Renderer patches re-run this on message updates; a channel switch or a
+            // cache eviction between dispatch and render leaves the store lookup
+            // returning undefined (crash: "Cannot read properties of undefined
+            // (reading 'editHistory')").
+            if (!message) return null;
             const history = message.editHistory ?? [];
             const useAggregatedDiff = inlineEdits && showEditDiffs && separatedDiffs && history.length > 0;
 

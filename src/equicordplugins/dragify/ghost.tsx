@@ -24,7 +24,6 @@ let ghostMountNode: HTMLDivElement | null = null;
 let ghostEl: HTMLDivElement | null = null;
 let ghostRaf: number | null = null;
 let ghostPendingPos: { x: number; y: number; } | null = null;
-let ghostHideTimer: number | null = null;
 let ghostVisible = false;
 
 function escapeHtml(value: string): string {
@@ -81,38 +80,28 @@ export function isGhostVisible(): boolean {
 }
 
 export function scheduleGhostPosition(x: number, y: number) {
+    if (!ghostVisible) return;
     ghostPendingPos = { x, y };
     if (ghostRaf !== null) return;
     applyGhostPosition(x, y);
     ghostRaf = requestAnimationFrame(() => {
-        if (ghostPendingPos) applyGhostPosition(ghostPendingPos.x, ghostPendingPos.y);
+        if (ghostVisible && ghostPendingPos) applyGhostPosition(ghostPendingPos.x, ghostPendingPos.y);
         ghostPendingPos = null;
         ghostRaf = null;
     });
 }
 
 export function hideGhost() {
-    if (!ghostVisible || !ghostEl) return;
-    if (ghostHideTimer !== null) {
-        clearTimeout(ghostHideTimer);
-        ghostHideTimer = null;
-    }
-    ghostEl.classList.add("vc-dragify-ghost-exit");
-    ghostHideTimer = window.setTimeout(() => {
-        ghostHideTimer = null;
-        ghostVisible = false;
-        ghostEl?.classList.remove("vc-dragify-ghost-exit");
-        if (ghostEl) ghostEl.style.display = "none";
-    }, 200);
+    ghostVisible = false;
+    if (ghostRaf !== null) cancelAnimationFrame(ghostRaf);
+    ghostRaf = null;
+    ghostPendingPos = null;
+    if (ghostEl) ghostEl.style.display = "none";
 }
 
 export function showGhost(next: Omit<GhostState, "visible" | "x" | "y">, position?: { x: number; y: number; }) {
     if (!ghostEl) return;
-    if (ghostHideTimer !== null) {
-        clearTimeout(ghostHideTimer);
-        ghostHideTimer = null;
-    }
-    ghostEl.classList.remove("vc-dragify-ghost-exit");
+    hideGhost();
     ghostEl.innerHTML = renderGhostContent(next);
     ghostEl.style.display = "block";
     ghostVisible = true;
@@ -148,11 +137,6 @@ export function unmountGhost() {
         ghostRaf = null;
     }
     ghostPendingPos = null;
-
-    if (ghostHideTimer !== null) {
-        clearTimeout(ghostHideTimer);
-        ghostHideTimer = null;
-    }
 
     ghostEl?.remove();
     ghostEl = null;

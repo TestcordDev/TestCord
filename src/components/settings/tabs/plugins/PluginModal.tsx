@@ -272,12 +272,12 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                                         </Button>
                                     )}
                                 </Tooltip>
-                                {!pluginMeta.userPlugin && (
-                                     <div className={cl("links")}>
-                                        <FavoriteButton
-                                            isFavorite={pluginSettings.isFavorite ?? false}
-                                            onClick={() => pluginSettings.isFavorite = !pluginSettings.isFavorite}
-                                        />
+                                <div className={cl("links")}>
+                                    <FavoriteButton
+                                        isFavorite={pluginSettings.isFavorite ?? false}
+                                        onClick={() => pluginSettings.isFavorite = !pluginSettings.isFavorite}
+                                    />
+                                    {!pluginMeta.userPlugin && (<>
                                         <GithubButton
                                             text="Source Code"
                                             href={getRepoSourceUrl(pluginMeta.folderName, gitRemote)}
@@ -286,8 +286,8 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                                             text="Website"
                                             href={isEquicordPlugin ? "https://equicord.org/plugins/${plugin.name}" : isTestcordPlugin ? "https://testcord.dev/plugins" : "https://vencord.dev/plugins/${plugin.name}"}
                                         />
-                                    </div>
-                                )}
+                                    </>)}
+                                </div>
                             </Flex>
                         </Flex>
                     </Flex>
