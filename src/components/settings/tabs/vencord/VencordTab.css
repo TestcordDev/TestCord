@@ -209,7 +209,7 @@
 
 .vc-testcord-tab-editor-preview-list {
     display: flex;
-    flex-wrap: wrap;
+    flex-flow: column wrap;
     gap: 8px;
     margin-top: 10px;
 }
