@@ -185,7 +185,19 @@ export default definePlugin({
 
     renderMessageDecoration({ message }) {
         const userId = message?.author?.id;
-        if (!userId || userId === UserStore.getCurrentUser()?.id) return null;
+        if (!userId) return null;
+
+        const channel = ChannelStore.getChannel(message.channel_id);
+        const isDM = channel?.isDM() ?? false;
+        if (userId === UserStore.getCurrentUser()?.id) {
+            if (!settings.store.showOnSelf || !isDM) return null;
+            const targetId = channel.recipients[0];
+            const streak = useStreaksStore.getState().streaks[targetId];
+            if (!streak || streak.count < 1) return null;
+            return <StreakBadge userId={targetId} />;
+        }
+
+        if (!isDM && !settings.store.showOutsideDMs) return null;
         const streak = useStreaksStore.getState().streaks[userId];
         if (!streak || streak.count < 1) return null;
         return <StreakBadge userId={userId} />;
