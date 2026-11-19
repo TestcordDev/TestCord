@@ -7,7 +7,7 @@
 import { ChildProcess, execFile, spawn } from "child_process";
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { IpcMainInvokeEvent } from "electron";
-import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "fs";
 import { createServer, Server } from "http";
 import { get as httpsGet, request as httpsRequest } from "https";
 import { AddressInfo, Socket } from "net";
@@ -15,9 +15,9 @@ import { arch, homedir } from "os";
 import { join } from "path";
 import { promisify } from "util";
 
-const EXTENSION_FILE = "vencord-spicetify-jam.js";
-const LEGACY_FILE = "spicetify-jam.js";
-const MARKER = "vencord-spicetify-jam: managed by";
+const EXTENSION_FILE = "testcord-spicetify-jam.js";
+const LEGACY_FILES = ["spicetify-jam.js", "vencord-spicetify-jam.js"];
+const MARKER = "testcord-spicetify-jam: managed by";
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME = 65536;
 const MAX_CLIENTS = 4;
@@ -25,7 +25,8 @@ const MAX_INBOX = 200;
 const MAX_GUESTS = 10;
 const MAX_DOWNLOAD = 150 * 1024 * 1024;
 const GITHUB_HOST = /(^|\.)(github\.com|githubusercontent\.com)$/;
-const CLOUDFLARED_DIR = join(homedir(), ".vencord-spicetify-jam");
+const CLOUDFLARED_DIR = join(homedir(), ".testcord-spicetify-jam");
+try { if (existsSync(join(homedir(), ".vencord-spicetify-jam")) && !existsSync(CLOUDFLARED_DIR)) renameSync(join(homedir(), ".vencord-spicetify-jam"), CLOUDFLARED_DIR); } catch { }
 const OWN_CLOUDFLARED = join(CLOUDFLARED_DIR, process.platform === "win32" ? "cloudflared.exe" : "cloudflared");
 
 interface Client { buffer: Buffer; authed: boolean; timer: ReturnType<typeof setTimeout>; }
@@ -42,7 +43,7 @@ let tokenDigest: Buffer | null = null;
 let inbox: string[] = [];
 let jamInbox: string[] = [];
 
-const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord SpicetifyJam plugin. Remove it with the plugin's Uninstall button.
+const EXTENSION = String.raw`// testcord-spicetify-jam: managed by the Testcord SpicetifyJam plugin. Remove it with the plugin's Uninstall button.
 (async function SpicetifyJam() {
     "use strict";
 
@@ -313,10 +314,26 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         return view || list;
     }
 
+    async function reorder(span, next) {
+        var wanted = next.map(uriOf).join(",");
+        var old = queueItems().slice(0, span.length).map(function (t) { return { uri: uriOf(t), uid: t.contextTrack.uid }; });
+        try {
+            await Spicetify.removeFromQueue(old);
+        } catch (e) {
+            await clearQueued();
+        }
+        await Spicetify.addToQueue(next.map(function (t) { return { uri: uriOf(t) }; }));
+        for (var i = 0; i < 12; i++) {
+            await sleep(250);
+            if (queueItems().slice(0, next.length).map(uriOf).join(",") === wanted) return true;
+        }
+        return false;
+    }
+
     async function move(from, to) {
         var list = currentQueue().slice();
-        var queued = list.filter(function (t) { return t.provider === "queue"; }).length;
-        if (from === to || !list[from] || !list[to]) return;
+        if (applying || from === to || !list[from] || !list[to]) return;
+        var span = list.slice(0, Math.max(from, to, list.filter(function (t) { return t.provider === "queue"; }).length - 1) + 1);
         list.splice(to, 0, list.splice(from, 1)[0]);
         view = list;
         expected = list.map(uriOf).join(",");
@@ -326,11 +343,13 @@ const EXTENSION = String.raw`// vencord-spicetify-jam: managed by the Vencord Sp
         if (info.role === "guest") return send({ type: "action", action: "move", v: [from, to] });
         applying = true;
         try {
-            await clearQueued();
-            await Spicetify.addToQueue(list.slice(0, Math.max(from, to, queued - 1) + 1).map(function (t) { return { uri: uriOf(t) }; }));
-            lastQueue = list.map(function (t) { return idOf(uriOf(t)); }).join(",");
+            if (await reorder(span, list.slice(0, span.length))) lastQueue = list.map(function (t) { return idOf(uriOf(t)); }).join(",");
+            else throw new Error("the queue didn't change");
         } catch (error) {
             console.error("[SpicetifyJam]", error);
+            view = null;
+            shown = null;
+            Spicetify.showNotification("Couldn't reorder the queue", true);
         }
         applying = false;
         pushState();
@@ -867,7 +886,7 @@ function download(url: string, hops = 0): Promise<Buffer> {
         const target = new URL(url);
         if (target.protocol !== "https:" || !GITHUB_HOST.test(target.hostname)) return reject(new Error("blocked download address"));
 
-        httpsGet(url, { headers: { "User-Agent": "vencord-spicetify-jam" } }, res => {
+        httpsGet(url, { headers: { "User-Agent": "testcord-spicetify-jam" } }, res => {
             const status = res.statusCode ?? 0;
             if (status >= 300 && status < 400 && res.headers.location && hops < 5) {
                 res.resume();
@@ -1081,13 +1100,13 @@ const isOurs = (text: string) => text.includes(MARKER) || text.includes("async f
 
 function inspect(dir: string, port: number, token: string) {
     const file = join(dir, EXTENSION_FILE);
-    const legacy = join(dir, LEGACY_FILE);
+    const legacy = LEGACY_FILES.filter(name => existsSync(join(dir, name)) && isOurs(readFileSync(join(dir, name), "utf8")));
     return {
         file,
         legacy,
         expected: EXTENSION.replace("__JAM_TOKEN__", () => token).replace("__JAM_PORT__", () => String(port)),
         installed: existsSync(file) ? readFileSync(file, "utf8") : null,
-        hadLegacy: existsSync(legacy) && isOurs(readFileSync(legacy, "utf8"))
+        hadLegacy: legacy.length > 0
     };
 }
 
@@ -1117,7 +1136,7 @@ export async function installExtension(_: IpcMainInvokeEvent, port: number, toke
 
     try {
         writeFileSync(file, expected, { mode: 0o600 });
-        if (hadLegacy) unlinkSync(legacy);
+        for (const name of legacy) unlinkSync(join(dir, name));
     } catch (e) {
         return { ok: false, changed: false, message: `Couldn't write the extension: ${e instanceof Error ? e.message : e}` };
     }
@@ -1125,7 +1144,7 @@ export async function installExtension(_: IpcMainInvokeEvent, port: number, toke
     const bin = spicetifyBinary();
     const options = { windowsHide: true, timeout: 120000 };
     try {
-        if (hadLegacy) await run(bin, ["config", "extensions", `${LEGACY_FILE}-`], options).catch(() => { });
+        for (const name of legacy) await run(bin, ["config", "extensions", `${name}-`], options).catch(() => { });
         await run(bin, ["config", "extensions", EXTENSION_FILE], options);
         await applySpicetify(bin, options);
         return { ok: true, changed: true, message: installed === null && !hadLegacy ? "Extension installed. Spotify is restarting with it." : "Extension updated. Spotify is restarting with it." };
@@ -1140,7 +1159,7 @@ export async function uninstallExtension(_: IpcMainInvokeEvent): Promise<{ ok: b
 
     const removed: string[] = [];
     try {
-        for (const name of [EXTENSION_FILE, LEGACY_FILE]) {
+        for (const name of [EXTENSION_FILE, ...LEGACY_FILES]) {
             const file = join(dir, name);
             if (!existsSync(file) || !isOurs(readFileSync(file, "utf8"))) continue;
             unlinkSync(file);
