@@ -8,7 +8,7 @@ import { Button } from "@components/Button";
 import { Heading } from "@components/Heading";
 import { SettingsTab, wrapTab } from "@components/settings";
 import { TooltipContainer } from "@components/TooltipContainer";
-import { iconsModule } from "@equicordplugins/_core/concatenatedModules";
+import { getAllIconNames, iconsModule, loadIcon } from "@equicordplugins/_core/concatenatedModules";
 import { debounce } from "@shared/debounce";
 import { Margins } from "@utils/margins";
 import { classes } from "@utils/misc";
@@ -16,29 +16,72 @@ import { useIntersection } from "@utils/react";
 import { Icon } from "@vencord/discord-types";
 import { Clickable, TextInput, useCallback, useEffect, useMemo, useState } from "@webpack/common";
 
-import { IconsDef } from "../types";
 import { openIconModal } from "./Modals";
 
-let cachedIcons: IconsDef | null = null;
+let cachedIconNames: string[] | null = null;
 
-function getIcons(): IconsDef {
-    if (cachedIcons) return cachedIcons;
+function getIconNames(): string[] {
+    if (cachedIconNames && cachedIconNames.length > 0) return cachedIconNames;
 
-    if (!iconsModule) return {};
+    const allNames = getAllIconNames();
+    const names = (allNames.length > 0 ? allNames : Object.keys(iconsModule))
+        .filter(name => name.endsWith("Icon"))
+        .sort((a, b) => a.localeCompare(b));
 
-    cachedIcons = Object.fromEntries(
-        Object.entries(iconsModule).filter(([name, fn]) =>
-            typeof fn === "function" && name.endsWith("Icon")
-        )
-    );
+    if (names.length > 0) {
+        cachedIconNames = names;
+    }
 
-    return cachedIcons;
+    return names;
 }
 
-function searchMatch(search: string, name: string, Icon: Icon, searchByFunction: boolean): boolean {
+const MAX_CONCURRENT_LOADS = 8;
+let activeLoads = 0;
+const loadQueue: Array<() => void> = [];
+
+function drainLoadQueue() {
+    while (activeLoads < MAX_CONCURRENT_LOADS && loadQueue.length > 0) {
+        const next = loadQueue.shift()!;
+        activeLoads++;
+        next();
+    }
+}
+
+function enqueueIconLoad(iconName: string, onLoaded: (icon: Icon | undefined) => void): () => void {
+    let cancelled = false;
+
+    const run = () => {
+        if (cancelled) {
+            activeLoads--;
+            drainLoadQueue();
+            return;
+        }
+
+        loadIcon(iconName)
+            .then(icon => {
+                if (!cancelled) onLoaded(icon);
+            })
+            .finally(() => {
+                activeLoads--;
+                drainLoadQueue();
+            });
+    };
+
+    loadQueue.push(run);
+    drainLoadQueue();
+
+    return () => {
+        cancelled = true;
+    };
+}
+
+function searchMatch(search: string, name: string, searchByFunction: boolean): boolean {
     if (!search) return true;
 
-    if (searchByFunction) return String(Icon).includes(search);
+    if (searchByFunction) {
+        const fn = iconsModule[name];
+        return typeof fn === "function" && String(fn).includes(search);
+    }
 
     const words = name.replace(/([A-Z]([a-z]+)?)/g, " $1").toLowerCase().split(" ");
     const keywords = search.toLowerCase().split(" ");
@@ -47,16 +90,35 @@ function searchMatch(search: string, name: string, Icon: Icon, searchByFunction:
         name.toLowerCase().includes(search.toLowerCase());
 }
 
-function IconItem({ iconName, Icon }: { iconName: string; Icon: Icon; }) {
+function IconItem({ iconName }: { iconName: string; }) {
+    const [IconComponent, setIconComponent] = useState<Icon | undefined>(() => iconsModule[iconName]);
     const fill = iconName === "CircleShieldIcon" ? "var(--background-base-low)" : "var(--interactive-icon-default)";
+
+    useEffect(() => {
+        const syncIcon = iconsModule[iconName];
+        if (syncIcon) {
+            setIconComponent(() => syncIcon);
+            return;
+        }
+
+        return enqueueIconLoad(iconName, loaded => {
+            if (loaded) setIconComponent(() => loaded);
+        });
+    }, [iconName]);
 
     return (
         <div className="vc-icon-box">
-            <Clickable onClick={() => openIconModal(iconName, Icon)}>
+            {IconComponent ? (
+                <Clickable onClick={() => openIconModal(iconName, IconComponent)}>
+                    <div className="vc-icon-container">
+                        <IconComponent className="vc-icon-icon" size="lg" width={32} height={32} color="var(--interactive-icon-default)" fill={fill} />
+                    </div>
+                </Clickable>
+            ) : (
                 <div className="vc-icon-container">
-                    <Icon className="vc-icon-icon" size="lg" width={32} height={32} color="var(--interactive-icon-default)" fill={fill} />
+                    <div style={{ width: 32, height: 32 }} />
                 </div>
-            </Clickable>
+            )}
             <Heading className="vc-icon-title" tag="h3">{iconName}</Heading>
         </div>
     );
@@ -67,7 +129,7 @@ function IconsTab() {
     const [search, setSearch] = useState("");
     const [searchByFunction, setSearchByFunction] = useState(false);
 
-    const icons = useMemo(() => getIcons(), []);
+    const iconNames = useMemo(() => getIconNames(), []);
 
     const debouncedSetSearch = useMemo(
         () => debounce((query: string) => setSearch(query), 150),
@@ -80,8 +142,8 @@ function IconsTab() {
     }, [debouncedSetSearch]);
 
     const filteredIcons = useMemo(() =>
-        Object.entries(icons).filter(([name, Icon]) => searchMatch(search, name, Icon, searchByFunction)),
-        [icons, search, searchByFunction]
+        iconNames.filter(name => searchMatch(search, name, searchByFunction)),
+        [iconNames, search, searchByFunction]
     );
 
     const iconsToLoad = 120;
@@ -108,7 +170,7 @@ function IconsTab() {
     return (
         <SettingsTab>
             <div className={classes(Margins.top16, "vc-icon-tab-search-bar-grid")}>
-                <TextInput autoFocus value={searchInput} placeholder={`Search ${Object.keys(icons).length} icons...`} onChange={onSearch} />
+                <TextInput autoFocus value={searchInput} placeholder={`Search ${iconNames.length} icons...`} onChange={onSearch} />
                 <TooltipContainer text={searchByFunction ? "Search by function context: On" : "Search by function context: Off"}>
                     <Button
                         size="small"
@@ -124,8 +186,8 @@ function IconsTab() {
                 </TooltipContainer>
             </div>
             <div className="vc-icons-tab-grid-container">
-                {visibleIcons.map(([iconName, Icon]) => (
-                    <IconItem key={iconName} iconName={iconName} Icon={Icon} />
+                {visibleIcons.map(iconName => (
+                    <IconItem key={iconName} iconName={iconName} />
                 ))}
             </div>
             {visibleCount < filteredIcons.length && (
