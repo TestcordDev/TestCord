@@ -227,9 +227,10 @@ function RunView({ onClose }: { onClose(): void; }) {
     const [saveError, setSaveError] = useState<string | null>(null);
     const [, tick] = useState(0);
     useEffect(() => {
+        if (job.status !== "running") return;
         const id = setInterval(() => tick(n => n + 1), 500);
         return () => clearInterval(id);
-    }, []);
+    }, [job.status]);
 
     const total = job.items.length || 1;
     const overall = job.items.reduce((s, i) => s + (i.state === "done" || i.state === "skipped" || i.state === "error" ? 100 : (i.pct ?? 0)), 0) / total;

@@ -3305,7 +3305,7 @@ function SettingModalItem({
                             <>
                                 <FormSwitch title="Show Drawer Label" description="Show a label next to the plugin drawer toggle so it's clear what the arrow opens." value={settings.store.showDrawerLabel} onChange={v => {
                                     settings.store.showDrawerLabel = v;
-                                    apply(); forceUpdate();
+                                    forceUpdate();
                                 }} />
                                 <Flex flexDirection="column" gap={8} style={{ width: "100%", marginBottom: "16px" }}>
                                     <BaseText size="md" weight="medium" color="text-default">Drawer Label Symbol</BaseText>
@@ -3313,7 +3313,7 @@ function SettingModalItem({
                                         value={settings.store.drawerLabelText}
                                         onChange={e => {
                                             settings.store.drawerLabelText = e.target.value;
-                                            apply(); forceUpdate();
+                                            forceUpdate();
                                         }}
                                         placeholder="P"
                                         spellCheck={false}
@@ -3339,7 +3339,7 @@ function SettingModalItem({
                                                         const dataUrl = await pickDrawerImage();
                                                         if (dataUrl) {
                                                             settings.store[key] = dataUrl;
-                                                            apply(); forceUpdate();
+                                                            forceUpdate();
                                                         }
                                                     }}
                                                 >
@@ -3351,7 +3351,7 @@ function SettingModalItem({
                                                         variant="secondary"
                                                         onClick={() => {
                                                             settings.store[key] = "";
-                                                            apply(); forceUpdate();
+                                                            forceUpdate();
                                                         }}
                                                     >
                                                         Remove Image
@@ -3975,7 +3975,6 @@ function CollapseToggleButton({ iconForeground, hideTooltips, nameplate }: UserA
             plated={nameplate != null}
             onClick={() => {
                 settings.store.pluginsCollapsed = !settings.store.pluginsCollapsed;
-                apply();
             }}
         />
     );

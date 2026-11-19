@@ -21,6 +21,8 @@ import { Logger } from "@utils/Logger";
 import definePlugin, { StartAt } from "@utils/types";
 
 let observer: MutationObserver | null;
+const pendingSheets = new Set<CSSStyleSheet>();
+let cleanTimer: ReturnType<typeof setTimeout> | null = null;
 
 const logger = new Logger("FixDiscordCss");
 
@@ -80,10 +82,20 @@ function stripSheet(sheet: CSSStyleSheet): number {
 }
 
 function cleanSheet(sheet: CSSStyleSheet) {
-    const removed = stripSheet(sheet);
-    if (removed > 0) {
-        logger.debug(`FixDiscordCss: removed ${removed} :has() rule(s) from a stylesheet`);
-    }
+    pendingSheets.add(sheet);
+    if (cleanTimer !== null) return;
+
+    cleanTimer = setTimeout(() => {
+        cleanTimer = null;
+        const sheets = Array.from(pendingSheets);
+        pendingSheets.clear();
+        for (const sheet of sheets) {
+            const removed = stripSheet(sheet);
+            if (removed > 0) {
+                logger.debug(`FixDiscordCss: removed ${removed} :has() rule(s) from a stylesheet`);
+            }
+        }
+    }, 0);
 }
 
 function handleNode(node: Node) {
@@ -162,5 +174,8 @@ export default definePlugin({
     stop() {
         observer?.disconnect();
         observer = null;
+        if (cleanTimer !== null) clearTimeout(cleanTimer);
+        cleanTimer = null;
+        pendingSheets.clear();
     }
 });

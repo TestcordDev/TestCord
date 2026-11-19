@@ -131,6 +131,13 @@ function ImportModal({ modalProps, guild }: { modalProps: RenderModalProps; guil
     const [filter, setFilter] = useState("");
 
     const choices = useMemo(() => targetChoices(guild.id), [guild.id]);
+    const optionsByKind = useMemo(() => {
+        const build = (types: Set<number>) => [
+            <option key="" value="">- no match -</option>,
+            ...choices.filter(c => types.has(c.type)).map(c => <option key={c.id} value={c.id}>{c.label}</option>),
+        ];
+        return { channel: build(TEXT_TYPES), thread: build(PARENT_TYPES) };
+    }, [choices]);
 
     useEffect(() => {
         let alive = true;
@@ -260,10 +267,7 @@ function ImportModal({ modalProps, guild }: { modalProps: RenderModalProps; guil
                                     title={r.kind === "thread" ? "Parent channel for the thread" : "Target channel"}
                                     onChange={e => updateRow(r.key, { targetId: e.target.value || null, include: !!e.target.value })}
                                 >
-                                    <option value="">- no match -</option>
-                                    {choices
-                                        .filter(c => (r.kind === "thread" ? PARENT_TYPES : TEXT_TYPES).has(c.type))
-                                        .map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+                                    {optionsByKind[r.kind]}
                                 </select>
                                 <span className="mc-status">{runner.status[r.key] ?? saved[r.key] ?? ""}</span>
                             </div>

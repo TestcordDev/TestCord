@@ -16,7 +16,22 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-export function waitFor(condition: () => boolean, cb: () => void) {
-    if (condition()) cb();
-    else requestAnimationFrame(() => waitFor(condition, cb));
+export function waitFor(condition: () => boolean, cb: () => void): () => void {
+    if (condition()) {
+        cb();
+        return () => { };
+    }
+
+    let done = false;
+    const id = setInterval(() => {
+        if (done || !condition()) return;
+        done = true;
+        clearInterval(id);
+        cb();
+    }, 50);
+
+    return () => {
+        done = true;
+        clearInterval(id);
+    };
 }

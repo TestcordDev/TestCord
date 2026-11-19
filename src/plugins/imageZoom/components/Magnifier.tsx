@@ -121,7 +121,7 @@ export const Magnifier = ErrorBoundary.wrap<MagnifierProps>(({ instance, size: i
             }
         };
 
-        waitFor(() => instance.state.readyState === "READY", () => {
+        const cancelWait = waitFor(() => instance.state.readyState === "READY", () => {
             const elem = document.getElementById(ELEMENT_ID) as HTMLDivElement;
             element.current = elem;
             elem.querySelector("img,video")?.setAttribute("draggable", "false");
@@ -141,6 +141,8 @@ export const Magnifier = ErrorBoundary.wrap<MagnifierProps>(({ instance, size: i
         document.addEventListener("wheel", onWheel);
 
         return () => {
+            cancelWait();
+            originalVideoElementRef.current?.removeEventListener("timeupdate", syncVideos);
             document.removeEventListener("keydown", onKeyDown);
             document.removeEventListener("keyup", onKeyUp);
             document.removeEventListener("mousemove", updateMousePosition);
