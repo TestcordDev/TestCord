@@ -52,6 +52,7 @@ misc/scripts
 
 # local test harness
 tests/*
+!tests/badgeReordering.test.ts
 !tests/betterPlusReactsAutocomplete.test.ts
 !tests/betterDownload.test.ts
 !tests/notificationSounds.test.ts

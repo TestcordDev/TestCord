@@ -24,6 +24,7 @@ import testcordArtistIconBase64 from "file://../../../../browser/TestcordArtist.
 
 import Plugins, { PluginMeta } from "~plugins";
 
+import type { EncryptedBadgeRecord } from "./badgeCrypto";
 import {
     bindEncryptedBadgesState,
     enqueueEncryptedBadgeLookup,
@@ -167,7 +168,7 @@ interface DonorBadge {
 
 let DonorBadges = {} as Record<string, Array<DonorBadge>>;
 let EquicordDonorBadges = {} as Record<string, Array<Record<"tooltip" | "badge", string>>>;
-const TestcordCustomBadges = {} as Record<string, Array<Record<"tooltip" | "badge", string>>>;
+const TestcordCustomBadges: Record<string, EncryptedBadgeRecord[]> = {};
 let DirectoryBadges = {} as Record<string, DirectoryBadge>;
 
 async function loadBadges(url: string, noCache = false) {
@@ -520,20 +521,10 @@ export default definePlugin({
         if ((Settings as any).plugins?.TestcordHelper?.enableCustomBadges === false) return [];
 
         const encryptedBadges = getEncryptedCustomBadgesSync(userId);
-        let badgesArray: Array<{
-            tooltip: string;
-            badge: string;
-            name?: string;
-            detail?: string;
-            infoLabel?: string;
-            largeIconSrc?: string;
-            link?: string;
-            obtainedAt?: string;
-            rarity?: BadgeRarity;
-        }>;
+        let badgesArray: EncryptedBadgeRecord[];
 
         if (encryptedBadges.length > 0) {
-            badgesArray = encryptedBadges as typeof badgesArray;
+            badgesArray = encryptedBadges;
         } else {
             const fallbackBadges = TestcordCustomBadges[userId];
             if (!fallbackBadges) return [];
@@ -546,7 +537,7 @@ export default definePlugin({
             }
         }
 
-        return badgesArray.map((badge, idx) => {
+        return badgesArray.map(badge => {
             const isArtist = badge.tooltip === "Testcord Artist";
             const isContributor = badge.tooltip === "Testcord Contributor";
             const assetUrls = isArtist
@@ -562,7 +553,7 @@ export default definePlugin({
                     : `${activeTbadgesRawBase}/${badge.badge}`);
 
             return {
-                id: `external_badge_${idx}_${badge.badge}`,
+                id: `external_badge_${encodeURIComponent(JSON.stringify([badge.tooltip, badge.badge]))}`,
                 iconSrc,
                 largeIconSrc: badge.largeIconSrc,
                 description: badge.tooltip,

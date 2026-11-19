@@ -63,7 +63,7 @@ const recentLookupTimestamps: number[] = [];
 
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushInProgress = false;
-let badgesMirrorTarget: Record<string, Array<Record<"tooltip" | "badge", string>>> = {};
+let badgesMirrorTarget: Record<string, EncryptedBadgeRecord[]> = {};
 let updateListener: (() => void) | null = null;
 
 function isConfigured(): boolean {
@@ -102,10 +102,7 @@ function setCachedUserBadges(userId: string, badges: EncryptedBadgeRecord[]): vo
         expiresAt: Date.now() + CACHE_TTL_MS
     });
     if (badges.length > 0) {
-        badgesMirrorTarget[userId] = badges.map(b => ({
-            tooltip: b.tooltip,
-            badge: b.badge
-        }));
+        badgesMirrorTarget[userId] = badges.map(badge => ({ ...badge }));
     } else {
         delete badgesMirrorTarget[userId];
     }
@@ -375,7 +372,7 @@ async function flushBadgeQueue(): Promise<void> {
 }
 
 export function bindEncryptedBadgesState(
-    mirrorObj: Record<string, Array<Record<"tooltip" | "badge", string>>>,
+    mirrorObj: Record<string, EncryptedBadgeRecord[]>,
     onBadgesDiscovered: () => void
 ): void {
     badgesMirrorTarget = mirrorObj;
