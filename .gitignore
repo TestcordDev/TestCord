@@ -61,6 +61,7 @@ tests/*
 !tests/testcordPluginEmbeds.test.ts
 !tests/debugReportGitlab.test.ts
 !tests/fakeVoiceLocalState.test.ts
+!tests/fakeUserSwitcher.test.ts
 !tests/serverListPatches.test.ts
 !tests/mergedPluginSettings.test.ts
 !tests/mergedPlugins.test.ts

@@ -445,3 +445,25 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+.vc-fus-cosmetics .fus-mf-collapse-header {
+    background: var(--background-secondary-alt);
+    border-color: var(--background-modifier-accent);
+    color: var(--text-normal);
+}
+
+.vc-fus-cosmetics .fus-mf-collapse-body {
+    padding: 12px;
+    border: 1px solid var(--background-modifier-accent);
+    border-radius: 8px;
+    background: var(--background-tertiary);
+}
+
+.vc-fus-cosmetics .fus-mf-collapse-body > .fus-mf-field:last-child {
+    margin-bottom: 0;
+}
+
+.vc-fus-cosmetics-hint {
+    margin-block: 6px 8px;
+    color: var(--text-muted);
+}
