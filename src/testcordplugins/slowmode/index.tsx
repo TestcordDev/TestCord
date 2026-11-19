@@ -525,6 +525,9 @@ let badge: HTMLSpanElement | null = null;
 let badgeHost: HTMLElement | null = null;
 let indicatorTimer: number | undefined;
 let warnedNoHost = false;
+let indicatorChannelId: string | undefined;
+let nextHostDiscovery = 0;
+let hostDiscoveryDelay = 500;
 
 const fmtShort = (ms: number) => (ms >= 10000 ? `${Math.ceil(ms / 1000)}s` : `${(ms / 1000).toFixed(1)}s`);
 
@@ -590,6 +593,11 @@ function detachBadge() {
 
 function indicatorTick() {
     const channelId = SelectedChannelStore.getChannelId();
+    if (channelId !== indicatorChannelId) {
+        indicatorChannelId = channelId;
+        nextHostDiscovery = 0;
+        hostDiscoveryDelay = 500;
+    }
     const channel = channelId ? ChannelStore.getChannel(channelId) : undefined;
     if (!channelId || !isSlowmodeChannel(channel)) {
         detachBadge();
@@ -597,6 +605,8 @@ function indicatorTick() {
     }
 
     if (!badgeHost || !badgeHost.isConnected) {
+        const now = Date.now();
+        if (now < nextHostDiscovery) return;
         badgeHost = findIndicatorHost();
         if (!badgeHost) {
             badge?.remove();
@@ -604,8 +614,12 @@ function indicatorTick() {
                 warnedNoHost = true;
                 logger.warn("Slowmode indicator element not found. Countdown hidden.");
             }
+            nextHostDiscovery = now + hostDiscoveryDelay;
+            hostDiscoveryDelay = Math.min(hostDiscoveryDelay * 2, 4000);
             return;
         }
+        nextHostDiscovery = 0;
+        hostDiscoveryDelay = 500;
     }
 
     const el = ensureBadge();
@@ -650,6 +664,9 @@ export default definePlugin({
         detachBadge();
         badge = null;
         warnedNoHost = false;
+        indicatorChannelId = undefined;
+        nextHostDiscovery = 0;
+        hostDiscoveryDelay = 500;
         uninstallUnlock();
         for (const timer of timers.values()) window.clearTimeout(timer);
         timers.clear();

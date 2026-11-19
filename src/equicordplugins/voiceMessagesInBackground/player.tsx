@@ -76,10 +76,15 @@ export function AudioInBackgroundPlayer() {
     const [, setTick] = useState(0);
     const [scrub, setScrub] = useState<number | null>(null);
 
-    // Pure re-render pump for the timeline; it has no side effects and only runs while a source exists.
+    // Pure re-render pump for the timeline; paused seeks still need one refresh.
     useEffect(() => {
         if (!source) return;
-        const id = setInterval(() => setTick(t => (t + 1) % 1_000_000), 250);
+        let lastPosition = source.read().position;
+        const id = setInterval(() => {
+            const { paused, position } = source.read();
+            if (!paused || position !== lastPosition) setTick(t => (t + 1) % 1_000_000);
+            lastPosition = position;
+        }, 250);
         return () => clearInterval(id);
     }, [source]);
 

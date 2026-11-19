@@ -88,6 +88,21 @@ function CloneModal({ modalProps, guild }: { modalProps: RenderModalProps; guild
     }, [guild.id, targetId, running]);
 
     const choices = useMemo(() => (targetId ? targetChoices(targetId) : []), [targetId]);
+    const optionsForType = useMemo(() => {
+        const cache = new Map<number, React.ReactNode[]>();
+        return (type: number) => {
+            const cached = cache.get(type);
+            if (cached) return cached;
+            const options = [
+                <option key="" value="">- no match -</option>,
+                ...choices.filter(c => channelsCompatible(type, c.type)).map(c => (
+                    <option key={c.id} value={c.id}>{c.label}</option>
+                )),
+            ];
+            cache.set(type, options);
+            return options;
+        };
+    }, [choices]);
 
     const visible = rows.filter(r => !filter || r.name.toLowerCase().includes(filter.toLowerCase()) || r.category.toLowerCase().includes(filter.toLowerCase()));
     const selected = rows.filter(r => r.include && r.targetId).length;
@@ -229,10 +244,7 @@ function CloneModal({ modalProps, guild }: { modalProps: RenderModalProps; guild
                                     disabled={running}
                                     onChange={e => updateRow(r.id, { targetId: e.target.value || null, include: !!e.target.value && r.readable })}
                                 >
-                                    <option value="">- no match -</option>
-                                    {choices.filter(c => channelsCompatible(r.type, c.type)).map(c => (
-                                        <option key={c.id} value={c.id}>{c.label}</option>
-                                    ))}
+                                    {optionsForType(r.type)}
                                 </select>
                                 <span className="mc-status">{runner.status[r.id] ?? saved[r.id] ?? ""}</span>
                             </div>

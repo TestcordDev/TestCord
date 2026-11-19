@@ -50,6 +50,15 @@ interface CacheEntry {
     expiresAt: number;
 }
 
+const VISIBLE_BADGE_KEYS = ["tooltip", "badge", "name", "detail", "infoLabel", "largeIconSrc", "link", "obtainedAt", "rarity"] as const;
+
+function hasVisibleBadgeChange(previous: EncryptedBadgeRecord[] | undefined, next: EncryptedBadgeRecord[]): boolean {
+    const oldBadges = previous ?? [];
+    return oldBadges.length !== next.length || next.some((badge, index) =>
+        VISIBLE_BADGE_KEYS.some(key => badge[key] !== oldBadges[index][key])
+    );
+}
+
 let activeSession: ActiveBadgeSession | null = null;
 let sessionPromise: Promise<ActiveBadgeSession | null> | null = null;
 
@@ -63,8 +72,10 @@ const recentLookupTimestamps: number[] = [];
 
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushInProgress = false;
+let badgeDataVersion = 0;
 let badgesMirrorTarget: Record<string, Array<Record<"tooltip" | "badge", string>>> = {};
 let updateListener: (() => void) | null = null;
+let lifecycleController = new AbortController();
 
 function isConfigured(): boolean {
     return TESTCORD_BADGE_SERVER_PUB_KEY.length >= 42 && TESTCORD_BADGE_ATTESTATION_KEY.length >= 42;
@@ -89,10 +100,12 @@ function recordSuccess(): void {
     circuitBackoffUntil = 0;
 }
 
-function setCachedUserBadges(userId: string, badges: EncryptedBadgeRecord[]): void {
+function setCachedUserBadges(userId: string, badges: EncryptedBadgeRecord[]): boolean {
+    let visibleChanged = hasVisibleBadgeChange(decryptedCache.get(userId)?.badges, badges);
     if (decryptedCache.size >= MAX_CACHE_ENTRIES && !decryptedCache.has(userId)) {
         const oldestKey = decryptedCache.keys().next().value;
         if (oldestKey !== undefined) {
+            visibleChanged ||= hasVisibleBadgeChange(decryptedCache.get(oldestKey)?.badges, []);
             decryptedCache.delete(oldestKey);
             delete badgesMirrorTarget[oldestKey];
         }
@@ -109,11 +122,14 @@ function setCachedUserBadges(userId: string, badges: EncryptedBadgeRecord[]): vo
     } else {
         delete badgesMirrorTarget[userId];
     }
+    return visibleChanged;
 }
 
 async function performHandshake(): Promise<ActiveBadgeSession | null> {
     if (!isConfigured()) return null;
     if (Date.now() < circuitBackoffUntil) return null;
+
+    const { signal } = lifecycleController;
 
     const serverPubKey = getServerPublicKeyBytes();
     const attestationKey = getAttestationKeyBytes();
@@ -130,14 +146,17 @@ async function performHandshake(): Promise<ActiveBadgeSession | null> {
             clientVersion,
             buildHash,
             platform
-        });
+        }, signal);
+        signal.throwIfAborted();
 
         const initRes = await fetch(`${TESTCORD_BADGE_API_BASE}/v1/badges/handshake`, {
             method: "POST",
             headers: { "Content-Type": "application/octet-stream" },
             body: toBufferSource(initEnv.wireBytes),
-            cache: "no-store"
+            cache: "no-store",
+            signal
         });
+        signal.throwIfAborted();
 
         if (!initRes.ok) {
             recordFailure();
@@ -147,20 +166,24 @@ async function performHandshake(): Promise<ActiveBadgeSession | null> {
         const challengeMsg = await initEnv.openResponse<HandshakeChallengeResponse>(
             new Uint8Array(await initRes.arrayBuffer())
         );
+        signal.throwIfAborted();
         if (challengeMsg.type !== "challenge") {
             recordFailure();
             return null;
         }
 
         // Phase 2: Solve PoW & compute client build attestation
-        const solution = await solvePowChallenge(challengeMsg.powPrefix, challengeMsg.difficulty);
+        const solution = await solvePowChallenge(challengeMsg.powPrefix, challengeMsg.difficulty, signal);
+        signal.throwIfAborted();
         const attestation = await computeClientAttestation(
             attestationKey,
             challengeMsg.powPrefix,
             solution,
             clientVersion,
-            buildHash
+            buildHash,
+            signal
         );
+        signal.throwIfAborted();
 
         const verifyEnv = await sealClientEnvelope(serverPubKey, "/v1/badges/handshake", {
             type: "verify",
@@ -171,14 +194,17 @@ async function performHandshake(): Promise<ActiveBadgeSession | null> {
             clientVersion,
             buildHash,
             attestation
-        });
+        }, signal);
+        signal.throwIfAborted();
 
         const verifyRes = await fetch(`${TESTCORD_BADGE_API_BASE}/v1/badges/handshake`, {
             method: "POST",
             headers: { "Content-Type": "application/octet-stream" },
             body: toBufferSource(verifyEnv.wireBytes),
-            cache: "no-store"
+            cache: "no-store",
+            signal
         });
+        signal.throwIfAborted();
 
         if (!verifyRes.ok) {
             recordFailure();
@@ -188,6 +214,7 @@ async function performHandshake(): Promise<ActiveBadgeSession | null> {
         const sessionMsg = await verifyEnv.openResponse<HandshakeSessionResponse>(
             new Uint8Array(await verifyRes.arrayBuffer())
         );
+        signal.throwIfAborted();
         if (sessionMsg.type !== "session") {
             recordFailure();
             return null;
@@ -203,6 +230,7 @@ async function performHandshake(): Promise<ActiveBadgeSession | null> {
         activeSession = established;
         return established;
     } catch (err) {
+        if (signal.aborted) return null;
         recordFailure();
         logger.debug("Encrypted badge handshake failed:", err);
         return null;
@@ -219,10 +247,13 @@ async function ensureBadgeSession(forceRefresh = false): Promise<ActiveBadgeSess
     if (sessionPromise) {
         return sessionPromise;
     }
-    sessionPromise = performHandshake().finally(() => {
-        sessionPromise = null;
-    });
-    return sessionPromise;
+    const pending = performHandshake();
+    sessionPromise = pending;
+    try {
+        return await pending;
+    } finally {
+        if (sessionPromise === pending) sessionPromise = null;
+    }
 }
 
 function availableRateBudget(): number {
@@ -234,7 +265,7 @@ function availableRateBudget(): number {
 }
 
 function scheduleFlush(delayMs = BATCH_DEBOUNCE_MS): void {
-    if (flushTimer !== null || pendingQueue.size === 0) return;
+    if (lifecycleController.signal.aborted || flushTimer !== null || pendingQueue.size === 0) return;
     flushTimer = setTimeout(() => {
         flushTimer = null;
         void flushBadgeQueue();
@@ -244,14 +275,19 @@ function scheduleFlush(delayMs = BATCH_DEBOUNCE_MS): void {
 async function executeQueryBatch(
     batchUserIds: string[],
     session: ActiveBadgeSession,
-    allowRetryOn403: boolean
+    allowRetryOn403: boolean,
+    signal: AbortSignal,
+    queryVersion = badgeDataVersion
 ): Promise<boolean> {
+    signal.throwIfAborted();
     const serverPubKey = getServerPublicKeyBytes();
     const tokenToUserId = new Map<string, string>();
     const hashes: string[] = [];
 
     for (const userId of batchUserIds) {
-        const blindToken = await computeClientBlindToken(userId, session.clientBlindSalt);
+        const blindToken = await computeClientBlindToken(userId, session.clientBlindSalt, signal);
+        signal.throwIfAborted();
+        if (queryVersion !== badgeDataVersion) return false;
         tokenToUserId.set(blindToken, userId);
         hashes.push(blindToken);
     }
@@ -260,7 +296,9 @@ async function executeQueryBatch(
         ts: Date.now(),
         nonce: randomNonceHex(16),
         hashes
-    });
+    }, signal);
+    signal.throwIfAborted();
+    if (queryVersion !== badgeDataVersion) return false;
 
     const queryRes = await fetch(`${TESTCORD_BADGE_API_BASE}/v1/badges/query`, {
         method: "POST",
@@ -269,14 +307,18 @@ async function executeQueryBatch(
             "X-Session-Token": session.sessionToken
         },
         body: toBufferSource(queryEnv.wireBytes),
-        cache: "no-store"
+        cache: "no-store",
+        signal
     });
+    signal.throwIfAborted();
+    if (queryVersion !== badgeDataVersion) return false;
 
     // Session expired or user toggled VPN / switched network IP -> re-handshake once
     if (queryRes.status === 403 && allowRetryOn403) {
         const refreshed = await ensureBadgeSession(true);
-        if (!refreshed) return false;
-        return executeQueryBatch(batchUserIds, refreshed, false);
+        signal.throwIfAborted();
+        if (queryVersion !== badgeDataVersion || !refreshed) return false;
+        return executeQueryBatch(batchUserIds, refreshed, false, signal, queryVersion);
     }
 
     if (!queryRes.ok) {
@@ -287,14 +329,20 @@ async function executeQueryBatch(
     const decoded = await queryEnv.openResponse<BadgeQueryResponse>(
         new Uint8Array(await queryRes.arrayBuffer())
     );
+    signal.throwIfAborted();
+    if (queryVersion !== badgeDataVersion) return false;
     recordSuccess();
 
     const returnedMap = decoded?.badges ?? {};
+    let visibleChanged = false;
 
     for (const [blindToken, userId] of tokenToUserId.entries()) {
+        signal.throwIfAborted();
+        if (queryVersion !== badgeDataVersion) return false;
         const encryptedBlobsB64 = returnedMap[blindToken];
         if (!Array.isArray(encryptedBlobsB64) || encryptedBlobsB64.length === 0) {
-            setCachedUserBadges(userId, []);
+            signal.throwIfAborted();
+            visibleChanged = setCachedUserBadges(userId, []) || visibleChanged;
             continue;
         }
 
@@ -304,27 +352,34 @@ async function executeQueryBatch(
                 const record = await decryptUserBadgeBlob(
                     userId,
                     base64UrlToBytes(blobB64),
-                    session.badgeClientKey
+                    session.badgeClientKey,
+                    signal
                 );
+                signal.throwIfAborted();
+                if (queryVersion !== badgeDataVersion) return false;
                 if (record && typeof record.badge === "string") {
                     decryptedList.push(record);
                 }
             } catch (err) {
+                signal.throwIfAborted();
+                if (queryVersion !== badgeDataVersion) return false;
                 logger.debug("Failed to decrypt badge blob for viewed user:", err);
             }
         }
 
-        setCachedUserBadges(userId, decryptedList);
+        signal.throwIfAborted();
+        if (queryVersion !== badgeDataVersion) return false;
+        visibleChanged = setCachedUserBadges(userId, decryptedList) || visibleChanged;
     }
 
-    if (updateListener) {
-        updateListener();
-    }
+    signal.throwIfAborted();
+    if (queryVersion !== badgeDataVersion) return false;
+    if (visibleChanged) updateListener?.();
     return true;
 }
 
 async function flushBadgeQueue(): Promise<void> {
-    if (flushInProgress || pendingQueue.size === 0 || !isConfigured()) return;
+    if (lifecycleController.signal.aborted || flushInProgress || pendingQueue.size === 0 || !isConfigured()) return;
     if (Date.now() < circuitBackoffUntil) {
         scheduleFlush(Math.max(1000, circuitBackoffUntil - Date.now()));
         return;
@@ -347,8 +402,10 @@ async function flushBadgeQueue(): Promise<void> {
         batch.push(id);
     }
 
+    const { signal } = lifecycleController;
     try {
         const session = await ensureBadgeSession();
+        signal.throwIfAborted();
         if (!session) {
             for (const id of batch) pendingQueue.add(id);
             return;
@@ -359,16 +416,19 @@ async function flushBadgeQueue(): Promise<void> {
             recentLookupTimestamps.push(now);
         }
 
-        await executeQueryBatch(batch, session, true);
+        await executeQueryBatch(batch, session, true, signal);
+        signal.throwIfAborted();
     } catch (err) {
-        recordFailure();
-        logger.debug("Encrypted badge batch query failed:", err);
+        if (!signal.aborted) {
+            recordFailure();
+            logger.debug("Encrypted badge batch query failed:", err);
+        }
     } finally {
         for (const id of batch) {
             inFlightIds.delete(id);
         }
         flushInProgress = false;
-        if (pendingQueue.size > 0) {
+        if (!lifecycleController.signal.aborted && pendingQueue.size > 0) {
             scheduleFlush(BATCH_DEBOUNCE_MS);
         }
     }
@@ -378,6 +438,9 @@ export function bindEncryptedBadgesState(
     mirrorObj: Record<string, Array<Record<"tooltip" | "badge", string>>>,
     onBadgesDiscovered: () => void
 ): void {
+    if (lifecycleController.signal.aborted) {
+        lifecycleController = new AbortController();
+    }
     badgesMirrorTarget = mirrorObj;
     updateListener = onBadgesDiscovered;
 }
@@ -408,26 +471,41 @@ export function getEncryptedCustomBadgesSync(userId: string): EncryptedBadgeReco
 
 export async function warmUpEncryptedBadges(initialUserId?: string): Promise<void> {
     if (!isConfigured()) return;
+    const { signal } = lifecycleController;
     await ensureBadgeSession();
+    if (signal.aborted) return;
     if (initialUserId && isValidSnowflake(initialUserId)) {
         enqueueEncryptedBadgeLookup(initialUserId);
     }
 }
 
 export async function refetchEncryptedBadges(currentUserId?: string): Promise<void> {
+    const { signal } = lifecycleController;
+    const visibleUserIds = Object.keys(badgesMirrorTarget);
+    const interruptedUserIds = [...inFlightIds];
+    badgeDataVersion++;
+    inFlightIds.clear();
     decryptedCache.clear();
-    for (const key of Object.keys(badgesMirrorTarget)) {
+    for (const key of visibleUserIds) {
         delete badgesMirrorTarget[key];
     }
+    updateListener?.();
     consecutiveFailures = 0;
     circuitBackoffUntil = 0;
     await ensureBadgeSession(true);
+    if (signal.aborted) return;
     if (currentUserId && isValidSnowflake(currentUserId)) {
-        enqueueEncryptedBadgeLookup(currentUserId);
+        enqueueEncryptedBadgeLookup(currentUserId, true);
+    }
+    for (const userId of interruptedUserIds) {
+        enqueueEncryptedBadgeLookup(userId, true);
     }
 }
 
 export function stopEncryptedBadges(): void {
+    lifecycleController.abort();
+    activeSession = null;
+    sessionPromise = null;
     if (flushTimer !== null) {
         clearTimeout(flushTimer);
         flushTimer = null;
