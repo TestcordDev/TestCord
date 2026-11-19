@@ -70,3 +70,4 @@ tests/*
 !tests/loggerCloneRetry.test.ts
 !tests/toastModuleResolution.test.ts
 !tests/serverDiffPermissions.test.ts
+!tests/profileAndMosaicPatches.test.ts
