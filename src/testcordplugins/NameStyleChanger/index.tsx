@@ -4,9 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { definePluginSettings } from "@api/Settings";
+import { compileStyle, disableStyle, enableStyle, requireStyle } from "@api/Styles";
 import { BaseText } from "@components/BaseText";
 import { Divider } from "@components/Divider";
 import { Flex } from "@components/Flex";
@@ -22,7 +21,10 @@ import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { Button, ColorPicker, FluxDispatcher, Forms, GuildMemberStore, React, Select, TextInput, UserProfileStore, UserStore, useState } from "@webpack/common";
 
+import nameStyle from "./style.css?managed";
+
 const GOOGLE_FONTS_URL = "https://fonts.googleapis.com/css2?family=Cherry+Bomb+One&family=Chicle&family=MedievalSharp&family=MuseoModerno:wght@400;600;700&family=Nosifer&family=Pixelify+Sans:wght@400;600;700&family=Zilla+Slab:wght@400;600;700&display=swap";
+const nameStyleSource = requireStyle(nameStyle).source;
 
 export const fontOptions = [
     { label: "gg sans (Default)", value: "gg-sans", default: true },
@@ -372,7 +374,12 @@ let originalSmynGetActiveNowElement: typeof showMeYourName.getActiveNowNameEleme
 let fontLink: HTMLLinkElement | null = null;
 let cachedSelfId: string | null = null;
 let isStyling = false;
-let namePainter: ReturnType<typeof setInterval> | null = null;
+
+interface NameTextProps {
+    children?: React.ReactNode;
+    className?: string;
+    "data-username-with-effects"?: string;
+}
 
 function getCurrentUserId(): string | null {
     // Cached: this runs on every name render, and reading through the store
@@ -510,15 +517,13 @@ function syncRootVariables() {
     document.documentElement.dataset.nsEffect = effect || "solid";
     document.documentElement.dataset.nsCustomColors = customColors ? "true" : "false";
 
-    if (customColors) {
-        const [c1, c2] = resolveNameColors(color1, color2);
-        const toHex = (c: number) => "#" + (c & 0xffffff).toString(16).padStart(6, "0");
-        document.documentElement.style.setProperty("--ns-user-color-1", toHex(c1));
-        document.documentElement.style.setProperty("--ns-user-color-2", toHex(c2));
-    } else {
-        document.documentElement.style.removeProperty("--ns-user-color-1");
-        document.documentElement.style.removeProperty("--ns-user-color-2");
-    }
+    const [c1, c2] = customColors ? resolveNameColors(color1, color2) : resolveNameColors(undefined, undefined);
+    const toHex = (c: number) => "#" + (c & 0xffffff).toString(16).padStart(6, "0");
+    const style = requireStyle(nameStyle);
+    style.source = `${nameStyleSource}\n[data-ns-paint] { --ns-user-color-1: ${toHex(c1)}; --ns-user-color-2: ${toHex(c2)}; }`;
+    compileStyle(style);
+    if (effect === "gradient") enableStyle(nameStyle);
+    else disableStyle(nameStyle);
 }
 
 /**
@@ -536,75 +541,6 @@ function reapplySelfStyles() {
         applyDisplayNameStylesToUser(me, true);
     } finally {
         isStyling = false;
-    }
-
-    paintSelfName();
-}
-
-/**
- * The user area and account popout are painted by Discord's own renderer, which
- * flattens a gradient to one solid colour. Their markup carries no stable hook
- * for the gradient, so the name element is located by its text content and
- * styled directly. Styles are written with the important priority so they beat
- * Discord's inline styles, and re-applied because Discord recreates these
- * elements whenever the panel re-renders.
- */
-// Verified against the live client: Discord renders every display-name effect
-// through the same innerContainer_/gradient_ span, and it lightens the
-// gradient stops for contrast on the way in (our #0a0809 came out as #7a6071).
-// The lightening happens in its JS, so it has to be undone in the DOM.
-function paintSelfName() {
-    if ((settings.store.effect || "solid") !== "gradient") return;
-
-    const me = originalGetCurrentUser ? originalGetCurrentUser.call(UserStore) : UserStore.getCurrentUser();
-    // Display name only. The username is deliberately left alone so surfaces
-    // that show it keep Discord's muted styling.
-    const name = (me?.globalName || "").trim();
-    if (!name) return;
-
-    const { customColors, color1, color2 } = settings.store;
-    const [c1, c2] = customColors
-        ? resolveNameColors(color1, color2)
-        : resolveNameColors(undefined, undefined);
-    const h1 = "#" + (c1 & 0xffffff).toString(16).padStart(6, "0");
-    const h2 = "#" + (c2 & 0xffffff).toString(16).padStart(6, "0");
-    const sig = `${h1}${h2}`;
-    const duration = `${Math.max(1, 1.5 * (name.length / 12)).toFixed(2)}s`;
-
-    for (const el of document.body.querySelectorAll<HTMLElement>("*")) {
-        // Only the leaf that actually paints the glyphs.
-        if (el.querySelector("*")) continue;
-        // showMeYourName already renders these with the right colours.
-        if (el.closest(".smyn-container")) continue;
-
-        const text = (el.textContent || "").trim();
-        if (!text.startsWith(name) || text.length > name.length + 8) continue;
-
-        if (el.dataset.nsPaint === sig) continue;
-        el.dataset.nsPaint = sig;
-        // Colours live on the element so the stylesheet does not depend on the
-        // root variables being current.
-        el.style.setProperty("--ns-c1", h1);
-        el.style.setProperty("--ns-c2", h2);
-        el.style.setProperty("--ns-name-duration", duration);
-    }
-}
-
-function startNamePainter() {
-    if (namePainter) return;
-    paintSelfName();
-    namePainter = setInterval(paintSelfName, 700);
-}
-
-function stopNamePainter() {
-    if (!namePainter) return;
-    clearInterval(namePainter);
-    namePainter = null;
-    for (const el of document.querySelectorAll<HTMLElement>("[data-ns-paint]")) {
-        delete el.dataset.nsPaint;
-        el.style.removeProperty("--ns-c1");
-        el.style.removeProperty("--ns-c2");
-        el.style.removeProperty("--ns-name-duration");
     }
 }
 
@@ -626,8 +562,6 @@ function notifyUpdate() {
         UserStore.emitChange();
         GuildMemberStore?.emitChange?.();
     } catch { }
-
-    paintSelfName();
 }
 
 function SettingsAboutComponent() {
@@ -858,7 +792,6 @@ export default definePlugin({
     start() {
         loadFonts();
         syncRootVariables();
-        startNamePainter();
 
         if (typeof settings.store.color1 !== "number" || isNaN(settings.store.color1) || settings.store.color1 < 0) {
             settings.store.color1 = 0xff007f;
@@ -962,9 +895,7 @@ export default definePlugin({
 
     stop() {
         unloadFonts();
-        stopNamePainter();
-        document.documentElement.style.removeProperty("--ns-user-color-1");
-        document.documentElement.style.removeProperty("--ns-user-color-2");
+        disableStyle(nameStyle);
         delete document.documentElement.dataset.nsEffect;
         delete document.documentElement.dataset.nsCustomColors;
 
@@ -1057,6 +988,20 @@ export default definePlugin({
 
     patches: [
         {
+            find: '"data-username-with-effects":',
+            replacement: {
+                match: /"data-username-with-effects":(\i),/,
+                replace: "$&...$self.getSelfNamePaintProps($1,arguments[0].textClassName),"
+            }
+        },
+        {
+            find: '"data-text-variant":',
+            replacement: {
+                match: /(?<=style:)Object\.values\((\i)\)\.filter\(Boolean\)\.length>0\?\i:void 0,/,
+                replace: "$&...$self.getTextPaintProps(arguments[0],$1),"
+            }
+        },
+        {
             find: '="SYSTEM_TAG"',
             replacement: {
                 match: /(onClick:\i,onContextMenu:\i,children:)(.{1,400}?)(?=,"data-text":)/,
@@ -1064,6 +1009,26 @@ export default definePlugin({
             }
         }
     ],
+
+    getSelfNamePaintProps(text: unknown, className?: string) {
+        if (!this.started || typeof text !== "string" || className?.includes("smyn-")) return;
+
+        const me = originalGetCurrentUser ? originalGetCurrentUser.call(UserStore) : UserStore.getCurrentUser();
+        const name = (me?.globalName || "").trim();
+        const value = text.trim();
+        if (!name || !value.startsWith(name) || value.length > name.length + 8) return;
+
+        return {
+            "data-ns-paint": true,
+            style: { "--ns-name-duration": `${Math.max(1, 1.5 * (name.length / 12)).toFixed(2)}s` }
+        };
+    },
+
+    getTextPaintProps(props: NameTextProps, style: React.CSSProperties) {
+        if (props["data-username-with-effects"] !== undefined) return;
+        const paint = this.getSelfNamePaintProps(props.children, props.className);
+        if (paint) return { ...paint, style: { ...style, ...paint.style } };
+    },
 
     wrapChildren(children: any, context: any) {
         if (!children) return children;

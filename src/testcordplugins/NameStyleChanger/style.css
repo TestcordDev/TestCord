@@ -10,13 +10,12 @@
  * value is already baked into its inline custom property by the time we see it.
  *
  * The element carrying data-ns-paint is the leaf span Discord actually paints
- * the glyphs with (innerContainer_/gradient_), located and marked at runtime by
- * paintSelfName in index.tsx. Only elements whose text is the current user's
- * display name are marked, so no one else's name is affected.
+ * the glyphs with, marked during rendering by getSelfNamePaintProps in index.tsx.
+ * Only elements whose text is the current user's display name are marked, so
+ * no one else's name is affected.
  *
- * The duplicated attribute in the selectors is deliberate: it lifts these rules
- * to (0,2,0) so they outrank Discord's own single-class gradient rule, which is
- * otherwise a tie decided by source order.
+ * The duplicated attribute in the selectors is deliberate: these rules outrank
+ * Discord's own single-class gradient rule rather than relying on source order.
  *
  * width: fit-content matters - without it the gradient spans the full element
  * box while the glyphs only occupy its left edge, so the second colour is
@@ -42,8 +41,8 @@
     }
 }
 
-[data-ns-paint][data-ns-paint] {
-    background-image: linear-gradient(90deg, var(--ns-c1), var(--ns-c2)) !important;
+[data-ns-effect="gradient"] [data-ns-paint][data-ns-paint] {
+    background-image: linear-gradient(90deg, var(--ns-user-color-1, #ff007f), var(--ns-user-color-2, #00f0ff)) !important;
     background-size: 100% 100% !important;
     background-repeat: no-repeat !important;
     background-clip: text !important;
@@ -61,13 +60,13 @@
  * and the line survives; the anchor itself has to be neutralised. The
  * duplicated attribute plus the :hover variant outrank Discord's own rule.
  */
-a:has([data-ns-paint][data-ns-paint]),
-a:has([data-ns-paint][data-ns-paint]):hover {
+[data-ns-effect="gradient"] a:has([data-ns-paint][data-ns-paint]),
+[data-ns-effect="gradient"] a:has([data-ns-paint][data-ns-paint]):hover {
     text-decoration: none !important;
 }
 
-[data-ns-paint][data-ns-paint]:hover {
-    background-image: linear-gradient(to right, var(--ns-c1), var(--ns-c2), var(--ns-c1)) !important;
+[data-ns-effect="gradient"] [data-ns-paint][data-ns-paint]:hover {
+    background-image: linear-gradient(to right, var(--ns-user-color-1, #ff007f), var(--ns-user-color-2, #00f0ff), var(--ns-user-color-1, #ff007f)) !important;
     background-size: 250px 100% !important;
     /* repeat-x, not the no-repeat from the rule above: the tile is shifted by
        its own width, so without a repeat the trailing edge would be unpainted

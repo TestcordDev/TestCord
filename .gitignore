@@ -71,3 +71,4 @@ tests/*
 !tests/toastModuleResolution.test.ts
 !tests/serverDiffPermissions.test.ts
 !tests/profileAndMosaicPatches.test.ts
+!tests/nameStyleChanger.test.ts
