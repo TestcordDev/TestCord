@@ -173,6 +173,11 @@ const NATIVE_BUTTON_LABELS = new Set([
     "Toggle Plugin Panel", "Mute", "Deafen", "User Settings", "Input Options", "Output Options",
 ]);
 
+const AUDIO_BUTTON_PAIRS: ReadonlyArray<readonly [primary: string, options: string]> = [
+    ["Mute", "Input Options"],
+    ["Deafen", "Output Options"],
+];
+
 const ScreenOffIcon = getDiscordIcon(["ScreenArrowIcon"], ScreenshareIcon);
 const ScreenIcon = getDiscordIcon(["ScreenXIcon"], ScreenshareIcon);
 const SoundboardIcon = getDiscordIcon(["SoundboardIcon"], SoundboardIconFallback);
@@ -259,6 +264,12 @@ function saveConfigs() {
 
 function getBtnCfg(id: string): ButtonConfig {
     return buttonConfigs[id] ?? { label: id };
+}
+
+function getBtnCfgByCanonical(canonical: string): ButtonConfig | undefined {
+    const direct = buttonConfigs[canonical];
+    if (direct) return direct;
+    return Object.values(buttonConfigs).find(cfg => cfg.label && getCanonicalLabel(cfg.label) === canonical);
 }
 
 function setBtnCfg(id: string, patch: Partial<ButtonConfig>) {
@@ -411,6 +422,73 @@ let observer: ReturnType<typeof setInterval> | null = null;
 let updateQueued = false;
 let updateFrame = 0;
 
+const patchedAudioParents = new Set<HTMLElement>();
+
+function getAudioParentAnchor(parent: HTMLElement): HTMLElement | null {
+    const chevron = parent.querySelector<HTMLElement>(S.chevron);
+    if (chevron) {
+        const rect = Element.prototype.getBoundingClientRect.call(chevron);
+        if (rect.width > 0 || rect.height > 0) return chevron;
+    }
+
+    for (const btn of Array.from(parent.querySelectorAll<HTMLElement>("button"))) {
+        const rect = Element.prototype.getBoundingClientRect.call(btn);
+        if (rect.width > 0 || rect.height > 0) return btn;
+    }
+
+    return null;
+}
+
+function patchAudioParentRect(el: HTMLElement) {
+    if (patchedAudioParents.has(el)) return;
+    patchedAudioParents.add(el);
+
+    el.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+        const rect = Element.prototype.getBoundingClientRect.call(this);
+        if (rect.width > 0 || rect.height > 0) return rect;
+        if (getComputedStyle(this).display === "contents") {
+            const anchor = getAudioParentAnchor(this);
+            if (anchor) return Element.prototype.getBoundingClientRect.call(anchor);
+        }
+        return rect;
+    };
+
+    el.getClientRects = function (this: HTMLElement): DOMRectList {
+        const rects = Element.prototype.getClientRects.call(this);
+        if (rects.length > 0) return rects;
+        if (getComputedStyle(this).display === "contents") {
+            const anchor = getAudioParentAnchor(this);
+            if (anchor) return Element.prototype.getClientRects.call(anchor);
+        }
+        return rects;
+    };
+}
+
+function patchAudioParentRects() {
+    for (const el of patchedAudioParents) {
+        if (!el.isConnected) {
+            delete (el as Partial<HTMLElement>).getBoundingClientRect;
+            delete (el as Partial<HTMLElement>).getClientRects;
+            patchedAudioParents.delete(el);
+        }
+    }
+
+    const panelButtons = document.querySelector(S.panelButtons);
+    if (!panelButtons) return;
+
+    for (const el of Array.from(panelButtons.querySelectorAll<HTMLElement>(`:scope > ${S.audioParent}`))) {
+        patchAudioParentRect(el);
+    }
+}
+
+function unpatchAudioParentRects() {
+    for (const el of patchedAudioParents) {
+        delete (el as Partial<HTMLElement>).getBoundingClientRect;
+        delete (el as Partial<HTMLElement>).getClientRects;
+    }
+    patchedAudioParents.clear();
+}
+
 function updateDomAttributes() {
     const btns = getAllButtons();
     for (const el of btns) {
@@ -421,6 +499,7 @@ function updateDomAttributes() {
             el.setAttribute("data-deracul-label", canonical);
         }
     }
+    patchAudioParentRects();
 }
 
 function startObserver() {
@@ -1021,15 +1100,80 @@ function buildCustomCSS(): string {
         });
     } catch { }
 
-    if (Object.values(buttonConfigs).some(cfg => cfg.order != null && NATIVE_BUTTON_LABELS.has(getCanonicalLabel(cfg.label)))) {
-        lines.push(`
-            ${S.panelButtons} > ${S.audioParent} {
-                display: contents !important; /* Override Discord's separate audio button flex containers. */
+    const nativeOrderedEntries = Object.values(buttonConfigs)
+        .filter(cfg => {
+            if (!cfg.label || cfg.order == null || cfg.hidden) return false;
+            const canonical = getCanonicalLabel(cfg.label);
+            if (!NATIVE_BUTTON_LABELS.has(canonical)) return false;
+            if (!isSplit && canonical === "Toggle Plugin Panel") return false;
+            return true;
+        })
+        .map(cfg => ({ canonical: getCanonicalLabel(cfg.label), order: cfg.order! }));
+
+    for (const [primary, options] of AUDIO_BUTTON_PAIRS) {
+        const primaryCfg = getBtnCfgByCanonical(primary);
+        const optionsCfg = getBtnCfgByCanonical(options);
+        const primaryOrder = primaryCfg?.order;
+        const optionsOrder = optionsCfg?.order;
+
+        if (primaryOrder == null && optionsOrder == null) continue;
+
+        const pairSelector = `${S.panelButtons} > ${S.audioParent}:has([data-deracul-label=${cssVal(primary)}], [data-deracul-label=${cssVal(options)}])`;
+        const primaryHidden = Boolean(primaryCfg?.hidden);
+        const optionsHidden = Boolean(optionsCfg?.hidden || settings.store.hideChevrons);
+
+        let isPairSplit = false;
+        if (primaryOrder != null && optionsOrder != null && !primaryHidden && !optionsHidden) {
+            const low = Math.min(primaryOrder, optionsOrder);
+            const high = Math.max(primaryOrder, optionsOrder);
+            isPairSplit = nativeOrderedEntries.some(entry =>
+                entry.canonical !== primary &&
+                entry.canonical !== options &&
+                entry.order > low &&
+                entry.order < high
+            );
+        }
+
+        if (isPairSplit) {
+            // Only unwrap Discord's audioButtonParent wrapper when another native button is explicitly
+            // ordered between the primary button and its options chevron. Keeping the wrapper's box
+            // otherwise preserves audioButtonParent's bounding rect for Discord's Input/Output Options popout.
+            lines.push(`
+                html body ${pairSelector} {
+                    display: contents !important;
+                }
+                html body ${pairSelector} > button {
+                    order: ${isSplit ? 40000 : 0};
+                }
+            `);
+        } else {
+            let pairOrder: number | undefined;
+            if (primaryHidden && !optionsHidden) {
+                pairOrder = optionsOrder ?? primaryOrder;
+            } else if (optionsHidden && !primaryHidden) {
+                pairOrder = primaryOrder ?? optionsOrder;
+            } else if (primaryOrder != null && optionsOrder != null) {
+                pairOrder = Math.min(primaryOrder, optionsOrder);
+            } else {
+                pairOrder = primaryOrder ?? optionsOrder;
             }
-            ${S.panelButtons} > ${S.audioParent} > button {
-                order: ${isSplit ? 40000 : 0};
+
+            if (pairOrder != null) {
+                const resolvedOrder = isSplit ? (40000 + pairOrder) : pairOrder;
+                lines.push(`
+                    html body ${pairSelector} {
+                        order: ${resolvedOrder} !important;
+                    }
+                `);
+                // If only one button in the pair has a saved order (e.g. legacy configs saved before
+                // Input/Output Options were tracked), keep the sibling at the same order so DOM order
+                // is preserved inside the flex parent.
+                if (primaryOrder == null || optionsOrder == null) {
+                    const missingLabel = primaryOrder == null ? primary : options;
+                    lines.push(`${getBtnSelector(missingLabel)} { order: ${resolvedOrder} !important; }`);
+                }
             }
-        `);
+        }
     }
 
     for (const cfg of Object.values(buttonConfigs)) {
@@ -3783,6 +3927,7 @@ export default definePlugin({
         unsubscribeModules = null;
         stopModuleManager();
         stopObserver();
+        unpatchAudioParentRects();
         SettingsStore.removeChangeListener("plugins.TestcordHelper.userAreaButtonIconColor", apply);
         document.getElementById(STYLE_ID)?.remove();
         document.getElementById(CUSTOM_STYLE_ID)?.remove();
