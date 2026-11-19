@@ -7,6 +7,16 @@
 import { Logger } from "@utils/Logger";
 import { PluginNative } from "@utils/types";
 
+import {
+    buildDsaBrowseUrlString,
+    DEFAULT_DSA_BROWSE_BASE_URL,
+    getDsaActionBrowseUrlString,
+    OLD_DSA_RECORD_REGEX,
+    ParsedDsaRecordInfo,
+    parseDsaRecordId,
+    resolveDsaSearchId,
+    SNOWFLAKE_REGEX
+} from "./recordParser";
 import { settings } from "./settings";
 import type { BreachRecord, CordCatUserInfo, DsaAction, DsaLookupResult, NativeCordCatResult } from "./types";
 
@@ -88,17 +98,6 @@ function parseUserInfo(payload: Record<string, unknown>): CordCatUserInfo | null
     };
 }
 
-import {
-    buildDsaBrowseUrlString,
-    DEFAULT_DSA_BROWSE_BASE_URL,
-    getDsaActionBrowseUrlString,
-    OLD_DSA_RECORD_REGEX,
-    parseDsaRecordId,
-    ParsedDsaRecordInfo,
-    resolveDsaSearchId,
-    SNOWFLAKE_REGEX
-} from "./recordParser";
-
 export {
     buildDsaBrowseUrlString,
     DEFAULT_DSA_BROWSE_BASE_URL,
@@ -129,7 +128,7 @@ function normalizeCordCatStatement(value: unknown, parsedId: string): DsaAction 
     const targetId = isOldRecord ? (recordInfo.targetId || parsedId) : undefined;
     // New records search by action ID from now on; old records stay the same (searched by target ID)
     const searchId = isOldRecord ? (targetId || parsedId) : (actionId || rawId || parsedId);
-    const uuid = rawId || (actionId ? actionId : `${parsedId}-${category}-${getString(value, "application_date")}`);
+    const uuid = rawId || actionId || `${parsedId}-${category}-${getString(value, "application_date")}`;
 
     return {
         uuid,
