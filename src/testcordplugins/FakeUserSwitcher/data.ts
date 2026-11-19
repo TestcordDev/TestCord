@@ -677,6 +677,7 @@ export interface SavedUser {
     manualFlair?: string;
     manualShowAccountAgeBadge?: boolean;
     manualAccountAgeYear?: string;
+    manualAccountAgeDate?: string;
     manualGameTimeHours?: number;
     manualStreamHours?: number;
     manualGameVarietyCount?: number;
@@ -723,6 +724,12 @@ export function parseAccountAgeYear(value: unknown): number | null {
     return Number.isInteger(year) && year >= 2015 && year <= new Date().getFullYear() ? year : null;
 }
 
+export function parseAccountAgeDate(value: unknown): Date | null {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const date = new Date(`${value}T00:00:00.000Z`);
+    return Number.isFinite(date.getTime()) && date.getUTCFullYear() >= 1 && date.toISOString().slice(0, 10) === value && value <= new Date().toISOString().slice(0, 10) ? date : null;
+}
+
 function readManualFields(value: unknown): Partial<SavedUser> {
     const source = isObject(value) ? value as Record<string, unknown> : {};
     const fields: Partial<SavedUser> = {};
@@ -744,6 +751,7 @@ function readManualFields(value: unknown): Partial<SavedUser> {
     }
     fields.manualPremiumType = [0, 1, 2, 3].includes(Number(fields.manualPremiumType)) ? fields.manualPremiumType : 0;
     if (fields.manualAccountAgeYear && parseAccountAgeYear(fields.manualAccountAgeYear) == null) fields.manualAccountAgeYear = "";
+    if (fields.manualAccountAgeDate && parseAccountAgeDate(fields.manualAccountAgeDate) == null) fields.manualAccountAgeDate = "";
     for (const key of ["manualNitroLevel", "manualBoostMonths"] as const) {
         const level = fields[key];
         if (typeof level !== "number" || !Number.isInteger(level) || level < -1 || level > 8) fields[key] = -1;
@@ -1291,6 +1299,12 @@ export const settings = definePluginSettings({
     manualAccountAgeYear: {
         type: OptionType.STRING,
         description: "Creation year used only for the Account Age badge. Blank uses the profile creation date.",
+        default: "",
+        hidden: true,
+    },
+    manualAccountAgeDate: {
+        type: OptionType.STRING,
+        description: "Creation date used only for the Account Age badge. Blank uses the profile creation date.",
         default: "",
         hidden: true,
     },

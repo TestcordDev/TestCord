@@ -9,7 +9,7 @@ import { Button, React, Select, Text, TextInput } from "@webpack/common";
 
 import { GAME_TIME_TIERS, GAME_VARIETY_TIERS, GIFTING_BADGES, STREAMING_TIERS } from "./badges";
 import type { Cosmetics } from "./cosmetics";
-import { notify, parseAccountAgeYear, parseCosmeticConfig, parseStringArray, settings } from "./data";
+import { notify, parseAccountAgeDate, parseAccountAgeYear, parseCosmeticConfig, parseStringArray, settings } from "./data";
 
 interface ProfileFrameFieldsProps {
     frames: Cosmetics["frames"];
@@ -17,14 +17,15 @@ interface ProfileFrameFieldsProps {
 
 export function BadgeFields() {
     const gifting = parseStringArray(settings.store.manualGiftingBadgeIds);
-    const year = settings.store.manualAccountAgeYear;
+    const year = parseAccountAgeYear(settings.store.manualAccountAgeYear);
+    const date = settings.store.manualAccountAgeDate || (year == null ? "" : `${year}-01-01`);
     return <>
-        <FormSwitch title="Account Age badge" description="Show the age badge using its own creation year without changing Member Since." value={settings.store.manualShowAccountAgeBadge} onChange={v => { settings.store.manualShowAccountAgeBadge = v; notify(); }} />
+        <FormSwitch title="Account Age badge" description="Show the age badge using its own creation date without changing Member Since." value={settings.store.manualShowAccountAgeBadge} onChange={v => { settings.store.manualShowAccountAgeBadge = v; notify(); }} />
         <div className="fus-mf-field">
-            <div className="fus-mf-section-label">Badge creation year</div>
-            <TextInput name="manualAccountAgeYear" aria-label="Badge creation year" type="number" min={2015} max={new Date().getFullYear()} value={year} disabled={!settings.store.manualShowAccountAgeBadge} placeholder="Use profile creation date" error={year && parseAccountAgeYear(year) == null ? `Enter a year from 2015 to ${new Date().getFullYear()}.` : undefined} onChange={value => { settings.store.manualAccountAgeYear = value; notify(); }} />
-            <Text variant="text-sm/normal" className="vc-fus-cosmetics-hint">Only changes the badge. Leave blank to follow your profile's creation date.</Text>
-            {year ? <Button size={Button.Sizes.SMALL} color={Button.Colors.PRIMARY} onClick={() => { settings.store.manualAccountAgeYear = ""; notify(); }}>Use profile date</Button> : null}
+            <div className="fus-mf-section-label">Badge creation date</div>
+            <TextInput name="manualAccountAgeDate" aria-label="Badge creation date" type="text" value={date} placeholder="YYYY-MM-DD" error={date && parseAccountAgeDate(date) == null ? "Enter a valid date in YYYY-MM-DD format, no later than today." : undefined} onChange={value => { settings.store.manualAccountAgeDate = value; settings.store.manualAccountAgeYear = ""; notify(); }} />
+            <Text variant="text-sm/normal" className="vc-fus-cosmetics-hint">Set any past date to change the badge's age, tier, and progress. Leave blank to follow your profile's creation date.</Text>
+            {date ? <Button size={Button.Sizes.SMALL} color={Button.Colors.PRIMARY} onClick={() => { settings.store.manualAccountAgeDate = ""; settings.store.manualAccountAgeYear = ""; notify(); }}>Use profile date</Button> : null}
         </div>
         {([
             ["manualGameTimeHours", "Game Time hours", GAME_TIME_TIERS],

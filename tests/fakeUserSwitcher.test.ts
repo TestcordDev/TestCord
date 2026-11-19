@@ -701,7 +701,7 @@ test("Malformed cloned decoration descriptors and badge metadata never reach ren
     h.plugin.stop();
 });
 
-test("The age badge year changes only its badge and not the account or profile date", async () => {
+test("The age badge date overrides the old year without changing the account or profile date", async () => {
     const h = createHarness();
     await h.plugin.start();
     const s = h.data.settings.store;
@@ -709,16 +709,18 @@ test("The age badge year changes only its badge and not the account or profile d
     s.manualCreatedAt = "2020-01-01";
     s.manualShowAccountAgeBadge = true;
     s.manualAccountAgeYear = "2015";
+    s.manualAccountAgeDate = "2017-06-15";
     h.data.setEnabled(true);
     const badge = h.registered[0].getBadges?.({ userId: h.me.id, guildId: "" }).find(b => b.id === "account_age");
     assert.ok(badge?.obtainedAt);
-    assert.equal(new Date(badge.obtainedAt).getFullYear(), 2015);
+    assert.equal(badge.obtainedAt, "2017-06-15T00:00:00.000Z");
     const original = { createdAt: h.me.createdAt };
     const profile = h.plugin.profileHook(h.me.id, original);
     assert.equal(profile.createdAt, original.createdAt);
     assert.equal(h.common.UserStore.getCurrentUser().createdAt, h.me.createdAt);
     assert.equal(s.manualCreatedAt, "2020-01-01");
     s.manualAccountAgeYear = "";
+    s.manualAccountAgeDate = "";
     h.data.notify();
     const restored = h.registered[0].getBadges?.({ userId: h.me.id, guildId: "" }).find(b => b.id === "account_age");
     assert.equal(restored?.obtainedAt, h.me.createdAt.toISOString());
@@ -735,6 +737,79 @@ test("The badge year is saved with manual presets and older presets clear it", (
     assert.equal(h.data.settings.store.manualAccountAgeYear, "2015");
     h.data.applySavedManualIdentity({ id: "manual_old", name: "Old", avatar: null });
     assert.equal(h.data.settings.store.manualAccountAgeYear, "");
+});
+
+test("Full badge dates round-trip through presets and older presets clear them", () => {
+    const h = createHarness();
+    h.data.settings.store.manualAccountAgeDate = "2000-02-29";
+    const saved = { ...h.data.getManualSettings(), id: "manual_date", name: "Date", avatar: null, isManual: true };
+    h.data.setSavedUsers([saved]);
+    h.data.settings.store.manualAccountAgeDate = "2020-01-01";
+    h.data.applySavedManualIdentity(h.data.getSavedUsers()[0]);
+    assert.equal(h.data.settings.store.manualAccountAgeDate, "2000-02-29");
+    h.data.applySavedManualIdentity({ id: "manual_old", name: "Old", avatar: null });
+    assert.equal(h.data.settings.store.manualAccountAgeDate, "");
+});
+
+test("Badge dates accept arbitrary past dates and reject incomplete, impossible or future dates", () => {
+    const h = createHarness();
+    const createdAt = new Date("2020-01-01T12:00:00Z");
+    for (const date of ["", "2", "2015", "2015-01-", "2023-02-29", "2020-02-31", "0000-01-01", "9999-01-01", "Infinity"]) {
+        assert.equal(h.data.parseAccountAgeDate(date), null);
+        h.data.settings.store.manualAccountAgeDate = date;
+        assert.equal(h.data.getManualSettings().manualAccountAgeDate, "");
+        assert.equal(h.data.settings.store.manualAccountAgeDate, date);
+        const badge = h.badges.getAchievementBadges({ manualShowAccountAgeBadge: true, manualAccountAgeDate: date }, createdAt)[0];
+        assert.equal(badge.obtainedAt, createdAt.toISOString());
+    }
+    for (const date of ["0001-01-01", "2000-02-29", "2015-06-15", new Date().toISOString().slice(0, 10)]) {
+        assert.equal(h.data.parseAccountAgeDate(date)?.toISOString(), `${date}T00:00:00.000Z`);
+    }
+});
+
+test("The native age badge replaces real account progress and clears conflicting tier dates", () => {
+    const h = createHarness();
+    const now = new Date();
+    const date = `${now.getUTCFullYear() - 3}-01-01`;
+    const badge = h.badges.getAchievementBadges({ manualShowAccountAgeBadge: true, manualAccountAgeDate: date }, new Date())[0];
+    const base = {
+        badge_id: 18, current_tier: "two_years", next_tier: "three_years",
+        tier_obtained_at: { two_years: "2024-01-01" },
+        progress: [{ progress_type: 1, current: 300, floor: 0, threshold: 365, unit: "days", window: null, progress_helper_text: "2 more months" }],
+        tiers: ["Seed", "Sprout", "Sapling", "Bud", "Blossom", "Redwood", "Sequoia", "Bristlecone", "Stromatolite", "Primordial"].map((name, i) => ({ name, key: ["one_year", "two_years", "three_years", "four_years", "five_years", "six_years", "seven_years", "eight_years", "nine_years", "ten_years"][i], owned: false })),
+    } satisfies Parameters<Badges["buildDirectoryBadge"]>[1];
+    const before = JSON.stringify(base);
+    const native = h.badges.buildDirectoryBadge(badge, base);
+    assert.equal(native.current_tier, "three_years");
+    assert.equal(native.next_tier, "four_years");
+    assert.equal(Object.keys(native.tier_obtained_at ?? {}).length, 0);
+    assert.equal(native.obtained_at, `${date}T00:00:00.000Z`);
+    assert.equal(native.progress?.[0].current, Math.floor((Date.now() - Date.UTC(now.getUTCFullYear(), 0, 1)) / 86_400_000));
+    assert.match(native.progress?.[0].progress_helper_text ?? "", /days until year 4/);
+    assert.equal(JSON.stringify(base), before);
+    const oldest = h.badges.getAchievementBadges({ manualShowAccountAgeBadge: true, manualAccountAgeDate: "2000-01-01" }, new Date())[0];
+    const maximum = h.badges.buildDirectoryBadge(oldest, base);
+    assert.equal(maximum.current_tier, "ten_years");
+    assert.equal(maximum.next_tier, undefined);
+    assert.equal(Object.keys(maximum.tier_obtained_at ?? {}).length, 0);
+    assert.equal(maximum.obtained_at, "2000-01-01T00:00:00.000Z");
+    assert.equal(maximum.progress?.length, 0);
+});
+
+test("Unlocked uses the entered 2016 creation date instead of the ten-year anniversary in 2026", () => {
+    const h = createHarness();
+    const date = "2016-04-08";
+    const badge = h.badges.getAchievementBadges({ manualShowAccountAgeBadge: true, manualAccountAgeDate: date }, new Date())[0];
+    const base = {
+        badge_id: 18,
+        tiers: ["Seed", "Sprout", "Sapling", "Bud", "Blossom", "Redwood", "Sequoia", "Bristlecone", "Stromatolite", "Primordial"].map((name, i) => ({ name, key: i === 9 ? "ten_years" : `year_${i + 1}` })),
+        tier_obtained_at: { ten_years: "2026-04-08T00:00:00.000Z" },
+    };
+    const native = h.badges.buildDirectoryBadge(badge, base);
+    assert.equal(native.current_tier, "ten_years");
+    const unlocked = (native.current_tier ? native.tier_obtained_at?.[native.current_tier] : undefined) ?? native.obtained_at;
+    assert.equal(unlocked, `${date}T00:00:00.000Z`);
+    assert.equal(base.tier_obtained_at.ten_years, "2026-04-08T00:00:00.000Z");
 });
 
 test("Invalid or incomplete badge years safely fall back to the profile creation date", () => {
@@ -762,7 +837,7 @@ function uiNodes(value: unknown): UiNode[] {
     return [node, ...node.children.flatMap(uiNodes)];
 }
 
-test("Badge controls expose an editable year and do not mix in frame or status controls", () => {
+test("Badge controls allow full date typing, display saved years and reset both overrides", () => {
     const h = createHarness();
     const Button = Object.assign(() => null, { Sizes: { SMALL: "small" }, Colors: { PRIMARY: "primary" } });
     const fields = evaluate<typeof import("../src/testcordplugins/FakeUserSwitcher/ProfileExtras")>("../src/testcordplugins/FakeUserSwitcher/ProfileExtras.tsx", {
@@ -773,22 +848,70 @@ test("Badge controls expose an editable year and do not mix in frame or status c
         "./badges": h.badges, "./data": h.data,
     });
     let nodes = uiNodes(fields.BadgeFields());
-    const year = nodes.find(node => node.props.name === "manualAccountAgeYear");
+    const date = nodes.find(node => node.props.name === "manualAccountAgeDate");
     const toggle = nodes.find(node => node.props.title === "Account Age badge");
-    assert.ok(year && toggle);
-    assert.equal(year.props.disabled, true);
-    (toggle.props.onChange as (value: boolean) => void)(true);
-    (year.props.onChange as (value: string) => void)("2");
+    assert.ok(date && toggle);
+    assert.equal(date.props.type, "text");
+    assert.ok(!date.props.disabled);
+    h.data.settings.store.manualAccountAgeYear = "2015";
     nodes = uiNodes(fields.BadgeFields());
-    assert.equal(nodes.find(node => node.props.name === "manualAccountAgeYear")?.props.value, "2");
-    (year.props.onChange as (value: string) => void)("2015");
-    assert.equal(h.data.settings.store.manualAccountAgeYear, "2015");
+    assert.equal(nodes.find(node => node.props.name === "manualAccountAgeDate")?.props.value, "2015-01-01");
+    (toggle.props.onChange as (value: boolean) => void)(true);
+    for (const value of ["2", "2015", "2015-", "2015-06-", "2015-06-15"]) {
+        (date.props.onChange as (value: string) => void)(value);
+        nodes = uiNodes(fields.BadgeFields());
+        assert.equal(nodes.find(node => node.props.name === "manualAccountAgeDate")?.props.value, value);
+    }
+    assert.equal(h.data.settings.store.manualAccountAgeDate, "2015-06-15");
+    assert.equal(h.data.settings.store.manualAccountAgeYear, "");
     nodes = uiNodes(fields.BadgeFields());
     const reset = nodes.find(node => node.type === Button);
     assert.ok(reset);
     (reset.props.onClick as () => void)();
     assert.equal(h.data.settings.store.manualAccountAgeYear, "");
+    assert.equal(h.data.settings.store.manualAccountAgeDate, "");
     assert.ok(!nodes.some(node => node.props.title === "Spoof profile frame" || node.props.title === "Spoof custom status"));
+});
+
+test("Cosmetic dropdowns mount on demand, retain closing content and disable hidden inputs", () => {
+    const source = readFileSync(new URL("../src/testcordplugins/FakeUserSwitcher/modal.tsx", import.meta.url), "utf8");
+    const ast = ts.createSourceFile("modal.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const collapse = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "MfCollapse");
+    assert.ok(collapse);
+    let wasOpened = false;
+    let effect = () => {};
+    const settings = { store: { disableAnimations: false } };
+    const module = { exports: (_props: { open: boolean; label: string; onToggle: () => void; children: string; }) => null as unknown };
+    runInNewContext(transformSync(`${collapse.getText(ast)}; module.exports = MfCollapse;`, { loader: "tsx", format: "cjs" }).code, {
+        module, settings, React: {
+            createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({ type, props: props ?? {}, children }),
+            useState: () => [wasOpened, (value: boolean) => { wasOpened = value; }],
+            useEffect: (callback: () => void) => { effect = callback; },
+        },
+    });
+    const props = { open: false, label: "Badges", onToggle() {}, children: "badge inputs" };
+    let nodes = uiNodes(module.exports(props));
+    assert.ok(!nodes.some(node => node.props.className === "fus-mf-collapse-body"));
+    nodes = uiNodes(module.exports({ ...props, open: true }));
+    assert.ok(nodes.some(node => node.props.className === "fus-mf-collapse-body"));
+    assert.equal(nodes.find(node => node.props.className === "vc-fus-collapse-panel")?.props.inert, false);
+    effect();
+    settings.store.disableAnimations = true;
+    nodes = uiNodes(module.exports(props));
+    assert.ok(nodes.some(node => node.props.className === "fus-mf-collapse-body"));
+    assert.equal(nodes[0].props["data-open"], false);
+    assert.equal(nodes[0].props["data-animations-disabled"], true);
+    const panel = nodes.find(node => node.props.className === "vc-fus-collapse-panel");
+    assert.equal(panel?.props.inert, true);
+    assert.equal(panel?.props["aria-hidden"], true);
+});
+
+test("Cosmetic headers use current theme colors and panels slide with reduced-motion support", () => {
+    const css = readFileSync(new URL("../src/testcordplugins/FakeUserSwitcher/manualFields.css", import.meta.url), "utf8");
+    assert.match(css, /\.vc-fus-cosmetics \.fus-mf-collapse-header\s*\{[^}]*color: var\(--text-default, var\(--text-normal, #dbdee1\)\)/);
+    assert.match(css, /transition: grid-template-rows 0\.35s cubic-bezier\(0\.4, 0, 0\.2, 1\), opacity 0\.35s/);
+    assert.match(css, /data-animations-disabled="true"/);
+    assert.match(css, /prefers-reduced-motion: reduce/);
 });
 
 test("Every cosmetic group owns its related controls and pickers", () => {

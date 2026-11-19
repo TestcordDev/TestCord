@@ -194,15 +194,21 @@ function MfBadgeBtn({ label, icon, active, onClick }: { label: string; icon?: st
  * sections below it out of reach.
  */
 function MfCollapse({ label, count, open, onToggle, children }: { label: string; count?: number; open: boolean; onToggle: () => void; children: React.ReactNode; }) {
+    const [wasOpened, setWasOpened] = React.useState(open);
+    React.useEffect(() => { if (open) setWasOpened(true); }, [open]);
     return (
-        <div className="fus-mf-field">
+        <div className="vc-fus-collapse fus-mf-field" data-open={open} data-animations-disabled={settings.store.disableAnimations}>
             <button type="button" className="fus-mf-collapse-header" onClick={onToggle} aria-expanded={open}>
                 <span className="fus-mf-collapse-title">
                     {label}{count != null ? ` (${count})` : ""}
                 </span>
-                <svg className="fus-mf-collapse-chevron" style={{ transform: open ? "rotate(180deg)" : "rotate(0deg)" }} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+                <svg className="fus-mf-collapse-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
             </button>
-            {open && <div className="fus-mf-collapse-body">{children}</div>}
+            <div className="vc-fus-collapse-panel" aria-hidden={!open} inert={!open}>
+                <div className="vc-fus-collapse-content">
+                    {open || wasOpened ? <div className="fus-mf-collapse-body">{children}</div> : null}
+                </div>
+            </div>
         </div>
     );
 }
@@ -1345,7 +1351,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                     </div>
 
                     {/* Profile Cosmetics (manual mode) */}
-                    <div>
+                    <div className="vc-fus-collapse" data-open={profileExpanded} data-animations-disabled={settings.store.disableAnimations}>
                         <div
                             onClick={() => setProfileExpanded(!profileExpanded)}
                             style={{ display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", userSelect: "none", padding: "12px 16px", backgroundColor: "var(--background-secondary-alt)", borderRadius: "8px", border: "1px solid var(--border-neutral-semi-weak, rgba(255, 255, 255, 0.08))", transition: "background-color 0.2s, border-color 0.2s", marginBottom: "6px" }}
@@ -1355,7 +1361,8 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                             <span style={{ fontSize: "13px", fontWeight: 700, textTransform: "uppercase", color: Col.primary, letterSpacing: "0.02em" }}>Profile Cosmetics</span>
                             <svg style={{ transform: profileExpanded ? "rotate(180deg)" : "rotate(0deg)", transition: settings.store.disableAnimations ? "none" : "transform 0.2s ease", color: Col.section }} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
                         </div>
-                        <div style={{ maxHeight: profileExpanded ? "none" : "0px", overflow: profileExpanded ? "visible" : "hidden", transition: settings.store.disableAnimations ? "none" : "opacity 0.35s cubic-bezier(0.4, 0, 0.2, 1)", opacity: profileExpanded ? 1 : 0 }}>
+                        <div className="vc-fus-collapse-panel" aria-hidden={!profileExpanded} inert={!profileExpanded}>
+                            <div className="vc-fus-collapse-content">
                             <div className="vc-fus-cosmetics" style={{ padding: "8px 12px 16px 12px", backgroundColor: "var(--background-secondary)", borderRadius: "8px", border: "1px solid var(--border-neutral-semi-weak, rgba(255, 255, 255, 0.15))", display: "flex", flexDirection: "column", gap: "4px", marginBottom: "8px" }}>
 
                                 <FormSwitch
@@ -1544,6 +1551,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                                 <MfCollapse label="Name tag" open={nameTagOpen} onToggle={() => setNameTagOpen(o => !o)}>
                                     <NameTagFields />
                                 </MfCollapse>
+                            </div>
                             </div>
                         </div>
                     </div>

@@ -8,7 +8,7 @@ import { BadgePosition, type ProfileBadge } from "@api/Badges";
 import { GAME_TIME_TIERS, GAME_VARIETY_TIERS, NITRO_LEVELS, STREAMING_TIERS, type TieredBadge } from "@testcordplugins/fakeUserProfile/data";
 import { isObject } from "@utils/misc";
 
-import { parseAccountAgeYear, type SavedUser } from "./data";
+import { parseAccountAgeDate, parseAccountAgeYear, type SavedUser } from "./data";
 
 export { GAME_TIME_TIERS, GAME_VARIETY_TIERS, NITRO_LEVELS, STREAMING_TIERS };
 
@@ -82,6 +82,7 @@ export interface NativeBadge extends Omit<NativeBadgeTier, "key"> {
     next_tier?: string;
     tiers?: NativeBadgeTier[];
     tier_obtained_at?: Record<string, string>;
+    progress?: Array<{ progress_type: number; current: number; floor: number; threshold: number; unit: string; window: null; progress_helper_text: string; }>;
 }
 
 export function pickTier(tiers: TieredBadge[], value: number): TieredBadge {
@@ -97,11 +98,12 @@ export function inferNitroLevel(since: Date): number {
 export function getAchievementBadges(manual: Partial<SavedUser>, createdAt: Date): ProfileBadge[] {
     const badges: ProfileBadge[] = [];
     const badgeYear = parseAccountAgeYear(manual.manualAccountAgeYear);
-    const badgeDate = badgeYear == null ? createdAt : new Date(badgeYear, 0, 1, 12);
+    const badgeDate = parseAccountAgeDate(manual.manualAccountAgeDate) ?? (badgeYear == null ? createdAt : new Date(badgeYear, 0, 1, 12));
     if (manual.manualShowAccountAgeBadge && Number.isFinite(badgeDate.getTime())) {
-        const years = Math.max(0, Math.floor((Date.now() - badgeDate.getTime()) / (365.25 * 86_400_000)));
+        const now = new Date();
+        const years = Math.max(0, now.getUTCFullYear() - badgeDate.getUTCFullYear() - Number(now.getUTCMonth() * 100 + now.getUTCDate() < badgeDate.getUTCMonth() * 100 + badgeDate.getUTCDate()));
         const tier = pickTier(ACCOUNT_AGE_TIERS, years);
-        badges.push({ id: "account_age", description: `Account Age ${tier.name}`, infoLabel: years < 1 ? "<1 year old" : `${years} years old`, iconSrc: tier.icon, obtainedAt: badgeDate.toISOString() });
+        badges.push({ id: "account_age", description: `Account Age ${tier.name}`, infoLabel: years < 1 ? "<1 year old" : `${years} year${years === 1 ? "" : "s"} old`, iconSrc: tier.icon, obtainedAt: badgeDate.toISOString() });
     }
     for (const [id, label, value, tiers] of [
         ["game_time", "hours of games played", manual.manualGameTimeHours ?? -1, GAME_TIME_TIERS],
@@ -130,8 +132,28 @@ export function buildDirectoryBadge(badge: ProfileBadge, base?: NativeBadge, nit
         ? Number(badge.id.slice("guild_booster_lvl".length)) - 1
         : Math.max(0, tiers.findIndex(t => !!t.name && !!badge.description?.includes(t.name)));
     const tier = tiers[index];
+    const ageDate = badge.id === "account_age" && badge.obtainedAt ? new Date(badge.obtainedAt) : null;
+    const anniversary = (years: number) => {
+        const date = new Date(ageDate ?? NaN);
+        date.setUTCFullYear(date.getUTCFullYear() + years);
+        return date;
+    };
+    const ageStart = ageDate ? anniversary(index + 1).getTime() : 0;
+    const ageEnd = ageDate ? anniversary(index + 2).getTime() : 0;
     return {
         ...base,
+        ...(ageDate ? {
+            tier_obtained_at: {},
+            progress: tiers[index + 1] ? [{
+                progress_type: 1,
+                current: Math.max(0, Math.floor((Date.now() - ageStart) / 86_400_000)),
+                floor: 0,
+                threshold: Math.round((ageEnd - ageStart) / 86_400_000),
+                unit: "days",
+                window: null,
+                progress_helper_text: `${Math.max(0, Math.ceil((ageEnd - Date.now()) / 86_400_000))} days until year ${index + 2}`,
+            }] : [],
+        } : {}),
         badge_id: directoryId,
         name: badge.name ?? base?.name ?? badge.description,
         description: badge.detail ?? base?.description ?? badge.description,
