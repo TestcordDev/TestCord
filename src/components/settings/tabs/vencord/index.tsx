@@ -103,6 +103,12 @@ function Switches() {
                 restartRequired: true,
             }
         ),
+        !IS_WEB && {
+            key: "enableBackgroundRendering",
+            title: "Enable Background Rendering",
+            description: "Keeps the app window updating even when it is not fully focused",
+            restartRequired: true
+        },
         IS_DISCORD_DESKTOP && {
             key: "noRoundCorners",
             title: "Disable Rounded Window Corners",

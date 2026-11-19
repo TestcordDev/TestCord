@@ -198,6 +198,10 @@ if (!IS_VANILLA) {
     // unset or legacy value, which is every install that never touched the toggle, since
     // the renderer only materialises the default via getDefaultValue.
     if (settings.plugins?.NoTrack?.disableStackDumping === true) process.env.ELECTRON_ENABLE_STACK_DUMPING = "true";
+
+    if (settings.enableBackgroundRendering) {
+        app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+    }
 } else {
     console.log("[Testcord] Running in vanilla mode. Not loading Testcord");
 }
