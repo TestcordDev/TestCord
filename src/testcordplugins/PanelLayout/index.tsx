@@ -1021,6 +1021,17 @@ function buildCustomCSS(): string {
         });
     } catch { }
 
+    if (Object.values(buttonConfigs).some(cfg => cfg.order != null && NATIVE_BUTTON_LABELS.has(getCanonicalLabel(cfg.label)))) {
+        lines.push(`
+            ${S.panelButtons} > ${S.audioParent} {
+                display: contents !important; /* Override Discord's separate audio button flex containers. */
+            }
+            ${S.panelButtons} > ${S.audioParent} > button {
+                order: ${isSplit ? 40000 : 0};
+            }
+        `);
+    }
+
     for (const cfg of Object.values(buttonConfigs)) {
         if (!cfg.label) continue;
 
@@ -1583,7 +1594,7 @@ function getBtnItems(): BtnItem[] {
 function getDragGroup(item: BtnItem): "call" | "native" | "user" {
     const canonical = getCanonicalLabel(item.label);
     if (canonical === "Camera" || canonical === "Screen Share" || canonical === "Activity" || canonical === "Soundboard") return "call";
-    if (canonical === "Toggle Plugin Panel" || canonical === "Mute" || canonical === "Deafen" || canonical === "User Settings") return "native";
+    if (NATIVE_BUTTON_LABELS.has(canonical)) return "native";
     return "user";
 }
 
@@ -1720,10 +1731,6 @@ function ButtonsDragTab() {
                                     const isSoundboard = canonical === "Soundboard";
                                     const isCamera = canonical === "Camera";
                                     const isScreenShare = canonical === "Screen Share";
-                                    const isMute = canonical === "Mute";
-                                    const isDeafen = canonical === "Deafen";
-                                    const isUserSettings = canonical === "User Settings";
-                                    const isTogglePluginPanel = canonical === "Toggle Plugin Panel";
                                     const isPanelLayout = canonical === "Panel Layout" || item.id === "Panel Layout" || item.label === "Panel Layout";
 
                                     if (isCamera || isScreenShare || isActivity || isSoundboard) {
@@ -1731,7 +1738,7 @@ function ButtonsDragTab() {
                                         return;
                                     }
 
-                                    if (isTogglePluginPanel || isMute || isDeafen || isUserSettings) { return; }
+                                    if (getDragGroup(item) === "native") return null;
 
                                     return (
                                         <div
@@ -1964,7 +1971,7 @@ function ButtonsDragTab() {
                                     const isUserSettings = canonical === "User Settings";
                                     const isTogglePluginPanel = canonical === "Toggle Plugin Panel";
 
-                                    if (!isMute && !isDeafen && !isUserSettings && !isTogglePluginPanel) { return; }
+                                    if (getDragGroup(item) !== "native") return null;
 
                                     return (
                                         <div
@@ -2050,6 +2057,17 @@ function ButtonsDragTab() {
                                                 }}>
                                                     <SettingsIcon width={20} height={20} size="smmd" />
                                                 </div>
+                                            )}
+                                            {!isMute && !isDeafen && !isUserSettings && !isTogglePluginPanel && (
+                                                <div
+                                                    className="deracul-btn-preview"
+                                                    dangerouslySetInnerHTML={{ __html: item.iconHTML }}
+                                                    style={{
+                                                        width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "var(--background-tertiary, var(--background-surface-highest))",
+                                                        display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-default)",
+                                                        boxShadow: "0 2px 4px rgba(0,0,0,0.15)", pointerEvents: "none"
+                                                    }}
+                                                />
                                             )}
                                             <MiniToggle
                                                 value={!cfg.hidden}
