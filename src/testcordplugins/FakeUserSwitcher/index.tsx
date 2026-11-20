@@ -19,7 +19,7 @@ import { ApplicationAssetUtils, ChannelStore, FluxDispatcher, GuildMemberStore, 
 
 import { buildDirectoryBadge, getAchievementBadges, getDirectoryId, inferNitroLevel, isProfileBadge, type NativeBadge, NITRO_LEVELS } from "./badges";
 import { normalizeAvatarDecoration } from "./cosmetics";
-import { _setOriginalGetCurrentUser, applySavedManualIdentity, cancelTargetLoads, clearTarget, getActiveTargetForGuild, getCachedTarget, getFakeNitroSince, getOriginalMeId, getRealCurrentUser, getSavedIdentityForSwitcherId, getSavedUsers, getSwitcherAccounts, isActive, isCurrentUser, isManualSavedIdentity, loadCacheFromSettings, loadTarget, logger, makeDateInRange, parseAccentColor, preLoadGuildTargets, resolveBadge, setEnabled, setSavedUsers, setTarget, settings, subscribe, targetsCache } from "./data";
+import { _setOriginalGetCurrentUser, applySavedManualIdentity, cancelTargetLoads, clearTarget, getActiveTargetForGuild, getCachedTarget, getFakeNitroSince, getOriginalMeId, getRealCurrentUser, getSavedIdentityForSwitcherId, getSavedUsers, getSwitcherAccounts, isActive, isCurrentUser, isManualSavedIdentity, loadCacheFromSettings, loadTarget, logger, makeDateInRange, parseAccentColor, parseHexColor, preLoadGuildTargets, resolveBadge, setEnabled, setSavedUsers, setTarget, settings, subscribe, targetsCache } from "./data";
 import { FakeUserProfileModal } from "./legacyModal";
 import { FakeUserSwitcherModal } from "./modal";
 import { type CustomStatus, getManualCustomStatus, injectManualStatus } from "./status";
@@ -165,6 +165,16 @@ function buildOverrides(active: any): Record<string, unknown> {
             if (fromTarget === 1 || fromTarget === 2 || fromTarget === 3) return fromTarget;
             return 2;
         })();
+        const ovBannerDataUrl = manualData?.manualOverlayBannerDataUrl?.trim() || "";
+        const ovBannerRaw = manualData?.manualOverlayBanner?.trim() || "";
+        const ovBannerHex = !ovBannerDataUrl ? parseHexColor(ovBannerRaw) : null;
+        if (ovBannerDataUrl) {
+            ov.banner = ovBannerDataUrl;
+        } else if (ovBannerHex != null) {
+            ov.banner = null;
+        } else if (ovBannerRaw && !ovBannerRaw.startsWith("#")) {
+            ov.banner = ovBannerRaw;
+        }
         if (target.accentColor != null) ov.accentColor = target.accentColor;
         ov.verified = true;
         ov.isClaimed = () => true;
@@ -777,10 +787,13 @@ function patchUtils() {
                 // Overlay mode: use the overlay banner if the user set one, otherwise
                 // fall through to the REAL account's banner (the default).
                 if (active.manualData?.overlaySelf) {
-                    const ovDataUrl = active.manualData?.manualOverlayBannerDataUrl;
+                    const ovDataUrl = active.manualData?.manualOverlayBannerDataUrl?.trim();
                     if (ovDataUrl) return ovDataUrl;
-                    const ovBanner = active.manualData?.manualOverlayBanner;
-                    if (ovBanner && !ovBanner.startsWith("#")) return ovBanner;
+                    const ovBanner = active.manualData?.manualOverlayBanner?.trim();
+                    if (ovBanner) {
+                        if (parseHexColor(ovBanner) != null) return undefined;
+                        if (!ovBanner.startsWith("#")) return ovBanner;
+                    }
                     return originalGetUserBannerURL!.call(this, params);
                 }
                 if (active.isManual) {
@@ -2395,26 +2408,27 @@ const plugin = definePlugin({
             //  - overlay mode: the dedicated overlay banner fields (manualOverlayBanner*),
             //    which default to blank so the REAL account banner is kept.
             // Prefer an uploaded data URL, then a URL/hex string.
-            const overlayBanner = overlaySelf
-                ? (manualData?.manualOverlayBannerDataUrl || manualData?.manualOverlayBanner)
-                : (manualData?.manualBannerDataUrl || manualData?.manualBanner || manualData?.banner);
+            const bannerDataUrl = overlaySelf
+                ? (manualData?.manualOverlayBannerDataUrl?.trim() || "")
+                : (manualData?.manualBannerDataUrl?.trim() || "");
+            const bannerRaw = overlaySelf
+                ? (manualData?.manualOverlayBanner?.trim() || "")
+                : (manualData?.manualBanner?.trim() || manualData?.banner?.trim() || "");
+            const parsedBannerHex = !bannerDataUrl ? parseHexColor(bannerRaw) : null;
+            const resolvedBannerImage = bannerDataUrl || (bannerRaw && !bannerRaw.startsWith("#") ? bannerRaw : "");
             if (!overlaySelf) {
-                overrides.banner = overlayBanner || null;
-            } else if (overlayBanner && !overlayBanner.startsWith("#")) {
-                // Image/gif banner set in overlay mode -> override; a #hex is handled
-                // below as an accent/theme color, not a banner image.
-                overrides.banner = overlayBanner;
+                overrides.banner = resolvedBannerImage || null;
+            } else if (resolvedBannerImage) {
+                // Image/gif banner set in overlay mode -> override.
+                overrides.banner = resolvedBannerImage;
+            } else if (parsedBannerHex != null) {
+                // Explicit #hex banner in overlay mode suppresses any real image banner
+                // so the chosen solid color actually shows.
+                overrides.banner = null;
             }
             // A #hex banner (either mode's banner field) becomes the accent/theme color.
-            const bannerColor = overlaySelf
-                ? (manualData?.manualOverlayBanner || "")
-                : (manualData?.manualBanner || manualData?.banner || "");
-            if (bannerColor && bannerColor.startsWith("#")) {
-                try {
-                    const cleanHex = bannerColor.replace("#", "");
-                    const colorVal = parseAccentColor(parseInt(cleanHex, 16));
-                    if (colorVal != null) overrides.accentColor = colorVal;
-                } catch { /* ignore */ }
+            if (parsedBannerHex != null) {
+                overrides.accentColor = parsedBannerHex;
             }
             // Explicit accent color + gradient (overrides any hex-banner-derived accent above).
             const accent1 = parseAccentColor(manualData?.manualAccentColor);
@@ -2639,11 +2653,14 @@ const plugin = definePlugin({
 
         if (active.isManual) {
             const overlay = active.manualData?.overlaySelf;
-            const dataUrl = overlay ? active.manualData?.manualOverlayBannerDataUrl : active.manualData?.manualBannerDataUrl;
+            const dataUrl = (overlay ? active.manualData?.manualOverlayBannerDataUrl : active.manualData?.manualBannerDataUrl)?.trim();
             if (dataUrl) return dataUrl;
-            const banner = overlay ? active.manualData?.manualOverlayBanner : active.manualData?.manualBanner || active.manualData?.banner;
+            const banner = (overlay ? active.manualData?.manualOverlayBanner : active.manualData?.manualBanner || active.manualData?.banner)?.trim();
             if (banner) {
-                if (banner.startsWith("#")) return "";
+                if (banner.startsWith("#")) {
+                    if (overlay && parseHexColor(banner) == null) return undefined;
+                    return "";
+                }
                 return banner;
             }
             return overlay ? undefined : "";

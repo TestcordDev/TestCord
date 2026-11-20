@@ -287,6 +287,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
     const [decoGridOpen, setDecoGridOpen] = React.useState(false);
     const [effectGridOpen, setEffectGridOpen] = React.useState(false);
     const [badgesOpen, setBadgesOpen] = React.useState(false);
+    const [bannerOpen, setBannerOpen] = React.useState(false);
     const [nameplateGridOpen, setNameplateGridOpen] = React.useState(false);
     const [colorsOpen, setColorsOpen] = React.useState(false);
     const [frameOpen, setFrameOpen] = React.useState(false);
@@ -321,11 +322,18 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
         !settings.store.manualAvatar.startsWith("http://") &&
         !settings.store.manualAvatar.startsWith("https://") &&
         !settings.store.manualAvatar.startsWith("data:image/");
-    const isBannerInvalid = settings.store.manualBanner.trim() !== "" &&
-        !settings.store.manualBanner.startsWith("http://") &&
-        !settings.store.manualBanner.startsWith("https://") &&
-        !settings.store.manualBanner.startsWith("data:image/") &&
-        !/^#[0-9A-Fa-f]{3,6}$/.test(settings.store.manualBanner);
+    const trimmedManualBanner = settings.store.manualBanner.trim();
+    const isBannerInvalid = trimmedManualBanner !== "" &&
+        !trimmedManualBanner.startsWith("http://") &&
+        !trimmedManualBanner.startsWith("https://") &&
+        !trimmedManualBanner.startsWith("data:image/") &&
+        !/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(trimmedManualBanner);
+    const trimmedOverlayBanner = settings.store.manualOverlayBanner.trim();
+    const isOverlayBannerInvalid = trimmedOverlayBanner !== "" &&
+        !trimmedOverlayBanner.startsWith("http://") &&
+        !trimmedOverlayBanner.startsWith("https://") &&
+        !trimmedOverlayBanner.startsWith("data:image/") &&
+        !/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(trimmedOverlayBanner);
 
     function doEditSaved(s: SavedUser, activate = false) {
         if (s.id.startsWith("manual_") || s.isManual) {
@@ -524,7 +532,9 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
             settings.store[target] = dataUrl;
             if (target === "manualAvatar") settings.store.manualAvatarDataUrl = "";
             if (target === "manualBanner") settings.store.manualBannerDataUrl = "";
+            if (target === "manualOverlayBannerDataUrl") settings.store.manualOverlayBanner = "";
             notify();
+            forceUpdate();
             showToast(`${target === "manualAvatar" ? "Avatar" : "Banner"} uploaded.`, Toasts.Type.SUCCESS);
         } catch (e) {
             logger.error("Could not read image", e);
@@ -1379,7 +1389,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                                         notify();
                                         forceUpdate();
                                     }}
-                                    description="Apply the cosmetics below (decoration, nameplate, effect, badges, accent, bio, pronouns) onto your OWN real account, keeping your real name and avatar."
+                                    description="Apply the cosmetics below (banner, decoration, nameplate, effect, badges, accent, bio, pronouns) onto your OWN real account, keeping your real name and avatar."
                                     title="Apply cosmetics to my account"
                                 />
 
@@ -1463,6 +1473,66 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                                             <input className="fus-mf-input" value={settings.store.manualOldName} placeholder="OldUser#0000" onChange={e => { settings.store.manualOldName = e.target.value; notify(); forceUpdate(); }} />
                                         </div>
                                     )}
+                                </MfCollapse>
+
+                                <MfCollapse label="Profile banner" open={bannerOpen} onToggle={() => setBannerOpen(o => !o)}>
+                                    <div className="fus-mf-field">
+                                        <MfSectionLabel>Custom Banner URL / Hex</MfSectionLabel>
+                                        <div className="fus-mf-image-row">
+                                            <input
+                                                className="fus-mf-input fus-mf-url-input"
+                                                type="text"
+                                                value={settings.store.manualOverlayBannerDataUrl || settings.store.manualOverlayBanner.startsWith("data:") ? "" : settings.store.manualOverlayBanner}
+                                                onChange={e => {
+                                                    settings.store.manualOverlayBanner = e.target.value;
+                                                    if (settings.store.manualOverlayBannerDataUrl) settings.store.manualOverlayBannerDataUrl = "";
+                                                    notify();
+                                                    forceUpdate();
+                                                }}
+                                                placeholder={settings.store.manualOverlayBannerDataUrl || settings.store.manualOverlayBanner.startsWith("data:") ? "Uploaded image" : "#ff0077 or https://banner.png"}
+                                                style={isOverlayBannerInvalid ? { borderColor: "var(--status-warning)" } : undefined}
+                                            />
+                                            <button
+                                                type="button"
+                                                className="fus-mf-file-btn"
+                                                title="Upload an image file"
+                                                onClick={() => uploadManualImage("manualOverlayBannerDataUrl")}
+                                            >
+                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z" /></svg>
+                                                Upload
+                                            </button>
+                                            {(settings.store.manualOverlayBanner || settings.store.manualOverlayBannerDataUrl) && (
+                                                <button
+                                                    type="button"
+                                                    className="fus-mf-clear-btn"
+                                                    title="Clear custom banner"
+                                                    aria-label="Clear custom banner"
+                                                    onClick={() => {
+                                                        settings.store.manualOverlayBanner = "";
+                                                        settings.store.manualOverlayBannerDataUrl = "";
+                                                        notify();
+                                                        forceUpdate();
+                                                    }}
+                                                >
+                                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                                                </button>
+                                            )}
+                                        </div>
+                                        {isOverlayBannerInvalid && <div className="fus-mf-warning">Should be a valid URL or hex color (e.g. #ff0077)</div>}
+                                        {(() => {
+                                            const preview = settings.store.manualOverlayBannerDataUrl.trim() || (!isOverlayBannerInvalid ? trimmedOverlayBanner : "");
+                                            if (!preview) return null;
+                                            return (
+                                                <div
+                                                    className="fus-mf-banner-preview"
+                                                    style={preview.startsWith("#") ? { backgroundColor: preview } : { backgroundImage: `url(${preview})` }}
+                                                />
+                                            );
+                                        })()}
+                                        <div className="vc-fus-cosmetics-hint" style={{ fontSize: "12px" }}>
+                                            Used when &quot;Apply cosmetics to my account&quot; is enabled. Leave blank to keep your real account banner.
+                                        </div>
+                                    </div>
                                 </MfCollapse>
 
                                 <MfCollapse label="Profile colors" open={colorsOpen} onToggle={() => setColorsOpen(o => !o)}>

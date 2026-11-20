@@ -930,10 +930,12 @@ test("Every cosmetic group owns its related controls and pickers", () => {
         ts.forEachChild(node, visit);
     }
     visit(ast);
-    assert.deepEqual([...groups.keys()], ["Badges", "Profile colors", "Avatar decoration", "Nameplate", "Profile effect", "Profile frame", "Custom status", "Name tag"]);
+    assert.deepEqual([...groups.keys()], ["Badges", "Profile banner", "Profile colors", "Avatar decoration", "Nameplate", "Profile effect", "Profile frame", "Custom status", "Name tag"]);
     const badges = groups.get("Badges") ?? "";
     for (const control of ["BadgeFields", "manualPublicFlags", "manualNitroLevel", "manualBoostMonths", "manualCustomBadgeIds", "manualOldName"]) assert.ok(badges.includes(control));
     assert.ok(!badges.includes("manualNameplate") && !badges.includes("StatusFields"));
+    const banner = groups.get("Profile banner") ?? "";
+    for (const control of ["manualOverlayBanner", "manualOverlayBannerDataUrl", "uploadManualImage"]) assert.ok(banner.includes(control));
     const nameplate = groups.get("Nameplate") ?? "";
     for (const control of ["manualNameplateAsset", "manualNameplateSkuId", "manualNameplatePalette", "manualNameplateLabel", "spoofNameplate"]) assert.ok(nameplate.includes(control));
     assert.ok((groups.get("Avatar decoration") ?? "").includes("manualDecorationAsset"));
@@ -941,4 +943,57 @@ test("Every cosmetic group owns its related controls and pickers", () => {
     assert.ok((groups.get("Profile frame") ?? "").includes("ProfileFrameFields"));
     assert.ok((groups.get("Custom status") ?? "").includes("StatusFields"));
     assert.ok((groups.get("Name tag") ?? "").includes("NameTagFields"));
+});
+
+test("Overlay custom banner supports image URLs, uploaded data URLs, hex colors, and restoring the real banner", async () => {
+    const h = createHarness();
+    Reflect.set(h.me, "banner", "real_banner_hash");
+    await h.plugin.start();
+    const s = h.data.settings.store;
+    s.overlaySelf = true;
+    s.manualBanner = "https://example.com/manual-only.png";
+    h.data.setEnabled(true);
+
+    // Blank overlay banner preserves real banner and does not leak manualBanner.
+    assert.equal((h.common.UserStore.getCurrentUser() as { banner?: string | null; }).banner, "real_banner_hash");
+    assert.equal(h.plugin.bannerHook({ displayProfile: { userId: h.me.id } }), undefined);
+    assert.equal(h.common.IconUtils.getUserBannerURL({ id: h.me.id, banner: "real_banner_hash" }), "real-banner");
+    assert.equal(h.plugin.profileHook(h.me.id, { banner: "real_banner_hash" }).banner, "real_banner_hash");
+
+    // Custom image/GIF URL overrides banner across user, profile, bannerHook, and IconUtils.
+    s.manualOverlayBanner = "https://example.com/overlay.gif";
+    h.data.notify();
+    assert.equal((h.common.UserStore.getCurrentUser() as { banner?: string | null; }).banner, "https://example.com/overlay.gif");
+    assert.equal(h.plugin.bannerHook({ displayProfile: { userId: h.me.id } }), "https://example.com/overlay.gif");
+    assert.equal(h.common.IconUtils.getUserBannerURL({ id: h.me.id, banner: "real_banner_hash" }), "https://example.com/overlay.gif");
+    assert.equal(h.plugin.profileHook(h.me.id, { banner: "real_banner_hash" }).banner, "https://example.com/overlay.gif");
+
+    // Uploaded data URL takes precedence over manualOverlayBanner.
+    s.manualOverlayBannerDataUrl = "data:image/png;base64,abc123";
+    h.data.notify();
+    assert.equal((h.common.UserStore.getCurrentUser() as { banner?: string | null; }).banner, "data:image/png;base64,abc123");
+    assert.equal(h.plugin.bannerHook({ displayProfile: { userId: h.me.id } }), "data:image/png;base64,abc123");
+    assert.equal(h.common.IconUtils.getUserBannerURL({ id: h.me.id, banner: "real_banner_hash" }), "data:image/png;base64,abc123");
+    assert.equal(h.plugin.profileHook(h.me.id, { banner: "real_banner_hash" }).banner, "data:image/png;base64,abc123");
+
+    // 3-digit and 6-digit #hex colors suppress the real image banner and set accentColor.
+    s.manualOverlayBannerDataUrl = "";
+    s.manualOverlayBanner = "#f07";
+    h.data.notify();
+    assert.equal((h.common.UserStore.getCurrentUser() as { banner?: string | null; accentColor?: number | null; }).banner, null);
+    assert.equal((h.common.UserStore.getCurrentUser() as { accentColor?: number | null; }).accentColor, 0xff0077);
+    assert.equal(h.plugin.bannerHook({ displayProfile: { userId: h.me.id } }), "");
+    assert.equal(h.common.IconUtils.getUserBannerURL({ id: h.me.id, banner: "real_banner_hash" }), undefined);
+    const hexProfile = h.plugin.profileHook(h.me.id, { banner: "real_banner_hash" });
+    assert.equal(hexProfile.banner, null);
+    assert.equal(hexProfile.accentColor, 0xff0077);
+
+    // Clearing restores the real account banner.
+    s.manualOverlayBanner = "";
+    h.data.notify();
+    assert.equal((h.common.UserStore.getCurrentUser() as { banner?: string | null; }).banner, "real_banner_hash");
+    assert.equal(h.plugin.bannerHook({ displayProfile: { userId: h.me.id } }), undefined);
+    assert.equal(h.common.IconUtils.getUserBannerURL({ id: h.me.id, banner: "real_banner_hash" }), "real-banner");
+    assert.equal(h.plugin.profileHook(h.me.id, { banner: "real_banner_hash" }).banner, "real_banner_hash");
+    h.plugin.stop();
 });

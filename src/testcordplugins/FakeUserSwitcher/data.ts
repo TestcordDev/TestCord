@@ -557,8 +557,8 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
         const me = getRealCurrentUser();
         if (!me || !me.id) return null;
         // Keyed on epoch + real identity: manual-field edits bump the epoch, and
-        // an account switch changes the stamped-in id/avatar fields below.
-        const overlayKey = `overlay:${manualTargetEpoch}:${me.id}:${me.avatar ?? ""}`;
+        // an account switch changes the stamped-in id/avatar/banner fields below.
+        const overlayKey = `overlay:${manualTargetEpoch}:${me.id}:${me.avatar ?? ""}:${(me as any).banner ?? ""}`;
         if (_manualTargetKey === overlayKey) return _manualTargetCache;
         const payload = buildManualActiveTarget(getManualSettings());
         // Flag overlay so buildOverrides / profileHook skip identity overrides.
@@ -570,7 +570,26 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
         payload.user.global_name = (me as any).global_name ?? (me as any).globalName ?? me.username;
         payload.user.discriminator = me.discriminator ?? "0";
         payload.user.avatar = me.avatar ?? null;
-        payload.user.banner = (me as any).banner ?? null;
+        const ovBannerDataUrl = payload.manualData?.manualOverlayBannerDataUrl?.trim() || "";
+        const ovBannerRaw = payload.manualData?.manualOverlayBanner?.trim() || "";
+        const ovBannerHex = !ovBannerDataUrl ? parseHexColor(ovBannerRaw) : null;
+        if (ovBannerDataUrl) {
+            payload.user.banner = ovBannerDataUrl;
+            payload.profile.banner = ovBannerDataUrl;
+        } else if (ovBannerHex != null) {
+            payload.user.banner = null;
+            payload.profile.banner = null;
+            if (payload.user.accentColor == null) {
+                payload.user.accentColor = ovBannerHex;
+                payload.profile.accentColor = ovBannerHex;
+            }
+        } else if (ovBannerRaw && !ovBannerRaw.startsWith("#")) {
+            payload.user.banner = ovBannerRaw;
+            payload.profile.banner = ovBannerRaw;
+        } else {
+            payload.user.banner = (me as any).banner ?? null;
+            payload.profile.banner = undefined;
+        }
         payload.user.bot = (me as any).bot ?? false;
         // No identity clan swap in overlay mode.
         payload.user.clan = null;
@@ -717,6 +736,16 @@ export function parseAccentColor(value: unknown): number | null {
     if (typeof value !== "string" && typeof value !== "number" || typeof value === "string" && !value.trim()) return null;
     const color = Number(value);
     return Number.isInteger(color) && color >= 0 && color <= 0xffffff ? color : null;
+}
+
+export function parseHexColor(value: unknown): number | null {
+    if (typeof value !== "string") return null;
+    const match = /^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.exec(value.trim());
+    if (!match) return null;
+    const hex = match[1].length === 3
+        ? match[1].replace(/./g, c => c + c)
+        : match[1];
+    return parseAccentColor(parseInt(hex, 16));
 }
 
 export function parseAccountAgeYear(value: unknown): number | null {
