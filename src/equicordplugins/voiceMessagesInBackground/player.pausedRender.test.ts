@@ -85,7 +85,9 @@ function harness() {
     }
 
     const jsx = (type: unknown, props: Record<string, any>) => ({ type, props });
+    const documentStub = { visibilityState: "visible" };
     const sandbox = {
+        document: documentStub,
         module,
         exports: module.exports,
         setInterval(callback: () => void, delay: number) {
@@ -134,6 +136,7 @@ function harness() {
         get intervalDelay() { return intervalDelay; },
         tick: () => intervalCallback?.(),
         nativeSeek(position: number) { live.position = position; },
+        setVisibility(value: "visible" | "hidden") { documentStub.visibilityState = value; },
         control(label: string) {
             const control = findElement(player, element => element.props.label === label);
             assert.ok(control, `Missing ${label} control`);
@@ -168,6 +171,20 @@ test("timeline pump keeps playing updates smooth without rendering while paused"
     const resumedRenders = h.renders;
     h.tick();
     assert.equal(h.renders, resumedRenders + 1);
+});
+
+test("hidden windows do not render timeline ticks", () => {
+    const h = harness();
+    h.setVisibility("hidden");
+    const hiddenRenders = h.renders;
+
+    h.tick();
+    h.tick();
+    assert.equal(h.renders, hiddenRenders, "hidden windows must not render timeline ticks");
+
+    h.setVisibility("visible");
+    h.tick();
+    assert.equal(h.renders, hiddenRenders + 1);
 });
 
 test("paused native seeks refresh once then stop rendering", () => {

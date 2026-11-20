@@ -1114,7 +1114,6 @@ export async function cloneStream(run: Run, cp: ChannelProgress, map: MsgMap, s:
             }
 
             if (++sinceSave % 20 === 0) {
-                await map.flush();
                 await saveProgress(run);
                 run.status(s.rootId, statusText(cp));
             }

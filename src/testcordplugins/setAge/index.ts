@@ -122,6 +122,10 @@ function isNsfwChannelRequest(url: string): boolean {
 }
 
 function shouldSpoofUrl(url: string): boolean {
+    // Every fetch/XHR in the client reaches this. Most are CDN, gateway or unrelated API
+    // calls, so skip the regex and channel-store lookup unless the URL can match either rule.
+    if (!url.includes("/channels/") && !url.includes("/invites/") && !url.includes("/members/@me")) return false;
+
     return (headerSpoofNsfwEnabled() && isNsfwChannelRequest(url))
         || (inviteJoinSpoofEnabled() && JOIN_URL_RE.test(url));
 }

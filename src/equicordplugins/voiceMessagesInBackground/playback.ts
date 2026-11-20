@@ -9,6 +9,7 @@ import { FluxDispatcher, SelectedChannelStore, useEffect, useRef } from "@webpac
 import type { Dispatch, SetStateAction } from "react";
 
 import { claim, emit, EMPTY_STATE, logger, type PlaybackSource, release } from "./core";
+import { shouldSyncPlayback } from "./playbackGate";
 import { settings } from "./settings";
 
 type NativePlayingState = [boolean, Dispatch<SetStateAction<boolean>>];
@@ -76,13 +77,28 @@ function syncPlaybackCache(current: ActivePlayback, force = false) {
     });
 }
 
+function updateSyncTimer() {
+    const shouldRun = shouldSyncPlayback(active, document.visibilityState === "hidden");
+    if (shouldRun) {
+        syncTimer ??= setInterval(() => {
+            if (active && shouldSyncPlayback(active, document.visibilityState === "hidden")) {
+                syncPlaybackCache(active);
+            }
+        }, 1000);
+    } else if (syncTimer) {
+        clearInterval(syncTimer);
+        syncTimer = undefined;
+    }
+}
+
+document.addEventListener("visibilitychange", updateSyncTimer);
+
 export function stopPlayback() {
     const current = active;
     if (!current) return;
 
     active = undefined;
-    if (syncTimer) clearInterval(syncTimer);
-    syncTimer = undefined;
+    updateSyncTimer();
 
     guard(() => current.setNativePlaying?.(false));
     guard(() => current.setNativePosition?.(0));
@@ -141,10 +157,7 @@ function createBackgroundPlayback(src: string, cacheKey: string | undefined, pos
     }
 
     lastCacheSync = 0;
-    // keeps the message's remembered position fresh while the native component is unmounted
-    syncTimer = setInterval(() => {
-        if (active === current && !current.attached && !current.paused) syncPlaybackCache(current);
-    }, 1000);
+    updateSyncTimer();
 
     claim(voiceSource);
     return current;
@@ -169,6 +182,7 @@ function playFromNative(
     current.setNativePlaying = setNativePlaying;
     current.setNativePosition = setNativePosition;
     updatePosition(current, position);
+    updateSyncTimer();
     guard(() => current.player.mute());
     guard(() => current.player.pause());
     syncPlaybackCache(current, true);
@@ -187,6 +201,7 @@ function pauseFromNative(src: string, position: number) {
 
     updatePosition(current, latestPosition);
     current.paused = true;
+    updateSyncTimer();
     guard(() => current.player.pause());
     syncPlaybackCache(current, true);
     emit();
@@ -217,6 +232,7 @@ export function useBackgroundPlayback(
                 current.attached = true;
                 current.setNativePlaying = setNativePlaying;
                 current.setNativePosition = setNativePosition;
+                updateSyncTimer();
                 current.player.mute();
                 current.player.pause();
                 current.player.seek(position);
@@ -239,6 +255,7 @@ export function useBackgroundPlayback(
                 current.paused = !nativePlayingRef.current;
                 current.setNativePlaying = undefined;
                 current.setNativePosition = undefined;
+                updateSyncTimer();
                 current.player.seek(current.position);
                 current.player.unmute();
                 if (current.paused) current.player.pause();
@@ -282,6 +299,7 @@ export function togglePlayback() {
 
     updatePosition(current, playbackPosition(current));
     current.paused = !current.paused;
+    updateSyncTimer();
     if (current.paused) guard(() => current.player.pause());
     else playSafe(current.player);
     syncPlaybackCache(current, true);
