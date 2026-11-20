@@ -1813,6 +1813,9 @@ export default definePlugin({
             });
         }
         FluxDispatcher.subscribe("CONNECTION_OPEN", resumeRaid);
+        // CONNECTION_OPEN usually fires before plugins start on a client launch.
+        // Resume from persisted state here too so an active raid re-arms on restart.
+        void resumeRaid();
     },
 
     stop() {
@@ -1923,7 +1926,7 @@ export default definePlugin({
             execute: async (_args, ctx) => {
                 const wasRaiding = raiding;
                 raiding = false;
-                void DataStore.del(RAID_STATE_KEY);
+                await DataStore.del(RAID_STATE_KEY);
                 sendBotMessage(ctx.channel.id, { content: wasRaiding ? "Raid stopped." : "No raid is running." });
             },
         },
