@@ -205,9 +205,16 @@ function getCurrentBadgeCandidates(): BadgeLayoutCandidate[] {
         const layoutKey = badgeLayoutKey(badge);
         if (candidates.has(layoutKey)) continue;
         const metadata = directory.get(layoutKey);
+        const rawIcon = (badge as ProfileBadge & { icon?: unknown }).icon;
+        const nativeIconHash = typeof rawIcon === "string" ? rawIcon : undefined;
+        const iconSrc = badge.iconSrc
+            ?? metadata?.simple_icon_raster_url
+            ?? metadata?.simple_icon_url
+            ?? (nativeIconHash ? `https://cdn.discordapp.com/badge-icons/${nativeIconHash}.png` : undefined);
+        if (typeof badge.component === "function" && !iconSrc) continue;
         candidates.set(layoutKey, {
             layoutKey, name: badge.name ?? metadata?.name ?? badge.description ?? badge.id,
-            iconSrc: badge.iconSrc ?? metadata?.simple_icon_raster_url ?? metadata?.simple_icon_url,
+            iconSrc,
             shareIconSrc: badge.shareIconSrc,
             largeIconSrc: badge.largeIconSrc ?? metadata?.complex_icon_static_url,
             detail: badge.detail ?? metadata?.description,
