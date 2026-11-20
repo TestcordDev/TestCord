@@ -1725,11 +1725,23 @@ export default definePlugin({
             // One key computation per request instead of one per branch.
             const cacheKey = useCache || (fastNetwork && isGet) ? normalizeCacheKey(finalUrl) : null;
 
+            const cloneIfUsable = (res: Response): Response | null => {
+                if (res.bodyUsed || res.body?.locked) return null;
+                try {
+                    return res.clone();
+                } catch {
+                    return null;
+                }
+            };
+
             if (useCache && cacheKey) {
                 const hit = cache.get(cacheKey);
                 if (hit && Date.now() - hit.timestamp < cacheMs) {
-                    touch(cacheKey);
-                    return Promise.resolve(hit.response.clone());
+                    const cloned = cloneIfUsable(hit.response);
+                    if (cloned) {
+                        touch(cacheKey);
+                        return Promise.resolve(cloned);
+                    }
                 }
                 if (hit) {
                     cacheBytes -= hit.bytes;
@@ -1739,39 +1751,49 @@ export default definePlugin({
                 }
             }
 
-            if (fastNetwork && isGet && cacheKey) {
-                const existing = inflight.get(cacheKey);
-                if (existing) return existing.then(r => r.clone());
-            }
-
             const target: RequestInfo | URL = finalUrl !== rawUrl
                 ? (typeof input === "string" ? finalUrl : new Request(finalUrl, input instanceof Request ? input : undefined))
                 : input;
 
-            const promise = originalFetch(target, init).then(res => {
+            if (fastNetwork && isGet && cacheKey) {
+                const existing = inflight.get(cacheKey);
+                if (existing) {
+                    return existing.then(r => cloneIfUsable(r) ?? originalFetch(target, init));
+                }
+            }
+
+            const shouldDedupe = fastNetwork && isGet && cacheKey !== null;
+            const sharedPromise = originalFetch(target, init).then(res => {
                 if (cacheKey) inflight.delete(cacheKey);
                 if (useCache && res.ok) {
                     const bytes = Number(res.headers.get("content-length")) || 0;
                     if (bytes > 0 && bytes <= maxBytes && cacheKey) {
-                        const old = cache.get(cacheKey);
-                        if (old) cacheBytes -= old.bytes;
-                        cache.set(cacheKey, { response: res.clone(), timestamp: Date.now(), bytes });
-                        cacheBytes += bytes;
-                        touch(cacheKey);
-                        evict();
+                        const cachedClone = cloneIfUsable(res);
+                        if (cachedClone) {
+                            const old = cache.get(cacheKey);
+                            if (old) cacheBytes -= old.bytes;
+                            cache.set(cacheKey, { response: cachedClone, timestamp: Date.now(), bytes });
+                            cacheBytes += bytes;
+                            touch(cacheKey);
+                            evict();
+                        }
                     }
                 }
                 return res;
             });
 
-            if (cacheKey) {
-                // Rejections must clear the slot too, or the first failed image
-                // request permanently dedupes that URL into a dead promise.
-                inflight.set(cacheKey, promise);
-                promise.catch(() => inflight.delete(cacheKey));
+            if (shouldDedupe && cacheKey) {
+                // Keep an untouched Response in `inflight` and hand a clone to the
+                // initial caller too; otherwise the first caller can consume the body
+                // before a deduplicated subscriber's `.then(r => r.clone())` microtask runs.
+                // Rejections must clear the slot too, or a failed request permanently
+                // dedupes that URL into a dead promise.
+                inflight.set(cacheKey, sharedPromise);
+                sharedPromise.catch(() => inflight.delete(cacheKey));
+                return sharedPromise.then(r => cloneIfUsable(r) ?? r);
             }
 
-                return promise;
+            return sharedPromise;
             }
         });
 
