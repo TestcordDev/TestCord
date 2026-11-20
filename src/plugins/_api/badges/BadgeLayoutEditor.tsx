@@ -29,6 +29,10 @@ export interface BadgeLayoutCandidate {
     largeIconSrc?: string;
     detail?: string;
     description?: string;
+    infoLabel?: string;
+    rarity?: number;
+    currentTier?: string;
+    nextTier?: string;
     obtainedAt?: string;
     cosmetic?: boolean;
 }
@@ -157,6 +161,10 @@ function BadgeLayoutEditor({ modalProps, userId, getCandidates }: { modalProps: 
                 ...(safeCosmeticIcon(badge.largeIconSrc) ? { largeIconSrc: badge.largeIconSrc } : {}),
                 ...(badge.detail ? { detail: badge.detail.slice(0, 500) } : {}),
                 ...(badge.description ? { description: badge.description.slice(0, 500) } : {}),
+                ...(badge.infoLabel ? { infoLabel: badge.infoLabel.slice(0, 128) } : {}),
+                ...(typeof badge.rarity === "number" && Number.isInteger(badge.rarity) && badge.rarity >= 0 && badge.rarity <= 10 ? { rarity: badge.rarity } : {}),
+                ...(badge.currentTier ? { currentTier: badge.currentTier.slice(0, 128) } : {}),
+                ...(badge.nextTier ? { nextTier: badge.nextTier.slice(0, 128) } : {}),
                 ...(badge.obtainedAt ? { obtainedAt: badge.obtainedAt.slice(0, 40) } : {}) });
         }
         return { version: 1, order: selected.map(b => b.layoutKey), cosmetics };

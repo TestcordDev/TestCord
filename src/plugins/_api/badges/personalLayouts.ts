@@ -137,9 +137,17 @@ export async function deleteSharedBadgeLayout(userId: string, expectedRevision: 
 
 export function getSharedCosmeticBadges(userId: string): ProfileBadge[] {
     return (getPersonalBadgeLayout(userId)?.cosmetics ?? []).map(badge => ({
-        id: `tc-shared-cosmetic-${encodeURIComponent(badge.key)}`, layoutKey: badge.key, cosmetic: true,
-        name: badge.name, description: `${badge.description ?? badge.name}\nShared cosmetic badge, not verified by Discord or Testcord.`,
-        detail: badge.detail, infoLabel: "Shared cosmetic", iconSrc: badge.iconSrc, largeIconSrc: badge.largeIconSrc, obtainedAt: badge.obtainedAt,
+        id: `tc-shared-cosmetic-${encodeURIComponent(badge.key)}`,
+        layoutKey: badge.key,
+        cosmetic: true,
+        name: badge.name,
+        description: badge.description ?? badge.name,
+        detail: badge.detail,
+        infoLabel: badge.infoLabel ?? "Testcord",
+        rarity: badge.rarity as ProfileBadge["rarity"],
+        iconSrc: badge.iconSrc,
+        largeIconSrc: badge.largeIconSrc,
+        obtainedAt: badge.obtainedAt,
     }));
 }
 

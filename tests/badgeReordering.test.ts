@@ -74,5 +74,7 @@ test("profile and badge directory paths do not sort the server ordered custom ba
     assert.match(apiSource, /appendBadges\(out, testcordCustomBadges, args, offset\)/);
     const custom = pluginSource.slice(pluginSource.indexOf("    getTestCordCustomBadges(userId: string) {"));
     assert.doesNotMatch(custom, /\.sort\(|\.toSorted\(|\.reverse\(/);
-    assert.match(pluginSource, /getDirectoryBadges\(userId: string\) \{\s*return \[\.\.\.this\.getBadges\(\{ userId, guildId: "" \}\), \.\.\.getSharedCosmeticBadges\(userId\)\]\s*\.filter\(b => b\.iconSrc\)\s*\.map\(b => toDirectoryBadge\(b, userId\)\)/);
+    const directory = pluginSource.slice(pluginSource.indexOf("    getDirectoryBadges(userId: string) {"), pluginSource.indexOf("    openBadgeLayoutEditor() {"));
+    assert.match(directory, /return \[\.\.\.own, \.\.\.sharedCustom\]\.map\(b => toDirectoryBadge\(b, userId\)\);/);
+    assert.doesNotMatch(directory, /\.sort\(|\.toSorted\(|\.reverse\(/);
 });
