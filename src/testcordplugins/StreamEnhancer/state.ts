@@ -874,11 +874,16 @@ export const applyStreamScaleToDom = (streamKey?: string | null) => {
     if (streamFitTargets.size > 0) ensureSharedFitObserver();
 };
 
-// One shared document observer instead of one per stream. Discord recreates the
-// <video> whenever stream quality changes, which drops any inline style we set,
-// so re-apply on DOM mutations. Registered streams are pruned when their controls
-// unmount, so this cannot grow unbounded.
+// One shared observer instead of one per stream. Discord recreates the
+// <video> whenever stream quality changes, which drops any inline style we
+// set, so re-apply on DOM mutations. Each stream is observed only around its
+// video (the same ancestor region findVideoByAncestry searches) instead of
+// document.body, so unrelated app mutations never reach the callback. Streams
+// whose video hasn't mounted yet temporarily fall back to document.body and
+// narrow once the next refresh finds the video. Registered streams are pruned
+// when their controls unmount, so this cannot grow unbounded.
 let sharedFitObserver: MutationObserver | null = null;
+const observedFitScopes = new Set<HTMLElement>();
 let fitRefreshAt = 0;
 let fitRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -899,18 +904,60 @@ function queueFitRefresh() {
             applyingStreamStyles = false;
         }
 
+        ensureSharedFitObserver();
+
         if (streamFitTargets.size === 0) {
             if (fitRefreshTimer !== undefined) { clearTimeout(fitRefreshTimer); fitRefreshTimer = undefined; }
             sharedFitObserver?.disconnect();
             sharedFitObserver = null;
+            observedFitScopes.clear();
         }
     });
 }
 
-function ensureSharedFitObserver() {
-    if (sharedFitObserver || typeof MutationObserver === "undefined") return;
+/* The nearest ancestor of the anchor that contains its <video>. */
+function fitScopeFor(streamKey: string): HTMLElement | null {
+    const anchor = streamFitAnchors.get(streamKey);
+    if (!anchor?.isConnected) return null;
+    let node: HTMLElement | null = anchor;
+    for (let depth = 0; node != null && depth < 12; depth++) {
+        if (node.querySelector("video")) return node;
+        node = node.parentElement;
+    }
+    return null;
+}
 
-    sharedFitObserver = new MutationObserver(() => {
+const FIT_OBSERVE_OPTIONS: MutationObserverInit = {
+    attributes: true,
+    attributeFilter: ["class", "style"],
+    childList: true,
+    subtree: true
+};
+
+function ensureSharedFitObserver() {
+    if (typeof MutationObserver === "undefined") return;
+
+    const scopes = new Set<HTMLElement>();
+    for (const streamKey of streamFitTargets) {
+        const scope = fitScopeFor(streamKey);
+        if (scope) scopes.add(scope);
+    }
+    const fullyScoped = streamFitTargets.size > 0 && scopes.size === streamFitTargets.size;
+
+    const unchanged = sharedFitObserver != null
+        && fullyScoped
+        && observedFitScopes.size === scopes.size
+        && [...observedFitScopes].every(scope => scopes.has(scope));
+    if (unchanged) return;
+
+    sharedFitObserver?.disconnect();
+    observedFitScopes.clear();
+    if (streamFitTargets.size === 0) {
+        sharedFitObserver = null;
+        return;
+    }
+
+    sharedFitObserver ??= new MutationObserver(() => {
         if (applyingStreamStyles || fitFrameRefreshQueued) return;
         const since = Date.now() - fitRefreshAt;
         if (since < 250) {
@@ -928,12 +975,15 @@ function ensureSharedFitObserver() {
         queueFitRefresh();
     });
 
-    sharedFitObserver.observe(document.body, {
-        attributes: true,
-        attributeFilter: ["class", "style"],
-        childList: true,
-        subtree: true
-    });
+    if (fullyScoped) {
+        for (const scope of scopes) {
+            sharedFitObserver.observe(scope, FIT_OBSERVE_OPTIONS);
+            observedFitScopes.add(scope);
+        }
+    } else {
+        // Some stream has no mounted video yet; watch everything until it does.
+        sharedFitObserver.observe(document.body, FIT_OBSERVE_OPTIONS);
+    }
 }
 
 export const setStreamFitAnchor = (streamKey: string | null | undefined, element: HTMLElement | null) => {

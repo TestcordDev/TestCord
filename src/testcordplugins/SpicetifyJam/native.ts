@@ -676,10 +676,17 @@ export function stop(_: IpcMainInvokeEvent) {
     closeAll();
 }
 
-export function poll(_: IpcMainInvokeEvent) {
+export function poll(_: IpcMainInvokeEvent): { frames: string[]; connected: boolean; } {
     const out = inbox;
     inbox = [];
-    return out;
+    let connected = false;
+    for (const client of clients.values()) {
+        if (client.authed) {
+            connected = true;
+            break;
+        }
+    }
+    return { frames: out, connected };
 }
 
 export function send(_: IpcMainInvokeEvent, message: string) {

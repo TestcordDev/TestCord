@@ -32,7 +32,10 @@ export const TESTCORD_BADGE_API_BASE = "https://api.testcord.dev";
 export const TESTCORD_BADGE_SERVER_PUB_KEY = "1blDvJtHjHg-C05br5Akhvf_XLOEUauRJV-xPePkV0w";
 export const TESTCORD_BADGE_ATTESTATION_KEY = "AYBBN1Ce-2RLhpPqY5VHhndcZ5EUT6U7mITfnXyZHN8";
 
-const CACHE_TTL_MS = 60 * 1000;
+/* Badges change rarely; long TTLs keep renders from re-enqueuing users every
+   minute (60s TTLs used to keep the query queue permanently saturated). */
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const EMPTY_CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 2000;
 const BATCH_DEBOUNCE_MS = 80;
 const CLIENT_RATE_BUDGET_PER_MIN = 24;
@@ -66,6 +69,7 @@ let circuitBackoffUntil = 0;
 let consecutiveFailures = 0;
 
 const decryptedCache = new Map<string, CacheEntry>();
+const blindTokenCache = new Map<string, string>();
 const pendingQueue = new Set<string>();
 const inFlightIds = new Set<string>();
 const recentLookupTimestamps: number[] = [];
@@ -112,7 +116,7 @@ function setCachedUserBadges(userId: string, badges: EncryptedBadgeRecord[]): bo
     }
     decryptedCache.set(userId, {
         badges,
-        expiresAt: Date.now() + CACHE_TTL_MS
+        expiresAt: Date.now() + (badges.length > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS)
     });
     if (badges.length > 0) {
         badgesMirrorTarget[userId] = badges.map(b => ({
@@ -228,6 +232,7 @@ async function performHandshake(): Promise<ActiveBadgeSession | null> {
             badgeClientKey: base64UrlToBytes(sessionMsg.badgeClientKey)
         };
         activeSession = established;
+        blindTokenCache.clear();
         return established;
     } catch (err) {
         if (signal.aborted) return null;
@@ -285,7 +290,11 @@ async function executeQueryBatch(
     const hashes: string[] = [];
 
     for (const userId of batchUserIds) {
-        const blindToken = await computeClientBlindToken(userId, session.clientBlindSalt, signal);
+        let blindToken = blindTokenCache.get(userId);
+        if (blindToken === undefined) {
+            blindToken = await computeClientBlindToken(userId, session.clientBlindSalt, signal);
+            blindTokenCache.set(userId, blindToken);
+        }
         signal.throwIfAborted();
         if (queryVersion !== badgeDataVersion) return false;
         tokenToUserId.set(blindToken, userId);
@@ -512,5 +521,6 @@ export function stopEncryptedBadges(): void {
     }
     pendingQueue.clear();
     inFlightIds.clear();
+    blindTokenCache.clear();
     updateListener = null;
 }

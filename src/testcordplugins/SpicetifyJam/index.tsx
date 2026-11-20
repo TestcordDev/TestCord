@@ -25,6 +25,8 @@ interface Following { channelId: string; messageId: string; host: string; play: 
 const ACCESSORY_ID = "SpicetifyJam";
 const ID = /^[A-Za-z0-9]{22}$/;
 const STALE_MS = 30000;
+const POLL_ACTIVE_MS = 500;
+const POLL_IDLE_MS = 3000;
 const CMDS = ["toggle", "next", "prev"];
 const REACTIONS = { join: "🎧", leave: "🚪", toggle: "🎶", next: "⏩", prev: "⏪" };
 const style = document.createElement("style");
@@ -33,7 +35,8 @@ const listeners = new Set<() => void>();
 let hosting: Hosting | null = null;
 let following: Following | null = null;
 let local: LocalState | null = null;
-let pollTimer = 0;
+let pollTimer: number | undefined;
+let pollDelay = POLL_ACTIVE_MS;
 let heartbeat = 0;
 const onUnload = () => { if (hosting) endJam(); };
 
@@ -164,7 +167,9 @@ function useJamState() {
     const [, force] = React.useReducer((x: number) => x + 1, 0);
     React.useEffect(() => {
         listeners.add(force);
-        const timer = setInterval(force, 5000);
+        // Tick only to flip stale invite cards to "ended" (STALE_MS window); all
+        // real state changes arrive through notify().
+        const timer = setInterval(force, 10_000);
         return () => { listeners.delete(force); clearInterval(timer); };
     }, []);
 }
@@ -431,7 +436,8 @@ function onReaction({ channelId, messageId, userId, emoji, optimistic }: { chann
 async function poll() {
     let latest: LocalState | null = null;
     try {
-        for (const raw of await Native.poll()) {
+        const { frames, connected } = await Native.poll();
+        for (const raw of frames) {
             try {
                 const m = JSON.parse(raw);
                 if (m.type === "state") latest = sanitizeState(m) ?? latest;
@@ -439,8 +445,20 @@ async function poll() {
                 else if (m.type === "action") onAction(m);
             } catch { }
         }
-    } catch { }
+        // Poll fast only while a Spicetify client is attached; nothing can
+        // arrive while disconnected, so idle installs just watch for reconnects.
+        pollDelay = connected ? POLL_ACTIVE_MS : POLL_IDLE_MS;
+    } catch {
+        pollDelay = POLL_IDLE_MS;
+    }
     if (latest) onLocalState(latest);
+}
+
+function schedulePoll() {
+    pollTimer = window.setTimeout(() => {
+        pollTimer = undefined;
+        void poll().finally(schedulePoll);
+    }, pollDelay);
 }
 
 const ICONS: Record<string, string> = {
@@ -555,7 +573,7 @@ export default definePlugin({
         FluxDispatcher.subscribe("MESSAGE_CREATE", onMessageCreate);
         FluxDispatcher.subscribe("MESSAGE_REACTION_ADD", onReaction);
         addMessageAccessory(ACCESSORY_ID, props => <JamAccessory message={props.message as unknown as Msg} />);
-        pollTimer = window.setInterval(poll, 500);
+        schedulePoll();
         heartbeat = window.setInterval(() => {
             if (hosting) publishTo(hosting, false);
             const m = following && MessageStore.getMessage(following.channelId, following.messageId);
@@ -579,7 +597,10 @@ export default definePlugin({
     },
 
     stop() {
-        clearInterval(pollTimer);
+        if (pollTimer !== undefined) {
+            clearTimeout(pollTimer);
+            pollTimer = undefined;
+        }
         clearInterval(heartbeat);
         window.removeEventListener("beforeunload", onUnload);
         style.remove();
