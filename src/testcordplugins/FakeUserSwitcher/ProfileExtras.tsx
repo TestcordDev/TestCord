@@ -4,15 +4,40 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import ErrorBoundary from "@components/ErrorBoundary";
 import { FormSwitch } from "@components/FormSwitch";
+import { findComponentByCodeLazy } from "@webpack";
 import { Button, React, Select, Text, TextInput } from "@webpack/common";
 
 import { GAME_TIME_TIERS, GAME_VARIETY_TIERS, GIFTING_BADGES, STREAMING_TIERS } from "./badges";
-import type { Cosmetics } from "./cosmetics";
+import type { CosmeticConfig, Cosmetics } from "./cosmetics";
 import { notify, parseAccountAgeDate, parseAccountAgeYear, parseCosmeticConfig, parseStringArray, settings } from "./data";
+
+const NativeProfileFramePreview = findComponentByCodeLazy("DT/PwH");
 
 interface ProfileFrameFieldsProps {
     frames: Cosmetics["frames"];
+}
+
+function FrameFallbackPreview({ skuId, name }: { skuId: string; name: string; }) {
+    return (
+        <img
+            src={`https://cdn.discordapp.com/media/v1/collectibles-shop/${skuId}/static`}
+            alt={name}
+            className="fus-mf-effect-img"
+            onError={e => { (e.target as HTMLImageElement).style.display = "none"; }}
+        />
+    );
+}
+
+function ProfileFramePreview({ skuId, name, config }: { skuId: string; name: string; config: CosmeticConfig; }) {
+    const Native = NativeProfileFramePreview.$$vencordGetWrappedComponent?.();
+    if (!Native) return <FrameFallbackPreview skuId={skuId} name={name} />;
+    return (
+        <ErrorBoundary fallback={() => <FrameFallbackPreview skuId={skuId} name={name} />}>
+            <Native frame={config} />
+        </ErrorBoundary>
+    );
 }
 
 export function BadgeFields() {
@@ -81,12 +106,45 @@ export function StatusFields() {
 
 export function ProfileFrameFields({ frames }: ProfileFrameFieldsProps) {
     const frame = parseCosmeticConfig(settings.store.manualProfileFrameConfig);
+    const selectedSkuId = typeof frame?.skuId === "string" ? frame.skuId : "";
     return <>
-        <div className="fus-mf-field">
-            <div className="fus-mf-section-label">Profile frame</div>
-            <Select options={[{ label: "None", value: "" }, ...frames.map(f => ({ label: f.name, value: f.skuId }))]} isSelected={v => v === (frame?.skuId ?? "")} serialize={String} select={v => { settings.store.manualProfileFrameConfig = JSON.stringify(frames.find(f => f.skuId === v)?.config ?? null); notify(); }} />
-            {frame ? <Button onClick={() => { settings.store.manualProfileFrameConfig = "null"; notify(); }}>Clear frame</Button> : null}
+        <div className="fus-mf-effect-grid fus-mf-grid-scroll">
+            <div
+                className={`fus-mf-effect-item ${!selectedSkuId ? "fus-mf-effect-item--selected" : ""}`}
+                onClick={() => { settings.store.manualProfileFrameConfig = "null"; notify(); }}
+            >
+                <div className="fus-mf-effect-preview">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <circle cx="12" cy="12" r="10" />
+                        <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+                    </svg>
+                </div>
+                <span className="fus-mf-effect-label">None</span>
+            </div>
+            {frames.map(f => (
+                <div
+                    key={f.skuId}
+                    className={`fus-mf-effect-item ${selectedSkuId === f.skuId ? "fus-mf-effect-item--selected" : ""}`}
+                    title={f.name}
+                    onClick={() => {
+                        const next = selectedSkuId === f.skuId ? null : f.config;
+                        settings.store.manualProfileFrameConfig = JSON.stringify(next);
+                        notify();
+                    }}
+                >
+                    <div className="fus-mf-effect-preview">
+                        <ProfileFramePreview skuId={f.skuId} name={f.name} config={f.config} />
+                    </div>
+                    <span className="fus-mf-effect-label">{f.name}</span>
+                </div>
+            ))}
         </div>
-        <FormSwitch title="Spoof profile frame" description="Show the selected profile frame locally." value={settings.store.spoofProfileFrame} onChange={v => { settings.store.spoofProfileFrame = v; }} />
+        <FormSwitch
+            title="Spoof profile frame"
+            description="Show the selected profile frame locally."
+            value={settings.store.spoofProfileFrame}
+            onChange={v => { settings.store.spoofProfileFrame = v; }}
+            hideBorder
+        />
     </>;
 }

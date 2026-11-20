@@ -842,7 +842,9 @@ test("Badge controls allow full date typing, display saved years and reset both 
     const h = createHarness();
     const Button = Object.assign(() => null, { Sizes: { SMALL: "small" }, Colors: { PRIMARY: "primary" } });
     const fields = evaluate<typeof import("../src/testcordplugins/FakeUserSwitcher/ProfileExtras")>("../src/testcordplugins/FakeUserSwitcher/ProfileExtras.tsx", {
+        "@components/ErrorBoundary": { __esModule: true, default: "ErrorBoundary" },
         "@components/FormSwitch": { FormSwitch: "FormSwitch" },
+        "@webpack": { findComponentByCodeLazy: () => Object.assign(() => null, { $$vencordGetWrappedComponent: () => "NativeFrame" }) },
         "@webpack/common": { Button, Select: "Select", Text: "Text", TextInput: "TextInput", React: {
             Fragment: "Fragment", createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({ type, props: props ?? {}, children }),
         } },
@@ -872,6 +874,63 @@ test("Badge controls allow full date typing, display saved years and reset both 
     assert.equal(h.data.settings.store.manualAccountAgeYear, "");
     assert.equal(h.data.settings.store.manualAccountAgeDate, "");
     assert.ok(!nodes.some(node => node.props.title === "Spoof profile frame" || node.props.title === "Spoof custom status"));
+});
+
+test("Profile frame picker renders visual previews with fallback and toggles selection", () => {
+    const h = createHarness();
+    const NativeFrame = () => null;
+    let wrappedComponent: unknown = NativeFrame;
+    const findCodes: unknown[] = [];
+    const fields = evaluate<typeof import("../src/testcordplugins/FakeUserSwitcher/ProfileExtras")>("../src/testcordplugins/FakeUserSwitcher/ProfileExtras.tsx", {
+        "@components/ErrorBoundary": { __esModule: true, default: "ErrorBoundary" },
+        "@components/FormSwitch": { FormSwitch: "FormSwitch" },
+        "@webpack": {
+            findComponentByCodeLazy: (...codes: unknown[]) => {
+                findCodes.push(...codes);
+                return Object.assign(() => null, { $$vencordGetWrappedComponent: () => wrappedComponent });
+            },
+        },
+        "@webpack/common": { Button: "Button", Select: "Select", Text: "Text", TextInput: "TextInput", React: {
+            Fragment: "Fragment", createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({ type, props: props ?? {}, children }),
+        } },
+        "./badges": h.badges, "./data": h.data,
+    });
+    assert.deepEqual(findCodes, ["DT/PwH"]);
+
+    const frames = [
+        { skuId: "frame-1", name: "Always Watching", config: { skuId: "frame-1", layers: [{ id: "l1" }], innerWidth: 300 } },
+        { skuId: "frame-2", name: "Starlight", config: { skuId: "frame-2", layers: [{ id: "l2" }], innerWidth: 300 } },
+    ];
+
+    function expand(value: unknown): UiNode[] {
+        return uiNodes(value).flatMap(node => typeof node.type === "function"
+            ? [node, ...expand((node.type as (props: Record<string, unknown>) => unknown)(node.props))]
+            : [node]);
+    }
+
+    let nodes = expand(fields.ProfileFrameFields({ frames }));
+    assert.ok(nodes.some(node => node.props.className === "fus-mf-effect-grid fus-mf-grid-scroll"));
+    assert.ok(nodes.some(node => node.type === NativeFrame && node.props.frame === frames[0].config));
+    assert.ok(nodes.some(node => node.type === NativeFrame && node.props.frame === frames[1].config));
+
+    const firstTile = nodes.find(node => node.props.title === "Always Watching");
+    assert.ok(firstTile);
+    (firstTile.props.onClick as () => void)();
+    assert.equal(JSON.parse(h.data.settings.store.manualProfileFrameConfig).skuId, "frame-1");
+
+    nodes = expand(fields.ProfileFrameFields({ frames }));
+    const selectedTile = nodes.find(node => node.props.title === "Always Watching");
+    assert.match(String(selectedTile?.props.className), /fus-mf-effect-item--selected/);
+
+    // Clicking the already selected frame clears it.
+    (selectedTile?.props.onClick as () => void)();
+    assert.equal(h.data.settings.store.manualProfileFrameConfig, "null");
+
+    // When Discord's native preview component is unavailable, fall back to the static collectible image.
+    wrappedComponent = undefined;
+    nodes = expand(fields.ProfileFrameFields({ frames }));
+    const fallbackImg = nodes.find(node => node.type === "img" && node.props.alt === "Always Watching");
+    assert.equal(fallbackImg?.props.src, "https://cdn.discordapp.com/media/v1/collectibles-shop/frame-1/static");
 });
 
 test("Cosmetic dropdowns mount on demand, retain closing content and disable hidden inputs", () => {
