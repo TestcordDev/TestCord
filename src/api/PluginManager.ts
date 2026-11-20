@@ -516,8 +516,6 @@ export const stopPlugin = traceFunction("stopPlugin", function stopPlugin(p: Plu
 
     removePatchesByPlugin(name);
 
-    if (managedStyle) removeStyle(managedStyle);
-
     if (commands?.length) {
         logger.debug("Unregistering commands of plugin", name);
         for (const cmd of commands) {
@@ -539,7 +537,10 @@ export const stopPlugin = traceFunction("stopPlugin", function stopPlugin(p: Plu
         }
     }
 
-    if (managedStyle) disableStyle(managedStyle);
+    if (managedStyle) {
+        disableStyle(managedStyle);
+        removeStyle(managedStyle);
+    }
 
     if (userProfileBadges) userProfileBadges.forEach(e => removeProfileBadge(e));
 
