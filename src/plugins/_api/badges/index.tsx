@@ -35,7 +35,7 @@ import {
     stopEncryptedBadges,
     warmUpEncryptedBadges
 } from "./encryptedBadges";
-import { applyBadgeOrder, badgeLayoutKey, baseLayoutKey, type HydratableDirectoryBadge, hydrateSharedNativeDirectoryBadge, parseCosmeticDirectoryId, safeCosmeticIcon } from "./layoutModel";
+import { applyBadgeOrder, badgeLayoutKey, baseLayoutKey, buildFallbackNativeDirectoryBadge, type HydratableDirectoryBadge, hydrateSharedNativeDirectoryBadge, parseCosmeticDirectoryId, safeCosmeticIcon } from "./layoutModel";
 import { TestCordDonorModal, TestcordTranslatorModal, VencordDonorModal } from "./modals";
 import { getLayoutOwnerId, getPersonalBadgeLayout, getSharedCosmeticBadges, loadLocalBadgeLayout, startPersonalBadgeLayouts, stopPersonalBadgeLayouts } from "./personalLayouts";
 
@@ -175,11 +175,16 @@ let EquicordDonorBadges = {} as Record<string, Array<Record<"tooltip" | "badge",
 const TestcordCustomBadges: Record<string, EncryptedBadgeRecord[]> = {};
 let DirectoryBadges = {} as Record<string, DirectoryBadge>;
 const HydratedNativeDirectoryBadges = new Map<string, LayoutDirectoryBadge>();
+const NativeCatalogTemplates = new Map<number, LayoutDirectoryBadge>();
 const directoryOwners = new WeakMap<object, string>();
 
 type LayoutDirectoryBadge = HydratableDirectoryBadge;
 
-let nativeDirectoryStore: { getBadges(userId?: string): LayoutDirectoryBadge[]; emitChange(): void } | undefined;
+let nativeDirectoryStore: {
+    getBadges(userId?: string): LayoutDirectoryBadge[];
+    getBadgeById?(id: number, userId?: string): LayoutDirectoryBadge | undefined;
+    emitChange(): void;
+} | undefined;
 let layoutGeneration = 0;
 
 function updateBadgeLayoutViews() {
@@ -519,6 +524,7 @@ export default definePlugin({
         stopPersonalBadgeLayouts();
         DirectoryBadges = {};
         HydratedNativeDirectoryBadges.clear();
+        NativeCatalogTemplates.clear();
     },
 
     getBadges(profile: { userId: string; guildId: string; }) {
@@ -617,6 +623,15 @@ export default definePlugin({
 
     getCombinedDirectoryBadges(nativeBadges: LayoutDirectoryBadge[], userId: string) {
         const hydratedNative = [...nativeBadges];
+        const templates = typeof NativeCatalogTemplates !== "undefined" ? NativeCatalogTemplates : undefined;
+        if (templates) {
+            for (const badge of nativeBadges) {
+                const badgeId = Number(badge.badge_id);
+                if (Number.isInteger(badgeId) && (badge.tiers?.length ?? 0) > 0 && (!badge.cosmetic || !templates.has(badgeId))) {
+                    templates.set(badgeId, badge);
+                }
+            }
+        }
         const fallbackSharedNative: DirectoryBadge[] = [];
         const cosmetics = getPersonalBadgeLayout(userId)?.cosmetics ?? [];
         const sharedProfileByKey = new Map(getSharedCosmeticBadges(userId).map(b => [badgeLayoutKey(b), b]));
@@ -625,14 +640,39 @@ export default definePlugin({
             const nativeId = parseCosmeticDirectoryId(shared.key);
             if (nativeId === undefined) continue;
             const idx = hydratedNative.findIndex(b => Number(b.badge_id) === nativeId);
-            if (idx !== -1) {
-                const existing = hydratedNative[idx];
-                if (existing.cosmetic === true && existing.owned === true) {
-                    HydratedNativeDirectoryBadges.delete(`${userId}:${nativeId}`);
-                    continue;
-                }
-                const hydrated = hydrateSharedNativeDirectoryBadge(existing, shared);
-                hydratedNative[idx] = hydrated;
+            const existing = idx !== -1 ? hydratedNative[idx] : undefined;
+            if (existing?.cosmetic === true && existing.owned === true) {
+                HydratedNativeDirectoryBadges.delete(`${userId}:${nativeId}`);
+                continue;
+            }
+
+            let catalogBase: LayoutDirectoryBadge | undefined =
+                existing && (existing.tiers?.length ?? 0) > 0 ? existing : undefined;
+            if (!catalogBase) {
+                const store = typeof nativeDirectoryStore !== "undefined" ? nativeDirectoryStore : undefined;
+                const selfId = typeof UserStore !== "undefined" ? UserStore.getCurrentUser()?.id : undefined;
+                const candidates: Array<LayoutDirectoryBadge | undefined> = [
+                    store?.getBadgeById?.(nativeId, userId),
+                    store?.getBadgeById?.(nativeId),
+                    selfId && selfId !== userId ? store?.getBadgeById?.(nativeId, selfId) : undefined,
+                    store?.getBadges?.()?.find(b => Number(b.badge_id) === nativeId),
+                    selfId && selfId !== userId ? store?.getBadges?.(selfId)?.find(b => Number(b.badge_id) === nativeId) : undefined,
+                    templates?.get(nativeId),
+                    existing,
+                    buildFallbackNativeDirectoryBadge(nativeId, shared),
+                ];
+                catalogBase = candidates.find(b => b && (b.tiers?.length ?? 0) > 0)
+                    ?? candidates.find((b): b is LayoutDirectoryBadge => !!b);
+            }
+
+            if (catalogBase) {
+                const hydrated = hydrateSharedNativeDirectoryBadge(
+                    catalogBase,
+                    shared,
+                    { clearForeignProgress: idx === -1 || catalogBase !== existing }
+                );
+                if (idx !== -1) hydratedNative[idx] = hydrated;
+                else hydratedNative.push(hydrated);
                 HydratedNativeDirectoryBadges.set(`${userId}:${nativeId}`, hydrated);
             } else {
                 const fallbackProfile = sharedProfileByKey.get(shared.key);

@@ -72,7 +72,10 @@ export function baseLayoutKey(key: string): string {
 
 export function parseCosmeticDirectoryId(key: string): number | undefined {
     const match = /^cosmetic:discord:(\d+)$/.exec(key);
-    return match ? Number(match[1]) : undefined;
+    if (match) return Number(match[1]);
+    const profile = /^cosmetic:profile:(.+)$/.exec(key);
+    if (profile) return getDirectoryId(profile[1]);
+    return undefined;
 }
 
 export function badgeLayoutKey(badge: LayoutBadge): string {
@@ -147,7 +150,43 @@ function inferInfoLabel(base: HydratableDirectoryBadge, shared: SharedCosmeticBa
     return base.info_label ?? shared.description ?? "";
 }
 
-export function hydrateSharedNativeDirectoryBadge<T extends HydratableDirectoryBadge>(base: T, shared: SharedCosmeticBadge): T {
+const ACCOUNT_AGE_CONTENT_CDN = "https://cdn.discordapp.com/assets/content";
+const ACCOUNT_AGE_FALLBACK_TIERS: HydratableDirectoryTier[] = ([
+    ["one_year", "Seed", 1, "dda73966211a0c16533f8fcd9f1f27c27a628ef562927270e79df9b9c5e6cb12"],
+    ["two_years", "Sprout", 1, "74e1884f930b0d69986f92aeea77d3ff3d3d00c540f386b63e6ebb382d5e927d"],
+    ["three_years", "Sapling", 2, "217dab12dcb72d4c95f2863e9dddd5c42003345a001684ea55a736172f32eea1"],
+    ["four_years", "Bud", 2, "26b89419a4f562ab31a1a72eac04833aa1026af937f1d53c088ec258df3db84b"],
+    ["five_years", "Blossom", 3, "1db184b6d10a61a37dc30efdc74d587560fac5291c8bb329977e93bb5a312602"],
+    ["six_years", "Redwood", 3, "6b0f2ed5be272942eeabea3a0289027d164c7b1ce6a76166d1c928a57db762c5"],
+    ["seven_years", "Sequoia", 4, "c095e3e73591843a22dc979d1fcfe3d6cf6841d1f51387d208d19f8bed01deb7"],
+    ["eight_years", "Bristlecone", 4, "867feeff5acd481c80bae557c586718fb5390bbaaa1cbde55fae296a7884e799"],
+    ["nine_years", "Stromatolite", 5, "a6f4c487be2aa012f41f1fba40e664f914ede9251f4b967d890ab5c065a29fb7"],
+    ["ten_years", "Primordial", 5, "1d8caace0299b12bcc469c35ce927e838abd9c645a22fe7c556f4394e57fa79b"],
+] as const).map(([key, name, rarity, hash]) => {
+    const icon = `${ACCOUNT_AGE_CONTENT_CDN}/${hash}.svg`;
+    return { key, name, rarity, owned: false, simple_icon_url: icon, simple_icon_raster_url: icon };
+});
+
+export function buildFallbackNativeDirectoryBadge(nativeId: number, shared: SharedCosmeticBadge): HydratableDirectoryBadge | undefined {
+    if (nativeId === 18) {
+        return {
+            badge_id: 18,
+            name: shared.name || "Account Age",
+            description: shared.detail ?? "Have an active Discord account for 1 year to unlock this badge.",
+            is_earnable: true,
+            owned: false,
+            hidden: false,
+            tiers: ACCOUNT_AGE_FALLBACK_TIERS.map(t => ({ ...t })),
+        };
+    }
+    return undefined;
+}
+
+export function hydrateSharedNativeDirectoryBadge<T extends HydratableDirectoryBadge>(
+    base: T,
+    shared: SharedCosmeticBadge,
+    options?: { clearForeignProgress?: boolean }
+): T {
     const tiers = Array.isArray(base.tiers) ? base.tiers : [];
     let matchedIndex = -1;
     if (tiers.length > 0) {
@@ -199,13 +238,15 @@ export function hydrateSharedNativeDirectoryBadge<T extends HydratableDirectoryB
         }
     } else if (matchedIndex >= 0 && !tiers[matchedIndex + 1]) {
         progress = [];
+    } else if (options?.clearForeignProgress) {
+        progress = [];
     }
 
     return {
         ...base,
         cosmetic: true,
         layoutKey: shared.key,
-        ...(isAgeBadge && ageDate && Number.isFinite(ageDate.getTime()) ? { tier_obtained_at: {} } : {}),
+        tier_obtained_at: {},
         ...(progress !== undefined ? { progress } : {}),
         name: base.name ?? shared.name,
         description: base.description ?? shared.detail ?? shared.description ?? shared.name,
@@ -220,7 +261,13 @@ export function hydrateSharedNativeDirectoryBadge<T extends HydratableDirectoryB
         hidden: false,
         current_tier: tier?.key ?? shared.currentTier ?? base.current_tier,
         next_tier: nextTier,
-        tiers: matchedIndex >= 0 ? tiers.map((t, i) => ({ ...t, owned: i <= matchedIndex })) : tiers,
+        tiers: matchedIndex >= 0
+            ? tiers.map((t, i) => ({
+                ...t,
+                owned: i <= matchedIndex,
+                ...(i === matchedIndex && !t.complex_icon_static_url && shared.largeIconSrc ? { complex_icon_static_url: shared.largeIconSrc } : {}),
+            }))
+            : tiers,
     };
 }
 

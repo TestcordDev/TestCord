@@ -407,3 +407,94 @@ test("getDirectoryBadge and getDirectoryBadgeId never re-enter nativeDirectorySt
     getCombinedDirectoryBadges.call(plugin, [{ badge_id: 18, name: "Account Age", cosmetic: true, owned: true, current_tier: "account_age_10" }], "user-1");
     assert.equal(getDirectoryBadge(18, "user-1"), undefined);
 });
+
+test("shared Account Age hydrates full tiers for other viewers even when target nativeBadges omits or lacks tiers", () => {
+    const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
+    const extractMethod = (name: string, nextName: string) => {
+        const start = source.indexOf(`    ${name}(`);
+        const end = source.indexOf(`    ${nextName}`, start);
+        return "function " + source.slice(start, end).trimStart().replace(/,\s*$/, "");
+    };
+    const primordialIcon = "https://cdn.discordapp.com/assets/content/1d8caace0299b12bcc469c35ce927e838abd9c645a22fe7c556f4394e57fa79b.svg";
+    const primordialArt = "https://cdn.discordapp.com/assets/content/primordial-tree.png";
+    const sharedLayout = {
+        version: 1 as const,
+        order: ["cosmetic:discord:18"],
+        cosmetics: [{
+            key: "cosmetic:discord:18",
+            name: "Account Age",
+            iconSrc: primordialIcon,
+            largeIconSrc: primordialArt,
+            detail: "Have an active Discord account for 1 year to unlock this badge.",
+            description: "Account Age Primordial",
+            infoLabel: "10 years old",
+            rarity: 5,
+            obtainedAt: "2016-04-08T12:00:00.000Z",
+        }],
+    };
+    const sharedProfiles = [{ id: "tc-shared-cosmetic:discord:18", layoutKey: "cosmetic:discord:18", cosmetic: true, name: "Account Age", iconSrc: primordialIcon, largeIconSrc: primordialArt, detail: sharedLayout.cosmetics[0].detail, infoLabel: "10 years old", rarity: 5, obtainedAt: "2016-04-08T12:00:00.000Z" }];
+
+    // Case 1: target user's nativeBadges does NOT include badge 18, viewer's catalog has it
+    const Hydrated1 = new Map<string, unknown>();
+    const ctx1 = {
+        ...layoutModule,
+        HydratedNativeDirectoryBadges: Hydrated1,
+        NativeCatalogTemplates: new Map<number, unknown>(),
+        directoryOwners: new WeakMap<object, string>(),
+        UserStore: { getCurrentUser: () => ({ id: "viewer-1" }) },
+        nativeDirectoryStore: {
+            getBadgeById(id: number, uid?: string) {
+                if (id !== 18 || uid === "target-1") return undefined;
+                return {
+                    badge_id: 18,
+                    name: "Account Age",
+                    description: "Have an active Discord account for 1 year to unlock this badge.",
+                    tier_obtained_at: { one_year: "2025-01-01T00:00:00.000Z" },
+                    progress: [{ progress_type: 1, current: 10, floor: 0, threshold: 365, unit: "days", window: null, progress_helper_text: "355 days" }],
+                    tiers: [
+                        { key: "one_year", name: "Seed", rarity: 1, owned: true, simple_icon_url: "https://cdn.discordapp.com/assets/content/seed.svg" },
+                        { key: "ten_years", name: "Primordial", rarity: 5, owned: false, simple_icon_url: primordialIcon, complex_icon_static_url: primordialArt },
+                    ],
+                };
+            },
+            getBadges: () => [],
+        },
+        getPersonalBadgeLayout: () => sharedLayout,
+        getSharedCosmeticBadges: () => sharedProfiles,
+        toDirectoryBadge: (b: { id: string; name?: string; iconSrc?: string; layoutKey?: string; cosmetic?: boolean }, uid: string) => ({
+            badge_id: `vc-${uid}-${b.id}`, layoutKey: b.layoutKey ?? layoutModule.badgeLayoutKey(b), cosmetic: b.cosmetic, name: b.name, owned: true, simple_icon_url: b.iconSrc, tiers: [],
+        }),
+    };
+    const getDirectoryBadges1 = runInNewContext(ts.transpileModule(extractMethod("getDirectoryBadges", "openBadgeLayoutEditor"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetDirectoryBadges;", ctx1);
+    const getCombined1 = runInNewContext(ts.transpileModule(extractMethod("getCombinedDirectoryBadges", "applyDirectoryGroups"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetCombinedDirectoryBadges;", ctx1);
+    const result1 = getCombined1.call({ getBadges: () => [], getDirectoryBadges: getDirectoryBadges1 }, [], "target-1");
+    assert.equal(result1.length, 1);
+    assert.equal(result1[0].badge_id, 18);
+    assert.equal(result1[0].current_tier, "ten_years");
+    assert.equal(result1[0].tiers.length, 2);
+    assert.deepEqual(result1[0].tiers.map((t: { owned?: boolean }) => t.owned), [true, true]);
+    assert.deepEqual(result1[0].tier_obtained_at, {});
+    assert.deepEqual(result1[0].progress, []);
+    assert.equal(Hydrated1.get("target-1:18"), result1[0]);
+
+    // Case 2: neither target nativeBadges nor viewer nativeDirectoryStore has badge 18 yet -> built-in 10-tier fallback
+    const Hydrated2 = new Map<string, unknown>();
+    const ctx2 = {
+        ...ctx1,
+        HydratedNativeDirectoryBadges: Hydrated2,
+        NativeCatalogTemplates: new Map<number, unknown>(),
+        directoryOwners: new WeakMap<object, string>(),
+        nativeDirectoryStore: { getBadgeById: () => undefined, getBadges: () => [] },
+    };
+    const getDirectoryBadges2 = runInNewContext(ts.transpileModule(extractMethod("getDirectoryBadges", "openBadgeLayoutEditor"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetDirectoryBadges;", ctx2);
+    const getCombined2 = runInNewContext(ts.transpileModule(extractMethod("getCombinedDirectoryBadges", "applyDirectoryGroups"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetCombinedDirectoryBadges;", ctx2);
+    const result2 = getCombined2.call({ getBadges: () => [], getDirectoryBadges: getDirectoryBadges2 }, [{ badge_id: 18, name: "Account Age", owned: false, tiers: [] }], "target-1");
+    assert.equal(result2.length, 1);
+    assert.equal(result2[0].badge_id, 18);
+    assert.equal(result2[0].current_tier, "ten_years");
+    assert.equal(result2[0].tiers.length, 10);
+    assert.equal(result2[0].tiers[9].name, "Primordial");
+    assert.equal(result2[0].tiers[9].complex_icon_static_url, primordialArt);
+    assert.equal(result2[0].tiers.every((t: { owned?: boolean }) => t.owned === true), true);
+    assert.deepEqual(result2[0].progress, []);
+});

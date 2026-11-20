@@ -16,5 +16,10 @@ export const DIRECTORY_IDS: Record<string, number> = {
 export function getDirectoryId(id: string): number | undefined {
     if (id.startsWith("guild_booster_lvl")) return 12;
     if (id.startsWith("premium_tenure")) return 1;
+    if (id === "account_age" || id.startsWith("account_age_")) return 18;
+    if (id === "streaming" || id.startsWith("streaming_")) return 19;
+    if (id === "game_time" || id.startsWith("game_time_")) return 20;
+    if (id === "game_variety" || id.startsWith("game_variety_")) return 21;
+    if (id === "gifting" || id.startsWith("gifting_") || id.startsWith("gifting-")) return 17;
     return DIRECTORY_IDS[id];
 }
