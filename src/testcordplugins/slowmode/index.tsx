@@ -87,6 +87,7 @@ const queues = new Map<string, QueuedMessage[]>();
 const timers = new Map<string, number>();
 const lastOwnSend = new Map<string, number>();
 const blockedUntil = new Map<string, number>();
+const localReady = new Map<string, number>();
 const uiListeners = new Set<() => void>();
 const inFlight = new Map<string, QueuedMessage>();
 const logger = new Logger("SlowmodeQueue");
@@ -157,9 +158,17 @@ function storeGuessMs(channelId: string): number {
     }
 }
 
+function locallyReady(channelId: string): boolean {
+    const at = localReady.get(channelId);
+    return at !== undefined
+        && at >= (lastOwnSend.get(channelId) ?? 0)
+        && at >= (blockedUntil.get(channelId) ?? 0);
+}
+
 function cooldownRemaining(channel: Channel): number {
     const limit = (channel.rateLimitPerUser ?? 0) * 1000;
     if (limit <= 0) return 0;
+    if (locallyReady(channel.id)) return 0;
 
     const now = Date.now();
     let lastOwn = lastOwnSend.get(channel.id) ?? 0;
@@ -258,7 +267,7 @@ function schedule(channelId: string) {
     timers.set(channelId, window.setTimeout(() => void flush(channelId), wait));
 }
 
-async function flush(channelId: string) {
+async function flush(channelId: string, ignoreCooldown = false) {
     timers.delete(channelId);
     if (!running || inFlight.has(channelId)) return;
     const queue = queues.get(channelId);
@@ -275,7 +284,7 @@ async function flush(channelId: string) {
     }
 
     // Cooldown may have shifted (e.g. another message was sent or slowmode changed), so reschedule
-    if (cooldownRemaining(channel) > 0) {
+    if (!ignoreCooldown && cooldownRemaining(channel) > 0) {
         schedule(channelId);
         return;
     }
@@ -292,13 +301,14 @@ async function flush(channelId: string) {
         if (owner !== generation || !running) return;
         removeItem();
         lastOwnSend.set(channelId, Date.now());
-        if (settings.store.toastOnSent) toast("Queued slowmode message sent.", Toasts.Type.SUCCESS);
+        if (ignoreCooldown || settings.store.toastOnSent) toast("Queued slowmode message sent.", Toasts.Type.SUCCESS);
     } catch (e) {
         if (owner !== generation || !running) return;
         const err = parseRestError(e);
         if (err.status === 429 || err.code === 20016) {
             const retryMs = (err.retryAfter ?? channel.rateLimitPerUser ?? 1) * 1000;
             blockedUntil.set(channelId, Date.now() + retryMs);
+            if (ignoreCooldown) toast(`Still in slowmode. Retry in ${Math.ceil(retryMs / 1000)}s.`, Toasts.Type.FAILURE);
         } else if (err.status && err.status >= 400 && err.status < 500) {
             removeItem();
             toast(`Failed to send queued message: ${err.message}`, Toasts.Type.FAILURE);
@@ -329,6 +339,14 @@ function clearQueue(channelId: string) {
     schedule(channelId);
 }
 
+function resetCooldown(channelId: string) {
+    localReady.set(channelId, Date.now());
+    blockedUntil.delete(channelId);
+    notifyUi();
+    schedule(channelId);
+    toast("Cooldown cleared locally. You can send now.", Toasts.Type.SUCCESS);
+}
+
 // ───────────────────────── send interception ─────────────────────────
 
 function clearComposer(channelId: string) {
@@ -345,8 +363,9 @@ const preSend: MessageSendListener = (channelId, msg, extra) => {
     const queue = queues.get(channelId);
     const remaining = cooldownRemaining(channel);
 
-    if (remaining <= 0 && !queue?.length) {
+    if (remaining <= 0 && (!queue?.length || locallyReady(channelId))) {
         // No active cooldown, let the message send normally and start tracking slowmode immediately
+        localReady.delete(channelId);
         lastOwnSend.set(channelId, Date.now());
         return;
     }
@@ -506,13 +525,28 @@ function QueueModal({ modalProps, channelId }: { modalProps: RenderModalProps; c
                             </Button>
                         </div>
                     ))}
-                    {queue.length > 0 && (
-                        <div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                        {queue.length > 0 && (
+                            <Button
+                                size={Button.Sizes.SMALL}
+                                disabled={inFlight.has(channelId)}
+                                onClick={() => void flush(channelId, true)}
+                            >
+                                Try sending now
+                            </Button>
+                        )}
+                        <Button
+                            size={Button.Sizes.SMALL}
+                            onClick={() => resetCooldown(channelId)}
+                        >
+                            Reset cooldown
+                        </Button>
+                        {queue.length > 0 && (
                             <Button size={Button.Sizes.SMALL} color={Button.Colors.PRIMARY} onClick={() => clearQueue(channelId)}>
                                 Clear Queue
                             </Button>
-                        </div>
-                    )}
+                        )}
+                    </div>
                 </div>
             </ModalContent>
         </ModalRoot>
@@ -673,6 +707,7 @@ export default definePlugin({
         queues.clear();
         lastOwnSend.clear();
         blockedUntil.clear();
+        localReady.clear();
         notifyUi();
     }
 });
