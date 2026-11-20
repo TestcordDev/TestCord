@@ -81,6 +81,7 @@ export function AudioInBackgroundPlayer() {
         if (!source) return;
         let lastPosition = source.read().position;
         const id = setInterval(() => {
+            if (document.visibilityState === "hidden") return;
             const { paused, position } = source.read();
             if (!paused || position !== lastPosition) setTick(t => (t + 1) % 1_000_000);
             lastPosition = position;
