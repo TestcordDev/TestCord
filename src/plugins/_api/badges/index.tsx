@@ -26,7 +26,7 @@ import testcordArtistIconBase64 from "file://../../../../browser/TestcordArtist.
 import Plugins, { PluginMeta } from "~plugins";
 
 import type { EncryptedBadgeRecord } from "./badgeCrypto";
-import { type BadgeLayoutCandidate,openPersonalBadgeEditor } from "./BadgeLayoutEditor";
+import { type BadgeLayoutCandidate,openBadgeEditorChoice, openPersonalBadgeEditor } from "./BadgeLayoutEditor";
 import {
     bindEncryptedBadgesState,
     enqueueEncryptedBadgeLookup,
@@ -403,10 +403,24 @@ export default definePlugin({
                     replace: "$self.applyDirectoryGroups($1,$2)"
                 },
                 {
-                    match: /(\i)\(\),\i\.\i\.setState\(\{isOpen:!0\}\),\(0,\i\.\i\)\(\{userId:\i\}\)/,
-                    replace: "$1(),$self.openBadgeLayoutEditor()"
+                    match: /(\i)\(\),(\i\.\i)\.setState\(\{isOpen:!0\}\),((?:\(0,\i\.\i\)\(\i\)\|\|)?\(0,\i\.\i\)\(\{userId:\i\}\))/,
+                    replace: "$1(),$self.openBadgeEditorChooser(()=>{$2.setState({isOpen:!0});$3})"
                 }
             ]
+        },
+        {
+            find: "BadgeCustomizationPopout",
+            replacement: {
+                match: /(\i\.\i)\.setState\(\{isOpen:(\i)\}\)/,
+                replace: "$self.chooseBadgeEditorWhenOpening($1,$2)"
+            }
+        },
+        {
+            find: "BadgeCustomizationProfileCoachmark",
+            replacement: {
+                match: /(\i\.\i)\.setState\(\{isOpen:!0\}\)/,
+                replace: "$self.chooseBadgeEditorWhenOpening($1,!0)"
+            }
         }
     ],
 
@@ -522,6 +536,18 @@ export default definePlugin({
 
     openBadgeLayoutEditor() {
         openPersonalBadgeEditor(() => getCurrentBadgeCandidates());
+    },
+
+    openBadgeEditorChooser(openDiscord: () => void) {
+        openBadgeEditorChoice(openDiscord, () => this.openBadgeLayoutEditor());
+    },
+
+    chooseBadgeEditorWhenOpening(store: { setState(partial: { isOpen: boolean }): void }, isOpen: boolean) {
+        if (!isOpen) {
+            store.setState({ isOpen });
+            return;
+        }
+        this.openBadgeEditorChooser(() => store.setState({ isOpen }));
     },
 
     applyProfileLayout(badges: ProfileBadge[], userId: string) {

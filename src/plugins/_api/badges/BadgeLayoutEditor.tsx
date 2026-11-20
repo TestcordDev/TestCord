@@ -138,6 +138,32 @@ function BadgeLayoutEditor({ modalProps, userId, getCandidates }: { modalProps: 
 
 const SafeBadgeLayoutEditor = ErrorBoundary.wrap(BadgeLayoutEditor, { noop: true });
 
+function BadgeEditorChoice({ modalProps, openDiscord, openTestcord }: { modalProps: RenderModalProps; openDiscord: () => void; openTestcord: () => void }) {
+    function choose(openEditor: () => void) {
+        modalProps.onClose();
+        openEditor();
+    }
+
+    return <ModalRoot {...modalProps} aria-label="Choose Badge Editor">
+        <ModalHeader><Heading tag="h2">Choose Badge Editor</Heading><ModalCloseButton onClick={modalProps.onClose} /></ModalHeader>
+        <ModalContent>
+            <Paragraph>Which badge editor would you like to open?</Paragraph>
+            <Paragraph>Discord uses its native editor and normal Nitro requirements. Testcord lets you arrange your current badges locally or share their order.</Paragraph>
+        </ModalContent>
+        <ModalFooter className="vc-badge-layout-actions">
+            <Button onClick={() => choose(openTestcord)}>Testcord Editor</Button>
+            <Button variant="secondary" onClick={() => choose(openDiscord)}>Discord Editor</Button>
+            <Button variant="secondary" onClick={modalProps.onClose}>Cancel</Button>
+        </ModalFooter>
+    </ModalRoot>;
+}
+
+const SafeBadgeEditorChoice = ErrorBoundary.wrap(BadgeEditorChoice, { noop: true });
+
+export function openBadgeEditorChoice(openDiscord: () => void, openTestcord: () => void) {
+    openModal(modalProps => <SafeBadgeEditorChoice modalProps={modalProps} openDiscord={openDiscord} openTestcord={openTestcord} />);
+}
+
 export async function openPersonalBadgeEditor(getCandidates: () => BadgeLayoutCandidate[]) {
     const userId = getLayoutOwnerId();
     if (!userId) return;

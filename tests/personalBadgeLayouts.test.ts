@@ -15,6 +15,19 @@ import { decryptBadgeLayoutBlob, encryptBadgeLayoutBlob, randomBytes } from "../
 import * as layoutModule from "../src/plugins/_api/badges/layoutModel";
 import { applyBadgeOrder, badgeLayoutKey, moveLayoutBadge, parsePersonalBadgeLayout, safeCosmeticIcon } from "../src/plugins/_api/badges/layoutModel";
 
+function badgePatches(find: string) {
+    const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
+    const start = source.indexOf(`find: "${find}"`);
+    assert.notEqual(start, -1);
+    const next = source.indexOf("\n        {\n            find:", start + 1);
+    const section = source.slice(start, next < 0 ? source.indexOf("\n    ],", start) : next);
+    return [...section.matchAll(/match: (\/[^\n]+\/g?),\s*\n\s*replace: ("[^\n]+")/g)].map(match => {
+        const literal = match[1];
+        const end = literal.lastIndexOf("/");
+        return { pattern: new RegExp(literal.slice(1, end).replaceAll("\\i", "[$A-Za-z_][$\\w]*"), literal.slice(end + 1)), replacement: JSON.parse(match[2]) as string };
+    });
+}
+
 test("profile and directory identities match, stay stable across tiers, and separate cosmetics from verified badges", () => {
     for (const [profile, directory] of [["premium", 1], ["premium_tenure_6_month", 1], ["guild_booster_lvl8", 12], ["account_age", 18]] as const) {
         assert.equal(badgeLayoutKey({ id: profile }), badgeLayoutKey({ badge_id: directory }));
@@ -127,30 +140,95 @@ test("OAuth and publication use identify authorization codes and an owner capabi
 });
 
 test("the live profile and directory patches wrap full badge arrays and intercept native customization", () => {
-    const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
-    function patches(find: string) {
-        const start = source.indexOf(`find: "${find}"`);
-        assert.notEqual(start, -1);
-        const next = source.indexOf("\n        {\n            find:", start + 1);
-        const section = source.slice(start, next < 0 ? source.indexOf("\n    ],", start) : next);
-        return [...section.matchAll(/match: (\/[^\n]+\/g?),\s*\n\s*replace: ("[^\n]+")/g)].map(match => {
-            const literal = match[1];
-            const end = literal.lastIndexOf("/");
-            return { pattern: new RegExp(literal.slice(1, end).replaceAll("\\i", "[$A-Za-z_][$\\w]*"), literal.slice(end + 1)), replacement: JSON.parse(match[2]) as string };
-        });
-    }
     const profile = "class Profile{constructor(){this.userId='self';this._userProfile={badges:[{id:'premium'}]}}getBadges(){return[...this._userProfile.badges??[],...this._guildMemberProfile?.badges??[]]}getLegacyUsername(){return ''}};new Profile().getBadges()";
-    const profilePatch = patches("getLegacyUsername(){")[0];
+    const profilePatch = badgePatches("getLegacyUsername(){")[0];
     assert.match(profile, profilePatch.pattern);
     const result = runInNewContext(profile.replace(profilePatch.pattern, profilePatch.replacement), { $self: { getBadges: () => [{ id: "custom" }], applyProfileLayout: (badges: Array<{ id: string }>) => badges.toReversed() } });
     assert.equal(JSON.stringify(result), JSON.stringify([{ id: "premium" }, { id: "custom" }]));
     const directory = "function ej(e){let{displayedUserId:r}=e,h=i.useMemo(()=>null!=r?j.Ay.getBadges(r):[],[r]),{earnable:v,owned:y}=i.useMemo(()=>(0,p.in)(h),[h]);return y}let M=i.useMemo(()=>null!=R?j.Ay.getBadges(R):[],[R]),el=i.useCallback(()=>{null!=B&&(E({actionName:\"customize_your_badges_pressed\"}),et(),I.A.setState({isOpen:!0}),(0,b.openUserProfileModal)({userId:B}))},[B])";
-    const replacements = patches("badge_directory_closed");
+    const replacements = badgePatches("badge_directory_closed");
     assert.equal([...directory.matchAll(replacements[0].pattern)].length, 2);
     assert.match(directory, replacements[1].pattern);
     assert.match(directory, replacements[2].pattern);
     const changed = replacements.reduce((text, patch) => text.replace(patch.pattern, patch.replacement), directory);
     assert.match(changed, /applyDirectoryGroups/);
-    assert.match(changed, /openBadgeLayoutEditor\(\)/);
-    assert.doesNotMatch(changed, /setState\(\{isOpen:!0\}\)/);
+    assert.match(changed, /openBadgeEditorChooser\(\(\)=>\{/);
+    assert.match(changed, /setState\(\{isOpen:!0\}\)/);
+});
+
+test("customization prompts defer Discord's native editor and preserve its already-open profile check", () => {
+    const patch = badgePatches("badge_directory_closed")[2];
+    for (const alreadyOpen of [false, true]) {
+        const calls: string[] = [];
+        let nativeChoice: (() => void) | undefined;
+        const original = '(()=>{E({actionName:"customize_your_badges_pressed"}),et(),I.A.setState({isOpen:!0}),(0,h.kN)(B)||(0,b.openUserProfileModal)({userId:B})})()';
+        assert.match(original, patch.pattern);
+        runInNewContext(original.replace(patch.pattern, patch.replacement), {
+            E: () => calls.push("analytics"), et: () => calls.push("close-directory"), B: "self",
+            I: { A: { setState: () => calls.push("native-editor") } }, h: { kN: () => alreadyOpen }, b: { openUserProfileModal: () => calls.push("open-profile") },
+            $self: { openBadgeEditorChooser: (callback: () => void) => { calls.push("chooser"); nativeChoice = callback; } },
+        });
+        assert.deepEqual(calls, ["analytics", "close-directory", "chooser"]);
+        assert.ok(nativeChoice);
+        nativeChoice();
+        assert.deepEqual(calls, ["analytics", "close-directory", "chooser", "native-editor", ...alreadyOpen ? [] : ["open-profile"]]);
+    }
+});
+
+test("the profile customization button and coachmark prompt on opening but still close normally", () => {
+    const profile = 'function eE(e){if(B.A.setState({isOpen:e}),!e){closeFocus()}}';
+    const profilePatch = badgePatches("BadgeCustomizationPopout")[0];
+    assert.match(profile, profilePatch.pattern);
+    assert.match(profile.replace(profilePatch.pattern, profilePatch.replacement), /chooseBadgeEditorWhenOpening\(B\.A,e\)/);
+    const coachmark = 'y.A.setState({isOpen:!0});y.A.setState({isOpen:!1})';
+    const coachmarkPatch = badgePatches("BadgeCustomizationProfileCoachmark")[0];
+    const changed = coachmark.replace(coachmarkPatch.pattern, coachmarkPatch.replacement);
+    assert.match(changed, /chooseBadgeEditorWhenOpening\(y\.A,!0\)/);
+    assert.match(changed, /y\.A\.setState\(\{isOpen:!1\}\)/);
+
+    const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
+    const start = source.indexOf("    chooseBadgeEditorWhenOpening(");
+    const end = source.indexOf("\n    },", start);
+    const method = "function " + source.slice(start, end).trimStart() + "\n}";
+    const request = runInNewContext(ts.transpileModule(method, { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\nchooseBadgeEditorWhenOpening;");
+    const updates: boolean[] = [];
+    const choices: Array<() => void> = [];
+    const store = { setState: ({ isOpen }: { isOpen: boolean }) => updates.push(isOpen) };
+    const plugin = { openBadgeEditorChooser: (choice: () => void) => choices.push(choice) };
+    request.call(plugin, store, false);
+    assert.deepEqual(updates, [false]);
+    assert.equal(choices.length, 0);
+    request.call(plugin, store, true);
+    assert.deepEqual(updates, [false]);
+    assert.equal(choices.length, 1);
+    choices[0]();
+    assert.deepEqual(updates, [false, true]);
+});
+
+test("the chooser opens only the selected editor and cancel changes nothing", () => {
+    interface Element { type: string; props: { children: Array<Element | string>; onClick?: () => void } }
+    const source = readFileSync(new URL("../src/plugins/_api/badges/BadgeLayoutEditor.tsx", import.meta.url), "utf8");
+    const component = source.slice(source.indexOf("function BadgeEditorChoice("), source.indexOf("\nconst SafeBadgeEditorChoice"));
+    const render = runInNewContext(ts.transpileModule(component, { compilerOptions: { target: ts.ScriptTarget.ES2023, jsx: ts.JsxEmit.React } }).outputText + "\nBadgeEditorChoice;", {
+        React: { createElement: (type: string, props: object, ...children: unknown[]) => ({ type, props: { ...props, children } }) },
+        ...Object.fromEntries(["ModalRoot", "ModalHeader", "ModalContent", "ModalFooter", "ModalCloseButton", "Heading", "Paragraph", "Button"].map(name => [name, name])),
+    });
+    function findButton(node: Element, label: string): Element | undefined {
+        if (node.type === "Button" && node.props.children.includes(label)) return node;
+        for (const child of node.props.children) {
+            if (typeof child !== "object") continue;
+            const match = findButton(child, label);
+            if (match) return match;
+        }
+        return undefined;
+    }
+    for (const [label, expected] of [["Discord Editor", "discord"], ["Testcord Editor", "testcord"], ["Cancel", undefined]]) {
+        const calls: string[] = [];
+        const tree = render({ modalProps: { onClose: () => calls.push("close-chooser") }, openDiscord: () => calls.push("discord"), openTestcord: () => calls.push("testcord") });
+        assert.deepEqual(calls, []);
+        const button = findButton(tree, label ?? "");
+        assert.ok(button?.props.onClick);
+        button.props.onClick();
+        assert.deepEqual(calls, ["close-chooser", ...expected ? [expected] : []]);
+    }
 });
