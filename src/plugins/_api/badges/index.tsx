@@ -19,12 +19,14 @@ import { Logger } from "@utils/Logger";
 import { isTestcordOG, shouldShowContributorBadge, shouldShowEquicordContributorBadge } from "@utils/misc";
 import { ZWSP } from "@utils/text";
 import definePlugin from "@utils/types";
-import { Constants, ContextMenuApi, Menu, RestAPI, showToast, UserProfileStore, UserStore } from "@webpack/common";
+import { waitFor } from "@webpack";
+import { Constants, ContextMenuApi, DisplayProfileUtils, Menu, RestAPI, showToast, UserProfileStore, UserStore } from "@webpack/common";
 import testcordArtistIconBase64 from "file://../../../../browser/TestcordArtist.png?base64";
 
 import Plugins, { PluginMeta } from "~plugins";
 
 import type { EncryptedBadgeRecord } from "./badgeCrypto";
+import { type BadgeLayoutCandidate,openPersonalBadgeEditor } from "./BadgeLayoutEditor";
 import {
     bindEncryptedBadgesState,
     enqueueEncryptedBadgeLookup,
@@ -33,7 +35,9 @@ import {
     stopEncryptedBadges,
     warmUpEncryptedBadges
 } from "./encryptedBadges";
+import { applyBadgeOrder, badgeLayoutKey, type LayoutBadge, safeCosmeticIcon } from "./layoutModel";
 import { TestCordDonorModal, TestcordTranslatorModal, VencordDonorModal } from "./modals";
+import { getLayoutOwnerId, getPersonalBadgeLayout, getSharedCosmeticBadges, loadLocalBadgeLayout, startPersonalBadgeLayouts, stopPersonalBadgeLayouts } from "./personalLayouts";
 
 const CONTRIBUTOR_BADGE = "https://cdn.discordapp.com/emojis/1092089799109775453.png?size=64";
 const EQUICORD_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/favicon.png";
@@ -170,6 +174,59 @@ let DonorBadges = {} as Record<string, Array<DonorBadge>>;
 let EquicordDonorBadges = {} as Record<string, Array<Record<"tooltip" | "badge", string>>>;
 const TestcordCustomBadges: Record<string, EncryptedBadgeRecord[]> = {};
 let DirectoryBadges = {} as Record<string, DirectoryBadge>;
+const directoryOwners = new WeakMap<object, string>();
+
+interface LayoutDirectoryBadge extends LayoutBadge {
+    name?: string;
+    description?: string;
+    simple_icon_url?: string;
+    simple_icon_raster_url?: string;
+    complex_icon_static_url?: string;
+    obtained_at?: string | null;
+    owned?: boolean;
+}
+
+let nativeDirectoryStore: { getBadges(userId?: string): LayoutDirectoryBadge[]; emitChange(): void } | undefined;
+let layoutGeneration = 0;
+
+function updateBadgeLayoutViews() {
+    DirectoryBadges = {};
+    UserProfileStore.emitChange();
+    nativeDirectoryStore?.emitChange();
+}
+
+function getCurrentBadgeCandidates(): BadgeLayoutCandidate[] {
+    const userId = getLayoutOwnerId();
+    const native = (nativeDirectoryStore?.getBadges(userId) ?? []).filter(badge => badge.owned === true);
+    const directory = new Map(native.map(badge => [badgeLayoutKey(badge), badge]));
+    const profile: ProfileBadge[] = DisplayProfileUtils.getDisplayProfile(userId)?.getBadges() ?? [];
+    const candidates = new Map<string, BadgeLayoutCandidate>();
+    for (const badge of profile) {
+        const layoutKey = badgeLayoutKey(badge);
+        if (candidates.has(layoutKey)) continue;
+        const metadata = directory.get(layoutKey);
+        candidates.set(layoutKey, {
+            layoutKey, name: badge.name ?? metadata?.name ?? badge.description ?? badge.id,
+            iconSrc: badge.iconSrc ?? metadata?.simple_icon_raster_url ?? metadata?.simple_icon_url,
+            shareIconSrc: badge.shareIconSrc,
+            largeIconSrc: badge.largeIconSrc ?? metadata?.complex_icon_static_url,
+            detail: badge.detail ?? metadata?.description,
+            description: badge.description,
+            obtainedAt: badge.obtainedAt ?? metadata?.obtained_at ?? undefined,
+            cosmetic: badge.cosmetic,
+        });
+    }
+    for (const badge of native) {
+        const layoutKey = badgeLayoutKey(badge);
+        if (!candidates.has(layoutKey)) candidates.set(layoutKey, {
+            layoutKey, name: badge.name ?? badge.description ?? String(badge.badge_id),
+            iconSrc: badge.simple_icon_raster_url ?? badge.simple_icon_url,
+            largeIconSrc: badge.complex_icon_static_url, detail: badge.description,
+            obtainedAt: badge.obtained_at ?? undefined, cosmetic: badge.cosmetic,
+        });
+    }
+    return applyBadgeOrder([...candidates.values()], getPersonalBadgeLayout(userId)?.order ?? []);
+}
 
 async function loadBadges(url: string, noCache = false) {
     const init = {} as RequestInit;
@@ -241,6 +298,8 @@ function toDirectoryBadge(b: ProfileBadge, userId: string): DirectoryBadge {
 
     return DirectoryBadges[id] ??= {
         badge_id: id,
+        layoutKey: badgeLayoutKey(b),
+        cosmetic: b.cosmetic,
         name: b.name ?? b.description ?? "",
         description: b.detail ?? b.description ?? b.name ?? "",
         info_label: b.infoLabel ?? "Testcord",
@@ -278,6 +337,7 @@ export function BadgeContextMenu({ badge }: { badge: Omit<ProfileBadge, "id"> & 
                     leadingAccessory={{ type: "icon", icon: LinkIcon }}
                 />
             )}
+            {badge.userId === getLayoutOwnerId() && <Menu.MenuItem id="tc-arrange-my-badges" label="Arrange My Badges" action={() => openPersonalBadgeEditor(() => getCurrentBadgeCandidates())} />}
         </Menu.Menu>
     );
 }
@@ -320,8 +380,8 @@ export default definePlugin({
         {
             find: "getLegacyUsername(){",
             replacement: {
-                match: /getBadges\(\)\{.{0,100}?return\[/,
-                replace: "$&...$self.getBadges(this),"
+                match: /getBadges\(\)\{return(\[.{0,300}?\])\}/,
+                replace: "getBadges(){return $self.applyProfileLayout([...$self.getBadges(this),...$1],this.userId)}"
             }
         },
         {
@@ -333,10 +393,20 @@ export default definePlugin({
         },
         {
             find: "badge_directory_closed",
-            replacement: {
-                match: /(\i\.\i\.getBadges\((\i)\))(?=:\[\],\[\2\]\))/,
-                replace: "[...$1,...$self.getDirectoryBadges($2)]"
-            }
+            replacement: [
+                {
+                    match: /(\i\.\i\.getBadges\((\i)\))(?=:\[\],\[\2\]\))/g,
+                    replace: "$self.getCombinedDirectoryBadges($1,$2)"
+                },
+                {
+                    match: /(?<=\{earnable:\i,owned:\i\}=\i\.useMemo\(\(\)=>)(\(0,\i\.\i\)\((\i)\))(?=,\[\2\]\))/,
+                    replace: "$self.applyDirectoryGroups($1,$2)"
+                },
+                {
+                    match: /(\i)\(\),\i\.\i\.setState\(\{isOpen:!0\}\),\(0,\i\.\i\)\(\{userId:\i\}\)/,
+                    replace: "$1(),$self.openBadgeLayoutEditor()"
+                }
+            ]
         }
     ],
 
@@ -354,6 +424,9 @@ export default definePlugin({
     },
 
     toolboxActions: {
+        "Arrange My Badges"() {
+            openPersonalBadgeEditor(() => getCurrentBadgeCandidates());
+        },
         async "Refetch Badges"() {
             await loadAllBadges(true);
             showToast({ text: "Successfully refetched badges!", variant: "success" });
@@ -361,6 +434,14 @@ export default definePlugin({
     },
 
     flux: {
+        LOGOUT() {
+            stopPersonalBadgeLayouts();
+            startPersonalBadgeLayouts(updateBadgeLayoutViews);
+        },
+        CONNECTION_OPEN() {
+            const userId = getLayoutOwnerId();
+            if (userId) void loadLocalBadgeLayout(userId);
+        },
         USER_PROFILE_FETCH_START({ userId }: { userId?: string; }) {
             if (userId && (Settings as any).plugins?.TestcordHelper?.enableCustomBadges !== false) {
                 enqueueEncryptedBadgeLookup(userId);
@@ -376,10 +457,14 @@ export default definePlugin({
     userProfileBadges: [ContributorBadge, EquicordContributorBadge, TestcordUserBadge, TestcordOGBadge, UserPluginContributorBadge],
 
     async start() {
-        bindEncryptedBadgesState(TestcordCustomBadges, () => {
-            DirectoryBadges = {};
-            (UserProfileStore as any)?.emitChange?.();
+        const generation = ++layoutGeneration;
+        waitFor(["getBadgeById", "hasCatalogFor"], (store: NonNullable<typeof nativeDirectoryStore>) => {
+            if (generation === layoutGeneration) nativeDirectoryStore = store;
         });
+        startPersonalBadgeLayouts(updateBadgeLayoutViews);
+        bindEncryptedBadgesState(TestcordCustomBadges, updateBadgeLayoutViews);
+        const ownerId = getLayoutOwnerId();
+        if (ownerId) await loadLocalBadgeLayout(ownerId);
         setTimeout(() => ensurePronounsMarker(), 100);
         await loadAllBadges();
         clearInterval(intervalId);
@@ -387,8 +472,11 @@ export default definePlugin({
     },
 
     async stop() {
+        layoutGeneration++;
+        nativeDirectoryStore = undefined;
         clearInterval(intervalId);
         stopEncryptedBadges();
+        stopPersonalBadgeLayouts();
         DirectoryBadges = {};
     },
 
@@ -427,9 +515,32 @@ export default definePlugin({
     },
 
     getDirectoryBadges(userId: string) {
-        return this.getBadges({ userId, guildId: "" })
+        return [...this.getBadges({ userId, guildId: "" }), ...getSharedCosmeticBadges(userId)]
             .filter(b => b.iconSrc)
             .map(b => toDirectoryBadge(b, userId));
+    },
+
+    openBadgeLayoutEditor() {
+        openPersonalBadgeEditor(() => getCurrentBadgeCandidates());
+    },
+
+    applyProfileLayout(badges: ProfileBadge[], userId: string) {
+        const keys = new Set(badges.map(badgeLayoutKey));
+        const combined = [...badges, ...getSharedCosmeticBadges(userId).filter(badge => !keys.has(badgeLayoutKey(badge)))];
+        return applyBadgeOrder(combined, getPersonalBadgeLayout(userId)?.order ?? []);
+    },
+
+    getCombinedDirectoryBadges(nativeBadges: LayoutDirectoryBadge[], userId: string) {
+        const combined = [...nativeBadges, ...this.getDirectoryBadges(userId)];
+        directoryOwners.set(combined, userId);
+        return combined;
+    },
+
+    applyDirectoryGroups<T extends { owned: LayoutDirectoryBadge[] }>(groups: T, source: LayoutDirectoryBadge[]): T {
+        const userId = directoryOwners.get(source);
+        if (!userId) return groups;
+        const order = getPersonalBadgeLayout(userId)?.order ?? this.getDirectoryBadges(userId).map(badgeLayoutKey);
+        return { ...groups, owned: applyBadgeOrder(groups.owned, order) };
     },
 
     getDirectoryBadgeId(badgeId: string, userId?: string) {
@@ -555,6 +666,7 @@ export default definePlugin({
             return {
                 id: `external_badge_${encodeURIComponent(JSON.stringify([badge.tooltip, badge.badge]))}`,
                 iconSrc,
+                shareIconSrc: assetUrls.find(safeCosmeticIcon),
                 largeIconSrc: badge.largeIconSrc,
                 description: badge.tooltip,
                 name: badge.name ?? badge.tooltip,

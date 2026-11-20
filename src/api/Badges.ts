@@ -36,6 +36,9 @@ export enum BadgeRarity {
 }
 
 export interface ProfileBadge {
+    cosmetic?: boolean;
+    layoutKey?: string;
+    shareIconSrc?: string;
     /**
      * Badge id, unused by vencord, required by discord
      */
@@ -80,6 +83,8 @@ export interface ProfileBadge {
 }
 
 export interface DirectoryBadge {
+    cosmetic?: boolean;
+    layoutKey?: string;
     badge_id: string;
     name: string;
     description: string;

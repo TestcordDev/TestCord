@@ -39,6 +39,7 @@ export interface HandshakeSessionResponse {
 
 export interface BadgeQueryResponse {
     badges: Record<string, string[]>;
+    layouts?: Record<string, { payload: string; revision: number }>;
 }
 
 const textEncoder = new TextEncoder();
@@ -462,6 +463,25 @@ export async function decryptUserBadgeBlob(
     const padded = await aes256GcmDecrypt(recordKey, iv, ciphertext, aad);
     const jsonBytes = unpadFromBucket(padded, BADGE_BLOB_BUCKET_BYTES);
     return JSON.parse(bytesToUtf8(jsonBytes)) as EncryptedBadgeRecord;
+}
+
+export async function encryptBadgeLayoutBlob(discordId: string, layout: unknown, badgeClientKey: Uint8Array): Promise<Uint8Array> {
+    if (!isValidSnowflake(discordId)) throw new Error("Sign in to your real Discord account first.");
+    const cleanId = discordId.trim();
+    const padded = padToBucket(utf8ToBytes(JSON.stringify(layout)), ENVELOPE_BUCKET_BYTES);
+    if (padded.length > 16384) throw new Error("This badge layout is too large to share. Try sharing fewer cosmetic badges.");
+    const key = await hkdfSha256(utf8ToBytes(cleanId), badgeClientKey, "testcord:badge-layout:v1", 32);
+    const iv = randomBytes(12);
+    const ciphertext = await aes256GcmEncrypt(key, iv, padded, utf8ToBytes(`testcord:badge-layout-aad:v1:${cleanId}`));
+    return concatBytes(new Uint8Array([PROTOCOL_VERSION]), iv, ciphertext);
+}
+
+export async function decryptBadgeLayoutBlob(discordId: string, blob: Uint8Array, badgeClientKey: Uint8Array): Promise<unknown> {
+    if (!isValidSnowflake(discordId) || blob[0] !== PROTOCOL_VERSION || blob.length < 2077 || blob.length > 16413) throw new Error("Invalid shared badge layout.");
+    const cleanId = discordId.trim();
+    const key = await hkdfSha256(utf8ToBytes(cleanId), badgeClientKey, "testcord:badge-layout:v1", 32);
+    const padded = await aes256GcmDecrypt(key, blob.subarray(1, 13), blob.subarray(13), utf8ToBytes(`testcord:badge-layout-aad:v1:${cleanId}`));
+    return JSON.parse(bytesToUtf8(unpadFromBucket(padded, ENVELOPE_BUCKET_BYTES)));
 }
 
 function countLeadingZeroBits(bytes: Uint8Array): number {

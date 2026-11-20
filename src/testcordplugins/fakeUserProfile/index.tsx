@@ -769,6 +769,7 @@ function getNativeTierIndex(badge: ProfileBadge, base: any): number {
 }
 
 function enrichNativeBadge(badge: ProfileBadge, userId: string): ProfileBadge {
+    badge = { ...badge, cosmetic: true };
     const directoryId = NATIVE_DIRECTORY_IDS[badge.id];
     if (!directoryId || directoryId === 1) return { ...badge, infoLabel: badge.infoLabel ?? "" };
     const base = getNativeBase(directoryId, userId);
@@ -820,14 +821,14 @@ function getFakeDirectoryBadges(userId: string): any[] {
         if (!directoryId) return [];
         if (directoryId === 1) {
             const nitro = getFakeDirectoryNitro(userId);
-            return nitro ? [nitro] : [];
+            return nitro ? [{ ...nitro, cosmetic: true }] : [];
         }
         const base = nativeBaseOrFallback(badge, directoryId, getNativeBase(directoryId, userId));
         const native = buildNativeDirectoryBadge(base, directoryId, getNativeTierIndex(badge, base), {
             infoLabel: badge.infoLabel ?? badge.description,
             obtainedAt: badge.obtainedAt ?? "",
         });
-        return native ? [native] : [];
+        return native ? [{ ...native, cosmetic: true }] : [];
     });
 }
 

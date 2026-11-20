@@ -1257,7 +1257,7 @@ function patchBadges() {
     BadgeAPIPlugin.getTestCordCustomBadges = function (userId: string) {
         if (settings.store.spoofBadges && isActive() && isCurrentUser(userId)) {
             const target = getTargetUser();
-            if (target && target.id !== "0") return originalGetTestcordCustomBadges(target.id);
+            if (target && target.id !== "0") return originalGetTestcordCustomBadges(target.id).map((badge: ProfileBadge) => ({ ...badge, cosmetic: true }));
         }
         return originalGetTestcordCustomBadges(userId);
     };
@@ -1518,10 +1518,11 @@ const dynamicBadge: ProfileBadge = {
         }
         return badges.map(badge => {
             const directoryId = getDirectoryId(badge.id);
-            if (!directoryId) return badge;
+            if (!directoryId) return { ...badge, cosmetic: true };
             const native = buildDirectoryBadge(badge, directoryStore ? originalDirectoryGetById?.call(directoryStore, directoryId, userId) : undefined);
             return {
                 ...badge,
+                cosmetic: true,
                 name: badge.name ?? native.name,
                 detail: badge.detail ?? native.description,
                 largeIconSrc: badge.largeIconSrc ?? native.complex_icon_static_url,
@@ -1572,14 +1573,17 @@ function patchBadgeDirectory() {
             const id = userId ?? getOriginalMeId();
             if (!settings.store.spoofBadges || !isActive() || !isVisualUser(id)) return getBadges.call(this, userId);
             const active = getActiveTargetForGuild(undefined);
-            if (active && !active.isManual) return getBadges.call(this, active.user.id);
+            if (active && !active.isManual) return getBadges.call(this, active.user.id).map(badge => ({ ...badge, cosmetic: true }));
             return getFakeDirectoryBadges(id);
         };
         store.getBadgeById = function (badgeId, userId) {
             const id = userId ?? getOriginalMeId();
             if (!settings.store.spoofBadges || !isActive() || !isVisualUser(id)) return getBadgeById.call(this, badgeId, userId);
             const active = getActiveTargetForGuild(undefined);
-            if (active && !active.isManual) return getBadgeById.call(this, badgeId, active.user.id);
+            if (active && !active.isManual) {
+                const badge = getBadgeById.call(this, badgeId, active.user.id);
+                return badge ? { ...badge, cosmetic: true } : undefined;
+            }
             return getFakeDirectoryBadges(id).find(b => b.badge_id === badgeId) ?? getBadgeById.call(this, badgeId, userId);
         };
         store.emitChange();
@@ -2564,11 +2568,11 @@ const plugin = definePlugin({
         };
 
         if (settings.store.spoofBadges && activeSpoof) overrides.badges = !isManual && Array.isArray(targetProfile?.badges)
-            ? targetProfile.badges.filter(isProfileBadge) : [];
+            ? targetProfile.badges.filter(isProfileBadge).map((badge: ProfileBadge) => ({ ...badge, cosmetic: true })) : [];
         if (selfNitro && !activeSpoof) {
             const baseBadges = Array.isArray(original?.badges) ? original.badges : [];
             overrides.badges = [...baseBadges.filter((b: unknown) => isProfileBadge(b) && b.id !== "premium" && !b.id.startsWith("premium_tenure")), {
-                id: "premium", description: "Discord Nitro", icon: "7294f50817c5fe9fd98631d230ac2e5d",
+                id: "premium", description: "Discord Nitro", icon: "7294f50817c5fe9fd98631d230ac2e5d", cosmetic: true,
             }];
         }
 

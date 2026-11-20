@@ -5,6 +5,7 @@
  */
 
 import { BadgePosition, type ProfileBadge } from "@api/Badges";
+import { getDirectoryId } from "@api/nativeBadgeIds";
 import { GAME_TIME_TIERS, GAME_VARIETY_TIERS, NITRO_LEVELS, STREAMING_TIERS, type TieredBadge } from "@testcordplugins/fakeUserProfile/data";
 import { isObject } from "@utils/misc";
 
@@ -41,18 +42,7 @@ export const CUSTOM_BADGES = [
     { id: "oldname", nativeId: "legacy_username", label: "Old username", icon: "https://cdn.discordapp.com/badge-icons/6de6d34650760ba5551a79732e98ed60.png" },
 ];
 
-export const DIRECTORY_IDS: Record<string, number> = {
-    premium: 1, partner: 2, certified_moderator: 3, hypesquad: 4,
-    hypesquad_house_1: 5, hypesquad_house_2: 6, hypesquad_house_3: 7,
-    bug_hunter_level_1: 8, bug_hunter_level_2: 9, verified_developer: 10,
-    early_supporter: 11, legacy_username: 13, quest_completed: 14,
-    orb_profile_badge: 16, gifting: 17, account_age: 18, streaming: 19,
-    game_time: 20, game_variety: 21, staff: 22,
-};
-
-export function getDirectoryId(id: string): number | undefined {
-    return id.startsWith("guild_booster_lvl") ? 12 : DIRECTORY_IDS[id];
-}
+export { DIRECTORY_IDS, getDirectoryId } from "@api/nativeBadgeIds";
 
 export function isProfileBadge(value: unknown): value is { id: string; } {
     if (!isObject(value)) return false;
@@ -72,6 +62,7 @@ export interface NativeBadgeTier {
 }
 
 export interface NativeBadge extends Omit<NativeBadgeTier, "key"> {
+    cosmetic?: boolean;
     badge_id: number;
     description?: string;
     info_label?: string;
@@ -142,6 +133,7 @@ export function buildDirectoryBadge(badge: ProfileBadge, base?: NativeBadge, nit
     const ageEnd = ageDate ? anniversary(index + 2).getTime() : 0;
     return {
         ...base,
+        cosmetic: true,
         ...(ageDate ? {
             tier_obtained_at: {},
             progress: tiers[index + 1] ? [{

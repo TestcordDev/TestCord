@@ -23,6 +23,7 @@ import {
     solvePowChallenge,
     toBufferSource
 } from "./badgeCrypto";
+import { acceptSyncedBadgeLayout } from "./personalLayouts";
 
 const logger = new Logger("BadgeAPI#ZeroSnitch");
 
@@ -256,7 +257,8 @@ async function executeQueryBatch(
     const queryEnv = await sealClientEnvelope(serverPubKey, "/v1/badges/query", {
         ts: Date.now(),
         nonce: randomNonceHex(16),
-        hashes
+        hashes,
+        includeLayouts: true
     });
 
     const queryRes = await fetch(`${TESTCORD_BADGE_API_BASE}/v1/badges/query`, {
@@ -289,6 +291,7 @@ async function executeQueryBatch(
     const returnedMap = decoded?.badges ?? {};
 
     for (const [blindToken, userId] of tokenToUserId.entries()) {
+        await acceptSyncedBadgeLayout(userId, decoded.layouts?.[blindToken], session.badgeClientKey);
         const encryptedBlobsB64 = returnedMap[blindToken];
         if (!Array.isArray(encryptedBlobsB64) || encryptedBlobsB64.length === 0) {
             setCachedUserBadges(userId, []);
@@ -432,4 +435,18 @@ export function stopEncryptedBadges(): void {
     pendingQueue.clear();
     inFlightIds.clear();
     updateListener = null;
+}
+
+export async function getBadgeSessionForLayouts(force = false) {
+    const session = await ensureBadgeSession(force);
+    if (!session) throw new Error("Could not connect to the badge service. Your local order is still available.");
+    return session;
+}
+
+export async function refreshBadgeLayoutsForUser(userId: string) {
+    if (!isValidSnowflake(userId)) throw new Error("Sign in before loading your badge layout.");
+    if (availableRateBudget() < 1) throw new Error("The badge service is busy. Wait a minute before refreshing again.");
+    const session = await getBadgeSessionForLayouts();
+    recentLookupTimestamps.push(Date.now());
+    if (!await executeQueryBatch([userId], session, true)) throw new Error("Could not refresh your shared badge layout.");
 }

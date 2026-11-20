@@ -1,0 +1,52 @@
+.vc-badge-layout-modal {
+    max-width: 760px;
+    width: min(760px, 94vw);
+}
+
+.vc-badge-layout-preview {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 16px 0;
+}
+
+.vc-badge-layout-preview img,
+.vc-badge-layout-row img {
+    width: 30px;
+    height: 30px;
+    object-fit: contain;
+}
+
+.vc-badge-layout-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.vc-badge-layout-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--background-secondary);
+}
+
+.vc-badge-layout-name {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.vc-badge-layout-name span {
+    display: block;
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.vc-badge-layout-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}

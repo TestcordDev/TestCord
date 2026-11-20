@@ -107,6 +107,7 @@ function createHarness() {
         "@utils/types": { __esModule: true, default: (plugin: unknown) => plugin, OptionType: { BOOLEAN: 1, STRING: 2, SELECT: 3, NUMBER: 4 } },
         "@webpack/common": common,
     };
+    baseMocks["@api/nativeBadgeIds"] = evaluate<typeof import("../src/api/nativeBadgeIds")>("../src/api/nativeBadgeIds.ts", {});
     const cosmetics = evaluate<Cosmetics>("../src/testcordplugins/FakeUserSwitcher/cosmetics.ts", baseMocks);
     baseMocks["./cosmetics"] = cosmetics;
     const data = evaluate<Data>("../src/testcordplugins/FakeUserSwitcher/data.ts", baseMocks);

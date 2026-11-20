@@ -54,6 +54,7 @@ test("profile badges follow saved order with stable ids, including badges sharin
         Settings: { plugins: {} }, getEncryptedCustomBadgesSync: () => records,
         TestcordCustomBadges: mirror, getTbadgesAssetUrls: (badge: string) => [badge],
         activeTbadgesRawBase: "https://example.com", BadgePosition: { START: 0 },
+        safeCosmeticIcon: () => false,
         withImageFallbackProps: () => ({})
     });
     const before = render("123");
@@ -73,5 +74,5 @@ test("profile and badge directory paths do not sort the server ordered custom ba
     assert.match(apiSource, /appendBadges\(out, testcordCustomBadges, args, offset\)/);
     const custom = pluginSource.slice(pluginSource.indexOf("    getTestCordCustomBadges(userId: string) {"));
     assert.doesNotMatch(custom, /\.sort\(|\.toSorted\(|\.reverse\(/);
-    assert.match(pluginSource, /getDirectoryBadges\(userId: string\) \{\s*return this\.getBadges\(\{ userId, guildId: "" \}\)\s*\.filter\(b => b\.iconSrc\)\s*\.map\(b => toDirectoryBadge\(b, userId\)\)/);
+    assert.match(pluginSource, /getDirectoryBadges\(userId: string\) \{\s*return \[\.\.\.this\.getBadges\(\{ userId, guildId: "" \}\), \.\.\.getSharedCosmeticBadges\(userId\)\]\s*\.filter\(b => b\.iconSrc\)\s*\.map\(b => toDirectoryBadge\(b, userId\)\)/);
 });
