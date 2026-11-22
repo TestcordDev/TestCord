@@ -45,6 +45,7 @@ export default definePlugin({
     name: "HideSuggestedChannels",
     description: "Automatically dismisses the \"Suggested\" channels section",
     authors: [TestcordDevs.Aviv],
+    tags: ["Utility", "Servers"],
 
     start() {
         dismissSuggested();
