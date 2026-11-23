@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Text } from "@components/Text";
+import { BaseText } from "@components/BaseText";
 import { BasicChannelTabsProps, Bookmark, BookmarkFolder, BookmarkProps, getDiscordFolderIcon, isBookmarkFolder, isTabSelected, navigateToBookmark, openedTabs, settings, UseBookmarkMethods, useBookmarks } from "@equicordplugins/channelTabs/util";
 import { CircleQuestionIcon, DiscoveryIcon, EnvelopeIcon, FriendsIcon, NitroIcon, QuestIcon, ShopIcon } from "@equicordplugins/channelTabs/util/icons";
 import { classNameFactory } from "@utils/css";
@@ -97,7 +97,7 @@ function BookmarkIcon({ bookmark }: { bookmark: Bookmark | BookmarkFolder; }) {
             className={cl("bookmark-icon")}
         />
         : <div className={cl("bookmark-icon")}>
-            <Text size="xxs" weight="semibold" tag="span">{getGuildAcronym(guild)}</Text>
+            <BaseText size="xxs" weight="semibold" tag="span">{getGuildAcronym(guild)}</BaseText>
         </div>;
 
     if (channel?.recipients?.length) {
@@ -273,9 +273,9 @@ function FolderBookmarkItem({ bookmark, bookmarks, folderIndex, bookmarkIndex, m
                 <path fill="currentColor" d="M10 17l5-5-5-5z" />
             </svg>
             <BookmarkIcon bookmark={bookmark} />
-            <Text size="sm" className={cl("name-text")}>
+            <BaseText size="sm" className={cl("name-text")}>
                 {bookmark.name}
-            </Text>
+            </BaseText>
             {bookmarkNotificationDot && <NotificationDot channelIds={[bookmark.channelId]} />}
         </div>
     );
@@ -435,9 +435,9 @@ function Bookmark(props: BookmarkProps & { isExpanded?: boolean; onToggleFolder?
                     />
                 </svg>
             )}
-            <Text size="sm" className={cl("name-text")}>
+            <BaseText size="sm" className={cl("name-text")}>
                 {bookmark.name}
-            </Text>
+            </BaseText>
             {bookmarkNotificationDot && <NotificationDot channelIds={isBookmarkFolder(bookmark)
                 ? bookmark.bookmarks.map(b => b.channelId)
                 : [bookmark.channelId]
@@ -570,12 +570,12 @@ export default function BookmarkContainer(props: BasicChannelTabsProps & { userI
     return (
         <div className={cl("bookmark-container")}>
             <HorizontalScroller className={classes(cl("bookmarks"), isOver && cl("bookmarks-drop-target"))} customRef={dropRef}>
-                {!bookmarks && <Text className={cl("bookmark-placeholder-text")} size="xs">
+                {!bookmarks && <BaseText className={cl("bookmark-placeholder-text")} size="xs">
                     Loading bookmarks...
-                </Text>}
-                {bookmarks && !bookmarks.length && <Text className={cl("bookmark-placeholder-text")} size="xs">
+                </BaseText>}
+                {bookmarks && !bookmarks.length && <BaseText className={cl("bookmark-placeholder-text")} size="xs">
                     You have no bookmarks. You can add an open tab or hide this by right clicking it
-                </Text>}
+                </BaseText>}
                 {Array.isArray(bookmarks) && bookmarks.length > 0 &&
                     bookmarks.flatMap((bookmark, i) => {
                         if (!isBookmarkFolder(bookmark)) {

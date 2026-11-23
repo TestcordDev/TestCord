@@ -8,13 +8,12 @@ import "./dm.css";
 
 import { addHeaderBarButton, HeaderBarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { TestcordRequestCoordinator } from "@api/index";
+import { t } from "@testcordplugins/autoTranslateNightcord";
 import { sleep } from "@utils/misc";
 import { ModalCloseButton, ModalContent, ModalHeader, ModalRoot, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import { findStoreLazy } from "@webpack";
 import { Forms, React, useEffect, useState } from "@webpack/common";
-
-import { t } from "@testcordplugins/autoTranslateNightcord";
 
 const ChannelStore = findStoreLazy("ChannelStore");
 const UserStore = findStoreLazy("UserStore");

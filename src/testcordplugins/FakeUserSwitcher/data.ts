@@ -7,9 +7,12 @@
 import { definePluginSettings } from "@api/Settings";
 import { fetchUserProfile } from "@utils/discord";
 import { Logger } from "@utils/Logger";
+import { isObject } from "@utils/misc";
 import { OptionType } from "@utils/types";
 import type { User } from "@vencord/discord-types";
 import { SelectedGuildStore, UserProfileStore, UserStore, UserUtils } from "@webpack/common";
+
+import { normalizeCosmeticConfig } from "./cosmetics";
 
 export const logger = new Logger("FakeUserSwitcher");
 
@@ -21,6 +24,7 @@ export interface CachedTarget {
 }
 
 let cached: CachedTarget | null = null;
+let targetGeneration = 0;
 let notifying = false;
 const subscribers = new Set<() => void>();
 const loadingGuildTargets = new Set<string>();
@@ -50,6 +54,7 @@ let _savedUsersRaw: string | null = null;
 let manualTargetEpoch = 0;
 let _manualTargetCache: { user: any; profile: any; isManual: boolean; manualData?: any; } | null = null;
 let _manualTargetKey: string | null = null;
+let savedManualTargets = new WeakMap<SavedUser, ReturnType<typeof buildManualActiveTarget>>();
 
 export function notify() {
     if (notifying) return;
@@ -57,9 +62,10 @@ export function notify() {
     manualTargetEpoch++;
     _manualTargetCache = null;
     _manualTargetKey = null;
+    savedManualTargets = new WeakMap();
     try {
         for (const fn of subscribers) {
-            try { fn(); } catch (e) { console.error("[FakeUserSwitcher] subscriber threw", e); }
+            try { fn(); } catch (e) { logger.error("Subscriber failed", e); }
         }
     } finally {
         notifying = false;
@@ -86,6 +92,7 @@ export function getCachedTarget() {
 }
 
 export function clearTarget() {
+    targetGeneration++;
     cached = null;
     settings.store.targetId = "";
     settings.store.spoofActive = false;
@@ -94,7 +101,10 @@ export function clearTarget() {
 }
 
 export function setTarget(target: CachedTarget) {
+    targetGeneration++;
     cached = target;
+    settings.store.manualMode = false;
+    settings.store.overlaySelf = false;
     settings.store.targetId = target.id;
     settings.store.spoofActive = true;
     notify();
@@ -147,10 +157,21 @@ export function loadCacheFromSettings() {
     try {
         const data = settings.store.cachedProfiles;
         if (!data || data === "{}") return;
-        const parsed = JSON.parse(data);
+        const parsed: unknown = JSON.parse(data);
         if (Array.isArray(parsed)) {
-            for (const [id, target] of parsed) {
-                targetsCache.set(id, target as CachedTarget);
+            for (const entry of parsed) {
+                if (!Array.isArray(entry) || typeof entry[0] !== "string" || !ID_RE.test(entry[0]) || !isObject(entry[1])) continue;
+                const [id, value] = entry;
+                const target = value as Record<string, unknown>;
+                if (target.id !== id || !isObject(target.user)) continue;
+                const user = target.user as Record<string, unknown>;
+                if (user.id !== id || typeof user.username !== "string") continue;
+                targetsCache.set(id, {
+                    id,
+                    user: { ...user, avatar: typeof user.avatar === "string" ? user.avatar : null, globalName: typeof user.globalName === "string" ? user.globalName : null } as User,
+                    profile: isObject(target.profile) ? target.profile : null,
+                    fetchedAt: typeof target.fetchedAt === "number" && Number.isFinite(target.fetchedAt) ? target.fetchedAt : 0,
+                });
             }
         }
     } catch (e) {
@@ -159,10 +180,12 @@ export function loadCacheFromSettings() {
 }
 
 export async function loadTarget(input: string, saveToSettings = true, silent = false): Promise<CachedTarget> {
+    const generation = saveToSettings ? ++targetGeneration : targetGeneration;
     const targetId = resolveTargetUserId(input);
     if (!targetId) {
         throw new Error("Could not find a cached user with that username. Please use their user ID.");
     }
+    if (targetId === getOriginalMeId()) throw new Error("Use the cosmetics overlay to customize your own account.");
     failedGuildTargets.delete(targetId);
     let user = UserStore.getUser(targetId);
     if (!user) {
@@ -193,7 +216,8 @@ export async function loadTarget(input: string, saveToSettings = true, silent = 
     };
     targetsCache.set(targetId, result);
     saveCache();
-    if (saveToSettings) {
+    if (saveToSettings && generation !== targetGeneration) throw new Error("The selected identity changed while this profile was loading.");
+    if (saveToSettings && generation === targetGeneration) {
         cached = result;
         settings.store.targetId = targetId;
     }
@@ -213,12 +237,10 @@ export function _setOriginalGetCurrentUser(fn: (() => any) | null) {
     }
 }
 export function getOriginalMeId(): string {
-    if (!originalMeId) {
-        try {
-            const me = originalGetCurrentUserRef ? originalGetCurrentUserRef.call(UserStore) : UserStore.getCurrentUser();
-            if (me?.id) originalMeId = me.id;
-        } catch { /* ignore */ }
-    }
+    try {
+        const me = originalGetCurrentUserRef ? originalGetCurrentUserRef.call(UserStore) : UserStore.getCurrentUser();
+        if (me?.id) originalMeId = me.id;
+    } catch { /* ignore */ }
     return originalMeId;
 }
 
@@ -277,6 +299,13 @@ export function makeDateInRange(userId: string, minMonths: number, maxMonths: nu
     return target;
 }
 
+export function getFakeNitroSince(months: unknown): Date | null {
+    if (typeof months !== "number" || !Number.isFinite(months) || months <= 0) return null;
+    const since = new Date();
+    since.setMonth(since.getMonth() - months);
+    return Number.isFinite(since.getTime()) ? since : null;
+}
+
 export function getFakeIdFromDate(dateStr: string | null | undefined): string {
     if (!dateStr || dateStr.trim() === "") return "0";
     try {
@@ -326,10 +355,10 @@ export function getSwitcherAccounts(): any[] {
                 globalName,
                 global_name: globalName,
                 discriminator: "0",
-                avatar: saved.manualAvatar || saved.avatar || null,
-                avatarURL: saved.manualAvatar || saved.avatar || null,
-                avatarUrl: saved.manualAvatar || saved.avatar || null,
-                getAvatarURL: () => saved.manualAvatar || saved.avatar || null,
+                avatar: saved.manualAvatarDataUrl || saved.manualAvatar || saved.avatar || null,
+                avatarURL: saved.manualAvatarDataUrl || saved.manualAvatar || saved.avatar || null,
+                avatarUrl: saved.manualAvatarDataUrl || saved.manualAvatar || saved.avatar || null,
+                getAvatarURL: () => saved.manualAvatarDataUrl || saved.manualAvatar || saved.avatar || null,
                 tokenStatus: 1,
                 pushSyncToken: null,
                 __fakeUserSwitcher: true,
@@ -369,6 +398,7 @@ export function resolveBadge(badge: string, custom: string): string | null {
  * flags / premium / bot so the per-guild and global branches stay identical.
  */
 export function buildManualActiveTarget(md: any): { user: any; profile: any; isManual: boolean; manualData: any; } {
+    md = { ...md, ...readManualFields(md) };
     const username = md.manualUsername || md.name || "FakeUser";
     const displayName = md.manualDisplayName || username;
 
@@ -385,14 +415,13 @@ export function buildManualActiveTarget(md: any): { user: any; profile: any; isM
     const manualId = getFakeIdFromDate(md.manualCreatedAt);
 
     const decoAsset = md.manualAvatarDecoration || md.manualDecorationAsset || "";
-    logger.info("[deco] buildManualActiveTarget: manualAvatarDecoration=", md.manualAvatarDecoration, "manualDecorationAsset=", md.manualDecorationAsset, "-> decoAsset=", decoAsset);
-    const avatarDecorationData = decoAsset ? {
+    const avatarDecorationData = settings.store.spoofAvatarDecoration && decoAsset ? {
         asset: decoAsset,
-        skuId: decoAsset,
+        skuId: md.manualAvatarDecorationSkuId || decoAsset,
         animated: decoAsset.startsWith("a_"),
     } : undefined;
 
-    const collectibles = md.manualNameplateAsset ? {
+    const collectibles = settings.store.spoofNameplate && md.manualNameplateAsset ? {
         nameplate: {
             asset: md.manualNameplateAsset,
             skuId: md.manualNameplateSkuId || md.manualNameplateAsset,
@@ -403,20 +432,18 @@ export function buildManualActiveTarget(md: any): { user: any; profile: any; isM
         },
     } : undefined;
 
-    const publicFlags = md.manualPublicFlags || 0;
+    const publicFlags = (md.manualPublicFlags || 0) | (md.manualFlair === "verifiedApp" ? 1 << 16 : 0);
     const premiumType = md.manualPremiumType || 0;
 
-    const accentColor = md.manualAccentColor && String(md.manualAccentColor).trim() !== ""
-        ? Number(md.manualAccentColor) : null;
-    const accentColor2 = md.manualAccentColor2 && String(md.manualAccentColor2).trim() !== ""
-        ? Number(md.manualAccentColor2) : null;
+    const accentColor = parseAccentColor(md.manualAccentColor);
+    const accentColor2 = parseAccentColor(md.manualAccentColor2);
     const themeColors = accentColor != null ? [accentColor, accentColor2 ?? accentColor] : undefined;
 
     const avatarVal = md.manualAvatarDataUrl || md.manualAvatar || "manual";
     const bannerVal = md.manualBannerDataUrl || md.manualBanner || null;
 
     const profileEffect = settings.store.spoofProfileEffect
-        ? buildProfileEffectConfig(md.manualProfileEffectId || "", md.manualProfileEffectAsset)
+        ? md.manualProfileEffectConfig || buildProfileEffectConfig(md.manualProfileEffectId || "", md.manualProfileEffectAsset)
         : undefined;
 
     return {
@@ -432,7 +459,8 @@ export function buildManualActiveTarget(md: any): { user: any; profile: any; isM
             publicFlags,
             flags: publicFlags,
             premiumType,
-            bot: !!md.manualBot,
+            bot: !!md.manualBot || ["app", "verifiedApp", "official"].includes(md.manualFlair),
+            system: md.manualFlair === "official",
             accentColor,
             avatarDecorationData,
             collectibles,
@@ -451,6 +479,7 @@ export function buildManualActiveTarget(md: any): { user: any; profile: any; isM
             badges: [],
             avatarDecorationData,
             profileEffect,
+            profileFrame: settings.store.spoofProfileFrame ? md.manualProfileFrameConfig : undefined,
             profileEffectId: (settings.store.spoofProfileEffect && md.manualProfileEffectId) ? md.manualProfileEffectId : undefined,
             profileEffectExpiresAt: (settings.store.spoofProfileEffect && md.manualProfileEffectId) ? null : undefined,
             clan: manualClan,
@@ -471,8 +500,6 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
     const meId = getOriginalMeId();
     const targetIsSelf = (t: { user: any; isManual: boolean; } | null): boolean => {
         if (!t) return false;
-        // Overlay mode legitimately keeps the real id; it has its own re-entry guards.
-        if (settings.store.overlaySelf) return false;
         const uid = t.user?.id;
         return !!meId && !!uid && uid !== "0" && String(uid) === String(meId);
     };
@@ -486,8 +513,12 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
                 const saved = getSavedUsers();
                 const found = saved.find(s => s.id === savedId);
                 if (found) {
-                    if ((found as any).isManual) {
-                        const t = buildManualActiveTarget(found);
+                    if (isManualSavedIdentity(found)) {
+                        let t = savedManualTargets.get(found);
+                        if (!t) {
+                            t = buildManualActiveTarget(found);
+                            savedManualTargets.set(found, t);
+                        }
                         return targetIsSelf(t) ? null : t;
                     } else {
                         const cachedTarget = targetsCache.get(found.id) ?? (cached && cached.id === found.id ? cached : null);
@@ -526,38 +557,10 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
         const me = getRealCurrentUser();
         if (!me || !me.id) return null;
         // Keyed on epoch + real identity: manual-field edits bump the epoch, and
-        // an account switch changes the stamped-in id/avatar fields below.
-        const overlayKey = `overlay:${manualTargetEpoch}:${me.id}:${me.avatar ?? ""}`;
+        // an account switch changes the stamped-in id/avatar/banner fields below.
+        const overlayKey = `overlay:${manualTargetEpoch}:${me.id}:${me.avatar ?? ""}:${(me as any).banner ?? ""}`;
         if (_manualTargetKey === overlayKey) return _manualTargetCache;
-        let overlayBadgeIds: string[] = [];
-        try {
-            const parsed = JSON.parse(settings.store.manualCustomBadgeIds || "[]");
-            if (Array.isArray(parsed)) overlayBadgeIds = parsed;
-        } catch { /* ignore */ }
-        const payload = buildManualActiveTarget({
-            manualBio: settings.store.manualBio,
-            manualPronouns: settings.store.manualPronouns,
-            manualAccentColor: settings.store.manualAccentColor,
-            manualAccentColor2: settings.store.manualAccentColor2,
-            manualPublicFlags: settings.store.manualPublicFlags,
-            manualPremiumType: settings.store.manualPremiumType,
-            manualNitroLevel: settings.store.manualNitroLevel,
-            manualBoostMonths: settings.store.manualBoostMonths,
-            manualNitroSince: settings.store.manualNitroSince,
-            manualBoostSince: settings.store.manualBoostSince,
-            manualOverlayBanner: settings.store.manualOverlayBanner,
-            manualOverlayBannerDataUrl: settings.store.manualOverlayBannerDataUrl,
-            manualAvatarDecoration: settings.store.manualAvatarDecoration,
-            manualDecorationAsset: settings.store.manualDecorationAsset,
-            manualNameplateAsset: settings.store.manualNameplateAsset,
-            manualNameplateSkuId: settings.store.manualNameplateSkuId,
-            manualNameplatePalette: settings.store.manualNameplatePalette,
-            manualNameplateLabel: settings.store.manualNameplateLabel,
-            manualProfileEffectId: settings.store.manualProfileEffectId,
-            manualProfileEffectAsset: settings.store.manualProfileEffectAsset,
-            manualCustomBadgeIds: overlayBadgeIds,
-            manualOldName: settings.store.manualOldName,
-        });
+        const payload = buildManualActiveTarget(getManualSettings());
         // Flag overlay so buildOverrides / profileHook skip identity overrides.
         payload.manualData.overlaySelf = true;
         // Keep the REAL identity — do NOT swap name / avatar / id / discriminator.
@@ -567,7 +570,26 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
         payload.user.global_name = (me as any).global_name ?? (me as any).globalName ?? me.username;
         payload.user.discriminator = me.discriminator ?? "0";
         payload.user.avatar = me.avatar ?? null;
-        payload.user.banner = (me as any).banner ?? null;
+        const ovBannerDataUrl = payload.manualData?.manualOverlayBannerDataUrl?.trim() || "";
+        const ovBannerRaw = payload.manualData?.manualOverlayBanner?.trim() || "";
+        const ovBannerHex = !ovBannerDataUrl ? parseHexColor(ovBannerRaw) : null;
+        if (ovBannerDataUrl) {
+            payload.user.banner = ovBannerDataUrl;
+            payload.profile.banner = ovBannerDataUrl;
+        } else if (ovBannerHex != null) {
+            payload.user.banner = null;
+            payload.profile.banner = null;
+            if (payload.user.accentColor == null) {
+                payload.user.accentColor = ovBannerHex;
+                payload.profile.accentColor = ovBannerHex;
+            }
+        } else if (ovBannerRaw && !ovBannerRaw.startsWith("#")) {
+            payload.user.banner = ovBannerRaw;
+            payload.profile.banner = ovBannerRaw;
+        } else {
+            payload.user.banner = (me as any).banner ?? null;
+            payload.profile.banner = undefined;
+        }
         payload.user.bot = (me as any).bot ?? false;
         // No identity clan swap in overlay mode.
         payload.user.clan = null;
@@ -584,58 +606,7 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
     if (settings.store.manualMode) {
         const manualKey = `manual:${manualTargetEpoch}:${meId ?? ""}`;
         if (_manualTargetKey === manualKey) return _manualTargetCache;
-        let manualCustomBadgeIds: string[] = [];
-        try {
-            const parsed = JSON.parse(settings.store.manualCustomBadgeIds || "[]");
-            if (Array.isArray(parsed)) manualCustomBadgeIds = parsed;
-        } catch { /* ignore */ }
-        const globalManual = buildManualActiveTarget({
-            manualUsername: settings.store.manualUsername,
-            manualDisplayName: settings.store.manualDisplayName,
-            manualClanTag: settings.store.manualClanTag,
-            manualAvatar: settings.store.manualAvatar,
-            manualBio: settings.store.manualBio,
-            manualPronouns: settings.store.manualPronouns,
-            manualBanner: settings.store.manualBanner,
-            manualEmail: settings.store.manualEmail,
-            manualPhone: settings.store.manualPhone,
-            manualStatus: settings.store.manualStatus,
-            manualActivityName: settings.store.manualActivityName,
-            manualActivityType: settings.store.manualActivityType,
-            manualActivityState: settings.store.manualActivityState,
-            manualActivityDetails: settings.store.manualActivityDetails,
-            manualActivityStartTimer: settings.store.manualActivityStartTimer,
-            manualActivityLargeImage: settings.store.manualActivityLargeImage,
-            manualActivityLargeText: settings.store.manualActivityLargeText,
-            manualActivitySmallImage: settings.store.manualActivitySmallImage,
-            manualActivitySmallText: settings.store.manualActivitySmallText,
-            manualCreatedAt: settings.store.manualCreatedAt,
-            manualClanGuildId: settings.store.manualClanGuildId,
-            manualClanBadge: settings.store.manualClanBadge,
-            manualClanBadgeCustom: settings.store.manualClanBadgeCustom,
-            manualAvatarDataUrl: settings.store.manualAvatarDataUrl,
-            manualBannerDataUrl: settings.store.manualBannerDataUrl,
-            manualAccentColor: settings.store.manualAccentColor,
-            manualAccentColor2: settings.store.manualAccentColor2,
-            manualPublicFlags: settings.store.manualPublicFlags,
-            manualPremiumType: settings.store.manualPremiumType,
-            manualNitroLevel: settings.store.manualNitroLevel,
-            manualBoostMonths: settings.store.manualBoostMonths,
-            manualNitroSince: settings.store.manualNitroSince,
-            manualBoostSince: settings.store.manualBoostSince,
-            manualBot: settings.store.manualBot,
-            manualDiscriminator: settings.store.manualDiscriminator,
-            manualAvatarDecoration: settings.store.manualAvatarDecoration,
-            manualDecorationAsset: settings.store.manualDecorationAsset,
-            manualNameplateAsset: settings.store.manualNameplateAsset,
-            manualNameplateSkuId: settings.store.manualNameplateSkuId,
-            manualNameplatePalette: settings.store.manualNameplatePalette,
-            manualNameplateLabel: settings.store.manualNameplateLabel,
-            manualProfileEffectId: settings.store.manualProfileEffectId,
-            manualProfileEffectAsset: settings.store.manualProfileEffectAsset,
-            manualCustomBadgeIds,
-            manualOldName: settings.store.manualOldName,
-        });
+        const globalManual = buildManualActiveTarget(getManualSettings());
         const manualResult = targetIsSelf(globalManual) ? null : globalManual;
         _manualTargetKey = manualKey;
         _manualTargetCache = manualResult;
@@ -660,6 +631,7 @@ export function isActive(guildId?: string | null): boolean {
 }
 
 export function setEnabled(value: boolean) {
+    targetGeneration++;
     settings.store.spoofActive = value;
     if (!value) {
         failedGuildTargets.clear();
@@ -721,14 +693,164 @@ export interface SavedUser {
     manualProfileEffectAsset?: string;
     manualCustomBadgeIds?: string[];
     manualOldName?: string;
+    manualFlair?: string;
+    manualShowAccountAgeBadge?: boolean;
+    manualAccountAgeYear?: string;
+    manualAccountAgeDate?: string;
+    manualGameTimeHours?: number;
+    manualStreamHours?: number;
+    manualGameVarietyCount?: number;
+    manualGiftingBadgeIds?: string[];
+    manualStatusText?: string;
+    manualStatusEmojiId?: string;
+    manualStatusEmojiName?: string;
+    manualStatusEmojiAnimated?: boolean;
+    manualAvatarDecorationSkuId?: string;
+    manualProfileEffectConfig?: Record<string, unknown>;
+    manualProfileFrameConfig?: Record<string, unknown>;
+}
+
+const MANUAL_STATE_KEYS = new Set(["manualMode", "manualExpanded", "manualActivityStartTimestamp"]);
+
+export function parseStringArray(raw: string): string[] {
+    try {
+        const value: unknown = JSON.parse(raw);
+        if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string");
+    } catch (e) {
+        logger.warn("Invalid saved badge selection", e);
+    }
+    return [];
+}
+
+export function parseCosmeticConfig(raw: string, type: "effect" | "frame" = "frame"): Record<string, unknown> | undefined {
+    try {
+        const value: unknown = JSON.parse(raw);
+        return normalizeCosmeticConfig(value, type);
+    } catch (e) {
+        logger.warn("Invalid saved cosmetic", e);
+    }
+    return undefined;
+}
+
+export function parseAccentColor(value: unknown): number | null {
+    if (typeof value !== "string" && typeof value !== "number" || typeof value === "string" && !value.trim()) return null;
+    const color = Number(value);
+    return Number.isInteger(color) && color >= 0 && color <= 0xffffff ? color : null;
+}
+
+export function parseHexColor(value: unknown): number | null {
+    if (typeof value !== "string") return null;
+    const match = /^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.exec(value.trim());
+    if (!match) return null;
+    const hex = match[1].length === 3
+        ? match[1].replace(/./g, c => c + c)
+        : match[1];
+    return parseAccentColor(parseInt(hex, 16));
+}
+
+export function parseAccountAgeYear(value: unknown): number | null {
+    const year = typeof value === "string" && /^\d{4}$/.test(value) ? Number(value) : NaN;
+    return Number.isInteger(year) && year >= 2015 && year <= new Date().getFullYear() ? year : null;
+}
+
+export function parseAccountAgeDate(value: unknown): Date | null {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const date = new Date(`${value}T00:00:00.000Z`);
+    return Number.isFinite(date.getTime()) && date.getUTCFullYear() >= 1 && date.toISOString().slice(0, 10) === value && value <= new Date().toISOString().slice(0, 10) ? date : null;
+}
+
+function readManualFields(value: unknown): Partial<SavedUser> {
+    const source = isObject(value) ? value as Record<string, unknown> : {};
+    const fields: Partial<SavedUser> = {};
+    for (const key of Object.keys(settings.def) as Array<keyof typeof settings.def>) {
+        if (!key.startsWith("manual") || MANUAL_STATE_KEYS.has(key)) continue;
+        if (key === "manualCustomBadgeIds" || key === "manualGiftingBadgeIds" || key === "manualProfileEffectConfig" || key === "manualProfileFrameConfig") continue;
+        const def = settings.def[key];
+        const fallback = "default" in def ? def.default : "";
+        let field = source[key];
+        if (typeof field !== typeof fallback || typeof field === "number" && !Number.isFinite(field)) field = fallback;
+        if ("options" in def && !def.options.some(option => option.value === field)) field = fallback;
+        Reflect.set(fields, key, field);
+    }
+    if (typeof source.manualUsername !== "string" && typeof source.name === "string") fields.manualUsername = source.name;
+    if (typeof source.manualAvatar !== "string" && typeof source.avatar === "string") fields.manualAvatar = source.avatar;
+    for (const key of ["manualCustomBadgeIds", "manualGiftingBadgeIds"] as const) {
+        const selected = source[key];
+        fields[key] = typeof selected === "string" ? parseStringArray(selected) : Array.isArray(selected) ? selected.filter((id): id is string => typeof id === "string") : [];
+    }
+    fields.manualPremiumType = [0, 1, 2, 3].includes(Number(fields.manualPremiumType)) ? fields.manualPremiumType : 0;
+    if (fields.manualAccountAgeYear && parseAccountAgeYear(fields.manualAccountAgeYear) == null) fields.manualAccountAgeYear = "";
+    if (fields.manualAccountAgeDate && parseAccountAgeDate(fields.manualAccountAgeDate) == null) fields.manualAccountAgeDate = "";
+    for (const key of ["manualNitroLevel", "manualBoostMonths"] as const) {
+        const level = fields[key];
+        if (typeof level !== "number" || !Number.isInteger(level) || level < -1 || level > 8) fields[key] = -1;
+    }
+    fields.manualProfileEffectConfig = typeof source.manualProfileEffectConfig === "string"
+        ? parseCosmeticConfig(source.manualProfileEffectConfig, "effect") : normalizeCosmeticConfig(source.manualProfileEffectConfig, "effect");
+    fields.manualProfileFrameConfig = typeof source.manualProfileFrameConfig === "string"
+        ? parseCosmeticConfig(source.manualProfileFrameConfig, "frame") : normalizeCosmeticConfig(source.manualProfileFrameConfig, "frame");
+    return fields;
+}
+
+export function normalizeSavedUser(value: unknown): SavedUser | null {
+    if (!isObject(value)) return null;
+    const saved = value as Record<string, unknown>;
+    if (typeof saved.id !== "string" || !saved.id || typeof saved.name !== "string" || !saved.name) return null;
+    const isManual = saved.isManual === true || saved.id.startsWith("manual_");
+    return {
+        ...(isManual ? readManualFields(saved) : {}),
+        id: saved.id,
+        name: saved.name,
+        username: typeof saved.username === "string" ? saved.username : undefined,
+        avatar: typeof saved.avatar === "string" ? saved.avatar : null,
+        isManual,
+    };
+}
+
+export function getManualSettings(): Partial<SavedUser> {
+    return readManualFields(settings.plain);
+}
+
+export function applySavedManualIdentity(saved: SavedUser, activate = true) {
+    saved = { ...saved, ...readManualFields(saved) };
+    targetGeneration++;
+    for (const key of Object.keys(settings.def) as Array<keyof typeof settings.def>) {
+        if (!key.startsWith("manual") || MANUAL_STATE_KEYS.has(key)) continue;
+        const value = saved[key as keyof SavedUser];
+        const def = settings.def[key];
+        if (key === "manualCustomBadgeIds" || key === "manualGiftingBadgeIds" || key === "manualProfileEffectConfig" || key === "manualProfileFrameConfig") continue;
+        const fallback = "default" in def ? def.default : "";
+        Reflect.set(settings.store, key, typeof value === typeof fallback ? value : fallback);
+    }
+    settings.store.manualUsername = saved.manualUsername ?? saved.name;
+    settings.store.manualAvatar = saved.manualAvatar ?? saved.avatar ?? "";
+    settings.store.manualCustomBadgeIds = JSON.stringify(saved.manualCustomBadgeIds ?? []);
+    settings.store.manualGiftingBadgeIds = JSON.stringify(saved.manualGiftingBadgeIds ?? []);
+    settings.store.manualProfileEffectConfig = JSON.stringify(saved.manualProfileEffectConfig ?? null);
+    settings.store.manualProfileFrameConfig = JSON.stringify(saved.manualProfileFrameConfig ?? null);
+    settings.store.manualActivityStartTimestamp = 0;
+    settings.store.customRpcEnabled = !!saved.manualActivityName;
+    if (activate) {
+        settings.store.overlaySelf = false;
+        settings.store.manualMode = true;
+        settings.store.targetId = saved.id;
+    }
+    notify();
+}
+
+export function cancelTargetLoads() {
+    targetGeneration++;
 }
 
 export function getSavedUsers(): SavedUser[] {
     const raw = settings.store.savedUsers || "[]";
     if (raw === _savedUsersRaw && _savedUsersCache) return _savedUsersCache;
     try {
-        const parsed = JSON.parse(raw);
-        _savedUsersCache = Array.isArray(parsed) ? parsed : [];
+        const parsed: unknown = JSON.parse(raw);
+        _savedUsersCache = Array.isArray(parsed) ? parsed.flatMap(value => {
+            const saved = normalizeSavedUser(value);
+            return saved ? [saved] : [];
+        }) : [];
     } catch {
         _savedUsersCache = [];
     }
@@ -740,6 +862,7 @@ export function setSavedUsers(list: SavedUser[]) {
     settings.store.savedUsers = JSON.stringify(list);
     _savedUsersCache = null;
     _savedUsersRaw = null;
+    notify();
 }
 
 export function preLoadGuildTargets() {
@@ -749,7 +872,7 @@ export function preLoadGuildTargets() {
         for (const savedId of Object.values(map) as string[]) {
             if (savedId) {
                 const found = saved.find(s => s.id === savedId);
-                if (found && !(found as any).isManual) {
+                if (found && !isManualSavedIdentity(found)) {
                     loadTarget(found.id, false).catch(e => {
                         logger.warn("Failed to pre-load guild target profile", found.id, e);
                     });
@@ -766,6 +889,7 @@ export const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Whether the spoof is currently active.",
         default: false,
+        onChange: notify,
     },
     targetId: {
         type: OptionType.STRING,
@@ -786,11 +910,13 @@ export const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Mirror the target's badges onto your client-side profile.",
         default: true,
+        onChange: notify,
     },
     spoofActivities: {
         type: OptionType.BOOLEAN,
         description: "Mirror the target's connected accounts and game collection.",
         default: true,
+        onChange: notify,
     },
     patchInternalAccountSwitcher: {
         type: OptionType.BOOLEAN,
@@ -986,11 +1112,13 @@ export const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Enable custom Rich Presence activity spoofing.",
         default: false,
+        onChange: notify,
     },
     fakeConnectionsEnabled: {
         type: OptionType.BOOLEAN,
         description: "Enable custom fake connections on your profile.",
         default: false,
+        onChange: notify,
     },
     fakeConnectionsList: {
         type: OptionType.STRING,
@@ -1014,6 +1142,7 @@ export const settings = definePluginSettings({
         type: OptionType.STRING,
         description: "Override your client-side presence status globally.",
         default: "none",
+        onChange: notify,
     },
     manualCreatedAt: {
         type: OptionType.STRING,
@@ -1184,6 +1313,114 @@ export const settings = definePluginSettings({
         default: "",
         hidden: true,
     },
+    manualFlair: {
+        type: OptionType.STRING,
+        description: "Local name tag flair.",
+        default: "none",
+        hidden: true,
+    },
+    manualShowAccountAgeBadge: {
+        type: OptionType.BOOLEAN,
+        description: "Show the locally configured Account Age badge.",
+        default: false,
+        hidden: true,
+    },
+    manualAccountAgeYear: {
+        type: OptionType.STRING,
+        description: "Creation year used only for the Account Age badge. Blank uses the profile creation date.",
+        default: "",
+        hidden: true,
+    },
+    manualAccountAgeDate: {
+        type: OptionType.STRING,
+        description: "Creation date used only for the Account Age badge. Blank uses the profile creation date.",
+        default: "",
+        hidden: true,
+    },
+    manualGameTimeHours: {
+        type: OptionType.NUMBER,
+        description: "Local Game Time badge hours. Use -1 to hide it.",
+        default: -1,
+        hidden: true,
+    },
+    manualStreamHours: {
+        type: OptionType.NUMBER,
+        description: "Local Streaming badge hours. Use -1 to hide it.",
+        default: -1,
+        hidden: true,
+    },
+    manualGameVarietyCount: {
+        type: OptionType.NUMBER,
+        description: "Local Game Variety badge count. Use -1 to hide it.",
+        default: -1,
+        hidden: true,
+    },
+    manualGiftingBadgeIds: {
+        type: OptionType.STRING,
+        description: "Selected local Gifting badge tiers.",
+        default: "[]",
+        hidden: true,
+    },
+    manualStatusText: {
+        type: OptionType.STRING,
+        description: "Local custom status text.",
+        default: "",
+        hidden: true,
+    },
+    manualStatusEmojiId: {
+        type: OptionType.STRING,
+        description: "Custom status emoji ID.",
+        default: "",
+        hidden: true,
+    },
+    manualStatusEmojiName: {
+        type: OptionType.STRING,
+        description: "Custom status Unicode emoji or custom emoji name.",
+        default: "",
+        hidden: true,
+    },
+    manualStatusEmojiAnimated: {
+        type: OptionType.BOOLEAN,
+        description: "Animate the custom status emoji.",
+        default: false,
+        hidden: true,
+    },
+    manualAvatarDecorationSkuId: {
+        type: OptionType.STRING,
+        description: "Avatar decoration SKU ID.",
+        default: "",
+        hidden: true,
+    },
+    manualProfileEffectConfig: {
+        type: OptionType.STRING,
+        description: "Selected native profile effect configuration.",
+        default: "null",
+        hidden: true,
+    },
+    manualProfileFrameConfig: {
+        type: OptionType.STRING,
+        description: "Selected native profile frame configuration.",
+        default: "null",
+        hidden: true,
+    },
+    spoofStatus: {
+        type: OptionType.BOOLEAN,
+        description: "Show the manual custom status text and emoji locally.",
+        default: true,
+        onChange: notify,
+    },
+    spoofAvatarDecoration: {
+        type: OptionType.BOOLEAN,
+        description: "Show the chosen avatar decoration locally.",
+        default: true,
+        onChange: notify,
+    },
+    spoofProfileFrame: {
+        type: OptionType.BOOLEAN,
+        description: "Show the chosen profile frame locally.",
+        default: true,
+        onChange: notify,
+    },
     overlaySelf: {
         type: OptionType.BOOLEAN,
         description: "Apply the manual cosmetic overrides onto your own real account instead of replacing your identity.",
@@ -1194,11 +1431,13 @@ export const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Mirror the chosen nameplate onto your client-side profile.",
         default: true,
+        onChange: notify,
     },
     spoofProfileEffect: {
         type: OptionType.BOOLEAN,
         description: "Mirror the chosen profile effect onto your client-side profile.",
         default: true,
+        onChange: notify,
     },
     fakeNitroMonths: {
         type: OptionType.NUMBER,

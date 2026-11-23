@@ -9,10 +9,10 @@ import "./styles.css";
 import { addGlobalContextMenuPatch, findGroupChildrenByChildId, GlobalContextMenuPatchCallback, NavContextMenuPatchCallback, removeGlobalContextMenuPatch } from "@api/ContextMenu";
 import { DataStore } from "@api/index";
 import { definePluginSettings } from "@api/Settings";
+import { BaseText } from "@components/BaseText";
 import { Button } from "@components/Button";
 import { PencilIcon } from "@components/Icons";
 import { Paragraph } from "@components/Paragraph";
-import { Text } from "@components/Text";
 import { Devs, EquicordDevs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
 import { Logger } from "@utils/Logger";
@@ -925,7 +925,7 @@ function EmojiPreview({ emojiRef }: { emojiRef: StoredEmojiRef; }) {
         return <img src={previewUrl} width="20" height="20" alt={getEmojiDisplayName(emojiRef)} />;
     }
 
-    return <Text>{getEmojiDisplayName(emojiRef)}</Text>;
+    return <BaseText>{getEmojiDisplayName(emojiRef)}</BaseText>;
 }
 
 function AliasRow({ alias, emojiRef }: { alias: string; emojiRef: StoredEmojiRef; }) {
@@ -975,12 +975,12 @@ function AliasRow({ alias, emojiRef }: { alias: string; emojiRef: StoredEmojiRef
                         }}
                     />
                 ) : (
-                    <Text weight="semibold">:{alias}:</Text>
+                    <BaseText weight="semibold">:{alias}:</BaseText>
                 )}
-                <Text className={cl("row-arrow")}>→</Text>
+                <BaseText className={cl("row-arrow")}>→</BaseText>
                 <EmojiPreview emojiRef={emojiRef} />
-                <Text>{`:${normalizeEmojiName(emojiRef.name)}:`}</Text>
-                {error && <Text className={cl("row-error")}>{error}</Text>}
+                <BaseText>{`:${normalizeEmojiName(emojiRef.name)}:`}</BaseText>
+                {error && <BaseText className={cl("row-error")}>{error}</BaseText>}
             </div>
             <div className={cl("row-button")}>
                 <Button

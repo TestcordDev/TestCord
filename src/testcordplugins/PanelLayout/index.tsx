@@ -36,7 +36,6 @@ import {
     getPanelLayoutPlainSettings,
     getUserAreaOrder,
     getVisibleGameOrRpc,
-    hasClassPrefix,
     initModuleManager,
     LocalActivityStore,
     makeDevBanner,
@@ -147,7 +146,6 @@ export const settings = definePluginSettings({
     panelBackgroundOpacity: { type: OptionType.SLIDER, description: "Panel background color opacity", default: 100, markers: makeRange(0, 100, 10), stickToMarkers: false, onChange: () => apply() },
     glowColor: { type: OptionType.STRING, description: "Glow hover color", default: "#ffffff", onChange: () => apply() },
     forceNativeButtonColor: { type: OptionType.BOOLEAN, default: false, description: "Force the icon color on Discord's native buttons (Mute, Deafen, Settings) even when no custom icon color is set", onChange: () => apply() },
-    hideChevrons: { type: OptionType.BOOLEAN, default: false, description: "Hide dropdown chevrons next to Mute and Deafen", onChange: () => apply() },
     lockButtonPosition: { type: OptionType.BOOLEAN, default: false, description: "Lock Button Position (prevents buttons dropping down on long status)", onChange: () => apply() },
     callCompact: { type: OptionType.BOOLEAN, default: false, description: "Compact mode for call control buttons", onChange: () => apply() },
     callButtonStylingCamera: { type: OptionType.BOOLEAN, default: false, description: "Style the camera button", onChange: () => apply() },
@@ -173,6 +171,11 @@ export const settings = definePluginSettings({
 const NATIVE_BUTTON_LABELS = new Set([
     "Toggle Plugin Panel", "Mute", "Deafen", "User Settings", "Input Options", "Output Options",
 ]);
+
+const AUDIO_BUTTON_PAIRS: ReadonlyArray<readonly [primary: string, options: string]> = [
+    ["Mute", "Input Options"],
+    ["Deafen", "Output Options"],
+];
 
 const ScreenOffIcon = getDiscordIcon(["ScreenArrowIcon"], ScreenshareIcon);
 const ScreenIcon = getDiscordIcon(["ScreenXIcon"], ScreenshareIcon);
@@ -262,6 +265,12 @@ function getBtnCfg(id: string): ButtonConfig {
     return buttonConfigs[id] ?? { label: id };
 }
 
+function getBtnCfgByCanonical(canonical: string): ButtonConfig | undefined {
+    const direct = buttonConfigs[canonical];
+    if (direct) return direct;
+    return Object.values(buttonConfigs).find(cfg => cfg.label && getCanonicalLabel(cfg.label) === canonical);
+}
+
 function setBtnCfg(id: string, patch: Partial<ButtonConfig>) {
     buttonConfigs[id] = { ...getBtnCfg(id), label: id, ...patch };
     saveConfigs();
@@ -273,18 +282,14 @@ function cssVal(val: string): string {
 
 function getBtnSelector(canonical: string): string {
     const label = cssVal(canonical);
-    // The data-deracul-label attribute is injected by the 1Hz observer, so it can
-    // lag a freshly mounted button (or be missing entirely when a plugin renders
-    // its button outside the scanned containers). The aria-label fallbacks make
-    // hide/reorder/keybind work regardless of whether injection ran yet.
     return [
         `html body ${S.panelButtons} > [data-deracul-label=${label}]`,
         `html body ${S.panelButtons} [data-deracul-label=${label}]`,
         `html body ${S.panelContainer} [data-deracul-label=${label}]`,
         `html body ${S.callControls} > [data-deracul-label=${label}]`,
         `html body ${S.callControls} [data-deracul-label=${label}]`,
-        `html body section[class*="panels_"] ${S.panelButtons} [aria-label=${label}]`,
-        `html body section[class*="panels_"] ${S.callControls} [aria-label=${label}]`,
+        `html body ${S.panelButtons} [aria-label=${label}]`,
+        `html body ${S.callControls} [aria-label=${label}]`,
     ].join(", ");
 }
 
@@ -334,7 +339,7 @@ function isBtnActive(label: string): boolean | null {
     if (ariaPressed === "true") return true;
     if (ariaPressed === "false") return false;
 
-    if (hasClassPrefix(el, "plateMuted_") || hasClassPrefix(scope, "plateMuted_")) return true;
+    if (el.matches("[class*=\"plateMuted_\"]") || scope.matches("[class*=\"plateMuted_\"]")) return true;
 
     return null;
 }
@@ -416,6 +421,73 @@ let observer: ReturnType<typeof setInterval> | null = null;
 let updateQueued = false;
 let updateFrame = 0;
 
+const patchedAudioParents = new Set<HTMLElement>();
+
+function getAudioParentAnchor(parent: HTMLElement): HTMLElement | null {
+    const chevron = parent.querySelector<HTMLElement>(S.chevron);
+    if (chevron) {
+        const rect = Element.prototype.getBoundingClientRect.call(chevron);
+        if (rect.width > 0 || rect.height > 0) return chevron;
+    }
+
+    for (const btn of Array.from(parent.querySelectorAll<HTMLElement>("button"))) {
+        const rect = Element.prototype.getBoundingClientRect.call(btn);
+        if (rect.width > 0 || rect.height > 0) return btn;
+    }
+
+    return null;
+}
+
+function patchAudioParentRect(el: HTMLElement) {
+    if (patchedAudioParents.has(el)) return;
+    patchedAudioParents.add(el);
+
+    el.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+        const rect = Element.prototype.getBoundingClientRect.call(this);
+        if (rect.width > 0 || rect.height > 0) return rect;
+        if (getComputedStyle(this).display === "contents") {
+            const anchor = getAudioParentAnchor(this);
+            if (anchor) return Element.prototype.getBoundingClientRect.call(anchor);
+        }
+        return rect;
+    };
+
+    el.getClientRects = function (this: HTMLElement): DOMRectList {
+        const rects = Element.prototype.getClientRects.call(this);
+        if (rects.length > 0) return rects;
+        if (getComputedStyle(this).display === "contents") {
+            const anchor = getAudioParentAnchor(this);
+            if (anchor) return Element.prototype.getClientRects.call(anchor);
+        }
+        return rects;
+    };
+}
+
+function patchAudioParentRects() {
+    for (const el of patchedAudioParents) {
+        if (!el.isConnected) {
+            delete (el as Partial<HTMLElement>).getBoundingClientRect;
+            delete (el as Partial<HTMLElement>).getClientRects;
+            patchedAudioParents.delete(el);
+        }
+    }
+
+    const panelButtons = document.querySelector(S.panelButtons);
+    if (!panelButtons) return;
+
+    for (const el of Array.from(panelButtons.querySelectorAll<HTMLElement>(`:scope > ${S.audioParent}`))) {
+        patchAudioParentRect(el);
+    }
+}
+
+function unpatchAudioParentRects() {
+    for (const el of patchedAudioParents) {
+        delete (el as Partial<HTMLElement>).getBoundingClientRect;
+        delete (el as Partial<HTMLElement>).getClientRects;
+    }
+    patchedAudioParents.clear();
+}
+
 function updateDomAttributes() {
     const btns = getAllButtons();
     for (const el of btns) {
@@ -426,6 +498,23 @@ function updateDomAttributes() {
             el.setAttribute("data-deracul-label", canonical);
         }
     }
+
+    const panelButtonsEl = document.querySelector(S.panelButtons);
+    if (panelButtonsEl) {
+        for (const parent of Array.from(panelButtonsEl.querySelectorAll<HTMLElement>(`:scope > ${S.audioParent}`))) {
+            const owner = AUDIO_BUTTON_PAIRS.find(([primary, options]) =>
+                parent.querySelector(`[data-deracul-label=${cssVal(primary)}], [data-deracul-label=${cssVal(options)}]`)
+            );
+            const value = owner ? owner[0] : null;
+            if (value === null) {
+                if (parent.hasAttribute("data-deracul-pair")) parent.removeAttribute("data-deracul-pair");
+            } else if (parent.getAttribute("data-deracul-pair") !== value) {
+                parent.setAttribute("data-deracul-pair", value);
+            }
+        }
+    }
+
+    patchAudioParentRects();
 }
 
 function startObserver() {
@@ -683,7 +772,6 @@ function buildCSS(): string {
 
     lines.push(`
         .deracul-btn-preview svg, .deracul-btn-preview [class*="lottieIcon"] {
-            width: 22px !important; height: 22px !important;
             color: var(--interactive-normal, var(--interactive-text-default)) !important; fill: currentColor !important;
         }
     `);
@@ -904,7 +992,6 @@ function buildCSS(): string {
         lines.push(`absolutelyNothing${callButtonStylingCamera === true ? `${defaultBtn}Camera"]:not([aria-pressed="true"])` : ""}${callButtonStylingScreenShare === true ? `${defaultBtn}Screen Share"]:not([aria-pressed="true"])` : ""}${callButtonStylingActivity === true ? `${defaultBtn}Activity"]:not([aria-pressed="true"])` : ""}${callButtonStylingSoundboard === true ? `, ${S.callControls} [data-deracul-label="Soundboard"] ${S.callButton}[type="button"]:not([aria-pressed="true"])` : ""} { background: transparent !important }`);
     }
 
-    if (st.hideChevrons) lines.push(`${S.panelButtons} ${S.chevron} { display: none !important; }`);
     if (st.hideDisconnect) lines.push(`${S.disconnect} { display: none !important; }`);
     if (st.hideVoiceStatus) lines.push(`${S.voiceStatus} { display: none !important; }`);
     if (st.hidePingIcon) lines.push(`${S.pingIcon} { display: none !important; }`);
@@ -1026,6 +1113,82 @@ function buildCustomCSS(): string {
         });
     } catch { }
 
+    const nativeOrderedEntries = Object.values(buttonConfigs)
+        .filter(cfg => {
+            if (!cfg.label || cfg.order == null || cfg.hidden) return false;
+            const canonical = getCanonicalLabel(cfg.label);
+            if (!NATIVE_BUTTON_LABELS.has(canonical)) return false;
+            if (!isSplit && canonical === "Toggle Plugin Panel") return false;
+            return true;
+        })
+        .map(cfg => ({ canonical: getCanonicalLabel(cfg.label), order: cfg.order! }));
+
+    for (const [primary, options] of AUDIO_BUTTON_PAIRS) {
+        const primaryCfg = getBtnCfgByCanonical(primary);
+        const optionsCfg = getBtnCfgByCanonical(options);
+        const primaryOrder = primaryCfg?.order;
+        const optionsOrder = optionsCfg?.order;
+
+        if (primaryOrder == null && optionsOrder == null) continue;
+
+        const pairSelector = `${S.panelButtons} > ${S.audioParent}[data-deracul-pair=${cssVal(primary)}]`;
+        const primaryHidden = Boolean(primaryCfg?.hidden);
+        const optionsHidden = Boolean(optionsCfg?.hidden);
+
+        let isPairSplit = false;
+        if (primaryOrder != null && optionsOrder != null && !primaryHidden && !optionsHidden) {
+            const low = Math.min(primaryOrder, optionsOrder);
+            const high = Math.max(primaryOrder, optionsOrder);
+            isPairSplit = nativeOrderedEntries.some(entry =>
+                entry.canonical !== primary &&
+                entry.canonical !== options &&
+                entry.order > low &&
+                entry.order < high
+            );
+        }
+
+        if (isPairSplit) {
+            // Only unwrap Discord's audioButtonParent wrapper when another native button is explicitly
+            // ordered between the primary button and its options chevron. Keeping the wrapper's box
+            // otherwise preserves audioButtonParent's bounding rect for Discord's Input/Output Options popout.
+            lines.push(`
+                html body ${pairSelector} {
+                    display: contents !important;
+                }
+                html body ${pairSelector} > button {
+                    order: ${isSplit ? 40000 : 0};
+                }
+            `);
+        } else {
+            let pairOrder: number | undefined;
+            if (primaryHidden && !optionsHidden) {
+                pairOrder = optionsOrder ?? primaryOrder;
+            } else if (optionsHidden && !primaryHidden) {
+                pairOrder = primaryOrder ?? optionsOrder;
+            } else if (primaryOrder != null && optionsOrder != null) {
+                pairOrder = Math.min(primaryOrder, optionsOrder);
+            } else {
+                pairOrder = primaryOrder ?? optionsOrder;
+            }
+
+            if (pairOrder != null) {
+                const resolvedOrder = isSplit ? (40000 + pairOrder) : pairOrder;
+                lines.push(`
+                    html body ${pairSelector} {
+                        order: ${resolvedOrder} !important;
+                    }
+                `);
+                // If only one button in the pair has a saved order (e.g. legacy configs saved before
+                // Input/Output Options were tracked), keep the sibling at the same order so DOM order
+                // is preserved inside the flex parent.
+                if (primaryOrder == null || optionsOrder == null) {
+                    const missingLabel = primaryOrder == null ? primary : options;
+                    lines.push(`${getBtnSelector(missingLabel)} { order: ${resolvedOrder} !important; }`);
+                }
+            }
+        }
+    }
+
     for (const cfg of Object.values(buttonConfigs)) {
         if (!cfg.label) continue;
 
@@ -1050,18 +1213,19 @@ function buildCustomCSS(): string {
             const label = getCanonicalLabel(cfg.label);
 
             lines.push(`
-                ${S.callControls} [data-deracul-label="${label}"] ${S.callButton}[type="button"]:not([aria-pressed="false"]):hover,
-                ${S.callControls} [data-deracul-label="${label}"] ${S.callButton}[type="button"]:not([aria-pressed="false"]),
-                ${S.panelButtons} ${S.panelButton}[data-deracul-label="${label}"]:not([aria-checked="false"]):hover,
-                ${S.panelButtons} ${S.panelButton}[data-deracul-label="${label}"]:not([aria-checked="false"]),
-                ${S.callControls} ${S.callButton}[data-deracul-label="${label}"]:not([aria-pressed="false"]):hover,
-                ${S.callControls} ${S.callButton}[data-deracul-label="${label}"]:not([aria-pressed="false"]),
-                ${S.panelButtons} ${S.panelButton}[aria-label="${label}"]:not([aria-checked="false"]):hover,
-                ${S.panelButtons} ${S.panelButton}[aria-label="${label}"]:not([aria-checked="false"]),
+                ${S.callControls} [data-deracul-label="${label}"] ${S.callButton}[type="button"]:not([aria-pressed="false"], ${S.chevron}):hover,
+                ${S.callControls} [data-deracul-label="${label}"] ${S.callButton}[type="button"]:not([aria-pressed="false"], ${S.chevron}),
+                ${S.panelButtons} ${S.panelButton}[data-deracul-label="${label}"]:not([aria-checked="false"], ${S.chevron}):hover,
+                ${S.panelButtons} ${S.panelButton}[data-deracul-label="${label}"]:not([aria-checked="false"], ${S.chevron}),
+                ${S.callControls} ${S.callButton}[data-deracul-label="${label}"]:not([aria-pressed="false"], ${S.chevron}):hover,
+                ${S.callControls} ${S.callButton}[data-deracul-label="${label}"]:not([aria-pressed="false"], ${S.chevron}),
+                ${S.panelButtons} ${S.panelButton}[aria-label="${label}"]:not([aria-checked="false"], ${S.chevron}):hover,
+                ${S.panelButtons} ${S.panelButton}[aria-label="${label}"]:not([aria-checked="false"], ${S.chevron}),
+                ${S.panelButtons} ${S.chevron}[aria-label="${label}"][class*=popoutOpen_]:hover,
+                ${S.panelButtons} ${S.chevron}[aria-label="${label}"][class*=popoutOpen_],
                 ${S.previewButtonOn}[data-deracul-label="${label}"]:hover,
                 ${S.previewButtonOn}[data-deracul-label="${label}"] {
                     background-color: ${finalColor} !important;
-                    color: white !important;
                     border-radius: ${finalRadius} !important;
                     border: none !important;
                 }
@@ -1090,6 +1254,8 @@ function buildCustomCSS(): string {
                 ${S.callControls} ${S.callButton}[data-deracul-label="${label}"][aria-pressed="false"],
                 ${S.panelButtons} ${S.panelButton}[aria-label="${label}"][aria-checked="false"]:hover,
                 ${S.panelButtons} ${S.panelButton}[aria-label="${label}"][aria-checked="false"],
+                ${S.panelButtons} ${S.chevron}[aria-label="${label}"]:not([class*=popoutOpen_]):hover,
+                ${S.panelButtons} ${S.chevron}[aria-label="${label}"]:not([class*=popoutOpen_]),
                 ${S.previewButtonOff}[data-deracul-label="${label}"]:hover,
                 ${S.previewButtonOff}[data-deracul-label="${label}"] {
                     --custom-nameplate-neutral-hovered: ${finalColorHovered} !important;
@@ -1588,12 +1754,65 @@ function getBtnItems(): BtnItem[] {
 function getDragGroup(item: BtnItem): "call" | "native" | "user" {
     const canonical = getCanonicalLabel(item.label);
     if (canonical === "Camera" || canonical === "Screen Share" || canonical === "Activity" || canonical === "Soundboard") return "call";
-    if (canonical === "Toggle Plugin Panel" || canonical === "Mute" || canonical === "Deafen" || canonical === "User Settings") return "native";
+    if (NATIVE_BUTTON_LABELS.has(canonical)) return "native";
     return "user";
 }
 
+function isSplitLayout() {
+    return settings.store.userPanelLayout.startsWith("split_");
+}
+
+function canDropAcross(a: BtnItem, b: BtnItem) {
+    const ga = getDragGroup(a);
+    const gb = getDragGroup(b);
+    if (ga === gb) return true;
+    if (ga === "call" || gb === "call") return false;
+    return !isSplitLayout();
+}
+
+function isAudioOptionsItem(item: BtnItem) {
+    const canonical = getCanonicalLabel(item.label);
+    return AUDIO_BUTTON_PAIRS.some(([, options]) => options === canonical);
+}
+
+function getOptionsPartner(item: BtnItem, list: BtnItem[]): BtnItem | undefined {
+    const canonical = getCanonicalLabel(item.label);
+    const pair = AUDIO_BUTTON_PAIRS.find(([primary]) => primary === canonical);
+    if (!pair) return undefined;
+    return list.find(it => getCanonicalLabel(it.label) === pair[1]);
+}
+
+function getPrimaryOf(item: BtnItem, list: BtnItem[]): BtnItem | undefined {
+    const canonical = getCanonicalLabel(item.label);
+    const pair = AUDIO_BUTTON_PAIRS.find(([, options]) => options === canonical);
+    if (!pair) return undefined;
+    return list.find(it => getCanonicalLabel(it.label) === pair[0]);
+}
+
+function setOrderForItem(item: BtnItem, order: number) {
+    const canonical = getCanonicalLabel(item.label);
+    for (const [key, cfg] of Object.entries(buttonConfigs)) {
+        if (key !== item.id && typeof cfg.label === "string" && getCanonicalLabel(cfg.label) === canonical) {
+            setBtnCfg(key, { order });
+        }
+    }
+    setBtnCfg(item.id, { order });
+}
+
+function gluePairs(list: BtnItem[]): BtnItem[] {
+    const next = [...list];
+    for (const [primary, options] of AUDIO_BUTTON_PAIRS) {
+        const primaryIdx = next.findIndex(it => getCanonicalLabel(it.label) === primary);
+        const optionsIdx = next.findIndex(it => getCanonicalLabel(it.label) === options);
+        if (primaryIdx === -1 || optionsIdx === -1) continue;
+        const [optionsItem] = next.splice(optionsIdx, 1);
+        const newPrimaryIdx = next.findIndex(it => getCanonicalLabel(it.label) === primary);
+        next.splice(newPrimaryIdx + 1, 0, optionsItem);
+    }
+    return next;
+}
+
 function ButtonsDragTab() {
-    const { pluginsCollapsed } = settings.store;
     const [, forceUpdate] = React.useReducer(x => x + 1, 0);
     const [items, setItems] = React.useState<BtnItem[]>(() => getBtnItems());
     const [listeningId, setListeningId] = React.useState<string | null>(null);
@@ -1620,6 +1839,10 @@ function ButtonsDragTab() {
     }, [listeningId]);
 
     const handleDragStart = (e: React.DragEvent, index: number) => {
+        if (isAudioOptionsItem(items[index])) {
+            e.preventDefault();
+            return;
+        }
         dragFromIndex.current = index;
         dragFromGroup.current = getDragGroup(items[index]);
         setActiveDragIndex(index);
@@ -1632,7 +1855,8 @@ function ButtonsDragTab() {
 
     const handleDragOver = (e: React.DragEvent, index: number) => {
         e.preventDefault();
-        if (dragFromGroup.current !== null && dragFromGroup.current !== getDragGroup(items[index])) {
+        const fromItem = dragFromIndex.current !== null ? items[dragFromIndex.current] : null;
+        if (fromItem && !canDropAcross(fromItem, items[index])) {
             e.dataTransfer.dropEffect = "none";
             if (dragOverIndex !== null) setDragOverIndex(null);
             return;
@@ -1649,19 +1873,26 @@ function ButtonsDragTab() {
         if (
             fromIndex !== null && fromIndex >= 0 && fromIndex < items.length &&
             targetIndex >= 0 && targetIndex < items.length &&
-            getDragGroup(items[fromIndex]) === getDragGroup(items[targetIndex])
+            canDropAcross(items[fromIndex], items[targetIndex])
         ) {
-            const desiredSlot = dropPosition === "after" ? targetIndex + 1 : targetIndex;
-            const insertIndex = fromIndex < desiredSlot ? desiredSlot - 1 : desiredSlot;
-            if (insertIndex !== fromIndex && insertIndex >= 0 && insertIndex < items.length) {
-                setItems(prev => {
-                    const next = [...prev];
-                    const [moved] = next.splice(fromIndex, 1);
-                    next.splice(insertIndex, 0, moved);
-                    next.forEach((it, idx) => setBtnCfg(it.id, { order: idx * 10 }));
-                    apply();
-                    return next;
-                });
+            const moved = items[fromIndex];
+            const partner = getOptionsPartner(moved, items);
+            const block = partner ? [moved, partner] : [moved];
+            const after = dropPosition === "after";
+            let target = items[targetIndex];
+            const targetPrimary = getPrimaryOf(target, items);
+            const targetPartner = getOptionsPartner(target, items);
+            if (targetPrimary && !after) target = targetPrimary;
+            else if (targetPartner && after) target = targetPartner;
+
+            if (!block.includes(target)) {
+                const remaining = items.filter(it => !block.includes(it));
+                const insertAt = remaining.indexOf(target) + (after ? 1 : 0);
+                remaining.splice(insertAt, 0, ...block);
+                const next = gluePairs(remaining);
+                next.forEach((it, idx) => setOrderForItem(it, idx * 10));
+                apply();
+                setItems(next);
             }
         }
         dragFromIndex.current = null;
@@ -1725,10 +1956,6 @@ function ButtonsDragTab() {
                                     const isSoundboard = canonical === "Soundboard";
                                     const isCamera = canonical === "Camera";
                                     const isScreenShare = canonical === "Screen Share";
-                                    const isMute = canonical === "Mute";
-                                    const isDeafen = canonical === "Deafen";
-                                    const isUserSettings = canonical === "User Settings";
-                                    const isTogglePluginPanel = canonical === "Toggle Plugin Panel";
                                     const isPanelLayout = canonical === "Panel Layout" || item.id === "Panel Layout" || item.label === "Panel Layout";
 
                                     if (isCamera || isScreenShare || isActivity || isSoundboard) {
@@ -1736,7 +1963,7 @@ function ButtonsDragTab() {
                                         return;
                                     }
 
-                                    if (isTogglePluginPanel || isMute || isDeafen || isUserSettings) { return; }
+                                    if (getDragGroup(item) === "native") return null;
 
                                     return (
                                         <div
@@ -1965,11 +2192,13 @@ function ButtonsDragTab() {
                                     const isOver = dragOverIndex === index && activeDragIndex !== index;
                                     const canonical = getCanonicalLabel(item.label);
                                     const isMute = canonical === "Mute";
+                                    const isInputOptions = canonical === "Input Options";
                                     const isDeafen = canonical === "Deafen";
+                                    const isOutputOptions = canonical === "Output Options";
                                     const isUserSettings = canonical === "User Settings";
                                     const isTogglePluginPanel = canonical === "Toggle Plugin Panel";
 
-                                    if (!isMute && !isDeafen && !isUserSettings && !isTogglePluginPanel) { return; }
+                                    if (getDragGroup(item) !== "native") return null;
 
                                     return (
                                         <div
@@ -2034,6 +2263,17 @@ function ButtonsDragTab() {
                                                     <MuteOffIcon width={20} height={20} size="smmd" />
                                                 </div>
                                             )}
+                                            {isInputOptions && (
+                                                <div
+                                                    className="deracul-btn-preview"
+                                                    style={{
+                                                        width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "var(--background-tertiary, var(--background-surface-highest))",
+                                                        display: "flex", alignItems: "center", justifyContent: "center", color: item.id === "Game Activity" ? "var(--status-danger)" : "var(--text-default)",
+                                                        boxShadow: "0 2px 4px rgba(0,0,0,0.15)", pointerEvents: "none"
+                                                }}>
+                                                    <CollapseIcon width={12} height={12} size="smmd" />
+                                                </div>
+                                            )}
                                             {isDeafen && (
                                                 <div
                                                     className="deracul-btn-preview"
@@ -2043,6 +2283,17 @@ function ButtonsDragTab() {
                                                         boxShadow: "0 2px 4px rgba(0,0,0,0.15)", pointerEvents: "none"
                                                 }}>
                                                     <DeafenOffIcon width={20} height={20} size="smmd" />
+                                                </div>
+                                            )}
+                                            {isOutputOptions && (
+                                                <div
+                                                    className="deracul-btn-preview"
+                                                    style={{
+                                                        width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "var(--background-tertiary, var(--background-surface-highest))",
+                                                        display: "flex", alignItems: "center", justifyContent: "center", color: item.id === "Game Activity" ? "var(--status-danger)" : "var(--text-default)",
+                                                        boxShadow: "0 2px 4px rgba(0,0,0,0.15)", pointerEvents: "none"
+                                                }}>
+                                                    <CollapseIcon width={12} height={12} size="smmd" />
                                                 </div>
                                             )}
                                             {isUserSettings && (
@@ -2055,6 +2306,17 @@ function ButtonsDragTab() {
                                                 }}>
                                                     <SettingsIcon width={20} height={20} size="smmd" />
                                                 </div>
+                                            )}
+                                            {!isMute && !isInputOptions && !isDeafen && !isOutputOptions && !isUserSettings && !isTogglePluginPanel && (
+                                                <div
+                                                    className="deracul-btn-preview"
+                                                    dangerouslySetInnerHTML={{ __html: item.iconHTML }}
+                                                    style={{
+                                                        width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "var(--background-tertiary, var(--background-surface-highest))",
+                                                        display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-default)",
+                                                        boxShadow: "0 2px 4px rgba(0,0,0,0.15)", pointerEvents: "none"
+                                                    }}
+                                                />
                                             )}
                                             <MiniToggle
                                                 value={!cfg.hidden}
@@ -2553,7 +2815,9 @@ function CustomizationRowButton({
     const canonical = getCanonicalLabel(item.label);
     const isTogglePluginPanel = canonical === "Toggle Plugin Panel";
     const isMute = canonical === "Mute";
+    const isInputOptions = canonical === "Input Options";
     const isDeafen = canonical === "Deafen";
+    const isOutputOptions = canonical === "Output Options";
     const isUserSettings = canonical === "User Settings";
     const isActivity = canonical === "Activity";
     const isSoundboard = canonical === "Soundboard";
@@ -2606,13 +2870,19 @@ function CustomizationRowButton({
                 {isMute && (
                     <MuteOffIcon width={20} height={20} size="smmd" />
                 )}
+                {isInputOptions && (
+                    <CollapseIcon width={12} height={12} size="smmd" />
+                )}
                 {isDeafen && (
                     <DeafenOffIcon width={20} height={20} size="smmd" />
+                )}
+                {isOutputOptions && (
+                    <CollapseIcon width={12} height={12} size="smmd" />
                 )}
                 {isUserSettings && (
                     <SettingsIcon width={20} height={20} size="smmd" />
                 )}
-                {!isTogglePluginPanel && !isMute && !isDeafen && !isCamera && !isScreenShare && !isSoundboard && !isActivity && !isUserSettings && (
+                {!isTogglePluginPanel && !isMute && !isInputOptions && !isDeafen && !isOutputOptions && !isCamera && !isScreenShare && !isSoundboard && !isActivity && !isUserSettings && (
                     <SvgPreview icon={item.iconHTML} enabled={true} />
                 )}
             </div>
@@ -2733,7 +3003,9 @@ function SettingsModal({ modalProps }: { modalProps: RenderModalProps; }) {
                                         const cfg = getBtnCfg(item.id);
                                         const canonical = getCanonicalLabel(item.label);
                                         const isMute = canonical === "Mute";
+                                        const isInputOptions = canonical === "Input Options";
                                         const isDeafen = canonical === "Deafen";
+                                        const isOutputOptions = canonical === "Output Options";
                                         const isUserSettings = canonical === "User Settings";
                                         const isActivity = canonical === "Activity";
                                         const isSoundboard = canonical === "Soundboard";
@@ -2746,7 +3018,7 @@ function SettingsModal({ modalProps }: { modalProps: RenderModalProps; }) {
                                             return;
                                         }
 
-                                        if (isTogglePluginPanel || isMute || isDeafen || isUserSettings || cfg.hidden) { return; }
+                                        if (isTogglePluginPanel || isMute || isInputOptions || isDeafen || isOutputOptions || isUserSettings || cfg.hidden) { return; }
 
                                         return (
                                             <CustomizationRowButton
@@ -2828,11 +3100,13 @@ function SettingsModal({ modalProps }: { modalProps: RenderModalProps; }) {
                                     {items.map(item => {
                                         const canonical = getCanonicalLabel(item.label);
                                         const isMute = canonical === "Mute";
+                                        const isInputOptions = canonical === "Input Options";
                                         const isDeafen = canonical === "Deafen";
+                                        const isOutputOptions = canonical === "Output Options";
                                         const isUserSettings = canonical === "User Settings";
                                         const isTogglePluginPanel = canonical === "Toggle Plugin Panel";
 
-                                        if (!isMute && !isDeafen && !isUserSettings && !isTogglePluginPanel) { return; }
+                                        if (!isMute && !isInputOptions && !isDeafen && !isOutputOptions && !isUserSettings && !isTogglePluginPanel) { return; }
 
                                         return (
                                             <CustomizationRowButton
@@ -2902,7 +3176,9 @@ function SettingModalItem({
     const isScreenShare = canonical === "Screen Share";
     const isTogglePluginPanel = canonical === "Toggle Plugin Panel";
     const isMute = canonical === "Mute";
+    const isInputOptions = canonical === "Input Options";
     const isDeafen = canonical === "Deafen";
+    const isOutputOptions = canonical === "Output Options";
     const defaultPreviewOnClasses = "buttonPreview previewButtonOn icon-color-fix button__201d5 lookBlank__201d5";
     const defaultPreviewOffClasses = "buttonPreview previewButtonOff icon-color-fix";
 
@@ -3180,7 +3456,7 @@ function SettingModalItem({
                             <Flex flexDirection="column" alignItems="center" gap={8}>
                                 <BaseText size="xs" color="text-muted">OFF State</BaseText>
                                 <button
-                                    className={!isTogglePluginPanel && !isMute && !isDeafen && !isCamera && !isScreenShare ? `${defaultPreviewOffClasses} plateMuted__67645` : ((isCamera && !callButtonStylingCamera) || (isScreenShare && !callButtonStylingScreenShare) || (isSoundboard && !callButtonStylingSoundboard) || (isActivity && !callButtonStylingActivity)) ? `${defaultPreviewOffClasses} call-button-style` : defaultPreviewOffClasses}
+                                    className={!isTogglePluginPanel && !isMute && !isInputOptions && !isDeafen && !isOutputOptions && !isCamera && !isScreenShare ? `${defaultPreviewOffClasses} plateMuted__67645` : ((isCamera && !callButtonStylingCamera) || (isScreenShare && !callButtonStylingScreenShare) || (isSoundboard && !callButtonStylingSoundboard) || (isActivity && !callButtonStylingActivity)) ? `${defaultPreviewOffClasses} call-button-style` : defaultPreviewOffClasses}
                                     data-deracul-label={cfg.label}
                                     style={{
                                         "--custom-nameplate-neutral-hovered": customNameplateNeutralHovered,
@@ -3219,13 +3495,19 @@ function SettingModalItem({
                                     {isMute && (
                                         <MuteOffIcon width={20} height={20} size="smmd" />
                                     )}
+                                    {isInputOptions && (
+                                        <CollapseIcon width={12} height={12} size="smmd" style={{ flexShrink: 0 }} />
+                                    )}
                                     {isDeafen && (
                                         <DeafenOffIcon width={20} height={20} size="smmd" />
+                                    )}
+                                    {isOutputOptions && (
+                                        <CollapseIcon width={12} height={12} size="smmd" style={{ flexShrink: 0 }} />
                                     )}
                                     {isUserSettings && (
                                         <SettingsIcon width={20} height={20} size="smmd" />
                                     )}
-                                    {!isTogglePluginPanel && !isMute && !isDeafen && !isCamera && !isScreenShare && !isSoundboard && !isActivity && !isUserSettings && (
+                                    {!isTogglePluginPanel && !isMute && !isInputOptions && !isDeafen && !isOutputOptions && !isCamera && !isScreenShare && !isSoundboard && !isActivity && !isUserSettings && (
                                         <SvgPreview icon={icon} enabled={false} />
                                     )}
                                 </button>
@@ -3277,12 +3559,18 @@ function SettingModalItem({
                                     <span className="vc-drawer-label" style={{ marginLeft: "6px" }}>{settings.store.drawerLabelText || "P"}</span>
                                 )}
                                 {isMute && (
-                                    <MuteIcon width={20} height={20} size="smmd" />
+                                    <MuteOffIcon width={20} height={20} size="smmd" />
+                                )}
+                                {isInputOptions && (
+                                    <CollapseOffIcon width={12} height={12} size="smmd" style={{ flexShrink: 0 }} />
                                 )}
                                 {isDeafen && (
-                                    <DeafenIcon width={20} height={20} size="smmd" />
+                                    <DeafenOffIcon width={20} height={20} size="smmd" />
                                 )}
-                                {!isTogglePluginPanel && !isMute && !isDeafen && !isCamera && !isScreenShare && !isSoundboard && !isActivity && !isUserSettings && (
+                                {isOutputOptions && (
+                                    <CollapseOffIcon width={12} height={12} size="smmd" style={{ flexShrink: 0 }} />
+                                )}
+                                {!isTogglePluginPanel && !isMute && !isInputOptions && !isDeafen && !isOutputOptions && !isCamera && !isScreenShare && !isSoundboard && !isActivity && !isUserSettings && (
                                     <SvgPreview icon={icon} enabled={true} />
                                 )}
                             </button>
@@ -3551,7 +3839,6 @@ function PanelLayoutModal({ modalProps }: { modalProps: RenderModalProps; }) {
 
                         <SectionHeading>Extra Features</SectionHeading>
                         <Card variant="primary">
-                            <FormSwitch title="Hide Dropdown Chevrons" description="Removes the tiny arrows next to Mute/Deafen." value={s.hideChevrons} onChange={v => set("hideChevrons", v)} />
                             <FormSwitch title="Lock Button Position" description="Prevents Mute, Deafen, and Settings buttons from dropping down to a new row when you have a long status or share screen." value={s.lockButtonPosition} onChange={v => set("lockButtonPosition", v)} />
                             <FormSwitch title="Hide line" description="Hide the line between user and buttons" value={s.hideLine} onChange={v => set("hideLine", v)} />
                             <FormSwitch title="Fix Profile Nameplate" description="Fixes the rounding of the profile nameplate" value={s.fixProfileNameplate} onChange={v => set("fixProfileNameplate", v)} />
@@ -3765,6 +4052,7 @@ export default definePlugin({
         unsubscribeModules = null;
         stopModuleManager();
         stopObserver();
+        unpatchAudioParentRects();
         SettingsStore.removeChangeListener("plugins.TestcordHelper.userAreaButtonIconColor", apply);
         document.getElementById(STYLE_ID)?.remove();
         document.getElementById(CUSTOM_STYLE_ID)?.remove();

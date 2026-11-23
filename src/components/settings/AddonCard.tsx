@@ -19,8 +19,8 @@
 import "./AddonCard.css";
 
 import { Badge } from "@components/Badge";
+import { BaseText } from "@components/BaseText";
 import { Switch } from "@components/Switch";
-import { Text } from "@components/Text";
 import { classNameFactory } from "@utils/css";
 import { Tooltip, useRef } from "@webpack/common";
 import type { MouseEventHandler, ReactNode } from "react";
@@ -57,7 +57,7 @@ export function AddonCard({ disabled, isNew, sourceBadge, warningBadge, tooltip,
         >
             <div className={cl("header")}>
                 <div className={cl("name-author")}>
-                    <Text size="md" weight="bold" className={cl("name")}>
+                    <BaseText size="md" weight="bold" className={cl("name")}>
                         <div ref={titleContainerRef} className={cl("title-container")}>
                             <div
                                 ref={titleRef}
@@ -80,12 +80,12 @@ export function AddonCard({ disabled, isNew, sourceBadge, warningBadge, tooltip,
                             </div>
                         </div>
                         {isNew && <Badge text="NEW" variant="danger" />}
-                    </Text>
+                    </BaseText>
 
                     {!!author && (
-                        <Text size="md" color="text-subtle" className={cl("author")}>
+                        <BaseText size="md" color="text-subtle" className={cl("author")}>
                             {author}
-                        </Text>
+                        </BaseText>
                     )}
                 </div>
 

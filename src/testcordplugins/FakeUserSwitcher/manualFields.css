@@ -58,6 +58,7 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.6px;
+    color: inherit;
 }
 
 .fus-mf-collapse-chevron {
@@ -67,6 +68,39 @@
 
 .fus-mf-collapse-body {
     margin-top: 8px;
+}
+
+.vc-fus-collapse-panel {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 0.35s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.vc-fus-collapse[data-open="true"] > .vc-fus-collapse-panel {
+    grid-template-rows: 1fr;
+    opacity: 1;
+}
+
+.vc-fus-collapse-content {
+    min-height: 0;
+    overflow: hidden;
+}
+
+.vc-fus-collapse[data-open="true"] > .fus-mf-collapse-header .fus-mf-collapse-chevron {
+    transform: rotate(180deg);
+}
+
+.vc-fus-collapse[data-animations-disabled="true"] > .vc-fus-collapse-panel,
+.vc-fus-collapse[data-animations-disabled="true"] > .fus-mf-collapse-header .fus-mf-collapse-chevron {
+    transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vc-fus-collapse-panel,
+    .vc-fus-collapse .fus-mf-collapse-chevron {
+        transition: none;
+    }
 }
 
 /* Nameplate picker — wide rectangular tiles (nameplates are banners, not
@@ -444,4 +478,46 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.vc-fus-cosmetics .fus-mf-collapse-header {
+    background: var(--background-secondary-alt);
+    border-color: var(--background-modifier-accent);
+    color: var(--text-default, var(--text-normal, #dbdee1));
+}
+
+.vc-fus-cosmetics .fus-mf-section-label {
+    color: var(--text-muted, #949ba4);
+}
+
+.vc-fus-cosmetics .fus-mf-collapse-body {
+    padding: 12px;
+    border: 1px solid var(--background-modifier-accent);
+    border-radius: 8px;
+    background: var(--background-tertiary);
+}
+
+.vc-fus-cosmetics .fus-mf-collapse-body > .fus-mf-field:last-child {
+    margin-bottom: 0;
+}
+
+.vc-fus-cosmetics-hint {
+    margin-block: 6px 8px;
+    color: var(--text-muted, #949ba4);
+}
+
+.fus-mf-banner-preview {
+    width: 100%;
+    height: 60px;
+    margin-top: 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background-size: cover;
+    background-position: center;
+}
+
+.fus-mf-warning {
+    color: var(--status-warning);
+    font-size: 11px;
+    margin-top: 4px;
 }

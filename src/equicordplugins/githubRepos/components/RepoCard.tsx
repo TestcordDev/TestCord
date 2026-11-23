@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Text } from "@components/Text";
+import { BaseText } from "@components/BaseText";
 import { getLanguageColor } from "@equicordplugins/githubRepos/colors";
 import { RepoCardProps } from "@equicordplugins/githubRepos/types";
 import { getLanguageIconUrl } from "@equicordplugins/githubRepos/utils";
@@ -23,13 +23,13 @@ export function RepoCard({ repo, showStars, showLanguage }: RepoCardProps) {
                 <img className={cl("art-icon")} src={getLanguageIconUrl(repo.language)} alt="" />
             </div>
             <div className={cl("info")}>
-                <Text size="sm" weight="semibold" className={cl("name")}>
+                <BaseText size="sm" weight="semibold" className={cl("name")}>
                     {repo.name}
-                </Text>
+                </BaseText>
                 {repo.description && (
-                    <Text size="sm" className={cl("description")}>
+                    <BaseText size="sm" className={cl("description")}>
                         {repo.description}
-                    </Text>
+                    </BaseText>
                 )}
                 {(showLanguage || showStars) && (
                     <div className={cl("meta")}>

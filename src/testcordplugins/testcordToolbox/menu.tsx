@@ -58,18 +58,21 @@ function buildPluginMenu(showPluginMenu: boolean, query: string, setQuery: (q: s
             action={() => openSettingsTabModal(PluginsTab)}
         >
             {Menu.MenuSearchControl && Menu.MenuControlItem && (
-                <Menu.MenuControlItem
-                    id="plugins-search"
-                    control={(props, ref) => (
-                        <Menu.MenuSearchControl
-                            {...props}
-                            ref={ref}
-                            query={query}
-                            onChange={setQuery}
-                            placeholder="Search plugins"
-                        />
-                    )}
-                />
+                <>
+                    <Menu.MenuControlItem
+                        id="plugins-search"
+                        control={(props, ref) => (
+                            <Menu.MenuSearchControl
+                                {...props}
+                                ref={ref}
+                                query={query}
+                                onChange={setQuery}
+                                placeholder="Search plugins"
+                            />
+                        )}
+                    />
+                    <Menu.MenuSeparator />
+                </>
             )}
             {buildPluginMenuEntries(false, query)}
         </Menu.MenuItem>

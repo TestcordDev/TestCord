@@ -656,11 +656,9 @@ function queueRecord(message: LoggedMessage, status: LogStatus) {
         hidden: pending?.hidden
     };
     pendingWrites.set(message.id, record);
-    try {
-        if (record.channel_id) {
-            upsertChannelMirror(finalStatus === LogStatus.EDITED ? channelAllEdited : channelAllDeleted, record);
-        }
-    } catch { }
+    if (record.channel_id) {
+        upsertChannelMirror(finalStatus === LogStatus.EDITED ? channelAllEdited : channelAllDeleted, record);
+    }
     invalidateLoggedCaches(message.id);
     scheduleFlush();
 }

@@ -24,7 +24,8 @@ function loadEncrypted(badgeCrypto: Record<string, unknown>, fetch: unknown) {
         {
             "@shared/vencordUserAgent": { gitHashShort: "test" },
             "@utils/Logger": { Logger: class { debug(): void {} } },
-            "./badgeCrypto": badgeCrypto
+            "./badgeCrypto": badgeCrypto,
+            "./personalLayouts": { acceptSyncedBadgeLayout: async () => undefined }
         },
         { AbortController, VERSION: "2.3.6", IS_WEB: false, setTimeout, clearTimeout, fetch }
     );

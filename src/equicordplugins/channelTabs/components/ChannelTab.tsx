@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Text } from "@components/Text";
+import { BaseText } from "@components/BaseText";
 import { ChannelTabsProps, closeTab, ensureUnreadFallbackCountsLoaded, getNotificationDotState, getUnreadFallbackCounts, isTabSelected, moveDraggedTabs, moveToTab, openedTabs, settings, updateUnreadFallbackCounts } from "@equicordplugins/channelTabs/util";
 import { ActivityIcon, CircleQuestionIcon, DiscoveryIcon, EnvelopeIcon, FriendsIcon, ICYMIIcon, NitroIcon, QuestIcon, ShopIcon } from "@equicordplugins/channelTabs/util/icons";
 import { getActiveAutoCompletes } from "@equicordplugins/questify/utils/completion";
@@ -56,7 +56,7 @@ const GuildIcon = ({ guild }: { guild: Guild; }) => {
             className={cl("icon")}
         />
         : <div className={cl("guild-acronym-icon")}>
-            <Text size="xs" weight="semibold" tag="span">{getGuildAcronym(guild)}</Text>
+            <BaseText size="xs" weight="semibold" tag="span">{getGuildAcronym(guild)}</BaseText>
         </div>;
 };
 
@@ -170,7 +170,7 @@ function ChannelTabContent(props: ChannelTabsProps & {
     guild?: Guild,
     channel?: Channel;
 }) {
-    const { guild, guildId, channel, channelId } = props;
+    const { guild, guildId, channel, channelId, compact } = props;
     const userId = UserStore.getCurrentUser()?.id;
     const recipients = channel?.recipients;
     const {
@@ -196,7 +196,7 @@ function ChannelTabContent(props: ChannelTabsProps & {
                 <>
                     <GuildIcon guild={guild} />
                     <ChannelTypeIcon channel={channel} guild={guild} />
-                    <Text className={cl("name-text")}>{channel.name}</Text>
+                    <BaseText className={cl("name-text")}>{channel.name}</BaseText>
                     <NotificationDot channelIds={[channel.id]} />
                     <TypingIndicator isTyping={isTyping} />
                 </>
@@ -223,7 +223,7 @@ function ChannelTabContent(props: ChannelTabsProps & {
             return (
                 <>
                     <GuildIcon guild={guild} />
-                    <Text className={cl("name-text")}>{name}</Text>
+                    <BaseText className={cl("name-text")}>{name}</BaseText>
                 </>
             );
         }
@@ -243,9 +243,9 @@ function ChannelTabContent(props: ChannelTabsProps & {
                         isTyping={isTyping}
                         isMobile={isMobile}
                     />
-                    <Text className={cl("name-text")}>
+                    <BaseText className={cl("name-text")}>
                         {username}
-                    </Text>
+                    </BaseText>
                     <NotificationDot channelIds={[channel.id]} />
                     {!showStatusIndicators && <TypingIndicator isTyping={isTyping} />}
                 </>
@@ -255,7 +255,7 @@ function ChannelTabContent(props: ChannelTabsProps & {
             return (
                 <>
                     <ChannelIcon channel={channel} />
-                    <Text className={cl("name-text")}>{channel?.name || getIntlMessage("GROUP_DM")}</Text>
+                    <BaseText className={cl("name-text")}>{channel?.name || getIntlMessage("GROUP_DM")}</BaseText>
                     <NotificationDot channelIds={[channel.id]} />
                     <TypingIndicator isTyping={isTyping} />
                 </>
@@ -283,7 +283,7 @@ function ChannelTabContent(props: ChannelTabsProps & {
             return (
                 <>
                     <Icon />
-                    <Text className={cl("name-text")}>{label}</Text>
+                    <BaseText className={cl("name-text")}>{label}</BaseText>
                 </>
             );
         }
@@ -293,7 +293,7 @@ function ChannelTabContent(props: ChannelTabsProps & {
         return (
             <>
                 <FriendsIcon />
-                <Text className={cl("name-text")}>{getIntlMessage("FRIENDS")}</Text>
+                <BaseText className={cl("name-text")}>{getIntlMessage("FRIENDS")}</BaseText>
             </>
         );
     }
@@ -301,7 +301,7 @@ function ChannelTabContent(props: ChannelTabsProps & {
     return (
         <>
             <CircleQuestionIcon />
-            <Text className={cl("name-text")}>{getIntlMessage("UNKNOWN_CHANNEL")}</Text>
+            <BaseText className={cl("name-text")}>{getIntlMessage("UNKNOWN_CHANNEL")}</BaseText>
         </>
     );
 }

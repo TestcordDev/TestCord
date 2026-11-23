@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { BaseText } from "@components/BaseText";
 import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
-import { Text } from "@components/Text";
 import { apiConstants, deleteData, getData, saveData } from "@equicordplugins/songSpotlight.desktop/lib/api";
 import { presentOAuth2Modal } from "@equicordplugins/songSpotlight.desktop/lib/oauth2";
 import { useAuthorizationStore } from "@equicordplugins/songSpotlight.desktop/lib/stores/AuthorizationStore";
@@ -110,19 +110,19 @@ export default function Settings({ templateData }: SettingsProps) {
 
     return (
         <Flex flexDirection="column" gap="20px">
-            <Text size="md" weight="normal">
+            <BaseText size="md" weight="normal">
                 You can also view your songs via the {Parser.parse("</songspotlight:1468320979938971802>")} command!
-            </Text>
+            </BaseText>
             {localData
                 ? (
                     <Flex flexDirection="column" gap="12px">
                         <Flex flexDirection="column" gap={0}>
-                            <Text size="lg" weight="semibold">Songs</Text>
+                            <BaseText size="lg" weight="semibold">Songs</BaseText>
                             {self?.at
                                 && (
-                                    <Text size="xs" weight="normal" className={cl("sub")}>
+                                    <BaseText size="xs" weight="normal" className={cl("sub")}>
                                         Last updated <b>{Intl.DateTimeFormat().format(new Date(self.at))}</b>
-                                    </Text>
+                                    </BaseText>
                                 )}
                         </Flex>
                         <Flex flexDirection="column" gap="6px">
@@ -167,7 +167,7 @@ export default function Settings({ templateData }: SettingsProps) {
                 )
                 : <Spinner type={Spinner.Type.WANDERING_CUBES} />}
             <Flex flexDirection="column" gap="12px">
-                <Text size="lg" weight="semibold">Authorization</Text>
+                <BaseText size="lg" weight="semibold">Authorization</BaseText>
                 <div className={cl("twin-buttons")}>
                     <Button
                         variant="dangerPrimary"

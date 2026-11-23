@@ -17,12 +17,11 @@
 */
 
 import { isPluginEnabled } from "@api/PluginManager";
+import { BaseText } from "@components/BaseText";
 import ErrorBoundary from "@components/ErrorBoundary";
-import { Text } from "@components/Text";
 import PermissionsViewerPlugin from "@plugins/permissionsViewer";
 import openRolesAndUsersPermissionsModal from "@plugins/permissionsViewer/components/RolesAndUsersPermissions";
 import { sortPermissionOverwrites } from "@plugins/permissionsViewer/utils";
-import { cl, settings } from "@plugins/showHiddenChannels";
 import { getUniqueUsername } from "@utils/discord";
 import { classes } from "@utils/misc";
 import { formatDurationVerbose } from "@utils/text";
@@ -30,6 +29,8 @@ import type { Channel, GuildMember, Role, RoleOrUserPermission, User } from "@ve
 import { findByPropsLazy, findComponentByCodeLazy, findCssClassesLazy } from "@webpack";
 import { EmojiStore, FluxDispatcher, GuildMemberStore, GuildRoleStore, GuildStore, Parser, PermissionsBits, PermissionStore, showToast, SnowflakeUtils, Timestamp, Toasts, Tooltip, useEffect, UserStore, useState } from "@webpack/common";
 import { ComponentType } from "react";
+
+import { cl, settings } from "..";
 
 const enum SortOrderTypes {
     LATEST_ACTIVITY = 0,
@@ -40,6 +41,11 @@ const enum ForumLayoutTypes {
     DEFAULT = 0,
     LIST = 1,
     GRID = 2
+}
+
+interface DefaultReaction {
+    emojiId: string | null;
+    emojiName: string | null;
 }
 
 const enum ChannelTypes {
@@ -272,7 +278,7 @@ function HiddenChannelLockScreen({ channel }: { channel: Channel; }) {
                 <img className={cl("logo")} src={HiddenChannelLogo} />
 
                 <div className={cl("heading-container")}>
-                    <Text size="xxl" weight="bold">This is a {!PermissionStore.can(PermissionsBits.VIEW_CHANNEL, channel) ? "hidden" : "locked"} {ChannelTypesToChannelNames[type]} channel</Text>
+                    <BaseText size="xxl" weight="bold">This is a {!PermissionStore.can(PermissionsBits.VIEW_CHANNEL, channel) ? "hidden" : "locked"} {ChannelTypesToChannelNames[type]} channel</BaseText>
                     {channel.isNSFW() &&
                         <Tooltip text="NSFW">
                             {({ onMouseLeave, onMouseEnter }) => (
@@ -294,10 +300,10 @@ function HiddenChannelLockScreen({ channel }: { channel: Channel; }) {
                 </div>
 
                 {(!channel.isGuildVoice() && !channel.isGuildStageVoice()) && (
-                    <Text size="lg">
+                    <BaseText size="lg">
                         You can not see the {channel.isForumChannel() ? "posts" : "messages"} of this channel.
                         {channel.isForumChannel() && topic && topic.length > 0 && " However you may see its guidelines:"}
-                    </Text>
+                    </BaseText>
                 )}
 
                 {channel.isForumChannel() && topic && topic.length > 0 && (
@@ -307,56 +313,56 @@ function HiddenChannelLockScreen({ channel }: { channel: Channel; }) {
                 )}
 
                 {lastMessageId &&
-                    <Text size="md">
+                    <BaseText size="md">
                         Last {channel.isForumChannel() ? "post" : "message"} created:
                         <Timestamp timestamp={new Date(SnowflakeUtils.extractTimestamp(lastMessageId))} />
-                    </Text>
+                    </BaseText>
                 }
                 {lastPinTimestamp &&
-                    <Text size="md">
+                    <BaseText size="md">
                         Last message pin: <Timestamp timestamp={new Date(lastPinTimestamp)} />
-                    </Text>
+                    </BaseText>
                 }
                 {(rateLimitPerUser ?? 0) > 0 &&
-                    <Text size="md">Slowmode: {formatDurationVerbose(rateLimitPerUser!, "seconds")}</Text>
+                    <BaseText size="md">Slowmode: {formatDurationVerbose(rateLimitPerUser!, "seconds")}</BaseText>
                 }
                 {(defaultThreadRateLimitPerUser ?? 0) > 0 &&
-                    <Text size="md">
+                    <BaseText size="md">
                         Default thread slowmode: {formatDurationVerbose(defaultThreadRateLimitPerUser!, "seconds")}
-                    </Text>
+                    </BaseText>
                 }
                 {((channel.isGuildVoice() || channel.isGuildStageVoice()) && bitrate != null) &&
-                    <Text size="md">
+                    <BaseText size="md">
                         Bitrate: {bitrate} bits
-                    </Text>
+                    </BaseText>
                 }
                 {rtcRegion !== undefined &&
-                    <Text size="md">
+                    <BaseText size="md">
                         Region: {rtcRegion ?? "Automatic"}
-                    </Text>
+                    </BaseText>
                 }
                 {(channel.isGuildVoice() || channel.isGuildStageVoice()) &&
-                    <Text size="md">Video quality mode: {VideoQualityModesToNames[videoQualityMode ?? VideoQualityModes.AUTO]}</Text>
+                    <BaseText size="md">Video quality mode: {VideoQualityModesToNames[videoQualityMode ?? VideoQualityModes.AUTO]}</BaseText>
                 }
                 {(defaultAutoArchiveDuration ?? 0) > 0 &&
-                    <Text size="md">
+                    <BaseText size="md">
                         Default inactivity duration before archiving {channel.isForumChannel() ? "posts" : "threads"}:
                         {" " + formatDurationVerbose(defaultAutoArchiveDuration!, "minutes")}
-                    </Text>
+                    </BaseText>
                 }
                 {defaultForumLayout != null &&
-                    <Text size="md">
+                    <BaseText size="md">
                         Default layout: {ForumLayoutTypesToNames[defaultForumLayout]}
-                    </Text>
+                    </BaseText>
                 }
                 {defaultSortOrder != null &&
-                    <Text size="md">
+                    <BaseText size="md">
                         Default sort order: {SortOrderTypesToNames[defaultSortOrder]}
-                    </Text>
+                    </BaseText>
                 }
                 {defaultReactionEmoji != null &&
                     <div className={cl("default-emoji-container")}>
-                        <Text size="md">Default reaction emoji:</Text>
+                        <BaseText size="md">Default reaction emoji:</BaseText>
                         {Parser.defaultRules[defaultReactionEmoji.emojiName ? "emoji" : "customEmoji"].react({
                             name: defaultReactionEmoji.emojiName
                                 ? EmojiParser.convertSurrogateToName(defaultReactionEmoji.emojiName)
@@ -370,11 +376,11 @@ function HiddenChannelLockScreen({ channel }: { channel: Channel; }) {
                     </div>
                 }
                 {channel.hasFlag(ChannelFlags.REQUIRE_TAG) &&
-                    <Text size="md">Posts on this forum require a tag to be set.</Text>
+                    <BaseText size="md">Posts on this forum require a tag to be set.</BaseText>
                 }
                 {availableTags && availableTags.length > 0 &&
                     <div className={cl("tags-container")}>
-                        <Text size="lg" weight="bold">Available tags:</Text>
+                        <BaseText size="lg" weight="bold">Available tags:</BaseText>
                         <div className={cl("tags")}>
                             {availableTags.map(tag => <TagComponent tag={tag} key={tag.id} />)}
                         </div>
@@ -416,7 +422,7 @@ function HiddenChannelLockScreen({ channel }: { channel: Channel; }) {
                                 </button>
                             )}
                         </Tooltip>
-                        <Text size="lg" weight="bold">Allowed users and roles:</Text>
+                        <BaseText size="lg" weight="bold">Allowed users and roles:</BaseText>
                         <Tooltip text={defaultAllowedUsersAndRolesDropdownState ? "Hide Allowed Users and Roles" : "View Allowed Users and Roles"}>
                             {({ onMouseLeave, onMouseEnter }) => (
                                 <button

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ChannelToolbarButton } from "@api/HeaderBar";
+import { ChannelToolbarButton, HeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
 import { disableStyle, enableStyle } from "@api/Styles";
 import { EquicordDevs, TestcordDevs } from "@utils/constants";
@@ -45,6 +45,15 @@ export const settings = definePluginSettings({
         default: 2,
         description: "Pages to preload when opening (1–5 recommended)",
         isValid: (v: any) => Number.isFinite(v) && v >= 1 && v <= 5,
+    },
+    location: {
+        type: OptionType.SELECT,
+        description: "The location of the channel button",
+        options: [
+            { label: "Channel toolbar", value: "channeltoolbar", default: true },
+            { label: "Header bar", value: "headerbar" },
+        ],
+        restartNeeded: true
     }
 });
 
@@ -131,15 +140,27 @@ function GalleryToolbarButton() {
         }
     }, [channelId]);
 
-    return (
-        <ChannelToolbarButton
-            icon={GalleryIcon}
-            tooltip="Gallery"
-            disabled={!supported}
-            selected={selected}
-            onClick={() => supported && channelId && toggleGallery(channelId)}
-        />
-    );
+    if (settings.store.location === "channeltoolbar") {
+        return (
+            <ChannelToolbarButton
+                icon={GalleryIcon}
+                tooltip="Gallery"
+                disabled={!supported}
+                selected={selected}
+                onClick={() => supported && channelId && toggleGallery(channelId)}
+            />
+        );
+    } else {
+        return (
+            <HeaderBarButton
+                icon={GalleryIcon}
+                tooltip="Gallery"
+                style={{ display: !supported ? "none" : "" }}
+                selected={selected}
+                onClick={() => supported && channelId && toggleGallery(channelId)}
+            />
+        );
+    }
 }
 
 export default definePlugin({
@@ -170,7 +191,9 @@ export default definePlugin({
     },
 
     headerBarButton: {
-        location: "channeltoolbar",
+        get location() {
+            return settings.store.location as "channeltoolbar" | "headerbar";
+        },
         icon: GalleryIcon,
         render: GalleryToolbarButton,
         priority: 250

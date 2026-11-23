@@ -147,6 +147,14 @@ const SilentTypingChatToggle: ChatBarButtonFactory = ({ channel, type }) => {
         enabledGlobally,
         chatIcon,
         defaultHidden,
+        enabledLocations,
+        disabledLocations,
+        alwaysEnableInActiveVoiceChat,
+        temporaryEnableThresholdServers,
+        temporaryEnableThresholdDirectMessages,
+        chatIconLeftClickAction,
+        chatIconMiddleClickAction,
+        chatIconRightClickAction,
     } = settings.use([
         "enabledGlobally",
         "chatIcon",
@@ -313,19 +321,12 @@ function isExplicitlyDisallowed(channel: string | Channel): boolean {
 }
 
 const ChatBarContextCheckbox: NavContextMenuPatchCallback = children => {
-    const {
-        chatIcon,
-        chatContextMenu,
-        enabledGlobally,
-        defaultHidden
-    } = settings.use([
-        "chatIcon",
-        "chatContextMenu",
-        "enabledGlobally",
-        "defaultHidden",
-        "hideChatBoxTypingIndicators",
-        "hideMembersListTypingIndicators"
-    ]);
+    const { chatIcon } = settings.store;
+    const { chatContextMenu } = settings.store;
+    const { enabledGlobally } = settings.store;
+    const { defaultHidden } = settings.store;
+    const { hideChatBoxTypingIndicators } = settings.store;
+    const { hideMembersListTypingIndicators } = settings.store;
 
     if (!chatContextMenu) return;
 

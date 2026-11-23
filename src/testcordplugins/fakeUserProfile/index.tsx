@@ -23,6 +23,7 @@ let AvatarDecorationModalPreview: React.ComponentType<any> | null = null;
 
 import { buildNativeDirectoryBadge, buildNitroDirectoryBadge, GAME_TIME_TIERS, GAME_VARIETY_TIERS, getCachedTarget, getManualProfile, isActive, isCurrentUser, loadData, loadTarget, logger, makeDateForUser, makeDateInRange, NITRO_LEVELS, restoreManualProfileIfNeeded, restoreStoredTarget, setEnabled, settings, STREAMING_TIERS, subscribe,type TieredBadge } from "./data";
 import { FakeUserProfileModal, setCapturedComponents } from "./modal";
+import styles from "./styles.css?managed";
 
 const FLAG_BADGES: { flag: number; id: string; image: string; description: string; }[] = [
     { flag: 1 << 0, id: "staff", image: "https://cdn.discordapp.com/badge-icons/5e74e9b61934fc1f67c65515d1f7e60d.png", description: "Discord Staff" },
@@ -768,6 +769,7 @@ function getNativeTierIndex(badge: ProfileBadge, base: any): number {
 }
 
 function enrichNativeBadge(badge: ProfileBadge, userId: string): ProfileBadge {
+    badge = { ...badge, cosmetic: true };
     const directoryId = NATIVE_DIRECTORY_IDS[badge.id];
     if (!directoryId || directoryId === 1) return { ...badge, infoLabel: badge.infoLabel ?? "" };
     const base = getNativeBase(directoryId, userId);
@@ -819,14 +821,14 @@ function getFakeDirectoryBadges(userId: string): any[] {
         if (!directoryId) return [];
         if (directoryId === 1) {
             const nitro = getFakeDirectoryNitro(userId);
-            return nitro ? [nitro] : [];
+            return nitro ? [{ ...nitro, cosmetic: true }] : [];
         }
         const base = nativeBaseOrFallback(badge, directoryId, getNativeBase(directoryId, userId));
         const native = buildNativeDirectoryBadge(base, directoryId, getNativeTierIndex(badge, base), {
             infoLabel: badge.infoLabel ?? badge.description,
             obtainedAt: badge.obtainedAt ?? "",
         });
-        return native ? [native] : [];
+        return native ? [{ ...native, cosmetic: true }] : [];
     });
 }
 
@@ -1298,6 +1300,7 @@ export default definePlugin({
     dependencies: ["UserAreaAPI", "BadgeAPI", "MessageEventsAPI"],
 
     settings,
+    managedStyle: styles,
 
     userAreaButton: {
         icon: FakeUserProfileIcon,
@@ -1379,8 +1382,9 @@ export default definePlugin({
         {
             find: "getUserAvatarURL:",
             replacement: {
-                match: /(getUserAvatarURL:)([A-Za-z_$][A-Za-z0-9_$]*),/,
-                replace: "$1$self.wrapAvatar($2),"
+                // UserPFP may already have wrapped this export.
+                match: /(?<=\bgetUserAvatarURL:)[^,]+(?=,getDefaultAvatarURL:)/,
+                replace: "$self.wrapAvatar($&)"
             }
         },
         {

@@ -15,7 +15,6 @@ import type { Channel, VoiceState } from "@vencord/discord-types";
 import { findByCodeLazy, findByProps, findStore, findStoreLazy } from "@webpack";
 import { ChannelStore, ContextMenuApi, MediaEngineStore, Menu, PermissionsBits, PermissionStore, React, SelectedChannelStore, useMemo, UserStore, VoiceActions } from "@webpack/common";
 
-import { installFakeVoiceVisual, setFakeVoiceVisual, uninstallFakeVoiceVisual } from "../_fakeVoiceVisual/visualState";
 import { type FakeVoicePreset, PRESET_KEYS, type PresetConfig,PresetIcon } from "./presets";
 import { settings } from "./settings";
 
@@ -93,16 +92,7 @@ function getSelectedVoiceChannel() {
     return ChannelStore.getChannel(selected);
 }
 
-function syncFakeVisual() {
-    setFakeVoiceVisual({
-        mute: faked && isSpoofed("fakeMute"),
-        deaf: faked && isSpoofed("fakeDeafen"),
-        video: faked && isSpoofed("fakeCam")
-    });
-}
-
 function syncFakeVoiceState() {
-    syncFakeVisual();
     const channel = getSelectedVoiceChannel();
     if (!channel) return;
 
@@ -301,7 +291,6 @@ function setFakeVoiceEnabled(enabled: boolean) {
     const changed = faked !== enabled;
     faked = enabled;
     if (changed) notifyLiveStateChanged();
-    syncFakeVisual();
 
     const channel = getSelectedVoiceChannel();
 
@@ -834,7 +823,6 @@ export default definePlugin({
             SettingsStore.addChangeListener(`plugins.${settings.pluginName}.${key}`, clearCustomConfig);
         }
         document.addEventListener("keydown", handleKeydown);
-        installFakeVoiceVisual();
     },
     stop() {
         for (const key of PRESET_KEYS) {
@@ -843,7 +831,6 @@ export default definePlugin({
         document.removeEventListener("keydown", handleKeydown);
         customConfig = null;
         setFakeVoiceEnabled(false);
-        uninstallFakeVoiceVisual();
     },
     shouldOpenEmbeddedActivity: () => !(faked && isSpoofed("fakeGame")),
     shouldOpenStreamPip: () => !(faked && fakeStreamActive),

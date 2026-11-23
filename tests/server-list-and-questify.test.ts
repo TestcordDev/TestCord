@@ -34,8 +34,9 @@ test("ServerListAPI captures the real guildless item export", () => {
     assert.ok(patched.includes("let vcGuildlessServerListItem,tY=vcGuildlessServerListItem=function"));
 });
 
-test("Questify subscribes to the current nested article renderer", () => {
-    const { pattern } = patch("src/equicordplugins/questify/index.tsx", "questNameHeadingId", true);
+test("Questify subscribes before returning the quest tile provider", () => {
+    const { pattern, replace } = patch("src/equicordplugins/questify/index.tsx", "questNameHeadingId", true);
     const fixture = 'return(0,s.jsx)(G.f.Provider,{value:y,children:(0,s.jsxs)("article",{id:eJ(t.id,l),ref:e=>{}})})';
-    assert.ok(pattern.test(fixture));
+    assert.equal(fixture.replace(pattern, replace), `void $self.useQuestRerender();${fixture}`);
+    assert.doesNotMatch(fixture.replace(".Provider,", ".ProviderContainer,"), pattern);
 });

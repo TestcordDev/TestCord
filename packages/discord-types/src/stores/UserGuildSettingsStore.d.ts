@@ -1,5 +1,5 @@
-import { ChannelOverrideFlags, GuildSettingsFlags, NotifyHighlights, UserNotificationSetting } from "../../enums";
 import { Channel, FluxStore, Guild } from "..";
+import { ChannelOverrideFlags, GuildSettingsFlags, NotifyHighlights, UserNotificationSetting } from "../../enums";
 
 export interface MuteConfig {
     selected_time_window: number;

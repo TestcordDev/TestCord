@@ -14,8 +14,7 @@ import { Logger } from "@utils/Logger";
 import { removeFromArray } from "@utils/misc";
 import definePlugin, { OptionType, type PluginNative } from "@utils/types";
 import { Message } from "@vencord/discord-types";
-import { findByPropsLazy } from "@webpack";
-import { AuthenticationStore, Button, ChannelStore, GuildStore, IconUtils, MessageActions, MessageStore, NavigationRouter, PermissionsBits, PermissionStore, RestAPI, SelectedChannelStore, showToast, Toasts, UserStore } from "@webpack/common";
+import { Button, ChannelStore, GuildStore, IconUtils, MessageActions, MessageStore, NavigationRouter, PermissionsBits, PermissionStore, RestAPI, SelectedChannelStore, showToast, Toasts, UserStore } from "@webpack/common";
 
 import { buildCaptchaHeaders, parseCaptchaChallenge } from "./captcha";
 import { AutoRedeemLegalWarning } from "./captchaWarning";
@@ -98,12 +97,12 @@ const settings = definePluginSettings({
         type: OptionType.SLIDER,
         description: "How many gifts to redeem at once while a fast mode is active.",
         default: 5,
-        markers: [1, 5, 10, 20, 50],
+        markers: [1, 5, 10, 15, 20],
         stickToMarkers: false,
     },
     instantMode: {
         type: OptionType.BOOLEAN,
-        description: "Instant Internet Mode: load one newest page from every readable channel, skip prevalidation, and redeem gifts as soon as they arrive. Never waits out rate limits, never pauses: it just tries to win the code first.",
+        description: "Instant Internet Mode: load one newest page from every readable channel, skip prevalidation, and redeem gifts with a rolling worker pool. May increase captcha, rate-limit, or stale-code risk.",
         default: false,
         onChange(value) {
             if (value) requestWarmup();
@@ -310,18 +309,10 @@ interface QueueItem {
     submitted?: boolean;
     uncertain?: boolean;
     immediate?: boolean;
-    attempts?: number;
     nighty?: NightyGiftDetection;
 }
 
-function isInstant() {
-    return settings.store.instantMode;
-}
-
 function isPaused() {
-    // Instant mode is a race, not a polite client: it never idles the redeem path on a
-    // rate-limit or captcha pause. Fresh codes are still worth a shot while blocked.
-    if (isInstant()) return false;
     return captchaPaused || blockedUntil > Date.now();
 }
 
@@ -341,14 +332,12 @@ function schedulePump(delay = 0) {
 
 function getConcurrency() {
     if (!settings.store.instantMode && !settings.store.speedMode) return 1;
-    return Math.max(1, Math.min(50, Math.round(settings.store.maxConcurrency)));
+    return Math.max(1, Math.min(20, Math.round(settings.store.maxConcurrency)));
 }
 
 function pumpQueue() {
     if (!started || isPaused()) return;
-    // Deferred bookkeeping must never add latency to a gift that just landed: only drain
-    // when nothing immediate is waiting for a worker.
-    if (!queue.some(item => item.immediate)) drainDeferredMessages();
+    drainDeferredMessages();
 
     const fast = settings.store.instantMode || settings.store.speedMode;
     if (!fast && running === 0 && queue.length > 0) {
@@ -360,18 +349,12 @@ function pumpQueue() {
         nextSerialStart = Date.now() + jitter(1, 1200);
     }
 
-    const concurrency = getConcurrency();
-    while (queue.length > 0) {
+    while (running < getConcurrency() && queue.length > 0) {
         const now = Date.now();
         const isReady = (item: QueueItem) => !item.readyAt || item.readyAt <= now;
-        const overCap = running >= concurrency;
         // A gift that just landed in chat must not queue behind a channel warmup sweep.
-        // Instant mode even lets it past the worker cap: being queued is being late.
-        let index = queue.findIndex(item => item.immediate && isReady(item) && (!overCap || isInstant()));
-        if (index < 0) {
-            if (overCap) return;
-            index = queue.findIndex(isReady);
-        }
+        let index = queue.findIndex(item => item.immediate && isReady(item));
+        if (index < 0) index = queue.findIndex(isReady);
         if (index < 0) {
             let nextReady = now;
             for (const candidate of queue) {
@@ -620,54 +603,6 @@ function getErrorMessage(error: unknown): string {
     return typeof message === "string" && message ? message : "Unknown error";
 }
 
-const API_BASE = "https://discord.com/api/v9";
-const INSTANT_RETRY_LIMIT = 8;
-const AuthTokenModule = findByPropsLazy("getToken");
-
-function getAuthToken(): string {
-    try {
-        const token = (AuthenticationStore as { getToken?: () => string; })?.getToken?.();
-        if (typeof token === "string" && token) return token;
-    } catch { }
-    try {
-        const token = (AuthTokenModule as { getToken?: () => string; })?.getToken?.();
-        if (typeof token === "string" && token) return token;
-    } catch { }
-    return "";
-}
-
-/**
- * Instant mode hits the endpoint directly. Discord's own request pipeline queues and
- * retries per route, which is precisely the wait a snipe cannot afford; the same POST
- * sent with fetch leaves immediately. Falls back to RestAPI when no token is reachable.
- */
-async function postRedeem(code: string, channelId: string | undefined, headers?: Record<string, string>): Promise<{ body?: unknown; }> {
-    const token = isInstant() ? getAuthToken() : "";
-    if (!token) {
-        return RestAPI.post({
-            url: `/entitlements/gift-codes/${code}/redeem`,
-            retries: 0,
-            headers,
-            body: channelId ? { channel_id: channelId } : {},
-        }) as Promise<{ body?: unknown; }>;
-    }
-
-    const response = await fetch(`${API_BASE}/entitlements/gift-codes/${encodeURIComponent(code)}/redeem`, {
-        method: "POST",
-        headers: {
-            Authorization: token,
-            "Content-Type": "application/json",
-            ...headers,
-        },
-        body: JSON.stringify(channelId ? { channel_id: channelId } : {}),
-    });
-    const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-        throw Object.assign(new Error(getErrorMessage({ body })), { status: response.status, body });
-    }
-    return { body };
-}
-
 function buildNotificationClick(item: QueueItem) {
     if (!item.channelId || !item.messageId) return undefined;
     const target = `/channels/${item.guildId ?? "@me"}/${item.channelId}/${item.messageId}`;
@@ -782,7 +717,12 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
                     return;
                 }
                 try {
-                    const result = await postRedeem(code, item.channelId, headers);
+                    const result = await RestAPI.post({
+                        url: `/entitlements/gift-codes/${code}/redeem`,
+                        retries: 0,
+                        headers,
+                        body: item.channelId ? { channel_id: item.channelId } : {},
+                    });
                     await completeRedeem(item, result.body, jobGeneration);
                     if (isCurrentJob(item, jobGeneration)) resumeAfterCaptcha();
                     return;
@@ -803,13 +743,7 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
     if (status === 429) {
         item.submitted = false;
         const retryAt = getRetryAt(error);
-        // Instant mode does not wait out rate limits: a fresh code is still unclaimed,
-        // so keep hammering instead of idling until Discord's backoff expires.
-        if (isInstant() && (item.attempts ?? 0) < INSTANT_RETRY_LIMIT) {
-            requeueItem(item, Date.now() + jitter(100, 400));
-            return;
-        }
-        if (!isInstant()) notifyPaused(`rate limited (retry at ${new Date(retryAt).toISOString()})`, retryAt);
+        notifyPaused(`rate limited (retry at ${new Date(retryAt).toISOString()})`, retryAt);
         requeueItem(item, retryAt);
         return;
     }
@@ -822,11 +756,6 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
     }
 
     if (status === 0 || status >= 500) {
-        // A transient failure must not throw the code away in a race.
-        if (isInstant() && (item.attempts ?? 0) < INSTANT_RETRY_LIMIT) {
-            requeueItem(item, Date.now() + jitter(80, 300));
-            return;
-        }
         item.uncertain = true;
         await failItem(item, `uncertain: ${getErrorMessage(error)}`, jobGeneration);
         return;
@@ -875,16 +804,19 @@ async function handleRedeem(item: QueueItem, jobGeneration: number) {
         requeueItem(item, Math.max(Date.now() + 1000, blockedUntil));
         return;
     }
-    if (!isInstant() && isExternalClaimed(code)) {
+    if (isExternalClaimed(code)) {
         requeueItem(item, Date.now() + 1000);
         return;
     }
 
     item.submitted = true;
-    item.attempts = (item.attempts ?? 0) + 1;
     voidSolverTask = undefined;
     try {
-        const result = await postRedeem(code, channelId);
+        const result = await RestAPI.post({
+            url: `/entitlements/gift-codes/${code}/redeem`,
+            retries: 0,
+            body: channelId ? { channel_id: channelId } : {},
+        });
         await completeRedeem(item, result.body, jobGeneration);
     } catch (error) {
         await handleRedeemError(item, error, jobGeneration);
@@ -986,7 +918,7 @@ function enqueueGifts(message: any, guildId?: string, immediate = false) {
         deferredMessages.delete(message.id);
         return;
     }
-    if (captchaPaused && !(isInstant() && immediate)) {
+    if (captchaPaused) {
         retainDeferredMessage(message, guildId);
         return;
     }
@@ -1112,7 +1044,7 @@ function scheduleNextWarmup() {
     warmupBatchTimer = setTimeout(() => {
         warmupBatchTimer = undefined;
         if (started && jobGeneration === generation) requestWarmup();
-    }, 100);
+    }, 500);
 }
 
 function requestWarmup() {
@@ -1202,8 +1134,8 @@ async function warmChannels(jobGeneration = generation) {
                 if (status === 429 || getErrorBody(error)?.retry_after != null) pauseWarmup(getRetryAt(error));
             },
             isCurrent: () => started && jobGeneration === generation && settings.store.instantMode && !isPaused() && warmupBlockedUntil <= Date.now(),
-            concurrency: DEFAULT_CHANNEL_WARMUP_CONCURRENCY * 4,
-            maxChannels: WARMUP_CHANNEL_BUDGET * 4,
+            concurrency: DEFAULT_CHANNEL_WARMUP_CONCURRENCY,
+            maxChannels: WARMUP_CHANNEL_BUDGET,
             processFetched: true,
         });
         attempted = result.attempted;

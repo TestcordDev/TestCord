@@ -42,7 +42,7 @@ import { promptToRestart } from "@utils/promptToRestart";
 import { useAwaiter, useCleanupEffect, useIntersection } from "@utils/react";
 import { isTestcordModified } from "@utils/testcordIcons";
 import { Plugin, PluginTag, PluginTags } from "@utils/types";
-import { Alerts, Parser, React, SearchableSelect, Select, showToast, TextInput, Toasts, Tooltip, useCallback, useEffect, useMemo, useRef, useState } from "@webpack/common";
+import { Alerts, Menu, Parser, React, SearchableSelect, Select, showToast, TextInput, Toasts, Tooltip, useCallback, useEffect, useMemo, useRef, useState } from "@webpack/common";
 
 import Plugins, { ExcludedPlugins, PluginMeta } from "~plugins";
 
@@ -258,6 +258,7 @@ function PluginSettings() {
     const hasUserPlugins = useMemo(() => !IS_STANDALONE && Object.values(PluginMeta).some(m => m.userPlugin), []);
 
     const [searchValue, setSearchValue] = useState<{ value: string; tags: PluginTag[]; status: number; author: string; }>({ value: "", tags: [] as PluginTag[], status: SearchStatus.ALL, author: "" });
+    const [tagsOpen, setTagsOpen] = useState(false);
     const [, forceBulkUpdate] = React.useReducer(x => x + 1, 0);
 
     useEffect(() => {
@@ -722,14 +723,34 @@ function PluginSettings() {
                         closeOnSelect={true}
                         placeholder="Filter by Type"
                     />
-                    <SearchableSelect
-                        options={PluginTags.map(tag => ({ label: tag, value: tag }))}
-                        value={searchValue.tags}
-                        onChange={value => setSearchValue(prev => ({ ...prev, tags: (Array.isArray(value) ? value : []) as PluginTag[] }))}
-                        placeholder="Filter by Tags"
-                        closeOnSelect={false}
-                        multi={true}
-                    />
+                    <button
+                        type="button"
+                        className={classes(
+                            cl("tag-filter-toggle"),
+                            tagsOpen && cl("tag-filter-toggle-open"),
+                            searchValue.tags.length > 0 && cl("tag-filter-toggle-active")
+                        )}
+                        onClick={() => setTagsOpen(open => !open)}
+                        aria-expanded={tagsOpen}
+                    >
+                        <span>
+                            Tags{searchValue.tags.length > 0 ? ` (${searchValue.tags.length})` : ""}
+                        </span>
+                        <svg
+                            className={classes(cl("tag-filter-caret-icon"), tagsOpen && cl("tag-filter-caret-open"))}
+                            width="16"
+                            height="16"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                        >
+                            <path d="M1.5 5.5L8 12L14.5 5.5" />
+                        </svg>
+                    </button>
                     <SearchableSelect
                         options={[{ label: "All Authors", value: "" }, ...authorOptions]}
                         value={searchValue.author}
@@ -750,6 +771,38 @@ function PluginSettings() {
                     )}
                 </div>
             </ErrorBoundary>
+
+            {tagsOpen && (
+                <Menu.Menu navId={cl("tag-filter-panel")} className={cl("tag-filter-panel")} onClose={() => {}}>
+                    <Menu.MenuGroup>
+                        {PluginTags.map(tag => {
+                            const checked = searchValue.tags.includes(tag);
+                            return (
+                                <Menu.MenuCheckboxItem
+                                    key={tag}
+                                    id={`tag-filter-${tag}`}
+                                    label={tag}
+                                    checked={checked}
+                                    action={() => setSearchValue(prev => ({
+                                        ...prev,
+                                        tags: checked ? prev.tags.filter(t => t !== tag) : [...prev.tags, tag]
+                                    }))}
+                                />
+                            );
+                        })}
+                    </Menu.MenuGroup>
+                    {searchValue.tags.length > 0 && (
+                        <Menu.MenuGroup>
+                            <Menu.MenuItem
+                                id="tag-filter-clear"
+                                className="vc-btn-base"
+                                label="Clear tags"
+                                action={() => setSearchValue(prev => ({ ...prev, tags: [] }))}
+                            />
+                        </Menu.MenuGroup>
+                    )}
+                </Menu.Menu>
+            )}
 
             <div className={cl("section-header")}>
                 <Heading tag="h4" className={classes(cl("section-heading"))}>

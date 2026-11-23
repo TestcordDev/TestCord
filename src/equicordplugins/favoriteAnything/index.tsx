@@ -9,7 +9,7 @@ import { Devs } from "@utils/constants";
 import { getIntlMessage } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import { UserSettingsProtoStore } from "@webpack/common";
-import { ComponentType, ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 
 import { AttachmentAccessory, AttachmentContextProvider, EmbedAccessory, EmbedContext, EmbedMosaicContext, FilePicker } from "./components";
 import { SignedUrlsStore } from "./stores";
@@ -45,16 +45,21 @@ export default definePlugin({
         // EMBEDS
         {
             find: "this.renderInlineMediaEmbed",
+            group: true,
             replacement: [
                 {
                     // Wrap the embed component's render method in a custom context to avoid having to drill props
-                    match: "render()",
+                    match: /render\(\)/,
                     replace: "$&{return $self.renderEmbed(this)}__render()"
                 },
                 {
                     // Specify the index for individual items in embed.images
-                    match: /\.images\.map\((\i)=>(this.renderImage\(\{[^}]{50,100}\}\))\)/,
-                    replace: ".images.map(($1,index)=>$self.renderEmbedMosaicItem($2,index))"
+                    match: /(?<=\.map\(\(\i,(\i)\)=>.{0,400}?renderImageComponent:)(?=\i=>)/,
+                    replace: "$self.renderEmbedMosaicItem($1,"
+                },
+                {
+                    match: /(?<=analyticsSource:"Embed"\}\)\}\))(?=,renderVideoComponent:)/,
+                    replace: ")"
                 }
             ]
         },
@@ -166,8 +171,8 @@ export default definePlugin({
         if (!hasFavourites()) return comp.__render();
         return <EmbedContext.Provider value={comp.props.embed}>{comp.__render()}</EmbedContext.Provider>;
     },
-    renderEmbedMosaicItem(children: ReactNode, index: number) {
-        return <EmbedMosaicContext.Provider value={index}>{children}</EmbedMosaicContext.Provider>;
+    renderEmbedMosaicItem<T>(index: number, render: (props: T) => ReactNode) {
+        return (props: T) => <EmbedMosaicContext.Provider value={index}>{render(props)}</EmbedMosaicContext.Provider>;
     },
     renderAttachmentAccessory() {
         return hasFavourites() ? <AttachmentAccessory /> : null;

@@ -1,5 +1,5 @@
-import { EmojiIntention, LoadState } from "../../enums";
 import { Channel, CustomEmoji, Emoji, FluxStore } from "..";
+import { EmojiIntention, LoadState } from "../../enums";
 
 /** Emoji picker category names. */
 export type EmojiCategory =

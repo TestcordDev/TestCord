@@ -52,6 +52,8 @@ misc/scripts
 
 # local test harness
 tests/*
+!tests/badgeReordering.test.ts
+!tests/personalBadgeLayouts.test.ts
 !tests/betterPlusReactsAutocomplete.test.ts
 !tests/betterDownload.test.ts
 !tests/notificationSounds.test.ts
@@ -61,6 +63,7 @@ tests/*
 !tests/testcordPluginEmbeds.test.ts
 !tests/debugReportGitlab.test.ts
 !tests/fakeVoiceLocalState.test.ts
+!tests/fakeUserSwitcher.test.ts
 !tests/serverListPatches.test.ts
 !tests/mergedPluginSettings.test.ts
 !tests/mergedPlugins.test.ts
@@ -70,3 +73,5 @@ tests/*
 !tests/loggerCloneRetry.test.ts
 !tests/toastModuleResolution.test.ts
 !tests/serverDiffPermissions.test.ts
+!tests/profileAndMosaicPatches.test.ts
+!tests/nameStyleChanger.test.ts

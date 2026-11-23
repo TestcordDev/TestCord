@@ -7,9 +7,9 @@
 import "./tidalStyles.css";
 
 import { Settings } from "@api/Settings";
+import { BaseText } from "@components/BaseText";
 import { Flex } from "@components/Flex";
 import { ImageIcon, LinkIcon, OpenExternalIcon } from "@components/Icons";
-import { Text } from "@components/Text";
 import { SeekBar } from "@equicordplugins/musicControls/spotify/SeekBar";
 import { debounce } from "@shared/debounce";
 import { copyWithToast, openImageModal } from "@utils/discord";
@@ -183,14 +183,14 @@ function TdlSeekBar() {
 
     return (
         <div id={cl("progress-bar")}>
-            <Text
+            <BaseText
                 size="xs"
                 weight="medium"
                 className={`${cl("progress-time")} ${cl("time-left")}`}
                 aria-label="Progress"
             >
                 {msToHuman(position)}
-            </Text>
+            </BaseText>
             <SeekBar
                 initialValue={position}
                 minValue={0}
@@ -199,14 +199,14 @@ function TdlSeekBar() {
                 asValueChanges={onChange}
                 onValueRender={msToHuman}
             />
-            <Text
+            <BaseText
                 size="xs"
                 weight="medium"
                 className={`${cl("progress-time")} ${cl("time-right")}`}
                 aria-label="Total Duration"
             >
                 {msToHuman(songDuration * 1000)}
-            </Text>
+            </BaseText>
         </div>
     );
 }
@@ -286,7 +286,7 @@ function Info({ track }: { track: NonNullable<PlayerState["track"]>; }) {
         <div id={cl("info-wrapper")}>
             {i}
             <div id={cl("titles")}>
-                <Text
+                <BaseText
                     size="sm"
                     weight="semibold"
                     id={cl("song-title")}
@@ -295,17 +295,17 @@ function Info({ track }: { track: NonNullable<PlayerState["track"]>; }) {
                     {...makeLinkProps(`"${track.name}"`, track?.id, track?.url || `https://tidal.com/track/${track?.id}`)}
                 >
                     {track?.name}
-                </Text>
+                </BaseText>
                 {track.artist && (
-                    <Text size="sm" className={cl("ellipoverflow")}>
+                    <BaseText size="sm" className={cl("ellipoverflow")}>
                         by&nbsp;
                         <span className={cl("artist")} style={{ fontSize: "inherit" }} title={track.artist}>
                             {track.artist}
                         </span>
-                    </Text>
+                    </BaseText>
                 )}
                 {track.album && (
-                    <Text size="sm" className={cl("ellipoverflow")}>
+                    <BaseText size="sm" className={cl("ellipoverflow")}>
                         on&nbsp;
                         <span
                             id={cl("album-title")}
@@ -315,7 +315,7 @@ function Info({ track }: { track: NonNullable<PlayerState["track"]>; }) {
                         >
                             {track.album}
                         </span>
-                    </Text>
+                    </BaseText>
                 )}
             </div>
         </div>

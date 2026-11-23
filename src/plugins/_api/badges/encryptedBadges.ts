@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -23,6 +23,7 @@ import {
     solvePowChallenge,
     toBufferSource
 } from "./badgeCrypto";
+import { acceptSyncedBadgeLayout } from "./personalLayouts";
 
 const logger = new Logger("BadgeAPI#ZeroSnitch");
 
@@ -77,7 +78,7 @@ const recentLookupTimestamps: number[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushInProgress = false;
 let badgeDataVersion = 0;
-let badgesMirrorTarget: Record<string, Array<Record<"tooltip" | "badge", string>>> = {};
+let badgesMirrorTarget: Record<string, EncryptedBadgeRecord[]> = {};
 let updateListener: (() => void) | null = null;
 let lifecycleController = new AbortController();
 
@@ -119,10 +120,7 @@ function setCachedUserBadges(userId: string, badges: EncryptedBadgeRecord[]): bo
         expiresAt: Date.now() + (badges.length > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS)
     });
     if (badges.length > 0) {
-        badgesMirrorTarget[userId] = badges.map(b => ({
-            tooltip: b.tooltip,
-            badge: b.badge
-        }));
+        badgesMirrorTarget[userId] = badges.map(badge => ({ ...badge }));
     } else {
         delete badgesMirrorTarget[userId];
     }
@@ -304,7 +302,8 @@ async function executeQueryBatch(
     const queryEnv = await sealClientEnvelope(serverPubKey, "/v1/badges/query", {
         ts: Date.now(),
         nonce: randomNonceHex(16),
-        hashes
+        hashes,
+        includeLayouts: true
     }, signal);
     signal.throwIfAborted();
     if (queryVersion !== badgeDataVersion) return false;
@@ -348,6 +347,7 @@ async function executeQueryBatch(
     for (const [blindToken, userId] of tokenToUserId.entries()) {
         signal.throwIfAborted();
         if (queryVersion !== badgeDataVersion) return false;
+        await acceptSyncedBadgeLayout(userId, decoded.layouts?.[blindToken], session.badgeClientKey);
         const encryptedBlobsB64 = returnedMap[blindToken];
         if (!Array.isArray(encryptedBlobsB64) || encryptedBlobsB64.length === 0) {
             signal.throwIfAborted();
@@ -444,7 +444,7 @@ async function flushBadgeQueue(): Promise<void> {
 }
 
 export function bindEncryptedBadgesState(
-    mirrorObj: Record<string, Array<Record<"tooltip" | "badge", string>>>,
+    mirrorObj: Record<string, EncryptedBadgeRecord[]>,
     onBadgesDiscovered: () => void
 ): void {
     if (lifecycleController.signal.aborted) {
@@ -523,4 +523,18 @@ export function stopEncryptedBadges(): void {
     inFlightIds.clear();
     blindTokenCache.clear();
     updateListener = null;
+}
+
+export async function getBadgeSessionForLayouts(force = false) {
+    const session = await ensureBadgeSession(force);
+    if (!session) throw new Error("Could not connect to the badge service. Your local order is still available.");
+    return session;
+}
+
+export async function refreshBadgeLayoutsForUser(userId: string) {
+    if (!isValidSnowflake(userId)) throw new Error("Sign in before loading your badge layout.");
+    if (availableRateBudget() < 1) throw new Error("The badge service is busy. Wait a minute before refreshing again.");
+    const session = await getBadgeSessionForLayouts();
+    recentLookupTimestamps.push(Date.now());
+    if (!await executeQueryBatch([userId], session, true, lifecycleController.signal)) throw new Error("Could not refresh your shared badge layout.");
 }

@@ -560,10 +560,10 @@ export default definePlugin({
 
     patches: [
         {
-            find: "#{intl::ATTACHMENT_PROCESSING}",
+            find: "./icon-file-${",
             replacement: {
-                match: /(renderAdjacentContent.{0,80}?}=(\i);[\s\S]{0,600}?)(null!=\i&&\i\(\))/,
-                replace: "$1$3,$self.ZipAttachmentPreview({ attachment: $2 })"
+                match: /url:(\i),fileName:(\i),fileSize:\i,onClick:\i,onContextMenu:\i,renderAdjacentContent:(\i)\}=\i;.{0,450}?null!=\3&&\3\(\)(?=\]\})/,
+                replace: "$&,$self.ZipAttachmentPreview({attachment:{url:$1,filename:$2}})"
             }
         }
     ],

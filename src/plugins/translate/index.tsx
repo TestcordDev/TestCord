@@ -35,6 +35,7 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
 
     const group = findGroupChildrenByChildId("copy-text", children);
     if (!group) return;
+    const selectedRange = getSelectedRange();
 
     group.splice(group.findIndex(c => c?.props?.id === "copy-text") + 1, 0, (
         <Menu.MenuItem
@@ -47,7 +48,7 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
                 // patch runs on every message menu build — dragging a selection over a
                 // long channel made a single menu open cost hundreds of ms. Snapshot the
                 // Range instead (cheap) and only serialise it once the user clicks.
-                const content = getSelectedRange()?.toString() || getMessageContent(message);
+                const content = selectedRange?.toString() || getMessageContent(message);
                 if (!content) return;
                 const trans = await translate("received", content);
                 handleTranslate(message.id, trans);

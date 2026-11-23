@@ -420,6 +420,8 @@ function SettingsPanel() {
         Maximum allowed volume: {settings.store.maxVolume}%
       </Forms.FormText>
 
+      <Forms.FormDivider />
+
       <Forms.FormTitle>Maximum Decibels (dB)</Forms.FormTitle>
       <_Slider
         initialValue={settings.store.maxDecibels}
@@ -455,8 +457,6 @@ function SettingsPanel() {
         value={settings.store.showVisualIndicator}
         onChange={value => (settings.store.showVisualIndicator = value)}
       />
-
-      <Forms.FormDivider />
 
       <Forms.FormText>
         <strong>Status:</strong> {limiterState.isActive ? "Active" : "Inactive"}

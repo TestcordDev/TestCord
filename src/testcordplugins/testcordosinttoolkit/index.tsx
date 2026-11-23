@@ -1597,12 +1597,6 @@ async function sendRaidContent(channelId: string, content: string) {
 async function raidLoop(channelIds: string[], content: string) {
     let i = 0;
     let delay = 1000;
-    const delays: number[] = [];
-    const averageDelay = (value: number) => {
-        delays.push(value);
-        if (delays.length > 10) delays.shift();
-        return Math.max(250, Math.min(2000, Math.round(delays.reduce((sum, item) => sum + item, 0) / delays.length)));
-    };
     if (settings.store.persistentRaid) await DataStore.set(RAID_STATE_KEY, { channels: channelIds, content } satisfies RaidState);
     while (raiding && channelIds.length > 0) {
         const channelId = channelIds[i % channelIds.length];
@@ -1614,22 +1608,21 @@ async function raidLoop(channelIds: string[], content: string) {
             const rateLimit = e as { status?: number, retryAfter?: number, body?: { retry_after?: number; }; };
             if (rateLimit.status === 429) {
                 const retryAfterMs = Math.max(0, rateLimit.body?.retry_after ?? rateLimit.retryAfter ?? 1) * 1000;
-                delay = averageDelay(retryAfterMs);
+                delay = Math.max(1000, retryAfterMs);
                 await sleep(delay);
                 continue;
             }
             logger.error("Raid send failed,", e);
-            delay = averageDelay(delay);
             await sleep(delay);
         }
     }
 }
 
 async function resumeRaid() {
-    if (!settings.store.persistentRaid || raiding) return;
+    if (!pluginActive || !settings.store.persistentRaid || raiding) return;
 
     const state = await DataStore.get<RaidState>(RAID_STATE_KEY);
-    if (!state?.channels?.length || !state.content) return;
+    if (!pluginActive || raiding || !state?.channels?.length || !state.content) return;
 
     raiding = true;
     void raidLoop(state.channels, state.content);

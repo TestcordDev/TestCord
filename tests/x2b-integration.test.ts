@@ -1,0 +1,189 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+
+import { transformSync } from "esbuild";
+
+const source = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+
+function load(path: string, imports: Record<string, unknown>, globals: Record<string, unknown> = {}) {
+    const module = { exports: {} as Record<string, unknown> };
+    const code = transformSync(source(path), { loader: path.endsWith("tsx") ? "tsx" : "ts", format: "cjs", target: "es2022" }).code;
+    vm.runInNewContext(code, {
+        module,
+        exports: module.exports,
+        require(id: string) {
+            assert.ok(id in imports, `Unexpected import: ${id}`);
+            return imports[id];
+        },
+        ...globals
+    });
+    return module.exports;
+}
+
+test("numeric settings validate serialized values and enforce inclusive bounds", () => {
+    type Element = { props: { children: Element; onChange(value: string): void; }; };
+    const changed: Array<number | bigint> = [];
+    const validated: Array<number | bigint> = [];
+    const errors: unknown[] = [];
+    const api = load("src/components/settings/tabs/plugins/components/NumberSetting.tsx", {
+        "@api/PluginManager": { isSettingDisabled: () => false },
+        "@utils/types": { OptionType: { NUMBER: "number", BIGINT: "bigint" } },
+        "@webpack/common": {
+            React: { createElement: (_type: unknown, props: object, children: unknown) => ({ props: { ...props, children } }) },
+            TextInput: "input",
+            useState: () => [null, (error: unknown) => errors.push(error)]
+        },
+        "./Common": {
+            useSettingState: (value: unknown) => [value, () => {}],
+            resolveError: (value: unknown) => value === true ? null : value,
+            SettingsSection: "section"
+        }
+    });
+    const NumberSetting = api.NumberSetting as (props: object) => Element;
+    for (const type of ["number", "bigint"]) {
+        const min = type === "number" ? 1 : 1n;
+        const max = type === "number" ? 3 : 3n;
+        const element = NumberSetting({
+            setting: { type, min, max, isValid: (value: number | bigint) => { validated.push(value); return true; } },
+            pluginSettings: {}, definedSettings: {}, id: "value", onChange: (value: number | bigint) => changed.push(value)
+        });
+        for (const value of ["0", "1", "3", "4"]) element.props.children.props.onChange(value);
+        if (type === "number") element.props.children.props.onChange("1.5");
+    }
+    assert.deepEqual(changed, [1, 3, 1.5, 1n, 3n]);
+    assert.deepEqual(validated, changed);
+    assert.equal(errors.filter(error => typeof error === "string").length, 4);
+});
+
+test("translation updates every mounted surface and cleans up subscribers separately", () => {
+    const effects: Array<() => void> = [];
+    const updates: unknown[][] = [];
+    const api = load("src/plugins/translate/TranslationAccessory.tsx", {
+        "@webpack/common": {
+            Parser: {},
+            useEffect: (effect: () => () => void) => effects.push(effect()),
+            useState: () => {
+                const values: unknown[] = [];
+                updates.push(values);
+                return [undefined, (value: unknown) => values.push(value)];
+            }
+        },
+        "./TranslateIcon": {}, "./utils": { cl: () => "" }
+    });
+    const accessory = api.TranslationAccessory as (props: object) => void;
+    const translate = api.handleTranslate as (id: string, value: object) => void;
+    accessory({ message: { id: "same" } });
+    accessory({ message: { id: "same" } });
+    accessory({ message: { id: "other" } });
+    const value = { text: "translated" };
+    translate("same", value);
+    assert.deepEqual(updates.map(values => values.length), [1, 1, 0]);
+    effects[0]();
+    translate("same", value);
+    assert.deepEqual(updates.map(values => values.length), [1, 2, 0]);
+    effects[1]();
+    translate("same", value);
+    assert.equal(updates[1].length, 2);
+    effects[2]();
+});
+
+test("translation selection is captured when opening the menu", () => {
+    const file = source("src/plugins/translate/index.tsx");
+    const capture = file.indexOf("const selectedRange = getSelectedRange();");
+    const action = file.indexOf("action={async () =>");
+    assert.ok(capture > 0 && capture < action);
+    assert.ok(file.includes("selectedRange?.toString()"));
+});
+
+test("HEVC native rejects invalid IPC buffers without starting subprocesses", async () => {
+    const api = load("src/testcordplugins/hevcFallback.desktop/native.ts", {
+        child_process: { execFileSync: () => assert.fail("Must validate before spawning"), spawn: () => assert.fail("Unexpected spawn") },
+        fs: {}, os: {}, path: {}, "@main/utils/safeFetch": {}
+    }, { ArrayBuffer });
+    const convert = api.makePlayable as (event: unknown, url: unknown, buffer: unknown) => Promise<{ status: string; }>;
+    for (const buffer of [{ byteLength: 5 }, new Uint8Array(4), new ArrayBuffer(0)]) {
+        assert.equal((await convert(null, "blob:video", buffer)).status, "error");
+    }
+    assert.equal((await convert(null, {}, null)).status, "error");
+});
+
+test("HEVC uses restricted downloads and never passes renderer URLs to ffmpeg", async () => {
+    const downloads: Array<{ url: string; options: { allowedHosts: string[]; }; }> = [];
+    const api = load("src/testcordplugins/hevcFallback.desktop/native.ts", {
+        child_process: { execFileSync: () => {}, spawn: () => assert.fail("Unsafe download must not reach ffmpeg") },
+        fs: { mkdtempSync: () => "owned-temp", rmSync: () => {} },
+        os: { tmpdir: () => "temp" }, path: { join: (...parts: string[]) => parts.join("/") },
+        "@main/utils/safeFetch": { safeFetch: async (url: string, options: { allowedHosts: string[]; }) => {
+            downloads.push({ url, options });
+            throw new Error("Sensitive internal detail");
+        } }
+    }, { ArrayBuffer, AbortController, setTimeout, clearTimeout });
+    const convert = api.makePlayable as (event: unknown, url: string, buffer: null) => Promise<{ status: string; message: string; }>;
+    const result = await convert(null, "https://localhost/private", null);
+    assert.equal(result.status, "error");
+    assert.ok(!result.message.includes("Sensitive"));
+    assert.deepEqual(Array.from(downloads[0].options.allowedHosts), ["cdn.discordapp.com", "media.discordapp.net"]);
+    const file = source("src/testcordplugins/hevcFallback.desktop/native.ts");
+    assert.equal(file.includes("input = url"), false);
+    assert.ok(file.includes('"-protocol_whitelist", "file"'));
+    assert.ok(file.includes('"-fs", String(MAX_OUTPUT_BYTES + 1)'));
+    assert.ok(file.includes("64 * 1024"));
+});
+
+test("BadgeSpoofer shutdown clears accounting and cancels pending desktop capture", async () => {
+    const cleared: number[] = [];
+    const dispatched: Array<{ type: string; }> = [];
+    let selected: string | null = "voice";
+    let finishCapture: (value: string) => void = () => {};
+    const capture = new Promise<string>(resolve => { finishCapture = resolve; });
+    const api = load("src/testcordplugins/BadgeSpoofer/engine.ts", {
+        "@api/DataStore": { get: async () => null },
+        "@utils/Logger": { Logger: class { info() {} error() {} } },
+        "@utils/misc": { sleep: async () => {} },
+        "@webpack": { findByPropsLazy: (prop: string) => prop === "getMediaEngine"
+            ? { getMediaEngine: () => ({ getDesktopSource: () => capture }) }
+            : { getStreamerActiveStreamMetadata: () => null } },
+        "@webpack/common": {
+            SelectedChannelStore: { getVoiceChannelId: () => selected },
+            ChannelActions: { selectVoiceChannel: (id: string | null) => { selected = id; } },
+            ChannelStore: { getChannel: () => ({ id: "voice", guild_id: "guild" }) },
+            RTCConnectionStore: { getMediaSessionId: () => "session" },
+            FluxDispatcher: { dispatch: (event: { type: string; }) => dispatched.push(event) }
+        }
+    }, { AbortController, setInterval: () => 1, clearInterval: (id: number) => cleared.push(id) });
+    const engine = api.badgeSpooferEngine as {
+        init(): Promise<boolean>;
+        startAutoStream(hours: number, log: () => void): Promise<void>;
+        stopSpoofing(): void;
+    };
+    assert.equal(await engine.init(), true);
+    const pending = engine.startAutoStream(1, () => {});
+    engine.stopSpoofing();
+    finishCapture("desktop:1");
+    await pending;
+    assert.deepEqual(cleared, [1]);
+    assert.equal(selected, null);
+    assert.equal(dispatched.some(event => event.type === "STREAM_START"), false);
+});
+
+test("badge tracking stays opt-in and x2b updater selection is supported end to end", () => {
+    const noTrack = source("src/plugins/_core/noTrack.ts");
+    assert.match(noTrack, /allowBadgeTracking:\s*\{[^}]*default:\s*false/);
+    assert.ok(source("src/main/updater/http.ts").includes('["main", "dev", "dev2", "x2b"]'));
+    assert.ok(source("src/api/Settings.ts").includes('"dev2" | "x2b"'));
+});
+
+test("fake profile styles follow the plugin lifecycle instead of loading globally", () => {
+    const plugin = source("src/testcordplugins/fakeUserProfile/index.tsx");
+    assert.ok(plugin.includes('import styles from "./styles.css?managed";'));
+    assert.ok(plugin.includes("managedStyle: styles"));
+    assert.equal(source("src/testcordplugins/fakeUserProfile/modal.tsx").includes('import "./styles.css";'), false);
+});

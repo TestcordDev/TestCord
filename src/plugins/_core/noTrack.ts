@@ -26,7 +26,7 @@ import { Flux, FluxDispatcher } from "@webpack/common";
 const settings = definePluginSettings({
     disableAnalytics: {
         type: OptionType.BOOLEAN,
-        description: "Block Discord's tracking analytics",
+        description: "Block Discord's tracking analytics. Disable this if you want badges to track your progress (eg: hours streamed).",
         default: true,
         restartNeeded: true
     },
@@ -40,7 +40,7 @@ const settings = definePluginSettings({
     allowBadgeTracking: {
         type: OptionType.BOOLEAN,
         description: "Still send the events needed for badges to track your progress (eg: hours played, hours streamed)",
-        default: true,
+        default: false,
         restartNeeded: true,
         disabled() { return !this.store.disableAnalytics; }
     }

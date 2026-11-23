@@ -14,7 +14,7 @@ import {
     UserStore, VoiceStateStore
 } from "@webpack/common";
 
-import type { Game, ServerProgress, SpooferStats,SpoofJob, SpoofOptions, SpoofProgress } from "./types";
+import type { Game, ServerProgress, SpooferStats, SpoofJob, SpoofOptions } from "./types";
 
 const logger = new Logger("BadgeSpooferEngine", "#ff73fa");
 
@@ -77,6 +77,9 @@ export class BadgeSpooferEngine {
     private resumeTimeout: ReturnType<typeof setTimeout> | null = null;
     private runPromise: Promise<void> | null = null;
     private streamTimer: ReturnType<typeof setInterval> | null = null;
+    private generation = 0;
+    private enabled = false;
+    private streamController: AbortController | null = null;
     private autoStreamChannelId: string | null = null;
     private autoStreamTargetHours = 0;
     private autoStreamStartHours = 0;
@@ -97,9 +100,13 @@ export class BadgeSpooferEngine {
     }
 
     public async init() {
+        const generation = ++this.generation;
         await this.loadStats();
         await this.loadJob();
+        if (generation !== this.generation) return false;
+        this.enabled = true;
         this.startStreamAccounting();
+        return true;
     }
 
     public async loadStats(): Promise<SpooferStats> {
@@ -389,6 +396,7 @@ export class BadgeSpooferEngine {
     }
 
     public async startSpoofing(options: SpoofOptions): Promise<void> {
+        const { generation } = this;
         if (this.isRunning) {
             options.onLog?.({
                 id: Math.random().toString(36).substring(2, 9),
@@ -416,6 +424,7 @@ export class BadgeSpooferEngine {
         log("info", "Initializing Badge Spoofer...");
 
         const allGames = await this.loadGames();
+        if (!this.enabled || generation !== this.generation || this.isRunning) return;
         if (allGames.length === 0) {
             log("error", "Could not load games database from Discord CDN. Check network connection.");
             return;
@@ -435,7 +444,10 @@ export class BadgeSpooferEngine {
             // Fire and forget: the run keeps farming playtime while the stream
             // stays up. Real Go Live is the only thing Discord credits for the
             // Streaming badge, so we run one for real.
-            void this.startAutoStream(Math.min(streamHours, MAX_BACKFILL_HOURS), log);
+            void this.startAutoStream(Math.min(streamHours, MAX_BACKFILL_HOURS), log).catch(error => {
+                logger.error("Auto Stream failed:", error);
+                this.stopAutoStream("Could not start streaming.");
+            });
         }
 
         const job: SpoofJob = {
@@ -465,7 +477,7 @@ export class BadgeSpooferEngine {
     }
 
     public scheduleResume(delayMs = 5000) {
-        if (!this.activeJob || this.isRunning || this.resumeTimeout) return;
+        if (!this.enabled || !this.activeJob || this.isRunning || this.resumeTimeout) return;
 
         this.resumeTimeout = setTimeout(() => {
             this.resumeTimeout = null;
@@ -481,7 +493,7 @@ export class BadgeSpooferEngine {
             clearTimeout(this.resumeTimeout);
             this.resumeTimeout = null;
         }
-        if (this.isRunning || !this.activeJob) return false;
+        if (!this.enabled || this.isRunning || !this.activeJob) return false;
 
         const job = this.activeJob;
         if (job.nextIndex >= job.games.length) {
@@ -607,12 +619,20 @@ export class BadgeSpooferEngine {
             this.resumeTimeout = null;
         }
         this.abortController?.abort();
+        this.stopAutoStream("Spoofing stopped.");
         if (this.runPromise) await this.runPromise;
         this.isRunning = false;
         this.stopAutoStream("Spoofing stopped.");
     }
 
     public stopSpoofing() {
+        this.enabled = false;
+        this.generation++;
+        if (this.streamTimer) {
+            clearInterval(this.streamTimer);
+            this.streamTimer = null;
+        }
+        this.stopAutoStream("Plugin disabled.");
         if (this.resumeTimeout) {
             clearTimeout(this.resumeTimeout);
             this.resumeTimeout = null;
@@ -646,7 +666,7 @@ export class BadgeSpooferEngine {
     }
 
     private async startAutoStream(targetHours: number, log: (type: "info" | "success" | "warn" | "error", message: string) => void) {
-        if (this.autoStreamChannelId) return;
+        if (!this.enabled || this.streamController || StreamerMeta.getStreamerActiveStreamMetadata()) return;
 
         const channelId = this.pickStreamChannel();
         if (!channelId) {
@@ -655,13 +675,17 @@ export class BadgeSpooferEngine {
         }
 
         const channel = ChannelStore.getChannel(channelId);
+        const controller = new AbortController();
+        this.streamController = controller;
+        this.autoStreamChannelId = channelId;
         ChannelActions.selectVoiceChannel(channelId);
         for (let i = 0; i < 40 && !RTCConnectionStore.getMediaSessionId(); i++) {
             await sleep(250);
+            if (controller.signal.aborted) return;
         }
         if (!RTCConnectionStore.getMediaSessionId()) {
             log("error", `Could not connect to voice channel ${channelId}. Auto Stream cancelled.`);
-            ChannelActions.selectVoiceChannel(null);
+            this.stopAutoStream("Could not connect.");
             return;
         }
 
@@ -679,9 +703,10 @@ export class BadgeSpooferEngine {
         } catch (e) {
             logger.error("getDesktopSource failed:", e);
         }
+        if (controller.signal.aborted) return;
         if (!sourceId) {
             log("error", "Could not capture a desktop source for Go Live. Auto Stream cancelled.");
-            ChannelActions.selectVoiceChannel(null);
+            this.stopAutoStream("Could not capture a source.");
             return;
         }
 
@@ -699,11 +724,12 @@ export class BadgeSpooferEngine {
 
         for (let i = 0; i < 40 && !StreamerMeta.getStreamerActiveStreamMetadata(); i++) {
             await sleep(250);
+            if (controller.signal.aborted) return;
         }
 
         if (!StreamerMeta.getStreamerActiveStreamMetadata()) {
             log("error", "Go Live did not start. Auto Stream cancelled.");
-            ChannelActions.selectVoiceChannel(null);
+            this.stopAutoStream("Go Live did not start.");
             return;
         }
 
@@ -714,6 +740,8 @@ export class BadgeSpooferEngine {
     }
 
     public stopAutoStream(reason: string) {
+        this.streamController?.abort();
+        this.streamController = null;
         if (!this.autoStreamChannelId) return;
 
         if (SelectedChannelStore.getVoiceChannelId() === this.autoStreamChannelId) {

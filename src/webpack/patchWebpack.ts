@@ -37,6 +37,10 @@ export const allWebpackInstances = new Set<AnyWebpackRequire>();
 
 export const patchTimings = [] as Array<[plugin: string, moduleId: PropertyKey, match: PatchReplacement["match"], totalTime: number]>;
 
+export function clearPatchTimings() {
+    patchTimings.length = 0;
+}
+
 export const getBuildNumber = makeLazy(() => {
     return Number(window.GLOBAL_ENV?.BUILD_NUMBER ?? -1);
 });

@@ -19,9 +19,6 @@ export const S = {
     previewButtonOff: ".previewButtonOff",
     panelContainer: "section[class*=\"panels_\"] > [class*=\"container_\"]",
     panelButtons: "section[class*=\"panels_\"] > [class*=\"container_\"] > [class*=\"buttons_\"]",
-    // Attribute-prefix matches instead of hashed class names (button__201d5):
-    // Discord renames the hash on essentially every build, which silently
-    // dropped every rule built on it. Only the stable prefix is matched.
     panelButton: "[class*=\"button_\"]",
     audioParent: "[class*=\"audioButtonParent_\"]",
     chevron: "[class*=\"buttonChevron_\"]",
@@ -36,13 +33,6 @@ export const S = {
     nameplateContainer: ".container_g6VwXp",
     nameplateWrapper: ".container_AFi54G",
 };
-
-/** Match a class token by its stable prefix — hashes (plateMuted__67645) change per build. */
-export function hasClassPrefix(el: Element | null | undefined, prefix: string): boolean {
-    if (!el?.classList) return false;
-    for (const c of el.classList) if (c.startsWith(prefix)) return true;
-    return false;
-}
 
 export const TOGGLE_LABELS: Record<string, string[]> = {
     "Mute": ["Mute", "Unmute"],

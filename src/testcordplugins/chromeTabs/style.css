@@ -23,15 +23,6 @@
     -webkit-app-region: drag;
 }
 
-/* When an overlay is open the strip must not be draggable. Was body:has(...)/
-   #app-mount:has(...), which forced a document-wide style recalc on every DOM
-   mutation (~6 ms/layout). ChromeTabsStrip now toggles .vc-tc-overlay-open on
-   the container via a MutationObserver instead. */
-.tc-chrometabs-container.vc-tc-overlay-open,
-.tc-chrometabs-container.vc-tc-overlay-open .tc-chrometabs-container-titlebar {
-    -webkit-app-region: no-drag !important;
-}
-
 [class*="notice"] + .tc-chrometabs-container {
     z-index: 1;
     height: var(--tc-tab-height);

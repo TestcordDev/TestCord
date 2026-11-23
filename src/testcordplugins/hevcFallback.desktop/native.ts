@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { safeFetch } from "@main/utils/safeFetch";
 import { execFileSync, spawn } from "child_process";
-import { createHash } from "crypto";
 import { IpcMainInvokeEvent } from "electron";
 import * as fs from "fs";
 import os from "os";
@@ -25,30 +25,39 @@ export type TranscodeResult =
     | { status: "noffmpeg"; }
     | { status: "error"; message: string; };
 
-let workdir: string | null = null;
-const getWorkdir = () => (workdir ??= fs.mkdtempSync(path.join(os.tmpdir(), "testcord-hevc-")));
+let activeController: AbortController | null = null;
 
 let ffmpegAvailable: boolean | null = null;
 function hasFfmpeg(): boolean {
     if (ffmpegAvailable !== null) return ffmpegAvailable;
     try {
-        execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
-        execFileSync("ffprobe", ["-version"], { stdio: "ignore" });
+        execFileSync("ffmpeg", ["-version"], { stdio: "ignore", timeout: 5000, windowsHide: true });
+        execFileSync("ffprobe", ["-version"], { stdio: "ignore", timeout: 5000, windowsHide: true });
         return (ffmpegAvailable = true);
     } catch {
         return (ffmpegAvailable = false);
     }
 }
 
-function exec(cmd: string, args: string[]): Promise<string> {
+function exec(cmd: string, args: string[], signal: AbortSignal): Promise<string> {
     return new Promise((resolve, reject) => {
-        const child = spawn(cmd, args);
+        const child = spawn(cmd, args, { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
         let out = "";
-        let err = "";
-        child.stdout.on("data", d => (out += d));
-        child.stderr.on("data", d => (err += d));
+        const stop = () => child.kill();
+        const timer = setTimeout(stop, 10 * 60 * 1000);
+        signal.addEventListener("abort", stop, { once: true });
+        if (signal.aborted) stop();
+        child.stdout.on("data", (data: Buffer) => {
+            if (out.length + data.length > 64 * 1024) stop();
+            else out += data.toString();
+        });
         child.on("error", reject);
-        child.on("close", code => (code === 0 ? resolve(out) : reject(new Error(err.trim() || `${cmd} exited with code ${code}`))));
+        child.on("close", code => {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", stop);
+            if (code === 0 && !signal.aborted) resolve(out);
+            else reject(new Error("Video conversion failed or timed out."));
+        });
     });
 }
 
@@ -56,52 +65,87 @@ function toArrayBuffer(buffer: Buffer): ArrayBuffer {
     return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
 }
 
-async function probeCodec(input: string): Promise<string> {
+async function probeCodec(input: string, signal: AbortSignal): Promise<string> {
     const out = await exec("ffprobe", [
         "-v", "error",
         "-select_streams", "v:0",
         "-show_entries", "stream=codec_name",
         "-of", "default=nw=1:nk=1",
+        "-protocol_whitelist", "file",
+        "-format_whitelist", "mov,matroska,webm",
         input
-    ]);
+    ], signal);
     return out.trim().toLowerCase();
 }
 
 export async function makePlayable(
     _: IpcMainInvokeEvent,
-    url: string,
-    buffer: ArrayBuffer | null
+    url: unknown,
+    buffer: unknown
 ): Promise<TranscodeResult> {
-    let input: string | null = null;
+    if (typeof url !== "string" || url.length > 16384 || (buffer !== null && !(buffer instanceof ArrayBuffer))) {
+        return { status: "error", message: "Invalid video input." };
+    }
+    if (buffer instanceof ArrayBuffer && (buffer.byteLength === 0 || buffer.byteLength > MAX_INPUT_BYTES)) {
+        return { status: "error", message: "Video is empty or too large to convert." };
+    }
+    if (activeController) return { status: "error", message: "Another video is already being converted." };
+    const controller = new AbortController();
+    activeController = controller;
+    const timer = setTimeout(() => controller.abort(), 10 * 60 * 1000);
+    let dir: string | null = null;
     try {
         if (!hasFfmpeg()) return { status: "noffmpeg" };
 
-        const dir = getWorkdir();
-        const key = createHash("sha1").update(`${url}\0${buffer?.byteLength ?? 0}`).digest("hex").slice(0, 16);
-        const output = path.join(dir, `${key}.mp4`);
-        if (fs.existsSync(output))
-            return { status: "transcoded", data: toArrayBuffer(fs.readFileSync(output)) };
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), "testcord-hevc-"));
+        const input = path.join(dir, "input.src");
+        const output = path.join(dir, "output.mp4");
 
-        if (buffer) {
-            if (buffer.byteLength > MAX_INPUT_BYTES) return { status: "error", message: "video is too large to convert" };
-            input = path.join(dir, `${key}.src`);
+        if (buffer instanceof ArrayBuffer) {
             fs.writeFileSync(input, Buffer.from(buffer));
         } else {
-            input = url;
+            const response = await safeFetch(url, {
+                allowedHosts: ["cdn.discordapp.com", "media.discordapp.net"],
+                signal: controller.signal
+            });
+            if (!response.ok || !response.body) throw new Error("Could not download video.");
+            if (Number(response.headers.get("content-length")) > MAX_INPUT_BYTES) {
+                await response.body.cancel();
+                throw new Error("Video is too large.");
+            }
+            const reader = response.body.getReader();
+            const fd = fs.openSync(input, "wx");
+            let bytes = 0;
+            try {
+                for (;;) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    bytes += value.byteLength;
+                    if (bytes > MAX_INPUT_BYTES) throw new Error("Video is too large.");
+                    fs.writeSync(fd, value);
+                }
+            } finally {
+                await reader.cancel().catch(() => {});
+                fs.closeSync(fd);
+            }
         }
 
-        const codec = await probeCodec(input);
+        controller.signal.throwIfAborted();
+        const codec = await probeCodec(input, controller.signal);
         if (!HEVC_CODECS.includes(codec)) return { status: "supported" };
 
         await exec("ffmpeg", [
             "-hide_banner", "-loglevel", "error", "-y",
+            "-protocol_whitelist", "file",
+            "-format_whitelist", "mov,matroska,webm",
             "-i", input,
             "-map", "0:v:0", "-map", "0:a:0?",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "25",
             "-c:a", "aac", "-b:a", "128k",
             "-movflags", "+faststart",
+            "-fs", String(MAX_OUTPUT_BYTES + 1),
             output
-        ]);
+        ], controller.signal);
 
         if (!fs.existsSync(output)) return { status: "error", message: "ffmpeg produced no output" };
         if (fs.statSync(output).size > MAX_OUTPUT_BYTES) {
@@ -110,17 +154,15 @@ export async function makePlayable(
         }
 
         return { status: "transcoded", data: toArrayBuffer(fs.readFileSync(output)) };
-    } catch (e) {
-        return { status: "error", message: e instanceof Error ? e.message : String(e) };
+    } catch {
+        return { status: "error", message: "Could not convert this video. Check its size and format, and your ffmpeg installation." };
     } finally {
-        if (input && input.startsWith(getWorkdir()) && input.endsWith(".src")) {
-            try { fs.unlinkSync(input); } catch { }
-        }
+        clearTimeout(timer);
+        if (activeController === controller) activeController = null;
+        if (dir) fs.rmSync(dir, { recursive: true, force: true });
     }
 }
 
 export function clearCache(_?: IpcMainInvokeEvent) {
-    if (!workdir) return;
-    try { fs.rmSync(workdir, { recursive: true, force: true }); } catch { }
-    workdir = null;
+    activeController?.abort();
 }

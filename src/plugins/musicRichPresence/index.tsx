@@ -319,7 +319,7 @@ export default definePlugin({
     },
 
     async updatePresence() {
-        const { username } = settings.store;
+        const { username, scrobblerBackend, instanceAPIBaseUrl, instanceBaseURL } = settings.store;
 
         if (!username) return;
         if (hasInvalidCustomInstance()) return;

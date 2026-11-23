@@ -116,21 +116,18 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
     const [authors, setAuthors] = useState<User[]>([]);
 
     useEffect(() => {
-        (async () => {
-            for (const user of (plugin.authors ?? []).slice(0, 6)) {
-                try {
-                    const author = user?.id
-                        ? await UserUtils.getUser(String(user.id))
-                            .catch(() => makeDummyUser({ username: user?.name ?? "Unknown" }))
-                        : makeDummyUser({ username: user?.name ?? "Unknown" });
-
-                    setAuthors(a => [...a, author]);
-                } catch (e) {
-                    continue;
-                }
-            }
-        })();
-
+        let cancelled = false;
+        Promise.all(
+            (plugin.authors ?? []).filter(Boolean).slice(0, 6).map(user =>
+                user?.id
+                    ? UserUtils.getUser(String(user.id))
+                        .catch(() => makeDummyUser({ username: user?.name ?? "Unknown" }))
+                    : Promise.resolve(makeDummyUser({ username: user?.name ?? "Unknown" }))
+            )
+        ).then(resolved => {
+            if (!cancelled) setAuthors(resolved);
+        });
+        return () => { cancelled = true; };
     }, [plugin.authors]);
 
     function handleResetClick() {
@@ -279,16 +276,20 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                                         isFavorite={pluginSettings.isFavorite ?? false}
                                         onClick={() => pluginSettings.isFavorite = !pluginSettings.isFavorite}
                                     />
-                                    {!pluginMeta.userPlugin && <>
+                                    {!pluginMeta.userPlugin && (<>
                                         <GithubButton
                                             text="Source Code"
                                             href={getRepoSourceUrl(pluginMeta.folderName, gitRemote)}
                                         />
                                         <WebsiteButton
-                                            text="Website"
-                                            href={isEquicordPlugin ? `https://equicord.org/plugins/${plugin.name}` : isTestcordPlugin ? "https://testcord.dev/plugins" : `https://vencord.dev/plugins/${plugin.name}`}
+                                            text={isTestcordPlugin ? "Testcord Website" : "Website"}
+                                            href={isTestcordPlugin
+                                                ? `https://testcord.dev/plugins/${plugin.name}`
+                                                : isEquicordPlugin
+                                                    ? `https://equicord.org/plugins/${plugin.name}`
+                                                    : `https://vencord.dev/plugins/${plugin.name}`}
                                         />
-                                    </>}
+                                    </>)}
                                 </div>
                             </Flex>
                         </Flex>
@@ -390,8 +391,8 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                     </div>
                 </section>
 
-                <section>
-                    <Text size="lg" weight="semibold" color="text-strong" className={classes(Margins.top16, Margins.bottom8)}>Settings</Text>
+                <section className={cl("section")}>
+                    <Text size="lg" weight="semibold" color="text-strong" className={Margins.bottom8}>Settings</Text>
                     {renderSettings()}
                 </section>
             </div>

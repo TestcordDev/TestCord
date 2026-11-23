@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Text } from "@components/Text";
+import { BaseText } from "@components/index";
 import { Native } from "@equicordplugins/songSpotlight.desktop/service";
 import {
     ContainerClasses,
@@ -83,7 +83,7 @@ export default function CollapsedProfileSongs({ data, user, isSideBar, isRedesig
                         }}
                     >
                         <div className={classes(OverlayClasses.overlay, ContainerClasses.innerContainer, ProfileCardClasses.card)}>
-                            <Text size={isSideBar ? "sm" : "xs"} weight="medium">Song Spotlight</Text>
+                            <BaseText size={isSideBar ? "sm" : "xs"} weight="medium">Song Spotlight</BaseText>
                             <div className={ContainerClasses.icons}>
                                 {previews && data
                                     ? previews.map((song, i) => {
@@ -101,7 +101,7 @@ export default function CollapsedProfileSongs({ data, user, isSideBar, isRedesig
                                                 )}
                                                 {extra && (
                                                     <div className={ContainerClasses.displayCountText}>
-                                                        <Text size={isSideBar ? "sm" : "xs"} weight="medium">+{data.length - shownSongs}</Text>
+                                                        <BaseText size={isSideBar ? "sm" : "xs"} weight="medium">+{data.length - shownSongs}</BaseText>
                                                     </div>
                                                 )}
                                             </div>

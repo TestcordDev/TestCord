@@ -7,17 +7,123 @@
 import { IconsDef } from "@equicordplugins/iconViewer/types";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
-import { findModuleId, wreq } from "@webpack";
+import { Icon } from "@vencord/discord-types";
+import { wreq } from "@webpack";
 
-export let iconsModule: IconsDef;
-
-const listeners = new Set<() => void>();
-
-/** Subscribe to icon-module availability so the settings tab can re-render once the async load lands. */
-export function subscribeIcons(listener: () => void) {
-    listeners.add(listener);
-    return () => void listeners.delete(listener);
+interface IconEntry {
+    id: string;
+    chunks: number[];
 }
+
+const ICON_ENTRY_RE = /"\.\/(\w+)(?:\.web)?\.tsx":\["?(\d+)"?,\[([^\]]*)\]/g;
+
+let iconEntries: Record<string, IconEntry> | null = null;
+const loadedIconCache = new Map<string, Icon>();
+const pendingIconLoads = new Map<string, Promise<Icon | undefined>>();
+
+function ensureIconEntries(): Record<string, IconEntry> {
+    if (iconEntries) return iconEntries;
+    if (!wreq?.m) return {};
+
+    for (const id in wreq.m) {
+        const factory = wreq.m[id];
+        if (typeof factory !== "function") continue;
+
+        const src = factory.toString();
+        if (!src.includes("AngleBracketsIcon.web.tsx")) continue;
+
+        const entries: Record<string, IconEntry> = {};
+        for (const match of src.matchAll(ICON_ENTRY_RE)) {
+            const [, name, modId, rawChunks] = match;
+            const chunks = rawChunks
+                ? rawChunks.split(",").map(s => Number(s.trim())).filter(n => !Number.isNaN(n))
+                : [];
+            entries[name] = { id: modId, chunks };
+        }
+
+        if (Object.keys(entries).length > 0) {
+            iconEntries = entries;
+            return iconEntries;
+        }
+    }
+
+    return {};
+}
+
+function getLoadedIcon(name: string): Icon | undefined {
+    const cached = loadedIconCache.get(name);
+    if (cached) return cached;
+
+    const entry = ensureIconEntries()[name];
+    if (!entry || !wreq?.m?.[entry.id]) return undefined;
+
+    try {
+        const icon = wreq(entry.id as any)?.[name];
+        if (typeof icon === "function") {
+            loadedIconCache.set(name, icon);
+            return icon;
+        }
+    } catch { }
+
+    return undefined;
+}
+
+export function getAllIconNames(): string[] {
+    return Object.keys(ensureIconEntries()).filter(name => name.endsWith("Icon"));
+}
+
+export function loadIcon(name: string): Promise<Icon | undefined> {
+    const loaded = getLoadedIcon(name);
+    if (loaded) return Promise.resolve(loaded);
+
+    const pending = pendingIconLoads.get(name);
+    if (pending) return pending;
+
+    const entry = ensureIconEntries()[name];
+    if (!entry) return Promise.resolve(undefined);
+
+    const promise = (async () => {
+        try {
+            if (entry.chunks.length > 0 && typeof wreq?.e === "function") {
+                await Promise.all(entry.chunks.map(chunkId => wreq.e(chunkId as any)));
+            }
+            return getLoadedIcon(name);
+        } catch {
+            return undefined;
+        } finally {
+            pendingIconLoads.delete(name);
+        }
+    })();
+
+    pendingIconLoads.set(name, promise);
+    return promise;
+}
+
+export const iconsModule: IconsDef = new Proxy({} as IconsDef, {
+    get(_, prop) {
+        if (typeof prop !== "string") return undefined;
+        return getLoadedIcon(prop);
+    },
+    has(_, prop) {
+        if (typeof prop !== "string") return false;
+        const entry = ensureIconEntries()[prop];
+        return Boolean(entry && wreq?.m?.[entry.id]);
+    },
+    ownKeys() {
+        const entries = ensureIconEntries();
+        return Object.keys(entries).filter(k => Boolean(wreq?.m?.[entries[k].id]));
+    },
+    getOwnPropertyDescriptor(_, prop) {
+        if (typeof prop !== "string") return undefined;
+        const value = getLoadedIcon(prop);
+        if (value === undefined) return undefined;
+        return {
+            enumerable: true,
+            configurable: true,
+            value
+        };
+    }
+});
 
 export default definePlugin({
     id: "ConcatenatedModules",
@@ -26,36 +132,14 @@ export default definePlugin({
     authors: [Devs.thororen],
     required: true,
 
-    // Nothing to patch: find the icon context module (the one whose webpack
-    // map keys are "./<Name>.web.tsx") and load every icon through it on startup.
     start() {
-        // `findModuleId` stringifies every webpack factory (15k+) looking for the
-        // anchor, which measured 114-135ms on the boot path. Run it once the client
-        // is idle instead: icons are only consumed by folder icons, forwards,
-        // IconViewer and the marketplace tab, all of which already handle
-        // `iconsModule` being absent.
-        const load = () => {
-            let id: string | null = null;
-            try {
-                id = findModuleId('.web.tsx":');
-            } catch { /* anchor moved; leave icons empty rather than crash */ }
-            if (id == null) return;
-            void this.loadIcons(wreq(Number(id)));
-        };
+        // Building the icon map stringifies every webpack factory (15k+), which
+        // measured 114-135ms on the boot path. Icons are only consumed by folder
+        // icons, forwards, IconViewer and the marketplace tab, so scan once the
+        // client is idle: every later lookup hits the cache in ensureIconEntries.
+        const load = () => void ensureIconEntries();
 
         if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 3000 });
         else setTimeout(load, 1000);
-    },
-    async loadIcons(load: ((path: string) => Promise<IconsDef>) & { keys(): string[]; }) {
-        const icons = await Promise.all(load.keys().map(load));
-        this.setIconsModule(Object.assign({}, ...icons));
-    },
-    setIconsModule(value: IconsDef) {
-        iconsModule = value;
-
-        // incase you dont want to use iconviewer you can do
-        // Vencord.Plugins.plugins.ConcatenatedModules.iconsModule instead for icons and viewing paths
-        this.iconsModule = value;
-        for (const listener of listeners) listener();
     },
 });

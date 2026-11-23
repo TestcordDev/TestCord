@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { BaseText } from "@components/BaseText";
 import { Button } from "@components/Button";
-import { Text } from "@components/Text";
 import { LazyComponentWrapper } from "@utils/lazyReact";
 import { Embed, ListRow, Message, MessageAttachment, ScrollerBaseRef } from "@vencord/discord-types";
 import { ChannelType } from "@vencord/discord-types/enums";
@@ -134,7 +134,7 @@ export function FilePicker({ onSelectItem }: FilePickerProps) {
 }
 
 function EmptyList() {
-    return <Text className={cl("info-text")}>No files match your search.</Text>;
+    return <BaseText className={cl("info-text")}>No files match your search.</BaseText>;
 }
 
 const demoAttachment: MessageAttachment = {
@@ -161,11 +161,11 @@ function Demo() {
                     format={FavoriteItemFormat.NONE}
                 />
             </div>
-            <Text className={cl("info-text")} size="md">
+            <BaseText className={cl("info-text")} size="md">
                 Click the star to favorite a file.
                 <br />
                 Favorite files will show up here!
-            </Text>
+            </BaseText>
         </>
     );
 }

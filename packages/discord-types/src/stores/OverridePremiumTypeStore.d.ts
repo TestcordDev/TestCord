@@ -1,5 +1,5 @@
-import { PremiumType } from "../../enums";
 import { FluxStore, User } from "..";
+import { PremiumType } from "../../enums";
 
 export interface OverridePremiumTypeState {
     createdAtOverride: Date | undefined;

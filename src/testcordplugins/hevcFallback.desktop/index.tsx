@@ -15,30 +15,42 @@ const logger = new Logger("HEVCFallback");
 // the whole file but decodes zero frames, so the video sits on a frozen first frame.
 const STUCK_CHECK_DELAY_MS = 2500;
 
-const handled = new WeakSet<HTMLVideoElement>();
+let handled = new WeakSet<HTMLVideoElement>();
 const blobUrls = new Set<string>();
+const timers = new Set<ReturnType<typeof setTimeout>>();
+let generation = 0;
+let active = false;
 
 async function convert(video: HTMLVideoElement) {
+    const currentGeneration = generation;
     const src = video.currentSrc || video.src;
     if (!src) return;
 
-    // Native ffmpeg can fetch the CDN url directly, but blob: sources are only
+    // Native downloads the CDN url, but blob: sources are only
     // readable from inside the renderer.
     let buffer: ArrayBuffer | null = null;
     if (src.startsWith("blob:")) {
         try {
-            buffer = await (await fetch(src)).arrayBuffer();
+            const blob = await (await fetch(src)).blob();
+            if (blob.size > 400 * 1024 * 1024) return;
+            buffer = await blob.arrayBuffer();
         } catch {
-            logger.warn("Could not read blob source, letting ffmpeg try the url");
+            logger.warn("Could not read blob source");
+            return;
         }
     }
 
+    if (!active || generation !== currentGeneration) return;
     const result = await Native.makePlayable(src, buffer);
+    if (!active || generation !== currentGeneration || !video.isConnected || (video.currentSrc || video.src) !== src) return;
     if (result.status === "supported") return;
 
     if (result.status !== "transcoded") {
         logger.warn(`Cannot convert video (${result.status}); opening externally`);
-        VencordNative.native.openExternal(src);
+        const url = new URL(src);
+        if (url.protocol === "https:" && ["cdn.discordapp.com", "media.discordapp.net"].includes(url.hostname)) {
+            VencordNative.native.openExternal(src);
+        }
         return;
     }
 
@@ -50,6 +62,7 @@ async function convert(video: HTMLVideoElement) {
     video.src = blobUrl;
     video.load();
     video.addEventListener("loadedmetadata", () => {
+        if (!active || generation !== currentGeneration) return;
         try { video.currentTime = time; } catch { /* live/edge case */ }
         if (wasPlaying) video.play().catch(() => { });
     }, { once: true });
@@ -61,8 +74,9 @@ function onPlay(event: Event) {
     const video = event.target;
     if (!(video instanceof HTMLVideoElement) || handled.has(video)) return;
 
-    setTimeout(() => {
-        if (handled.has(video) || video.paused || video.ended || video.readyState < 3) return;
+    const timer = setTimeout(() => {
+        timers.delete(timer);
+        if (!active || !video.isConnected || handled.has(video) || video.paused || video.ended || video.readyState < 3) return;
 
         const frames = video.getVideoPlaybackQuality?.().totalVideoFrames;
         if (typeof frames === "number") {
@@ -72,23 +86,31 @@ function onPlay(event: Event) {
         }
 
         handled.add(video);
-        void convert(video);
+        void convert(video).catch(error => logger.error("Video conversion failed", error));
     }, STUCK_CHECK_DELAY_MS);
+    timers.add(timer);
 }
 
 export default definePlugin({
     id: "HEVCFallback",
     name: "HEVCFallback",
-    description: "Converts H.265/HEVC attachments to H.264 with ffmpeg so videos that Electron cannot decode still play inline",
+    description: "Converts H.265/HEVC attachments to H.264 with ffmpeg so videos that Electron cannot decode still play inline.",
     tags: ["Media", "Utility"],
     authors: [TestcordDevs.x2b],
     start() {
+        active = true;
+        generation++;
+        handled = new WeakSet();
         document.addEventListener("play", onPlay, true);
     },
     stop() {
+        active = false;
+        generation++;
+        for (const timer of timers) clearTimeout(timer);
+        timers.clear();
         document.removeEventListener("play", onPlay, true);
         for (const url of blobUrls) URL.revokeObjectURL(url);
         blobUrls.clear();
-        void Native.clearCache();
+        void Native.clearCache().catch(error => logger.error("Could not stop video conversion", error));
     }
 });

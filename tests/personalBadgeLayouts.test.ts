@@ -1,0 +1,500 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+
+import * as cryptoModule from "../src/plugins/_api/badges/badgeCrypto";
+import { decryptBadgeLayoutBlob, encryptBadgeLayoutBlob, randomBytes } from "../src/plugins/_api/badges/badgeCrypto";
+import * as layoutModule from "../src/plugins/_api/badges/layoutModel";
+import { applyBadgeOrder, badgeLayoutKey, moveLayoutBadge, parsePersonalBadgeLayout, safeCosmeticIcon } from "../src/plugins/_api/badges/layoutModel";
+
+function badgePatches(find: string) {
+    const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
+    const start = source.indexOf(`find: "${find}"`);
+    assert.notEqual(start, -1);
+    const next = source.indexOf("\n        {\n            find:", start + 1);
+    const section = source.slice(start, next < 0 ? source.indexOf("\n    ],", start) : next);
+    return [...section.matchAll(/match: (\/[^\n]+\/g?),\s*\n\s*replace: ("[^\n]+")/g)].map(match => {
+        const literal = match[1];
+        const end = literal.lastIndexOf("/");
+        return { pattern: new RegExp(literal.slice(1, end).replaceAll("\\i", "[$A-Za-z_][$\\w]*"), literal.slice(end + 1)), replacement: JSON.parse(match[2]) as string };
+    });
+}
+
+test("profile and directory identities match, stay stable across tiers, and separate cosmetics from verified badges", () => {
+    for (const [profile, directory] of [["premium", 1], ["premium_tenure_6_month", 1], ["guild_booster_lvl8", 12], ["account_age", 18]] as const) {
+        assert.equal(badgeLayoutKey({ id: profile }), badgeLayoutKey({ badge_id: directory }));
+        assert.equal(badgeLayoutKey({ id: profile, cosmetic: true }), `cosmetic:discord:${directory}`);
+    }
+    assert.equal(badgeLayoutKey({ id: "external_badge_cat" }), badgeLayoutKey({ badge_id: "vc-1464279455844274188-external_badge_cat" }));
+    assert.notEqual(badgeLayoutKey({ id: "premium" }), badgeLayoutKey({ id: "premium", cosmetic: true }));
+});
+
+test("one saved order sorts native, custom and cosmetic badges without hiding newly acquired badges or mutating inputs", () => {
+    const original = [{ id: "premium" }, { id: "external_cat" }, { id: "account_age", cosmetic: true }, { id: "staff" }];
+    const order = ["cosmetic:discord:18", "profile:external_cat", "discord:1"];
+    assert.deepEqual(applyBadgeOrder(original, order), [original[2], original[1], original[0], original[3]]);
+    const directory = [{ badge_id: 1 }, { badge_id: "vc-1464279455844274188-external_cat" }, { badge_id: 18, cosmetic: true }, { badge_id: 22 }];
+    assert.deepEqual(applyBadgeOrder(directory, order).map(badgeLayoutKey), applyBadgeOrder(original, order).map(badgeLayoutKey));
+    assert.deepEqual(moveLayoutBadge(original, 3, 0), [original[3], original[0], original[1], original[2]]);
+    assert.equal(moveLayoutBadge(original, -1, 0), original);
+    assert.equal(original[0].id, "premium");
+});
+
+test("shared snapshots accept only cosmetic identities and safe image data, stripping executable and privilege fields", () => {
+    const layout = { version: 1, order: ["discord:1", "cosmetic:discord:18"], cosmetics: [{ key: "cosmetic:discord:18", name: "Primordial", iconSrc: "https://cdn.discordapp.com/assets/content/age.svg", onClick: "evil", verified: true }] };
+    const parsed = parsePersonalBadgeLayout(layout);
+    assert.ok(parsed);
+    assert.equal("onClick" in parsed.cosmetics[0], false);
+    assert.equal("verified" in parsed.cosmetics[0], false);
+    assert.equal(parsePersonalBadgeLayout({ ...layout, order: ["discord:1", "discord:1"] }), null);
+    assert.equal(parsePersonalBadgeLayout({ ...layout, cosmetics: [{ ...layout.cosmetics[0], key: "discord:1" }] }), null);
+    assert.equal(parsePersonalBadgeLayout({ ...layout, version: 2 }), null);
+    for (const url of ["javascript:alert(1)", "http://cdn.discordapp.com/a.png", "data:image/svg+xml,<svg/>", "https://example.com/tracker", "https://user:password@cdn.discordapp.com/a.png"]) {
+        assert.equal(safeCosmeticIcon(url), false);
+        assert.equal(parsePersonalBadgeLayout({ ...layout, cosmetics: [{ ...layout.cosmetics[0], iconSrc: url }] }), null);
+    }
+});
+
+test("personal layouts are encrypted in a separate user-bound domain and cannot decrypt for another account", async () => {
+    const userId = "1464279455844274188";
+    const key = randomBytes(32);
+    const layout = { version: 1, order: ["discord:1", "profile:cat"], cosmetics: [] };
+    const blob = await encryptBadgeLayoutBlob(userId, layout, key);
+    assert.equal(blob.length, 2077);
+    assert.deepEqual(await decryptBadgeLayoutBlob(userId, blob, key), layout);
+    await assert.rejects(decryptBadgeLayoutBlob("996137713432530976", blob, key));
+    await assert.rejects(decryptBadgeLayoutBlob(userId, blob, randomBytes(32)));
+    await assert.rejects(encryptBadgeLayoutBlob(userId, { text: "x".repeat(17_000) }, key));
+});
+
+function layoutClientHarness() {
+    const owner = "1464279455844274188";
+    const visual = "996137713432530976";
+    let actual = owner;
+    const storage = new Map<string, unknown>();
+    const requests: Array<{ path: string; payload: Record<string, unknown>; headers: Record<string, string> }> = [];
+    let response: object = {};
+    const session = { sessionToken: "lookup-only-session", clientBlindSalt: randomBytes(32), badgeClientKey: randomBytes(32) };
+    const source = readFileSync(new URL("../src/plugins/_api/badges/personalLayouts.ts", import.meta.url), "utf8");
+    const module = { exports: {} };
+    const mocks: Record<string, unknown> = {
+        "@api/DataStore": { get: async (key: string) => storage.get(key), set: async (key: string, value: unknown) => { storage.set(key, value); }, del: async (key: string) => storage.delete(key) },
+        "@utils/Logger": { Logger: class { debug() {} } },
+        "@webpack/common": { AuthenticationStore: { getId: () => actual }, UserStore: { getCurrentUser: () => ({ id: visual }) }, UserProfileStore: { emitChange() {} } },
+        "./layoutModel": layoutModule,
+        "./encryptedBadges": { getBadgeSessionForLayouts: async () => session, TESTCORD_BADGE_API_BASE: "https://api.testcord.dev", TESTCORD_BADGE_SERVER_PUB_KEY: cryptoModule.bytesToBase64Url(randomBytes(32)) },
+        "./badgeCrypto": { ...cryptoModule, sealClientEnvelope: async (_key: Uint8Array, _path: string, payload: object) => ({ wireBytes: new TextEncoder().encode(JSON.stringify(payload)), openResponse: async (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes)) }) },
+    };
+    runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.CommonJS } }).outputText, {
+        module, exports: module.exports, Date, AbortController, AbortSignal, URL,
+        require: (name: string) => { assert.ok(name in mocks, name); return mocks[name]; },
+        fetch: async (path: string, options: { body: ArrayBuffer; headers: Record<string, string> }) => {
+            requests.push({ path, payload: JSON.parse(new TextDecoder().decode(options.body)), headers: options.headers });
+            return new Response(JSON.stringify(response), { status: 200 });
+        },
+    });
+    const client = module.exports as typeof import("../src/plugins/_api/badges/personalLayouts");
+    return { client, owner, visual, session, storage, requests, setAccount: (id: string) => { actual = id; }, setResponse: (value: object) => { response = value; } };
+}
+
+test("local layouts stay on the real account even while FakeUserSwitcher changes the displayed identity", async () => {
+    const harness = layoutClientHarness();
+    const layout = { version: 1 as const, order: ["cosmetic:discord:18", "discord:1"], cosmetics: [] };
+    await harness.client.saveLocalBadgeLayout(harness.owner, layout);
+    assert.equal(JSON.stringify(harness.client.getPersonalBadgeLayout(harness.visual)), JSON.stringify(layout));
+    assert.equal(harness.client.getPersonalBadgeLayout("123456789012345678"), undefined);
+    assert.equal(harness.requests.length, 0);
+    harness.setAccount("123456789012345678");
+    await assert.rejects(harness.client.saveLocalBadgeLayout(harness.owner, layout), /account changed/);
+});
+
+test("OAuth and publication use identify authorization codes and an owner capability, never the visual account or a Discord account token", async () => {
+    const harness = layoutClientHarness();
+    const start = { clientId: "123456789012345678", state: "expected-state", ticket: "server-ticket", redirectUri: "https://api.testcord.dev/v1/badges/layouts/oauth/callback" };
+    const location = start.redirectUri + "?code=identify-only-code&state=" + start.state;
+    harness.setResponse({ ownerToken: "scoped-layout-owner-token", expiresAt: Date.now() + 3_600_000, clientBlindToken: await cryptoModule.computeClientBlindToken(harness.visual, harness.session.clientBlindSalt) });
+    await assert.rejects(harness.client.finishLayoutAuthorization(harness.owner, start, location), /different account/);
+    assert.equal(harness.client.hasLayoutAuthorization(harness.owner), false);
+    harness.setResponse({ ownerToken: "scoped-layout-owner-token", expiresAt: Date.now() + 3_600_000, clientBlindToken: await cryptoModule.computeClientBlindToken(harness.owner, harness.session.clientBlindSalt) });
+    await harness.client.finishLayoutAuthorization(harness.owner, start, location);
+    harness.setResponse({ revision: 456 });
+    await harness.client.publishBadgeLayout(harness.owner, { version: 1, order: ["discord:1"], cosmetics: [] }, 0);
+    const write = harness.requests.at(-1);
+    assert.ok(write);
+    assert.equal(write.payload.ownerToken, "scoped-layout-owner-token");
+    assert.equal(typeof write.payload.encryptedPayload, "string");
+    assert.equal("discordId" in write.payload, false);
+    assert.equal("clientBlindToken" in write.payload, false);
+    assert.equal(JSON.stringify(harness.requests).includes(harness.owner), false);
+    assert.equal(JSON.stringify(harness.requests).includes(harness.visual), false);
+    assert.equal(harness.storage.size, 0);
+    await assert.rejects(harness.client.publishBadgeLayout(harness.visual, { version: 1, order: [], cosmetics: [] }, 0), /real Discord account/);
+});
+
+test("the live profile and directory patches wrap full badge arrays and intercept native customization", () => {
+    const profile = "class Profile{constructor(){this.userId='self';this._userProfile={badges:[{id:'premium'}]}}getBadges(){return[...this._userProfile.badges??[],...this._guildMemberProfile?.badges??[]]}getLegacyUsername(){return ''}};new Profile().getBadges()";
+    const profilePatch = badgePatches("getLegacyUsername(){")[0];
+    assert.match(profile, profilePatch.pattern);
+    const result = runInNewContext(profile.replace(profilePatch.pattern, profilePatch.replacement), { $self: { getBadges: () => [{ id: "custom" }], applyProfileLayout: (badges: Array<{ id: string }>) => badges.toReversed() } });
+    assert.equal(JSON.stringify(result), JSON.stringify([{ id: "premium" }, { id: "custom" }]));
+    const directory = "function ej(e){let{displayedUserId:r}=e,h=i.useMemo(()=>null!=r?j.Ay.getBadges(r):[],[r]),{earnable:v,owned:y}=i.useMemo(()=>(0,p.in)(h),[h]);return y}let M=i.useMemo(()=>null!=R?j.Ay.getBadges(R):[],[R]),el=i.useCallback(()=>{null!=B&&(E({actionName:\"customize_your_badges_pressed\"}),et(),I.A.setState({isOpen:!0}),(0,b.openUserProfileModal)({userId:B}))},[B])";
+    const replacements = badgePatches("badge_directory_closed");
+    assert.equal([...directory.matchAll(replacements[0].pattern)].length, 2);
+    assert.match(directory, replacements[1].pattern);
+    assert.match(directory, replacements[2].pattern);
+    const changed = replacements.reduce((text, patch) => text.replace(patch.pattern, patch.replacement), directory);
+    assert.match(changed, /applyDirectoryGroups/);
+    assert.match(changed, /openBadgeEditorChooser\(\(\)=>\{/);
+    assert.match(changed, /setState\(\{isOpen:!0\}\)/);
+});
+
+test("customization prompts defer Discord's native editor and preserve its already-open profile check", () => {
+    const patch = badgePatches("badge_directory_closed")[2];
+    for (const alreadyOpen of [false, true]) {
+        const calls: string[] = [];
+        let nativeChoice: (() => void) | undefined;
+        const original = '(()=>{E({actionName:"customize_your_badges_pressed"}),et(),I.A.setState({isOpen:!0}),(0,h.kN)(B)||(0,b.openUserProfileModal)({userId:B})})()';
+        assert.match(original, patch.pattern);
+        runInNewContext(original.replace(patch.pattern, patch.replacement), {
+            E: () => calls.push("analytics"), et: () => calls.push("close-directory"), B: "self",
+            I: { A: { setState: () => calls.push("native-editor") } }, h: { kN: () => alreadyOpen }, b: { openUserProfileModal: () => calls.push("open-profile") },
+            $self: { openBadgeEditorChooser: (callback: () => void) => { calls.push("chooser"); nativeChoice = callback; } },
+        });
+        assert.deepEqual(calls, ["analytics", "close-directory", "chooser"]);
+        assert.ok(nativeChoice);
+        nativeChoice();
+        assert.deepEqual(calls, ["analytics", "close-directory", "chooser", "native-editor", ...alreadyOpen ? [] : ["open-profile"]]);
+    }
+});
+
+test("the profile customization button and coachmark prompt on opening but still close normally", () => {
+    const profile = 'function eE(e){if(B.A.setState({isOpen:e}),!e){closeFocus()}}';
+    const profilePatch = badgePatches("BadgeCustomizationPopout")[0];
+    assert.match(profile, profilePatch.pattern);
+    assert.match(profile.replace(profilePatch.pattern, profilePatch.replacement), /chooseBadgeEditorWhenOpening\(B\.A,e\)/);
+    const coachmark = 'y.A.setState({isOpen:!0});y.A.setState({isOpen:!1})';
+    const coachmarkPatch = badgePatches("BadgeCustomizationProfileCoachmark")[0];
+    const changed = coachmark.replace(coachmarkPatch.pattern, coachmarkPatch.replacement);
+    assert.match(changed, /chooseBadgeEditorWhenOpening\(y\.A,!0\)/);
+    assert.match(changed, /y\.A\.setState\(\{isOpen:!1\}\)/);
+
+    const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
+    const start = source.indexOf("    chooseBadgeEditorWhenOpening(");
+    const end = source.indexOf("\n    },", start);
+    const method = "function " + source.slice(start, end).trimStart() + "\n}";
+    const request = runInNewContext(ts.transpileModule(method, { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\nchooseBadgeEditorWhenOpening;");
+    const updates: boolean[] = [];
+    const choices: Array<() => void> = [];
+    const store = { setState: ({ isOpen }: { isOpen: boolean }) => updates.push(isOpen) };
+    const plugin = { openBadgeEditorChooser: (choice: () => void) => choices.push(choice) };
+    request.call(plugin, store, false);
+    assert.deepEqual(updates, [false]);
+    assert.equal(choices.length, 0);
+    request.call(plugin, store, true);
+    assert.deepEqual(updates, [false]);
+    assert.equal(choices.length, 1);
+    choices[0]();
+    assert.deepEqual(updates, [false, true]);
+});
+
+test("the chooser opens only the selected editor and cancel changes nothing", () => {
+    interface Element { type: string; props: { children: Array<Element | string>; onClick?: () => void } }
+    const source = readFileSync(new URL("../src/plugins/_api/badges/BadgeLayoutEditor.tsx", import.meta.url), "utf8");
+    const component = source.slice(source.indexOf("function BadgeEditorChoice("), source.indexOf("\nconst SafeBadgeEditorChoice"));
+    const render = runInNewContext(ts.transpileModule(component, { compilerOptions: { target: ts.ScriptTarget.ES2023, jsx: ts.JsxEmit.React } }).outputText + "\nBadgeEditorChoice;", {
+        React: { createElement: (type: string, props: object, ...children: unknown[]) => ({ type, props: { ...props, children } }) },
+        ...Object.fromEntries(["ModalRoot", "ModalHeader", "ModalContent", "ModalFooter", "ModalCloseButton", "Heading", "Paragraph", "Button"].map(name => [name, name])),
+    });
+    function findButton(node: Element, label: string): Element | undefined {
+        if (node.type === "Button" && node.props.children.includes(label)) return node;
+        for (const child of node.props.children) {
+            if (typeof child !== "object") continue;
+            const match = findButton(child, label);
+            if (match) return match;
+        }
+        return undefined;
+    }
+    for (const [label, expected] of [["Discord Editor", "discord"], ["Testcord Editor", "testcord"], ["Cancel", undefined]]) {
+        const calls: string[] = [];
+        const tree = render({ modalProps: { onClose: () => calls.push("close-chooser") }, openDiscord: () => calls.push("discord"), openTestcord: () => calls.push("testcord") });
+        assert.deepEqual(calls, []);
+        const button = findButton(tree, label ?? "");
+        assert.ok(button?.props.onClick);
+        button.props.onClick();
+        assert.deepEqual(calls, ["close-chooser", ...expected ? [expected] : []]);
+    }
+});
+
+test("shared native cosmetics hydrate full Discord catalog tiers, rarity and labels for both new and legacy snapshots", () => {
+    const primordialIcon = "https://cdn.discordapp.com/assets/content/1d8caace0299b12bcc469c35ce927e838abd9c645a22fe7c556f4394e57fa79b.svg";
+    const baseAccountAge = {
+        badge_id: 18,
+        name: "Account Age",
+        description: "Have an active Discord account for 1 year to unlock this badge.",
+        owned: false,
+        rarity: 1,
+        tiers: [
+            { key: "account_age_1", name: "Seed", rarity: 1, owned: false, simple_icon_url: "https://cdn.discordapp.com/assets/content/seed.svg" },
+            { key: "account_age_10", name: "Primordial", rarity: 5, owned: false, simple_icon_url: primordialIcon, complex_icon_static_url: "https://cdn.discordapp.com/assets/content/tree.png" },
+        ],
+    };
+
+    // Legacy snapshot without currentTier/infoLabel/rarity still matches Primordial via icon/description/date
+    const legacyHydrated = layoutModule.hydrateSharedNativeDirectoryBadge(baseAccountAge, {
+        key: "cosmetic:discord:18",
+        name: "Account Age",
+        iconSrc: primordialIcon,
+        detail: "Have an active Discord account for 1 year to unlock this badge.",
+        description: "Account Age Primordial",
+        obtainedAt: "2016-04-08T12:00:00.000Z",
+    });
+    assert.equal(legacyHydrated.owned, true);
+    assert.equal(legacyHydrated.cosmetic, true);
+    assert.equal(legacyHydrated.layoutKey, "cosmetic:discord:18");
+    assert.equal(legacyHydrated.current_tier, "account_age_10");
+    assert.equal(legacyHydrated.next_tier, undefined);
+    assert.equal(legacyHydrated.rarity, 5);
+    assert.match(legacyHydrated.info_label ?? "", /\d+ years old/);
+    assert.deepEqual(legacyHydrated.tiers?.map(t => t.owned), [true, true]);
+    assert.deepEqual(legacyHydrated.progress, []);
+
+    // New snapshot preserves explicit infoLabel, rarity and currentTier
+    const parsed = parsePersonalBadgeLayout({
+        version: 1,
+        order: ["cosmetic:discord:18"],
+        cosmetics: [{
+            key: "cosmetic:discord:18",
+            name: "Account Age",
+            iconSrc: primordialIcon,
+            infoLabel: "10 years old",
+            rarity: 5,
+            currentTier: "account_age_10",
+            obtainedAt: "2016-04-08T12:00:00.000Z",
+        }],
+    });
+    assert.ok(parsed);
+    const hydrated = layoutModule.hydrateSharedNativeDirectoryBadge(baseAccountAge, parsed.cosmetics[0]);
+    assert.equal(hydrated.info_label, "10 years old");
+    assert.equal(hydrated.current_tier, "account_age_10");
+    assert.equal(hydrated.rarity, 5);
+});
+
+test("profile and directory merging never duplicates real or locally spoofed badges when sharing cosmetics", () => {
+    const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
+    const extractMethod = (name: string, nextName: string) => {
+        const start = source.indexOf(`    ${name}(`);
+        const end = source.indexOf(`    ${nextName}`, start);
+        return "function " + source.slice(start, end).trimStart().replace(/,\s*$/, "");
+    };
+    const sharedLayout = {
+        version: 1 as const,
+        order: ["cosmetic:profile:external_owner", "cosmetic:discord:18", "cosmetic:profile:external_spoof_only"],
+        cosmetics: [
+            { key: "cosmetic:profile:external_owner", name: "Testcord Owner", iconSrc: "https://git.testcord.dev/owner.png" },
+            { key: "cosmetic:discord:18", name: "Account Age", iconSrc: "https://cdn.discordapp.com/assets/content/primordial.svg", infoLabel: "10 years old", rarity: 5, currentTier: "account_age_10", obtainedAt: "2016-04-08T12:00:00.000Z" },
+            { key: "cosmetic:profile:external_spoof_only", name: "Spoof Only", iconSrc: "https://git.testcord.dev/spoof.png" },
+        ],
+    };
+    const sharedProfiles = sharedLayout.cosmetics.map(c => ({ id: `tc-shared-${c.key}`, layoutKey: c.key, cosmetic: true, name: c.name, iconSrc: c.iconSrc, infoLabel: c.infoLabel, rarity: c.rarity, obtainedAt: c.obtainedAt }));
+    const directoryOwners = new WeakMap<object, string>();
+    const HydratedNativeDirectoryBadges = new Map<string, unknown>();
+    const ctx = {
+        ...layoutModule,
+        getPersonalBadgeLayout: () => sharedLayout,
+        getSharedCosmeticBadges: () => sharedProfiles,
+        directoryOwners,
+        HydratedNativeDirectoryBadges,
+        toDirectoryBadge: (b: { id: string; name?: string; iconSrc?: string; layoutKey?: string; cosmetic?: boolean }, uid: string) => ({
+            badge_id: `vc-${uid}-${b.id}`, layoutKey: b.layoutKey ?? layoutModule.badgeLayoutKey(b), cosmetic: b.cosmetic, name: b.name, owned: true, simple_icon_url: b.iconSrc,
+        }),
+    };
+    const getDirectoryBadges = runInNewContext(ts.transpileModule(extractMethod("getDirectoryBadges", "openBadgeLayoutEditor"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetDirectoryBadges;", ctx);
+    const applyProfileLayout = runInNewContext(ts.transpileModule(extractMethod("applyProfileLayout", "getCombinedDirectoryBadges"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\napplyProfileLayout;", ctx);
+    const getCombinedDirectoryBadges = runInNewContext(ts.transpileModule(extractMethod("getCombinedDirectoryBadges", "applyDirectoryGroups"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetCombinedDirectoryBadges;", ctx);
+
+    // Other viewer sees user's real Testcord Owner + real Account Age (tier 1) + shared layout
+    const viewerPlugin = {
+        getBadges: () => [{ id: "external_owner", name: "Testcord Owner", iconSrc: "https://git.testcord.dev/owner.png" }],
+        getDirectoryBadges,
+    };
+    const viewerProfile = applyProfileLayout.call(viewerPlugin, [
+        { id: "external_owner", name: "Testcord Owner", iconSrc: "https://git.testcord.dev/owner.png" },
+        { id: "account_age", description: "Account Age Seed" },
+    ], "user-1");
+    assert.equal(viewerProfile.length, 3);
+    assert.deepEqual(viewerProfile.map((b: { name?: string }) => b.name), ["Testcord Owner", "Account Age", "Spoof Only"]);
+
+    const viewerDir = getCombinedDirectoryBadges.call(viewerPlugin, [
+        { badge_id: 18, name: "Account Age", owned: true, tiers: [{ key: "account_age_1", name: "Seed", owned: true }, { key: "account_age_10", name: "Primordial", owned: false, rarity: 5 }] },
+    ], "user-1");
+    assert.equal(viewerDir.filter((b: { owned?: boolean }) => b.owned).length, 3);
+    const hydratedAge = viewerDir.find((b: { badge_id: number | string }) => b.badge_id === 18);
+    assert.equal(hydratedAge.current_tier, "account_age_10");
+    assert.equal(hydratedAge.info_label, "10 years old");
+
+    // Self viewer with FakeUserSwitcher active sees local spoofed badges once, never doubled
+    const selfPlugin = {
+        getBadges: () => [{ id: "external_owner", cosmetic: true, name: "Testcord Owner", iconSrc: "https://git.testcord.dev/owner.png" }],
+        getDirectoryBadges,
+    };
+    const selfDir = getCombinedDirectoryBadges.call(selfPlugin, [
+        { badge_id: 18, name: "Account Age", cosmetic: true, owned: true, current_tier: "account_age_10", info_label: "10 years old" },
+    ], "user-1");
+    assert.equal(selfDir.filter((b: { owned?: boolean }) => b.owned).length, 3);
+    assert.equal(selfDir.filter((b: { name?: string }) => b.name === "Account Age").length, 1);
+    assert.equal(selfDir.filter((b: { name?: string }) => b.name === "Testcord Owner").length, 1);
+});
+
+test("getDirectoryBadge and getDirectoryBadgeId never re-enter nativeDirectoryStore.getBadges", () => {
+    const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
+    const extractMethod = (name: string, nextName: string) => {
+        const start = source.indexOf(`    ${name}(`);
+        const end = source.indexOf(`    ${nextName}`, start);
+        return "function " + source.slice(start, end).trimStart().replace(/,\s*$/, "");
+    };
+    const sharedLayout = {
+        version: 1 as const,
+        order: ["cosmetic:discord:18"],
+        cosmetics: [
+            { key: "cosmetic:discord:18", name: "Account Age", iconSrc: "https://cdn.discordapp.com/assets/content/primordial.svg", infoLabel: "10 years old", rarity: 5, currentTier: "account_age_10" },
+        ],
+    };
+    const sharedProfiles = [{ id: "tc-shared-cosmetic:discord:18", layoutKey: "cosmetic:discord:18", cosmetic: true, name: "Account Age", iconSrc: "https://cdn.discordapp.com/assets/content/primordial.svg" }];
+    const HydratedNativeDirectoryBadges = new Map<string, unknown>();
+    const directoryOwners = new WeakMap<object, string>();
+    const ctx = {
+        ...layoutModule,
+        DirectoryBadges: { "vc-custom": { badge_id: "vc-custom", name: "Custom" } },
+        HydratedNativeDirectoryBadges,
+        directoryOwners,
+        nativeDirectoryStore: {
+            getBadges() {
+                throw new Error("Re-entrant nativeDirectoryStore.getBadges call would recurse with FakeUserSwitcher");
+            },
+        },
+        getPersonalBadgeLayout: () => sharedLayout,
+        getSharedCosmeticBadges: () => sharedProfiles,
+        toDirectoryBadge: (b: { id: string; name?: string; iconSrc?: string; layoutKey?: string; cosmetic?: boolean }, uid: string) => ({
+            badge_id: `vc-${uid}-${b.id}`, layoutKey: b.layoutKey ?? layoutModule.badgeLayoutKey(b), cosmetic: b.cosmetic, name: b.name, owned: true, simple_icon_url: b.iconSrc,
+        }),
+    };
+    const getDirectoryBadge = runInNewContext(ts.transpileModule(extractMethod("getDirectoryBadge", "getDirectoryBadges"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetDirectoryBadge;", ctx);
+    const getDirectoryBadges = runInNewContext(ts.transpileModule(extractMethod("getDirectoryBadges", "openBadgeLayoutEditor"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetDirectoryBadges;", ctx);
+    const getCombinedDirectoryBadges = runInNewContext(ts.transpileModule(extractMethod("getCombinedDirectoryBadges", "applyDirectoryGroups"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetCombinedDirectoryBadges;", ctx);
+    const getDirectoryBadgeId = runInNewContext(ts.transpileModule(extractMethod("getDirectoryBadgeId", "renderBadgeComponent"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetDirectoryBadgeId;", ctx);
+
+    // Calling getDirectoryBadge before hydration returns undefined without calling nativeDirectoryStore.getBadges
+    assert.equal(getDirectoryBadge(18, "user-1"), undefined);
+    assert.deepEqual(getDirectoryBadge("vc-custom", "user-1"), { badge_id: "vc-custom", name: "Custom" });
+
+    // getDirectoryBadgeId resolves shared native badge ID without calling nativeDirectoryStore.getBadges
+    const plugin = { getBadges: () => [], getDirectoryBadges };
+    assert.equal(getDirectoryBadgeId.call(plugin, "tc-shared-cosmetic:discord:18", "user-1"), 18);
+
+    // After directory hydration for another viewer, getDirectoryBadge returns the cached hydrated badge
+    getCombinedDirectoryBadges.call(plugin, [{ badge_id: 18, name: "Account Age", owned: false, tiers: [{ key: "account_age_10", name: "Primordial", owned: false, rarity: 5 }] }], "user-1");
+    assert.equal(getDirectoryBadge(18, "user-1")?.current_tier, "account_age_10");
+
+    // When FakeUserSwitcher owns the cosmetic locally, stale hydrated entry is evicted
+    getCombinedDirectoryBadges.call(plugin, [{ badge_id: 18, name: "Account Age", cosmetic: true, owned: true, current_tier: "account_age_10" }], "user-1");
+    assert.equal(getDirectoryBadge(18, "user-1"), undefined);
+});
+
+test("shared Account Age hydrates full tiers for other viewers even when target nativeBadges omits or lacks tiers", () => {
+    const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
+    const extractMethod = (name: string, nextName: string) => {
+        const start = source.indexOf(`    ${name}(`);
+        const end = source.indexOf(`    ${nextName}`, start);
+        return "function " + source.slice(start, end).trimStart().replace(/,\s*$/, "");
+    };
+    const primordialIcon = "https://cdn.discordapp.com/assets/content/1d8caace0299b12bcc469c35ce927e838abd9c645a22fe7c556f4394e57fa79b.svg";
+    const primordialArt = "https://cdn.discordapp.com/assets/content/primordial-tree.png";
+    const sharedLayout = {
+        version: 1 as const,
+        order: ["cosmetic:discord:18"],
+        cosmetics: [{
+            key: "cosmetic:discord:18",
+            name: "Account Age",
+            iconSrc: primordialIcon,
+            largeIconSrc: primordialArt,
+            detail: "Have an active Discord account for 1 year to unlock this badge.",
+            description: "Account Age Primordial",
+            infoLabel: "10 years old",
+            rarity: 5,
+            obtainedAt: "2016-04-08T12:00:00.000Z",
+        }],
+    };
+    const sharedProfiles = [{ id: "tc-shared-cosmetic:discord:18", layoutKey: "cosmetic:discord:18", cosmetic: true, name: "Account Age", iconSrc: primordialIcon, largeIconSrc: primordialArt, detail: sharedLayout.cosmetics[0].detail, infoLabel: "10 years old", rarity: 5, obtainedAt: "2016-04-08T12:00:00.000Z" }];
+
+    // Case 1: target user's nativeBadges does NOT include badge 18, viewer's catalog has it
+    const Hydrated1 = new Map<string, unknown>();
+    const ctx1 = {
+        ...layoutModule,
+        HydratedNativeDirectoryBadges: Hydrated1,
+        NativeCatalogTemplates: new Map<number, unknown>(),
+        directoryOwners: new WeakMap<object, string>(),
+        UserStore: { getCurrentUser: () => ({ id: "viewer-1" }) },
+        nativeDirectoryStore: {
+            getBadgeById(id: number, uid?: string) {
+                if (id !== 18 || uid === "target-1") return undefined;
+                return {
+                    badge_id: 18,
+                    name: "Account Age",
+                    description: "Have an active Discord account for 1 year to unlock this badge.",
+                    tier_obtained_at: { one_year: "2025-01-01T00:00:00.000Z" },
+                    progress: [{ progress_type: 1, current: 10, floor: 0, threshold: 365, unit: "days", window: null, progress_helper_text: "355 days" }],
+                    tiers: [
+                        { key: "one_year", name: "Seed", rarity: 1, owned: true, simple_icon_url: "https://cdn.discordapp.com/assets/content/seed.svg" },
+                        { key: "ten_years", name: "Primordial", rarity: 5, owned: false, simple_icon_url: primordialIcon, complex_icon_static_url: primordialArt },
+                    ],
+                };
+            },
+            getBadges: () => [],
+        },
+        getPersonalBadgeLayout: () => sharedLayout,
+        getSharedCosmeticBadges: () => sharedProfiles,
+        toDirectoryBadge: (b: { id: string; name?: string; iconSrc?: string; layoutKey?: string; cosmetic?: boolean }, uid: string) => ({
+            badge_id: `vc-${uid}-${b.id}`, layoutKey: b.layoutKey ?? layoutModule.badgeLayoutKey(b), cosmetic: b.cosmetic, name: b.name, owned: true, simple_icon_url: b.iconSrc, tiers: [],
+        }),
+    };
+    const getDirectoryBadges1 = runInNewContext(ts.transpileModule(extractMethod("getDirectoryBadges", "openBadgeLayoutEditor"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetDirectoryBadges;", ctx1);
+    const getCombined1 = runInNewContext(ts.transpileModule(extractMethod("getCombinedDirectoryBadges", "applyDirectoryGroups"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetCombinedDirectoryBadges;", ctx1);
+    const result1 = getCombined1.call({ getBadges: () => [], getDirectoryBadges: getDirectoryBadges1 }, [], "target-1");
+    assert.equal(result1.length, 1);
+    assert.equal(result1[0].badge_id, 18);
+    assert.equal(result1[0].current_tier, "ten_years");
+    assert.equal(result1[0].tiers.length, 2);
+    assert.deepEqual(result1[0].tiers.map((t: { owned?: boolean }) => t.owned), [true, true]);
+    assert.deepEqual(result1[0].tier_obtained_at, {});
+    assert.deepEqual(result1[0].progress, []);
+    assert.equal(Hydrated1.get("target-1:18"), result1[0]);
+
+    // Case 2: neither target nativeBadges nor viewer nativeDirectoryStore has badge 18 yet -> built-in 10-tier fallback
+    const Hydrated2 = new Map<string, unknown>();
+    const ctx2 = {
+        ...ctx1,
+        HydratedNativeDirectoryBadges: Hydrated2,
+        NativeCatalogTemplates: new Map<number, unknown>(),
+        directoryOwners: new WeakMap<object, string>(),
+        nativeDirectoryStore: { getBadgeById: () => undefined, getBadges: () => [] },
+    };
+    const getDirectoryBadges2 = runInNewContext(ts.transpileModule(extractMethod("getDirectoryBadges", "openBadgeLayoutEditor"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetDirectoryBadges;", ctx2);
+    const getCombined2 = runInNewContext(ts.transpileModule(extractMethod("getCombinedDirectoryBadges", "applyDirectoryGroups"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetCombinedDirectoryBadges;", ctx2);
+    const result2 = getCombined2.call({ getBadges: () => [], getDirectoryBadges: getDirectoryBadges2 }, [{ badge_id: 18, name: "Account Age", owned: false, tiers: [] }], "target-1");
+    assert.equal(result2.length, 1);
+    assert.equal(result2[0].badge_id, 18);
+    assert.equal(result2[0].current_tier, "ten_years");
+    assert.equal(result2[0].tiers.length, 10);
+    assert.equal(result2[0].tiers[9].name, "Primordial");
+    assert.equal(result2[0].tiers[9].complex_icon_static_url, primordialArt);
+    assert.equal(result2[0].tiers.every((t: { owned?: boolean }) => t.owned === true), true);
+    assert.deepEqual(result2[0].progress, []);
+});

@@ -63,7 +63,7 @@ function stripSheet(sheet: CSSStyleSheet): number {
                     try {
                         const text = rule.cssText;
                         owner.deleteRule(i);
-                        logger.info("Removed :has() CSS rule", text);
+                        logger.debug("Removed :has() CSS rule", text);
                         removed++;
                         continue;
                     } catch {
@@ -100,7 +100,7 @@ function cleanSheet(sheet: CSSStyleSheet) {
         for (const sheet of sheets) {
             const removed = stripSheet(sheet);
             if (removed > 0) {
-                logger.info(`FixDiscordCss: removed ${removed} :has() rule(s) from a stylesheet`);
+                logger.debug(`FixDiscordCss: removed ${removed} :has() rule(s) from a stylesheet`);
             }
         }
     }, 0);

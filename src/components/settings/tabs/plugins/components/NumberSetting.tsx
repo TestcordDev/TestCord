@@ -43,7 +43,7 @@ export function NumberSetting({ setting, pluginSettings, definedSettings, id, on
 
     function handleChange(newValue: any) {
         const serializedValue = serialize(newValue);
-        const isValid = getRangeError(serializedValue) ?? setting.isValid?.call(definedSettings, newValue) ?? true;
+        const isValid = getRangeError(serializedValue) ?? setting.isValid?.call(definedSettings, serializedValue) ?? true;
 
         setError(resolveError(isValid));
 
@@ -51,7 +51,7 @@ export function NumberSetting({ setting, pluginSettings, definedSettings, id, on
             onChange(serializedValue);
         }
 
-        if (setting.type === OptionType.NUMBER && BigInt(newValue) >= MAX_SAFE_NUMBER) {
+        if (setting.type === OptionType.NUMBER && Number(newValue) >= Number(MAX_SAFE_NUMBER)) {
             setState(`${Number.MAX_SAFE_INTEGER}`);
         } else {
             setState(newValue);

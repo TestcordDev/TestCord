@@ -29,7 +29,7 @@ export default definePlugin({
     },
 
     async start() {
-        await badgeSpooferEngine.init();
+        if (!await badgeSpooferEngine.init()) return;
 
         const job = badgeSpooferEngine.getPendingJob();
         if (job) {

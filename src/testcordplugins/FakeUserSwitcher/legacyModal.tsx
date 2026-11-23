@@ -10,7 +10,7 @@ import { Margins } from "@utils/margins";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalProps, ModalRoot, ModalSize } from "@utils/modal";
 import { Button, Forms, IconUtils, showToast, Text, TextInput, Toasts, UserStore,useState } from "@webpack/common";
 
-import { clearTarget, getCachedTarget, loadTarget, logger, resolveTargetUserId, setEnabled, settings } from "./data";
+import { clearTarget, getCachedTarget, loadTarget, logger, resolveTargetUserId, setEnabled, setTarget as setActiveTarget, settings } from "./data";
 
 const ID_RE = /^\d{17,20}$/;
 
@@ -40,6 +40,7 @@ export function FakeUserProfileModal({ modalProps }: { modalProps: ModalProps; }
         setBusy(true);
         try {
             const next = await loadTarget(id);
+            setActiveTarget(next);
             setTarget(next);
             settings.store.manualMode = false;
             setEnabled(true);

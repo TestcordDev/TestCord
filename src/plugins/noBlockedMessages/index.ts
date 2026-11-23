@@ -159,7 +159,14 @@ export default definePlugin({
     },
 
     filterStream(channelStream: [ChannelStreamGroupProps | ChannelStreamMessageProps | ChannelStreamDividerProps]) {
-        const { alsoHideIgnoredUsers } = settings.use([
+        const {
+            alsoHideIgnoredUsers,
+            disableNotifications,
+            hideBlockedUserReplies,
+            allowAutoModMessages,
+            defaultHideUsers,
+            overrideUsers
+        } = settings.use([
             "alsoHideIgnoredUsers",
             "disableNotifications",
             "hideBlockedUserReplies",

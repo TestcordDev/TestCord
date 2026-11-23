@@ -1,0 +1,558 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+.vc-badge-layout-modal {
+    width: min(680px, 94vw);
+    max-width: 680px;
+    color: var(--text-default, var(--text-normal, #dbdee1));
+    font-family: var(--font-primary);
+    overflow: hidden;
+}
+
+.vc-badge-layout-choiceModal {
+    width: min(460px, 92vw);
+    max-width: 460px;
+    color: var(--text-default, var(--text-normal, #dbdee1));
+    font-family: var(--font-primary);
+    overflow: hidden;
+}
+
+.vc-badge-layout-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 18px 20px 14px;
+    border-bottom: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
+    box-shadow: none;
+}
+
+.vc-badge-layout-headerText {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.vc-badge-layout-title {
+    margin: 0;
+    color: var(--text-strong, var(--header-primary, #f2f3f5)) !important;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.25;
+}
+
+.vc-badge-layout-subtitle {
+    margin: 0;
+    color: var(--text-muted, #949ba4) !important;
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+.vc-badge-layout-close {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--interactive-normal, #b5bac1);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.vc-badge-layout-close:hover {
+    background: var(--background-mod-subtle, rgb(255 255 255 / 8%));
+    color: var(--interactive-hover, #f2f3f5);
+}
+
+.vc-badge-layout-content {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 16px 20px !important;
+    color: var(--text-default, var(--text-normal, #dbdee1));
+}
+
+.vc-badge-layout-previewCard {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
+    border-radius: 10px;
+    background: var(--background-surface-lower, var(--background-tertiary, rgb(0 0 0 / 22%)));
+}
+
+.vc-badge-layout-sectionHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.vc-badge-layout-sectionLabel {
+    color: var(--text-muted, #949ba4);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.vc-badge-layout-metaPills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.vc-badge-layout-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
+    border-radius: 999px;
+    background: var(--background-mod-subtle, rgb(255 255 255 / 5%));
+    color: var(--text-muted, #b5bac1);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.vc-badge-layout-pill-shared {
+    border-color: rgb(35 165 90 / 35%);
+    background: rgb(35 165 90 / 14%);
+    color: var(--text-feedback-positive, #43d17a);
+}
+
+.vc-badge-layout-preview {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.vc-badge-layout-previewItem {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: var(--background-mod-subtle, rgb(255 255 255 / 4%));
+    color: var(--text-muted, #949ba4);
+    cursor: pointer;
+    transition: transform 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.vc-badge-layout-previewItem:hover {
+    transform: translateY(-1px);
+    border-color: var(--border-normal, rgb(255 255 255 / 16%));
+    background: var(--background-mod-normal, rgb(255 255 255 / 9%));
+}
+
+.vc-badge-layout-previewItem img {
+    width: 24px;
+    height: 24px;
+    object-fit: contain;
+    pointer-events: none;
+}
+
+.vc-badge-layout-listWrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.vc-badge-layout-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: min(300px, 36vh);
+    padding: 2px 4px 2px 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.vc-badge-layout-list::-webkit-scrollbar {
+    width: 10px;
+}
+
+.vc-badge-layout-list::-webkit-scrollbar-corner {
+    background-color: transparent;
+}
+
+.vc-badge-layout-list::-webkit-scrollbar-thumb {
+    min-height: 36px;
+    border: 3px solid transparent;
+    border-radius: 8px;
+    background-clip: padding-box;
+    background-color: var(--scrollbar-thin-thumb, var(--scrollbar-auto-thumb, rgb(255 255 255 / 18%)));
+}
+
+.vc-badge-layout-list::-webkit-scrollbar-track {
+    background-color: transparent;
+}
+
+.vc-badge-layout-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 7%));
+    border-radius: 9px;
+    background: var(--card-background-default, var(--background-surface-high, rgb(255 255 255 / 4%)));
+    color: var(--text-default, var(--text-normal, #dbdee1));
+    transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease, box-shadow 0.14s ease;
+}
+
+.vc-badge-layout-row:hover {
+    border-color: var(--border-normal, rgb(255 255 255 / 14%));
+    background: var(--background-mod-subtle, rgb(255 255 255 / 6%));
+}
+
+.vc-badge-layout-row-dragging {
+    opacity: 0.45;
+    border-style: dashed;
+    border-color: var(--brand-500, #5865f2);
+}
+
+.vc-badge-layout-row-dropBefore {
+    box-shadow: inset 0 2px 0 0 var(--brand-500, #5865f2);
+    border-top-color: var(--brand-500, #5865f2);
+}
+
+.vc-badge-layout-row-dropAfter {
+    box-shadow: inset 0 -2px 0 0 var(--brand-500, #5865f2);
+    border-bottom-color: var(--brand-500, #5865f2);
+}
+
+.vc-badge-layout-row-highlight {
+    border-color: var(--brand-500, #5865f2);
+    background: rgb(88 101 242 / 14%);
+}
+
+.vc-badge-layout-drag {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--interactive-muted, #80848e);
+    cursor: grab;
+    transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.vc-badge-layout-drag:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+.vc-badge-layout-drag:focus-visible {
+    outline: 2px solid var(--border-focus, #00b0f4);
+    outline-offset: 2px;
+}
+
+.vc-badge-layout-drag:hover:not(:disabled) {
+    background: var(--background-mod-subtle, rgb(255 255 255 / 8%));
+    color: var(--interactive-hover, #f2f3f5);
+}
+
+.vc-badge-layout-drag:active:not(:disabled) {
+    cursor: grabbing;
+}
+
+.vc-badge-layout-rank {
+    flex-shrink: 0;
+    min-width: 24px;
+    color: var(--text-muted, #949ba4);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    user-select: none;
+}
+
+.vc-badge-layout-iconWrap {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 6%));
+    border-radius: 8px;
+    background: var(--background-surface-lower, rgb(0 0 0 / 24%));
+    color: var(--text-muted, #949ba4);
+}
+
+.vc-badge-layout-iconWrap img {
+    width: 24px;
+    height: 24px;
+    object-fit: contain;
+    pointer-events: none;
+}
+
+.vc-badge-layout-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.vc-badge-layout-nameRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.vc-badge-layout-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-strong, var(--header-primary, #f2f3f5));
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+.vc-badge-layout-tag {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border: 1px solid rgb(240 178 50 / 28%);
+    border-radius: 999px;
+    background: rgb(240 178 50 / 10%);
+    color: var(--text-feedback-warning, #f0b232);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.45;
+    white-space: nowrap;
+}
+
+.vc-badge-layout-controls {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.vc-badge-layout-moveBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 9%));
+    border-radius: 6px;
+    background: var(--background-mod-subtle, rgb(255 255 255 / 4%));
+    color: var(--interactive-normal, #b5bac1);
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+
+.vc-badge-layout-moveBtn:disabled {
+    opacity: 0.28;
+    cursor: not-allowed;
+}
+
+.vc-badge-layout-moveBtn:focus-visible {
+    outline: 2px solid var(--border-focus, #00b0f4);
+    outline-offset: 2px;
+}
+
+.vc-badge-layout-moveBtn:hover:not(:disabled) {
+    border-color: var(--border-normal, rgb(255 255 255 / 18%));
+    background: var(--background-mod-normal, rgb(255 255 255 / 10%));
+    color: var(--interactive-hover, #f2f3f5);
+}
+
+.vc-badge-layout-moveBtn:active:not(:disabled) {
+    background: var(--background-mod-strong, rgb(255 255 255 / 14%));
+}
+
+.vc-badge-layout-empty {
+    padding: 24px 16px;
+    border: 1px dashed var(--border-subtle, rgb(255 255 255 / 12%));
+    border-radius: 10px;
+    background: var(--background-surface-lower, rgb(0 0 0 / 16%));
+    color: var(--text-muted, #949ba4);
+    font-size: 13px;
+    text-align: center;
+}
+
+.vc-badge-layout-settingCard {
+    padding: 12px 14px;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
+    border-radius: 10px;
+    background: var(--card-background-default, var(--background-surface-high, rgb(255 255 255 / 3%)));
+}
+
+.vc-badge-layout-status {
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 10%));
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+}
+
+.vc-badge-layout-status-success {
+    border-color: rgb(35 165 90 / 35%);
+    background: rgb(35 165 90 / 12%);
+    color: var(--text-feedback-positive, #43d17a);
+}
+
+.vc-badge-layout-status-error {
+    border-color: rgb(242 63 67 / 40%);
+    background: rgb(242 63 67 / 12%);
+    color: var(--text-feedback-critical, #f7787b);
+}
+
+.vc-badge-layout-footnote {
+    margin: 0;
+    color: var(--text-muted, #949ba4) !important;
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.vc-badge-layout-footer {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 14px 20px !important;
+    border-top: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
+    background: var(--background-surface-lower, rgb(0 0 0 / 18%));
+    box-shadow: none !important;
+}
+
+.vc-badge-layout-footer-end {
+    justify-content: flex-end;
+}
+
+.vc-badge-layout-footerGroup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.vc-badge-layout-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font-family: var(--font-primary);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+
+.vc-badge-layout-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
+.vc-badge-layout-btn:focus-visible,
+.vc-badge-layout-previewItem:focus-visible,
+.vc-badge-layout-close:focus-visible {
+    outline: 2px solid var(--border-focus, #00b0f4);
+    outline-offset: 2px;
+}
+
+.vc-badge-layout-btn-primary {
+    border-color: rgb(255 255 255 / 12%) !important;
+    background: var(--brand-500, #5865f2) !important;
+    color: #fff !important;
+}
+
+.vc-badge-layout-btn-primary:hover:not(:disabled) {
+    background: var(--brand-560, #4752c4) !important;
+}
+
+.vc-badge-layout-btn-secondary {
+    border-color: var(--border-normal, rgb(255 255 255 / 14%)) !important;
+    background: var(--background-mod-subtle, rgb(255 255 255 / 8%)) !important;
+    color: var(--text-strong, var(--text-default, #f2f3f5)) !important;
+}
+
+.vc-badge-layout-btn-secondary:hover:not(:disabled) {
+    border-color: var(--border-strong, rgb(255 255 255 / 22%)) !important;
+    background: var(--background-mod-normal, rgb(255 255 255 / 14%)) !important;
+}
+
+.vc-badge-layout-btn-ghost {
+    border-color: transparent !important;
+    background: transparent !important;
+    color: var(--interactive-normal, #b5bac1) !important;
+}
+
+.vc-badge-layout-btn-ghost:hover:not(:disabled) {
+    background: var(--background-mod-subtle, rgb(255 255 255 / 7%)) !important;
+    color: var(--interactive-hover, #f2f3f5) !important;
+}
+
+.vc-badge-layout-btn-danger {
+    border-color: rgb(242 63 67 / 32%) !important;
+    background: rgb(242 63 67 / 10%) !important;
+    color: var(--text-feedback-critical, #f7787b) !important;
+}
+
+.vc-badge-layout-btn-danger:hover:not(:disabled) {
+    border-color: rgb(242 63 67 / 55%) !important;
+    background: rgb(242 63 67 / 20%) !important;
+    color: #ffd5d6 !important;
+}
+
+.vc-badge-layout-choiceBody {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.vc-badge-layout-choiceLead {
+    margin: 0;
+    color: var(--text-default, var(--text-normal, #dbdee1)) !important;
+    font-size: 14px;
+    line-height: 1.45;
+}
+
+.vc-badge-layout-choiceNote {
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
+    border-radius: 8px;
+    background: var(--background-surface-lower, rgb(0 0 0 / 18%));
+    color: var(--text-muted, #949ba4) !important;
+    font-size: 13px;
+    line-height: 1.45;
+}

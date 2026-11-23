@@ -6,6 +6,7 @@
 
 import { pluginRequiresRestart, startPlugin, stopPlugin } from "@api/PluginManager";
 import { useSettings } from "@api/Settings";
+import { BaseText } from "@components/BaseText";
 import { Button } from "@components/Button";
 import { Card } from "@components/Card";
 import { CheckedTextInput } from "@components/CheckedTextInput";
@@ -17,7 +18,6 @@ import {
     SettingsTab as STab,
     wrapTab,
 } from "@components/settings/tabs/BaseTab";
-import { Text } from "@components/Text";
 import { classes, isObjectEmpty } from "@utils/misc";
 import { relaunch } from "@utils/native";
 import { Alerts, closeAllModals, NavigationRouter, showToast,useEffect, useState } from "@webpack/common";
@@ -84,7 +84,7 @@ function UserPluginsTab() {
             <div className={cl("update-check-container")}>
                 {isObjectEmpty(pluginsWithUpdates) ? (
                     !updatesLoaded && (
-                        <Text>Checking for updates...</Text>
+                        <BaseText>Checking for updates...</BaseText>
                     )
                 ) : (
                     <Card
@@ -326,7 +326,7 @@ function UserPluginsTab() {
                             })}
                     </div>
                 ) : (
-                    <Text>Loading plugins...</Text>
+                    <BaseText>Loading plugins...</BaseText>
                 )}
             </div>
         </STab>

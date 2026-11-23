@@ -59,7 +59,7 @@ test("timestamp conversion is copy-on-write", () => {
     assert.equal(Object.prototype.toString.call(mapped.editedTimestamp), "[object Date]");
 });
 
-test("raid retries average observed delays without dropping channels", async () => {
+test("raid retries respect server delays without dropping channels", async () => {
     const file = source("src/testcordplugins/testcordosinttoolkit/index.tsx");
     const start = file.indexOf("async function raidLoop");
     const end = file.indexOf("async function resumeRaid", start);
@@ -90,12 +90,12 @@ test("raid retries average observed delays without dropping channels", async () 
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(attempts.length, 5);
     assert.ok(attempts.every(channel => channel === "dead"));
-    assert.deepEqual(waits, [1000, 1000, 1333, 2000]);
-    assert.ok(waits.every(ms => ms <= 2000));
+    assert.deepEqual(waits, [1000, 1000, 2000, 4000]);
     assert.equal(harness.raiding, false);
     assert.deepEqual(deleted, []);
     assert.ok(file.includes('FluxDispatcher.subscribe("CONNECTION_OPEN", resumeRaid)'));
     assert.ok(file.includes('FluxDispatcher.unsubscribe("CONNECTION_OPEN", resumeRaid)'));
+    assert.ok(file.includes("void resumeRaid();"));
     const persistent = file.match(/persistentRaid:\s*\{[\s\S]*?default:\s*(true|false)/);
     assert.equal(persistent?.[1], "true");
 });

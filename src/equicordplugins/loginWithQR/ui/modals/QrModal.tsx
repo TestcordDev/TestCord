@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { BaseText } from "@components/BaseText";
 import { QrCodeIcon } from "@components/Icons";
 import { wrapTab } from "@components/settings";
-import { Text } from "@components/Text";
 import loginWithQR from "@equicordplugins/loginWithQR";
 import { images } from "@equicordplugins/loginWithQR/images";
 import {
@@ -350,17 +350,17 @@ function QrModal() {
                 ) : state === LoginStateType.Loading ? (
                     <Spinner type={SpinnerTypes.WANDERING_CUBES} />
                 ) : error.current ? (
-                    <Text size="md" weight="semibold" color="text-danger">
+                    <BaseText size="md" weight="semibold" color="text-danger">
                         {error.current}
-                    </Text>
+                    </BaseText>
                 ) : (
                     <>
-                        <Text size="md" weight="semibold" color="text-strong">
+                        <BaseText size="md" weight="semibold" color="text-strong">
                             Drag and drop an image here, or click to select an image
-                        </Text>
-                        <Text size="sm" weight="medium" color="text-muted">
+                        </BaseText>
+                        <BaseText size="sm" weight="medium" color="text-muted">
                             Or paste an image from your clipboard!
-                        </Text>
+                        </BaseText>
                         <br />
                         <QrCodeIcon />
                     </>

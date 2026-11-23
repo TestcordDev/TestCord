@@ -16,11 +16,10 @@ Send HTTP POST requests with a JSON body. Each request must have an `id` (any st
 
 ### Authentication
 
-Every request must carry the per-session auth token, either in an `Authorization: Bearer <token>` header or as a `"token"` field in the JSON body. The token is regenerated each time the server starts and is written to `<os-temp-dir>/opencode/livefix/token` (Linux: `/tmp/opencode/livefix/token`; Windows: `%TEMP%\opencode\livefix\token`, i.e. `C:\Users\<you>\AppData\Local\Temp\opencode\livefix\token`; macOS: `/var/folders/.../T/opencode/livefix/token`) — the same directory `os.tmpdir()` returns, so use it on every platform:
+Every request must carry the per-session auth token, either in an `Authorization: Bearer <token>` header or as a `"token"` field in the JSON body. The token is regenerated each time the server starts and is written to `/tmp/opencode/livefix/token` (on Windows: `<drive>:\tmp\opencode\livefix\token`, e.g. `C:\tmp\...`):
 
 ```bash
 TOKEN=$(cat /tmp/opencode/livefix/token)
-# or, portably: TOKEN=$(cat "$(node -p 'os.tmpdir()')/opencode/livefix/token")
 ```
 
 Requests without it get `401`; requests carrying an `Origin`/`Referer` header or a `Host` other than `127.0.0.1:18963` get `403` (this blocks browsers and DNS rebinding, so only local token-holding processes can talk to the server).
@@ -200,7 +199,7 @@ curl -s -X POST http://127.0.0.1:18963 \
 ## How It Works
 
 1. The TestcordHelper setting `liveFix` starts an HTTP server in the Electron main process (via `native.ts`)
-2. The renderer polls a file queue (`<os-temp-dir>/opencode/livefix/`, i.e. `os.tmpdir()/opencode/livefix`) every 100ms for commands
+2. The renderer polls a file queue (`/tmp/opencode/livefix/`) every 100ms for commands
 3. When opencode sends a POST, the main process writes the request to `command.json`
 4. The renderer reads it, executes the action, and writes the response to `response.json`
 5. The main process reads the response and sends it back as the HTTP response

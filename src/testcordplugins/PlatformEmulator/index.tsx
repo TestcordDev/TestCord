@@ -116,12 +116,12 @@ export default definePlugin({
                     replace: "false"
                 },
                 {
-                    match: /(?<="GatewaySocket"\)\}\),properties:)(\i)/,
-                    replace: "{...$1,...$self.getData()}"
-                },
-                {
-                    match: /(\[IDENTIFY\].*?let.{0,5}=\{)/,
-                    replace: "$1...$self.getIdentifyOverrides(),"
+                    // The payload's `properties` is the object the gateway actually
+                    // reports; `getIdentifyOverrides()` used to be spread at the
+                    // payload root where Discord ignores it (and a second
+                    // `properties:` key discarded it).
+                    match: /(\[IDENTIFY\]"\);let \i=\{token:\i,capabilities:\d+,properties:)(\i)(?=,presence:)/,
+                    replace: "$1{...$2,...$self.getData(),...$self.getIdentifyOverrides()}"
                 },
             ]
         }
@@ -143,14 +143,11 @@ export default definePlugin({
         const level = settings.store.aggressiveLevel ?? "medium";
         const profile = resolveDesktopProfile(platform);
 
-        // Low: minimal extra fields.
+        // Low: minimal extra fields. These are identify `properties` keys; the patch above
+        // merges them into the payload's `properties` object.
         const overrides: Record<string, any> = {
-            properties: {
-                os: profile.os,
-                browser: "Chrome",
-                device: "",
-                system_locale: "en-US"
-            },
+            os: profile.os,
+            browser: "Chrome",
             device: "",
             system_locale: "en-US"
         };

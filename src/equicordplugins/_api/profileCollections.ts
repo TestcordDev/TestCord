@@ -23,14 +23,6 @@ export default definePlugin({
                 replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:false})",
             },
         },
-        // second popout variant (has no widgets strip) — inject after the bio
-        {
-            find: "ConjureBotProfileFooter",
-            replacement: {
-                match: /\(0,\i\.jsx\)\(\i\.A,\{userId:(\i)\.id,userBio:(\i)\?\.bio,hidePersonalInformation:\i,onClose:\i\}\)/,
-                replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:false})",
-            },
-        },
         // user panel popout — inject after Discord's widgets component
         {
             find: '"UserProfileAccountPopout"',
@@ -39,19 +31,13 @@ export default definePlugin({
                 replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:false})",
             },
         },
-        // dm sidebar
+        // DM sidebar: add collections after the profile body in the scroll area's children array.
         {
             find: ".SIDEBAR,disableToolbar:",
-            replacement: [
-                {
-                    match: /user:\i,widgets:.{0,100}?\}\),(?=.{0,100}user:\i,currentUser:\i)/,
-                    replace: "$&arguments[0]?.isRedesignEnabled&&Vencord.Api.ProfileCollections.renderProfileCollections({...arguments[0],isSideBar:true}),"
-                },
-                {
-                    match: /user:\i,widgets:.{0,100}?\}\),(?=.{0,100}unownedWishlistItems:\i,wishlistId:\i)/,
-                    replace: "$&!arguments[0]?.isRedesignEnabled&&Vencord.Api.ProfileCollections.renderProfileCollections({...arguments[0],isSideBar:true}),"
-                }
-            ]
+            replacement: {
+                match: /(?<=\.SIDEBAR,disableToolbar:\i\.bot\}\)\]\}\),)\(0,\i\.jsx\)\(\i,\{user:(\i),currentUser:\i,displayProfile:(\i),channel:\i,[^}]{0,150}\}\)(?=\]}\))/,
+                replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:true})"
+            }
         }
     ]
 });

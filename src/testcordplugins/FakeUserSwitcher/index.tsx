@@ -6,61 +6,49 @@
 
 import { addProfileBadge, BadgePosition, type ProfileBadge, removeProfileBadge } from "@api/Badges";
 import { addContextMenuPatch, NavContextMenuPatchCallback, removeContextMenuPatch } from "@api/ContextMenu";
-import { buttons, UserAreaButton, UserAreaRenderProps } from "@api/UserArea";
+import { UserAreaButton, UserAreaRenderProps } from "@api/UserArea";
+import { getUserSetting } from "@api/UserSettings";
+import ErrorBoundary from "@components/ErrorBoundary";
 import BadgeAPIPlugin from "@plugins/_api/badges";
 import { TestcordDevs } from "@utils/constants";
 import { openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import type { User } from "@vencord/discord-types";
-import { findByProps, waitFor } from "@webpack";
-import { ApplicationAssetUtils, ChannelStore, FluxDispatcher, GuildMemberStore, IconUtils, Menu, PresenceStore, React, RestAPI, showToast, SnowflakeUtils, Toasts, Tooltip, UsernameUtils, UserStore } from "@webpack/common";
+import { findByProps, findByPropsLazy, waitFor } from "@webpack";
+import { ApplicationAssetUtils, ChannelStore, FluxDispatcher, GuildMemberStore, IconUtils, Menu, PresenceStore, React, RestAPI, showToast, SnowflakeUtils, Toasts, UsernameUtils, UserProfileStore, UserStore } from "@webpack/common";
 
-import { _setOriginalGetCurrentUser, clearTarget, getActiveTargetForGuild, getCachedTarget, getOriginalMeId, getRealCurrentUser, getSavedIdentityForSwitcherId, getSavedUsers, getSwitcherAccounts, isActive, isCurrentUser, isManualSavedIdentity, loadCacheFromSettings, loadTarget, logger, makeDateInRange, preLoadGuildTargets, resolveBadge, setEnabled, setSavedUsers, setTarget, settings, subscribe, targetsCache } from "./data";
+import { buildDirectoryBadge, getAchievementBadges, getDirectoryId, inferNitroLevel, isProfileBadge, type NativeBadge, NITRO_LEVELS } from "./badges";
+import { normalizeAvatarDecoration } from "./cosmetics";
+import { _setOriginalGetCurrentUser, applySavedManualIdentity, cancelTargetLoads, clearTarget, getActiveTargetForGuild, getCachedTarget, getFakeNitroSince, getOriginalMeId, getRealCurrentUser, getSavedIdentityForSwitcherId, getSavedUsers, getSwitcherAccounts, isActive, isCurrentUser, isManualSavedIdentity, loadCacheFromSettings, loadTarget, logger, makeDateInRange, parseAccentColor, parseHexColor, preLoadGuildTargets, resolveBadge, setEnabled, setSavedUsers, setTarget, settings, subscribe, targetsCache } from "./data";
 import { FakeUserProfileModal } from "./legacyModal";
 import { FakeUserSwitcherModal } from "./modal";
+import { type CustomStatus, getManualCustomStatus, injectManualStatus } from "./status";
 
+let running = false;
 let manualActivityStartTimestamp = 0;
 let resolvedLargeImageAssetId = "";
 let resolvedSmallImageAssetId = "";
-let resolvingAssets = false;
+let resolvedLargeImageInput = "";
+let resolvedSmallImageInput = "";
+let assetGeneration = 0;
 
 async function resolveManualAssets() {
-    if ((!settings.store.manualMode && !settings.store.customRpcEnabled) || !settings.store.spoofActive) {
+    const generation = ++assetGeneration;
+    const active = getActiveTargetForGuild(undefined);
+    if (!active || !settings.store.customRpcEnabled) {
         resolvedLargeImageAssetId = "";
         resolvedSmallImageAssetId = "";
         return;
     }
-    if (resolvingAssets) return;
-    resolvingAssets = true;
-    try {
-        const large = settings.store.manualActivityLargeImage;
-        const small = settings.store.manualActivitySmallImage;
-        const appId = "962776363578798130";
-
-        if (large && ApplicationAssetUtils?.fetchAssetIds) {
-            try {
-                const res = await ApplicationAssetUtils.fetchAssetIds(appId, [large]);
-                resolvedLargeImageAssetId = res[0] || large;
-            } catch {
-                resolvedLargeImageAssetId = large;
-            }
-        } else {
-            resolvedLargeImageAssetId = large || "";
-        }
-
-        if (small && ApplicationAssetUtils?.fetchAssetIds) {
-            try {
-                const res = await ApplicationAssetUtils.fetchAssetIds(appId, [small]);
-                resolvedSmallImageAssetId = res[0] || small;
-            } catch {
-                resolvedSmallImageAssetId = small;
-            }
-        } else {
-            resolvedSmallImageAssetId = small || "";
-        }
-    } finally {
-        resolvingAssets = false;
-    }
+    const large = active.manualData?.manualActivityLargeImage ?? settings.store.manualActivityLargeImage;
+    const small = active.manualData?.manualActivitySmallImage ?? settings.store.manualActivitySmallImage;
+    const assets = await Promise.all([large, small].map(image => image
+        ? Promise.resolve().then(() => ApplicationAssetUtils.fetchAssetIds("962776363578798130", [image])).then(ids => ids[0] || image, () => image)
+        : ""));
+    if (generation !== assetGeneration) return;
+    resolvedLargeImageInput = large;
+    resolvedSmallImageInput = small;
+    [resolvedLargeImageAssetId, resolvedSmallImageAssetId] = assets;
 }
 
 const FLAG_BADGES: { flag: number; image: string; description: string; }[] = [
@@ -77,25 +65,20 @@ const FLAG_BADGES: { flag: number; image: string; description: string; }[] = [
     { flag: 1 << 18, image: "https://cdn.discordapp.com/badge-icons/fee1624003e2fee35cb398e125dc479b.png", description: "Moderator Programs Alumni" },
     { flag: 1 << 22, image: "https://cdn.discordapp.com/badge-icons/6bdc42827a38498929a4920da12695d9.png", description: "Active Developer" },
 ];
+const FLAG_IDS: Record<number, string> = {
+    [1 << 0]: "staff", [1 << 1]: "partner", [1 << 2]: "hypesquad", [1 << 3]: "bug_hunter_level_1",
+    [1 << 6]: "hypesquad_house_1", [1 << 7]: "hypesquad_house_2", [1 << 8]: "hypesquad_house_3",
+    [1 << 9]: "early_supporter", [1 << 14]: "bug_hunter_level_2", [1 << 17]: "verified_developer",
+    [1 << 18]: "certified_moderator", [1 << 22]: "active_developer",
+};
 
-const NITRO_TIER_NAMES = ["", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Emerald", "Ruby", "Opal"];
-
-const NITRO_BADGE_ICONS = [
-    "https://cdn.discordapp.com/badge-icons/2ba85e8026a8614b640c2837bcdfe21b.png",
-    "https://cdn.discordapp.com/badge-icons/4f33c4a9c64ce221936bd256c356f91f.png",
-    "https://cdn.discordapp.com/badge-icons/4514fab914bdbfb4ad2fa23df76121a6.png",
-    "https://cdn.discordapp.com/badge-icons/2895086c18d5531d499862e41d1155a6.png",
-    "https://cdn.discordapp.com/badge-icons/0334688279c8359120922938dcb1d6f8.png",
-    "https://cdn.discordapp.com/badge-icons/0d61871f72bb9a33a7ae568c1fb4f20a.png",
-    "https://cdn.discordapp.com/badge-icons/11e2d339068b55d3a506cff34d3780f3.png",
-    "https://cdn.discordapp.com/badge-icons/cd5e2cfd9d7f27a8cdcd3e8a8d5dc9f4.png",
-    "https://cdn.discordapp.com/badge-icons/5b154df19c53dce2af92c9b61e6be5e2.png",
-];
+const NITRO_TIER_NAMES = NITRO_LEVELS.map(level => level.name);
+const NITRO_BADGE_ICONS = NITRO_LEVELS.map(level => level.icon);
 // Indexed by manualNitroLevel (0 = basic Nitro, 1 = Bronze … 8 = Opal). Each
 // entry is the badge-tier age in months that the modal label promises, so the
 // "Subscriber since" date lands in the right year. Aligned 1:1 with
 // NITRO_TIER_NAMES / NITRO_BADGE_ICONS (all length 9).
-const NITRO_TIER_MONTHS = [0, 1, 2, 3, 6, 12, 24, 36, 72];
+const NITRO_TIER_MONTHS = NITRO_LEVELS.map(level => level.months);
 
 const BOOST_BADGE_ICONS = [
     "https://cdn.discordapp.com/badge-icons/51040c70d4f20a921ad6674ff86fc95c.png",
@@ -111,29 +94,6 @@ const BOOST_BADGE_ICONS = [
 const BOOST_MONTHS = [1, 2, 3, 6, 9, 12, 15, 18, 24];
 const BOOST_MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-function NitroBadgeTooltip({ icon, tierName, dateStr, premiumType }: { icon: string; tierName: string; dateStr: string; premiumType: number; }) {
-    const accentColor = premiumType === 1 ? "#2dc770" : "#a970ff";
-    return (
-        <Tooltip
-            text={
-                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", padding: "12px 16px", gap: 2, position: "relative", overflow: "hidden", minWidth: 120 }}>
-                    <div style={{ position: "absolute", top: -20, left: -20, width: 60, height: 60, borderRadius: "50%", background: accentColor, opacity: 0.25, filter: "blur(16px)", pointerEvents: "none" }} />
-                    <div style={{ position: "absolute", top: -20, right: -20, width: 60, height: 60, borderRadius: "50%", background: accentColor, opacity: 0.25, filter: "blur(16px)", pointerEvents: "none" }} />
-                    <img src={icon} alt="" style={{ width: 72, height: 72, objectFit: "contain", marginBottom: 6, position: "relative" }} />
-                    <div style={{ fontWeight: 700, fontSize: 14, letterSpacing: "0.04em", lineHeight: 1.3, position: "relative", color: "#fff" }}>NITRO</div>
-                    {tierName && <div style={{ fontWeight: 400, fontSize: 13, lineHeight: 1.2, position: "relative", color: "#fff" }}>{tierName.toUpperCase()}</div>}
-                    <div style={{ fontSize: 12, opacity: 0.7, position: "relative", marginTop: 2 }}>Subscriber since</div>
-                    <div style={{ fontSize: 12, opacity: 0.7, position: "relative" }}>{dateStr}</div>
-                </div>
-            }
-        >
-            {(tooltipProps: any) => (
-                <img {...tooltipProps} src={icon} alt="Nitro" style={{ borderRadius: "50%", width: "22px", height: "22px", cursor: "pointer" }} />
-            )}
-        </Tooltip>
-    );
-}
-
 /**
  * Resolve the spoofed avatar-decoration descriptor for the current user. The
  * `getAvatarDecorationURL` patch only rewrites the decoration's image URL once
@@ -145,22 +105,17 @@ function NitroBadgeTooltip({ icon, tierName, dateStr, premiumType }: { icon: str
  * manual mode, or carried from a cloned target).
  */
 function useUserAvatarDecoration(user: User): { asset: string; skuId: string; animated: boolean; } | undefined {
-    if (!isActive()) return undefined;
-    if (!isCurrentUser(user?.id)) return undefined;
-    const t = getTargetUser() as any;
-    const deco = t?.avatarDecorationData;
-    const asset = deco?.asset;
-    if (!asset) return undefined;
-    return {
-        asset,
-        skuId: deco?.skuId || asset,
-        animated: deco?.animated ?? asset.startsWith("a_"),
-    };
+    if (!running || !isActive() || !settings.store.spoofAvatarDecoration) return undefined;
+    if (!isVisualUser(user?.id)) return undefined;
+    return normalizeAvatarDecoration(getTargetUser()?.avatarDecorationData);
 }
 
 const SNOWFLAKE_EPOCH = 1420070400000n;
+let lastMessageId = 0n;
 function makeSnowflake(): string {
-    return ((BigInt(Date.now()) - SNOWFLAKE_EPOCH) << 22n).toString();
+    const id = (BigInt(Date.now()) - SNOWFLAKE_EPOCH) << 22n;
+    lastMessageId = id > lastMessageId ? id : lastMessageId + 1n;
+    return lastMessageId.toString();
 }
 
 function getCreatedAtFromId(id: string): Date {
@@ -181,6 +136,12 @@ function getTargetProfile(): any {
     return getActiveTargetForGuild(undefined)?.profile ?? null;
 }
 
+function isVisualUser(userId: string | null | undefined): boolean {
+    if (isCurrentUser(userId)) return true;
+    const active = getActiveTargetForGuild(undefined);
+    return !!userId && !!active?.isManual && userId === active.user.id;
+}
+
 function buildOverrides(active: any): Record<string, unknown> {
     const { user: target, profile, isManual, manualData } = active;
 
@@ -190,18 +151,30 @@ function buildOverrides(active: any): Record<string, unknown> {
     // against a second "target" that is also you, re-entering and freezing Discord.
     if (manualData?.overlaySelf) {
         const ov: Record<string, unknown> = {};
-        if (target.avatarDecorationData !== undefined) ov.avatarDecorationData = target.avatarDecorationData;
-        if (target.collectibles !== undefined) ov.collectibles = target.collectibles;
-        ov.publicFlags = target.publicFlags ?? target.flags ?? 0;
-        ov.flags = target.flags ?? 0;
+        if (settings.store.spoofAvatarDecoration) ov.avatarDecorationData = normalizeAvatarDecoration(target.avatarDecorationData) ?? null;
+        if (settings.store.spoofNameplate) ov.collectibles = target.collectibles ?? null;
+        if (settings.store.spoofBadges) {
+            ov.publicFlags = target.publicFlags ?? target.flags ?? 0;
+            ov.flags = target.flags ?? 0;
+        }
         // Same premiumType≠0 guard as below (0 crashes the popout's SKU lookup).
         ov.premiumType = (() => {
             const fromProfile = profile?.premiumType;
             const fromTarget = target.premiumType;
-            if (fromProfile != null && fromProfile !== 0) return fromProfile;
-            if (fromTarget != null && fromTarget !== 0) return fromTarget;
+            if (fromProfile === 1 || fromProfile === 2 || fromProfile === 3) return fromProfile;
+            if (fromTarget === 1 || fromTarget === 2 || fromTarget === 3) return fromTarget;
             return 2;
         })();
+        const ovBannerDataUrl = manualData?.manualOverlayBannerDataUrl?.trim() || "";
+        const ovBannerRaw = manualData?.manualOverlayBanner?.trim() || "";
+        const ovBannerHex = !ovBannerDataUrl ? parseHexColor(ovBannerRaw) : null;
+        if (ovBannerDataUrl) {
+            ov.banner = ovBannerDataUrl;
+        } else if (ovBannerHex != null) {
+            ov.banner = null;
+        } else if (ovBannerRaw && !ovBannerRaw.startsWith("#")) {
+            ov.banner = ovBannerRaw;
+        }
         if (target.accentColor != null) ov.accentColor = target.accentColor;
         ov.verified = true;
         ov.isClaimed = () => true;
@@ -242,21 +215,26 @@ function buildOverrides(active: any): Record<string, unknown> {
         premiumType: (() => {
             const fromProfile = profile?.premiumType;
             const fromTarget = target.premiumType;
-            if (fromProfile != null && fromProfile !== 0) return fromProfile;
-            if (fromTarget != null && fromTarget !== 0) return fromTarget;
+            if (fromProfile === 1 || fromProfile === 2 || fromProfile === 3) return fromProfile;
+            if (fromTarget === 1 || fromTarget === 2 || fromTarget === 3) return fromTarget;
             return 2;
         })(),
         accentColor: target.accentColor ?? profile?.accentColor ?? null,
         usernameNormalized: typeof target.username === "string" ? target.username.toLowerCase() : undefined,
         bot: target.bot ?? false,
+        system: target.system ?? false,
         email: effectiveEmail,
         verified: true,
         isClaimed: () => true,
         isUnclaimed: () => false,
         hasVerifiedEmailOrPhone: () => true,
     };
+    if (!settings.store.spoofBadges) {
+        delete overrides.publicFlags;
+        delete overrides.flags;
+    }
     if (target.primaryGuild !== undefined) overrides.primaryGuild = target.primaryGuild;
-    if (target.avatarDecorationData !== undefined) overrides.avatarDecorationData = target.avatarDecorationData;
+    if (settings.store.spoofAvatarDecoration) overrides.avatarDecorationData = normalizeAvatarDecoration(target.avatarDecorationData) ?? null;
 
     // Auto/Target mode clan tag overrides
     const profileClan = profile?.clan ?? profile?.primaryGuild ?? profile?.primary_guild ?? null;
@@ -264,7 +242,7 @@ function buildOverrides(active: any): Record<string, unknown> {
     overrides.primaryGuild = target.primaryGuild ?? target.primary_guild ?? profileClan;
     overrides.primary_guild = target.primary_guild ?? target.primaryGuild ?? profileClan;
 
-    if (target.collectibles !== undefined) overrides.collectibles = target.collectibles;
+    if (settings.store.spoofNameplate) overrides.collectibles = target.collectibles ?? null;
     if (target.displayNameStyles !== undefined) overrides.displayNameStyles = target.displayNameStyles;
     overrides.tag = `${target.username}${target.discriminator && target.discriminator !== "0" ? `#${target.discriminator}` : ""}`;
     if (isManual) {
@@ -312,7 +290,8 @@ function buildOverrides(active: any): Record<string, unknown> {
     } else {
         // Do NOT override id to target.id — this breaks Discord's
         // UserProfileInteractionContextProvider and hides the "Edit Profile" button.
-        overrides.createdAt = target.createdAt ?? getCreatedAtFromId(target.id);
+        const createdAt = target.createdAt instanceof Date ? target.createdAt : typeof target.createdAt === "string" ? new Date(target.createdAt) : null;
+        overrides.createdAt = createdAt && Number.isFinite(createdAt.getTime()) ? createdAt : getCreatedAtFromId(target.id);
     }
     return overrides;
 }
@@ -422,7 +401,7 @@ function mergeUser(base: any, overrides: Record<string, unknown>): any {
     return wrap;
 }
 
-let wrappedUsers = new WeakMap<any, any>();
+let wrappedUsers = new WeakMap<object, { active: unknown; wrapped: User; }>();
 
 // Own-property shadows of the User prototype methods. Without these, an
 // unclaimed account keeps reporting isUnclaimed() and Discord blocks chat
@@ -436,7 +415,8 @@ const CLAIM_OVERRIDES = {
 };
 
 function cloneWithPremium(user: any, months: number): any {
-    if (!user) return user;
+    const since = getFakeNitroSince(months);
+    if (!user || !since) return user;
     let proto = Object.prototype;
     try {
         proto = Object.getPrototypeOf(user) || Object.prototype;
@@ -473,8 +453,6 @@ function cloneWithPremium(user: any, months: number): any {
         } catch { /* ignore */ }
     }
 
-    const since = new Date();
-    since.setMonth(since.getMonth() - months);
     try {
         Object.defineProperty(clone, "premiumSince", {
             value: since,
@@ -504,25 +482,27 @@ function wrapUser(base: any): any {
             const unclaimed = base.isUnclaimed?.();
             const needPremium = settings.store.fakeNitroMonths && settings.store.fakeNitroMonths > 0;
             if (!unclaimed && !needPremium) return base;
-            let wrapped = wrappedUsers.get(base);
+            let wrapped = wrappedUsers.get(base)?.wrapped;
             if (!wrapped) {
                 wrapped = base;
                 if (unclaimed) wrapped = mergeUser(wrapped, CLAIM_OVERRIDES);
                 if (needPremium) wrapped = cloneWithPremium(wrapped, settings.store.fakeNitroMonths);
-                wrappedUsers.set(base, wrapped);
+                if (wrapped) wrappedUsers.set(base, { active, wrapped });
             }
             return wrapped;
         }
         return base;
     }
 
-    let wrapped = wrappedUsers.get(base);
+    const targetKey = active.manualData ?? active.user;
+    const entry = wrappedUsers.get(base);
+    let wrapped = entry && entry.active === targetKey ? entry.wrapped : undefined;
     if (!wrapped) {
         wrapped = mergeUser(base, buildOverrides(active));
         if (active.isManual && settings.store.fakeNitroMonths && settings.store.fakeNitroMonths > 0) {
             wrapped = cloneWithPremium(wrapped, settings.store.fakeNitroMonths);
         }
-        wrappedUsers.set(base, wrapped);
+        if (wrapped) wrappedUsers.set(base, { active: targetKey, wrapped });
     }
     return wrapped;
 }
@@ -546,13 +526,12 @@ function wrapUserForManualId(base: any, manualId: string, active: any): any {
 }
 
 function clearWrapCache() {
-    wrappedUsers = new WeakMap<any, any>();
+    wrappedUsers = new WeakMap();
     cachedManualWrap = null;
 }
 
 let originalGetUser: typeof UserStore.getUser | null = null;
 let originalGetCurrentUser: typeof UserStore.getCurrentUser | null = null;
-let originalSet: typeof buttons.set | null = null;
 let originalGetUserAvatarURL: typeof IconUtils.getUserAvatarURL | null = null;
 let originalGetUserBannerURL: typeof IconUtils.getUserBannerURL | null = null;
 let originalGetName: typeof UsernameUtils.getName | null = null;
@@ -576,65 +555,6 @@ let presencePatched = false;
 let memberPatched = false;
 let apiPatched = false;
 
-const SWITCHER_DROPDOWN_SELECTORS = [
-    "[class*='accountOption']",
-    "[class*='accountSwitcher']",
-    "[class*='multiAccount']"
-];
-
-let switcherDropdownOpen = false;
-let switcherDropdownObserver: ReturnType<typeof setInterval> | null = null;
-let switcherDropdownCheckQueued = false;
-let accountSwitcherRenderUntil = 0;
-
-// One comma-joined query instead of separate document walks.
-const SWITCHER_DROPDOWN_SELECTOR = SWITCHER_DROPDOWN_SELECTORS.join(", ");
-
-function readSwitcherDropdownOpen(): boolean {
-    try {
-        return !!document.querySelector(SWITCHER_DROPDOWN_SELECTOR);
-    } catch {
-        return false;
-    }
-}
-
-function startSwitcherDropdownObserver() {
-    if (switcherDropdownObserver || typeof document === "undefined") return;
-
-    const { body } = document;
-    if (!body) {
-        setTimeout(startSwitcherDropdownObserver, 0);
-        return;
-    }
-
-    switcherDropdownOpen = readSwitcherDropdownOpen();
-    switcherDropdownObserver = setInterval(() => {
-        if (switcherDropdownCheckQueued) return;
-        switcherDropdownCheckQueued = true;
-        requestAnimationFrame(() => {
-            switcherDropdownCheckQueued = false;
-            switcherDropdownOpen = readSwitcherDropdownOpen();
-        });
-    }, 1000);
-}
-
-function stopSwitcherDropdownObserver() {
-    if (switcherDropdownObserver) { clearInterval(switcherDropdownObserver); switcherDropdownObserver = null; }
-    switcherDropdownOpen = false;
-    switcherDropdownCheckQueued = false;
-    accountSwitcherRenderUntil = 0;
-}
-
-function markAccountSwitcherRendering() {
-    accountSwitcherRenderUntil = Date.now() + 1500;
-}
-
-function isAccountSwitcherCall(): boolean {
-    return switcherDropdownOpen || (accountSwitcherRenderUntil > 0 && Date.now() < accountSwitcherRenderUntil);
-}
-
-let isGettingUsers = false;
-
 function patchStore() {
     if (storePatched) return;
     storePatched = true;
@@ -647,9 +567,6 @@ function patchStore() {
     try { _setOriginalGetCurrentUser(originalGetCurrentUser); } catch { /* ignore */ }
 
     UserStore.getUser = function (userId: string) {
-        if (isGettingUsers || (settings.store.patchInternalAccountSwitcher && isAccountSwitcherCall())) {
-            return originalGetUser!.call(this, userId);
-        }
         if (isActive()) {
             const active = getActiveTargetForGuild(undefined);
             const originalMeId = getOriginalMeId();
@@ -661,15 +578,12 @@ function patchStore() {
                     if (active.isManual) {
                         const me = originalGetCurrentUser!.call(UserStore);
                         if (me) return wrapUserForManualId(me, active.user.id, active);
-                    } else {
-                        const u = originalGetUser!.call(this, userId);
-                        if (u) return wrapUser(u);
                     }
                 }
             }
         }
         const u = originalGetUser!.call(this, userId);
-        if (!isActive()) return u;
+        if (!isActive()) return wrapUser(u);
         if (!u) return u;
         if (!isCurrentUser(userId)) return u;
         return wrapUser(u);
@@ -677,10 +591,7 @@ function patchStore() {
 
     UserStore.getCurrentUser = function () {
         const u = originalGetCurrentUser!.call(this);
-        if (isGettingUsers || (settings.store.patchInternalAccountSwitcher && isAccountSwitcherCall())) {
-            return u;
-        }
-        if (!isActive()) return u;
+        if (!isActive()) return wrapUser(u);
         return wrapUser(u);
     };
 
@@ -778,11 +689,12 @@ function patchStore() {
                     const match = url.match(/\/content-inventory\/users\/(\d+)\/outbox/);
                     if (match) {
                         const userId = match[1];
-                        if (isCurrentUser(userId)) {
-                            if (settings.store.manualMode) {
+                        if (isVisualUser(userId)) {
+                            const active = getActiveTargetForGuild(undefined);
+                            if (active?.isManual) {
                                 return Promise.resolve({ body: { entries: [] } });
                             } else {
-                                const target = getCachedTarget();
+                                const target = active?.user;
                                 if (target) {
                                     const nextOptions = typeof options === "string" ? options.replace(userId, target.id) : {
                                         ...options,
@@ -802,19 +714,14 @@ function patchStore() {
                         if (userId === "@me") {
                             userId = originalId;
                         }
-                        if (userId && isCurrentUser(userId)) {
+                        if (userId && isVisualUser(userId)) {
                             const nextOptions = typeof options === "string"
                                 ? options.replace(/\/users\/[a-zA-Z0-9_@]+\/profile/, `/users/${originalId}/profile`)
                                 : {
                                     ...options,
                                     url: url.replace(/\/users\/[a-zA-Z0-9_@]+\/profile/, `/users/${originalId}/profile`)
                                 };
-                            return originalGet.call(this, nextOptions).then((res: any) => {
-                                if (res && res.body) {
-                                    res.body = plugin.profileHook(userId, res.body);
-                                }
-                                return res;
-                            });
+                            return originalGet.call(this, nextOptions);
                         }
                     }
                 }
@@ -855,7 +762,7 @@ function patchUtils() {
     originalGetUserTag = UsernameUtils.getUserTag;
 
     IconUtils.getUserAvatarURL = function (user: any, animated?: any, size?: any, format?: any) {
-        if (isActive() && user && (isCurrentUser(user.id) || user.id === "0")) {
+        if (isActive() && user && isVisualUser(user.id)) {
             const active = getActiveTargetForGuild(undefined);
             if (active) {
                 // Overlay mode keeps the REAL account's avatar — only cosmetics are
@@ -864,7 +771,7 @@ function patchUtils() {
                     return originalGetUserAvatarURL!.call(this, user, animated, size, format);
                 }
                 if (active.isManual) {
-                    return active.manualData?.manualAvatar || active.manualData?.avatar || "https://cdn.discordapp.com/embed/avatars/0.png";
+                    return active.manualData?.manualAvatarDataUrl || active.manualData?.manualAvatar || active.manualData?.avatar || IconUtils.getDefaultAvatarURL(getOriginalMeId());
                 }
                 const t = active.user;
                 if (t) return originalGetUserAvatarURL!.call(this, t, animated, size, format);
@@ -874,16 +781,19 @@ function patchUtils() {
     };
 
     IconUtils.getUserBannerURL = function (params: any) {
-        if (isActive(params?.guildId ?? params?.guild_id) && params && isCurrentUser(params.id)) {
+        if (isActive(params?.guildId ?? params?.guild_id) && params && isVisualUser(params.id)) {
             const active = getActiveTargetForGuild(params.guildId ?? params.guild_id);
             if (active) {
                 // Overlay mode: use the overlay banner if the user set one, otherwise
                 // fall through to the REAL account's banner (the default).
                 if (active.manualData?.overlaySelf) {
-                    const ovDataUrl = active.manualData?.manualOverlayBannerDataUrl;
+                    const ovDataUrl = active.manualData?.manualOverlayBannerDataUrl?.trim();
                     if (ovDataUrl) return ovDataUrl;
-                    const ovBanner = active.manualData?.manualOverlayBanner;
-                    if (ovBanner && !ovBanner.startsWith("#")) return ovBanner;
+                    const ovBanner = active.manualData?.manualOverlayBanner?.trim();
+                    if (ovBanner) {
+                        if (parseHexColor(ovBanner) != null) return undefined;
+                        if (!ovBanner.startsWith("#")) return ovBanner;
+                    }
                     return originalGetUserBannerURL!.call(this, params);
                 }
                 if (active.isManual) {
@@ -896,7 +806,7 @@ function patchUtils() {
                     return originalGetUserBannerURL!.call(this, params);
                 }
                 const t = active.user;
-                const targetBanner = params.banner ?? t?.banner ?? active.profile?.banner;
+                const targetBanner = active.profile?.banner ?? t?.banner;
                 if (t && targetBanner) {
                     return originalGetUserBannerURL!.call(this, { ...params, id: t.id, banner: targetBanner });
                 }
@@ -1061,14 +971,14 @@ function getManualActivityListFor(manualData: any) {
         }
 
         const assets: any = {};
-        const largeImg = resolvedLargeImageAssetId || manualData.manualActivityLargeImage;
+        const largeImg = resolvedLargeImageInput === manualData.manualActivityLargeImage ? resolvedLargeImageAssetId || manualData.manualActivityLargeImage : manualData.manualActivityLargeImage;
         if (largeImg) {
             assets.large_image = largeImg;
             if (manualData.manualActivityLargeText) {
                 assets.large_text = manualData.manualActivityLargeText;
             }
         }
-        const smallImg = resolvedSmallImageAssetId || manualData.manualActivitySmallImage;
+        const smallImg = resolvedSmallImageInput === manualData.manualActivitySmallImage ? resolvedSmallImageAssetId || manualData.manualActivitySmallImage : manualData.manualActivitySmallImage;
         if (smallImg) {
             assets.small_image = smallImg;
             if (manualData.manualActivitySmallText) {
@@ -1147,7 +1057,7 @@ function patchPresence() {
 
     PresenceStore.getStatus = function (userId: string, guildId?: string | null, defaultStatus?: any): any {
         const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isCurrentUser(id)) {
+        if (isActive() && id && isVisualUser(id)) {
             if (settings.store.spoofedStatus && settings.store.spoofedStatus !== "none") {
                 return settings.store.spoofedStatus;
             }
@@ -1168,7 +1078,7 @@ function patchPresence() {
 
     PresenceStore.getClientStatus = function (userId: string): any {
         const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isCurrentUser(id)) {
+        if (isActive() && id && isVisualUser(id)) {
             if (settings.store.spoofedStatus && settings.store.spoofedStatus !== "none") {
                 const status = settings.store.spoofedStatus;
                 return { desktop: status, web: status, mobile: status } as any;
@@ -1190,6 +1100,10 @@ function patchPresence() {
     };
 
     function getCurrentActivityList(this: any, active: any, guildId?: string): any[] {
+        const realActivities = originalGetActivities!.call(this, getOriginalMeId(), guildId) ?? [];
+        const withStatus = (activities: typeof realActivities) => settings.store.spoofStatus
+            ? injectManualStatus(activities, active.manualData)
+            : activities;
         if (settings.store.customRpcEnabled) {
             const manualData = active.isManual ? active.manualData : {
                 manualActivityName: settings.store.manualActivityName,
@@ -1202,21 +1116,22 @@ function patchPresence() {
                 manualActivitySmallImage: settings.store.manualActivitySmallImage,
                 manualActivitySmallText: settings.store.manualActivitySmallText,
             };
-            return getManualActivityListFor(manualData);
+            return withStatus(getManualActivityListFor(manualData));
         }
+        if (!settings.store.spoofActivities || active.manualData?.overlaySelf) return withStatus(realActivities);
         if (active.isManual) {
-            return [];
+            return withStatus([]);
         }
         const target = active.user;
         if (target && target.id !== "0") {
-            return originalGetActivities!.call(this, target.id, guildId) ?? [];
+            return withStatus(originalGetActivities!.call(this, target.id, guildId) ?? []);
         }
         return [];
     }
 
     PresenceStore.getActivities = function (userId: string, guildId?: string): any {
         const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isCurrentUser(id)) {
+        if (isActive() && id && isVisualUser(id)) {
             const active = getActiveTargetForGuild(guildId);
             if (active) {
                 return getCurrentActivityList.call(this, active, guildId);
@@ -1228,7 +1143,7 @@ function patchPresence() {
 
     PresenceStore.getPrimaryActivity = function (userId: string, guildId?: string): any {
         const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isCurrentUser(id)) {
+        if (isActive() && id && isVisualUser(id)) {
             const active = getActiveTargetForGuild(guildId);
             if (active) {
                 const acts = getCurrentActivityList.call(this, active, guildId);
@@ -1241,7 +1156,7 @@ function patchPresence() {
 
     PresenceStore.getUnfilteredActivities = function (userId: string, guildId?: string): any {
         const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isCurrentUser(id)) {
+        if (isActive() && id && isVisualUser(id)) {
             const active = getActiveTargetForGuild(guildId);
             if (active) {
                 return getCurrentActivityList.call(this, active, guildId);
@@ -1253,7 +1168,7 @@ function patchPresence() {
 
     PresenceStore.findActivity = function (userId: string, predicate: any, guildId?: string): any {
         const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isCurrentUser(id)) {
+        if (isActive() && id && isVisualUser(id)) {
             const active = getActiveTargetForGuild(guildId);
             if (active) {
                 const acts = getCurrentActivityList.call(this, active, guildId);
@@ -1266,16 +1181,40 @@ function patchPresence() {
 
     PresenceStore.getApplicationActivity = function (userId: string, applicationId: string, guildId?: string): any {
         const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isCurrentUser(id)) {
+        if (isActive() && id && isVisualUser(id)) {
             const active = getActiveTargetForGuild(guildId);
             if (active) {
                 const acts = getCurrentActivityList.call(this, active, guildId);
-                return acts[0] ?? null; // simple fallback
+                return acts.find(activity => activity.application_id === applicationId) ?? null;
             }
             return null;
         }
         return originalGetApplicationActivity!.call(this, userId, applicationId, guildId);
     };
+}
+
+let originalCustomStatusHook: (() => CustomStatus) | null = null;
+let customStatusDefinition: ReturnType<typeof getUserSetting<CustomStatus>>;
+
+function patchCustomStatus() {
+    if (customStatusDefinition) return;
+    const customStatus = getUserSetting<CustomStatus>("status", "customStatus");
+    if (!customStatus) return;
+    customStatusDefinition = customStatus;
+    const { useSetting } = customStatus;
+    originalCustomStatusHook = useSetting;
+    const spoof = (real: CustomStatus) => settings.store.spoofStatus
+        ? getManualCustomStatus(getActiveTargetForGuild(undefined)?.manualData) ?? real
+        : real;
+    customStatus.useSetting = () => spoof(useSetting.call(customStatus));
+}
+
+function unpatchCustomStatus() {
+    const customStatus = customStatusDefinition;
+    if (!customStatus) return;
+    if (originalCustomStatusHook) customStatus.useSetting = originalCustomStatusHook;
+    originalCustomStatusHook = null;
+    customStatusDefinition = undefined;
 }
 
 function unpatchPresence() {
@@ -1296,6 +1235,7 @@ let badgesPatched = false;
 function getSpoofedCreatedAtMs(): number | null {
     const active = getActiveTargetForGuild(undefined);
     if (!active) return null;
+    if (active.manualData?.overlaySelf) return null;
     if (active.isManual) {
         const dateStr = active.manualData?.manualCreatedAt || settings.store.manualCreatedAt;
         if (!dateStr || dateStr.trim() === "") return null;
@@ -1330,7 +1270,7 @@ function patchBadges() {
     BadgeAPIPlugin.getTestCordCustomBadges = function (userId: string) {
         if (settings.store.spoofBadges && isActive() && isCurrentUser(userId)) {
             const target = getTargetUser();
-            if (target && target.id !== "0") return originalGetTestcordCustomBadges(target.id);
+            if (target && target.id !== "0") return originalGetTestcordCustomBadges(target.id).map((badge: ProfileBadge) => ({ ...badge, cosmetic: true }));
         }
         return originalGetTestcordCustomBadges(userId);
     };
@@ -1343,10 +1283,12 @@ function unpatchBadges() {
 }
 
 function notifyUpdate() {
+    const generation = switcherGeneration;
     clearWrapCache();
     const me = originalGetCurrentUser ? originalGetCurrentUser.call(UserStore) : UserStore.getCurrentUser();
     if (!me) return;
     setTimeout(() => {
+        if (generation !== switcherGeneration) return;
         try {
             FluxDispatcher.dispatch({ type: "USER_UPDATE", user: me });
             // Do NOT dispatch CURRENT_USER_UPDATE with a spread (`{...me}`): `me` is a
@@ -1356,8 +1298,6 @@ function notifyUpdate() {
             // username/email and triggering the "claim your account" banner. Under heavy
             // message sending notifyUpdate runs often enough that the blank state sticks.
             // USER_UPDATE above already drives the re-renders we need.
-            FluxDispatcher.dispatch({ type: "USER_SETTINGS_PROTO_UPDATE", settings: { type: 1, proto: {} } });
-            FluxDispatcher.dispatch({ type: "IDLE" });
         } catch (e) {
             logger.warn("USER_UPDATE dispatch failed", e);
         }
@@ -1365,6 +1305,8 @@ function notifyUpdate() {
             UserStore.emitChange();
             PresenceStore.emitChange();
             GuildMemberStore?.emitChange?.();
+            UserProfileStore.emitChange();
+            directoryStore?.emitChange();
         } catch (e) {
             logger.warn("Manual emitChange failed", e);
         }
@@ -1372,11 +1314,15 @@ function notifyUpdate() {
 }
 
 function syncSpoofState() {
+    if (!running) return;
     const generation = switcherGeneration;
     clearWrapCache();
     resolveManualAssets().then(() => {
         if (generation !== switcherGeneration) return;
         notifyUpdate();
+    }, e => {
+        logger.warn("Could not refresh spoofed activity assets", e);
+        if (generation === switcherGeneration) notifyUpdate();
     });
 }
 
@@ -1485,8 +1431,8 @@ const dynamicBadge: ProfileBadge = {
     id: "fakeuserswitcher-target",
     description: "Fake User Switcher",
     position: BadgePosition.END,
-    shouldShow: ({ userId }) => settings.store.spoofBadges && isActive() && isCurrentUser(userId),
-    getBadges: () => {
+    shouldShow: ({ userId }) => settings.store.spoofBadges && isActive() && isVisualUser(userId),
+    getBadges: ({ userId }) => {
         const target = getTargetUser();
         if (!target) return [];
 
@@ -1496,7 +1442,8 @@ const dynamicBadge: ProfileBadge = {
         for (const fb of FLAG_BADGES) {
             if ((flags & fb.flag) === fb.flag) {
                 badges.push({
-                    id: `fakeuserswitcher-flag-${fb.flag}`,
+                    id: FLAG_IDS[fb.flag],
+                    key: `fakeuserswitcher-flag-${fb.flag}`,
                     description: fb.description,
                     iconSrc: fb.image,
                     position: BadgePosition.END,
@@ -1506,6 +1453,8 @@ const dynamicBadge: ProfileBadge = {
 
         const active = getActiveTargetForGuild(undefined);
         const manual = active?.isManual ? active.manualData : null;
+        const profileBadges = active?.profile?.badges;
+        if (!manual && Array.isArray(profileBadges) && profileBadges.length) return [];
 
         // Parse a user-entered YYYY-MM-DD (or any Date-parseable string) to a Date,
         // mid-day local to avoid timezone day-rollover. Returns null when blank/invalid
@@ -1519,32 +1468,38 @@ const dynamicBadge: ProfileBadge = {
             return isNaN(d.getTime()) ? null : d;
         };
 
-        const premium = (target as any).premiumType ?? 0;
-        if (premium >= 1) {
-            const nitroLevel: number = manual?.manualNitroLevel ?? -1;
+        const premium = (target as any).premiumType ?? active?.profile?.premiumType ?? 0;
+        if (premium >= 1 && (!manual || (manual.manualNitroLevel ?? -1) >= 0)) {
+            const realSince = new Date(target.premiumSince ?? active?.profile?.premiumSince ?? NaN);
+            const nitroLevel: number = manual?.manualNitroLevel ?? (Number.isFinite(realSince.getTime()) ? inferNitroLevel(realSince) : 0);
             const icon = nitroLevel >= 0 && nitroLevel < NITRO_BADGE_ICONS.length ? NITRO_BADGE_ICONS[nitroLevel] : NITRO_BADGE_ICONS[0];
             const tierName = nitroLevel >= 0 && nitroLevel < NITRO_TIER_NAMES.length ? NITRO_TIER_NAMES[nitroLevel] : "";
             let dateStr = "";
-            if (nitroLevel != null && nitroLevel >= 1) {
+            let obtainedAt: string | undefined;
+            if (nitroLevel >= 0) {
                 // Prefer the user-specified 'Nitro since' date; fall back to the auto date.
                 const manualSince = parseManualSince(manual?.manualNitroSince);
-                const nitroDate = manualSince ?? makeDateInRange(
+                const nitroDate = manualSince ?? (!manual && Number.isFinite(realSince.getTime()) ? realSince : null) ?? makeDateInRange(
                     target.id,
                     NITRO_TIER_MONTHS[nitroLevel] ?? 1,
                     NITRO_TIER_MONTHS[nitroLevel + 1] ?? (NITRO_TIER_MONTHS[nitroLevel] ?? 1) + 12
                 );
                 dateStr = `${nitroDate.getMonth() + 1}/${nitroDate.getDate()}/${String(nitroDate.getFullYear()).slice(-2)}`;
+                obtainedAt = nitroDate.toISOString();
             }
             const description = dateStr ? `NITRO ${tierName}\nSubscriber since ${dateStr}` : (tierName ? `NITRO ${tierName}` : "Discord Nitro");
             badges.push({
-                id: "fakeuserswitcher-nitro",
+                id: "premium",
+                key: "fakeuserswitcher-nitro",
+                name: "Nitro",
+                detail: "Stay subscribed to Nitro to level up this badge.",
                 description,
+                infoLabel: `Subscriber since ${dateStr}`,
+                obtainedAt,
                 iconSrc: icon,
+                largeIconSrc: NITRO_LEVELS[nitroLevel]?.complexIcon,
                 position: BadgePosition.END,
-                props: { style: { borderRadius: "50%", width: "22px", height: "22px" } },
-                component: () => (
-                    <NitroBadgeTooltip icon={icon} tierName={tierName} dateStr={dateStr} premiumType={premium} />
-                ),
+                onClick: () => openNativeBadge("premium", userId),
             });
         }
 
@@ -1560,16 +1515,114 @@ const dynamicBadge: ProfileBadge = {
             );
             const dateStr = `${BOOST_MONTH_NAMES[boostDate.getMonth()]} ${boostDate.getDate()}, ${boostDate.getFullYear()}`;
             badges.push({
-                id: "fakeuserswitcher-boost",
+                id: `guild_booster_lvl${boostMonths + 1}`,
+                key: "fakeuserswitcher-boost",
                 description: `Server boosting since ${dateStr}`,
                 iconSrc: BOOST_BADGE_ICONS[boostMonths],
+                infoLabel: `Server boosting since ${dateStr}`,
+                obtainedAt: boostDate.toISOString(),
                 position: BadgePosition.END,
             });
         }
 
-        return badges;
+        if (manual) {
+            const createdAt = new Date((manual.overlaySelf ? undefined : manual.manualCreatedAt) || getRealCurrentUser()?.createdAt || NaN);
+            badges.push(...getAchievementBadges(manual, createdAt));
+        }
+        return badges.map(badge => {
+            const directoryId = getDirectoryId(badge.id);
+            if (!directoryId) return { ...badge, cosmetic: true };
+            const native = buildDirectoryBadge(badge, directoryStore ? originalDirectoryGetById?.call(directoryStore, directoryId, userId) : undefined);
+            return {
+                ...badge,
+                cosmetic: true,
+                name: badge.name ?? native.name,
+                detail: badge.detail ?? native.description,
+                largeIconSrc: badge.largeIconSrc ?? native.complex_icon_static_url,
+                rarity: native.rarity,
+                onClick: badge.onClick ?? (() => openNativeBadge(badge.id, userId)),
+            };
+        });
     },
 };
+
+interface BadgeDirectoryStore {
+    getBadges(userId?: string): NativeBadge[];
+    getBadgeById(id: number, userId?: string): NativeBadge | undefined;
+    emitChange(): void;
+}
+
+const BadgeDirectoryActions: { openBadgeDirectoryModal(options: { initialBadgeId?: number; targetUserId: string; targetUsername?: string; }): void; } = findByPropsLazy("openBadgeDirectoryModal");
+let directoryStore: BadgeDirectoryStore | null = null;
+let originalDirectoryGetBadges: BadgeDirectoryStore["getBadges"] | null = null;
+let originalDirectoryGetById: BadgeDirectoryStore["getBadgeById"] | null = null;
+let originalApiDirectoryBadges: typeof BadgeAPIPlugin.getDirectoryBadges | null = null;
+
+function openNativeBadge(id: string, userId: string) {
+    BadgeDirectoryActions.openBadgeDirectoryModal({ initialBadgeId: getDirectoryId(id), targetUserId: getActiveTargetForGuild(undefined)?.isManual ? getOriginalMeId() : userId, targetUsername: getTargetUser()?.globalName ?? getTargetUser()?.username });
+}
+
+function getFakeDirectoryBadges(userId: string): NativeBadge[] {
+    const badges = dynamicBadge.getBadges?.({ userId, guildId: "" }) ?? [];
+    return badges.flatMap(badge => {
+        const id = getDirectoryId(badge.id);
+        if (!id) return [];
+        const base = directoryStore && originalDirectoryGetById?.call(directoryStore, id, userId);
+        const manual = getActiveTargetForGuild(undefined)?.manualData;
+        return [buildDirectoryBadge(badge, base || undefined, id === 1 ? manual?.manualNitroLevel : undefined)];
+    });
+}
+
+function patchBadgeDirectory() {
+    const generation = switcherGeneration;
+    waitFor(["getBadgeById", "hasCatalogFor"], (store: BadgeDirectoryStore) => {
+        if (generation !== switcherGeneration || directoryStore) return;
+        const { getBadges } = store;
+        const { getBadgeById } = store;
+        directoryStore = store;
+        originalDirectoryGetBadges = getBadges;
+        originalDirectoryGetById = getBadgeById;
+        store.getBadges = function (userId) {
+            const id = userId ?? getOriginalMeId();
+            if (!settings.store.spoofBadges || !isActive() || !isVisualUser(id)) return getBadges.call(this, userId);
+            const active = getActiveTargetForGuild(undefined);
+            if (active && !active.isManual) return getBadges.call(this, active.user.id).map(badge => ({ ...badge, cosmetic: true }));
+            return getFakeDirectoryBadges(id);
+        };
+        store.getBadgeById = function (badgeId, userId) {
+            const id = userId ?? getOriginalMeId();
+            if (!settings.store.spoofBadges || !isActive() || !isVisualUser(id)) return getBadgeById.call(this, badgeId, userId);
+            const active = getActiveTargetForGuild(undefined);
+            if (active && !active.isManual) {
+                const badge = getBadgeById.call(this, badgeId, active.user.id);
+                return badge ? { ...badge, cosmetic: true } : undefined;
+            }
+            return getFakeDirectoryBadges(id).find(b => b.badge_id === badgeId) ?? getBadgeById.call(this, badgeId, userId);
+        };
+        store.emitChange();
+    });
+    const getApiBadges = BadgeAPIPlugin.getDirectoryBadges;
+    originalApiDirectoryBadges = getApiBadges;
+    BadgeAPIPlugin.getDirectoryBadges = function (userId) {
+        const badges = getApiBadges.call(this, userId);
+        if (!settings.store.spoofBadges || !isActive() || !isCurrentUser(userId)) return badges;
+        const nativeIds = new Set((dynamicBadge.getBadges?.({ userId, guildId: "" }) ?? []).filter(b => getDirectoryId(b.id)).map(b => `vc-${userId}-${b.id}`));
+        return badges.filter(b => !nativeIds.has(b.badge_id));
+    };
+}
+
+function unpatchBadgeDirectory() {
+    if (directoryStore) {
+        if (originalDirectoryGetBadges) directoryStore.getBadges = originalDirectoryGetBadges;
+        if (originalDirectoryGetById) directoryStore.getBadgeById = originalDirectoryGetById;
+        directoryStore.emitChange();
+    }
+    if (originalApiDirectoryBadges) BadgeAPIPlugin.getDirectoryBadges = originalApiDirectoryBadges;
+    directoryStore = null;
+    originalDirectoryGetBadges = null;
+    originalDirectoryGetById = null;
+    originalApiDirectoryBadges = null;
+}
 
 function buildFakeMessage(channelId: string, content: string, replyMessageReference: any) {
     const channel = ChannelStore.getChannel?.(channelId);
@@ -1644,7 +1697,8 @@ const userContextMenuPatch: NavContextMenuPatchCallback = (children, { user }) =
             action={async () => {
                 showToast(`Cloning profile of ${user.username}...`, Toasts.Type.MESSAGE);
                 try {
-                    await loadTarget(user.id);
+                    const next = await loadTarget(user.id);
+                    setTarget(next);
                     setEnabled(true);
                     settings.store.manualMode = false;
                     showToast(`Spoofing as ${user.username}!`, Toasts.Type.SUCCESS);
@@ -1658,14 +1712,16 @@ const userContextMenuPatch: NavContextMenuPatchCallback = (children, { user }) =
 };
 
 let multiAccountStore: any = null;
-let switcherRunning = false;
 let switcherGeneration = 0;
 let originalMultiGetUsers: any = null;
 let originalMultiGetValidUsers: any = null;
 let originalMultiGetHasLoggedInAccounts: any = null;
 let multiAuthModule: any = null;
 let originalSwitchAccount: any = null;
-let switcherClickInterceptor: ((event: MouseEvent) => void) | null = null;
+
+function isRealSwitcherAccount(id: string): boolean {
+    return id === getOriginalMeId() || !!originalMultiGetUsers?.().some((user: { id: string; }) => user.id === id);
+}
 
 function isHttpUrl(value: unknown): value is string {
     return typeof value === "string" && /^(https?:|data:)/.test(value);
@@ -1747,13 +1803,7 @@ function looksLikeMultiAccountStore(mod: any): boolean {
 }
 
 function injectFakes(real: any[]): any[] {
-    markAccountSwitcherRendering();
-    isGettingUsers = true;
-    queueMicrotask(() => {
-        isGettingUsers = false;
-    });
-
-    if (!settings.store.patchInternalAccountSwitcher) return real;
+    if (!running || !settings.store.patchInternalAccountSwitcher) return real;
     const originalId = getOriginalMeId();
     const realMe = originalGetUser && originalId ? originalGetUser.call(UserStore, originalId) : originalGetCurrentUser?.call(UserStore);
     let hasRealAccount = false;
@@ -1807,9 +1857,11 @@ function injectFakes(real: any[]): any[] {
 
 function patchInternalAccountSwitcher() {
     if (originalMultiGetUsers) return;
+    if (!settings.store.patchInternalAccountSwitcher) return;
+    const generation = switcherGeneration;
 
     waitFor(["getUsers", "getValidUsers", "getHasLoggedInAccounts"], (store: any) => {
-        if (originalMultiGetUsers || !looksLikeMultiAccountStore(store)) return;
+        if (generation !== switcherGeneration || originalMultiGetUsers || !looksLikeMultiAccountStore(store)) return;
 
         multiAccountStore = store;
         originalMultiGetUsers = store.getUsers.bind(store);
@@ -1824,10 +1876,6 @@ function patchInternalAccountSwitcher() {
         }
         if (store.getHasLoggedInAccounts) {
             store.getHasLoggedInAccounts = () => {
-                isGettingUsers = true;
-                queueMicrotask(() => {
-                    isGettingUsers = false;
-                });
                 if (settings.store.patchInternalAccountSwitcher && getSwitcherAccounts().length) return true;
                 return originalMultiGetHasLoggedInAccounts?.() ?? false;
             };
@@ -1837,15 +1885,17 @@ function patchInternalAccountSwitcher() {
     });
 
     waitFor(["switchAccount"], (module: any) => {
+        if (generation !== switcherGeneration || originalSwitchAccount) return;
         multiAuthModule = module;
         originalSwitchAccount = module.switchAccount;
         module.switchAccount = function (id: string, ...args: any[]) {
             if (settings.store.patchInternalAccountSwitcher) {
                 const saved = getSavedIdentityForSwitcherId(id);
-                if (saved) {
+                if (saved && !isRealSwitcherAccount(id)) {
                     void activateSwitcherIdentity({ type: "FAKE_USER_SWITCHER_CLICK", targetUserId: id });
                     return;
                 }
+                if (settings.store.spoofActive) clearTarget();
             }
             return originalSwitchAccount.call(this, id, ...args);
         };
@@ -1853,11 +1903,12 @@ function patchInternalAccountSwitcher() {
 }
 
 function unpatchInternalAccountSwitcher() {
-    if (!multiAccountStore || !originalMultiGetUsers) return;
-    multiAccountStore.getUsers = originalMultiGetUsers;
-    if (originalMultiGetValidUsers) multiAccountStore.getValidUsers = originalMultiGetValidUsers;
-    if (originalMultiGetHasLoggedInAccounts) multiAccountStore.getHasLoggedInAccounts = originalMultiGetHasLoggedInAccounts;
-    multiAccountStore.emitChange?.();
+    if (multiAccountStore) {
+        if (originalMultiGetUsers) multiAccountStore.getUsers = originalMultiGetUsers;
+        if (originalMultiGetValidUsers) multiAccountStore.getValidUsers = originalMultiGetValidUsers;
+        if (originalMultiGetHasLoggedInAccounts) multiAccountStore.getHasLoggedInAccounts = originalMultiGetHasLoggedInAccounts;
+        multiAccountStore.emitChange?.();
+    }
     multiAccountStore = null;
     originalMultiGetUsers = null;
     originalMultiGetValidUsers = null;
@@ -1876,9 +1927,13 @@ function emitInternalAccountSwitcherChange() {
 
 function switchRealAccount(id: string): boolean {
     if (id === getOriginalMeId()) return false;
-    if (getSavedIdentityForSwitcherId(id)) return false;
+    if (getSavedIdentityForSwitcherId(id) && !isRealSwitcherAccount(id)) return false;
 
     try {
+        if (originalSwitchAccount) {
+            originalSwitchAccount.call(multiAuthModule, id);
+            return true;
+        }
         const multiAuth = findByProps("switchAccount", "loginToken") ?? findByProps("switchAccount");
         if (multiAuth?.switchAccount) {
             multiAuth.switchAccount(id);
@@ -1893,7 +1948,6 @@ function switchRealAccount(id: string): boolean {
 
 async function activateSwitcherIdentity(action: any) {
     if (!settings.store.patchInternalAccountSwitcher) return;
-    logger.log("[FakeUserSwitcher] activateSwitcherIdentity triggered with action:", JSON.stringify(action));
     const id = getSwitcherActionId(action);
     if (!id) return;
     if (id === getOriginalMeId()) {
@@ -1906,18 +1960,14 @@ async function activateSwitcherIdentity(action: any) {
     }
 
     const saved = getSavedIdentityForSwitcherId(id);
-    if (!saved) {
+    if (!saved || isRealSwitcherAccount(id)) {
         switchRealAccount(id);
-        logger.log("[FakeUserSwitcher] No saved identity found for ID:", id);
         return;
     }
 
     try {
         if (isManualSavedIdentity(saved)) {
-            settings.store.manualUsername = saved.manualUsername ?? saved.name;
-            settings.store.manualDisplayName = saved.manualDisplayName ?? "";
-            settings.store.manualAvatar = saved.manualAvatar ?? saved.avatar ?? "";
-            settings.store.manualMode = true;
+            applySavedManualIdentity(saved);
             setEnabled(true);
             showToast(`Spoofing as ${saved.name}`, Toasts.Type.SUCCESS);
         } else {
@@ -1927,9 +1977,10 @@ async function activateSwitcherIdentity(action: any) {
                 settings.store.manualMode = false;
                 setEnabled(true);
                 showToast(`Spoofing as ${cachedTarget.user.globalName || cachedTarget.user.username}`, Toasts.Type.SUCCESS);
-                loadTarget(saved.id, true, true).catch(() => { });
+                loadTarget(saved.id, false, true).catch(e => logger.debug("Could not refresh saved profile", e));
             } else {
                 const next = await loadTarget(saved.id);
+                setTarget(next);
                 settings.store.manualMode = false;
                 setEnabled(true);
                 showToast(`Spoofing as ${next.user.globalName || next.user.username}`, Toasts.Type.SUCCESS);
@@ -1957,68 +2008,6 @@ function removeSwitcherIdentity(action: any) {
     }
 }
 
-function getClickedSwitcherIdentity(event: MouseEvent): string | undefined {
-    const target = event.target instanceof Element ? event.target : null;
-    if (!target) return undefined;
-
-    const option = target.closest(SWITCHER_DROPDOWN_SELECTORS.join(","));
-    if (!option) return undefined;
-
-    const accounts = [...getSwitcherAccounts()];
-    const originalId = getOriginalMeId();
-    if (originalId) {
-        const realMe = originalGetUser?.call(UserStore, originalId) ?? originalGetCurrentUser?.call(UserStore);
-        if (realMe) accounts.unshift(buildSwitcherUser(realMe, { id: originalId, userId: originalId }));
-    }
-
-    const optionText = option.textContent?.toLowerCase() ?? "";
-    for (const account of accounts) {
-        const id = String(account.id);
-        const names = [account.username, account.globalName, account.global_name, account.name]
-            .filter((name): name is string => typeof name === "string" && name.length > 0)
-            .map(name => name.toLowerCase());
-
-        if (optionText.includes(id) || names.some(name => optionText.includes(name))) return id;
-    }
-
-    const imgs = Array.from(option.querySelectorAll("img"));
-    for (const img of imgs) {
-        const src = img.getAttribute("src") ?? "";
-        const account = accounts.find(user => {
-            const avatar = normalizeSwitcherAvatar(user);
-            return avatar && (src.includes(avatar) || src === avatar || src.includes(encodeURIComponent(avatar)));
-        });
-        if (account?.id) return String(account.id);
-    }
-
-    return undefined;
-}
-
-function startSwitcherClickInterceptor() {
-    if (switcherClickInterceptor || typeof document === "undefined") return;
-
-    switcherClickInterceptor = event => {
-        if (!settings.store.patchInternalAccountSwitcher) return;
-        const id = getClickedSwitcherIdentity(event);
-        if (!id || !getSavedIdentityForSwitcherId(id)) return;
-
-        event.preventDefault();
-        event.stopPropagation();
-        event.stopImmediatePropagation();
-        void activateSwitcherIdentity({ type: "FAKE_USER_SWITCHER_CLICK", targetUserId: id });
-    };
-
-    document.addEventListener("click", switcherClickInterceptor, true);
-    document.addEventListener("mouseup", switcherClickInterceptor, true);
-}
-
-function stopSwitcherClickInterceptor() {
-    if (!switcherClickInterceptor || typeof document === "undefined") return;
-    document.removeEventListener("click", switcherClickInterceptor, true);
-    document.removeEventListener("mouseup", switcherClickInterceptor, true);
-    switcherClickInterceptor = null;
-}
-
 let _connectionsListCache: any[] | null = null;
 let _connectionsListRaw: string | null = null;
 function getFakeConnections(): any[] {
@@ -2035,6 +2024,7 @@ function getFakeConnections(): any[] {
 }
 
 let unsub: (() => void) | null = null;
+const SafeUserSwitcherButton = ErrorBoundary.wrap(FakeUserSwitcherButton, { noop: true });
 
 const plugin = definePlugin({
     id: "FakeUserSwitcher",
@@ -2042,27 +2032,28 @@ const plugin = definePlugin({
     description: "Visually impersonate any Discord user client-side. Advanced status, activities, bio, and visual spoofing.",
     tags: ["Customisation", "Privacy", "Fun"],
     authors: [TestcordDevs.x2b, TestcordDevs.SirPhantom89],
-    dependencies: ["UserAreaAPI", "BadgeAPI", "MessageEventsAPI"],
+    dependencies: ["UserAreaAPI", "BadgeAPI", "MessageEventsAPI", "ContextMenuAPI", "UserSettingsAPI"],
 
     settings,
 
     userAreaButton: {
         icon: FakeUserSwitcherIcon,
-        render: (props: UserAreaRenderProps) => <FakeUserSwitcherButton {...props} />,
+        render: (props: UserAreaRenderProps) => <SafeUserSwitcherButton {...props} />,
         priority: -1,
     },
 
     async start() {
+        if (running) return;
+        running = true;
         const generation = ++switcherGeneration;
-        logger.info("[FUS-BUILD-CHECK] build loaded — badge+overlay+message fixes v3 active");
         loadCacheFromSettings();
         addProfileBadge(dynamicBadge);
-        startSwitcherDropdownObserver();
-        startSwitcherClickInterceptor();
         patchStore();
         patchUtils();
         patchBadges();
+        patchBadgeDirectory();
         patchPresence();
+        patchCustomStatus();
         patchSnowflake();
         patchInternalAccountSwitcher();
 
@@ -2078,7 +2069,7 @@ const plugin = definePlugin({
         });
 
         const { targetId } = settings.store;
-        if (targetId && !settings.store.manualMode) {
+        if (targetId && !settings.store.manualMode && !settings.store.overlaySelf) {
             try {
                 await loadTarget(targetId);
                 if (generation !== switcherGeneration) return;
@@ -2094,39 +2085,24 @@ const plugin = definePlugin({
             syncSpoofState();
         }
 
-        if (settings.store.patchInternalAccountSwitcher) {
-            switcherRunning = true;
-            waitFor(["getUsers", "getValidUsers", "getHasLoggedInAccounts"], (mod: any) => {
-                if (!switcherRunning) return;
-                if (!looksLikeMultiAccountStore(mod)) {
-                    logger.warn("Store ignored — doesn't look like MultiAccountStore:", mod);
-                    return;
-                }
-                multiAccountStore = mod;
-                patchInternalAccountSwitcher();
-                try { mod.emitChange?.(); } catch { /* ignore */ }
-            });
-        }
     },
 
     stop() {
+        if (!running) return;
+        running = false;
         switcherGeneration++;
-        if (originalSet) {
-            buttons.set = originalSet;
-            originalSet = null;
-        }
-        switcherRunning = false;
+        assetGeneration++;
+        cancelTargetLoads();
         unpatchInternalAccountSwitcher();
         multiAccountStore = null;
         clearWrapCache();
-        stopSwitcherDropdownObserver();
-        stopSwitcherClickInterceptor();
         unpatchSnowflake();
         unpatchPresence();
+        unpatchCustomStatus();
         unpatchBadges();
+        unpatchBadgeDirectory();
         unpatchUtils();
         unpatchStore();
-        unpatchInternalAccountSwitcher();
         removeProfileBadge(dynamicBadge);
 
         FluxDispatcher.unsubscribe("MULTI_ACCOUNT_SWITCH_FAILURE", activateSwitcherIdentity);
@@ -2254,10 +2230,17 @@ const plugin = definePlugin({
         },
         {
             find: "multiAccountUsers",
-            replacement: {
-                match: /(\i\.default\.track\([^)]*?\.MULTI_ACCOUNT_SWITCH_ATTEMPT[^)]*?\)),(\i)\.(\i)\((\i)(?:,[^)]*)?\)/,
-                replace: "$1,$self.handleSwitch((...a)=>$2.$3(...a),$4)"
-            }
+            group: true,
+            replacement: [
+                {
+                    match: /\((\i=\i\.id)\)!==(\i)\?\.id&&(?=\(\i\.default\.track\([^)]{0,100}MULTI_ACCOUNT_SWITCH_ATTEMPT)/,
+                    replace: "$self.shouldSwitchAccount($1,$2?.id)&&"
+                },
+                {
+                    match: /(\i\.default\.track\([^)]{0,100}\.MULTI_ACCOUNT_SWITCH_ATTEMPT[^)]{0,200}\)),(\i)\.(\i)\((\i)(,[^)]{0,200})?\)/,
+                    replace: "$1,$self.handleSwitch((...a)=>$2.$3(...a),$4$5)"
+                },
+            ]
         }
     ],
 
@@ -2265,10 +2248,15 @@ const plugin = definePlugin({
         return injectFakes(real);
     },
 
+    shouldSwitchAccount(id: string, currentId?: string) {
+        return id !== currentId || (running && settings.store.patchInternalAccountSwitcher && settings.store.spoofActive);
+    },
+
     handleSwitch(originalFn: (id: string, ...rest: any[]) => void, userId: string, ...rest: any[]) {
+        if (!running) return originalFn(userId, ...rest);
         if (settings.store.patchInternalAccountSwitcher) {
             const saved = getSavedIdentityForSwitcherId(userId);
-            if (saved) {
+            if (saved && !isRealSwitcherAccount(userId)) {
                 void activateSwitcherIdentity({ type: "FAKE_USER_SWITCHER_CLICK", targetUserId: userId });
                 return;
             }
@@ -2276,20 +2264,22 @@ const plugin = definePlugin({
         if (settings.store.spoofActive) {
             clearTarget();
             emitInternalAccountSwitcherChange();
+            if (userId === getOriginalMeId()) return;
         }
         originalFn(userId, ...rest);
     },
 
     getUsername(user: User) {
-        if (!isActive() || !isCurrentUser(user?.id)) return undefined;
+        if (!running || !isActive() || !isVisualUser(user?.id)) return undefined;
         const t = getTargetUser();
         if (!t) return undefined;
+        if (getActiveTargetForGuild(undefined)?.manualData?.overlaySelf) return undefined;
         return t.globalName || t.username;
     },
 
     spoofMemberSinceTimestamp(userId: string) {
         try {
-            if (!isActive() || !userId || typeof userId !== "string") return undefined;
+            if (!running || !isActive() || !userId || typeof userId !== "string") return undefined;
             // Only spoof the member-since date when resolving our own account ID.
             // Target IDs and manual synthetic IDs already encode their correct dates,
             // and checking isCurrentUser on every snowflake creates high CPU overhead.
@@ -2303,7 +2293,7 @@ const plugin = definePlugin({
 
     wrapAvatar(original: any) {
         return (user: User, animated: boolean, size: number) => {
-            if (isActive() && (isCurrentUser(user?.id) || user?.id === "0")) {
+            if (running && isActive() && isVisualUser(user?.id)) {
                 const active = getActiveTargetForGuild(undefined);
                 if (active) {
                     if (active.manualData?.overlaySelf) {
@@ -2332,12 +2322,11 @@ const plugin = definePlugin({
     useUserAvatarDecoration,
 
     getAvatarDecorationURL({ user, canAnimate }: { user?: User; avatarDecoration?: any; canAnimate?: boolean; }) {
-        if (!isActive()) return undefined;
+        if (!running || !isActive() || !settings.store.spoofAvatarDecoration) return undefined;
         const targetUserId = user?.id;
-        if (!isCurrentUser(targetUserId)) return undefined;
-        const t = getTargetUser() as any;
-        const deco = t?.avatarDecorationData;
-        if (!deco?.asset) return undefined;
+        if (!isVisualUser(targetUserId)) return undefined;
+        const deco = normalizeAvatarDecoration(getTargetUser()?.avatarDecorationData);
+        if (!deco) return undefined;
         // Mirror Discord's own preset URL exactly (same as the modal grid preview,
         // which renders correctly). For a static render of an animated asset, strip
         // the a_ prefix and request passthrough=false so the APNG collapses to its
@@ -2363,7 +2352,7 @@ const plugin = definePlugin({
     },
 
     getProfileEffectById(skuId: string, effects: Record<string, any>) {
-        if (!isActive() || !settings.store.spoofProfileEffect) return null;
+        if (!running || !isActive() || !settings.store.spoofProfileEffect) return null;
         const targetProfile = getTargetProfile();
         const eff = targetProfile?.profileEffect;
         if (eff && (eff.skuId === skuId || (eff as any).id === skuId)) return eff;
@@ -2371,11 +2360,13 @@ const plugin = definePlugin({
     },
 
     profileHook(userId: string, original: any) {
+        if (!running) return original;
         const active = getActiveTargetForGuild(undefined);
         const activeSpoof = isActive() && active;
-        const selfNitro = settings.store.fakeNitroMonths && settings.store.fakeNitroMonths > 0;
+        const selfNitroSince = getFakeNitroSince(settings.store.fakeNitroMonths);
+        const selfNitro = selfNitroSince != null;
 
-        if (!isCurrentUser(userId)) return original;
+        if (!isVisualUser(userId)) return original;
         if (!activeSpoof && !selfNitro) return original;
 
         const overrides: any = {};
@@ -2393,7 +2384,8 @@ const plugin = definePlugin({
             targetUser = original?.user ?? UserStore.getCurrentUser();
         }
 
-        overrides.user = wrapUser(targetUser);
+        const realUser = getRealCurrentUser() ?? original?.user;
+        overrides.user = activeSpoof && isManual && !isCurrentUser(userId) ? wrapUserForManualId(realUser, userId, active) : wrapUser(realUser);
 
         if (activeSpoof && isManual) {
             const overlaySelf = !!manualData?.overlaySelf;
@@ -2407,61 +2399,53 @@ const plugin = definePlugin({
                 if (!isNaN(parsedManualDate.getTime())) {
                     overrides.createdAt = parsedManualDate;
                     overrides.created_at = parsedManualDate.toISOString();
-                    overrides.premiumGuildSince = overrides.premiumGuildSince; // no-op, just keeping context
                 }
             }
-            // Overlay mode is cosmetics-only — bio and pronouns are profile content,
-            // not cosmetics, so leave the real account's values intact (same rule as
-            // createdAt above).
-            if (!overlaySelf) {
-                overrides.bio = manualData?.manualBio || manualData?.bio || "";
-                overrides.pronouns = manualData?.manualPronouns || manualData?.pronouns || "";
-            }
+            overrides.bio = manualData?.manualBio || manualData?.bio || "";
+            overrides.pronouns = manualData?.manualPronouns || manualData?.pronouns || "";
             // Banner source differs by mode:
             //  - identity mode: the manual-identity banner fields (manualBanner*).
             //  - overlay mode: the dedicated overlay banner fields (manualOverlayBanner*),
             //    which default to blank so the REAL account banner is kept.
             // Prefer an uploaded data URL, then a URL/hex string.
-            const overlayBanner = overlaySelf
-                ? (manualData?.manualOverlayBannerDataUrl || manualData?.manualOverlayBanner)
-                : (manualData?.manualBannerDataUrl || manualData?.manualBanner || manualData?.banner);
+            const bannerDataUrl = overlaySelf
+                ? (manualData?.manualOverlayBannerDataUrl?.trim() || "")
+                : (manualData?.manualBannerDataUrl?.trim() || "");
+            const bannerRaw = overlaySelf
+                ? (manualData?.manualOverlayBanner?.trim() || "")
+                : (manualData?.manualBanner?.trim() || manualData?.banner?.trim() || "");
+            const parsedBannerHex = !bannerDataUrl ? parseHexColor(bannerRaw) : null;
+            const resolvedBannerImage = bannerDataUrl || (bannerRaw && !bannerRaw.startsWith("#") ? bannerRaw : "");
             if (!overlaySelf) {
-                overrides.banner = overlayBanner || null;
-            } else if (overlayBanner && !overlayBanner.startsWith("#")) {
-                // Image/gif banner set in overlay mode -> override; a #hex is handled
-                // below as an accent/theme color, not a banner image.
-                overrides.banner = overlayBanner;
+                overrides.banner = resolvedBannerImage || null;
+            } else if (resolvedBannerImage) {
+                // Image/gif banner set in overlay mode -> override.
+                overrides.banner = resolvedBannerImage;
+            } else if (parsedBannerHex != null) {
+                // Explicit #hex banner in overlay mode suppresses any real image banner
+                // so the chosen solid color actually shows.
+                overrides.banner = null;
             }
             // A #hex banner (either mode's banner field) becomes the accent/theme color.
-            const bannerColor = overlaySelf
-                ? (manualData?.manualOverlayBanner || "")
-                : (manualData?.manualBanner || manualData?.banner || "");
-            if (bannerColor && bannerColor.startsWith("#")) {
-                try {
-                    const cleanHex = bannerColor.replace("#", "");
-                    const colorVal = parseInt(cleanHex, 16);
-                    if (!isNaN(colorVal)) overrides.accentColor = colorVal;
-                } catch { /* ignore */ }
+            if (parsedBannerHex != null) {
+                overrides.accentColor = parsedBannerHex;
             }
             // Explicit accent color + gradient (overrides any hex-banner-derived accent above).
-            const accent1 = manualData?.manualAccentColor && String(manualData.manualAccentColor).trim() !== ""
-                ? Number(manualData.manualAccentColor) : null;
-            const accent2 = manualData?.manualAccentColor2 && String(manualData.manualAccentColor2).trim() !== ""
-                ? Number(manualData.manualAccentColor2) : null;
-            if (accent1 != null && !isNaN(accent1)) {
+            const accent1 = parseAccentColor(manualData?.manualAccentColor);
+            const accent2 = parseAccentColor(manualData?.manualAccentColor2);
+            if (accent1 != null) {
                 overrides.accentColor = accent1;
-                overrides.themeColors = [accent1, (accent2 != null && !isNaN(accent2)) ? accent2 : accent1];
+                overrides.themeColors = [accent1, accent2 ?? accent1];
             }
             // Avatar decoration (asset already normalized onto active.user by buildManualActiveTarget).
-            if (active.user?.avatarDecorationData) {
-                overrides.avatarDecorationData = active.user.avatarDecorationData;
-            }
+            if (settings.store.spoofAvatarDecoration) overrides.avatarDecorationData = normalizeAvatarDecoration(active.user.avatarDecorationData) ?? null;
             // Profile effect.
-            if (settings.store.spoofProfileEffect && targetProfile?.profileEffect) {
-                overrides.profileEffect = targetProfile.profileEffect;
-                if (targetProfile.profileEffectId != null) overrides.profileEffectId = targetProfile.profileEffectId;
-                if (targetProfile.profileEffectExpiresAt !== undefined) overrides.profileEffectExpiresAt = targetProfile.profileEffectExpiresAt;
+            if (settings.store.spoofProfileEffect) {
+                overrides.profileEffect = targetProfile?.profileEffect ?? null;
+                overrides.profileEffectId = targetProfile?.profileEffectId ?? null;
+                overrides.profileEffectExpiresAt = targetProfile?.profileEffectExpiresAt ?? null;
             }
+            if (settings.store.spoofProfileFrame) overrides.profileFrame = targetProfile?.profileFrame ?? null;
 
             // Drop Discord's NATIVE premium/boost badges so only our rich dynamic ones
             // (dynamicBadge.getBadges, with the custom NITRO/Subscriber-since tooltip)
@@ -2472,10 +2456,10 @@ const plugin = definePlugin({
             // derivation; premiumType stays non-zero to avoid the popout SKU crash.
             const spoofNitroTier = (manualData?.manualNitroLevel ?? -1) >= 0;
             const spoofBoostTier = (manualData?.manualBoostMonths ?? -1) >= 0;
-            if (spoofNitroTier) {
+            if (settings.store.spoofBadges && spoofNitroTier) {
                 overrides.premiumSince = null;
             }
-            if (spoofBoostTier) {
+            if (settings.store.spoofBadges && spoofBoostTier) {
                 overrides.premiumGuildSince = null;
             } // Clan / server-tag identity swap is skipped in overlay mode (keeps your real tag).
             const tag = overlaySelf ? "" : (manualData?.manualClanTag || manualData?.clanTag);
@@ -2501,19 +2485,16 @@ const plugin = definePlugin({
                 overrides.primaryGuild = null;
                 overrides.primary_guild = null;
             }
-            const fakeMonths = Number(settings.store.fakeNitroMonths);
-            if (Number.isFinite(fakeMonths) && fakeMonths > 0) {
-                const since = new Date();
-                since.setMonth(since.getMonth() - fakeMonths);
-                if (!isNaN(since.getTime())) {
-                    overrides.premiumType = 2;
-                    overrides.premiumSince = since.toISOString();
-                }
+            if (selfNitroSince) {
+                overrides.premiumType = 2;
+                overrides.premiumSince = selfNitroSince.toISOString();
             }
-            overrides.widgets = [];
-            overrides.connectedAccounts = [];
-            overrides.legacyApplications = [];
-            overrides.applicationRoleConnections = [];
+            if (!overlaySelf && settings.store.spoofActivities) {
+                overrides.widgets = [];
+                overrides.connectedAccounts = [];
+                overrides.legacyApplications = [];
+                overrides.applicationRoleConnections = [];
+            }
         } else if (activeSpoof) {
             // Cloner mode
             if (targetProfile && targetProfile.bio != null) overrides.bio = targetProfile.bio;
@@ -2521,14 +2502,19 @@ const plugin = definePlugin({
             if (targetProfile && targetProfile.themeColors) overrides.themeColors = targetProfile.themeColors;
             overrides.banner = targetProfile?.banner ?? (targetUser as any).banner ?? null;
             overrides.accentColor = targetProfile?.accentColor ?? (targetUser as any).accentColor ?? null;
-            if (targetProfile && targetProfile.profileEffect) overrides.profileEffect = targetProfile.profileEffect;
+            if (settings.store.spoofProfileEffect) {
+                overrides.profileEffect = targetProfile?.profileEffect ?? null;
+                overrides.profileEffectId = targetProfile?.profileEffectId ?? null;
+                overrides.profileEffectExpiresAt = targetProfile?.profileEffectExpiresAt ?? null;
+            }
+            if (settings.store.spoofProfileFrame) overrides.profileFrame = targetProfile?.profileFrame ?? null;
             if (targetProfile && targetProfile.popoutAnimationParticleType != null) overrides.popoutAnimationParticleType = targetProfile.popoutAnimationParticleType;
             if (targetProfile && targetProfile.profileEffectExpiresAt != null) overrides.profileEffectExpiresAt = targetProfile.profileEffectExpiresAt;
 
             const premiumType = targetProfile?.premiumType ?? targetUser.premiumType;
-            if (premiumType != null) overrides.premiumType = premiumType;
-            if (targetProfile && targetProfile.premiumSince != null) overrides.premiumSince = targetProfile.premiumSince;
-            if (targetProfile && targetProfile.premiumGuildSince != null) overrides.premiumGuildSince = targetProfile.premiumGuildSince;
+            overrides.premiumType = [0, 1, 2, 3].includes(premiumType) ? premiumType : 2;
+            overrides.premiumSince = targetProfile?.premiumSince ?? null;
+            overrides.premiumGuildSince = targetProfile?.premiumGuildSince ?? null;
 
             overrides.clan = targetProfile?.clan ?? targetUser.clan ?? null;
             overrides.primaryGuild = targetProfile?.primaryGuild ?? targetProfile?.primary_guild ?? targetUser.primaryGuild ?? targetUser.primary_guild ?? null;
@@ -2539,28 +2525,19 @@ const plugin = definePlugin({
                 : (Array.isArray(targetProfile?.connected_accounts)
                     ? targetProfile.connected_accounts
                     : []);
-            overrides.connectedAccounts = targetConnections;
+            if (settings.store.spoofActivities) overrides.connectedAccounts = targetConnections;
 
             if (settings.store.spoofActivities) {
                 overrides.legacyApplications = Array.isArray(targetProfile?.legacyApplications) ? targetProfile.legacyApplications : [];
                 overrides.applicationRoleConnections = Array.isArray(targetProfile?.applicationRoleConnections) ? targetProfile.applicationRoleConnections : [];
                 overrides.widgets = Array.isArray(targetProfile?.widgets) ? targetProfile.widgets : [];
-            } else {
-                overrides.widgets = [];
-                overrides.legacyApplications = [];
-                overrides.applicationRoleConnections = [];
             }
         } else {
             // We are NOT actively spoofing (activeSpoof is false), but selfNitro is true.
             // We just override premiumType/premiumSince on our own profile.
-            const fakeMonths = Number(settings.store.fakeNitroMonths);
-            const since = new Date();
-            if (Number.isFinite(fakeMonths) && fakeMonths > 0) {
-                since.setMonth(since.getMonth() - fakeMonths);
-            }
-            if (!isNaN(since.getTime())) {
+            if (selfNitroSince) {
                 overrides.premiumType = 2;
-                overrides.premiumSince = since.toISOString();
+                overrides.premiumSince = selfNitroSince.toISOString();
             }
 
             if (original) {
@@ -2604,53 +2581,13 @@ const plugin = definePlugin({
             display_name: spoofedDisplayName,
         };
 
-        if (settings.store.spoofBadges || selfNitro) {
-            let baseBadges = original?.badges ?? (targetProfile?.badges || []);
-
-            // De-dupe real vs spoofed tier badges. When the user picks a spoofed Nitro
-            // or Boost tier, Discord still renders their REAL Nitro/boost badge from the
-            // profile's badges array, and dynamicBadge.getBadges adds the spoofed tier on
-            // top — producing two of the same kind (e.g. real Bronze + spoofed Opal).
-            // Strip the native premium / guild-boost badges here so only the spoofed
-            // tier (rendered by the dynamic profile badge) remains.
-            const spoofingNitroTier = isManual && (manualData?.manualNitroLevel ?? -1) >= 0;
-            const spoofingBoostTier = isManual && (manualData?.manualBoostMonths ?? -1) >= 0;
-            if (Array.isArray(baseBadges) && (spoofingNitroTier || spoofingBoostTier)) {
-                baseBadges = baseBadges.filter((b: any) => {
-                    const id = String(b?.id ?? "");
-                    const desc = String(b?.description ?? "");
-                    const isNativeNitro = id === "premium" || id === "nitro"
-                        || id.startsWith("premium") || /\bnitro\b/i.test(desc) || /\bnitro\b/i.test(id);
-                    const isNativeBoost = id.startsWith("guild_booster") || id === "premium_guild"
-                        || id.startsWith("guild_boost") || /boosting|server boost/i.test(desc) || /boost/i.test(id);
-                    if (spoofingNitroTier && isNativeNitro) return false;
-                    if (spoofingBoostTier && isNativeBoost) return false;
-                    return true;
-                });
-                overrides.badges = baseBadges;
-            }
-
-            const hasNitroBadge = baseBadges.some((b: any) => b.id === "nitro" || b.id === "fakeuserswitcher-nitro" || b.description === "Discord Nitro" || b.icon === "2ba85e8026a8614b640c2837bcdfe21b");
-            if (selfNitro && !hasNitroBadge) {
-                overrides.badges = [
-                    ...baseBadges,
-                    {
-                        id: "fakeuserswitcher-nitro",
-                        description: "Discord Nitro",
-                        icon: "https://cdn.discordapp.com/badge-icons/2ba85e8026a8614b640c2837bcdfe21b.png",
-                    }
-                ];
-            } else if (activeSpoof) {
-                // When spoofing a real target that carries its own profile badges,
-                // mirror them. Otherwise leave badges to the dynamic profile badge
-                // (addProfileBadge / dynamicBadge.getBadges), which already renders
-                // the flag + Nitro/Boost tier badges with the correct tier icon and
-                // subscriber-since tooltip. Recomputing them here produced a second,
-                // plain Nitro badge alongside the rich one.
-                if (targetProfile && targetProfile.badges && targetProfile.badges.length) {
-                    overrides.badges = targetProfile.badges;
-                }
-            }
+        if (settings.store.spoofBadges && activeSpoof) overrides.badges = !isManual && Array.isArray(targetProfile?.badges)
+            ? targetProfile.badges.filter(isProfileBadge).map((badge: ProfileBadge) => ({ ...badge, cosmetic: true })) : [];
+        if (selfNitro && !activeSpoof) {
+            const baseBadges = Array.isArray(original?.badges) ? original.badges : [];
+            overrides.badges = [...baseBadges.filter((b: unknown) => isProfileBadge(b) && b.id !== "premium" && !b.id.startsWith("premium_tenure")), {
+                id: "premium", description: "Discord Nitro", icon: "7294f50817c5fe9fd98631d230ac2e5d", cosmetic: true,
+            }];
         }
 
         if (activeSpoof && settings.store.spoofActivities && !isManual) {
@@ -2693,46 +2630,58 @@ const plugin = definePlugin({
             primary_guild: finalPrimary
         };
         overrides.userProfile = overrides.user_profile;
+        for (const [camel, snake] of [["bio", "bio"], ["pronouns", "pronouns"], ["banner", "banner"], ["accentColor", "accent_color"], ["themeColors", "theme_colors"], ["profileEffect", "profile_effect"], ["profileFrame", "profile_frame"]]) {
+            if (camel in overrides) {
+                overrides.userProfile[camel] = overrides[camel];
+                overrides.userProfile[snake] = overrides[camel];
+            }
+        }
 
         const merged = safeMergeUserProfile(original, overrides, userId);
         return merged;
     },
 
     bannerHook({ displayProfile, user }: any) {
+        if (!running) return undefined;
         const guildId = displayProfile?.guildId ?? displayProfile?.guild_id;
         if (!isActive(guildId)) return undefined;
         const id = displayProfile?.userId ?? user?.id;
-        if (!isCurrentUser(id)) return undefined;
+        if (!isVisualUser(id)) return undefined;
 
         const active = getActiveTargetForGuild(guildId);
         if (!active) return undefined;
 
         if (active.isManual) {
-            const dataUrl = active.manualData?.manualBannerDataUrl;
+            const overlay = active.manualData?.overlaySelf;
+            const dataUrl = (overlay ? active.manualData?.manualOverlayBannerDataUrl : active.manualData?.manualBannerDataUrl)?.trim();
             if (dataUrl) return dataUrl;
-            const banner = active.manualData?.manualBanner || active.manualData?.banner;
+            const banner = (overlay ? active.manualData?.manualOverlayBanner : active.manualData?.manualBanner || active.manualData?.banner)?.trim();
             if (banner) {
-                if (banner.startsWith("#")) return "";
+                if (banner.startsWith("#")) {
+                    if (overlay && parseHexColor(banner) == null) return undefined;
+                    return "";
+                }
                 return banner;
             }
-            return "";
+            return overlay ? undefined : "";
         }
 
         const target = active.user;
-        if (target?.banner && target.banner !== "manual") {
-            const animated = target.banner.startsWith("a_");
-            const ext = animated ? "gif" : "png";
-            return `https://cdn.discordapp.com/banners/${target.id}/${target.banner}.${ext}?size=600`;
+        const banner = active.profile?.banner ?? target?.banner;
+        if (banner && banner !== "manual") {
+            return IconUtils.getUserBannerURL({ id: target.id, banner, canAnimate: true, size: 600 });
         }
         return "";
     },
 
     onBeforeMessageSend(channelId, msg, options) {
-        if (!isActive() || !settings.store.fakeMessages) return;
+        if (!running) return;
+        const guildId = ChannelStore.getChannel(channelId)?.guild_id;
+        if (!isActive(guildId) || !settings.store.fakeMessages) return;
         // Overlay mode keeps your REAL identity (only cosmetics are applied), so a
         // message must send for real, as you — never replaced by a local fake authored
         // as "FakeUser". Returning here lets Discord's normal send path run unchanged.
-        const active = getActiveTargetForGuild(undefined);
+        const active = getActiveTargetForGuild(guildId);
         if (active?.manualData?.overlaySelf) return;
         const replyRef = options?.messageReference;
         const fake = buildFakeMessage(channelId, msg.content, replyRef);

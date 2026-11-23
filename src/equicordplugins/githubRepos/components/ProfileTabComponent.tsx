@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Text } from "@components/Text";
+import { BaseText } from "@components/BaseText";
 import { fetchOrgRepos, fetchReposByUserId, fetchReposByUsername, fetchUserInfo, fetchUserOrgs } from "@equicordplugins/githubRepos/githubApi";
 import { GitHubRepo, RepoGroup, RepoSortMode } from "@equicordplugins/githubRepos/types";
 import { buildRepoGroups, PERSONAL_GROUP_KEY, sortGroups } from "@equicordplugins/githubRepos/utils";
@@ -72,14 +72,14 @@ export function ProfileTabComponent({ id }: { id: string, theme: string; }) {
     }, [id]);
 
     if (loading) return;
-    <Text size="xs" weight="semibold" className={cl("loading")} >
+    <BaseText size="xs" weight="semibold" className={cl("loading")} >
         Loading repositories...
-    </Text>;
+    </BaseText>;
 
     if (error) return;
-    <Text size="xs" weight="semibold" className={cl("error")}>
+    <BaseText size="xs" weight="semibold" className={cl("error")}>
         Error: {error}
-    </Text>;
+    </BaseText>;
 
     if (!groups.length) return null;
 

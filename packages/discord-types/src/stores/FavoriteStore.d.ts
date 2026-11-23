@@ -1,5 +1,5 @@
-import { ChannelType } from "../../enums";
 import { Channel, FluxStore } from "..";
+import { ChannelType } from "../../enums";
 
 export interface FavoriteChannel {
     id: string;

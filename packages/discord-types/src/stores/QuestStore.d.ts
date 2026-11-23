@@ -1,18 +1,18 @@
 import {
     QuestDismissibleContentFlags,
-    QuestErrorType,
     QuestFeature,
-    QuestPlacement,
     QuestPlatform,
-    QuestPlatformMode,
+    QuestPlacement,
     QuestRewardAssignmentMethod,
     QuestRewardExpirationMode,
     QuestRewardType,
-    QuestSharePolicy,
     QuestTargetedContent,
-    QuestTaskJoinOperator,
     QuestTaskType,
     QuestTranscriptFetchStatus,
+    QuestErrorType,
+    QuestSharePolicy,
+    QuestTaskJoinOperator,
+    QuestPlatformMode,
 } from "../../enums";
 import { FluxStore } from "./FluxStore";
 

@@ -1,5 +1,5 @@
-import { ReadStateType } from "../../enums";
 import { Channel, ChannelOverride, FluxStore } from "..";
+import { ReadStateType } from "../../enums";
 
 export interface GuildChannelUnreadState {
     mentionCount: number;

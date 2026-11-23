@@ -27,10 +27,10 @@ interface TranslationSetter {
     handleTranslation(v: TranslationValue): void;
 }
 
-const TranslationSetters = new Map<string, TranslationSetter>();
+const TranslationSetters = new Map<string, Set<TranslationSetter>>();
 
 export function handleTranslate(messageId: string, data: TranslationValue) {
-    TranslationSetters.get(messageId)?.handleTranslation(data);
+    TranslationSetters.get(messageId)?.forEach(setter => setter.handleTranslation(data));
 }
 
 function Dismiss({ onDismiss }: { onDismiss: () => void; }) {
@@ -56,9 +56,14 @@ export function TranslationAccessory({ message }: { message: Message; }) {
             handleTranslation: setTranslation
         };
 
-        TranslationSetters.set(message.id, setter);
-        return () => { if (TranslationSetters.get(message.id) === setter) TranslationSetters.delete(message.id); };
-    }, []);
+        let setters = TranslationSetters.get(message.id);
+        if (!setters) TranslationSetters.set(message.id, setters = new Set());
+        setters.add(setter);
+        return () => {
+            setters.delete(setter);
+            if (setters.size === 0) TranslationSetters.delete(message.id);
+        };
+    }, [message.id]);
 
     if (!translation) return null;
 

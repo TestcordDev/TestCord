@@ -1,5 +1,5 @@
-import { RelationshipType } from "../../enums";
 import { FluxStore } from "..";
+import { RelationshipType } from "../../enums";
 
 export interface FriendRequest {
     /** userId, or `${userId}-${applicationId}` for game relationships */

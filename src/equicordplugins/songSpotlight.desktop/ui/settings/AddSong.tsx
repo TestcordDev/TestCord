@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { BaseText } from "@components/BaseText";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { PlusIcon } from "@components/Icons";
-import { Text } from "@components/Text";
 import { cl, logger } from "@equicordplugins/songSpotlight.desktop/lib/utils";
 import { Native } from "@equicordplugins/songSpotlight.desktop/service";
 import { parsers } from "@song-spotlight/api/handlers";
@@ -64,9 +64,9 @@ function AddSongModal({ modalProps, close, onAdd }: AddSongModalProps) {
                 ]}
             >
                 <Flex flexDirection="column" gap="10px">
-                    <Text size="md" weight="normal" className={cl("sub")}>
+                    <BaseText size="md" weight="normal" className={cl("sub")}>
                         Song Spotlight supports these services: <b>{parsers.map(x => x.label).join(", ")}</b>
-                    </Text>
+                    </BaseText>
                     <TextInput
                         placeholder="https://open.spotify.com/..."
                         error={error}
@@ -106,7 +106,7 @@ export default function AddSong({ onAdd }: AddSongProps) {
             <Flex alignItems="center" gap="12px" className={cl("editable-song", "add-song")}>
                 <PlusIcon width={28} height={28} className={cl("icon")} />
                 <Flex flexDirection="column" justifyContent="center" gap={0}>
-                    <Text size="md" weight="medium">Add song</Text>
+                    <BaseText size="md" weight="medium">Add song</BaseText>
                 </Flex>
             </Flex>
         </Clickable>

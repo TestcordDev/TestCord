@@ -11,9 +11,13 @@ import { FormSwitch } from "@components/FormSwitch";
 import { Span } from "@components/Span";
 import { fetchUserProfile } from "@utils/discord";
 import { ModalContent, ModalFooter, ModalHeader, ModalProps, ModalRoot, ModalSize } from "@utils/modal";
+import { chooseFile, saveFile } from "@utils/web";
 import { Button, GuildStore, React, Select, SelectedGuildStore, showToast, Toasts, UserProfileStore, UserStore, UserUtils } from "@webpack/common";
 
-import { clearTarget, getCachedTarget, getSavedUsers, isActive, loadTarget, logger, notify, resolveTargetUserId, setEnabled, setSavedUsers, settings, subscribe } from "./data";
+import { NITRO_LEVELS as NATIVE_NITRO_LEVELS } from "./badges";
+import { type Cosmetics, loadCosmetics } from "./cosmetics";
+import { applySavedManualIdentity, clearTarget, getCachedTarget, getManualSettings, getSavedUsers, isActive, loadTarget, logger, normalizeSavedUser, notify, resolveTargetUserId, type SavedUser, setEnabled, setSavedUsers, setTarget, settings, subscribe } from "./data";
+import { BadgeFields, NameTagFields, ProfileFrameFields, StatusFields } from "./ProfileExtras";
 
 let _modalConnectionsCache: any[] | null = null;
 let _modalConnectionsRaw: string | null = null;
@@ -37,46 +41,12 @@ function setModalConnections(list: any[]) {
 
 const ID_RE = /^\d{17,20}$/;
 
-const DECORATIONS_API = "https://fakeprofile.sampath.me/decorations";
-const EFFECTS_API = "https://fakeprofile.sampath.me/profile-effects";
-const NAMEPLATES_API = "https://fakeprofile.sampath.me/nameplates";
-
-interface NameplatePreset { name: string; src: string; asset: string | null; }
-
-/**
- * Extract the Discord collectibles asset ID from a nameplate `src` URL.
- * Two shapes carry a usable asset the spoof can apply:
- *   - `collectibles-shop/{numericId}/static` → the numeric id
- *   - `assets/collectibles/nameplates/{category}/{name}/static(.png)` → the
- *     `{category}/{name}` path segment (Discord's own static-asset shape)
- * The raw `fakeprofile.sampath.me/nameplates/{hash}.png` rehosts have no
- * Discord collectible behind them, so they return null (preview-only).
- */
-function extractNameplateAsset(src: string): string | null {
-    const shop = /collectibles-shop\/(\d+)\//.exec(src);
-    if (shop) return shop[1];
-    const asset = /assets\/collectibles\/nameplates\/(.+?)\/static/.exec(src);
-    if (asset) return asset[1];
-    return null;
-}
-
-const NITRO_LEVELS = [
-    { label: "None", icon: "" },
-    { label: "Nitro", icon: "https://cdn.discordapp.com/badge-icons/2ba85e8026a8614b640c2837bcdfe21b.png" },
-    { label: "Bronze (1 mo)", icon: "https://cdn.discordapp.com/badge-icons/4f33c4a9c64ce221936bd256c356f91f.png" },
-    { label: "Silver (2 mo)", icon: "https://cdn.discordapp.com/badge-icons/4514fab914bdbfb4ad2fa23df76121a6.png" },
-    { label: "Gold (3 mo)", icon: "https://cdn.discordapp.com/badge-icons/2895086c18d5531d499862e41d1155a6.png" },
-    { label: "Platinum (6 mo)", icon: "https://cdn.discordapp.com/badge-icons/0334688279c8359120922938dcb1d6f8.png" },
-    { label: "Diamond (12 mo)", icon: "https://cdn.discordapp.com/badge-icons/0d61871f72bb9a33a7ae568c1fb4f20a.png" },
-    { label: "Emerald (24 mo)", icon: "https://cdn.discordapp.com/badge-icons/11e2d339068b55d3a506cff34d3780f3.png" },
-    { label: "Ruby (36 mo)", icon: "https://cdn.discordapp.com/badge-icons/cd5e2cfd9d7f27a8cdcd3e8a8d5dc9f4.png" },
-    { label: "Opal (72 mo)", icon: "https://cdn.discordapp.com/badge-icons/5b154df19c53dce2af92c9b61e6be5e2.png" },
-];
+const NITRO_LEVELS = [{ label: "None", icon: "" }, ...NATIVE_NITRO_LEVELS.map(level => ({ label: level.label, icon: level.menuIcon }))];
 
 // Minimum subscription age (in months) each Nitro tier requires. Indexed to match
 // the NITRO_LEVELS grid: index 0 = None, 1 = Nitro (0 mo), 2 = Bronze (1 mo) … 9 = Opal (72 mo).
 // Mirrors NITRO_TIER_MONTHS in index.tsx (offset by the leading None entry).
-const NITRO_TIER_MIN_MONTHS = [0, 0, 1, 2, 3, 6, 12, 24, 36, 72];
+const NITRO_TIER_MIN_MONTHS = [0, ...NATIVE_NITRO_LEVELS.map(level => level.months)];
 // Boost tier minimum months, indexed to BOOST_LEVELS (0 = None, then 1/2/3/6/9/12/15/18/24).
 const BOOST_TIER_MIN_MONTHS = [0, 1, 2, 3, 6, 9, 12, 15, 18, 24];
 
@@ -133,9 +103,6 @@ const CUSTOM_BADGE_OPTIONS = [
 ];
 
 const NAMEPLATE_PALETTES = ["cobalt", "crimson", "green", "orange", "pink", "red", "sky", "violet", "yellow"];
-
-interface DecorationPreset { asset: string; skuId: string; animated: boolean; name?: string; }
-interface ProfileEffectPreset { id: string; skuId: string; config: { title: string; thumbnailPreviewSrc: string; }; }
 
 async function readImageAsDataUrl(file: File): Promise<string> {
     return await new Promise((resolve, reject) => {
@@ -227,15 +194,21 @@ function MfBadgeBtn({ label, icon, active, onClick }: { label: string; icon?: st
  * sections below it out of reach.
  */
 function MfCollapse({ label, count, open, onToggle, children }: { label: string; count?: number; open: boolean; onToggle: () => void; children: React.ReactNode; }) {
+    const [wasOpened, setWasOpened] = React.useState(open);
+    React.useEffect(() => { if (open) setWasOpened(true); }, [open]);
     return (
-        <div className="fus-mf-field">
+        <div className="vc-fus-collapse fus-mf-field" data-open={open} data-animations-disabled={settings.store.disableAnimations}>
             <button type="button" className="fus-mf-collapse-header" onClick={onToggle} aria-expanded={open}>
                 <span className="fus-mf-collapse-title">
                     {label}{count != null ? ` (${count})` : ""}
                 </span>
-                <svg className="fus-mf-collapse-chevron" style={{ transform: open ? "rotate(180deg)" : "rotate(0deg)" }} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+                <svg className="fus-mf-collapse-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
             </button>
-            {open && <div className="fus-mf-collapse-body">{children}</div>}
+            <div className="vc-fus-collapse-panel" aria-hidden={!open} inert={!open}>
+                <div className="vc-fus-collapse-content">
+                    {open || wasOpened ? <div className="fus-mf-collapse-body">{children}</div> : null}
+                </div>
+            </div>
         </div>
     );
 }
@@ -313,108 +286,58 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
     const [profileExpanded, setProfileExpanded] = React.useState(false);
     const [decoGridOpen, setDecoGridOpen] = React.useState(false);
     const [effectGridOpen, setEffectGridOpen] = React.useState(false);
-    const [flagGridOpen, setFlagGridOpen] = React.useState(false);
+    const [badgesOpen, setBadgesOpen] = React.useState(false);
+    const [bannerOpen, setBannerOpen] = React.useState(false);
     const [nameplateGridOpen, setNameplateGridOpen] = React.useState(false);
-    const [decorations, setDecorations] = React.useState<DecorationPreset[]>([]);
-    const [effects, setEffects] = React.useState<ProfileEffectPreset[]>([]);
-    const [nameplates, setNameplates] = React.useState<NameplatePreset[]>([]);
+    const [colorsOpen, setColorsOpen] = React.useState(false);
+    const [frameOpen, setFrameOpen] = React.useState(false);
+    const [statusOpen, setStatusOpen] = React.useState(false);
+    const [nameTagOpen, setNameTagOpen] = React.useState(false);
+    const [decorations, setDecorations] = React.useState<Cosmetics["decorations"]>([]);
+    const [effects, setEffects] = React.useState<Cosmetics["effects"]>([]);
+    const [nameplates, setNameplates] = React.useState<Cosmetics["nameplates"]>([]);
+    const [frames, setFrames] = React.useState<Cosmetics["frames"]>([]);
     const mountedRef = React.useRef(true);
 
     React.useEffect(() => {
+        mountedRef.current = true;
         return () => { mountedRef.current = false; };
     }, []);
 
     React.useEffect(() => {
-        const ctrl = new AbortController();
-        fetch(DECORATIONS_API, { signal: ctrl.signal })
-            .then(r => r.json())
-            .then((data: any) => {
-                if (!mountedRef.current) return;
-                const items = Array.isArray(data) ? data : (data && typeof data === "object" ? Object.values(data) : []);
-                setDecorations(items as DecorationPreset[]);
-            })
-            .catch(e => logger.error("Failed to fetch decorations", e));
-        fetch(EFFECTS_API, { signal: ctrl.signal })
-            .then(r => r.json())
-            .then((data: any) => {
-                if (!mountedRef.current) return;
-                const items = Array.isArray(data) ? data : (data && typeof data === "object" ? Object.values(data) : []);
-                setEffects(items as ProfileEffectPreset[]);
-            })
-            .catch(e => logger.error("Failed to fetch effects", e));
-        fetch(NAMEPLATES_API, { signal: ctrl.signal })
-            .then(r => r.json())
-            .then((data: any) => {
-                if (!mountedRef.current) return;
-                const raw = Array.isArray(data) ? data : (data && typeof data === "object" ? Object.values(data) : []);
-                const items = (raw as any[])
-                    .filter(n => n && typeof n.src === "string")
-                    .map(n => ({ name: n.name ?? "Nameplate", src: n.src, asset: extractNameplateAsset(n.src) }));
-                setNameplates(items as NameplatePreset[]);
-            })
-            .catch(e => logger.error("Failed to fetch nameplates", e));
-        return () => ctrl.abort();
+        let cancelled = false;
+        loadCosmetics().then(cosmetics => {
+            if (cancelled) return;
+            setDecorations(cosmetics.decorations);
+            setEffects(cosmetics.effects);
+            setNameplates(cosmetics.nameplates);
+            setFrames(cosmetics.frames);
+        }).catch(e => logger.error("Failed to fetch Discord cosmetics", e));
+        return () => { cancelled = true; };
     }, []);
 
     const resolvedId = resolveTargetUserId(inputId.trim());
     const isIdInvalid = inputId.trim() !== "" && !ID_RE.test(inputId.trim()) && !resolvedId;
     const isAvatarInvalid = settings.store.manualAvatar.trim() !== "" &&
         !settings.store.manualAvatar.startsWith("http://") &&
-        !settings.store.manualAvatar.startsWith("https://");
-    const isBannerInvalid = settings.store.manualBanner.trim() !== "" &&
-        !settings.store.manualBanner.startsWith("http://") &&
-        !settings.store.manualBanner.startsWith("https://") &&
-        !/^#[0-9A-Fa-f]{3,6}$/.test(settings.store.manualBanner);
+        !settings.store.manualAvatar.startsWith("https://") &&
+        !settings.store.manualAvatar.startsWith("data:image/");
+    const trimmedManualBanner = settings.store.manualBanner.trim();
+    const isBannerInvalid = trimmedManualBanner !== "" &&
+        !trimmedManualBanner.startsWith("http://") &&
+        !trimmedManualBanner.startsWith("https://") &&
+        !trimmedManualBanner.startsWith("data:image/") &&
+        !/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(trimmedManualBanner);
+    const trimmedOverlayBanner = settings.store.manualOverlayBanner.trim();
+    const isOverlayBannerInvalid = trimmedOverlayBanner !== "" &&
+        !trimmedOverlayBanner.startsWith("http://") &&
+        !trimmedOverlayBanner.startsWith("https://") &&
+        !trimmedOverlayBanner.startsWith("data:image/") &&
+        !/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(trimmedOverlayBanner);
 
-    function doEditSaved(s: any) {
+    function doEditSaved(s: SavedUser, activate = false) {
         if (s.id.startsWith("manual_") || s.isManual) {
-            settings.store.manualUsername = s.manualUsername ?? s.name;
-            settings.store.manualDisplayName = s.manualDisplayName ?? "";
-            settings.store.manualClanTag = s.manualClanTag ?? "";
-            settings.store.manualAvatar = s.manualAvatar ?? s.avatar ?? "";
-            settings.store.manualBio = s.manualBio ?? "";
-            settings.store.manualPronouns = s.manualPronouns ?? "";
-            settings.store.manualBanner = s.manualBanner ?? "";
-            settings.store.manualEmail = s.manualEmail ?? "";
-            settings.store.manualPhone = s.manualPhone ?? "";
-            settings.store.manualCreatedAt = s.manualCreatedAt ?? "";
-            settings.store.manualClanGuildId = s.manualClanGuildId ?? "";
-            settings.store.manualClanBadge = s.manualClanBadge ?? "";
-            settings.store.manualClanBadgeCustom = s.manualClanBadgeCustom ?? "";
-            settings.store.manualStatus = s.manualStatus ?? "online";
-            settings.store.manualActivityName = s.manualActivityName ?? "";
-            settings.store.manualActivityType = s.manualActivityType ?? 0;
-            settings.store.manualActivityState = s.manualActivityState ?? "";
-            settings.store.manualActivityDetails = s.manualActivityDetails ?? "";
-            settings.store.manualActivityStartTimer = !!s.manualActivityStartTimer;
-            settings.store.manualActivityLargeImage = s.manualActivityLargeImage ?? "";
-            settings.store.manualActivityLargeText = s.manualActivityLargeText ?? "";
-            settings.store.manualActivitySmallImage = s.manualActivitySmallImage ?? "";
-            settings.store.manualActivitySmallText = s.manualActivitySmallText ?? "";
-            settings.store.customRpcEnabled = !!(s.manualActivityName || s.activity);
-            // ── Ported profile-cosmetic fields ──
-            settings.store.manualAvatarDataUrl = s.manualAvatarDataUrl ?? "";
-            settings.store.manualBannerDataUrl = s.manualBannerDataUrl ?? "";
-            settings.store.manualAccentColor = s.manualAccentColor ?? "";
-            settings.store.manualAccentColor2 = s.manualAccentColor2 ?? "";
-            settings.store.manualPublicFlags = s.manualPublicFlags ?? 0;
-            settings.store.manualPremiumType = s.manualPremiumType ?? 0;
-            settings.store.manualNitroLevel = s.manualNitroLevel ?? -1;
-            settings.store.manualBoostMonths = s.manualBoostMonths ?? -1;
-            settings.store.manualNitroSince = s.manualNitroSince ?? "";
-            settings.store.manualBoostSince = s.manualBoostSince ?? "";
-            settings.store.manualBot = !!s.manualBot;
-            settings.store.manualDiscriminator = s.manualDiscriminator ?? "0";
-            settings.store.manualAvatarDecoration = s.manualAvatarDecoration ?? "";
-            settings.store.manualDecorationAsset = s.manualDecorationAsset ?? "";
-            settings.store.manualNameplateAsset = s.manualNameplateAsset ?? "";
-            settings.store.manualNameplateSkuId = s.manualNameplateSkuId ?? "";
-            settings.store.manualNameplatePalette = s.manualNameplatePalette ?? "";
-            settings.store.manualNameplateLabel = s.manualNameplateLabel ?? "";
-            settings.store.manualProfileEffectId = s.manualProfileEffectId ?? "";
-            settings.store.manualProfileEffectAsset = s.manualProfileEffectAsset ?? "";
-            settings.store.manualCustomBadgeIds = JSON.stringify(Array.isArray(s.manualCustomBadgeIds) ? s.manualCustomBadgeIds : []);
-            settings.store.manualOldName = s.manualOldName ?? "";
+            applySavedManualIdentity(s, activate);
 
             setManualExpanded(true);
             settings.store.manualExpanded = true;
@@ -424,7 +347,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
             forceUpdate();
         } else {
             setInputId(s.id);
-            doPreview();
+            doPreview(s.id);
             showToast(`Loaded ID ${s.id} for editing`, Toasts.Type.SUCCESS);
         }
     }
@@ -471,7 +394,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
         }
         let src = `https://cdn.discordapp.com/embed/avatars/${di}.png`;
         if (user?.avatar) {
-            if (isManual || user.avatar.startsWith("http")) {
+            if (isManual || user.avatar.startsWith("http") || user.avatar.startsWith("data:image/")) {
                 src = user.avatar;
             } else if (user.id && user.id !== "0") {
                 src = `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.webp?size=${size <= 32 ? 64 : 128}`;
@@ -504,8 +427,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
         );
     };
 
-    async function doPreview() {
-        const input = inputId.trim();
+    async function doPreview(input = inputId.trim()) {
         if (!input) return;
         const id = resolveTargetUserId(input);
         if (!id) {
@@ -565,7 +487,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
         if (id.startsWith("manual_")) {
             const savedItem = saved.find(s => s.id === id);
             if (savedItem) {
-                doEditSaved(savedItem);
+                doEditSaved(savedItem, true);
                 settings.store.manualMode = true;
                 setEnabled(true);
                 showToast(`Activated manual mode as ${savedItem.name}`, Toasts.Type.SUCCESS);
@@ -578,6 +500,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
         try {
             const next = await loadTarget(id);
             if (!mountedRef.current) return;
+            setTarget(next);
             setEnabled(true);
             settings.store.manualMode = false;
             setPreviewUser(next.user);
@@ -600,25 +523,23 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
     // Upload a local image and store it as a data URL in the given manual
     // setting (manualAvatar / manualBanner). Those fields already accept
     // data: URLs in the render path, so no separate dataUrl field is needed.
-    function uploadManualImage(target: "manualAvatar" | "manualBanner" | "manualOverlayBannerDataUrl") {
-        const input = document.createElement("input");
-        input.type = "file";
-        input.accept = "image/*";
-        input.onchange = () => {
-            const file = input.files?.[0];
-            if (!file) return;
-            readImageAsDataUrl(file)
-                .then(dataUrl => {
-                    if (!mountedRef.current) return;
-                    settings.store[target] = dataUrl;
-                    notify();
-                    forceUpdate();
-                    const label = target === "manualAvatar" ? "Avatar" : "Banner";
-                    showToast(`${label} uploaded.`, Toasts.Type.SUCCESS);
-                })
-                .catch(() => showToast("Failed to read the image.", Toasts.Type.FAILURE));
-        };
-        input.click();
+    async function uploadManualImage(target: "manualAvatar" | "manualBanner" | "manualOverlayBannerDataUrl") {
+        const file = await chooseFile("image/*");
+        if (!file) return;
+        try {
+            const dataUrl = await readImageAsDataUrl(file);
+            if (!mountedRef.current) return;
+            settings.store[target] = dataUrl;
+            if (target === "manualAvatar") settings.store.manualAvatarDataUrl = "";
+            if (target === "manualBanner") settings.store.manualBannerDataUrl = "";
+            if (target === "manualOverlayBannerDataUrl") settings.store.manualOverlayBanner = "";
+            notify();
+            forceUpdate();
+            showToast(`${target === "manualAvatar" ? "Avatar" : "Banner"} uploaded.`, Toasts.Type.SUCCESS);
+        } catch (e) {
+            logger.error("Could not read image", e);
+            showToast("Failed to read the image.", Toasts.Type.FAILURE);
+        }
     }
 
     function doRemoveSaved(id: string) {
@@ -763,7 +684,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                                 placeholder="Enter a Discord User ID"
                                 style={{ flex: 1, padding: "10px 14px", backgroundColor: "var(--background-tertiary)", border: `1px solid ${isIdInvalid ? "var(--status-danger)" : "var(--border-neutral-semi-weak, rgba(255, 255, 255, 0.15))"}`, borderRadius: "8px", color: "#dbdee1", fontSize: "14px", outline: "none", fontFamily: "var(--font-code, monospace)" }}
                             />
-                            <Button size={Button.Sizes.MEDIUM} color={Button.Colors.BRAND} disabled={loading || !inputId.trim() || isIdInvalid} onClick={doPreview}>{loading ? "..." : "Preview"}</Button>
+                            <Button size={Button.Sizes.MEDIUM} color={Button.Colors.BRAND} disabled={loading || !inputId.trim() || isIdInvalid} onClick={() => doPreview()}>{loading ? "..." : "Preview"}</Button>
                         </div>
                         {isIdInvalid && <div style={{ color: "var(--status-danger)", fontSize: "12px", marginTop: "4px" }}>Invalid User ID format. Must be 17-20 digits.</div>}
                     </div>
@@ -909,11 +830,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                                             showToast("No presets to export.", Toasts.Type.FAILURE);
                                             return;
                                         }
-                                        const blob = new Blob([JSON.stringify(saved, null, 2)], { type: "application/json" });
-                                        const a = document.createElement("a");
-                                        a.href = URL.createObjectURL(blob);
-                                        a.download = `fake-user-presets-${Date.now()}.json`;
-                                        a.click();
+                                        saveFile(new File([JSON.stringify(saved, null, 2)], `fake-user-presets-${Date.now()}.json`, { type: "application/json" }));
                                         showToast("Exported presets successfully!", Toasts.Type.SUCCESS);
                                     }}
                                 >
@@ -935,8 +852,9 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                                                 const parsed = JSON.parse(text);
                                                 if (Array.isArray(parsed)) {
                                                     const list = [...getSavedUsers()];
-                                                    for (const item of parsed) {
-                                                        if (item && item.id && item.name) {
+                                                    for (const value of parsed) {
+                                                        const item = normalizeSavedUser(value);
+                                                        if (item) {
                                                             if (!list.find(x => x.id === item.id)) {
                                                                 list.push(item);
                                                             }
@@ -1427,51 +1345,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                                                 username: name,
                                                 avatar: settings.store.manualAvatar || null,
                                                 isManual: true,
-                                                manualUsername: settings.store.manualUsername,
-                                                manualDisplayName: settings.store.manualDisplayName,
-                                                manualClanTag: settings.store.manualClanTag,
-                                                manualAvatar: settings.store.manualAvatar,
-                                                manualBio: settings.store.manualBio,
-                                                manualPronouns: settings.store.manualPronouns,
-                                                manualBanner: settings.store.manualBanner,
-                                                manualEmail: settings.store.manualEmail,
-                                                manualPhone: settings.store.manualPhone,
-                                                manualCreatedAt: settings.store.manualCreatedAt,
-                                                manualClanGuildId: settings.store.manualClanGuildId,
-                                                manualClanBadge: settings.store.manualClanBadge,
-                                                manualClanBadgeCustom: settings.store.manualClanBadgeCustom,
-                                                manualStatus: settings.store.manualStatus,
-                                                manualActivityName: settings.store.manualActivityName,
-                                                manualActivityType: settings.store.manualActivityType,
-                                                manualActivityState: settings.store.manualActivityState,
-                                                manualActivityDetails: settings.store.manualActivityDetails,
-                                                manualActivityStartTimer: settings.store.manualActivityStartTimer,
-                                                manualActivityLargeImage: settings.store.manualActivityLargeImage,
-                                                manualActivityLargeText: settings.store.manualActivityLargeText,
-                                                manualActivitySmallImage: settings.store.manualActivitySmallImage,
-                                                manualActivitySmallText: settings.store.manualActivitySmallText,
-                                                manualAvatarDataUrl: settings.store.manualAvatarDataUrl,
-                                                manualBannerDataUrl: settings.store.manualBannerDataUrl,
-                                                manualAccentColor: settings.store.manualAccentColor,
-                                                manualAccentColor2: settings.store.manualAccentColor2,
-                                                manualPublicFlags: settings.store.manualPublicFlags,
-                                                manualPremiumType: settings.store.manualPremiumType,
-                                                manualNitroLevel: settings.store.manualNitroLevel,
-                                                manualBoostMonths: settings.store.manualBoostMonths,
-                                                manualBot: settings.store.manualBot,
-                                                manualDiscriminator: settings.store.manualDiscriminator,
-                                                manualAvatarDecoration: settings.store.manualAvatarDecoration,
-                                                manualDecorationAsset: settings.store.manualDecorationAsset,
-                                                manualNameplateAsset: settings.store.manualNameplateAsset,
-                                                manualNitroSince: settings.store.manualNitroSince,
-                                                manualBoostSince: settings.store.manualBoostSince,
-                                                manualNameplateSkuId: settings.store.manualNameplateSkuId,
-                                                manualNameplatePalette: settings.store.manualNameplatePalette,
-                                                manualNameplateLabel: settings.store.manualNameplateLabel,
-                                                manualProfileEffectId: settings.store.manualProfileEffectId,
-                                                manualProfileEffectAsset: settings.store.manualProfileEffectAsset,
-                                                manualCustomBadgeIds: (() => { try { const p = JSON.parse(settings.store.manualCustomBadgeIds || "[]"); return Array.isArray(p) ? p : []; } catch { return []; } })(),
-                                                manualOldName: settings.store.manualOldName
+                                                ...getManualSettings(),
                                             });
                                             setSavedUsers(list); setSaved(list);
                                             showToast("Saved custom profile preset!", Toasts.Type.SUCCESS);
@@ -1479,7 +1353,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                                         {active && settings.store.manualMode ? (
                                             <Button size={Button.Sizes.MEDIUM} color={Button.Colors.RED} onClick={() => { settings.store.manualMode = false; setEnabled(false); showToast("Manual spoof disabled.", Toasts.Type.SUCCESS); forceUpdate(); }}>Deactivate</Button>
                                         ) : (
-                                            <Button size={Button.Sizes.MEDIUM} color={Button.Colors.GREEN} onClick={() => { settings.store.manualMode = true; setEnabled(true); showToast("Manual spoof activated.", Toasts.Type.SUCCESS); forceUpdate(); }}>Activate Spoof</Button>
+                                            <Button size={Button.Sizes.MEDIUM} color={Button.Colors.GREEN} onClick={() => { settings.store.overlaySelf = false; settings.store.manualMode = true; setEnabled(true); showToast("Manual spoof activated.", Toasts.Type.SUCCESS); forceUpdate(); }}>Activate Spoof</Button>
                                         )}
                                 </div>
                             </div>
@@ -1487,7 +1361,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                     </div>
 
                     {/* Profile Cosmetics (manual mode) */}
-                    <div>
+                    <div className="vc-fus-collapse" data-open={profileExpanded} data-animations-disabled={settings.store.disableAnimations}>
                         <div
                             onClick={() => setProfileExpanded(!profileExpanded)}
                             style={{ display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", userSelect: "none", padding: "12px 16px", backgroundColor: "var(--background-secondary-alt)", borderRadius: "8px", border: "1px solid var(--border-neutral-semi-weak, rgba(255, 255, 255, 0.08))", transition: "background-color 0.2s, border-color 0.2s", marginBottom: "6px" }}
@@ -1497,8 +1371,9 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                             <span style={{ fontSize: "13px", fontWeight: 700, textTransform: "uppercase", color: Col.primary, letterSpacing: "0.02em" }}>Profile Cosmetics</span>
                             <svg style={{ transform: profileExpanded ? "rotate(180deg)" : "rotate(0deg)", transition: settings.store.disableAnimations ? "none" : "transform 0.2s ease", color: Col.section }} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
                         </div>
-                        <div style={{ maxHeight: profileExpanded ? "none" : "0px", overflow: profileExpanded ? "visible" : "hidden", transition: settings.store.disableAnimations ? "none" : "opacity 0.35s cubic-bezier(0.4, 0, 0.2, 1)", opacity: profileExpanded ? 1 : 0 }}>
-                            <div style={{ padding: "8px 12px 16px 12px", backgroundColor: "var(--background-secondary)", borderRadius: "8px", border: "1px solid var(--border-neutral-semi-weak, rgba(255, 255, 255, 0.15))", display: "flex", flexDirection: "column", gap: "4px", marginBottom: "8px" }}>
+                        <div className="vc-fus-collapse-panel" aria-hidden={!profileExpanded} inert={!profileExpanded}>
+                            <div className="vc-fus-collapse-content">
+                            <div className="vc-fus-cosmetics" style={{ padding: "8px 12px 16px 12px", backgroundColor: "var(--background-secondary)", borderRadius: "8px", border: "1px solid var(--border-neutral-semi-weak, rgba(255, 255, 255, 0.15))", display: "flex", flexDirection: "column", gap: "4px", marginBottom: "8px" }}>
 
                                 <FormSwitch
                                     value={settings.store.overlaySelf}
@@ -1514,66 +1389,156 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                                         notify();
                                         forceUpdate();
                                     }}
-                                    description="Apply the cosmetics below (decoration, nameplate, effect, badges, accent, bio, pronouns) onto your OWN real account, keeping your real name and avatar."
+                                    description="Apply the cosmetics below (banner, decoration, nameplate, effect, badges, accent, bio, pronouns) onto your OWN real account, keeping your real name and avatar."
                                     title="Apply cosmetics to my account"
                                 />
 
-                                <MfColorPicker label="Accent color" value={settings.store.manualAccentColor} onChange={v => { settings.store.manualAccentColor = v; notify(); forceUpdate(); }} />
-                                <MfColorPicker label="Accent color 2 (gradient)" value={settings.store.manualAccentColor2} onChange={v => { settings.store.manualAccentColor2 = v; notify(); forceUpdate(); }} />
-
-                                <MfCollapse label="Badges" count={FLAG_BADGE_OPTIONS.length} open={flagGridOpen} onToggle={() => setFlagGridOpen(o => !o)}>
+                                <MfCollapse label="Badges" open={badgesOpen} onToggle={() => setBadgesOpen(o => !o)}>
+                                    <FormSwitch value={settings.store.spoofBadges} onChange={value => { settings.store.spoofBadges = value; }} description="Show the selected badges locally." title="Spoof badges" />
+                                    <BadgeFields />
+                                    <MfSectionLabel>Discord badges</MfSectionLabel>
                                     <div className="fus-mf-badges fus-mf-grid-scroll" style={{ marginBottom: 14 }}>
                                         {FLAG_BADGE_OPTIONS.map(b => (
                                             <MfBadgeBtn key={b.flag} label={b.label} icon={b.icon} active={!!((settings.store.manualPublicFlags || 0) & b.flag)} onClick={() => { settings.store.manualPublicFlags = (settings.store.manualPublicFlags || 0) ^ b.flag; notify(); forceUpdate(); }} />
                                         ))}
                                     </div>
+                                    <MfSectionLabel>Nitro badge tier</MfSectionLabel>
+                                    <div className="fus-mf-badges" style={{ marginBottom: 14 }}>
+                                        {NITRO_LEVELS.map((n, i) => (
+                                            <MfBadgeBtn key={i} label={n.label} icon={n.icon || undefined} active={(settings.store.manualNitroLevel ?? -1) === (i - 1)} onClick={() => {
+                                                const level = i - 1;
+                                                settings.store.manualNitroLevel = level;
+                                                if (level >= 0) { settings.store.manualPremiumType = 2; } else { settings.store.manualPremiumType = 0; }
+                                                notify(); forceUpdate();
+                                            }} />
+                                        ))}
+                                    </div>
+
+                                    <div className="fus-mf-field">
+                                        <MfSectionLabel>Nitro since (optional)</MfSectionLabel>
+                                        {(() => {
+                                            // manualNitroLevel: -1 none, 0 Nitro, 1 Bronze … 8 Opal.
+                                            // Grid index into NITRO_TIER_MIN_MONTHS is level + 1.
+                                            const lvl = settings.store.manualNitroLevel ?? -1;
+                                            const minMonths = lvl >= 0 ? (NITRO_TIER_MIN_MONTHS[lvl + 1] ?? 0) : 0;
+                                            const maxDate = minMonths > 0 ? maxSinceDateForMonths(minMonths) : maxSinceDateForMonths(0);
+                                            return (
+                                                <input className="fus-mf-input" type="date" min={SINCE_MIN_DATE} max={maxDate} value={settings.store.manualNitroSince} onChange={e => { settings.store.manualNitroSince = e.target.value; notify(); forceUpdate(); }} />
+                                            );
+                                        })()}
+                                    </div>
+
+                                    <div className="fus-mf-field">
+                                        <MfSectionLabel>Nitro type (0-3)</MfSectionLabel>
+                                        <input className="fus-mf-input" type="number" min="0" max="3" value={String(settings.store.manualPremiumType || 0)} onChange={e => { settings.store.manualPremiumType = Math.min(3, Math.max(0, Number(e.target.value) || 0)); notify(); forceUpdate(); }} />
+                                    </div>
+
+                                    <MfSectionLabel>Boost badge tier</MfSectionLabel>
+                                    <div className="fus-mf-badges" style={{ marginBottom: 14 }}>
+                                        {BOOST_LEVELS.map((b, i) => (
+                                            <MfBadgeBtn key={i} label={b.label} icon={b.icon || undefined} active={(settings.store.manualBoostMonths ?? -1) === (i - 1)} onClick={() => { settings.store.manualBoostMonths = i - 1; notify(); forceUpdate(); }} />
+                                        ))}
+                                    </div>
+                                    <div className="fus-mf-field">
+                                        <MfSectionLabel>Boosting since (optional)</MfSectionLabel>
+                                        {(() => {
+                                            // manualBoostMonths: -1 none, 0 = 1mo … 8 = 24mo.
+                                            // Grid index into BOOST_TIER_MIN_MONTHS is level + 1.
+                                            const lvl = settings.store.manualBoostMonths ?? -1;
+                                            const minMonths = lvl >= 0 ? (BOOST_TIER_MIN_MONTHS[lvl + 1] ?? 0) : 0;
+                                            const maxDate = minMonths > 0 ? maxSinceDateForMonths(minMonths) : maxSinceDateForMonths(0);
+                                            return (
+                                                <input className="fus-mf-input" type="date" min={SINCE_MIN_DATE} max={maxDate} value={settings.store.manualBoostSince} onChange={e => { settings.store.manualBoostSince = e.target.value; notify(); forceUpdate(); }} />
+                                            );
+                                        })()}
+                                    </div>
+
+                                    <MfSectionLabel>Custom badges</MfSectionLabel>
+                                    <div className="fus-mf-badges fus-mf-field">
+                                        {(() => {
+                                            let ids: string[] = [];
+                                            try { const p = JSON.parse(settings.store.manualCustomBadgeIds || "[]"); if (Array.isArray(p)) ids = p; } catch { /* ignore */ }
+                                            return CUSTOM_BADGE_OPTIONS.map(b => (
+                                                <MfBadgeBtn key={b.id} label={b.label} icon={b.icon} active={ids.includes(b.id)} onClick={() => {
+                                                    const next = ids.includes(b.id) ? ids.filter(x => x !== b.id) : [...ids, b.id];
+                                                    settings.store.manualCustomBadgeIds = JSON.stringify(next);
+                                                    notify(); forceUpdate();
+                                                }} />
+                                            ));
+                                        })()}
+                                    </div>
+                                    {(() => { try { const p = JSON.parse(settings.store.manualCustomBadgeIds || "[]"); return Array.isArray(p) && p.includes("oldname"); } catch { return false; } })() && (
+                                        <div className="fus-mf-field">
+                                            <MfSectionLabel>Old username</MfSectionLabel>
+                                            <input className="fus-mf-input" value={settings.store.manualOldName} placeholder="OldUser#0000" onChange={e => { settings.store.manualOldName = e.target.value; notify(); forceUpdate(); }} />
+                                        </div>
+                                    )}
                                 </MfCollapse>
 
-                                <MfSectionLabel>Nitro badge tier</MfSectionLabel>
-                                <div className="fus-mf-badges" style={{ marginBottom: 14 }}>
-                                    {NITRO_LEVELS.map((n, i) => (
-                                        <MfBadgeBtn key={i} label={n.label} icon={n.icon || undefined} active={(settings.store.manualNitroLevel ?? -1) === (i - 1)} onClick={() => {
-                                            const level = i - 1;
-                                            settings.store.manualNitroLevel = level;
-                                            if (level >= 0) { settings.store.manualPremiumType = 2; } else { settings.store.manualPremiumType = 0; }
-                                            notify(); forceUpdate();
-                                        }} />
-                                    ))}
-                                </div>
+                                <MfCollapse label="Profile banner" open={bannerOpen} onToggle={() => setBannerOpen(o => !o)}>
+                                    <div className="fus-mf-field">
+                                        <MfSectionLabel>Custom Banner URL / Hex</MfSectionLabel>
+                                        <div className="fus-mf-image-row">
+                                            <input
+                                                className="fus-mf-input fus-mf-url-input"
+                                                type="text"
+                                                value={settings.store.manualOverlayBannerDataUrl || settings.store.manualOverlayBanner.startsWith("data:") ? "" : settings.store.manualOverlayBanner}
+                                                onChange={e => {
+                                                    settings.store.manualOverlayBanner = e.target.value;
+                                                    if (settings.store.manualOverlayBannerDataUrl) settings.store.manualOverlayBannerDataUrl = "";
+                                                    notify();
+                                                    forceUpdate();
+                                                }}
+                                                placeholder={settings.store.manualOverlayBannerDataUrl || settings.store.manualOverlayBanner.startsWith("data:") ? "Uploaded image" : "#ff0077 or https://banner.png"}
+                                                style={isOverlayBannerInvalid ? { borderColor: "var(--status-warning)" } : undefined}
+                                            />
+                                            <button
+                                                type="button"
+                                                className="fus-mf-file-btn"
+                                                title="Upload an image file"
+                                                onClick={() => uploadManualImage("manualOverlayBannerDataUrl")}
+                                            >
+                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z" /></svg>
+                                                Upload
+                                            </button>
+                                            {(settings.store.manualOverlayBanner || settings.store.manualOverlayBannerDataUrl) && (
+                                                <button
+                                                    type="button"
+                                                    className="fus-mf-clear-btn"
+                                                    title="Clear custom banner"
+                                                    aria-label="Clear custom banner"
+                                                    onClick={() => {
+                                                        settings.store.manualOverlayBanner = "";
+                                                        settings.store.manualOverlayBannerDataUrl = "";
+                                                        notify();
+                                                        forceUpdate();
+                                                    }}
+                                                >
+                                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                                                </button>
+                                            )}
+                                        </div>
+                                        {isOverlayBannerInvalid && <div className="fus-mf-warning">Should be a valid URL or hex color (e.g. #ff0077)</div>}
+                                        {(() => {
+                                            const preview = settings.store.manualOverlayBannerDataUrl.trim() || (!isOverlayBannerInvalid ? trimmedOverlayBanner : "");
+                                            if (!preview) return null;
+                                            return (
+                                                <div
+                                                    className="fus-mf-banner-preview"
+                                                    style={preview.startsWith("#") ? { backgroundColor: preview } : { backgroundImage: `url(${preview})` }}
+                                                />
+                                            );
+                                        })()}
+                                        <div className="vc-fus-cosmetics-hint" style={{ fontSize: "12px" }}>
+                                            Used when &quot;Apply cosmetics to my account&quot; is enabled. Leave blank to keep your real account banner.
+                                        </div>
+                                    </div>
+                                </MfCollapse>
 
-                                <div className="fus-mf-field">
-                                    <MfSectionLabel>Nitro since (optional)</MfSectionLabel>
-                                    {(() => {
-                                        // manualNitroLevel: -1 none, 0 Nitro, 1 Bronze … 8 Opal.
-                                        // Grid index into NITRO_TIER_MIN_MONTHS is level + 1.
-                                        const lvl = settings.store.manualNitroLevel ?? -1;
-                                        const minMonths = lvl >= 0 ? (NITRO_TIER_MIN_MONTHS[lvl + 1] ?? 0) : 0;
-                                        const maxDate = minMonths > 0 ? maxSinceDateForMonths(minMonths) : maxSinceDateForMonths(0);
-                                        return (
-                                            <input className="fus-mf-input" type="date" min={SINCE_MIN_DATE} max={maxDate} value={settings.store.manualNitroSince} onChange={e => { settings.store.manualNitroSince = e.target.value; notify(); forceUpdate(); }} />
-                                        );
-                                    })()}
-                                </div>
-
-                                <MfSectionLabel>Boost badge tier</MfSectionLabel>
-                                <div className="fus-mf-badges" style={{ marginBottom: 14 }}>
-                                    {BOOST_LEVELS.map((b, i) => (
-                                        <MfBadgeBtn key={i} label={b.label} icon={b.icon || undefined} active={(settings.store.manualBoostMonths ?? -1) === (i - 1)} onClick={() => { settings.store.manualBoostMonths = i - 1; notify(); forceUpdate(); }} />
-                                    ))}
-                                </div>
-                                <div className="fus-mf-field">
-                                    <MfSectionLabel>Boosting since (optional)</MfSectionLabel>
-                                    {(() => {
-                                        // manualBoostMonths: -1 none, 0 = 1mo … 8 = 24mo.
-                                        // Grid index into BOOST_TIER_MIN_MONTHS is level + 1.
-                                        const lvl = settings.store.manualBoostMonths ?? -1;
-                                        const minMonths = lvl >= 0 ? (BOOST_TIER_MIN_MONTHS[lvl + 1] ?? 0) : 0;
-                                        const maxDate = minMonths > 0 ? maxSinceDateForMonths(minMonths) : maxSinceDateForMonths(0);
-                                        return (
-                                            <input className="fus-mf-input" type="date" min={SINCE_MIN_DATE} max={maxDate} value={settings.store.manualBoostSince} onChange={e => { settings.store.manualBoostSince = e.target.value; notify(); forceUpdate(); }} />
-                                        );
-                                    })()}
-                                </div>
+                                <MfCollapse label="Profile colors" open={colorsOpen} onToggle={() => setColorsOpen(o => !o)}>
+                                    <MfColorPicker label="Accent color" value={settings.store.manualAccentColor} onChange={v => { settings.store.manualAccentColor = v; notify(); forceUpdate(); }} />
+                                    <MfColorPicker label="Accent color 2 (gradient)" value={settings.store.manualAccentColor2} onChange={v => { settings.store.manualAccentColor2 = v; notify(); forceUpdate(); }} />
+                                </MfCollapse>
 
                                 <MfCollapse label="Avatar decoration" count={decorations.length} open={decoGridOpen} onToggle={() => setDecoGridOpen(o => !o)}>
                                     <div className="fus-mf-decoration-grid fus-mf-grid-scroll">
@@ -1582,17 +1547,18 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                                             <span className="fus-mf-decoration-label">None</span>
                                         </div>
                                         {decorations.map(d => (
-                                            <div key={d.asset} className={`fus-mf-decoration-item ${settings.store.manualAvatarDecoration === d.asset ? "fus-mf-decoration-item--selected" : ""}`} onClick={() => { const nv = settings.store.manualAvatarDecoration === d.asset ? "" : d.asset; settings.store.manualAvatarDecoration = nv; settings.store.manualDecorationAsset = nv; notify(); forceUpdate(); }}>
+                                            <div key={d.asset} className={`fus-mf-decoration-item ${settings.store.manualAvatarDecoration === d.asset ? "fus-mf-decoration-item--selected" : ""}`} onClick={() => { const nv = settings.store.manualAvatarDecoration === d.asset ? "" : d.asset; settings.store.manualAvatarDecoration = nv; settings.store.manualDecorationAsset = nv; settings.store.manualAvatarDecorationSkuId = nv ? d.skuId : ""; notify(); forceUpdate(); }}>
                                                 <div className="fus-mf-decoration-preview"><img src={`https://cdn.discordapp.com/avatar-decoration-presets/${d.asset}.png`} alt={d.name || d.asset} className="fus-mf-decoration-img" onError={e => { (e.target as HTMLImageElement).style.display = "none"; }} /></div>
                                                 <span className="fus-mf-decoration-label">{d.name || d.asset.slice(0, 8)}</span>
                                             </div>
                                         ))}
                                     </div>
+                                    <div className="fus-mf-field">
+                                        <MfSectionLabel>Custom decoration asset ID</MfSectionLabel>
+                                        <input className="fus-mf-input" value={settings.store.manualDecorationAsset} placeholder="1144307957425778779" onChange={e => { settings.store.manualDecorationAsset = e.target.value; settings.store.manualAvatarDecoration = e.target.value; notify(); forceUpdate(); }} />
+                                    </div>
+                                    <FormSwitch title="Spoof avatar decoration" description="Show the selected avatar decoration locally." value={settings.store.spoofAvatarDecoration} onChange={v => { settings.store.spoofAvatarDecoration = v; }} />
                                 </MfCollapse>
-                                <div className="fus-mf-field">
-                                    <MfSectionLabel>Custom decoration asset ID</MfSectionLabel>
-                                    <input className="fus-mf-input" value={settings.store.manualDecorationAsset} placeholder="1144307957425778779" onChange={e => { settings.store.manualDecorationAsset = e.target.value; settings.store.manualAvatarDecoration = e.target.value; notify(); forceUpdate(); }} />
-                                </div>
 
                                 <MfCollapse label="Nameplate" count={nameplates.length} open={nameplateGridOpen} onToggle={() => setNameplateGridOpen(o => !o)}>
                                     <div className="fus-mf-nameplate-grid fus-mf-grid-scroll">
@@ -1601,86 +1567,61 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                                             <span className="fus-mf-nameplate-label">None</span>
                                         </div>
                                         {nameplates.map((n, i) => (
-                                            <div key={n.asset || n.src || i} className={`fus-mf-nameplate-item ${n.asset && settings.store.manualNameplateAsset === n.asset ? "fus-mf-nameplate-item--selected" : ""} ${!n.asset ? "fus-mf-nameplate-item--disabled" : ""}`} title={n.asset ? n.name : `${n.name} (preview only — not spoofable)`} onClick={() => { if (!n.asset) { showToast("That nameplate has no spoofable asset ID.", Toasts.Type.FAILURE); return; } const nv = settings.store.manualNameplateAsset === n.asset ? "" : n.asset; settings.store.manualNameplateAsset = nv; settings.store.manualNameplateSkuId = nv; notify(); forceUpdate(); }}>
+                                            <div key={n.asset || n.src || i} className={`fus-mf-nameplate-item ${n.asset && settings.store.manualNameplateAsset === n.asset ? "fus-mf-nameplate-item--selected" : ""} ${!n.asset ? "fus-mf-nameplate-item--disabled" : ""}`} title={n.name} onClick={() => { const nv = settings.store.manualNameplateAsset === n.asset ? "" : n.asset; settings.store.manualNameplateAsset = nv; settings.store.manualNameplateSkuId = nv ? n.skuId : ""; settings.store.manualNameplatePalette = nv ? n.palette : ""; settings.store.manualNameplateLabel = nv ? n.label : ""; notify(); forceUpdate(); }}>
                                             <div className="fus-mf-nameplate-preview"><img src={n.src} alt={n.name} className="fus-mf-nameplate-img" onError={e => { (e.target as HTMLImageElement).style.display = "none"; }} /></div>
                                                 <span className="fus-mf-nameplate-label">{n.name}</span>
                                             </div>
                                         ))}
                                     </div>
-                                </MfCollapse>
-                                <div className="fus-mf-field">
-                                    <input className="fus-mf-input" value={settings.store.manualNameplateAsset} placeholder="Nameplate asset ID (e.g. a_abc123)" onChange={e => { settings.store.manualNameplateAsset = e.target.value; notify(); forceUpdate(); }} />
-                                </div>
-                                <div className="fus-mf-field">
-                                    <input className="fus-mf-input" value={settings.store.manualNameplateSkuId} placeholder="SKU ID (same as asset if unsure)" onChange={e => { settings.store.manualNameplateSkuId = e.target.value; notify(); forceUpdate(); }} />
-                                </div>
-                                <div className="fus-mf-field">
-                                    <MfSectionLabel>Palette</MfSectionLabel>
-                                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                                        <button className={`fus-mf-badge ${!settings.store.manualNameplatePalette ? "fus-mf-badge--on" : ""}`} onClick={() => { settings.store.manualNameplatePalette = ""; notify(); forceUpdate(); }}>None</button>
-                                        {NAMEPLATE_PALETTES.map(p => (
-                                            <button key={p} className={`fus-mf-badge ${settings.store.manualNameplatePalette === p ? "fus-mf-badge--on" : ""}`} onClick={() => { settings.store.manualNameplatePalette = p; notify(); forceUpdate(); }}>{p}</button>
-                                        ))}
+                                    <div className="fus-mf-field">
+                                        <MfSectionLabel>Nameplate asset ID</MfSectionLabel>
+                                        <input className="fus-mf-input" value={settings.store.manualNameplateAsset} placeholder="Nameplate asset ID (e.g. a_abc123)" onChange={e => { settings.store.manualNameplateAsset = e.target.value; notify(); forceUpdate(); }} />
                                     </div>
-                                </div>
-                                <div className="fus-mf-field">
-                                    <input className="fus-mf-input" value={settings.store.manualNameplateLabel} placeholder="Label (optional)" onChange={e => { settings.store.manualNameplateLabel = e.target.value; notify(); forceUpdate(); }} />
-                                </div>
+                                    <div className="fus-mf-field">
+                                        <MfSectionLabel>SKU ID</MfSectionLabel>
+                                        <input className="fus-mf-input" value={settings.store.manualNameplateSkuId} placeholder="SKU ID (same as asset if unsure)" onChange={e => { settings.store.manualNameplateSkuId = e.target.value; notify(); forceUpdate(); }} />
+                                    </div>
+                                    <div className="fus-mf-field">
+                                        <MfSectionLabel>Palette</MfSectionLabel>
+                                        <Select options={[{ label: "None", value: "" }, ...NAMEPLATE_PALETTES.map(p => ({ label: p, value: p }))]} isSelected={value => value === settings.store.manualNameplatePalette} serialize={String} select={value => { settings.store.manualNameplatePalette = value; notify(); }} />
+                                    </div>
+                                    <div className="fus-mf-field">
+                                        <MfSectionLabel>Label (optional)</MfSectionLabel>
+                                        <input className="fus-mf-input" value={settings.store.manualNameplateLabel} placeholder="Label (optional)" onChange={e => { settings.store.manualNameplateLabel = e.target.value; notify(); forceUpdate(); }} />
+                                    </div>
+                                    <FormSwitch value={settings.store.spoofNameplate} onChange={v => { settings.store.spoofNameplate = v; }} description="Mirror the chosen nameplate onto your client-side profile." title="Spoof nameplate" />
+                                </MfCollapse>
 
                                 <MfCollapse label="Profile effect" count={effects.length} open={effectGridOpen} onToggle={() => setEffectGridOpen(o => !o)}>
                                     <div className="fus-mf-effect-grid fus-mf-grid-scroll">
-                                        <div className={`fus-mf-effect-item ${!settings.store.manualProfileEffectId ? "fus-mf-effect-item--selected" : ""}`} onClick={() => { settings.store.manualProfileEffectId = ""; settings.store.manualProfileEffectAsset = ""; notify(); forceUpdate(); }}>
+                                        <div className={`fus-mf-effect-item ${!settings.store.manualProfileEffectId ? "fus-mf-effect-item--selected" : ""}`} onClick={() => { settings.store.manualProfileEffectId = ""; settings.store.manualProfileEffectAsset = ""; settings.store.manualProfileEffectConfig = "null"; notify(); forceUpdate(); }}>
                                             <div className="fus-mf-effect-preview"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg></div>
                                             <span className="fus-mf-effect-label">None</span>
                                         </div>
                                         {effects.map(ef => (
-                                            <div key={ef.skuId} className={`fus-mf-effect-item ${settings.store.manualProfileEffectId === ef.skuId ? "fus-mf-effect-item--selected" : ""}`} onClick={() => { const nv = settings.store.manualProfileEffectId === ef.skuId ? "" : ef.skuId; settings.store.manualProfileEffectId = nv; settings.store.manualProfileEffectAsset = nv; notify(); forceUpdate(); }}>
+                                            <div key={ef.skuId} className={`fus-mf-effect-item ${settings.store.manualProfileEffectId === ef.skuId ? "fus-mf-effect-item--selected" : ""}`} onClick={() => { const nv = settings.store.manualProfileEffectId === ef.skuId ? "" : ef.skuId; settings.store.manualProfileEffectId = nv; settings.store.manualProfileEffectAsset = nv; settings.store.manualProfileEffectConfig = JSON.stringify(nv ? ef.config : null); notify(); forceUpdate(); }}>
                                                 <div className="fus-mf-effect-preview"><img src={ef.config.thumbnailPreviewSrc} alt={ef.config.title || ef.skuId} className="fus-mf-effect-img" onError={ev => { (ev.target as HTMLImageElement).style.display = "none"; }} /></div>
                                                 <span className="fus-mf-effect-label">{ef.config.title || ef.skuId.slice(0, 8)}</span>
                                             </div>
                                         ))}
                                     </div>
+                                    <div className="fus-mf-field">
+                                        <MfSectionLabel>Custom effect SKU ID</MfSectionLabel>
+                                        <input className="fus-mf-input" value={settings.store.manualProfileEffectAsset} placeholder="e.g. 1234567890" onChange={e => { settings.store.manualProfileEffectAsset = e.target.value; settings.store.manualProfileEffectId = e.target.value; settings.store.manualProfileEffectConfig = "null"; notify(); forceUpdate(); }} />
+                                    </div>
+                                    <FormSwitch value={settings.store.spoofProfileEffect} onChange={v => { settings.store.spoofProfileEffect = v; }} description="Mirror the chosen profile effect onto your client-side profile." hideBorder title="Spoof profile effect" />
                                 </MfCollapse>
-                                <div className="fus-mf-field">
-                                    <MfSectionLabel>Custom effect SKU ID</MfSectionLabel>
-                                    <input className="fus-mf-input" value={settings.store.manualProfileEffectAsset} placeholder="e.g. 1234567890" onChange={e => { settings.store.manualProfileEffectAsset = e.target.value; settings.store.manualProfileEffectId = e.target.value; notify(); forceUpdate(); }} />
-                                </div>
 
-                                <MfSectionLabel>Custom badges</MfSectionLabel>
-                                <div className="fus-mf-badges" style={{ marginBottom: 14 }}>
-                                    {(() => {
-                                        let ids: string[] = [];
-                                        try { const p = JSON.parse(settings.store.manualCustomBadgeIds || "[]"); if (Array.isArray(p)) ids = p; } catch { /* ignore */ }
-                                        return CUSTOM_BADGE_OPTIONS.map(b => (
-                                            <MfBadgeBtn key={b.id} label={b.label} icon={b.icon} active={ids.includes(b.id)} onClick={() => {
-                                                const next = ids.includes(b.id) ? ids.filter(x => x !== b.id) : [...ids, b.id];
-                                                settings.store.manualCustomBadgeIds = JSON.stringify(next);
-                                                notify(); forceUpdate();
-                                            }} />
-                                        ));
-                                    })()}
-                                </div>
-                                {(() => { try { const p = JSON.parse(settings.store.manualCustomBadgeIds || "[]"); return Array.isArray(p) && p.includes("oldname"); } catch { return false; } })() && (
-                                    <div className="fus-mf-field">
-                                        <MfSectionLabel>Old username</MfSectionLabel>
-                                        <input className="fus-mf-input" value={settings.store.manualOldName} placeholder="OldUser#0000" onChange={e => { settings.store.manualOldName = e.target.value; notify(); forceUpdate(); }} />
-                                    </div>
-                                )}
-
-                                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                                    <div className="fus-mf-field">
-                                        <MfSectionLabel>Discriminator</MfSectionLabel>
-                                        <input className="fus-mf-input" value={settings.store.manualDiscriminator} placeholder="0" onChange={e => { settings.store.manualDiscriminator = e.target.value; notify(); forceUpdate(); }} />
-                                    </div>
-                                    <div className="fus-mf-field">
-                                        <MfSectionLabel>Nitro type (0-3)</MfSectionLabel>
-                                        <input className="fus-mf-input" type="number" min="0" max="3" value={String(settings.store.manualPremiumType || 0)} onChange={e => { settings.store.manualPremiumType = Math.min(3, Math.max(0, Number(e.target.value) || 0)); notify(); forceUpdate(); }} />
-                                    </div>
-                                </div>
-
-                                <FormSwitch value={!!settings.store.manualBot} onChange={v => { settings.store.manualBot = v; notify(); forceUpdate(); }} description="Show the profile as a bot user." title="Bot" />
-                                <FormSwitch value={settings.store.spoofNameplate} onChange={v => { settings.store.spoofNameplate = v; notify(); }} description="Mirror the chosen nameplate onto your client-side profile." title="Spoof nameplate" />
-                                <FormSwitch value={settings.store.spoofProfileEffect} onChange={v => { settings.store.spoofProfileEffect = v; notify(); }} description="Mirror the chosen profile effect onto your client-side profile." hideBorder title="Spoof profile effect" />
+                                <MfCollapse label="Profile frame" count={frames.length} open={frameOpen} onToggle={() => setFrameOpen(o => !o)}>
+                                    <ProfileFrameFields frames={frames} />
+                                </MfCollapse>
+                                <MfCollapse label="Custom status" open={statusOpen} onToggle={() => setStatusOpen(o => !o)}>
+                                    <StatusFields />
+                                </MfCollapse>
+                                <MfCollapse label="Name tag" open={nameTagOpen} onToggle={() => setNameTagOpen(o => !o)}>
+                                    <NameTagFields />
+                                </MfCollapse>
+                            </div>
                             </div>
                         </div>
                     </div>

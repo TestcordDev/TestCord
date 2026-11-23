@@ -1,0 +1,165 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import type { ProfileBadge } from "@api/Badges";
+import * as DataStore from "@api/DataStore";
+import { Logger } from "@utils/Logger";
+import { AuthenticationStore, UserProfileStore, UserStore } from "@webpack/common";
+
+import { base64UrlToBytes, bytesToBase64Url, computeClientBlindToken, decryptBadgeLayoutBlob, encryptBadgeLayoutBlob, randomNonceHex, sealClientEnvelope, toBufferSource } from "./badgeCrypto";
+import { getBadgeSessionForLayouts, TESTCORD_BADGE_API_BASE, TESTCORD_BADGE_SERVER_PUB_KEY } from "./encryptedBadges";
+import { parsePersonalBadgeLayout, type PersonalBadgeLayout } from "./layoutModel";
+
+const logger = new Logger("BadgeAPI#PersonalLayouts");
+const localLayouts = new Map<string, PersonalBadgeLayout>();
+const syncedLayouts = new Map<string, { layout: PersonalBadgeLayout; revision: number }>();
+let ownerSession: { userId: string; token: string; expiresAt: number } | null = null;
+let controller = new AbortController();
+let updateListener = () => UserProfileStore.emitChange();
+
+export function getLayoutOwnerId(): string {
+    return AuthenticationStore.getId();
+}
+
+export function getPersonalBadgeLayout(userId: string): PersonalBadgeLayout | undefined {
+    if (userId === UserStore.getCurrentUser()?.id) userId = getLayoutOwnerId();
+    return (userId === getLayoutOwnerId() ? localLayouts.get(userId) : undefined) ?? syncedLayouts.get(userId)?.layout;
+}
+
+export function getSyncedBadgeLayout(userId: string) {
+    return syncedLayouts.get(userId);
+}
+
+export function emitBadgeLayoutChange() {
+    updateListener();
+}
+
+export async function loadLocalBadgeLayout(userId: string) {
+    try {
+        const value: unknown = await DataStore.get(`BadgeAPI_layout_${userId}`);
+        const layout = parsePersonalBadgeLayout(value);
+        if (layout) localLayouts.set(userId, layout);
+        emitBadgeLayoutChange();
+    } catch {
+        logger.debug("Local badge layout storage is unavailable.");
+    }
+}
+
+export async function saveLocalBadgeLayout(userId: string, layout: PersonalBadgeLayout) {
+    if (userId !== getLayoutOwnerId()) throw new Error("Your account changed. Reopen the badge editor.");
+    const parsed = parsePersonalBadgeLayout(layout);
+    if (!parsed) throw new Error("This badge layout is not valid.");
+    await DataStore.set(`BadgeAPI_layout_${userId}`, parsed);
+    localLayouts.set(userId, parsed);
+    emitBadgeLayoutChange();
+}
+
+export async function resetLocalBadgeLayout(userId: string) {
+    if (userId !== getLayoutOwnerId()) throw new Error("Your account changed. Reopen the badge editor.");
+    await DataStore.del(`BadgeAPI_layout_${userId}`);
+    localLayouts.delete(userId);
+    emitBadgeLayoutChange();
+}
+
+export async function acceptSyncedBadgeLayout(userId: string, record: { payload: string; revision: number } | undefined, key: Uint8Array) {
+    if (!record) { syncedLayouts.delete(userId); return; }
+    try {
+        if (!Number.isSafeInteger(record.revision) || record.revision < 1) return;
+        const layout = parsePersonalBadgeLayout(await decryptBadgeLayoutBlob(userId, base64UrlToBytes(record.payload), key));
+        if (layout) {
+            if (syncedLayouts.size >= 2000 && !syncedLayouts.has(userId)) {
+                const oldest = syncedLayouts.keys().next().value;
+                if (oldest) syncedLayouts.delete(oldest);
+            }
+            syncedLayouts.set(userId, { layout, revision: record.revision });
+        } else syncedLayouts.delete(userId);
+    } catch {
+        syncedLayouts.delete(userId);
+        logger.debug("Ignoring an invalid shared badge layout.");
+    }
+}
+
+export async function sendPersonalLayoutRequest<T>(path: string, payload: object, retry = true): Promise<T> {
+    const session = await getBadgeSessionForLayouts();
+    const sealed = await sealClientEnvelope(base64UrlToBytes(TESTCORD_BADGE_SERVER_PUB_KEY), path, { ...payload, ts: Date.now(), nonce: randomNonceHex() });
+    const response = await fetch(TESTCORD_BADGE_API_BASE + path, {
+        method: "POST", headers: { "Content-Type": "application/octet-stream", "X-Session-Token": session.sessionToken },
+        body: toBufferSource(sealed.wireBytes), cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
+    });
+    if (response.status === 403 && retry) {
+        await getBadgeSessionForLayouts(true);
+        return sendPersonalLayoutRequest(path, payload, false);
+    }
+    if (response.status === 409) throw new Error("Your shared layout changed on another device. Reopen the editor and load the synced layout before sharing again.");
+    if (response.status === 503) throw new Error("Personal badge sharing has not been configured on the server yet. You can still save your order locally.");
+    if (!response.ok) throw new Error("Could not save or verify your badge layout. Please authorize again.");
+    return sealed.openResponse<T>(new Uint8Array(await response.arrayBuffer()));
+}
+
+export interface LayoutOAuthStart { clientId: string; redirectUri: string; state: string; ticket: string }
+
+export function hasLayoutAuthorization(userId: string): boolean {
+    return ownerSession?.userId === userId && ownerSession.expiresAt > Date.now() + 30_000;
+}
+
+export async function finishLayoutAuthorization(userId: string, start: LayoutOAuthStart, location: string) {
+    const url = new URL(location);
+    const expected = new URL(start.redirectUri);
+    if (url.origin !== expected.origin || url.pathname !== expected.pathname || url.searchParams.get("state") !== start.state || !url.searchParams.get("code")) throw new Error("Discord returned an unexpected authorization response.");
+    const result = await sendPersonalLayoutRequest<{ ownerToken: string; expiresAt: number; clientBlindToken: string }>("/v1/badges/layouts/auth/finish", { code: url.searchParams.get("code"), ticket: start.ticket, state: start.state }, false);
+    const session = await getBadgeSessionForLayouts();
+    if (userId !== getLayoutOwnerId() || result.clientBlindToken !== await computeClientBlindToken(userId, session.clientBlindSalt)) throw new Error("Discord authorized a different account. Reopen the editor on your real account.");
+    ownerSession = { userId, token: result.ownerToken, expiresAt: result.expiresAt };
+}
+
+export async function publishBadgeLayout(userId: string, layout: PersonalBadgeLayout, expectedRevision: number) {
+    if (userId !== getLayoutOwnerId() || !hasLayoutAuthorization(userId) || !ownerSession) throw new Error("Authorize your real Discord account before sharing badges.");
+    const parsed = parsePersonalBadgeLayout(layout);
+    if (!parsed) throw new Error("Some cosmetic badges cannot be shared. Their images must use a supported HTTPS badge host.");
+    const session = await getBadgeSessionForLayouts();
+    const payload = await encryptBadgeLayoutBlob(userId, parsed, session.badgeClientKey);
+    const result = await sendPersonalLayoutRequest<{ revision: number }>("/v1/badges/layouts/save", { ownerToken: ownerSession.token, encryptedPayload: bytesToBase64Url(payload), expectedRevision });
+    syncedLayouts.set(userId, { layout: parsed, revision: result.revision });
+    await resetLocalBadgeLayout(userId);
+    emitBadgeLayoutChange();
+    return result.revision;
+}
+
+export async function deleteSharedBadgeLayout(userId: string, expectedRevision: number) {
+    if (userId !== getLayoutOwnerId() || !hasLayoutAuthorization(userId) || !ownerSession) throw new Error("Authorize your real Discord account before removing your shared layout.");
+    await sendPersonalLayoutRequest("/v1/badges/layouts/delete", { ownerToken: ownerSession.token, expectedRevision });
+    syncedLayouts.delete(userId);
+    emitBadgeLayoutChange();
+}
+
+export function getSharedCosmeticBadges(userId: string): ProfileBadge[] {
+    return (getPersonalBadgeLayout(userId)?.cosmetics ?? []).map(badge => ({
+        id: `tc-shared-cosmetic-${encodeURIComponent(badge.key)}`,
+        layoutKey: badge.key,
+        cosmetic: true,
+        name: badge.name,
+        description: badge.description ?? badge.name,
+        detail: badge.detail,
+        infoLabel: badge.infoLabel ?? "Testcord",
+        rarity: badge.rarity as ProfileBadge["rarity"],
+        iconSrc: badge.iconSrc,
+        largeIconSrc: badge.largeIconSrc,
+        obtainedAt: badge.obtainedAt,
+    }));
+}
+
+export function startPersonalBadgeLayouts(onChange: () => void) {
+    controller = new AbortController();
+    updateListener = onChange;
+}
+
+export function stopPersonalBadgeLayouts() {
+    controller.abort();
+    ownerSession = null;
+    localLayouts.clear();
+    syncedLayouts.clear();
+    updateListener = () => UserProfileStore.emitChange();
+}

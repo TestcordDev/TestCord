@@ -211,7 +211,6 @@ const OpeningPositionButton: ChatBarButtonFactory = ({ isAnyChat }) => {
     return (
         <ChatBarButton
             tooltip={selected?.label ?? "Discord Default"}
-            tooltipClassName="vc-betterbackreading-tooltip"
             buttonProps={{ "aria-haspopup": "menu" }}
             onClick={event => ContextMenuApi.openContextMenu(event, () => <ChannelOpeningMenu />)}
             onAuxClick={event => {
