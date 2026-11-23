@@ -730,8 +730,9 @@ const BackpackButton: ChatBarButtonFactory = props => {
     );
 };
 
+const HEADER_BUTTON_SETTINGS_KEYS = ["iconType", "showPackedCount", "packedButtons"] as const;
 function HeaderBarBackpackComponent() {
-    const { iconType = "backpack", showPackedCount } = settings.use(["iconType", "showPackedCount", "packedButtons"]);
+    const { iconType = "backpack", showPackedCount } = settings.use(HEADER_BUTTON_SETTINGS_KEYS);
     const count = (settings.store.packedButtons ?? []).length;
     const [popoutOpen, setPopoutOpen] = useState(false);
     const Icon = getBackpackIcon(iconType);
@@ -785,8 +786,9 @@ function HeaderBarBackpackComponent() {
     );
 }
 
+const TITLE_BUTTON_SETTINGS_KEYS = ["iconType", "packedButtons"] as const;
 function TitleBarBackpackComponent() {
-    const { iconType = "backpack" } = settings.use(["iconType", "packedButtons"]);
+    const { iconType = "backpack" } = settings.use(TITLE_BUTTON_SETTINGS_KEYS);
     const count = (settings.store.packedButtons ?? []).length;
     const [popoutOpen, setPopoutOpen] = useState(false);
     const Icon = getBackpackIcon(iconType);

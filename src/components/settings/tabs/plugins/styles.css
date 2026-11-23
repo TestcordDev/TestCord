@@ -103,6 +103,7 @@
 .vc-plugins-restart-button {
     background-color: var(--background-base-low) !important;
     border: 1px solid var(--text-status-idle) !important;
+    color: #fff !important;
 }
 
 .vc-plugins-restart-button:hover {

@@ -133,6 +133,28 @@ function computePluginEnabled(p: string, plugin: any, canonical: string, legacy:
 
     return false;
 }
+
+/**
+ * Writes the enabled flag for a plugin (and its legacy name key, if the canonical id differs)
+ * and records the change for the health tracker. The canonical id is the key that
+ * `computePluginEnabled` reads first, so writing only the legacy name key is not enough
+ * to actually disable a plugin.
+ */
+export function setPluginEnabledFlag(plugin: Plugin, enabled: boolean) {
+    const canonicalId = getPluginId(plugin);
+    const pluginSettings = Settings.plugins as any;
+
+    pluginSettings[canonicalId] ??= {};
+    pluginSettings[canonicalId].enabled = enabled;
+
+    if (canonicalId !== plugin.name) {
+        pluginSettings[plugin.name] ??= {};
+        pluginSettings[plugin.name].enabled = enabled;
+    }
+
+    void PluginHealth.recordPluginChange(canonicalId, enabled);
+}
+
 export function isPluginRequired(p: string) {
     return (
         (Plugins as any)[p]?.required

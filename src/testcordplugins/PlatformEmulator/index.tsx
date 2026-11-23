@@ -42,6 +42,20 @@ const desktopProfiles: Record<string, { os: string; osVersion: string; userAgent
     }
 };
 
+// IDENTIFY is what Discord's risk system reads. A desktop build that identifies as a
+// console or mobile client contradicts its own client_version/capabilities and is a
+// session-invalidation signal — that reads as a stolen token and forces a password
+// reset. Only spoof inside the host's own family; console/mobile picks stay cosmetic.
+const DESKTOP_PLATFORMS = new Set(["windows", "linux", "macos"]);
+
+function hostFamily(): "desktop" | "web" {
+    return IS_WEB ? "web" : "desktop";
+}
+
+function isIdentifySafe(platform: string): boolean {
+    return hostFamily() === "web" ? platform === "web" : DESKTOP_PLATFORMS.has(platform);
+}
+
 // Maps the selected platform onto a coherent desktop profile for deep spoofing.
 // Non-desktop platforms fall back to Linux since desktop UA strings only make
 // sense for desktop operating systems.
@@ -128,6 +142,7 @@ export default definePlugin({
     ],
     getData() {
         const selected = settings.store.plateforme ?? "windows";
+        if (!isIdentifySafe(selected)) return {};
         const info = infos[selected] ?? infos.windows;
 
         return {
@@ -140,6 +155,7 @@ export default definePlugin({
         if (!settings.store.aggressiveSpoofing) return {};
 
         const platform = settings.store.plateforme ?? "windows";
+        if (!isIdentifySafe(platform)) return {};
         const level = settings.store.aggressiveLevel ?? "medium";
         const profile = resolveDesktopProfile(platform);
 
@@ -158,7 +174,6 @@ export default definePlugin({
         if (level === "medium" || level === "high") {
             overrides.os_version = profile.osVersion;
             overrides.browser_version = "120.0.0.0";
-            overrides.release_channel = "stable";
             overrides.referrer = "";
             overrides.referring_domain = "";
         }
@@ -166,8 +181,8 @@ export default definePlugin({
         if (level === "high") {
             overrides.browser = "Chrome";
             overrides.browser_user_agent = profile.userAgent;
-            overrides.client_version = "1.0.9000";
-            overrides.client_build_number = 999999;
+            // client_version / client_build_number / release_channel are deliberately NOT
+            // spoofed: a build number that doesn't exist is itself an invalid-session signal.
         }
 
         return overrides;

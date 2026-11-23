@@ -41,6 +41,7 @@ import {
     isTempHiddenMessage,
     maybeStripAntilogNonce,
     mergedEditTimestamps as mergedEditTimestampsRef,
+    mergedLiveMessageRefs as mergedLiveMessageRefsRef,
     mergedMessageCache as mergedMessageCacheRef,
     preserveRemovedMedia,
     reconcileDeletedInWindow,
@@ -115,6 +116,7 @@ function getMessageStoreInternal() {
 let renderApi: typeof import("./render");
 const mergedMessageCache = mergedMessageCacheRef;
 const mergedEditTimestamps = mergedEditTimestampsRef;
+const mergedLiveMessageRefs = mergedLiveMessageRefsRef;
 let oldGetMessage: typeof MessageStore.getMessage | null = null;
 
 function OpenLogsButton() {
@@ -236,6 +238,7 @@ async function processMessageFetch(response: FetchMessagesResponse) {
                 renderApi?.invalidateMessageClassCache(message.id);
                 mergedMessageCache.delete(message.id);
                 mergedEditTimestamps.delete(message.id);
+                mergedLiveMessageRefs.delete(message.id);
             } catch { }
         }
     } catch (error) {
@@ -514,7 +517,7 @@ function injectEditedHistories(channelId: string, records: LogRecord[]) {
                     } catch { return m; }
                 });
             } catch { }
-            try { renderApi?.invalidateMessageClassCache(id); mergedMessageCache.delete(id); mergedEditTimestamps.delete(id); } catch { }
+            try { renderApi?.invalidateMessageClassCache(id); mergedMessageCache.delete(id); mergedEditTimestamps.delete(id); mergedLiveMessageRefs.delete(id); } catch { }
         }
         if (newCache !== cache) {
             try { Internal.commit?.(newCache); } catch { }
@@ -530,6 +533,7 @@ function cacheHistoryRecords(channelId: string, records: LogRecord[]) {
             renderApi?.invalidateMessageClassCache(record.message_id);
             mergedMessageCache.delete(record.message_id);
             mergedEditTimestamps.delete(record.message_id);
+            mergedLiveMessageRefs.delete(record.message_id);
         } catch { }
     }
     try { injectEditedHistories(channelId, visibleHistory); } catch { }
@@ -774,7 +778,7 @@ function reInjectDeletedLive(channelId: string, snapshot: LoggedMessage) {
         };
         repointDeletedAttachments(channelId, snapshot.id, marked.attachments);
         try { renderApi?.invalidateMessageClassCache(snapshot.id); } catch { }
-        try { mergedMessageCache.delete(snapshot.id); mergedEditTimestamps.delete(snapshot.id); } catch { }
+        try { mergedMessageCache.delete(snapshot.id); mergedEditTimestamps.delete(snapshot.id); mergedLiveMessageRefs.delete(snapshot.id); } catch { }
         const msgClass = (renderApi as any)?.messageJsonToMessageClass?.({ message: marked });
         if (!msgClass || typeof cache.set !== "function") return;
         const newCache = cache.set(snapshot.id, msgClass);
@@ -1305,9 +1309,11 @@ export default definePlugin({
             const latestMessage = oldGetMessage!.call(MessageStore, channelId, messageId) as any;
 
             // Reuse the cached merged object while the message hasn't been edited again
+            // and the live store object (reactions, poll state, flags) hasn't been replaced
             const cachedMerge = mergedMessageCache.get(messageId);
             const latestEditTS = latestMessage?.editedTimestamp?.valueOf?.() ?? 0;
             if (cachedMerge && mergedEditTimestamps.get(messageId) === latestEditTS
+                && mergedLiveMessageRefs.get(messageId) === latestMessage
                 && !isHistoryNewer(loggedMessage.editHistory, cachedMerge.editHistory)
                 && (!loggedMessage.deleted || cachedMerge.deleted)) {
                 return renderApi.messageJsonToMessageClass({ message: cachedMerge });
@@ -1412,6 +1418,7 @@ export default definePlugin({
 
             mergedMessageCache.set(messageId, merged);
             mergedEditTimestamps.set(messageId, latestEditTS);
+            mergedLiveMessageRefs.set(messageId, latestMessage);
             renderApi.invalidateMessageClassCache(messageId);
             return renderApi.messageJsonToMessageClass({ message: merged as LoggedMessage });
         };
@@ -1430,6 +1437,7 @@ export default definePlugin({
         }
         mergedMessageCache.clear();
         mergedEditTimestamps.clear();
+        mergedLiveMessageRefs.clear();
         channelAllDeleted.clear();
         channelAllEdited.clear();
         channelSnapshotVersions.clear();

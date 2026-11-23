@@ -25,10 +25,10 @@ import { classes } from "@utils/misc";
 import { IconComponent, IconProps } from "@utils/types";
 import { Channel, Message } from "@vencord/discord-types";
 import { findCssClassesLazy } from "@webpack";
-import { Clickable, useEffect, useLayoutEffect, useMemo, useRef, useState } from "@webpack/common";
+import { Clickable, useLayoutEffect, useMemo, useRef } from "@webpack/common";
 import type { ComponentType, HTMLProps, MouseEventHandler, ReactElement, ReactNode } from "react";
 
-import { SettingsStore, useSettings } from "./Settings";
+import { useSettings } from "./Settings";
 
 const logger = new Logger("MessagePopover");
 
@@ -104,13 +104,6 @@ function VencordPopoverButtons(props: { Component?: React.ComponentType<MessageP
     // hover, re-running all factories each time. Skip when nothing a factory
     // consumes changed. Factories only get the message; live data flows
     // through their own hooks/subscriptions.
-    const [settingsTick, setSettingsTick] = useState(0);
-    useEffect(() => {
-        const listener = () => setSettingsTick(t => t + 1);
-        SettingsStore.addGlobalChangeListener(listener);
-        return () => SettingsStore.removeGlobalChangeListener(listener);
-    }, []);
-
     const enabledKey = (() => {
         let key = "";
         for (const [mapKey] of MessagePopoverButtonMap) {
@@ -154,7 +147,7 @@ function VencordPopoverButtons(props: { Component?: React.ComponentType<MessageP
             }
         }
         return nodes;
-    }, [Component, message.id, message.editedTimestamp, message.channel_id, enabledKey, settingsTick, _capturedToolbarButton ? 1 : 0]);
+    }, [Component, message.id, message.editedTimestamp, message.channel_id, enabledKey, _capturedToolbarButton ? 1 : 0]);
 
     // The overflow scroller lives here rather than only in the messagePopover patch
     // so the bar stays usable even when that patch fails to match Discord's build.

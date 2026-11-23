@@ -58,9 +58,10 @@ type Format = typeof Formats[number];
 const cl = classNameFactory("vc-st-");
 
 function PickerModal(props: RenderModalProps) {
-    const [value, setValue] = useState<string>();
+    const [value, setValue] = useState("");
+    const [timeValue, setTimeValue] = useState("");
     const [format, setFormat] = useState<Format>("f");
-    const time = Math.round((new Date(value!).getTime() || Date.now()) / 1000);
+    const time = Math.round((new Date(`${value} ${timeValue.replace(/(\d)(AM|PM)$/i, "$1 $2")}`).getTime() || Date.now()) / 1000);
 
     const formatTimestamp = (time: number, format: Format) => `<t:${time}${format && `:${format}`}>`;
 
@@ -90,12 +91,22 @@ function PickerModal(props: RenderModalProps) {
         >
             <input
                 className={cl("date-picker")}
-                type="datetime-local"
+                type="date"
+                aria-label="Date"
                 value={value}
                 onChange={e => setValue(e.currentTarget.value)}
                 style={{
                     colorScheme: getTheme() === Theme.Light ? "light" : "dark",
                 }}
+            />
+            <input
+                className={cl("date-picker")}
+                type="text"
+                aria-label="Time in 12 or 24-hour format"
+                placeholder="HH:mm or h:mm AM/PM"
+                maxLength={8}
+                value={timeValue}
+                onChange={e => setTimeValue(e.currentTarget.value)}
             />
 
             <Heading className={cl("format-heading")}>Format</Heading>
