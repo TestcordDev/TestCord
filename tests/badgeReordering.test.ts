@@ -52,7 +52,10 @@ test("profile badges follow saved order with stable ids, including badges sharin
     ];
     const mirror: Record<string, EncryptedBadgeRecord[]> = {};
     const render: (userId: string) => Array<{ id: string; description: string; rarity?: number; }> = runInNewContext(`${compile(source)}\ngetTestCordCustomBadges;`, {
-        Settings: { plugins: {} }, getEncryptedCustomBadgesSync: () => records,
+        // Viewing another user's custom badges is the opt-in global-spoof feature.
+        Settings: { plugins: { TestcordHelper: { showGlobalSpoofedBadges: true } } }, getEncryptedCustomBadgesSync: () => records,
+        // Helpers the real module provides; this test extracts a single method.
+        globalSpoofsVisible: () => true,
         TestcordCustomBadges: mirror, getTbadgesAssetUrls: (badge: string) => [badge],
         activeTbadgesRawBase: "https://example.com", BadgePosition: { START: 0 },
         safeCosmeticIcon: () => false,

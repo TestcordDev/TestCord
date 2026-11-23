@@ -14,7 +14,7 @@ import { HypeSquadPicker } from "./hypesquad";
 export const settings = definePluginSettings({
     dashboardButton: {
         type: OptionType.COMPONENT,
-        description: "Open the Badge Spoofer control center to configure and start inflating your Discord badges",
+        description: "Open the Badge Spoofer control center to configure and start farming your Discord badges",
         component: () => (
             <Button
                 color={Button.Colors.BRAND}
@@ -24,25 +24,20 @@ export const settings = definePluginSettings({
             </Button>
         )
     },
-    defaultHours: {
+    sessionHours: {
         type: OptionType.NUMBER,
-        description: "Default claimed playtime per game (capped at 24)",
-        default: 24,
+        description: "Real hours each fake play session runs before rotating to the next game",
+        default: 1,
+    },
+    concurrency: {
+        type: OptionType.NUMBER,
+        description: "Games played simultaneously (real clients can run several at once)",
+        default: 5,
     },
     defaultStreamHours: {
         type: OptionType.NUMBER,
         description: "Hours to auto-stream (real Go Live in an empty voice channel)",
         default: 2,
-    },
-    batchSize: {
-        type: OptionType.NUMBER,
-        description: "Games farmed per wave",
-        default: 3,
-    },
-    batchDelay: {
-        type: OptionType.NUMBER,
-        description: "Delay between waves in milliseconds",
-        default: 90_000,
     },
     customFingerprint: {
         type: OptionType.STRING,

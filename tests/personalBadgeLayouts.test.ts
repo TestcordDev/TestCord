@@ -310,6 +310,9 @@ test("profile and directory merging never duplicates real or locally spoofed bad
         ...layoutModule,
         getPersonalBadgeLayout: () => sharedLayout,
         getSharedCosmeticBadges: () => sharedProfiles,
+        // Helpers the real module provides; these tests extract single methods.
+        globalSpoofsVisible: () => true,
+        sharedCosmeticsFor: () => sharedProfiles,
         directoryOwners,
         HydratedNativeDirectoryBadges,
         toDirectoryBadge: (b: { id: string; name?: string; iconSrc?: string; layoutKey?: string; cosmetic?: boolean }, uid: string) => ({
@@ -382,6 +385,9 @@ test("getDirectoryBadge and getDirectoryBadgeId never re-enter nativeDirectorySt
         },
         getPersonalBadgeLayout: () => sharedLayout,
         getSharedCosmeticBadges: () => sharedProfiles,
+        // Helpers the real module provides; these tests extract single methods.
+        globalSpoofsVisible: () => true,
+        sharedCosmeticsFor: () => sharedProfiles,
         toDirectoryBadge: (b: { id: string; name?: string; iconSrc?: string; layoutKey?: string; cosmetic?: boolean }, uid: string) => ({
             badge_id: `vc-${uid}-${b.id}`, layoutKey: b.layoutKey ?? layoutModule.badgeLayoutKey(b), cosmetic: b.cosmetic, name: b.name, owned: true, simple_icon_url: b.iconSrc,
         }),
@@ -442,6 +448,8 @@ test("shared Account Age hydrates full tiers for other viewers even when target 
         NativeCatalogTemplates: new Map<number, unknown>(),
         directoryOwners: new WeakMap<object, string>(),
         UserStore: { getCurrentUser: () => ({ id: "viewer-1" }) },
+        // Viewing another user's shared cosmetics is the opt-in global-spoof feature.
+        Settings: { plugins: { TestcordHelper: { showGlobalSpoofedBadges: true } } },
         nativeDirectoryStore: {
             getBadgeById(id: number, uid?: string) {
                 if (id !== 18 || uid === "target-1") return undefined;
@@ -461,6 +469,9 @@ test("shared Account Age hydrates full tiers for other viewers even when target 
         },
         getPersonalBadgeLayout: () => sharedLayout,
         getSharedCosmeticBadges: () => sharedProfiles,
+        // Helpers the real module provides; these tests extract single methods.
+        globalSpoofsVisible: () => true,
+        sharedCosmeticsFor: () => sharedProfiles,
         toDirectoryBadge: (b: { id: string; name?: string; iconSrc?: string; layoutKey?: string; cosmetic?: boolean }, uid: string) => ({
             badge_id: `vc-${uid}-${b.id}`, layoutKey: b.layoutKey ?? layoutModule.badgeLayoutKey(b), cosmetic: b.cosmetic, name: b.name, owned: true, simple_icon_url: b.iconSrc, tiers: [],
         }),

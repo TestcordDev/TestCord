@@ -273,11 +273,17 @@ export function invalidateChannelCache(channelId: string) {
 
 export const mergedMessageCache = new Map<string, LoggedMessage>();
 export const mergedEditTimestamps = new Map<string, number>();
+// Live message object each merge snapshot came from. MessageStore updates are
+// immutable, so a reference change means reactions/poll/flags moved on and the
+// cached merge must be rebuilt - editedTimestamp alone misses reaction-only
+// updates like poll votes.
+export const mergedLiveMessageRefs = new Map<string, unknown>();
 
 export function invalidateLoggedCaches(id: string) {
     invalidateMessageClassCache(id);
     mergedMessageCache.delete(id);
     mergedEditTimestamps.delete(id);
+    mergedLiveMessageRefs.delete(id);
 }
 
 const tempClearedEditIds = new Set<string>();

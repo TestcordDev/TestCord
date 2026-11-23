@@ -13,9 +13,10 @@ import { HypeSquadPicker } from "../hypesquad";
 import type { ServerProgress, SpoofJob, SpoofLog, SpoofProgress } from "../types";
 
 export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps }) {
-    const [hours, setHours] = useState("24");
+    const [hours, setHours] = useState("1");
     const [streamHours, setStreamHours] = useState("2");
     const [gameCount, setGameCount] = useState("");
+    const [concurrency, setConcurrency] = useState("5");
     const [fingerprint, setFingerprint] = useState("");
     const [stats, setStats] = useState(() => badgeSpooferEngine.getStats());
     const [totalAvailableGames, setTotalAvailableGames] = useState(0);
@@ -27,7 +28,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             id: "init",
             timestamp: Date.now(),
             type: "info",
-            message: "Badge Spoofer ready. Spoofs games played, playtime, and streamed hours."
+            message: "Badge Spoofer ready. Plays games in real time, tracks streamed hours, and switches HypeSquad houses."
         }
     ]);
 
@@ -61,15 +62,14 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                 setIsRunning(running);
                 setProgress({
                     total: saved.games.length,
-                    sent: saved.nextIndex,
-                    hours: saved.options.hours,
-                    streamHours: saved.options.streamHours,
-                    currentBatch: Math.ceil(saved.nextIndex / saved.options.batchSize),
-                    totalBatches: Math.ceil(saved.games.length / saved.options.batchSize),
+                    sent: saved.completed,
+                    hours: saved.sessionHours,
+                    streamHours: saved.streamHours,
+                    activeSessions: 0,
                     isRunning: running,
                     status: running
-                        ? `Resuming ${saved.nextIndex}/${saved.games.length}...`
-                        : `Paused at ${saved.nextIndex}/${saved.games.length}.`
+                        ? "Resuming saved run..."
+                        : `Paused at ${saved.completed}/${saved.games.length}.`
                 });
             }
         })();
@@ -93,7 +93,8 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
         const parsedCount = !gameCount.trim() || gameCount.toLowerCase() === "all"
             ? 25
             : Math.min(Number(gameCount) || 25, totalAvailableGames);
-        const parsedHours = Math.min(Math.max(0, Number(hours) || 0), 24);
+        const parsedHours = Math.min(Math.max(0.25, Number(hours) || 1), 24);
+        const parsedConcurrency = Math.min(Math.max(1, Number(concurrency) || 5), 10);
         const parsedStreamHours = Math.max(0, Number(streamHours) || 0);
 
         setIsRunning(true);
@@ -104,6 +105,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             count: parsedCount,
             hours: parsedHours,
             streamHours: parsedStreamHours,
+            concurrency: parsedConcurrency,
             fingerprint: fingerprint.trim() || undefined,
             onProgress: p => {
                 setProgress(p);
@@ -115,7 +117,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             }
         });
 
-        setIsRunning(false);
+        setIsRunning(badgeSpooferEngine.getIsRunning());
         setPendingJob(badgeSpooferEngine.getPendingJob());
         setStats(badgeSpooferEngine.getStats());
     };
@@ -134,7 +136,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
 
     const handleResume = async () => {
         setIsRunning(true);
-        const resumed = await badgeSpooferEngine.resumePendingJob(
+        await badgeSpooferEngine.resumePendingJob(
             log => setLogs(prev => [...prev.slice(-150), log]),
             p => {
                 setProgress(p);
@@ -143,17 +145,15 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             }
         );
 
-        setIsRunning(false);
+        setIsRunning(badgeSpooferEngine.getIsRunning());
         setPendingJob(badgeSpooferEngine.getPendingJob());
         setStats(badgeSpooferEngine.getStats());
 
-        if (!resumed) {
-            Toasts.show({
-                id: Toasts.genId(),
-                message: "No saved run to resume.",
-                type: Toasts.Type.MESSAGE
-            });
-        }
+        Toasts.show({
+            id: Toasts.genId(),
+            message: badgeSpooferEngine.getIsRunning() ? "Saved run resumed." : "No saved run to resume.",
+            type: Toasts.Type.MESSAGE
+        });
     };
 
     const handleDiscard = async () => {
@@ -192,12 +192,15 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
         ? Math.min(100, Math.round((progress.sent / progress.total) * 100))
         : 0;
 
+    const formatBadge = (p: ServerProgress["variety"]) =>
+        p.threshold != null ? `${p.current}/${p.threshold}${p.unit ? ` ${p.unit}` : ""}` : `${p.current}${p.unit ? ` ${p.unit}` : ""}`;
+
     return (
             <Modal
             {...modalProps}
             size="md"
             title="Discord Badge Spoofer"
-            subtitle="Farm Game Variety (Games Played) & Game Time (Playtime), track real Streaming hours"
+            subtitle="Farm Game Variety (Games Played) & Game Time (Playtime) in real time, track real Streaming hours"
         >
             <ModalContent scrollbarType="none" style={{ padding: "16px 20px", display: "flex", flexDirection: "column", gap: "14px" }}>
                 <div style={{
@@ -210,11 +213,11 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                     border: "1px solid var(--background-modifier-accent)"
                 }}>
                     <div>
-                        <Forms.FormTitle tag="h5" style={{ margin: 0, marginBottom: "4px", fontSize: "11px" }}>GAMES SENT</Forms.FormTitle>
+                        <Forms.FormTitle tag="h5" style={{ margin: 0, marginBottom: "4px", fontSize: "11px" }}>SESSIONS DONE</Forms.FormTitle>
                         <Text variant="heading-md/bold" color="header-primary">{stats.totalGamesClaimed.toLocaleString()}</Text>
                     </div>
                     <div>
-                        <Forms.FormTitle tag="h5" style={{ margin: 0, marginBottom: "4px", fontSize: "11px" }}>HOURS CLAIMED</Forms.FormTitle>
+                        <Forms.FormTitle tag="h5" style={{ margin: 0, marginBottom: "4px", fontSize: "11px" }}>HOURS PLAYED</Forms.FormTitle>
                         <Text variant="heading-md/bold" color="header-primary">{Math.round(stats.totalHoursClaimed).toLocaleString()}h</Text>
                     </div>
                     <div>
@@ -241,7 +244,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                         <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
                             <Text variant="text-sm/semibold" color="header-primary">Saved run paused</Text>
                             <Text variant="text-xs/normal" color="text-muted">
-                                {pendingJob.nextIndex}/{pendingJob.games.length} games already sent. It resumes automatically after a restart.
+                                {pendingJob.completed}/{pendingJob.games.length} games finished. It resumes automatically after a restart.
                             </Text>
                         </div>
                         <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
@@ -256,9 +259,9 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                 )}
 
                 <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "12px" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
                         <div>
-                            <Forms.FormTitle tag="h5">PLAY HOURS</Forms.FormTitle>
+                            <Forms.FormTitle tag="h5">SESSION HOURS</Forms.FormTitle>
                             <TextInput
                                 type="number"
                                 disabled={isRunning}
@@ -267,7 +270,21 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                                 placeholder="1"
                             />
                             <Forms.FormText style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "4px" }}>
-                                Playtime per game
+                                Real hours each game plays before rotating
+                            </Forms.FormText>
+                        </div>
+
+                        <div>
+                            <Forms.FormTitle tag="h5">CONCURRENT GAMES</Forms.FormTitle>
+                            <TextInput
+                                type="number"
+                                disabled={isRunning}
+                                value={concurrency}
+                                onChange={setConcurrency}
+                                placeholder="5"
+                            />
+                            <Forms.FormText style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "4px" }}>
+                                Games played at the same time (1-10)
                             </Forms.FormText>
                         </div>
 
@@ -294,7 +311,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                                 placeholder="25"
                             />
                             <Forms.FormText style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "4px" }}>
-                                Games to farm per run
+                                Total games to farm this run
                             </Forms.FormText>
                         </div>
                     </div>
@@ -337,15 +354,15 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "8px" }}>
                             <div>
                                 <Text variant="text-xs/medium" color="text-muted">Game Variety</Text>
-                                <Text variant="text-sm/semibold" color="header-primary">{serverProgress.gameVarietyLabel ?? `${serverProgress.games} games`}</Text>
+                                <Text variant="text-sm/semibold" color="header-primary">{formatBadge(serverProgress.variety)}</Text>
                             </div>
                             <div>
                                 <Text variant="text-xs/medium" color="text-muted">Game Time</Text>
-                                <Text variant="text-sm/semibold" color="header-primary">{serverProgress.gameTimeLabel ?? `${serverProgress.hours} hours`}</Text>
+                                <Text variant="text-sm/semibold" color="header-primary">{formatBadge(serverProgress.time)}</Text>
                             </div>
                             <div>
                                 <Text variant="text-xs/medium" color="text-muted">Streaming</Text>
-                                <Text variant="text-sm/semibold" color="header-primary">{serverProgress.streamingLabel ?? `${serverProgress.streamHours} hours`}</Text>
+                                <Text variant="text-sm/semibold" color="header-primary">{formatBadge(serverProgress.streaming)}</Text>
                             </div>
                         </div>
                     ) : (
@@ -426,7 +443,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                         Note
                     </Text>
                     <Text variant="text-xs/normal" color="text-muted" style={{ lineHeight: 1.4 }}>
-                        Events flow through Discord's own analytics pipeline with the exact shape the desktop client sends: a launch, then playtime heartbeats every 5 minutes, claimed per game and capped at 24 hours. For Streaming, the spoofer really goes live (preferably in an empty voice channel of a server you own, since your screen is genuinely broadcast) because Discord only credits streams its RTC backend actually saw. Progress is saved after every wave and resumes after a restart. Badge tiers refresh on Discord's backend within a few hours.
+                        Sessions play out in real time exactly like the desktop client: a launch event, then playtime heartbeats every 5 minutes crediting the time that actually elapsed. Backfilled bursts claiming more playtime than elapsed get discarded by Discord's backend, which is why this runs as a background farmer instead of finishing instantly. Events are delivered through TestCord's main-process science passthrough, since renderer analytics get dropped. For Streaming, the spoofer really goes live (preferably in an empty voice channel of a server you own, since your screen is genuinely broadcast) because Discord only credits streams its RTC backend actually saw. Progress is saved continuously and resumes after a restart. Badge tiers refresh on Discord's backend within a few hours.
                     </Text>
                 </div>
             </ModalContent>

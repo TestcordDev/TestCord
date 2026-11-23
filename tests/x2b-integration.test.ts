@@ -158,7 +158,7 @@ test("BadgeSpoofer shutdown clears accounting and cancels pending desktop captur
             RTCConnectionStore: { getMediaSessionId: () => "session" },
             FluxDispatcher: { dispatch: (event: { type: string; }) => dispatched.push(event) }
         }
-    }, { AbortController, setInterval: () => 1, clearInterval: (id: number) => cleared.push(id) });
+    }, { AbortController, crypto, setInterval: () => 1, clearInterval: (id: number) => cleared.push(id) });
     const engine = api.badgeSpooferEngine as {
         init(): Promise<boolean>;
         startAutoStream(hours: number, log: () => void): Promise<void>;

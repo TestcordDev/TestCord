@@ -43,6 +43,11 @@ const processedPayloads = new WeakSet<any>();
 // them, so they grew for every logged message the client rendered. Same cap, same setting.
 const mergedMessageCache = new LimitedMap<string, LoggedMessageJSON>();
 const mergedEditTimestamps = new LimitedMap<string, number>();
+// Live message object each merge snapshot came from. MessageStore updates are
+// immutable, so a reference change means reactions/poll/flags moved on and the
+// cached merge must be rebuilt - editedTimestamp alone misses reaction-only
+// updates like poll votes.
+const mergedLiveMessageRefs = new LimitedMap<string, unknown>();
 const lastChannelFetch = new Map<string, number>();
 
 const cacheThing = findByPropsLazy("commit", "getOrCreate");
@@ -55,6 +60,7 @@ export async function clearLogs(toast = true) {
 export function invalidateMessageCaches(channelId: string, messageId: string) {
     mergedMessageCache.delete(messageId);
     mergedEditTimestamps.delete(messageId);
+    mergedLiveMessageRefs.delete(messageId);
     cacheSentMessages.delete(`${channelId},${messageId}`);
     invalidateMessageClassCache(messageId);
 }
@@ -468,14 +474,16 @@ export default definePlugin({
                 invalidateMessageClassCache(messageId);
                 mergedMessageCache.delete(messageId);
                 mergedEditTimestamps.delete(messageId);
+                mergedLiveMessageRefs.delete(messageId);
                 return latestMessage;
             }
 
-            // Reuse cached merged object when message hasn't been edited
+            // Reuse cached merged object when message hasn't been edited and the
+            // live store object (reactions, poll state, flags) hasn't been replaced
             const cached = mergedMessageCache.get(messageId);
             if (cached) {
                 const latestEditTS = latestMessage?.editedTimestamp?.valueOf?.() ?? 0;
-                if (mergedEditTimestamps.get(messageId) === latestEditTS) {
+                if (mergedEditTimestamps.get(messageId) === latestEditTS && mergedLiveMessageRefs.get(messageId) === latestMessage) {
                     return messageJsonToMessageClass({ message: cached });
                 }
             }
@@ -483,6 +491,7 @@ export default definePlugin({
             const merged = { ...MLMessage, ...(latestMessage ?? {}) };
             mergedMessageCache.set(messageId, merged);
             mergedEditTimestamps.set(messageId, latestMessage?.editedTimestamp?.valueOf?.() ?? 0);
+            mergedLiveMessageRefs.set(messageId, latestMessage);
             invalidateMessageClassCache(messageId);
             return messageJsonToMessageClass({ message: merged });
         };
@@ -512,5 +521,6 @@ export default definePlugin({
         MessageStore.getMessage = this.oldGetMessage;
         mergedMessageCache.clear();
         mergedEditTimestamps.clear();
+        mergedLiveMessageRefs.clear();
     }
 });

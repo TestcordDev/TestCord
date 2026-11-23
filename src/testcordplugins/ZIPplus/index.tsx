@@ -562,7 +562,9 @@ export default definePlugin({
         {
             find: "./icon-file-${",
             replacement: {
-                match: /url:(\i),fileName:(\i),fileSize:\i,onClick:\i,onContextMenu:\i,renderAdjacentContent:(\i)\}=\i;.{0,450}?null!=\3&&\3\(\)(?=\]\})/,
+                // `.` does not cross the newlines in this module and the tail guard sits
+                // ~411 chars past the destructure, so 450 dot-matches still missed.
+                match: /url:(\i),fileName:(\i),fileSize:\i,onClick:\i,onContextMenu:\i,renderAdjacentContent:(\i)\}=\i;return[\s\S]{0,600}?null!=\3&&\3\(\)/,
                 replace: "$&,$self.ZipAttachmentPreview({attachment:{url:$1,filename:$2}})"
             }
         }

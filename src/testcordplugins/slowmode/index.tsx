@@ -560,13 +560,12 @@ let badgeHost: HTMLElement | null = null;
 let indicatorTimer: number | undefined;
 let warnedNoHost = false;
 let indicatorChannelId: string | undefined;
-let nextHostDiscovery = 0;
-let hostDiscoveryDelay = 500;
+let nextHostRefresh = 0;
 
+const HOST_REFRESH_MS = 10_000;
 const fmtShort = (ms: number) => (ms >= 10000 ? `${Math.ceil(ms / 1000)}s` : `${(ms / 1000).toFixed(1)}s`);
 
-// Find the native slowmode indicator (locale-independent):
-// 1) by class name, 2) heuristic: icon + short text on the right above the chat input
+// Find the native slowmode indicator by its class, without the old position fallback.
 function findIndicatorHost(): HTMLElement | null {
     const editor = document.querySelector<HTMLElement>('form [role="textbox"]');
     if (!editor) return null;
@@ -577,30 +576,7 @@ function findIndicatorHost(): HTMLElement | null {
     const byClass = [...scope.querySelectorAll<HTMLElement>('[class*="slowmode" i]')]
         .filter(el => !el.contains(editor) && !!el.querySelector("svg") && (el.textContent ?? "").trim().length > 0)
         .sort((a, b) => (a.textContent ?? "").length - (b.textContent ?? "").length);
-    if (byClass.length) return byClass[0];
-
-    const root = scope.parentElement ?? scope;
-    const editorRect = editor.getBoundingClientRect();
-    let best: HTMLElement | null = null;
-    let bestBottom = -Infinity;
-
-    for (const svg of root.querySelectorAll("svg")) {
-        let el = svg.parentElement;
-        for (let i = 0; i < 2 && el; i++, el = el.parentElement) {
-            if (el.contains(editor)) break;
-            const len = (el.textContent ?? "").trim().length;
-            if (len < 3 || len > 160) continue;
-            const r = el.getBoundingClientRect();
-            if (r.width === 0 || r.bottom > editorRect.top + 6 || r.top < editorRect.top - 70) continue;
-            if (r.left < editorRect.left + editorRect.width * 0.4) continue;
-            if (r.bottom > bestBottom) {
-                best = el;
-                bestBottom = r.bottom;
-            }
-            break;
-        }
-    }
-    return best;
+    return byClass[0] ?? null;
 }
 
 function ensureBadge(): HTMLSpanElement {
@@ -626,11 +602,12 @@ function detachBadge() {
 }
 
 function indicatorTick() {
+    const now = Date.now();
     const channelId = SelectedChannelStore.getChannelId();
     if (channelId !== indicatorChannelId) {
+        detachBadge();
         indicatorChannelId = channelId;
-        nextHostDiscovery = 0;
-        hostDiscoveryDelay = 500;
+        nextHostRefresh = 0;
     }
     const channel = channelId ? ChannelStore.getChannel(channelId) : undefined;
     if (!channelId || !isSlowmodeChannel(channel)) {
@@ -638,23 +615,28 @@ function indicatorTick() {
         return;
     }
 
-    if (!badgeHost || !badgeHost.isConnected) {
-        const now = Date.now();
-        if (now < nextHostDiscovery) return;
-        badgeHost = findIndicatorHost();
-        if (!badgeHost) {
-            badge?.remove();
+    // A removed composer host is cheap to notice; re-discover right away.
+    if (badgeHost && !badgeHost.isConnected) {
+        detachBadge();
+        nextHostRefresh = 0;
+    }
+
+    // DOM discovery/validation runs at most once per 10s; the countdown still ticks at 250ms.
+    if (now >= nextHostRefresh) {
+        nextHostRefresh = now + HOST_REFRESH_MS;
+        const host = findIndicatorHost();
+        if (!host) {
+            detachBadge();
             if (!warnedNoHost) {
                 warnedNoHost = true;
                 logger.warn("Slowmode indicator element not found. Countdown hidden.");
             }
-            nextHostDiscovery = now + hostDiscoveryDelay;
-            hostDiscoveryDelay = Math.min(hostDiscoveryDelay * 2, 4000);
             return;
         }
-        nextHostDiscovery = 0;
-        hostDiscoveryDelay = 500;
+        badgeHost = host;
+        warnedNoHost = false;
     }
+    if (!badgeHost) return;
 
     const el = ensureBadge();
     if (el.parentElement !== badgeHost) badgeHost.appendChild(el);
@@ -699,8 +681,7 @@ export default definePlugin({
         badge = null;
         warnedNoHost = false;
         indicatorChannelId = undefined;
-        nextHostDiscovery = 0;
-        hostDiscoveryDelay = 500;
+        nextHostRefresh = 0;
         uninstallUnlock();
         for (const timer of timers.values()) window.clearTimeout(timer);
         timers.clear();

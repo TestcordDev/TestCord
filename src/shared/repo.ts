@@ -9,6 +9,15 @@ export type ForgeId = "codeberg" | "github";
 export const TESTCORD_REPO_URL = "https://git.testcord.dev/testcord-devs/testcord";
 export const TESTCORD_API_BASE = "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftestcord";
 export const TESTCORD_OG_BADGE_URL = "https://git.testcord.dev/testcord-devs/tbadges/-/raw/main/ogbadge.png";
+export const TESTCORD_TBADGES_GITLAB_RAW_BASE = "https://git.testcord.dev/testcord-devs/tbadges/-/raw/main";
+
+// New badge art on the GitLab tbadges repo: old filenames in stored badge
+// payloads resolve to the refreshed images.
+const TBADGES_ART_REMAP: Record<string, string> = {
+    "adm.png": "admnew.png",
+    "owner.png": "ownnew.png",
+    "dev.png": "devnew.png"
+};
 
 export interface ForgeConfig {
     id: ForgeId;
@@ -176,15 +185,17 @@ export function getRawAssetUrls(relativePath: string): string[] {
 
 export function getTbadgesRawUrls(relativePath: string, preferredRawBase?: string): string[] {
     const cleanPath = relativePath.replace(/^\/+/, "");
-    if (cleanPath === "ogbadge.png") return [TESTCORD_OG_BADGE_URL];
+    const artPath = TBADGES_ART_REMAP[cleanPath] ?? cleanPath;
+    if (artPath === "ogbadge.png") return [TESTCORD_OG_BADGE_URL];
     const bases = [
         ...(preferredRawBase ? [preferredRawBase] : []),
+        TESTCORD_TBADGES_GITLAB_RAW_BASE,
         ...ORDERED_FORGES.map(f => f.tbadgesRawBase),
     ];
-    return [...new Set(bases)].map(base => `${base.replace(/\/+$/, "")}/${cleanPath}`);
+    return [...new Set(bases)].map(base => `${base.replace(/\/+$/, "")}/${artPath}`);
 }
 
-const TBADGES_URL_REGEX = /^https?:\/\/(?:raw\.githubusercontent\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:refs\/heads\/)?main|github\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:raw|blob)\/(?:refs\/heads\/)?main|codeberg\.org\/(?:Testcord|TestcordDev|x2b1)\/tbadges\/(?:raw|src)\/branch\/main|codeberg\.org\/api\/v1\/repos\/(?:Testcord|TestcordDev|x2b1)\/tbadges\/raw)\/(.+)$/i;
+const TBADGES_URL_REGEX = /^https?:\/\/(?:raw\.githubusercontent\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:refs\/heads\/)?main|github\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:raw|blob)\/(?:refs\/heads\/)?main|codeberg\.org\/(?:Testcord|TestcordDev|x2b1)\/tbadges\/(?:raw|src)\/branch\/main|codeberg\.org\/api\/v1\/repos\/(?:Testcord|TestcordDev|x2b1)\/tbadges\/raw|git\.testcord\.dev\/testcord-devs\/tbadges\/-\/raw\/main)\/(.+)$/i;
 
 export function extractTbadgesPath(badgeUrlOrFile: string): string | null {
     if (!badgeUrlOrFile) return null;

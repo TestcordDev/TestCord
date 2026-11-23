@@ -51,7 +51,8 @@ function harness(saved: unknown = []) {
         writeError?: unknown;
         echo: boolean;
         permission: boolean;
-    } = { echo: true, permission: true };
+        rateLimitPerUser: number;
+    } = { echo: true, permission: true, rateLimitPerUser: 0 };
     const module = { exports: {} };
     const sandbox = {
         module, exports: module.exports, Error, Promise, Date: class extends Date { static now() { return now; } },
@@ -75,7 +76,7 @@ function harness(saved: unknown = []) {
             }
         },
         UserStore: { getCurrentUser: () => userId ? { id: userId, premiumType: 0 } : undefined },
-        ChannelStore: { getChannel: () => ({ isPrivate: () => true, isThread: () => false, isCategory: () => false, isDirectory: () => false, isForumLikeChannel: () => false, rateLimitPerUser: 0 }) },
+        ChannelStore: { getChannel: () => ({ isPrivate: () => true, isThread: () => false, isCategory: () => false, isDirectory: () => false, isForumLikeChannel: () => false, rateLimitPerUser: control.rateLimitPerUser }) },
         PermissionsBits: { VIEW_CHANNEL: 1n, SEND_MESSAGES: 2n, SEND_MESSAGES_IN_THREADS: 4n, BYPASS_SLOWMODE: 8n },
         PermissionStore: { can: () => control.permission },
         Constants: { Endpoints: { MESSAGES: (channel: string) => `/channels/${channel}/messages`, MESSAGE: (channel: string, id: string) => `/channels/${channel}/messages/${id}` } },
@@ -392,6 +393,55 @@ test("nested response.status 429 retry_after and failed removeEntry preserve tra
     assert.equal(h.api.getEntries().length, 1);
 });
 
+test("a network drop retries on the clock and recovers when the connection returns", async () => {
+    const h = harness([savedEntry()]);
+    await h.api.start();
+    h.control.postError = new Error("network down");
+    h.traffic();
+    await h.tick(3000);
+    assert.equal(h.posts.length, 0);
+    assert.match(h.api.getEntryError("legacy-id") ?? "", /network down/);
+    assert.equal(h.api.getEntries()[0].messageId, OLD_ID);
+    await h.tick(29_999);
+    assert.equal(h.posts.length, 0);
+    h.control.postError = undefined;
+    await h.api.onConnectionOpen();
+    await h.tick(1);
+    assert.equal(h.posts.length, 1);
+    assert.equal(h.api.getEntryError("legacy-id"), undefined);
+    assert.equal(h.api.getEntries()[0].messageId, h.posts[0].id);
+    assert.equal(h.deletes.includes(`/channels/${CHANNEL}/messages/${OLD_ID}`), true);
+});
+
+test("traffic during a pending retry resets the delay instead of latching", async () => {
+    const h = harness([savedEntry()]);
+    await h.api.start();
+    h.control.postError = new Error("network down");
+    h.traffic();
+    await h.tick(3000);
+    assert.equal(h.posts.length, 0);
+    h.control.postError = undefined;
+    h.traffic("190000000000000009");
+    await h.tick(2999);
+    assert.equal(h.posts.length, 0);
+    await h.tick(1);
+    assert.equal(h.posts.length, 1);
+    assert.equal(h.api.getEntries()[0].messageId, h.posts[0].id);
+});
+
+test("a permission error still waits for user action instead of retrying", async () => {
+    const h = harness([savedEntry()]);
+    await h.api.start();
+    h.control.postError = { status: 403, message: "Missing Permissions" };
+    h.traffic();
+    await h.tick(60_000);
+    assert.equal(h.posts.length, 0);
+    h.traffic("190000000000000009");
+    await h.tick(60_000);
+    assert.equal(h.posts.length, 0);
+    assert.match(h.api.getEntryError("legacy-id") ?? "", /Missing Permissions/);
+});
+
 test("repeated external deletes without channel traffic halt repost spin", async () => {
     const h = harness([savedEntry({ delaySeconds: 0 })]);
     await h.api.start();
@@ -403,4 +453,54 @@ test("repeated external deletes without channel traffic halt repost spin", async
     }
     assert.equal(h.posts.length, 2);
     assert.match(h.api.getEntryError("legacy-id") ?? "", /deleted repeatedly/);
+});
+
+test("slowmode rejection waits out the channel window and sends without latching", async () => {
+    const h = harness([savedEntry()]);
+    h.control.rateLimitPerUser = 5;
+    await h.api.start();
+    h.control.postError = { status: 400, body: { code: 20016, message: "This action cannot be performed due to slowmode" } };
+    h.traffic();
+    await h.tick(3000);
+    assert.equal(h.posts.length, 0);
+    assert.match(h.api.getEntryError("legacy-id") ?? "", /Retrying in 5 seconds/);
+    assert.equal((h.storage.get(KEY) as StickyEntry[])[0].lastError, undefined);
+    h.control.postError = undefined;
+    await h.tick(4999);
+    assert.equal(h.posts.length, 0);
+    await h.tick(1);
+    assert.equal(h.posts.length, 1);
+    assert.equal(h.api.getEntryError("legacy-id"), undefined);
+    assert.equal(h.api.getEntries()[0].messageId, h.posts[0].id);
+    assert.equal(h.deletes.includes(`/channels/${CHANNEL}/messages/${OLD_ID}`), true);
+});
+
+test("slowmode retry_after in milliseconds is corrected against the channel window", async () => {
+    const h = harness([savedEntry()]);
+    h.control.rateLimitPerUser = 30;
+    await h.api.start();
+    h.control.postError = { status: 429, body: { code: 20016, message: "This action cannot be performed due to slowmode", retry_after: 4000 } };
+    h.traffic();
+    await h.tick(3000);
+    assert.equal(h.posts.length, 0);
+    h.control.postError = undefined;
+    await h.tick(3999);
+    assert.equal(h.posts.length, 0);
+    await h.tick(1);
+    assert.equal(h.posts.length, 1);
+});
+
+test("a slowmode message without an error body still retries on the fallback clock", async () => {
+    const h = harness([savedEntry()]);
+    await h.api.start();
+    h.control.postError = { status: 400, message: "This action cannot be performed due to slowmode" };
+    h.traffic();
+    await h.tick(3000);
+    assert.equal(h.posts.length, 0);
+    assert.match(h.api.getEntryError("legacy-id") ?? "", /Retrying in 30 seconds/);
+    h.control.postError = undefined;
+    await h.tick(29_999);
+    assert.equal(h.posts.length, 0);
+    await h.tick(1);
+    assert.equal(h.posts.length, 1);
 });

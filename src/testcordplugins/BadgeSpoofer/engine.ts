@@ -14,50 +14,78 @@ import {
     UserStore, VoiceStateStore
 } from "@webpack/common";
 
-import type { Game, ServerProgress, SpooferStats, SpoofJob, SpoofOptions } from "./types";
+import type { BadgeProgress, Game, ServerProgress, SpoofJob, SpoofLog, SpoofOptions, SpoofProgress, SpooferStats } from "./types";
 
 const logger = new Logger("BadgeSpooferEngine", "#ff73fa");
 
-const GAMES_CDN_URL = "https://cdn.discordapp.com/detectables/games.json";
-const JOB_KEY = "badge_spoofer_job";
+const GAMES_CDN_URL = "https://cdn.discordapp.com/detectables/games-v1.json";
+const SCIENCE_FALLBACK_URL = "https://canary.discord.com/api/v9/science?source=badge_spoofer";
+const STATS_KEY = "badge_spoofer_stats_v2";
+const JOB_KEY = "badge_spoofer_job_v2";
+const GAMES_CACHE_KEY = "badge_spoofer_cached_games";
 
-// Discord's desktop client heartbeats every 5 minutes, each beat reporting the
-// wall-clock time since the previous one. The server rejects beats claiming
-// wildly more than that, so every session is replayed as a chain of beats
-// whose duration matches the spacing between them, and the whole session stays
-// inside the ~24h window the backend tolerates.
-const MAX_BACKFILL_HOURS = 24;
-const MAX_BEATS_PER_SESSION = 120;
+// Discord's desktop client heartbeats every 5 minutes while a game runs, each
+// beat crediting the wall-clock time since the previous one. Server badge
+// processing discards bursts that claim more playtime than actually elapsed
+// between the events, so sessions are replayed at the same real-time cadence
+// instead of backfilled.
 const BEAT_MS = 5 * 60 * 1000;
+const MAX_SESSION_HOURS = 24;
+
+// Playtime credit comes from the ActivityTrackingStore protocol: POST /activities
+// every 30 minutes with the wall-clock seconds since the previous report, a
+// token chained from each response, and closed=true on exit. A gap longer than
+// the report interval plus its grace resets the reported duration to 0, just
+// like the real client.
+const ACTIVITY_REPORT_MS = 30 * 60 * 1000;
+const ACTIVITY_GAP_MS = 35 * 60 * 1000;
+
+// Mass mode: every cached game gets an open report, then a closed one after
+// 30 real minutes. The server only credits playtime up to the wall clock
+// between the two chained reports (per-report cap is 1800s), so concurrency
+// across all games is the only way to credit many hours at once.
+const MASS_KEY = "badge_spoofer_mass_v1";
+const MASS_PHASE2_DELAY_MS = 31 * 60 * 1000;
+const MASS_BATCH_SIZE = 25;
+const MASS_BATCH_DELAY_MS = 1000;
+
+interface ScienceEvent {
+    type: string;
+    properties: Record<string, unknown>;
+}
 
 interface AnalyticsModule {
-    default: {
-        track: (event: string, properties?: Record<string, unknown>) => Promise<void>;
-    };
+    getSuperPropertiesBase64: () => string | null;
 }
 
-interface StreamerMetaStore {
-    getStreamerActiveStreamMetadata: () => unknown;
+interface AuthenticationStore {
+    getAnalyticsToken: () => string | null;
+    getToken: () => string;
+    getSessionId: () => string | null;
 }
 
-interface MediaEngineModule {
-    getMediaEngine: () => {
-        getDesktopSource: (size: { width: number; height: number }, primary: boolean) => Promise<string | null>;
-    };
+const AnalyticsModule = findByPropsLazy("getSuperPropertiesBase64") as AnalyticsModule;
+const AuthenticationStore = findByPropsLazy("getAnalyticsToken", "getToken") as AuthenticationStore;
+
+interface ActiveSession {
+    game: Game;
+    gameSessionId: string;
+    startedAt: number;
+    lastBeatAt: number;
+    sessionHours: number;
+    activityToken: string | null;
+    lastActivityReportAt: number | null;
 }
 
-const Analytics = findByPropsLazy("addExtraAnalyticsDecorator") as AnalyticsModule;
-const StreamerMeta = findByPropsLazy("getStreamerActiveStreamMetadata") as StreamerMetaStore;
-const MediaEngineModule = findByPropsLazy("getMediaEngine") as MediaEngineModule;
-
-function track(event: string, properties: Record<string, unknown>) {
-    try {
-        void Analytics.default.track(event, properties);
-        return true;
-    } catch (e) {
-        logger.error(`Failed to track ${event}:`, e);
-        return false;
-    }
+interface MassState {
+    version: 1;
+    phase: "open" | "close";
+    index: number;
+    tokens: Record<string, string>;
+    openedAt: number | null;
+    startedAt: number;
+    creditedGames: number;
+    creditedSeconds: number;
 }
 
 function windowState(): string {
@@ -70,19 +98,34 @@ export class BadgeSpooferEngine {
     private static instance: BadgeSpooferEngine;
 
     private cachedGames: Game[] = [];
-    private activeJob: SpoofJob | null = null;
-    private abortController: AbortController | null = null;
+    private run: SpoofJob | null = null;
+    private sessions = new Map<string, ActiveSession>();
+    private beatTimer: ReturnType<typeof setInterval> | null = null;
     private isRunning = false;
     private cancelRequested = false;
-    private resumeTimeout: ReturnType<typeof setTimeout> | null = null;
-    private runPromise: Promise<void> | null = null;
+    private seq = 0;
+    private heartbeatSessionId = crypto.randomUUID();
+    private analyticsToken: string | null = null;
     private streamTimer: ReturnType<typeof setInterval> | null = null;
-    private generation = 0;
-    private enabled = false;
     private streamController: AbortController | null = null;
     private autoStreamChannelId: string | null = null;
     private autoStreamTargetHours = 0;
     private autoStreamStartHours = 0;
+    private autoStreamContext: {
+        channelId: string;
+        guildId: string | null;
+        rtcConnectionId: string | null;
+        mediaSessionId: string | null;
+        startedAt: number;
+    } | null = null;
+    private streamEventsSent = false;
+    private massState: MassState | null = null;
+    private massRunning = false;
+    private massCancelRequested = false;
+    private massOnProgress: ((p: { done: number; total: number; phase: string; creditedGames: number; creditedHours: number }) => void) | null = null;
+    private massOnLog: ((log: SpoofLog) => void) | null = null;
+    private onProgress: SpoofOptions["onProgress"] | null = null;
+    private onLog: SpoofOptions["onLog"] | null = null;
 
     private stats: SpooferStats = {
         totalGamesClaimed: 0,
@@ -100,18 +143,16 @@ export class BadgeSpooferEngine {
     }
 
     public async init() {
-        const generation = ++this.generation;
         await this.loadStats();
         await this.loadJob();
-        if (generation !== this.generation) return false;
-        this.enabled = true;
         this.startStreamAccounting();
+        void this.loadGames();
         return true;
     }
 
     public async loadStats(): Promise<SpooferStats> {
         try {
-            const saved = await DataStore.get("badge_spoofer_stats");
+            const saved = await DataStore.get(STATS_KEY);
             if (saved && typeof saved === "object") {
                 this.stats = {
                     totalGamesClaimed: Number(saved.totalGamesClaimed) || 0,
@@ -127,9 +168,9 @@ export class BadgeSpooferEngine {
         return { ...this.stats };
     }
 
-    public async saveStats(): Promise<void> {
+    private async saveStats(): Promise<void> {
         try {
-            await DataStore.set("badge_spoofer_stats", this.stats);
+            await DataStore.set(STATS_KEY, this.stats);
         } catch (e) {
             logger.error("Failed to save spoofer stats:", e);
         }
@@ -143,42 +184,45 @@ export class BadgeSpooferEngine {
         try {
             const saved = await DataStore.get(JOB_KEY);
             if (!saved || typeof saved !== "object") {
-                this.activeJob = null;
+                this.run = null;
                 return;
             }
 
             const job = saved as SpoofJob;
             if (
+                job.version !== 2 ||
                 !Array.isArray(job.games) ||
                 job.games.length === 0 ||
-                typeof job.nextIndex !== "number" ||
-                job.nextIndex < 0 ||
-                job.nextIndex > job.games.length ||
-                !job.options
+                typeof job.launched !== "number" ||
+                typeof job.completed !== "number" ||
+                typeof job.sessionHours !== "number" ||
+                typeof job.concurrency !== "number" ||
+                job.launched > job.games.length
             ) {
                 await DataStore.del(JOB_KEY);
-                this.activeJob = null;
+                this.run = null;
                 return;
             }
 
-            this.activeJob = job;
+            this.run = job;
         } catch (e) {
             logger.error("Failed to load saved spoofer job:", e);
-            this.activeJob = null;
+            this.run = null;
         }
     }
 
-    private async saveJob(job: SpoofJob) {
-        this.activeJob = job;
+    private async saveJob() {
+        if (!this.run) return;
+        this.run.updatedAt = Date.now();
         try {
-            await DataStore.set(JOB_KEY, job);
+            await DataStore.set(JOB_KEY, this.run);
         } catch (e) {
             logger.error("Failed to save spoofer job:", e);
         }
     }
 
     private async clearJob() {
-        this.activeJob = null;
+        this.run = null;
         try {
             await DataStore.del(JOB_KEY);
         } catch (e) {
@@ -187,16 +231,11 @@ export class BadgeSpooferEngine {
     }
 
     public hasPendingJob(): boolean {
-        return this.activeJob !== null;
+        return this.run !== null && !this.isRunning;
     }
 
     public getPendingJob(): SpoofJob | null {
-        if (!this.activeJob) return null;
-        return {
-            ...this.activeJob,
-            games: [...this.activeJob.games],
-            options: { ...this.activeJob.options }
-        };
+        return this.run ? { ...this.run, games: [...this.run.games] } : null;
     }
 
     public setFingerprint(fp: string) {
@@ -216,24 +255,32 @@ export class BadgeSpooferEngine {
         return this.isRunning;
     }
 
+    public getActiveSessions(): number {
+        return this.sessions.size;
+    }
+
     public async loadGames(forceReload = false): Promise<Game[]> {
         if (this.cachedGames.length > 0 && !forceReload) {
             return this.cachedGames;
         }
 
-        try {
-            if (!forceReload) {
-                const storedGames = await DataStore.get("badge_spoofer_cached_games");
+        if (!forceReload) {
+            try {
+                const storedGames = await DataStore.get(GAMES_CACHE_KEY);
                 if (Array.isArray(storedGames) && storedGames.length > 0) {
                     this.cachedGames = storedGames;
                     return this.cachedGames;
                 }
+            } catch (e) {
+                logger.error("Failed to load games cache:", e);
             }
+        }
 
-            const response = await fetch(GAMES_CDN_URL);
-            if (!response.ok) throw new Error(`HTTP ${response.status} loading games CDN`);
-
-            const data = await response.json();
+        // The renderer CSP blocks plain fetch() to the CDN, but the client's
+        // REST layer passes absolute URLs through fine.
+        try {
+            const res = await RestAPI.get({ url: GAMES_CDN_URL });
+            const data = Array.isArray(res?.body) ? res.body : [];
             const games: Game[] = [];
             const seen = new Set<string>();
 
@@ -250,8 +297,10 @@ export class BadgeSpooferEngine {
                 });
             }
 
-            this.cachedGames = games;
-            await DataStore.set("badge_spoofer_cached_games", games);
+            if (games.length > 0) {
+                this.cachedGames = games;
+                await DataStore.set(GAMES_CACHE_KEY, games);
+            }
             return games;
         } catch (e) {
             logger.error("Failed to load games database:", e);
@@ -264,17 +313,23 @@ export class BadgeSpooferEngine {
         const badges = Array.isArray(res?.body?.badges) ? res.body.badges as Array<Record<string, any>> : [];
         const byId = new Map(badges.map(b => [b.badge_id, b]));
 
-        const gameTime = byId.get(20);
-        const gameVariety = byId.get(21);
-        const streaming = byId.get(19);
+        const read = (id: number): BadgeProgress => {
+            const badge = byId.get(id);
+            const prog = badge?.progress?.[0];
+            return {
+                owned: badge?.owned === true,
+                current: prog?.current ?? 0,
+                threshold: typeof prog?.threshold === "number" ? prog.threshold : null,
+                unit: typeof prog?.unit === "string" ? prog.unit : null,
+                tier: typeof badge?.current_tier === "string" ? badge.current_tier : null,
+                label: typeof badge?.info === "string" ? badge.info : null
+            };
+        };
 
         return {
-            games: gameVariety?.progress?.[0]?.current ?? 0,
-            hours: gameTime?.progress?.[0]?.current ?? 0,
-            streamHours: streaming?.progress?.[0]?.current ?? 0,
-            gameVarietyLabel: gameVariety?.info_label ?? null,
-            gameTimeLabel: gameTime?.info_label ?? null,
-            streamingLabel: streaming?.info_label ?? null,
+            variety: read(21),
+            time: read(20),
+            streaming: read(19),
             fetchedAt: Date.now()
         };
     }
@@ -291,15 +346,134 @@ export class BadgeSpooferEngine {
         const offset = Math.floor(Math.random() * Math.max(1, ordered.length));
         const rotated = [...ordered.slice(offset), ...ordered.slice(0, offset)];
 
-        const selectedIds = rotated.slice(0, count);
-        this.stats.usedGames = [...this.stats.usedGames, ...selectedIds].slice(-pool.length);
-
         const idMap = new Map(allGames.map(g => [g.id, g]));
-        return selectedIds.map(id => idMap.get(id)!).filter(Boolean);
+        return rotated.slice(0, count).map(id => idMap.get(id)!).filter(Boolean);
     }
 
-    private buildLaunchProperties(game: Game, fingerprint?: string): Record<string, unknown> {
-        const props: Record<string, unknown> = {
+    private nextSeq(): number {
+        return ++this.seq;
+    }
+
+    private getAnalyticsToken(): string | null {
+        if (this.analyticsToken) return this.analyticsToken;
+        try {
+            this.analyticsToken = AuthenticationStore.getAnalyticsToken();
+        } catch { /* store not ready */ }
+        return this.analyticsToken;
+    }
+
+    private async refreshAnalyticsToken(): Promise<string | null> {
+        this.analyticsToken = null;
+        try {
+            const res = await RestAPI.get({
+                url: "/users/@me",
+                query: { with_analytics_token: true }
+            });
+            const token = res?.body?.analytics_token;
+            if (typeof token === "string" && token.length > 0) {
+                this.analyticsToken = token;
+                return token;
+            }
+        } catch (e) {
+            logger.warn("Analytics token refresh failed:", e);
+        }
+        return this.getAnalyticsToken();
+    }
+
+    private superProps(): string | undefined {
+        try {
+            return AnalyticsModule.getSuperPropertiesBase64() ?? undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    private async sendScience(events: ScienceEvent[]): Promise<number> {
+        // Events without the analytics token still get a 204 but the backend
+        // cannot attribute them to the account, so never send without one.
+        const analyticsToken = this.getAnalyticsToken() ?? await this.refreshAnalyticsToken();
+        const authToken = AuthenticationStore.getToken();
+        const payload = { token: analyticsToken, events };
+
+        if (typeof VencordNative !== "undefined" && VencordNative?.privacy?.postScienceEvents) {
+            try {
+                const res = await VencordNative.privacy.postScienceEvents(payload, authToken, undefined, this.superProps());
+                if (res && typeof res.status === "number" && res.status > 0) return res.status;
+                logger.warn("Native science passthrough returned no status:", res);
+            } catch (e) {
+                logger.warn("Native science passthrough failed, falling back:", e);
+            }
+        }
+
+        // The client's own analytics XHR never leaves the renderer here (it is
+        // silently dropped), so the fallback posts directly with the marker
+        // both the renderer privacy filter and the traffic guard allowlist.
+        try {
+            const res = await fetch(SCIENCE_FALLBACK_URL, {
+                method: "POST",
+                headers: {
+                    "content-type": "application/json",
+                    authorization: authToken,
+                    "x-super-properties": this.superProps() ?? "",
+                    "x-badge-spoofer": "1"
+                },
+                body: JSON.stringify(payload)
+            });
+            return res.status;
+        } catch (e) {
+            logger.error("Science batch failed:", e);
+            return 0;
+        }
+    }
+
+    // Playtime credit protocol from the client's ActivityTrackingStore: the
+    // first report carries duration 0 and a null token, every following one
+    // reports the seconds since the previous report and chains the token the
+    // server returned. closed=true marks the session's last report.
+    private async reportActivity(session: ActiveSession, closed: boolean): Promise<void> {
+        const now = Date.now();
+        let durationSec = 0;
+        if (session.lastActivityReportAt != null) {
+            const gapMs = now - session.lastActivityReportAt;
+            durationSec = Math.floor(gapMs / 1000);
+            if (gapMs > ACTIVITY_GAP_MS) durationSec = 0;
+        }
+
+        try {
+            const res = await RestAPI.post({
+                url: "/activities",
+                body: {
+                    application_id: session.game.id,
+                    token: session.activityToken,
+                    duration: durationSec,
+                    share_activity: true,
+                    distributor: null,
+                    closed,
+                    exePath: session.game.exe,
+                    voice_channel_id: SelectedChannelStore.getVoiceChannelId(),
+                    session_id: AuthenticationStore.getSessionId(),
+                    media_session_id: RTCConnectionStore.getMediaSessionId() ?? null
+                }
+            });
+            const token = (res?.body as { token?: unknown } | undefined)?.token;
+            if (typeof token === "string" && token.length > 0) {
+                session.activityToken = token;
+            }
+            session.lastActivityReportAt = now;
+            logger.info(`Activity report for ${session.game.name}: ${durationSec}s${closed ? " (closed)" : ""} [${res.status ?? "ok"}]`);
+        } catch (e) {
+            // Mirror the real store: a failed report breaks the token chain and
+            // the next report restarts the duration from zero.
+            session.activityToken = null;
+            session.lastActivityReportAt = null;
+            logger.warn(`Activity report failed for ${session.game.name}:`, e);
+        }
+    }
+
+    private launchProps(game: Game, timestamp: number, fingerprint?: string): Record<string, unknown> {        const props: Record<string, unknown> = {
+            client_track_timestamp: timestamp,
+            client_heartbeat_session_id: this.heartbeatSessionId,
+            event_sequence_number: this.nextSeq(),
             game: game.name,
             game_id: game.id,
             verified: true,
@@ -325,7 +499,15 @@ export class BadgeSpooferEngine {
             voice_channel_bitrate: null,
             voice_channel_guild_id: null,
             hidden_by_distributor: false,
-            game_metadata: null
+            game_metadata: null,
+            client_performance_cpu: null,
+            client_performance_memory: null,
+            cpu_core_count: null,
+            accessibility_features: 0,
+            rendered_locale: navigator.language || "en-US",
+            client_rtc_state: null,
+            client_app_state: "focused",
+            client_send_timestamp: timestamp
         };
 
         if (fingerprint) {
@@ -335,15 +517,17 @@ export class BadgeSpooferEngine {
         return props;
     }
 
-    private buildHeartbeatProperties(
+    private heartbeatProps(
         game: Game,
         gameSessionId: string,
         durationMs: number,
         initial: boolean,
         final: boolean,
-        timestamp?: number
-    ): Record<string, unknown> {
-        const props: Record<string, unknown> = {
+        timestamp: number
+    ): Record<string, unknown> {        return {
+            client_track_timestamp: timestamp,
+            client_heartbeat_session_id: this.heartbeatSessionId,
+            event_sequence_number: this.nextSeq(),
             game_id: game.id,
             game_name: game.name,
             game_metadata: null,
@@ -357,287 +541,370 @@ export class BadgeSpooferEngine {
             duration_tracked_ms: Math.max(0, Math.round(durationMs)),
             rtc_connection_id: null,
             media_session_id: null,
-            discord_window_state: windowState()
+            discord_window_state: windowState(),
+            client_app_state: "focused",
+            client_send_timestamp: timestamp
         };
-        // The analytics store spreads caller properties over its own defaults,
-        // so passing client_track_timestamp backdates the beat exactly like
-        // the real client would have recorded it.
-        if (timestamp != null) {
-            props.client_track_timestamp = timestamp;
-        }
-        return props;
     }
 
-    private claimGameSession(game: Game, claimMs: number, fingerprint?: string) {
-        const beatCount = Math.min(MAX_BEATS_PER_SESSION, Math.max(1, Math.ceil(claimMs / BEAT_MS)));
-        const beatLength = claimMs / beatCount;
-        const start = Date.now() - claimMs;
+    // Same property template the real client puts on every stream analytics
+    // event (RTCConnection.getStreamAnalyticsProperties). The badge pipeline
+    // only credits streams whose media session ids match a real RTC session,
+    // so these are captured from the live Go Live connection.
+    private streamProps(timestamp: number): Record<string, unknown> {
+        const ctx = this.autoStreamContext;
+        return {
+            client_track_timestamp: timestamp,
+            client_heartbeat_session_id: this.heartbeatSessionId,
+            event_sequence_number: this.nextSeq(),
+            channel_id: ctx?.channelId ?? null,
+            rtc_connection_id: ctx?.rtcConnectionId ?? null,
+            media_session_id: ctx?.mediaSessionId ?? null,
+            parent_media_session_id: null,
+            sender_user_id: UserStore.getCurrentUser()?.id ?? null,
+            context: "stream",
+            guild_id: ctx?.guildId ?? null,
+            stream_region: null,
+            stream_source_type: null,
+            guild_region: this.rtcRegion(),
+            participant_type: "streamer",
+            share_application_name: null,
+            share_application_id: null,
+            share_application_executable: null,
+            share_application_distributor: null,
+            share_application_distributor_game_id: null,
+            share_application_game_metadata: null,
+            video_layout: null,
+            client_event_source: null,
+            voice_backend_version: null,
+            rtc_worker_backend_version: null,
+            client_send_timestamp: timestamp
+        };
+    }
 
-        const launchProps = this.buildLaunchProperties(game, fingerprint);
-        launchProps.client_track_timestamp = start;
-        track("launch_game", launchProps);
-
-        const gameSessionId = crypto.randomUUID();
-        track("running_game_heartbeat", this.buildHeartbeatProperties(game, gameSessionId, 0, true, false, start));
-
-        for (let i = 1; i <= beatCount; i++) {
-            track("running_game_heartbeat", this.buildHeartbeatProperties(
-                game,
-                gameSessionId,
-                beatLength,
-                false,
-                i === beatCount,
-                start + i * beatLength
-            ));
+    private rtcRegion(): string | null {
+        try {
+            const store = RTCConnectionStore as { getHostname?: () => string | null } | null;
+            const hostname = store?.getHostname?.();
+            return /^([a-z]+-[a-z]+)/.exec(hostname ?? "")?.[1] ?? null;
+        } catch {
+            return null;
         }
+    }
+
+    private sendStreamJoined(): void {
+        const ctx = this.autoStreamContext;
+        if (!ctx) return;
+        const now = Date.now();
+        void this.sendScience([{
+            type: "media_session_joined",
+            properties: {
+                ...this.streamProps(now),
+                channel_type: null,
+                raw_thermal_state: null
+            }
+        }]);
+    }
+
+    private sendStreamStarted(): void {
+        const now = Date.now();
+        void this.sendScience([{
+            type: "video_stream_started",
+            properties: {
+                ...this.streamProps(now),
+                connection_type: null,
+                effective_connection_speed: null,
+                service_provider: null
+            }
+        }]);
+    }
+
+    private sendStreamEnded(): void {
+        const ctx = this.autoStreamContext;
+        if (!ctx) return;
+        const now = Date.now();
+        const durationSec = Math.max(1, Math.round((now - ctx.startedAt) / 1000));
+        void this.sendScience([{
+            type: "video_stream_ended",
+            properties: {
+                ...this.streamProps(now),
+                reason: "STREAM_STOPPED",
+                duration: durationSec,
+                avg_resolution: 1080,
+                avg_fps: 30,
+                num_frames: durationSec * 30,
+                num_packets_lost: 0,
+                num_keyframes: Math.max(1, Math.floor(durationSec / 5))
+            }
+        }]);
+    }
+
+    private async launchSession(game: Game, sessionHours: number, fingerprint?: string): Promise<void> {
+        const now = Date.now();
+        const gameSessionId = crypto.randomUUID();
+        // Register synchronously so a concurrent tick sees the session exists
+        // and does not complete the run while launches are still in flight.
+        const session: ActiveSession = { game, gameSessionId, startedAt: now, lastBeatAt: now, sessionHours, activityToken: null, lastActivityReportAt: null };
+        this.sessions.set(game.id, session);
+
+        const status = await this.sendScience([
+            { type: "launch_game", properties: this.launchProps(game, now, fingerprint) },
+            { type: "running_game_heartbeat", properties: this.heartbeatProps(game, gameSessionId, 0, true, false, now) }
+        ]);
+
+        if (status >= 200 && status < 300) {
+            await this.reportActivity(session, false);
+            logger.info(`Launched ${game.name} (${sessionHours}h session) [${status}]`);
+            this.log("success", `Now playing ${game.name} (session runs ${sessionHours}h) [${status}]`);
+        } else {
+            this.sessions.delete(game.id);
+            logger.warn(`Launch for ${game.name} rejected [${status}]`);
+            this.log("error", `Launch for ${game.name} rejected [${status || "no response"}]`);
+        }
+    }
+
+    private async endSession(session: ActiveSession, credit: boolean): Promise<void> {
+        this.sessions.delete(session.game.id);
+        const now = Date.now();
+        const duration = Math.max(0, now - session.lastBeatAt);
+        const status = await this.sendScience([
+            { type: "running_game_heartbeat", properties: this.heartbeatProps(session.game, session.gameSessionId, duration, false, true, now) }
+        ]);
+        if (status < 200 || status >= 300) {
+            this.log("warn", `Final heartbeat for ${session.game.name} failed [${status || "no response"}]`);
+        }
+        await this.reportActivity(session, true);
+
+        if (!credit) return;
 
         this.stats.totalGamesClaimed++;
-        this.stats.totalHoursClaimed += claimMs / 3600_000;
+        this.stats.totalHoursClaimed += session.sessionHours;
+        this.stats.usedGames = [...this.stats.usedGames, session.game.id].slice(-Math.max(1, this.cachedGames.length));
+        await this.saveStats();
+        if (this.run) {
+            this.run.completed++;
+            await this.saveJob();
+        }
+        logger.info(`Finished ${session.game.name} (${this.run?.completed ?? "?"}/${this.run?.games.length ?? "?"} this run)`);
+        this.log("success", `Finished ${session.game.name} (${this.run?.completed ?? "?"}/${this.run?.games.length ?? "?"} games this run)`);
+    }
+
+    private fillSlots(): void {
+        if (!this.run) return;
+        while (this.run.launched < this.run.games.length && this.sessions.size < this.run.concurrency) {
+            const game = this.run.games[this.run.launched];
+            this.run.launched++;
+            void this.launchSession(game, this.run.sessionHours, this.run.fingerprint)
+                .then(() => this.saveJob());
+        }
+    }
+
+    private emitProgress(isRunning: boolean, status: string): void {
+        this.onProgress?.({
+            total: this.run?.games.length ?? 0,
+            sent: this.run?.completed ?? 0,
+            hours: this.run?.sessionHours ?? 0,
+            streamHours: this.run?.streamHours,
+            activeSessions: this.sessions.size,
+            isRunning,
+            status
+        });
+    }
+
+    private tick = async (): Promise<void> => {
+        if (!this.run || this.cancelRequested) return;
+
+        const now = Date.now();
+        for (const session of [...this.sessions.values()]) {
+            if (now - session.startedAt >= session.sessionHours * 3600_000) {
+                await this.endSession(session, true);
+            } else {
+                const duration = Math.max(0, now - session.lastBeatAt);
+                session.lastBeatAt = now;
+                const status = await this.sendScience([
+                    { type: "running_game_heartbeat", properties: this.heartbeatProps(session.game, session.gameSessionId, duration, false, false, now) }
+                ]);
+                if (status === 401 || status === 403) {
+                    this.log("warn", "Auth rejected, refreshing analytics token.");
+                    await this.refreshAnalyticsToken();
+                } else if (status >= 400) {
+                    this.log("warn", `Heartbeat for ${session.game.name} failed [${status}]`);
+                }
+
+                if (session.lastActivityReportAt == null || now - session.lastActivityReportAt >= ACTIVITY_REPORT_MS) {
+                    await this.reportActivity(session, false);
+                }
+            }
+        }
+
+        this.fillSlots();
+
+        if (this.run.launched >= this.run.games.length && this.sessions.size === 0) {
+            this.completeRun(`Completed: ${this.run.completed} games played. Badge progress updates on Discord's backend within a few hours.`);
+        } else {
+            this.emitProgress(true, `${this.run.completed}/${this.run.games.length} games done, ${this.sessions.size} sessions live.`);
+        }
+    };
+
+    private completeRun(status: string): void {
+        this.stopBeatTimer();
+        this.isRunning = false;
+        this.sessions.clear();
+        const finished = this.run?.completed ?? 0;
+        void this.clearJob();
+        this.emitProgress(false, status);
+        this.onLog?.({
+            id: Math.random().toString(36).substring(2, 9),
+            timestamp: Date.now(),
+            type: "success",
+            message: status
+        });
+        logger.info(`Run finished: ${finished} games`);
+    }
+
+    private stopBeatTimer() {
+        if (this.beatTimer !== null) {
+            clearInterval(this.beatTimer);
+            this.beatTimer = null;
+        }
+    }
+
+    private log(type: "info" | "success" | "warn" | "error", message: string) {
+        this.onLog?.({
+            id: Math.random().toString(36).substring(2, 9),
+            timestamp: Date.now(),
+            type,
+            message
+        });
     }
 
     public async startSpoofing(options: SpoofOptions): Promise<void> {
-        const { generation } = this;
         if (this.isRunning) {
-            options.onLog?.({
-                id: Math.random().toString(36).substring(2, 9),
-                timestamp: Date.now(),
-                type: "warn",
-                message: "Spoofer is already running."
-            });
+            this.log("warn", "Spoofer is already running.");
             return;
         }
 
-        if (this.resumeTimeout) {
-            clearTimeout(this.resumeTimeout);
-            this.resumeTimeout = null;
-        }
+        this.onProgress = options.onProgress ?? null;
+        this.onLog = options.onLog ?? null;
 
-        const log = (type: "info" | "success" | "warn" | "error", message: string) => {
-            options.onLog?.({
-                id: Math.random().toString(36).substring(2, 9),
-                timestamp: Date.now(),
-                type,
-                message
-            });
-        };
-
-        log("info", "Initializing Badge Spoofer...");
+        this.log("info", "Initializing Badge Spoofer...");
 
         const allGames = await this.loadGames();
-        if (!this.enabled || generation !== this.generation || this.isRunning) return;
         if (allGames.length === 0) {
-            log("error", "Could not load games database from Discord CDN. Check network connection.");
+            this.log("error", "Could not load the games database. Check your connection and reload the database.");
             return;
         }
 
-        log("info", `Loaded ${allGames.length} detectable games from Discord database.`);
+        this.log("info", `Loaded ${allGames.length} detectable games.`);
 
-        const targetCount = Math.min(Math.max(1, options.count || 25), allGames.length);
-        const hours = Math.min(Math.max(0, options.hours || 0), MAX_BACKFILL_HOURS);
+        const total = Math.min(Math.max(1, options.count || 25), allGames.length);
+        const sessionHours = Math.min(Math.max(0.25, options.hours || 1), MAX_SESSION_HOURS);
+        const concurrency = Math.max(1, Math.min(options.concurrency || 5, 10));
         const streamHours = Math.max(0, options.streamHours || 0);
-        const batchSize = Math.max(1, Math.min(options.batchSize || 3, 10));
-        const batchDelay = Math.max(15_000, options.batchDelay || 90_000);
         const fingerprint = options.fingerprint || this.stats.fingerprint || undefined;
-        const selectedGames = this.selectGames(allGames, targetCount);
+        const selectedGames = this.selectGames(allGames, total);
+
+        const analyticsToken = this.getAnalyticsToken() ?? await this.refreshAnalyticsToken();
+        if (!analyticsToken) {
+            this.log("error", "No analytics token available. The saved run will resume on next start.");
+            return;
+        }
 
         if (streamHours > 0) {
             // Fire and forget: the run keeps farming playtime while the stream
             // stays up. Real Go Live is the only thing Discord credits for the
             // Streaming badge, so we run one for real.
-            void this.startAutoStream(Math.min(streamHours, MAX_BACKFILL_HOURS), log).catch(error => {
-                logger.error("Auto Stream failed:", error);
-                this.stopAutoStream("Could not start streaming.");
-            });
+            void this.startAutoStream(Math.min(streamHours, MAX_SESSION_HOURS));
         }
 
-        const job: SpoofJob = {
-            version: 1,
+        this.run = {
+            version: 2,
             id: crypto.randomUUID(),
             createdAt: Date.now(),
             updatedAt: Date.now(),
             games: selectedGames,
-            nextIndex: 0,
-            options: { hours, streamHours, batchSize, batchDelay, fingerprint }
+            launched: 0,
+            completed: 0,
+            sessionHours,
+            streamHours,
+            concurrency,
+            fingerprint
         };
-
-        this.abortController = new AbortController();
-        this.isRunning = true;
+        this.sessions.clear();
+        this.seq = 0;
+        this.heartbeatSessionId = crypto.randomUUID();
         this.cancelRequested = false;
-        this.activeJob = job;
-        await this.saveJob(job);
+        this.isRunning = true;
+        await this.saveJob();
 
-        log("info", `Targeting ${targetCount} games: up to ${hours}h claimed play per game, ${batchSize} games per wave.`);
+        this.log("info", `Farming ${total} games: ${sessionHours}h real play per game, ${concurrency} sessions in parallel. Progress checks in every 5 minutes like a real client.`);
 
-        this.runPromise = this.runJob(job, log, options.onProgress);
-        try {
-            await this.runPromise;
-        } finally {
-            this.runPromise = null;
-        }
+        this.beatTimer = setInterval(() => {
+            void this.tick().catch(e => logger.error("Beat tick failed:", e));
+        }, BEAT_MS);
+        void this.tick().catch(e => logger.error("First beat tick failed:", e));
     }
 
-    public scheduleResume(delayMs = 5000) {
-        if (!this.enabled || !this.activeJob || this.isRunning || this.resumeTimeout) return;
-
-        this.resumeTimeout = setTimeout(() => {
-            this.resumeTimeout = null;
-            void this.resumePendingJob();
-        }, delayMs);
-    }
-
-    public async resumePendingJob(
-        onLog?: SpoofOptions["onLog"],
-        onProgress?: SpoofOptions["onProgress"]
-    ): Promise<boolean> {
-        if (this.resumeTimeout) {
-            clearTimeout(this.resumeTimeout);
-            this.resumeTimeout = null;
-        }
-        if (!this.enabled || this.isRunning || !this.activeJob) return false;
-
-        const job = this.activeJob;
-        if (job.nextIndex >= job.games.length) {
+    public async resumePendingJob(onLog?: SpoofOptions["onLog"], onProgress?: SpoofOptions["onProgress"]): Promise<boolean> {
+        if (this.isRunning || !this.run) return false;
+        if (this.run.completed >= this.run.games.length && this.sessions.size === 0) {
             await this.clearJob();
             return false;
         }
 
-        const log = (type: "info" | "success" | "warn" | "error", message: string) => {
-            onLog?.({
-                id: Math.random().toString(36).substring(2, 9),
-                timestamp: Date.now(),
-                type,
-                message
-            });
-        };
+        if (onLog) this.onLog = onLog;
+        if (onProgress) this.onProgress = onProgress;
 
-        this.abortController = new AbortController();
-        this.isRunning = true;
+        const analyticsToken = this.getAnalyticsToken() ?? await this.refreshAnalyticsToken();
+        if (!analyticsToken) {
+            this.log("warn", "No analytics token yet, the run resumes once the client fetches one.");
+            return false;
+        }
+
         this.cancelRequested = false;
-        this.runPromise = this.runJob(job, log, onProgress);
-        try {
-            await this.runPromise;
-        } finally {
-            this.runPromise = null;
+        this.isRunning = true;
+        // Sessions abandoned by a restart never got a final heartbeat, so the
+        // server saw them quit. Re-run everything that did not complete.
+        this.run.launched = this.run.completed;
+        this.heartbeatSessionId = crypto.randomUUID();
+        this.log("info", `Resuming saved run (${this.run.completed}/${this.run.games.length} games done)...`);
+        this.beatTimer = setInterval(() => {
+            void this.tick().catch(e => logger.error("Beat tick failed:", e));
+        }, BEAT_MS);
+        if (this.run.streamHours > 0) {
+            void this.startAutoStream(Math.min(Math.max(0.1, this.run.streamHours), MAX_SESSION_HOURS));
         }
+        // Launches send their own initial heartbeat; the first beat tick comes
+        // around in 5 minutes, so no immediate tick here.
+        this.fillSlots();
         return true;
-    }
-
-    private async runJob(
-        job: SpoofJob,
-        log: (type: "info" | "success" | "warn" | "error", message: string) => void,
-        onProgress?: SpoofOptions["onProgress"]
-    ) {
-        const { hours, batchSize, batchDelay, fingerprint } = job.options;
-        const selectedGames = job.games;
-        const targetCount = selectedGames.length;
-        const totalBatches = Math.ceil(targetCount / batchSize);
-        // Clamp here too: jobs saved by older versions can carry huge claims.
-        const claimMs = Math.floor(Math.min(Math.max(0, hours), MAX_BACKFILL_HOURS) * 3600 * 1000);
-
-        log("info", `Starting spoofing run: ${targetCount} games in ${totalBatches} waves.`);
-
-        let index = job.nextIndex;
-
-        try {
-            while (index < targetCount) {
-                if (this.abortController?.signal.aborted || this.cancelRequested) {
-                    log("warn", "Spoofing cancelled by user.");
-                    break;
-                }
-
-                const batchIndex = Math.floor(index / batchSize) + 1;
-                const chunk = selectedGames.slice(index, index + batchSize);
-
-                for (const game of chunk) {
-                    this.claimGameSession(game, claimMs, fingerprint);
-                }
-
-                index += chunk.length;
-                job.nextIndex = index;
-                job.updatedAt = Date.now();
-                await Promise.all([this.saveStats(), this.saveJob(job)]);
-
-                log("success", `Wave ${batchIndex}/${totalBatches} sent (${index}/${targetCount} games, up to ${hours}h claimed each).`);
-
-                onProgress?.({
-                    total: targetCount,
-                    sent: index,
-                    hours,
-                    streamHours: job.options.streamHours,
-                    currentBatch: batchIndex,
-                    totalBatches,
-                    isRunning: true,
-                    status: `Sent ${index}/${targetCount} games`
-                });
-
-                if (index < targetCount) {
-                    const jitter = 0.8 + Math.random() * 0.4;
-                    await sleep(batchDelay * jitter);
-                }
-            }
-        } catch (e) {
-            logger.error("Badge spoofer run failed:", e);
-            log("error", `Run paused: ${e instanceof Error ? e.message : String(e)}. It will resume on next start.`);
-        } finally {
-            this.isRunning = false;
-
-            const completed = job.nextIndex >= targetCount;
-            if (completed || this.cancelRequested) {
-                await this.clearJob();
-            } else {
-                job.updatedAt = Date.now();
-                await this.saveJob(job);
-            }
-
-            onProgress?.({
-                total: targetCount,
-                sent: job.nextIndex,
-                hours,
-                streamHours: job.options.streamHours,
-                currentBatch: Math.ceil(job.nextIndex / batchSize),
-                totalBatches,
-                isRunning: false,
-                status: completed
-                    ? `Completed: ${job.nextIndex} games claimed.`
-                    : this.cancelRequested
-                        ? `Cancelled at ${job.nextIndex}/${targetCount}.`
-                        : `Paused at ${job.nextIndex}/${targetCount}. Resumes on next start.`
-            });
-
-            if (completed) {
-                log("success", `Finished: ${job.nextIndex} games claimed. Discord updates badge progress on its backend within a few hours.`);
-            } else if (!this.cancelRequested) {
-                log("warn", `Paused at ${job.nextIndex}/${targetCount} games. It will resume automatically on the next Discord start.`);
-            }
-        }
     }
 
     public async cancelSpoofing() {
         this.cancelRequested = true;
-        if (this.resumeTimeout) {
-            clearTimeout(this.resumeTimeout);
-            this.resumeTimeout = null;
+        this.stopBeatTimer();
+
+        // Close live sessions politely so the server sees them end.
+        for (const session of [...this.sessions.values()]) {
+            await this.endSession(session, false);
         }
-        this.abortController?.abort();
-        this.stopAutoStream("Spoofing stopped.");
-        if (this.runPromise) await this.runPromise;
+
         this.isRunning = false;
+        await this.clearJob();
+        this.emitProgress(false, "Cancelled.");
         this.stopAutoStream("Spoofing stopped.");
     }
 
     public stopSpoofing() {
-        this.enabled = false;
-        this.generation++;
-        if (this.streamTimer) {
+        this.stopBeatTimer();
+        if (this.streamTimer !== null) {
             clearInterval(this.streamTimer);
             this.streamTimer = null;
         }
         this.stopAutoStream("Plugin disabled.");
-        if (this.resumeTimeout) {
-            clearTimeout(this.resumeTimeout);
-            this.resumeTimeout = null;
-        }
-        this.abortController?.abort();
+        // Keep the job so disabling the plugin mid-run resumes later.
+        this.isRunning = false;
+        this.sessions.clear();
     }
 
     private pickStreamChannel(): string | null {
@@ -665,12 +932,12 @@ export class BadgeSpooferEngine {
         return null;
     }
 
-    private async startAutoStream(targetHours: number, log: (type: "info" | "success" | "warn" | "error", message: string) => void) {
-        if (!this.enabled || this.streamController || StreamerMeta.getStreamerActiveStreamMetadata()) return;
+    private async startAutoStream(targetHours: number) {
+        if (this.streamController || this.autoStreamChannelId) return;
 
         const channelId = this.pickStreamChannel();
         if (!channelId) {
-            log("error", "Auto Stream found no usable voice channel. Join one yourself or create a server you own with a voice channel, then run it again.");
+            this.log("error", "Auto Stream found no usable voice channel. Join one yourself or create a server you own with a voice channel, then run it again.");
             return;
         }
 
@@ -684,7 +951,7 @@ export class BadgeSpooferEngine {
             if (controller.signal.aborted) return;
         }
         if (!RTCConnectionStore.getMediaSessionId()) {
-            log("error", `Could not connect to voice channel ${channelId}. Auto Stream cancelled.`);
+            this.log("error", `Could not connect to voice channel ${channelId}. Auto Stream cancelled.`);
             this.stopAutoStream("Could not connect.");
             return;
         }
@@ -697,6 +964,11 @@ export class BadgeSpooferEngine {
             soundshareEnabled: true
         });
 
+        const MediaEngineModule = findByPropsLazy("getMediaEngine") as {
+            getMediaEngine: () => {
+                getDesktopSource: (size: { width: number; height: number }, primary: boolean) => Promise<string | null>;
+            };
+        };
         let sourceId: string | null = null;
         try {
             sourceId = await MediaEngineModule.getMediaEngine().getDesktopSource({ width: 1920, height: 1080 }, true);
@@ -705,7 +977,7 @@ export class BadgeSpooferEngine {
         }
         if (controller.signal.aborted) return;
         if (!sourceId) {
-            log("error", "Could not capture a desktop source for Go Live. Auto Stream cancelled.");
+            this.log("error", "Could not capture a desktop source for Go Live. Auto Stream cancelled.");
             this.stopAutoStream("Could not capture a source.");
             return;
         }
@@ -722,21 +994,40 @@ export class BadgeSpooferEngine {
             analyticsLocations: []
         });
 
+        const StreamerMeta = findByPropsLazy("getStreamerActiveStreamMetadata") as {
+            getStreamerActiveStreamMetadata: () => unknown;
+        };
         for (let i = 0; i < 40 && !StreamerMeta.getStreamerActiveStreamMetadata(); i++) {
             await sleep(250);
             if (controller.signal.aborted) return;
         }
 
         if (!StreamerMeta.getStreamerActiveStreamMetadata()) {
-            log("error", "Go Live did not start. Auto Stream cancelled.");
+            this.log("error", "Go Live did not start. Auto Stream cancelled.");
             this.stopAutoStream("Go Live did not start.");
             return;
         }
 
-        this.autoStreamChannelId = channelId;
         this.autoStreamTargetHours = targetHours;
         this.autoStreamStartHours = this.stats.totalStreamHoursClaimed;
-        log("success", `Auto Stream is live in ${channel?.name ?? channelId}. Streaming badge hours accrue in real time; it stops automatically after ${targetHours}h.`);
+        this.autoStreamContext = {
+            channelId,
+            guildId: channel?.guild_id ?? null,
+            rtcConnectionId: RTCConnectionStore.getRTCConnectionId() ?? null,
+            mediaSessionId: RTCConnectionStore.getMediaSessionId() ?? null,
+            startedAt: Date.now()
+        };
+
+        // The real client emits these stream analytics events for every Go
+        // Live, but through the analytics pipeline that never leaves the
+        // renderer here. Re-emit them over the working path so the backend
+        // can actually credit the streaming hours.
+        this.sendStreamJoined();
+        this.sendStreamStarted();
+        this.streamEventsSent = true;
+        logger.info(`Stream credit events sent (rtc ${this.autoStreamContext.rtcConnectionId}, media ${this.autoStreamContext.mediaSessionId})`);
+
+        this.log("success", `Auto Stream is live in ${channel?.name ?? channelId}. Streaming badge hours accrue in real time; it stops automatically after ${targetHours}h.`);
     }
 
     public stopAutoStream(reason: string) {
@@ -744,24 +1035,59 @@ export class BadgeSpooferEngine {
         this.streamController = null;
         if (!this.autoStreamChannelId) return;
 
+        this.sendStreamEnded();
+        this.streamEventsSent = false;
+
         if (SelectedChannelStore.getVoiceChannelId() === this.autoStreamChannelId) {
             ChannelActions.selectVoiceChannel(null);
         }
         this.autoStreamChannelId = null;
         this.autoStreamTargetHours = 0;
+        this.autoStreamContext = null;
         logger.info(`Auto Stream stopped: ${reason}`);
     }
 
     private startStreamAccounting() {
         if (this.streamTimer) return;
+        const StreamerMeta = findByPropsLazy("getStreamerActiveStreamMetadata") as {
+            getStreamerActiveStreamMetadata: () => unknown;
+        };
         this.streamTimer = setInterval(() => {
             try {
-                if (StreamerMeta.getStreamerActiveStreamMetadata()) {
+                const live = StreamerMeta.getStreamerActiveStreamMetadata() != null;
+                if (live) {
                     this.stats.totalStreamHoursClaimed += 1 / 60;
                     if (Math.round(this.stats.totalStreamHoursClaimed * 60) % 5 === 0) {
                         this.saveStats();
                     }
+
+                    // The credit events the real client emits for a Go Live go
+                    // through the analytics pipeline that never leaves the
+                    // renderer, so watch for any live stream (manual or auto)
+                    // and emit them over the working path with the real RTC
+                    // session ids.
+                    if (!this.streamEventsSent) {
+                        const channelId = SelectedChannelStore.getVoiceChannelId();
+                        const channel = channelId != null ? ChannelStore.getChannel(channelId) : null;
+                        this.autoStreamContext = {
+                            channelId: channelId ?? "unknown",
+                            guildId: channel?.guild_id ?? null,
+                            rtcConnectionId: RTCConnectionStore.getRTCConnectionId() ?? null,
+                            mediaSessionId: RTCConnectionStore.getMediaSessionId() ?? null,
+                            startedAt: Date.now()
+                        };
+                        this.sendStreamJoined();
+                        this.sendStreamStarted();
+                        this.streamEventsSent = true;
+                        logger.info("Live stream detected, stream credit events sent");
+                    }
+                } else if (this.streamEventsSent) {
+                    this.sendStreamEnded();
+                    this.streamEventsSent = false;
+                    this.autoStreamContext = null;
+                    logger.info("Stream ended, stream end credit event sent");
                 }
+
                 if (
                     this.autoStreamChannelId &&
                     this.autoStreamTargetHours > 0 &&
@@ -771,6 +1097,226 @@ export class BadgeSpooferEngine {
                 }
             } catch { /* store not ready yet */ }
         }, 60_000);
+    }
+
+    private async loadMassState(): Promise<MassState | null> {
+        try {
+            const saved = await DataStore.get(MASS_KEY);
+            if (saved && typeof saved === "object" && (saved as MassState).version === 1) {
+                this.massState = saved as MassState;
+            }
+        } catch (e) {
+            logger.error("Failed to load mass state:", e);
+        }
+        return this.massState;
+    }
+
+    private async saveMassState(): Promise<void> {
+        if (!this.massState) return;
+        try {
+            await DataStore.set(MASS_KEY, this.massState);
+        } catch (e) {
+            logger.error("Failed to save mass state:", e);
+        }
+    }
+
+    private async clearMassState(): Promise<void> {
+        this.massState = null;
+        try {
+            await DataStore.del(MASS_KEY);
+        } catch (e) {
+            logger.error("Failed to clear mass state:", e);
+        }
+    }
+
+    private async rawActivityReport(game: Game, token: string | null, durationSec: number, closed: boolean): Promise<string | null> {
+        try {
+            const res = await RestAPI.post({
+                url: "/activities",
+                body: {
+                    application_id: game.id,
+                    token,
+                    duration: durationSec,
+                    share_activity: true,
+                    distributor: null,
+                    closed,
+                    exePath: game.exe,
+                    voice_channel_id: null,
+                    session_id: AuthenticationStore.getSessionId(),
+                    media_session_id: null
+                }
+            });
+            const nextToken = (res?.body as { token?: unknown } | undefined)?.token;
+            return typeof nextToken === "string" && nextToken.length > 0 ? nextToken : null;
+        } catch (e: any) {
+            if (e?.status === 429) throw e;
+            logger.warn(`Mass activity report failed for ${game.name}:`, e?.status ?? e?.message ?? e);
+            return null;
+        }
+    }
+
+    private massEmit(done: number, total: number): void {
+        this.massOnProgress?.({
+            done,
+            total,
+            phase: this.massState?.phase ?? "done",
+            creditedGames: this.massState?.creditedGames ?? 0,
+            creditedHours: Math.round((this.massState?.creditedSeconds ?? 0) / 3600)
+        });
+    }
+
+    private massLog(type: "info" | "success" | "warn" | "error", message: string): void {
+        this.massOnLog?.({
+            id: Math.random().toString(36).substring(2, 9),
+            timestamp: Date.now(),
+            type,
+            message
+        });
+    }
+
+    public getMassRunning(): boolean {
+        return this.massRunning;
+    }
+
+    public getMassState(): MassState | null {
+        return this.massState ? { ...this.massState, tokens: { ...this.massState.tokens } } : null;
+    }
+
+    public async startMassSpoof(onProgress?: (p: { done: number; total: number; phase: string; creditedGames: number; creditedHours: number }) => void, onLog?: (log: SpoofLog) => void, resumeOnly = false): Promise<void> {
+        if (this.massRunning) {
+            this.massLog("warn", "Mass spoof is already running.");
+            return;
+        }
+
+        this.massOnProgress = onProgress ?? null;
+        this.massOnLog = onLog ?? null;
+
+        const saved = await this.loadMassState();
+        if (!saved && resumeOnly) return;
+
+        const games = await this.loadGames();
+        if (games.length === 0) {
+            this.massLog("error", "Games database is empty. Reload it from the dashboard first.");
+            return;
+        }
+
+        if (!saved) {
+            this.massState = {
+                version: 1,
+                phase: "open",
+                index: 0,
+                tokens: {},
+                openedAt: null,
+                startedAt: Date.now(),
+                creditedGames: 0,
+                creditedSeconds: 0
+            };
+        }
+
+        const state = this.massState!;
+        this.massRunning = true;
+        this.massCancelRequested = false;
+        this.massLog("info", saved
+            ? `Resuming mass spoof: phase ${state.phase}, ${state.index}/${games.length} games, ${state.creditedGames} credited.`
+            : `Mass spoof started for ${games.length} games: open phase now, close phase fires 31 minutes later. Expect roughly ${(games.length * 2 / (1000 / MASS_BATCH_DELAY_MS) / 60).toFixed(0)} minutes per phase.`);
+
+        try {
+            await this.massLoop(games);
+        } catch (e) {
+            logger.error("Mass spoof failed:", e);
+            this.massLog("error", `Mass spoof paused: ${e instanceof Error ? e.message : String(e)}. It resumes on next start.`);
+        } finally {
+            this.massRunning = false;
+        }
+    }
+
+    private async massLoop(games: Game[]): Promise<void> {
+        const state = this.massState!;
+
+        if (state.phase === "open") {
+            await this.massPhase("open", games, state.index, async (game, i) => {
+                const token = await this.rawActivityReport(game, null, 0, false);
+                if (token) state.tokens[game.id] = token;
+                state.index = i + 1;
+            });
+            if (this.massCancelRequested) return;
+
+            state.phase = "close";
+            state.openedAt = Date.now();
+            state.index = 0;
+            await this.saveMassState();
+            this.massLog("success", `Open phase done for ${Object.keys(state.tokens).length} games. Close phase fires in 31 minutes with ${(1800 / 3600).toFixed(1)}h credited per game.`);
+            this.massEmit(state.index, games.length);
+
+            const waitStart = Date.now();
+            while (Date.now() - waitStart < MASS_PHASE2_DELAY_MS) {
+                if (this.massCancelRequested) return;
+                await sleep(5000);
+            }
+        }
+
+        if (this.massCancelRequested) return;
+
+        // Close phase: duration is capped by the server at 1800s and validated
+        // against the wall clock since the open report, so report the real
+        // elapsed minutes.
+        const elapsedSec = state.openedAt != null ? Math.floor((Date.now() - state.openedAt) / 1000) : 1800;
+        const durationSec = Math.max(1, Math.min(1800, elapsedSec));
+        const tokenGames = Object.keys(state.tokens)
+            .map(id => games.find(g => g.id === id))
+            .filter((g): g is Game => g != null);
+
+        this.massLog("info", `Close phase: closing ${tokenGames.length} games with ${durationSec}s each.`);
+        await this.massPhase("close", tokenGames, state.index, async (game, i) => {
+            await this.rawActivityReport(game, state.tokens[game.id], durationSec, true);
+            if (state.tokens[game.id]) {
+                state.creditedGames++;
+                state.creditedSeconds += durationSec;
+            }
+            delete state.tokens[game.id];
+            state.index = i + 1;
+        });
+
+        if (this.massCancelRequested) return;
+
+        const hours = Math.round(state.creditedSeconds / 3600);
+        this.massLog("success", `Mass spoof complete: ${state.creditedGames} games credited, ~${hours} hours of playtime. Badge progress recomputes on Discord's backend.`);
+        await this.clearMassState();
+        this.massEmit(state.index, games.length);
+    }
+
+    private async massPhase(phase: "open" | "close", games: Game[], startIndex: number, processGame: (game: Game, index: number) => Promise<void>): Promise<void> {
+        const state = this.massState!;
+        let lastSave = Date.now();
+
+        for (let i = startIndex; i < games.length; i += MASS_BATCH_SIZE) {
+            if (this.massCancelRequested) return;
+            const batch = games.slice(i, i + MASS_BATCH_SIZE);
+            const results = await Promise.allSettled(batch.map((game, b) => processGame(game, i + b)));
+
+            let rateLimited = false;
+            for (const r of results) {
+                if (r.status === "rejected" && (r.reason as { status?: number })?.status === 429) rateLimited = true;
+            }
+            if (rateLimited) {
+                this.massLog("warn", "Rate limited, backing off 10 seconds.");
+                await sleep(10_000);
+            } else {
+                await sleep(MASS_BATCH_DELAY_MS);
+            }
+
+            this.massEmit(state.index, games.length);
+            if (Date.now() - lastSave > 30_000) {
+                await this.saveMassState();
+                lastSave = Date.now();
+            }
+        }
+        await this.saveMassState();
+    }
+
+    public cancelMassSpoof(): void {
+        this.massCancelRequested = true;
+        this.massLog("info", "Mass spoof cancelled. Progress is saved and resumes on next start.");
     }
 }
 

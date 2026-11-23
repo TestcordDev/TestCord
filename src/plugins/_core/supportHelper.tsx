@@ -430,7 +430,11 @@ export default definePlugin({
             const selfId = UserStore.getCurrentUser()?.id;
             if (!selfId || isAnyPluginDev(selfId)) return;
 
-            if (!IS_UPDATER_DISABLED) {
+            // Dev builds come from a local tree, so the release-branch
+            // "outdated" nag never applies to them. Same detection the
+            // debug command reports as "TestCord DevBuild".
+            const isDevBuild = IS_DEV || (!IS_STANDALONE && !isOfficialTestcordRepo(gitRemote));
+            if (!IS_UPDATER_DISABLED && !isDevBuild) {
                 await checkForUpdatesOnce().catch(() => { });
 
                 if (isOutdated) {

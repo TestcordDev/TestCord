@@ -15,6 +15,7 @@ function createHarness() {
     let channelId = "one";
     let now = 0;
     let hostAvailable = false;
+    let nativeIndicator = true;
     let discoveries = 0;
     let createdBadge: any;
     let postError: unknown;
@@ -24,10 +25,17 @@ function createHarness() {
         isConnected: true,
         textContent: "Slowmode",
         contains: () => false,
-        querySelector: () => ({}),
+        querySelector: () => nativeIndicator ? {} : null,
         appendChild(el: any) { el.parentElement = host; }
     };
-    const editor = { closest: () => ({ parentElement: { querySelectorAll: () => [host] } }) };
+    const scope = {
+        parentElement: { querySelectorAll: () => [{ parentElement: host }] },
+        querySelectorAll: (selector: string) => nativeIndicator && selector.includes("slowmode") ? [host] : []
+    };
+    const editor = {
+        closest: () => ({ parentElement: scope }),
+        getBoundingClientRect: () => ({ left: 0, top: 100, width: 1000 })
+    };
     const document = {
         querySelector() {
             discoveries++;
@@ -95,48 +103,70 @@ function createHarness() {
             hostAvailable = available;
             host.isConnected = available;
         },
+        setNativeIndicator(available: boolean) { nativeIndicator = available; },
         discoveries: () => discoveries,
         badge: () => createdBadge
     };
 }
 
-test("indicator discovery backs off only while the host is unavailable", () => {
+test("host discovery refreshes once per ten seconds while the countdown keeps ticking", () => {
+    const h = createHarness();
+    h.setHostAvailable(true);
+    h.markSent();
+
+    h.tick();
+    assert.equal(h.discoveries(), 1);
+    assert.equal(h.badge().textContent, "· 9.0s");
+
+    h.advance(250);
+    h.tick();
+    assert.equal(h.discoveries(), 1, "ordinary ticks must not re-scan the composer");
+    assert.equal(h.badge().textContent, "· 8.8s", "the countdown must still update every 250ms");
+
+    h.advance(9500);
+    h.tick();
+    assert.equal(h.discoveries(), 1, "a discovery must not run again before ten seconds");
+
+    h.advance(250);
+    h.tick();
+    assert.equal(h.discoveries(), 2, "the host must be refreshed after ten seconds");
+
+    h.setChannel("two");
+    h.tick();
+    assert.equal(h.discoveries(), 3, "a channel change must reset the refresh timer immediately");
+});
+
+test("an absent native host is only retried on the ten-second refresh", () => {
     const h = createHarness();
 
     h.tick();
     assert.equal(h.discoveries(), 1);
     h.advance(250);
     h.tick();
-    assert.equal(h.discoveries(), 1, "an absent host must not be rediscovered every 250ms");
+    assert.equal(h.discoveries(), 1, "a missing host must not be searched every 250ms");
 
-    h.setChannel("two");
+    h.advance(9750);
     h.tick();
-    assert.equal(h.discoveries(), 2, "a channel change must reset discovery backoff immediately");
-    h.advance(250);
-    h.tick();
-    assert.equal(h.discoveries(), 2);
-    h.advance(500);
-    h.tick();
-    assert.equal(h.discoveries(), 3, "discovery must still retry after the backoff");
+    assert.equal(h.discoveries(), 2, "a missing host must be retried after ten seconds");
+});
 
-    h.setChannel("three");
+test("indicator never attaches to nearby user text when the native indicator is absent", () => {
+    const h = createHarness();
     h.setHostAvailable(true);
-    h.markSent();
+    h.setNativeIndicator(false);
     h.tick();
-    assert.equal(h.badge().textContent, "· 9.0s");
-    const connectedDiscoveries = h.discoveries();
-    h.advance(250);
-    h.tick();
-    assert.equal(h.badge().textContent, "· 8.8s", "a connected indicator must keep its 250ms countdown");
-    assert.equal(h.discoveries(), connectedDiscoveries);
+    assert.equal(h.badge(), undefined, "a nearby icon and username must not be used as a slowmode host");
+});
 
-    h.setHostAvailable(false);
-    h.advance(250);
+test("the ten-second refresh detaches a host that is no longer the native indicator", () => {
+    const h = createHarness();
+    h.setHostAvailable(true);
     h.tick();
-    const disconnectedDiscoveries = h.discoveries();
-    h.advance(250);
+    assert.ok(h.badge()?.parentElement);
+    h.setNativeIndicator(false);
+    h.advance(10_000);
     h.tick();
-    assert.equal(h.discoveries(), disconnectedDiscoveries, "a disconnected host must use the same backoff");
+    assert.equal(h.badge().parentElement, null, "a stale host must not retain the timer past the refresh");
 });
 
 test("try now bypasses the local cooldown without dropping a rejected message", async () => {

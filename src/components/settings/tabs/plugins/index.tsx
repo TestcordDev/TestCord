@@ -19,9 +19,8 @@
 import "./styles.css";
 
 import * as DataStore from "@api/DataStore";
-import { PluginHealth } from "@api/PluginHealth";
-import { isPluginEnabled, stopPlugin } from "@api/PluginManager";
-import { Settings, useSettings } from "@api/Settings";
+import { isPluginEnabled, pluginRequiresRestart, setPluginEnabledFlag, stopPlugin } from "@api/PluginManager";
+import { useSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Card } from "@components/Card";
 import { Divider } from "@components/Divider";
@@ -39,6 +38,7 @@ import { classes } from "@utils/misc";
 import { PluginTarget } from "@utils/pluginTargets";
 import { isExperimentalPlugin, isLegacyPlugin } from "@utils/pluginWarnings";
 import { promptToRestart } from "@utils/promptToRestart";
+import { relaunch } from "@utils/native";
 import { useAwaiter, useCleanupEffect, useIntersection } from "@utils/react";
 import { isTestcordModified } from "@utils/testcordIcons";
 import { Plugin, PluginTag, PluginTags } from "@utils/types";
@@ -76,25 +76,6 @@ function showErrorToast(message: string) {
         variant: "critical",
         position: "bottom"
     });
-}
-
-/**
- * Writes the enabled flag for a plugin (and its legacy key, if the canonical id differs)
- * and records the change for the health tracker, mirroring what PluginCard does per plugin.
- */
-function setPluginEnabledFlag(plugin: Plugin, enabled: boolean) {
-    const canonicalId = (plugin as any).id ?? plugin.name;
-    const pluginSettings = Settings.plugins as any;
-
-    pluginSettings[canonicalId] ??= {};
-    pluginSettings[canonicalId].enabled = enabled;
-
-    if (canonicalId !== plugin.name) {
-        pluginSettings[plugin.name] ??= {};
-        pluginSettings[plugin.name].enabled = enabled;
-    }
-
-    void PluginHealth.recordPluginChange(canonicalId, enabled);
 }
 
 /**
@@ -137,7 +118,7 @@ function ReloadRequiredCard({ required }: { required: boolean; }) {
             </div>
             {required && (
                 <div className={cl("info-card-actions")}>
-                    <Button variant="primary" className={cl("restart-button")} onClick={() => location.reload()}>
+                    <Button variant="primary" className={cl("restart-button")} onClick={relaunch}>
                         Restart
                     </Button>
                 </div>
@@ -496,20 +477,28 @@ function PluginSettings() {
     }), [requiredPluginDefs, depMap, settings.plugins, handleRestartNeeded, handleTagClick, searchValue.tags]);
 
     function resetCheckAndDo() {
-        let restartNeeded = false;
+        let disabledCount = 0;
 
         for (const plugin of enabledPlugins) {
-            const pluginSettings = settings.plugins[plugin];
+            const p = Plugins[plugin];
 
-            if (Plugins[plugin].patches?.length) {
-                pluginSettings.enabled = false;
-                void PluginHealth.recordPluginChange(plugin, false);
+            if (p.required) continue;
+
+            if (pluginRequiresRestart(p)) {
+                setPluginEnabledFlag(p, false);
                 changes.handleChange(plugin);
-                restartNeeded = true;
+                disabledCount++;
                 continue;
             }
 
-            const result = stopPlugin(Plugins[plugin]);
+            let result: boolean;
+            try {
+                result = stopPlugin(p);
+            } catch (e) {
+                logger.error(`Error while stopping plugin ${plugin}`, e);
+                showErrorToast(`Error while stopping plugin ${plugin}`);
+                continue;
+            }
 
             if (!result) {
                 logger.error(`Error while stopping plugin ${plugin}`);
@@ -517,26 +506,14 @@ function PluginSettings() {
                 continue;
             }
 
-            pluginSettings.enabled = false;
-            void PluginHealth.recordPluginChange(plugin, false);
+            setPluginEnabledFlag(p, false);
+            disabledCount++;
         }
 
         forceBulkUpdate();
 
-        if (restartNeeded) {
-            Alerts.show({
-                title: "Restart Required",
-                body: (
-                    <>
-                        <p style={{ textAlign: "center" }}>Some plugins require a restart to fully disable.</p>
-                        <p style={{ textAlign: "center" }}>Would you like to restart now?</p>
-                    </>
-                ),
-                confirmText: "Restart Now",
-                cancelText: "Later",
-                onConfirm: () => location.reload()
-            });
-        }
+        showToast(`Disabled ${disabledCount} plugins, restarting...`, Toasts.Type.SUCCESS);
+        setTimeout(() => relaunch(), 1000);
     }
 
     // Code directly taken from supportHelper.tsx
@@ -657,7 +634,7 @@ function PluginSettings() {
                     ),
                     confirmText: "Restart Now",
                     cancelText: "Later",
-                    onConfirm: () => location.reload()
+                    onConfirm: () => relaunch()
                 });
             }
         });

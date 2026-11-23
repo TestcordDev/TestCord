@@ -688,6 +688,11 @@ export const settings = definePluginSettings({
         description: "Enable custom testcord badges from tbadges repository",
         default: true,
     },
+    showGlobalSpoofedBadges: {
+        type: OptionType.BOOLEAN,
+        description: "Show the global/spoofed badges other Testcord users share through the API. Off keeps your own badges working but hides everyone else's custom and shared cosmetics.",
+        default: false,
+    },
     pronounsBadge: {
         type: OptionType.BOOLEAN,
         description: "Show the Testcord badge by adding an invisible marker to your pronouns. Turn off to remove it. Never replaces your pronouns.",

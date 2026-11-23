@@ -500,7 +500,6 @@ async function runEntry(id: string, manual: boolean): Promise<boolean> {
     sendingChannels.add(entry.channelId);
     emit();
     const myGeneration = generation;
-    let postStarted = false;
     try {
         if (!entry.userId) {
             await changeQueue(current => ({ entries: current.map(item => item.id === id ? { ...item, userId } : item), result: undefined }));
@@ -518,7 +517,6 @@ async function runEntry(id: string, manual: boolean): Promise<boolean> {
         await changeQueue(current => ({ entries: current.map(item => item.id === id ? { ...item, nonce, deliveryPending: true } : item), result: undefined }));
         if (generation !== myGeneration || !entries.some(item => item.id === id)) return false;
         deletePhantomMessage(id);
-        postStarted = true;
         const response = await RestAPI.post({ url: Constants.Endpoints.MESSAGES(entry.channelId), retries: 0, body: { content: entry.content, nonce, enforce_nonce: true, ...(attachments.length ? { attachments } : {}) } });
         if (response?.ok === false) throw response;
         const messageId: string | undefined = response?.body?.id ?? response?.id;
@@ -549,11 +547,12 @@ async function runEntry(id: string, manual: boolean): Promise<boolean> {
         const retry = Date.now() + (Number.isFinite(info.retryAfter) && (info.retryAfter ?? 0) > 0 ? (info.retryAfter ?? 0) * 1000 + 250 : RETRY_DELAY_MS);
         if (info.status === 429) channelCooldowns.set(entry.channelId, retry);
         try {
-            const pending = postStarted && (info.status === undefined || info.status >= 500);
-            const pause = pending || [400, 401, 403, 404].includes(info.status ?? 0);
-            await changeQueue(current => ({ entries: current.map(item => item.id === id ? { ...item, deliveryPending: pending || undefined, lastError: info.message, nextAttemptAt: retry, paused: item.paused || pause } : item), result: undefined }));
+            // Uncertain delivery (network drop / 5xx after the POST started) is retried, not paused:
+            // the persisted nonce + enforce_nonce makes Discord dedupe, so a lost response cannot double-send.
+            const permanent = [400, 401, 403, 404].includes(info.status ?? 0);
+            await changeQueue(current => ({ entries: current.map(item => item.id === id ? { ...item, deliveryPending: undefined, lastError: info.message, nextAttemptAt: retry, paused: item.paused || permanent } : item), result: undefined }));
         } catch (saveError) {
-            entries = entries.map(item => item.id === id ? { ...item, lastError: info.message, nextAttemptAt: Math.max(item.nextAttemptAt ?? 0, retry), paused: item.paused || item.deliveryPending || [400, 401, 403, 404].includes(info.status ?? 0) } : item);
+            entries = entries.map(item => item.id === id ? { ...item, deliveryPending: undefined, lastError: info.message, nextAttemptAt: Math.max(item.nextAttemptAt ?? 0, retry), paused: item.paused || [400, 401, 403, 404].includes(info.status ?? 0) } : item);
             emit();
             logger.error("Could not save delivery failure", saveError);
         }
@@ -594,6 +593,13 @@ export function startScheduler(): void {
     running = true;
     generation++;
     startReactionInterception();
+    armTimer();
+}
+/** Reconnect: look at the clock again — due entries waiting on retry backoff resume immediately. */
+export function onConnectionOpen(): void {
+    if (!running) return;
+    const now = Date.now();
+    entries = entries.map(entry => !entry.paused && !entry.deliveryPending && entry.scheduledTime <= now && (entry.nextAttemptAt ?? 0) > now ? { ...entry, nextAttemptAt: undefined } : entry);
     armTimer();
 }
 export function stopScheduler(): void {

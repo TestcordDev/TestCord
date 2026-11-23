@@ -8,18 +8,27 @@ import "./styles.css";
 
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { TestcordDevs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 import { Toasts } from "@webpack/common";
 
 import { openBadgeSpooferModal } from "./components/BadgeSpooferModal";
 import { badgeSpooferEngine } from "./engine";
-import { applyHouse, type HouseId,HOUSES } from "./hypesquad";
+import { applyHouse, type HouseId, HOUSES } from "./hypesquad";
 import { settings } from "./settings";
+
+function formatProgress(p: { owned: boolean; current: number; threshold: number | null; unit: string | null; tier: string | null }): string {
+    const unit = p.unit ? ` ${p.unit}` : "";
+    const target = p.threshold != null ? `/${p.threshold}${unit}` : unit;
+    return `${p.current}${target}${p.owned ? " (owned)" : ""}`;
+}
+
+const logger = new Logger("BadgeSpoofer", "#ff73fa");
 
 export default definePlugin({
     id: "BadgeSpoofer",
     name: "BadgeSpoofer",
-    description: "Discord profile badge farmer: Game Variety (Games Played) & Game Time (Playtime) via Discord's own game telemetry pipeline. Also track your real Streaming hours and switch your real HypeSquad house.",
+    description: "Farm Discord's Game Variety (games played) & Game Time (playtime) badges with real-time play sessions, track real Streaming hours with auto Go Live, and switch your real HypeSquad house.",
     authors: [TestcordDevs.sirphantom89],
     tags: ["Customisation", "Appearance", "Utility", "Commands"],
     settings,
@@ -28,18 +37,26 @@ export default definePlugin({
         "Open Badge Spoofer": () => openBadgeSpooferModal()
     },
 
+    flux: {
+        SET_ANALYTICS_TOKEN() {
+            void badgeSpooferEngine.resumePendingJob();
+        }
+    },
+
     async start() {
-        if (!await badgeSpooferEngine.init()) return;
+        await badgeSpooferEngine.init();
 
         const job = badgeSpooferEngine.getPendingJob();
         if (job) {
             Toasts.show({
                 id: Toasts.genId(),
-                message: `Badge Spoofer restoring saved run (${job.nextIndex}/${job.games.length} games)...`,
+                message: `Badge Spoofer resuming saved run (${job.completed}/${job.games.length} games)...`,
                 type: Toasts.Type.MESSAGE
             });
-            badgeSpooferEngine.scheduleResume();
+            void badgeSpooferEngine.resumePendingJob();
         }
+
+        void badgeSpooferEngine.startMassSpoof(undefined, undefined, true);
     },
 
     stop() {
@@ -49,19 +66,31 @@ export default definePlugin({
     commands: [
         {
             name: "badgespoof",
-            description: "Farm playtime and games-played for the Discord Game Time and Game Variety badges",
+            description: "Farm playtime and games-played for the Discord Game Time and Game Variety badges in real time",
             inputType: ApplicationCommandInputType.BUILT_IN,
             options: [
                 {
                     name: "hours",
-                    description: "Claimed playtime per game, capped at 24 (e.g. 1, 8, 24)",
+                    description: "Real hours each game session plays before rotating (default 1)",
                     type: ApplicationCommandOptionType.NUMBER,
                     required: false,
                 },
                 {
                     name: "games",
-                    description: "Number of games to farm (leave blank for 25)",
+                    description: "Total games to farm this run (default 25)",
                     type: ApplicationCommandOptionType.INTEGER,
+                    required: false,
+                },
+                {
+                    name: "concurrency",
+                    description: "Games played simultaneously, 1-10 (default 5)",
+                    type: ApplicationCommandOptionType.INTEGER,
+                    required: false,
+                },
+                {
+                    name: "streamhours",
+                    description: "Real hours to Go Live stream (default 0 = off)",
+                    type: ApplicationCommandOptionType.NUMBER,
                     required: false,
                 },
                 {
@@ -86,31 +115,33 @@ export default definePlugin({
                     return;
                 }
 
-                const hours = findOption(options, "hours", settings.store.defaultHours || 24);
+                const hours = findOption(options, "hours", settings.store.sessionHours || 1);
                 const games = findOption(options, "games", undefined);
+                const concurrency = findOption(options, "concurrency", settings.store.concurrency || 5);
+                const streamHours = findOption(options, "streamhours", 0);
                 const fingerprint = findOption(options, "fingerprint", settings.store.customFingerprint || undefined);
 
                 sendBotMessage(channel.id, {
-                    content: `Starting Badge Spoofer: **${games || 25}** games with up to **${hours}h** claimed play each. Check real progress with \`/badgespoof-status\`.`
+                    content: `Starting Badge Spoofer: **${games || 25}** games, **${hours}h** real play each, **${concurrency}** sessions in parallel${streamHours > 0 ? `, **${streamHours}h** real Go Live stream` : ""}. Check real progress with \`/badgespoof-status\`.`
                 });
 
                 Toasts.show({
                     id: Toasts.genId(),
-                    message: `Badge Spoofer launched (${hours}h per game)...`,
+                    message: `Badge Spoofer launched (${hours}h per game, real time)...`,
                     type: Toasts.Type.MESSAGE
                 });
 
                 badgeSpooferEngine.startSpoofing({
                     hours,
                     count: games || 25,
-                    batchSize: settings.store.batchSize || 3,
-                    batchDelay: settings.store.batchDelay || 90_000,
+                    concurrency,
+                    streamHours,
                     fingerprint,
                     onProgress: progress => {
-                        if (!progress.isRunning) {
+                        if (!progress.isRunning && progress.total > 0) {
                             Toasts.show({
                                 id: Toasts.genId(),
-                                message: `Badge Spoofer Finished: ${progress.sent} games claimed!`,
+                                message: `Badge Spoofer Finished: ${progress.sent} games played!`,
                                 type: Toasts.Type.SUCCESS
                             });
                         }
@@ -162,7 +193,7 @@ export default definePlugin({
                 const running = badgeSpooferEngine.getIsRunning();
                 const pending = badgeSpooferEngine.getPendingJob();
 
-                let server: Awaited<ReturnType<typeof badgeSpooferEngine.fetchServerProgress>> | null = null;
+                let server;
                 try {
                     server = await badgeSpooferEngine.fetchServerProgress();
                 } catch {
@@ -171,10 +202,10 @@ export default definePlugin({
 
                 const lines = [
                     "**Discord Badge Spoofer Status**",
-                    `• Running: ${running ? "Yes (Active)" : pending ? "Paused (resumes automatically)" : "Idle"}`,
-                    `• Saved Run: ${pending ? `${pending.nextIndex}/${pending.games.length} games (${pending.options.hours}h play each)` : "None"}`,
-                    `• Games sent: \`${stats.totalGamesClaimed.toLocaleString()}\``,
-                    `• Playtime claimed: \`${Math.round(stats.totalHoursClaimed).toLocaleString()} hours\``,
+                    `• Running: ${running ? `Yes (${badgeSpooferEngine.getActiveSessions()} sessions live)` : pending ? "Paused (resumes automatically)" : "Idle"}`,
+                    `• Saved Run: ${pending ? `${pending.completed}/${pending.games.length} games (${pending.sessionHours}h real play each)` : "None"}`,
+                    `• Sessions finished: \`${stats.totalGamesClaimed.toLocaleString()}\``,
+                    `• Playtime farmed: \`${Math.round(stats.totalHoursClaimed).toLocaleString()} hours\``,
                     `• Streamed (real, tracked): \`${stats.totalStreamHoursClaimed.toFixed(1)} hours\``,
                     `• Available in Database: \`${games.length.toLocaleString()} games\``
                 ];
@@ -183,15 +214,67 @@ export default definePlugin({
                     lines.push(
                         "",
                         "**Server-credited progress**",
-                        `• Game Variety: \`${server.gameVarietyLabel ?? `${server.games} games`}\``,
-                        `• Game Time: \`${server.gameTimeLabel ?? `${server.hours} hours`}\``,
-                        `• Streaming: \`${server.streamingLabel ?? `${server.streamHours} hours`}\``
+                        `• Game Variety: \`${formatProgress(server.variety)}\``,
+                        `• Game Time: \`${formatProgress(server.time)}\``,
+                        `• Streaming: \`${formatProgress(server.streaming)}\``
                     );
                 } else {
                     lines.push("", "Could not read server badge progress.");
                 }
 
                 sendBotMessage(channel.id, { content: lines.join("\n") });
+            }
+        },
+        {
+            name: "badgespoof-mass",
+            description: "Credit every game in the database at once (opens all games, closes them after 30 real minutes)",
+            inputType: ApplicationCommandInputType.BUILT_IN,
+            options: [
+                {
+                    name: "action",
+                    description: "Start or stop the mass run",
+                    type: ApplicationCommandOptionType.STRING,
+                    required: true,
+                    choices: [
+                        { label: "Start", value: "start", name: "Start" },
+                        { label: "Stop", value: "stop", name: "Stop" },
+                        { label: "Status", value: "status", name: "Status" }
+                    ]
+                }
+            ],
+            execute: async (args, { channel }) => {
+                const action: string = findOption(args, "action", "status");
+
+                if (action === "stop") {
+                    badgeSpooferEngine.cancelMassSpoof();
+                    sendBotMessage(channel.id, { content: "Mass spoof stopping. Progress is saved and resumes on next start." });
+                    return;
+                }
+
+                if (action === "status") {
+                    const state = badgeSpooferEngine.getMassState();
+                    sendBotMessage(channel.id, {
+                        content: state
+                            ? `Mass spoof: phase **${state.phase}**, ${state.index} processed, ${state.creditedGames} games credited, ~${Math.round(state.creditedSeconds / 3600)}h playtime.`
+                            : "No mass spoof has run."
+                    });
+                    return;
+                }
+
+                if (badgeSpooferEngine.getMassRunning()) {
+                    sendBotMessage(channel.id, { content: "Mass spoof is already running. Use `/badgespoof-mass action:Status` to check progress." });
+                    return;
+                }
+
+                sendBotMessage(channel.id, { content: "Mass spoof started: opening every game in the database now, closing them after 30 real minutes. Each game credits up to 30 minutes of playtime (the server caps and validates durations against real time)." });
+                void badgeSpooferEngine.startMassSpoof(
+                    p => {
+                        if (p.done >= p.total && p.phase === "close") {
+                            Toasts.show({ id: Toasts.genId(), message: `Mass spoof done: ${p.creditedGames} games, ~${p.creditedHours}h credited!`, type: Toasts.Type.SUCCESS });
+                        }
+                    },
+                    log => logger.info(`[mass] ${log.message}`)
+                );
             }
         },
         {

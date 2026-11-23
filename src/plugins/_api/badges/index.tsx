@@ -11,7 +11,7 @@ import { Settings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { CopyIcon, LinkIcon } from "@components/Icons";
 import { openContributorModal } from "@components/settings/tabs";
-import { getRawAssetUrls, getTbadgesAssetUrls, getTbadgesRawUrls, PRIMARY_FORGE } from "@shared/repo";
+import { getRawAssetUrls, getTbadgesAssetUrls, getTbadgesRawUrls, TESTCORD_TBADGES_GITLAB_RAW_BASE } from "@shared/repo";
 import { Devs } from "@utils/constants";
 import { copyWithToast, fetchUserProfile } from "@utils/discord";
 import { buildPronounsWithMarkers } from "@utils/installDate";
@@ -49,7 +49,7 @@ const TESTCORD_ARTIST_BADGE_URLS = getRawAssetUrls("browser/TestcordArtist.png")
 
 const TESTCORD_ARTIST_BADGE = `data:image/png;base64,${testcordArtistIconBase64}`;
 
-const activeTbadgesRawBase = PRIMARY_FORGE.tbadgesRawBase;
+const activeTbadgesRawBase = TESTCORD_TBADGES_GITLAB_RAW_BASE;
 
 function withImageFallbackProps(urls: string[], style: React.CSSProperties) {
     return {
@@ -193,6 +193,20 @@ function updateBadgeLayoutViews() {
     HydratedNativeDirectoryBadges.clear();
     UserProfileStore.emitChange();
     nativeDirectoryStore?.emitChange();
+}
+
+// Other users' shared cosmetics and encrypted badges are opt-in (TestcordHelper >
+// showGlobalSpoofedBadges, default off): they only change what you *see* on someone else's
+// profile, and rendering them costs an API lookup per profile you open. Your own badges are
+// never gated by this.
+function globalSpoofsVisible(userId: string): boolean {
+    if (userId === UserStore.getCurrentUser()?.id) return true;
+    if (userId === getLayoutOwnerId()) return true;
+    return (Settings as any).plugins?.TestcordHelper?.showGlobalSpoofedBadges === true;
+}
+
+function sharedCosmeticsFor(userId: string) {
+    return globalSpoofsVisible(userId) ? getSharedCosmeticBadges(userId) : [];
 }
 
 function getCurrentBadgeCandidates(): BadgeLayoutCandidate[] {
@@ -439,7 +453,7 @@ export default definePlugin({
                     replace: "$self.getCombinedDirectoryBadges($1,$2)"
                 },
                 {
-                    match: /(?<=\{earnable:\i,owned:\i\}=\i\.useMemo\(\(\)=>)(\(0,\i\.\i\)\(\i\))(?=,\[\i\]\))/,
+                    match: /(?<=\{earnable:\i,owned:\i\}=\i\.useMemo\(\(\)=>)(\(0,\i\.\i\)\((\i)\))(?=,\[\2\]\))/,
                     replace: "$self.applyDirectoryGroups($1,$2)"
                 },
                 {
@@ -505,12 +519,12 @@ export default definePlugin({
             if (userId) void loadLocalBadgeLayout(userId);
         },
         USER_PROFILE_FETCH_START({ userId }: { userId?: string; }) {
-            if (userId && (Settings as any).plugins?.TestcordHelper?.enableCustomBadges !== false) {
+            if (userId && (Settings as any).plugins?.TestcordHelper?.enableCustomBadges !== false && globalSpoofsVisible(userId)) {
                 enqueueEncryptedBadgeLookup(userId);
             }
         },
         USER_PROFILE_MODAL_OPEN({ userId }: { userId?: string; }) {
-            if (userId && (Settings as any).plugins?.TestcordHelper?.enableCustomBadges !== false) {
+            if (userId && (Settings as any).plugins?.TestcordHelper?.enableCustomBadges !== false && globalSpoofsVisible(userId)) {
                 enqueueEncryptedBadgeLookup(userId, true);
             }
         }
@@ -584,7 +598,7 @@ export default definePlugin({
     getDirectoryBadges(userId: string) {
         const own = this.getBadges({ userId, guildId: "" }).filter(b => b.iconSrc);
         const seenBase = new Set(own.map(b => baseLayoutKey(badgeLayoutKey(b))));
-        const sharedCustom = getSharedCosmeticBadges(userId).filter(b => {
+        const sharedCustom = sharedCosmeticsFor(userId).filter(b => {
             if (!b.iconSrc) return false;
             const key = badgeLayoutKey(b);
             if (parseCosmeticDirectoryId(key) !== undefined) return false;
@@ -620,7 +634,7 @@ export default definePlugin({
             const base = baseLayoutKey(badgeLayoutKey(result[i]));
             if (!baseToIndex.has(base)) baseToIndex.set(base, i);
         }
-        for (const shared of getSharedCosmeticBadges(userId)) {
+        for (const shared of sharedCosmeticsFor(userId)) {
             const key = badgeLayoutKey(shared);
             if (exactKeys.has(key)) continue;
             const base = baseLayoutKey(key);
@@ -652,7 +666,7 @@ export default definePlugin({
         }
         const fallbackSharedNative: DirectoryBadge[] = [];
         const cosmetics = getPersonalBadgeLayout(userId)?.cosmetics ?? [];
-        const sharedProfileByKey = new Map(getSharedCosmeticBadges(userId).map(b => [badgeLayoutKey(b), b]));
+        const sharedProfileByKey = new Map(sharedCosmeticsFor(userId).map(b => [badgeLayoutKey(b), b]));
 
         for (const shared of cosmetics) {
             const nativeId = parseCosmeticDirectoryId(shared.key);
@@ -720,7 +734,12 @@ export default definePlugin({
         const userId = directoryOwners.get(source);
         if (!userId) return groups;
         const order = getPersonalBadgeLayout(userId)?.order ?? this.getDirectoryBadges(userId).map(badgeLayoutKey);
-        return { ...groups, owned: applyBadgeOrder(groups.owned, order) };
+        const owned = applyBadgeOrder(groups.owned, order);
+        // Keep referential identity when the order did not actually change: this runs inside
+        // Discord's useMemo, and returning a fresh object every render makes any effect or
+        // memo that depends on it re-run forever (React "Maximum update depth exceeded").
+        if (owned.length === groups.owned.length && owned.every((badge, index) => badge === groups.owned[index])) return groups;
+        return { ...groups, owned };
     },
 
     getDirectoryBadgeId(badgeId: string, userId?: string) {
@@ -730,7 +749,7 @@ export default definePlugin({
             .find(b => b.id === badgeId && b.iconSrc);
         if (badge) return toDirectoryBadge(badge, userId).badge_id;
 
-        const shared = getSharedCosmeticBadges(userId)
+        const shared = sharedCosmeticsFor(userId)
             .find(b => b.id === badgeId && b.iconSrc);
         if (!shared) return;
 
@@ -840,6 +859,9 @@ export default definePlugin({
     // Get Zero-Snitch encrypted custom Testcord badges from api.testcord.dev
     getTestCordCustomBadges(userId: string) {
         if ((Settings as any).plugins?.TestcordHelper?.enableCustomBadges === false) return [];
+        // Encrypted custom badges are someone else's global spoof: honour the opt-in for
+        // everyone but yourself (own badges always render).
+        if (!globalSpoofsVisible(userId)) return [];
 
         const encryptedBadges = getEncryptedCustomBadgesSync(userId);
         let badgesArray: EncryptedBadgeRecord[];

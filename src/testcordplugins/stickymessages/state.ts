@@ -42,6 +42,7 @@ interface Runtime {
 }
 
 const KEY = "StickyMessages_entries";
+const RETRY_DELAY_MS = 30_000;
 const SNOWFLAKE = /^[1-9]\d{16,19}$/;
 const listeners = new Set<() => void>();
 const runtime = new Map<string, Runtime>();
@@ -61,8 +62,9 @@ let mutations: Promise<unknown> = Promise.resolve();
 function notify() { for (const listener of listeners) listener(); }
 function find(id: string) { return entries.find(entry => entry.id === id); }
 function userId() { return UserStore.getCurrentUser()?.id; }
-function errorBody(error: unknown) {
-    const value = error as { body?: { message?: string; retry_after?: number; }; response?: { body?: { message?: string; retry_after?: number; }; }; } | undefined;
+interface ErrorBody { code?: number; message?: string; retry_after?: number; }
+function errorBody(error: unknown): ErrorBody | undefined {
+    const value = error as { body?: ErrorBody; response?: { body?: ErrorBody; }; } | undefined;
     return value?.body ?? value?.response?.body;
 }
 function errorText(error: unknown) {
@@ -72,6 +74,16 @@ function errorText(error: unknown) {
 function errorStatus(error: unknown) {
     const value = error as { status?: number; httpStatus?: number; response?: { status?: number; }; } | undefined;
     return value?.status ?? value?.httpStatus ?? value?.response?.status;
+}
+function slowmodeWaitSeconds(channelId: string, body: ErrorBody | undefined, text: string): number | undefined {
+    if (body?.code !== 20016 && !/slowmode/i.test(body?.message ?? text)) return undefined;
+    const channel = ChannelStore.getChannel(channelId);
+    const parent = channel?.isThread?.() ? ChannelStore.getChannel(channel.parent_id ?? "") : undefined;
+    const slowWindow = Math.max(channel?.rateLimitPerUser ?? 0, parent?.rateLimitPerUser ?? 0);
+    let wait = typeof body?.retry_after === "number" && Number.isFinite(body.retry_after) && body.retry_after > 0 ? body.retry_after : undefined;
+    // Discord has returned slowmode retry_after in milliseconds; the channel window bounds the real wait.
+    if (wait !== undefined && slowWindow > 0 && wait > slowWindow) wait = wait / 1000 <= slowWindow ? wait / 1000 : slowWindow;
+    return Math.max(1, Math.min(wait ?? (slowWindow > 0 ? slowWindow : RETRY_DELAY_MS / 1000), 21_600));
 }
 function stateFor(id: string): Runtime {
     let state = runtime.get(id);
@@ -229,10 +241,25 @@ async function post(id: string, manual = false): Promise<void> {
         const message = errorText(error);
         errors.set(id, message);
         const body = errorBody(error);
-        if (errorStatus(error) === 429 && typeof body?.retry_after === "number" && Number.isFinite(body.retry_after) && body.retry_after > 0) {
+        const status = errorStatus(error);
+        const slowWait = slowmodeWaitSeconds(entry.channelId, body, message);
+        if (slowWait !== undefined) {
+            // Channel slowmode: wait out the window and resend. Transient notice only — never persisted as lastError, so it cannot latch.
+            const notice = `Slowmode is active. Retrying in ${Math.ceil(slowWait)} seconds.`;
+            const until = Date.now() + slowWait * 1000;
+            cooldowns.set(entry.channelId, until);
+            state.nextAt = until;
+            errors.set(id, notice);
+            notify();
+            throw new Error(notice);
+        }
+        if (status === 429 && typeof body?.retry_after === "number" && Number.isFinite(body.retry_after) && body.retry_after > 0) {
             const until = Date.now() + body.retry_after * 1000;
             cooldowns.set(entry.channelId, until);
             state.nextAt = until;
+        } else if (status === undefined || status === 429 || status >= 500) {
+            // Network drop or server error: look at the clock again and retry; the persisted nonce keeps the send idempotent.
+            state.nextAt = Date.now() + RETRY_DELAY_MS;
         }
         if (find(id)) await patchEntry(id, { lastError: message }).catch(() => undefined);
         notify();
@@ -283,9 +310,10 @@ async function syncActiveEntries(epoch: number) {
     if (!running || epoch !== session) return;
     for (const entry of entries) {
         const state = runtime.get(entry.id);
-        if (owns(entry) && !entry.paused && !entry.messageId && !entry.pendingNonce && !getEntryError(entry.id) && !state?.inFlight && state?.timer === undefined) {
-            schedule(entry.id, 0);
-        }
+        if (!owns(entry) || entry.paused || state?.inFlight || state?.timer !== undefined) continue;
+        // Reconnect: re-check the clock for pending retries instead of leaving them latched.
+        if (state?.nextAt !== undefined) { arm(entry.id); continue; }
+        if (!entry.messageId && !entry.pendingNonce && !getEntryError(entry.id)) schedule(entry.id, 0);
     }
 }
 
@@ -393,7 +421,9 @@ export function onMessageCreate(message: { id: string; channel_id: string; conte
     }
     if (message.id === entry.messageId || entry.previousMessages?.some(previous => previous.messageId === message.id)) return;
     deleteStrikes.delete(entry.id);
-    if (entry.paused || suspended.has(entry.id) || getEntryError(entry.id)) return;
+    if (entry.paused || suspended.has(entry.id)) return;
+    // A pending retry (nextAt set) must not latch: new traffic resets the delay. Permanent errors still wait for user action.
+    if (getEntryError(entry.id) && state.nextAt === undefined) return;
     schedule(entry.id, entry.delaySeconds * 1000);
 }
 export function onMessageDelete(channelId: string, id: string) {

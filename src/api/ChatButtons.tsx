@@ -188,7 +188,7 @@ function VencordChatBarButtons(props: ChatBarProps) {
                 <Button {...props} isMainChat={isMainChat} isAnyChat={isAnyChat} />
             </ErrorBoundary>
         )),
-        [props.channel?.id, props.disabled, analyticsName, enabledKey]
+        [props.channel?.id, analyticsName, enabledKey]
     );
 
     return <>{buttons}</>;

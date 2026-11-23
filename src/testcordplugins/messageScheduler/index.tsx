@@ -32,6 +32,7 @@ import {
     isPhantomMessage,
     loadEntries,
     onAccountChange,
+    onConnectionOpen,
     parseDuration,
     parseWhen,
     readAttachments,
@@ -194,7 +195,10 @@ export default definePlugin({
         CHANNEL_SELECT({ channelId }: { channelId: string; }) {
             recreatePhantoms(channelId);
         },
-        CONNECTION_OPEN: syncAccount,
+        CONNECTION_OPEN() {
+            syncAccount();
+            onConnectionOpen();
+        },
         LOGOUT() {
             currentAccount = undefined;
             onAccountChange();

@@ -10,12 +10,6 @@ export interface Game {
     exe: string;
 }
 
-export interface SessionInfo {
-    heartbeatSession: string;
-    launchSignature: string;
-    superProps: string;
-}
-
 export interface VoiceContext {
     channelId: string;
     guildId: string | null;
@@ -36,8 +30,7 @@ export interface SpoofProgress {
     sent: number;
     hours: number;
     streamHours?: number;
-    currentBatch: number;
-    totalBatches: number;
+    activeSessions: number;
     isRunning: boolean;
     status: string;
 }
@@ -46,9 +39,7 @@ export interface SpoofOptions {
     count: number;
     hours: number;
     streamHours?: number;
-    includeStreaming?: boolean;
-    batchSize?: number;
-    batchDelay?: number;
+    concurrency?: number;
     fingerprint?: string;
     onProgress?: (progress: SpoofProgress) => void;
     onLog?: (log: SpoofLog) => void;
@@ -63,27 +54,31 @@ export interface SpooferStats {
 }
 
 export interface SpoofJob {
-    version: 1;
+    version: 2;
     id: string;
     createdAt: number;
     updatedAt: number;
     games: Game[];
-    nextIndex: number;
-    options: {
-        hours: number;
-        streamHours: number;
-        batchSize: number;
-        batchDelay: number;
-        fingerprint?: string;
-    };
+    launched: number;
+    completed: number;
+    sessionHours: number;
+    streamHours: number;
+    concurrency: number;
+    fingerprint?: string;
+}
+
+export interface BadgeProgress {
+    owned: boolean;
+    current: number;
+    threshold: number | null;
+    unit: string | null;
+    tier: string | null;
+    label: string | null;
 }
 
 export interface ServerProgress {
-    games: number;
-    hours: number;
-    streamHours: number;
-    gameVarietyLabel: string | null;
-    gameTimeLabel: string | null;
-    streamingLabel: string | null;
+    variety: BadgeProgress;
+    time: BadgeProgress;
+    streaming: BadgeProgress;
     fetchedAt: number;
 }
