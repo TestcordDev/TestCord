@@ -46,6 +46,7 @@ export interface Settings {
     updaterBranch: "main" | "dev" | "dev2" | "x2b";
     useQuickCss: boolean;
     eagerPatches: boolean;
+    enableBackgroundRendering: boolean;
     enabledThemes: string[];
     enabledThemeLinks: string[];
     enableOnlineThemes: boolean;
@@ -121,6 +122,7 @@ const DefaultSettings: Settings = {
     hideThemeMarketplace: false,
     hideSnippetMarketplace: false,
     themeLinks: [],
+    enableBackgroundRendering: false,
     eagerPatches: false, // Eagerly patching no longer works due to module factories with the same id being able to have different sources now.
     enabledThemes: [],
     enabledThemeLinks: [],

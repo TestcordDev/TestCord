@@ -1607,7 +1607,7 @@ function patchBadgeDirectory() {
         const badges = getApiBadges.call(this, userId);
         if (!settings.store.spoofBadges || !isActive() || !isCurrentUser(userId)) return badges;
         const nativeIds = new Set((dynamicBadge.getBadges?.({ userId, guildId: "" }) ?? []).filter(b => getDirectoryId(b.id)).map(b => `vc-${userId}-${b.id}`));
-        return badges.filter(b => !nativeIds.has(b.badge_id));
+        return badges.filter(b => !nativeIds.has(String(b.badge_id)));
     };
 }
 

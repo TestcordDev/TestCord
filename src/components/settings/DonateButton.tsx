@@ -25,15 +25,16 @@ import { showToast } from "@webpack/common";
 export function DonateButton({
     equicord = false,
     className,
+    variant = "none",
     ...props
 }: Partial<ButtonProps> & { equicord?: boolean; }) {
     const link = equicord ? "https://ko-fi.com/x2bkaneki" : "https://github.com/sponsors/Vendicated";
     return (
         <Button
-            {...props}
-            variant="none"
             size="medium"
             type="button"
+            variant={variant}
+            {...props}
             onClick={() => VencordNative.native.openExternal(link)}
             className={className || "vc-donate-button"}
         >
@@ -45,14 +46,15 @@ export function DonateButton({
 
 export function InviteButton({
     className,
+    variant = "none",
     ...props
 }: Partial<ButtonProps>) {
     return (
         <Button
-            {...props}
-            variant="none"
             size="medium"
             type="button"
+            variant={variant}
+            {...props}
             onClick={async e => {
                 e.preventDefault();
 openInviteModal("5Sm6P8khRQ").catch(() =>
@@ -69,15 +71,16 @@ openInviteModal("5Sm6P8khRQ").catch(() =>
 
 export function TranslateButton({
     className,
+    variant = "none",
     ...props
 }: Partial<ButtonProps>) {
     const link = "https://weblate.equicord.org/projects/equicord/";
     return (
         <Button
-            {...props}
-            variant="none"
             size="medium"
             type="button"
+            variant={variant}
+            {...props}
             onClick={() => VencordNative.native.openExternal(link)}
             className={className || "vc-translate-button"}
         >

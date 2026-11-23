@@ -19,12 +19,19 @@
 import { classNameFactory } from "@utils/css";
 import { Guild, GuildMember, Role } from "@vencord/discord-types";
 import { PermissionOverwriteType } from "@vencord/discord-types/enums";
-import { extractAndLoadChunksLazy, findByPropsLazy } from "@webpack";
+import { DefaultExtractAndLoadChunksRegex, extractAndLoadChunksLazy, findByPropsLazy } from "@webpack";
 import { GuildRoleStore, i18n, PermissionsBits } from "@webpack/common";
 
 import { PermissionsSortOrder, settings } from ".";
 
-const loadChunkInner = extractAndLoadChunksLazy([".PRIMARY,badgeTooltipDelay:"]);
+const memberModViewSidebar = 'name:"GuildMemberModViewSidebar"';
+
+// The sidebar's import is available at startup and includes the guild permission spec.
+const loadChunkInner = extractAndLoadChunksLazy(
+    [memberModViewSidebar],
+    new RegExp(String.raw`createPromise:\(\)=>${DefaultExtractAndLoadChunksRegex.source},webpackId:[^,]+,${memberModViewSidebar}`)
+);
+// Callers await this (and one calls it from a useEffect), so keep the async wrapper.
 export const loadGetGuildPermissionSpecMap = async () => {
     try {
         await loadChunkInner();

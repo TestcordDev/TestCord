@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { EquicordDevs } from "@utils/constants";
+import { Devs } from "@utils/constants";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import { findByProps } from "@webpack";
@@ -216,7 +216,7 @@ export default definePlugin({
     id: "LoginWithToken",
     name: "LoginWithToken",
     description: "Adds a 'Login with Token' button on the Discord login page.",
-    authors: [EquicordDevs.thororen],
+    authors: [Devs.thororen],
     tags: ["Privacy", "Shortcuts"],
     start() { startObserver(); },
     stop() { stopObserver(); },

@@ -4,13 +4,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { EquicordDevs, TestcordDevs } from "@utils/constants";
+import { Devs, TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
 export default definePlugin({
     id: "HyprTilesPremium",
     name: "HyprTilesPremium",
     description: "Legacy settings migration shim for HyprTiles.",
-    authors: [EquicordDevs.Ven, TestcordDevs.x2b],
+    authors: [Devs.Ven, TestcordDevs.x2b],
     hidden: true
 });

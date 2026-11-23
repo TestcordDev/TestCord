@@ -26,6 +26,7 @@ import testcordArtistIconBase64 from "file://../../../../browser/TestcordArtist.
 import Plugins, { PluginMeta } from "~plugins";
 
 import type { EncryptedBadgeRecord } from "./badgeCrypto";
+import { BadgeDirectoryDetail } from "./BadgeDirectoryDetail";
 import { type BadgeLayoutCandidate,openBadgeEditorChoice, openPersonalBadgeEditor } from "./BadgeLayoutEditor";
 import {
     bindEncryptedBadgesState,
@@ -259,6 +260,12 @@ function getCurrentBadgeCandidates(): BadgeLayoutCandidate[] {
     return applyBadgeOrder([...candidates.values()], getPersonalBadgeLayout(userId)?.order ?? []);
 }
 
+let directoryState = {} as {
+    badge?: DirectoryBadge;
+    userId?: string;
+    isViewingOtherUser?: boolean;
+};
+
 async function loadBadges(url: string, noCache = false) {
     const init = {} as RequestInit;
     if (noCache) init.cache = "no-cache";
@@ -341,7 +348,9 @@ function toDirectoryBadge(b: ProfileBadge, userId: string): DirectoryBadge {
         is_earnable: false,
         owned: true,
         hidden: false,
-        tiers: []
+        tiers: [],
+        userId,
+        originalBadgeId: b.id
     };
 }
 
@@ -416,7 +425,7 @@ export default definePlugin({
             }
         },
         {
-            find: '"BadgeDirectoryStore"',
+            find: '\"BadgeDirectoryStore\"',
             replacement: {
                 match: /getBadgeById\((\i),(\i)\)\{/,
                 replace: "$&const vencordBadge=$self.getDirectoryBadge($1,$2);if(vencordBadge)return vencordBadge;"
@@ -430,12 +439,20 @@ export default definePlugin({
                     replace: "$self.getCombinedDirectoryBadges($1,$2)"
                 },
                 {
-                    match: /(?<=\{earnable:\i,owned:\i\}=\i\.useMemo\(\(\)=>)(\(0,\i\.\i\)\((\i)\))(?=,\[\2\]\))/,
+                    match: /(?<=\{earnable:\i,owned:\i\}=\i\.useMemo\(\(\)=>)(\(0,\i\.\i\)\(\i\))(?=,\[\i\]\))/,
                     replace: "$self.applyDirectoryGroups($1,$2)"
                 },
                 {
                     match: /(\i)\(\),(\i\.\i)\.setState\(\{isOpen:!0\}\),((?:\(0,\i\.\i\)\(\i\)\|\|)?\(0,\i\.\i\)\(\{userId:\i\}\))/,
                     replace: "$1(),$self.openBadgeEditorChooser(()=>{$2.setState({isOpen:!0});$3})"
+                },
+                {
+                    match: /(?<=\}\),)(?=null!=(\i)&&(?:\(\i\?)?\(0,\i\.jsx\)\(\i,\{badge:\1,.{0,100}?isViewingOtherUser:(\i),.{0,100}?displayedUserId:(\i))/,
+                    replace: "$self.setDirectoryBadgeState($1,$3,$2),"
+                },
+                {
+                    match: /(?<=!\i&&\i)(?=\]\}\))/,
+                    replace: ",$self.renderDirectoryBadgeContent()"
                 }
             ]
         },
@@ -525,6 +542,7 @@ export default definePlugin({
         DirectoryBadges = {};
         HydratedNativeDirectoryBadges.clear();
         NativeCatalogTemplates.clear();
+        directoryState = {};
     },
 
     getBadges(profile: { userId: string; guildId: string; }) {
@@ -726,6 +744,29 @@ export default definePlugin({
         return <Component {...badge} />;
     }, { noop: true }),
 
+    setDirectoryBadgeState(badge?: DirectoryBadge, userId?: string, isViewingOtherUser?: boolean) {
+        directoryState = { badge, userId, isViewingOtherUser };
+        return null;
+    },
+
+    renderDirectoryBadgeContent() {
+        const badgeId = typeof directoryState.badge?.badge_id === "string"
+            ? directoryState.badge.badge_id
+            : typeof directoryState.badge?.badge_id === "number"
+                ? String(directoryState.badge.badge_id)
+                : "";
+
+        return (
+            <ErrorBoundary key={badgeId} noop>
+                <BadgeDirectoryDetail
+                    badge={directoryState.badge}
+                    userId={directoryState.userId}
+                    isViewingOtherUser={directoryState.isViewingOtherUser}
+                />
+            </ErrorBoundary>
+        );
+    },
+
     getBadgeMouseEventHandlers(badge: ProfileBadge & BadgeUserArgs) {
         const handlers = {} as Record<string, (e: React.MouseEvent) => void>;
 
@@ -778,7 +819,7 @@ export default definePlugin({
             iconSrc: badge.badge,
             description: badge.tooltip,
             name: badge.tooltip,
-            infoLabel: "Testcord Donor",
+            infoLabel: badge.tooltip === "Equicord Translator" ? "Equicord" : "Testcord Donor",
             rarity: BadgeRarity.MYTHIC,
             position: BadgePosition.START,
             props: {
