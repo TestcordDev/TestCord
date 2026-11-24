@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-export type ExportFormat = "html" | "txt" | "md" | "json" | "jsonl" | "csv" | "xml" | "yaml" | "bbcode";
+export type ExportFormat = "html" | "txt" | "md" | "json" | "jsonl" | "csv" | "xml" | "yaml" | "bbcode" | "whatsapp";
 export type ExportTab = "messages" | "members" | "both";
 export type HtmlTheme = "dark" | "light" | "auto";
 export type MemberStatusFilter = "all" | "online" | "offline";

@@ -226,9 +226,9 @@ export async function runPool<T>(items: T[], limit: number, worker: (item: T, in
 export const MIME: Record<string, string> = {
     html: "text/html", txt: "text/plain", md: "text/markdown", json: "application/json",
     jsonl: "application/x-ndjson", csv: "text/csv", xml: "application/xml", yaml: "text/yaml",
-    bbcode: "text/plain", zip: "application/zip",
+    bbcode: "text/plain", whatsapp: "text/plain", zip: "application/zip",
 };
 
 export const EXT: Record<string, string> = {
-    html: "html", txt: "txt", md: "md", json: "json", jsonl: "jsonl", csv: "csv", xml: "xml", yaml: "yaml", bbcode: "txt",
+    html: "html", txt: "txt", md: "md", json: "json", jsonl: "jsonl", csv: "csv", xml: "xml", yaml: "yaml", bbcode: "txt", whatsapp: "txt",
 };

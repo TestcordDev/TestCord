@@ -10,6 +10,7 @@ import { fetchChannelMessages, type FetchResult } from "./fetcher";
 import { applyContentToggles, compileFilter } from "./filters";
 import { buildMembersFile } from "./formats/members";
 import { buildMessagesFile } from "./formats/text";
+import { buildWhatsappFile, createWhatsappMedia } from "./formats/whatsapp";
 import { deliver, type SavePlan, type SaveTarget } from "./save";
 import type { ChannelInfo, ChannelNode, ExportFormat, ExportOptions, ExportResult, ExportTab, JobItem } from "./types";
 import {
@@ -84,6 +85,7 @@ export async function runExport(req: ExportRequest, hooks: EngineHooks): Promise
     const textFiles: ZipEntry[] = [];
     const errors: string[] = [];
     const assets = opts.downloadMedia ? new AssetStore() : null;
+    const waMedia = createWhatsappMedia();
     let totalMessages = 0;
     let partial = false;
 
@@ -167,11 +169,13 @@ export async function runExport(req: ExportRequest, hooks: EngineHooks): Promise
         for (let p = 0; p < parts; p++) {
             throwIfAborted(hooks.signal);
             const slice = parts > 1 ? messages.slice(p * partSize, (p + 1) * partSize) : messages;
-            const content = buildMessagesFile(opts.chatFormat, {
-                channel: info, messages: slice, opts, resolver: res.resolver, assets: resolver, exportedAt,
-                part: parts > 1 ? { index: p + 1, total: parts } : null,
-                totalMessages: messages.length,
-            });
+            const content = opts.chatFormat === "whatsapp"
+                ? buildWhatsappFile({ messages: slice, opts, resolver: res.resolver, assets: resolver, media: waMedia })
+                : buildMessagesFile(opts.chatFormat, {
+                    channel: info, messages: slice, opts, resolver: res.resolver, assets: resolver, exportedAt,
+                    part: parts > 1 ? { index: p + 1, total: parts } : null,
+                    totalMessages: messages.length,
+                });
             const name = uniqueName(`${base}${parts > 1 ? ` - part ${p + 1}` : ""}.${EXT[opts.chatFormat]}`, usedNames);
             textFiles.push({ name, data: encoder.encode(content) });
             await yieldToUi();
@@ -227,6 +231,14 @@ export async function runExport(req: ExportRequest, hooks: EngineHooks): Promise
 
     /* ── assemble & save ── */
     throwIfAborted(hooks.signal);
+    if (assets && waMedia.renames.size) {
+        for (const [from, to] of waMedia.renames) {
+            const data = assets.files.get(from);
+            if (!data) continue;
+            assets.files.delete(from);
+            assets.files.set(to, data);
+        }
+    }
     const mediaFiles = assets?.files.size ?? 0;
     const entries: ZipEntry[] = [...textFiles];
     if (assets) for (const [name, data] of assets.files) entries.push({ name, data });
