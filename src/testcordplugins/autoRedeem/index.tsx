@@ -285,6 +285,9 @@ let pumpTimer: ReturnType<typeof setTimeout> | undefined;
 let pumpTimerAt = 0;
 let captchaPaused = false;
 const CAPTCHA_RETRY_DELAYS = [5_000, 15_000, 60_000, 300_000];
+// Cap on the retry delay while a *fresh* code is still waiting. A gift disappears from a
+// sniper's reach in seconds, so the long escalation only makes sense for a cold backlog.
+const FRESH_CAPTCHA_RETRY_MS = 2_000;
 let captchaRetryTimer: ReturnType<typeof setTimeout> | undefined;
 let captchaRetryAttempt = 0;
 let blockedUntil = 0;
@@ -339,16 +342,6 @@ function pumpQueue() {
     if (!started || isPaused()) return;
     drainDeferredMessages();
 
-    const fast = settings.store.instantMode || settings.store.speedMode;
-    if (!fast && running === 0 && queue.length > 0) {
-        const wait = nextSerialStart - Date.now();
-        if (wait > 0) {
-            schedulePump(wait);
-            return;
-        }
-        nextSerialStart = Date.now() + jitter(1, 1200);
-    }
-
     while (running < getConcurrency() && queue.length > 0) {
         const now = Date.now();
         const isReady = (item: QueueItem) => !item.readyAt || item.readyAt <= now;
@@ -362,6 +355,20 @@ function pumpQueue() {
             }
             schedulePump(nextReady - now);
             return;
+        }
+
+        const candidate = queue[index];
+        // The serial pacing only exists to look human when draining a backlog. A code that
+        // just appeared in chat is racing other snipers, and a 1-1200ms random delay here is
+        // the difference between winning it and losing it.
+        const fast = settings.store.instantMode || settings.store.speedMode;
+        if (!fast && !candidate.immediate && running === 0) {
+            const wait = nextSerialStart - Date.now();
+            if (wait > 0) {
+                schedulePump(wait);
+                return;
+            }
+            nextSerialStart = Date.now() + jitter(1, 1200);
         }
 
         const [item] = queue.splice(index, 1);
@@ -454,7 +461,12 @@ function pauseForCaptcha(reason: string, retryLater: boolean) {
     }
     if (!retryLater || captchaRetryTimer !== undefined) return;
 
-    const delay = CAPTCHA_RETRY_DELAYS[Math.min(captchaRetryAttempt, CAPTCHA_RETRY_DELAYS.length - 1)];
+    // The escalation ladder is for a long backlog with no keys. A code that just appeared
+    // in chat has to be retried within a couple of seconds or somebody else takes it, so the
+    // fresh queue caps at FRESH_CAPTCHA_RETRY_MS instead of the 5s/15s/60s/300s ramp.
+    const delay = queue.some(item => item.immediate)
+        ? Math.min(FRESH_CAPTCHA_RETRY_MS, CAPTCHA_RETRY_DELAYS[captchaRetryAttempt] ?? Infinity)
+        : CAPTCHA_RETRY_DELAYS[Math.min(captchaRetryAttempt, CAPTCHA_RETRY_DELAYS.length - 1)];
     captchaRetryAttempt++;
     captchaRetryTimer = setTimeout(() => {
         captchaRetryTimer = undefined;
@@ -721,7 +733,9 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
                         url: `/entitlements/gift-codes/${code}/redeem`,
                         retries: 0,
                         headers,
-                        body: item.channelId ? { channel_id: item.channelId } : {},
+                        oldFormErrors: true,
+                        rejectWithError: true,
+                        body: { channel_id: item.channelId ?? null, gateway_checkout_context: null },
                     });
                     await completeRedeem(item, result.body, jobGeneration);
                     if (isCurrentJob(item, jobGeneration)) resumeAfterCaptcha();
@@ -815,7 +829,14 @@ async function handleRedeem(item: QueueItem, jobGeneration: number) {
         const result = await RestAPI.post({
             url: `/entitlements/gift-codes/${code}/redeem`,
             retries: 0,
-            body: channelId ? { channel_id: channelId } : {},
+            // Match what Discord's own client sends (module 752215): channel_id is always
+            // present (null when unknown), the checkout context is included, form errors are
+            // parsed, and failures reject. Sending an empty body — or letting a rejected
+            // response resolve because rejectWithError defaults to false — made redemption
+            // fail outright on current builds.
+            oldFormErrors: true,
+            rejectWithError: true,
+            body: { channel_id: channelId ?? null, gateway_checkout_context: null },
         });
         await completeRedeem(item, result.body, jobGeneration);
     } catch (error) {

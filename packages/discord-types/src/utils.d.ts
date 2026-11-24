@@ -106,6 +106,9 @@ interface RestRequestData {
     body?: Record<string, any>;
     headers?: Record<string, string>;
     oldFormErrors?: boolean;
+    // Verified against the live RestAPI module (620632): rejectWithError defaults to false,
+    // so failures resolve instead of throwing unless this is set.
+    rejectWithError?: boolean;
     retries?: number;
 }
 

@@ -52,6 +52,7 @@ misc/scripts
 
 # local test harness
 tests/*
+!tests/autoredeem-codes.test.ts
 !tests/badgeReordering.test.ts
 !tests/personalBadgeLayouts.test.ts
 !tests/betterPlusReactsAutocomplete.test.ts
