@@ -54,7 +54,6 @@ function pushUnique(codes: string[], code: string) {
     if (codes.some(existing => canonical(existing) === key)) return;
     codes.push(code);
 }
-
 function codeFromUrl(url: URL): string | null {
     if (url.port !== "" || url.username !== "" || url.password !== "") return null;
     if (url.search !== "" || url.hash !== "") return null;
@@ -117,13 +116,35 @@ interface MessageRecord {
 export function createMessageCodeState(): MessageCodeState {
     const records = new Map<string, MessageRecord>();
     const deletedMessageIds = new Set<string>();
+    // Reverse index canonical(code) -> messages still advertising it. Without it
+    // `isCurrentCode` scanned every tracked message on each call, which is what made the
+    // MESSAGE_CREATE/MESSAGE_UPDATE handlers block for 150ms+ once a few hundred gifts had
+    // been seen: by then another sniper wins while this client is still enumerating records.
+    const byCode = new Map<string, Set<string>>();
+
+    function indexCode(messageId: string, code: string) {
+        const key = canonical(code);
+        const owners = byCode.get(key) ?? new Set<string>();
+        owners.add(messageId);
+        byCode.set(key, owners);
+    }
+
+    function unindexCode(messageId: string, code: string) {
+        const key = canonical(code);
+        const owners = byCode.get(key);
+        if (!owners) return;
+        owners.delete(messageId);
+        if (owners.size === 0) byCode.delete(key);
+    }
 
     return {
         sync(message, options) {
             if (deletedMessageIds.has(message.id)) return [];
             const existing = records.get(message.id);
             const record = existing ?? { codes: [], emitted: new Set<string>() };
+            for (const stale of record.codes) unindexCode(message.id, stale);
             const { codes } = extractGiftCodes(message);
+            for (const code of codes) indexCode(message.id, code);
             const fresh: string[] = [];
             const emit = options?.emit !== false;
             for (const code of codes) {
@@ -172,6 +193,7 @@ export function createMessageCodeState(): MessageCodeState {
             records.delete(messageId);
             const removed = record.codes;
             record.codes = [];
+            for (const code of removed) unindexCode(messageId, code);
             return removed;
         },
 
@@ -183,16 +205,14 @@ export function createMessageCodeState(): MessageCodeState {
         isCurrentCode(code) {
             const normalized = normalizeGiftCode(code);
             if (normalized === null) return false;
-            const key = canonical(normalized);
-            for (const record of records.values()) {
-                if (record.codes.some(current => canonical(current) === key)) return true;
-            }
-            return false;
+            const owners = byCode.get(canonical(normalized));
+            return owners !== undefined && owners.size > 0;
         },
 
         reset() {
             records.clear();
             deletedMessageIds.clear();
+            byCode.clear();
         },
     };
 }

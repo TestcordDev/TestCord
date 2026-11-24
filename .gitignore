@@ -54,6 +54,7 @@ misc/scripts
 tests/*
 !tests/panelLayoutDrawerConfig.test.ts
 !tests/panelLayoutModulesPreview.test.ts
+!tests/autoredeem-codes.test.ts
 !tests/badgeReordering.test.ts
 !tests/personalBadgeLayouts.test.ts
 !tests/personalCosmetics.test.ts
