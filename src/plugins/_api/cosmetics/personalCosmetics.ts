@@ -6,7 +6,7 @@
 
 import { PlainSettings } from "@api/Settings";
 import { Logger } from "@utils/Logger";
-import { GuildMemberStore, UserProfileStore, UserStore } from "@webpack/common";
+import { DisplayProfileUtils, GuildMemberStore, UserProfileStore, UserStore } from "@webpack/common";
 
 import {
     base64UrlToBytes,
@@ -375,12 +375,18 @@ export function detectLocalCosmetics(): DetectedLocalCosmetics {
     const effectiveProfile: any = (realAccountId ? UserProfileStore?.getUserProfile?.(realAccountId) : undefined)
         ?? (effectiveUserId ? UserProfileStore?.getUserProfile?.(effectiveUserId) : undefined);
     const effectiveUser: any = (realAccountId ? UserStore?.getUser?.(realAccountId) : undefined) ?? currentUser;
+    const profileId = realAccountId || effectiveUserId;
+    const displayProfile = profileId ? DisplayProfileUtils.getDisplayProfile?.(profileId) : undefined;
 
     return detectLocalCosmeticsFromInputs({
         realAccountId,
         currentUser,
         effectiveUser,
         effectiveProfile,
+        displayProfile: {
+            themeColors: displayProfile?.getPreviewThemeColors(undefined) ?? displayProfile?.themeColors,
+            accentColor: displayProfile?.accentColor,
+        },
         plugins: PlainSettings.plugins as Record<string, Record<string, any> | undefined>,
         usrbgBannerUrl: getUsrbgBannerUrl(realAccountId),
     });

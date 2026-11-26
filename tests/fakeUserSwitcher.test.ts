@@ -14,6 +14,8 @@ import { runInNewContext } from "node:vm";
 import { transformSync } from "esbuild";
 import ts from "typescript";
 
+import { parseFlexibleColorInt } from "../src/plugins/_api/cosmetics/cosmeticsModel";
+
 type Data = typeof import("../src/testcordplugins/FakeUserSwitcher/data");
 type Badges = typeof import("../src/testcordplugins/FakeUserSwitcher/badges");
 type Status = typeof import("../src/testcordplugins/FakeUserSwitcher/status");
@@ -107,6 +109,7 @@ function createHarness() {
     };
     const baseMocks: Record<string, unknown> = {
         "@api/Settings": settingsMock,
+        "@plugins/_api/cosmetics/cosmeticsModel": { parseFlexibleColorInt },
         "@utils/discord": { fetchUserProfile: (id: string) => fetchProfile(id) },
         "@utils/Logger": { Logger: class { info() {} log() {} warn() {} error() {} debug() {} } },
         "@utils/misc": { isObject: (value: unknown): value is object => typeof value === "object" && value !== null && !Array.isArray(value) },
@@ -625,6 +628,20 @@ test("Malformed effect and frame configurations are discarded before native rend
     const target = h.data.buildManualActiveTarget(h.data.getManualSettings());
     assert.equal(target.user.accentColor, null);
     assert.equal(target.profile.themeColors, undefined);
+});
+
+test("Typed hex and decimal profile colors are applied in overlay mode", async () => {
+    const h = createHarness();
+    await h.plugin.start();
+    h.data.settings.store.overlaySelf = true;
+    h.data.settings.store.manualAccentColor = "#000";
+    h.data.settings.store.manualAccentColor2 = "1122867";
+    h.data.setEnabled(true);
+
+    const profile = h.plugin.profileHook(h.me.id, {});
+    assert.equal(profile.accentColor, 0);
+    assert.deepEqual(Array.from(profile.themeColors as number[]), [0, 0x112233]);
+    h.plugin.stop();
 });
 
 test("Partially populated cosmetic catalog products do not break the picker", async () => {

@@ -47,6 +47,7 @@ interface CategoryDescriptor {
     key: CosmeticCategoryKey;
     title: string;
     description: string;
+    emptyDescription?: string;
     available: (detected: DetectedLocalCosmetics) => boolean;
     summarize: (detected: DetectedLocalCosmetics) => string;
 }
@@ -56,17 +57,18 @@ const CATEGORIES: CategoryDescriptor[] = [
         key: "theme",
         title: "Profile Theme & Accent Color",
         description: "Primary & secondary profile gradient colors and accent color from FakeUserSwitcher, CustomProfile, FakeUserProfile, FakeProfile, or FakeProfileThemes.",
+        emptyDescription: "No custom profile colors detected. To set local colors, open FakeUserSwitcher → Profile Cosmetics → Profile colors and enable Apply cosmetics to my account.",
         available: d => Boolean(d.cosmetics.themeColors || d.cosmetics.accentColor !== undefined),
         summarize: d => {
             const c = d.cosmetics;
             const parts: string[] = [];
             if (c.themeColors) {
-                parts.push(`Theme: ${colorIntToHex(c.themeColors[0])} ? ${colorIntToHex(c.themeColors[1])}`);
+                parts.push(`Theme: ${colorIntToHex(c.themeColors[0])} → ${colorIntToHex(c.themeColors[1])}`);
             }
             if (c.accentColor !== undefined) {
                 parts.push(`Accent: ${colorIntToHex(c.accentColor)}`);
             }
-            return parts.join(" ? ");
+            return parts.join(" · ");
         },
     },
     {
@@ -496,7 +498,7 @@ function TestcordCosmeticsTab() {
                 {CATEGORIES.map(category => {
                     const available = category.available(detected);
                     const source = detected.sources[category.key];
-                    const summary = available ? category.summarize(detected) : "Not currently detected on your local profile.";
+                    const summary = available ? category.summarize(detected) : category.emptyDescription ?? "Not currently detected on your local profile.";
                     return (
                         <div
                             key={category.key}

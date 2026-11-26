@@ -16,7 +16,7 @@ import { Button, GuildStore, React, Select, SelectedGuildStore, showToast, Toast
 
 import { NITRO_LEVELS as NATIVE_NITRO_LEVELS } from "./badges";
 import { type Cosmetics, loadCosmetics } from "./cosmetics";
-import { applySavedManualIdentity, clearTarget, getCachedTarget, getManualSettings, getSavedUsers, isActive, loadTarget, logger, normalizeSavedUser, notify, resolveTargetUserId, type SavedUser, setEnabled, setSavedUsers, setTarget, settings, subscribe } from "./data";
+import { applySavedManualIdentity, clearTarget, getCachedTarget, getManualSettings, getSavedUsers, isActive, loadTarget, logger, normalizeSavedUser, notify, parseAccentColor, resolveTargetUserId, type SavedUser, setEnabled, setSavedUsers, setTarget, settings, subscribe } from "./data";
 import { BadgeFields, NameTagFields, ProfileFrameFields, StatusFields } from "./ProfileExtras";
 
 let _modalConnectionsCache: any[] | null = null;
@@ -121,7 +121,8 @@ function MfSectionLabel({ children }: { children: React.ReactNode; }) {
 }
 
 function MfColorPicker({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void; }) {
-    const hex = value ? "#" + Number(value).toString(16).padStart(6, "0") : "";
+    const color = parseAccentColor(value);
+    const hex = color === null ? "" : "#" + color.toString(16).padStart(6, "0");
     return (
         <div className="fus-mf-field">
             <MfSectionLabel>{label}</MfSectionLabel>
@@ -137,7 +138,7 @@ function MfColorPicker({ label, value, onChange }: { label: string; value: strin
                 />
                 <input
                     className="fus-mf-input fus-mf-color-input"
-                    placeholder="#5865f2 (decimal)"
+                    placeholder="Not set (hex or decimal)"
                     value={value}
                     onChange={e => onChange(e.target.value)}
                 />
@@ -1538,6 +1539,7 @@ export function FakeUserSwitcherModal({ modalProps }: { modalProps: ModalProps; 
                                 <MfCollapse label="Profile colors" open={colorsOpen} onToggle={() => setColorsOpen(o => !o)}>
                                     <MfColorPicker label="Accent color" value={settings.store.manualAccentColor} onChange={v => { settings.store.manualAccentColor = v; notify(); forceUpdate(); }} />
                                     <MfColorPicker label="Accent color 2 (gradient)" value={settings.store.manualAccentColor2} onChange={v => { settings.store.manualAccentColor2 = v; notify(); forceUpdate(); }} />
+                                    <div className="vc-fus-cosmetics-hint">Set the first color to apply a solid color, or set both to apply a gradient.</div>
                                 </MfCollapse>
 
                                 <MfCollapse label="Avatar decoration" count={decorations.length} open={decoGridOpen} onToggle={() => setDecoGridOpen(o => !o)}>

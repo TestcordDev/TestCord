@@ -54,6 +54,7 @@ misc/scripts
 tests/*
 !tests/badgeReordering.test.ts
 !tests/personalBadgeLayouts.test.ts
+!tests/personalCosmetics.test.ts
 !tests/betterPlusReactsAutocomplete.test.ts
 !tests/betterDownload.test.ts
 !tests/notificationSounds.test.ts

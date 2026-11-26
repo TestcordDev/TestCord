@@ -198,6 +198,13 @@ export function parseFlexibleColorInt(value: unknown): number | undefined {
     return undefined;
 }
 
+function parseLocalThemeColors(value: unknown): [number, number] | undefined {
+    if (!Array.isArray(value)) return undefined;
+    const primary = parseFlexibleColorInt(value[0]);
+    const secondary = parseFlexibleColorInt(value[1]);
+    return primary !== undefined && secondary !== undefined ? [primary, secondary] : undefined;
+}
+
 const DECODE_3Y3_THEME_RE = /\[#([a-fA-F0-9]{1,6}),#([a-fA-F0-9]{1,6})\]/;
 
 /**
@@ -579,6 +586,7 @@ export interface LocalCosmeticsDetectionInputs {
     currentUser?: Record<string, any> | null;
     effectiveUser?: Record<string, any> | null;
     effectiveProfile?: Record<string, any> | null;
+    displayProfile?: { themeColors?: unknown; accentColor?: unknown; };
     plugins?: Record<string, Record<string, any> | undefined>;
     usrbgBannerUrl?: string | null;
 }
@@ -613,7 +621,7 @@ function detectActiveProfileSourcePlugin(plugins?: Record<string, Record<string,
 }
 
 export function detectLocalCosmeticsFromInputs(inputs: LocalCosmeticsDetectionInputs): DetectedLocalCosmetics {
-    const { realAccountId, currentUser, effectiveUser, effectiveProfile, plugins, usrbgBannerUrl } = inputs;
+    const { realAccountId, currentUser, effectiveUser, effectiveProfile, displayProfile, plugins, usrbgBannerUrl } = inputs;
 
     const fus = plugins?.FakeUserSwitcher;
     const fusEnabled = Boolean(fus?.enabled);
@@ -730,40 +738,24 @@ export function detectLocalCosmeticsFromInputs(inputs: LocalCosmeticsDetectionIn
         tryResolveBanner(usrbgBannerUrl, "USRBG");
     }
 
-    // 2. Theme & Accent Colors (FakeUserSwitcher decimal/hex settings -> effective profile -> 3y3 bio -> accent color)
-    if (fusManual) {
-        const fusA1 = parseFlexibleColorInt(fus?.manualAccentColor);
-        const fusA2 = parseFlexibleColorInt(fus?.manualAccentColor2);
-        if (fusA1 !== undefined) {
-            draft.accentColor = fusA1;
-            draft.themeColors = [fusA1, fusA2 ?? fusA1];
-            sources.theme = "FakeUserSwitcher";
-        } else if (fusBannerHex !== undefined) {
-            draft.accentColor = fusBannerHex;
-            sources.theme = "FakeUserSwitcher";
-        }
-    }
+    // 2. Theme & Accent Colors (rendered profile -> FakeUserSwitcher settings -> stored profile -> 3y3 bio)
+    const manualAccent = fusManual ? parseFlexibleColorInt(fus?.manualAccentColor) : undefined;
+    const manualSecondary = fusManual ? parseFlexibleColorInt(fus?.manualAccentColor2) : undefined;
+    draft.themeColors = parseLocalThemeColors(displayProfile?.themeColors)
+        ?? (manualAccent !== undefined ? [manualAccent, manualSecondary ?? manualAccent] : undefined);
+    draft.accentColor = parseFlexibleColorInt(displayProfile?.accentColor) ?? manualAccent ?? fusBannerHex;
+    if (manualAccent !== undefined || fusBannerHex !== undefined) sources.theme = "FakeUserSwitcher";
 
-    if (!draft.themeColors) {
-        const rawThemeColors = effectiveProfile?.themeColors
-            ?? effectiveProfile?.userProfile?.themeColors
-            ?? effectiveProfile?.user_profile?.theme_colors;
-        if (Array.isArray(rawThemeColors) && rawThemeColors.length >= 2) {
-            const c1 = parseFlexibleColorInt(rawThemeColors[0]);
-            const c2 = parseFlexibleColorInt(rawThemeColors[1]);
-            if (c1 !== undefined && c2 !== undefined) {
-                draft.themeColors = [c1, c2];
-                if (!sources.theme) sources.theme = fallbackProfileSource;
-            }
-        }
+    const profileVariants = [effectiveProfile, effectiveProfile?.userProfile, effectiveProfile?.user_profile];
+    for (const profile of profileVariants) {
+        draft.themeColors ??= parseLocalThemeColors(profile?.themeColors) ?? parseLocalThemeColors(profile?.theme_colors);
+        draft.accentColor ??= parseFlexibleColorInt(profile?.accentColor) ?? parseFlexibleColorInt(profile?.accent_color);
     }
 
     if (!draft.themeColors) {
         const bioCandidates = [
             fusManual ? fus?.manualBio : undefined,
-            effectiveProfile?.bio,
-            effectiveProfile?.userProfile?.bio,
-            effectiveProfile?.user_profile?.bio,
+            ...profileVariants.map(profile => profile?.bio),
         ];
         for (const bio of bioCandidates) {
             const decoded = decode3y3ThemeColors(bio);
@@ -779,17 +771,12 @@ export function detectLocalCosmeticsFromInputs(inputs: LocalCosmeticsDetectionIn
         }
     }
 
-    if (draft.accentColor === undefined) {
-        const rawAccent = effectiveProfile?.accentColor
-            ?? effectiveProfile?.userProfile?.accentColor
-            ?? effectiveProfile?.user_profile?.accent_color
-            ?? effectiveUser?.accentColor
-            ?? currentUser?.accentColor;
-        const accent = parseFlexibleColorInt(rawAccent);
-        if (accent !== undefined) {
-            draft.accentColor = accent;
-            if (!sources.theme) sources.theme = fallbackProfileSource;
-        }
+    draft.accentColor ??= parseFlexibleColorInt(effectiveUser?.accentColor)
+        ?? parseFlexibleColorInt(effectiveUser?.accent_color)
+        ?? parseFlexibleColorInt(currentUser?.accentColor)
+        ?? parseFlexibleColorInt(currentUser?.accent_color);
+    if (draft.themeColors || draft.accentColor !== undefined) {
+        sources.theme ??= fallbackProfileSource;
     }
 
     // 3. Avatar Decoration
