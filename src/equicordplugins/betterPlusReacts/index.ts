@@ -21,15 +21,15 @@ export default definePlugin({
             replacement: [
                 {
                     match: /\\\+/,
-                    replace: "$&*"
+                    replace: "$&+"
                 },
                 {
-                    match: /\i.trim\(\)/,
+                    match: /\i\.trim\(\)/,
                     replace: "$&.replace(/^\\++/, '+')"
                 },
                 {
-                    match: /(?<==)[^;]+(?=;if\(null==\i\|\|null==\i\.id\)return;.{0,60}\.getByName\()/,
-                    replace: "$self.getMsgReference()"
+                    match: /=\i\.\i\.getMessages\(\i\.id\)\.last\(\)(?=;if\(null==\i\|\|null==\i\.id\)return;.{0,120}\.getByName\()/,
+                    replace: "=$self.getMsgReference()"
                 }
             ]
         },
@@ -39,12 +39,12 @@ export default definePlugin({
                 // Enable auto complete for multiple plusses
                 // and set the message reference
                 {
-                    match: /:this.props.currentWord/,
-                    replace: "$&.replace(/^\\++/, '+')"
+                    match: /:this\.props\.currentWord\b/,
+                    replace: ":this.props.currentWord?.replace(/^\\++/, '+')??this.props.currentWord"
                 },
                 {
-                    match: /this.props.editorRef.current\)return;/,
-                    replace: "$&$self.setMsgReference(this.props.currentWord.split(':')[0],this.props.channel.id);"
+                    match: /this\.props\.editorRef\.current\)return;/,
+                    replace: "$&$self.setMsgReference(this.props.currentWord?.split?.(':')[0],this.props.channel?.id);"
                 }
             ]
         },
@@ -55,11 +55,14 @@ export default definePlugin({
         this.message = null;
         return message;
     },
-    setMsgReference(plusses: string, channelId: string) {
+    setMsgReference(plusses?: string | null, channelId?: string | null) {
         this.message = null;
-        if (!/^\++$/.test(plusses)) return;
+        if (typeof plusses !== "string" || !channelId || !/^\++$/.test(plusses)) return;
 
-        const messages = MessageStore.getMessages(channelId);
-        this.message = messages.getByIndex(messages.length - plusses.length) ?? null;
+        const messages = MessageStore?.getMessages?.(channelId);
+        if (!messages) return;
+
+        const index = messages.length - plusses.length;
+        this.message = index >= 0 ? messages.getByIndex(index) ?? null : null;
     }
 });
