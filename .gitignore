@@ -53,6 +53,7 @@ misc/scripts
 # local test harness
 tests/*
 !tests/panelLayoutDrawerConfig.test.ts
+!tests/panelLayoutModulesPreview.test.ts
 !tests/badgeReordering.test.ts
 !tests/personalBadgeLayouts.test.ts
 !tests/personalCosmetics.test.ts

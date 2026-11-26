@@ -12,6 +12,15 @@ export interface BtnItem {
     iconHTML: string;
 }
 
+export const NATIVE_BUTTON_LABELS = new Set([
+    "Toggle Plugin Panel", "Mute", "Deafen", "User Settings", "Input Options", "Output Options",
+]);
+
+export const AUDIO_BUTTON_PAIRS: ReadonlyArray<readonly [primary: string, options: string]> = [
+    ["Mute", "Input Options"],
+    ["Deafen", "Output Options"],
+];
+
 export const S = {
     previewButtonContainer: ".previewButtonContainer",
     previewButton: ".buttonPreview",
@@ -102,10 +111,10 @@ export function getBtnLabel(el: HTMLElement): string | null {
     );
 }
 
-export function getAllButtons(): HTMLElement[] {
+export function getAllButtons(withCallButtons = true): HTMLElement[] {
     const out: HTMLElement[] = [];
     collectButtons(document.querySelector(S.panelButtons) as HTMLElement | null, out);
-    collectButtons(document.querySelector(S.callControls) as HTMLElement | null, out);
+    if (withCallButtons) collectButtons(document.querySelector(S.callControls) as HTMLElement | null, out);
     return out;
 }
 
@@ -135,16 +144,15 @@ export function clearBtnItemsCache() {
 }
 
 export function getBtnItems(orderResolver?: (id: string) => number, withCallButtons: boolean = false): BtnItem[] {
-    const buttons = getAllButtons();
+    const buttons = getAllButtons(withCallButtons);
+    const resolver = orderResolver ?? (id => getPanelLayoutPlainSettings().buttonConfigs?.[id]?.order ?? 0);
+    const sort = (items: BtnItem[]) => [...items].sort((a, b) => resolver(a.id) - resolver(b.id));
 
     const resolveRawLabel = withCallButtons ? getBtnLabelWithCallButtons : getBtnLabel;
 
     const key = buttons.map(el => getCanonicalLabel(resolveRawLabel(el) ?? "")).join("|");
     if (btnItemsCache && key === btnItemsCacheKey) {
-        if (orderResolver) {
-            return [...btnItemsCache].sort((a, b) => (orderResolver(a.id) ?? 0) - (orderResolver(b.id) ?? 0));
-        }
-        return btnItemsCache;
+        return sort(btnItemsCache);
     }
 
     const seen = new Set<string>();
@@ -208,16 +216,7 @@ export function getBtnItems(orderResolver?: (id: string) => number, withCallButt
         out.push({ id: label, label, iconHTML });
     }
 
-    const resolver = orderResolver ?? (id => {
-        try {
-            const configs = getPanelLayoutPlainSettings()?.buttonConfigs;
-            return configs?.[id]?.order ?? 0;
-        } catch {
-            return 0;
-        }
-    });
-    out.sort((a, b) => (resolver(a.id) ?? 0) - (resolver(b.id) ?? 0));
     btnItemsCache = out;
     btnItemsCacheKey = key;
-    return out;
+    return sort(out);
 }

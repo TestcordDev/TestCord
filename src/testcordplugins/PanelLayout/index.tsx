@@ -26,6 +26,7 @@ import { Modal, openModalLazy, React, Select, Slider } from "@webpack/common";
 import {
     activityBannerPatches,
     applyColorAlpha,
+    AUDIO_BUTTON_PAIRS,
     BtnItem,
     devBannerPatches,
     getAllButtons,
@@ -43,6 +44,7 @@ import {
     ModulesContainer,
     ModulesTab,
     musicControlsPatches,
+    NATIVE_BUTTON_LABELS,
     PresenceStore,
     renderActivityIcon,
     renderActivityInfo,
@@ -168,15 +170,6 @@ export const settings = definePluginSettings({
 });
 
 // ─── Selectors & Constants ────────────────────────────────────────────────────
-
-const NATIVE_BUTTON_LABELS = new Set([
-    "Toggle Plugin Panel", "Mute", "Deafen", "User Settings", "Input Options", "Output Options",
-]);
-
-const AUDIO_BUTTON_PAIRS: ReadonlyArray<readonly [primary: string, options: string]> = [
-    ["Mute", "Input Options"],
-    ["Deafen", "Output Options"],
-];
 
 const ScreenOffIcon = getDiscordIcon(["ScreenArrowIcon"], ScreenshareIcon);
 const ScreenIcon = getDiscordIcon(["ScreenXIcon"], ScreenshareIcon);

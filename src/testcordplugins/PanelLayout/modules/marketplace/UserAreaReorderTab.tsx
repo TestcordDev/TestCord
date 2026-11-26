@@ -84,11 +84,9 @@ const ScreenArrowIcon = getDiscordIcon(["ScreenArrowIcon", "ScreenshareIcon", "S
 const AppsIcon = getDiscordIcon(["AppsIcon", "ActivitiesIcon"], FallbackAppsIcon);
 const SoundboardIcon = getDiscordIcon(["SoundboardIcon"], SoundboardIconFallback);
 const PhoneHangUpIcon = getDiscordIcon(["PhoneHangUpIcon", "PhoneIcon", "DisconnectIcon"], PhoneHangUpIconFallback);
-const DeafenIcon = getDiscordIcon(["Deafen"], PhoneHangUpIconFallback);
-const MuteIcon = getDiscordIcon(["Mute"], PhoneHangUpIconFallback);
 
 import { ActivityIcon, ActivityInfo, PresenceStore } from "../activityBanner";
-import { getBtnItems, S } from "../buttonDetection";
+import { AUDIO_BUTTON_PAIRS, BtnItem, getBtnItems, NATIVE_BUTTON_LABELS, S } from "../buttonDetection";
 import {
     ChevronDownIcon,
     CodeIcon,
@@ -620,30 +618,6 @@ function getItemIcon(item: UserAreaReorderItem) {
     return getModuleIcon(item.moduleId || item.id, 16);
 }
 
-function PreviewMicrophoneIcon({ size = 18 }: { size?: number; }) {
-    return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
-            <path fillRule="evenodd" clipRule="evenodd" d="M12 2a4 4 0 0 0-4 4v4a4 4 0 0 0 8 0V6a4 4 0 0 0-4-4Zm-6 8a1 1 0 0 0-2 0 8 8 0 0 0 7 7.94V20H9a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2h-2v-2.06A8 8 0 0 0 20 10a1 1 0 1 0-2 0 6 6 0 0 1-12 0Z" />
-        </svg>
-    );
-}
-
-function PreviewHeadphonesIcon({ size = 18 }: { size?: number; }) {
-    return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
-            <path fillRule="evenodd" clipRule="evenodd" d="M12 3a9 9 0 0 0-8.95 10h1.87a5 5 0 0 1 4.1 2.13l1.37 1.97a3.1 3.1 0 0 1-.17 3.78 2.85 2.85 0 0 1-3.55.74 11 11 0 1 1 10.66 0c-1.27.71-2.73.23-3.55-.74a3.1 3.1 0 0 1-.17-3.78l1.38-1.97a5 5 0 0 1 4.1-2.13h1.86A9 9 0 0 0 12 3Z" />
-        </svg>
-    );
-}
-
-function PreviewGearIcon({ size = 18 }: { size?: number; }) {
-    return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
-            <path fillRule="evenodd" clipRule="evenodd" d="M10.56 1.1c-.46.05-.7.53-.64.98.18 1.16-.19 2.2-.98 2.53-.8.33-1.79-.15-2.49-1.1-.27-.36-.78-.52-1.14-.24-.77.59-1.45 1.27-2.04 2.04-.28.36-.12.87.24 1.14.96.7 1.43 1.7 1.1 2.49-.33.8-1.37 1.16-2.53.98-.45-.07-.93.18-.99.64a11.1 11.1 0 0 0 0 2.88c.06.46.54.7.99.64 1.16-.18 2.2.19 2.53.98.33.8-.14 1.79-1.1 2.49-.36.27-.52.78-.24 1.14.59.77 1.27 1.45 2.04 2.04.36.28.87.12 1.14-.24.7-.95 1.7-1.43 2.49-1.1.8.33 1.16 1.37.98 2.53-.07.45.18.93.64.99a11.1 11.1 0 0 0 2.88 0c.46-.06.7-.54.64-.99-.18-1.16.19-2.2.98-2.53.8-.33 1.79.14 2.49 1.1.27.36.78.52 1.14.24.77-.59 1.45-1.27 2.04-2.04.28-.36.12-.87-.24-1.14-.96-.7-1.43-1.7-1.1-2.49.33-.8 1.37-1.16 2.53-.98.45.07.93-.18.99-.64a11.1 11.1 0 0 0 0-2.88c-.06-.46-.54-.7-.99-.64-1.16.18-2.2-.19-2.53-.98-.33-.8.14-1.79 1.1-2.49.36-.27.52-.78.24-1.14a11.07 11.07 0 0 0-2.04-2.04c-.36-.28-.87-.12-1.14.24-.7.96-1.7 1.43-2.49 1.1-.8-.33-1.16-1.37-.98-2.53.07-.45-.18-.93-.64-.99a11.1 11.1 0 0 0 2.88 0ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z" />
-        </svg>
-    );
-}
-
 function LivePreviewBlock({
     item,
     pluginSettings,
@@ -857,16 +831,90 @@ function LiveModuleBlock({ item }: { item: UserAreaReorderItem; }) {
     );
 }
 
-function ActionButtonsRow({ pluginSettings }: { pluginSettings?: any; }) {
+interface PreviewButtonConfig {
+    order?: number;
+    hidden?: boolean;
+    radiusOff?: number;
+    colorfulInActiveButton?: boolean;
+    colorOff?: string;
+    opacityOff?: number;
+}
+
+interface AccountPreviewSettings {
+    userPanelLayout?: string;
+    pluginsCollapsed?: boolean;
+    hideLine?: boolean;
+    hideUserPanelButton?: boolean;
+    buttonStyle?: string;
+    buttonGap?: number;
+    buttonContainerSize?: number;
+    buttonConfigs?: Record<string, PreviewButtonConfig>;
+    showDrawerLabel?: boolean;
+    drawerLabelText?: string;
+    drawerImageShown?: string;
+    drawerImageHidden?: string;
+}
+
+function getAccountPreviewButtons(layout: string, configs: Record<string, PreviewButtonConfig>, settings?: AccountPreviewSettings) {
+    const top: BtnItem[] = [];
+    const bottom: BtnItem[] = [];
+    if (layout === "hidden") return { top, bottom };
+
+    const isSplit = layout.startsWith("split_");
+    const buttons = getBtnItems(id => {
+        const order = configs[id]?.order;
+        if (order != null) return order;
+        if (id === "Toggle Plugin Panel") return -5000;
+        const pair = AUDIO_BUTTON_PAIRS.find(pair => pair.includes(id));
+        return pair ? configs[pair[0] === id ? pair[1] : pair[0]]?.order ?? 0 : 0;
+    });
+
+    for (const button of buttons) {
+        const { id } = button;
+        if (configs[id]?.hidden || (id === "Panel Layout" && settings?.hideUserPanelButton)) continue;
+        if (id === "Toggle Plugin Panel" && !isSplit) continue;
+
+        if (layout === "all_top") top.push(button);
+        else if (NATIVE_BUTTON_LABELS.has(id)) bottom.push(button);
+        else if (!isSplit || !settings?.pluginsCollapsed) top.push(button);
+    }
+    return { top, bottom };
+}
+
+function PreviewButtonIcon({ button, settings }: { button: BtnItem; settings?: AccountPreviewSettings; }) {
+    if (button.id === "Toggle Plugin Panel") {
+        const image = settings?.pluginsCollapsed ? settings.drawerImageHidden : settings?.drawerImageShown;
+        return (
+            <>
+                {image
+                    ? <img src={image} alt="" style={{ width: 18, height: 18, objectFit: "contain" }} />
+                    : <ChevronDownIcon style={{ transform: settings?.pluginsCollapsed ? undefined : "rotate(180deg)" }} />}
+                {settings?.showDrawerLabel && <span className="vc-drawer-label">{settings.drawerLabelText || "P"}</span>}
+            </>
+        );
+    }
+    return (
+        <span
+            className="panellayout-btn-preview"
+            dangerouslySetInnerHTML={{ __html: button.iconHTML }}
+            style={{ display: "flex", alignItems: "center", justifyContent: "center" }}
+        />
+    );
+}
+
+function ActionButtonsRow({ buttons, layout, configs, pluginSettings }: {
+    buttons: BtnItem[];
+    layout: string;
+    configs: Record<string, PreviewButtonConfig>;
+    pluginSettings?: AccountPreviewSettings;
+}) {
+    if (buttons.length === 0) return null;
+
     const btnStyle = pluginSettings?.buttonStyle || "filled";
     const gap = pluginSettings?.buttonGap ?? 4;
     const size = Math.min(32, Math.max(24, pluginSettings?.buttonContainerSize ?? 28));
-    const btnConfigs = pluginSettings?.buttonConfigs || getPanelLayoutPlainSettings()?.buttonConfigs || {};
-    const userPanelLayout = pluginSettings?.userPanelLayout ?? "split_row";
 
-    if (userPanelLayout === "hidden") return null;
-
-    const getBtnShapeStyle = (cfg?: any): React.CSSProperties => {
+    const getBtnShapeStyle = (cfg?: PreviewButtonConfig): React.CSSProperties => {
         let radius = "6px";
         switch (btnStyle) {
             case "filled":
@@ -897,39 +945,9 @@ function ActionButtonsRow({ pluginSettings }: { pluginSettings?: any; }) {
         return { backgroundColor: bg, borderRadius: radius };
     };
 
-    const isNativeButton = (label: string) =>
-        label === "Mute" || label === "Deafen" || label === "User Settings";
-
-    const isAllTop = userPanelLayout === "all_top";
-
-    // Detect actual buttons using the exact same method from the Buttons tab
-    const detected = getBtnItems(id => btnConfigs[id]?.order ?? 0, false);
-
-    const visibleButtons = detected.filter(btn => {
-        const cfg = btnConfigs[btn.id] || btnConfigs[btn.label];
-        if (cfg?.hidden) return false;
-
-        if (btn.label === "Mute" && pluginSettings?.hideMute) return false;
-        if (btn.label === "Deafen" && pluginSettings?.hideDeafen) return false;
-        if (btn.label === "User Settings" && pluginSettings?.hideSettings) return false;
-        if (btn.label === "Camera" && pluginSettings?.hideCamera) return false;
-        if (btn.label === "Screen Share" && pluginSettings?.hideScreenShare) return false;
-        if (btn.label === "Activity" && pluginSettings?.hideActivity) return false;
-        if (btn.label === "Soundboard") return false;
-
-        // In layouts where native buttons remain in the bottom profile bar, exclude them here to prevent duplicate icons
-        if (!isAllTop && isNativeButton(btn.label)) {
-            return false;
-        }
-
-        return true;
-    });
-
-    if (visibleButtons.length === 0) return null;
-
-    const isGrid2 = userPanelLayout === "split_grid2" || userPanelLayout === "grid2";
-    const isGrid3 = userPanelLayout === "split_grid3" || userPanelLayout === "grid3";
-    const isGrid4 = userPanelLayout === "split_grid4";
+    const isGrid2 = layout === "split_grid2" || layout === "grid2";
+    const isGrid3 = layout === "split_grid3" || layout === "grid3";
+    const isGrid4 = layout === "split_grid4";
 
     let flexItemStyle: React.CSSProperties = { flex: `1 1 ${size}px`, minWidth: `${size}px`, height: `${size}px` };
     if (isGrid2) flexItemStyle = { flex: `0 0 calc(50% - (${gap}px / 2))`, height: `${size}px` };
@@ -949,41 +967,25 @@ function ActionButtonsRow({ pluginSettings }: { pluginSettings?: any; }) {
                 overflow: "hidden",
             }}
         >
-            {visibleButtons.map(btn => {
-                const cfg = btnConfigs[btn.id] || btnConfigs[btn.label];
-                const isMute = btn.label === "Mute";
-                const isDeafen = btn.label === "Deafen";
-
-                return (
-                    <div
-                        key={btn.id}
-                        title={btn.label}
-                        style={{
-                            height: `${size}px`,
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            color: btn.id === "Game Activity" ? "var(--status-danger, #ed4245)" : "var(--interactive-normal, #b5bac1)",
-                            cursor: "pointer",
-                            ...flexItemStyle,
-                            minWidth: `${size}px`,
-                            ...getBtnShapeStyle(cfg),
-                        }}
-                    >
-                        {isMute ? (
-                            <MuteIcon width={16} height={16} size="xs" />
-                        ) : isDeafen ? (
-                            <DeafenIcon width={16} height={16} size="xs" />
-                        ) : (
-                            <span
-                                className="panellayout-btn-preview"
-                                dangerouslySetInnerHTML={{ __html: btn.iconHTML }}
-                                style={{ display: "flex", alignItems: "center", justifyContent: "center" }}
-                            />
-                        )}
-                    </div>
-                );
-            })}
+            {buttons.map(btn => (
+                <div
+                    key={btn.id}
+                    title={btn.label}
+                    style={{
+                        height: `${size}px`,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        color: btn.id === "Game Activity" ? "var(--status-danger, #ed4245)" : "var(--interactive-normal, #b5bac1)",
+                        cursor: "pointer",
+                        ...flexItemStyle,
+                        minWidth: `${size}px`,
+                        ...getBtnShapeStyle(configs[btn.id]),
+                    }}
+                >
+                    <PreviewButtonIcon button={btn} settings={pluginSettings} />
+                </div>
+            ))}
         </div>
     );
 }
@@ -1124,14 +1126,15 @@ function getActiveNameplateBackground(user: any): string | null {
     return null;
 }
 
-function LiveAccountProfilePreview({ pluginSettings }: { pluginSettings?: any; }) {
+function LiveAccountProfilePreview({ pluginSettings }: { pluginSettings?: AccountPreviewSettings; }) {
     const user = useStateFromStores([UserStore], () => UserStore?.getCurrentUser?.());
     const username = user?.username || "User";
     const displayName = user?.globalName || username;
     const avatarUrl = user?.getAvatarURL?.(null, 40) || "";
-    const hideChevrons = Boolean(pluginSettings?.hideChevrons);
     const hideLine = Boolean(pluginSettings?.hideLine);
-    const isAllTop = pluginSettings?.userPanelLayout === "all_top";
+    const layout = pluginSettings?.userPanelLayout ?? "split_row";
+    const configs: Record<string, PreviewButtonConfig> = pluginSettings?.buttonConfigs ?? getPanelLayoutPlainSettings().buttonConfigs ?? {};
+    const { top, bottom } = getAccountPreviewButtons(layout, configs, pluginSettings);
 
     const [nameplate, setNameplate] = useState(() => getActiveNameplate(user));
     const [nameplateBackground, setNameplateBackground] = useState(() => getActiveNameplateBackground(user));
@@ -1240,11 +1243,13 @@ function LiveAccountProfilePreview({ pluginSettings }: { pluginSettings?: any; }
                 </div>
             )}
 
-            <div style={{ position: "relative", zIndex: 1, width: "100%" }}>
-                <ActionButtonsRow pluginSettings={pluginSettings} />
-            </div>
+            {top.length > 0 && (
+                <div style={{ position: "relative", zIndex: 1, width: "100%" }}>
+                    <ActionButtonsRow buttons={top} layout={layout} configs={configs} pluginSettings={pluginSettings} />
+                </div>
+            )}
 
-            {!hideLine && (
+            {!hideLine && top.length > 0 && (
                 <div
                     style={{
                         position: "relative",
@@ -1271,7 +1276,7 @@ function LiveAccountProfilePreview({ pluginSettings }: { pluginSettings?: any; }
                     boxSizing: "border-box",
                 }}
             >
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0, flex: "1 1 100px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0, flex: "1 1 56px" }}>
                     <div style={{ position: "relative", width: "32px", height: "32px", flexShrink: 0 }}>
                         {avatarUrl ? (
                             <img
@@ -1308,57 +1313,25 @@ function LiveAccountProfilePreview({ pluginSettings }: { pluginSettings?: any; }
                     </div>
                 </div>
 
-                {!isAllTop && (
+                {bottom.length > 0 && (
                     <div style={{ display: "flex", alignItems: "center", gap: "2px", flexShrink: 0 }}>
-                        {!pluginSettings?.hideMute && (
+                        {bottom.map(button => (
                             <div
+                                key={button.id}
                                 style={{
                                     display: "flex",
                                     alignItems: "center",
-                                    padding: "4px",
+                                    gap: "4px",
+                                    padding: "4px 2px",
                                     borderRadius: "4px",
                                     cursor: "pointer",
                                     color: "var(--interactive-normal, #b5bac1)",
                                 }}
-                                title="Mute"
+                                title={button.label}
                             >
-                                <PreviewMicrophoneIcon size={18} />
-                                {!hideChevrons && <ChevronDownIcon size={10} style={{ marginLeft: "1px" }} />}
+                                <PreviewButtonIcon button={button} settings={pluginSettings} />
                             </div>
-                        )}
-
-                        {!pluginSettings?.hideDeafen && (
-                            <div
-                                style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    padding: "4px",
-                                    borderRadius: "4px",
-                                    cursor: "pointer",
-                                    color: "var(--interactive-normal, #b5bac1)",
-                                }}
-                                title="Deafen"
-                            >
-                                <PreviewHeadphonesIcon size={18} />
-                                {!hideChevrons && <ChevronDownIcon size={10} style={{ marginLeft: "1px" }} />}
-                            </div>
-                        )}
-
-                        {!pluginSettings?.hideSettings && (
-                            <div
-                                style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    padding: "4px",
-                                    borderRadius: "4px",
-                                    cursor: "pointer",
-                                    color: "var(--interactive-normal, #b5bac1)",
-                                }}
-                                title="User Settings"
-                            >
-                                <PreviewGearIcon size={18} />
-                            </div>
-                        )}
+                        ))}
                     </div>
                 )}
             </div>
