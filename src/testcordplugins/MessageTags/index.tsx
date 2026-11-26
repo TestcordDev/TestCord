@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { findGroupChildrenByChildId } from "@api/ContextMenu";
+import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { get, set } from "@api/DataStore";
 import { updateMessage } from "@api/MessageUpdater";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -142,6 +142,25 @@ function TagChipsInner({ message }: { message: Message; }) {
     );
 }
 
+const MessageContextMenuPatch: NavContextMenuPatchCallback = (children, { message }: { message: Message; }) => {
+    if (!message?.id) return;
+    const current = getTags(message.id);
+    const group = findGroupChildrenByChildId("copy-text", children) ?? children;
+    group.push(
+        <Menu.MenuItem id="tc-tags" label="Tags">
+            {PRESET_TAGS.map(t => (
+                <Menu.MenuCheckboxItem
+                    key={t}
+                    id={"tc-tag-" + t}
+                    label={t}
+                    checked={current.includes(t)}
+                    action={() => toggleTag(message, t)}
+                />
+            ))}
+        </Menu.MenuItem>
+    );
+};
+
 const TagChips = ErrorBoundary.wrap(TagChipsInner, { noop: true });
 
 export default definePlugin({
@@ -153,24 +172,7 @@ export default definePlugin({
     dependencies: ["ContextMenuAPI", "MessageAccessoriesAPI", "MessageUpdaterAPI"],
 
     contextMenus: {
-        "message"(children, { message }: { message: Message; }) {
-            if (!message?.id) return;
-            const current = getTags(message.id);
-            const group = findGroupChildrenByChildId("copy-text", children) ?? children;
-            group.push(
-                <Menu.MenuItem id="tc-tags" label="Tags">
-                    {PRESET_TAGS.map(t => (
-                        <Menu.MenuCheckboxItem
-                            key={t}
-                            id={"tc-tag-" + t}
-                            label={t}
-                            checked={current.includes(t)}
-                            action={() => toggleTag(message, t)}
-                        />
-                    ))}
-                </Menu.MenuItem>
-            );
-        }
+        "message": MessageContextMenuPatch
     },
 
     renderMessageAccessory({ message }) {
