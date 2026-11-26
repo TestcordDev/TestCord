@@ -41,7 +41,7 @@ const DEFAULT_BLOCKLIST = [
     "https://www.youtube.com/youtubei/v*/log_event?*",
 ];
 const DEFAULT_BLOCKED_STRINGS = ["sentry", "google", "tracking", "stats", "\\.spotify", "pagead", "analytics", "doubleclick"];
-const DEFAULT_ALLOWED_STRINGS = ["videoplayback", "discord-attachments", "googleapis", "search", "api.spotify", "discord.com/assets/sentry.", "sentry-ipc"];
+const DEFAULT_ALLOWED_STRINGS = ["testcord.dev", "videoplayback", "discord-attachments", "googleapis", "search", "api.spotify", "discord.com/assets/sentry.", "sentry-ipc"];
 
 const log = (...args: unknown[]) => console.log("[GoofcordSecurity]", ...args);
 

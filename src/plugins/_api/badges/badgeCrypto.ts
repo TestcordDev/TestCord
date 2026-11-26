@@ -37,9 +37,17 @@ export interface HandshakeSessionResponse {
     badgeClientKey: string;
 }
 
+export interface VerifiedUserBadgeRecord {
+    version: 1;
+    testcordUser: boolean;
+    og: boolean;
+    authorizedAt: string;
+}
+
 export interface BadgeQueryResponse {
     badges: Record<string, string[]>;
     layouts?: Record<string, { payload: string; revision: number }>;
+    authorizations?: Record<string, string>;
 }
 
 const textEncoder = new TextEncoder();
@@ -482,6 +490,40 @@ export async function decryptBadgeLayoutBlob(discordId: string, blob: Uint8Array
     const key = await hkdfSha256(utf8ToBytes(cleanId), badgeClientKey, "testcord:badge-layout:v1", 32);
     const padded = await aes256GcmDecrypt(key, blob.subarray(1, 13), blob.subarray(13), utf8ToBytes(`testcord:badge-layout-aad:v1:${cleanId}`));
     return JSON.parse(bytesToUtf8(unpadFromBucket(padded, ENVELOPE_BUCKET_BYTES)));
+}
+
+export async function decryptUserBadgeAuthBlob(
+    discordId: string,
+    blob: Uint8Array,
+    badgeClientKey: Uint8Array
+): Promise<VerifiedUserBadgeRecord> {
+    const cleanId = discordId.trim();
+    if (!isValidSnowflake(cleanId) || blob[0] !== PROTOCOL_VERSION || blob.length !== 1 + 12 + BADGE_BLOB_BUCKET_BYTES + 16) {
+        throw new Error("Invalid user badge authorization blob.");
+    }
+    const key = await hkdfSha256(utf8ToBytes(cleanId), badgeClientKey, "testcord:user-auth:v1", 32);
+    const padded = await aes256GcmDecrypt(
+        key,
+        blob.subarray(1, 13),
+        blob.subarray(13),
+        utf8ToBytes(`testcord:user-auth-aad:v1:${cleanId}`)
+    );
+    const parsed = JSON.parse(bytesToUtf8(unpadFromBucket(padded, BADGE_BLOB_BUCKET_BYTES))) as Partial<VerifiedUserBadgeRecord>;
+    if (
+        !parsed ||
+        parsed.version !== 1 ||
+        typeof parsed.testcordUser !== "boolean" ||
+        typeof parsed.og !== "boolean" ||
+        typeof parsed.authorizedAt !== "string"
+    ) {
+        throw new Error("Malformed user badge authorization record.");
+    }
+    return {
+        version: 1,
+        testcordUser: parsed.testcordUser,
+        og: parsed.og,
+        authorizedAt: parsed.authorizedAt
+    };
 }
 
 function countLeadingZeroBits(bytes: Uint8Array): number {

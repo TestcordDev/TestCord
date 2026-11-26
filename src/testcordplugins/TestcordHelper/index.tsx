@@ -11,7 +11,7 @@ import { addMessageDecoration, decorationsFactories, MessageDecorationFactory, r
 import { PluginHealth } from "@api/PluginHealth";
 import { isPluginEnabled, isPluginRequired, plugins as Plugins, pluginStartTimings, startPlugin, stopPlugin } from "@api/PluginManager";
 import { RuntimeInterposition, RuntimeInterpositionPriority } from "@api/RuntimeInterposition";
-import { definePluginSettings, Settings, SettingsStore, useSettings } from "@api/Settings";
+import { definePluginSettings, Settings, useSettings } from "@api/Settings";
 import { getUserSettingLazy } from "@api/UserSettings";
 import { BaseText } from "@components/BaseText";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -22,18 +22,15 @@ import { PluginCard } from "@components/settings/tabs/plugins/PluginCard";
 import { TooltipContainer } from "@components/TooltipContainer";
 import { getRepoSourceUrl, isOfficialTestcordRepo, TESTCORD_OG_BADGE_URL } from "@shared/repo";
 import { gitHashShort, gitRemote } from "@shared/vencordUserAgent";
-import { TESTCORD_GUILD_ID } from "@utils/constants";
 import { fetchUserProfile, openUserProfile } from "@utils/discord";
-import { buildPronounsWithMarkers } from "@utils/installDate";
 import { Logger } from "@utils/Logger";
-import { isTestcordOG,sleep, tryOrElse } from "@utils/misc";
-import { storeJoinTimestamp } from "@utils/ogBadge";
+import { isTestcordOG, sleep, tryOrElse } from "@utils/misc";
 import { isTestcordModified } from "@utils/testcordIcons";
 import { makeCodeblock } from "@utils/text";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { Message, User } from "@vencord/discord-types";
 import { wreq } from "@webpack";
-import { Avatar, Button, ChannelStore, ColorPicker, Constants, FluxDispatcher, GuildMemberStore, GuildStore, MessageActions, RestAPI, SelectedChannelStore, showToast, TextInput, Toasts, Tooltip, useEffect, useMemo, UserProfileStore, UserStore, useStateFromStores } from "@webpack/common";
+import { Avatar, Button, ChannelStore, ColorPicker, FluxDispatcher, MessageActions, SelectedChannelStore, showToast, TextInput, Toasts, Tooltip, useEffect, useMemo, UserProfileStore, UserStore, useStateFromStores } from "@webpack/common";
 import { patches as allPatches, patchTimings } from "@webpack/patcher";
 import { JSX } from "react";
 
@@ -685,25 +682,22 @@ export const settings = definePluginSettings({
     },
     enableCustomBadges: {
         type: OptionType.BOOLEAN,
-        description: "Enable custom testcord badges from tbadges repository",
+        description: "Show custom Testcord badges on user profiles (managed in Testcord Badges tab).",
         default: true,
-    },
-    pronounsBadge: {
-        type: OptionType.BOOLEAN,
-        description: "Show the Testcord badge by adding an invisible marker to your pronouns. Turn off to remove it. Never replaces your pronouns.",
-        default: true,
+        hidden: true,
     },
     enabledOGIcon: {
         type: OptionType.BOOLEAN,
-        description: "Show the OG icon next to the username in chat for users who joined before 2027.",
+        description: "Show the OG icon next to usernames in chat for verified OG users (managed in Testcord Badges tab).",
         default: true,
+        hidden: true,
         onChange(value) {
             if (value) {
                 addMessageDecoration("og-icon", ({ message }: { message: any; }) => {
                     const userId = message?.author?.id;
                     if (!userId) return null;
                     if (!isTestcordOG(userId)) return null;
-                    return <img className="og-icon" src={TESTCORD_OG_BADGE_URL} alt="OG" title="OG (joined before 2027)" width={16} height={16} />;
+                    return <img className="og-icon" src={TESTCORD_OG_BADGE_URL} alt="OG" title="OG (authorized before 2027)" width={16} height={16} />;
                 });
             } else {
                 removeMessageDecoration("og-icon");
@@ -2010,19 +2004,6 @@ export default definePlugin({
             }
         },
     ],
-    flux: {
-        GUILD_MEMBER_ADD(event: { member?: { guildId?: string; userId?: string; joinedAt?: string } | null; user?: { id?: string }; userId?: string; guildId?: string; }) {
-            const member = event?.member;
-            const guildId = event?.guildId ?? member?.guildId;
-            const userId = event?.user?.id ?? event?.userId ?? member?.userId;
-            const joinedAt = member?.joinedAt;
-            if (!guildId || !userId || !joinedAt) return;
-            // Only track Testcord guild joins so the badge is based on the
-            // stored Testcord join timestamp.
-            if (guildId !== TESTCORD_GUILD_ID) return;
-            storeJoinTimestamp(userId, Date.parse(joinedAt));
-        },
-    },
     dependencies: ["MessageAccessoriesAPI", "MessageEventsAPI"],
 
     commands: [{
@@ -2068,60 +2049,16 @@ export default definePlugin({
         );
     },
 
-    /**
-     * syncPronounsBadge: ensure the invisible Testcord markers are present in
-     * our own pronouns. The user's real pronouns are always preserved and the
-     * markers are appended at the end (heart marker, then install-date marker),
-     * never replacing anything. Runs on every startup, so a missing marker is
-     * re-added on the next restart; when everything is already present the
-     * string is unchanged and no API call is made.
-     */
-    async syncPronounsBadge() {
-        const selfId = UserStore.getCurrentUser()?.id;
-        if (!selfId) return;
-
-        // The profile store is empty right after boot, so fetch it before
-        // computing the desired pronouns: writing blind would drop the user's
-        // real pronouns and re-stamp on every startup.
-        const profile = UserProfileStore?.getUserProfile?.(selfId)
-            ?? await fetchUserProfile(selfId, {}, false).catch(() => undefined);
-        if (!profile) return;
-
-        const current: string | undefined = profile.pronouns;
-        const desired = buildPronounsWithMarkers(current, settings.store.pronounsBadge);
-        if (current === desired || desired.length > 40) return;
-
-        RestAPI?.patch?.({
-            url: Constants.Endpoints.USER_PROFILE("@me"),
-            body: { pronouns: desired }
-        })?.then(() => fetchUserProfile(selfId, {}, false)).catch(() => undefined);
-    },
-
     syncOGIcon() {
         if (settings.store.enabledOGIcon) {
             addMessageDecoration("og-icon", ({ message }: { message: any; }) => {
                 const userId = message?.author?.id;
                 if (!userId) return null;
                 if (!isTestcordOG(userId)) return null;
-                return <img className="og-icon" src={TESTCORD_OG_BADGE_URL} alt="OG" title="OG (joined before 2027)" width={16} height={16} />;
+                return <img className="og-icon" src={TESTCORD_OG_BADGE_URL} alt="OG" title="OG (authorized before 2027)" width={16} height={16} />;
             });
         } else {
             removeMessageDecoration("og-icon");
-        }
-    },
-
-    /** Backfill stored join timestamps for all current members of the Testcord guild. */
-    backfillJoinTimestamps() {
-        if (!TESTCORD_GUILD_ID) return;
-        const guilds = GuildStore.getGuilds?.();
-        if (!guilds) return;
-        const members = GuildMemberStore.getMembers(TESTCORD_GUILD_ID);
-        if (!members) return;
-        for (const member of Object.values(members)) {
-            const userId = member?.userId;
-            const joinedAt = member?.joinedAt;
-            if (!userId || !joinedAt) continue;
-            storeJoinTimestamp(userId, Date.parse(joinedAt));
         }
     },
 
@@ -2134,9 +2071,7 @@ export default definePlugin({
             void startLiveFixServer();
         }
         if (settings.store.debugMode) settings.store.debugMode = false;
-        this.syncPronounsBadge();
         this.syncOGIcon();
-        this.backfillJoinTimestamps();
         if (settings.store.orchestrator || settings.store.messageCoalesce) {
             const p = Plugins.OrchestratorAPI;
             if (p && !p.started) {
@@ -2177,9 +2112,6 @@ export default definePlugin({
         };
         document.addEventListener("keydown", hotkeyHandler, true);
 
-        this.pronounsBadgeListener = () => this.syncPronounsBadge();
-        SettingsStore.addChangeListener("plugins.TestcordHelper.pronounsBadge", this.pronounsBadgeListener);
-
         cancelScheduledAutocomplete();
         // Deferred past startup: initTcpAutocomplete does a synchronous full
         // webpack scan that measured as a ~12ms start spike. Autocomplete is
@@ -2219,10 +2151,6 @@ export default definePlugin({
         if (hotkeyHandler) {
             document.removeEventListener("keydown", hotkeyHandler, true);
             hotkeyHandler = null;
-        }
-        if (this.pronounsBadgeListener) {
-            SettingsStore.removeChangeListener("plugins.TestcordHelper.pronounsBadge", this.pronounsBadgeListener);
-            this.pronounsBadgeListener = null;
         }
         removeMessageDecoration("og-icon");
     }

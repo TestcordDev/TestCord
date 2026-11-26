@@ -24,6 +24,7 @@ import {
     toBufferSource
 } from "./badgeCrypto";
 import { acceptSyncedBadgeLayout } from "./personalLayouts";
+import { acceptSyncedUserBadgeAuth, clearSyncedUserBadgeAuthorizations } from "./userBadgeAuth";
 
 const logger = new Logger("BadgeAPI#ZeroSnitch");
 
@@ -258,7 +259,8 @@ async function executeQueryBatch(
         ts: Date.now(),
         nonce: randomNonceHex(16),
         hashes,
-        includeLayouts: true
+        includeLayouts: true,
+        includeAuthorizations: true
     });
 
     const queryRes = await fetch(`${TESTCORD_BADGE_API_BASE}/v1/badges/query`, {
@@ -292,6 +294,7 @@ async function executeQueryBatch(
 
     for (const [blindToken, userId] of tokenToUserId.entries()) {
         await acceptSyncedBadgeLayout(userId, decoded.layouts?.[blindToken], session.badgeClientKey);
+        await acceptSyncedUserBadgeAuth(userId, decoded.authorizations?.[blindToken], session.badgeClientKey);
         const encryptedBlobsB64 = returnedMap[blindToken];
         if (!Array.isArray(encryptedBlobsB64) || encryptedBlobsB64.length === 0) {
             setCachedUserBadges(userId, []);
@@ -416,6 +419,7 @@ export async function warmUpEncryptedBadges(initialUserId?: string): Promise<voi
 
 export async function refetchEncryptedBadges(currentUserId?: string): Promise<void> {
     decryptedCache.clear();
+    clearSyncedUserBadgeAuthorizations();
     for (const key of Object.keys(badgesMirrorTarget)) {
         delete badgesMirrorTarget[key];
     }
@@ -449,4 +453,18 @@ export async function refreshBadgeLayoutsForUser(userId: string) {
     const session = await getBadgeSessionForLayouts();
     recentLookupTimestamps.push(Date.now());
     if (!await executeQueryBatch([userId], session, true)) throw new Error("Could not refresh your shared badge layout.");
+}
+
+export async function lookupUserBadgesNow(userId: string, force = false): Promise<boolean> {
+    if (!isConfigured() || !isValidSnowflake(userId)) return false;
+    const cleanId = userId.trim();
+    if (!force) {
+        const cached = decryptedCache.get(cleanId);
+        if (cached && Date.now() < cached.expiresAt) return true;
+    }
+    if (availableRateBudget() < 1) return false;
+    const session = await ensureBadgeSession();
+    if (!session) return false;
+    recentLookupTimestamps.push(Date.now());
+    return executeQueryBatch([cleanId], session, true);
 }

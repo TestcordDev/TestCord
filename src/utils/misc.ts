@@ -17,14 +17,12 @@
 */
 
 import { loadLazyChunks } from "@debug/loadLazyChunks";
+import { isVerifiedTestcordOG } from "@plugins/_api/badges/userBadgeAuth";
 import { User } from "@vencord/discord-types";
-import { ChannelStore, GuildMemberStore, IconUtils, UserProfileStore } from "@webpack/common";
+import { ChannelStore, GuildMemberStore, IconUtils } from "@webpack/common";
 
-import { EQUICORD_GUILD_ID, EQUICORD_HELPERS, EquicordDevsById, KNOWN_ISSUES_CHANNEL_ID, KNOWN_ISSUES_CHANNEL_IDS, OG_CUTOFF, SUPPORT_CHANNEL_ID, SUPPORT_CHANNEL_IDS, TESTCORD_GUILD_ID, TestcordDevsById, VencordDevsById } from "./constants";
-import { getInstallDate } from "./installDate";
-import { getJoinTimestamp } from "./ogBadge";
+import { EQUICORD_GUILD_ID, EQUICORD_HELPERS, EquicordDevsById, KNOWN_ISSUES_CHANNEL_ID, KNOWN_ISSUES_CHANNEL_IDS, SUPPORT_CHANNEL_ID, SUPPORT_CHANNEL_IDS, TESTCORD_GUILD_ID, TestcordDevsById, VencordDevsById } from "./constants";
 import { TestcordAdminsById, TestcordArtistsById } from "./testcordAdmins";
-import { ZWSP } from "./text";
 
 /**
  * Calls .join(" ") on the arguments
@@ -179,26 +177,12 @@ export function getUserAvatarUrl(user: User, guildId?: string, canAnimate?: bool
 export const pluralize = pluralise;
 
 /**
- * Returns true if the user's stored Testcord join timestamp predates the OG cutoff.
- * Based on stored join timestamp, not current date.
+ * Returns true if the user is verified via the Testcord bot and first authorized
+ * before the OG cutoff (2027-01-01 UTC).
  */
 export function isTestcordOG(userId: string): boolean {
     if (!userId) return false;
-    // Prefer the install-date marker embedded in the user's pronouns (stamped
-    // on first Testcord install). Fall back to the stored guild-join timestamp
-    // for older users who never got stamped.
-    let joinedAt: number | undefined;
-    try {
-        const profile = UserProfileStore.getUserProfile?.(userId);
-        const pronouns = profile?.pronouns;
-        if (pronouns?.includes(ZWSP)) {
-            joinedAt = getInstallDate(pronouns);
-        }
-    } catch {
-        // ignore
-    }
-    if (joinedAt == null) joinedAt = getJoinTimestamp(userId);
-    return joinedAt != null && joinedAt < OG_CUTOFF;
+    return isVerifiedTestcordOG(userId);
 }
 
 export { loadLazyChunks };

@@ -105,7 +105,12 @@ const FIRST_PARTY_HOSTS = [
     "discord.dev"
 ];
 
+const TESTCORD_HOSTS = [
+    "testcord.dev"
+];
+
 const TOKEN_GUARD_EXEMPT_HOSTS = [
+    "testcord.dev",
     "api.spicylyrics.org",
     "spicylyrics.org",
     "lrclib.net",
@@ -201,6 +206,11 @@ function isFirstParty(host: string): boolean {
     return FIRST_PARTY_HOSTS.some(h => host === h || host.endsWith("." + h));
 }
 
+function isTestcordHost(host: string): boolean {
+    const h = host.toLowerCase();
+    return TESTCORD_HOSTS.some(t => h === t || h.endsWith("." + t));
+}
+
 class TrafficGuardEngine {
     private isInitialized = false;
     private shields: CoveredSurfacesState = { ...DEFAULT_SURFACES };
@@ -242,6 +252,15 @@ class TrafficGuardEngine {
             status: "Monitored",
             endpoints: ["cdn.discordapp.com", "media.discordapp.net"],
             description: "User avatars, attachments, and static assets",
+            count: 0,
+            blockedCount: 0
+        },
+        {
+            id: "testcord_services",
+            title: "Testcord Services",
+            status: "Permitted",
+            endpoints: ["testcord.dev"],
+            description: "Official Testcord API, badge verification, themes, and assets",
             count: 0,
             blockedCount: 0
         },
@@ -520,6 +539,14 @@ class TrafficGuardEngine {
                 this.trackOutboundRoute(url, true);
                 this.logBlockedEvent(url, "Blocked by Host Rule", "hostRule", "blocked");
                 return callback({ cancel: true });
+            }
+
+            // Always permit official Testcord hosts (testcord.dev and subdomains)
+            // unless the user explicitly added a per-host block rule above.
+            if (isTestcordHost(host)) {
+                this.trackOutboundRoute(url, false);
+                this.logAllowedEvent(url, details.method, details.resourceType, host);
+                return callback({ cancel: false });
             }
 
             // Remote-code guard: inspect fetchable code from non-first-party hosts.

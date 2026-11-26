@@ -6,10 +6,11 @@
 
 import { definePluginSettings, useSettings } from "@api/Settings";
 import { Heading } from "@components/Heading";
-import { BackupRestoreIcon, BookmarkIcon, CloudIcon, InfoIcon, LogIcon, PaintbrushIcon, PatchHelperIcon, PluginsIcon, SafetyIcon, TestCordIcon, UpdaterIcon } from "@components/Icons";
+import { BackupRestoreIcon, BookmarkIcon, CloudIcon, InfoIcon, LogIcon, PaintbrushIcon, PatchHelperIcon, PluginsIcon, SafetyIcon, ShieldIcon, TestCordIcon, UpdaterIcon } from "@components/Icons";
 import { Paragraph } from "@components/Paragraph";
 import {
     BackupAndRestoreTab,
+    BadgesTab,
     ChangelogTab,
     CloudTab,
     HealthTab,
@@ -756,6 +757,13 @@ export default definePlugin({
                 title: "Themes",
                 Component: ThemesTab,
                 Icon: PaintbrushIcon
+            },
+            {
+                key: "testcord_badges",
+                title: "Testcord Badges",
+                panelTitle: "Testcord Badges",
+                Component: BadgesTab,
+                Icon: ShieldIcon
             },
             !IS_UPDATER_DISABLED && UpdaterTab && {
                 key: "testcord_updater",
