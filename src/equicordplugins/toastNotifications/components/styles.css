@@ -42,21 +42,32 @@
     gap: 0.75rem;
     pointer-events: none;
     max-height: calc(100vh - var(--vc-toast-notifications-position-offset) * 2);
-    /* Default position fallback in case class hasn't been applied yet */
-    bottom: var(--vc-toast-notifications-position-offset);
-    left: var(--vc-toast-notifications-position-offset);
 }
 
+/* Container positioning. */
 #vc-toast-notifications-container.vc-toast-notifications-position-bottom-left,
 #vc-toast-notifications-container.vc-toast-notifications-position-bottom-right {
+    bottom: var(--vc-toast-notifications-position-offset);
     flex-direction: column;
     justify-content: flex-end;
 }
 
 #vc-toast-notifications-container.vc-toast-notifications-position-top-left,
 #vc-toast-notifications-container.vc-toast-notifications-position-top-right {
+    top: var(--vc-toast-notifications-position-offset);
     flex-direction: column-reverse;
     justify-content: flex-start;
+}
+
+#vc-toast-notifications-container.vc-toast-notifications-position-bottom-left,
+#vc-toast-notifications-container.vc-toast-notifications-position-top-left {
+    left: var(--vc-toast-notifications-position-offset);
+}
+
+#vc-toast-notifications-container.vc-toast-notifications-position-bottom-right,
+#vc-toast-notifications-container.vc-toast-notifications-position-top-right {
+    right: var(--vc-toast-notifications-position-offset);
+    align-items: flex-end;
 }
 
 .vc-toast-notifications-notification-root {
@@ -213,27 +224,6 @@
     margin-bottom: 3px;
     line-height: 140%;
     overflow-wrap: anywhere;
-}
-
-/* Container positioning. */
-#vc-toast-notifications-container.vc-toast-notifications-position-bottom-left {
-    bottom: var(--vc-toast-notifications-position-offset);
-    left: var(--vc-toast-notifications-position-offset);
-}
-
-#vc-toast-notifications-container.vc-toast-notifications-position-top-left {
-    top: var(--vc-toast-notifications-position-offset);
-    left: var(--vc-toast-notifications-position-offset);
-}
-
-#vc-toast-notifications-container.vc-toast-notifications-position-top-right {
-    top: var(--vc-toast-notifications-position-offset);
-    right: var(--vc-toast-notifications-position-offset);
-}
-
-#vc-toast-notifications-container.vc-toast-notifications-position-bottom-right {
-    bottom: var(--vc-toast-notifications-position-offset);
-    right: var(--vc-toast-notifications-position-offset);
 }
 
 .visual-refresh .vc-toast-notifications-notification-root {
