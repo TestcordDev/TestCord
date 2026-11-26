@@ -53,6 +53,28 @@ const favoritePlugin = vm.runInNewContext(pluginMembers("../src/equicordplugins/
     EmbedMosaicContext: { Provider: "provider" }
 }) as { patches: Patch[]; };
 const collectionsPlugin = vm.runInNewContext(pluginMembers("../src/equicordplugins/_api/profileCollections.ts", ["patches"])) as { patches: Patch[]; };
+const zipPreviewPlugin = vm.runInNewContext(pluginMembers("../src/equicordplugins/zipPreview/index.tsx", ["patches"])) as { patches: Patch[]; };
+const zipPlusPlugin = vm.runInNewContext(pluginMembers("../src/testcordplugins/ZIPplus/index.tsx", ["patches"])) as { patches: Patch[]; };
+
+test("ZIP+ preserves adjacent content when ZipPreview patches the same renderer first", () => {
+    const source = 'function render(e){let{className:t,url:n,fileName:s,fileSize:a,onClick:i,onContextMenu:c,renderAdjacentContent:u}=e;return(0,r.jsxs)("div",{className:cx()(v.root,t),children:[(0,r.jsxs)("div",{className:v.content,children:[(0,r.jsx)(Icon,{filename:s}),(0,r.jsxs)("div",{className:v.details,children:[(0,r.jsx)("div",{className:v.linkRow,children:(0,r.jsx)(Anchor,{className:v.link,href:n,onClick:i,onContextMenu:c,children:s})}),(0,r.jsx)(Text,{variant:"body-xs/normal",color:"text-muted",children:h().filesize(a)})]})]}),null!=u&&u()]})}';
+    const preview = applyPatch(source, zipPreviewPlugin.patches[0], 'Vencord.Plugins.plugins["ZipPreview"]');
+    const patched = applyPatch(preview, zipPlusPlugin.patches[0], 'Vencord.Plugins.plugins["ZIP+"]');
+    const jsx = (_type: unknown, props: unknown) => props;
+    const render = vm.runInNewContext(`${patched};render`, {
+        Vencord: { Plugins: { plugins: {
+            ZipPreview: { fileClassName: (name: string) => name, renderZipPreview: () => "original preview" },
+            "ZIP+": { ZipAttachmentPreview: ({ attachment }) => `${attachment.filename}: ${attachment.url}` }
+        } } },
+        r: { jsx, jsxs: jsx }, v: {}, Icon: "icon", Anchor: "anchor", Text: "text", cx: () => () => "", h: () => ({ filesize: String })
+    }) as (props: { fileName: string; url: string; renderAdjacentContent: () => string; }) => { children: [{ children: string[]; }, string, string]; };
+    const { children: [card, adjacent, zipPlus] } = render({
+        fileName: "archive.zip", url: "https://example.test/archive.zip", renderAdjacentContent: () => "adjacent content"
+    });
+    assert.equal(card.children[0], "original preview");
+    assert.equal(adjacent, "adjacent content");
+    assert.equal(zipPlus, "archive.zip: https://example.test/archive.zip");
+});
 
 test("mosaic favorites capture each image index before the renderer shadows it", () => {
     const source = 'class Embed{render(){return this.renderInlineMediaEmbed()}renderInlineMediaEmbed(){return null}}function renderMosaic(images,renderImage){return images.map((image,index)=>{let src=image.url;return{message:null,item:{originalItem:image,type:"IMAGE",downloadUrl:image.url},autoPlayGif:false,getObscureReason:()=>null,renderImageComponent:index=>(0,r.jsx)(r.Fragment,{children:renderImage({...index,src,original:image.url,shouldLink:index.shouldLink,analyticsSource:"Embed"})}),renderVideoComponent:noop}})}';

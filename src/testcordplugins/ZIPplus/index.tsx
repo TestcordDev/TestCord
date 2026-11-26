@@ -562,7 +562,7 @@ export default definePlugin({
         {
             find: "#{intl::IMG_ALT_ATTACHMENT_FILE_TYPE}",
             replacement: {
-                match: /(?<=renderAdjacentContent:(\i)(?:,[^}]{0,100})?\}=\i;.{0,450}?)null!=\1&&\1\(\)(?=\])/,
+                match: /(?<=\.filesize\(\i\).{0,30}?)null!=(\i)&&\1\(\)(?=\]\}\)\})/,
                 replace: "$&,$self.ZipAttachmentPreview({attachment:{filename:arguments[0].fileName,url:arguments[0].url}})"
             }
         }
