@@ -8,13 +8,9 @@ import * as DataStore from "@api/DataStore";
 import { Logger } from "@utils/Logger";
 import { sleep } from "@utils/misc";
 import { findByPropsLazy } from "@webpack";
-import {
-    ChannelActions, ChannelStore, FluxDispatcher, GuildChannelStore, GuildStore,
-    PermissionsBits, PermissionStore, RestAPI, RTCConnectionStore, SelectedChannelStore,
-    UserStore, VoiceStateStore
-} from "@webpack/common";
+import { ApplicationStreamingStore, RestAPI, RTCConnectionStore, SelectedChannelStore } from "@webpack/common";
 
-import type { BadgeProgress, Game, ServerProgress, SpoofJob, SpoofLog, SpoofOptions, SpoofProgress, SpooferStats } from "./types";
+import type { BadgeProgress, Game, ServerProgress, SpooferStats,SpoofJob, SpoofLog, SpoofOptions } from "./types";
 
 const logger = new Logger("BadgeSpooferEngine", "#ff73fa");
 
@@ -108,18 +104,6 @@ export class BadgeSpooferEngine {
     private heartbeatSessionId = crypto.randomUUID();
     private analyticsToken: string | null = null;
     private streamTimer: ReturnType<typeof setInterval> | null = null;
-    private streamController: AbortController | null = null;
-    private autoStreamChannelId: string | null = null;
-    private autoStreamTargetHours = 0;
-    private autoStreamStartHours = 0;
-    private autoStreamContext: {
-        channelId: string;
-        guildId: string | null;
-        rtcConnectionId: string | null;
-        mediaSessionId: string | null;
-        startedAt: number;
-    } | null = null;
-    private streamEventsSent = false;
     private massState: MassState | null = null;
     private starting = false;
     private massRunning = false;
@@ -144,9 +128,15 @@ export class BadgeSpooferEngine {
         return BadgeSpooferEngine.instance;
     }
 
+    private checkpointLoad?: Promise<void>;
+
+    public async loadCheckpoint(): Promise<SpoofJob | null> {
+        await (this.checkpointLoad ??= this.loadJob());
+        return this.getPendingJob();
+    }
+
     public async init() {
-        await this.loadStats();
-        await this.loadJob();
+        await Promise.all([this.loadStats(), this.loadCheckpoint()]);
         this.startStreamAccounting();
         void this.loadGames();
         return true;
@@ -213,22 +203,33 @@ export class BadgeSpooferEngine {
         }
     }
 
-    private async saveJob() {
-        if (!this.run) return;
+    private async saveJob(): Promise<boolean> {
+        if (!this.run) return false;
         this.run.updatedAt = Date.now();
         try {
             await DataStore.set(JOB_KEY, this.run);
+            return true;
         } catch (e) {
             logger.error("Failed to save spoofer job:", e);
+            return false;
         }
     }
 
-    private async clearJob() {
-        this.run = null;
+    private clearingJob = false;
+
+    private async clearJob(): Promise<boolean> {
+        if (this.clearingJob) return false;
+        if (!this.run) return true;
+        this.clearingJob = true;
         try {
             await DataStore.del(JOB_KEY);
+            this.run = null;
+            return true;
         } catch (e) {
             logger.error("Failed to clear spoofer job:", e);
+            return false;
+        } finally {
+            this.clearingJob = false;
         }
     }
 
@@ -483,7 +484,7 @@ export class BadgeSpooferEngine {
         }
     }
 
-    private launchProps(game: Game, timestamp: number, fingerprint?: string): Record<string, unknown> {        const props: Record<string, unknown> = {
+    private launchProps(game: Game, timestamp: number, fingerprint?: string): Record<string, unknown> { const props: Record<string, unknown> = {
             client_track_timestamp: timestamp,
             client_heartbeat_session_id: this.heartbeatSessionId,
             event_sequence_number: this.nextSeq(),
@@ -537,7 +538,7 @@ export class BadgeSpooferEngine {
         initial: boolean,
         final: boolean,
         timestamp: number
-    ): Record<string, unknown> {        return {
+    ): Record<string, unknown> { return {
             client_track_timestamp: timestamp,
             client_heartbeat_session_id: this.heartbeatSessionId,
             event_sequence_number: this.nextSeq(),
@@ -558,98 +559,6 @@ export class BadgeSpooferEngine {
             client_app_state: "focused",
             client_send_timestamp: timestamp
         };
-    }
-
-    // Same property template the real client puts on every stream analytics
-    // event (RTCConnection.getStreamAnalyticsProperties). The badge pipeline
-    // only credits streams whose media session ids match a real RTC session,
-    // so these are captured from the live Go Live connection.
-    private streamProps(timestamp: number): Record<string, unknown> {
-        const ctx = this.autoStreamContext;
-        return {
-            client_track_timestamp: timestamp,
-            client_heartbeat_session_id: this.heartbeatSessionId,
-            event_sequence_number: this.nextSeq(),
-            channel_id: ctx?.channelId ?? null,
-            rtc_connection_id: ctx?.rtcConnectionId ?? null,
-            media_session_id: ctx?.mediaSessionId ?? null,
-            parent_media_session_id: null,
-            sender_user_id: UserStore.getCurrentUser()?.id ?? null,
-            context: "stream",
-            guild_id: ctx?.guildId ?? null,
-            stream_region: null,
-            stream_source_type: null,
-            guild_region: this.rtcRegion(),
-            participant_type: "streamer",
-            share_application_name: null,
-            share_application_id: null,
-            share_application_executable: null,
-            share_application_distributor: null,
-            share_application_distributor_game_id: null,
-            share_application_game_metadata: null,
-            video_layout: null,
-            client_event_source: null,
-            voice_backend_version: null,
-            rtc_worker_backend_version: null,
-            client_send_timestamp: timestamp
-        };
-    }
-
-    private rtcRegion(): string | null {
-        try {
-            const store = RTCConnectionStore as { getHostname?: () => string | null } | null;
-            const hostname = store?.getHostname?.();
-            return /^([a-z]+-[a-z]+)/.exec(hostname ?? "")?.[1] ?? null;
-        } catch {
-            return null;
-        }
-    }
-
-    private sendStreamJoined(): Promise<number> {
-        const ctx = this.autoStreamContext;
-        if (!ctx) return Promise.resolve(0);
-        const now = Date.now();
-        return this.sendScience([{
-            type: "media_session_joined",
-            properties: {
-                ...this.streamProps(now),
-                channel_type: null,
-                raw_thermal_state: null
-            }
-        }]);
-    }
-
-    private sendStreamStarted(): Promise<number> {
-        const now = Date.now();
-        return this.sendScience([{
-            type: "video_stream_started",
-            properties: {
-                ...this.streamProps(now),
-                connection_type: null,
-                effective_connection_speed: null,
-                service_provider: null
-            }
-        }]);
-    }
-
-    private sendStreamEnded(): Promise<number> {
-        const ctx = this.autoStreamContext;
-        if (!ctx) return Promise.resolve(0);
-        const now = Date.now();
-        const durationSec = Math.max(1, Math.round((now - ctx.startedAt) / 1000));
-        return this.sendScience([{
-            type: "video_stream_ended",
-            properties: {
-                ...this.streamProps(now),
-                reason: "STREAM_STOPPED",
-                duration: durationSec,
-                avg_resolution: 1080,
-                avg_fps: 30,
-                num_frames: durationSec * 30,
-                num_packets_lost: 0,
-                num_keyframes: Math.max(1, Math.floor(durationSec / 5))
-            }
-        }]);
     }
 
     private async launchSession(game: Game, sessionHours: number, fingerprint?: string): Promise<void> {
@@ -703,21 +612,23 @@ export class BadgeSpooferEngine {
     }
 
     private fillSlots(): void {
-        if (!this.run) return;
-        while (this.run.launched < this.run.games.length && this.sessions.size < this.run.concurrency) {
-            const game = this.run.games[this.run.launched];
-            this.run.launched++;
-            void this.launchSession(game, this.run.sessionHours, this.run.fingerprint)
-                .then(() => this.saveJob());
+        const { run } = this;
+        if (!run || this.cancelRequested) return;
+        while (run.launched < run.games.length && this.sessions.size < run.concurrency) {
+            const game = run.games[run.launched++];
+            void this.launchSession(game, run.sessionHours, run.fingerprint)
+                .then(() => {
+                    if (this.run === run && !this.cancelRequested) return this.saveJob();
+                })
+                .catch(e => logger.error("Session launch failed:", e));
         }
     }
 
-    private emitProgress(isRunning: boolean, status: string): void {
+    private emitProgress(isRunning: boolean, status: string, run = this.run): void {
         this.onProgress?.({
-            total: this.run?.games.length ?? 0,
-            sent: this.run?.completed ?? 0,
-            hours: this.run?.sessionHours ?? 0,
-            streamHours: this.run?.streamHours,
+            total: run?.games.length ?? 0,
+            sent: run?.completed ?? 0,
+            hours: run?.sessionHours ?? 0,
             activeSessions: this.sessions.size,
             isRunning,
             status
@@ -727,7 +638,7 @@ export class BadgeSpooferEngine {
     private tickBusy = false;
 
     private tick = async (): Promise<void> => {
-        if (this.tickBusy || !this.run || this.cancelRequested) return;
+        if (this.tickBusy || !this.isRunning || !this.run || this.cancelRequested) return;
         this.tickBusy = true;
         try {
             await this.runTick();
@@ -737,11 +648,12 @@ export class BadgeSpooferEngine {
     };
 
     private async runTick(): Promise<void> {
-        const run = this.run;
+        const { run } = this;
         if (!run) return;
 
         const now = Date.now();
         for (const session of [...this.sessions.values()]) {
+            if (this.cancelRequested || this.run !== run) return;
             if (now - session.startedAt >= session.sessionHours * 3600_000) {
                 await this.endSession(session, true);
             } else {
@@ -763,32 +675,28 @@ export class BadgeSpooferEngine {
             }
         }
 
+        if (this.cancelRequested || this.run !== run) return;
         this.fillSlots();
 
-        // The run may have been stopped or replaced while the awaits above ran.
-        if (this.cancelRequested || this.run !== run) return;
-
         if (run.launched >= run.games.length && this.sessions.size === 0) {
-            this.completeRun(`Completed: ${run.completed} games played. Badge progress updates on Discord's backend within a few hours.`);
+            await this.finishRun(run);
         } else {
             this.emitProgress(true, `${run.completed}/${run.games.length} games done, ${this.sessions.size} sessions live.`);
         }
     }
 
-    private completeRun(status: string): void {
+    private async finishRun(run: SpoofJob) {
         this.stopBeatTimer();
+        const finished = run.completed === run.games.length;
+        if (!finished) run.incomplete = true;
+        const stored = finished ? await this.clearJob() : await this.saveJob();
+        if (this.cancelRequested) return;
         this.isRunning = false;
-        this.sessions.clear();
-        const finished = this.run?.completed ?? 0;
-        void this.clearJob();
-        this.emitProgress(false, status);
-        this.onLog?.({
-            id: Math.random().toString(36).substring(2, 9),
-            timestamp: Date.now(),
-            type: "success",
-            message: status
-        });
-        logger.info(`Run finished: ${finished} games`);
+        const status = finished
+            ? `${run.completed} sessions finished. ${stored ? "Check Discord's badge progress for credited totals." : "Could not clear the saved checkpoint."}`
+            : `Run ended early: ${run.completed}/${run.games.length} sessions finished. ${stored ? "Checkpoint retained." : "Could not save the latest checkpoint."}`;
+        this.emitProgress(false, status, run);
+        this.log(finished && stored ? "success" : "warn", status);
     }
 
     private stopBeatTimer() {
@@ -808,12 +716,13 @@ export class BadgeSpooferEngine {
     }
 
     public async startSpoofing(options: SpoofOptions): Promise<void> {
-        if (this.starting || this.isRunning || this.massRunning) {
-            this.log("warn", "Spoofer is already running.");
+        if (this.starting || this.isRunning || this.massRunning || this.clearingJob || this.run) {
+            options.onLog?.({ id: "start-blocked", timestamp: Date.now(), type: "warn", message: "A run is already active or saved." });
             return;
         }
 
         this.starting = true;
+        this.cancelRequested = false;
         try {
             await this.beginSpoofing(options);
         } finally {
@@ -828,6 +737,7 @@ export class BadgeSpooferEngine {
         this.log("info", "Initializing Badge Spoofer...");
 
         const allGames = await this.loadGames();
+        if (this.cancelRequested) return;
         if (allGames.length === 0) {
             this.log("error", "Could not load the games database. Check your connection and reload the database.");
             return;
@@ -838,21 +748,14 @@ export class BadgeSpooferEngine {
         const total = Math.min(Math.max(1, options.count || 25), allGames.length);
         const sessionHours = Math.min(Math.max(0.25, options.hours || 1), MAX_SESSION_HOURS);
         const concurrency = Math.max(1, Math.min(options.concurrency || 5, 10));
-        const streamHours = Math.max(0, options.streamHours || 0);
         const fingerprint = options.fingerprint || this.stats.fingerprint || undefined;
         const selectedGames = this.selectGames(allGames, total);
 
         const analyticsToken = this.getAnalyticsToken() ?? await this.refreshAnalyticsToken();
+        if (this.cancelRequested) return;
         if (!analyticsToken) {
-            this.log("error", "No analytics token available. The saved run will resume on next start.");
+            this.log("error", "No analytics token available. No run was started.");
             return;
-        }
-
-        if (streamHours > 0) {
-            // Fire and forget: the run keeps farming playtime while the stream
-            // stays up. Real Go Live is the only thing Discord credits for the
-            // Streaming badge, so we run one for real.
-            void this.startAutoStream(Math.min(streamHours, MAX_SESSION_HOURS));
         }
 
         this.run = {
@@ -864,16 +767,23 @@ export class BadgeSpooferEngine {
             launched: 0,
             completed: 0,
             sessionHours,
-            streamHours,
             concurrency,
             fingerprint
         };
         this.sessions.clear();
         this.seq = 0;
         this.heartbeatSessionId = crypto.randomUUID();
-        this.cancelRequested = false;
+        const { run } = this;
+        const saved = await this.saveJob();
+        if (this.cancelRequested || this.run !== run) return;
+        if (!saved) {
+            this.run = null;
+            const status = "Could not save the checkpoint. No run was started.";
+            this.emitProgress(false, status);
+            this.log("error", status);
+            return;
+        }
         this.isRunning = true;
-        await this.saveJob();
 
         this.log("info", `Farming ${total} games: ${sessionHours}h real play per game, ${concurrency} sessions in parallel. Progress checks in every 5 minutes like a real client.`);
 
@@ -884,8 +794,9 @@ export class BadgeSpooferEngine {
     }
 
     public async resumePendingJob(onLog?: SpoofOptions["onLog"], onProgress?: SpoofOptions["onProgress"]): Promise<boolean> {
-        if (this.starting || this.massRunning) return false;
+        if (this.starting || this.massRunning || this.clearingJob || this.run?.incomplete) return false;
         this.starting = true;
+        this.cancelRequested = false;
         try {
             return await this.beginResume(onLog, onProgress);
         } finally {
@@ -894,8 +805,9 @@ export class BadgeSpooferEngine {
     }
 
     private async beginResume(onLog?: SpoofOptions["onLog"], onProgress?: SpoofOptions["onProgress"]): Promise<boolean> {
-        if (this.isRunning || !this.run) return false;
-        if (this.run.completed >= this.run.games.length && this.sessions.size === 0) {
+        const { run } = this;
+        if (this.isRunning || !run || run.incomplete) return false;
+        if (run.completed >= run.games.length && this.sessions.size === 0) {
             await this.clearJob();
             return false;
         }
@@ -904,12 +816,12 @@ export class BadgeSpooferEngine {
         if (onProgress) this.onProgress = onProgress;
 
         const analyticsToken = this.getAnalyticsToken() ?? await this.refreshAnalyticsToken();
+        if (this.cancelRequested || this.run !== run) return false;
         if (!analyticsToken) {
-            this.log("warn", "No analytics token yet, the run resumes once the client fetches one.");
+            this.log("warn", "No analytics token available. The saved run is still paused.");
             return false;
         }
 
-        this.cancelRequested = false;
         this.isRunning = true;
         // Sessions abandoned by a restart never got a final heartbeat, so the
         // server saw them quit. Re-run everything that did not complete.
@@ -919,28 +831,20 @@ export class BadgeSpooferEngine {
         this.beatTimer = setInterval(() => {
             void this.tick().catch(e => logger.error("Beat tick failed:", e));
         }, BEAT_MS);
-        if (this.run.streamHours > 0) {
-            void this.startAutoStream(Math.min(Math.max(0.1, this.run.streamHours), MAX_SESSION_HOURS));
-        }
         // Launches send their own initial heartbeat; the first beat tick comes
         // around in 5 minutes, so no immediate tick here.
         this.fillSlots();
         return true;
     }
 
-    public async cancelSpoofing() {
+    public async cancelSpoofing(): Promise<boolean> {
         this.cancelRequested = true;
         this.stopBeatTimer();
-
-        // Close live sessions politely so the server sees them end.
-        for (const session of [...this.sessions.values()]) {
-            await this.endSession(session, false);
-        }
-
+        this.sessions.clear();
+        const cleared = await this.clearJob();
         this.isRunning = false;
-        await this.clearJob();
-        this.emitProgress(false, "Cancelled.");
-        this.stopAutoStream("Spoofing stopped.");
+        this.emitProgress(false, cleared ? "Cancelled." : "Stopped, but could not discard the checkpoint.");
+        return cleared;
     }
 
     public stopSpoofing() {
@@ -951,205 +855,17 @@ export class BadgeSpooferEngine {
             clearInterval(this.streamTimer);
             this.streamTimer = null;
         }
-        this.stopAutoStream("Plugin disabled.");
         // Keep the job so disabling the plugin mid-run resumes later.
         this.isRunning = false;
         this.sessions.clear();
     }
 
-    private pickStreamChannel(): string | null {
-        const inVoice = SelectedChannelStore.getVoiceChannelId();
-        if (inVoice) return inVoice;
-
-        const userId = UserStore.getCurrentUser()?.id;
-        const guilds = Object.values(GuildStore.getGuilds())
-            .filter(g => g.ownerId === userId);
-
-        for (const guild of guilds) {
-            for (const channelId of GuildChannelStore.getVocalChannelIds(guild.id) ?? []) {
-                const channel = ChannelStore.getChannel(channelId);
-                if (!channel || channel.isGuildStageVoice?.()) continue;
-                if (guild.afkChannelId === channelId) continue;
-                if (!PermissionStore.can(PermissionsBits.CONNECT, channel)) continue;
-                if (!PermissionStore.can(PermissionsBits.STREAM, channel)) continue;
-                // Prefer empty channels: the screen capture is a real stream,
-                // so nobody should be watching it.
-                if (Object.keys(VoiceStateStore.getVoiceStatesForChannel(channelId) ?? {}).length > 0) continue;
-                return channelId;
-            }
-        }
-
-        return null;
-    }
-
-    private async startAutoStream(targetHours: number) {
-        if (this.streamController || this.autoStreamChannelId) return;
-
-        const channelId = this.pickStreamChannel();
-        if (!channelId) {
-            this.log("error", "Auto Stream found no usable voice channel. Join one yourself or create a server you own with a voice channel, then run it again.");
-            return;
-        }
-
-        const channel = ChannelStore.getChannel(channelId);
-        const controller = new AbortController();
-        this.streamController = controller;
-        this.autoStreamChannelId = channelId;
-        ChannelActions.selectVoiceChannel(channelId);
-        for (let i = 0; i < 40 && !RTCConnectionStore.getMediaSessionId(); i++) {
-            await sleep(250);
-            if (controller.signal.aborted) return;
-        }
-        if (!RTCConnectionStore.getMediaSessionId()) {
-            this.log("error", `Could not connect to voice channel ${channelId}. Auto Stream cancelled.`);
-            this.stopAutoStream("Could not connect.");
-            return;
-        }
-
-        FluxDispatcher.dispatch({
-            type: "STREAM_UPDATE_SETTINGS",
-            preset: 3,
-            resolution: 1080,
-            frameRate: 30,
-            soundshareEnabled: true
-        });
-
-        const MediaEngineModule = findByPropsLazy("getMediaEngine") as {
-            getMediaEngine: () => {
-                getDesktopSource: (size: { width: number; height: number }, primary: boolean) => Promise<string | null>;
-            };
-        };
-        let sourceId: string | null = null;
-        try {
-            sourceId = await MediaEngineModule.getMediaEngine().getDesktopSource({ width: 1920, height: 1080 }, true);
-        } catch (e) {
-            logger.error("getDesktopSource failed:", e);
-        }
-        if (controller.signal.aborted) return;
-        if (!sourceId) {
-            this.log("error", "Could not capture a desktop source for Go Live. Auto Stream cancelled.");
-            this.stopAutoStream("Could not capture a source.");
-            return;
-        }
-
-        FluxDispatcher.dispatch({
-            type: "STREAM_START",
-            streamType: "guild",
-            guildId: channel?.guild_id ?? null,
-            channelId,
-            appContext: "APP",
-            pid: null,
-            sourceId,
-            sourceName: null,
-            analyticsLocations: []
-        });
-
-        const StreamerMeta = findByPropsLazy("getStreamerActiveStreamMetadata") as {
-            getStreamerActiveStreamMetadata: () => unknown;
-        };
-        for (let i = 0; i < 40 && !StreamerMeta.getStreamerActiveStreamMetadata(); i++) {
-            await sleep(250);
-            if (controller.signal.aborted) return;
-        }
-
-        if (!StreamerMeta.getStreamerActiveStreamMetadata()) {
-            this.log("error", "Go Live did not start. Auto Stream cancelled.");
-            this.stopAutoStream("Go Live did not start.");
-            return;
-        }
-
-        this.autoStreamTargetHours = targetHours;
-        this.autoStreamStartHours = this.stats.totalStreamHoursClaimed;
-        this.autoStreamContext = {
-            channelId,
-            guildId: channel?.guild_id ?? null,
-            rtcConnectionId: RTCConnectionStore.getRTCConnectionId() ?? null,
-            mediaSessionId: RTCConnectionStore.getMediaSessionId() ?? null,
-            startedAt: Date.now()
-        };
-
-        // The real client emits these stream analytics events for every Go
-        // Live, but through the analytics pipeline that never leaves the
-        // renderer here. Re-emit them over the working path so the backend
-        // can actually credit the streaming hours.
-        // Only claim the stream events landed when the backend accepted them.
-        const joined = await this.sendStreamJoined();
-        const started = await this.sendStreamStarted();
-        const accepted = (joined >= 200 && joined < 300) || (started >= 200 && started < 300);
-        this.streamEventsSent = accepted;
-        logger.info(`Stream credit events ${accepted ? "accepted" : `not accepted [${joined}/${started}]`} (rtc ${this.autoStreamContext.rtcConnectionId}, media ${this.autoStreamContext.mediaSessionId})`);
-
-        this.log("success", `Auto Stream is live in ${channel?.name ?? channelId}. Streaming badge hours accrue in real time; it stops automatically after ${targetHours}h.`);
-    }
-
-    public stopAutoStream(reason: string) {
-        this.streamController?.abort();
-        this.streamController = null;
-        if (!this.autoStreamChannelId) return;
-
-        void this.sendStreamEnded();
-        this.streamEventsSent = false;
-
-        if (SelectedChannelStore.getVoiceChannelId() === this.autoStreamChannelId) {
-            ChannelActions.selectVoiceChannel(null);
-        }
-        this.autoStreamChannelId = null;
-        this.autoStreamTargetHours = 0;
-        this.autoStreamContext = null;
-        logger.info(`Auto Stream stopped: ${reason}`);
-    }
-
     private startStreamAccounting() {
-        if (this.streamTimer) return;
-        const StreamerMeta = findByPropsLazy("getStreamerActiveStreamMetadata") as {
-            getStreamerActiveStreamMetadata: () => unknown;
-        };
+        if (this.streamTimer !== null) return;
         this.streamTimer = setInterval(() => {
-            try {
-                const live = StreamerMeta.getStreamerActiveStreamMetadata() != null;
-                if (live) {
-                    this.stats.totalStreamHoursClaimed += 1 / 60;
-                    if (Math.round(this.stats.totalStreamHoursClaimed * 60) % 5 === 0) {
-                        this.saveStats();
-                    }
-
-                    // The credit events the real client emits for a Go Live go
-                    // through the analytics pipeline that never leaves the
-                    // renderer, so watch for any live stream (manual or auto)
-                    // and emit them over the working path with the real RTC
-                    // session ids.
-                    if (!this.streamEventsSent) {
-                        const channelId = SelectedChannelStore.getVoiceChannelId();
-                        const channel = channelId != null ? ChannelStore.getChannel(channelId) : null;
-                        this.autoStreamContext = {
-                            channelId: channelId ?? "unknown",
-                            guildId: channel?.guild_id ?? null,
-                            rtcConnectionId: RTCConnectionStore.getRTCConnectionId() ?? null,
-                            mediaSessionId: RTCConnectionStore.getMediaSessionId() ?? null,
-                            startedAt: Date.now()
-                        };
-                        void this.sendStreamJoined()
-                            .then(joined => this.sendStreamStarted().then(started => (joined >= 200 && joined < 300) || (started >= 200 && started < 300)))
-                            .then(accepted => {
-                                this.streamEventsSent = accepted;
-                                logger.info(`Live stream detected, stream credit events ${accepted ? "accepted" : "not accepted"}`);
-                            });
-                    }
-                } else if (this.streamEventsSent) {
-                    void this.sendStreamEnded();
-                    this.streamEventsSent = false;
-                    this.autoStreamContext = null;
-                    logger.info("Stream ended, stream end credit event sent");
-                }
-
-                if (
-                    this.autoStreamChannelId &&
-                    this.autoStreamTargetHours > 0 &&
-                    this.stats.totalStreamHoursClaimed - this.autoStreamStartHours >= this.autoStreamTargetHours
-                ) {
-                    this.stopAutoStream(`Reached ${this.autoStreamTargetHours}h target.`);
-                }
-            } catch { /* store not ready yet */ }
+            if (!ApplicationStreamingStore?.getCurrentUserActiveStream()) return;
+            this.stats.totalStreamHoursClaimed += 1 / 60;
+            if (Math.round(this.stats.totalStreamHoursClaimed * 60) % 5 === 0) void this.saveStats();
         }, 60_000);
     }
 

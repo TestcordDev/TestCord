@@ -34,11 +34,6 @@ export const settings = definePluginSettings({
         description: "Games played simultaneously (real clients can run several at once)",
         default: 5,
     },
-    defaultStreamHours: {
-        type: OptionType.NUMBER,
-        description: "Hours to auto-stream (real Go Live in an empty voice channel)",
-        default: 2,
-    },
     customFingerprint: {
         type: OptionType.STRING,
         description: "Optional custom executable_fingerprint for the Games-Played badge counter",

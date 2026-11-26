@@ -24,8 +24,17 @@ function loadEncrypted(badgeCrypto: Record<string, unknown>, fetch: unknown) {
         {
             "@shared/vencordUserAgent": { gitHashShort: "test" },
             "@utils/Logger": { Logger: class { debug(): void {} } },
+            "../cosmetics/personalCosmetics": {
+                acceptSyncedProfileCosmetics: async () => undefined,
+                clearSyncedProfileCosmetics: () => undefined
+            },
             "./badgeCrypto": badgeCrypto,
-            "./personalLayouts": { acceptSyncedBadgeLayout: async () => undefined }
+            "./personalLayouts": { acceptSyncedBadgeLayout: async () => undefined, getSyncedBadgeLayout: () => undefined },
+            "./userBadgeAuth": {
+                acceptSyncedUserBadgeAuth: async () => undefined,
+                clearSyncedUserBadgeAuthorizations: () => undefined,
+                getVerifiedUserBadgeAuth: () => undefined
+            }
         },
         { AbortController, VERSION: "2.3.6", IS_WEB: false, setTimeout, clearTimeout, fetch }
     );

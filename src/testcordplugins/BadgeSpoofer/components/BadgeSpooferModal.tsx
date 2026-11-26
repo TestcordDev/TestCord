@@ -6,7 +6,8 @@
 
 import { ModalContent, ModalFooter, openModal } from "@utils/modal";
 import type { RenderModalProps } from "@vencord/discord-types";
-import { Button, Forms, Modal, React, Text, TextInput, Toasts, useEffect, useRef, useState } from "@webpack/common";
+import { findByCode } from "@webpack";
+import { Button, Forms, Modal, React, SelectedChannelStore, showToast, Text, TextInput, Toasts, useEffect, useRef, useState } from "@webpack/common";
 
 import { badgeSpooferEngine } from "../engine";
 import { HypeSquadPicker } from "../hypesquad";
@@ -15,7 +16,6 @@ import type { ServerProgress, SpoofJob, SpoofLog, SpoofProgress } from "../types
 
 export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps }) {
     const [hours, setHours] = useState(String(settings.store.sessionHours ?? 1));
-    const [streamHours, setStreamHours] = useState(String(settings.store.defaultStreamHours ?? 2));
     const [gameCount, setGameCount] = useState("all");
     const [concurrency, setConcurrency] = useState(String(settings.store.concurrency ?? 5));
     const [fingerprint, setFingerprint] = useState("");
@@ -29,14 +29,35 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             id: "init",
             timestamp: Date.now(),
             type: "info",
-            message: "Badge Spoofer ready. Plays games in real time, tracks streamed hours, and switches HypeSquad houses."
+            message: "Badge Spoofer ready. Screen sharing starts only when you choose a source in Discord."
         }
     ]);
 
     const logsEndRef = useRef<HTMLDivElement>(null);
     const [serverProgress, setServerProgress] = useState<ServerProgress | null>(null);
 
+    const openScreenShare = async () => {
+        if (!SelectedChannelStore.getVoiceChannelId()) {
+            showToast("Join a voice call before sharing your screen.");
+            return;
+        }
+        if (IS_DISCORD_DESKTOP) {
+            try {
+                const openPicker = findByCode(/^(?:async )?(?:function\s*\i?\s*)?\(\{[^{}]{0,200}\ballowOneClickGoLive:\i[=,}]/, "appContext");
+                if (typeof openPicker === "function") {
+                    await openPicker({ allowOneClickGoLive: false, appContext: "APP", pid: null });
+                    return;
+                }
+            } catch {
+                // Discord's picker action differs across builds. Leave capture to the native button.
+            }
+        }
+        modalProps.onClose();
+        showToast("Use Discord's Share Your Screen button in the voice call.");
+    };
+
     const refreshServerProgress = async () => {
+        setStats(badgeSpooferEngine.getStats());
         try {
             const server = await badgeSpooferEngine.fetchServerProgress();
             setServerProgress(server);
@@ -51,12 +72,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             setStats(currentStats);
             setFingerprint(currentStats.fingerprint || "");
 
-            const games = await badgeSpooferEngine.loadGames();
-            setTotalAvailableGames(games.length);
-
-            void refreshServerProgress();
-
-            const saved = badgeSpooferEngine.getPendingJob();
+            const saved = await badgeSpooferEngine.loadCheckpoint();
             setPendingJob(saved);
             if (saved) {
                 const running = badgeSpooferEngine.getIsRunning();
@@ -65,20 +81,30 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                     total: saved.games.length,
                     sent: saved.completed,
                     hours: saved.sessionHours,
-                    streamHours: saved.streamHours,
                     activeSessions: 0,
                     isRunning: running,
                     status: running
                         ? "Resuming saved run..."
-                        : `Paused at ${saved.completed}/${saved.games.length}.`
+                        : `${saved.incomplete ? "Ended early" : "Saved checkpoint"}: ${saved.completed}/${saved.games.length} sessions finished locally.`
                 });
             }
+
+            void refreshServerProgress();
+            const games = await badgeSpooferEngine.loadGames();
+            setTotalAvailableGames(games.length);
         })();
     }, []);
 
     useEffect(() => {
         logsEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [logs]);
+
+    const handleProgress = (next: SpoofProgress) => {
+        setProgress(next);
+        setIsRunning(next.isRunning);
+        setStats(badgeSpooferEngine.getStats());
+        if (!next.isRunning) setPendingJob(badgeSpooferEngine.getPendingJob());
+    };
 
     const handleStart = async () => {
         if (badgeSpooferEngine.hasPendingJob()) {
@@ -96,7 +122,6 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             : Math.min(Math.max(1, Math.floor(Number(gameCount) || 1)), totalAvailableGames);
         const parsedHours = Math.min(Math.max(0.25, Number(hours) || 1), 24);
         const parsedConcurrency = Math.min(Math.max(1, Number(concurrency) || 5), 10);
-        const parsedStreamHours = Math.max(0, Number(streamHours) || 0);
 
         setIsRunning(true);
         setPendingJob(null);
@@ -105,14 +130,9 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
         await badgeSpooferEngine.startSpoofing({
             count: parsedCount,
             hours: parsedHours,
-            streamHours: parsedStreamHours,
             concurrency: parsedConcurrency,
             fingerprint: fingerprint.trim() || undefined,
-            onProgress: p => {
-                setProgress(p);
-                setIsRunning(p.isRunning);
-                setStats(badgeSpooferEngine.getStats());
-            },
+            onProgress: handleProgress,
             onLog: log => {
                 setLogs(prev => [...prev.slice(-150), log]);
             }
@@ -124,49 +144,27 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
     };
 
     const handleStop = async () => {
-        await badgeSpooferEngine.cancelSpoofing();
-        setIsRunning(false);
-        setPendingJob(null);
-        setProgress(null);
-        Toasts.show({
-            id: Toasts.genId(),
-            message: "Spoofing stopped.",
-            type: Toasts.Type.MESSAGE
-        });
+        const running = badgeSpooferEngine.getIsRunning();
+        const cleared = await badgeSpooferEngine.cancelSpoofing();
+        setIsRunning(badgeSpooferEngine.getIsRunning());
+        setPendingJob(badgeSpooferEngine.getPendingJob());
+        if (cleared) setProgress(null);
+        showToast(cleared
+            ? running ? "Run stopped." : "Saved checkpoint discarded."
+            : "Could not discard the saved checkpoint. It is still available in the dashboard.");
     };
 
     const handleResume = async () => {
         setIsRunning(true);
-        await badgeSpooferEngine.resumePendingJob(
+        const resumed = await badgeSpooferEngine.resumePendingJob(
             log => setLogs(prev => [...prev.slice(-150), log]),
-            p => {
-                setProgress(p);
-                setIsRunning(p.isRunning);
-                setStats(badgeSpooferEngine.getStats());
-            }
+            handleProgress
         );
-
+        const saved = badgeSpooferEngine.getPendingJob();
         setIsRunning(badgeSpooferEngine.getIsRunning());
-        setPendingJob(badgeSpooferEngine.getPendingJob());
+        setPendingJob(saved);
         setStats(badgeSpooferEngine.getStats());
-
-        Toasts.show({
-            id: Toasts.genId(),
-            message: badgeSpooferEngine.getIsRunning() ? "Saved run resumed." : "No saved run to resume.",
-            type: Toasts.Type.MESSAGE
-        });
-    };
-
-    const handleDiscard = async () => {
-        await badgeSpooferEngine.cancelSpoofing();
-        setIsRunning(false);
-        setPendingJob(null);
-        setProgress(null);
-        Toasts.show({
-            id: Toasts.genId(),
-            message: "Saved run discarded.",
-            type: Toasts.Type.MESSAGE
-        });
+        showToast(resumed ? "Saved run resumed." : saved ? "The run is still paused. Check the log." : "No saved run to resume.");
     };
 
     const handleRefreshGames = async () => {
@@ -201,7 +199,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             {...modalProps}
             size="md"
             title="Discord Badge Spoofer"
-            subtitle="Farm Game Variety (Games Played) & Game Time (Playtime) in real time, track real Streaming hours"
+            subtitle="Game runs, screen sharing, and Discord badge progress"
         >
             <ModalContent scrollbarType="none" style={{ padding: "16px 20px", display: "flex", flexDirection: "column", gap: "14px" }}>
                 <div style={{
@@ -214,15 +212,15 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                     border: "1px solid var(--background-modifier-accent)"
                 }}>
                     <div>
-                        <Forms.FormTitle tag="h5" style={{ margin: 0, marginBottom: "4px", fontSize: "11px" }}>SESSIONS DONE</Forms.FormTitle>
+                        <Forms.FormTitle tag="h5" style={{ margin: 0, marginBottom: "4px", fontSize: "11px" }}>SESSIONS DONE (LOCAL)</Forms.FormTitle>
                         <Text variant="heading-md/bold" color="header-primary">{stats.totalGamesClaimed.toLocaleString()}</Text>
                     </div>
                     <div>
-                        <Forms.FormTitle tag="h5" style={{ margin: 0, marginBottom: "4px", fontSize: "11px" }}>HOURS PLAYED</Forms.FormTitle>
+                        <Forms.FormTitle tag="h5" style={{ margin: 0, marginBottom: "4px", fontSize: "11px" }}>PLAYTIME (LOCAL)</Forms.FormTitle>
                         <Text variant="heading-md/bold" color="header-primary">{Math.round(stats.totalHoursClaimed).toLocaleString()}h</Text>
                     </div>
                     <div>
-                        <Forms.FormTitle tag="h5" style={{ margin: 0, marginBottom: "4px", fontSize: "11px" }}>STREAMED (REAL)</Forms.FormTitle>
+                        <Forms.FormTitle tag="h5" style={{ margin: 0, marginBottom: "4px", fontSize: "11px" }}>STREAM TIME (LOCAL)</Forms.FormTitle>
                         <Text variant="heading-md/bold" color="header-primary">{(stats.totalStreamHoursClaimed || 0).toFixed(1)}h</Text>
                     </div>
                     <div>
@@ -243,16 +241,21 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                         border: "1px solid var(--background-modifier-accent)"
                     }}>
                         <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-                            <Text variant="text-sm/semibold" color="header-primary">Saved run paused</Text>
+                            <Text variant="text-sm/semibold" color="header-primary">
+                                {pendingJob.incomplete ? "Run ended early" : "Saved checkpoint"}
+                            </Text>
                             <Text variant="text-xs/normal" color="text-muted">
-                                {pendingJob.completed}/{pendingJob.games.length} games finished. It resumes automatically after a restart.
+                                {pendingJob.completed}/{pendingJob.games.length} sessions finished locally.
+                                {pendingJob.incomplete ? " This checkpoint is kept for review." : ""}
                             </Text>
                         </div>
                         <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
-                            <Button size={Button.Sizes.SMALL} color={Button.Colors.BRAND} onClick={handleResume}>
-                                Resume
-                            </Button>
-                            <Button size={Button.Sizes.SMALL} color={Button.Colors.RED} onClick={handleDiscard}>
+                            {!pendingJob.incomplete && pendingJob.completed < pendingJob.games.length && (
+                                <Button size={Button.Sizes.SMALL} color={Button.Colors.BRAND} onClick={handleResume}>
+                                    Resume
+                                </Button>
+                            )}
+                            <Button size={Button.Sizes.SMALL} color={Button.Colors.RED} onClick={handleStop}>
                                 Discard
                             </Button>
                         </div>
@@ -290,16 +293,12 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                         </div>
 
                         <div>
-                            <Forms.FormTitle tag="h5">STREAM HOURS</Forms.FormTitle>
-                            <TextInput
-                                type="number"
-                                disabled={isRunning}
-                                value={streamHours}
-                                onChange={setStreamHours}
-                                placeholder="2"
-                            />
+                            <Forms.FormTitle tag="h5">SCREEN SHARING</Forms.FormTitle>
+                            <Button size={Button.Sizes.SMALL} color={Button.Colors.PRIMARY} onClick={openScreenShare}>
+                                Open Screen Share
+                            </Button>
                             <Forms.FormText style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "4px" }}>
-                                Auto streams your screen in an empty voice channel for this many hours
+                                Join a voice call, then choose a window or screen in Discord.
                             </Forms.FormText>
                         </div>
 
@@ -444,7 +443,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                         Note
                     </Text>
                     <Text variant="text-xs/normal" color="text-muted" style={{ lineHeight: 1.4 }}>
-                        Sessions play out in real time exactly like the desktop client: a launch event, then playtime heartbeats every 5 minutes crediting the time that actually elapsed. Backfilled bursts claiming more playtime than elapsed get discarded by Discord's backend, which is why this runs as a background farmer instead of finishing instantly. Events are delivered through TestCord's main-process science passthrough, since renderer analytics get dropped. For Streaming, the spoofer really goes live (preferably in an empty voice channel of a server you own, since your screen is genuinely broadcast) because Discord only credits streams its RTC backend actually saw. Progress is saved continuously and resumes after a restart. Badge tiers refresh on Discord's backend within a few hours.
+                        Stream time above is a local estimate. Discord counts eligible desktop screen sharing when at least one other person is in the call. Check Server-Credited Progress for what Discord has actually counted.
                     </Text>
                 </div>
             </ModalContent>

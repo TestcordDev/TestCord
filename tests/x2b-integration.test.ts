@@ -138,40 +138,102 @@ test("HEVC uses restricted downloads and never passes renderer URLs to ffmpeg", 
     assert.ok(file.includes("64 * 1024"));
 });
 
-test("BadgeSpoofer shutdown clears accounting and cancels pending desktop capture", async () => {
+test("BadgeSpoofer observes streams locally without replaying stream events", async () => {
     const cleared: number[] = [];
-    const dispatched: Array<{ type: string; }> = [];
-    let selected: string | null = "voice";
-    let finishCapture: (value: string) => void = () => {};
-    const capture = new Promise<string>(resolve => { finishCapture = resolve; });
+    let sample: () => void = () => assert.fail("Accounting timer was not installed");
+    let sent = 0;
+    let live = true;
+    const activeStream = () => live ? {} : null;
     const api = load("src/testcordplugins/BadgeSpoofer/engine.ts", {
         "@api/DataStore": { get: async () => null },
-        "@utils/Logger": { Logger: class { info() {} error() {} } },
+        "@utils/Logger": { Logger: class { info() {} warn() {} error() {} } },
         "@utils/misc": { sleep: async () => {} },
-        "@webpack": { findByPropsLazy: (prop: string) => prop === "getMediaEngine"
-            ? { getMediaEngine: () => ({ getDesktopSource: () => capture }) }
-            : { getStreamerActiveStreamMetadata: () => null } },
+        "@webpack": { findByPropsLazy: () => ({
+            getStreamerActiveStreamMetadata: activeStream,
+            getAnalyticsToken: () => "fixture",
+            getToken: () => "fixture"
+        }) },
         "@webpack/common": {
-            SelectedChannelStore: { getVoiceChannelId: () => selected },
-            ChannelActions: { selectVoiceChannel: (id: string | null) => { selected = id; } },
-            ChannelStore: { getChannel: () => ({ id: "voice", guild_id: "guild" }) },
-            RTCConnectionStore: { getMediaSessionId: () => "session" },
-            FluxDispatcher: { dispatch: (event: { type: string; }) => dispatched.push(event) }
+            ApplicationStreamingStore: { getCurrentUserActiveStream: activeStream },
+            RestAPI: { get: async () => ({ body: [] }) },
+            SelectedChannelStore: { getVoiceChannelId: () => "voice" },
+            ChannelStore: { getChannel: () => ({ guild_id: "guild" }) },
+            RTCConnectionStore: { getMediaSessionId: () => "session", getRTCConnectionId: () => "rtc" },
+            UserStore: { getCurrentUser: () => ({ id: "self" }) }
         }
-    }, { AbortController, crypto, setInterval: () => 1, clearInterval: (id: number) => cleared.push(id) });
+    }, {
+        crypto,
+        setInterval: (callback: () => void) => { sample = callback; return 1; },
+        clearInterval: (id: number) => cleared.push(id),
+        VencordNative: { privacy: { postScienceEvents: async () => { sent++; return { status: 204 }; } } }
+    });
     const engine = api.badgeSpooferEngine as {
         init(): Promise<boolean>;
-        startAutoStream(hours: number, log: () => void): Promise<void>;
+        getStats(): { totalStreamHoursClaimed: number; };
         stopSpoofing(): void;
     };
-    assert.equal(await engine.init(), true);
-    const pending = engine.startAutoStream(1, () => {});
+    await engine.init();
+    sample();
+    await new Promise(resolve => setImmediate(resolve));
+    live = false;
+    sample();
     engine.stopSpoofing();
-    finishCapture("desktop:1");
-    await pending;
+    assert.equal(sent, 0);
+    assert.equal(engine.getStats().totalStreamHoursClaimed, 1 / 60);
     assert.deepEqual(cleared, [1]);
-    assert.equal(selected, null);
-    assert.equal(dispatched.some(event => event.type === "STREAM_START"), false);
+});
+
+test("BadgeSpoofer opens the screen-share picker only on request and with one-click sharing off", async () => {
+    let voice: string | null = null;
+    let pickerAvailable = true;
+    let closed = 0;
+    let onClick: (() => Promise<void>) | undefined;
+    const toasts: string[] = [];
+    const pickerOptions: { allowOneClickGoLive: boolean; }[] = [];
+    const Button = { Sizes: {}, Colors: {}, Looks: {} };
+    const api = load("src/testcordplugins/BadgeSpoofer/components/BadgeSpooferModal.tsx", {
+        "@utils/modal": {},
+        "@webpack": { findByCode: () => pickerAvailable ? (options: { allowOneClickGoLive: boolean; }) => { pickerOptions.push(options); } : null },
+        "@webpack/common": {
+            Button, Forms: {}, Toasts: { Type: { MESSAGE: 0 } },
+            SelectedChannelStore: { getVoiceChannelId: () => voice },
+            showToast: (text: string) => toasts.push(text),
+            useState: (initial: unknown) => [typeof initial === "function" ? initial() : initial, () => {}],
+            useRef: () => ({ current: null }),
+            useEffect: () => {},
+            React: {
+                createElement(type: unknown, props: { onClick?: () => Promise<void>; } | null, ...children: unknown[]) {
+                    if (type === Button && children.includes("Open Screen Share")) onClick = props?.onClick;
+                    return null;
+                }
+            }
+        },
+        "../engine": {
+            badgeSpooferEngine: {
+                getStats: () => ({ totalGamesClaimed: 0, totalHoursClaimed: 0, totalStreamHoursClaimed: 0 }),
+                getIsRunning: () => false
+            }
+        },
+        "../hypesquad": {},
+        "../settings": { settings: { store: {} } }
+    }, { IS_DISCORD_DESKTOP: true });
+    const render = api.BadgeSpooferModal as (props: { modalProps: { onClose(): void; }; }) => unknown;
+    render({ modalProps: { onClose: () => { closed++; } } });
+    assert.ok(onClick, "Screen-share button is missing");
+    assert.equal(pickerOptions.length, 0);
+    await onClick();
+    assert.equal(pickerOptions.length, 0);
+    assert.match(toasts[0], /Join a voice call/);
+    voice = "voice";
+    await onClick();
+    assert.equal(pickerOptions.length, 1);
+    assert.equal(pickerOptions[0].allowOneClickGoLive, false);
+    assert.equal(closed, 0);
+    pickerAvailable = false;
+    await onClick();
+    assert.equal(pickerOptions.length, 1);
+    assert.equal(closed, 1);
+    assert.match(toasts[1], /Share Your Screen/);
 });
 
 test("badge tracking stays opt-in and x2b updater selection is supported end to end", () => {

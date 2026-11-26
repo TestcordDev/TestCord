@@ -10,14 +10,6 @@ export interface Game {
     exe: string;
 }
 
-export interface VoiceContext {
-    channelId: string;
-    guildId: string | null;
-    channelType: number;
-    mediaSessionId: string | null;
-    rtcConnectionId: string | null;
-}
-
 export interface SpoofLog {
     id: string;
     timestamp: number;
@@ -29,7 +21,6 @@ export interface SpoofProgress {
     total: number;
     sent: number;
     hours: number;
-    streamHours?: number;
     activeSessions: number;
     isRunning: boolean;
     status: string;
@@ -38,7 +29,6 @@ export interface SpoofProgress {
 export interface SpoofOptions {
     count: number;
     hours: number;
-    streamHours?: number;
     concurrency?: number;
     fingerprint?: string;
     onProgress?: (progress: SpoofProgress) => void;
@@ -61,8 +51,8 @@ export interface SpoofJob {
     games: Game[];
     launched: number;
     completed: number;
+    incomplete?: boolean;
     sessionHours: number;
-    streamHours: number;
     concurrency: number;
     fingerprint?: string;
 }

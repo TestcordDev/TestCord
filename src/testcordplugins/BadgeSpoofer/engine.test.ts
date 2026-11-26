@@ -11,12 +11,28 @@ import vm from "node:vm";
 
 import { transformSync } from "esbuild";
 
-function harness({ analyticsToken = "analytics", nativeStatus = 204, nativeThrows = false, activityStatus = 200 } = {}) {
+import type { SpoofProgress } from "./types";
+
+const JOB_KEY = "badge_spoofer_job_v2";
+const GAMES_CACHE_KEY = "badge_spoofer_cached_games";
+const NOW = 1_800_000_000_000;
+
+function harness({ analyticsToken = "analytics", nativeStatus = 204, nativeThrows = false, activityStatus = 200, storage = new Map<string, unknown>(), failDelete = false, failJobSave = false } = {}) {
     const requests: Array<{ url: string; retries?: number; rejectWithError?: boolean }> = [];
     let nativeCalls = 0;
     let fetchCalls = 0;
     const imports: Record<string, unknown> = {
-        "@api/DataStore": { get: async () => null, set: async () => {}, del: async () => {} },
+        "@api/DataStore": {
+            get: async (key: string) => structuredClone(storage.get(key)),
+            set: async (key: string, value: unknown) => {
+                if (key === JOB_KEY && failJobSave) throw new Error("Storage write failed");
+                storage.set(key, structuredClone(value));
+            },
+            del: async (key: string) => {
+                if (failDelete) throw new Error("Storage delete failed");
+                storage.delete(key);
+            }
+        },
         "@utils/Logger": { Logger: class { info() {} warn() {} error() {} } },
         "@utils/misc": { sleep: async () => {} },
         "@webpack": { findByPropsLazy: (prop: string) => prop === "getSuperPropertiesBase64"
@@ -39,7 +55,7 @@ function harness({ analyticsToken = "analytics", nativeStatus = 204, nativeThrow
     vm.runInNewContext(transformSync(readFileSync(new URL("./engine.ts", import.meta.url), "utf8"), { loader: "ts", format: "cjs" }).code, {
         module, exports: module.exports,
         require: (id: string) => { assert.ok(id in imports, `Unexpected import ${id}`); return imports[id]; },
-        crypto, AbortController, navigator: { language: "en-US" },
+        crypto, AbortController, navigator: { language: "en-US" }, Date: { now: () => NOW },
         setInterval: () => 1, clearInterval() {}, setTimeout, clearTimeout,
         VencordNative: { privacy: { postScienceEvents: async () => {
             nativeCalls++;
@@ -55,9 +71,58 @@ function harness({ analyticsToken = "analytics", nativeStatus = 204, nativeThrow
 
 const session = () => ({
     game: { id: "1", name: "Example", exe: "game.exe" }, gameSessionId: "game-session",
-    startedAt: Date.now() - 3_600_000, lastBeatAt: Date.now() - 300_000,
-    sessionHours: 1, activityToken: "previous", lastActivityReportAt: Date.now() - 60_000,
+    startedAt: NOW - 3_600_000, lastBeatAt: NOW - 300_000,
+    sessionHours: 1, activityToken: "previous", lastActivityReportAt: NOW - 60_000,
     reportedSeconds: 0
+});
+
+const cachedCatalog = () => new Map<string, unknown>([[GAMES_CACHE_KEY, [session().game]]]);
+const drain = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test("an incomplete run keeps its local checkpoint and reopens without sending anything", async () => {
+    const storage = cachedCatalog();
+    const first = harness({ nativeStatus: 400, storage });
+    const progress: SpoofProgress[] = [];
+    await first.engine.startSpoofing({ count: 1, hours: 1, onProgress: (p: SpoofProgress) => progress.push(p) });
+    await drain();
+    await first.engine.tick();
+    assert.equal(first.engine.getIsRunning(), false);
+    assert.equal(progress.at(-1)?.total, 1);
+    assert.match(progress.at(-1)?.status ?? "", /ended early/i);
+    const reopened = harness({ storage });
+    await reopened.engine.init();
+    assert.equal(reopened.engine.getPendingJob()?.completed, 0);
+    assert.equal(reopened.engine.getPendingJob()?.incomplete, true);
+    assert.equal(await reopened.engine.resumePendingJob(), false);
+    assert.equal(reopened.nativeCalls(), 0);
+    assert.equal(reopened.fetchCalls(), 0);
+    assert.equal(reopened.requests.length, 0);
+});
+
+test("a failed checkpoint write prevents a run from starting", async () => {
+    const storage = cachedCatalog();
+    const h = harness({ storage, failJobSave: true });
+    const progress: SpoofProgress[] = [];
+    await h.engine.startSpoofing({ count: 1, hours: 1, onProgress: (p: SpoofProgress) => progress.push(p) });
+    await drain();
+    assert.equal(h.engine.getIsRunning(), false);
+    assert.match(progress.at(-1)?.status ?? "", /could not save/i);
+    assert.equal(h.nativeCalls(), 0);
+    assert.equal(h.fetchCalls(), 0);
+    assert.equal(h.requests.length, 0);
+});
+
+test("a failed discard keeps the checkpoint visible", async () => {
+    const storage = cachedCatalog();
+    const first = harness({ nativeStatus: 400, storage, failDelete: true });
+    await first.engine.startSpoofing({ count: 1, hours: 1 });
+    await drain();
+    assert.equal(await first.engine.cancelSpoofing(), false);
+    assert.equal(first.engine.hasPendingJob(), true);
+    const reopened = harness({ storage });
+    await reopened.engine.init();
+    assert.equal(reopened.engine.getPendingJob()?.id, first.engine.getPendingJob()?.id);
+    assert.equal(reopened.nativeCalls(), 0);
 });
 
 test("plugin startup does not resume telemetry-producing jobs", () => {

@@ -28,7 +28,7 @@ export default definePlugin({
     managedStyle,
     id: "BadgeSpoofer",
     name: "BadgeSpoofer",
-    description: "Farm Discord's Game Variety (games played) & Game Time (playtime) badges with real-time play sessions, track real Streaming hours with auto Go Live, and switch your real HypeSquad house.",
+    description: "Manage game badge runs, view streaming progress, and change your HypeSquad house.",
     authors: [TestcordDevs.sirphantom89],
     tags: ["Customisation", "Appearance", "Utility", "Commands"],
     settings,
@@ -70,12 +70,6 @@ export default definePlugin({
                     required: false,
                 },
                 {
-                    name: "streamhours",
-                    description: "Real hours to Go Live stream (default 0 = off)",
-                    type: ApplicationCommandOptionType.NUMBER,
-                    required: false,
-                },
-                {
                     name: "fingerprint",
                     description: "Optional custom executable_fingerprint for Games-Played badge",
                     type: ApplicationCommandOptionType.STRING,
@@ -92,7 +86,7 @@ export default definePlugin({
 
                 if (badgeSpooferEngine.hasPendingJob()) {
                     sendBotMessage(channel.id, {
-                        content: "A saved Badge Spoofer run is pending and will resume automatically. Use `/badgespoof-stop` to discard it before starting a new run."
+                        content: "A checkpoint is already saved. Review it in the dashboard or discard it with `/badgespoof-stop`."
                     });
                     return;
                 }
@@ -100,16 +94,15 @@ export default definePlugin({
                 const hours = findOption(options, "hours", settings.store.sessionHours || 1);
                 const games = findOption(options, "games", undefined);
                 const concurrency = findOption(options, "concurrency", settings.store.concurrency || 5);
-                const streamHours = findOption(options, "streamhours", 0);
                 const fingerprint = findOption(options, "fingerprint", settings.store.customFingerprint || undefined);
 
                 sendBotMessage(channel.id, {
-                    content: `Starting Badge Spoofer: **${games || 25}** games, **${hours}h** real play each, **${concurrency}** sessions in parallel${streamHours > 0 ? `, **${streamHours}h** real Go Live stream` : ""}. Check real progress with \`/badgespoof-status\`.`
+                    content: `Starting Badge Spoofer: **${games || 25}** games, **${hours}h** real play each, **${concurrency}** sessions in parallel. Check real progress with \`/badgespoof-status\`.`
                 });
 
                 Toasts.show({
                     id: Toasts.genId(),
-                    message: `Badge Spoofer launched (${hours}h per game, real time)...`,
+                    message: "Badge Spoofer is preparing the run…",
                     type: Toasts.Type.MESSAGE
                 });
 
@@ -117,14 +110,13 @@ export default definePlugin({
                     hours,
                     count: games || 25,
                     concurrency,
-                    streamHours,
                     fingerprint,
                     onProgress: progress => {
-                        if (!progress.isRunning && progress.total > 0) {
+                        if (!progress.isRunning) {
                             Toasts.show({
                                 id: Toasts.genId(),
-                                message: `Badge Spoofer Finished: ${progress.sent} games played!`,
-                                type: Toasts.Type.SUCCESS
+                                message: progress.status,
+                                type: Toasts.Type.MESSAGE
                             });
                         }
                     }
@@ -184,11 +176,11 @@ export default definePlugin({
 
                 const lines = [
                     "**Discord Badge Spoofer Status**",
-                    `• Running: ${running ? `Yes (${badgeSpooferEngine.getActiveSessions()} sessions live)` : pending ? "Paused (resumes automatically)" : "Idle"}`,
+                    `• Running: ${running ? `Yes (${badgeSpooferEngine.getActiveSessions()} sessions live)` : pending ? pending.incomplete ? "Ended early" : "Checkpoint saved" : "Idle"}`,
                     `• Saved Run: ${pending ? `${pending.completed}/${pending.games.length} games (${pending.sessionHours}h real play each)` : "None"}`,
                     `• Sessions finished: \`${stats.totalGamesClaimed.toLocaleString()}\``,
-                    `• Playtime farmed: \`${Math.round(stats.totalHoursClaimed).toLocaleString()} hours\``,
-                    `• Streamed (real, tracked): \`${stats.totalStreamHoursClaimed.toFixed(1)} hours\``,
+                    `• Playtime (local): \`${Math.round(stats.totalHoursClaimed).toLocaleString()} hours\``,
+                    `• Stream time (local estimate): \`${stats.totalStreamHoursClaimed.toFixed(1)} hours\``,
                     `• Available in Database: \`${games.length.toLocaleString()} games\``
                 ];
 
@@ -266,17 +258,20 @@ export default definePlugin({
             execute: async (_, { channel }) => {
                 const running = badgeSpooferEngine.getIsRunning();
                 const pending = badgeSpooferEngine.hasPendingJob();
+                const massRunning = badgeSpooferEngine.getMassRunning();
 
-                if (!running && !pending) {
+                if (!running && !pending && !massRunning) {
                     sendBotMessage(channel.id, { content: "Badge Spoofer is not currently running." });
                     return;
                 }
 
-                await badgeSpooferEngine.cancelSpoofing();
+                const discard = badgeSpooferEngine.cancelSpoofing();
                 badgeSpooferEngine.cancelMassSpoof();
-                sendBotMessage(channel.id, {
-                    content: running ? "Badge Spoofer stopped." : "Saved Badge Spoofer run discarded."
-                });
+                const cleared = await discard;
+                const status = !cleared ? "Stopped, but could not discard the saved checkpoint."
+                    : massRunning ? "Mass run stop requested. Requests already in flight may finish."
+                        : running ? "Badge Spoofer stopped." : "Saved Badge Spoofer run discarded.";
+                sendBotMessage(channel.id, { content: status });
             }
         }
     ]
