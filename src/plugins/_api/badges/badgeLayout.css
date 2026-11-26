@@ -428,13 +428,6 @@
     color: var(--text-feedback-critical, #f7787b);
 }
 
-.vc-badge-layout-footnote {
-    margin: 0;
-    color: var(--text-muted, #949ba4) !important;
-    font-size: 12px;
-    line-height: 1.45;
-}
-
 .vc-badge-layout-footer {
     display: flex !important;
     flex-direction: row !important;

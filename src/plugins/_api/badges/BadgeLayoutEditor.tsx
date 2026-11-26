@@ -326,10 +326,6 @@ function BadgeLayoutEditor({ modalProps, userId, getCandidates }: { modalProps: 
                     {status.text}
                 </div>
             )}
-
-            <Paragraph className="vc-badge-layout-footnote">
-                New badges appear after your saved choices. Only badge layout data is shared — your Discord account token, fake username, avatar, and other profile settings are never uploaded.
-            </Paragraph>
         </ModalContent>
         <ModalFooter className="vc-badge-layout-footer">
             <div className="vc-badge-layout-footerGroup">
