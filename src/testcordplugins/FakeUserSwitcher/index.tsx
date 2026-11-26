@@ -13,7 +13,7 @@ import BadgeAPIPlugin from "@plugins/_api/badges";
 import { TestcordDevs } from "@utils/constants";
 import { openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
-import type { User } from "@vencord/discord-types";
+import type { Activity, User } from "@vencord/discord-types";
 import { findByProps, findByPropsLazy, waitFor } from "@webpack";
 import { ApplicationAssetUtils, ChannelStore, FluxDispatcher, GuildMemberStore, IconUtils, Menu, PresenceStore, React, RestAPI, showToast, SnowflakeUtils, Toasts, UsernameUtils, UserProfileStore, UserStore } from "@webpack/common";
 
@@ -136,9 +136,9 @@ function getTargetProfile(): any {
     return getActiveTargetForGuild(undefined)?.profile ?? null;
 }
 
-function isVisualUser(userId: string | null | undefined): boolean {
+function isVisualUser(userId: string | null | undefined, target?: NonNullable<ReturnType<typeof getActiveTargetForGuild>>): boolean {
     if (isCurrentUser(userId)) return true;
-    const active = getActiveTargetForGuild(undefined);
+    const active = target ?? getActiveTargetForGuild(undefined);
     return !!userId && !!active?.isManual && userId === active.user.id;
 }
 
@@ -1049,11 +1049,12 @@ function patchPresence() {
 
     originalGetStatus = PresenceStore.getStatus;
     originalGetClientStatus = PresenceStore.getClientStatus;
-    originalGetActivities = PresenceStore.getActivities;
-    originalGetPrimaryActivity = PresenceStore.getPrimaryActivity;
-    originalGetUnfilteredActivities = PresenceStore.getUnfilteredActivities;
-    originalFindActivity = PresenceStore.findActivity;
-    originalGetApplicationActivity = PresenceStore.getApplicationActivity;
+    const { getActivities, getPrimaryActivity, getUnfilteredActivities, findActivity, getApplicationActivity } = PresenceStore;
+    originalGetActivities = getActivities;
+    originalGetPrimaryActivity = getPrimaryActivity;
+    originalGetUnfilteredActivities = getUnfilteredActivities;
+    originalFindActivity = findActivity;
+    originalGetApplicationActivity = getApplicationActivity;
 
     PresenceStore.getStatus = function (userId: string, guildId?: string | null, defaultStatus?: any): any {
         const id = userId ?? UserStore.getCurrentUser()?.id;
@@ -1071,7 +1072,6 @@ function patchPresence() {
                     return originalGetStatus!.call(this, target.id, guildId, defaultStatus);
                 }
             }
-            return "offline";
         }
         return originalGetStatus!.call(this, userId, guildId, defaultStatus);
     };
@@ -1094,102 +1094,46 @@ function patchPresence() {
                     return originalGetClientStatus!.call(this, target.id);
                 }
             }
-            return {} as any;
         }
         return originalGetClientStatus!.call(this, userId);
     };
 
-    function getCurrentActivityList(this: any, active: any, guildId?: string): any[] {
-        const realActivities = originalGetActivities!.call(this, getOriginalMeId(), guildId) ?? [];
-        const withStatus = (activities: typeof realActivities) => settings.store.spoofStatus
-            ? injectManualStatus(activities, active.manualData)
-            : activities;
+    function getCurrentActivityList(this: typeof PresenceStore, userId: string, guildId?: string, readActivities = getActivities) {
+        const active = getActiveTargetForGuild(guildId);
+        if (!active || !isVisualUser(userId ?? getOriginalMeId(), active)) return;
+
+        const realActivities = readActivities.call(this, getOriginalMeId(), guildId) ?? [];
+        let activities = realActivities;
         if (settings.store.customRpcEnabled) {
-            const manualData = active.isManual ? active.manualData : {
-                manualActivityName: settings.store.manualActivityName,
-                manualActivityType: settings.store.manualActivityType,
-                manualActivityState: settings.store.manualActivityState,
-                manualActivityDetails: settings.store.manualActivityDetails,
-                manualActivityStartTimer: settings.store.manualActivityStartTimer,
-                manualActivityLargeImage: settings.store.manualActivityLargeImage,
-                manualActivityLargeText: settings.store.manualActivityLargeText,
-                manualActivitySmallImage: settings.store.manualActivitySmallImage,
-                manualActivitySmallText: settings.store.manualActivitySmallText,
-            };
-            return withStatus(getManualActivityListFor(manualData));
+            const rpc = getManualActivityListFor(active.manualData ?? settings.plain);
+            if (rpc.length) activities = rpc;
+        } else if (settings.store.spoofActivities && !active.isManual) {
+            activities = readActivities.call(this, active.user.id, guildId) ?? [];
         }
-        if (!settings.store.spoofActivities || active.manualData?.overlaySelf) return withStatus(realActivities);
-        if (active.isManual) {
-            return withStatus([]);
-        }
-        const target = active.user;
-        if (target && target.id !== "0") {
-            return withStatus(originalGetActivities!.call(this, target.id, guildId) ?? []);
-        }
-        return [];
+        return injectManualStatus(activities, settings.store.spoofStatus ? active.manualData : undefined, realActivities);
     }
 
-    PresenceStore.getActivities = function (userId: string, guildId?: string): any {
-        const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isVisualUser(id)) {
-            const active = getActiveTargetForGuild(guildId);
-            if (active) {
-                return getCurrentActivityList.call(this, active, guildId);
-            }
-            return [];
-        }
-        return originalGetActivities!.call(this, userId, guildId);
+    PresenceStore.getActivities = function (userId: string, guildId?: string) {
+        return getCurrentActivityList.call(this, userId, guildId) ?? getActivities.call(this, userId, guildId);
     };
 
-    PresenceStore.getPrimaryActivity = function (userId: string, guildId?: string): any {
-        const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isVisualUser(id)) {
-            const active = getActiveTargetForGuild(guildId);
-            if (active) {
-                const acts = getCurrentActivityList.call(this, active, guildId);
-                return acts[0] ?? null;
-            }
-            return null;
-        }
-        return originalGetPrimaryActivity!.call(this, userId, guildId);
+    PresenceStore.getPrimaryActivity = function (userId: string, guildId?: string) {
+        const activities = getCurrentActivityList.call(this, userId, guildId);
+        return activities ? activities[0] ?? null : getPrimaryActivity.call(this, userId, guildId);
     };
 
-    PresenceStore.getUnfilteredActivities = function (userId: string, guildId?: string): any {
-        const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isVisualUser(id)) {
-            const active = getActiveTargetForGuild(guildId);
-            if (active) {
-                return getCurrentActivityList.call(this, active, guildId);
-            }
-            return [];
-        }
-        return originalGetUnfilteredActivities!.call(this, userId, guildId);
+    PresenceStore.getUnfilteredActivities = function (userId: string, guildId?: string) {
+        return getCurrentActivityList.call(this, userId, guildId, getUnfilteredActivities) ?? getUnfilteredActivities.call(this, userId, guildId);
     };
 
-    PresenceStore.findActivity = function (userId: string, predicate: any, guildId?: string): any {
-        const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isVisualUser(id)) {
-            const active = getActiveTargetForGuild(guildId);
-            if (active) {
-                const acts = getCurrentActivityList.call(this, active, guildId);
-                return acts.find(predicate);
-            }
-            return undefined;
-        }
-        return originalFindActivity!.call(this, userId, predicate, guildId);
+    PresenceStore.findActivity = function (userId: string, predicate: (activity: Activity) => boolean, guildId?: string) {
+        const activities = getCurrentActivityList.call(this, userId, guildId);
+        return activities ? activities.find(predicate) : findActivity.call(this, userId, predicate, guildId);
     };
 
-    PresenceStore.getApplicationActivity = function (userId: string, applicationId: string, guildId?: string): any {
-        const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isVisualUser(id)) {
-            const active = getActiveTargetForGuild(guildId);
-            if (active) {
-                const acts = getCurrentActivityList.call(this, active, guildId);
-                return acts.find(activity => activity.application_id === applicationId) ?? null;
-            }
-            return null;
-        }
-        return originalGetApplicationActivity!.call(this, userId, applicationId, guildId);
+    PresenceStore.getApplicationActivity = function (userId: string, applicationId: string, guildId?: string) {
+        const activities = getCurrentActivityList.call(this, userId, guildId);
+        return activities ? activities.find(activity => activity.application_id === applicationId) ?? null : getApplicationActivity.call(this, userId, applicationId, guildId);
     };
 }
 

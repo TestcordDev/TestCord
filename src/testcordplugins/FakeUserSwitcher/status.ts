@@ -33,9 +33,13 @@ export function getManualCustomStatus(manual?: Partial<SavedUser>): CustomStatus
     };
 }
 
-export function injectManualStatus(activities: Activity[], manual?: Partial<SavedUser>): Activity[] {
+export function injectManualStatus(activities: Activity[], manual?: Partial<SavedUser>, realActivities = activities): Activity[] {
     const status = getManualCustomStatus(manual);
-    if (!status) return activities;
+    if (!status) {
+        if (activities === realActivities || activities.some(activity => activity.type === 4)) return activities;
+        const realStatus = realActivities.find(activity => activity.type === 4);
+        return realStatus ? [realStatus, ...activities] : activities;
+    }
     return [{
         id: "fake-user-switcher-status", type: 4, name: "Custom Status", state: status.text || undefined, flags: 0 as Activity["flags"],
         emoji: status.emojiName || manual?.manualStatusEmojiId ? {
