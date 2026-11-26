@@ -1,0 +1,206 @@
+.vc-cosmetics-card {
+    padding: 16px;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
+    border-radius: 12px;
+    background: var(--card-background-default, var(--background-surface-high, rgb(255 255 255 / 3%)));
+}
+
+.vc-cosmetics-headerRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.vc-cosmetics-statusPill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 12%));
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.vc-cosmetics-statusPill-ok {
+    border-color: rgb(35 165 90 / 40%);
+    background: rgb(35 165 90 / 14%);
+    color: var(--text-feedback-positive, #43d17a);
+}
+
+.vc-cosmetics-statusPill-muted {
+    background: var(--background-mod-subtle, rgb(255 255 255 / 6%));
+    color: var(--text-muted, #949ba4);
+}
+
+.vc-cosmetics-previewShell {
+    overflow: hidden;
+    border: 2px solid var(--border-subtle, rgb(255 255 255 / 12%));
+    border-radius: 14px;
+    background: var(--background-surface-lower, #1e1f22);
+}
+
+.vc-cosmetics-previewBanner {
+    position: relative;
+    height: 92px;
+    background-position: center;
+    background-size: cover;
+}
+
+.vc-cosmetics-previewBody {
+    position: relative;
+    padding: 12px 16px 16px;
+    background: rgb(0 0 0 / 34%);
+    backdrop-filter: blur(8px);
+}
+
+.vc-cosmetics-previewIdentity {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.vc-cosmetics-avatarWrap {
+    position: relative;
+    width: 56px;
+    height: 56px;
+    flex-shrink: 0;
+}
+
+.vc-cosmetics-avatar {
+    width: 56px;
+    height: 56px;
+    border: 3px solid var(--background-surface-lower, #1e1f22);
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.vc-cosmetics-avatarDeco {
+    position: absolute;
+    inset: -6px;
+    width: 68px;
+    height: 68px;
+    object-fit: contain;
+    pointer-events: none;
+}
+
+.vc-cosmetics-previewName {
+    color: var(--text-strong, #f2f3f5);
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1.25;
+}
+
+.vc-cosmetics-previewMeta {
+    margin-top: 4px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.vc-cosmetics-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border: 1px solid rgb(255 255 255 / 14%);
+    border-radius: 999px;
+    background: rgb(0 0 0 / 28%);
+    color: var(--text-default, #dbdee1);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.vc-cosmetics-swatch {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border: 1px solid rgb(255 255 255 / 35%);
+    border-radius: 50%;
+}
+
+.vc-cosmetics-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.vc-cosmetics-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
+    border-radius: 10px;
+    background: var(--card-background-default, var(--background-surface-high, rgb(255 255 255 / 3%)));
+}
+
+.vc-cosmetics-row-empty {
+    opacity: 0.68;
+}
+
+.vc-cosmetics-rowInfo {
+    flex: 1;
+    min-width: 0;
+}
+
+.vc-cosmetics-rowTitleLine {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.vc-cosmetics-rowTitle {
+    color: var(--text-strong, #f2f3f5);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.vc-cosmetics-sourceBadge {
+    padding: 1px 8px;
+    border: 1px solid rgb(88 101 242 / 35%);
+    border-radius: 999px;
+    background: rgb(88 101 242 / 14%);
+    color: var(--text-link, #949cf7);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.vc-cosmetics-rowDetail {
+    margin-top: 3px;
+    color: var(--text-muted, #949ba4);
+    font-size: 12px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.vc-cosmetics-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.vc-cosmetics-status {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 10%));
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.vc-cosmetics-status-success {
+    border-color: rgb(35 165 90 / 35%);
+    background: rgb(35 165 90 / 12%);
+    color: var(--text-feedback-positive, #43d17a);
+}
+
+.vc-cosmetics-status-error {
+    border-color: rgb(242 63 67 / 40%);
+    background: rgb(242 63 67 / 12%);
+    color: var(--text-feedback-critical, #f7787b);
+}

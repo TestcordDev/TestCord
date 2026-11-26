@@ -49,13 +49,18 @@ type KeysOfType<Object, Type> = {
 }[keyof Object];
 
 function Switches() {
-    const settings = useSettings(["useQuickCss", "enableReactDevtools", "mainWindowFrameless", "frameless", "nativeTitleBar", "noRoundCorners", "transparent", "winCtrlQ", "disableMinSize", "useTestcordIcon", "separateSettingsByClient"]); const { disableAnalytics } = NoTrack.settings.use(["disableAnalytics"]);
+    const settings = useSettings(["useQuickCss", "enableReactDevtools", "mainWindowFrameless", "frameless", "nativeTitleBar", "noRoundCorners", "transparent", "winCtrlQ", "disableMinSize", "useTestcordIcon", "separateSettingsByClient", "enableExperimentalTestcordApi"]); const { disableAnalytics } = NoTrack.settings.use(["disableAnalytics"]);
 
     const Switches = [
         {
             key: "useTestcordIcon",
             title: "Use TestCord Icon",
             description: "Replace the standard Discord logo icon with the custom TestCord icon.",
+        },
+        {
+            key: "enableExperimentalTestcordApi",
+            title: "Enable Experimental Testcord API Changes",
+            description: "Unhide the Testcord Badges and Testcord Cosmetics settings tabs to manage badge layouts and share locally spoofed profile cosmetics and name styles via the Testcord API.",
         },
         {
             key: "separateSettingsByClient",
@@ -187,6 +192,7 @@ function EquicordSettings() {
     );
 
     const user = UserStore?.getCurrentUser();
+    const { enableExperimentalTestcordApi } = useSettings(["enableExperimentalTestcordApi"]);
 
     return (
         <SettingsTab>
@@ -246,11 +252,13 @@ function EquicordSettings() {
             </Paragraph>
 
             <QuickActionCard>
-                <QuickAction
-                    Icon={ShieldIcon}
-                    text="Testcord Badges"
-                    action={openUserBadgeAuthModal}
-                />
+                {enableExperimentalTestcordApi && (
+                    <QuickAction
+                        Icon={ShieldIcon}
+                        text="Testcord Badges"
+                        action={openUserBadgeAuthModal}
+                    />
+                )}
                 <QuickAction
                     Icon={LogIcon}
                     text="Notification Log"

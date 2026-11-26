@@ -25,7 +25,7 @@ import {
     subscribeUserBadgeAuth
 } from "./userBadgeAuth";
 
-async function runDiscordBotOAuth(userId: string) {
+export async function runDiscordBotOAuth(userId: string) {
     const start = await startUserBadgeOAuth();
     return await new Promise<Awaited<ReturnType<typeof finishUserBadgeAuthorization>>>((resolve, reject) => {
         let completed = false;

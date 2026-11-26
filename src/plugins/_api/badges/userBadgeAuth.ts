@@ -37,7 +37,8 @@ export interface UserBadgeAuthFinishResult {
     clientBlindToken: string;
     authorization: string;
     ownerToken: string;
-    ownerExpiresAt: number;
+    ownerExpiresAt?: number;
+    expiresAt?: number;
     testcordUser: boolean;
     og: boolean;
     authorizedAt: string;
@@ -145,6 +146,10 @@ export function hasUserBadgeAuthOwnerToken(userId: string): boolean {
     return ownerSession?.userId === userId && ownerSession.expiresAt > Date.now() + 30_000;
 }
 
+export function getUserBadgeOwnerToken(userId: string): string | null {
+    return hasUserBadgeAuthOwnerToken(userId) && ownerSession ? ownerSession.token : null;
+}
+
 export async function sendUserBadgeAuthRequest<T>(
     path: string,
     payload: object,
@@ -233,7 +238,8 @@ export async function finishUserBadgeAuthorization(
         session.badgeClientKey
     );
 
-    ownerSession = { userId, token: result.ownerToken, expiresAt: result.ownerExpiresAt };
+    const tokenExpiresAt = result.ownerExpiresAt ?? result.expiresAt ?? (Date.now() + 3_600_000);
+    ownerSession = { userId, token: result.ownerToken, expiresAt: tokenExpiresAt };
     if (record.testcordUser) {
         syncedAuthorizations.set(userId, record);
     } else {

@@ -7,6 +7,7 @@
 import { gitHashShort } from "@shared/vencordUserAgent";
 import { Logger } from "@utils/Logger";
 
+import { acceptSyncedProfileCosmetics, clearSyncedProfileCosmetics } from "../cosmetics/personalCosmetics";
 import {
     BadgeQueryResponse,
     base64UrlToBytes,
@@ -260,7 +261,8 @@ async function executeQueryBatch(
         nonce: randomNonceHex(16),
         hashes,
         includeLayouts: true,
-        includeAuthorizations: true
+        includeAuthorizations: true,
+        includeCosmetics: true
     });
 
     const queryRes = await fetch(`${TESTCORD_BADGE_API_BASE}/v1/badges/query`, {
@@ -295,6 +297,7 @@ async function executeQueryBatch(
     for (const [blindToken, userId] of tokenToUserId.entries()) {
         await acceptSyncedBadgeLayout(userId, decoded.layouts?.[blindToken], session.badgeClientKey);
         await acceptSyncedUserBadgeAuth(userId, decoded.authorizations?.[blindToken], session.badgeClientKey);
+        await acceptSyncedProfileCosmetics(userId, decoded.cosmetics?.[blindToken], session.badgeClientKey);
         const encryptedBlobsB64 = returnedMap[blindToken];
         if (!Array.isArray(encryptedBlobsB64) || encryptedBlobsB64.length === 0) {
             setCachedUserBadges(userId, []);
@@ -420,6 +423,7 @@ export async function warmUpEncryptedBadges(initialUserId?: string): Promise<voi
 export async function refetchEncryptedBadges(currentUserId?: string): Promise<void> {
     decryptedCache.clear();
     clearSyncedUserBadgeAuthorizations();
+    clearSyncedProfileCosmetics();
     for (const key of Object.keys(badgesMirrorTarget)) {
         delete badgesMirrorTarget[key];
     }

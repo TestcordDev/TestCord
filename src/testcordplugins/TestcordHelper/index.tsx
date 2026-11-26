@@ -21,6 +21,7 @@ import { ExcludedReasons, PluginDependencyList } from "@components/settings/tabs
 import { PluginCard } from "@components/settings/tabs/plugins/PluginCard";
 import { TooltipContainer } from "@components/TooltipContainer";
 import { emitBadgeLayoutChange } from "@plugins/_api/badges/personalLayouts";
+import { emitCosmeticsChange } from "@plugins/_api/cosmetics/personalCosmetics";
 import { getRepoSourceUrl, isOfficialTestcordRepo, TESTCORD_OG_BADGE_URL } from "@shared/repo";
 import { gitHashShort, gitRemote } from "@shared/vencordUserAgent";
 import { fetchUserProfile, openUserProfile } from "@utils/discord";
@@ -693,6 +694,20 @@ export const settings = definePluginSettings({
         default: true,
         hidden: true,
         onChange: emitBadgeLayoutChange,
+    },
+    showSharedProfileCosmetics: {
+        type: OptionType.BOOLEAN,
+        description: "Show locally spoofed profile themes, banners, decorations, nameplates, effects, and frames shared by other Testcord users.",
+        default: true,
+        hidden: true,
+        onChange: emitCosmeticsChange,
+    },
+    showSharedNameStyles: {
+        type: OptionType.BOOLEAN,
+        description: "Show display name styles and username colors shared by other Testcord users.",
+        default: true,
+        hidden: true,
+        onChange: emitCosmeticsChange,
     },
     enabledOGIcon: {
         type: OptionType.BOOLEAN,

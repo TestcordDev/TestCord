@@ -106,6 +106,10 @@ export function hasLayoutAuthorization(userId: string): boolean {
     return ownerSession?.userId === userId && ownerSession.expiresAt > Date.now() + 30_000;
 }
 
+export function getLayoutOwnerToken(userId: string): string | null {
+    return hasLayoutAuthorization(userId) && ownerSession ? ownerSession.token : null;
+}
+
 export async function finishLayoutAuthorization(userId: string, start: LayoutOAuthStart, location: string) {
     const url = new URL(location);
     const expected = new URL(start.redirectUri);

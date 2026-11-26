@@ -76,7 +76,7 @@ function BadgePlaceholderIcon() {
     );
 }
 
-async function authorize(userId: string) {
+export async function authorizeLayoutOwner(userId: string) {
     if (hasLayoutAuthorization(userId)) return;
     const start = await sendPersonalLayoutRequest<LayoutOAuthStart>("/v1/badges/layouts/auth/start", {});
     await new Promise<void>((resolve, reject) => {
@@ -334,7 +334,7 @@ function BadgeLayoutEditor({ modalProps, userId, getCandidates }: { modalProps: 
                     className="vc-badge-layout-btn vc-badge-layout-btn-danger"
                     disabled={busy || revision === 0}
                     onClick={() => void run(async () => {
-                        await authorize(userId);
+                        await authorizeLayoutOwner(userId);
                         await deleteSharedBadgeLayout(userId, revision);
                         setRevision(0);
                     }, "Your shared layout and cosmetic snapshots have been removed.")}
@@ -373,7 +373,7 @@ function BadgeLayoutEditor({ modalProps, userId, getCandidates }: { modalProps: 
                     className="vc-badge-layout-btn vc-badge-layout-btn-primary"
                     disabled={busy || !badges.length}
                     onClick={() => void run(async () => {
-                        await authorize(userId);
+                        await authorizeLayoutOwner(userId);
                         setRevision(await publishBadgeLayout(userId, publishedLayout(), revision));
                     }, "Your layout is shared. Other Testcord clients will refresh it within about a minute.")}
                 >
