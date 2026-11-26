@@ -36,6 +36,18 @@ test("describeRejection passes Errors through with name and stack intact", () =>
     assert.equal(described.stack, err.stack);
 });
 
+test("recordRuntimeError reports a status-only rejection once without inventing a stack", () => {
+    const reason = { status: 503 };
+    assert.deepEqual(describeRejection(reason), { message: "(status 503)", stack: "" });
+
+    const source = "Unknown source";
+    PluginHealth.clear(source);
+    PluginHealth.recordRuntimeError(source, "unhandledrejection", reason);
+
+    assert.deepEqual(PluginHealth.get(source)?.runtimeErrors.map(entry => entry.error), ["(status 503)"]);
+    PluginHealth.clear(source);
+});
+
 test("recordRuntimeError stores real detail for non-Error rejections", () => {
     const testPlugin = "TestPlugin_RejectionDetail";
     PluginHealth.clear(testPlugin);

@@ -893,16 +893,15 @@ export function describeRejection(reason: unknown): { message: string; stack: st
         const status = typeof obj.status === "number" ? ` (status ${obj.status})` : "";
         // A named rejection with no message is still worth keeping: the name is
         // what the ignore-list patterns (e.g. AbortError) actually test for.
-        const described = [name, message].filter(Boolean).join(": ") + code + status;
+        const described = ([name, message].filter(Boolean).join(": ") + code + status).trimStart();
 
         return {
             message: described || "[object Object]",
-            stack: typeof obj.stack === "string" ? obj.stack : described || "[object Object]"
+            stack: typeof obj.stack === "string" ? obj.stack : ""
         };
     }
 
-    const text = String(reason ?? "");
-    return { message: text, stack: text };
+    return { message: String(reason ?? ""), stack: "" };
 }
 
 function isIgnoredGlobalError(message: string, stack: string): boolean {
