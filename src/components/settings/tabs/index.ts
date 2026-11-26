@@ -7,8 +7,8 @@
 import "./styles.css";
 
 export { PrivacySecurityPanel } from "../PrivacySecurityPanel";
-export * from "./BaseTab";
 export { default as BadgesTab } from "./badges";
+export * from "./BaseTab";
 export { default as ChangelogTab } from "./changelog";
 export { default as HealthTab } from "./health";
 export { default as PatchHelperTab } from "./patchHelper";

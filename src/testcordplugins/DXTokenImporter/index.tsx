@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { HeaderBarButton } from "@api/HeaderBar";
 import { DataStore } from "@api/index";
@@ -26,6 +24,7 @@ import { findByProps } from "@webpack";
 import { Button, FluxDispatcher, Forms, IconUtils, Modal, React, Select, showToast, TextArea, Toasts, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
 
 import { type CheckTokenUser, isEncryptedPayload, TOKEN_REGEX_SOURCE } from "./common";
+import managedStyle from "./style.css?managed";
 
 const cl = classNameFactory("vc-dxtokenimporter-");
 const logger = new Logger("DXTokenImporter");
@@ -2089,6 +2088,7 @@ async function removeAccountCommand(ctx: CommandCtx, query: string): Promise<voi
 }
 
 export default definePlugin({
+    managedStyle,
     id: "DXTokenImporter",
     name: "DXTokenImporter",
     description: "Import and verify Discord tokens.",

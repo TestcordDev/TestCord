@@ -16,7 +16,7 @@ import BadgeAPI from "@plugins/_api/badges";
 import { UserBadgeAuthPanel } from "@plugins/_api/badges/UserBadgeAuthModal";
 import TestcordHelper from "@testcordplugins/TestcordHelper";
 import { Margins } from "@utils/margins";
-import { React, showToast, Toasts, useState, UserProfileStore } from "@webpack/common";
+import { React, showToast, Toasts, UserProfileStore,useState } from "@webpack/common";
 
 function TestcordBadgesTab() {
     const settings = useSettings([

@@ -12,7 +12,7 @@ import { Paragraph } from "@components/Paragraph";
 import { Margins } from "@utils/margins";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, openModal } from "@utils/modal";
 import type { RenderModalProps } from "@vencord/discord-types";
-import { OAuth2AuthorizeModal, useEffect, useState, UserStore } from "@webpack/common";
+import { OAuth2AuthorizeModal, useEffect, UserStore,useState } from "@webpack/common";
 
 import {
     finishUserBadgeAuthorization,

@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import * as DataStore from "@api/DataStore";
 import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
@@ -13,6 +11,8 @@ import { definePluginSettings } from "@api/Settings";
 import { ModalContent, openModal } from "@utils/modal";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { ChannelStore, FluxDispatcher, GuildMemberStore, MessageStore, Modal, React, ReactDOM, SelectedChannelStore, UserStore } from "@webpack/common";
+
+import managedStyle from "./styles.css?managed";
 
 const Native = VencordNative.pluginHelpers.fakeDM as PluginNative<typeof import("./native")>;
 const STORAGE_KEY = "fakedm_fakes";
@@ -1134,6 +1134,7 @@ const FakeDMButton: ChatBarButtonFactory = ({ isMainChat }) => {
 
 // ─── Plugin Export ──────────────────────────────────────────────────────────
 export default definePlugin({
+    managedStyle,
     id: "FakeDM",
     name: "FakeDM",
     description: "Injects fake local messages and calls into any channel or DM with persistence across client restarts.",

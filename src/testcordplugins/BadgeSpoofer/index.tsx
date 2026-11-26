@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
@@ -15,8 +13,10 @@ import { openBadgeSpooferModal } from "./components/BadgeSpooferModal";
 import { badgeSpooferEngine } from "./engine";
 import { applyHouse, type HouseId,HOUSES } from "./hypesquad";
 import { settings } from "./settings";
+import managedStyle from "./styles.css?managed";
 
 export default definePlugin({
+    managedStyle,
     id: "BadgeSpoofer",
     name: "BadgeSpoofer",
     description: "Discord profile badge farmer: Game Variety (Games Played) & Game Time (Playtime) via Discord's own game telemetry pipeline. Also track your real Streaming hours and switch your real HypeSquad house.",

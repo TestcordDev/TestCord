@@ -115,7 +115,7 @@ function uniqueFile(media: WhatsappMedia, original: string): string {
     return name;
 }
 
-function attachmentLine(url: string, filename: string, sticker: boolean, iso: string, input: WhatsappInput, ios: boolean): string {
+function attachmentLine(url: string | null, filename: string, sticker: boolean, iso: string, input: WhatsappInput, ios: boolean): string {
     const resolved = input.assets.resolve(url);
     const bundled = !!resolved && !/^https?:/i.test(resolved);
     const kind = kindOf(sticker ? resolved || filename : filename, sticker);
