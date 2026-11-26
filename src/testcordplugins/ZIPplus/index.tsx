@@ -560,10 +560,10 @@ export default definePlugin({
 
     patches: [
         {
-            find: "#{intl::ATTACHMENT_PROCESSING}",
+            find: "#{intl::IMG_ALT_ATTACHMENT_FILE_TYPE}",
             replacement: {
-                match: /(renderAdjacentContent.{0,80}?}=(\i);[\s\S]{0,600}?)(null!=\i&&\i\(\))/,
-                replace: "$1$3,$self.ZipAttachmentPreview({ attachment: $2 })"
+                match: /(?<=renderAdjacentContent:(\i)(?:,[^}]{0,100})?\}=\i;.{0,450}?)null!=\1&&\1\(\)(?=\])/,
+                replace: "$&,$self.ZipAttachmentPreview({attachment:{filename:arguments[0].fileName,url:arguments[0].url}})"
             }
         }
     ],

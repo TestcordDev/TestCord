@@ -273,8 +273,8 @@ export default definePlugin({
         {
             find: "missing validator for this component",
             replacement: {
-                match: /(\i)(\.type\)\{case \i\.\i\.BUTTON):return null;/,
-                replace: "$1$2:return ($self.handleButtonClick($1),null);"
+                match: /(?<=\.type\)\{case \i\.\i\.BUTTON:)(?:return null;|(?=case \i\.\i\.MENU_ACTION_ITEM:return null;))/,
+                replace: "return ($self.handleButtonClick(arguments[0]),null);"
             }
         }
     ],

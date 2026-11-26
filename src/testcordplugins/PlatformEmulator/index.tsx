@@ -116,8 +116,8 @@ export default definePlugin({
                     replace: "false"
                 },
                 {
-                    match: /(?<="GatewaySocket"\)\}\),properties:)(\i)/,
-                    replace: "{...$1,...$self.getData()}"
+                    match: /(?<="\[IDENTIFY\]"\);let \i=\{.{0,100}?\bproperties:)\i(?=[,}])/,
+                    replace: "{...$&,...$self.getData()}"
                 },
                 {
                     match: /(\[IDENTIFY\].*?let.{0,5}=\{)/,
