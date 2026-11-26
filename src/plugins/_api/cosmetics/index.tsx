@@ -146,7 +146,10 @@ function buildAvatarDecorationPresetUrl(asset: string, canAnimate?: boolean): st
 }
 
 function cloneWithPrototype<T extends object>(source: T, overrides: Record<string, unknown>): T {
-    return Object.assign(Object.create(Object.getPrototypeOf(source)), source, overrides);
+    return Object.create(Object.getPrototypeOf(source), {
+        ...Object.getOwnPropertyDescriptors(source),
+        ...Object.getOwnPropertyDescriptors(overrides),
+    });
 }
 
 function applySharedCosmeticsToProfile(profile: any, cosmetics: PersonalProfileCosmetics): any {

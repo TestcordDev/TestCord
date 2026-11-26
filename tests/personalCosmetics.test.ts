@@ -5,7 +5,11 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { runInNewContext } from "node:vm";
+
+import { transformSync } from "esbuild";
 
 import {
     decryptBadgeLayoutBlob,
@@ -35,6 +39,57 @@ import {
 function encode3y3(ascii: string): string {
     return Array.from(ascii, ch => String.fromCodePoint(ch.codePointAt(0)! + 0xe0000)).join("");
 }
+
+it("keeps Discord's non-enumerable flag method on users with shared cosmetics", () => {
+    const provisionalFlag = 1 << 23;
+    class DiscordUser {
+        banner: string | null = null;
+        declare hasFlag: (flag: number) => boolean;
+
+        constructor(readonly id: string, readonly flags: number) {
+            Object.defineProperty(this, "hasFlag", { value: (flag: number) => (this.flags & flag) === flag });
+        }
+
+        get isProvisional() {
+            return this.hasFlag(provisionalFlag);
+        }
+    }
+
+    const users = [new DiscordUser("regular", 0), new DiscordUser("provisional", provisionalFlag)];
+    const UserStore = { getUser: (id: string) => users.find(user => user.id === id) };
+    const banner = "https://i.imgur.com/shared.png";
+    const mocks: Record<string, unknown> = {
+        "@utils/constants": { Devs: {} },
+        "@utils/types": { default: (plugin: unknown) => plugin, __esModule: true },
+        "@webpack": { findByPropsLazy: () => ({}) },
+        "@webpack/common": { UserStore },
+        "../badges/encryptedBadges": {},
+        "./personalCosmetics": {
+            getVisibleSharedCosmetics: () => ({ version: 1, banner }),
+            getVisibleSharedNameStyle: () => undefined,
+            startPersonalCosmetics() {},
+        },
+    };
+    const module = { exports: {} as { default: { start(): void; }; } };
+    const source = readFileSync(new URL("../src/plugins/_api/cosmetics/index.tsx", import.meta.url), "utf8");
+    runInNewContext(transformSync(source, { loader: "tsx", format: "cjs" }).code, {
+        module,
+        require(id: string) {
+            assert.ok(id in mocks, `Unexpected import ${id}`);
+            return mocks[id];
+        },
+    });
+    module.exports.default.start();
+
+    const decoratedUsers = ["regular", "provisional"].map(UserStore.getUser);
+    assert.deepEqual(decoratedUsers.map(user => user?.isProvisional), [false, true]);
+    for (const [index, user] of decoratedUsers.entries()) {
+        assert.ok(user);
+        assert.equal(user.banner, banner);
+        assert.equal(users[index].banner, null);
+        assert.deepEqual(Object.getOwnPropertyDescriptor(user, "hasFlag"), Object.getOwnPropertyDescriptor(users[index], "hasFlag"));
+    }
+});
 
 describe("Testcord Cosmetics model & sanitization", () => {
     it("accepts valid spoofed theme, banner, decoration, nameplate, effect, frame (with layers), and nameStyle", () => {
