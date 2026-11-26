@@ -16,11 +16,12 @@ import BadgeAPI from "@plugins/_api/badges";
 import { UserBadgeAuthPanel } from "@plugins/_api/badges/UserBadgeAuthModal";
 import TestcordHelper from "@testcordplugins/TestcordHelper";
 import { Margins } from "@utils/margins";
-import { React, showToast, Toasts, UserProfileStore,useState } from "@webpack/common";
+import { React, showToast, Toasts, UserProfileStore, useState } from "@webpack/common";
 
 function TestcordBadgesTab() {
     const settings = useSettings([
         "plugins.TestcordHelper.enableCustomBadges",
+        "plugins.TestcordHelper.showSharedCosmeticBadges",
         "plugins.TestcordHelper.enabledOGIcon"
     ]);
     const helperSettings = settings.plugins.TestcordHelper;
@@ -92,6 +93,14 @@ function TestcordBadgesTab() {
                     helperSettings.enableCustomBadges = v;
                     UserProfileStore.emitChange();
                 }}
+            />
+
+            <FormSwitch
+                title="Shared Cosmetic Badges"
+                description="Show badges other Testcord users share, such as spoofed Nitro and Game Time. This does not affect your own badges."
+                value={helperSettings.showSharedCosmeticBadges ?? true}
+                hideBorder
+                onChange={v => helperSettings.showSharedCosmeticBadges = v}
             />
 
             <FormSwitch

@@ -6,6 +6,7 @@
 
 import type { ProfileBadge } from "@api/Badges";
 import * as DataStore from "@api/DataStore";
+import { PlainSettings } from "@api/Settings";
 import { Logger } from "@utils/Logger";
 import { AuthenticationStore, UserProfileStore, UserStore } from "@webpack/common";
 
@@ -135,8 +136,14 @@ export async function deleteSharedBadgeLayout(userId: string, expectedRevision: 
     emitBadgeLayoutChange();
 }
 
+export function getVisibleBadgeLayoutCosmetics(userId: string) {
+    if (PlainSettings.plugins.TestcordHelper?.showSharedCosmeticBadges === false
+        && userId !== getLayoutOwnerId() && userId !== UserStore.getCurrentUser()?.id) return [];
+    return getPersonalBadgeLayout(userId)?.cosmetics ?? [];
+}
+
 export function getSharedCosmeticBadges(userId: string): ProfileBadge[] {
-    return (getPersonalBadgeLayout(userId)?.cosmetics ?? []).map(badge => ({
+    return getVisibleBadgeLayoutCosmetics(userId).map(badge => ({
         id: `tc-shared-cosmetic-${encodeURIComponent(badge.key)}`,
         layoutKey: badge.key,
         cosmetic: true,

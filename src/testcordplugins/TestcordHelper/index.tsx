@@ -20,6 +20,7 @@ import { AddonCard } from "@components/settings";
 import { ExcludedReasons, PluginDependencyList } from "@components/settings/tabs/plugins";
 import { PluginCard } from "@components/settings/tabs/plugins/PluginCard";
 import { TooltipContainer } from "@components/TooltipContainer";
+import { emitBadgeLayoutChange } from "@plugins/_api/badges/personalLayouts";
 import { getRepoSourceUrl, isOfficialTestcordRepo, TESTCORD_OG_BADGE_URL } from "@shared/repo";
 import { gitHashShort, gitRemote } from "@shared/vencordUserAgent";
 import { fetchUserProfile, openUserProfile } from "@utils/discord";
@@ -685,6 +686,13 @@ export const settings = definePluginSettings({
         description: "Show custom Testcord badges on user profiles (managed in Testcord Badges tab).",
         default: true,
         hidden: true,
+    },
+    showSharedCosmeticBadges: {
+        type: OptionType.BOOLEAN,
+        description: "Show cosmetic badges shared by other Testcord users.",
+        default: true,
+        hidden: true,
+        onChange: emitBadgeLayoutChange,
     },
     enabledOGIcon: {
         type: OptionType.BOOLEAN,

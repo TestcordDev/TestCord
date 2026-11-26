@@ -35,7 +35,7 @@ import {
 } from "./encryptedBadges";
 import { applyBadgeOrder, badgeLayoutKey, baseLayoutKey, buildFallbackNativeDirectoryBadge, type HydratableDirectoryBadge, hydrateSharedNativeDirectoryBadge, parseCosmeticDirectoryId, safeCosmeticIcon } from "./layoutModel";
 import { TestCordDonorModal, TestcordTranslatorModal, VencordDonorModal } from "./modals";
-import { getLayoutOwnerId, getPersonalBadgeLayout, getSharedCosmeticBadges, loadLocalBadgeLayout, startPersonalBadgeLayouts, stopPersonalBadgeLayouts } from "./personalLayouts";
+import { getLayoutOwnerId, getPersonalBadgeLayout, getSharedCosmeticBadges, getVisibleBadgeLayoutCosmetics, loadLocalBadgeLayout, startPersonalBadgeLayouts, stopPersonalBadgeLayouts } from "./personalLayouts";
 import { isVerifiedTestcordOG, isVerifiedTestcordUser, startUserBadgeAuth, stopUserBadgeAuth } from "./userBadgeAuth";
 import { openUserBadgeAuthModal } from "./UserBadgeAuthModal";
 
@@ -617,7 +617,7 @@ export default definePlugin({
             }
         }
         const fallbackSharedNative: DirectoryBadge[] = [];
-        const cosmetics = getPersonalBadgeLayout(userId)?.cosmetics ?? [];
+        const cosmetics = getVisibleBadgeLayoutCosmetics(userId);
         const sharedProfileByKey = new Map(getSharedCosmeticBadges(userId).map(b => [badgeLayoutKey(b), b]));
 
         for (const shared of cosmetics) {
