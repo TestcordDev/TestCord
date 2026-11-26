@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { EquicordDevs } from "@utils/constants";
@@ -14,6 +12,7 @@ import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { ChannelStore, DraftType, Menu, React, SelectedChannelStore, showToast, UploadHandler, useEffect, useState } from "@webpack/common";
 import { zipSync } from "fflate";
 
+import managedStyle from "./styles.css?managed";
 import ZipPreview from "./ZipPreview";
 
 const settings = definePluginSettings({
@@ -550,6 +549,7 @@ function ZipAttachmentPreview(props: { attachment: ZipAttachmentLike; }) {
 }
 
 export default definePlugin({
+    managedStyle,
     id: "ZIP+",
     name: "ZIP+",
     description: "Preview and navigate inside zip files, plus auto-zip uploads.",
@@ -560,12 +560,11 @@ export default definePlugin({
 
     patches: [
         {
-            find: "./icon-file-${",
+            find: /#{intl::IMG_ALT_ATTACHMENT_FILE_TYPE}|\.\/icon-file-\$\{/,
             replacement: {
-                // `.` does not cross the newlines in this module and the tail guard sits
-                // ~411 chars past the destructure, so 450 dot-matches still missed.
-                match: /url:(\i),fileName:(\i),fileSize:\i,onClick:\i,onContextMenu:\i,renderAdjacentContent:(\i)\}=\i;return[\s\S]{0,600}?null!=\3&&\3\(\)/,
-                replace: "$&,$self.ZipAttachmentPreview({attachment:{url:$1,filename:$2}})"
+                // The adjacent-content tail can sit hundreds of characters and several lines past the destructure.
+                match: /renderAdjacentContent:(\i)(?:,[^}]{0,100})?\}=(\i);\s{0,20}return[\s\S]{0,600}?null!=\1&&\1\(\)(?=\s{0,20}\]\s{0,20}\})/,
+                replace: "$&,$self.ZipAttachmentPreview({attachment:{url:$2.url,filename:$2.fileName}})"
             }
         }
     ],

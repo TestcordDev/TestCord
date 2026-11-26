@@ -5,6 +5,7 @@
  */
 
 import { definePluginSettings } from "@api/Settings";
+import { parseFlexibleColorInt } from "@plugins/_api/cosmetics/cosmeticsModel";
 import { fetchUserProfile } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { isObject } from "@utils/misc";
@@ -733,9 +734,7 @@ export function parseCosmeticConfig(raw: string, type: "effect" | "frame" = "fra
 }
 
 export function parseAccentColor(value: unknown): number | null {
-    if (typeof value !== "string" && typeof value !== "number" || typeof value === "string" && !value.trim()) return null;
-    const color = Number(value);
-    return Number.isInteger(color) && color >= 0 && color <= 0xffffff ? color : null;
+    return parseFlexibleColorInt(value) ?? null;
 }
 
 export function parseHexColor(value: unknown): number | null {

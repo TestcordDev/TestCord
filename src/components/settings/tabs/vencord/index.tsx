@@ -12,13 +12,14 @@ import { Button } from "@components/Button";
 import { Divider } from "@components/Divider";
 import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
-import { FolderIcon, GithubIcon, LogIcon, PaintbrushIcon, RestartIcon, WebsiteIcon } from "@components/Icons";
+import { FolderIcon, GithubIcon, LogIcon, PaintbrushIcon, RestartIcon, ShieldIcon, WebsiteIcon } from "@components/Icons";
 import { Notice } from "@components/Notice";
 import { Paragraph } from "@components/Paragraph";
 import { openContributorModal, openPluginModal, SettingsTab, wrapTab } from "@components/settings";
 import { QuickAction, QuickActionCard } from "@components/settings/QuickAction";
 import { SpecialCard } from "@components/settings/SpecialCard";
 import BadgeAPI from "@plugins/_api/badges";
+import { openUserBadgeAuthModal } from "@plugins/_api/badges/UserBadgeAuthModal";
 import NoTrack from "@plugins/_core/noTrack";
 import SettingsPlugin from "@plugins/_core/settings";
 import { DONOR_ROLE_ID, EQUICORD_GUILD_ID, IS_WINDOWS, VC_DONOR_ROLE_ID, VC_GUILD_ID } from "@utils/constants";
@@ -49,13 +50,18 @@ type KeysOfType<Object, Type> = {
 }[keyof Object];
 
 function Switches() {
-    const settings = useSettings(["useQuickCss", "enableReactDevtools", "mainWindowFrameless", "frameless", "nativeTitleBar", "noRoundCorners", "transparent", "winCtrlQ", "disableMinSize", "useTestcordIcon", "separateSettingsByClient"]); const { disableAnalytics } = NoTrack.settings.use(["disableAnalytics"]);
+    const settings = useSettings(["useQuickCss", "enableReactDevtools", "mainWindowFrameless", "frameless", "nativeTitleBar", "noRoundCorners", "transparent", "winCtrlQ", "disableMinSize", "useTestcordIcon", "separateSettingsByClient", "enableExperimentalTestcordApi"]); const { disableAnalytics } = NoTrack.settings.use(["disableAnalytics"]);
 
     const Switches = [
         {
             key: "useTestcordIcon",
             title: "Use TestCord Icon",
             description: "Replace the standard Discord logo icon with the custom TestCord icon.",
+        },
+        {
+            key: "enableExperimentalTestcordApi",
+            title: "Enable Experimental Testcord API Changes",
+            description: "Unhide the Testcord Badges and Testcord Cosmetics settings tabs to manage badge layouts and share locally spoofed profile cosmetics and name styles via the Testcord API.",
         },
         {
             key: "separateSettingsByClient",
@@ -193,6 +199,7 @@ function EquicordSettings() {
     );
 
     const user = UserStore?.getCurrentUser();
+    const { enableExperimentalTestcordApi } = useSettings(["enableExperimentalTestcordApi"]);
 
     return (
         <SettingsTab>
@@ -254,6 +261,13 @@ function EquicordSettings() {
             </Paragraph>
 
             <QuickActionCard>
+                {enableExperimentalTestcordApi && (
+                    <QuickAction
+                        Icon={ShieldIcon}
+                        text="Testcord Badges"
+                        action={openUserBadgeAuthModal}
+                    />
+                )}
                 <QuickAction
                     Icon={LogIcon}
                     text="Notification Log"

@@ -12,6 +12,7 @@ import { Flex } from "@components/Flex";
 import { FormSwitch } from "@components/FormSwitch";
 import { HeadingSecondary } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
+import { getVisibleSharedNameStyle, subscribeCosmetics } from "@plugins/_api/cosmetics/personalCosmetics";
 import showMeYourName, { DISPLAY_NAME_STYLES_OVERRIDE_KEY } from "@plugins/showMeYourName";
 import { TestcordDevs } from "@utils/constants";
 import { copyWithToast } from "@utils/discord";
@@ -374,6 +375,28 @@ let originalSmynGetActiveNowElement: typeof showMeYourName.getActiveNowNameEleme
 let fontLink: HTMLLinkElement | null = null;
 let cachedSelfId: string | null = null;
 let isStyling = false;
+let unsubscribeCosmetics: (() => void) | null = null;
+
+function resolveOtherUserNameStyle(userId: string | null | undefined): CachedUserStyle | null {
+    if (!userId) return null;
+
+    const shared = getVisibleSharedNameStyle(userId);
+    if (shared && (shared.font || shared.effect || (shared.colors && shared.colors.length > 0))) {
+        const font = shared.font ?? "gg-sans";
+        const effect = shared.effect ?? "solid";
+        const colors = Array.isArray(shared.colors) ? shared.colors : [];
+        return {
+            font,
+            fontId: getFontId(font),
+            effect,
+            effectId: getEffectId(effect),
+            colors,
+        };
+    }
+
+    if (!settings.store.decodeOtherUsers) return null;
+    return userStyleCache.get(userId) ?? null;
+}
 
 interface NameTextProps {
     children?: React.ReactNode;
@@ -425,7 +448,7 @@ function applyDisplayNameStylesToUser(target: any, isMe?: boolean) {
         }
     } else {
         const userId = target.id ?? target.userId;
-        const cached = userStyleCache.get(userId);
+        const cached = resolveOtherUserNameStyle(userId);
         if (!cached) return;
         font = cached.font;
         effect = cached.effect;
@@ -774,7 +797,10 @@ function SettingsAboutComponent() {
 
             <HeadingSecondary>Usage</HeadingSecondary>
             <Paragraph className={Margins.top8}>
-                Paste the copied string into your Discord profile bio (User Settings &rarr; Profiles &rarr; About Me).
+                Share directly without editing your bio by enabling <strong>Enable Experimental Testcord API Changes</strong> in the <strong>Testcord</strong> settings tab and publishing from <strong>Testcord Cosmetics</strong>.
+            </Paragraph>
+            <Paragraph className={Margins.top8}>
+                Or paste the copied 3y3 string into your Discord profile bio (User Settings &rarr; Profiles &rarr; About Me) as a fallback.
             </Paragraph>
         </section>
     );
@@ -816,7 +842,7 @@ export default definePlugin({
                 const selfId = getCurrentUserId();
                 if (user.id === selfId) {
                     applyDisplayNameStylesToUser(user, true);
-                } else if (settings.store.decodeOtherUsers && userStyleCache.has(user.id)) {
+                } else if (resolveOtherUserNameStyle(user.id)) {
                     applyDisplayNameStylesToUser(user, false);
                 }
             } finally {
@@ -849,7 +875,7 @@ export default definePlugin({
                     const selfId = getCurrentUserId();
                     if (userId === selfId) {
                         applyDisplayNameStylesToUser(member, true);
-                    } else if (settings.store.decodeOtherUsers && userStyleCache.has(userId)) {
+                    } else if (resolveOtherUserNameStyle(userId)) {
                         applyDisplayNameStylesToUser(member, false);
                     }
                 } finally {
@@ -890,10 +916,18 @@ export default definePlugin({
             }
         }
 
+        unsubscribeCosmetics?.();
+        unsubscribeCosmetics = subscribeCosmetics(() => {
+            restoreAllMutatedTargets();
+            reapplySelfStyles();
+        });
+
         notifyUpdate();
     },
 
     stop() {
+        unsubscribeCosmetics?.();
+        unsubscribeCosmetics = null;
         unloadFonts();
         disableStyle(nameStyle);
         delete document.documentElement.dataset.nsEffect;
@@ -1038,35 +1072,40 @@ export default definePlugin({
         if (!authorId) return children;
 
         const isMe = authorId === currentUserId;
-        if (!isMe && !settings.store.decodeOtherUsers) return children;
 
         let font = "gg-sans";
 
         if (isMe) {
             font = settings.store.font || "gg-sans";
         } else {
-            let cached = userStyleCache.get(authorId);
-            if (cached === undefined) {
-                const bio = UserProfileStore.getUserProfile(authorId)?.bio;
-                if (bio) {
-                    const decoded = decode3y3Bio(bio);
-                    if (decoded) {
-                        const dFont = decoded.font ?? "gg-sans";
-                        const dFontId = decoded.fontId ?? getFontId(dFont);
-                        const dEffect = decoded.effect ?? "solid";
-                        const dEffectId = decoded.effectId ?? getEffectId(dEffect);
-                        const dColors = decoded.colors ?? [];
-                        cached = { font: dFont, fontId: dFontId, effect: dEffect, effectId: dEffectId, colors: dColors };
+            const shared = getVisibleSharedNameStyle(authorId);
+            if (shared?.font && shared.font !== "gg-sans") {
+                font = shared.font;
+            } else {
+                if (!settings.store.decodeOtherUsers) return children;
+                let cached = userStyleCache.get(authorId);
+                if (cached === undefined) {
+                    const bio = UserProfileStore.getUserProfile(authorId)?.bio;
+                    if (bio) {
+                        const decoded = decode3y3Bio(bio);
+                        if (decoded) {
+                            const dFont = decoded.font ?? "gg-sans";
+                            const dFontId = decoded.fontId ?? getFontId(dFont);
+                            const dEffect = decoded.effect ?? "solid";
+                            const dEffectId = decoded.effectId ?? getEffectId(dEffect);
+                            const dColors = decoded.colors ?? [];
+                            cached = { font: dFont, fontId: dFontId, effect: dEffect, effectId: dEffectId, colors: dColors };
+                        } else {
+                            cached = null;
+                        }
                     } else {
                         cached = null;
                     }
-                } else {
-                    cached = null;
+                    userStyleCache.set(authorId, cached);
                 }
-                userStyleCache.set(authorId, cached);
+                if (!cached) return children;
+                font = cached.font;
             }
-            if (!cached) return children;
-            font = cached.font;
         }
 
         if (font === "gg-sans") {

@@ -5,8 +5,8 @@
  */
 
 import * as DataStore from "@api/DataStore";
+import { lookupVerifiedTestcordUser } from "@plugins/_api/badges/userBadgeAuth";
 import { Logger } from "@utils/Logger";
-import { ZWSP } from "@utils/text";
 import { Constants, RestAPI, UserStore } from "@webpack/common";
 
 const logger = new Logger("TestcordWatch");
@@ -330,9 +330,9 @@ async function fetchProfile(id: string): Promise<{ hasBadge: boolean; name?: str
     const user = body?.user && typeof body.user === "object" ? body.user : null;
     const profile = body?.user_profile && typeof body.user_profile === "object" ? body.user_profile : null;
     if (!profile && !user) throw Object.assign(new Error("Unexpected profile response"), { unexpected: true });
-    const p = profile?.pronouns;
+    const auth = await lookupVerifiedTestcordUser(id, true).catch(() => null);
     return {
-        hasBadge: typeof p === "string" && p.includes(ZWSP),
+        hasBadge: auth?.testcordUser === true,
         name: user ? (user.global_name || user.username || undefined) : undefined,
         avatar: user && typeof user.avatar === "string" ? user.avatar : null
     };

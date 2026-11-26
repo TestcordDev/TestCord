@@ -43,6 +43,15 @@ export const settings = definePluginSettings({
             { label: "XML", value: "xml" },
             { label: "YAML", value: "yaml" },
             { label: "BBCode", value: "bbcode" },
+            { label: "WhatsApp chat", value: "whatsapp" },
+        ],
+    },
+    whatsappStyle: {
+        type: OptionType.SELECT,
+        description: "Line style used by the WhatsApp format.",
+        options: [
+            { label: "Android  (31/12/2025, 14:05 - Name: text)", value: "android", default: true },
+            { label: "iOS  ([31/12/2025, 14:05:09] Name: text)", value: "ios" },
         ],
     },
     memberFormat: {

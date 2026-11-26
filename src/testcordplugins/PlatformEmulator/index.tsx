@@ -130,12 +130,9 @@ export default definePlugin({
                     replace: "false"
                 },
                 {
-                    // The payload's `properties` is the object the gateway actually
-                    // reports; `getIdentifyOverrides()` used to be spread at the
-                    // payload root where Discord ignores it (and a second
-                    // `properties:` key discarded it).
-                    match: /(\[IDENTIFY\]"\);let \i=\{token:\i,capabilities:\d+,properties:)(\i)(?=,presence:)/,
-                    replace: "$1{...$2,...$self.getData(),...$self.getIdentifyOverrides()}"
+                    // Keep the overrides inside the gateway's existing `properties` object.
+                    match: /(?<="\[IDENTIFY\]"\);let \i=\{.{0,100}?\bproperties:)\i(?=[,}])/,
+                    replace: "{...$&,...$self.getData(),...$self.getIdentifyOverrides()}"
                 },
             ]
         }

@@ -5,6 +5,7 @@
  */
 
 import type { ProfileBadge } from "@api/Badges";
+import type { Activity } from "@vencord/discord-types";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -12,6 +13,8 @@ import { runInNewContext } from "node:vm";
 
 import { transformSync } from "esbuild";
 import ts from "typescript";
+
+import { parseFlexibleColorInt } from "../src/plugins/_api/cosmetics/cosmeticsModel";
 
 type Data = typeof import("../src/testcordplugins/FakeUserSwitcher/data");
 type Badges = typeof import("../src/testcordplugins/FakeUserSwitcher/badges");
@@ -71,6 +74,8 @@ function createHarness() {
     const scheduled: Array<() => void> = [];
     let guildId: string | undefined;
     let restBody: Record<string, unknown> = { categories: [] };
+    const activityLists = new Map<string, Activity[]>();
+    const getActivities = (id: string, _guildId?: string) => activityLists.get(id) ?? [];
     const common = {
         React: {},
         UserStore: { getCurrentUser: () => currentUser, getUser: (id: string) => users.get(id), findByTag: () => null, forEach: () => {}, emitChange() {} },
@@ -82,9 +87,12 @@ function createHarness() {
         IconUtils: { getUserAvatarURL: (user: typeof me) => `avatar:${user.id}:${user.avatar}`, getUserBannerURL: () => "real-banner", getDefaultAvatarURL: () => "default-avatar" },
         UsernameUtils: { getName: (u: typeof me) => u.globalName, getGlobalName: (u: typeof me) => u.globalName, getFormattedName: (u: typeof me) => u.globalName, getUserTag: (u: typeof me) => u.username },
         PresenceStore: {
-            getStatus: () => "online", getClientStatus: () => ({ desktop: "online" }),
-            getActivities: () => [{ type: 0, name: "Real game", application_id: "real-game", flags: 0 }],
-            getPrimaryActivity: () => null, getUnfilteredActivities: () => [], findActivity: () => undefined, getApplicationActivity: () => null, emitChange() {},
+            getStatus: (_id: string) => "online", getClientStatus: () => ({ desktop: "online" }),
+            getActivities, getUnfilteredActivities: getActivities,
+            getPrimaryActivity: (id: string) => getActivities(id)[0] ?? null,
+            findActivity: (id: string, predicate: (a: Activity) => boolean) => getActivities(id).find(predicate),
+            getApplicationActivity: (id: string, appId: string) => getActivities(id).find(a => a.application_id === appId) ?? null,
+            emitChange() {},
         },
         FluxDispatcher: { dispatch: (event: { type: string; }) => dispatched.push(event), subscribe() {}, unsubscribe() {} },
         SnowflakeUtils: { extractTimestamp: () => new Date("2018-01-01").getTime() },
@@ -101,6 +109,7 @@ function createHarness() {
     };
     const baseMocks: Record<string, unknown> = {
         "@api/Settings": settingsMock,
+        "@plugins/_api/cosmetics/cosmeticsModel": { parseFlexibleColorInt },
         "@utils/discord": { fetchUserProfile: (id: string) => fetchProfile(id) },
         "@utils/Logger": { Logger: class { info() {} log() {} warn() {} error() {} debug() {} } },
         "@utils/misc": { isObject: (value: unknown): value is object => typeof value === "object" && value !== null && !Array.isArray(value) },
@@ -145,7 +154,7 @@ function createHarness() {
         "@webpack": { findByProps() {}, findByPropsLazy: () => ({}), waitFor: (props: string[], callback: (module: unknown) => void) => pendingWebpack.push({ props, callback }) },
         "./badges": badges, "./data": data, "./status": status, "./legacyModal": {}, "./modal": {},
     }, { setTimeout: (callback: () => void) => scheduled.push(callback) }).default;
-    return { data, badges, status, cosmetics, plugin, common, nativeStatus, registered, dispatched, pendingWebpack, firstId, secondId, me,
+    return { data, badges, status, cosmetics, plugin, common, nativeStatus, registered, dispatched, pendingWebpack, firstId, secondId, me, activityLists,
         setGuild: (id?: string) => { guildId = id; }, setRestBody: (body: Record<string, unknown>) => { restBody = body; },
         setCurrent: (id: string) => { currentUser = { ...me, id }; },
         setFetch: (fn: typeof fetchProfile) => { fetchProfile = fn; },
@@ -244,6 +253,60 @@ test("Custom status is local, preserves games, and does not duplicate the previo
     assert.equal(status.injectManualStatus(result, manual).length, 2);
     assert.equal(status.injectManualStatus(original, {}), original);
     assert.equal(status.getManualCustomStatus({}), undefined);
+});
+
+test("A presence override or manual identity keeps the account's status beneath its name", async () => {
+    const h = createHarness();
+    const presence = h.common.PresenceStore;
+    const id = h.me.id;
+    const real: Activity = { type: 4, name: "Custom Status", state: "On a break", flags: 0 as Activity["flags"] };
+    const game: Activity = { type: 0, name: "Real game", application_id: "game", flags: 1 };
+    h.activityLists.set(id, [real, game]);
+    const unfiltered = [real, game, { ...game, name: "Hidden game" }];
+    presence.getUnfilteredActivities = () => unfiltered;
+    await h.plugin.start();
+    const s = h.data.settings.store;
+    s.spoofedStatus = "idle";
+    assert.equal(presence.getStatus(id), "idle");
+    assert.equal(presence.getPrimaryActivity(id), real);
+    assert.equal(presence.getApplicationActivity(id, "game"), game);
+
+    s.manualMode = true;
+    h.data.setEnabled(true);
+    assert.equal(presence.getActivities(id, "guild"), h.activityLists.get(id));
+    assert.equal(presence.getUnfilteredActivities(id, "guild"), unfiltered);
+    s.customRpcEnabled = true;
+    s.manualActivityName = "Local game";
+    h.data.notify();
+    assert.deepEqual(Array.from(presence.getActivities(id), a => a.name), ["Custom Status", "Local game"]);
+    assert.equal(presence.findActivity(id, a => a.type === 4), real);
+
+    s.manualStatusText = "Local override";
+    h.data.notify();
+    assert.deepEqual(Array.from(presence.getActivities(id), a => a.state ?? a.name), ["Local override", "Local game"]);
+    s.spoofStatus = false;
+    assert.equal(presence.getPrimaryActivity(id), real);
+    h.plugin.stop();
+});
+
+test("Mirrored activities inherit a missing custom status without changing the cloned user's row", async () => {
+    const h = createHarness();
+    const real: Activity = { type: 4, name: "Custom Status", state: "Here", flags: 0 as Activity["flags"] };
+    const game: Activity = { type: 0, name: "Target game", flags: 1 };
+    const targetActivities = [game];
+    h.activityLists.set(h.me.id, [real]);
+    h.activityLists.set(h.firstId, targetActivities);
+    await h.plugin.start();
+    h.data.setTarget(await h.data.loadTarget(h.firstId));
+    const presence = h.common.PresenceStore;
+    assert.deepEqual(Array.from(presence.getActivities(h.me.id, "guild")), [real, game]);
+    assert.equal(presence.getPrimaryActivity(h.me.id), real);
+    assert.equal(presence.getActivities(h.firstId), targetActivities);
+    assert.equal(presence.findActivity(h.firstId, a => a.type === 4), undefined);
+    const targetStatus = { ...real, state: "Target status" };
+    h.activityLists.set(h.firstId, [targetStatus, game]);
+    assert.deepEqual(Array.from(presence.getActivities(h.me.id)), [targetStatus, game]);
+    h.plugin.stop();
 });
 
 test("Nitro spoofing and custom-status reads never recurse through fresh lazy proxies", async () => {
@@ -565,6 +628,20 @@ test("Malformed effect and frame configurations are discarded before native rend
     const target = h.data.buildManualActiveTarget(h.data.getManualSettings());
     assert.equal(target.user.accentColor, null);
     assert.equal(target.profile.themeColors, undefined);
+});
+
+test("Typed hex and decimal profile colors are applied in overlay mode", async () => {
+    const h = createHarness();
+    await h.plugin.start();
+    h.data.settings.store.overlaySelf = true;
+    h.data.settings.store.manualAccentColor = "#000";
+    h.data.settings.store.manualAccentColor2 = "1122867";
+    h.data.setEnabled(true);
+
+    const profile = h.plugin.profileHook(h.me.id, {});
+    assert.equal(profile.accentColor, 0);
+    assert.deepEqual(Array.from(profile.themeColors as number[]), [0, 0x112233]);
+    h.plugin.stop();
 });
 
 test("Partially populated cosmetic catalog products do not break the picker", async () => {

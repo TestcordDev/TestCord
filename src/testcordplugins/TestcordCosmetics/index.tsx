@@ -6,6 +6,7 @@
 
 import { definePluginSettings } from "@api/Settings";
 import { Flex } from "@components/Flex";
+import { getVisibleSharedNameStyle } from "@plugins/_api/cosmetics/personalCosmetics";
 import { TestcordDevs } from "@utils/constants";
 import { openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
@@ -174,6 +175,20 @@ function getMyCosmetic(): Cosmetic | null {
     };
 }
 
+function getCosmeticForUser(userId: string | undefined): Cosmetic | null {
+    if (!userId) return null;
+    const me = UserStore.getCurrentUser();
+    if (me && userId === me.id) {
+        return getMyCosmetic();
+    }
+    const shared = getVisibleSharedNameStyle(userId);
+    if (!shared?.chatColor1 || !HEX_RE.test(shared.chatColor1)) return null;
+    return {
+        color1: shared.chatColor1,
+        color2: shared.chatColor2 && HEX_RE.test(shared.chatColor2) ? shared.chatColor2 : undefined
+    };
+}
+
 export default definePlugin({
     id: "TestcordCosmetics",
     name: "TestcordCosmetics",
@@ -202,9 +217,7 @@ export default definePlugin({
 
     wrapMessageColorProps(colorProps: { colorString?: string; colorStrings?: ColorStrings; }, context: MessageContext) {
         try {
-            const me = UserStore.getCurrentUser();
-            if (!me || context?.message?.author?.id !== me.id) return colorProps;
-            const c = getMyCosmetic();
+            const c = getCosmeticForUser(context?.message?.author?.id);
             if (!c) return colorProps;
             return {
                 ...colorProps,
@@ -222,9 +235,7 @@ export default definePlugin({
 
     memberListColorProps(context: MemberContext, colorString: string | null, colorStrings: ColorStrings | undefined) {
         try {
-            const me = UserStore.getCurrentUser();
-            if (!me || context?.user?.id !== me.id) return { colorString, colorStrings };
-            const c = getMyCosmetic();
+            const c = getCosmeticForUser(context?.user?.id);
             if (!c) return { colorString, colorStrings };
             return {
                 colorString: c.color1,

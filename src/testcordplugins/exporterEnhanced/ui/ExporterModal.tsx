@@ -36,9 +36,10 @@ const MSG_FORMATS: Array<{ value: ExportFormat; label: string; title: string; }>
     { value: "xml", label: "XML", title: "XML tree" },
     { value: "yaml", label: "YAML", title: "YAML" },
     { value: "bbcode", label: "BBCode", title: "Forum markup" },
+    { value: "whatsapp", label: "WhatsApp", title: "WhatsApp chat export (.txt)" },
 ];
 
-const MEMBER_FORMATS = MSG_FORMATS;
+const MEMBER_FORMATS = MSG_FORMATS.filter(f => f.value !== "whatsapp");
 
 const DAY_MS = 86_400_000;
 
@@ -564,6 +565,15 @@ function ExporterBody({ modalProps, init }: { modalProps: RenderModalProps; init
                                 {opts.chatFormat === "html" && (
                                     <Field label="Theme">
                                         <Segmented value={opts.theme} onChange={v => set({ theme: v })} options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }, { value: "auto", label: "System" }]} />
+                                    </Field>
+                                )}
+                                {opts.chatFormat === "whatsapp" && (
+                                    <Field label="Style">
+                                        <Segmented
+                                            value={(settings.store.whatsappStyle as "android" | "ios") ?? "android"}
+                                            onChange={v => { settings.store.whatsappStyle = v; force(n => n + 1); }}
+                                            options={[{ value: "android", label: "Android" }, { value: "ios", label: "iOS" }]}
+                                        />
                                     </Field>
                                 )}
                             </Section>

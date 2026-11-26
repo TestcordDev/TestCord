@@ -65,6 +65,8 @@ function harness() {
     const root = { dataset: {} as Record<string, string>, style: new Map<string, string>() };
     const managedStyle = { name: "NameStyleChanger", source: css, compiled: css, enabled: false };
     const settingsDefinitions: Record<string, { onChange?: (value: unknown) => void; }> = {};
+    const sharedNameStyles = new Map<string, { font?: string; effect?: string; colors?: number[]; }>();
+    const cosmeticsListeners = new Set<() => void>();
     const userStore = {
         getUser: (id: string) => id === currentUser.id ? currentUser : otherUser,
         getCurrentUser: () => currentUser,
@@ -105,6 +107,13 @@ function harness() {
                 }
             };
             if (id === "@plugins/showMeYourName") return { __esModule: true, default: {}, DISPLAY_NAME_STYLES_OVERRIDE_KEY: overrideKey };
+            if (id === "@plugins/_api/cosmetics/personalCosmetics") return {
+                getVisibleSharedNameStyle: (userId: string) => sharedNameStyles.get(userId),
+                subscribeCosmetics: (fn: () => void) => {
+                    cosmeticsListeners.add(fn);
+                    return () => cosmeticsListeners.delete(fn);
+                }
+            };
             if (id === "@utils/constants") return { TestcordDevs: { x2b: {}, sirphantom89: {} } };
             if (id === "@utils/types") return { __esModule: true, default: (plugin: TestPlugin) => plugin, OptionType: {} };
             if (id === "@webpack") return { findByPropsLazy: () => ({ NEO_CASTEL: 5, GRADIENT: 1, SOLID: 0, DEFAULT: 0 }) };
@@ -121,7 +130,18 @@ function harness() {
     });
     const plugin = module.exports.default as TestPlugin;
     plugin.started = true;
-    return { plugin, store, root, managedStyle, userStore, otherUser, settingsDefinitions, setCurrentUser(user: TestUser) { currentUser = user; } };
+    return {
+        plugin,
+        store,
+        root,
+        managedStyle,
+        userStore,
+        otherUser,
+        settingsDefinitions,
+        sharedNameStyles,
+        emitCosmetics() { for (const fn of cosmeticsListeners) fn(); },
+        setCurrentUser(user: TestUser) { currentUser = user; }
+    };
 }
 
 function applyPatch(source: string, patch: Patch): string {
@@ -251,6 +271,20 @@ test("other users' shared bio styles still decode and restore on stop", () => {
     assert.equal(styles.fontId, 5);
     assert.equal(styles.effectId, 1);
     assert.deepEqual(Array.from(styles.colors), [0x123456, 0xabcdef]);
+    plugin.stop();
+    assert.equal(otherUser.displayNameStyles, original);
+});
+
+test("other users' shared Testcord Cosmetics API name styles apply without 3y3 bio and clean up on stop", () => {
+    const { plugin, otherUser, userStore, sharedNameStyles, emitCosmetics } = harness();
+    const original = otherUser.displayNameStyles;
+    plugin.start();
+    sharedNameStyles.set("other", { font: "medieval", effect: "gradient", colors: [0x8855ff, 0x00ddff] });
+    emitCosmetics();
+    const styles = userStore.getUser("other").displayNameStyles;
+    assert.equal(styles.fontId, 5);
+    assert.equal(styles.effectId, 1);
+    assert.deepEqual(Array.from(styles.colors), [0x8855ff, 0x00ddff]);
     plugin.stop();
     assert.equal(otherUser.displayNameStyles, original);
 });

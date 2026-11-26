@@ -254,6 +254,7 @@
     text-transform: uppercase;
     letter-spacing: 0.5px;
     margin-top: 0.25rem;
+    overflow-wrap: break-word;
 }
 
 /* ─── Diagnostic Table ────────────────────────────────────────── */

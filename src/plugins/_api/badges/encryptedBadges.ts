@@ -7,6 +7,7 @@
 import { gitHashShort } from "@shared/vencordUserAgent";
 import { Logger } from "@utils/Logger";
 
+import { acceptSyncedProfileCosmetics, clearSyncedProfileCosmetics } from "../cosmetics/personalCosmetics";
 import {
     BadgeQueryResponse,
     base64UrlToBytes,
@@ -23,7 +24,8 @@ import {
     solvePowChallenge,
     toBufferSource
 } from "./badgeCrypto";
-import { acceptSyncedBadgeLayout } from "./personalLayouts";
+import { acceptSyncedBadgeLayout, getSyncedBadgeLayout } from "./personalLayouts";
+import { acceptSyncedUserBadgeAuth, clearSyncedUserBadgeAuthorizations, getVerifiedUserBadgeAuth } from "./userBadgeAuth";
 
 const logger = new Logger("BadgeAPI#ZeroSnitch");
 
@@ -47,6 +49,7 @@ interface ActiveBadgeSession {
     expiresAt: number;
     clientBlindSalt: Uint8Array;
     badgeClientKey: Uint8Array;
+    blindTokens: Map<string, string>;
 }
 
 interface CacheEntry {
@@ -70,7 +73,6 @@ let circuitBackoffUntil = 0;
 let consecutiveFailures = 0;
 
 const decryptedCache = new Map<string, CacheEntry>();
-const blindTokenCache = new Map<string, string>();
 const pendingQueue = new Set<string>();
 const inFlightIds = new Set<string>();
 const recentLookupTimestamps: number[] = [];
@@ -128,7 +130,7 @@ function setCachedUserBadges(userId: string, badges: EncryptedBadgeRecord[]): bo
 }
 
 async function performHandshake(): Promise<ActiveBadgeSession | null> {
-    if (!isConfigured()) return null;
+    if (lifecycleController.signal.aborted || !isConfigured()) return null;
     if (Date.now() < circuitBackoffUntil) return null;
 
     const { signal } = lifecycleController;
@@ -227,10 +229,10 @@ async function performHandshake(): Promise<ActiveBadgeSession | null> {
             sessionToken: sessionMsg.sessionToken,
             expiresAt: sessionMsg.expiresAt,
             clientBlindSalt: base64UrlToBytes(sessionMsg.clientBlindSalt),
-            badgeClientKey: base64UrlToBytes(sessionMsg.badgeClientKey)
+            badgeClientKey: base64UrlToBytes(sessionMsg.badgeClientKey),
+            blindTokens: new Map()
         };
         activeSession = established;
-        blindTokenCache.clear();
         return established;
     } catch (err) {
         if (signal.aborted) return null;
@@ -288,13 +290,13 @@ async function executeQueryBatch(
     const hashes: string[] = [];
 
     for (const userId of batchUserIds) {
-        let blindToken = blindTokenCache.get(userId);
+        let blindToken = session.blindTokens.get(userId);
         if (blindToken === undefined) {
             blindToken = await computeClientBlindToken(userId, session.clientBlindSalt, signal);
-            blindTokenCache.set(userId, blindToken);
+            signal.throwIfAborted();
+            if (queryVersion !== badgeDataVersion) return false;
+            session.blindTokens.set(userId, blindToken);
         }
-        signal.throwIfAborted();
-        if (queryVersion !== badgeDataVersion) return false;
         tokenToUserId.set(blindToken, userId);
         hashes.push(blindToken);
     }
@@ -303,7 +305,9 @@ async function executeQueryBatch(
         ts: Date.now(),
         nonce: randomNonceHex(16),
         hashes,
-        includeLayouts: true
+        includeLayouts: true,
+        includeAuthorizations: true,
+        includeCosmetics: true
     }, signal);
     signal.throwIfAborted();
     if (queryVersion !== badgeDataVersion) return false;
@@ -347,7 +351,25 @@ async function executeQueryBatch(
     for (const [blindToken, userId] of tokenToUserId.entries()) {
         signal.throwIfAborted();
         if (queryVersion !== badgeDataVersion) return false;
+        const previousLayout = getSyncedBadgeLayout(userId);
+        const previousAuth = getVerifiedUserBadgeAuth(userId);
         await acceptSyncedBadgeLayout(userId, decoded.layouts?.[blindToken], session.badgeClientKey);
+        signal.throwIfAborted();
+        if (queryVersion !== badgeDataVersion) return false;
+        await acceptSyncedUserBadgeAuth(userId, decoded.authorizations?.[blindToken], session.badgeClientKey);
+        signal.throwIfAborted();
+        if (queryVersion !== badgeDataVersion) return false;
+        const nextLayout = getSyncedBadgeLayout(userId);
+        const nextAuth = getVerifiedUserBadgeAuth(userId);
+        visibleChanged = previousLayout?.revision !== nextLayout?.revision
+            || JSON.stringify(previousLayout?.layout) !== JSON.stringify(nextLayout?.layout)
+            || previousAuth?.testcordUser !== nextAuth?.testcordUser
+            || previousAuth?.og !== nextAuth?.og
+            || previousAuth?.authorizedAt !== nextAuth?.authorizedAt
+            || visibleChanged;
+        await acceptSyncedProfileCosmetics(userId, decoded.cosmetics?.[blindToken], session.badgeClientKey);
+        signal.throwIfAborted();
+        if (queryVersion !== badgeDataVersion) return false;
         const encryptedBlobsB64 = returnedMap[blindToken];
         if (!Array.isArray(encryptedBlobsB64) || encryptedBlobsB64.length === 0) {
             signal.throwIfAborted();
@@ -490,6 +512,7 @@ export async function warmUpEncryptedBadges(initialUserId?: string): Promise<voi
 
 export async function refetchEncryptedBadges(currentUserId?: string): Promise<void> {
     const { signal } = lifecycleController;
+    if (signal.aborted) return;
     const visibleUserIds = Object.keys(badgesMirrorTarget);
     const interruptedUserIds = [...inFlightIds];
     badgeDataVersion++;
@@ -498,6 +521,8 @@ export async function refetchEncryptedBadges(currentUserId?: string): Promise<vo
     for (const key of visibleUserIds) {
         delete badgesMirrorTarget[key];
     }
+    clearSyncedUserBadgeAuthorizations();
+    clearSyncedProfileCosmetics();
     updateListener?.();
     consecutiveFailures = 0;
     circuitBackoffUntil = 0;
@@ -513,6 +538,7 @@ export async function refetchEncryptedBadges(currentUserId?: string): Promise<vo
 
 export function stopEncryptedBadges(): void {
     lifecycleController.abort();
+    activeSession?.blindTokens.clear();
     activeSession = null;
     sessionPromise = null;
     if (flushTimer !== null) {
@@ -521,7 +547,8 @@ export function stopEncryptedBadges(): void {
     }
     pendingQueue.clear();
     inFlightIds.clear();
-    blindTokenCache.clear();
+    decryptedCache.clear();
+    for (const userId of Object.keys(badgesMirrorTarget)) delete badgesMirrorTarget[userId];
     updateListener = null;
 }
 
@@ -534,7 +561,21 @@ export async function getBadgeSessionForLayouts(force = false) {
 export async function refreshBadgeLayoutsForUser(userId: string) {
     if (!isValidSnowflake(userId)) throw new Error("Sign in before loading your badge layout.");
     if (availableRateBudget() < 1) throw new Error("The badge service is busy. Wait a minute before refreshing again.");
-    const session = await getBadgeSessionForLayouts();
+    if (!await lookupUserBadgesNow(userId, true)) throw new Error("Could not refresh your shared badge layout.");
+}
+
+export async function lookupUserBadgesNow(userId: string, force = false): Promise<boolean> {
+    const { signal } = lifecycleController;
+    const queryVersion = badgeDataVersion;
+    if (signal.aborted || !isConfigured() || !isValidSnowflake(userId)) return false;
+    const cleanId = userId.trim();
+    if (!force) {
+        const cached = decryptedCache.get(cleanId);
+        if (cached && Date.now() < cached.expiresAt) return true;
+    }
+    if (availableRateBudget() < 1) return false;
+    const session = await ensureBadgeSession();
+    if (signal.aborted || queryVersion !== badgeDataVersion || !session || availableRateBudget() < 1) return false;
     recentLookupTimestamps.push(Date.now());
-    if (!await executeQueryBatch([userId], session, true, lifecycleController.signal)) throw new Error("Could not refresh your shared badge layout.");
+    return executeQueryBatch([cleanId], session, true, signal, queryVersion);
 }

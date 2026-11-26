@@ -1,0 +1,412 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import { PlainSettings } from "@api/Settings";
+import { Logger } from "@utils/Logger";
+import { DisplayProfileUtils, GuildMemberStore, UserProfileStore, UserStore } from "@webpack/common";
+
+import {
+    base64UrlToBytes,
+    bytesToBase64Url,
+    decryptProfileCosmeticsBlob,
+    encryptProfileCosmeticsBlob,
+    isValidSnowflake,
+    randomNonceHex,
+    sealClientEnvelope,
+    toBufferSource
+} from "../badges/badgeCrypto";
+import {
+    enqueueEncryptedBadgeLookup,
+    getBadgeSessionForLayouts,
+    refreshBadgeLayoutsForUser,
+    TESTCORD_BADGE_API_BASE,
+    TESTCORD_BADGE_SERVER_PUB_KEY
+} from "../badges/encryptedBadges";
+import { getLayoutOwnerToken } from "../badges/personalLayouts";
+import { getRealAccountId, getUserBadgeOwnerToken } from "../badges/userBadgeAuth";
+import {
+    type DetectedLocalCosmetics,
+    detectLocalCosmeticsFromInputs,
+    isAnyRasterDataUrl,
+    MAX_INLINE_DATA_URL_LENGTH,
+    parsePersonalCosmetics,
+    type PersonalProfileCosmetics,
+    safeRasterDataUrl,
+    type SharedNameStyle,
+} from "./cosmeticsModel";
+
+export type { DetectedLocalCosmetics };
+
+const logger = new Logger("CosmeticsAPI#Personal");
+const MAX_SYNCED_ENTRIES = 2000;
+const TARGET_INLINE_BANNER_LENGTH = 10_500;
+const MIN_INLINE_BANNER_BUDGET = 3_000;
+const SAFE_COSMETICS_JSON_BUDGET = 14_500;
+
+export interface SyncedCosmeticsEntry {
+    cosmetics: PersonalProfileCosmetics;
+    revision: number;
+}
+
+const syncedCosmetics = new Map<string, SyncedCosmeticsEntry>();
+const subscribers = new Set<() => void>();
+
+let updateListener: () => void = () => {
+    try {
+        UserProfileStore?.emitChange?.();
+        UserStore?.emitChange?.();
+        GuildMemberStore?.emitChange?.();
+    } catch {
+        // ignore store emit failures during shutdown
+    }
+};
+let controller = new AbortController();
+
+export function getCosmeticsOwnerId(): string {
+    return getRealAccountId();
+}
+
+export function getCosmeticsOwnerToken(userId: string): string | null {
+    return getLayoutOwnerToken(userId) ?? getUserBadgeOwnerToken(userId);
+}
+
+export function hasCosmeticsAuthorization(userId: string): boolean {
+    return Boolean(getCosmeticsOwnerToken(userId));
+}
+
+export function subscribeCosmetics(listener: () => void): () => void {
+    subscribers.add(listener);
+    return () => subscribers.delete(listener);
+}
+
+export function emitCosmeticsChange(): void {
+    try {
+        updateListener();
+    } catch {
+        // ignore listener errors
+    }
+    for (const listener of subscribers) {
+        try {
+            listener();
+        } catch {
+            // ignore UI subscriber errors
+        }
+    }
+}
+
+export function getSyncedProfileCosmetics(userId: string): SyncedCosmeticsEntry | undefined {
+    if (!isValidSnowflake(userId)) return undefined;
+    return syncedCosmetics.get(userId.trim());
+}
+
+export function clearSyncedProfileCosmetics(): void {
+    syncedCosmetics.clear();
+    emitCosmeticsChange();
+}
+
+export async function acceptSyncedProfileCosmetics(
+    userId: string,
+    record: { payload: string; revision: number; } | undefined,
+    key: Uint8Array
+): Promise<void> {
+    if (!isValidSnowflake(userId)) return;
+    const cleanId = userId.trim();
+    if (!record) {
+        if (syncedCosmetics.delete(cleanId)) {
+            emitCosmeticsChange();
+        }
+        return;
+    }
+
+    try {
+        if (!Number.isSafeInteger(record.revision) || record.revision < 1) return;
+        const decrypted = await decryptProfileCosmeticsBlob(cleanId, base64UrlToBytes(record.payload), key);
+        const parsed = parsePersonalCosmetics(decrypted);
+        if (parsed) {
+            if (syncedCosmetics.size >= MAX_SYNCED_ENTRIES && !syncedCosmetics.has(cleanId)) {
+                const oldest = syncedCosmetics.keys().next().value;
+                if (oldest) syncedCosmetics.delete(oldest);
+            }
+            syncedCosmetics.set(cleanId, { cosmetics: parsed, revision: record.revision });
+            emitCosmeticsChange();
+        } else if (syncedCosmetics.delete(cleanId)) {
+            emitCosmeticsChange();
+        }
+    } catch {
+        if (syncedCosmetics.delete(cleanId)) {
+            emitCosmeticsChange();
+        }
+        logger.debug("Ignoring an invalid shared profile cosmetics record.");
+    }
+}
+
+function isSelfAccount(userId: string): boolean {
+    const realId = getCosmeticsOwnerId();
+    if (realId && userId === realId) return true;
+    const currentId = UserStore?.getCurrentUser?.()?.id;
+    return Boolean(currentId && userId === currentId);
+}
+
+export function getVisibleSharedCosmetics(userId: string | null | undefined): PersonalProfileCosmetics | undefined {
+    if (!userId || !isValidSnowflake(userId)) return undefined;
+    const cleanId = userId.trim();
+    if (isSelfAccount(cleanId)) return undefined;
+    if (PlainSettings.plugins.TestcordHelper?.showSharedProfileCosmetics === false) return undefined;
+    enqueueEncryptedBadgeLookup(cleanId);
+    return syncedCosmetics.get(cleanId)?.cosmetics;
+}
+
+export function getVisibleSharedNameStyle(userId: string | null | undefined): SharedNameStyle | undefined {
+    if (!userId || !isValidSnowflake(userId)) return undefined;
+    const cleanId = userId.trim();
+    if (isSelfAccount(cleanId)) return undefined;
+    if (PlainSettings.plugins.TestcordHelper?.showSharedNameStyles === false) return undefined;
+    enqueueEncryptedBadgeLookup(cleanId);
+    return syncedCosmetics.get(cleanId)?.cosmetics.nameStyle;
+}
+
+async function sendCosmeticsRequest<T>(path: string, payload: object, retry = true): Promise<T> {
+    const session = await getBadgeSessionForLayouts();
+    const sealed = await sealClientEnvelope(
+        base64UrlToBytes(TESTCORD_BADGE_SERVER_PUB_KEY),
+        path,
+        { ...payload, ts: Date.now(), nonce: randomNonceHex() }
+    );
+
+    let response: Response;
+    try {
+        response = await fetch(TESTCORD_BADGE_API_BASE + path, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/octet-stream",
+                "X-Session-Token": session.sessionToken,
+            },
+            body: toBufferSource(sealed.wireBytes),
+            cache: "no-store",
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
+        });
+    } catch (error) {
+        if (error instanceof DOMException && error.name === "TimeoutError") {
+            throw new Error("Timed out talking to the Testcord API. Try again shortly.");
+        }
+        throw new Error("Could not reach api.testcord.dev for profile cosmetics (the API server or nginx proxy may need to be updated/deployed).");
+    }
+
+    if (response.status === 403 && retry) {
+        await getBadgeSessionForLayouts(true);
+        return sendCosmeticsRequest(path, payload, false);
+    }
+    if (response.status === 401) {
+        throw new Error("Your Discord authorization expired. Click 'Authorize Discord Account' and try again.");
+    }
+    if (response.status === 404) {
+        throw new Error("The Testcord API server has not been deployed with profile cosmetics endpoints yet.");
+    }
+    if (response.status === 409) {
+        throw new Error("Your shared cosmetics changed on another device. Click 'Sync from Server' and try again.");
+    }
+    if (response.status === 413) {
+        throw new Error("Your selected cosmetics payload is too large for the server limit. Try using an HTTPS banner URL or disabling an item.");
+    }
+    if (response.status === 429) {
+        throw new Error("Too many cosmetics updates. Wait a minute and try again.");
+    }
+    if (response.status === 503) {
+        throw new Error("Profile cosmetics sharing is not enabled on the server yet.");
+    }
+    if (!response.ok) {
+        throw new Error("Could not update your shared cosmetics. Please authorize your Discord account again.");
+    }
+
+    return sealed.openResponse<T>(new Uint8Array(await response.arrayBuffer()));
+}
+
+export async function compressBannerDataUrl(
+    dataUrl: string,
+    maxLength = TARGET_INLINE_BANNER_LENGTH
+): Promise<string> {
+    const cap = Math.min(Math.max(MIN_INLINE_BANNER_BUDGET, maxLength), MAX_INLINE_DATA_URL_LENGTH);
+    const alreadyCompact = safeRasterDataUrl(dataUrl, cap);
+    if (alreadyCompact) return alreadyCompact;
+
+    if (!isAnyRasterDataUrl(dataUrl)) {
+        throw new Error("Unsupported local banner image format. Use PNG, JPEG, WebP, or GIF.");
+    }
+    if (typeof document === "undefined" || typeof Image === "undefined") {
+        throw new Error("Uploaded local banner is too large to share without browser image compression.");
+    }
+
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error("Could not decode your uploaded banner image."));
+        image.src = dataUrl;
+    });
+
+    const naturalWidth = img.naturalWidth || img.width;
+    const naturalHeight = img.naturalHeight || img.height;
+    if (!naturalWidth || !naturalHeight) {
+        throw new Error("Uploaded banner image has invalid dimensions.");
+    }
+
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+        throw new Error("Could not initialize canvas to compress your uploaded banner.");
+    }
+
+    const maxWidths = [600, 480, 384, 320, 256, 200];
+    const formats: Array<{ mime: string; qualities: number[]; }> = [
+        { mime: "image/webp", qualities: [0.78, 0.65, 0.52, 0.4, 0.3] },
+        { mime: "image/jpeg", qualities: [0.75, 0.6, 0.48, 0.36, 0.25] },
+    ];
+
+    for (const maxWidth of maxWidths) {
+        const scale = Math.min(1, maxWidth / naturalWidth);
+        const width = Math.max(1, Math.round(naturalWidth * scale));
+        const height = Math.max(1, Math.round(naturalHeight * scale));
+        canvas.width = width;
+        canvas.height = height;
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+
+        for (const { mime, qualities } of formats) {
+            for (const quality of qualities) {
+                const encoded = canvas.toDataURL(mime, quality);
+                const valid = safeRasterDataUrl(encoded, cap);
+                if (valid) return valid;
+            }
+        }
+    }
+
+    throw new Error("Uploaded banner image is too detailed to fit inside the encrypted Testcord payload. Try a simpler image or an HTTPS banner URL.");
+}
+
+export async function publishProfileCosmetics(
+    userId: string,
+    cosmetics: PersonalProfileCosmetics,
+    expectedRevision: number,
+    pendingBannerDataUrl?: string
+): Promise<number> {
+    const ownerToken = getCosmeticsOwnerToken(userId);
+    if (userId !== getCosmeticsOwnerId() || !ownerToken) {
+        throw new Error("Authorize your real Discord account before sharing cosmetics.");
+    }
+
+    const working: PersonalProfileCosmetics = { ...cosmetics };
+    const inlineBannerSource = pendingBannerDataUrl
+        ?? (typeof working.banner === "string" && working.banner.startsWith("data:") ? working.banner : undefined);
+
+    if (inlineBannerSource) {
+        const withoutBanner = { ...working };
+        delete withoutBanner.banner;
+        const baseBytes = new TextEncoder().encode(JSON.stringify(withoutBanner)).byteLength;
+        const bannerBudget = Math.min(
+            TARGET_INLINE_BANNER_LENGTH,
+            Math.max(MIN_INLINE_BANNER_BUDGET, SAFE_COSMETICS_JSON_BUDGET - baseBytes)
+        );
+        working.banner = await compressBannerDataUrl(inlineBannerSource, bannerBudget);
+    }
+
+    const parsed = parsePersonalCosmetics(working);
+    if (!parsed) {
+        throw new Error("Select at least one valid shareable cosmetic before sharing.");
+    }
+
+    const session = await getBadgeSessionForLayouts();
+    const blob = await encryptProfileCosmeticsBlob(userId, parsed, session.badgeClientKey);
+    const result = await sendCosmeticsRequest<{ ok: boolean; revision: number; }>(
+        "/v1/badges/cosmetics/save",
+        {
+            ownerToken,
+            encryptedPayload: bytesToBase64Url(blob),
+            expectedRevision,
+        }
+    );
+
+    syncedCosmetics.set(userId, { cosmetics: parsed, revision: result.revision });
+    emitCosmeticsChange();
+    return result.revision;
+}
+
+export async function deleteSharedProfileCosmetics(userId: string, expectedRevision: number): Promise<void> {
+    const ownerToken = getCosmeticsOwnerToken(userId);
+    if (userId !== getCosmeticsOwnerId() || !ownerToken) {
+        throw new Error("Authorize your real Discord account before removing your shared cosmetics.");
+    }
+    if (expectedRevision <= 0) return;
+
+    await sendCosmeticsRequest<{ ok: boolean; }>(
+        "/v1/badges/cosmetics/delete",
+        {
+            ownerToken,
+            expectedRevision,
+        }
+    );
+
+    syncedCosmetics.delete(userId);
+    emitCosmeticsChange();
+}
+
+export async function refreshProfileCosmeticsForUser(userId: string): Promise<void> {
+    await refreshBadgeLayoutsForUser(userId);
+    emitCosmeticsChange();
+}
+
+function getUsrbgBannerUrl(userId: string): string | undefined {
+    if (!userId || !PlainSettings.plugins.USRBG?.enabled) return undefined;
+    try {
+        const plugin = (globalThis as any).Vencord?.Plugins?.plugins?.USRBG;
+        const url = typeof plugin?.getImageUrl === "function" ? plugin.getImageUrl(userId) : undefined;
+        return typeof url === "string" && url.trim() ? url.trim() : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+export function detectLocalCosmetics(): DetectedLocalCosmetics {
+    const realAccountId = getCosmeticsOwnerId();
+    const currentUser = UserStore?.getCurrentUser?.() as any;
+    const effectiveUserId = currentUser?.id || realAccountId;
+
+    const effectiveProfile: any = (realAccountId ? UserProfileStore?.getUserProfile?.(realAccountId) : undefined)
+        ?? (effectiveUserId ? UserProfileStore?.getUserProfile?.(effectiveUserId) : undefined);
+    const effectiveUser: any = (realAccountId ? UserStore?.getUser?.(realAccountId) : undefined) ?? currentUser;
+    const profileId = realAccountId || effectiveUserId;
+    const displayProfile = profileId ? DisplayProfileUtils.getDisplayProfile?.(profileId) : undefined;
+
+    return detectLocalCosmeticsFromInputs({
+        realAccountId,
+        currentUser,
+        effectiveUser,
+        effectiveProfile,
+        displayProfile: {
+            themeColors: displayProfile?.getPreviewThemeColors(undefined) ?? displayProfile?.themeColors,
+            accentColor: displayProfile?.accentColor,
+        },
+        plugins: PlainSettings.plugins as Record<string, Record<string, any> | undefined>,
+        usrbgBannerUrl: getUsrbgBannerUrl(realAccountId),
+    });
+}
+
+export function startPersonalCosmetics(onChange: () => void): void {
+    controller = new AbortController();
+    updateListener = onChange;
+}
+
+export function stopPersonalCosmetics(): void {
+    controller.abort();
+    syncedCosmetics.clear();
+    updateListener = () => {
+        try {
+            UserProfileStore?.emitChange?.();
+            UserStore?.emitChange?.();
+            GuildMemberStore?.emitChange?.();
+        } catch {
+            // ignore
+        }
+    };
+}

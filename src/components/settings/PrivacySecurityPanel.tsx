@@ -72,6 +72,7 @@ const UNTRUSTED_KNOWN_HOSTS: Record<string, string> = {
 };
 
 const TRUSTED_KNOWN_HOSTS: Record<string, string> = {
+    "testcord.dev": "Official Testcord servers (API, badges, themes, and assets).",
     "cdn.jsdelivr.net": "jsDelivr public CDN (serves open-source assets, e.g. Shiki syntax highlighting).",
     "unpkg.com": "unpkg public CDN (serves npm package assets).",
     "api.spicylyrics.org": "Spicy Lyrics API (lyrics provider for Spotify & music controls).",
@@ -100,6 +101,7 @@ export function classifyHost(host: string): HostReputation {
 export function hostReputationLabel(host: string): string {
     const h = (host || "").toLowerCase();
     if (h === "renderer-patch" || h.startsWith("renderer-patch")) return "Discord (Internal)";
+    if (h === "testcord.dev" || h.endsWith(".testcord.dev")) return "Testcord";
     const rep = classifyHost(h);
     if (rep === "first-party") return "Discord";
     if (matchKnown(UNTRUSTED_KNOWN_HOSTS, h)) return "Untrusted third party";

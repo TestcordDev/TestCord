@@ -12,7 +12,7 @@ import { Logger } from "@utils/Logger";
 import { sleep } from "@utils/misc";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 import type { Channel } from "@vencord/discord-types";
-import { ChannelStore, ComponentDispatch, PermissionsBits, PermissionStore, showToast,UserStore } from "@webpack/common";
+import { ChannelStore, ComponentDispatch, OverridePremiumTypeStore, PermissionsBits, PermissionStore, showToast, UserStore } from "@webpack/common";
 
 import { splitMessage, type SplitMode } from "./splitMessage";
 
@@ -54,7 +54,11 @@ const settings = definePluginSettings({
 });
 
 function getMessageLimit() {
-    return UserStore.getCurrentUser()?.premiumType === 2 ? NITRO_MESSAGE_LIMIT : MESSAGE_LIMIT;
+    const user = UserStore.getCurrentUser();
+    const premiumType = OverridePremiumTypeStore.hasPremiumTypeOverride(user)
+        ? OverridePremiumTypeStore.getPremiumTypeActual()
+        : user?.premiumType;
+    return premiumType === 2 ? NITRO_MESSAGE_LIMIT : MESSAGE_LIMIT;
 }
 
 function getSplitMode(value: unknown): SplitMode {

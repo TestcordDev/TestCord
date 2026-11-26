@@ -12,7 +12,7 @@ import { addHeaderBarButton, HeaderBarButton, removeHeaderBarButton } from "@api
 import { DataStore } from "@api/index";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
-import { AuthenticationStore, Button, FluxDispatcher, IconUtils, Menu, PresenceStore, React, Select, SnowflakeUtils, Tooltip, UserStore } from "@webpack/common";
+import { AuthenticationStore, Button, FluxDispatcher, IconUtils, Menu, React, Select, SnowflakeUtils, Tooltip, UserStore } from "@webpack/common";
 import virtualMerge from "virtual-merge";
 
 import { t } from "../autoTranslateNightcord";
@@ -186,75 +186,6 @@ let allAccountsData: Record<string, CustomProfileData> = {};
 let allAccountsEnabled: Record<string, boolean> = {};
 
 const _patchRestores: Array<() => void> = [];
-
-let originalGetStatus: typeof PresenceStore.getStatus | null = null;
-let originalGetClientStatus: typeof PresenceStore.getClientStatus | null = null;
-let originalGetActivities: typeof PresenceStore.getActivities | null = null;
-let originalGetPrimaryActivity: typeof PresenceStore.getPrimaryActivity | null = null;
-let originalGetUnfilteredActivities: typeof PresenceStore.getUnfilteredActivities | null = null;
-let originalFindActivity: typeof PresenceStore.findActivity | null = null;
-let originalGetApplicationActivity: typeof PresenceStore.getApplicationActivity | null = null;
-let presencePatched = false;
-
-function patchPresence() {
-    if (presencePatched) return;
-    presencePatched = true;
-
-    originalGetStatus = PresenceStore.getStatus;
-    originalGetClientStatus = PresenceStore.getClientStatus;
-    originalGetActivities = PresenceStore.getActivities;
-    originalGetPrimaryActivity = PresenceStore.getPrimaryActivity;
-    originalGetUnfilteredActivities = PresenceStore.getUnfilteredActivities;
-    originalFindActivity = PresenceStore.findActivity;
-    originalGetApplicationActivity = PresenceStore.getApplicationActivity;
-
-    PresenceStore.getStatus = function (userId: string, guildId?: string | null, defaultStatus?: any): any {
-        if (isEnabled && isMe(userId)) return undefined as any;
-        return originalGetStatus!.call(this, userId, guildId, defaultStatus);
-    };
-
-    PresenceStore.getClientStatus = function (userId: string): any {
-        if (isEnabled && isMe(userId)) return undefined as any;
-        return originalGetClientStatus!.call(this, userId);
-    };
-
-    PresenceStore.getActivities = function (userId: string, guildId?: string): any {
-        if (isEnabled && isMe(userId)) return [] as any;
-        return originalGetActivities!.call(this, userId, guildId);
-    };
-
-    PresenceStore.getPrimaryActivity = function (userId: string, guildId?: string): any {
-        if (isEnabled && isMe(userId)) return undefined as any;
-        return originalGetPrimaryActivity!.call(this, userId, guildId);
-    };
-
-    PresenceStore.getUnfilteredActivities = function (userId: string, guildId?: string): any {
-        if (isEnabled && isMe(userId)) return [] as any;
-        return originalGetUnfilteredActivities!.call(this, userId, guildId);
-    };
-
-    PresenceStore.findActivity = function (userId: string, predicate: any, guildId?: string): any {
-        if (isEnabled && isMe(userId)) return undefined as any;
-        return originalFindActivity!.call(this, userId, predicate, guildId);
-    };
-
-    PresenceStore.getApplicationActivity = function (userId: string, applicationId: string, guildId?: string): any {
-        if (isEnabled && isMe(userId)) return undefined as any;
-        return originalGetApplicationActivity!.call(this, userId, applicationId, guildId);
-    };
-}
-
-function unpatchPresence() {
-    if (!presencePatched) return;
-    if (originalGetStatus) PresenceStore.getStatus = originalGetStatus;
-    if (originalGetClientStatus) PresenceStore.getClientStatus = originalGetClientStatus;
-    if (originalGetActivities) PresenceStore.getActivities = originalGetActivities;
-    if (originalGetPrimaryActivity) PresenceStore.getPrimaryActivity = originalGetPrimaryActivity;
-    if (originalGetUnfilteredActivities) PresenceStore.getUnfilteredActivities = originalGetUnfilteredActivities;
-    if (originalFindActivity) PresenceStore.findActivity = originalFindActivity;
-    if (originalGetApplicationActivity) PresenceStore.getApplicationActivity = originalGetApplicationActivity;
-    presencePatched = false;
-}
 
 function saveDataSync(data: CustomProfileData, enabled: boolean) {
     try {
@@ -1425,7 +1356,6 @@ export default definePlugin({
     async start() {
         const generation = ++customProfileGeneration;
         applyAvatarPatchEarly();
-        patchPresence();
         addHeaderBarButton("custom-profile-btn", () => <CustomProfileButton />, 10);
         addContextMenuPatch("user-context", userContextMenuPatch);
 
@@ -1786,7 +1716,6 @@ export default definePlugin({
 
     stop() {
         customProfileGeneration++;
-        unpatchPresence();
         removeHeaderBarButton("custom-profile-btn");
         removeContextMenuPatch("user-context", userContextMenuPatch);
         FluxDispatcher.unsubscribe("CONNECTION_OPEN", onAccountSwitch);

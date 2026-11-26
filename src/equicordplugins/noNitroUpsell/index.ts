@@ -6,6 +6,7 @@
 
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
+import type { User } from "@vencord/discord-types";
 import { FluxDispatcher, OverridePremiumTypeStore, UserStore } from "@webpack/common";
 
 const NITRO_TIER_2 = 2;
@@ -78,6 +79,27 @@ export default definePlugin({
     authors: [Devs.thororen],
     patches: [
         {
+            find: ".INCREASED_MESSAGE_LENGTH,",
+            replacement: {
+                match: /(?<=function \i\(\i\)\{return )\i\(\i\.\i\.INCREASED_MESSAGE_LENGTH,\i\)/,
+                replace: "$self.canUseIncreasedMessageLength(arguments[0],$&)"
+            }
+        },
+        {
+            find: 'type:"MESSAGE_LENGTH_UPSELL"',
+            replacement: {
+                match: /(?<=if\(\i.length>\i\)\{)if\(\i\|\|null==\i\)/,
+                replace: "if(true)"
+            }
+        },
+        {
+            find: "#{intl::PREMIUM_MESSAGE_LENGTH_UPSELL_TOOLTIP}",
+            replacement: {
+                match: /(?<=\.PREMIUM_UPSELL\);)(?=.{0,50}\.PREMIUM_UPSELL_VIEWED)/,
+                replace: "return null;"
+            }
+        },
+        {
             find: '="OverridePremiumTypeStore"',
             replacement: {
                 match: /(hasPremiumTypeOverride\(\i\)\{return void 0!==\i\.premiumTypeOverride&&null!=\i&&\i\.id===\i\.default\.getId\(\))&&\(0,\i\.\i\)\(\i\)/,
@@ -102,6 +124,11 @@ export default definePlugin({
             ]
         }
     ],
+    canUseIncreasedMessageLength(user: User | null | undefined, original: boolean) {
+        return OverridePremiumTypeStore.hasPremiumTypeOverride(user)
+            ? OverridePremiumTypeStore.getPremiumTypeActual() === NITRO_TIER_2
+            : original;
+    },
     flux: {
         CONNECTION_OPEN() {
             scheduleSync();

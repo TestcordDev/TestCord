@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { definePluginSettings } from "@api/Settings";
 import { BaseText } from "@components/BaseText";
 import { Flex } from "@components/Flex";
@@ -23,6 +21,8 @@ import {
     React,
     useState,
 } from "@webpack/common";
+
+import managedStyle from "./style.css?managed";
 
 const settings = definePluginSettings({
     chunkSize: {
@@ -303,6 +303,7 @@ pause`;
 }
 
 export default definePlugin({
+    managedStyle,
     id: "File Splitter",
     name: "File Splitter",
     description:

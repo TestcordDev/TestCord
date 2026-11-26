@@ -55,6 +55,7 @@ tests/*
 !tests/autoredeem-codes.test.ts
 !tests/badgeReordering.test.ts
 !tests/personalBadgeLayouts.test.ts
+!tests/personalCosmetics.test.ts
 !tests/betterPlusReactsAutocomplete.test.ts
 !tests/betterDownload.test.ts
 !tests/notificationSounds.test.ts
@@ -76,3 +77,5 @@ tests/*
 !tests/serverDiffPermissions.test.ts
 !tests/profileAndMosaicPatches.test.ts
 !tests/nameStyleChanger.test.ts
+!tests/noNitroMessageLength.test.ts
+!tests/reactionTrackerNotifications.test.ts

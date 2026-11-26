@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
@@ -16,6 +14,7 @@ import { openBadgeSpooferModal } from "./components/BadgeSpooferModal";
 import { badgeSpooferEngine } from "./engine";
 import { applyHouse, type HouseId, HOUSES } from "./hypesquad";
 import { settings } from "./settings";
+import managedStyle from "./styles.css?managed";
 
 function formatProgress(p: { owned: boolean; current: number; threshold: number | null; unit: string | null; tier: string | null }): string {
     const unit = p.unit ? ` ${p.unit}` : "";
@@ -26,6 +25,7 @@ function formatProgress(p: { owned: boolean; current: number; threshold: number 
 const logger = new Logger("BadgeSpoofer", "#ff73fa");
 
 export default definePlugin({
+    managedStyle,
     id: "BadgeSpoofer",
     name: "BadgeSpoofer",
     description: "Farm Discord's Game Variety (games played) & Game Time (playtime) badges with real-time play sessions, track real Streaming hours with auto Go Live, and switch your real HypeSquad house.",

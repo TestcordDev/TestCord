@@ -19,25 +19,25 @@
 import { Logger } from "@utils/Logger";
 
 if (IS_DEV || IS_REPORTER) {
-    var traces = {} as Record<string, [number, any[]]>;
+    var traces = {} as Record<string, Array<[number, any[]]>>;
     var logger = new Logger("Tracer", "#FFD166");
 }
 
 export const beginTrace = !(IS_DEV || IS_REPORTER) ? () => { } :
     function beginTrace(name: string, ...args: any[]) {
-        if (name in traces) {
-            throw new Error(`Trace ${name} already exists!`);
-        }
-
-        traces[name] = [performance.now(), args];
+        // Nested traces with the same name are legitimate (a merged plugin's start()
+        // starts its feature plugins, which share its display name), so keep a stack
+        // per name instead of treating nesting as a double trace.
+        (traces[name] ??= []).push([performance.now(), args]);
     };
 
 export const finishTrace = !(IS_DEV || IS_REPORTER) ? () => 0 :
     function finishTrace(name: string) {
         const end = performance.now();
 
-        const [start, args] = traces[name];
-        delete traces[name];
+        const stack = traces[name];
+        const [start, args] = stack.pop()!;
+        if (!stack.length) delete traces[name];
 
         const totalTime = end - start;
         logger.debug(`${name} took ${totalTime}ms`, args);

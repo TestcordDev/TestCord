@@ -56,8 +56,8 @@ export default definePlugin({
                     replace: "$1arguments[0]?.collected?.isDragging?$self.dragItem():$2",
                 },
                 {
-                    match: /\[(\i\.\i)\](?=.{0,5}\[\i\?\?)/,
-                    replace: '[arguments[0].collected.isDragging?"":$1]',
+                    match: /(isInspected:(\i)\b[^}]{0,200}\}=\i.{0,260}?className:\i\(\)\(\i\.\i,\{[^}]{0,100}?\[\i\.\i\]:)\2\b(?=[^}]{0,100}\}\),"data-type":\i\.\i\.EMOJI)/,
+                    replace: "$1($2&&!arguments[0]?.collected?.isDragging)",
                 },
                 {
                     match: /(\[\i,\i\]=\i\.useState\(""\))/,

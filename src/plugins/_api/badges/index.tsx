@@ -13,14 +13,12 @@ import { CopyIcon, LinkIcon } from "@components/Icons";
 import { openContributorModal } from "@components/settings/tabs";
 import { getRawAssetUrls, getTbadgesAssetUrls, getTbadgesRawUrls, TESTCORD_TBADGES_GITLAB_RAW_BASE } from "@shared/repo";
 import { Devs } from "@utils/constants";
-import { copyWithToast, fetchUserProfile } from "@utils/discord";
-import { buildPronounsWithMarkers } from "@utils/installDate";
+import { copyWithToast } from "@utils/discord";
 import { Logger } from "@utils/Logger";
-import { isTestcordOG, shouldShowContributorBadge, shouldShowEquicordContributorBadge } from "@utils/misc";
-import { ZWSP } from "@utils/text";
+import { shouldShowContributorBadge, shouldShowEquicordContributorBadge } from "@utils/misc";
 import definePlugin from "@utils/types";
 import { waitFor } from "@webpack";
-import { Constants, ContextMenuApi, DisplayProfileUtils, Menu, RestAPI, showToast, UserProfileStore, UserStore } from "@webpack/common";
+import { ContextMenuApi, DisplayProfileUtils, Menu, showToast, UserProfileStore, UserStore } from "@webpack/common";
 import testcordArtistIconBase64 from "file://../../../../browser/TestcordArtist.png?base64";
 
 import Plugins, { PluginMeta } from "~plugins";
@@ -38,7 +36,9 @@ import {
 } from "./encryptedBadges";
 import { applyBadgeOrder, badgeLayoutKey, baseLayoutKey, buildFallbackNativeDirectoryBadge, type HydratableDirectoryBadge, hydrateSharedNativeDirectoryBadge, parseCosmeticDirectoryId, safeCosmeticIcon } from "./layoutModel";
 import { TestCordDonorModal, TestcordTranslatorModal, VencordDonorModal } from "./modals";
-import { getLayoutOwnerId, getPersonalBadgeLayout, getSharedCosmeticBadges, loadLocalBadgeLayout, startPersonalBadgeLayouts, stopPersonalBadgeLayouts } from "./personalLayouts";
+import { getLayoutOwnerId, getPersonalBadgeLayout, getSharedCosmeticBadges, getVisibleBadgeLayoutCosmetics, loadLocalBadgeLayout, startPersonalBadgeLayouts, stopPersonalBadgeLayouts } from "./personalLayouts";
+import { emitUserBadgeAuthChange, isVerifiedTestcordOG, isVerifiedTestcordUser, startUserBadgeAuth, stopUserBadgeAuth } from "./userBadgeAuth";
+import { openUserBadgeAuthModal } from "./UserBadgeAuthModal";
 
 const CONTRIBUTOR_BADGE = "https://cdn.discordapp.com/emojis/1092089799109775453.png?size=64";
 const EQUICORD_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/favicon.png";
@@ -107,7 +107,9 @@ const TestcordUserBadge: ProfileBadge = {
     description: "Testcord User",
     iconSrc: HEART_BADGE_ICON,
     position: BadgePosition.START,
-    shouldShow: ({ userId }) => !!UserProfileStore.getUserProfile(userId)?.pronouns?.includes(ZWSP),
+    // Only granted to accounts verified via identify-only OAuth with the Testcord bot.
+    shouldShow: ({ userId }) => isVerifiedTestcordUser(userId),
+    onClick: () => openUserBadgeAuthModal(),
     props: {
         style: {
             transform: "scale(0.9)"
@@ -126,14 +128,10 @@ const TestcordOGBadge: ProfileBadge = {
     rarity: BadgeRarity.MYTHIC,
     iconSrc: TESTCORD_OG_BADGE,
     position: BadgePosition.START,
-    // OG badge only for Testcord users (pronouns heart marker present) whose
-    // stored Testcord join timestamp is before 2027. Non-Testcord users must not
-    // get it even if a join timestamp leaked into localStorage.
-    shouldShow: ({ userId }) => {
-        const profile = UserProfileStore.getUserProfile(userId);
-        if (!profile?.pronouns?.includes(ZWSP)) return false;
-        return isTestcordOG(userId);
-    },
+    // Only granted to accounts verified via the Testcord bot whose first
+    // server-recorded authorization predates the OG cutoff (2027-01-01 UTC).
+    shouldShow: ({ userId }) => isVerifiedTestcordOG(userId),
+    onClick: () => openUserBadgeAuthModal(),
     props: withImageFallbackProps(TESTCORD_OG_BADGE_URLS, {
         borderRadius: "50%",
         transform: "scale(0.9)"
@@ -195,10 +193,8 @@ function updateBadgeLayoutViews() {
     nativeDirectoryStore?.emitChange();
 }
 
-// Other users' shared cosmetics and encrypted badges are opt-in (TestcordHelper >
-// showGlobalSpoofedBadges, default off): they only change what you *see* on someone else's
-// profile, and rendering them costs an API lookup per profile you open. Your own badges are
-// never gated by this.
+// Other users' shared badge cosmetics and encrypted custom badges are opt-in.
+// Verified Testcord badges use the same lookup, but don't depend on this setting.
 function globalSpoofsVisible(userId: string): boolean {
     if (userId === UserStore.getCurrentUser()?.id) return true;
     if (userId === getLayoutOwnerId()) return true;
@@ -308,7 +304,7 @@ async function loadAllBadges(noCache = false) {
         }
     });
 
-    const selfId = UserStore.getCurrentUser()?.id;
+    const selfId = getLayoutOwnerId() || UserStore.getCurrentUser()?.id;
     if (noCache) {
         await refetchEncryptedBadges(selfId);
     } else {
@@ -317,33 +313,6 @@ async function loadAllBadges(noCache = false) {
 }
 
 let intervalId: any;
-
-const badgeLogger = new Logger("BadgeAPI");
-
-async function ensurePronounsMarker() {
-    if ((Settings as any).plugins?.TestcordHelper?.pronounsBadge === false) return;
-
-    const selfId = UserStore.getCurrentUser()?.id;
-    if (!selfId) return;
-
-    try {
-        const profile = UserProfileStore.getUserProfile(selfId)
-            ?? await fetchUserProfile(selfId, {}, false).catch(() => undefined);
-        if (!profile) return;
-        const current: string | undefined = profile.pronouns;
-        const desired = buildPronounsWithMarkers(current, true);
-        if (current === desired || desired.length > 40) return;
-
-        await RestAPI.patch({
-            url: Constants.Endpoints.USER_PROFILE("@me"),
-            body: { pronouns: desired }
-        });
-        await fetchUserProfile(selfId, {}, false);
-        badgeLogger.debug("Appended Testcord marker to pronouns");
-    } catch (e) {
-        badgeLogger.error("Failed to add Testcord marker to pronouns", e);
-    }
-}
 
 function toDirectoryBadge(b: ProfileBadge, userId: string): DirectoryBadge {
     const id = `vc-${userId}-${b.id}`;
@@ -503,6 +472,9 @@ export default definePlugin({
         "Arrange My Badges"() {
             openPersonalBadgeEditor(() => getCurrentBadgeCandidates());
         },
+        "Testcord Badge Authorization"() {
+            openUserBadgeAuthModal();
+        },
         async "Refetch Badges"() {
             await loadAllBadges(true);
             showToast({ text: "Successfully refetched badges!", variant: "success" });
@@ -511,20 +483,27 @@ export default definePlugin({
 
     flux: {
         LOGOUT() {
+            stopEncryptedBadges();
             stopPersonalBadgeLayouts();
             startPersonalBadgeLayouts(updateBadgeLayoutViews);
+            stopUserBadgeAuth();
+            startUserBadgeAuth(updateBadgeLayoutViews);
         },
         CONNECTION_OPEN() {
+            bindEncryptedBadgesState(TestcordCustomBadges, emitUserBadgeAuthChange);
             const userId = getLayoutOwnerId();
-            if (userId) void loadLocalBadgeLayout(userId);
+            if (userId) {
+                void loadLocalBadgeLayout(userId);
+                void warmUpEncryptedBadges(userId);
+            }
         },
         USER_PROFILE_FETCH_START({ userId }: { userId?: string; }) {
-            if (userId && (Settings as any).plugins?.TestcordHelper?.enableCustomBadges !== false && globalSpoofsVisible(userId)) {
+            if (userId && Settings.plugins.TestcordHelper?.enableCustomBadges !== false && globalSpoofsVisible(userId)) {
                 enqueueEncryptedBadgeLookup(userId);
             }
         },
         USER_PROFILE_MODAL_OPEN({ userId }: { userId?: string; }) {
-            if (userId && (Settings as any).plugins?.TestcordHelper?.enableCustomBadges !== false && globalSpoofsVisible(userId)) {
+            if (userId && Settings.plugins.TestcordHelper?.enableCustomBadges !== false && globalSpoofsVisible(userId)) {
                 enqueueEncryptedBadgeLookup(userId, true);
             }
         }
@@ -538,11 +517,12 @@ export default definePlugin({
             if (generation === layoutGeneration) nativeDirectoryStore = store;
         });
         startPersonalBadgeLayouts(updateBadgeLayoutViews);
-        bindEncryptedBadgesState(TestcordCustomBadges, updateBadgeLayoutViews);
+        startUserBadgeAuth(updateBadgeLayoutViews);
+        bindEncryptedBadgesState(TestcordCustomBadges, emitUserBadgeAuthChange);
         const ownerId = getLayoutOwnerId();
         if (ownerId) await loadLocalBadgeLayout(ownerId);
-        setTimeout(() => ensurePronounsMarker(), 100);
         await loadAllBadges();
+        if (generation !== layoutGeneration) return;
         clearInterval(intervalId);
         intervalId = setInterval(loadAllBadges, 1000 * 60 * 30); // 30 minutes
     },
@@ -553,6 +533,7 @@ export default definePlugin({
         clearInterval(intervalId);
         stopEncryptedBadges();
         stopPersonalBadgeLayouts();
+        stopUserBadgeAuth();
         DirectoryBadges = {};
         HydratedNativeDirectoryBadges.clear();
         NativeCatalogTemplates.clear();
@@ -591,7 +572,10 @@ export default definePlugin({
 
     getDirectoryBadge(id: string | number, userId?: string) {
         if (typeof id === "string") return DirectoryBadges[id];
-        if (typeof id === "number" && userId) return HydratedNativeDirectoryBadges.get(`${userId}:${id}`);
+        if (typeof id === "number" && userId && globalSpoofsVisible(userId)
+            && getVisibleBadgeLayoutCosmetics(userId).some(b => parseCosmeticDirectoryId(b.key) === id)) {
+            return HydratedNativeDirectoryBadges.get(`${userId}:${id}`);
+        }
         return undefined;
     },
 
@@ -612,6 +596,10 @@ export default definePlugin({
 
     openBadgeLayoutEditor() {
         openPersonalBadgeEditor(() => getCurrentBadgeCandidates());
+    },
+
+    async refetchBadges() {
+        await loadAllBadges(true);
     },
 
     openBadgeEditorChooser(openDiscord: () => void) {
@@ -665,7 +653,7 @@ export default definePlugin({
             }
         }
         const fallbackSharedNative: DirectoryBadge[] = [];
-        const cosmetics = getPersonalBadgeLayout(userId)?.cosmetics ?? [];
+        const cosmetics = globalSpoofsVisible(userId) ? getVisibleBadgeLayoutCosmetics(userId) : [];
         const sharedProfileByKey = new Map(sharedCosmeticsFor(userId).map(b => [badgeLayoutKey(b), b]));
 
         for (const shared of cosmetics) {

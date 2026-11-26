@@ -6,6 +6,7 @@
 
 import type { ProfileBadge } from "@api/Badges";
 import * as DataStore from "@api/DataStore";
+import { PlainSettings } from "@api/Settings";
 import { Logger } from "@utils/Logger";
 import { AuthenticationStore, UserProfileStore, UserStore } from "@webpack/common";
 
@@ -105,6 +106,10 @@ export function hasLayoutAuthorization(userId: string): boolean {
     return ownerSession?.userId === userId && ownerSession.expiresAt > Date.now() + 30_000;
 }
 
+export function getLayoutOwnerToken(userId: string): string | null {
+    return hasLayoutAuthorization(userId) && ownerSession ? ownerSession.token : null;
+}
+
 export async function finishLayoutAuthorization(userId: string, start: LayoutOAuthStart, location: string) {
     const url = new URL(location);
     const expected = new URL(start.redirectUri);
@@ -135,8 +140,14 @@ export async function deleteSharedBadgeLayout(userId: string, expectedRevision: 
     emitBadgeLayoutChange();
 }
 
+export function getVisibleBadgeLayoutCosmetics(userId: string) {
+    if (PlainSettings.plugins.TestcordHelper?.showSharedCosmeticBadges === false
+        && userId !== getLayoutOwnerId() && userId !== UserStore.getCurrentUser()?.id) return [];
+    return getPersonalBadgeLayout(userId)?.cosmetics ?? [];
+}
+
 export function getSharedCosmeticBadges(userId: string): ProfileBadge[] {
-    return (getPersonalBadgeLayout(userId)?.cosmetics ?? []).map(badge => ({
+    return getVisibleBadgeLayoutCosmetics(userId).map(badge => ({
         id: `tc-shared-cosmetic-${encodeURIComponent(badge.key)}`,
         layoutKey: badge.key,
         cosmetic: true,
