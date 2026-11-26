@@ -24,6 +24,7 @@ import {
     type PersonalProfileCosmetics,
     safeBannerMediaUrl,
     safeCosmeticMediaUrl,
+    withAvatarPalette,
 } from "../src/plugins/_api/cosmetics/cosmeticsModel";
 import {
     EXPERIMENTAL_API_TAB_KEYS,
@@ -294,6 +295,42 @@ describe("Local cosmetics detection across plugins", () => {
         assert.equal(detected.sources.theme, undefined);
         assert.equal(detected.cosmetics.themeColors, undefined);
         assert.equal(detected.cosmetics.accentColor, undefined);
+    });
+
+    it("can share the avatar-derived palette when no profile colors are set", () => {
+        const local = detectLocalCosmeticsFromInputs({
+            realAccountId: ownerId,
+            displayProfile: { themeColors: [null, null] },
+            effectiveProfile: { banner: "https://i.imgur.com/example.png" },
+        });
+        const detected = withAvatarPalette(local, [[66, 66, 64], [221, 222, 218], [0, 0, 0]]);
+
+        assert.equal(detected.sources.theme, "Avatar palette");
+        assert.equal(detected.cosmetics.banner, local.cosmetics.banner);
+        assert.deepEqual(filterCosmeticsBySelection(detected.cosmetics, { banner: false, theme: true }), {
+            version: 1,
+            themeColors: [0x424240, 0xdddeda],
+        });
+        assert.equal(filterCosmeticsBySelection(detected.cosmetics, { banner: false, theme: false }), null);
+    });
+
+    it("does not substitute an avatar palette for a theme, a solid accent, or a spoofed identity", () => {
+        const palette = [[66, 66, 64], [221, 222, 218]];
+        for (const input of [
+            { displayProfile: { themeColors: [0, 0xffffff] } },
+            { displayProfile: { accentColor: 0 } },
+            { currentUser: { id: "996137713432530976" } },
+        ]) {
+            const local = detectLocalCosmeticsFromInputs({ realAccountId: ownerId, ...input });
+            assert.equal(withAvatarPalette(local, palette), local);
+        }
+    });
+
+    it("requires two valid RGB swatches for an avatar palette", () => {
+        const local = detectLocalCosmeticsFromInputs({ realAccountId: ownerId });
+        for (const palette of [null, [], [[0, 0, 0]], [[0, 0, 0], [1, 2, 256]], [[0, 0, 0], [1, 2.5, 3]]]) {
+            assert.equal(withAvatarPalette(local, palette), local);
+        }
     });
 
     it("detects FakeProfileThemes 3y3 bio colors, USRBG banner, and NameStyleChanger + TestcordCosmetics", () => {

@@ -25,6 +25,7 @@ import {
     filterCosmeticsBySelection,
     hasAnySharedCosmetic,
     type PersonalProfileCosmetics,
+    withAvatarPalette,
 } from "@plugins/_api/cosmetics/cosmeticsModel";
 import {
     deleteSharedProfileCosmetics,
@@ -40,7 +41,8 @@ import {
 import { fontMap } from "@testcordplugins/NameStyleChanger";
 import { fetchUserProfile } from "@utils/discord";
 import { Margins } from "@utils/margins";
-import { React, showToast, Toasts, useEffect, useMemo, UserProfileStore, UserStore, useState } from "@webpack/common";
+import { useAwaiter } from "@utils/react";
+import { DisplayProfileUtils, ImageUtils, React, showToast, Toasts, useEffect, useMemo, UserProfileStore, UserStore, useState } from "@webpack/common";
 import type { CSSProperties } from "react";
 
 interface CategoryDescriptor {
@@ -56,8 +58,8 @@ const CATEGORIES: CategoryDescriptor[] = [
     {
         key: "theme",
         title: "Profile Theme & Accent Color",
-        description: "Primary & secondary profile gradient colors and accent color from FakeUserSwitcher, CustomProfile, FakeUserProfile, FakeProfile, or FakeProfileThemes.",
-        emptyDescription: "No custom profile colors detected. Choose Use in Testcord Cosmetics in FakeProfileThemes, or set profile colors in FakeUserSwitcher.",
+        description: "Profile theme and accent colors. If none are set, Testcord can use the palette Discord generates from your avatar.",
+        emptyDescription: "No profile palette detected. Choose Use in Testcord Cosmetics in FakeProfileThemes, or set profile colors in FakeUserSwitcher.",
         available: d => Boolean(d.cosmetics.themeColors || d.cosmetics.accentColor !== undefined),
         summarize: d => {
             const c = d.cosmetics;
@@ -194,15 +196,29 @@ function TestcordCosmeticsTab() {
     ]);
     const helperSettings = settings.plugins.TestcordHelper;
 
-    const [detected, setDetected] = useState(() => detectLocalCosmetics());
+    const [localCosmetics, setDetected] = useState(() => detectLocalCosmetics());
     const [selection, setSelection] = useState<CosmeticSelection>({ ...DEFAULT_COSMETIC_SELECTION });
     const [, setTick] = useState(0);
     const [busy, setBusy] = useState(false);
     const [status, setStatus] = useState<{ error: boolean; text: string; } | null>(null);
 
-    const ownerId = detected.realAccountId || getCosmeticsOwnerId();
+    const ownerId = localCosmetics.realAccountId || getCosmeticsOwnerId();
     const synced = ownerId ? getSyncedProfileCosmetics(ownerId) : undefined;
     const isAuthorized = ownerId ? hasCosmeticsAuthorization(ownerId) : false;
+    const currentUser = UserStore.getCurrentUser();
+    const { themeColors, accentColor } = localCosmetics.cosmetics;
+    const paletteAvatarUrl = currentUser && currentUser.id === ownerId && !localCosmetics.isFakeIdentityActive
+        && !themeColors && accentColor === undefined && DisplayProfileUtils.getDisplayProfile(ownerId)?.canEditThemes
+        ? currentUser.getAvatarURL(undefined, 80)
+        : undefined;
+    const [avatarPalette] = useAwaiter(async () => {
+        if (!paletteAvatarUrl) return null;
+        const colors: unknown = await ImageUtils.extractColors?.(paletteAvatarUrl);
+        return { ownerId, url: paletteAvatarUrl, colors };
+    }, { fallbackValue: null, deps: [ownerId, paletteAvatarUrl] });
+    const detected = useMemo(() => avatarPalette?.ownerId === ownerId && avatarPalette.url === paletteAvatarUrl
+        ? withAvatarPalette(localCosmetics, avatarPalette.colors)
+        : localCosmetics, [localCosmetics, avatarPalette, ownerId, paletteAvatarUrl]);
 
     useEffect(() => {
         const onStoreOrCosmeticsChange = () => {
@@ -252,7 +268,6 @@ function TestcordCosmeticsTab() {
         return synced?.cosmetics ?? null;
     }, [hasSelectedAnything, selectedCosmetics, selectedPendingBanner, synced]);
 
-    const currentUser = UserStore?.getCurrentUser?.();
     const displayName = currentUser?.globalName || currentUser?.username || "Your Account";
     const avatarUrl = (currentUser as any)?.getAvatarURL?.(undefined, 80, true)
         ?? "https://cdn.discordapp.com/embed/avatars/0.png";

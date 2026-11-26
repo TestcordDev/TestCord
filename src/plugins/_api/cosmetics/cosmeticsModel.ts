@@ -581,6 +581,25 @@ export interface DetectedLocalCosmetics {
     warnings: string[];
 }
 
+export function withAvatarPalette(detected: DetectedLocalCosmetics, palette: unknown): DetectedLocalCosmetics {
+    const { cosmetics } = detected;
+    if (detected.isFakeIdentityActive || cosmetics.themeColors || cosmetics.accentColor !== undefined || !Array.isArray(palette)) return detected;
+
+    const themeColors = parseLocalThemeColors(palette.slice(0, 2).map((rgb: unknown) => {
+        if (!Array.isArray(rgb) || rgb.length !== 3) return undefined;
+        const [r, g, b] = rgb;
+        if (![r, g, b].every((channel: unknown) => typeof channel === "number" && Number.isInteger(channel) && channel >= 0 && channel <= 255)) return undefined;
+        return (r << 16) | (g << 8) | b;
+    }));
+    if (!themeColors) return detected;
+
+    return {
+        ...detected,
+        cosmetics: { ...cosmetics, themeColors },
+        sources: { ...detected.sources, theme: "Avatar palette" },
+    };
+}
+
 export interface LocalCosmeticsDetectionInputs {
     realAccountId: string;
     currentUser?: Record<string, any> | null;
