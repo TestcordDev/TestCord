@@ -2,7 +2,7 @@ workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_TAG
-    - if: $CI_COMMIT_BRANCH =~ /^(main|dev|dev2|x2b|translation)$/
+    - if: $CI_COMMIT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "web"
 
 stages:
