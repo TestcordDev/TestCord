@@ -55,6 +55,7 @@ import {
     SoundboardIconFallback,
     stopModuleManager,
     subscribeModules,
+    TOGGLE_LABELS,
 } from "./modules";
 import { SettingsGearIcon } from "./modules/icons";
 
@@ -244,8 +245,20 @@ async function loadConfigs() {
             (await DataStore.get<Record<string, ButtonConfig>>(OLD_BUTTON_CONFIG_KEY)) ?? {};
         if (Object.keys(fallback).length > 0) buttonConfigs = fallback;
     }
+
+    const drawerLabel = "Toggle Plugin Panel";
+    let migrated = false;
+    for (const alias of TOGGLE_LABELS[drawerLabel]) {
+        const cfg = buttonConfigs[alias];
+        if (!cfg) continue;
+        buttonConfigs[drawerLabel] ??= { ...cfg, label: drawerLabel };
+        delete buttonConfigs[alias];
+        migrated = true;
+    }
+
     configsLoaded = true;
-    rebuildLinkIndex();
+    if (migrated) saveConfigs();
+    else rebuildLinkIndex();
 }
 
 function saveConfigs() {
