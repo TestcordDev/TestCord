@@ -1,0 +1,132 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+
+import { transformSync } from "esbuild";
+
+function harness({ analyticsToken = "analytics", nativeStatus = 204, nativeThrows = false, activityStatus = 200 } = {}) {
+    const requests: Array<{ url: string; retries?: number; rejectWithError?: boolean }> = [];
+    let nativeCalls = 0;
+    let fetchCalls = 0;
+    const imports: Record<string, unknown> = {
+        "@api/DataStore": { get: async () => null, set: async () => {}, del: async () => {} },
+        "@utils/Logger": { Logger: class { info() {} warn() {} error() {} } },
+        "@utils/misc": { sleep: async () => {} },
+        "@webpack": { findByPropsLazy: (prop: string) => prop === "getSuperPropertiesBase64"
+            ? { getSuperPropertiesBase64: () => "props" }
+            : { getAnalyticsToken: () => analyticsToken, getToken: () => "auth", getSessionId: () => "session" } },
+        "@webpack/common": {
+            RestAPI: {
+                get: async (request: { url: string }) => { requests.push(request); return { status: 200, body: {} }; },
+                post: async (request: { url: string; retries?: number; rejectWithError?: boolean }) => {
+                    requests.push(request);
+                    return { status: activityStatus, body: activityStatus === 200 ? { token: "next" } : {} };
+                }
+            },
+            SelectedChannelStore: { getVoiceChannelId: () => null },
+            RTCConnectionStore: { getMediaSessionId: () => null },
+            UserStore: { getCurrentUser: () => ({ id: "self" }) }
+        }
+    };
+    const module = { exports: {} };
+    vm.runInNewContext(transformSync(readFileSync(new URL("./engine.ts", import.meta.url), "utf8"), { loader: "ts", format: "cjs" }).code, {
+        module, exports: module.exports,
+        require: (id: string) => { assert.ok(id in imports, `Unexpected import ${id}`); return imports[id]; },
+        crypto, AbortController, navigator: { language: "en-US" },
+        setInterval: () => 1, clearInterval() {}, setTimeout, clearTimeout,
+        VencordNative: { privacy: { postScienceEvents: async () => {
+            nativeCalls++;
+            if (nativeThrows) throw new Error("Transport disconnected");
+            return { status: nativeStatus };
+        } } },
+        fetch: async () => { fetchCalls++; return { status: 204 }; }
+    });
+    // The VM exposes TypeScript-private methods to exercise the real engine.
+    const engine = (module.exports as { badgeSpooferEngine: Record<string, any> }).badgeSpooferEngine;
+    return { engine, requests, nativeCalls: () => nativeCalls, fetchCalls: () => fetchCalls };
+}
+
+const session = () => ({
+    game: { id: "1", name: "Example", exe: "game.exe" }, gameSessionId: "game-session",
+    startedAt: Date.now() - 3_600_000, lastBeatAt: Date.now() - 300_000,
+    sessionHours: 1, activityToken: "previous", lastActivityReportAt: Date.now() - 60_000,
+    reportedSeconds: 0
+});
+
+test("plugin startup does not resume telemetry-producing jobs", () => {
+    const source = readFileSync(new URL("./index.tsx", import.meta.url), "utf8");
+    const startup = source.slice(source.indexOf("async start()"), source.indexOf("    commands:"));
+    assert.ok(startup.includes("badgeSpooferEngine.init()"));
+    assert.equal(startup.includes("resumePendingJob"), false);
+    assert.equal(startup.includes("startMassSpoof"), false);
+    assert.equal(source.includes("SET_ANALYTICS_TOKEN()"), false);
+});
+
+test("stop cancels both workers without sending more requests", () => {
+    const h = harness();
+    h.engine.stopSpoofing();
+    assert.equal(h.engine.cancelRequested, true);
+    assert.equal(h.engine.massCancelRequested, true);
+    assert.equal(h.requests.length, 0);
+});
+
+test("science is never sent without an analytics token", async () => {
+    const h = harness({ analyticsToken: "" });
+    assert.equal(await h.engine.sendScience([]), 0);
+    assert.equal(h.nativeCalls(), 0);
+    assert.equal(h.fetchCalls(), 0);
+});
+
+test("ambiguous native failure is not replayed through a second transport", async () => {
+    const h = harness({ nativeThrows: true });
+    assert.equal(await h.engine.sendScience([]), 0);
+    assert.equal(h.nativeCalls(), 1);
+    assert.equal(h.fetchCalls(), 0);
+});
+
+test("rejected activity reports do not advance tokens or playtime", async () => {
+    const h = harness({ activityStatus: 429 });
+    const active = session();
+    assert.equal(await h.engine.reportActivity(active, false), false);
+    assert.equal(active.activityToken, null);
+    assert.equal(active.lastActivityReportAt, null);
+    assert.equal(active.reportedSeconds, 0);
+    assert.equal(h.requests[0].retries, 0);
+    assert.equal(h.requests[0].rejectWithError, true);
+});
+
+test("accepted activity reports chain tokens and count only elapsed seconds", async () => {
+    const h = harness();
+    const active = session();
+    assert.equal(await h.engine.reportActivity(active, false), true);
+    assert.equal(active.activityToken, "next");
+    assert.equal(active.reportedSeconds, 60);
+});
+
+test("failed final report is not announced as a completed game", async () => {
+    const h = harness({ activityStatus: 403 });
+    const active = session();
+    await h.engine.endSession(active, true);
+    assert.equal(h.engine.getStats().totalGamesClaimed, 0);
+    assert.equal(h.engine.getStats().totalHoursClaimed, 0);
+});
+
+test("all games and configured defaults reach the modal without the hidden 25-game cap", () => {
+    const source = readFileSync(new URL("./components/BadgeSpooferModal.tsx", import.meta.url), "utf8");
+    assert.match(source, /useState\(String\(settings\.store\.sessionHours/);
+    assert.match(source, /\? totalAvailableGames/);
+});
+
+test("the stop command cancels both the run and the mass worker", () => {
+    const source = readFileSync(new URL("./index.tsx", import.meta.url), "utf8");
+    const stopCommand = source.slice(source.indexOf('name: "badgespoof-stop"'));
+    assert.ok(stopCommand.indexOf("cancelSpoofing()") < stopCommand.indexOf("cancelMassSpoof()"));
+    assert.ok(stopCommand.includes("cancelMassSpoof()"));
+});

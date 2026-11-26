@@ -37,26 +37,8 @@ export default definePlugin({
         "Open Badge Spoofer": () => openBadgeSpooferModal()
     },
 
-    flux: {
-        SET_ANALYTICS_TOKEN() {
-            void badgeSpooferEngine.resumePendingJob();
-        }
-    },
-
     async start() {
         await badgeSpooferEngine.init();
-
-        const job = badgeSpooferEngine.getPendingJob();
-        if (job) {
-            Toasts.show({
-                id: Toasts.genId(),
-                message: `Badge Spoofer resuming saved run (${job.completed}/${job.games.length} games)...`,
-                type: Toasts.Type.MESSAGE
-            });
-            void badgeSpooferEngine.resumePendingJob();
-        }
-
-        void badgeSpooferEngine.startMassSpoof(undefined, undefined, true);
     },
 
     stop() {
@@ -291,6 +273,7 @@ export default definePlugin({
                 }
 
                 await badgeSpooferEngine.cancelSpoofing();
+                badgeSpooferEngine.cancelMassSpoof();
                 sendBotMessage(channel.id, {
                     content: running ? "Badge Spoofer stopped." : "Saved Badge Spoofer run discarded."
                 });

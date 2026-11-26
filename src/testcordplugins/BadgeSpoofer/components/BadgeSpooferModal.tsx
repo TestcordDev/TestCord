@@ -10,13 +10,14 @@ import { Button, Forms, Modal, React, Text, TextInput, Toasts, useEffect, useRef
 
 import { badgeSpooferEngine } from "../engine";
 import { HypeSquadPicker } from "../hypesquad";
+import { settings } from "../settings";
 import type { ServerProgress, SpoofJob, SpoofLog, SpoofProgress } from "../types";
 
 export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps }) {
-    const [hours, setHours] = useState("1");
-    const [streamHours, setStreamHours] = useState("2");
-    const [gameCount, setGameCount] = useState("");
-    const [concurrency, setConcurrency] = useState("5");
+    const [hours, setHours] = useState(String(settings.store.sessionHours ?? 1));
+    const [streamHours, setStreamHours] = useState(String(settings.store.defaultStreamHours ?? 2));
+    const [gameCount, setGameCount] = useState("all");
+    const [concurrency, setConcurrency] = useState(String(settings.store.concurrency ?? 5));
     const [fingerprint, setFingerprint] = useState("");
     const [stats, setStats] = useState(() => badgeSpooferEngine.getStats());
     const [totalAvailableGames, setTotalAvailableGames] = useState(0);
@@ -90,9 +91,9 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             return;
         }
 
-        const parsedCount = !gameCount.trim() || gameCount.toLowerCase() === "all"
-            ? 25
-            : Math.min(Number(gameCount) || 25, totalAvailableGames);
+        const parsedCount = !gameCount.trim() || gameCount.trim().toLowerCase() === "all"
+            ? totalAvailableGames
+            : Math.min(Math.max(1, Math.floor(Number(gameCount) || 1)), totalAvailableGames);
         const parsedHours = Math.min(Math.max(0.25, Number(hours) || 1), 24);
         const parsedConcurrency = Math.min(Math.max(1, Number(concurrency) || 5), 10);
         const parsedStreamHours = Math.max(0, Number(streamHours) || 0);
