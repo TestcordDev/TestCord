@@ -198,7 +198,7 @@ export function parseFlexibleColorInt(value: unknown): number | undefined {
     return undefined;
 }
 
-function parseLocalThemeColors(value: unknown): [number, number] | undefined {
+export function parseLocalThemeColors(value: unknown): [number, number] | undefined {
     if (!Array.isArray(value)) return undefined;
     const primary = parseFlexibleColorInt(value[0]);
     const secondary = parseFlexibleColorInt(value[1]);
@@ -738,13 +738,19 @@ export function detectLocalCosmeticsFromInputs(inputs: LocalCosmeticsDetectionIn
         tryResolveBanner(usrbgBannerUrl, "USRBG");
     }
 
-    // 2. Theme & Accent Colors (rendered profile -> FakeUserSwitcher settings -> stored profile -> 3y3 bio)
+    // 2. Theme & Accent Colors (selected FakeProfileThemes palette -> rendered profile -> FakeUserSwitcher settings -> stored profile -> 3y3 bio)
+    const fakeProfileThemes = plugins?.FakeProfileThemes;
+    const testcordPalette = fakeProfileThemes?.enabled && SNOWFLAKE_RE.test(realAccountId)
+        ? parseLocalThemeColors(fakeProfileThemes.testcordThemeColors?.[realAccountId])
+        : undefined;
     const manualAccent = fusManual ? parseFlexibleColorInt(fus?.manualAccentColor) : undefined;
     const manualSecondary = fusManual ? parseFlexibleColorInt(fus?.manualAccentColor2) : undefined;
-    draft.themeColors = parseLocalThemeColors(displayProfile?.themeColors)
+    draft.themeColors = testcordPalette
+        ?? parseLocalThemeColors(displayProfile?.themeColors)
         ?? (manualAccent !== undefined ? [manualAccent, manualSecondary ?? manualAccent] : undefined);
-    draft.accentColor = parseFlexibleColorInt(displayProfile?.accentColor) ?? manualAccent ?? fusBannerHex;
-    if (manualAccent !== undefined || fusBannerHex !== undefined) sources.theme = "FakeUserSwitcher";
+    draft.accentColor = testcordPalette?.[1] ?? parseFlexibleColorInt(displayProfile?.accentColor) ?? manualAccent ?? fusBannerHex;
+    if (testcordPalette) sources.theme = "FakeProfileThemes";
+    else if (manualAccent !== undefined || fusBannerHex !== undefined) sources.theme = "FakeUserSwitcher";
 
     const profileVariants = [effectiveProfile, effectiveProfile?.userProfile, effectiveProfile?.user_profile];
     for (const profile of profileVariants) {

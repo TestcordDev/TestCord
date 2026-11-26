@@ -6,7 +6,7 @@
 
 import "./cosmeticsTab.css";
 
-import { useSettings } from "@api/Settings";
+import { SettingsStore, useSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Divider } from "@components/Divider";
 import { FormSwitch } from "@components/FormSwitch";
@@ -57,7 +57,7 @@ const CATEGORIES: CategoryDescriptor[] = [
         key: "theme",
         title: "Profile Theme & Accent Color",
         description: "Primary & secondary profile gradient colors and accent color from FakeUserSwitcher, CustomProfile, FakeUserProfile, FakeProfile, or FakeProfileThemes.",
-        emptyDescription: "No custom profile colors detected. To set local colors, open FakeUserSwitcher → Profile Cosmetics → Profile colors and enable Apply cosmetics to my account.",
+        emptyDescription: "No custom profile colors detected. Choose Use in Testcord Cosmetics in FakeProfileThemes, or set profile colors in FakeUserSwitcher.",
         available: d => Boolean(d.cosmetics.themeColors || d.cosmetics.accentColor !== undefined),
         summarize: d => {
             const c = d.cosmetics;
@@ -211,6 +211,7 @@ function TestcordCosmeticsTab() {
         };
 
         const unsubscribe = subscribeCosmetics(onStoreOrCosmeticsChange);
+        SettingsStore.addPrefixChangeListener("plugins.FakeProfileThemes", onStoreOrCosmeticsChange);
         UserProfileStore?.addChangeListener?.(onStoreOrCosmeticsChange);
         UserStore?.addChangeListener?.(onStoreOrCosmeticsChange);
 
@@ -224,6 +225,7 @@ function TestcordCosmeticsTab() {
 
         return () => {
             unsubscribe();
+            SettingsStore.removePrefixChangeListener("plugins.FakeProfileThemes", onStoreOrCosmeticsChange);
             UserProfileStore?.removeChangeListener?.(onStoreOrCosmeticsChange);
             UserStore?.removeChangeListener?.(onStoreOrCosmeticsChange);
         };

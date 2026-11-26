@@ -337,6 +337,47 @@ describe("Local cosmetics detection across plugins", () => {
         });
     });
 
+    it("shares an explicitly selected FakeProfileThemes palette without a 3y3 bio tag", () => {
+        const detected = detectLocalCosmeticsFromInputs({
+            realAccountId: ownerId,
+            effectiveProfile: { bio: "Plain bio" },
+            displayProfile: { themeColors: [0x112233, 0x445566], accentColor: 0x112233 },
+            plugins: {
+                FakeProfileThemes: { enabled: true, testcordThemeColors: { [ownerId]: [0xabcdef, 0] } },
+                FakeUserSwitcher: { enabled: true, spoofActive: true, overlaySelf: true, manualAccentColor: "#aabbcc" },
+            },
+        });
+
+        assert.equal(detected.sources.theme, "FakeProfileThemes");
+        assert.deepEqual(filterCosmeticsBySelection(detected.cosmetics, { theme: true }), {
+            version: 1,
+            themeColors: [0xabcdef, 0],
+            accentColor: 0,
+        });
+        assert.equal(filterCosmeticsBySelection(detected.cosmetics, { theme: false }), null);
+    });
+
+    it("ignores unselected, disabled, malformed, or other accounts' FakeProfileThemes palettes", () => {
+        const otherId = "996137713432530976";
+        const pluginSettings = [
+            { enabled: true },
+            { enabled: false, testcordThemeColors: { [ownerId]: [0xabcdef, 0] } },
+            { enabled: true, testcordThemeColors: { [ownerId]: [0xabcdef, -1] } },
+            { enabled: true, testcordThemeColors: { [otherId]: [0xabcdef, 0] } },
+        ];
+
+        for (const FakeProfileThemes of pluginSettings) {
+            const detected = detectLocalCosmeticsFromInputs({
+                realAccountId: ownerId,
+                currentUser: { id: otherId },
+                plugins: { FakeProfileThemes },
+            });
+
+            assert.deepEqual(detected.cosmetics, { version: 1 });
+            assert.equal(detected.sources.theme, undefined);
+        }
+    });
+
     it("flags isFakeIdentityActive only when identity spoofing (not overlaySelf) is active", () => {
         const detected = detectLocalCosmeticsFromInputs({
             realAccountId: ownerId,
