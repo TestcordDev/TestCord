@@ -10,7 +10,7 @@ import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, MessageStore, NavigationRouter, UserStore } from "@webpack/common";
 
-let reactions = {};
+const reactions = new Map<string, string[]>();
 let timeoutId: NodeJS.Timeout | null = null;
 
 const settings = definePluginSettings({
@@ -53,35 +53,32 @@ export default definePlugin({
             if (settings.store.ignoreSelf && userId === currentUser.id) return;
 
             const name = emoji.name.toLowerCase();
-            const reactedUser = UserStore.getUser(userId);
 
-            reactions[name] = (reactions[name] || []).concat(reactedUser);
+            reactions.set(name, (reactions.get(name) || []).concat(userId));
 
             if (timeoutId) {
                 clearTimeout(timeoutId);
             }
 
             timeoutId = setTimeout(() => {
-                const reactionEntries = Object.entries(reactions);
-                reactionEntries.forEach(([emojiName, users]) => {
-                    if (Array.isArray(users)) {
-                        const notificationBody = users.length > 1
-                            ? `You received ${users.length} reactions of ${emojiName}`
-                            : `${users[0].username} reacted with ${emojiName} to your message`;
+                reactions.forEach((userIds, emojiName) => {
+                    const user = UserStore.getUser(userIds[0]);
+                    const notificationBody = userIds.length > 1
+                        ? `You received ${userIds.length} reactions of ${emojiName}`
+                        : `${user?.username ?? "Someone"} reacted with ${emojiName} to your message`;
 
-                        showNotification({
-                            title: "Reaction Logger",
-                            body: notificationBody,
-                            icon: users[0].getAvatarURL(),
-                            onClick: () => {
-                                if (!ChannelStore.hasChannel(channelId)) return;
-                                NavigationRouter.transitionTo(`/channels/${guildId ?? "@me"}/${channelId}`);
-                            }
-                        });
-                    }
+                    showNotification({
+                        title: "Reaction Logger",
+                        body: notificationBody,
+                        icon: user?.getAvatarURL(),
+                        onClick: () => {
+                            if (!ChannelStore.hasChannel(channelId)) return;
+                            NavigationRouter.transitionTo(`/channels/${guildId ?? "@me"}/${channelId}`);
+                        }
+                    });
                 });
 
-                reactions = {};
+                reactions.clear();
                 timeoutId = null;
             }, settings.store.delay * 1000);
         },
@@ -92,6 +89,6 @@ export default definePlugin({
             clearTimeout(timeoutId);
             timeoutId = null;
         }
-        reactions = {};
+        reactions.clear();
     }
 });
