@@ -42,6 +42,7 @@ function encode3y3(ascii: string): string {
 
 it("keeps Discord's non-enumerable flag method on users with shared cosmetics", () => {
     const provisionalFlag = 1 << 23;
+    const botHttpInteractionsFlag = 1 << 19;
     class DiscordUser {
         banner: string | null = null;
         declare hasFlag: (flag: number) => boolean;
@@ -55,8 +56,13 @@ it("keeps Discord's non-enumerable flag method on users with shared cosmetics", 
         }
     }
 
-    const users = [new DiscordUser("regular", 0), new DiscordUser("provisional", provisionalFlag)];
+    const users = [
+        new DiscordUser("regular", 0),
+        new DiscordUser("provisional", provisionalFlag),
+        new DiscordUser("bot", botHttpInteractionsFlag),
+    ];
     const UserStore = { getUser: (id: string) => users.find(user => user.id === id) };
+    const getStatus = (id: string) => UserStore.getUser(id)?.hasFlag(botHttpInteractionsFlag) ? "unknown" : "offline";
     const banner = "https://i.imgur.com/shared.png";
     const mocks: Record<string, unknown> = {
         "@utils/constants": { Devs: {} },
@@ -81,8 +87,9 @@ it("keeps Discord's non-enumerable flag method on users with shared cosmetics", 
     });
     module.exports.default.start();
 
-    const decoratedUsers = ["regular", "provisional"].map(UserStore.getUser);
-    assert.deepEqual(decoratedUsers.map(user => user?.isProvisional), [false, true]);
+    const decoratedUsers = users.map(({ id }) => UserStore.getUser(id));
+    assert.deepEqual(decoratedUsers.map(user => user?.isProvisional), [false, true, false]);
+    assert.deepEqual(users.map(({ id }) => getStatus(id)), ["offline", "offline", "unknown"]);
     for (const [index, user] of decoratedUsers.entries()) {
         assert.ok(user);
         assert.equal(user.banner, banner);
