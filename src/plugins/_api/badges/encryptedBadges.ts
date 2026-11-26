@@ -58,6 +58,7 @@ let sessionPromise: Promise<ActiveBadgeSession | null> | null = null;
 
 let circuitBackoffUntil = 0;
 let consecutiveFailures = 0;
+let handshakeRateLimitedUntil = 0;
 
 const decryptedCache = new Map<string, CacheEntry>();
 const pendingQueue = new Set<string>();
@@ -113,7 +114,7 @@ function setCachedUserBadges(userId: string, badges: EncryptedBadgeRecord[]): vo
 
 async function performHandshake(): Promise<ActiveBadgeSession | null> {
     if (!isConfigured()) return null;
-    if (Date.now() < circuitBackoffUntil) return null;
+    if (Date.now() < Math.max(circuitBackoffUntil, handshakeRateLimitedUntil)) return null;
 
     const serverPubKey = getServerPublicKeyBytes();
     const attestationKey = getAttestationKeyBytes();
@@ -140,6 +141,7 @@ async function performHandshake(): Promise<ActiveBadgeSession | null> {
         });
 
         if (!initRes.ok) {
+            if (initRes.status === 429) handshakeRateLimitedUntil = Date.now() + 60_000;
             recordFailure();
             return null;
         }
@@ -181,6 +183,7 @@ async function performHandshake(): Promise<ActiveBadgeSession | null> {
         });
 
         if (!verifyRes.ok) {
+            if (verifyRes.status === 429) handshakeRateLimitedUntil = Date.now() + 60_000;
             recordFailure();
             return null;
         }
@@ -447,7 +450,9 @@ export function stopEncryptedBadges(): void {
 
 export async function getBadgeSessionForLayouts(force = false) {
     const session = await ensureBadgeSession(force);
-    if (!session) throw new Error("Could not connect to the badge service. Your local order is still available.");
+    if (!session) throw new Error(Date.now() < handshakeRateLimitedUntil
+        ? "The Testcord badge service is busy. Wait a minute and try again."
+        : "Could not connect to the Testcord badge service. Try again shortly.");
     return session;
 }
 

@@ -19,6 +19,7 @@ import { OAuth2AuthorizeModal, useEffect, useRef, useState } from "@webpack/comm
 
 import { refreshBadgeLayoutsForUser } from "./encryptedBadges";
 import { applyBadgeOrder, moveLayoutBadge, type PersonalBadgeLayout, safeCosmeticIcon, type SharedCosmeticBadge } from "./layoutModel";
+import { restoreOwnerSessions } from "./ownerSessions";
 import { deleteSharedBadgeLayout, finishLayoutAuthorization, getLayoutOwnerId, getSyncedBadgeLayout, hasLayoutAuthorization, type LayoutOAuthStart, publishBadgeLayout, resetLocalBadgeLayout, saveLocalBadgeLayout, sendPersonalLayoutRequest } from "./personalLayouts";
 
 export interface BadgeLayoutCandidate {
@@ -77,6 +78,8 @@ function BadgePlaceholderIcon() {
 }
 
 export async function authorizeLayoutOwner(userId: string) {
+    await restoreOwnerSessions(userId);
+    if (userId !== getLayoutOwnerId()) throw new Error("Your account changed. Reopen the badge editor.");
     if (hasLayoutAuthorization(userId)) return;
     const start = await sendPersonalLayoutRequest<LayoutOAuthStart>("/v1/badges/layouts/auth/start", {});
     await new Promise<void>((resolve, reject) => {

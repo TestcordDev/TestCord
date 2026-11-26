@@ -35,6 +35,7 @@ import {
 } from "./encryptedBadges";
 import { applyBadgeOrder, badgeLayoutKey, baseLayoutKey, buildFallbackNativeDirectoryBadge, type HydratableDirectoryBadge, hydrateSharedNativeDirectoryBadge, parseCosmeticDirectoryId, safeCosmeticIcon } from "./layoutModel";
 import { TestCordDonorModal, TestcordTranslatorModal, VencordDonorModal } from "./modals";
+import { resetOwnerSessions, restoreOwnerSessions } from "./ownerSessions";
 import { getLayoutOwnerId, getPersonalBadgeLayout, getSharedCosmeticBadges, getVisibleBadgeLayoutCosmetics, loadLocalBadgeLayout, startPersonalBadgeLayouts, stopPersonalBadgeLayouts } from "./personalLayouts";
 import { isVerifiedTestcordOG, isVerifiedTestcordUser, startUserBadgeAuth, stopUserBadgeAuth } from "./userBadgeAuth";
 import { openUserBadgeAuthModal } from "./UserBadgeAuthModal";
@@ -453,7 +454,8 @@ export default definePlugin({
     },
 
     flux: {
-        LOGOUT() {
+        LOGOUT({ isSwitchingAccount }: { isSwitchingAccount?: boolean; }) {
+            resetOwnerSessions(!isSwitchingAccount);
             stopPersonalBadgeLayouts();
             startPersonalBadgeLayouts(updateBadgeLayoutViews);
             stopUserBadgeAuth();
@@ -462,6 +464,7 @@ export default definePlugin({
         CONNECTION_OPEN() {
             const userId = getLayoutOwnerId();
             if (userId) {
+                void restoreOwnerSessions(userId);
                 void loadLocalBadgeLayout(userId);
                 void warmUpEncryptedBadges(userId);
             }
@@ -489,7 +492,7 @@ export default definePlugin({
         startUserBadgeAuth(updateBadgeLayoutViews);
         bindEncryptedBadgesState(TestcordCustomBadges, updateBadgeLayoutViews);
         const ownerId = getLayoutOwnerId();
-        if (ownerId) await loadLocalBadgeLayout(ownerId);
+        if (ownerId) await Promise.all([loadLocalBadgeLayout(ownerId), restoreOwnerSessions(ownerId)]);
         await loadAllBadges();
         clearInterval(intervalId);
         intervalId = setInterval(loadAllBadges, 1000 * 60 * 30); // 30 minutes
@@ -500,6 +503,7 @@ export default definePlugin({
         nativeDirectoryStore = undefined;
         clearInterval(intervalId);
         stopEncryptedBadges();
+        resetOwnerSessions();
         stopPersonalBadgeLayouts();
         stopUserBadgeAuth();
         DirectoryBadges = {};

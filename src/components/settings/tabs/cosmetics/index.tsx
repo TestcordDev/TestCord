@@ -15,6 +15,8 @@ import { Notice } from "@components/Notice";
 import { Paragraph } from "@components/Paragraph";
 import { SettingsTab, wrapTab } from "@components/settings/tabs/BaseTab";
 import { authorizeLayoutOwner } from "@plugins/_api/badges/BadgeLayoutEditor";
+import { restoreOwnerSessions } from "@plugins/_api/badges/ownerSessions";
+import { LayoutAuthorizationUnavailable } from "@plugins/_api/badges/personalLayouts";
 import { runDiscordBotOAuth } from "@plugins/_api/badges/UserBadgeAuthModal";
 import {
     colorIntToHex,
@@ -174,19 +176,16 @@ function buildPreviewNameStyle(cosmetics: PersonalProfileCosmetics | null): CSSP
 }
 
 async function authorizeCosmeticsOwner(userId: string): Promise<void> {
+    await restoreOwnerSessions(userId);
+    if (userId !== getCosmeticsOwnerId()) throw new Error("Your Discord account changed. Reopen Testcord Cosmetics.");
     if (hasCosmeticsAuthorization(userId)) return;
     try {
         await authorizeLayoutOwner(userId);
-        if (hasCosmeticsAuthorization(userId)) return;
     } catch (error) {
-        const message = error instanceof Error ? error.message : "";
-        if (/cancel/i.test(message)) {
-            throw error;
-        }
+        if (!(error instanceof LayoutAuthorizationUnavailable)) throw error;
         await runDiscordBotOAuth(userId);
-        if (hasCosmeticsAuthorization(userId)) return;
-        throw error;
     }
+    if (!hasCosmeticsAuthorization(userId)) throw new Error("Testcord could not verify your Discord authorization. Try again.");
 }
 
 function TestcordCosmeticsTab() {

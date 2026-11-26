@@ -105,6 +105,7 @@ const globNativesPlugin = {
         build.onLoad({ filter, namespace: "import-natives" }, async () => {
             const pluginDirs = [
                 "plugins",
+                "plugins/_api",
                 "userplugins",
                 "equicordplugins",
                 "testcordplugins",

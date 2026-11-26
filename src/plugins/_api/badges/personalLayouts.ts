@@ -13,11 +13,11 @@ import { AuthenticationStore, UserProfileStore, UserStore } from "@webpack/commo
 import { base64UrlToBytes, bytesToBase64Url, computeClientBlindToken, decryptBadgeLayoutBlob, encryptBadgeLayoutBlob, randomNonceHex, sealClientEnvelope, toBufferSource } from "./badgeCrypto";
 import { getBadgeSessionForLayouts, TESTCORD_BADGE_API_BASE, TESTCORD_BADGE_SERVER_PUB_KEY } from "./encryptedBadges";
 import { parsePersonalBadgeLayout, type PersonalBadgeLayout } from "./layoutModel";
+import { forgetOwnerSession, getOwnerToken, rememberOwnerSession } from "./ownerSessions";
 
 const logger = new Logger("BadgeAPI#PersonalLayouts");
 const localLayouts = new Map<string, PersonalBadgeLayout>();
 const syncedLayouts = new Map<string, { layout: PersonalBadgeLayout; revision: number }>();
-let ownerSession: { userId: string; token: string; expiresAt: number } | null = null;
 let controller = new AbortController();
 let updateListener = () => UserProfileStore.emitChange();
 
@@ -83,7 +83,9 @@ export async function acceptSyncedBadgeLayout(userId: string, record: { payload:
     }
 }
 
-export async function sendPersonalLayoutRequest<T>(path: string, payload: object, retry = true): Promise<T> {
+export class LayoutAuthorizationUnavailable extends Error {}
+
+export async function sendPersonalLayoutRequest<T>(path: string, payload: { ownerToken?: string; [key: string]: unknown; }, retry = true, ownerId = getLayoutOwnerId()): Promise<T> {
     const session = await getBadgeSessionForLayouts();
     const sealed = await sealClientEnvelope(base64UrlToBytes(TESTCORD_BADGE_SERVER_PUB_KEY), path, { ...payload, ts: Date.now(), nonce: randomNonceHex() });
     const response = await fetch(TESTCORD_BADGE_API_BASE + path, {
@@ -92,7 +94,15 @@ export async function sendPersonalLayoutRequest<T>(path: string, payload: object
     });
     if (response.status === 403 && retry) {
         await getBadgeSessionForLayouts(true);
-        return sendPersonalLayoutRequest(path, payload, false);
+        return sendPersonalLayoutRequest(path, payload, false, ownerId);
+    }
+    if ((response.status === 401 || response.status === 403) && payload.ownerToken) {
+        await forgetOwnerSession("layout-owner", ownerId, payload.ownerToken);
+    }
+    if (response.status === 429) throw new Error("The Testcord badge service is busy. Wait a minute and try again.");
+    if (path === "/v1/badges/layouts/auth/start") {
+        if (response.status === 404 || response.status === 503) throw new LayoutAuthorizationUnavailable("Badge layout authorization is not available on the Testcord server.");
+        if (response.status === 403) throw new Error("Testcord could not start Discord authorization. Wait a minute and try again.");
     }
     if (response.status === 409) throw new Error("Your shared layout changed on another device. Reopen the editor and load the synced layout before sharing again.");
     if (response.status === 503) throw new Error("Personal badge sharing has not been configured on the server yet. You can still save your order locally.");
@@ -103,30 +113,33 @@ export async function sendPersonalLayoutRequest<T>(path: string, payload: object
 export interface LayoutOAuthStart { clientId: string; redirectUri: string; state: string; ticket: string }
 
 export function hasLayoutAuthorization(userId: string): boolean {
-    return ownerSession?.userId === userId && ownerSession.expiresAt > Date.now() + 30_000;
+    return getLayoutOwnerToken(userId) !== null;
 }
 
 export function getLayoutOwnerToken(userId: string): string | null {
-    return hasLayoutAuthorization(userId) && ownerSession ? ownerSession.token : null;
+    return getOwnerToken("layout-owner", userId);
 }
 
 export async function finishLayoutAuthorization(userId: string, start: LayoutOAuthStart, location: string) {
+    const { signal } = controller;
     const url = new URL(location);
     const expected = new URL(start.redirectUri);
     if (url.origin !== expected.origin || url.pathname !== expected.pathname || url.searchParams.get("state") !== start.state || !url.searchParams.get("code")) throw new Error("Discord returned an unexpected authorization response.");
     const result = await sendPersonalLayoutRequest<{ ownerToken: string; expiresAt: number; clientBlindToken: string }>("/v1/badges/layouts/auth/finish", { code: url.searchParams.get("code"), ticket: start.ticket, state: start.state }, false);
     const session = await getBadgeSessionForLayouts();
-    if (userId !== getLayoutOwnerId() || result.clientBlindToken !== await computeClientBlindToken(userId, session.clientBlindSalt)) throw new Error("Discord authorized a different account. Reopen the editor on your real account.");
-    ownerSession = { userId, token: result.ownerToken, expiresAt: result.expiresAt };
+    const expectedBlindToken = await computeClientBlindToken(userId, session.clientBlindSalt);
+    if (signal.aborted || userId !== getLayoutOwnerId() || result.clientBlindToken !== expectedBlindToken) throw new Error("Discord authorized a different account. Reopen the editor on your real account.");
+    await rememberOwnerSession("layout-owner", userId, result.ownerToken, result.expiresAt);
 }
 
 export async function publishBadgeLayout(userId: string, layout: PersonalBadgeLayout, expectedRevision: number) {
-    if (userId !== getLayoutOwnerId() || !hasLayoutAuthorization(userId) || !ownerSession) throw new Error("Authorize your real Discord account before sharing badges.");
+    const ownerToken = getLayoutOwnerToken(userId);
+    if (!ownerToken) throw new Error("Authorize your real Discord account before sharing badges.");
     const parsed = parsePersonalBadgeLayout(layout);
     if (!parsed) throw new Error("Some cosmetic badges cannot be shared. Their images must use a supported HTTPS badge host.");
     const session = await getBadgeSessionForLayouts();
     const payload = await encryptBadgeLayoutBlob(userId, parsed, session.badgeClientKey);
-    const result = await sendPersonalLayoutRequest<{ revision: number }>("/v1/badges/layouts/save", { ownerToken: ownerSession.token, encryptedPayload: bytesToBase64Url(payload), expectedRevision });
+    const result = await sendPersonalLayoutRequest<{ revision: number }>("/v1/badges/layouts/save", { ownerToken, encryptedPayload: bytesToBase64Url(payload), expectedRevision }, true, userId);
     syncedLayouts.set(userId, { layout: parsed, revision: result.revision });
     await resetLocalBadgeLayout(userId);
     emitBadgeLayoutChange();
@@ -134,8 +147,9 @@ export async function publishBadgeLayout(userId: string, layout: PersonalBadgeLa
 }
 
 export async function deleteSharedBadgeLayout(userId: string, expectedRevision: number) {
-    if (userId !== getLayoutOwnerId() || !hasLayoutAuthorization(userId) || !ownerSession) throw new Error("Authorize your real Discord account before removing your shared layout.");
-    await sendPersonalLayoutRequest("/v1/badges/layouts/delete", { ownerToken: ownerSession.token, expectedRevision });
+    const ownerToken = getLayoutOwnerToken(userId);
+    if (!ownerToken) throw new Error("Authorize your real Discord account before removing your shared layout.");
+    await sendPersonalLayoutRequest("/v1/badges/layouts/delete", { ownerToken, expectedRevision }, true, userId);
     syncedLayouts.delete(userId);
     emitBadgeLayoutChange();
 }
@@ -169,7 +183,6 @@ export function startPersonalBadgeLayouts(onChange: () => void) {
 
 export function stopPersonalBadgeLayouts() {
     controller.abort();
-    ownerSession = null;
     localLayouts.clear();
     syncedLayouts.clear();
     updateListener = () => UserProfileStore.emitChange();

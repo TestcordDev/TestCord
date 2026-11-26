@@ -25,6 +25,7 @@ import {
     TESTCORD_BADGE_API_BASE,
     TESTCORD_BADGE_SERVER_PUB_KEY
 } from "../badges/encryptedBadges";
+import { forgetOwnerSession } from "../badges/ownerSessions";
 import { getLayoutOwnerToken } from "../badges/personalLayouts";
 import { getRealAccountId, getUserBadgeOwnerToken } from "../badges/userBadgeAuth";
 import {
@@ -168,7 +169,7 @@ export function getVisibleSharedNameStyle(userId: string | null | undefined): Sh
     return syncedCosmetics.get(cleanId)?.cosmetics.nameStyle;
 }
 
-async function sendCosmeticsRequest<T>(path: string, payload: object, retry = true): Promise<T> {
+async function sendCosmeticsRequest<T>(userId: string, path: string, payload: { ownerToken: string; [key: string]: unknown; }, retry = true): Promise<T> {
     const session = await getBadgeSessionForLayouts();
     const sealed = await sealClientEnvelope(
         base64UrlToBytes(TESTCORD_BADGE_SERVER_PUB_KEY),
@@ -197,10 +198,14 @@ async function sendCosmeticsRequest<T>(path: string, payload: object, retry = tr
 
     if (response.status === 403 && retry) {
         await getBadgeSessionForLayouts(true);
-        return sendCosmeticsRequest(path, payload, false);
+        return sendCosmeticsRequest(userId, path, payload, false);
     }
-    if (response.status === 401) {
-        throw new Error("Your Discord authorization expired. Click 'Authorize Discord Account' and try again.");
+    if (response.status === 401 || response.status === 403) {
+        await Promise.all([
+            forgetOwnerSession("layout-owner", userId, payload.ownerToken),
+            forgetOwnerSession("user-badge-owner", userId, payload.ownerToken),
+        ]);
+        throw new Error("Testcord rejected your sharing authorization. Authorize your Discord account and try again.");
     }
     if (response.status === 404) {
         throw new Error("The Testcord API server has not been deployed with profile cosmetics endpoints yet.");
@@ -319,6 +324,7 @@ export async function publishProfileCosmetics(
     const session = await getBadgeSessionForLayouts();
     const blob = await encryptProfileCosmeticsBlob(userId, parsed, session.badgeClientKey);
     const result = await sendCosmeticsRequest<{ ok: boolean; revision: number; }>(
+        userId,
         "/v1/badges/cosmetics/save",
         {
             ownerToken,
@@ -340,6 +346,7 @@ export async function deleteSharedProfileCosmetics(userId: string, expectedRevis
     if (expectedRevision <= 0) return;
 
     await sendCosmeticsRequest<{ ok: boolean; }>(
+        userId,
         "/v1/badges/cosmetics/delete",
         {
             ownerToken,
