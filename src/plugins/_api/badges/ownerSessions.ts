@@ -12,7 +12,7 @@ import type { OwnerScope, OwnerSession } from "./native";
 
 const logger = new Logger("BadgeAPI#OwnerSessions");
 const scopes = ["layout-owner", "user-badge-owner"] as const;
-let sessions: Partial<Record<OwnerScope, OwnerSession>> = {};
+let sessions: Partial<Record<OwnerScope, OwnerSession | null>> = {};
 let activeAccountId: string | undefined;
 let restoring: Promise<void> | undefined;
 
@@ -41,19 +41,25 @@ export async function restoreOwnerSessions(userId: string) {
     }
     const native = getNative();
     if (!native) return;
-    const request = restoring ??= Promise.all(scopes.map(scope => native.loadOwnerSession(scope, userId).catch(() => null))).then(results => {
+    if (restoring) return restoring;
+    const missing = scopes.filter(scope => sessions[scope] === undefined);
+    if (!missing.length) return;
+    const request = Promise.all(missing.map(scope => native.loadOwnerSession(scope, userId).catch(() => null))).then(results => {
         if (restoring !== request || userId !== AuthenticationStore.getId()) return;
         let restored = false;
-        scopes.forEach((scope, index) => {
+        missing.forEach((scope, index) => {
             const session = results[index];
-            if (session && !sessions[scope]) {
+            if (session && sessions[scope] === undefined) {
                 sessions[scope] = session;
                 restored = true;
             }
         });
         if (restored) UserProfileStore.emitChange();
+    }).finally(() => {
+        if (restoring === request) restoring = undefined;
     });
-    await request;
+    restoring = request;
+    return request;
 }
 
 export function getOwnerToken(scope: OwnerScope, userId: string): string | null {
@@ -76,7 +82,7 @@ export async function rememberOwnerSession(scope: OwnerScope, userId: string, to
 
 export async function forgetOwnerSession(scope: OwnerScope, userId: string, token: string) {
     if (activeAccountId !== userId || sessions[scope]?.token !== token) return;
-    delete sessions[scope];
+    sessions[scope] = null;
     await getNative()?.forgetOwnerSession(scope, userId, token).catch(() => logger.debug("Could not clear saved authorization."));
     UserProfileStore.emitChange();
 }

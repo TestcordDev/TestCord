@@ -18,6 +18,7 @@ import * as cryptoModule from "../src/plugins/_api/badges/badgeCrypto";
 import { decryptBadgeLayoutBlob, encryptBadgeLayoutBlob, randomBytes } from "../src/plugins/_api/badges/badgeCrypto";
 import * as layoutModule from "../src/plugins/_api/badges/layoutModel";
 import { applyBadgeOrder, badgeLayoutKey, moveLayoutBadge, parsePersonalBadgeLayout, safeCosmeticIcon } from "../src/plugins/_api/badges/layoutModel";
+import type { OwnerScope, OwnerSession } from "../src/plugins/_api/badges/native";
 
 function badgePatches(find: string) {
     const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
@@ -89,7 +90,10 @@ function loadBadgeModule<T>(name: string, globals: Record<string, unknown>, mock
     return module.exports as T;
 }
 
-function layoutClientHarness(secureStorage = new Map<string, { token: string; expiresAt: number }>()) {
+function layoutClientHarness(
+    secureStorage = new Map<string, OwnerSession>(),
+    loadOwnerSession = async (scope: OwnerScope, id: string) => secureStorage.get(`${scope}:${id}`) ?? null,
+) {
     const owner = "1464279455844274188";
     const visual = "996137713432530976";
     let actual = owner;
@@ -103,7 +107,7 @@ function layoutClientHarness(secureStorage = new Map<string, { token: string; ex
     const ownerSessions = loadBadgeModule<typeof import("../src/plugins/_api/badges/ownerSessions")>("ownerSessions", {
         IS_WEB: false,
         VencordNative: { pluginHelpers: { BadgeAPI: {
-            loadOwnerSession: async (scope: string, id: string) => secureStorage.get(`${scope}:${id}`) ?? null,
+            loadOwnerSession,
             saveOwnerSession: async (scope: string, id: string, token: string, expiresAt: number) => { secureStorage.set(`${scope}:${id}`, { token, expiresAt }); return true; },
             forgetOwnerSession: async (scope: string, id: string, token?: string) => {
                 const key = `${scope}:${id}`;
@@ -193,6 +197,41 @@ test("owner sessions stay scoped to the signed-in account, ignore expired grants
     ownerSessions.resetOwnerSessions(true);
     assert.equal(secureStorage.size, 0);
     assert.equal(ownerSessions.getOwnerToken("user-badge-owner", owner), null);
+});
+
+test("owner session restoration retries startup misses without duplicating in-flight reads", async () => {
+    const attempts: OwnerScope[] = [];
+    const expiresAt = Date.now() + 3_600_000;
+    let ready = false;
+    const { ownerSessions, owner, requests } = layoutClientHarness(undefined, async scope => {
+        attempts.push(scope);
+        if (ready) return { token: `${scope}-token`, expiresAt };
+        if (scope === "layout-owner") return null;
+        throw new Error("Secure storage is not ready");
+    });
+    await Promise.all([ownerSessions.restoreOwnerSessions(owner), ownerSessions.restoreOwnerSessions(owner)]);
+    assert.deepEqual(attempts, ["layout-owner", "user-badge-owner"]);
+    assert.equal(ownerSessions.getOwnerToken("layout-owner", owner), null);
+
+    ready = true;
+    await ownerSessions.restoreOwnerSessions(owner);
+    assert.equal(ownerSessions.getOwnerToken("layout-owner", owner), "layout-owner-token");
+    assert.equal(ownerSessions.getOwnerToken("user-badge-owner", owner), "user-badge-owner-token");
+    await ownerSessions.restoreOwnerSessions(owner);
+    assert.deepEqual(attempts, ["layout-owner", "user-badge-owner", "layout-owner", "user-badge-owner"]);
+    assert.equal(requests.length, 0);
+});
+
+test("a pending restore cannot bring back a forgotten owner session", async () => {
+    const pending = Promise.withResolvers<OwnerSession>();
+    const { ownerSessions, owner } = layoutClientHarness(undefined, async scope => scope === "layout-owner" ? pending.promise : null);
+    const expiresAt = Date.now() + 3_600_000;
+    const restore = ownerSessions.restoreOwnerSessions(owner);
+    await ownerSessions.rememberOwnerSession("layout-owner", owner, "new-token", expiresAt);
+    await ownerSessions.forgetOwnerSession("layout-owner", owner, "new-token");
+    pending.resolve({ token: "old-token", expiresAt });
+    await restore;
+    assert.equal(ownerSessions.getOwnerToken("layout-owner", owner), null);
 });
 
 test("desktop storage encrypts owner sessions and rejects expired, misplaced or untrusted requests", t => {

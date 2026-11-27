@@ -44,7 +44,7 @@ import { fontMap } from "@testcordplugins/NameStyleChanger";
 import { fetchUserProfile } from "@utils/discord";
 import { Margins } from "@utils/margins";
 import { useAwaiter } from "@utils/react";
-import { DisplayProfileUtils, ImageUtils, React, showToast, Toasts, useEffect, useMemo, UserProfileStore, UserStore, useState } from "@webpack/common";
+import { AuthenticationStore, DisplayProfileUtils, ImageUtils, React, showToast, Toasts, useEffect, useMemo, UserProfileStore, UserStore, useState, useStateFromStores } from "@webpack/common";
 import type { CSSProperties } from "react";
 
 interface CategoryDescriptor {
@@ -201,9 +201,13 @@ function TestcordCosmeticsTab() {
     const [busy, setBusy] = useState(false);
     const [status, setStatus] = useState<{ error: boolean; text: string; } | null>(null);
 
-    const ownerId = localCosmetics.realAccountId || getCosmeticsOwnerId();
+    const ownerId = useStateFromStores([AuthenticationStore, UserStore], getCosmeticsOwnerId);
     const synced = ownerId ? getSyncedProfileCosmetics(ownerId) : undefined;
     const isAuthorized = ownerId ? hasCosmeticsAuthorization(ownerId) : false;
+    const [, , restoringAuthorization] = useAwaiter(async () => {
+        if (ownerId && !hasCosmeticsAuthorization(ownerId)) await restoreOwnerSessions(ownerId);
+    }, { fallbackValue: undefined, deps: [ownerId] });
+    const checkingAuthorization = Boolean(ownerId && restoringAuthorization);
     const currentUser = UserStore.getCurrentUser();
     const { themeColors, accentColor } = localCosmetics.cosmetics;
     const paletteAvatarUrl = currentUser && currentUser.id === ownerId && !localCosmetics.isFakeIdentityActive
@@ -407,10 +411,10 @@ function TestcordCosmeticsTab() {
                         </div>
                     </div>
                     <span className={`vc-cosmetics-statusPill ${isAuthorized ? "vc-cosmetics-statusPill-ok" : "vc-cosmetics-statusPill-muted"}`}>
-                        {isAuthorized ? "Authorized" : "Not Authorized"}
+                        {isAuthorized ? "Authorized" : checkingAuthorization ? "Checking Authorization…" : "Not Authorized"}
                     </span>
                 </div>
-                {!isAuthorized && (
+                {!isAuthorized && !checkingAuthorization && (
                     <div className={Margins.top8}>
                         <Button
                             variant="secondary"
