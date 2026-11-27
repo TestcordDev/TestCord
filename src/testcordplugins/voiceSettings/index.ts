@@ -45,8 +45,8 @@ export default definePlugin({
         {
             find: "#{intl::USER_SETTINGS_INPUT_MODE_PTT_RELEASE_DELAY_LABEL}",
             replacement: {
-                match: /(?<=maxValue:)\i(?:\.\i)?(?=,getInitialValue:)/,
-                replace: "$self.settings.store.pttDelayMax",
+                match: /(#{intl::USER_SETTINGS_INPUT_MODE_PTT_RELEASE_DELAY_LABEL}.{0,350}?maxValue:)(?:\d+(?:[eE]\d+)?|\i(?:\.\i)?)(?=,getInitialValue:)/,
+                replace: "$1$self.settings.store.pttDelayMax",
             },
         },
     ],
