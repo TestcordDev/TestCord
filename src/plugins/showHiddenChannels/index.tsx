@@ -108,6 +108,16 @@ export default definePlugin({
                     match: /(this\.record\)\?{renderLevel:(.+?),threadIds.+?renderLevel:).+?(?=,threadIds)/g,
                     replace: (_, rest, defaultRenderLevel) => `${rest}${defaultRenderLevel}`
                 },
+                // Always render hidden channels in servers where opt-in channels are enabled
+                {
+                    match: /(?<=\{renderLevel:\i\?4:1,threadIds:\i\}:)(?=!\i\.optInEnabled)/,
+                    replace: "$self.isHiddenChannel(this.record)?{renderLevel:this.category.isCollapsed?3:4,threadIds:_}:"
+                },
+                // Make empty hidden categories show up instead of disappearing
+                {
+                    match: /(?<=shouldShowEmptyCategory\(\)\{return)!!\(/,
+                    replace: "$self.isHiddenChannel(this.record)||!!("
+                },
                 // Remove permission checking for getRenderLevel function
                 {
                     match: /(getRenderLevel\(\i\){.+?return)!\i\.\i\.can\(\i\.\i\.VIEW_CHANNEL,this\.record\)\|\|/,
@@ -241,7 +251,7 @@ export default definePlugin({
         },
         {
             // Make the state of the old version of unreads box not include hidden channels
-            find: "GUILD_EVENT)}),[",
+            find: "upcoming-events-",
             replacement: {
                 match: /(?<=\.id\)\))(?=&&\(0,\i\.\i\)\((\i)\))/,
                 replace: "&&!$self.isHiddenChannel($1)"
@@ -364,7 +374,7 @@ export default definePlugin({
             ]
         },
         {
-            find: "#{intl::CHANNEL_CALL_CURRENT_SPEAKER}",
+            find: "chat-spacer",
             replacement: [
                 {
                     // Remove the open chat button for the HiddenChannelLockScreen
@@ -374,7 +384,7 @@ export default definePlugin({
             ]
         },
         {
-            find: "#{intl::EMBEDDED_ACTIVITIES_DEVELOPER_ACTIVITY_SHELF_FETCH_ERROR}",
+            find: "renderVoiceChannelEffects=()=>",
             replacement: [
                 {
                     // Render our HiddenChannelLockScreen component instead of the main voice channel component
@@ -399,39 +409,27 @@ export default definePlugin({
             ]
         },
         {
-find: "audience-header-",
+            find: "hasSpeakers:o.length>0,children:S",
             replacement: [
                 {
-                    // Render our HiddenChannelLockScreen component instead of the main stage channel component
-                    match: /screenMessage:(\i)\?.+?children:(?=!\1)(?<=let \i,{channel:(\i).+?)/,
-                    replace: (m, _isPopoutOpen, channel) => `${m}$self.isHiddenChannel(${channel})?$self.HiddenChannelLockScreen(${channel}):`
+                    // Disable strange styles applied to the wrapper for hidden stage channels
+                    match: /(?<=,style:)/,
+                    replace: "$self.isHiddenChannel(this?.props?.channel)?void 0:"
                 },
                 {
                     // Disable useless components for the HiddenChannelLockScreen of stage channels
-                    match: /render(?:BottomLeft|BottomCenter|BottomRight|ChatToasts):\(\)=>(?<=let \i,{channel:(\i).+?)/g,
-                    replace: (m, channel) => `${m}$self.isHiddenChannel(${channel})?null:`
-                },
-                {
-                    // Disable gradients for the HiddenChannelLockScreen of stage channels
-                    match: /"124px".+?disableGradients:(?<=let \i,{channel:(\i).+?)/,
-                    replace: (m, channel) => `${m}$self.isHiddenChannel(${channel})||`
-                },
-                {
-                    // Disable strange styles applied to the header for the HiddenChannelLockScreen of stage channels
-                    match: /"124px".+?style:(?<=let \i,{channel:(\i).+?)/,
-                    replace: (m, channel) => `${m}$self.isHiddenChannel(${channel})?void 0:`
-                },
-                {
-                    // Remove the divider and amount of users in stage channel components for the HiddenChannelLockScreen
-                    match: /\(0,\i\.jsx\)\(\i\.\i\.Divider.{0,500}?}\)]}\)/,
-                    replace: "$self.isHiddenChannel(arguments[0]?.channel)?null:($&)"
-                },
-                {
-                    // Remove the open chat button for the HiddenChannelLockScreen
-                    match: /(?<=numRequestToSpeak:\i\}\)\}\):null,!\i&&)\(0,\i\.jsxs?\).{0,280}?iconClassName:/,
-                    replace: "!$self.isHiddenChannel(arguments[0]?.channel,true)&&$&"
+                    match: /(?<=render(?:BottomLeft|BottomCenter|BottomRight|ChatToasts)=\(\)=>\{)/g,
+                    replace: "if($self.isHiddenChannel(this?.props?.channel))return null;"
                 }
             ]
+        },
+        {
+            find: "shouldShowHeaderParticipants:!0",
+            replacement: {
+                // Remove the dividers in the stage channel header for the HiddenChannelLockScreen
+                match: /\(0,\i\.jsx\)\(\i\.\i\.Divider.{0,500}?(?=]}\))/g,
+                replace: "$self.isHiddenChannel(arguments[0]?.channel)?null:($&)"
+            }
         },
         {
             // Make the chat input bar channel list contain hidden channels
