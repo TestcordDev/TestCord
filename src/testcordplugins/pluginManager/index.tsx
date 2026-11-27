@@ -4,14 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { isPluginEnabled, setPluginEnabledFlag } from "@api/PluginManager";
 import { useSettings } from "@api/Settings";
 import { classNameFactory } from "@api/Styles";
-import { isPluginEnabled, setPluginEnabledFlag } from "@api/PluginManager";
 import { ChangeList } from "@utils/ChangeList";
 import { TestcordDevs } from "@utils/constants";
 import { ModalContent, ModalFooter, ModalHeader, ModalProps, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
-import { Alerts, Button, Forms, Parser, React, Switch, Text, showToast, TextInput, Toasts, Tooltip, useMemo } from "@webpack/common";
+import { Alerts, Button, Forms, Parser, React, showToast, Switch, Text, TextInput, Toasts, Tooltip, useMemo } from "@webpack/common";
 
 import Plugins from "~plugins";
 
