@@ -116,7 +116,7 @@ export default definePlugin({
                 // Make empty hidden categories show up instead of disappearing
                 {
                     match: /(?<=shouldShowEmptyCategory\(\)\{return)!!\(/,
-                    replace: "$self.isHiddenChannel(this.record)||!!("
+                    replace: " $self.isHiddenChannel(this.record)||!!("
                 },
                 // Remove permission checking for getRenderLevel function
                 {
