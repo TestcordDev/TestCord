@@ -184,6 +184,22 @@ export default definePlugin({
                 replace: (m, channel) => `if($self.isHiddenChannel(${channel}))return $self.LockIcon;${m}`
             }
         },
+        // Discord hides the name of private channels behind "No Access"
+        {
+            find: "if(e.isObfuscated())return",
+            replacement: {
+                match: /(?<=a=(\i)\.name;)if\(e\.isObfuscated\(\)\)return/,
+                replace: (m, channel) => `${m} $self.isHiddenChannel(${channel})?${channel}.name:`
+            }
+        },
+        {
+            find: "et.t.jQ1plj",
+            replacement: {
+                // Drop the "(Limited)" suffix on the channel type of hidden channels
+                match: /(?<=if\()\(0,\i\.A\)\((\i)\)(?=\)return \i\.intl\.string\(\i\.t\.(?:jQ1plj|qaY8Dm)\))/g,
+                replace: (m, channel) => `${m}&&!$self.isHiddenChannel(${channel})`
+            }
+        },
         {
             find: "UNREAD_IMPORTANT:",
             predicate: () => settings.store.showMode !== ShowMode.LockIcon,
