@@ -10,6 +10,15 @@ export const TESTCORD_REPO_URL = "https://git.testcord.dev/testcord-devs/testcor
 export const TESTCORD_API_BASE = "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftestcord";
 export const TESTCORD_OG_BADGE_URL = "https://git.testcord.dev/testcord-devs/tbadges/-/raw/main/ogbadge.png";
 
+export const UPDATER_BRANCHES = ["main", "dev", "dev2", "x2b"] as const;
+export type UpdaterBranch = (typeof UPDATER_BRANCHES)[number];
+
+export function resolveDefaultUpdaterBranch(branch?: string | null): UpdaterBranch {
+    return branch && (UPDATER_BRANCHES as readonly string[]).includes(branch)
+        ? branch as UpdaterBranch
+        : "main";
+}
+
 export interface ForgeConfig {
     id: ForgeId;
     name: string;

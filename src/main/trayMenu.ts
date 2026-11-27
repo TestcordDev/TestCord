@@ -6,25 +6,34 @@
 
 import { IpcEvents } from "@shared/IpcEvents";
 import { gitHash } from "@shared/vencordUserAgent";
-import { BrowserWindow, ipcMain, Menu, MenuItem, MenuItemConstructorOptions, shell } from "electron";
+import { BrowserWindow, ipcMain, Menu, MenuItem, MenuItemConstructorOptions, shell, WebContents } from "electron";
 import aboutHtml from "file://about.html?minify";
 
 import { SETTINGS_DIR, THEMES_DIR } from "./utils/constants";
 
 let cachedUpdateAvailable = false;
 let trayUpdateItem: MenuItem | null = null;
+let trayRendererContents: WebContents | null = null;
 
-ipcMain.on(IpcEvents.SET_TRAY_UPDATE_STATE, (_, available: boolean) => {
+ipcMain.on(IpcEvents.SET_TRAY_UPDATE_STATE, (event, available: boolean) => {
+    if (event?.sender && !event.sender.isDestroyed?.()) {
+        trayRendererContents = event.sender;
+    }
     cachedUpdateAvailable = available;
     if (trayUpdateItem) trayUpdateItem.label = available ? "Update Testcord" : "Check for Updates";
 });
 
-function getMainWindow(): BrowserWindow | undefined {
-    return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+function getTargetWebContents(): WebContents | undefined {
+    if (trayRendererContents && !trayRendererContents.isDestroyed?.()) {
+        return trayRendererContents;
+    }
+    const windows = BrowserWindow.getAllWindows().filter(w => w !== aboutWindow && !w.isDestroyed?.());
+    const discordWindow = windows.find(w => /^https:\/\/(?:[\w-]+\.)?discord(?:app)?\.com\//i.test(w.webContents?.getURL?.() ?? ""));
+    return (discordWindow ?? BrowserWindow.getFocusedWindow() ?? windows[0])?.webContents;
 }
 
 function sendToRenderer(event: IpcEvents): void {
-    getMainWindow()?.webContents.send(event);
+    getTargetWebContents()?.send(event);
 }
 
 const isTrayMenu = (template: MenuItemConstructorOptions[]) =>

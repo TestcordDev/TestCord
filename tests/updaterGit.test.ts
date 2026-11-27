@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import * as repo from "../src/shared/repo.ts";
-import { loadNativeUpdater, temporaryDirectory } from "./updaterHarness.ts";
+import { loadModule, loadNativeUpdater, temporaryDirectory } from "./updaterHarness.ts";
 
 const execute = promisify(execFile);
 const gitEnv = {
@@ -215,3 +215,36 @@ test("official repository and commit links point at GitLab", () => {
     assert.equal(repo.getRepoSourceUrl("src/plugins/example", "https://github.com/custom/fork.git"), "https://github.com/custom/fork/tree/main/src/plugins/example");
     assert.equal(repo.normalizeGitRemoteToUrl("https://github.com/custom/fork.git"), "https://github.com/custom/fork");
 });
+
+test("default git updater branch follows the build branch when no branch setting is stored", async t => {
+    const f = await fixture(t);
+    const dev2Hash = await f.publish("dev2");
+    const updater = loadNativeUpdater("git", join(f.local, "dist/desktop"), f.hash, {
+        "~git-branch": "dev2",
+        "@main/settings": { RendererSettings: { store: {} } },
+        "@shared/repo": repo,
+        child_process: {
+            execFile: Object.assign(() => undefined, {
+                [promisify.custom]: async (file: string, args: string[], opts: Record<string, unknown>) => {
+                    if (file === "git") return execute(file, args, opts);
+                    return { stdout: "", stderr: "" };
+                }
+            })
+        }
+    });
+    const check = await updater.check();
+    assert.ok(check.ok);
+    assert.equal(check.value.changes.length, 1);
+    assert.ok(dev2Hash.startsWith(check.value.changes[0].hash));
+});
+
+test("macOS build PATH augmentation prepends Homebrew paths and leaves non-macOS PATH untouched", () => {
+    const { getBuildEnvPath } = loadModule<typeof import("../src/main/updater/common.ts")>("main/updater/common.ts", {});
+    assert.equal(getBuildEnvPath("/usr/bin:/bin", "linux"), "/usr/bin:/bin");
+    const macPath = getBuildEnvPath("/usr/bin:/bin", "darwin");
+    const entries = macPath.split(":");
+    assert.ok(entries.indexOf("/opt/homebrew/bin") >= 0);
+    assert.ok(entries.indexOf("/usr/local/bin") >= 0);
+    assert.ok(entries.indexOf("/opt/homebrew/bin") < entries.indexOf("/usr/bin"));
+});
+

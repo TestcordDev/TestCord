@@ -124,6 +124,7 @@ const resolveCommittedVersion = (updater: DiscordHostUpdater): number[] | undefi
 };
 
 const retainEquicord = (updater: DiscordHostUpdater, reason: string) => {
+    if (process.env.DISABLE_UPDATER_AUTO_PATCHING) return;
     try {
         const committed = resolveCommittedVersion(updater);
         const { rootPath } = updater;

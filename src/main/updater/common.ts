@@ -16,7 +16,54 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-export const ASAR_FILE = IS_VESKTOP ? "vesktop.asar" : IS_EQUIBOP ? "equibop.asar" : "desktop.asar";
+import { existsSync, readdirSync } from "fs";
+import { homedir } from "os";
+import { join } from "path";
+
+export const ASAR_FILE = (IS_VESKTOP || IS_EQUIBOP) ? "equibop.asar" : "desktop.asar";
+
+/**
+ * Resolve an augmented PATH for spawning git/node/pnpm in GUI-launched apps.
+ * On macOS, apps launched from Finder/Dock do not inherit shell init PATHs
+ * (Homebrew, nvm, fnm, volta, asdf, mise, standalone pnpm).
+ */
+export function getBuildEnvPath(currentPath = process.env.PATH ?? "", platform = process.platform): string {
+    if (platform !== "darwin") return currentPath;
+
+    const home = homedir();
+    const candidates = [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        ...(home ? [
+            join(home, "Library", "pnpm"),
+            join(home, ".local", "share", "pnpm"),
+            join(home, ".volta", "bin"),
+            join(home, ".fnm", "current", "bin"),
+            join(home, ".asdf", "shims"),
+            join(home, ".local", "share", "mise", "shims"),
+            join(home, ".local", "bin"),
+        ] : [])
+    ];
+
+    if (home) {
+        const nvmVersions = join(home, ".nvm", "versions", "node");
+        try {
+            if (existsSync(nvmVersions)) {
+                const latest = readdirSync(nvmVersions)
+                    .filter(v => v.startsWith("v"))
+                    .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0];
+                if (latest) candidates.push(join(nvmVersions, latest, "bin"));
+            }
+        } catch {
+            // ignore unreadable nvm directory
+        }
+    }
+
+    const existing = currentPath ? currentPath.split(":").filter(Boolean) : [];
+    const seen = new Set(existing);
+    const prepended = candidates.filter(dir => !seen.has(dir) && (dir.startsWith("/opt/homebrew") || dir.startsWith("/usr/local") || existsSync(dir)));
+    return [...prepended, ...existing].join(":");
+}
 
 /**
  * outcome of an update attempt.

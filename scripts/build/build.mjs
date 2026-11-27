@@ -20,7 +20,7 @@
 // @ts-check
 
 import { createPackage } from "@electron/asar";
-import { readdir, writeFile } from "fs/promises";
+import { readdir, rm, writeFile } from "fs/promises";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 
@@ -84,9 +84,10 @@ const nodeCommonOpts = {
     ],
 };
 
+const omitSourceMaps = IS_STANDALONE && !IS_DEV;
 const sourceMapFooter = (s) =>
-    watch ? "" : `//# sourceMappingURL=vencord://${s}.js.map`;
-const sourcemap = watch ? "inline" : "external";
+    watch || omitSourceMaps ? "" : `//# sourceMappingURL=vencord://${s}.js.map`;
+const sourcemap = watch ? "inline" : omitSourceMaps ? false : "external";
 
 /**
  * @type {import("esbuild").Plugin}
@@ -336,6 +337,19 @@ await Promise.all([
         }),
     ),
 ]);
+
+if (omitSourceMaps) {
+    await Promise.all(
+        ["dist/desktop", "dist/equibop"].map(async (dir) => {
+            const entries = await readdir(dir);
+            await Promise.all(
+                entries
+                    .filter((name) => name.endsWith(".map"))
+                    .map((name) => rm(join(dir, name), { force: true })),
+            );
+        }),
+    );
+}
 
 await Promise.all([
     createPackage("dist/desktop", "dist/desktop.asar"),

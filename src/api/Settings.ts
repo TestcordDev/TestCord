@@ -16,6 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { resolveDefaultUpdaterBranch } from "@shared/repo";
 import { SettingsStore as SettingsStoreClass } from "@shared/SettingsStore";
 import { Logger } from "@utils/Logger";
 import { mergeDefaults } from "@utils/mergeDefaults";
@@ -23,6 +24,7 @@ import { findPlugin } from "@utils/pluginIds";
 import { DefinedSettings, OptionType, SettingsChecks, SettingsDefinition } from "@utils/types";
 import { useEffect, useReducer,useRef } from "@webpack/common";
 
+import gitBranch from "~git-branch";
 import plugins from "~plugins";
 
 const logger = new Logger("Settings");
@@ -116,7 +118,7 @@ export interface Settings {
 const DefaultSettings: Settings = {
     autoUpdate: true,
     autoUpdateNotification: true,
-    updaterBranch: "main",
+    updaterBranch: resolveDefaultUpdaterBranch(gitBranch),
     useQuickCss: true,
     useTestcordIcon: false,
     hideThemeMarketplace: false,
