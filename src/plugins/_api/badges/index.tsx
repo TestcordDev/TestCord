@@ -305,6 +305,9 @@ async function loadAllBadges(noCache = false) {
         }
     });
 
+    // Matches upstream's cache invalidation: catalog data may have changed.
+    DirectoryBadges = {};
+
     const selfId = getLayoutOwnerId() || UserStore.getCurrentUser()?.id;
     if (noCache) {
         await refetchEncryptedBadges(selfId);

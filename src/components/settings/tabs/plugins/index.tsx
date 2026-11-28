@@ -39,7 +39,6 @@ import { relaunch } from "@utils/native";
 import { PluginTarget } from "@utils/pluginTargets";
 import { isExperimentalPlugin, isLegacyPlugin } from "@utils/pluginWarnings";
 import { promptToRestart } from "@utils/promptToRestart";
-import { relaunch } from "@utils/native";
 import { useAwaiter, useCleanupEffect, useIntersection } from "@utils/react";
 import { isTestcordModified } from "@utils/testcordIcons";
 import { Plugin, PluginTag, PluginTags } from "@utils/types";

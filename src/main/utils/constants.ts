@@ -22,10 +22,13 @@ export const GENERIC_DATA_DIR = process.env.TESTCORD_USER_DATA_DIR ?? process.en
         : join(app.getPath("userData"), "..", "TestCord", suffix)
 );
 
-export const releaseChannel = (): "stable" | "ptb" | "canary" | "development" => {
+// ponytail: exact Discord names only; add other spellings once confirmed.
+const isPhoenixLeaf = (leaf: string) => leaf === "discordphoenix" || leaf === "discord-phoenix";
+
+export const releaseChannel = (): "stable" | "ptb" | "canary" | "development" | "phoenix" => {
     // ponytail: env var first so CI/tests can pin the variant.
     const env = process.env.TC_RELEASE_CHANNEL;
-    if (env === "stable" || env === "ptb" || env === "canary" || env === "development") return env;
+    if (env === "stable" || env === "ptb" || env === "canary" || env === "development" || env === "phoenix") return env;
 
     // The injected loader package.json is name "discord", and Discord's own
     // bootstrap sets the real per-channel userData only after our injector has
@@ -36,12 +39,13 @@ export const releaseChannel = (): "stable" | "ptb" | "canary" | "development" =>
         const resourcesDir = join(dirname(require.main?.filename ?? ""), "..");
         const info = JSON.parse(readFileSync(join(resourcesDir, "build_info.json"), "utf-8"));
         const ch = info?.releaseChannel;
-        if (ch === "stable" || ch === "ptb" || ch === "canary" || ch === "development") return ch;
+        if (ch === "stable" || ch === "ptb" || ch === "canary" || ch === "development" || ch === "phoenix") return ch;
     } catch { /* browser builds / different loaders; fall through */ }
 
     // Host install dir, e.g. ~/.config/discorddevelopment/app-1.0.1026/DiscordDevelopment
     try {
         const installLeaf = basename(dirname(dirname(process.execPath))).toLowerCase();
+        if (isPhoenixLeaf(installLeaf)) return "phoenix";
         if (installLeaf.includes("canary")) return "canary";
         if (installLeaf.includes("ptb")) return "ptb";
         if (installLeaf.includes("development")) return "development";
@@ -50,13 +54,14 @@ export const releaseChannel = (): "stable" | "ptb" | "canary" | "development" =>
     // Legacy fallback: userData leaf (correct once Discord has renamed it)
     try {
         const leaf = basename(app.getPath("userData")).toLowerCase();
+        if (isPhoenixLeaf(leaf)) return "phoenix";
         if (leaf.includes("canary")) return "canary";
         if (leaf.includes("ptb")) return "ptb";
         if (leaf.includes("development")) return "development";
     } catch {
         /* app may be unavailable very early; fall through */
     }
-    return "stable";
+    return isPhoenixLeaf(basename((process.execPath ?? "").toLowerCase(), ".exe")) ? "phoenix" : "stable";
 };
 
 export const clientDirName = (channel: string): string =>

@@ -50,7 +50,6 @@ misc/bundle
 # intl scripts
 misc/scripts
 
-# local test harness
 tests/*
 !tests/panelLayoutDrawerConfig.test.ts
 !tests/panelLayoutModulesPreview.test.ts
@@ -83,3 +82,5 @@ tests/*
 !tests/noNitroMessageLength.test.ts
 !tests/reactionTrackerNotifications.test.ts
 !tests/messageTags.test.ts
+
+.env

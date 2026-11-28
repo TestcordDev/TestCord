@@ -254,6 +254,7 @@ export const CspPolicies: PolicyMap = {
     "*.mzstatic.com": ImageSrc,
     "audio-ssl.itunes.apple.com": ImageAndMediaSrc,
     "*.tidal.com": ImageAndMediaSrc,
+    "lyrica.thororen.com": ConnectSrc,
     "huggingface.co": ConnectSrc,
     "*.huggingface.co": ConnectSrc,
     "*.hf.co": ConnectSrc,
