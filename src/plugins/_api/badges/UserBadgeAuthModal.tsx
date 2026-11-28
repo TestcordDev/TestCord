@@ -14,6 +14,7 @@ import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, op
 import type { RenderModalProps } from "@vencord/discord-types";
 import { OAuth2AuthorizeModal, useEffect, UserStore,useState } from "@webpack/common";
 
+import { restoreOwnerSessions } from "./ownerSessions";
 import {
     finishUserBadgeAuthorization,
     getRealAccountId,
@@ -124,6 +125,7 @@ export function UserBadgeAuthPanel({ inModal }: { inModal?: boolean }) {
         setBusy(true);
         setStatus(null);
         try {
+            await restoreOwnerSessions(realAccountId);
             if (!hasUserBadgeAuthOwnerToken(realAccountId)) {
                 await runDiscordBotOAuth(realAccountId);
             }

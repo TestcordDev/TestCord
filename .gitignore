@@ -52,6 +52,8 @@ misc/scripts
 
 # local test harness
 tests/*
+!tests/panelLayoutDrawerConfig.test.ts
+!tests/panelLayoutModulesPreview.test.ts
 !tests/autoredeem-codes.test.ts
 !tests/badgeReordering.test.ts
 !tests/personalBadgeLayouts.test.ts
@@ -61,6 +63,7 @@ tests/*
 !tests/notificationSounds.test.ts
 !tests/notificationSoundsAudio.test.ts
 !tests/streamingStatus.test.ts
+!tests/customIdle.test.ts
 !tests/streamEnhancerPatches.test.ts
 !tests/testcordPluginEmbeds.test.ts
 !tests/debugReportGitlab.test.ts
@@ -79,3 +82,4 @@ tests/*
 !tests/nameStyleChanger.test.ts
 !tests/noNitroMessageLength.test.ts
 !tests/reactionTrackerNotifications.test.ts
+!tests/messageTags.test.ts

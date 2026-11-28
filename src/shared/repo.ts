@@ -19,6 +19,15 @@ const TBADGES_ART_REMAP: Record<string, string> = {
     "dev.png": "devnew.png"
 };
 
+export const UPDATER_BRANCHES = ["main", "dev", "dev2", "x2b"] as const;
+export type UpdaterBranch = (typeof UPDATER_BRANCHES)[number];
+
+export function resolveDefaultUpdaterBranch(branch?: string | null): UpdaterBranch {
+    return branch && (UPDATER_BRANCHES as readonly string[]).includes(branch)
+        ? branch as UpdaterBranch
+        : "main";
+}
+
 export interface ForgeConfig {
     id: ForgeId;
     name: string;

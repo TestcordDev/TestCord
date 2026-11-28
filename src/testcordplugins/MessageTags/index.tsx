@@ -4,12 +4,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { findGroupChildrenByChildId } from "@api/ContextMenu";
+import { findGroupChildrenByChildId, NavContextMenuPatchCallback, refreshContextMenus } from "@api/ContextMenu";
 import { get, set } from "@api/DataStore";
 import { updateMessage } from "@api/MessageUpdater";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { TestcordDevs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
 import { ModalCloseButton, ModalContent, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import { Message, RenderModalProps } from "@vencord/discord-types";
@@ -17,6 +18,7 @@ import { Button, Menu, MessageActions, React, Text, TextInput } from "@webpack/c
 
 const KEY = "Testcord_MessageTags";
 const PRESET_TAGS = ["TODO", "Important", "Question", "Funny"];
+const logger = new Logger("MessageTags");
 
 interface TaggedMessage {
     channelId: string;
@@ -33,12 +35,16 @@ async function load() {
 }
 
 async function persist() {
-    await set(KEY, store);
+    try {
+        await set(KEY, store);
+    } catch (err) {
+        logger.error("Failed to save message tags.", err);
+    }
 }
 
 const getTags = (id: string) => store[id]?.tags ?? [];
 
-async function toggleTag(msg: Message, tag: string) {
+function toggleTag(msg: Message, tag: string) {
     const entry = store[msg.id] ?? {
         channelId: msg.channel_id,
         author: msg.author?.username ?? "Unknown",
@@ -53,7 +59,8 @@ async function toggleTag(msg: Message, tag: string) {
     if (entry.tags.length === 0) delete store[msg.id];
     else store[msg.id] = entry;
 
-    await persist();
+    refreshContextMenus();
+    void persist();
     updateMessage(msg.channel_id, msg.id);
 }
 
@@ -142,6 +149,28 @@ function TagChipsInner({ message }: { message: Message; }) {
     );
 }
 
+const MessageContextMenuPatch: NavContextMenuPatchCallback = (children, { message }: { message: Message; }) => {
+    if (!message?.id) return;
+    const current = getTags(message.id);
+    const group = findGroupChildrenByChildId("copy-text", children) ?? children;
+    group.push(
+        <Menu.MenuItem id="tc-tags" label="Tags">
+            {PRESET_TAGS.map(t => (
+                <Menu.MenuCheckboxItem
+                    key={t}
+                    id={"tc-tag-" + t}
+                    label={t}
+                    checked={current.includes(t)}
+                    action={e => {
+                        e.stopPropagation();
+                        toggleTag(message, t);
+                    }}
+                />
+            ))}
+        </Menu.MenuItem>
+    );
+};
+
 const TagChips = ErrorBoundary.wrap(TagChipsInner, { noop: true });
 
 export default definePlugin({
@@ -153,24 +182,7 @@ export default definePlugin({
     dependencies: ["ContextMenuAPI", "MessageAccessoriesAPI", "MessageUpdaterAPI"],
 
     contextMenus: {
-        "message"(children, { message }: { message: Message; }) {
-            if (!message?.id) return;
-            const current = getTags(message.id);
-            const group = findGroupChildrenByChildId("copy-text", children) ?? children;
-            group.push(
-                <Menu.MenuItem id="tc-tags" label="Tags">
-                    {PRESET_TAGS.map(t => (
-                        <Menu.MenuCheckboxItem
-                            key={t}
-                            id={"tc-tag-" + t}
-                            label={t}
-                            checked={current.includes(t)}
-                            action={() => toggleTag(message, t)}
-                        />
-                    ))}
-                </Menu.MenuItem>
-            );
-        }
+        "message": MessageContextMenuPatch
     },
 
     renderMessageAccessory({ message }) {

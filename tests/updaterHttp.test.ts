@@ -21,7 +21,22 @@ const oldHash = "a".repeat(40);
 const nextHash = "b".repeat(40);
 const execute = promisify(execFile);
 
-async function fixture(t: TestContext, runGit?: (args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; }) => Promise<{ stdout: string; stderr: string; }>, platform = process.platform) {
+interface FixtureOptions {
+    targetIsDirectory?: boolean;
+    gitBranch?: string;
+    storedBranch?: string | null;
+    isVesktop?: boolean;
+    transientBranchFailures?: number;
+    transientBuildFailures?: number;
+    transientDownloadFailures?: number;
+}
+
+async function fixture(
+    t: TestContext,
+    runGit?: (args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; }) => Promise<{ stdout: string; stderr: string; }>,
+    platform = process.platform,
+    extra: FixtureOptions = {}
+) {
     const root = await temporaryDirectory();
     t.after(() => fs.rm(root, { recursive: true, force: true }));
     const source = join(root, "source");
@@ -30,14 +45,17 @@ async function fixture(t: TestContext, runGit?: (args: string[], options: { cwd:
     await fs.writeFile(join(source, "patcher.js"), "module.exports = {};\n");
     await createPackage(source, join(root, "new.asar"));
     const archive = await fs.readFile(join(root, "new.asar"));
-    const target = join(root, "desktop.asar");
-    await fs.writeFile(target, "original install");
+    const asarFile = extra.isVesktop ? "equibop.asar" : "desktop.asar";
+    const target = extra.targetIsDirectory ? join(root, "desktop") : join(root, asarFile);
+    if (extra.targetIsDirectory) await fs.mkdir(target);
+    else await fs.writeFile(target, "original install");
     const requests: string[] = [];
+    const downloadRequestOptions: (RequestInit | undefined)[] = [];
     const commits: { id: string; author_name: string; message: string; }[] = [];
     const commands: { file: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; }[] = [];
     const buildCommit = "c".repeat(40);
     const buildsApi = "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftestcord-builds";
-    const downloadUrl = `https://git.testcord.dev/testcord-devs/testcord-builds/-/raw/${buildCommit}/desktop.asar`;
+    const downloadUrl = `https://git.testcord.dev/testcord-devs/testcord-builds/-/raw/${buildCommit}/${asarFile}`;
     const config = {
         hash: nextHash,
         branchMissing: false,
@@ -56,10 +74,16 @@ async function fixture(t: TestContext, runGit?: (args: string[], options: { cwd:
         renameErrorCode: "",
         backupFails: false,
         writeFailures: 0,
+        transientBranchFailures: extra.transientBranchFailures ?? 0,
+        transientBuildFailures: extra.transientBuildFailures ?? 0,
+        transientDownloadFailures: extra.transientDownloadFailures ?? 0,
         message: "Fix updater\nMore details",
         author: "Testcord Developer"
     };
+    const store = extra.storedBranch === null ? {} : { updaterBranch: extra.storedBranch ?? "main" };
     const updater = loadNativeUpdater("http", target, oldHash, {
+        "~git-branch": extra.gitBranch ?? "main",
+        "@main/settings": { RendererSettings: { store } },
         "@shared/repo": repo,
         "@shared/vencordUserAgent": { VENCORD_USER_AGENT: "Updater Test" },
         "@main/utils/constants": { DATA_DIR: join(root, "data") },
@@ -72,17 +96,25 @@ async function fixture(t: TestContext, runGit?: (args: string[], options: { cwd:
                     return { commits };
                 }
                 if (url.startsWith(`${buildsApi}/repository/branches/`)) {
+                    if (config.transientBuildFailures > 0) {
+                        config.transientBuildFailures--;
+                        throw Object.assign(new Error("Bad Gateway"), { status: 502 });
+                    }
                     if (config.buildMissing) throw Object.assign(new Error("Build branch unavailable"), { status: 404 });
                     return { commit: { id: buildCommit, author_name: "Testcord CI", message: `Build ${config.buildSourceHash}\n` } };
                 }
                 assert.ok(url.startsWith(`${repo.TESTCORD_API_BASE}/repository/branches/`));
+                if (config.transientBranchFailures > 0) {
+                    config.transientBranchFailures--;
+                    throw Object.assign(new Error("Connection Timed Out"), { status: 522 });
+                }
                 if (config.branchMissing) throw Object.assign(new Error("Branch unavailable"), { status: config.branchStatus });
                 return { commit: { id: config.hash, author_name: config.author, message: config.message } };
             },
             checkedFetch: async (url: string, options: RequestInit) => {
                 requests.push(url);
                 assert.equal(options.method, "HEAD");
-                assert.equal(url, `${buildsApi}/repository/files/desktop.asar?ref=${buildCommit}`);
+                assert.equal(url, `${buildsApi}/repository/files/${asarFile}?ref=${buildCommit}`);
                 if (config.metadataMissing) throw Object.assign(new Error("Archive unavailable"), { status: 404 });
                 return { headers: new Headers({
                     "x-gitlab-size": String(config.metadataSize),
@@ -90,9 +122,14 @@ async function fixture(t: TestContext, runGit?: (args: string[], options: { cwd:
                     "x-gitlab-commit-id": buildCommit
                 }) };
             },
-            fetchBuffer: async (url: string) => {
+            fetchBuffer: async (url: string, options?: RequestInit) => {
                 requests.push(url);
+                downloadRequestOptions.push(options);
                 assert.equal(url, downloadUrl);
+                if (config.transientDownloadFailures > 0) {
+                    config.transientDownloadFailures--;
+                    throw Object.assign(new Error("Gateway Timeout"), { status: 504 });
+                }
                 return config.download;
             }
         },
@@ -105,7 +142,7 @@ async function fixture(t: TestContext, runGit?: (args: string[], options: { cwd:
                     if (args.includes("buildStandalone")) {
                         if (config.buildFails) throw new Error("Build failed");
                         await fs.mkdir(join(options.cwd, "dist"));
-                        await fs.writeFile(join(options.cwd, "dist", "desktop.asar"), config.localArchive);
+                        await fs.writeFile(join(options.cwd, "dist", asarFile), config.localArchive);
                     }
                     return { stdout: "", stderr: "" };
                 }
@@ -138,8 +175,12 @@ async function fixture(t: TestContext, runGit?: (args: string[], options: { cwd:
                 }
             }
         }
-    }, { process: { ...process, platform } });
-    return { root, target, archive, requests, config, updater, downloadUrl, buildsApi, commits, commands };
+    }, {
+        process: { ...process, platform },
+        IS_VESKTOP: Boolean(extra.isVesktop),
+        setTimeout: (fn: () => void) => { fn(); return 0; }
+    });
+    return { root, target, archive, requests, downloadRequestOptions, config, updater, downloadUrl, buildsApi, commits, commands };
 }
 
 test("packaged updates remain available when the comparison is empty or unavailable", async t => {
@@ -557,4 +598,59 @@ test("invalid branch commits fail before any subprocess can run", async t => {
     if (!result.ok) assert.match(result.error.message, /invalid commit/);
     assert.equal(f.commands.length, 0);
     assert.equal(await fs.readFile(f.target, "utf8"), "original install");
+});
+
+test("archive downloads send the Testcord User-Agent and accept uppercase SHA-256 headers", async t => {
+    const f = await fixture(t);
+    f.config.metadataDigest = f.config.metadataDigest.toUpperCase();
+    const result = await f.updater.update();
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    assert.equal(f.downloadRequestOptions.length, 1);
+    const headers = f.downloadRequestOptions[0]?.headers as Record<string, string> | undefined;
+    assert.equal(headers?.["User-Agent"], "Updater Test");
+});
+
+test("transient Cloudflare gateway errors retry across branch check, build check, and download", async t => {
+    const f = await fixture(t, undefined, process.platform, {
+        transientBranchFailures: 2,
+        transientBuildFailures: 1,
+        transientDownloadFailures: 2
+    });
+    const result = await f.updater.update("dev2");
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    assert.deepEqual(await fs.readFile(f.target), f.archive);
+    assert.equal(f.requests.filter(url => url === f.downloadUrl).length, 3);
+});
+
+test("unpacked directory installs reject HTTP self-update before downloading or building", async t => {
+    const f = await fixture(t, undefined, process.platform, { targetIsDirectory: true });
+    const result = await f.updater.update("dev2");
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.error.message, /packaged Testcord \.asar installs/);
+    assert.ok(!f.requests.some(url => url.startsWith(f.buildsApi)));
+    assert.equal(f.commands.length, 0);
+});
+
+test("default HTTP updater branch follows the build branch when unset and falls back to main for custom branches", async t => {
+    const dev2 = await fixture(t, undefined, process.platform, { gitBranch: "dev2", storedBranch: null });
+    const dev2Check = await dev2.updater.check();
+    assert.ok(dev2Check.ok);
+    assert.equal(dev2.requests[0], `${repo.TESTCORD_API_BASE}/repository/branches/dev2`);
+
+    const custom = await fixture(t, undefined, process.platform, { gitBranch: "feature/experiment", storedBranch: null });
+    const customCheck = await custom.updater.check();
+    assert.ok(customCheck.ok);
+    assert.equal(custom.requests[0], `${repo.TESTCORD_API_BASE}/repository/branches/main`);
+});
+
+test("Vesktop standalone builds fetch and replace equibop.asar instead of a missing vesktop.asar", async t => {
+    const f = await fixture(t, undefined, process.platform, { isVesktop: true });
+    const result = await f.updater.update("dev2");
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    assert.ok(f.requests.some(url => url.includes("/repository/files/equibop.asar?ref=")));
+    assert.ok(!f.requests.some(url => url.includes("vesktop.asar")));
+    assert.deepEqual(await fs.readFile(f.target), f.archive);
 });

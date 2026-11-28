@@ -38,6 +38,7 @@ export function loadModule<T>(file: string, dependencies: Record<string, unknown
         URL,
         URLSearchParams,
         AbortSignal,
+        setTimeout,
         IS_VESKTOP: false,
         IS_EQUIBOP: false,
         IS_DEV: false,
@@ -50,9 +51,10 @@ type Response<T> = { ok: true; value: T; } | { ok: false; error: { message: stri
 
 export function loadNativeUpdater(file: "git" | "http", directory: string, hash: string, dependencies: Record<string, unknown> = {}, globals: Record<string, unknown> = {}) {
     const handlers = new Map<string, (event: unknown, branch?: string) => Promise<Response<unknown>>>();
-    const common = loadModule("main/updater/common.ts", {});
+    const common = loadModule("main/updater/common.ts", {}, globals);
     loadModule(`main/updater/${file}.ts`, {
         "./common": common,
+        "~git-branch": "main",
         "~git-hash": hash,
         "~git-remote": "https://codeberg.org/Testcord/TestCord",
         "@main/settings": { RendererSettings: { store: { updaterBranch: "main" } } },
@@ -61,7 +63,7 @@ export function loadNativeUpdater(file: "git" | "http", directory: string, hash:
         ...dependencies
     }, { __dirname: directory, ...globals });
 
-    function invoke<T>(event: IpcEvents, branch = "main") {
+    function invoke<T>(event: IpcEvents, branch?: string) {
         const handler = handlers.get(event);
         if (!handler) throw new Error(`Missing handler: ${event}`);
         return handler({}, branch) as Promise<Response<T>>;

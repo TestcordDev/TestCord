@@ -4,10 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import type { PluginNative } from "@utils/types";
+
 import { Auth, authorize, getToken, updateAuth } from "./auth";
 import { Review, ReviewDBCurrentUser, ReviewDBUser, ReviewType } from "./entities";
 import { settings } from "./settings";
 import { showToast } from "./utils";
+
+const Native = VencordNative?.pluginHelpers?.ReviewDB as PluginNative<typeof import("./native")> | undefined;
 
 const API_URL = "https://manti.vendicated.dev/api/reviewdb";
 
@@ -54,9 +58,40 @@ function pruneReviewsCache(now: number) {
 }
 
 async function rdbRequest<T = unknown>(path: string, options: RequestInit = {}): Promise<T | null> {
+    const token = await getToken() ?? "";
+    const method = (options.method ?? "GET") as "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
+    const body = typeof options.body === "string" ? options.body : undefined;
+
+    if (!IS_WEB && Native?.requestReviewDb) {
+        const res = await Native.requestReviewDb(path, method, token, body).catch(err => {
+            console.error("[ReviewDB] Native request failed", err);
+            showToast({ text: "Network error: Failed to connect to ReviewDB.", variant: "critical" });
+            return null;
+        });
+
+        if (!res) return null;
+
+        let data: any = null;
+        if (res.body) {
+            try {
+                data = JSON.parse(res.body);
+            } catch {
+                data = null;
+            }
+        }
+
+        if (!res.ok) {
+            const message = data?.message ?? `ReviewDB: Request failed with status ${res.status}`;
+            showToast({ text: message, variant: "critical" });
+            return null;
+        }
+
+        return data as T;
+    }
+
     const headers: Record<string, string> = {
         Accept: "application/json",
-        Authorization: await getToken() ?? "",
+        Authorization: token,
         ...options.headers as Record<string, string>,
     };
 
@@ -67,7 +102,7 @@ async function rdbRequest<T = unknown>(path: string, options: RequestInit = {}):
     const res = await fetch(API_URL + path, {
         ...options,
         headers,
-    }).catch(err => {
+    }).catch(() => {
         showToast({ text: "Network error: Failed to connect to ReviewDB.", variant: "critical" });
         return null;
     });

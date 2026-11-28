@@ -18,7 +18,7 @@
 
 import { RendererSettings } from "@main/settings";
 import { IpcEvents } from "@shared/IpcEvents";
-import { isOfficialTestcordRepo, normalizeGitRemoteToUrl, TESTCORD_REPO_URL } from "@shared/repo";
+import { isOfficialTestcordRepo, normalizeGitRemoteToUrl, resolveDefaultUpdaterBranch, TESTCORD_REPO_URL } from "@shared/repo";
 import { execFile as cpExecFile } from "child_process";
 import { ipcMain } from "electron";
 import { existsSync } from "fs";
@@ -26,9 +26,10 @@ import { mkdir, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import { promisify } from "util";
 
+import gitBranch from "~git-branch";
 import gitHash from "~git-hash";
 
-import { serializeErrors, UpdateOutcome, withUpdateLock } from "./common";
+import { getBuildEnvPath, serializeErrors, UpdateOutcome, withUpdateLock } from "./common";
 
 const ROOT_DIR = existsSync(join(__dirname, "../../scripts/build/build.mjs"))
     ? join(__dirname, "../../")
@@ -41,7 +42,7 @@ const execFileRaw = promisify(cpExecFile);
 
 const isFlatpak = process.platform === "linux" && !!process.env.FLATPAK_ID;
 
-if (process.platform === "darwin") process.env.PATH = `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`;
+if (process.platform === "darwin") process.env.PATH = getBuildEnvPath(process.env.PATH, process.platform);
 
 let builtCommit = gitHash;
 
@@ -84,7 +85,7 @@ async function getRepo() {
 function extractBranch(branchOrEvent?: unknown, maybeBranch?: string) {
     if (typeof branchOrEvent === "string" && branchOrEvent) return branchOrEvent;
     if (typeof maybeBranch === "string" && maybeBranch) return maybeBranch;
-    return RendererSettings.store.updaterBranch ?? "main";
+    return RendererSettings.store.updaterBranch ?? resolveDefaultUpdaterBranch(gitBranch);
 }
 
 /**

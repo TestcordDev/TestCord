@@ -80,7 +80,9 @@ interface clientData {
 async function forceUpdate() {
     const outdated = await checkForUpdates();
     if (outdated) {
-        await update();
+        if (!await update()) {
+            throw new Error("Local changes prevented Testcord from updating automatically. Open Updater settings to review or discard them.");
+        }
         relaunch();
     }
 
@@ -445,7 +447,15 @@ export default definePlugin({
                             title="Hold on!"
                             confirmText="Update & Restart Now"
                             cancelText="View Updates"
-                            onConfirm={forceUpdate}
+                            onConfirm={async () => {
+                                try {
+                                    await forceUpdate();
+                                } catch (e) {
+                                    new Logger("SupportHelper").error("Error while updating:", e);
+                                    showToast({ text: "Failed to update — check Updater settings.", variant: "critical" });
+                                    openSettingsTabModal(UpdaterTab!);
+                                }
+                            }}
                             onCancel={() => openSettingsTabModal(UpdaterTab!)}
                         >
                             <div>

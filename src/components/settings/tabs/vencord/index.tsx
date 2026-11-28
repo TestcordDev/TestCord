@@ -12,14 +12,13 @@ import { Button } from "@components/Button";
 import { Divider } from "@components/Divider";
 import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
-import { FolderIcon, GithubIcon, LogIcon, PaintbrushIcon, RestartIcon, ShieldIcon, WebsiteIcon } from "@components/Icons";
+import { FolderIcon, GithubIcon, LogIcon, PaintbrushIcon, RestartIcon, WebsiteIcon } from "@components/Icons";
 import { Notice } from "@components/Notice";
 import { Paragraph } from "@components/Paragraph";
 import { openContributorModal, openPluginModal, SettingsTab, wrapTab } from "@components/settings";
 import { QuickAction, QuickActionCard } from "@components/settings/QuickAction";
 import { SpecialCard } from "@components/settings/SpecialCard";
 import BadgeAPI from "@plugins/_api/badges";
-import { openUserBadgeAuthModal } from "@plugins/_api/badges/UserBadgeAuthModal";
 import NoTrack from "@plugins/_core/noTrack";
 import SettingsPlugin from "@plugins/_core/settings";
 import { DONOR_ROLE_ID, EQUICORD_GUILD_ID, IS_WINDOWS, VC_DONOR_ROLE_ID, VC_GUILD_ID } from "@utils/constants";
@@ -111,6 +110,12 @@ function Switches() {
                 restartRequired: true,
             }
         ),
+        !IS_WEB && {
+            key: "enableBackgroundRendering",
+            title: "Enable Background Rendering",
+            description: "Keeps the app window updating even when it is not fully focused",
+            restartRequired: true
+        },
         IS_DISCORD_DESKTOP && {
             key: "noRoundCorners",
             title: "Disable Rounded Window Corners",
@@ -199,7 +204,6 @@ function EquicordSettings() {
     );
 
     const user = UserStore?.getCurrentUser();
-    const { enableExperimentalTestcordApi } = useSettings(["enableExperimentalTestcordApi"]);
 
     return (
         <SettingsTab>
@@ -261,13 +265,6 @@ function EquicordSettings() {
             </Paragraph>
 
             <QuickActionCard>
-                {enableExperimentalTestcordApi && (
-                    <QuickAction
-                        Icon={ShieldIcon}
-                        text="Testcord Badges"
-                        action={openUserBadgeAuthModal}
-                    />
-                )}
                 <QuickAction
                     Icon={LogIcon}
                     text="Notification Log"

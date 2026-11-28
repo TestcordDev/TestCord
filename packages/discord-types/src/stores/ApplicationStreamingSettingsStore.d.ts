@@ -3,14 +3,16 @@ import { ApplicationStreamFPS, ApplicationStreamPresets, ApplicationStreamResolu
 
 export interface ApplicationStreamingSettings {
     /** 1 video, 2 documents, 3 custom, 4 auto. */
-    preset: number;
+    preset: ApplicationStreamPresets | number;
     /** stream height in pixels. 0 is the source resolution. */
-    resolution: number;
+    resolution: ApplicationStreamResolutions | number;
     /** frame rate in fps. */
-    fps: number;
+    fps: ApplicationStreamFPS | number;
     /** whether the stream includes audio. */
     soundshareEnabled: boolean;
 }
+
+export type ApplicationStreamingSettingsState = ApplicationStreamingSettings;
 
 export interface ApplicationStreamingSettingsStore extends FluxStore {
     getState(): ApplicationStreamingSettings;

@@ -5,7 +5,11 @@
  */
 
 import assert from "node:assert/strict";
+import { createCipheriv, createDecipheriv, randomBytes as nodeRandomBytes } from "node:crypto";
+import * as fs from "node:fs";
 import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
@@ -14,6 +18,7 @@ import * as cryptoModule from "../src/plugins/_api/badges/badgeCrypto";
 import { decryptBadgeLayoutBlob, encryptBadgeLayoutBlob, randomBytes } from "../src/plugins/_api/badges/badgeCrypto";
 import * as layoutModule from "../src/plugins/_api/badges/layoutModel";
 import { applyBadgeOrder, badgeLayoutKey, moveLayoutBadge, parsePersonalBadgeLayout, safeCosmeticIcon } from "../src/plugins/_api/badges/layoutModel";
+import type { OwnerScope, OwnerSession } from "../src/plugins/_api/badges/native";
 
 function badgePatches(find: string) {
     const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
@@ -75,7 +80,20 @@ test("personal layouts are encrypted in a separate user-bound domain and cannot 
     await assert.rejects(encryptBadgeLayoutBlob(userId, { text: "x".repeat(17_000) }, key));
 });
 
-function layoutClientHarness() {
+function loadBadgeModule<T>(name: string, globals: Record<string, unknown>, mocks: Record<string, unknown>): T {
+    const source = readFileSync(new URL(`../src/plugins/_api/badges/${name}.ts`, import.meta.url), "utf8");
+    const module = { exports: {} };
+    runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.CommonJS } }).outputText, {
+        module, exports: module.exports, Date, AbortController, AbortSignal, URL, ...globals,
+        require: (name: string) => { assert.ok(name in mocks, name); return mocks[name]; },
+    });
+    return module.exports as T;
+}
+
+function layoutClientHarness(
+    secureStorage = new Map<string, OwnerSession>(),
+    loadOwnerSession = async (scope: OwnerScope, id: string) => secureStorage.get(`${scope}:${id}`) ?? null,
+) {
     const owner = "1464279455844274188";
     const visual = "996137713432530976";
     let actual = owner;
@@ -84,27 +102,39 @@ function layoutClientHarness() {
     const requests: Array<{ path: string; payload: Record<string, unknown>; headers: Record<string, string> }> = [];
     let response: object = {};
     const session = { sessionToken: "lookup-only-session", clientBlindSalt: randomBytes(32), badgeClientKey: randomBytes(32) };
-    const source = readFileSync(new URL("../src/plugins/_api/badges/personalLayouts.ts", import.meta.url), "utf8");
-    const module = { exports: {} };
+    const stores = { AuthenticationStore: { getId: () => actual }, UserStore: { getCurrentUser: () => ({ id: visual }) }, UserProfileStore: { emitChange() {} } };
+    const logger = { Logger: class { debug() {} } };
+    const ownerSessions = loadBadgeModule<typeof import("../src/plugins/_api/badges/ownerSessions")>("ownerSessions", {
+        IS_WEB: false,
+        VencordNative: { pluginHelpers: { BadgeAPI: {
+            loadOwnerSession,
+            saveOwnerSession: async (scope: string, id: string, token: string, expiresAt: number) => { secureStorage.set(`${scope}:${id}`, { token, expiresAt }); return true; },
+            forgetOwnerSession: async (scope: string, id: string, token?: string) => {
+                const key = `${scope}:${id}`;
+                if (token === undefined || secureStorage.get(key)?.token === token) return secureStorage.delete(key);
+                return false;
+            },
+        } } },
+    }, { "@utils/Logger": logger, "@webpack/common": stores });
+
     const mocks: Record<string, unknown> = {
         "@api/DataStore": { get: async (key: string) => storage.get(key), set: async (key: string, value: unknown) => { storage.set(key, value); }, del: async (key: string) => storage.delete(key) },
         "@api/Settings": { PlainSettings: { plugins: { TestcordHelper: helperSettings } } },
-        "@utils/Logger": { Logger: class { debug() {} } },
-        "@webpack/common": { AuthenticationStore: { getId: () => actual }, UserStore: { getCurrentUser: () => ({ id: visual }) }, UserProfileStore: { emitChange() {} } },
+        "@utils/Logger": logger,
+        "@webpack/common": stores,
+        "./ownerSessions": ownerSessions,
         "./layoutModel": layoutModule,
         "./encryptedBadges": { getBadgeSessionForLayouts: async () => session, TESTCORD_BADGE_API_BASE: "https://api.testcord.dev", TESTCORD_BADGE_SERVER_PUB_KEY: cryptoModule.bytesToBase64Url(randomBytes(32)) },
         "./badgeCrypto": { ...cryptoModule, sealClientEnvelope: async (_key: Uint8Array, _path: string, payload: object) => ({ wireBytes: new TextEncoder().encode(JSON.stringify(payload)), openResponse: async (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes)) }) },
     };
-    runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.CommonJS } }).outputText, {
-        module, exports: module.exports, Date, AbortController, AbortSignal, URL,
-        require: (name: string) => { assert.ok(name in mocks, name); return mocks[name]; },
+    let responseStatus = 200;
+    const client = loadBadgeModule<typeof import("../src/plugins/_api/badges/personalLayouts")>("personalLayouts", {
         fetch: async (path: string, options: { body: ArrayBuffer; headers: Record<string, string> }) => {
             requests.push({ path, payload: JSON.parse(new TextDecoder().decode(options.body)), headers: options.headers });
-            return new Response(JSON.stringify(response), { status: 200 });
+            return new Response(JSON.stringify(response), { status: responseStatus });
         },
-    });
-    const client = module.exports as typeof import("../src/plugins/_api/badges/personalLayouts");
-    return { client, owner, visual, session, storage, requests, helperSettings, setAccount: (id: string) => { actual = id; }, setResponse: (value: object) => { response = value; } };
+    }, mocks);
+    return { client, ownerSessions, owner, visual, session, storage, requests, helperSettings, secureStorage, setAccount: (id: string) => { actual = id; }, setResponse: (value: object, status = 200) => { response = value; responseStatus = status; } };
 }
 
 test("local layouts stay on the real account even while FakeUserSwitcher changes the displayed identity", async () => {
@@ -139,6 +169,126 @@ test("OAuth and publication use identify authorization codes and an owner capabi
     assert.equal(JSON.stringify(harness.requests).includes(harness.visual), false);
     assert.equal(harness.storage.size, 0);
     await assert.rejects(harness.client.publishBadgeLayout(harness.visual, { version: 1, order: [], cosmetics: [] }, 0), /real Discord account/);
+
+    const restarted = layoutClientHarness(harness.secureStorage);
+    await restarted.ownerSessions.restoreOwnerSessions(restarted.owner);
+    assert.equal(restarted.client.getLayoutOwnerToken(restarted.owner), "scoped-layout-owner-token");
+    assert.equal(restarted.requests.length, 0);
+    restarted.setResponse({}, 403);
+    await assert.rejects(restarted.client.publishBadgeLayout(restarted.owner, { version: 1, order: ["discord:1"], cosmetics: [] }, 0), /authorize again/);
+    assert.equal(restarted.client.hasLayoutAuthorization(restarted.owner), false);
+    assert.equal(harness.secureStorage.size, 0);
+});
+
+test("owner sessions stay scoped to the signed-in account, ignore expired grants, and clear on logout", async () => {
+    const harness = layoutClientHarness();
+    const { owner, visual, ownerSessions, secureStorage } = harness;
+    await ownerSessions.rememberOwnerSession("layout-owner", owner, "layout-token", Date.now() - 1);
+    await ownerSessions.rememberOwnerSession("user-badge-owner", owner, "badge-token", Date.now() + 3_600_000);
+    harness.setAccount(visual);
+    assert.equal(ownerSessions.getOwnerToken("user-badge-owner", owner), null);
+    await ownerSessions.restoreOwnerSessions(visual);
+    assert.equal(ownerSessions.getOwnerToken("user-badge-owner", visual), null);
+    harness.setAccount(owner);
+    await ownerSessions.restoreOwnerSessions(owner);
+    assert.equal(ownerSessions.getOwnerToken("layout-owner", owner), null);
+    assert.equal(ownerSessions.getOwnerToken("user-badge-owner", owner), "badge-token");
+    harness.setAccount("");
+    ownerSessions.resetOwnerSessions(true);
+    assert.equal(secureStorage.size, 0);
+    assert.equal(ownerSessions.getOwnerToken("user-badge-owner", owner), null);
+});
+
+test("owner session restoration retries startup misses without duplicating in-flight reads", async () => {
+    const attempts: OwnerScope[] = [];
+    const expiresAt = Date.now() + 3_600_000;
+    let ready = false;
+    const { ownerSessions, owner, requests } = layoutClientHarness(undefined, async scope => {
+        attempts.push(scope);
+        if (ready) return { token: `${scope}-token`, expiresAt };
+        if (scope === "layout-owner") return null;
+        throw new Error("Secure storage is not ready");
+    });
+    await Promise.all([ownerSessions.restoreOwnerSessions(owner), ownerSessions.restoreOwnerSessions(owner)]);
+    assert.deepEqual(attempts, ["layout-owner", "user-badge-owner"]);
+    assert.equal(ownerSessions.getOwnerToken("layout-owner", owner), null);
+
+    ready = true;
+    await ownerSessions.restoreOwnerSessions(owner);
+    assert.equal(ownerSessions.getOwnerToken("layout-owner", owner), "layout-owner-token");
+    assert.equal(ownerSessions.getOwnerToken("user-badge-owner", owner), "user-badge-owner-token");
+    await ownerSessions.restoreOwnerSessions(owner);
+    assert.deepEqual(attempts, ["layout-owner", "user-badge-owner", "layout-owner", "user-badge-owner"]);
+    assert.equal(requests.length, 0);
+});
+
+test("a pending restore cannot bring back a forgotten owner session", async () => {
+    const pending = Promise.withResolvers<OwnerSession>();
+    const { ownerSessions, owner } = layoutClientHarness(undefined, async scope => scope === "layout-owner" ? pending.promise : null);
+    const expiresAt = Date.now() + 3_600_000;
+    const restore = ownerSessions.restoreOwnerSessions(owner);
+    await ownerSessions.rememberOwnerSession("layout-owner", owner, "new-token", expiresAt);
+    await ownerSessions.forgetOwnerSession("layout-owner", owner, "new-token");
+    pending.resolve({ token: "old-token", expiresAt });
+    await restore;
+    assert.equal(ownerSessions.getOwnerToken("layout-owner", owner), null);
+});
+
+test("desktop storage encrypts owner sessions and rejects expired, misplaced or untrusted requests", t => {
+    const dataDir = fs.mkdtempSync(path.join(tmpdir(), "badge-owner-test-"));
+    t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+    const key = nodeRandomBytes(32);
+    let available = true;
+    let backend = "basic_text";
+    const mocks = {
+        "@main/utils/constants": { DATA_DIR: dataDir },
+        crypto: { randomUUID: () => "test" }, fs, path,
+        electron: { safeStorage: {
+            isEncryptionAvailable: () => available,
+            getSelectedStorageBackend: () => backend,
+            encryptString(value: string) {
+                const iv = nodeRandomBytes(12);
+                const cipher = createCipheriv("aes-256-gcm", key, iv);
+                const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+                return Buffer.concat([iv, cipher.getAuthTag(), encrypted]);
+            },
+            decryptString(value: Buffer) {
+                const decipher = createDecipheriv("aes-256-gcm", key, value.subarray(0, 12));
+                decipher.setAuthTag(value.subarray(12, 28));
+                return Buffer.concat([decipher.update(value.subarray(28)), decipher.final()]).toString();
+            },
+        } },
+    };
+    const loadNative = (platform: string) => loadBadgeModule<typeof import("../src/plugins/_api/badges/native")>("native", { process: { platform } }, mocks);
+    const native = loadNative("win32");
+    const frame = (origin: string) => ({ senderFrame: { origin, parent: null } }) as Electron.IpcMainInvokeEvent;
+    const trusted = frame("https://discord.com");
+    const owner = "1464279455844274188";
+    const other = "996137713432530976";
+    const token = "owner-token." + "a".repeat(43);
+    const expiresAt = Date.now() + 60_000;
+    const scope = "layout-owner";
+    const stored = (id: string) => path.join(dataDir, "badge-owner-sessions", `${scope}-${id}.enc`);
+
+    assert.equal(native.saveOwnerSession(trusted, scope, "../invalid", token, expiresAt), false);
+    assert.equal(native.saveOwnerSession(trusted, scope, owner, token, expiresAt), true);
+    assert.equal(fs.readFileSync(stored(owner)).includes(token), false);
+    assert.equal(loadNative("win32").loadOwnerSession(trusted, scope, owner)?.token, token);
+    assert.equal(native.loadOwnerSession(frame("https://example.com"), scope, owner), null);
+    fs.copyFileSync(stored(owner), stored(other));
+    assert.equal(native.loadOwnerSession(trusted, scope, other), null);
+    assert.equal(native.forgetOwnerSession(trusted, scope, owner, "other-token." + "a".repeat(43)), false);
+
+    const linux = loadNative("linux");
+    assert.equal(linux.saveOwnerSession(trusted, scope, owner, token, expiresAt), false);
+    backend = "gnome_libsecret";
+    assert.equal(linux.loadOwnerSession(trusted, scope, owner)?.token, token);
+    available = false;
+    assert.equal(native.saveOwnerSession(trusted, scope, other, token, expiresAt), false);
+    available = true;
+    assert.equal(native.saveOwnerSession(trusted, scope, owner, token, Date.now() + 20_000), true);
+    assert.equal(native.loadOwnerSession(trusted, scope, owner), null);
+    assert.equal(fs.existsSync(stored(owner)), false);
 });
 
 test("the live profile and directory patches wrap full badge arrays and intercept native customization", () => {

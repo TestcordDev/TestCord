@@ -4,11 +4,25 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { currentNotice, NoticeColors, noticesQueue, showNotice } from "@api/Notices";
+import { currentNotice, noticesQueue, popNotice, showNotice } from "@api/Notices";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
-import { FluxDispatcher } from "@webpack/common";
+import type { OnlineStatus } from "@vencord/discord-types";
+import { FluxDispatcher, IdleStore, SelfPresenceStore, useStateFromStores } from "@webpack/common";
+
+const backOnlineMessage = "Welcome back! Click Exit idle or select Online from your status menu. Dismiss this notice to stay idle.";
+
+function noticeMessage(notice: unknown) {
+    return (notice as { message?: unknown; } | undefined)?.message;
+}
+
+function exitIdle() {
+    FluxDispatcher.dispatch({ type: "IDLE", idle: false });
+    const queuedIndex = noticesQueue.findIndex(notice => noticeMessage(notice) === backOnlineMessage);
+    if (queuedIndex !== -1) noticesQueue.splice(queuedIndex, 1);
+    if (noticeMessage(currentNotice) === backOnlineMessage) popNotice();
+}
 
 const settings = definePluginSettings({
     idleTimeout: {
@@ -50,6 +64,19 @@ export default definePlugin({
                     replace: "$self.handleOnline()"
                 }
             ]
+        },
+        {
+            find: 'action:"PRESS_SET_STATUS"',
+            replacement: [
+                {
+                    match: /(?<=action:\(\)=>\{)(?=\(0,\i\.\i\)\(\{nextStatus:(\i),prevStatus:\i\}\))/,
+                    replace: "$self.handleStatusSelection($1);"
+                },
+                {
+                    match: /(?<=let \i=)\(0,\i\.\i\)\(\[(\i\.\i)\],\(\)=>\1\.getStatus\(\i\.id\)\)(?=,\i=\i\(\i\.\i\.useSetting\(\)\))/,
+                    replace: "$self.useSelfStatus()"
+                }
+            ]
         }
     ],
 
@@ -62,24 +89,26 @@ export default definePlugin({
             return;
         }
 
-        const backOnlineMessage = "Welcome back! Click the button to go online. Click the X to stay idle until reload.";
         if (
-            currentNotice?.message === backOnlineMessage ||
-            noticesQueue.some(notice => notice.message === backOnlineMessage)
+            noticeMessage(currentNotice) === backOnlineMessage ||
+            noticesQueue.some(notice => noticeMessage(notice) === backOnlineMessage)
         ) return;
 
         showNotice({
             message: backOnlineMessage,
             buttonText: "Exit idle",
-            color: NoticeColors.DEFAULT,
-            callback({ dismiss }) {
-                dismiss();
-                FluxDispatcher.dispatch({
-                    type: "IDLE",
-                    idle: false
-                });
+            callback() {
+                exitIdle();
             }
         });
+    },
+
+    handleStatusSelection(status: OnlineStatus) {
+        if (status === "online" && IdleStore.isIdle()) exitIdle();
+    },
+
+    useSelfStatus() {
+        return useStateFromStores([SelfPresenceStore], () => SelfPresenceStore.getStatus());
     },
 
     getIdleTimeout() {

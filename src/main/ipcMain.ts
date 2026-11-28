@@ -217,7 +217,12 @@ app.on("before-quit", async event => {
     }
 });
 
-ipcMain.handle(IpcEvents.GET_RENDERER_CSS, () => readFile(RENDERER_CSS_PATH, "utf-8"));
+let rendererCssCache: string | undefined;
+ipcMain.handle(IpcEvents.GET_RENDERER_CSS, async () => {
+    if (IS_DEV) return readFile(RENDERER_CSS_PATH, "utf-8");
+    rendererCssCache ??= await readFile(RENDERER_CSS_PATH, "utf-8");
+    return rendererCssCache;
+});
 
 if (IS_DISCORD_DESKTOP) {
     let rendererJsCache: string | undefined;

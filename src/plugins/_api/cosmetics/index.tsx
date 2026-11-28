@@ -146,7 +146,10 @@ function buildAvatarDecorationPresetUrl(asset: string, canAnimate?: boolean): st
 }
 
 function cloneWithPrototype<T extends object>(source: T, overrides: Record<string, unknown>): T {
-    return Object.assign(Object.create(Object.getPrototypeOf(source)), source, overrides);
+    return Object.create(Object.getPrototypeOf(source), {
+        ...Object.getOwnPropertyDescriptors(source),
+        ...Object.getOwnPropertyDescriptors(overrides),
+    });
 }
 
 function applySharedCosmeticsToProfile(profile: any, cosmetics: PersonalProfileCosmetics): any {
@@ -337,7 +340,7 @@ export default definePlugin({
         {
             find: "getAvatarDecorationURL:",
             replacement: {
-                match: /(function \i\(\i\)\{)(?=[\s\S]{0,300}let\{avatarDecoration)/,
+                match: /(function \i\(\i\)\{)(?=[^{}]*let\{avatarDecoration)/,
                 replace: "$1const vcTcSharedDeco=$self.getAvatarDecorationURL(arguments[0]);if(vcTcSharedDeco)return vcTcSharedDeco;"
             }
         },

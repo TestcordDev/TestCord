@@ -1390,7 +1390,7 @@ export default definePlugin({
         {
             find: "getAvatarDecorationURL:",
             replacement: {
-                match: /(?<=function \i\(\i\){)(?=let{avatarDecoration)/,
+                match: /(?<=function \i\(\i\){)(?=[^{}]*let{avatarDecoration)/,
                 replace: "const vcFupDeco=$self.getAvatarDecorationURL(arguments[0]);if(vcFupDeco)return vcFupDeco;"
             }
         },

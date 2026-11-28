@@ -24,6 +24,7 @@ import {
     TESTCORD_BADGE_API_BASE,
     TESTCORD_BADGE_SERVER_PUB_KEY
 } from "./encryptedBadges";
+import { forgetOwnerSession, getOwnerToken, rememberOwnerSession } from "./ownerSessions";
 
 export interface UserBadgeOAuthStart {
     clientId: string;
@@ -50,7 +51,6 @@ const MAX_SYNCED_AUTH_ENTRIES = 2000;
 const syncedAuthorizations = new Map<string, VerifiedUserBadgeRecord>();
 const subscribers = new Set<() => void>();
 
-let ownerSession: { userId: string; token: string; expiresAt: number } | null = null;
 let updateListener: () => void = () => UserProfileStore?.emitChange?.();
 let controller = new AbortController();
 
@@ -143,17 +143,18 @@ export async function lookupVerifiedTestcordUser(
 }
 
 export function hasUserBadgeAuthOwnerToken(userId: string): boolean {
-    return ownerSession?.userId === userId && ownerSession.expiresAt > Date.now() + 30_000;
+    return getUserBadgeOwnerToken(userId) !== null;
 }
 
 export function getUserBadgeOwnerToken(userId: string): string | null {
-    return hasUserBadgeAuthOwnerToken(userId) && ownerSession ? ownerSession.token : null;
+    return getOwnerToken("user-badge-owner", userId);
 }
 
 export async function sendUserBadgeAuthRequest<T>(
     path: string,
-    payload: object,
-    retry = true
+    payload: { ownerToken?: string; [key: string]: unknown; },
+    retry = true,
+    ownerId = getRealAccountId()
 ): Promise<T> {
     const session = await getBadgeSessionForLayouts();
     const sealed = await sealClientEnvelope(
@@ -182,7 +183,10 @@ export async function sendUserBadgeAuthRequest<T>(
 
     if (response.status === 403 && retry) {
         await getBadgeSessionForLayouts(true);
-        return sendUserBadgeAuthRequest(path, payload, false);
+        return sendUserBadgeAuthRequest(path, payload, false, ownerId);
+    }
+    if ((response.status === 401 || response.status === 403) && payload.ownerToken) {
+        await forgetOwnerSession("user-badge-owner", ownerId, payload.ownerToken);
     }
     if (response.status === 404) {
         throw new Error("The badge server hasn't been updated with bot auth yet.");
@@ -208,6 +212,7 @@ export async function finishUserBadgeAuthorization(
     start: UserBadgeOAuthStart,
     location: string
 ): Promise<VerifiedUserBadgeRecord> {
+    const { signal } = controller;
     const url = new URL(location);
     const expected = new URL(start.redirectUri);
     const code = url.searchParams.get("code");
@@ -228,7 +233,7 @@ export async function finishUserBadgeAuthorization(
 
     const session = await getBadgeSessionForLayouts();
     const expectedBlindToken = await computeClientBlindToken(userId, session.clientBlindSalt);
-    if (userId !== getRealAccountId() || result.clientBlindToken !== expectedBlindToken) {
+    if (signal.aborted || userId !== getRealAccountId() || result.clientBlindToken !== expectedBlindToken) {
         throw new Error("You authorized a different Discord account. Switch to your real account and try again.");
     }
 
@@ -239,7 +244,8 @@ export async function finishUserBadgeAuthorization(
     );
 
     const tokenExpiresAt = result.ownerExpiresAt ?? result.expiresAt ?? (Date.now() + 3_600_000);
-    ownerSession = { userId, token: result.ownerToken, expiresAt: tokenExpiresAt };
+    if (signal.aborted || userId !== getRealAccountId()) throw new Error("Your Discord account changed. Try authorizing again.");
+    await rememberOwnerSession("user-badge-owner", userId, result.ownerToken, tokenExpiresAt);
     if (record.testcordUser) {
         syncedAuthorizations.set(userId, record);
     } else {
@@ -250,14 +256,16 @@ export async function finishUserBadgeAuthorization(
 }
 
 export async function revokeUserBadgeAuthorization(userId: string): Promise<void> {
-    if (userId !== getRealAccountId() || !hasUserBadgeAuthOwnerToken(userId) || !ownerSession) {
+    const ownerToken = getUserBadgeOwnerToken(userId);
+    if (!ownerToken) {
         throw new Error("Authorize your real Discord account first.");
     }
 
     await sendUserBadgeAuthRequest<{ ok: boolean }>(
         "/v1/badges/auth/revoke",
-        { ownerToken: ownerSession.token }
+        { ownerToken }, true, userId
     );
+    await forgetOwnerSession("user-badge-owner", userId, ownerToken);
 
     syncedAuthorizations.delete(userId);
     emitUserBadgeAuthChange();
@@ -270,7 +278,6 @@ export function startUserBadgeAuth(onChange: () => void): void {
 
 export function stopUserBadgeAuth(): void {
     controller.abort();
-    ownerSession = null;
     syncedAuthorizations.clear();
     updateListener = () => UserProfileStore?.emitChange?.();
     emitUserBadgeAuthChange();

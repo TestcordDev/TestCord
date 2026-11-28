@@ -56,8 +56,8 @@ jobs:
                   done
 
                   find release -size 0 -delete
-                  rm release/package.json
-                  rm release/*.map
+                  rm -f release/package.json
+                  rm -f release/*.map
 
             - name: Get current date
               id: date

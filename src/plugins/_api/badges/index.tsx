@@ -36,6 +36,7 @@ import {
 } from "./encryptedBadges";
 import { applyBadgeOrder, badgeLayoutKey, baseLayoutKey, buildFallbackNativeDirectoryBadge, type HydratableDirectoryBadge, hydrateSharedNativeDirectoryBadge, parseCosmeticDirectoryId, safeCosmeticIcon } from "./layoutModel";
 import { TestCordDonorModal, TestcordTranslatorModal, VencordDonorModal } from "./modals";
+import { resetOwnerSessions, restoreOwnerSessions } from "./ownerSessions";
 import { getLayoutOwnerId, getPersonalBadgeLayout, getSharedCosmeticBadges, getVisibleBadgeLayoutCosmetics, loadLocalBadgeLayout, startPersonalBadgeLayouts, stopPersonalBadgeLayouts } from "./personalLayouts";
 import { emitUserBadgeAuthChange, isVerifiedTestcordOG, isVerifiedTestcordUser, startUserBadgeAuth, stopUserBadgeAuth } from "./userBadgeAuth";
 import { openUserBadgeAuthModal } from "./UserBadgeAuthModal";
@@ -482,8 +483,9 @@ export default definePlugin({
     },
 
     flux: {
-        LOGOUT() {
+        LOGOUT({ isSwitchingAccount }: { isSwitchingAccount?: boolean; } = {}) {
             stopEncryptedBadges();
+            resetOwnerSessions(!isSwitchingAccount);
             stopPersonalBadgeLayouts();
             startPersonalBadgeLayouts(updateBadgeLayoutViews);
             stopUserBadgeAuth();
@@ -493,6 +495,7 @@ export default definePlugin({
             bindEncryptedBadgesState(TestcordCustomBadges, emitUserBadgeAuthChange);
             const userId = getLayoutOwnerId();
             if (userId) {
+                void restoreOwnerSessions(userId);
                 void loadLocalBadgeLayout(userId);
                 void warmUpEncryptedBadges(userId);
             }
@@ -520,7 +523,7 @@ export default definePlugin({
         startUserBadgeAuth(updateBadgeLayoutViews);
         bindEncryptedBadgesState(TestcordCustomBadges, emitUserBadgeAuthChange);
         const ownerId = getLayoutOwnerId();
-        if (ownerId) await loadLocalBadgeLayout(ownerId);
+        if (ownerId) await Promise.all([loadLocalBadgeLayout(ownerId), restoreOwnerSessions(ownerId)]);
         await loadAllBadges();
         if (generation !== layoutGeneration) return;
         clearInterval(intervalId);
@@ -532,6 +535,7 @@ export default definePlugin({
         nativeDirectoryStore = undefined;
         clearInterval(intervalId);
         stopEncryptedBadges();
+        resetOwnerSessions();
         stopPersonalBadgeLayouts();
         stopUserBadgeAuth();
         DirectoryBadges = {};

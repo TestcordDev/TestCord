@@ -41,13 +41,13 @@ import { SettingsRouter } from "@webpack/common";
 
 import { get as dsGet } from "./api/DataStore";
 import { popNotice, showNotice } from "./api/Notices";
-import { NotificationData, showNotification } from "./api/Notifications";
+import { showNotification } from "./api/Notifications";
 import { PatchVersioning } from "./api/PatchVersioning";
 import { initPluginManager, PMLogger, startAllPlugins } from "./api/PluginManager";
 import { PlainSettings, Settings, SettingsStore } from "./api/Settings";
 import { areLocalSettingsDirty, getCloudSettings, getCloudSyncDirection, markLocalSettingsDirty, putCloudSettings, shouldCloudSync } from "./api/SettingsSync/cloudSync";
 import { relaunch } from "./utils/native";
-import { changes, checkForUpdates, isOutdated as getIsOutdated, update, UpdateLogger } from "./utils/updater";
+import { changes, checkForUpdates, forceUpdate, hasDiverged, isOutdated as getIsOutdated, update, UpdateLogger } from "./utils/updater";
 import { onceReady } from "./webpack";
 import { patches } from "./webpack/patchWebpack";
 
@@ -140,15 +140,17 @@ let notifiedForUpdatesThisSession = false;
 async function runUpdateCheck() {
     if (IS_UPDATER_DISABLED) return;
 
-    const notify = (data: NotificationData) => {
+    const notifyUpdaterIssue = (title: string, body: string) => {
         if (notifiedForUpdatesThisSession) return;
         notifiedForUpdatesThisSession = true;
 
-        setTimeout(() => showNotification({
+        showNotification({
+            title,
+            body,
             permanent: true,
             noPersist: true,
-            ...data
-        }), 10_000);
+            onClick: () => openSettingsTabModal(UpdaterTab!)
+        });
     };
 
     try {
@@ -159,9 +161,22 @@ async function runUpdateCheck() {
             // only claim success when the rebuild actually happened. update()
             // returns false when it refused to touch the working tree
             // (diverged) or the build failed.
-            const updated = await update();
-            if (!updated) {
-                UpdateLogger.error("Automatic update did not complete; leaving the local copy untouched");
+            try {
+                const updated = await update();
+                if (!updated) {
+                    UpdateLogger.error("Automatic update did not complete; leaving the local copy untouched");
+                    notifyUpdaterIssue(
+                        "TestCord auto-update paused",
+                        "Local changes prevented automatic updating. Click to review in Updater settings."
+                    );
+                    return;
+                }
+            } catch (err) {
+                UpdateLogger.error("Automatic update failed", err);
+                notifyUpdaterIssue(
+                    "TestCord auto-update failed",
+                    "Click to view error details in Updater settings."
+                );
                 return;
             }
 
@@ -190,8 +205,31 @@ async function runUpdateCheck() {
             confirmText: "View Updates",
             onConfirm: () => openSettingsTabModal(UpdaterTab!),
             onUpdate: async () => {
-                // don't relaunch on a declined or failed update
-                if (await update()) relaunch();
+                try {
+                    // don't relaunch on a declined or failed update
+                    if (await update()) {
+                        relaunch();
+                        return;
+                    }
+                    showNotice(
+                        "Local changes prevented Testcord from updating automatically.",
+                        "View Updates",
+                        () => {
+                            popNotice();
+                            openSettingsTabModal(UpdaterTab!);
+                        }
+                    );
+                } catch (err) {
+                    UpdateLogger.error("Failed to update Testcord", err);
+                    showNotice(
+                        "Failed to update Testcord. Check Updater settings for details.",
+                        "View Updates",
+                        () => {
+                            popNotice();
+                            openSettingsTabModal(UpdaterTab!);
+                        }
+                    );
+                }
             }
         });
     } catch (err) {
@@ -219,9 +257,15 @@ function initTrayIpc() {
 
     VencordNative.tray.onRepair(async () => {
         try {
-            if (await update()) relaunch();
+            await checkForUpdates();
+            if (hasDiverged() && !confirm("Your local copy has changes that aren't on the remote. Discard local changes and repair Testcord?")) {
+                openSettingsTabModal(UpdaterTab!);
+                return;
+            }
+            if (await forceUpdate()) relaunch();
         } catch (err) {
-            UpdateLogger.error("Failed to repair Equicord", err);
+            UpdateLogger.error("Failed to repair Testcord", err);
+            showNotice("Failed to repair Testcord, check the console for more info", "OK", popNotice);
         }
     });
 
@@ -237,15 +281,11 @@ async function init() {
     if (!IS_DEV && !IS_WEB && !IS_UPDATER_DISABLED) {
         runUpdateCheck();
 
-        // The periodic re-check exists to catch commits pushed while the app is
-        // already running. The old gate was `autoUpdate &&
-        // !autoUpdateNotification`, which only polled for users who had opted
-        // out of being told about updates -- the exact users least likely to
-        // notice a silent update. Poll whenever auto-update is enabled; the
-        // once-per-session notification guard keeps it from nagging.
-        if (Settings.autoUpdate) {
-            setInterval(runUpdateCheck, 1000 * 60 * 30); // 30 minutes
-        }
+        // Poll every 30 minutes and check Settings.autoUpdate dynamically so
+        // enabling auto-update in settings takes effect without a restart.
+        setInterval(() => {
+            if (Settings.autoUpdate) void runUpdateCheck();
+        }, 1000 * 60 * 30); // 30 minutes
     }
 
     if (IS_DEV) {

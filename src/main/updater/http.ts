@@ -20,7 +20,7 @@ import { RendererSettings } from "@main/settings";
 import { DATA_DIR } from "@main/utils/constants";
 import { checkedFetch, fetchBuffer, fetchJson } from "@main/utils/http";
 import { IpcEvents } from "@shared/IpcEvents";
-import { normalizeGitRemoteToUrl, TESTCORD_API_BASE, TESTCORD_REPO_URL } from "@shared/repo";
+import { normalizeGitRemoteToUrl, resolveDefaultUpdaterBranch, TESTCORD_API_BASE, TESTCORD_REPO_URL } from "@shared/repo";
 import { VENCORD_USER_AGENT } from "@shared/vencordUserAgent";
 import { execFile } from "child_process";
 import { createHash, randomUUID } from "crypto";
@@ -29,10 +29,11 @@ import { constants, promises as fs, readFileSync, writeFileSync } from "original
 import { join } from "path";
 import { promisify } from "util";
 
+import gitBranch from "~git-branch";
 import gitHash from "~git-hash";
 import gitRemote from "~git-remote";
 
-import { ASAR_FILE, serializeErrors, UpdateCommit, UpdateOutcome, withUpdateLock } from "./common";
+import { ASAR_FILE, getBuildEnvPath, serializeErrors, UpdateCommit, UpdateOutcome, withUpdateLock } from "./common";
 
 interface GitCommit {
     id: string;
@@ -51,10 +52,29 @@ interface CompareResult {
 let installedHash = gitHash;
 
 const headers = { Accept: "application/json", "User-Agent": VENCORD_USER_AGENT };
+const downloadHeaders = { "User-Agent": VENCORD_USER_AGENT };
 const execFileAsync = promisify(execFile);
+const RETRYABLE_HTTP_STATUSES = new Set([502, 504, 520, 521, 522, 523, 524]);
+
+async function withCloudflareRetry<T>(action: () => Promise<T>, attempts = 3): Promise<T> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+        try {
+            return await action();
+        } catch (error) {
+            lastError = error;
+            const status = error instanceof Error && "status" in error ? Number(error.status) : undefined;
+            if (attempt === attempts - 1 || !status || !RETRYABLE_HTTP_STATUSES.has(status)) {
+                throw error;
+            }
+            await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+        }
+    }
+    throw lastError;
+}
 
 function getBranch(branch?: string) {
-    const value = branch ?? RendererSettings.store.updaterBranch ?? "main";
+    const value = branch ?? RendererSettings.store.updaterBranch ?? resolveDefaultUpdaterBranch(gitBranch);
     if (!["main", "dev", "dev2", "x2b"].includes(value)) throw new Error("Please select a valid update branch.");
     return value;
 }
@@ -62,7 +82,9 @@ function getBranch(branch?: string) {
 async function fetchBranch(branch: string) {
     let data: Branch;
     try {
-        data = await fetchJson<Branch>(`${TESTCORD_API_BASE}/repository/branches/${branch}`, { headers, signal: AbortSignal.timeout(30_000) });
+        data = await withCloudflareRetry(() =>
+            fetchJson<Branch>(`${TESTCORD_API_BASE}/repository/branches/${branch}`, { headers, signal: AbortSignal.timeout(30_000) })
+        );
     } catch (error) {
         if (error instanceof Error && "status" in error && error.status === 404)
             throw new Error(`The ${branch} branch does not exist on Testcord GitLab. Please select a different update branch.`);
@@ -80,12 +102,16 @@ async function fetchBuild(branch: string, hash: string) {
     const base = `${origin}/api/v4/projects/${encodeURIComponent(project)}`;
     let metadata: Response;
     try {
-        const build = await fetchJson<Branch>(`${base}/repository/branches/${ref}`, { headers, signal: AbortSignal.timeout(30_000) });
+        const build = await withCloudflareRetry(() =>
+            fetchJson<Branch>(`${base}/repository/branches/${ref}`, { headers, signal: AbortSignal.timeout(30_000) })
+        );
         const sourceHash = build.commit.message.trim().match(/\b([a-f0-9]{7,40})$/i)?.[1].toLowerCase();
         if (!sourceHash || !hash.toLowerCase().startsWith(sourceHash)) return;
-        metadata = await checkedFetch(`${base}/repository/files/${ASAR_FILE}?ref=${build.commit.id}`, {
-            method: "HEAD", headers, signal: AbortSignal.timeout(30_000)
-        });
+        metadata = await withCloudflareRetry(() =>
+            checkedFetch(`${base}/repository/files/${ASAR_FILE}?ref=${build.commit.id}`, {
+                method: "HEAD", headers, signal: AbortSignal.timeout(30_000)
+            })
+        );
     } catch (error) {
         if (error instanceof Error && "status" in error && error.status === 404) return;
         throw error;
@@ -96,7 +122,7 @@ async function fetchBuild(branch: string, hash: string) {
     if (!Number.isSafeInteger(size) || size <= 0 || !digest || !/^[a-f0-9]{64}$/i.test(digest) || !commit || !/^[a-f0-9]{40}$/i.test(commit))
         throw new Error("The Testcord build is missing its download verification details. Please try again.");
 
-    return { url: `${origin}/${project}/-/raw/${commit}/${ASAR_FILE}`, size, digest };
+    return { url: `${origin}/${project}/-/raw/${commit}/${ASAR_FILE}`, size, digest: digest.toLowerCase() };
 }
 
 async function buildFromSource(branch: string, hash: string) {
@@ -105,7 +131,7 @@ async function buildFromSource(branch: string, hash: string) {
     const isFlatpak = process.platform === "linux" && !!process.env.FLATPAK_ID;
     const env = {
         ...process.env,
-        PATH: process.platform === "darwin" ? `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}` : process.env.PATH,
+        PATH: getBuildEnvPath(process.env.PATH, process.platform),
         CI: "true", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never",
         TESTCORD_HASH: hash, TESTCORD_BRANCH: branch, TESTCORD_REMOTE: TESTCORD_REPO_URL
     };
@@ -161,8 +187,14 @@ async function applyUpdate(_event: unknown, requestedBranch?: string, force = fa
     const commit = await fetchBranch(branch);
     if (!force && (installedHash.startsWith(commit.id) || commit.id.startsWith(installedHash))) return "upToDate";
 
+    const targetStat = await fs.stat(__dirname);
+    if (!targetStat.isFile())
+        throw new Error("Automatic updates are only supported for packaged Testcord .asar installs or Git checkouts. Please update using the Testcord installer.");
+
     const asset = await fetchBuild(branch, commit.id);
-    const data = asset ? await fetchBuffer(asset.url, { signal: AbortSignal.timeout(120_000) }) : await buildFromSource(branch, commit.id);
+    const data = asset
+        ? await withCloudflareRetry(() => fetchBuffer(asset.url, { headers: downloadHeaders, signal: AbortSignal.timeout(120_000) }))
+        : await buildFromSource(branch, commit.id);
     if ((asset && data.length !== asset.size) || data.length < 16 || data.readUInt32LE(0) !== 4 || data.readUInt32LE(4) > data.length - 8)
         throw new Error("The Testcord update is incomplete or invalid.");
     if (asset && createHash("sha256").update(data).digest("hex") !== asset.digest)
@@ -170,8 +202,7 @@ async function applyUpdate(_event: unknown, requestedBranch?: string, force = fa
 
     const temporaryFile = `${__dirname}.${randomUUID()}.tmp`;
     try {
-        const { mode } = await fs.stat(__dirname);
-        await fs.writeFile(temporaryFile, data, { mode, flag: "wx", flush: true });
+        await fs.writeFile(temporaryFile, data, { mode: targetStat.mode, flag: "wx", flush: true });
         try {
             await fs.rename(temporaryFile, __dirname);
         } catch (error) {

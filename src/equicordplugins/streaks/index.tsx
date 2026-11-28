@@ -188,10 +188,13 @@ export default definePlugin({
         if (!userId) return null;
 
         const channel = ChannelStore.getChannel(message.channel_id);
-        const isDM = channel.isDM();
+        const isDM = channel?.isDM() ?? false;
         if (userId === UserStore.getCurrentUser()?.id) {
             if (!settings.store.showOnSelf || !isDM) return null;
-            return <StreakBadge userId={channel.recipients[0]} />;
+            const targetId = channel.recipients[0];
+            const streak = useStreaksStore.getState().streaks[targetId];
+            if (!streak || streak.count < 1) return null;
+            return <StreakBadge userId={targetId} />;
         }
 
         if (!isDM && !settings.store.showOutsideDMs) return null;
