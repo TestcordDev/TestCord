@@ -184,7 +184,7 @@ async function addReactionsSequentially(
 
             let emojiStr: string;
             if (emoji.id) {
-                emojiStr = `${emoji.animated ? "a:" : ""}${emoji.name}:${emoji.id}`;
+                emojiStr = `${emoji.name}:${emoji.id}`;
             } else {
                 emojiStr = encodeURIComponent(emoji.name);
             }
@@ -192,8 +192,9 @@ async function addReactionsSequentially(
             await RestAPI.put({
                 url: `/channels/${channelId}/messages/${messageId}/reactions/${emojiStr}/@me`
             });
-        } catch (e: any) {
-            if (e?.status !== 404) {
+        } catch (e: unknown) {
+            const err = e as { status?: number; };
+            if (err?.status !== 404) {
                 logger.error("Failed to add reaction:", e);
             }
         }
@@ -212,18 +213,17 @@ function handleMessageCreate(data: any) {
 
     const isOwnMessage = message.author?.id === UserStore.getCurrentUser().id;
 
-    if (isOwnMessage) {
-        // Self-react: react to your own messages, or to a configured target user's messages.
-        if (settings.store.selfReactEnabled) {
-            const target = settings.store.selfReactTargetUserId?.trim();
-            const isTarget = !target || target === message.author?.id;
-            if (isTarget) {
-                const emojis = parseSelfReactEmojis(settings.store.selfReactEmojis);
-                if (emojis.length > 0) addReactionsSequentially(channelId, messageId, emojis);
-            }
+    // Self-react: react to your own messages, or to a configured target user's messages.
+    if (settings.store.selfReactEnabled) {
+        const target = settings.store.selfReactTargetUserId?.trim();
+        const isTarget = target ? target === message.author?.id : isOwnMessage;
+        if (isTarget) {
+            const emojis = parseSelfReactEmojis(settings.store.selfReactEmojis);
+            if (emojis.length > 0) addReactionsSequentially(channelId, messageId, emojis);
         }
-        return;
     }
+
+    if (isOwnMessage) return;
 
     // User rules: react to every message from a configured user.
     const userRule = parseRules(settings.store.rules).find(r => r.userId === message.author?.id);

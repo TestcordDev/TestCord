@@ -35,7 +35,8 @@ export const TESTCORD_BADGE_API_BASE = "https://api.testcord.dev";
 export const TESTCORD_BADGE_SERVER_PUB_KEY = "1blDvJtHjHg-C05br5Akhvf_XLOEUauRJV-xPePkV0w";
 export const TESTCORD_BADGE_ATTESTATION_KEY = "AYBBN1Ce-2RLhpPqY5VHhndcZ5EUT6U7mITfnXyZHN8";
 
-const CACHE_TTL_MS = 60 * 1000;
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const EMPTY_CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 2000;
 const BATCH_DEBOUNCE_MS = 80;
 const CLIENT_RATE_BUDGET_PER_MIN = 24;
@@ -46,6 +47,7 @@ interface ActiveBadgeSession {
     expiresAt: number;
     clientBlindSalt: Uint8Array;
     badgeClientKey: Uint8Array;
+    blindTokenCache: Map<string, string>;
 }
 
 interface CacheEntry {
@@ -101,9 +103,11 @@ function setCachedUserBadges(userId: string, badges: EncryptedBadgeRecord[]): vo
             delete badgesMirrorTarget[oldestKey];
         }
     }
+    const emptyTtlMs = typeof EMPTY_CACHE_TTL_MS === "number" ? EMPTY_CACHE_TTL_MS : CACHE_TTL_MS;
+    const ttlMs = badges.length > 0 ? CACHE_TTL_MS : emptyTtlMs;
     decryptedCache.set(userId, {
         badges,
-        expiresAt: Date.now() + CACHE_TTL_MS
+        expiresAt: Date.now() + ttlMs
     });
     if (badges.length > 0) {
         badgesMirrorTarget[userId] = badges.map(badge => ({ ...badge }));
@@ -201,7 +205,8 @@ async function performHandshake(): Promise<ActiveBadgeSession | null> {
             sessionToken: sessionMsg.sessionToken,
             expiresAt: sessionMsg.expiresAt,
             clientBlindSalt: base64UrlToBytes(sessionMsg.clientBlindSalt),
-            badgeClientKey: base64UrlToBytes(sessionMsg.badgeClientKey)
+            badgeClientKey: base64UrlToBytes(sessionMsg.badgeClientKey),
+            blindTokenCache: new Map()
         };
         activeSession = established;
         return established;
@@ -244,6 +249,19 @@ function scheduleFlush(delayMs = BATCH_DEBOUNCE_MS): void {
     }, delayMs);
 }
 
+async function getOrComputeBlindToken(userId: string, session: ActiveBadgeSession): Promise<string> {
+    const cached = session.blindTokenCache.get(userId);
+    if (cached !== undefined) return cached;
+
+    const blindToken = await computeClientBlindToken(userId, session.clientBlindSalt);
+    if (session.blindTokenCache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = session.blindTokenCache.keys().next().value;
+        if (oldestKey !== undefined) session.blindTokenCache.delete(oldestKey);
+    }
+    session.blindTokenCache.set(userId, blindToken);
+    return blindToken;
+}
+
 async function executeQueryBatch(
     batchUserIds: string[],
     session: ActiveBadgeSession,
@@ -254,7 +272,7 @@ async function executeQueryBatch(
     const hashes: string[] = [];
 
     for (const userId of batchUserIds) {
-        const blindToken = await computeClientBlindToken(userId, session.clientBlindSalt);
+        const blindToken = await getOrComputeBlindToken(userId, session);
         tokenToUserId.set(blindToken, userId);
         hashes.push(blindToken);
     }

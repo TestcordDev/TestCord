@@ -22,10 +22,39 @@ interface MessageWithContent extends Message {
     content: string;
 }
 
+const MAX_CONCURRENT_FETCHES = 3;
+
+interface PendingTranslation {
+    key: string;
+    text: string;
+    onTranslated: () => void;
+    generation: number;
+}
+
+interface CachedChannelWrapper {
+    name: string | undefined;
+    topic: string | undefined;
+    wrapped: Channel;
+}
+
+interface CachedRecordEntry {
+    result: Record<string, Channel>;
+    values: Map<string, Channel>;
+}
+
+const EMPTY_CHANNEL_RECORD: Record<string, Channel> = {};
+const EMPTY_CHANNEL_ARRAY: Channel[] = [];
+
 const translationCache = new Map<string, CachedTranslation>();
 const skippedTranslations = new Set<string>();
 const inProgress = new Set<string>();
 const abortControllers = new Set<AbortController>();
+const pendingQueue: PendingTranslation[] = [];
+let activeFetches = 0;
+
+let translatedChannelCache = new WeakMap<Channel, CachedChannelWrapper>();
+let translatedRecordCache = new WeakMap<Record<string, Channel>, CachedRecordEntry>();
+let translatedArrayCache = new WeakMap<Channel[], Channel[]>();
 
 let generation = 0;
 let originalGetChannel: typeof ChannelStore.getChannel | undefined;
@@ -45,6 +74,11 @@ function resetTranslations() {
     translationCache.clear();
     skippedTranslations.clear();
     inProgress.clear();
+    pendingQueue.length = 0;
+    activeFetches = 0;
+    translatedChannelCache = new WeakMap();
+    translatedRecordCache = new WeakMap();
+    translatedArrayCache = new WeakMap();
 
     for (const controller of abortControllers) controller.abort();
     abortControllers.clear();
@@ -93,7 +127,6 @@ let rateLimitedUntil = 0;
 let hasLoggedRateLimit = false;
 
 function getTranslatedText(kind: string, id: string, text: string, onTranslated: () => void): string | undefined {
-    if (Date.now() < rateLimitedUntil) return;
     const trimmed = text.trim();
     if (!trimmed) return;
 
@@ -103,36 +136,60 @@ function getTranslatedText(kind: string, id: string, text: string, onTranslated:
     const cached = translationCache.get(key);
     if (cached?.original === trimmed) return cached.translated;
 
+    if (Date.now() < rateLimitedUntil) return;
     queueTranslation(key, trimmed, onTranslated);
+}
+
+function drainTranslationQueue() {
+    while (activeFetches < MAX_CONCURRENT_FETCHES && pendingQueue.length > 0) {
+        if (Date.now() < rateLimitedUntil) {
+            for (const queued of pendingQueue) inProgress.delete(queued.key);
+            pendingQueue.length = 0;
+            return;
+        }
+
+        const item = pendingQueue.shift();
+        if (!item) return;
+        if (item.generation !== generation) {
+            inProgress.delete(item.key);
+            continue;
+        }
+
+        const controller = new AbortController();
+        abortControllers.add(controller);
+        activeFetches++;
+
+        fetchTranslation(item.text, controller.signal).then(translated => {
+            if (generation !== item.generation) return;
+            if (Date.now() < rateLimitedUntil) return;
+            if (!translated || translated === item.text) {
+                skippedTranslations.add(item.key);
+                return;
+            }
+
+            translationCache.set(item.key, { original: item.text, translated });
+            item.onTranslated();
+        }).catch(error => {
+            if (error instanceof Error && error.name === "AbortError") return;
+            if (Date.now() >= rateLimitedUntil) {
+                skippedTranslations.add(item.key);
+                logger.warn("Surface translation failed", error);
+            }
+        }).finally(() => {
+            inProgress.delete(item.key);
+            abortControllers.delete(controller);
+            activeFetches = Math.max(0, activeFetches - 1);
+            drainTranslationQueue();
+        });
+    }
 }
 
 function queueTranslation(key: string, text: string, onTranslated: () => void) {
     if (Date.now() < rateLimitedUntil || inProgress.has(key)) return;
 
-    const currentGeneration = generation;
-    const controller = new AbortController();
     inProgress.add(key);
-    abortControllers.add(controller);
-
-    fetchTranslation(text, controller.signal).then(translated => {
-        if (generation !== currentGeneration) return;
-        if (!translated || translated === text) {
-            skippedTranslations.add(key);
-            return;
-        }
-
-        translationCache.set(key, { original: text, translated });
-        onTranslated();
-    }).catch(error => {
-        if (error instanceof Error && error.name === "AbortError") return;
-        skippedTranslations.add(key);
-        if (Date.now() >= rateLimitedUntil) {
-            logger.warn("Surface translation failed", error);
-        }
-    }).finally(() => {
-        inProgress.delete(key);
-        abortControllers.delete(controller);
-    });
+    pendingQueue.push({ key, text, onTranslated, generation });
+    drainTranslationQueue();
 }
 
 function getBaseLanguage(language: string) {
@@ -157,6 +214,7 @@ async function fetchTranslation(text: string, signal: AbortSignal): Promise<stri
     }
     if (!response.ok) throw new Error(`Translation API returned ${response.status} ${response.statusText}`);
 
+    hasLoggedRateLimit = false;
     const data: unknown = await response.json();
     if (!isRecord(data) || !Array.isArray(data.sentences)) return null;
 
@@ -211,20 +269,33 @@ function translateChannel(channel: null | undefined): null | undefined;
 function translateChannel(channel: Channel | null | undefined): Channel | null | undefined {
     if (!channel?.guild_id || typeof channel.merge !== "function") return channel;
 
-    const changes: Record<string, unknown> = {};
-
+    let nextName: string | undefined;
     if (settings.store.translateChannelNames && channel.name) {
         const translatedName = getTranslatedText("channel-name", channel.id, channel.name, () => dispatchChannelRefresh(channel.id));
-        if (translatedName) changes.name = formatTranslatedText(translatedName, channel.name);
+        if (translatedName) nextName = formatTranslatedText(translatedName, channel.name);
     }
 
+    let nextTopic: string | undefined;
     const topic = getChannelTopic(channel);
     if (settings.store.translateChannelTopics && topic) {
         const translatedTopic = getTranslatedText("channel-topic", channel.id, topic, () => dispatchChannelRefresh(channel.id));
-        if (translatedTopic) changes.topic_ = formatTranslatedTopic(translatedTopic, topic);
+        if (translatedTopic) nextTopic = formatTranslatedTopic(translatedTopic, topic);
     }
 
-    return Object.keys(changes).length ? channel.merge(changes) : channel;
+    if (nextName === undefined && nextTopic === undefined) return channel;
+
+    const cached = translatedChannelCache.get(channel);
+    if (cached && cached.name === nextName && cached.topic === nextTopic) {
+        return cached.wrapped;
+    }
+
+    const changes: Record<string, unknown> = {};
+    if (nextName !== undefined) changes.name = nextName;
+    if (nextTopic !== undefined) changes.topic_ = nextTopic;
+
+    const wrapped = channel.merge(changes);
+    translatedChannelCache.set(channel, { name: nextName, topic: nextTopic, wrapped });
+    return wrapped;
 }
 
 function translateOptionalChannel(channel: Channel | undefined): Channel | undefined {
@@ -232,15 +303,68 @@ function translateOptionalChannel(channel: Channel | undefined): Channel | undef
 }
 
 function translateChannelRecord(channels: Record<string, Channel> | null | undefined): Record<string, Channel> {
-    if (!channels) return {};
+    if (!channels) return EMPTY_CHANNEL_RECORD;
 
-    const translated = { ...channels };
-    for (const channelId in channels) translated[channelId] = translateChannel(channels[channelId]);
-    return translated;
+    const cached = translatedRecordCache.get(channels);
+    let anyChangedFromOriginal = false;
+    let matchesCached = cached !== undefined;
+    let keyCount = 0;
+
+    for (const channelId in channels) {
+        keyCount++;
+        const original = channels[channelId];
+        const translated = translateChannel(original);
+        if (translated !== original) anyChangedFromOriginal = true;
+        if (matchesCached && cached?.values.get(channelId) !== translated) matchesCached = false;
+    }
+
+    if (!anyChangedFromOriginal) {
+        translatedRecordCache.delete(channels);
+        return channels;
+    }
+
+    if (matchesCached && cached && cached.values.size === keyCount) {
+        return cached.result;
+    }
+
+    const result: Record<string, Channel> = {};
+    const values = new Map<string, Channel>();
+    for (const channelId in channels) {
+        const translated = translateChannel(channels[channelId]);
+        result[channelId] = translated;
+        values.set(channelId, translated);
+    }
+
+    translatedRecordCache.set(channels, { result, values });
+    return result;
 }
 
 function translateChannelArray(channels: Channel[] | null | undefined): Channel[] {
-    return channels ? channels.map(channel => translateChannel(channel)) : [];
+    if (!channels) return EMPTY_CHANNEL_ARRAY;
+
+    const cached = translatedArrayCache.get(channels);
+    let anyChangedFromOriginal = false;
+    let matchesCached = cached !== undefined && cached.length === channels.length;
+
+    for (let i = 0; i < channels.length; i++) {
+        const original = channels[i];
+        const translated = translateChannel(original);
+        if (translated !== original) anyChangedFromOriginal = true;
+        if (matchesCached && cached?.[i] !== translated) matchesCached = false;
+    }
+
+    if (!anyChangedFromOriginal) {
+        translatedArrayCache.delete(channels);
+        return channels;
+    }
+
+    if (matchesCached && cached) {
+        return cached;
+    }
+
+    const result = channels.map(channel => translateChannel(channel));
+    translatedArrayCache.set(channels, result);
+    return result;
 }
 
 function hasSearchMarker(value: unknown, depth = 0, seen = new WeakSet<object>()): boolean {

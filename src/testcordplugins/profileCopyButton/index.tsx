@@ -29,6 +29,7 @@ import {
     PresenceStore,
     RestAPI,
     Select,
+    SettingsRouter,
     showToast,
     Text,
     TextInput,
@@ -387,7 +388,10 @@ async function tryAutoJoinGuild(guildId: string): Promise<void> {
 
         // Set the guild as primary clan (shows the tag on profile)
         try {
-            await RestAPI.patch({ url: "/users/@me", body: { primary_guild: guildId } });
+            await RestAPI.put({
+                url: "/users/@me/clan",
+                body: { identity_guild_id: guildId, identity_enabled: true }
+            });
             showToast(`Joined ${guildName} and set clan tag!`, Toasts.Type.SUCCESS);
         } catch {
             showToast(`Joined ${guildName}! (Could not set clan tag automatically)`, Toasts.Type.SUCCESS);
@@ -398,7 +402,7 @@ async function tryAutoJoinGuild(guildId: string): Promise<void> {
     }
 }
 
-// ─── Server profile copy logic ────────────────────────────────────────────────
+// ─── Server profile copy logic ────────────────────────────────────────────────────
 
 /** Returns true if the user has a meaningful server profile different from their global one. */
 function hasServerProfile(rawProfile: RawProfileResponse | null): boolean {
@@ -413,11 +417,11 @@ async function copyServerProfile(
     targetId: string,
     rawProfile: RawProfileResponse,
     guildId: string
-): Promise<void> {
+): Promise<boolean> {
     const targetUser = UserStore.getUser(targetId);
     if (!targetUser) {
         showToast("Could not load that user.", Toasts.Type.FAILURE);
-        return;
+        return false;
     }
 
     const nitro = hasNitro();
@@ -489,9 +493,10 @@ async function copyServerProfile(
 
     if (dispatched === 0) {
         showToast("Nothing to copy from that server profile.", Toasts.Type.MESSAGE);
-        return;
+        return false;
     }
     showToast(`Copied server profile from ${targetUser.username}. Click Save to apply.`, Toasts.Type.SUCCESS);
+    return true;
 }
 
 async function copyGameWidgets(targetId: string, rawProfile: RawProfileResponse | null): Promise<boolean> {
@@ -535,7 +540,7 @@ async function copyGameWidgets(targetId: string, rawProfile: RawProfileResponse 
 
 // ─── Main copy logic ──────────────────────────────────────────────────────────
 
-export async function copyProfileFromId(targetId: string, guildId?: string) {
+export async function copyProfileFromId(targetId: string, guildId?: string): Promise<boolean> {
     const [profile, rawProfile] = await Promise.all([
         fetchUserProfile(targetId, undefined, false).catch(err => {
             logger.error("Failed to fetch profile", err);
@@ -547,7 +552,7 @@ export async function copyProfileFromId(targetId: string, guildId?: string) {
     const targetUser = UserStore.getUser(targetId);
     if (!targetUser) {
         showToast("Could not load that user.", Toasts.Type.FAILURE);
-        return;
+        return false;
     }
 
     const nitro = hasNitro();
@@ -675,11 +680,13 @@ export async function copyProfileFromId(targetId: string, guildId?: string) {
     const clanGuildId = (rawProfile as any)?.user?.clan?.identity_guild_id ?? clan?.identity_guild_id;
     if (clanGuildId) {
         try {
-            await tryAutoJoinGuild(clanGuildId);
-            // tryAutoJoinGuild already sets primary_guild on join.
-            // If already a member, just set the tag directly.
             if (GuildStore.getGuild(clanGuildId)) {
-                await RestAPI.patch({ url: "/users/@me", body: { primary_guild: clanGuildId } });
+                await RestAPI.put({
+                    url: "/users/@me/clan",
+                    body: { identity_guild_id: clanGuildId, identity_enabled: true }
+                });
+            } else {
+                await tryAutoJoinGuild(clanGuildId);
             }
         } catch (err) {
             logger.error("Failed to copy clan", err);
@@ -694,7 +701,7 @@ export async function copyProfileFromId(targetId: string, guildId?: string) {
 
     if (dispatched === 0 && !widgetsCopied) {
         showToast("Nothing to copy from that profile.", Toasts.Type.MESSAGE);
-        return;
+        return false;
     }
 
     const widgetSuffix = widgetsCopied ? " Game widgets applied." : "";
@@ -703,6 +710,7 @@ export async function copyProfileFromId(targetId: string, guildId?: string) {
     } else {
         showToast(`Copied game widgets from ${targetUser.username}.`, Toasts.Type.SUCCESS);
     }
+    return dispatched > 0;
 }
 
 async function copyProfileFromInput(input: string) {
@@ -740,8 +748,9 @@ const userContextMenuPatch: NavContextMenuPatchCallback = (children, { user, gui
                 label="Copy Profile"
                 action={async () => {
                     showToast(`Copying profile from ${user.username}...`, Toasts.Type.MESSAGE);
-                    try { await copyProfileFromId(user.id); }
-                    catch (err) {
+                    try {
+                        if (await copyProfileFromId(user.id)) SettingsRouter.openUserSettings("profile_panel");
+                    } catch (err) {
                         logger.error("Context menu copy failed", err);
                         showToast("Failed to copy profile.", Toasts.Type.FAILURE);
                     }
@@ -760,8 +769,9 @@ const userContextMenuPatch: NavContextMenuPatchCallback = (children, { user, gui
                 label="Copy Global Profile"
                 action={async () => {
                     showToast(`Copying global profile from ${user.username}...`, Toasts.Type.MESSAGE);
-                    try { await copyProfileFromId(user.id); }
-                    catch (err) {
+                    try {
+                        if (await copyProfileFromId(user.id)) SettingsRouter.openUserSettings("profile_panel");
+                    } catch (err) {
                         logger.error("Context menu global copy failed", err);
                         showToast("Failed to copy profile.", Toasts.Type.FAILURE);
                     }
@@ -776,10 +786,10 @@ const userContextMenuPatch: NavContextMenuPatchCallback = (children, { user, gui
                         const raw = await getRaw();
                         if (!raw || !hasServerProfile(raw)) {
                             showToast(`${user.username} has no server profile here. Copying global profile instead.`, Toasts.Type.MESSAGE);
-                            await copyProfileFromId(user.id, guildId);
+                            if (await copyProfileFromId(user.id, guildId)) SettingsRouter.openUserSettings("profile_panel");
                             return;
                         }
-                        await copyServerProfile(user.id, raw, guildId);
+                        if (await copyServerProfile(user.id, raw, guildId)) SettingsRouter.openUserSettings("profile_panel");
                     } catch (err) {
                         logger.error("Context menu server copy failed", err);
                         showToast("Failed to copy server profile.", Toasts.Type.FAILURE);

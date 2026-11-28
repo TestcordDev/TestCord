@@ -20,6 +20,7 @@ import {
     ContextMenuApi,
     GuildStore,
     Menu,
+    MessageStore,
     NavigationRouter,
     PermissionsBits,
     PermissionStore,
@@ -333,7 +334,7 @@ const CATCH_SUCCESS_PATTERNS = [
 ];
 
 function resolveLocalCatchUserId(message: Message): string | undefined {
-    if (awaitingCatchModal?.channelId === message.channel_id) {
+    if (awaitingCatchModal && Date.now() <= awaitingCatchModal.expiresAt && awaitingCatchModal.channelId === message.channel_id) {
         return UserStore.getCurrentUser()?.id;
     }
     return undefined;
@@ -673,6 +674,7 @@ interface AwaitingModalState {
     ballName: string;
     createdAt: number;
     expiresAt: number;
+    submitted?: boolean;
 }
 
 interface IdentifiedSpawn {
@@ -688,6 +690,7 @@ let awaitingCatchModal: AwaitingModalState | null = null;
 let modalObserver: MutationObserver | null = null;
 let modalPollTimer: ReturnType<typeof setInterval> | null = null;
 let isSubmittingModal = false;
+const processedCatchMessages = new Set<string>();
 
 function setAwaitingModal(channelId: string, messageId: string, ballName: string, ttlMs = 30000): void {
     awaitingCatchModal = {
@@ -695,7 +698,8 @@ function setAwaitingModal(channelId: string, messageId: string, ballName: string
         messageId,
         ballName,
         createdAt: Date.now(),
-        expiresAt: Date.now() + ttlMs
+        expiresAt: Date.now() + ttlMs,
+        submitted: false
     };
     startModalObserver();
     startModalPolling();
@@ -708,7 +712,7 @@ function clearAwaitingModal(): void {
 function getTargetBallName(): string | null {
 
     if (awaitingCatchModal && Date.now() <= awaitingCatchModal.expiresAt && awaitingCatchModal.ballName) {
-        return awaitingCatchModal.ballName;
+        return awaitingCatchModal.submitted ? null : awaitingCatchModal.ballName;
     }
 
     const currentChannelId = SelectedChannelStore?.getChannelId?.();
@@ -827,7 +831,9 @@ function tryAutoFillModal(): boolean {
         input.focus();
         setNativeInputValue(input, ballName);
 
-        clearAwaitingModal();
+        if (awaitingCatchModal) {
+            awaitingCatchModal.submitted = true;
+        }
 
         if (lastIdentifiedSpawn && lastIdentifiedSpawn.ballName === ballName) {
             lastIdentifiedSpawn.submitted = true;
@@ -1159,6 +1165,7 @@ const BalldexButton: ChatBarButtonFactory = ({ isMainChat }) => {
 };
 
 export default definePlugin({
+    id: "Balldex",
     name: "Balldex",
     description: "Ballsdex integration: auto-catch countryballs, spawn notifications, and quick commands.",
     authors: [TestcordDevs.sirphantom89],
@@ -1190,6 +1197,7 @@ export default definePlugin({
         for (const id of activeTimeouts) clearTimeout(id);
         activeTimeouts.clear();
         pendingSpawns.clear();
+        processedCatchMessages.clear();
         lastIdentifiedSpawn = null;
         clearAwaitingModal();
         stopModalObserver();
@@ -1300,83 +1308,105 @@ export default definePlugin({
                 }
             }
 
-            const catchResult = parseBalldexCatchResult(message);
-            if (catchResult) {
-                const currentUserId = UserStore.getCurrentUser()?.id;
-                const isMe = catchResult.userId === currentUserId;
+            handleCatchResultMessage(message);
+        },
 
-                if (catchResult.success) {
-                    pendingSpawns.delete(message.channel_id);
-                    if (awaitingCatchModal?.channelId === message.channel_id) {
-                        clearAwaitingModal();
-                    }
-                    if (lastIdentifiedSpawn?.channelId === message.channel_id) {
-                        lastIdentifiedSpawn = null;
-                    }
-
-                    if (isMe) {
-                        const channel = ChannelStore.getChannel(message.channel_id);
-                        const guild = channel?.guild_id ? GuildStore.getGuild(channel.guild_id) : null;
-                        const matchedRarity = BALLS_DATA.find(b => b.name.toLowerCase() === catchResult.ballName.toLowerCase())?.rarity;
-
-                        addCatch({
-                            ballName: catchResult.ballName,
-                            isShiny: catchResult.isShiny,
-                            isSpecial: catchResult.isSpecial,
-                            cardStats: catchResult.cardStats,
-                            rarity: matchedRarity,
-                            channelId: message.channel_id,
-                            messageId: message.id,
-                            guildId: channel?.guild_id ?? null,
-                            channelName: channel?.name ?? "unknown",
-                            guildName: guild?.name ?? null
-                        });
-
-                        showToast(`You caught ${catchResult.ballName}!`, Toasts.Type.SUCCESS);
-                        if (catchResult.isShiny && settings.store.notifyShiny) {
-                            showNotification({
-                                title: "Shiny Countryball!",
-                                body: `You caught a shiny ${catchResult.ballName}!`
-                            });
-                        }
-                    } else if (catchResult.isShiny && settings.store.notifyShiny) {
-                        showNotification({
-                            title: "Shiny Countryball Caught",
-                            body: `Someone caught a shiny ${catchResult.ballName}!`
-                        });
-                    } else if (catchResult.isSpecial && settings.store.notifyRare) {
-                        showNotification({
-                            title: "Special Countryball Caught",
-                            body: `Someone caught a special ${catchResult.ballName}!`
-                        });
-                    }
-                } else {
-                    if (isMe) {
-                        showToast(`Catch failed: ${catchResult.reason}`, Toasts.Type.FAILURE);
-                        logger.warn(`Ballsdex catch failed for user: ${catchResult.reason}`);
-                        pendingSpawns.delete(message.channel_id);
-                        if (awaitingCatchModal?.channelId === message.channel_id) {
-                            clearAwaitingModal();
-                        }
-                        if (lastIdentifiedSpawn?.channelId === message.channel_id) {
-                            lastIdentifiedSpawn = null;
-                        }
-                    } else if (
-                        catchResult.reason.toLowerCase().includes("caught already") ||
-                        catchResult.reason.toLowerCase().includes("already been caught") ||
-                        catchResult.reason.toLowerCase().includes("already caught") ||
-                        catchResult.reason.toLowerCase().includes("i was already caught")
-                    ) {
-                        pendingSpawns.delete(message.channel_id);
-                        if (awaitingCatchModal?.channelId === message.channel_id) {
-                            clearAwaitingModal();
-                        }
-                        if (lastIdentifiedSpawn?.channelId === message.channel_id) {
-                            lastIdentifiedSpawn = null;
-                        }
-                    }
-                }
-            }
+        MESSAGE_UPDATE({ message }: { message: Partial<Message> & { id?: string; channel_id?: string; }; }) {
+            if (!message?.channel_id || !message?.id) return;
+            const stored = MessageStore.getMessage(message.channel_id, message.id);
+            const merged = stored
+                ? Object.assign(Object.create(Object.getPrototypeOf(stored)), stored, message) as Message
+                : message as Message;
+            handleCatchResultMessage(merged);
         }
     }
 });
+
+function handleCatchResultMessage(message: Message): void {
+    if (!message?.channel_id || !message?.id) return;
+    if (processedCatchMessages.has(message.id)) return;
+
+    const catchResult = parseBalldexCatchResult(message);
+    if (!catchResult) return;
+
+    processedCatchMessages.add(message.id);
+    if (processedCatchMessages.size > 200) {
+        const oldest = processedCatchMessages.values().next().value;
+        if (oldest !== undefined) processedCatchMessages.delete(oldest);
+    }
+
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    const isMe = catchResult.userId === currentUserId;
+
+    if (catchResult.success) {
+        pendingSpawns.delete(message.channel_id);
+        if (awaitingCatchModal?.channelId === message.channel_id) {
+            clearAwaitingModal();
+        }
+        if (lastIdentifiedSpawn?.channelId === message.channel_id) {
+            lastIdentifiedSpawn = null;
+        }
+
+        if (isMe) {
+            const channel = ChannelStore.getChannel(message.channel_id);
+            const guild = channel?.guild_id ? GuildStore.getGuild(channel.guild_id) : null;
+            const matchedRarity = BALLS_DATA.find(b => b.name.toLowerCase() === catchResult.ballName.toLowerCase())?.rarity;
+
+            addCatch({
+                ballName: catchResult.ballName,
+                isShiny: catchResult.isShiny,
+                isSpecial: catchResult.isSpecial,
+                cardStats: catchResult.cardStats,
+                rarity: matchedRarity,
+                channelId: message.channel_id,
+                messageId: message.id,
+                guildId: channel?.guild_id ?? null,
+                channelName: channel?.name ?? "unknown",
+                guildName: guild?.name ?? null
+            });
+
+            showToast(`You caught ${catchResult.ballName}!`, Toasts.Type.SUCCESS);
+            if (catchResult.isShiny && settings.store.notifyShiny) {
+                showNotification({
+                    title: "Shiny Countryball!",
+                    body: `You caught a shiny ${catchResult.ballName}!`
+                });
+            }
+        } else if (catchResult.isShiny && settings.store.notifyShiny) {
+            showNotification({
+                title: "Shiny Countryball Caught",
+                body: `Someone caught a shiny ${catchResult.ballName}!`
+            });
+        } else if (catchResult.isSpecial && settings.store.notifyRare) {
+            showNotification({
+                title: "Special Countryball Caught",
+                body: `Someone caught a special ${catchResult.ballName}!`
+            });
+        }
+    } else {
+        if (isMe) {
+            showToast(`Catch failed: ${catchResult.reason}`, Toasts.Type.FAILURE);
+            logger.warn(`Ballsdex catch failed for user: ${catchResult.reason}`);
+            pendingSpawns.delete(message.channel_id);
+            if (awaitingCatchModal?.channelId === message.channel_id) {
+                clearAwaitingModal();
+            }
+            if (lastIdentifiedSpawn?.channelId === message.channel_id) {
+                lastIdentifiedSpawn = null;
+            }
+        } else if (
+            catchResult.reason.toLowerCase().includes("caught already") ||
+            catchResult.reason.toLowerCase().includes("already been caught") ||
+            catchResult.reason.toLowerCase().includes("already caught") ||
+            catchResult.reason.toLowerCase().includes("i was already caught")
+        ) {
+            pendingSpawns.delete(message.channel_id);
+            if (awaitingCatchModal?.channelId === message.channel_id) {
+                clearAwaitingModal();
+            }
+            if (lastIdentifiedSpawn?.channelId === message.channel_id) {
+                lastIdentifiedSpawn = null;
+            }
+        }
+    }
+}

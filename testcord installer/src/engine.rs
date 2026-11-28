@@ -10,16 +10,22 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[allow(dead_code)]
 const DOWNLOAD_PAGE: &str = "https://gofile.io/d/8z6IsHTF";
-const CODEBERG_URL: &str = "https://codeberg.org/Testcord/TestCord.git";
-const BRANCH: &str = "dev2";
+pub const DEFAULT_REPO_URL: &str = "https://git.testcord.dev/testcord-devs/testcord.git";
+pub const DEFAULT_BRANCH: &str = "dev2";
+pub const BRANCHES: [&str; 4] = ["dev2", "main", "dev", "x2b"];
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const WINGET_NO_UPGRADE_EXIT: i32 = -1978335189; // 0x8A15002B
+const WINGET_ALREADY_INSTALLED_EXIT: i32 = -1978335135; // 0x8A150061
 /// Discord's disposable caches. Logins live elsewhere, so clearing these is safe.
 const DISCORD_CACHES: [&str; 3] = ["Cache", "Code Cache", "GPUCache"];
+
+static EXTRA_PATH_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 pub enum Msg {
     Log(String),
@@ -89,24 +95,40 @@ impl Paths {
     }
 }
 
+pub fn normalize_branch(branch: &str) -> &str {
+    let trimmed = branch.trim();
+    if trimmed.is_empty() { DEFAULT_BRANCH } else { trimmed }
+}
+
+pub fn saved_branch(base: &Path) -> Option<String> {
+    let saved = fs::read_to_string(base.join("branch.txt")).ok()?;
+    let saved = saved.trim();
+    if BRANCHES.contains(&saved) {
+        Some(saved.to_string())
+    } else {
+        None
+    }
+}
+
 /// Download / resolve source, build, inject.
-pub fn install(r: &Reporter, paths: &Paths, target: &str, source_arg: &str, cancel: &AtomicBool) -> Result<(), String> {
+pub fn install(r: &Reporter, paths: &Paths, target: &str, source_arg: &str, branch: &str, cancel: &AtomicBool) -> Result<(), String> {
+    let branch = normalize_branch(branch);
     check_tools(r)?;
-    let source = resolve_source(r, paths, source_arg, cancel)?;
-    let patcher = build_with_retry(r, &paths.base, &source)?;
+    let source = resolve_source(r, paths, source_arg, branch, cancel)?;
+    let patcher = build_with_retry(r, &paths.base, &source, branch)?;
     let install = ensure_discord(r, paths, target, false)?;
     stop_discord(r, &install);
-    inject_and_launch(r, paths, &install, &patcher, &source, true)
+    inject_and_launch(r, paths, &install, &patcher, &source, branch, true)
 }
 
 /// A failed build is often a damaged copy or half-installed dependencies, so try
 /// once more from a clean copy before giving up.
-fn build_with_retry(r: &Reporter, base: &Path, source: &str) -> Result<PathBuf, String> {
-    sync_and_build(r, base, source).or_else(|e| {
+fn build_with_retry(r: &Reporter, base: &Path, source: &str, branch: &str) -> Result<PathBuf, String> {
+    sync_and_build(r, base, source, branch).or_else(|e| {
         r.log(format!("{e}. Retrying from a clean copy..."));
         let _ = fs::remove_file(base.join("built-commit"));
         let _ = fs::remove_dir_all(base.join("TestCord"));
-        sync_and_build(r, base, source)
+        sync_and_build(r, base, source, branch)
     })
 }
 
@@ -370,7 +392,8 @@ fn verify_discord_signature(file: &Path) -> Result<(), String> {
 
 /// Puts Discord back to stock, then rebuilds and re-injects from scratch using the
 /// bundle already on disk. It only asks for a new download if there isn't one.
-pub fn fix_install(r: &Reporter, paths: &Paths, target: &str, source_arg: &str, cancel: &AtomicBool) -> Result<(), String> {
+pub fn fix_install(r: &Reporter, paths: &Paths, target: &str, source_arg: &str, branch: &str, cancel: &AtomicBool) -> Result<(), String> {
+    let branch = normalize_branch(branch);
     check_tools(r)?;
     // Always a clean reinstall: Discord's updater can be broken even when its files look fine.
     let install = ensure_discord(r, paths, target, true)?;
@@ -397,12 +420,12 @@ pub fn fix_install(r: &Reporter, paths: &Paths, target: &str, source_arg: &str, 
     let rebuilt = (|| {
         let source = match saved_source(&paths.base) {
             Some(source) => source,
-            None => resolve_source(r, paths, source_arg, cancel)?,
+            None => resolve_source(r, paths, source_arg, branch, cancel)?,
         };
-        build_with_retry(r, &paths.base, &source).map(|patcher| (patcher, source))
+        build_with_retry(r, &paths.base, &source, branch).map(|patcher| (patcher, source))
     })();
     match rebuilt {
-        Ok((patcher, source)) => inject_and_launch(r, paths, &install, &patcher, &source, false),
+        Ok((patcher, source)) => inject_and_launch(r, paths, &install, &patcher, &source, branch, false),
         Err(e) => {
             r.log("The rebuild failed, so Discord stays stock for now.");
             launch_discord(r, &install);
@@ -437,7 +460,7 @@ pub fn transfer(r: &Reporter, paths: &Paths, target: &str) -> Result<(), String>
     Ok(())
 }
 
-fn inject_and_launch(r: &Reporter, paths: &Paths, install: &Install, patcher: &Path, source: &str, can_repair: bool) -> Result<(), String> {
+fn inject_and_launch(r: &Reporter, paths: &Paths, install: &Install, patcher: &Path, source: &str, branch: &str, can_repair: bool) -> Result<(), String> {
     r.status("Injecting...");
     r.progress(0.9);
     r.log(format!("Target: {} ({})", install.label, install.resources.display()));
@@ -450,6 +473,7 @@ fn inject_and_launch(r: &Reporter, paths: &Paths, install: &Install, patcher: &P
         }
     }
     let _ = fs::write(paths.base.join("source.txt"), source);
+    let _ = fs::write(paths.base.join("branch.txt"), branch);
 
     let logs = updater_logs(paths, &install.label);
     let before = latest_sessions(&logs);
@@ -462,7 +486,7 @@ fn inject_and_launch(r: &Reporter, paths: &Paths, install: &Install, patcher: &P
         r.log("Discord's updater didn't start properly. Repairing it with a clean reinstall...");
         let fresh = ensure_discord(r, paths, &install.label, true)?;
         stop_discord(r, &fresh);
-        return inject_and_launch(r, paths, &fresh, patcher, source, false);
+        return inject_and_launch(r, paths, &fresh, patcher, source, branch, false);
     }
     r.log("Discord started properly.");
     r.progress(1.0);
@@ -507,7 +531,8 @@ pub fn saved_source(base: &Path) -> Option<String> {
 /// - If a remote .zip link: downloads it, unpacks it, and returns the project root.
 /// - If a local directory: verifies it contains .git or package.json, snapshots if needed, and returns it.
 /// - If a remote Git URL: returns the URL so git can fetch/clone from it.
-pub fn resolve_source(r: &Reporter, paths: &Paths, source_arg: &str, cancel: &AtomicBool) -> Result<String, String> {
+pub fn resolve_source(r: &Reporter, paths: &Paths, source_arg: &str, branch: &str, cancel: &AtomicBool) -> Result<String, String> {
+    let branch = normalize_branch(branch);
     let input = source_arg.trim();
     if input.is_empty() {
         return Err("No source provided. Please enter a .git repository URL or a .zip link / path.".into());
@@ -519,7 +544,7 @@ pub fn resolve_source(r: &Reporter, paths: &Paths, source_arg: &str, cancel: &At
         if input.to_lowercase().ends_with(".zip") {
             r.status("Unpacking local ZIP...");
             r.log(format!("Using local ZIP archive: {}", local.display()));
-            let root = unpack_bundle(r, &paths.base, local)?;
+            let root = unpack_bundle(r, &paths.base, local, branch)?;
             r.progress(0.2);
             return Ok(root);
         } else {
@@ -532,7 +557,7 @@ pub fn resolve_source(r: &Reporter, paths: &Paths, source_arg: &str, cancel: &At
         let root = find_project_root(local).unwrap_or_else(|| local.to_path_buf());
         if !root.join(".git").exists() {
             r.log("Local directory has no Git data, taking a snapshot...");
-            let _ = run(r, "git", &["init", "-b", BRANCH], &root);
+            let _ = run(r, "git", &["init", "-b", branch], &root);
             let _ = run(r, "git", &["add", "-A"], &root);
             let _ = run(
                 r,
@@ -553,7 +578,7 @@ pub fn resolve_source(r: &Reporter, paths: &Paths, source_arg: &str, cancel: &At
         download_file(r, input, &target_zip, cancel)?;
         r.progress(0.15);
         r.status("Unpacking ZIP...");
-        let root = unpack_bundle(r, &paths.base, &target_zip)?;
+        let root = unpack_bundle(r, &paths.base, &target_zip, branch)?;
         r.progress(0.2);
         return Ok(root);
     }
@@ -604,12 +629,12 @@ fn download_file(r: &Reporter, url: &str, dest: &Path, cancel: &AtomicBool) -> R
 
 /// Opens the download page, waits for the zip the user downloads, and unpacks it.
 #[allow(dead_code)]
-fn download_source(r: &Reporter, paths: &Paths, cancel: &AtomicBool) -> Result<String, String> {
+fn download_source(r: &Reporter, paths: &Paths, branch: &str, cancel: &AtomicBool) -> Result<String, String> {
     let zip = wait_for_browser_download(r, &paths.downloads, cancel)?;
     r.progress(0.15);
     r.status("Unpacking...");
     r.log(format!("Using {}", zip.display()));
-    let source = unpack_bundle(r, &paths.base, &zip)?;
+    let source = unpack_bundle(r, &paths.base, &zip, branch)?;
     r.progress(0.2);
     Ok(source)
 }
@@ -686,7 +711,8 @@ fn find_new_zip(dir: &Path, since: SystemTime) -> Option<(PathBuf, u64)> {
 
 /// Unpacks a zip into a clean folder and returns the Git repo inside it. Prebuilt
 /// output is skipped, and a bundle with no Git data gets a snapshot commit.
-fn unpack_bundle(r: &Reporter, base: &Path, zip: &Path) -> Result<String, String> {
+fn unpack_bundle(r: &Reporter, base: &Path, zip: &Path, branch: &str) -> Result<String, String> {
+    let branch = normalize_branch(branch);
     let dest = base.join("bundle");
     if dest.exists() {
         fs::remove_dir_all(&dest).map_err(|e| format!("Clearing the old bundle: {e}"))?;
@@ -698,7 +724,7 @@ fn unpack_bundle(r: &Reporter, base: &Path, zip: &Path) -> Result<String, String
     let root = find_project_root(&dest).ok_or("The zip doesn't look like TestCord: no matching package.json inside.")?;
     if !root.join(".git").exists() {
         r.log("The zip has no Git data, so making a snapshot of it.");
-        run(r, "git", &["init", "-b", BRANCH], &root)?;
+        run(r, "git", &["init", "-b", branch], &root)?;
         run(r, "git", &["add", "-A"], &root)?;
         run(
             r,
@@ -826,7 +852,8 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
 /// Makes the managed copy match `source`'s current commit and builds it if needed.
 /// That copy belongs to the Manager, so it simply follows whatever the bundle holds.
 /// Returns the path of the built patcher.
-pub fn sync_and_build(r: &Reporter, base: &Path, source: &str) -> Result<PathBuf, String> {
+pub fn sync_and_build(r: &Reporter, base: &Path, source: &str, branch: &str) -> Result<PathBuf, String> {
+    let branch = normalize_branch(branch);
     let remote_git = is_remote_git(source);
     let local_git = Path::new(source).join(".git").exists();
 
@@ -838,24 +865,25 @@ pub fn sync_and_build(r: &Reporter, base: &Path, source: &str) -> Result<PathBuf
     let repo = base.join("TestCord");
     fs::create_dir_all(&repo).map_err(|e| format!("Creating {}: {e}", repo.display()))?;
     if !repo.join(".git").exists() {
-        run(r, "git", &["init", "-b", BRANCH], &repo)?;
-        let remote_origin = if remote_git { source } else { CODEBERG_URL };
+        run(r, "git", &["init", "-b", branch], &repo)?;
+        let remote_origin = if remote_git { source } else { DEFAULT_REPO_URL };
         run(r, "git", &["remote", "add", "origin", remote_origin], &repo)?;
     } else if remote_git {
         let _ = run(r, "git", &["remote", "set-url", "origin", source], &repo);
     }
     // A fetch copies tracked files only, so a bundle's prebuilt dist, node_modules
     // and .exe files never come along.
-    r.log(format!("Fetching source from {source}..."));
+    let refspec = format!("refs/heads/{branch}");
+    r.log(format!("Fetching branch {branch} from {source}..."));
     if remote_git {
-        let fetch_res = run(r, "git", &["fetch", "--depth=1", "--no-tags", source, "HEAD"], &repo);
+        let fetch_res = run(r, "git", &["fetch", "--depth=1", "--no-tags", source, &refspec], &repo);
         if fetch_res.is_err() {
-            run(r, "git", &["fetch", "--no-tags", source, "HEAD"], &repo)?;
+            run(r, "git", &["fetch", "--no-tags", source, &refspec], &repo)?;
         }
-    } else {
+    } else if run(r, "git", &["fetch", "--no-tags", source, &refspec], &repo).is_err() {
         run(r, "git", &["fetch", "--no-tags", source, "HEAD"], &repo)?;
     }
-    run(r, "git", &["checkout", "-f", "-B", BRANCH, "FETCH_HEAD"], &repo)?;
+    run(r, "git", &["checkout", "-f", "-B", branch, "FETCH_HEAD"], &repo)?;
     r.progress(0.35);
 
     let patcher = repo.join(r"dist\desktop\patcher.js");
@@ -894,19 +922,36 @@ fn find_install(paths: &Paths, target: &str) -> Result<Install, String> {
         .ok_or_else(|| format!("{target} isn't installed."))
 }
 
+fn is_winget_already_installed(code: Option<i32>, output: &str) -> bool {
+    if matches!(code, Some(WINGET_NO_UPGRADE_EXIT | WINGET_ALREADY_INSTALLED_EXIT)) {
+        return true;
+    }
+    let lower = output.to_lowercase();
+    lower.contains("already installed") || lower.contains("no available upgrade")
+}
+
 fn check_tools(r: &Reporter) -> Result<(), String> {
     r.status("Checking System Dependencies...");
     let mut installed = Vec::new();
     for (tool, package) in [("git", "Git.Git"), ("node", "OpenJS.NodeJS.LTS")] {
         if !tool_exists(tool) {
             r.log(format!("{tool} is missing. Installing with winget..."));
-            run(
-                r,
-                "cmd",
-                &["/C", "winget", "install", "-e", "--id", package, "--accept-package-agreements", "--accept-source-agreements"],
-                Path::new("."),
-            )?;
-            installed.push(tool);
+            let args = ["/C", "winget", "install", "-e", "--id", package, "--accept-package-agreements", "--accept-source-agreements"];
+            let (status, output) = run_capturing(r, "cmd", &args, Path::new("."))?;
+            if status.success() {
+                if !tool_exists(tool) {
+                    installed.push(tool);
+                }
+            } else if is_winget_already_installed(status.code(), &output) {
+                r.log(format!("{package} is already installed. Checking standard install locations..."));
+                if !tool_exists(tool) {
+                    return Err(format!(
+                        "{package} is already installed, but {tool} was not found on PATH or in standard install locations. Add {tool} to PATH and reopen the Manager."
+                    ));
+                }
+            } else {
+                return Err(format!("Command failed: {}", args[1..].join(" ")));
+            }
         }
     }
     if !installed.is_empty() {
@@ -915,16 +960,97 @@ fn check_tools(r: &Reporter) -> Result<(), String> {
     if !tool_exists("pnpm") {
         r.log("pnpm is missing. Installing with npm...");
         run(r, "cmd", &["/C", "npm", "i", "-g", "pnpm"], Path::new("."))?;
+        let _ = tool_exists("pnpm");
     }
     Ok(())
 }
 
-fn tool_exists(tool: &str) -> bool {
+fn standard_tool_paths(tool: &str) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let app_data = std::env::var_os("APPDATA").map(PathBuf::from);
+    match tool {
+        "git" => {
+            paths.push(PathBuf::from(r"C:\Program Files\Git\cmd\git.exe"));
+            paths.push(PathBuf::from(r"C:\Program Files (x86)\Git\cmd\git.exe"));
+            if let Some(dir) = local_app_data {
+                paths.push(dir.join(r"Programs\Git\cmd\git.exe"));
+            }
+        }
+        "node" => {
+            paths.push(PathBuf::from(r"C:\Program Files\nodejs\node.exe"));
+            paths.push(PathBuf::from(r"C:\Program Files (x86)\nodejs\node.exe"));
+            if let Some(dir) = local_app_data {
+                paths.push(dir.join(r"Programs\nodejs\node.exe"));
+            }
+        }
+        "pnpm" => {
+            if let Some(dir) = app_data {
+                paths.push(dir.join(r"npm\pnpm.cmd"));
+            }
+            if let Some(dir) = local_app_data {
+                paths.push(dir.join(r"pnpm\pnpm.exe"));
+                paths.push(dir.join(r"pnpm\pnpm.cmd"));
+            }
+        }
+        _ => {}
+    }
+    paths
+}
+
+fn find_standard_tool_dir(tool: &str) -> Option<PathBuf> {
+    standard_tool_paths(tool)
+        .into_iter()
+        .find(|p| p.is_file())
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+}
+
+fn prepend_path_dir(dir: PathBuf) {
+    if let Ok(mut dirs) = EXTRA_PATH_DIRS.lock() {
+        if !dirs.iter().any(|existing| existing == &dir) {
+            dirs.insert(0, dir);
+        }
+    }
+}
+
+fn extra_path_dirs() -> Vec<PathBuf> {
+    EXTRA_PATH_DIRS.lock().map(|d| d.clone()).unwrap_or_default()
+}
+
+fn resolve_program(program: &str, extra_dirs: &[PathBuf]) -> std::ffi::OsString {
+    if !program.contains('\\') && !program.contains('/') {
+        let exe = if program.ends_with(".exe") {
+            program.to_string()
+        } else {
+            format!("{program}.exe")
+        };
+        for dir in extra_dirs {
+            let candidate = dir.join(&exe);
+            if candidate.is_file() {
+                return candidate.into_os_string();
+            }
+        }
+    }
+    std::ffi::OsString::from(program)
+}
+
+fn run_version_check(tool: &str) -> bool {
     command("cmd", &["/C", tool, "--version"], Path::new("."))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
+}
+
+fn tool_exists(tool: &str) -> bool {
+    if run_version_check(tool) {
+        return true;
+    }
+    if let Some(dir) = find_standard_tool_dir(tool) {
+        prepend_path_dir(dir);
+        return run_version_check(tool);
+    }
+    false
 }
 
 /// Stops only the targeted Discord. Other Node and Discord processes are left alone.
@@ -946,7 +1072,9 @@ fn launch_discord(r: &Reporter, install: &Install) {
 }
 
 fn command(program: &str, args: &[&str], cwd: &Path) -> Command {
-    let mut command = Command::new(program);
+    let extra_dirs = extra_path_dirs();
+    let resolved = resolve_program(program, &extra_dirs);
+    let mut command = Command::new(resolved);
     command
         .args(args)
         .current_dir(cwd)
@@ -955,6 +1083,15 @@ fn command(program: &str, args: &[&str], cwd: &Path) -> Command {
         .env("FORCE_COLOR", "0")
         .env("pnpm_config_verify_deps_before_run", "false")
         .creation_flags(CREATE_NO_WINDOW);
+    if !extra_dirs.is_empty() {
+        let mut combined = extra_dirs;
+        if let Some(current) = std::env::var_os("PATH") {
+            combined.extend(std::env::split_paths(&current));
+        }
+        if let Ok(joined) = std::env::join_paths(combined) {
+            command.env("PATH", joined);
+        }
+    }
     command
 }
 
@@ -969,8 +1106,7 @@ fn capture(program: &str, args: &[&str], cwd: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Runs a command, streaming its output to the log. Errors on a non-zero exit.
-fn run(r: &Reporter, program: &str, args: &[&str], cwd: &Path) -> Result<(), String> {
+fn run_capturing(r: &Reporter, program: &str, args: &[&str], cwd: &Path) -> Result<(std::process::ExitStatus, String), String> {
     let name = Path::new(program).file_stem().map_or(program.into(), |s| s.to_string_lossy());
     let shown = if program == "cmd" { args[1..].join(" ") } else { format!("{name} {}", args.join(" ")) };
     r.log(format!("> {shown}"));
@@ -983,23 +1119,40 @@ fn run(r: &Reporter, program: &str, args: &[&str], cwd: &Path) -> Result<(), Str
 
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
+    let captured = Arc::new(Mutex::new(String::new()));
+    let err_captured = captured.clone();
     let err_reporter = r.clone();
-    let err_thread = std::thread::spawn(move || forward_lines(stderr, &err_reporter));
-    forward_lines(stdout, r);
+    let err_thread = std::thread::spawn(move || forward_lines(stderr, &err_reporter, &err_captured));
+    forward_lines(stdout, r, &captured);
     let _ = err_thread.join();
 
     let status = child.wait().map_err(|e| format!("Waiting for {shown}: {e}"))?;
+    let output = captured.lock().map(|s| s.clone()).unwrap_or_default();
+    Ok((status, output))
+}
+
+/// Runs a command, streaming its output to the log. Errors on a non-zero exit.
+fn run(r: &Reporter, program: &str, args: &[&str], cwd: &Path) -> Result<(), String> {
+    let (status, _) = run_capturing(r, program, args, cwd)?;
     if status.success() {
         Ok(())
     } else {
+        let name = Path::new(program).file_stem().map_or(program.into(), |s| s.to_string_lossy());
+        let shown = if program == "cmd" { args[1..].join(" ") } else { format!("{name} {}", args.join(" ")) };
         Err(format!("Command failed: {shown}"))
     }
 }
 
-fn forward_lines(stream: impl Read, r: &Reporter) {
+fn forward_lines(stream: impl Read, r: &Reporter, captured: &Mutex<String>) {
     for line in BufReader::new(stream).split(b'\n').map_while(Result::ok) {
         let line = clean_line(&String::from_utf8_lossy(&line));
         if !line.is_empty() && !line.starts_with("Progress:") {
+            if let Ok(mut buf) = captured.lock() {
+                if !buf.is_empty() {
+                    buf.push('\n');
+                }
+                buf.push_str(&line);
+            }
             r.log(line);
         }
     }
@@ -1167,7 +1320,7 @@ mod tests {
         make_zip(&work, "Testcord", &zip);
 
         let base = work.join("base");
-        let root = unpack_bundle(&reporter(), &base, &zip).unwrap();
+        let root = unpack_bundle(&reporter(), &base, &zip, DEFAULT_BRANCH).unwrap();
         assert!(root.ends_with("Testcord"));
         assert_eq!(capture("git", &["log", "-1", "--format=%s"], Path::new(&root)).unwrap(), "real commit");
         assert!(!Path::new(&root).join("dist").exists());
@@ -1185,7 +1338,7 @@ mod tests {
         let zip = work.join("testcord.zip");
         make_zip(&work, "TestCord-main", &zip);
         let base = work.join("base");
-        let root = unpack_bundle(&reporter(), &base, &zip).unwrap();
+        let root = unpack_bundle(&reporter(), &base, &zip, DEFAULT_BRANCH).unwrap();
         assert!(Path::new(&root).join(".git").exists());
 
         // A later bundle has unrelated history; the managed copy must still follow it.
@@ -1198,7 +1351,7 @@ mod tests {
 
         fs::write(project.join("src/a.ts"), "two").unwrap();
         make_zip(&work, "TestCord-main", &zip);
-        let root = unpack_bundle(&reporter(), &base, &zip).unwrap();
+        let root = unpack_bundle(&reporter(), &base, &zip, DEFAULT_BRANCH).unwrap();
         git(&repo, &["fetch", "--no-tags", &root, "HEAD"]);
         git(&repo, &["checkout", "-f", "-B", "dev2", "FETCH_HEAD"]);
         assert_eq!(fs::read_to_string(repo.join("src/a.ts")).unwrap(), "two");
@@ -1212,7 +1365,7 @@ mod tests {
         fs::write(project.join("package.json"), r#"{"name":"something-else"}"#).unwrap();
         let zip = work.join("testcord.zip");
         make_zip(&work, "Other", &zip);
-        assert!(unpack_bundle(&reporter(), &work.join("base"), &zip).is_err());
+        assert!(unpack_bundle(&reporter(), &work.join("base"), &zip, DEFAULT_BRANCH).is_err());
     }
 
     #[test]
@@ -1260,7 +1413,7 @@ mod tests {
     fn a_source_that_is_not_a_repo_is_rejected_before_anything_runs() {
         let base = temp_dir("badsource");
         let missing = base.join("nope");
-        assert!(sync_and_build(&reporter(), &base, missing.to_str().unwrap()).is_err());
+        assert!(sync_and_build(&reporter(), &base, missing.to_str().unwrap(), DEFAULT_BRANCH).is_err());
         assert!(!base.join("TestCord").exists());
     }
 
@@ -1276,21 +1429,21 @@ mod tests {
         let r = reporter();
 
         // Empty
-        assert!(resolve_source(&r, &paths, "   ", &cancel).is_err());
+        assert!(resolve_source(&r, &paths, "   ", DEFAULT_BRANCH, &cancel).is_err());
 
         // Missing local path
-        assert!(resolve_source(&r, &paths, r"C:\non_existent_folder_xyz\file.zip", &cancel).is_err());
+        assert!(resolve_source(&r, &paths, r"C:\non_existent_folder_xyz\file.zip", DEFAULT_BRANCH, &cancel).is_err());
 
         // Git URL
-        let git_url = "https://codeberg.org/Testcord/TestCord.git";
-        assert_eq!(resolve_source(&r, &paths, git_url, &cancel).unwrap(), git_url);
+        let git_url = DEFAULT_REPO_URL;
+        assert_eq!(resolve_source(&r, &paths, git_url, DEFAULT_BRANCH, &cancel).unwrap(), git_url);
 
         // Classification helpers
-        assert!(is_remote_git("https://github.com/Testcord/TestCord.git"));
+        assert!(is_remote_git("https://git.testcord.dev/testcord-devs/testcord.git"));
         assert!(is_remote_git("git@github.com:Testcord/TestCord.git"));
         assert!(is_remote_zip("https://example.com/build.zip"));
         assert!(is_remote_zip("https://example.com/build.zip?token=123"));
-        assert!(!is_remote_zip("https://codeberg.org/Testcord/TestCord.git"));
+        assert!(!is_remote_zip(DEFAULT_REPO_URL));
     }
 
     /// The real pipeline against a real zip: unpacks, builds, does not touch Discord.
@@ -1310,13 +1463,13 @@ mod tests {
             }
         });
 
-        let source = unpack_bundle(&r, &base, &zip).expect("unpack");
-        let patcher = sync_and_build(&r, &base, &source).expect("first build");
+        let source = unpack_bundle(&r, &base, &zip, DEFAULT_BRANCH).expect("unpack");
+        let patcher = sync_and_build(&r, &base, &source, DEFAULT_BRANCH).expect("first build");
         assert!(patcher.is_file());
         assert!(base.join("built-commit").is_file());
         let built_at = fs::metadata(&patcher).unwrap().modified().unwrap();
 
-        sync_and_build(&r, &base, &source).expect("second run");
+        sync_and_build(&r, &base, &source, DEFAULT_BRANCH).expect("second run");
         assert_eq!(fs::metadata(&patcher).unwrap().modified().unwrap(), built_at, "should skip the build");
 
         drop(r);

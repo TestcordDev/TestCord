@@ -52,6 +52,7 @@ function makeContextMenuPatch(withIcon = false): NavContextMenuPatchCallback {
 }
 
 export default definePlugin({
+    id: "RolesNahuy",
     name: "RolesNahuy",
     description: "Pick a role and see every category and channel where it has its own permission overwrites (allow/deny), and which channels just inherit them from their category.",
     tags: ["Servers", "Roles", "Utility"],

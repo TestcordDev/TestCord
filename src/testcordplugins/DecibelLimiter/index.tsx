@@ -29,10 +29,25 @@ type AnyConnection = {
 type InboundStat = {
     ssrc?: number;
     audioLevel?: number;
+    userId?: string;
+};
+
+type MediaEngineLike = {
+    connections?: Iterable<AnyConnection>;
+    emitter?: EventTargetLike;
+    on?: (event: string, handler: (...args: unknown[]) => void) => void;
+    off?: (event: string, handler: (...args: unknown[]) => void) => void;
+    removeListener?: (event: string, handler: (...args: unknown[]) => void) => void;
+};
+
+type EventTargetLike = {
+    on?: (event: string, handler: (...args: unknown[]) => void) => void;
+    off?: (event: string, handler: (...args: unknown[]) => void) => void;
+    removeListener?: (event: string, handler: (...args: unknown[]) => void) => void;
 };
 
 const MediaEngineStore = findStoreLazy("MediaEngineStore") as {
-    getMediaEngine?: () => any;
+    getMediaEngine?: () => MediaEngineLike | null | undefined;
 };
 
 const settings = definePluginSettings({
@@ -80,11 +95,11 @@ const settings = definePluginSettings({
     }
 });
 
-let mediaEngine: any = null;
+let mediaEngine: MediaEngineLike | null = null;
 let removeConnectionListener: (() => void) | null = null;
 
 const statsUnsubscribers = new Map<string, () => void>();
-const restoreTimeouts = new Map<string, NodeJS.Timeout>();
+const restoreTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
 const rememberedVolumes = new Map<string, number>();
 const mutedTargets = new Map<string, { connection: AnyConnection; userId: string; }>();
 const lastTriggers = new Map<string, number>();
@@ -94,7 +109,7 @@ function log(message: string) {
     console.log(`[DecibelLimiter] ${message}`);
 }
 
-function toast(message: string, type: any = Toasts.Type.MESSAGE) {
+function toast(message: string, type: Parameters<typeof showToast>[1] = Toasts.Type.MESSAGE) {
     if (!settings.store.showToasts) return;
     showToast(message, type);
 }
@@ -117,28 +132,51 @@ function normalizeAudioLevel(rawLevel: unknown): number {
     return Math.min(value / 100000, 1);
 }
 
-function extractInboundStats(payload: any): InboundStat[] {
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null;
+}
+
+function readInboundCandidate(source: unknown): unknown {
+    if (!isRecord(source)) return undefined;
+    const { rtp } = source;
+    if (isRecord(rtp) && rtp.inbound !== undefined) return rtp.inbound;
+    if (source.inbound !== undefined) return source.inbound;
+    return undefined;
+}
+
+function extractInboundStats(payload: unknown): InboundStat[] {
     if (!payload) return [];
 
-    const candidates: any[] = [
-        payload?.rtp?.inbound,
-        payload?.inbound,
-        payload?.stats?.rtp?.inbound,
-        payload?.stats?.inbound,
-        payload?.[0]?.rtp?.inbound,
-        payload?.[0]?.inbound
+    const first = Array.isArray(payload) ? payload[0] : undefined;
+    const statsProp = isRecord(payload) ? payload.stats : undefined;
+    const candidates: unknown[] = [
+        readInboundCandidate(payload),
+        readInboundCandidate(statsProp),
+        readInboundCandidate(first)
     ];
 
     for (const candidate of candidates) {
         if (Array.isArray(candidate)) {
-            return candidate as InboundStat[];
+            const entries = candidate.filter(isRecord) as InboundStat[];
+            if (entries.length) return entries;
+            continue;
         }
 
-        if (candidate && typeof candidate === "object") {
-            const values = Object.values(candidate as Record<string, unknown>);
-            if (values.length && values.every(item => typeof item === "object" && item != null)) {
-                return values as InboundStat[];
+        if (isRecord(candidate)) {
+            const flattened: InboundStat[] = [];
+            for (const [userId, value] of Object.entries(candidate)) {
+                if (Array.isArray(value)) {
+                    for (const entry of value) {
+                        if (!isRecord(entry)) continue;
+                        const stat = entry as InboundStat;
+                        flattened.push({ ...stat, userId: stat.userId ?? userId });
+                    }
+                } else if (isRecord(value)) {
+                    const stat = value as InboundStat;
+                    flattened.push({ ...stat, userId: stat.userId ?? userId });
+                }
             }
+            if (flattened.length) return flattened;
         }
     }
 
@@ -220,7 +258,7 @@ function applyHardMute(connection: AnyConnection, userId: string, normalizedLeve
     }
 }
 
-function handleStats(connection: AnyConnection, payload: any) {
+function handleStats(connection: AnyConnection, payload: unknown) {
     if (!settings.store.isEnabled) return;
 
     const inboundStats = extractInboundStats(payload);
@@ -235,9 +273,7 @@ function handleStats(connection: AnyConnection, payload: any) {
         if (normalizedLevel < threshold) continue;
 
         const ssrc = Number(stat.ssrc);
-        if (!Number.isFinite(ssrc)) continue;
-
-        const userId = connection.getUserIdBySsrc?.(ssrc);
+        const userId = stat.userId ?? (Number.isFinite(ssrc) ? connection.getUserIdBySsrc?.(ssrc) : null);
         if (!userId || userId === currentUserId) continue;
 
         applyHardMute(connection, userId, normalizedLevel);
@@ -282,7 +318,7 @@ function attachStats(connection: AnyConnection) {
 }
 
 function attachConnectionListener() {
-    mediaEngine = MediaEngineStore?.getMediaEngine?.();
+    mediaEngine = MediaEngineStore?.getMediaEngine?.() ?? null;
     if (!mediaEngine) {
         console.warn("[DecibelLimiter] MediaEngine unavailable");
         return;
@@ -296,8 +332,9 @@ function attachConnectionListener() {
     const target = mediaEngine.emitter ?? mediaEngine;
     if (!target?.on) return;
 
-    const onConnection = (connection: AnyConnection) => {
-        attachStats(connection);
+    const onConnection = (...args: unknown[]) => {
+        const connection = args[0] as AnyConnection | undefined;
+        if (connection) attachStats(connection);
     };
 
     target.on("connection", onConnection);

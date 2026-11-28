@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-export type ForgeId = "codeberg" | "github";
+export type ForgeId = "gitlab" | "codeberg" | "github";
 
 export const TESTCORD_REPO_URL = "https://git.testcord.dev/testcord-devs/testcord";
 export const TESTCORD_API_BASE = "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftestcord";
@@ -42,6 +42,27 @@ export interface ForgeConfig {
 }
 
 export const FORGES: Record<ForgeId, ForgeConfig> = {
+    gitlab: {
+        id: "gitlab",
+        name: "GitLab",
+        host: "git.testcord.dev",
+        repoSlug: "testcord-devs/testcord",
+        repoUrl: TESTCORD_REPO_URL,
+        gitCloneUrl: `${TESTCORD_REPO_URL}.git`,
+        apiBase: TESTCORD_API_BASE,
+        rawBase: `${TESTCORD_REPO_URL}/-/raw/dev2`,
+        tbadgesRepoSlug: "testcord-devs/tbadges",
+        tbadgesRepoUrl: "https://git.testcord.dev/testcord-devs/tbadges",
+        tbadgesGitCloneUrl: "https://git.testcord.dev/testcord-devs/tbadges.git",
+        tbadgesApiBase: "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftbadges",
+        tbadgesRawBase: "https://git.testcord.dev/testcord-devs/tbadges/-/raw/main",
+        tesktopUrl: "https://git.testcord.dev/testcord-devs/Tesktop",
+        installerRepoUrl: "https://git.testcord.dev/testcord-devs/Testcordinstaller",
+        releaseDownloadBase: "https://git.testcord.dev/testcord-devs/testcord-builds/-/raw/latest/",
+        releaseApiLatest: `${TESTCORD_API_BASE}/releases/permalink/latest`,
+        releaseApiTagLatest: `${TESTCORD_API_BASE}/releases/latest`,
+        treePathPrefix: "-/tree/main"
+    },
     codeberg: {
         id: "codeberg",
         name: "Codeberg",
@@ -72,11 +93,11 @@ export const FORGES: Record<ForgeId, ForgeConfig> = {
         gitCloneUrl: "https://github.com/TestcordDev/Testcord.git",
         apiBase: "https://api.github.com/repos/TestcordDev/TestCord",
         rawBase: "https://raw.githubusercontent.com/TestcordDev/TestCord/main",
-        tbadgesRepoSlug: "Testcord/tbadges",
-        tbadgesRepoUrl: "https://codeberg.org/Testcord/tbadges",
-        tbadgesGitCloneUrl: "https://codeberg.org/Testcord/tbadges.git",
-        tbadgesApiBase: "https://codeberg.org/api/v1/repos/Testcord/tbadges",
-        tbadgesRawBase: "https://codeberg.org/api/v1/repos/Testcord/tbadges/raw",
+        tbadgesRepoSlug: "testcord-devs/tbadges",
+        tbadgesRepoUrl: "https://git.testcord.dev/testcord-devs/tbadges",
+        tbadgesGitCloneUrl: "https://git.testcord.dev/testcord-devs/tbadges.git",
+        tbadgesApiBase: "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftbadges",
+        tbadgesRawBase: "https://git.testcord.dev/testcord-devs/tbadges/-/raw/main",
         tesktopUrl: "https://github.com/TestcordDev/Testktop",
         installerRepoUrl: "https://github.com/TestcordDev/Testcordinstaller",
         releaseDownloadBase: "https://github.com/TestcordDev/TestCord/releases/latest/download/",
@@ -86,7 +107,7 @@ export const FORGES: Record<ForgeId, ForgeConfig> = {
     }
 };
 
-export const FORGE_ORDER: readonly ForgeId[] = ["codeberg", "github"];
+export const FORGE_ORDER: readonly ForgeId[] = ["gitlab", "codeberg", "github"];
 
 export const ORDERED_FORGES: readonly ForgeConfig[] = FORGE_ORDER.map(id => FORGES[id]);
 export const PRIMARY_FORGE: ForgeConfig = ORDERED_FORGES[0];
@@ -159,7 +180,7 @@ export function getRepoSourceUrl(folderPath: string, remote?: string | null): st
     const base = normalizeGitRemoteToUrl(remote);
     const cleanPath = folderPath.replace(/^\/+/, "");
     const isCodeberg = base.includes("codeberg.org");
-    const prefix = base === TESTCORD_REPO_URL ? "-/tree/main" : isCodeberg ? FORGES.codeberg.treePathPrefix : FORGES.github.treePathPrefix;
+    const prefix = isGitLabUrl(base) ? FORGES.gitlab.treePathPrefix : isCodeberg ? FORGES.codeberg.treePathPrefix : FORGES.github.treePathPrefix;
     return `${base}/${prefix}/${cleanPath}`;
 }
 
@@ -190,7 +211,7 @@ export function getTbadgesRawUrls(relativePath: string, preferredRawBase?: strin
     return [...new Set(bases)].map(base => `${base.replace(/\/+$/, "")}/${cleanPath}`);
 }
 
-const TBADGES_URL_REGEX = /^https?:\/\/(?:raw\.githubusercontent\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:refs\/heads\/)?main|github\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:raw|blob)\/(?:refs\/heads\/)?main|codeberg\.org\/(?:Testcord|TestcordDev|x2b1)\/tbadges\/(?:raw|src)\/branch\/main|codeberg\.org\/api\/v1\/repos\/(?:Testcord|TestcordDev|x2b1)\/tbadges\/raw)\/(.+)$/i;
+const TBADGES_URL_REGEX = /^https?:\/\/(?:git\.testcord\.dev\/testcord-devs\/tbadges\/-\/(?:raw|blob)\/main|raw\.githubusercontent\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:refs\/heads\/)?main|github\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:raw|blob)\/(?:refs\/heads\/)?main|codeberg\.org\/(?:Testcord|TestcordDev|x2b1)\/tbadges\/(?:raw|src)\/branch\/main|codeberg\.org\/api\/v1\/repos\/(?:Testcord|TestcordDev|x2b1)\/tbadges\/raw)\/(.+)$/i;
 
 export function extractTbadgesPath(badgeUrlOrFile: string): string | null {
     if (!badgeUrlOrFile) return null;

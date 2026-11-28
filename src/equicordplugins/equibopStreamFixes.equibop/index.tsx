@@ -121,12 +121,12 @@ export default definePlugin({
             find: "canUseCustomStickersEverywhere:",
             replacement: [
                 {
-                    match: /(?<=canUseHighVideoUploadQuality:function\(\i\)\{)/,
-                    replace: "return true;",
+                    match: /canUseHighVideoUploadQuality:(?:function\(\i\)\{|(\i\.\i))/,
+                    replace: (m, ref) => ref ? "canUseHighVideoUploadQuality:()=>true" : `${m}return true;`,
                 },
                 {
-                    match: /(?<=canStreamQuality:function\(\i,\i\)\{)/,
-                    replace: "return true;",
+                    match: /canStreamQuality:(?:function\(\i,\i\)\{|(\i\.\i))/,
+                    replace: (m, ref) => ref ? "canStreamQuality:()=>true" : `${m}return true;`,
                 },
             ],
             predicate: () => settings.store.unlockQualityOptions && !isPluginEnabled(fakeNitro.name) && !Settings.plugins[fakeNitro.name].enableStreamQualityBypass,
@@ -135,7 +135,7 @@ export default definePlugin({
         {
             find: "#{intl::STREAM_FPS_OPTION}",
             replacement: {
-                match: /guildPremiumTier:\i\.\i\.TIER_\d,?/g,
+                match: /guildPremiumTier:(?:\i\.\i\.TIER_\d|\d),?/g,
                 replace: "",
             },
             predicate: () => settings.store.unlockQualityOptions && !isPluginEnabled(fakeNitro.name),

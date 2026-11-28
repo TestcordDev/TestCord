@@ -149,6 +149,7 @@ const patchCategoryMenu: NavContextMenuPatchCallback = (children, { channel }: {
 };
 
 export default definePlugin({
+    id: "DuplicateCategory",
     name: "DuplicateCategory",
     description: "Adds an option to duplicate a category with the same permissions.",
     tags: ["Utility"],

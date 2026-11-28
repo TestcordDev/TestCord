@@ -1024,8 +1024,9 @@ function buildCSS(): string {
     if (st.fixProfileNameplate) {
         lines.push(`
             ${S.panelContainer} [class*="container_"] { border-radius: 0px !important; }
-            ${S.panelContainer} { border-radius: 0px !important; }
-            section[class*="panels_"], .panels__5e434 { overflow: hidden !important; }
+            ${S.panelContainer} { border-radius: 0px !important; overflow: hidden !important; }
+            section[class*="panels_"]:not(:has(.vc-whos-watching-screenshare-panel, .vc-whos-watching-spectating-panel)),
+            .panels__5e434:not(:has(.vc-whos-watching-screenshare-panel, .vc-whos-watching-spectating-panel)) { overflow: hidden !important; }
         `);
     }
 
@@ -1076,6 +1077,11 @@ function buildCustomCSS(): string {
         section[class*="panels_"] > [class*="mask_"] [class*="wrapper_"] {
             z-index: 2 !important;
         }
+        section[class*="panels_"] .vc-whos-watching-screenshare-panel,
+        section[class*="panels_"] .vc-whos-watching-spectating-panel {
+            overflow: visible !important;
+            flex-shrink: 0 !important;
+        }
     `);
 
     try {
@@ -1090,6 +1096,10 @@ function buildCustomCSS(): string {
                     section[class*="panels_"] > ${classNameToSelector(VoicePanelClasses.container)} {
                         order: ${orderVal} !important;
                         ${hiddenStyle}
+                    }
+                    section[class*="panels_"] > .vc-whos-watching-screenshare-panel,
+                    section[class*="panels_"] > .vc-whos-watching-spectating-panel {
+                        order: ${orderVal} !important;
                     }
                 `);
             } else if (item.type === "native-activity-banner" || item.id === "activity-banner" || item.moduleId === "activity-banner") {
@@ -1484,12 +1494,21 @@ function ColorPickerPanel({ value, onChange, preset, preset2 }: { value: string;
     const [hexInput, setHexInput] = React.useState(isValidHex(value) ? value.toUpperCase() : value);
     const svRef = React.useRef<HTMLDivElement>(null);
     const hueRef = React.useRef<HTMLDivElement>(null);
+    const swatchRef = React.useRef<HTMLDivElement>(null);
     const draggingRef = React.useRef<"sv" | "hue" | null>(null);
+    const onChangeRef = React.useRef(onChange);
+    onChangeRef.current = onChange;
     const isRawExpr = isRawCssColorExpr(value);
 
     React.useEffect(() => {
         if (draggingRef.current) return;
-        if (isValidHex(value)) hsvRef.current = rgbToHsv(...hexToRgb(value));
+        if (isValidHex(value)) {
+            hsvRef.current = rgbToHsv(...hexToRgb(value));
+        } else if (isRawCssColorExpr(value) && swatchRef.current) {
+            const computed = window.getComputedStyle(swatchRef.current).backgroundColor;
+            const m = computed.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+            if (m) hsvRef.current = rgbToHsv(Number(m[1]), Number(m[2]), Number(m[3]));
+        }
         setHexInput(isValidHex(value) ? value.toUpperCase() : value);
         forceUpdate();
     }, [value]);
@@ -1498,19 +1517,25 @@ function ColorPickerPanel({ value, onChange, preset, preset2 }: { value: string;
         hsvRef.current = [h, s, v];
         const hex = rgbToHex(...hsvToRgb(h, s, v));
         setHexInput(hex.toUpperCase());
-        onChange(hex);
+        onChangeRef.current(hex);
         forceUpdate();
     };
 
     const fromSvPointer = (clientX: number, clientY: number) => {
-        const rect = svRef.current!.getBoundingClientRect();
+        const el = svRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
         const x = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
         const y = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
         commit(hsvRef.current[0], x * 100, (1 - y) * 100);
     };
 
     const fromHuePointer = (clientX: number) => {
-        const rect = hueRef.current!.getBoundingClientRect();
+        const el = hueRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        if (!rect.width) return;
         const x = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
         commit(x * 360, hsvRef.current[1], hsvRef.current[2]);
     };
@@ -1530,6 +1555,7 @@ function ColorPickerPanel({ value, onChange, preset, preset2 }: { value: string;
     }, []);
 
     const [h, s, v] = hsvRef.current;
+    const thumbColor = isRawExpr ? rgbToHex(...hsvToRgb(h, s, v)) : value;
 
     return (
         <div
@@ -1542,52 +1568,53 @@ function ColorPickerPanel({ value, onChange, preset, preset2 }: { value: string;
         >
             <div
                 ref={svRef}
-                onMouseDown={e => { if (isRawExpr) return; draggingRef.current = "sv"; fromSvPointer(e.clientX, e.clientY); }}
+                onMouseDown={e => { draggingRef.current = "sv"; fromSvPointer(e.clientX, e.clientY); }}
                 style={{
                     position: "relative", width: "100%", height: "120px", borderRadius: "8px",
-                    cursor: isRawExpr ? "not-allowed" : "crosshair", userSelect: "none",
-                    opacity: isRawExpr ? 0.4 : 1,
+                    cursor: "crosshair", userSelect: "none",
                     background: `linear-gradient(to top, #000, rgba(0,0,0,0)), linear-gradient(to right, #fff, rgba(255,255,255,0)), hsl(${h}, 100%, 50%)`,
                 }}
             >
-                {!isRawExpr && <div style={{
+                <div style={{
                     position: "absolute", left: `${s}%`, top: `${100 - v}%`,
                     width: "14px", height: "14px", borderRadius: "50%",
                     transform: "translate(-50%, -50%)",
                     border: "2px solid white", boxShadow: "0 0 0 1px rgba(0,0,0,0.4), 0 1px 4px rgba(0,0,0,0.4)",
-                    background: value, pointerEvents: "none",
-                }} />}
+                    background: thumbColor, pointerEvents: "none",
+                }} />
             </div>
 
             <div
                 ref={hueRef}
-                onMouseDown={e => { if (isRawExpr) return; draggingRef.current = "hue"; fromHuePointer(e.clientX); }}
+                onMouseDown={e => { draggingRef.current = "hue"; fromHuePointer(e.clientX); }}
                 style={{
                     position: "relative", width: "100%", height: "12px", borderRadius: "6px",
-                    marginTop: "10px", cursor: isRawExpr ? "not-allowed" : "pointer", userSelect: "none",
-                    opacity: isRawExpr ? 0.4 : 1,
+                    marginTop: "10px", cursor: "pointer", userSelect: "none",
                     background: "linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)",
                 }}
             >
-                {!isRawExpr && <div style={{
+                <div style={{
                     position: "absolute", left: `${(h / 360) * 100}%`, top: "50%",
                     width: "8px", height: "16px", borderRadius: "3px",
                     transform: "translate(-50%, -50%)",
                     border: "2px solid white", boxShadow: "0 1px 4px rgba(0,0,0,0.4)",
                     background: `hsl(${h}, 100%, 50%)`, pointerEvents: "none",
-                }} />}
+                }} />
             </div>
             {isRawExpr && (
                 <BaseText size="sm" color="text-muted" style={{ marginTop: "6px", display: "block" }}>
-                    Using {value} — click on one of the colors to use the canvas.
+                    Using {value}. Click or drag the canvas to pick a custom color.
                 </BaseText>
             )}
 
             <Flex alignItems="center" gap={8} style={{ marginTop: "10px" }}>
-                <div style={{
-                    width: "28px", height: "28px", borderRadius: "6px", flexShrink: 0,
-                    background: value, border: "1px solid var(--background-modifier-accent, var(--border-muted))",
-                }} />
+                <div
+                    ref={swatchRef}
+                    style={{
+                        width: "28px", height: "28px", borderRadius: "6px", flexShrink: 0,
+                        background: value, border: "1px solid var(--background-modifier-accent, var(--border-muted))",
+                    }}
+                />
                 <input
                     value={hexInput}
                     onChange={e => {

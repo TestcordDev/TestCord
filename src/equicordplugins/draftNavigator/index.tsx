@@ -143,6 +143,7 @@ const DraftChatBarButton = ErrorBoundary.wrap<Parameters<ChatBarButtonFactory>[0
 }, { noop: true });
 
 export default definePlugin({
+    id: "DraftNavigator",
     name: "DraftNavigator",
     description: "Search unsent drafts, preview their text, and jump to the channel.",
     authors: [EquicordDevs.rot],

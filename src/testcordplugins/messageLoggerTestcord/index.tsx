@@ -817,14 +817,56 @@ function onFluxMessageCreate(payload: MessageCreatePayload) {
     handleMessageCreate(payload);
 }
 
+function syncEditedMessageLive(channelId: string, messageId: string) {
+    if (!settings.store.showEditHistory || isEditHistoryTempCleared(messageId)) return;
+    const logged = getCachedLoggedMessage(messageId);
+    if (!logged) return;
+    const hist = logged.editHistory;
+    if (!Array.isArray(hist) || hist.length === 0) return;
+
+    try {
+        const Internal = getMessageStoreInternal();
+        const cache = Internal.get?.(channelId);
+        if (!cache) return;
+        const existing = cache.get?.(messageId);
+        if (!existing || !isHistoryNewer(hist, existing.editHistory)) return;
+
+        const mappedHist = renderApi ? mapEditHistoryCached(hist) : hist;
+        try { renderApi?.invalidateMessageClassCache(messageId); } catch { }
+        try { mergedMessageCache.delete(messageId); mergedEditTimestamps.delete(messageId); mergedLiveMessageRefs.delete(messageId); } catch { }
+
+        let newCache = cache;
+        if (typeof cache.update === "function") {
+            newCache = cache.update(messageId, (m: { set?: (key: string, value: unknown) => unknown; } | null | undefined) => {
+                if (!m) return m;
+                try {
+                    if (typeof m.set === "function") return m.set("editHistory", mappedHist);
+                    return { ...m, editHistory: mappedHist };
+                } catch {
+                    return m;
+                }
+            });
+        }
+        if (newCache === cache && typeof cache.set === "function") {
+            const msgClass = renderApi?.messageJsonToMessageClass?.({ message: logged });
+            if (msgClass) newCache = cache.set(messageId, msgClass);
+        }
+        if (newCache && newCache !== cache) {
+            try { Internal.commit?.(newCache); } catch { }
+        }
+    } catch { }
+}
+
 async function onFluxMessageUpdate(payload: MessageUpdatePayload) {
     const channelId = payload.message?.channel_id;
+    const messageId = payload.message?.id;
     // An update never removes logged rows, so keep the DB mirrors and just bump
     // the version — mirror-based reads stay free and the queueRecord upsert below
     // keeps them current. Dropping them here (like MESSAGE_DELETE) made every
     // fetch in an active channel repay a full-channel DB cursor walk.
     if (channelId) touchChannelSnapshot(channelId);
     await handleMessageUpdate(payload);
+    if (channelId && messageId) syncEditedMessageLive(channelId, messageId);
 }
 
 function onFluxMessageDelete(payload: MessageDeletePayload) {

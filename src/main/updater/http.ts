@@ -33,7 +33,7 @@ import gitBranch from "~git-branch";
 import gitHash from "~git-hash";
 import gitRemote from "~git-remote";
 
-import { ASAR_FILE, getBuildEnvPath, serializeErrors, UpdateCommit, UpdateOutcome, withUpdateLock } from "./common";
+import { ASAR_FILE, getBuildEnv, serializeErrors, UpdateCommit, UpdateOutcome, withUpdateLock } from "./common";
 
 interface GitCommit {
     id: string;
@@ -130,8 +130,7 @@ async function buildFromSource(branch: string, hash: string) {
     const directory = await fs.mkdtemp(join(DATA_DIR, "updater-"));
     const isFlatpak = process.platform === "linux" && !!process.env.FLATPAK_ID;
     const env = {
-        ...process.env,
-        PATH: getBuildEnvPath(process.env.PATH, process.platform),
+        ...await getBuildEnv(),
         CI: "true", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never",
         TESTCORD_HASH: hash, TESTCORD_BRANCH: branch, TESTCORD_REMOTE: TESTCORD_REPO_URL
     };

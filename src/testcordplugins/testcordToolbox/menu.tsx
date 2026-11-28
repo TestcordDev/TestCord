@@ -213,7 +213,7 @@ function buildLiveFixToggle() {
             checked={liveFix}
             action={() => {
                 Settings.plugins.TestcordHelper.liveFix = !liveFix;
-                showToast(!liveFix ? "LiveFix enabled" : "LiveFix disabled");
+                showToast({ text: !liveFix ? "LiveFix enabled" : "LiveFix disabled" });
             }}
         />
     );

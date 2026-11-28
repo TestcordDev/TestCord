@@ -6,7 +6,7 @@
 
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
-import { FluxDispatcher, UserStore } from "@webpack/common";
+import { ChannelStore, FluxDispatcher, UserStore } from "@webpack/common";
 
 const settings = definePluginSettings({
     password: {
@@ -67,9 +67,12 @@ let domObserver: MutationObserver | null = null;
 let keyGuard: ((e: KeyboardEvent) => void) | null = null;
 let focusGuard: ((e: FocusEvent) => void) | null = null;
 let inactiveTimer: ReturnType<typeof setTimeout> | null = null;
+let unlockTimer: ReturnType<typeof setTimeout> | null = null;
+let errorTimer: ReturnType<typeof setTimeout> | null = null;
+let focusTimer: ReturnType<typeof setTimeout> | null = null;
 let inputKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 let overlayCtxHandler: ((e: Event) => void) | null = null;
-let overlayMouseHandler: ((e: Event) => void) | null = null;
+let overlayMouseHandler: ((e: MouseEvent) => void) | null = null;
 
 // tracks what's already been unlocked this session
 const unlockedGuilds = new Set<string>();
@@ -83,7 +86,7 @@ let pendingUserId: string | null = null;
 
 const ACTIVITY_EVENTS = ["mousemove", "mousedown", "keydown", "scroll", "touchstart"] as const;
 
-// ─── Activity ─────────────────────────────────────────────────────────
+// ─── Activity ────────────────────────────────────────────────────────
 
 function onActivity() {
     if (inactiveTimer) clearTimeout(inactiveTimer);
@@ -101,7 +104,28 @@ function unbindActivity() {
     if (inactiveTimer) { clearTimeout(inactiveTimer); inactiveTimer = null; }
 }
 
-// ─── Lock ─────────────────────────────────────────────────────────────
+function cleanupOverlayListeners() {
+    if (errorTimer) { clearTimeout(errorTimer); errorTimer = null; }
+    if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
+
+    domObserver?.disconnect();
+    domObserver = null;
+
+    if (keyGuard) { document.removeEventListener("keydown", keyGuard, true); keyGuard = null; }
+    if (focusGuard) { document.removeEventListener("focusin", focusGuard, true); focusGuard = null; }
+
+    if (overlay) {
+        const input = overlay.querySelector<HTMLInputElement>("#vcl-input");
+        if (input && inputKeyHandler) input.removeEventListener("keydown", inputKeyHandler);
+        if (overlayCtxHandler) overlay.removeEventListener("contextmenu", overlayCtxHandler);
+        if (overlayMouseHandler) overlay.removeEventListener("mousedown", overlayMouseHandler);
+    }
+    inputKeyHandler = null;
+    overlayCtxHandler = null;
+    overlayMouseHandler = null;
+}
+
+// ─── Lock ────────────────────────────────────────────────────────────
 
 // full lock — clears session memory (startup / inactivity)
 function lockFull() {
@@ -114,15 +138,18 @@ function lockFull() {
 
 function lock() {
     unbindActivity();
+    if (unlockTimer) {
+        clearTimeout(unlockTimer);
+        unlockTimer = null;
+        cleanupOverlayListeners();
+        overlay?.remove();
+        overlay = null;
+    }
     if (!document.getElementById("vcl-overlay")) createOverlay();
 }
 
 function unlock() {
-    domObserver?.disconnect();
-    domObserver = null;
-
-    if (keyGuard) { document.removeEventListener("keydown", keyGuard, true); keyGuard = null; }
-    if (focusGuard) { document.removeEventListener("focusin", focusGuard, true); focusGuard = null; }
+    cleanupOverlayListeners();
 
     // mark whatever triggered this lock as unlocked for the session
     if (pendingGuildId) { unlockedGuilds.add(pendingGuildId); pendingGuildId = null; }
@@ -130,15 +157,22 @@ function unlock() {
     if (pendingUserId) { unlockedUsers.add(pendingUserId); pendingUserId = null; }
 
     if (overlay) {
-        overlay.style.transition = "opacity 0.28s ease";
-        overlay.style.opacity = "0";
-        setTimeout(() => { overlay?.remove(); overlay = null; }, 300);
+        const fadingOverlay = overlay;
+        fadingOverlay.style.pointerEvents = "none";
+        fadingOverlay.style.transition = "opacity 0.28s ease";
+        fadingOverlay.style.opacity = "0";
+        if (unlockTimer) clearTimeout(unlockTimer);
+        unlockTimer = setTimeout(() => {
+            unlockTimer = null;
+            fadingOverlay.remove();
+            if (overlay === fadingOverlay) overlay = null;
+        }, 300);
     }
 
     bindActivity();
 }
 
-// ─── Helpers ──────────────────────────────────────────────────────────
+// ─── Helpers ─────────────────────────────────────────────────────────
 
 let cachedParsedIds: Set<string> = new Set();
 let cachedParsedIdsRaw: string | undefined;
@@ -149,10 +183,10 @@ function parseIds(raw: string): Set<string> {
     return cachedParsedIds;
 }
 
-// ─── Channel select handler ───────────────────────────────────────────
+// ─── Channel select handler ──────────────────────────────────────────
 
 function onChannelSelect({ guildId, channelId }: { guildId?: string; channelId?: string; }) {
-    if (overlay) return;
+    if (overlay && !unlockTimer) return;
 
     const once = settings.store.lockOncePerGuild;
 
@@ -174,26 +208,22 @@ function onChannelSelect({ guildId, channelId }: { guildId?: string; channelId?:
 
     // DM lock
     if (!guildId && channelId) {
-        try {
-            const { ChannelStore } = require("@webpack/common") as any;
-            const channel = ChannelStore?.getChannel?.(channelId);
-
-            if (channel?.isDM?.() || channel?.isGroupDM?.()) {
-                const recipientId = channel.recipients?.[0];
-                if (recipientId && parseIds(settings.store.lockedUsers).has(recipientId)) {
-                    if (once && unlockedUsers.has(recipientId)) return;
-                    pendingUserId = recipientId;
-                    lock();
-                }
+        const channel = ChannelStore.getChannel(channelId);
+        if (channel?.isDM?.() || channel?.isGroupDM?.()) {
+            const recipientId = channel.recipients?.[0];
+            if (recipientId && parseIds(settings.store.lockedUsers).has(recipientId)) {
+                if (once && unlockedUsers.has(recipientId)) return;
+                pendingUserId = recipientId;
+                lock();
             }
-        } catch { /* ChannelStore not ready */ }
+        }
     }
 }
 
-// ─── User ─────────────────────────────────────────────────────────────
+// ─── User ────────────────────────────────────────────────────────────
 
 function getUserAssets() {
-    const user = UserStore?.getCurrentUser?.() as any;
+    const user = UserStore.getCurrentUser();
     if (!user) return { avatarUrl: "", username: "User" };
 
     const avatarUrl = user.avatar
@@ -364,6 +394,7 @@ function injectStyles(blur: number) {
 // ─── Overlay ──────────────────────────────────────────────────────────
 
 function createOverlay() {
+    cleanupOverlayListeners();
     injectStyles(settings.store.blurAmount ?? 18);
 
     const { avatarUrl, username } = getUserAssets();
@@ -393,27 +424,32 @@ function createOverlay() {
 
     document.body.appendChild(overlay);
 
-    const input = overlay.querySelector<HTMLInputElement>("#vcl-input")!;
-    const submitBtn = overlay.querySelector<HTMLButtonElement>("#vcl-submit")!;
-    const errorBox = overlay.querySelector<HTMLDivElement>("#vcl-error")!;
-    const errorMsg = overlay.querySelector<HTMLSpanElement>("#vcl-error-msg")!;
+    const input = overlay.querySelector<HTMLInputElement>("#vcl-input");
+    const submitBtn = overlay.querySelector<HTMLButtonElement>("#vcl-submit");
+    const errorBox = overlay.querySelector<HTMLDivElement>("#vcl-error");
+    const errorMsg = overlay.querySelector<HTMLSpanElement>("#vcl-error-msg");
+    if (!input || !submitBtn || !errorBox || !errorMsg) return;
 
     let attempts = 0;
     let lockUntil = 0;
 
     function showError(msg: string) {
+        if (!input || !errorBox || !errorMsg) return;
         input.classList.add("vcl-err");
         errorMsg.textContent = msg;
         errorBox.classList.add("vcl-show");
-        setTimeout(() => {
+        if (errorTimer) clearTimeout(errorTimer);
+        errorTimer = setTimeout(() => {
+            errorTimer = null;
             input.classList.remove("vcl-err");
             errorBox.classList.remove("vcl-show");
             input.value = "";
-            input.focus();
+            if (overlay?.isConnected) input.focus();
         }, 2800);
     }
 
     function tryUnlock() {
+        if (!input) return;
         const now = Date.now();
         if (now < lockUntil) {
             showError(`Too many attempts — wait ${Math.ceil((lockUntil - now) / 1000)}s`);
@@ -449,29 +485,42 @@ function createOverlay() {
     document.addEventListener("keydown", keyGuard, true);
 
     focusGuard = (e: FocusEvent) => {
-        if (!overlay || e.target === input) return;
+        if (!overlay?.isConnected || e.target === input) return;
         e.stopImmediatePropagation();
-        requestAnimationFrame(() => input.focus());
+        requestAnimationFrame(() => {
+            if (overlay?.isConnected) input.focus();
+        });
     };
     document.addEventListener("focusin", focusGuard, true);
 
     overlayCtxHandler = (e: Event) => { if (e.target !== input) e.preventDefault(); };
-    overlayMouseHandler = (e: Event) => { if (e.target === overlay) { e.preventDefault(); (input as HTMLInputElement).focus(); } };
+    overlayMouseHandler = (e: MouseEvent) => {
+        const target = e.target instanceof Element ? e.target : null;
+        if (target?.closest("input, button")) return;
+        e.preventDefault();
+        if (overlay?.isConnected) input.focus();
+    };
     overlay.addEventListener("contextmenu", overlayCtxHandler);
     overlay.addEventListener("mousedown", overlayMouseHandler);
 
-    setTimeout(() => input.focus(), 140);
+    if (focusTimer) clearTimeout(focusTimer);
+    focusTimer = setTimeout(() => {
+        focusTimer = null;
+        if (overlay?.isConnected) input.focus();
+    }, 140);
 
     domObserver = new MutationObserver(() => {
         if (!document.getElementById("vcl-overlay") && overlay) {
             document.body.appendChild(overlay);
-            requestAnimationFrame(() => input.focus());
+            requestAnimationFrame(() => {
+                if (overlay?.isConnected) input.focus();
+            });
         }
     });
     domObserver.observe(document.body, { childList: true });
 }
 
-// ─── Plugin ───────────────────────────────────────────────────────────
+// ─── Plugin ──────────────────────────────────────────────────────────
 
 export default definePlugin({
     id: "DiscordLock",
@@ -492,25 +541,13 @@ export default definePlugin({
         window.removeEventListener("load", lockFull);
         unbindActivity();
 
-        domObserver?.disconnect();
-        domObserver = null;
-
-        if (keyGuard) { document.removeEventListener("keydown", keyGuard, true); keyGuard = null; }
-        if (focusGuard) { document.removeEventListener("focusin", focusGuard, true); focusGuard = null; }
+        if (unlockTimer) { clearTimeout(unlockTimer); unlockTimer = null; }
+        cleanupOverlayListeners();
 
         if (overlay) {
-            const input = document.getElementById("vcl-input");
-            if (input && inputKeyHandler) {
-                input.removeEventListener("keydown", inputKeyHandler);
-            }
-            overlay.removeEventListener("contextmenu", overlayCtxHandler!);
-            overlay.removeEventListener("mousedown", overlayMouseHandler!);
             overlay.remove();
+            overlay = null;
         }
-        overlay = null;
-        inputKeyHandler = null;
-        overlayCtxHandler = null;
-        overlayMouseHandler = null;
 
         document.getElementById("vcl-styles")?.remove();
         document.getElementById("vcl-fa")?.remove();

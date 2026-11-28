@@ -31,9 +31,14 @@ const MAX_BEATS_PER_SESSION = 120;
 const BEAT_MS = 5 * 60 * 1000;
 
 interface AnalyticsModule {
-    default: {
-        track: (event: string, properties?: Record<string, unknown>) => Promise<void>;
+    default?: {
+        track?: (event: string, properties?: Record<string, unknown>) => Promise<void>;
     };
+}
+
+interface AnalyticsTrackingStoreModule {
+    submitEventsImmediately?: () => Promise<unknown>;
+    requestDrain?: () => void;
 }
 
 interface StreamerMetaStore {
@@ -47,12 +52,27 @@ interface MediaEngineModule {
 }
 
 const Analytics = findByPropsLazy("addExtraAnalyticsDecorator") as AnalyticsModule;
+const AnalyticsTrackingStore = findByPropsLazy("submitEventsImmediately", "requestDrain") as AnalyticsTrackingStoreModule;
 const StreamerMeta = findByPropsLazy("getStreamerActiveStreamMetadata") as StreamerMetaStore;
 const MediaEngineModule = findByPropsLazy("getMediaEngine") as MediaEngineModule;
 
-function track(event: string, properties: Record<string, unknown>) {
+function isNoTrackBlockingAnalytics(): boolean {
     try {
-        void Analytics.default.track(event, properties);
+        const submit = AnalyticsTrackingStore?.submitEventsImmediately;
+        return typeof submit === "function" && String(submit).includes("NoTrack");
+    } catch {
+        return false;
+    }
+}
+
+async function track(event: string, properties: Record<string, unknown>): Promise<boolean> {
+    try {
+        const trackFn = Analytics?.default?.track;
+        if (typeof trackFn !== "function") {
+            logger.error(`Analytics.default.track is unavailable for ${event}`);
+            return false;
+        }
+        await trackFn(event, properties);
         return true;
     } catch (e) {
         logger.error(`Failed to track ${event}:`, e);
@@ -368,31 +388,36 @@ export class BadgeSpooferEngine {
         return props;
     }
 
-    private claimGameSession(game: Game, claimMs: number, fingerprint?: string) {
+    private async claimGameSession(game: Game, claimMs: number, fingerprint?: string): Promise<boolean> {
         const beatCount = Math.min(MAX_BEATS_PER_SESSION, Math.max(1, Math.ceil(claimMs / BEAT_MS)));
         const beatLength = claimMs / beatCount;
         const start = Date.now() - claimMs;
 
         const launchProps = this.buildLaunchProperties(game, fingerprint);
         launchProps.client_track_timestamp = start;
-        track("launch_game", launchProps);
+        if (!await track("launch_game", launchProps)) return false;
 
         const gameSessionId = crypto.randomUUID();
-        track("running_game_heartbeat", this.buildHeartbeatProperties(game, gameSessionId, 0, true, false, start));
+        if (!await track("running_game_heartbeat", this.buildHeartbeatProperties(game, gameSessionId, 0, true, false, start))) {
+            return false;
+        }
 
         for (let i = 1; i <= beatCount; i++) {
-            track("running_game_heartbeat", this.buildHeartbeatProperties(
+            if (!await track("running_game_heartbeat", this.buildHeartbeatProperties(
                 game,
                 gameSessionId,
                 beatLength,
                 false,
                 i === beatCount,
                 start + i * beatLength
-            ));
+            ))) {
+                return false;
+            }
         }
 
         this.stats.totalGamesClaimed++;
         this.stats.totalHoursClaimed += claimMs / 3600_000;
+        return true;
     }
 
     public async startSpoofing(options: SpoofOptions): Promise<void> {
@@ -536,6 +561,24 @@ export class BadgeSpooferEngine {
 
         log("info", `Starting spoofing run: ${targetCount} games in ${totalBatches} waves.`);
 
+        if (isNoTrackBlockingAnalytics()) {
+            log("error", "NoTrack is currently blocking Discord analytics, so badge events would be dropped. Restart Discord (or enable Allow Badge Tracking in NoTrack settings and restart) and try again.");
+            this.isRunning = false;
+            job.updatedAt = Date.now();
+            await this.saveJob(job);
+            onProgress?.({
+                total: targetCount,
+                sent: job.nextIndex,
+                hours,
+                streamHours: job.options.streamHours,
+                currentBatch: Math.ceil(job.nextIndex / batchSize),
+                totalBatches,
+                isRunning: false,
+                status: "Paused: NoTrack is blocking analytics. Restart Discord to resume."
+            });
+            return;
+        }
+
         let index = job.nextIndex;
 
         try {
@@ -548,16 +591,28 @@ export class BadgeSpooferEngine {
                 const batchIndex = Math.floor(index / batchSize) + 1;
                 const chunk = selectedGames.slice(index, index + batchSize);
 
+                let sentInWave = 0;
                 for (const game of chunk) {
-                    this.claimGameSession(game, claimMs, fingerprint);
+                    if (await this.claimGameSession(game, claimMs, fingerprint)) {
+                        sentInWave++;
+                    }
                 }
 
-                index += chunk.length;
+                if (sentInWave === 0) {
+                    log("error", `Wave ${batchIndex}/${totalBatches} failed: Discord analytics did not accept events. Check that NoTrack is not blocking badge tracking.`);
+                    break;
+                }
+
+                index += sentInWave;
                 job.nextIndex = index;
                 job.updatedAt = Date.now();
                 await Promise.all([this.saveStats(), this.saveJob(job)]);
 
-                log("success", `Wave ${batchIndex}/${totalBatches} sent (${index}/${targetCount} games, up to ${hours}h claimed each).`);
+                if (sentInWave < chunk.length) {
+                    log("warn", `Wave ${batchIndex}/${totalBatches} partially sent (${sentInWave}/${chunk.length} games succeeded; ${index}/${targetCount} total).`);
+                } else {
+                    log("success", `Wave ${batchIndex}/${totalBatches} sent (${index}/${targetCount} games, up to ${hours}h claimed each).`);
+                }
 
                 onProgress?.({
                     total: targetCount,

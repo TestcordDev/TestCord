@@ -35,6 +35,7 @@ import { buildIssueUrl, generateGitHubIssueBody } from "@utils/debugReport";
 import { proxyLazy } from "@utils/lazy";
 import { Margins } from "@utils/margins";
 import { classes, isObjectEmpty } from "@utils/misc";
+import { getPluginId } from "@utils/pluginIds";
 import { getPluginWarning } from "@utils/pluginWarnings";
 import { isTestcordModified } from "@utils/testcordIcons";
 import { OptionType, Plugin, PluginTag } from "@utils/types";
@@ -108,23 +109,36 @@ function PluginTags({ tags }: { tags: PluginTag[]; }) {
     );
 }
 
+interface ResolvedAuthor {
+    user: User;
+    displayName: string;
+}
+
 export default function PluginModal({ plugin, onRestartNeeded, onClose, transitionState }: PluginModalProps) {
-    const pluginSettings = useSettings([`plugins.${plugin.name}.*`]).plugins[plugin.name];
+    const pluginId = getPluginId(plugin);
+    const pluginSettings = useSettings([`plugins.${pluginId}.*`]).plugins[pluginId];
     const hasSettings = hasAnyVisibleSettings(plugin);
 
     // avoid layout shift by showing dummy users while loading users
-    const fallbackAuthors = useMemo(() => [makeDummyUser({ username: "Loading...", id: "-1465912127305809920" })], []);
-    const [authors, setAuthors] = useState<User[]>([]);
+    const fallbackAuthors = useMemo<ResolvedAuthor[]>(
+        () => [{ user: makeDummyUser({ username: "Loading...", id: "-1465912127305809920" }), displayName: "Loading..." }],
+        []
+    );
+    const [authors, setAuthors] = useState<ResolvedAuthor[]>([]);
 
     useEffect(() => {
         let cancelled = false;
         Promise.all(
-            (plugin.authors ?? []).filter(Boolean).slice(0, 6).map(user =>
-                user?.id
-                    ? UserUtils.getUser(String(user.id))
-                        .catch(() => makeDummyUser({ username: user?.name ?? "Unknown" }))
-                    : Promise.resolve(makeDummyUser({ username: user?.name ?? "Unknown" }))
-            )
+            (plugin.authors ?? []).filter(Boolean).slice(0, 6).map(async author => {
+                const user = author?.id
+                    ? await UserUtils.getUser(String(author.id))
+                        .catch(() => makeDummyUser({ username: author?.name ?? "Unknown" }))
+                    : makeDummyUser({ username: author?.name ?? "Unknown" });
+                return {
+                    user,
+                    displayName: author?.name || user.username
+                };
+            })
         ).then(resolved => {
             if (!cancelled) setAuthors(resolved);
         });
@@ -372,7 +386,7 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                     <Heading tag="h3" className={classes(Margins.top8, Margins.bottom8)}>Authors</Heading>
                     <div style={{ width: "fit-content" }} className={classes(cl("authors"), Margins.bottom8)}>
                         <ErrorBoundary noop>
-                            {(authors.length ? authors : fallbackAuthors).map((user, index) => (
+                            {(authors.length ? authors : fallbackAuthors).map(({ user, displayName }, index) => (
                                 <Clickable
                                     key={user.id ?? index}
                                     className={cl("author")}
@@ -381,9 +395,9 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                                     <img
                                         className={cl("author-avatar")}
                                         src={user.getAvatarURL?.(void 0, 80, true)}
-                                        alt={user.username}
+                                        alt={displayName}
                                     />
-                                    <BaseText size="sm" weight="semibold">{user.username}</BaseText>
+                                    <BaseText size="sm" weight="semibold">{displayName}</BaseText>
                                 </Clickable>
                             ))}
                             {plugin.authors.length > 6 && renderMoreUsers("more authors")}

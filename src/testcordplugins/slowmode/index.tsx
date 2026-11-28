@@ -656,6 +656,7 @@ function indicatorTick() {
 // ───────────────────────── plugin ─────────────────────────
 
 export default definePlugin({
+    id: "SlowmodeQueue",
     name: "SlowmodeQueue",
     description: "Queues messages during slowmode and sends them automatically as soon as the cooldown expires.",
     authors: [TestcordDevs.dsghwww_41599],

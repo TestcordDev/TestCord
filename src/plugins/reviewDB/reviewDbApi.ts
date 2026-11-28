@@ -57,6 +57,22 @@ function pruneReviewsCache(now: number) {
     }
 }
 
+function parseJson(text: string): unknown {
+    if (!text) return null;
+    try {
+        return JSON.parse(text);
+    } catch {
+        return null;
+    }
+}
+
+function getErrorMessage(data: unknown, status: number): string {
+    if (data && typeof data === "object" && "message" in data && typeof data.message === "string" && data.message) {
+        return data.message;
+    }
+    return `ReviewDB: Request failed with status ${status}`;
+}
+
 async function rdbRequest<T = unknown>(path: string, options: RequestInit = {}): Promise<T | null> {
     const token = await getToken() ?? "";
     const method = (options.method ?? "GET") as "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
@@ -71,22 +87,14 @@ async function rdbRequest<T = unknown>(path: string, options: RequestInit = {}):
 
         if (!res) return null;
 
-        let data: any = null;
-        if (res.body) {
-            try {
-                data = JSON.parse(res.body);
-            } catch {
-                data = null;
-            }
-        }
+        const data = parseJson(res.body);
 
         if (!res.ok) {
-            const message = data?.message ?? `ReviewDB: Request failed with status ${res.status}`;
-            showToast({ text: message, variant: "critical" });
+            showToast({ text: getErrorMessage(data, res.status), variant: "critical" });
             return null;
         }
 
-        return data as T;
+        return (data ?? {}) as T;
     }
 
     const headers: Record<string, string> = {
@@ -109,15 +117,14 @@ async function rdbRequest<T = unknown>(path: string, options: RequestInit = {}):
 
     if (!res) return null;
 
-    const data = await res.json().catch(() => null);
+    const data = parseJson(await res.text().catch(() => ""));
 
     if (!res.ok) {
-        const message = data?.message ?? `ReviewDB: Request failed with status ${res.status}`;
-        showToast({ text: message, variant: "critical" });
+        showToast({ text: getErrorMessage(data, res.status), variant: "critical" });
         return null;
     }
 
-    return data as T;
+    return (data ?? {}) as T;
 }
 
 export async function getReviews(id: string, { limit, offset = 0, fetchVotes = false }: { limit?: number; offset?: number; fetchVotes?: boolean; } = {}): Promise<UserReviewsData> {
@@ -135,12 +142,43 @@ export async function getReviews(id: string, { limit, offset = 0, fetchVotes = f
     if (cached && now - cached.at < REVIEWS_CACHE_TTL) return cached.data;
 
     const votesPromise = fetchVotes ? getReviewVotes(id).catch(() => []) : Promise.resolve([]);
-    const req = await fetch(`${API_URL}/users/${id}/reviews?${params}`);
+    const query = params.toString();
+    const path = `/users/${id}/reviews${query ? `?${query}` : ""}`;
 
-    const res = (req.ok)
-        ? await req.json() as UserReviewsData
+    let ok = false;
+    let status = 0;
+    let parsed: UserReviewsData | null = null;
+
+    if (!IS_WEB && Native?.requestReviewDb) {
+        const nativeRes = await Native.requestReviewDb(path, "GET", "").catch(() => null);
+        if (nativeRes) {
+            ok = nativeRes.ok;
+            status = nativeRes.status;
+            if (ok) {
+                const body = parseJson(nativeRes.body);
+                if (body && typeof body === "object" && Array.isArray((body as UserReviewsData).reviews)) {
+                    parsed = body as UserReviewsData;
+                }
+            }
+        }
+    } else {
+        const req = await fetch(API_URL + path).catch(() => null);
+        if (req) {
+            ok = req.ok;
+            status = req.status;
+            if (ok) {
+                const body = await req.json().catch(() => null);
+                if (body && typeof body === "object" && Array.isArray((body as UserReviewsData).reviews)) {
+                    parsed = body as UserReviewsData;
+                }
+            }
+        }
+    }
+
+    const res: UserReviewsData = (ok && parsed)
+        ? parsed
         : {
-            message: req.status === 429 ? "You are sending requests too fast. Wait a few seconds and try again." : "An Error occured while fetching reviews. Please try again later.",
+            message: status === 429 ? "You are sending requests too fast. Wait a few seconds and try again." : "An Error occured while fetching reviews. Please try again later.",
             reviews: [],
             updated: false,
             hasNextPage: false,
@@ -148,7 +186,7 @@ export async function getReviews(id: string, { limit, offset = 0, fetchVotes = f
             hasOptedOut: false,
         };
 
-    if (!req.ok) {
+    if (!ok || !parsed) {
         showToast({ text: res.message, variant: "critical" });
         return {
             ...res,
@@ -305,13 +343,15 @@ export const blockUser = (userId: string) => patchBlock("block", userId);
 export const unblockUser = (userId: string) => patchBlock("unblock", userId);
 
 export async function fetchBlocks(): Promise<ReviewDBUser[]> {
-    return await rdbRequest<ReviewDBUser[]>("/blocks") ?? [];
+    const res = await rdbRequest<ReviewDBUser[]>("/blocks");
+    return Array.isArray(res) ? res : [];
 }
 
-export function getCurrentUserInfo(): Promise<ReviewDBCurrentUser | null> {
-    return rdbRequest<ReviewDBCurrentUser>("/users", {
+export async function getCurrentUserInfo(): Promise<ReviewDBCurrentUser | null> {
+    const user = await rdbRequest<ReviewDBCurrentUser>("/users", {
         method: "POST",
     });
+    return user && typeof user.discordID === "string" ? user : null;
 }
 
 export async function readNotification(id: number) {

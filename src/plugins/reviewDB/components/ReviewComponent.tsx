@@ -24,7 +24,7 @@ import { canBlockReviewAuthor, canDeleteReview, canReportReview, cl, showToast }
 import { confirmAction, openUserProfile } from "@utils/discord";
 import { classes } from "@utils/misc";
 import { findCssClassesLazy } from "@webpack";
-import { IconUtils, Parser, Timestamp, useEffect, useState } from "@webpack/common";
+import { IconUtils, Parser, Timestamp, useEffect, UserStore, useState } from "@webpack/common";
 
 import { openBlockModal } from "./BlockedUserModal";
 import { BlockButton, DeleteButton, ReportButton } from "./MessageButton";
@@ -106,7 +106,8 @@ export default function ReviewComponent({ review, refetch, profileId }: { review
     async function submitVote(isUpvote: boolean) {
         if (isVoting) return;
 
-        if (review.sender.discordID === Auth.user?.discordID) {
+        const currentUserId = Auth.user?.discordID ?? UserStore.getCurrentUser()?.id;
+        if (currentUserId && review.sender.discordID === currentUserId) {
             return showToast({ text: "You cannot vote on your own review.", variant: "critical" });
         }
 

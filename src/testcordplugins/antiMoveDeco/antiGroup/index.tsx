@@ -118,6 +118,7 @@ function wasRecentlyAdded(channel: any, currentUserId: string): boolean {
 }
 
 export default definePlugin({
+    id: "AntiGroup",
     name: "AntiGroup",
     enabledByDefault: false,
     description: "Automatically leaves group DMs as soon as you're added",

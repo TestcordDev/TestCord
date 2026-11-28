@@ -28,14 +28,10 @@ const logger = new Logger("FixDiscordCss");
 
 const DESCENDANT_HAS_RE = /:has\(\s*(?![>+~])/;
 
-/* Recursively walk a sheet's rules and delete expensive :has() rules.
-   For Discord <link> sheets, strip all :has() rules.
-   For <style> sheets (including vencord-css-core), strip unconfined descendant
+/* Recursively walk a sheet's rules and delete expensive unconfined descendant
    :has(.foo) rules while keeping cheap direct-child/sibling :has(> ...)/:has(+ ...) rules. */
 function stripSheet(sheet: CSSStyleSheet): number {
     let removed = 0;
-    const ownerTag = (sheet.ownerNode as HTMLElement | null)?.tagName;
-    const isStyleTag = ownerTag === "STYLE";
 
     const walk = (owner: CSSStyleSheet | CSSGroupingRule, rules: CSSRuleList) => {
         for (let i = rules.length - 1; i >= 0; i--) {
@@ -49,18 +45,16 @@ function stripSheet(sheet: CSSStyleSheet): number {
             } catch {
                 /* inaccessible rule — skip */
             }
-            if (selector && selector.includes(":has(")) {
-                const shouldStrip = !isStyleTag || DESCENDANT_HAS_RE.test(selector);
-                if (shouldStrip) {
-                    try {
-                        const text = rule.cssText;
-                        owner.deleteRule(i);
-                        logger.debug("Removed :has() CSS rule", text);
-                        removed++;
-                        continue;
-                    } catch {
-                        /* not deletable at this level, leave it */
-                    }
+            if (selector && selector.includes(":has(") && DESCENDANT_HAS_RE.test(selector)) {
+                try {
+                    const text = rule.cssText;
+                    if (/app-region\s*:/i.test(text)) continue;
+                    owner.deleteRule(i);
+                    logger.debug?.("Removed :has() CSS rule", text);
+                    removed++;
+                    continue;
+                } catch {
+                    /* not deletable at this level, leave it */
                 }
             }
             let nested: CSSRuleList | null = null;
@@ -92,7 +86,7 @@ function cleanSheet(sheet: CSSStyleSheet) {
         for (const sheet of sheets) {
             const removed = stripSheet(sheet);
             if (removed > 0) {
-                logger.debug(`FixDiscordCss: removed ${removed} :has() rule(s) from a stylesheet`);
+                logger.debug?.(`FixDiscordCss: removed ${removed} :has() rule(s) from a stylesheet`);
             }
         }
     }, 0);

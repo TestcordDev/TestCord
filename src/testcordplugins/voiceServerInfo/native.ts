@@ -5,6 +5,7 @@
  */
 
 import { resolve4 } from "dns/promises";
+import { isIPv4 } from "net";
 
 export interface ResolveVoiceServerResult {
     success: boolean;
@@ -23,6 +24,7 @@ function normalizeVoiceHostname(value: unknown) {
         const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
 
         if (!hostname || hostname.length > 253) return null;
+        if (isIPv4(hostname)) return hostname;
         if (!VOICE_HOST_SUFFIXES.some(suffix => hostname === suffix || hostname.endsWith(`.${suffix}`))) return null;
 
         return hostname;
@@ -42,6 +44,14 @@ export async function resolveVoiceServer(
             hostname: "",
             addresses: [],
             error: "Discord returned an invalid voice server hostname."
+        };
+    }
+
+    if (isIPv4(normalizedHostname)) {
+        return {
+            success: true,
+            hostname: normalizedHostname,
+            addresses: [normalizedHostname]
         };
     }
 

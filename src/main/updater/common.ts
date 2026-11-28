@@ -16,20 +16,62 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { execFile } from "child_process";
 import { existsSync, readdirSync } from "fs";
 import { homedir } from "os";
-import { join } from "path";
+import { join, win32 } from "path";
+import { promisify } from "util";
 
 export const ASAR_FILE = (IS_VESKTOP || IS_EQUIBOP) ? "equibop.asar" : "desktop.asar";
+
+const execFileAsync = promisify(execFile);
+let windowsGitDir: string | undefined;
+
+async function findWindowsGit(currentPath: string) {
+    const hasGit = (dir: string) => win32.isAbsolute(dir) && existsSync(win32.join(dir, "git.exe"));
+    if (currentPath.split(";").some(dir => hasGit(dir.replace(/^"|"$/g, "")))) return;
+    if (windowsGitDir && hasGit(windowsGitDir)) return windowsGitDir;
+
+    const { SystemRoot, ProgramFiles, ProgramW6432, LOCALAPPDATA } = process.env;
+    if (SystemRoot) {
+        const reg = win32.join(SystemRoot, "System32", "reg.exe");
+        for (const hive of ["HKCU", "HKLM"]) {
+            const result = await execFileAsync(reg, ["query", `${hive}\\SOFTWARE\\GitForWindows`, "/v", "InstallPath"], {
+                timeout: 3000, windowsHide: true
+            }).catch(() => undefined);
+            const install = result?.stdout.match(/^[ \t]*InstallPath[ \t]+REG_SZ[ \t]+([^\r\n]+)/im)?.[1].trim();
+            if (!install) continue;
+            const dir = win32.join(install, "cmd");
+            if (hasGit(dir)) return windowsGitDir = dir;
+        }
+    }
+
+    for (const root of [ProgramW6432, ProgramFiles, process.env["ProgramFiles(x86)"], LOCALAPPDATA && win32.join(LOCALAPPDATA, "Programs")]) {
+        if (!root) continue;
+        const dir = win32.join(root, "Git", "cmd");
+        if (hasGit(dir)) return windowsGitDir = dir;
+    }
+}
+
+export async function getBuildEnv() {
+    const env = { ...process.env };
+    if (process.platform === "win32") {
+        const pathKey = Object.keys(env).sort().find(key => key.toLowerCase() === "path") ?? "Path";
+        const currentPath = env[pathKey] ?? "";
+        const gitDir = await findWindowsGit(currentPath);
+        if (gitDir) env[pathKey] = currentPath ? `${currentPath};${gitDir}` : gitDir;
+    } else if (process.platform === "darwin") {
+        env.PATH = getMacBuildEnvPath(env.PATH ?? "");
+    }
+    return env;
+}
 
 /**
  * Resolve an augmented PATH for spawning git/node/pnpm in GUI-launched apps.
  * On macOS, apps launched from Finder/Dock do not inherit shell init PATHs
  * (Homebrew, nvm, fnm, volta, asdf, mise, standalone pnpm).
  */
-export function getBuildEnvPath(currentPath = process.env.PATH ?? "", platform = process.platform): string {
-    if (platform !== "darwin") return currentPath;
-
+function getMacBuildEnvPath(currentPath: string): string {
     const home = homedir();
     const candidates = [
         "/opt/homebrew/bin",

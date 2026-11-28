@@ -27,7 +27,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             id: "init",
             timestamp: Date.now(),
             type: "info",
-            message: "Badge Spoofer ready. Spoofs games played, playtime, and streamed hours."
+            message: "Badge Spoofer ready. Spoofs games played and playtime, and can run a real Go Live auto-stream for Streaming badge hours."
         }
     ]);
 

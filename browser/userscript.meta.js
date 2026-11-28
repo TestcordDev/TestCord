@@ -2,10 +2,10 @@
 // @name            Testcord
 // @description     Testcord client - Web version
 // @version         %version%
-// @author          Testcord (https://codeberg.org/Testcord/TestCord)
-// @namespace       https://codeberg.org/Testcord/TestCord
-// @supportURL      https://codeberg.org/Testcord/TestCord
-// @icon            https://codeberg.org/api/v1/repos/Testcord/TestCord/raw/browser/icon.png
+// @author          Testcord (https://git.testcord.dev/testcord-devs/testcord)
+// @namespace       https://git.testcord.dev/testcord-devs/testcord
+// @supportURL      https://git.testcord.dev/testcord-devs/testcord
+// @icon            https://git.testcord.dev/testcord-devs/testcord/-/raw/main/browser/icon.png
 // @license         GPL-3.0
 // @match           *://*.discord.com/*
 // @grant           GM_xmlhttpRequest

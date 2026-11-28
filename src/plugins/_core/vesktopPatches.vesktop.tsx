@@ -28,6 +28,7 @@ function isVesktopVersionAtLeast(version: string) {
 }
 
 export default definePlugin({
+    id: "VesktopPatches",
     name: "VesktopPatches",
     description: "Contains patches for Vesktop",
     required: true,

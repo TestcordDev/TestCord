@@ -22,8 +22,8 @@ const LICENSE: &str = include_str!("../LICENSE");
 
 #[derive(Clone)]
 enum Action {
-    Install(String),
-    Fix(String),
+    Install(String, String),
+    Fix(String, String),
     Uninject,
     Transfer,
 }
@@ -32,6 +32,7 @@ struct App {
     installs: Vec<String>,
     target: String,
     source_input: String,
+    branch: String,
     log: Vec<String>,
     status: String,
     progress: f32,
@@ -49,7 +50,8 @@ impl App {
         let mut app = Self {
             installs: Vec::new(),
             target: String::new(),
-            source_input: "https://codeberg.org/Testcord/TestCord.git".into(),
+            source_input: engine::DEFAULT_REPO_URL.into(),
+            branch: engine::DEFAULT_BRANCH.into(),
             log: Vec::new(),
             status: "Ready".into(),
             progress: 0.0,
@@ -64,6 +66,9 @@ impl App {
             Ok(paths) => {
                 if let Some(saved) = engine::saved_source(&paths.base) {
                     app.source_input = saved;
+                }
+                if let Some(saved_branch) = engine::saved_branch(&paths.base) {
+                    app.branch = saved_branch;
                 }
                 app.installs = discord::find_installs(&paths.local_app_data)
                     .into_iter()
@@ -99,8 +104,8 @@ impl App {
         let cancel = self.cancel.clone();
         std::thread::spawn(move || {
             let result = match action {
-                Action::Install(src) => engine::install(&reporter, &paths, &target, &src, &cancel),
-                Action::Fix(src) => engine::fix_install(&reporter, &paths, &target, &src, &cancel),
+                Action::Install(src, branch) => engine::install(&reporter, &paths, &target, &src, &branch, &cancel),
+                Action::Fix(src, branch) => engine::fix_install(&reporter, &paths, &target, &src, &branch, &cancel),
                 Action::Uninject => engine::uninject(&reporter, &paths, &target),
                 Action::Transfer => engine::transfer(&reporter, &paths, &target),
             };
@@ -227,8 +232,19 @@ impl eframe::App for App {
                         .desired_width(ui.available_width());
                     let res = ui.add(edit);
                     if res.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.running {
-                        clicked = Some(Action::Install(self.source_input.clone()));
+                        clicked = Some(Action::Install(self.source_input.clone(), self.branch.clone()));
                     }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Branch:").size(11.0).color(MUTED));
+                        egui::ComboBox::from_id_salt("branch")
+                            .selected_text(self.branch.clone())
+                            .show_ui(ui, |ui| {
+                                for &branch in &engine::BRANCHES {
+                                    ui.selectable_value(&mut self.branch, branch.to_string(), branch);
+                                }
+                            });
+                    });
                 });
                 ui.add_space(10.0);
 
@@ -260,7 +276,7 @@ impl eframe::App for App {
                 } else {
                     ui.add_enabled_ui(!self.running, |ui| {
                         if button(ui, "Install", true, width, 44.0).clicked() {
-                            clicked = Some(Action::Install(self.source_input.clone()));
+                            clicked = Some(Action::Install(self.source_input.clone(), self.branch.clone()));
                         }
                     });
                 }
@@ -269,7 +285,7 @@ impl eframe::App for App {
                     ui.horizontal(|ui| {
                         let half = (width - ui.spacing().item_spacing.x) / 2.0;
                         if button(ui, "Fix Install", false, half, 36.0).clicked() {
-                            clicked = Some(Action::Fix(self.source_input.clone()));
+                            clicked = Some(Action::Fix(self.source_input.clone(), self.branch.clone()));
                         }
                         if button(ui, "Uninject", false, half, 36.0).clicked() {
                             clicked = Some(Action::Uninject);

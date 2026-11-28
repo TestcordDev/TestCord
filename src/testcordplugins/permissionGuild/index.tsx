@@ -367,6 +367,7 @@ const guildContextPatch: NavContextMenuPatchCallback = (children, { guild }: { g
 };
 
 export default definePlugin({
+    id: "GimmeAllPermissions",
     name: "GimmeAllPermissions",
     description: "Applies available personal permission overwrites to categories and channels in a server.",
     authors: [TestcordDevs.dsghwww_41599],

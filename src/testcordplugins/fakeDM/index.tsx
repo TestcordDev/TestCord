@@ -581,17 +581,21 @@ function FakeDMPanel({ onClose, btnRect }: { onClose(): void; btnRect: DOMRect; 
     const isModal = btnRect.width === 0 && btnRect.height === 0;
 
     // Direct DOM Position Tracking - 0 React Re-renders during motion & Guaranteed 100% Release
-    const posRef = React.useRef({ x: 0, y: 0, width: 420 });
+    const posRef = React.useRef({ x: 0, y: 0, width: 420, height: 400 });
 
     React.useLayoutEffect(() => {
         if (isModal) return;
-        const PW = 420, PH = 400, margin = 12;
-        let x = btnRect.left + btnRect.width / 2 - PW / 2;
-        let y = btnRect.top - PH - margin;
-        x = Math.max(margin, Math.min(x, window.innerWidth - PW - margin));
+        const margin = 12;
+        const rect = popoutRef.current?.getBoundingClientRect();
+        const panelWidth = rect && rect.width > 0 ? rect.width : 420;
+        const panelHeight = rect && rect.height > 0 ? rect.height : 400;
+        let x = btnRect.left + btnRect.width / 2 - panelWidth / 2;
+        let y = btnRect.top - panelHeight - margin;
+        x = Math.max(margin, Math.min(x, Math.max(margin, window.innerWidth - panelWidth - margin)));
         if (y < margin) y = btnRect.bottom + margin;
+        y = Math.max(margin, Math.min(y, Math.max(margin, window.innerHeight - panelHeight - margin)));
 
-        posRef.current = { x, y, width: PW };
+        posRef.current = { x, y, width: panelWidth, height: panelHeight };
         if (popoutRef.current) {
             popoutRef.current.style.left = `${x}px`;
             popoutRef.current.style.top = `${y}px`;
@@ -610,8 +614,11 @@ function FakeDMPanel({ onClose, btnRect }: { onClose(): void; btnRect: DOMRect; 
         const startMouseY = e.clientY;
         const startX = posRef.current.x;
         const startY = posRef.current.y;
-        const { width } = posRef.current;
         const elem = popoutRef.current;
+        const elemRect = elem.getBoundingClientRect();
+        const width = elemRect.width > 0 ? elemRect.width : posRef.current.width;
+        const height = elemRect.height > 0 ? elemRect.height : posRef.current.height;
+        const dragMargin = 10;
 
         let currentX = startX;
         let currentY = startY;
@@ -620,8 +627,10 @@ function FakeDMPanel({ onClose, btnRect }: { onClose(): void; btnRect: DOMRect; 
             const dx = pe.clientX - startMouseX;
             const dy = pe.clientY - startMouseY;
 
-            currentX = Math.max(10, Math.min(window.innerWidth - width - 10, startX + dx));
-            currentY = Math.max(10, Math.min(window.innerHeight - 80, startY + dy));
+            const maxX = Math.max(dragMargin, window.innerWidth - width - dragMargin);
+            const maxY = Math.max(dragMargin, window.innerHeight - height - dragMargin);
+            currentX = Math.max(dragMargin, Math.min(maxX, startX + dx));
+            currentY = Math.max(dragMargin, Math.min(maxY, startY + dy));
 
             elem.style.left = `${currentX}px`;
             elem.style.top = `${currentY}px`;
@@ -635,6 +644,8 @@ function FakeDMPanel({ onClose, btnRect }: { onClose(): void; btnRect: DOMRect; 
 
             posRef.current.x = currentX;
             posRef.current.y = currentY;
+            posRef.current.width = width;
+            posRef.current.height = height;
         };
 
         target.addEventListener("pointermove", handlePointerMove);

@@ -9,6 +9,7 @@ import { Logger } from "@utils/Logger";
 import { OAuth2AuthorizeModal, openModal, showToast, UserStore } from "@webpack/common";
 
 import { ReviewDBAuth } from "./entities";
+import { getCurrentUserInfo } from "./reviewDbApi";
 
 const DATA_STORE_KEY = "rdb-auth";
 
@@ -65,7 +66,9 @@ export function authorize(callback?: () => void) {
                     }
 
                     const { token } = await res.json();
-                    updateAuth({ token });
+                    await updateAuth({ token });
+                    const user = await getCurrentUserInfo();
+                    if (user) await updateAuth({ user });
                     showToast({ text: "Successfully logged in!", variant: "success" });
                     callback?.();
                 } catch (e) {

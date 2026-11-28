@@ -114,6 +114,7 @@ function shouldBlock(message: Message): boolean {
 }
 
 export default definePlugin({
+    id: "InviteSizeFilter",
     name: "InviteSizeFilter",
     description: "Hides messages containing Discord invites to servers above a member-count limit, so small/niche servers are easier to spot.",
     tags: ["Chat", "Utility", "Privacy"],

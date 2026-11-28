@@ -555,6 +555,7 @@ const attachMenu: NavContextMenuPatchCallback = (children, props: { channel?: { 
 };
 
 export default definePlugin({
+    id: "SpicetifyJam",
     name: "SpicetifyJam",
     description: "Invite people from Discord to a fake Jam that syncs playback and queue through Spicetify",
     authors: [TestcordDevs.Aviv],

@@ -324,6 +324,7 @@ function emitCosmeticsStores(): void {
 }
 
 export default definePlugin({
+    id: "CosmeticsAPI",
     name: "CosmeticsAPI",
     description: "Applies shared encrypted Testcord profile cosmetics and name styles from api.testcord.dev.",
     authors: [Devs.Ven],

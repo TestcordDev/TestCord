@@ -13,15 +13,23 @@ body {
 .vc-titlebar-drag > [class*="trailing_"],
 .vc-titlebar-drag > [class*="title_"],
 .vc-titlebar-drag > [class*="leading_"],
-.vc-titlebar-drag .backForwardButtons {
+.vc-titlebar-drag :where([class*="title_"]) *,
+.vc-titlebar-drag :where([class*="leading_"]) * {
     -webkit-app-region: drag !important;
     app-region: drag !important;
 }
 
 /* All interactive elements inside the titlebar (and overlays) must be clickable (no-drag) */
 .vc-titlebar-drag a,
+.vc-titlebar-drag a *,
 .vc-titlebar-drag button,
+.vc-titlebar-drag button *,
+.vc-titlebar-drag .backForwardButtons,
+.vc-titlebar-drag .backForwardButtons *,
+.vc-titlebar-drag [class*="backForwardButtons"],
+.vc-titlebar-drag [class*="backForwardButtons"] *,
 .vc-titlebar-drag [role="button"],
+.vc-titlebar-drag [role="button"] *,
 .vc-titlebar-drag [tabindex],
 .vc-titlebar-drag [class*="clickable"],
 .vc-titlebar-drag [class*="winButton"],
@@ -40,6 +48,10 @@ body {
 }
 
 /* Ensure interactive elements inside the titlebar can receive clicks */
+.vc-titlebar-drag .backForwardButtons,
+.vc-titlebar-drag .backForwardButtons *,
+.vc-titlebar-drag [class*="backForwardButtons"],
+.vc-titlebar-drag [class*="backForwardButtons"] *,
 .vc-titlebar-drag a,
 .vc-titlebar-drag button,
 .vc-titlebar-drag [role="button"],

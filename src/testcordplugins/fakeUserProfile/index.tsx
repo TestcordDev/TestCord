@@ -514,28 +514,41 @@ function patchPresence() {
     if (presencePatched) return;
     presencePatched = true;
 
-    originalGetStatus = PresenceStore.getStatus;
-    originalGetClientStatus = PresenceStore.getClientStatus;
+    const { getStatus, getClientStatus } = PresenceStore;
+    originalGetStatus = getStatus;
+    originalGetClientStatus = getClientStatus;
     originalGetActivities = PresenceStore.getActivities;
     originalGetPrimaryActivity = PresenceStore.getPrimaryActivity;
     originalGetUnfilteredActivities = PresenceStore.getUnfilteredActivities;
     originalFindActivity = PresenceStore.findActivity;
     originalGetApplicationActivity = PresenceStore.getApplicationActivity;
 
-    PresenceStore.getStatus = function (userId: string, guildId?: string | null, defaultStatus?: any): any {
+    PresenceStore.getStatus = function (userId: string, guildId?: string | null, defaultStatus?: Parameters<typeof getStatus>[2]) {
         if (isActive() && isCurrentUser(userId)) {
             const target = getTargetUser();
-            if (target) return originalGetStatus!.call(this, target.id, guildId, defaultStatus);
+            if (target) {
+                const statuses = PresenceStore.getState?.()?.statuses;
+                const hasCachedStatus = statuses != null && Object.prototype.hasOwnProperty.call(statuses, target.id);
+                const targetStatus = getStatus.call(this, target.id, guildId, defaultStatus);
+                if (hasCachedStatus || (targetStatus && targetStatus !== "offline" && targetStatus !== "unknown")) {
+                    return targetStatus;
+                }
+            }
         }
-        return originalGetStatus!.call(this, userId, guildId, defaultStatus);
+        return getStatus.call(this, userId, guildId, defaultStatus);
     };
 
-    PresenceStore.getClientStatus = function (userId: string): any {
+    PresenceStore.getClientStatus = function (userId: string) {
         if (isActive() && isCurrentUser(userId)) {
             const target = getTargetUser();
-            if (target) return originalGetClientStatus!.call(this, target.id);
+            if (target) {
+                const targetClientStatus = getClientStatus.call(this, target.id);
+                if (targetClientStatus && Object.keys(targetClientStatus).length > 0) {
+                    return targetClientStatus;
+                }
+            }
         }
-        return originalGetClientStatus!.call(this, userId);
+        return getClientStatus.call(this, userId);
     };
 
     PresenceStore.getActivities = function (userId: string, guildId?: string): any {

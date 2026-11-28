@@ -410,6 +410,7 @@ function isActive(manager?: ScrollManager): boolean {
 }
 
 export default definePlugin({
+    id: "BetterBackreading",
     name: "BetterBackreading",
     description: "Improve backreading with earlier message loading and less rubberbanding.",
     authors: [EquicordDevs.Etorix],

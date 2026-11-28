@@ -29,7 +29,7 @@ import { promisify } from "util";
 import gitBranch from "~git-branch";
 import gitHash from "~git-hash";
 
-import { getBuildEnvPath, serializeErrors, UpdateOutcome, withUpdateLock } from "./common";
+import { getBuildEnv, serializeErrors, UpdateOutcome, withUpdateLock } from "./common";
 
 const ROOT_DIR = existsSync(join(__dirname, "../../scripts/build/build.mjs"))
     ? join(__dirname, "../../")
@@ -41,8 +41,6 @@ const BUILD_PENDING_FILE = join(ROOT_DIR, "dist", ".updater-pending-build");
 const execFileRaw = promisify(cpExecFile);
 
 const isFlatpak = process.platform === "linux" && !!process.env.FLATPAK_ID;
-
-if (process.platform === "darwin") process.env.PATH = getBuildEnvPath(process.env.PATH, process.platform);
 
 let builtCommit = gitHash;
 
@@ -58,8 +56,8 @@ function execFile(file: string, args: string[], opts: Record<string, unknown> = 
     return execFileRaw(file, args, { ...EXEC_OPTS, ...opts });
 }
 
-function git(...args: string[]) {
-    const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+async function git(...args: string[]) {
+    const env = { ...await getBuildEnv(), GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
     if (isFlatpak) return execFile("flatpak-spawn", ["--host", "--env=GIT_TERMINAL_PROMPT=0", "--env=GCM_INTERACTIVE=never", "git", ...args], { env });
     return execFile("git", args, { env });
 }
@@ -256,7 +254,7 @@ async function build() {
     await writeFile(BUILD_PENDING_FILE, head, { flush: true });
     const pnpm = isFlatpak ? "flatpak-spawn" : process.platform === "win32" ? "cmd.exe" : "pnpm";
     const prefix = isFlatpak ? ["--host", "--env=CI=true", "pnpm"] : process.platform === "win32" ? ["/d", "/s", "/c", "pnpm"] : [];
-    const opts = { timeout: 15 * 60_000, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, CI: "true" } };
+    const opts = { timeout: 15 * 60_000, maxBuffer: 64 * 1024 * 1024, env: { ...await getBuildEnv(), CI: "true" } };
     await execFile(pnpm, [...prefix, "install", "--frozen-lockfile"], opts);
     await execFile(pnpm, [...prefix, "build", ...(IS_DEV ? ["--dev"] : [])], opts);
 

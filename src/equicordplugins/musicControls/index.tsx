@@ -33,6 +33,7 @@ import { TidalPlayer } from "./tidal/TidalPlayer";
 import { stopTidalStore } from "./tidal/TidalStore";
 
 export default definePlugin({
+    id: "MusicControls",
     name: "MusicControls",
     description: "Music Controls and Lyrics for multiple services ",
     authors: [Devs.Ven, Devs.afn, Devs.KraXen72, Devs.Av32000, Devs.nin0dev, Devs.thororen, EquicordDevs.vmohammad, Devs.Joona],

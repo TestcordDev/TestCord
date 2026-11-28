@@ -7,6 +7,7 @@
 import { app, BrowserWindow, net, session } from "electron";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
+import { gunzipSync } from "zlib";
 
 export type BlockOutcome = "blocked" | "stripped" | "monitored" | "alert";
 export type HostRule = "allow" | "block";
@@ -108,6 +109,43 @@ const FIRST_PARTY_HOSTS = [
 const TESTCORD_HOSTS = [
     "testcord.dev"
 ];
+
+const BADGE_SCIENCE_EVENTS = [
+    "running_game_heartbeat",
+    "launch_game",
+    "media_session_joined",
+    "video_stream_started",
+    "video_stream_ended"
+] as const;
+
+const MAX_SCIENCE_GUNZIP_BYTES = 2 * 1024 * 1024;
+
+function decodeScienceUpload(bytes: Buffer): string {
+    if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+        try {
+            return gunzipSync(bytes, { maxOutputLength: MAX_SCIENCE_GUNZIP_BYTES }).toString("utf8");
+        } catch {
+            return "";
+        }
+    }
+    return bytes.toString("utf8");
+}
+
+function isBadgeSciencePayload(uploadData?: Electron.UploadData[]): boolean {
+    if (!uploadData?.length) return false;
+    const buffers: Buffer[] = [];
+    let total = 0;
+    for (const part of uploadData) {
+        if (!part.bytes || part.bytes.length === 0) continue;
+        total += part.bytes.length;
+        if (total > MAX_SCIENCE_GUNZIP_BYTES) return false;
+        buffers.push(part.bytes);
+    }
+    if (buffers.length === 0) return false;
+    const combined = buffers.length === 1 ? buffers[0] : Buffer.concat(buffers, total);
+    const decoded = decodeScienceUpload(combined);
+    return BADGE_SCIENCE_EVENTS.some(event => decoded.includes(event));
+}
 
 const TOKEN_GUARD_EXEMPT_HOSTS = [
     "testcord.dev",
@@ -576,10 +614,7 @@ class TrafficGuardEngine {
             // shields already claimed.
             const path = loweredPath;
             const isDiscordApi = isFirstParty(host) && path.includes("/api/");
-            const isGameBadgePayload = path.includes("/science") && Boolean(details.uploadData?.some(d => {
-                const s = d.bytes ? d.bytes.toString() : "";
-                return s.includes("running_game_heartbeat") || s.includes("launch_game");
-            }));
+            const isGameBadgePayload = path.includes("/science") && isBadgeSciencePayload(details.uploadData);
             const isBadgeSpoofer = isDiscordApi && (
                 url.includes("source=badge_spoofer") ||
                 url.includes("badge_spoofer=true") ||

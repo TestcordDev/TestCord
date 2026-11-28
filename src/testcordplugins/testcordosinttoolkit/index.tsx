@@ -1584,7 +1584,12 @@ async function sendRaidContent(channelId: string, content: string) {
     const parsed = parseCommand(content, "/");
     if (parsed) {
         const local = await executeLocalCommand({ channelId }, parsed.name, parsed);
-        if (local) return;
+        if (local) {
+            if (local.content) {
+                await RestAPI.post({ url: `/channels/${channelId}/messages`, body: { content: local.content } });
+            }
+            return;
+        }
         try {
             await executeSlashCommand({ channelId }, parsed.name, parsed);
             return;

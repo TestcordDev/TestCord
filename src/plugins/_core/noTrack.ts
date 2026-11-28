@@ -16,7 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { definePluginSettings } from "@api/Settings";
+import { definePluginSettings, Settings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType, StartAt } from "@utils/types";
@@ -49,6 +49,9 @@ const settings = definePluginSettings({
 const gameEvents = new Set(["launch_game", "running_game_heartbeat"]);
 const streamEvents = new Set(["media_session_joined", "video_stream_started", "video_stream_ended"]);
 
+const shouldAllowBadgeTracking = () =>
+    settings.store.allowBadgeTracking || Boolean(Settings.plugins.BadgeSpoofer?.enabled);
+
 export default definePlugin({
     id: "NoTrack",
     name: "NoTrack",
@@ -62,7 +65,7 @@ export default definePlugin({
     patches: [
         {
             find: "AnalyticsActionHandlers.handle",
-            predicate: () => settings.store.disableAnalytics && !settings.store.allowBadgeTracking,
+            predicate: () => settings.store.disableAnalytics && !shouldAllowBadgeTracking(),
             replacement: {
                 match: /\(0,\i\.analyticsTrackingStoreMaker\)/,
                 replace: "$self.analyticsTrackingStoreMaker",
@@ -70,7 +73,7 @@ export default definePlugin({
         },
         {
             find: '"AnalyticsTrackingStore"',
-            predicate: () => settings.store.disableAnalytics && settings.store.allowBadgeTracking,
+            predicate: () => settings.store.disableAnalytics && shouldAllowBadgeTracking(),
             group: true,
             replacement: [
                 {

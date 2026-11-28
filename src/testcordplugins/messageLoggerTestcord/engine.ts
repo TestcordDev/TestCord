@@ -596,13 +596,14 @@ export function shouldIgnore({ channelId, authorId, guildId, flags, bot, ghostPi
 }): boolean {
     if (((flags ?? 0) & EPHEMERAL) === EPHEMERAL) return true;
 
+    const channel = channelId != null ? ChannelStore.getChannel(channelId) : undefined;
     if (channelId && guildId == null)
-        guildId = ChannelStore.getChannel(channelId)?.guild_id;
+        guildId = channel?.guild_id;
 
     const { whitelist, blacklist } = getIgnoreLists();
 
-    const isDm = channelId != null && ChannelStore.getChannel(channelId)?.isDM?.();
-    if (settings.store.alwaysLogDirectMessages && isDm && !blacklist.includes(authorId!) && !blacklist.includes(channelId!)) return false;
+    const isDm = Boolean(channel?.isDM?.() || channel?.isGroupDM?.());
+    if (settings.store.alwaysLogDirectMessages && isDm && (!authorId || !blacklist.includes(authorId)) && (!channelId || !blacklist.includes(channelId))) return false;
 
     const ids = [authorId, channelId, guildId];
     const isAuthorWhitelisted = whitelist.includes(authorId!);
