@@ -71,20 +71,13 @@ class DnsResolverEngine {
     private isInitialized = false;
     private dnsEnabled = true;
     private appliedDns = false;
+    private appliedDohUrl: string | null = null;
+    private applyGeneration = 0;
     private lastApplyError: string | null = null;
 
     constructor() {
         this.loadSettings();
         this.addLog("info", `Encrypted DNS Resolver initialized. Opt-in: ${this.dnsEnabled ? "enabled" : "disabled"} (provider: ${this.selectedProviderName}).`);
-        if (app.isReady()) {
-            this.applySafely();
-        } else {
-            app.whenReady().then(() => this.applySafely());
-        }
-    }
-
-    private applySafely(): void {
-        void this.applyToElectronSession().catch(() => { });
     }
 
     public init() {
@@ -93,9 +86,68 @@ class DnsResolverEngine {
         this.loadSettings();
 
         if (app.isReady()) {
-            this.applySafely();
+            this.applyStartupConfig();
         } else {
-            app.whenReady().then(() => this.applySafely());
+            app.whenReady().then(() => this.applyStartupConfig());
+        }
+    }
+
+    private applyStartupConfig(): void {
+        if (!this.dnsEnabled) {
+            this.appliedDns = false;
+            this.lastApplyError = null;
+            return;
+        }
+
+        if (typeof app.configureHostResolver !== "function") {
+            this.appliedDns = false;
+            this.lastApplyError = "This Electron build does not support app.configureHostResolver.";
+            this.addLog("warn", this.lastApplyError);
+            return;
+        }
+
+        const providers = this.getAllProviders();
+        const primary = providers[this.selectedProviderName] || DNS_PROVIDERS["Cloudflare 1.1.1.1"];
+        const generation = ++this.applyGeneration;
+
+        // Apply automatic DoH synchronously during app.whenReady() before Discord opens
+        // its window and starts loading guild icons from cdn.discordapp.com. Waiting on an
+        // async probe first causes configureHostResolver() to fire mid-load and reset active
+        // HTTP/2 & QUIC streams with net::ERR_CONNECTION_CLOSED.
+        if (this.appliedDohUrl !== primary.doh) {
+            try {
+                app.configureHostResolver({
+                    enableBuiltInResolver: true,
+                    secureDnsMode: "automatic",
+                    secureDnsServers: [primary.doh]
+                });
+                this.appliedDohUrl = primary.doh;
+                this.appliedDns = true;
+                this.lastApplyError = null;
+                this.addLog("info", `Applied Encrypted DNS (DoH) to Electron session in AUTOMATIC mode: ${primary.doh}`);
+            } catch (e: unknown) {
+                const message = e instanceof Error ? e.message : String(e);
+                this.appliedDns = false;
+                this.lastApplyError = `Failed to apply encrypted DNS: ${message}`;
+                this.addLog("error", `Failed to apply DNS configuration to Electron session: ${message}`);
+                console.error("[Privacy] Failed to apply DNS configuration to Electron session", e);
+                return;
+            }
+        }
+
+        void this.verifyStartupProvider(primary, generation);
+    }
+
+    private async verifyStartupProvider(primary: DnsProviderConfig, generation: number): Promise<void> {
+        const verificationError = await this.verifyProvider(primary);
+        if (generation !== this.applyGeneration || !this.dnsEnabled) return;
+
+        if (verificationError) {
+            this.appliedDns = false;
+            this.lastApplyError = verificationError;
+            this.addLog("error", `${verificationError} Keeping the system resolver.`);
+            console.error("[Privacy] Encrypted DNS was not verified, reverting to system resolver:", verificationError);
+            this.disableElectronSession();
         }
     }
 
@@ -109,20 +161,23 @@ class DnsResolverEngine {
             const address = await settle(this.queryDoH(config.doh, VERIFY_HOSTNAME, VERIFY_TIMEOUT_MS));
             if (address) return null;
             return `The encrypted DNS provider (${config.doh}) did not return an address for ${VERIFY_HOSTNAME}.`;
-        } catch (e: any) {
-            return `Could not reach the encrypted DNS provider (${config.doh}): ${e?.message || e}`;
+        } catch (e: unknown) {
+            const msg = e instanceof Error ? e.message : String(e);
+            return `Could not reach the encrypted DNS provider (${config.doh}): ${msg}`;
         }
     }
 
     public async applyToElectronSession(): Promise<boolean> {
-        this.appliedDns = false;
+        const generation = ++this.applyGeneration;
 
         if (!this.dnsEnabled) {
+            this.appliedDns = false;
             this.lastApplyError = null;
             return false;
         }
 
         if (typeof app.configureHostResolver !== "function") {
+            this.appliedDns = false;
             this.lastApplyError = "This Electron build does not support app.configureHostResolver.";
             this.addLog("warn", this.lastApplyError);
             return false;
@@ -132,11 +187,21 @@ class DnsResolverEngine {
         const primary = providers[this.selectedProviderName] || DNS_PROVIDERS["Cloudflare 1.1.1.1"];
 
         const verificationError = await this.verifyProvider(primary);
+        if (generation !== this.applyGeneration || !this.dnsEnabled) return false;
+
         if (verificationError) {
+            this.appliedDns = false;
             this.lastApplyError = verificationError;
             this.addLog("error", `${verificationError} Keeping the system resolver.`);
             console.error("[Privacy] Encrypted DNS was not applied:", verificationError);
+            this.disableElectronSession();
             return false;
+        }
+
+        if (this.appliedDohUrl === primary.doh) {
+            this.lastApplyError = null;
+            this.appliedDns = true;
+            return true;
         }
 
         try {
@@ -145,12 +210,14 @@ class DnsResolverEngine {
                 secureDnsMode: "automatic",
                 secureDnsServers: [primary.doh]
             });
+            this.appliedDohUrl = primary.doh;
             this.lastApplyError = null;
             this.appliedDns = true;
             this.addLog("info", `Applied Encrypted DNS (DoH) to Electron session in AUTOMATIC mode: ${primary.doh}`);
             return true;
-        } catch (e: any) {
-            const message = e?.message || String(e);
+        } catch (e: unknown) {
+            const message = e instanceof Error ? e.message : String(e);
+            this.appliedDns = false;
             this.lastApplyError = `Failed to apply encrypted DNS: ${message}`;
             this.addLog("error", `Failed to apply DNS configuration to Electron session: ${message}`);
             console.error("[Privacy] Failed to apply DNS configuration to Electron session", e);
@@ -180,7 +247,7 @@ class DnsResolverEngine {
     private saveSettings() {
         try {
             mkdirSync(SETTINGS_DIR, { recursive: true });
-            let existingData: any = {};
+            let existingData: Record<string, unknown> = {};
             if (existsSync(PRIVACY_SETTINGS_FILE)) {
                 try {
                     existingData = JSON.parse(readFileSync(PRIVACY_SETTINGS_FILE, "utf-8"));
@@ -214,6 +281,7 @@ class DnsResolverEngine {
 
     public async setEnabled(enabled: boolean): Promise<boolean> {
         if (!enabled) {
+            this.applyGeneration++;
             this.dnsEnabled = false;
             this.appliedDns = false;
             this.lastApplyError = null;
@@ -234,6 +302,8 @@ class DnsResolverEngine {
     }
 
     private disableElectronSession() {
+        if (this.appliedDohUrl === null) return;
+        this.appliedDohUrl = null;
         try {
             if (typeof app.configureHostResolver === "function") {
                 app.configureHostResolver({ enableBuiltInResolver: true });
@@ -241,9 +311,10 @@ class DnsResolverEngine {
             } else {
                 this.addLog("warn", "app.configureHostResolver is not supported in this Electron environment.");
             }
-        } catch (e: any) {
+        } catch (e: unknown) {
+            const msg = e instanceof Error ? e.message : String(e);
             console.error("[Privacy] Failed to disable DNS configuration on Electron session", e);
-            this.addLog("error", `Failed to disable DNS configuration on Electron session: ${e?.message || e}`);
+            this.addLog("error", `Failed to disable DNS configuration on Electron session: ${msg}`);
         }
     }
 
