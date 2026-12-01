@@ -13,11 +13,13 @@ import { transformSync } from "esbuild";
 
 function createHarness() {
     let channelId = "one";
+    let slowmode = 9;
     let now = 0;
     let hostAvailable = false;
     let nativeIndicator = true;
     let discoveries = 0;
     let createdBadge: any;
+    let modalChannelId: string | undefined;
     let postError: unknown;
     const posts: unknown[] = [];
 
@@ -62,7 +64,14 @@ function createHarness() {
         findStoreLazy: () => ({}),
         findByPropsLazy: () => ({}),
         SelectedChannelStore: { getChannelId: () => channelId },
-        ChannelStore: { getChannel: () => ({ id: channelId, rateLimitPerUser: 9 }) },
+        ChannelStore: { getChannel: (id: string) => ({ id, rateLimitPerUser: slowmode }) },
+        useStateFromStores: (_stores: unknown[], select: () => unknown) => select(),
+        React: { createElement: (type: unknown, props: object | null) => ({ type, props }) },
+        ChannelToolbarButton: () => null,
+        TimerIcon: () => null,
+        openModal(render: (props: object) => { props: { channelId: string; }; }) {
+            modalChannelId = render({}).props.channelId;
+        },
         PermissionsBits: {},
         PermissionStore: { can: () => false },
         MessageStore: { getMessages: () => ({ _array: [] }) },
@@ -99,6 +108,9 @@ function createHarness() {
         rejectPosts(error: unknown) { postError = error; },
         advance(ms: number) { now += ms; },
         setChannel(id: string) { channelId = id; },
+        setSlowmode(value: number) { slowmode = value; },
+        headerButton: sandbox.plugin.headerBarButton,
+        modalChannel: () => modalChannelId,
         setHostAvailable(available: boolean) {
             hostAvailable = available;
             host.isConnected = available;
@@ -167,6 +179,21 @@ test("the ten-second refresh detaches a host that is no longer the native indica
     h.advance(10_000);
     h.tick();
     assert.equal(h.badge().parentElement, null, "a stale host must not retain the timer past the refresh");
+});
+
+test("the channel toolbar stopwatch opens the selected queue without a composer indicator", () => {
+    const h = createHarness();
+    assert.equal(h.headerButton?.location, "channeltoolbar");
+    h.setChannel("two");
+    const button = h.headerButton.render();
+    assert.equal(button.props.tooltip, "Slowmode Queue");
+    assert.equal(button.props.icon, h.headerButton.icon);
+    button.props.onClick();
+    assert.equal(h.modalChannel(), "two");
+    assert.equal(h.discoveries(), 0);
+
+    h.setSlowmode(0);
+    assert.equal(h.headerButton.render(), null);
 });
 
 test("try now bypasses the local cooldown without dropping a rejected message", async () => {

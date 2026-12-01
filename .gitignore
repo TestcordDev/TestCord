@@ -51,6 +51,7 @@ misc/bundle
 misc/scripts
 
 tests/*
+!tests/phoenixConfig.test.ts
 !tests/panelLayoutDrawerConfig.test.ts
 !tests/panelLayoutModulesPreview.test.ts
 !tests/autoredeem-codes.test.ts

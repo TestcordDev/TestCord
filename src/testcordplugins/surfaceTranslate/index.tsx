@@ -5,6 +5,7 @@
  */
 
 import { definePluginSettings } from "@api/Settings";
+import { cloneWithDescriptors } from "@utils/cloneWithDescriptors";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
@@ -387,7 +388,7 @@ function translateSearchMessage(message: MessageWithContent): MessageWithContent
     const translated = getTranslatedText("search-message", message.id, message.content, () => dispatchMessageRefresh(message));
     if (!translated) return message;
 
-    return Object.assign(Object.create(Object.getPrototypeOf(message)), message, {
+    return cloneWithDescriptors(message, {
         content: translated,
     }) as MessageWithContent;
 }

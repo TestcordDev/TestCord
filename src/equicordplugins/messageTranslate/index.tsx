@@ -7,6 +7,7 @@
 import "./styles.css";
 
 import { TranslateIcon } from "@plugins/translate/TranslateIcon";
+import { cloneWithDescriptors } from "@utils/cloneWithDescriptors";
 import { Devs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
 import definePlugin from "@utils/types";
@@ -101,7 +102,7 @@ export default definePlugin({
             translatedMessages.set(message.id, cached.sourceLang);
 
             return settings.store.showOriginal !== "trans-in-subtext"
-                ? Object.assign(Object.create(Object.getPrototypeOf(message)), message, {
+                ? cloneWithDescriptors(message, {
                     content: cached.translated,
                 })
                 : message;
