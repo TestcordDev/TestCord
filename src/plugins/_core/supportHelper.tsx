@@ -31,8 +31,8 @@ import { platformName } from "@equicordplugins/equicordHelper/utils";
 import customIdle from "@plugins/customIdle";
 import { getRepoCommitUrl, isOfficialTestcordRepo } from "@shared/repo";
 import { gitHash, gitHashShort, gitRemote } from "@shared/vencordUserAgent";
-import { CONTRIB_ROLE_ID, Devs, DONOR_ROLE_ID, EQUICORD_GUILD_ID, EQUICORD_TEAM, SUPPORT_CHANNEL_ID, SUPPORT_CHANNEL_IDS, VC_CONTRIB_ROLE_ID, VC_DONOR_ROLE_ID, VC_GUILD_ID, VC_REGULAR_ROLE_ID, VENCORD_CONTRIB_ROLE_ID } from "@utils/constants";
-import { sendMessage } from "@utils/discord";
+import { CONTRIB_ROLE_ID, Devs, DONOR_ROLE_ID, EQUICORD_GUILD_ID, EQUICORD_TEAM, SUPPORT_CHANNEL_ID, VC_CONTRIB_ROLE_ID, VC_DONOR_ROLE_ID, VC_GUILD_ID, VC_REGULAR_ROLE_ID, VENCORD_CONTRIB_ROLE_ID } from "@utils/constants";
+import { confirmAction, sendMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { Margins } from "@utils/margins";
 import { isAnyPluginDev, isEquicordGuild, isEquicordSupport, isKnownIssuesCategory, isSupportChannel, isTestCordGuild, tryOrElse } from "@utils/misc";
@@ -58,6 +58,8 @@ const TrustedRolesIds = [
     VC_CONTRIB_ROLE_ID, // Vencord Contributor
     VC_REGULAR_ROLE_ID, // Vencord Regular
     VC_DONOR_ROLE_ID, // Vencord Donor
+    "1564808439241375764", // Vencord COTD
+    "1136687385434918992", // Vencord Image Sender
     EQUICORD_TEAM, // Equicord Team
     DONOR_ROLE_ID, // Equicord Donor
     CONTRIB_ROLE_ID, // Equicord Contributor
@@ -76,6 +78,14 @@ interface clientData {
     hash?: string | null | undefined;
     dev?: boolean | null | undefined;
 }
+
+const vesktopVersion: string = IS_VESKTOP || IS_EQUIBOP ? VesktopNative.app.getVersion() : "0";
+
+export function isVesktopVersionAtLeast(version: string) {
+    return vesktopVersion.localeCompare(version, undefined, { numeric: true }) >= 0;
+}
+
+export const IS_UNSUPPORTED_VESKTOP_VERSION = (IS_VESKTOP || IS_EQUIBOP) && !isVesktopVersionAtLeast(IS_EQUIBOP ? "3.3.3" : "1.6.9");
 
 async function forceUpdate() {
     const outdated = await checkForUpdates();
@@ -377,6 +387,41 @@ function DevBuildConfirmModal(props: RenderModalProps) {
     );
 }
 
+function showUnsupportedBuildModal() {
+    openModal(props => (
+        <ConfirmModal
+            {...props}
+            title="Hold on!"
+            confirmText="OK"
+            variant="primary"
+        >
+            <div>
+                <Paragraph>You are using an externally updated Testcord version, which we may provide less support for!</Paragraph>
+                <Paragraph className={Margins.top8}>
+                    Please either switch to an <Link href="https://discord.gg/UjAbZCgXtB">officially supported version of Testcord</Link>, or
+                    contact your package maintainer for support instead.
+                </Paragraph>
+            </div>
+        </ConfirmModal>
+    ));
+}
+
+export function showUnsupportedVesktopVersionModal() {
+    const name = IS_EQUIBOP ? "Equibop" : "Vesktop";
+    confirmAction({
+        title: `Outdated ${name}`,
+        subtitle:
+            <Flex flexDirection="column">
+                <Paragraph>Your {name} is severely outdated. Update it before troubleshooting client issues.</Paragraph>
+            </Flex>,
+        confirmText: "Update now",
+        variant: "primary",
+        onConfirm() {
+            VencordNative.native.openExternal(IS_EQUIBOP ? "https://equibop.org/install" : "https://vesktop.dev/install");
+        }
+    });
+}
+
 export default definePlugin({
     id: "SupportHelper",
     name: "SupportHelper",
@@ -426,9 +471,7 @@ export default definePlugin({
 
     flux: {
         async CHANNEL_SELECT({ channelId }) {
-            const isSupportChannel = SUPPORT_CHANNEL_IDS.includes(channelId);
-            if (!isSupportChannel) return;
-
+            if (!isSupportChannel(channelId, true)) return;
             const selfId = UserStore.getCurrentUser()?.id;
             if (!selfId || isAnyPluginDev(selfId)) return;
 
@@ -477,22 +520,12 @@ export default definePlugin({
             if (!roles || TrustedRolesIds.some(id => roles.includes(id))) return;
 
             if (!IS_WEB && IS_UPDATER_DISABLED) {
-                openModal(props => (
-                    <ConfirmModal
-                        {...props}
-                        title="Hold on!"
-                        confirmText="OK"
-                        variant="primary"
-                    >
-                        <div>
-                            <Paragraph>You are using an externally updated Testcord version, which we may provide less support for!</Paragraph>
-                            <Paragraph className={Margins.top8}>
-                                Please either switch to an <Link href="https://discord.gg/UjAbZCgXtB">officially supported version of Testcord</Link>, or
-                                contact your package maintainer for support instead.
-                            </Paragraph>
-                        </div>
-                    </ConfirmModal>
-                ));
+                showUnsupportedBuildModal();
+                return;
+            }
+
+            if (IS_UNSUPPORTED_VESKTOP_VERSION) {
+                showUnsupportedVesktopVersionModal();
                 return;
             }
 
