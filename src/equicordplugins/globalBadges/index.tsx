@@ -15,9 +15,24 @@ import definePlugin from "@utils/types";
 import { ContextMenuApi, React, showToast } from "@webpack/common";
 
 import { settings } from "./settings";
-import { cl, GlobalBadges, INVITE_LINK, loadBadges } from "./utils";
+import { cl, GlobalBadges, globalBadgesVersion, INVITE_LINK, loadBadges } from "./utils";
 
-let intervalId: any;
+let intervalId: ReturnType<typeof setInterval> | undefined;
+
+const MAX_USER_BADGE_CACHE = 4000;
+const BADGE_PROPS: ProfileBadge["props"] = {
+    style: {
+        borderRadius: "50%",
+        transform: "scale(0.9)"
+    }
+};
+
+const openBadgeContextMenu: NonNullable<ProfileBadge["onContextMenu"]> = (event, badge) => {
+    ContextMenuApi.openContextMenu(event, () => <BadgeContextMenu badge={badge} />);
+};
+
+let cachedVersion = -1;
+const userBadgeCache = new Map<string, ProfileBadge[] | undefined>();
 
 export default definePlugin({
     id: "GlobalBadges",
@@ -37,13 +52,16 @@ export default definePlugin({
             </Button>
         </>
     ),
-    async start() {
-        await loadBadges();
+    start() {
+        void loadBadges();
         clearInterval(intervalId);
         intervalId = setInterval(loadBadges, 1000 * 60 * 30);
     },
-    async stop() {
+    stop() {
         clearInterval(intervalId);
+        intervalId = undefined;
+        userBadgeCache.clear();
+        cachedVersion = -1;
     },
     toolboxActions: {
         async "Refetch Global Badges"() {
@@ -55,22 +73,31 @@ export default definePlugin({
         return GlobalBadges;
     },
     getGlobalBadges(userId: string) {
-        return GlobalBadges[userId]?.map((badge, idx) => ({
+        if (cachedVersion !== globalBadgesVersion) {
+            userBadgeCache.clear();
+            cachedVersion = globalBadgesVersion;
+        }
+
+        if (userBadgeCache.has(userId)) {
+            return userBadgeCache.get(userId);
+        }
+
+        const badges = GlobalBadges[userId]?.map((badge, idx) => ({
             id: `global_badges_badge_${idx}`,
             iconSrc: badge.badge,
             description: badge.tooltip,
             position: BadgePosition.START,
             infoLabel: badge.source,
             rarity: badge.rarity,
-            props: {
-                style: {
-                    borderRadius: "50%",
-                    transform: "scale(0.9)"
-                }
-            },
-            onContextMenu(event, badge) {
-                ContextMenuApi.openContextMenu(event, () => <BadgeContextMenu badge={badge} />);
-            },
+            props: BADGE_PROPS,
+            onContextMenu: openBadgeContextMenu,
         } satisfies ProfileBadge));
+
+        if (userBadgeCache.size >= MAX_USER_BADGE_CACHE) {
+            const oldestKey = userBadgeCache.keys().next().value;
+            if (oldestKey !== undefined) userBadgeCache.delete(oldestKey);
+        }
+        userBadgeCache.set(userId, badges);
+        return badges;
     }
 });

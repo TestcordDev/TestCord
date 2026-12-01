@@ -67,13 +67,21 @@ export default definePlugin({
                 },
                 {
                     match: /\i\.memo\(function\((\i)\)\{(?=let \i,\i)/,
-                    replace: "$&$1.message=$self.transformMessage($1?.message);",
+                    replace: "$&$1=$self.transformProps($1);",
                 },
             ],
         },
     ],
 
+    transformProps<T extends { message?: MessageWithContent; }>(props: T): T {
+        if (!props?.message) return props;
+        const nextMessage = this.transformMessage(props.message);
+        if (nextMessage === props.message) return props;
+        return { ...props, message: nextMessage };
+    },
+
     transformMessage(message: MessageWithContent): MessageWithContent {
+        if (!message) return message;
         if (!settings.store.autoTranslate || !shouldTranslate(message)) {
             translatedMessages.delete(message.id);
             return message;

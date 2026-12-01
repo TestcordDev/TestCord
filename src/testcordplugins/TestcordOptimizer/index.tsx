@@ -1174,7 +1174,6 @@ export default definePlugin({
     gifBlobUrls: new Set<string>(),
     lazyImageObserver: null as MutationObserver | null,
     consolidatedObserver: null as MutationObserver | null,
-    consolidatedFlushReset: null as (() => void) | null,
     observerCallbacks: new Map<string, (records: MutationRecord[]) => void>(),
     animatedEmojiObserver: null as MutationObserver | null,
     imageDecodingObserver: null as MutationObserver | null,
@@ -1387,53 +1386,14 @@ export default definePlugin({
         if (typeof MutationObserver === "undefined") return;
 
         const callbacks = this.observerCallbacks;
-        // Measured: rAF-batched mutation delivery defers layout Discord's scroller
-        // expects synchronously, producing late layout and hover lag.
-        const throttle: boolean = false;
-        // A MutationRecord holds strong refs to target/addedNodes/removedNodes.
-        // requestAnimationFrame is starved while the window is hidden or occluded,
-        // so an unbounded queue pins every mutated node - including detached
-        // subtrees - for as long as the client stays backgrounded.
-        const MAX_QUEUED_RECORDS = 5000;
-        let queued: MutationRecord[] = [];
-        let frame = 0;
-        let flushTimer: ReturnType<typeof setTimeout> | null = null;
-        const flush = () => {
-            if (frame) { cancelAnimationFrame(frame); frame = 0; }
-            if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
-            const records = queued;
-            queued = [];
-            for (const cb of callbacks.values()) {
-                try {
-                    cb(records);
-                } catch (err) {
-                    if (settings.store.verboseLogging) logger.warn("Consolidated observer callback error", err);
-                }
-            }
-        };
-        this.consolidatedFlushReset = () => {
-            if (frame) { cancelAnimationFrame(frame); frame = 0; }
-            if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
-            queued = [];
-        };
-
+        // Deliver native records without delaying scroll/layout updates until the next frame.
         try {
             this.consolidatedObserver = new MutationObserver(records => {
-                if (callbacks.size === 0) return;
-                if (throttle) {
-                    // Spread-push blows the call stack on large record batches.
-                    for (const rec of records) queued.push(rec);
-                    if (queued.length > MAX_QUEUED_RECORDS) queued.splice(0, queued.length - MAX_QUEUED_RECORDS);
-                    if (!frame) frame = requestAnimationFrame(flush);
-                    // Fallback drain for when rAF never fires (backgrounded window).
-                    if (!flushTimer) flushTimer = setTimeout(flush, 1000);
-                } else {
-                    for (const cb of callbacks.values()) {
-                        try {
-                            cb(records);
-                        } catch (err) {
-                            if (settings.store.verboseLogging) logger.warn("Consolidated observer callback error", err);
-                        }
+                for (const cb of callbacks.values()) {
+                    try {
+                        cb(records);
+                    } catch (err) {
+                        if (settings.store.verboseLogging) logger.warn("Consolidated observer callback error", err);
                     }
                 }
             });
@@ -1450,10 +1410,6 @@ export default definePlugin({
             this.consolidatedObserver.disconnect();
             this.consolidatedObserver = null;
             this.observerCallbacks.clear();
-        }
-        if (this.consolidatedFlushReset) {
-            this.consolidatedFlushReset();
-            this.consolidatedFlushReset = null;
         }
     },
 

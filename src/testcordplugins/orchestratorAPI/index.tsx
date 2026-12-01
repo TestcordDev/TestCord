@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { globalPatches, navPatches } from "@api/ContextMenu";
+import { type GlobalContextMenuPatchCallback, globalPatches, type NavContextMenuPatchCallback, navPatches } from "@api/ContextMenu";
 import { isPluginEnabled, plugins as Plugins } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
@@ -201,15 +201,64 @@ function stopFluxBus() {
 }
 
 let hardeningActive = false;
-const wrappedToOriginal = new Map<Function, Function>();
-const failCounts = new Map<Function, number>();
-const disabledPatches = new Set<Function>();
+const HOOK_CALL_RE = /\buse[A-Z]\w*\s*\(|\.use\s*\(/;
+const REACT_HOOK_ERROR_RE = /invalid hook call|should have a queue|rendered (?:more|fewer) hooks|minified react error #(?:300|310|311|321)/i;
 
-type NavPatch = (children: Array<any>, ...args: Array<any>) => void;
-type GlobalPatch = (navId: string, children: Array<any>, ...args: Array<any>) => void;
+type AnyContextMenuPatch = NavContextMenuPatchCallback | GlobalContextMenuPatchCallback;
 
-function makeHardenedNav(fn: NavPatch) {
-    const wrapped = function (children: Array<any>, ...args: Array<any>) {
+const wrappedToOriginal = new Map<AnyContextMenuPatch, AnyContextMenuPatch>();
+const failCounts = new Map<AnyContextMenuPatch, number>();
+const pendingDisable = new Set<AnyContextMenuPatch>();
+const disabledPatches = new Set<AnyContextMenuPatch>();
+
+function patchUsesHooks(fn: AnyContextMenuPatch): boolean {
+    try {
+        return HOOK_CALL_RE.test(Function.prototype.toString.call(fn));
+    } catch {
+        return true;
+    }
+}
+
+function isReactHookError(err: unknown): boolean {
+    const msg = err instanceof Error ? err.message : String(err);
+    return REACT_HOOK_ERROR_RE.test(msg);
+}
+
+function getPatchLabel(fn: AnyContextMenuPatch): string {
+    const named = fn as AnyContextMenuPatch & { __name?: string };
+    return fn.name || named.__name || "anonymous";
+}
+
+function flushPendingDisabledPatches() {
+    if (pendingDisable.size === 0) return;
+    for (const fn of pendingDisable) {
+        disabledPatches.add(fn);
+    }
+    pendingDisable.clear();
+}
+
+function handlePatchFailure(fn: AnyContextMenuPatch, err: unknown, navId?: string) {
+    if (isReactHookError(err)) {
+        throw err;
+    }
+    const patchName = getPatchLabel(fn);
+    const context = navId ? `global context menu patch [${patchName}] on "${navId}"` : `context menu patch [${patchName}]`;
+    if (patchUsesHooks(fn)) {
+        logger.error(`Hook-based ${context} errored,`, err);
+        return;
+    }
+    const count = (failCounts.get(fn) ?? 0) + 1;
+    failCounts.set(fn, count);
+    if (count >= 5) {
+        pendingDisable.add(fn);
+        logger.warn(`Scheduled disable for ${context} after ${count} failures.`, err);
+    } else {
+        logger.error(`Context menu patch [${patchName}]${navId ? ` on "${navId}"` : ""} errored,`, err);
+    }
+}
+
+function makeHardenedNav(fn: NavContextMenuPatchCallback): NavContextMenuPatchCallback {
+    const wrapped: NavContextMenuPatchCallback = function (children, ...args) {
         if (!hardeningActive) {
             return fn(children, ...args);
         }
@@ -220,23 +269,15 @@ function makeHardenedNav(fn: NavPatch) {
             fn(children, ...args);
             failCounts.delete(fn);
         } catch (e) {
-            const count = (failCounts.get(fn) ?? 0) + 1;
-            failCounts.set(fn, count);
-            const patchName = fn.name || (fn as any).__name || "anonymous";
-            if (count >= 5) {
-                disabledPatches.add(fn);
-                logger.warn(`Disabled context menu patch [${patchName}] after ${count} failures.`, e);
-            } else {
-                logger.error(`Context menu patch [${patchName}] errored,`, e);
-            }
+            handlePatchFailure(fn, e);
         }
     };
     wrappedToOriginal.set(wrapped, fn);
     return wrapped;
 }
 
-function makeHardenedGlobal(fn: GlobalPatch) {
-    const wrapped = function (navId: string, children: Array<any>, ...args: Array<any>) {
+function makeHardenedGlobal(fn: GlobalContextMenuPatchCallback): GlobalContextMenuPatchCallback {
+    const wrapped: GlobalContextMenuPatchCallback = function (navId, children, ...args) {
         if (!hardeningActive) {
             return fn(navId, children, ...args);
         }
@@ -247,15 +288,7 @@ function makeHardenedGlobal(fn: GlobalPatch) {
             fn(navId, children, ...args);
             failCounts.delete(fn);
         } catch (e) {
-            const count = (failCounts.get(fn) ?? 0) + 1;
-            failCounts.set(fn, count);
-            const patchName = fn.name || (fn as any).__name || "anonymous";
-            if (count >= 5) {
-                disabledPatches.add(fn);
-                logger.warn(`Disabled global context menu patch [${patchName}] after ${count} failures.`, e);
-            } else {
-                logger.error(`Global context menu patch [${patchName}] on "${navId}" errored,`, e);
-            }
+            handlePatchFailure(fn, e, navId);
         }
     };
     wrappedToOriginal.set(wrapped, fn);
@@ -265,32 +298,34 @@ function makeHardenedGlobal(fn: GlobalPatch) {
 function startContextMenuHardening() {
     if (hardeningActive) return;
     hardeningActive = true;
+    FluxDispatcher.subscribe("CONTEXT_MENU_CLOSE", flushPendingDisabledPatches);
     for (const set of navPatches.values()) {
         const originals = [...set];
         for (const fn of originals) {
-            if (typeof fn !== "function" || wrappedToOriginal.has(fn)) continue;
+            if (typeof fn !== "function" || wrappedToOriginal.has(fn) || patchUsesHooks(fn)) continue;
             set.delete(fn);
-            set.add(makeHardenedNav(fn as NavPatch));
+            set.add(makeHardenedNav(fn));
         }
     }
     const globals = [...globalPatches];
     for (const fn of globals) {
-        if (typeof fn !== "function" || wrappedToOriginal.has(fn)) continue;
+        if (typeof fn !== "function" || wrappedToOriginal.has(fn) || patchUsesHooks(fn)) continue;
         globalPatches.delete(fn);
-        globalPatches.add(makeHardenedGlobal(fn as GlobalPatch));
+        globalPatches.add(makeHardenedGlobal(fn));
     }
 }
 
 function stopContextMenuHardening() {
     if (!hardeningActive) return;
     hardeningActive = false;
+    FluxDispatcher.unsubscribe("CONTEXT_MENU_CLOSE", flushPendingDisabledPatches);
     for (const set of navPatches.values()) {
         const wrappers = [...set];
         for (const fn of wrappers) {
             const original = wrappedToOriginal.get(fn);
             if (!original) continue;
             set.delete(fn);
-            set.add(original as NavPatch);
+            set.add(original as NavContextMenuPatchCallback);
         }
     }
     const globals = [...globalPatches];
@@ -298,10 +333,11 @@ function stopContextMenuHardening() {
         const original = wrappedToOriginal.get(fn);
         if (!original) continue;
         globalPatches.delete(fn);
-        globalPatches.add(original as GlobalPatch);
+        globalPatches.add(original as GlobalContextMenuPatchCallback);
     }
     wrappedToOriginal.clear();
     failCounts.clear();
+    pendingDisable.clear();
     disabledPatches.clear();
 }
 

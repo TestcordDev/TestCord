@@ -41,6 +41,7 @@ function channelContext(children: React.ReactNode[], props: { channel?: RawChann
 }
 
 export default definePlugin({
+    id: "VoiceStatus",
     name: "VoiceStatus",
     description: "Manage voice channel statuses by pinning a fixed status, keeping the status empty, or rotating through a timed status queue.",
     authors: [TestcordDevs.dsghwww_41599],

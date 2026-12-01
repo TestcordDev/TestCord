@@ -705,6 +705,10 @@ export default definePlugin({
         // Close modals
         try {
             ModalStack.popAll();
+        } catch (err) {
+            CrashHandlerLogger.debug("Failed to close old modals:", err);
+        }
+        try {
             closeAllModals();
             CrashHandlerLogger.debug("Closed all modals");
         } catch (err) {

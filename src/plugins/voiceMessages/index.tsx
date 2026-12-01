@@ -115,7 +115,7 @@ export default definePlugin({
         {
             find: "#{intl::VOICE_MESSAGES_A11Y_LABEL}",
             replacement: {
-                match: /(?<=\i=)(?=\i\.memo\(.{0,50}?=1,onVolumeChange:[^}]+?waveform:[^}]+?playbackCacheKey:)/,
+                match: /(?<=\i=)(?=\i\.memo\((?:function\(\i\)|\(\i\)=>|\i=>)\{[^{]{0,60}\{[^{}]{0,260}playbackCacheKey:)/,
                 replace: "$self.VoiceMessage=",
             }
         }

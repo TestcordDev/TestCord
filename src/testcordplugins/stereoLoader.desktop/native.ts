@@ -157,8 +157,12 @@ function ancestors(path: string): string[] {
 }
 
 function voiceDirUnderRoot(root: string): string | null {
-    const direct = join(root, "modules", "discord_voice-1", "discord_voice");
-    if (existsSync(join(direct, VOICE_NODE_BASENAME))) return direct;
+    for (const direct of [
+        join(root, "modules", "discord_voice-1", "discord_voice"),
+        join(root, "modules", "discord_voice"),
+    ]) {
+        if (existsSync(join(direct, VOICE_NODE_BASENAME))) return direct;
+    }
 
     const modulesDir = join(root, "modules");
     if (!existsSync(modulesDir)) return null;
@@ -186,14 +190,16 @@ function defaultInstallRoots(): string[] {
         return [
             join(home, "Library", "Application Support", "discord"),
             join(home, "Library", "Application Support", "discordcanary"),
-            join(home, "Library", "Application Support", "discordptb")
+            join(home, "Library", "Application Support", "discordptb"),
+            join(home, "Library", "Application Support", "discorddevelopment")
         ];
     }
     const home = homedir();
     return [
         join(home, ".config", "discord"),
         join(home, ".config", "discordcanary"),
-        join(home, ".config", "discordptb")
+        join(home, ".config", "discordptb"),
+        join(home, ".config", "discorddevelopment")
     ];
 }
 
@@ -212,12 +218,21 @@ function stockVoiceDir(): string {
         }
     }
 
-    // Last resort: any default install location on this machine.
-    for (const root of defaultInstallRoots()) {
+    // Last resort: current userData dir (macOS/Linux store versioned modules there)
+    // followed by any default install location on this machine.
+    const candidateRoots = Array.from(new Set([app.getPath("userData"), ...defaultInstallRoots()]));
+    for (const root of candidateRoots) {
         if (!existsSync(root)) continue;
+        const direct = voiceDirUnderRoot(root);
+        if (direct) {
+            cachedStockVoiceDir = direct;
+            return direct;
+        }
         try {
-            for (const entry of readdirSync(root)) {
-                if (!/^app-/i.test(entry)) continue;
+            const entries = readdirSync(root)
+                .filter(entry => /^(?:app-|\d+\.\d+\.\d+)/i.test(entry))
+                .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+            for (const entry of entries) {
                 const found = voiceDirUnderRoot(join(root, entry));
                 if (found) {
                     cachedStockVoiceDir = found;

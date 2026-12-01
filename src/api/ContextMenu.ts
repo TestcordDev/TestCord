@@ -169,20 +169,6 @@ interface ContextMenuProps {
     onClose: (callback: (...args: Array<any>) => any) => void;
 }
 
-interface MountPatchState {
-    /** The `children` prop `patchedChildren` was built from. */
-    sourceChildren: ContextMenuProps["children"] | null;
-    patchedChildren: Array<ReactElement<any> | null> | null;
-    /** True once a patch pass has completed, i.e. the menu is already on screen. */
-    patchedOnce: boolean;
-    /** True when {@link refreshContextMenus} invalidated the fields above. */
-    stale: boolean;
-}
-
-function normalizeChildren(children: ContextMenuProps["children"]): Array<ReactElement<any> | null> {
-    return Array.isArray(children) ? children : [children];
-}
-
 function getPatchesForNavId(navId: string): Set<NavContextMenuPatchCallback> | undefined {
     const direct = navPatches.get(navId);
     if (navId === "message-actions" || navId === "message") {
@@ -201,9 +187,9 @@ function getPatchesForNavId(navId: string): Set<NavContextMenuPatchCallback> | u
 function applyAllPatches(
     navId: string,
     sourceChildren: ContextMenuProps["children"],
-    args: Array<any>
+    args: Array<unknown>,
+    contextMenuPatches = getPatchesForNavId(navId)
 ): Array<ReactElement<any> | null> {
-    const contextMenuPatches = getPatchesForNavId(navId);
     const hasPatches = (contextMenuPatches?.size ?? 0) > 0 || globalPatches.size > 0;
 
     let children = hasPatches
@@ -274,22 +260,7 @@ function applyAllPatches(
     return children;
 }
 
-/**
- * Patches context menu children for plugin items.
- *
- * The first paint of a menu shows Discord's stock items and applies plugin patches in an
- * effect right after, so right-click feels instant even with dozens of menu plugins. Every
- * render after that patches inline, because a re-render means the menu's own state changed
- * (a checkbox toggled, a search box typed into) and that update has to land in this render.
- */
 export function _usePatchContextMenu(props: ContextMenuProps) {
-    // Hooks must run unconditionally (before any early return).
-    const mountRef = React.useRef<MountPatchState>({
-        sourceChildren: null,
-        patchedChildren: null,
-        patchedOnce: false,
-        stale: false
-    });
     const [, forceRender] = React.useReducer((n: number) => n + 1, 0);
 
     props.contextMenuAPIArguments ??= [];
@@ -299,65 +270,16 @@ export function _usePatchContextMenu(props: ContextMenuProps) {
     const hasPatches = (contextMenuPatches?.size ?? 0) > 0 || globalPatches.size > 0;
 
     React.useEffect(() => {
-        if (!Menu.MenuItem) return;
         if (!hasPatches) return;
 
-        const state = mountRef.current;
-        // Already handled, either by a previous effect or inline in the render below.
-        if (state.sourceChildren === props.children) return;
-
-        try {
-            state.patchedChildren = applyAllPatches(props.navId, props.children, args);
-            state.sourceChildren = props.children;
-            state.patchedOnce = true;
-            state.stale = false;
-            forceRender();
-        } catch (err) {
-            ContextMenuLogger.error(`Deferred patch for ${props.navId} failed,`, err);
-        }
-    }, [props.navId, props.children, hasPatches]);
-
-    React.useEffect(() => {
-        if (!hasPatches) return;
-
-        const listener = () => {
-            // Force the inline patch path on the next render so the children are rebuilt.
-            mountRef.current.stale = true;
-            forceRender();
-        };
-
-        openMenuListeners.add(listener);
-        return () => { openMenuListeners.delete(listener); };
+        openMenuListeners.add(forceRender);
+        return () => { openMenuListeners.delete(forceRender); };
     }, [hasPatches]);
 
     if (!Menu.MenuItem) return props; // Prevent crashes if menu items failed to resolve
 
-    const state = mountRef.current;
-
-    if (!state.stale && state.patchedChildren && state.sourceChildren === props.children) {
-        return { ...props, children: state.patchedChildren };
-    }
-
-    if (!hasPatches) {
-        const children = normalizeChildren(props.children);
-        state.sourceChildren = props.children;
-        state.patchedChildren = children;
-        state.stale = false;
-        return { ...props, children };
-    }
-
-    // Menu is already on screen, so patch inline instead of waiting a frame and flashing
-    // back to Discord's stock items.
-    if (state.patchedOnce) {
-        const children = applyAllPatches(props.navId, props.children, args);
-        state.sourceChildren = props.children;
-        state.patchedChildren = children;
-        state.stale = false;
-        return { ...props, children };
-    }
-
-    // First paint: stock Discord menu only. Plugin rows appear on the next frame.
-    return { ...props, children: normalizeChildren(props.children) };
+    const children = applyAllPatches(props.navId, props.children, args, contextMenuPatches);
+    return { ...props, children };
 }
 
 function cloneMenuChildren(obj: ReactElement<any> | Array<ReactElement<any> | null> | null) {

@@ -6,11 +6,22 @@
 
 import "./styles.css";
 
+import type { BadgeRarity } from "@api/Badges";
 import { classNameFactory } from "@utils/css";
 
 import { settings } from "./settings";
 
-export let GlobalBadges = {};
+export interface GlobalBadgeItem {
+    badge: string;
+    tooltip: string;
+    mod: string;
+    key: string;
+    source?: string;
+    rarity?: BadgeRarity;
+}
+
+export let GlobalBadges: Record<string, GlobalBadgeItem[]> = {};
+export let globalBadgesVersion = 0;
 export const INVITE_LINK = "kwHCJPxp8t";
 export const cl = classNameFactory("vc-global-badges-");
 export const serviceMap: Record<string, string> = {
@@ -34,57 +45,63 @@ export const serviceMap: Record<string, string> = {
     equicord: "Equicord"
 };
 
-const blockedMods = ["vencord", "equicord"];
+const blockedMods = new Set(["vencord", "equicord"]);
+let inFlightLoad: Promise<void> | null = null;
 
-export async function loadBadges() {
+async function fetchGlobalBadges(): Promise<void> {
     try {
-        const url = settings.store.apiUrl.endsWith("/") ? settings.store.apiUrl + "users" : settings.store.apiUrl + "/users";
+        const { store } = settings;
+        const url = store.apiUrl.endsWith("/") ? store.apiUrl + "users" : store.apiUrl + "/users";
         // `no-cache` forces a revalidation round trip on every poll even when the server
         // sent a usable cache lifetime or a matching ETag. Honouring the normal HTTP cache
         // keeps the 30-minute poll from re-downloading an unchanged badge list.
         const res = await fetch(url);
         if (!res.ok) return;
-        const globalBadges = await res.json();
-        if (!globalBadges?.users) return;
-        const filteredUsers: Record<string, typeof globalBadges.users[string]> = {};
+        const globalBadges = await res.json() as { users?: Record<string, Array<{ badge: string; tooltip: string; mod: string; rarity?: BadgeRarity }>> };
+        if (!globalBadges?.users || typeof globalBadges.users !== "object" || Array.isArray(globalBadges.users)) return;
 
-    for (const key in globalBadges.users) {
-        filteredUsers[key] = globalBadges.users[key].filter(b => {
-            const { mod } = b;
-            if (!mod || blockedMods.includes(mod)) return false;
+        const conditionalMods: Record<string, boolean> = {
+            aero: store.showAero,
+            velocity: store.showVelocity,
+            badgevault: store.showCustom,
+            nekocord: store.showNekocord,
+            reviewdb: store.showReviewDB,
+            aliucord: store.showAliucord,
+            raincord: store.showRaincord,
+            enmity: store.showEnmity,
+            paicord: store.showPaicord,
+            bunny: store.showBunny,
+            goosemod: store.showGooseMod,
+            replugged: store.showReplugged,
+            betterdiscord: store.showBetterDiscord,
+            vendroidenhanced: store.showVendroidEnhanced,
+            revenge: store.showRevenge,
+            record: store.showReCord
+        };
+        const filteredUsers: Record<string, GlobalBadgeItem[]> = {};
 
-            const conditionalMods = {
-                aero: settings.store.showAero,
-                velocity: settings.store.showVelocity,
-                badgevault: settings.store.showCustom,
-                nekocord: settings.store.showNekocord,
-                reviewdb: settings.store.showReviewDB,
-                aliucord: settings.store.showAliucord,
-                raincord: settings.store.showRaincord,
-                enmity: settings.store.showEnmity,
-                paicord: settings.store.showPaicord,
-                bunny: settings.store.showBunny,
-                goosemod: settings.store.showGooseMod,
-                replugged: settings.store.showReplugged,
-                betterdiscord: settings.store.showBetterDiscord,
-                vendroidenhanced: settings.store.showVendroidEnhanced,
-                revenge: settings.store.showRevenge,
-                record: settings.store.showReCord
-            };
-
-            if (mod in conditionalMods && !conditionalMods[mod]) return false;
-
-            return true;
-        }).map(b => {
-
-            return {
+        for (const key in globalBadges.users) {
+            filteredUsers[key] = globalBadges.users[key].filter(b => {
+                const { mod } = b;
+                if (!mod || blockedMods.has(mod)) return false;
+                if (mod in conditionalMods && !conditionalMods[mod]) return false;
+                return true;
+            }).map(b => ({
                 ...b,
                 key: b.tooltip,
-                source: serviceMap[b.mod],
-            };
-        });
-    }
+                source: serviceMap[b.mod]
+            }));
+        }
 
-    GlobalBadges = filteredUsers;
-    } catch {}
+        GlobalBadges = filteredUsers;
+        globalBadgesVersion++;
+    } catch { /* ignore network errors */ }
+}
+
+export function loadBadges(): Promise<void> {
+    if (inFlightLoad) return inFlightLoad;
+    inFlightLoad = fetchGlobalBadges().finally(() => {
+        inFlightLoad = null;
+    });
+    return inFlightLoad;
 }

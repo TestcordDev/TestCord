@@ -242,6 +242,7 @@ const settings = definePluginSettings({
 });
 
 export default definePlugin({
+    id: "CustomJS",
     name: "CustomJS",
     description: "Write, save and run custom JavaScript in Discord.",
     authors: [{ name: "wancoyyy_", id: 834571373480378379n }],

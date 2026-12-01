@@ -13,6 +13,7 @@ import { BDPluginManager } from "./PluginManager";
 const logger = new Logger("BetterDiscordPlugins", "#ff7373");
 
 export default definePlugin({
+    id: "BetterDiscordPlugins",
     name: "BetterDiscordPlugins",
     description: "Load BetterDiscord .plugin.js files. Place your plugins in the Betterdiscordplugins folder.",
     authors: [{ name: "Testcord Team", id: 0n }],

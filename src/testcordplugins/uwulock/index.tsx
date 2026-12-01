@@ -24,6 +24,7 @@ const nameOf = (id: string) => {
 };
 
 export default definePlugin({
+    id: "uwulock",
     name: "uwulock",
     description: "Automatically replaces messages from selected users with an UwU version (EN/RU) sent via a webhook matching their name and avatar, then deletes the original.",
     authors: [TestcordDevs.dsghwww_41599],

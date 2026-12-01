@@ -8,6 +8,7 @@ import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
 export default definePlugin({
+    id: "MutedServersActivityBadge",
     name: "MutedServersActivityBadge",
     description: "Keeps the servers activity badge visible even when server is muted.",
     authors: [Devs.NiNoX],

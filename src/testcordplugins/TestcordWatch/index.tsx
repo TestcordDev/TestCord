@@ -103,6 +103,7 @@ function onAlert(alerts: core.PendingAlert[], restored: boolean) {
 }
 
 export default definePlugin({
+    id: "TestcordWatch",
     name: "TestcordWatch",
     description: "Watches specified users and alerts you with a sound and confirmation banner when they get the TestCord User badge.",
     authors: [TestcordDevs.dsghwww_41599],

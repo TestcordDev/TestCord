@@ -343,6 +343,7 @@ const patchForumTagContextMenu: NavContextMenuPatchCallback = (children, { tag }
 
 migratePluginSettings("ExpressionManager", "ExpressionCloner", "EmoteCloner");
 export default definePlugin({
+    id: "ExpressionManager",
     name: "ExpressionManager",
     description: "Clone Emotes & Stickers. Adds context menu options to quickly clone, edit, or delete them. Also adds Copy & Save options for stickers",
     tags: ["Emotes", "Servers"],

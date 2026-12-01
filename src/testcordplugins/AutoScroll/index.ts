@@ -189,6 +189,7 @@ function onDown(e: MouseEvent) {
 }
 
 export default definePlugin({
+    id: "AutoScroll",
     name: "AutoScroll",
     description: "Middle-click (or Ctrl+Left-click) autoscroll. Click again to stop. Also stops middle-click from pasting.",
     tags: ["Appearance", "Utility", "Accessibility"],

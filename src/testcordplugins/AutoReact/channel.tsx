@@ -72,7 +72,7 @@ async function addReactions(channelId: string, messageId: string, reactions: Cha
             });
             if (stopped) return;
             const emojiStr = emoji.id
-                ? `${emoji.animated ? "a:" : ""}${emoji.name}:${emoji.id}`
+                ? `${emoji.name}:${emoji.id}`
                 : encodeURIComponent(emoji.name);
             await RestAPI.put({ url: `/channels/${channelId}/messages/${messageId}/reactions/${emojiStr}/@me` });
         } catch (e: any) {

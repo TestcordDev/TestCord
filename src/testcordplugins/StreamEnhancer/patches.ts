@@ -30,23 +30,23 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         ]
     },
     {
-        find: "applyQualityConstraints(e,t){let n=this.getQuality(t);return",
+        find: /applyQualityConstraints\(\i,\i\)\{let \i=this\.getQuality\(\i\);return/,
         replacement: [
             {
-                match: /e\.encodingVideoWidth=n\.capture\.width,e\.encodingVideoHeight=n\.capture\.height,e\.encodingVideoFrameRate=n\.capture\.framerate,e\.captureVideoFrameRate=n\.capture\.framerate/,
-                replace: "e.encodingVideoWidth=$self.getConfiguredStreamWidth(n?.capture?.width),e.encodingVideoHeight=$self.getConfiguredStreamHeight(n?.capture?.height),e.encodingVideoFrameRate=$self.getConfiguredStreamFps(n?.capture?.framerate),e.captureVideoFrameRate=$self.getConfiguredStreamFps(n?.capture?.framerate)"
+                match: /(\i)\.encodingVideoWidth=(\i)\.capture\.width,\1\.encodingVideoHeight=\2\.capture\.height,\1\.encodingVideoFrameRate=\2\.capture\.framerate,\1\.captureVideoFrameRate=\2\.capture\.framerate/,
+                replace: "$1.encodingVideoWidth=$self.getConfiguredStreamWidth($2?.capture?.width),$1.encodingVideoHeight=$self.getConfiguredStreamHeight($2?.capture?.height),$1.encodingVideoFrameRate=$self.getConfiguredStreamFps($2?.capture?.framerate),$1.captureVideoFrameRate=$self.getConfiguredStreamFps($2?.capture?.framerate)"
             },
             {
-                match: /e\.remoteSinkWantsMaxFramerate=n\.encode\.framerate,e\.remoteSinkWantsPixelCount=n\.encode\.pixelCount/,
-                replace: "e.remoteSinkWantsMaxFramerate=$self.getConfiguredStreamFps(n?.encode?.framerate),e.remoteSinkWantsPixelCount=$self.getConfiguredStreamPixelCount(n?.encode?.pixelCount)"
+                match: /(\i)\.remoteSinkWantsMaxFramerate=(\i)\.encode\.framerate,\1\.remoteSinkWantsPixelCount=\2\.encode\.pixelCount/,
+                replace: "$1.remoteSinkWantsMaxFramerate=$self.getConfiguredStreamFps($2?.encode?.framerate),$1.remoteSinkWantsPixelCount=$self.getConfiguredStreamPixelCount($2?.encode?.pixelCount)"
             }
         ]
     },
     {
-        find: "getVideoQuality(e){let t=this.ladder.getResolution(e)",
+        find: "this.ladder.getResolution(",
         replacement: {
-            match: /return new (\i)\(\{encode:\{\.\.\.t,framerate:\i\},capture:\{width:this\.options\.videoCapture\.width,height:this\.options\.videoCapture\.height,framerate:this\.options\.videoCapture\.framerate\}/,
-            replace: "return new $1({encode:{...t,framerate:$self.getConfiguredStreamFps()},capture:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps()}",
+            match: /return new (\i)\(\{encode:\{\.\.\.(\i),framerate:\i\},capture:\{width:this\.options\.videoCapture\.width,height:this\.options\.videoCapture\.height,framerate:this\.options\.videoCapture\.framerate\}/,
+            replace: "return new $1({encode:{...$2,framerate:$self.getConfiguredStreamFps()},capture:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps()}",
             noWarn: true
         }
     },
@@ -54,12 +54,12 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "getDefaultGoliveQuality(){",
         replacement: [
             {
-                match: /capture:\{width:1280,height:720,framerate:\i\.\i\}/,
+                match: /capture:\{width:1280,height:720,framerate:(?:\i\.\i|\d+)\}/,
                 replace: "capture:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps()}",
                 noWarn: true
             },
             {
-                match: /encode:\{width:1280,height:720,framerate:\i\.\i,pixelCount:921600\}/,
+                match: /encode:\{width:1280,height:720,framerate:(?:\i\.\i|\d+),pixelCount:921600\}/,
                 replace: "encode:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps(),pixelCount:$self.getConfiguredStreamPixelCount()}",
                 noWarn: true
             }
@@ -73,9 +73,9 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: "RESOLUTION_720||t===",
+        find: "RESOLUTION_720||",
         replacement: {
-            match: /if\(\i!==\i\.on\.RESOLUTION_720\|\|\i===\i\.kn\.FPS_60\)return/,
+            match: /if\(\i!==\i\.\i\.RESOLUTION_720\|\|\i===\i\.\i\.FPS_60\)return/,
             replace: "if(false)return"
         }
     },
@@ -95,7 +95,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: "setSDP(e){}setRemoteVideoSinkWants(",
+        find: "}setRemoteVideoSinkWants(",
         replacement: {
             match: /setRemoteVideoSinkWants\((\i)\)\{.{0,80}updateVideoQuality\((\i)\.(\i)\)\}/,
             replace: "setRemoteVideoSinkWants($1){this.remoteVideoSinkWants=$1;if($self.shouldOverrideStreamResolution()){this.remoteSinkWantsMaxFramerate=$self.getConfiguredStreamFps();}this.updateVideoQuality($2.$3)}"
@@ -144,10 +144,10 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: "streamerName:t.user.username",
+        find: "onEnablePin:",
         replacement: [
             {
-                match: /\(0,\i\.jsx\)\("div",\{className:\i\.Rh,children:\(0,\i\.jsx\)\(\i\.A,\{noText:!0,className:\i\.HL,stream:(\i)\.stream\}\)\}\)/,
+                match: /\(0,\i\.jsx\)\("div",\{className:\i\.\i,children:\(0,\i\.jsx\)\(\i\.\i,\{noText:!0,className:\i\.\i,stream:(\i)\.stream\}\)\}\)/,
                 replace: "$self.renderSpoofedStreamPanelPreview($1.stream)??$&"
             }
         ]
@@ -155,7 +155,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
     {
         find: "Stream Tile State - activeStream",
         replacement: {
-            match: /\(0,\i\.jsx\)\(\i\.A,\{noImage:!0,noText:!0,className:\i\(\)\(\i\.HL,\{\[\i\.gH\]:null==\i\}\),stream:\i\.stream\}\)/,
+            match: /\(0,\i\.jsx\)\(\i\.\i,\{noImage:!0,noText:!0,className:\i\(\)\(\i\.\i,\{\[\i\.\i\]:null==\i\}\),stream:\i\.stream\}\)/,
             replace: "$self.renderSpoofedStreamPanelPreview(arguments[0])??$&"
         }
     },
@@ -167,7 +167,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: "updateVideoQuality(e){let t=this.videoStreamParameters.findIndex",
+        find: /updateVideoQuality\(\i\)\{let \i=this\.videoStreamParameters\.findIndex/,
         replacement: {
             match: /-1===(\i)&&\(\1=0\);/,
             replace: "-1===$1&&($self.shouldOverrideStreamResolution()&&($1=this.videoStreamParameters.findIndex(e=>null!=e.maxPixelCount&&e.maxPixelCount===$self.getConfiguredStreamPixelCount())),-1===$1&&($1=0));"
@@ -197,8 +197,8 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
     {
         find: "case\"video\":(",
         replacement: {
-            match: /\((\i)\?\[(\i)\.UK\.H265,\2\.UK\.H264,\2\.UK\.VP8,\2\.UK\.VP9\]:\[\2\.UK\.H264,\2\.UK\.VP8,\2\.UK\.VP9\]\)\.forEach/,
-            replace: "$self.getPreferredVideoCodecOrder($2.UK,$1).forEach"
+            match: /\((\i)\?\[(\i\.\i)\.H265,\2\.H264,\2\.VP8,\2\.VP9\]:\[\2\.H264,\2\.VP8,\2\.VP9\]\)\.forEach/,
+            replace: "$self.getPreferredVideoCodecOrder($2,$1).forEach"
         }
     },
     {
@@ -217,7 +217,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: "setQualityOverwrite(e){this.qualityOverwrite=e}setGoliveQuality(",
+        find: "}setGoliveQuality(",
         replacement: {
             match: /setGoliveQuality\((\i)\)\{/,
             replace: "setGoliveQuality($1){$1=$self.normalizeGoLiveQualityOverride($1);"
@@ -227,12 +227,12 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "Invalid arguments.",
         replacement: [
             {
-                match: /capture:\{width:1280,height:720,framerate:\i\.\i\}/,
+                match: /capture:\{width:1280,height:720,framerate:(?:\i\.\i|\d+)\}/,
                 replace: "capture:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps()}",
                 noWarn: true
             },
             {
-                match: /encode:\{width:1280,height:720,framerate:\i\.\i,pixelCount:921600\}/,
+                match: /encode:\{width:1280,height:720,framerate:(?:\i\.\i|\d+),pixelCount:921600\}/,
                 replace: "encode:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps(),pixelCount:$self.getConfiguredStreamPixelCount()}",
                 noWarn: true
             },
@@ -243,7 +243,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         ]
     },
     {
-        find: "applyQualityConstraints(e,t){let n=this.getQuality(t);return",
+        find: /applyQualityConstraints\(\i,\i\)\{let \i=this\.getQuality\(\i\);return/,
         replacement: [
             {
                 match: /null!=\i\.bitrateTarget\?(\i)\.encodingVideoBitRate=\i\.bitrateTarget:\1\.encodingVideoBitRate=\i\.bitrateMax/,
@@ -302,7 +302,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: "null==e.maxResolution||null==e.maxFrameRate?null:",
+        find: ".maxResolution||null==",
         replacement: {
             match: /maxFrameRate:(\i)\.maxFrameRate,maxResolution:(\i)\.maxResolution/,
             replace: "maxFrameRate:$self.coerceParticipantFrameRate($1.maxFrameRate),maxResolution:$self.coerceParticipantResolution($2.maxResolution)"
@@ -329,7 +329,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
             // Discord now emits a tracking call inside the fullscreen button's onClick
             // (`(0,ek.X)(...,FULL_SCREEN,...)` before `this.handleFullScreen()`), and the
             // button is preceded by the popout button's `}}):null` rather than a bare comma.
-            match: /(\}\}\):null),((\i)\?\(0,\i\.jsx\)\((\i\.A),\{themeable:\i,node:this\.getRootNode\(\),guestWindow:\i,className:\i\.\i,onClick:\(\)=>\{.{0,200}?this\.handleFullScreen\(\)\}\}\):null)/,
+            match: /(\}\}\):null),((\i)\?\(0,\i\.jsx\)\((\i\.\i),\{themeable:\i,node:this\.getRootNode\(\),guestWindow:\i,className:\i\.\i,onClick:\(\)=>\{.{0,200}?this\.handleFullScreen\(\)\}\}\):null)/,
             // $2 is Discord's fullscreen button and has to be put back verbatim; emitting only
             // $1 deleted it entirely, leaving no way to fullscreen a stream. Our controls are
             // injected before $2, not after, because this toolbar lays out in reverse and
@@ -338,10 +338,10 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: /showParticipants:\i=!0,width:\i,height:\i,idle:\i,mode:\i,popoutType:\i,awaitingRemoteSessionInfo:\i,callContainerDimensions:\i\}=e;/,
+        find: /showParticipants:\i=!0,width:\i,height:\i,idle:\i,mode:\i,popoutType:\i,awaitingRemoteSessionInfo:\i,callContainerDimensions:\i\}=\i;/,
         replacement: {
-            match: /showParticipants:(\i)=!0,width:(\i),height:(\i),idle:(\i),mode:(\i),popoutType:(\i),awaitingRemoteSessionInfo:(\i),callContainerDimensions:(\i)\}=e;/,
-            replace: "showParticipants:$1=!0,width:$2,height:$3,idle:$4,mode:$5,popoutType:$6,awaitingRemoteSessionInfo:$7,callContainerDimensions:$8}=e;globalThis.vcShowParticipants=$self.useShowStreamParticipants($1);"
+            match: /showParticipants:(\i)=!0,width:(\i),height:(\i),idle:(\i),mode:(\i),popoutType:(\i),awaitingRemoteSessionInfo:(\i),callContainerDimensions:(\i)\}=(\i);/,
+            replace: "showParticipants:$1=!0,width:$2,height:$3,idle:$4,mode:$5,popoutType:$6,awaitingRemoteSessionInfo:$7,callContainerDimensions:$8}=$9;globalThis.vcShowParticipants=$self.useShowStreamParticipants($1);"
         }
     },
     {
@@ -368,14 +368,14 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
     {
         find: "type:\"set_source_type\",sourceType:",
         replacement: {
-            match: /children:(\i)&&(\i)!==(\i)\.fS\.CAMERA\?\(0,(\i)\.jsx\)\((\i),\{onSourceSelect:(\i)\}\):\(0,\4\.jsx\)\((\i),\{onClick:/,
-            replace: "children:$2===$self.getGoLiveStreamEnhanceSourceType()?$self.renderGoLiveStreamEnhancePanel():$1&&$2!==$3.fS.CAMERA?(0,$4.jsx)($5,{onSourceSelect:$6}):(0,$4.jsx)($7,{onClick:"
+            match: /(?<=children:)(\i)&&(\i)!==\i\.\i\.CAMERA\?\(0,\i\.jsx\)\(\i,\{onSourceSelect:\i\}\):\(0,\i\.jsx\)\(\i,\{onClick:/,
+            replace: "$2===$self.getGoLiveStreamEnhanceSourceType()?$self.renderGoLiveStreamEnhancePanel():$&"
         }
     },
     {
         find: "secureFramesVerified:",
         replacement: {
-            match: /streamId:(\i)\.type===\i\.lp\.STREAM\?\1\.streamId:null/,
+            match: /streamId:(\i)\.type===\i\.\i\.STREAM\?\1\.streamId:null/,
             replace: "streamId:$1.streamId"
         }
     },
@@ -383,7 +383,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "#{intl::YCvOsO::raw}",
         replacement: [
             {
-                match: /let (?:\i,)+\{participant:(\i).{0,220}?width:(\i).{0,190}?fit:(\i)=.{0,140}?controlsBottom:\i\}=e/,
+                match: /let (?:\i,)+\{participant:(\i).{0,220}?width:(\i).{0,190}?fit:(\i)=.{0,140}?controlsBottom:\i\}=\i/,
                 replace: "$&,vcRenderedWidth=$self.useRenderedWidthFromProps({participant:$1},$2),vcState=$self.useRenderedStreamVideoState($1.id,$3)"
             },
             {
@@ -391,20 +391,20 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
                 replace: "width:vcRenderedWidth,fit:$1,onVideoResize:$2,paused:$3,popoutType:$4"
             },
             {
-                match: /(\(0,\i\.jsx\)\(\i\.A,\{participant:\i,selected:\i,popoutType:\i,width:\i,fit:\i,onVideoResize:\i,paused:\i)\}/,
+                match: /(\(0,\i\.jsx\)\(\i\.\i,\{participant:\i,selected:\i,popoutType:\i,width:\i,fit:\i,onVideoResize:\i,paused:\i)\}/,
                 replace: "$1,fit:vcState.fit,className:vcState.className,style:vcState.style,wrapperClassName:vcState.wrapperClassName,wrapperStyle:vcState.wrapperStyle}"
             }
         ]
     },
     {
-        find: ",{streamId:n,onResize:s,wrapperClassName:a}=t,{onActive:o}",
+        find: /,\{streamId:\i,onResize:\i,wrapperClassName:\i\}=\i,\{onActive:\i\}/,
         replacement: [
             {
-                match: /,\{streamId:\i,onResize:\i,wrapperClassName:\i\}=t,/,
-                replace: "$&vcWrapperStyle=$self.getRenderedMediaWrapperStyle(t.style,t.wrapperStyle),"
+                match: /,\{streamId:\i,onResize:\i,wrapperClassName:\i\}=(\i),/,
+                replace: "$&vcWrapperStyle=$self.getRenderedMediaWrapperStyle($1.style,$1.wrapperStyle),"
             },
             {
-                match: /className:r\(\)\(\i\.iE,\i,\{[^}]*\}\)(?=,onMouseDown:\i,onMouseMove:\i,onMouseUp:\i,onMouseLeave:\i,onWheel:\i,onClick:\i)/,
+                match: /className:\i\(\)\(\i\.\i,\i,\{[^}]*\}\)(?=,onMouseDown:\i,onMouseMove:\i,onMouseUp:\i,onMouseLeave:\i,onWheel:\i,onClick:\i)/,
                 replace: "$&,style:vcWrapperStyle"
             }
         ]
@@ -417,7 +417,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
                 replace: "$&vcState=$self.useRenderedStreamVideoState($1?.id,$2),"
             },
             {
-                match: /\(0,\i\.jsx\)\(\i\.A,\{onResize:(\i),wrapperClassName:(\i!==\i\.\i\.CALL_TILE\?\i\.\i:void 0),/,
+                match: /\(0,\i\.jsx\)\(\i\.\i,\{onResize:(\i),wrapperClassName:(\i!==\i\.\i\.CALL_TILE\?\i\.\i:void 0),/,
                 replace: "$self.renderZoomableCameraVideo({onResize:$1,wrapperClassName:$self.getRenderedMediaWrapperClassName($2,vcState.wrapperClassName),"
             },
             {
@@ -426,7 +426,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
             },
             {
                 match: /fit:\i,videoSpinnerContext:/,
-                replace: "fit:vcState.fit,style:vcState.style,wrapperStyle:vcState.wrapperStyle,streamKey:t.id,videoSpinnerContext:"
+                replace: "fit:vcState.fit,style:vcState.style,wrapperStyle:vcState.wrapperStyle,streamKey:arguments[0]?.participant?.id,videoSpinnerContext:"
             }
         ]
     },
@@ -452,32 +452,29 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         ]
     },
     {
-        find: /showParticipants:\i=!0,className:\i,width:\i,height:\i,layout:\i,idle:\i\}=e,\i=\i\.\i\.getVideoComponent\(\)/,
+        find: /showParticipants:\i=!0,className:\i,width:\i,height:\i,layout:\i,idle:\i\}=\i,\i=\i\.\i\.getVideoComponent\(\)/,
         replacement: [
             {
-                match: /showParticipants:(\i)=!0,className:(\i),width:(\i),height:(\i),layout:(\i),idle:(\i)\}=e,/,
-                replace: "showParticipants:$1=!0,className:$2,width:$3,height:$4,layout:$5,idle:$6}=e,vcShowParticipants=globalThis.vcShowParticipants=$self.useShowStreamParticipants($1),vcSelectedRootClassName=$self.useSelectedRootClassName(),"
+                match: /showParticipants:(\i)=!0,className:(\i),width:(\i),height:(\i),layout:(\i),idle:(\i)\}=(\i),/,
+                replace: "showParticipants:$1=!0,className:$2,width:$3,height:$4,layout:$5,idle:$6}=$7,vcShowParticipants=globalThis.vcShowParticipants=$self.useShowStreamParticipants($1),vcSelectedRootClassName=$self.useSelectedRootClassName(),"
             },
             {
-                match: /className:(\i)\(\)\((\i)\.zr,(\i)\.tR,(\i)\),children:/,
-                replace: "className:$1()($2.zr,$3.tR,$4,vcSelectedRootClassName),children:"
+                match: /(\i<=(?:2\*\i\+144|384),\i=)(\i)(&&!\i)/,
+                replace: "$1(globalThis.vcShowParticipants??$2)$3"
+            },
+            {
+                match: /className:(\i)\(\)\((\i\.\i),(\i\.\i),(\i)\),children:/,
+                replace: "className:$1()($2,$3,$4,vcSelectedRootClassName),children:"
             },
             {
                 match: /className:(\i)\(\)\((.{0,80}?)\),style:\{bottom:(\i)\.value\},children:/,
                 replace: "className:$self.getActionRowClassName($1()($2)),style:{bottom:$3.value},children:"
             },
             {
-                match: /className:(\i)\.Vx,style:\{([^{}]{0,180}?)\}(?=,children:\(0,\i\.jsx\)\(\i\.\i,\{channel:)/,
-                replace: "className:$self.getParticipantsWrapperClassName($1.Vx),style:$self.getParticipantsWrapperStyle({$2})"
+                match: /className:(\i\.\i),style:\{([^{}]{0,180}?)\}(?=,children:\(0,\i\.jsx\)\(\i\.\i,\{channel:)/,
+                replace: "className:$self.getParticipantsWrapperClassName($1),style:$self.getParticipantsWrapperStyle({$2})"
             }
         ]
-    },
-    {
-        find: "Q=D<=2*b+144,J=M&&!Q",
-        replacement: {
-            match: /J=(\i)&&!(\i)/,
-            replace: "J=(globalThis.vcShowParticipants??$1)&&!$2"
-        }
     },
     {
         find: 'location:"VideoStream"',
@@ -487,8 +484,8 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
                 replace: "[$1,$2]=$3.useState(!0),vcState=$self.useRenderedStreamVideoState(arguments[0].streamKey,arguments[0].fit)"
             },
             {
-                match: /\(0,(\i)\.t\)\((\i),"video",\i\)/,
-                replace: "(0,$1.t)($2,\"video\",vcState.fit)"
+                match: /\(0,(\i\.\i)\)\((\i),"video",\i\)/,
+                replace: "(0,$1)($2,\"video\",vcState.fit)"
             }
         ]
     },
@@ -496,8 +493,8 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "--custom-zoom-minimap-width",
         replacement: [
             {
-                match: /let\{mirror:(\i)=!1,streamId:(\i),paused:(\i)\}=e/,
-                replace: "let{mirror:$1=!1,streamId:$2,paused:$3,showPreview:re=!0,compactPreview:ce=!1}=e"
+                match: /let\{mirror:(\i)=!1,streamId:(\i),paused:(\i)\}=(\i)/,
+                replace: "let{mirror:$1=!1,streamId:$2,paused:$3,showPreview:re=!0,compactPreview:ce=!1}=$4"
             },
             {
                 match: /let (\i)=120\*Math\.min\((\i),32\/9\);return\{"--custom-zoom-minimap-width":`\$\{\1\}px`,"--custom-zoom-minimap-height":"120px"\}\},\[\2\]\)/,
@@ -509,7 +506,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "reportContainerResized:!1",
         replacement: {
             match: /\((\i)\|\|(\i)\)&&\(0,(\i)\.jsx\)\((\i)\.(\i),/,
-            replace: "e.showPreview!==!1&&($1||$2)&&(0,$3.jsx)($4.$5,"
+            replace: "arguments[0].showPreview!==!1&&($1||$2)&&(0,$3.jsx)($4.$5,"
         }
     },
     // No mirrored camera (from EquiTweaks), checked at render time so the switch in Video Settings applies without a restart.
@@ -534,7 +531,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
     {
         find: ".PREVIEW_CAMERA_MODAL,",
         replacement: {
-            match: /className:\i.\i,(?=children:\()/,
+            match: /className:\i\.\i,(?=children:\()/,
             replace: "$&style:$self.cameraPreviewStyle(),"
         }
     },

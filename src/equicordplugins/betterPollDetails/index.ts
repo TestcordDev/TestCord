@@ -8,6 +8,7 @@ import { EquicordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
 export default definePlugin({
+    id: "BetterPollDetails",
     name: "BetterPollDetails",
     description: "Shows poll percentages and vote counts before voting or expiration without disabling the ability to vote",
     authors: [EquicordDevs.lethied],

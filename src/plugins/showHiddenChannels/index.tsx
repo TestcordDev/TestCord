@@ -110,8 +110,8 @@ export default definePlugin({
                 },
                 // Always render hidden channels in servers where opt-in channels are enabled
                 {
-                    match: /(?<=\{renderLevel:\i\?4:1,threadIds:\i\}:)(?=!\i\.optInEnabled)/,
-                    replace: "$self.isHiddenChannel(this.record)?{renderLevel:this.category.isCollapsed?3:4,threadIds:_}:"
+                    match: /(?<=\{renderLevel:\i\?4:1,threadIds:(\i)\}:)(?=!\i\.optInEnabled)/,
+                    replace: "$self.isHiddenChannel(this.record)?{renderLevel:this.category.isCollapsed?3:4,threadIds:$1}:"
                 },
                 // Make empty hidden categories show up instead of disappearing
                 {
@@ -186,18 +186,18 @@ export default definePlugin({
         },
         // Discord hides the name of private channels behind "No Access"
         {
-            find: "if(e.isObfuscated())return",
+            find: ".isObfuscated())return",
             replacement: {
-                match: /(?<=a=(\i)\.name;)if\(e\.isObfuscated\(\)\)return/,
-                replace: (m, channel) => `${m} $self.isHiddenChannel(${channel})?${channel}.name:`
+                match: /(?<=\i=\i\.name;)if\((\i)\.isObfuscated\(\)\)return/,
+                replace: "$& $self.isHiddenChannel($1)?$1.name:"
             }
         },
         {
-            find: "et.t.jQ1plj",
+            find: "#{intl::CHANNEL_TOOLTIP_TEXT_LIMITED}",
             replacement: {
                 // Drop the "(Limited)" suffix on the channel type of hidden channels
-                match: /(?<=if\()\(0,\i\.A\)\((\i)\)(?=\)return \i\.intl\.string\(\i\.t\.(?:jQ1plj|qaY8Dm)\))/g,
-                replace: (m, channel) => `${m}&&!$self.isHiddenChannel(${channel})`
+                match: /(?<=if\()\(0,\i\.\i\)\((\i)\)(?=\)return \i\.intl\.string\(\i\.\i(?:#{intl::CHANNEL_TOOLTIP_TEXT_LIMITED}|#{intl::CHANNEL_TOOLTIP_VOICE_LIMITED})\))/g,
+                replace: "$&&&!$self.isHiddenChannel($1)"
             }
         },
         {
@@ -425,7 +425,7 @@ export default definePlugin({
             ]
         },
         {
-            find: "hasSpeakers:o.length>0,children:S",
+            find: "this._wrapperRef.current=",
             replacement: [
                 {
                     // Disable strange styles applied to the wrapper for hidden stage channels

@@ -18,7 +18,7 @@
 
 import { getUniqueUsername, openUserProfile } from "@utils/discord";
 import { ChannelType, RelationshipType } from "@vencord/discord-types/enums";
-import { GuildAvailabilityStore, UserUtils } from "@webpack/common";
+import { GuildAvailabilityStore, IconUtils, UserStore, UserUtils } from "@webpack/common";
 
 import settings from "./settings";
 import { ChannelDelete, GuildDelete, RelationshipRemove } from "./types";
@@ -32,32 +32,38 @@ export const removeFriend = (id: string) => manuallyRemovedFriend = id;
 export const removeGuild = (id: string) => manuallyRemovedGuild = id;
 export const removeGroup = (id: string) => manuallyRemovedGroup = id;
 
-export async function onRelationshipRemove({ relationship: { type, id } }: RelationshipRemove) {
+export async function onRelationshipRemove(e: RelationshipRemove) {
+    const relationship = e?.relationship;
+    if (!relationship?.id || relationship.type == null) return;
+    const { type, id } = relationship;
+
     if (manuallyRemovedFriend === id) {
         manuallyRemovedFriend = undefined;
         return;
     }
 
-    const user = await UserUtils.getUser(id)
-        .catch(() => null);
-    if (!user) return;
+    if (type !== RelationshipType.FRIEND && type !== RelationshipType.INCOMING_REQUEST) return;
+    if (type === RelationshipType.FRIEND && !settings.store.friends) return;
+    if (type === RelationshipType.INCOMING_REQUEST && !settings.store.friendRequestCancels) return;
+
+    const user = UserStore.getUser(id) ?? await UserUtils.getUser(id).catch(() => null);
+    const username = user ? getUniqueUsername(user) : `Unknown User (${id})`;
+    const avatarUrl = user ? user.getAvatarURL(undefined, undefined, false) : IconUtils.getDefaultAvatarURL(id);
 
     switch (type) {
         case RelationshipType.FRIEND:
-            if (settings.store.friends)
-                notify(
-                    `${getUniqueUsername(user)} removed you as a friend.`,
-                    user.getAvatarURL(undefined, undefined, false),
-                    () => openUserProfile(user.id)
-                );
+            notify(
+                `${username} removed you as a friend.`,
+                avatarUrl,
+                () => openUserProfile(id)
+            );
             break;
         case RelationshipType.INCOMING_REQUEST:
-            if (settings.store.friendRequestCancels)
-                notify(
-                    `A friend request from ${getUniqueUsername(user)} has been removed.`,
-                    user.getAvatarURL(undefined, undefined, false),
-                    () => openUserProfile(user.id)
-                );
+            notify(
+                `A friend request from ${username} has been removed.`,
+                avatarUrl,
+                () => openUserProfile(id)
+            );
             break;
     }
 }

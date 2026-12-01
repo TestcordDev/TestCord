@@ -49,7 +49,7 @@ interface ActiveBadgeSession {
     expiresAt: number;
     clientBlindSalt: Uint8Array;
     badgeClientKey: Uint8Array;
-    blindTokens: Map<string, string>;
+    blindTokenCache: Map<string, string>;
 }
 
 interface CacheEntry {
@@ -233,7 +233,7 @@ async function performHandshake(): Promise<ActiveBadgeSession | null> {
             expiresAt: sessionMsg.expiresAt,
             clientBlindSalt: base64UrlToBytes(sessionMsg.clientBlindSalt),
             badgeClientKey: base64UrlToBytes(sessionMsg.badgeClientKey),
-            blindTokens: new Map()
+            blindTokenCache: new Map()
         };
         activeSession = established;
         return established;
@@ -280,6 +280,20 @@ function scheduleFlush(delayMs = BATCH_DEBOUNCE_MS): void {
     }, delayMs);
 }
 
+async function getOrComputeBlindToken(userId: string, session: ActiveBadgeSession, signal: AbortSignal): Promise<string> {
+    const cached = session.blindTokenCache.get(userId);
+    if (cached !== undefined) return cached;
+
+    const blindToken = await computeClientBlindToken(userId, session.clientBlindSalt, signal);
+    signal.throwIfAborted();
+    if (session.blindTokenCache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = session.blindTokenCache.keys().next().value;
+        if (oldestKey !== undefined) session.blindTokenCache.delete(oldestKey);
+    }
+    session.blindTokenCache.set(userId, blindToken);
+    return blindToken;
+}
+
 async function executeQueryBatch(
     batchUserIds: string[],
     session: ActiveBadgeSession,
@@ -293,13 +307,9 @@ async function executeQueryBatch(
     const hashes: string[] = [];
 
     for (const userId of batchUserIds) {
-        let blindToken = session.blindTokens.get(userId);
-        if (blindToken === undefined) {
-            blindToken = await computeClientBlindToken(userId, session.clientBlindSalt, signal);
-            signal.throwIfAborted();
-            if (queryVersion !== badgeDataVersion) return false;
-            session.blindTokens.set(userId, blindToken);
-        }
+        const blindToken = await getOrComputeBlindToken(userId, session, signal);
+        signal.throwIfAborted();
+        if (queryVersion !== badgeDataVersion) return false;
         tokenToUserId.set(blindToken, userId);
         hashes.push(blindToken);
     }
@@ -541,7 +551,7 @@ export async function refetchEncryptedBadges(currentUserId?: string): Promise<vo
 
 export function stopEncryptedBadges(): void {
     lifecycleController.abort();
-    activeSession?.blindTokens.clear();
+    activeSession?.blindTokenCache.clear();
     activeSession = null;
     sessionPromise = null;
     if (flushTimer !== null) {

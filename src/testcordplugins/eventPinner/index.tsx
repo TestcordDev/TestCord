@@ -15,6 +15,7 @@ import managedStyle from "./styles.css?managed";
 import { EventPinIcon, EventPinnerHeaderButton, openEventPinner } from "./ui";
 
 export default definePlugin({
+    id: "EventPinner",
     name: "EventPinner",
     description: "Pin server events so deleted ones are automatically recreated with the same settings and unauthorized edits are reverted when protection is enabled. Includes counters, stats, and an activity log in the header bar menu.",
     authors: [TestcordDevs.dsghwww_41599],

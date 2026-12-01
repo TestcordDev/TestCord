@@ -71,6 +71,7 @@ const settings = definePluginSettings({
 });
 
 export default definePlugin({
+    id: "AnonymiseFileNames",
     name: "AnonymiseFileNames",
     enabledByDefault: false,
     authors: [Devs.fawn],

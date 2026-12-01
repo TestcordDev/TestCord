@@ -20,7 +20,7 @@ export function getErrorMessage(error: unknown) {
     } : {};
 
     if (e.code === "ENOENT")
-        return `Command \`${e.path || e.cmd || "unknown"}\` not found.\nPlease install it and restart Discord so it can find the command.`;
+        return `Command \`${e.path || e.cmd || "unknown"}\` not found.\nMake sure it is installed and on your PATH, then fully quit and reopen Discord.`;
 
     if (e.message) {
         if (e.cmd) {

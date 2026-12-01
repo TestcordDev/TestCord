@@ -30,6 +30,7 @@ if (!BetterYouTubeEmbeds && (FixYoutubeEmbeds?.enabled || YoutubeAdblock?.enable
 }
 
 export default definePlugin({
+    id: "BetterYouTubeEmbeds",
     name: "BetterYouTubeEmbeds",
     description: "Block ads & bypass UMG blocks",
     tags: ["Media", "Utility"],

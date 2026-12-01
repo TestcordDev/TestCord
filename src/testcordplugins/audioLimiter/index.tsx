@@ -8,493 +8,515 @@ import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { FormSwitch } from "@components/FormSwitch";
 import { TestcordDevs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { findByPropsLazy } from "@webpack";
-import { FluxDispatcher, Forms, React, Slider } from "@webpack/common";
+import { FluxDispatcher, Forms, MediaEngineStore, React, Slider, UserStore } from "@webpack/common";
 
-const configModule = findByPropsLazy("getOutputVolume");
+interface EventEmitterLike {
+    on?: (event: string, handler: (...args: unknown[]) => void) => void;
+    off?: (event: string, handler: (...args: unknown[]) => void) => void;
+    removeListener?: (event: string, handler: (...args: unknown[]) => void) => void;
+}
+
+interface VoiceConnectionLike extends EventEmitterLike {
+    context?: string;
+    mediaEngineConnectionId?: string;
+    emitter?: EventEmitterLike;
+    getUserIdBySsrc?: (ssrc: number) => string | null;
+    getLocalVolume?: (userId: string) => number;
+    setLocalVolume?: (userId: string, volume: number) => void;
+    localVolumes?: Record<string, number>;
+}
+
+interface MediaEngineLike extends EventEmitterLike {
+    connections?: Iterable<VoiceConnectionLike>;
+    emitter?: EventEmitterLike;
+}
+
+interface InboundStat {
+    ssrc?: number;
+    audioLevel?: number;
+    userId?: string;
+}
+
+const logger = new Logger("AudioLimiter");
+const SETTINGS_KEYS = [
+    "maxVolume",
+    "enableVolumeLimiting",
+    "maxDecibels",
+    "enableDbLimiting",
+    "showNotifications",
+] as const;
+
+const RESTORE_DELAY_MS = 1500;
 
 const settings = definePluginSettings({
-  // Volume limiting settings
-  maxVolume: {
-    type: OptionType.SLIDER,
-    default: 80,
-    description: "Maximum allowed volume (%)",
-    markers: [50, 60, 70, 80, 90, 100],
-    stickToMarkers: false,
-  },
-  enableVolumeLimiting: {
-    type: OptionType.BOOLEAN,
-    default: true,
-    description: "Enable system volume limiting",
-  },
-
-  // Decibel limiting settings
-  maxDecibels: {
-    type: OptionType.SLIDER,
-    default: -3,
-    description: "Maximum allowed decibels (dB)",
-    markers: [-20, -15, -10, -6, -3, 0],
-    stickToMarkers: false,
-  },
-  enableDbLimiting: {
-    type: OptionType.BOOLEAN,
-    default: true,
-    description: "Enable audio peak limiting (dB)",
-  },
-
-  // Display settings
-  showNotifications: {
-    type: OptionType.BOOLEAN,
-    default: true,
-    description: "Show limiting notifications",
-  },
-  showVisualIndicator: {
-    type: OptionType.BOOLEAN,
-    default: true,
-    description: "Show visual indicator",
-  },
+    maxVolume: {
+        type: OptionType.SLIDER,
+        default: 80,
+        description: "Maximum allowed volume (%).",
+        markers: [50, 60, 70, 80, 90, 100],
+        stickToMarkers: false,
+        onChange: () => {
+            if (limiterState.isActive) checkAndLimitVolume();
+        },
+    },
+    enableVolumeLimiting: {
+        type: OptionType.BOOLEAN,
+        default: true,
+        description: "Enable system volume limiting.",
+        onChange: () => {
+            if (limiterState.isActive) checkAndLimitVolume();
+        },
+    },
+    maxDecibels: {
+        type: OptionType.SLIDER,
+        default: -3,
+        description: "Maximum allowed decibels (dB).",
+        markers: [-20, -15, -10, -6, -3, 0],
+        stickToMarkers: false,
+    },
+    enableDbLimiting: {
+        type: OptionType.BOOLEAN,
+        default: true,
+        description: "Enable audio peak limiting (dB).",
+    },
+    showNotifications: {
+        type: OptionType.BOOLEAN,
+        default: true,
+        description: "Show limiting notifications.",
+    },
+    showVisualIndicator: {
+        type: OptionType.BOOLEAN,
+        default: false,
+        description: "Show visual indicator.",
+        hidden: true,
+    },
 });
 
-// Global limiter state
 const limiterState = {
-  isActive: false,
-  audioContext: null as AudioContext | null,
-  gainNode: null as GainNode | null,
-  analyser: null as AnalyserNode | null,
-  compressor: null as DynamicsCompressorNode | null,
-  currentLevel: 0,
-  peakLevel: 0,
-  limitingCount: 0,
-  lastNotification: 0,
-  rafId: 0,
-  volumeTimerId: 0,
+    isActive: false,
+    currentLevel: -Infinity,
+    peakLevel: -Infinity,
+    limitingCount: 0,
+    lastNotification: 0,
 };
 
-// Function to get current volume
+let removeConnectionListener: (() => void) | null = null;
+let clampVolumeTimer: ReturnType<typeof setTimeout> | null = null;
+const statsUnsubscribers = new Map<string, () => void>();
+const restoreTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const originalVolumes = new Map<string, number>();
+const attenuatedTargets = new Map<string, { connection: VoiceConnectionLike; userId: string; }>();
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null;
+}
+
 function getCurrentVolume(): number {
-  try {
-    return configModule.getOutputVolume();
-  } catch (error) {
-    console.error(
-      "Audio Limiter: Error getting volume:",
-      error
-    );
-    return 0;
-  }
+    try {
+        return MediaEngineStore.getOutputVolume();
+    } catch (error) {
+        logger.error("Error getting output volume:", error);
+        return 0;
+    }
 }
 
-// Function to set volume
-function setVolume(volume: number) {
-  try {
-    FluxDispatcher.dispatch({
-      type: "AUDIO_SET_OUTPUT_VOLUME",
-      volume: Math.max(0, Math.min(200, volume)),
-    });
-  } catch (error) {
-    console.error(
-      "Audio Limiter: Error setting volume:",
-      error
-    );
-  }
+function setOutputVolume(volume: number) {
+    try {
+        FluxDispatcher.dispatch({
+            type: "AUDIO_SET_OUTPUT_VOLUME",
+            volume: Math.max(0, Math.min(200, volume)),
+        });
+    } catch (error) {
+        logger.error("Error setting output volume:", error);
+    }
 }
 
-// Reused across frames. Allocating a fresh Uint8Array inside the rAF loop meant a
-// new heap buffer 60 times a second for the entire time the limiter was running,
-// which kept the GC busy for no reason.
-let levelBuffer: Uint8Array<ArrayBuffer> | null = null;
-
-// Function to analyze audio level
-function analyzeAudioLevel(): number {
-  if (!limiterState.analyser) return 0;
-
-  const bufferLength = limiterState.analyser.frequencyBinCount;
-  if (!levelBuffer || levelBuffer.length !== bufferLength) {
-    levelBuffer = new Uint8Array(bufferLength);
-  }
-  const dataArray = levelBuffer;
-  limiterState.analyser.getByteFrequencyData(dataArray);
-
-  // Calculate RMS level
-  let sum = 0;
-  for (let i = 0; i < bufferLength; i++) {
-    sum += dataArray[i] * dataArray[i];
-  }
-  const rms = Math.sqrt(sum / bufferLength);
-
-  // Convert to decibels
-  const db = 20 * Math.log10(rms / 255);
-  return isFinite(db) ? db : -Infinity;
-}
-
-// Function to check and limit system volume
-function checkAndLimitVolume() {
-  if (!settings.store.enableVolumeLimiting) return;
-
-  const currentVolume = getCurrentVolume();
-  const { maxVolume } = settings.store;
-
-  if (currentVolume > maxVolume) {
-    setVolume(maxVolume);
-    limiterState.limitingCount++;
-
-    // Notification with throttling (max 1 per second)
+function notifyLimited(title: string, body: string, throttleMs = 1500) {
     const now = Date.now();
-    if (
-      settings.store.showNotifications &&
-      now - limiterState.lastNotification > 1000
-    ) {
-      showNotification({
-        title: "Audio Limiter",
-        body: `Volume limited from ${currentVolume}% to ${maxVolume}%`,
-      });
-      limiterState.lastNotification = now;
-    }
-  }
+    if (!settings.store.showNotifications || now - limiterState.lastNotification < throttleMs) return;
+    showNotification({ title, body });
+    limiterState.lastNotification = now;
 }
 
-// Function to create the audio limiter
-async function createAudioLimiter() {
-  if (!settings.store.enableDbLimiting) return;
+function checkAndLimitVolume(requestedVolume?: number) {
+    if (!limiterState.isActive || !settings.store.enableVolumeLimiting) return;
 
-  try {
-    // Create audio context
-    const audioContext = new (window.AudioContext ||
-      (window as any).webkitAudioContext)();
+    const currentVolume = requestedVolume ?? getCurrentVolume();
+    const { maxVolume } = settings.store;
 
-    // Create compressor for limiting
-    const compressor = audioContext.createDynamicsCompressor();
-    compressor.threshold.value = settings.store.maxDecibels;
-    compressor.knee.value = 0;
-    compressor.ratio.value = 20; // High ratio for strict limiting
-    compressor.attack.value = 0.003; // Fast attack
-    compressor.release.value = 0.1; // Fast release
-
-    // Create gain node for final control
-    const gainNode = audioContext.createGain();
-    gainNode.gain.value = 1.0;
-
-    // Create analyser to monitor levels
-    const analyser = audioContext.createAnalyser();
-    analyser.fftSize = 256;
-    analyser.smoothingTimeConstant = 0.8;
-
-    // Connect nodes
-    compressor.connect(gainNode);
-    gainNode.connect(analyser);
-    analyser.connect(audioContext.destination);
-
-    // Update state
-    limiterState.audioContext = audioContext;
-    limiterState.gainNode = gainNode;
-    limiterState.analyser = analyser;
-    limiterState.compressor = compressor;
-
-    // Start level monitoring
-    startLevelMonitoring();
-
-    if (settings.store.showNotifications) {
-      showNotification({
-        title: "Audio Limiter",
-        body: `Audio limiting enabled at ${settings.store.maxDecibels} dB`,
-      });
+    if (currentVolume > maxVolume) {
+        if (clampVolumeTimer) clearTimeout(clampVolumeTimer);
+        clampVolumeTimer = setTimeout(() => {
+            clampVolumeTimer = null;
+            if (!limiterState.isActive || !settings.store.enableVolumeLimiting) return;
+            const latest = getCurrentVolume();
+            if (latest > settings.store.maxVolume) {
+                setOutputVolume(settings.store.maxVolume);
+            }
+        }, 0);
+        limiterState.limitingCount++;
+        notifyLimited(
+            "Audio Limiter",
+            `Volume limited from ${Math.round(currentVolume)}% to ${Math.round(maxVolume)}%.`,
+            1000
+        );
     }
-
-    return { audioContext, gainNode, analyser, compressor };
-  } catch (error) {
-    console.error(
-      "Audio Limiter: Error creating audio limiter:",
-      error
-    );
-    throw error;
-  }
 }
 
-// Function to monitor audio levels
-function startLevelMonitoring() {
-  if (!settings.store.enableDbLimiting || !limiterState.analyser) return;
+function normalizeAudioLevel(rawLevel: unknown): number {
+    const value = Number(rawLevel);
+    if (!Number.isFinite(value) || value <= 0) return 0;
+    if (value <= 1) return value;
+    if (value <= 100) return value / 100;
+    if (value <= 32767) return value / 32767;
+    return Math.min(value / 100000, 1);
+}
 
-  function monitorLevels() {
+function readInboundCandidate(source: unknown): unknown {
+    if (!isRecord(source)) return undefined;
+    const { rtp } = source;
+    if (isRecord(rtp) && rtp.inbound !== undefined) return rtp.inbound;
+    if (source.inbound !== undefined) return source.inbound;
+    return undefined;
+}
+
+function extractInboundStats(payload: unknown): InboundStat[] {
+    if (!payload) return [];
+
+    const first = Array.isArray(payload) ? payload[0] : undefined;
+    const statsProp = isRecord(payload) ? payload.stats : undefined;
+    const candidates: unknown[] = [
+        readInboundCandidate(payload),
+        readInboundCandidate(statsProp),
+        readInboundCandidate(first),
+    ];
+
+    for (const candidate of candidates) {
+        if (Array.isArray(candidate)) {
+            const entries = candidate.filter(isRecord) as InboundStat[];
+            if (entries.length) return entries;
+            continue;
+        }
+        if (isRecord(candidate)) {
+            const flattened: InboundStat[] = [];
+            for (const [userId, value] of Object.entries(candidate)) {
+                if (Array.isArray(value)) {
+                    for (const entry of value) {
+                        if (!isRecord(entry)) continue;
+                        const stat = entry as InboundStat;
+                        flattened.push({ ...stat, userId: stat.userId ?? userId });
+                    }
+                } else if (isRecord(value)) {
+                    const stat = value as InboundStat;
+                    flattened.push({ ...stat, userId: stat.userId ?? userId });
+                }
+            }
+            if (flattened.length) return flattened;
+        }
+    }
+
+    return [];
+}
+
+function getConnectionId(connection: VoiceConnectionLike): string {
+    return connection.mediaEngineConnectionId ?? "default-connection";
+}
+
+function getCurrentLocalVolume(connection: VoiceConnectionLike, userId: string): number {
+    const direct = Number(connection.getLocalVolume?.(userId));
+    if (Number.isFinite(direct)) return direct;
+    const mapped = Number(connection.localVolumes?.[userId]);
+    if (Number.isFinite(mapped)) return mapped;
+    return 100;
+}
+
+function scheduleVolumeRestore(connection: VoiceConnectionLike, userId: string, key: string) {
+    const existing = restoreTimers.get(key);
+    if (existing) clearTimeout(existing);
+
+    const timer = setTimeout(() => {
+        restoreTimers.delete(key);
+        const saved = originalVolumes.get(key);
+        if (saved == null) return;
+        try {
+            connection.setLocalVolume?.(userId, saved);
+        } catch (error) {
+            logger.error("Error restoring local volume:", error);
+        } finally {
+            originalVolumes.delete(key);
+            attenuatedTargets.delete(key);
+        }
+    }, RESTORE_DELAY_MS);
+
+    restoreTimers.set(key, timer);
+}
+
+function handleInboundStats(connection: VoiceConnectionLike, payload: unknown) {
     if (!limiterState.isActive || !settings.store.enableDbLimiting) return;
 
-    const currentLevel = analyzeAudioLevel();
-    limiterState.currentLevel = currentLevel;
+    const inboundStats = extractInboundStats(payload);
+    if (!inboundStats.length) return;
 
-    // Update peak
-    if (currentLevel > limiterState.peakLevel) {
-      limiterState.peakLevel = currentLevel;
+    const currentUserId = UserStore.getCurrentUser()?.id;
+    const { maxDecibels } = settings.store;
+    let loudestDb = -Infinity;
+
+    for (const stat of inboundStats) {
+        const level = normalizeAudioLevel(stat.audioLevel);
+        if (level <= 0) continue;
+
+        const db = 20 * Math.log10(level);
+        if (db > loudestDb) loudestDb = db;
+        if (db > limiterState.peakLevel) limiterState.peakLevel = db;
+
+        if (db <= maxDecibels) continue;
+
+        const ssrc = Number(stat.ssrc);
+        const userId = stat.userId ?? (Number.isFinite(ssrc) ? connection.getUserIdBySsrc?.(ssrc) : null);
+        if (!userId || userId === currentUserId || !connection.setLocalVolume) continue;
+
+        const key = `${getConnectionId(connection)}:${userId}`;
+        if (!originalVolumes.has(key)) {
+            originalVolumes.set(key, getCurrentLocalVolume(connection, userId));
+        }
+        attenuatedTargets.set(key, { connection, userId });
+
+        const baseVolume = originalVolumes.get(key) ?? 100;
+        const gain = Math.pow(10, (maxDecibels - db) / 20);
+        const targetVolume = Math.max(0, Math.min(baseVolume, Math.round(baseVolume * gain)));
+
+        try {
+            connection.setLocalVolume(userId, targetVolume);
+            limiterState.limitingCount++;
+            notifyLimited(
+                "Audio Limiter",
+                `Audio peak ${db.toFixed(1)} dB limited to ${maxDecibels} dB.`,
+                2000
+            );
+            scheduleVolumeRestore(connection, userId, key);
+        } catch (error) {
+            logger.error("Error attenuating loud user:", error);
+        }
     }
 
-    // Check if limiting is active
-    if (currentLevel > settings.store.maxDecibels) {
-      limiterState.limitingCount++;
-
-      const now = Date.now();
-      if (
-        settings.store.showNotifications &&
-        now - limiterState.lastNotification > 2000
-      ) {
-        showNotification({
-          title: "Audio Limiter - Limiting Active",
-          body: `Level: ${currentLevel.toFixed(1)} dB (limit: ${
-            settings.store.maxDecibels
-          } dB)`,
-        });
-        limiterState.lastNotification = now;
-      }
+    if (loudestDb > -Infinity) {
+        limiterState.currentLevel = loudestDb;
     }
-
-    // Continue monitoring
-    limiterState.rafId = requestAnimationFrame(monitorLevels);
-  }
-
-  limiterState.rafId = requestAnimationFrame(monitorLevels);
 }
 
-// Function to start volume monitoring
-function startVolumeMonitoring() {
-  if (!settings.store.enableVolumeLimiting) return;
-
-  limiterState.volumeTimerId = window.setInterval(checkAndLimitVolume, 100);
-}
-
-// Function to start the limiter
-async function startLimiter() {
-  if (limiterState.isActive) return;
-
-  try {
-    limiterState.isActive = true;
-
-    // Start volume monitoring
-    startVolumeMonitoring();
-
-    // Create audio limiter if enabled
-    if (settings.store.enableDbLimiting) {
-      await createAudioLimiter();
+function detachConnectionStats(connectionId: string) {
+    const off = statsUnsubscribers.get(connectionId);
+    if (off) {
+        off();
+        statsUnsubscribers.delete(connectionId);
     }
-
-    console.log("Audio Limiter: Limiter started successfully");
-  } catch (error) {
-    console.error(
-      "Audio Limiter: Error starting limiter:",
-      error
-    );
-    limiterState.isActive = false;
-  }
 }
 
-// Function to stop the limiter
-function stopLimiter() {
-  if (!limiterState.isActive) return;
+function attachConnectionStats(connection: VoiceConnectionLike) {
+    if (connection.context !== "default") return;
 
-  try {
-    limiterState.isActive = false;
+    const target = connection.emitter ?? connection;
+    if (!target.on) return;
 
-    cancelAnimationFrame(limiterState.rafId);
-    limiterState.rafId = 0;
-    clearInterval(limiterState.volumeTimerId);
-    limiterState.volumeTimerId = 0;
+    const connectionId = getConnectionId(connection);
+    detachConnectionStats(connectionId);
 
-    // Clean up audio context
-    if (limiterState.audioContext) {
-      limiterState.audioContext.close();
+    const onStats = (...args: unknown[]) => {
+        for (const arg of args) {
+            handleInboundStats(connection, arg);
+        }
+    };
+
+    target.on("stats", onStats);
+    statsUnsubscribers.set(connectionId, () => {
+        if (target.off) target.off("stats", onStats);
+        else if (target.removeListener) target.removeListener("stats", onStats);
+    });
+}
+
+function getMediaEngineFromStore(): MediaEngineLike | null {
+    const store: unknown = MediaEngineStore;
+    if (isRecord(store) && typeof store.getMediaEngine === "function") {
+        const result: unknown = (store.getMediaEngine as () => unknown)();
+        if (isRecord(result)) return result as MediaEngineLike;
     }
-
-    // Reset state
-    limiterState.audioContext = null;
-    limiterState.gainNode = null;
-    limiterState.analyser = null;
-    limiterState.compressor = null;
-    limiterState.currentLevel = 0;
-    limiterState.peakLevel = 0;
-    limiterState.limitingCount = 0;
-  } catch (error) {
-    console.error("Audio Limiter: Error stopping limiter:", error);
-  }
-}
-
-// Visual indicator component
-function VisualIndicator() {
-  const [currentLevel, setCurrentLevel] = React.useState(0);
-  const [peakLevel, setPeakLevel] = React.useState(0);
-
-  React.useEffect(() => {
-    if (!settings.store.showVisualIndicator || !limiterState.isActive) return;
-
-    const interval = setInterval(() => {
-      setCurrentLevel(limiterState.currentLevel);
-      setPeakLevel(limiterState.peakLevel);
-    }, 50);
-
-    return () => clearInterval(interval);
-  }, [limiterState.isActive]);
-
-  if (!settings.store.showVisualIndicator || !limiterState.isActive)
     return null;
-
-  const maxDb = settings.store.maxDecibels;
-  const currentPercent = Math.max(
-    0,
-    Math.min(100, ((currentLevel - maxDb + 20) / 20) * 100)
-  );
-  const peakPercent = Math.max(
-    0,
-    Math.min(100, ((peakLevel - maxDb + 20) / 20) * 100)
-  );
-
-  return (
-    <div
-      style={{
-        position: "fixed",
-        top: "20px",
-        right: "20px",
-        background: "rgba(0, 0, 0, 0.8)",
-        color: "white",
-        padding: "10px",
-        borderRadius: "5px",
-        fontSize: "12px",
-        zIndex: 10000,
-        minWidth: "200px",
-      }}
-    >
-      <div style={{ marginBottom: "5px", fontWeight: "bold" }}>
-        Audio Limiter
-      </div>
-      <div style={{ marginBottom: "3px" }}>
-        Level: {currentLevel.toFixed(1)} dB
-      </div>
-      <div style={{ marginBottom: "3px" }}>Peak: {peakLevel.toFixed(1)} dB</div>
-      <div style={{ marginBottom: "3px" }}>Limit: {maxDb} dB</div>
-      <div style={{ marginBottom: "3px" }}>
-        Limitations: {limiterState.limitingCount}
-      </div>
-      <div
-        style={{
-          width: "100%",
-          height: "10px",
-          background: "#333",
-          borderRadius: "5px",
-          overflow: "hidden",
-        }}
-      >
-        <div
-          style={{
-            width: `${currentPercent}%`,
-            height: "100%",
-            background: currentLevel > maxDb ? "#ff4444" : "#44ff44",
-            transition: "width 0.1s ease",
-          }}
-        />
-      </div>
-    </div>
-  );
 }
 
-// Settings component
-const _Slider = Slider as any;
+function attachMediaEngine() {
+    const engine = getMediaEngineFromStore();
+    if (!engine) return;
+
+    for (const connection of Array.from(engine.connections ?? [])) {
+        attachConnectionStats(connection);
+    }
+
+    const target = engine.emitter ?? engine;
+    if (!target.on) return;
+
+    const onConnection = (...args: unknown[]) => {
+        const connection = args[0] as VoiceConnectionLike | undefined;
+        if (connection) attachConnectionStats(connection);
+    };
+
+    target.on("connection", onConnection);
+    removeConnectionListener = () => {
+        if (target.off) target.off("connection", onConnection);
+        else if (target.removeListener) target.removeListener("connection", onConnection);
+    };
+}
+
+function startLimiter() {
+    if (limiterState.isActive) return;
+    limiterState.isActive = true;
+    checkAndLimitVolume();
+    attachMediaEngine();
+}
+
+function stopLimiter() {
+    if (!limiterState.isActive) return;
+    limiterState.isActive = false;
+
+    if (clampVolumeTimer) {
+        clearTimeout(clampVolumeTimer);
+        clampVolumeTimer = null;
+    }
+
+    if (removeConnectionListener) {
+        removeConnectionListener();
+        removeConnectionListener = null;
+    }
+
+    for (const off of statsUnsubscribers.values()) {
+        try { off(); } catch { }
+    }
+    statsUnsubscribers.clear();
+
+    for (const timer of restoreTimers.values()) {
+        clearTimeout(timer);
+    }
+    restoreTimers.clear();
+
+    for (const [key, saved] of originalVolumes) {
+        const target = attenuatedTargets.get(key);
+        if (!target) continue;
+        try {
+            target.connection.setLocalVolume?.(target.userId, saved);
+        } catch (error) {
+            logger.error("Error restoring local volume on stop:", error);
+        }
+    }
+    originalVolumes.clear();
+    attenuatedTargets.clear();
+
+    limiterState.currentLevel = -Infinity;
+    limiterState.peakLevel = -Infinity;
+    limiterState.limitingCount = 0;
+}
 
 function SettingsPanel() {
-  return (
-    <Forms.FormSection>
-      <Forms.FormTitle>Limiting Settings</Forms.FormTitle>
+    const s = settings.use(SETTINGS_KEYS);
 
-      <Forms.FormDivider />
+    return (
+        <Forms.FormSection>
+            <Forms.FormTitle>Limiting Settings</Forms.FormTitle>
 
-      <Forms.FormText>
-        This plugin automatically limits output volume to avoid sounds that are
-        too loud.
-      </Forms.FormText>
+            <Forms.FormDivider />
 
-      <Forms.FormDivider />
+            <Forms.FormText>
+                This plugin automatically limits output volume and attenuates loud voice peaks.
+            </Forms.FormText>
 
-      <Forms.FormTitle>Maximum Volume (%)</Forms.FormTitle>
-      <_Slider
-        initialValue={settings.store.maxVolume}
-        onValueChange={(value: any) => (settings.store.maxVolume = value)}
-        min={10}
-        max={100}
-        markers={[50, 60, 70, 80, 90, 100]}
-        stickToMarkers={false}
-      />
-      <Forms.FormText>
-        Maximum allowed volume: {settings.store.maxVolume}%
-      </Forms.FormText>
+            <Forms.FormDivider />
 
-      <Forms.FormDivider />
+            <Forms.FormTitle>Maximum Volume (%)</Forms.FormTitle>
+            <Slider
+                initialValue={s.maxVolume}
+                onValueChange={value => {
+                    settings.store.maxVolume = value;
+                    if (limiterState.isActive) checkAndLimitVolume();
+                }}
+                minValue={10}
+                maxValue={100}
+                markers={[50, 60, 70, 80, 90, 100]}
+                stickToMarkers={false}
+            />
+            <Forms.FormText>
+                Maximum allowed volume: {Math.round(s.maxVolume)}%
+            </Forms.FormText>
 
-      <Forms.FormTitle>Maximum Decibels (dB)</Forms.FormTitle>
-      <_Slider
-        initialValue={settings.store.maxDecibels}
-        onValueChange={(value: any) => (settings.store.maxDecibels = value)}
-        min={-20}
-        max={0}
-        markers={[-20, -15, -10, -6, -3, 0]}
-        stickToMarkers={false}
-      />
-      <Forms.FormText>
-        Maximum audio level: {settings.store.maxDecibels} dB
-      </Forms.FormText>
+            <Forms.FormDivider />
 
-      <Forms.FormDivider />
+            <Forms.FormTitle>Maximum Decibels (dB)</Forms.FormTitle>
+            <Slider
+                initialValue={s.maxDecibels}
+                onValueChange={value => { settings.store.maxDecibels = value; }}
+                minValue={-20}
+                maxValue={0}
+                markers={[-20, -15, -10, -6, -3, 0]}
+                stickToMarkers={false}
+            />
+            <Forms.FormText>
+                Maximum audio level: {s.maxDecibels.toFixed(1)} dB
+            </Forms.FormText>
 
-      <FormSwitch
-        title="Enable volume limiting"
-        value={settings.store.enableVolumeLimiting}
-        onChange={value => (settings.store.enableVolumeLimiting = value)}
-      />
-      <FormSwitch
-        title="Enable decibel limiting"
-        value={settings.store.enableDbLimiting}
-        onChange={value => (settings.store.enableDbLimiting = value)}
-      />
-      <FormSwitch
-        title="Show notifications"
-        value={settings.store.showNotifications}
-        onChange={value => (settings.store.showNotifications = value)}
-      />
-      <FormSwitch
-        title="Show visual indicator"
-        value={settings.store.showVisualIndicator}
-        onChange={value => (settings.store.showVisualIndicator = value)}
-      />
+            <Forms.FormDivider />
 
-      <Forms.FormText>
-        <strong>Status:</strong> {limiterState.isActive ? "Active" : "Inactive"}
-      </Forms.FormText>
-      <Forms.FormText>
-        <strong>Limitations applied:</strong> {limiterState.limitingCount}
-      </Forms.FormText>
-    </Forms.FormSection>
-  );
+            <FormSwitch
+                title="Enable volume limiting"
+                value={s.enableVolumeLimiting}
+                onChange={value => {
+                    settings.store.enableVolumeLimiting = value;
+                    if (value && limiterState.isActive) checkAndLimitVolume();
+                }}
+            />
+            <FormSwitch
+                title="Enable decibel limiting"
+                value={s.enableDbLimiting}
+                onChange={value => { settings.store.enableDbLimiting = value; }}
+            />
+            <FormSwitch
+                title="Show notifications"
+                value={s.showNotifications}
+                onChange={value => { settings.store.showNotifications = value; }}
+            />
+
+            <Forms.FormText>
+                <strong>Status:</strong> {limiterState.isActive ? "Active" : "Inactive"}
+            </Forms.FormText>
+            <Forms.FormText>
+                <strong>Limitations applied:</strong> {limiterState.limitingCount}
+            </Forms.FormText>
+        </Forms.FormSection>
+    );
 }
 
 export default definePlugin({
-  id: "AudioLimiter",
-  name: "AudioLimiter",
-  description:
-    "Automatically limits output volume to avoid sounds that are too loud",
+    id: "AudioLimiter",
+    name: "AudioLimiter",
+    description: "Automatically limits output volume to avoid sounds that are too loud.",
     tags: ["Voice", "Utility"],
-  authors: [TestcordDevs.x2b],
-  settings,
-  settingsAboutComponent: SettingsPanel,
+    authors: [TestcordDevs.x2b],
+    settings,
+    settingsAboutComponent: SettingsPanel,
 
-  start() {
-    console.log("Audio Limiter: Plugin started");
-    startLimiter();
-  },
-
-  stop() {
-    console.log("Audio Limiter: Plugin stopped");
-    stopLimiter();
-  },
-
-  patches: [
-    {
-      find: "AUDIO_SET_OUTPUT_VOLUME",
-      replacement: {
-        match: /AUDIO_SET_OUTPUT_VOLUME/,
-        replace: "AUDIO_SET_OUTPUT_VOLUME_LIMITED",
-      },
+    flux: {
+        AUDIO_SET_OUTPUT_VOLUME(payload: { volume?: number; }) {
+            if (typeof payload.volume === "number") {
+                checkAndLimitVolume(payload.volume);
+            }
+        },
     },
-  ],
+
+    start() {
+        logger.info("Plugin started");
+        startLimiter();
+    },
+
+    stop() {
+        logger.info("Plugin stopped");
+        stopLimiter();
+    },
 });

@@ -102,13 +102,12 @@ test("a chat bar button setting change refreshes open menus", () => {
     assert.match(listener, /path\.startsWith\("uiElements\.chatBarButtons"\)/);
 });
 
-test("refreshing invalidates the patched children of an open menu", () => {
+test("refreshing rebuilds the patched children of an open menu", () => {
     const refresh = section(contextMenuSource, "export function refreshContextMenus", "/**\n * Add a context menu patch");
     assert.match(refresh, /openMenuListeners/);
 
     const hook = section(contextMenuSource, "export function _usePatchContextMenu", "function cloneMenuChildren");
-    assert.match(hook, /openMenuListeners\.add\(listener\)/, "open menus must register a refresh listener");
-    assert.match(hook, /mountRef\.current\.stale = true/, "a refresh must invalidate the patched children");
-    // The memo is only reused while it is fresh, otherwise the refresh is a no-op.
-    assert.match(hook, /if \(!state\.stale && state\.patchedChildren/);
+    assert.match(hook, /openMenuListeners\.add\((listener|forceRender)\)/, "open menus must register a refresh listener");
+    assert.match(hook, /const children = applyAllPatches\(/, "open menus must rebuild patched children synchronously on render");
+    assert.doesNotMatch(hook, /patchedChildren/, "must not serve stale memoized children across renders");
 });

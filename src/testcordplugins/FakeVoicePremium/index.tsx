@@ -5,7 +5,7 @@
  */
 
 import { ApplicationCommandInputType, sendBotMessage } from "@api/Commands";
-import { NavContextMenuPatchCallback } from "@api/ContextMenu";
+import { NavContextMenuPatchCallback, refreshContextMenus } from "@api/ContextMenu";
 import { SettingsStore } from "@api/Settings";
 import { UserAreaButton, UserAreaRenderProps } from "@api/UserArea";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -432,7 +432,12 @@ function handleKeydown(e: KeyboardEvent) {
     }
 }
 
-function renderFakeVoiceMenuItems(includeEnabledToggle = false, enabled = faked, setEnabled?: (value: boolean) => void) {
+function renderFakeVoiceMenuItems(
+    includeEnabledToggle = false,
+    enabled = faked,
+    setEnabled?: (value: boolean) => void,
+    onChange?: () => void
+) {
     return [
         includeEnabledToggle && (
             <Menu.MenuCheckboxItem
@@ -444,6 +449,7 @@ function renderFakeVoiceMenuItems(includeEnabledToggle = false, enabled = faked,
                     const newEnabled = !enabled;
                     setEnabled?.(newEnabled);
                     setFakeVoiceEnabled(newEnabled);
+                    onChange?.();
                 }}
             />
         ),
@@ -455,6 +461,7 @@ function renderFakeVoiceMenuItems(includeEnabledToggle = false, enabled = faked,
             action={() => {
                 settings.store.fakeMute = !settings.store.fakeMute;
                 if (faked) syncFakeVoiceState();
+                onChange?.();
             }}
         />,
         <Menu.MenuCheckboxItem
@@ -466,6 +473,7 @@ function renderFakeVoiceMenuItems(includeEnabledToggle = false, enabled = faked,
                 settings.store.fakeDeafen = !settings.store.fakeDeafen;
                 applyAutoMute();
                 if (faked) syncFakeVoiceState();
+                onChange?.();
             }}
         />,
         <Menu.MenuCheckboxItem
@@ -475,6 +483,7 @@ function renderFakeVoiceMenuItems(includeEnabledToggle = false, enabled = faked,
             checked={settings.store.fakeCam}
             action={() => {
                 setFakeCameraEnabled(!settings.store.fakeCam);
+                onChange?.();
             }}
         />,
         <Menu.MenuCheckboxItem
@@ -483,7 +492,16 @@ function renderFakeVoiceMenuItems(includeEnabledToggle = false, enabled = faked,
             label="Fake Stream"
             checked={settings.store.fakeStream}
             action={() => {
-                settings.store.fakeStream = !settings.store.fakeStream;
+                const next = !settings.store.fakeStream;
+                settings.store.fakeStream = next;
+                const wasFaked = faked;
+                applyAndSync();
+                if (wasFaked) {
+                    const channel = getSelectedVoiceChannel();
+                    fakeStreamActive = Boolean(faked && channel && isSpoofed("fakeStream") && PermissionStore.can(STREAM, channel));
+                    if (channel && (fakeStreamActive || !next)) void startStream();
+                }
+                onChange?.();
             }}
         />,
         <Menu.MenuCheckboxItem
@@ -492,7 +510,19 @@ function renderFakeVoiceMenuItems(includeEnabledToggle = false, enabled = faked,
             label="Fake Game"
             checked={settings.store.fakeGame}
             action={() => {
-                settings.store.fakeGame = !settings.store.fakeGame;
+                const next = !settings.store.fakeGame;
+                settings.store.fakeGame = next;
+                const wasFaked = faked;
+                applyAndSync();
+                if (wasFaked) {
+                    const channel = getSelectedVoiceChannel();
+                    if (faked && next && channel && canUseFakeActivity(channel) && !hasFakeActivity(channel.id)) {
+                        void startActivity(channel.id);
+                    } else if (!next) {
+                        leaveActivity(channel?.id);
+                    }
+                }
+                onChange?.();
             }}
         />,
         <Menu.MenuCheckboxItem
@@ -503,6 +533,7 @@ function renderFakeVoiceMenuItems(includeEnabledToggle = false, enabled = faked,
             action={() => {
                 settings.store.cutMicTransmission = !settings.store.cutMicTransmission;
                 scheduleMicCutoffSync(faked);
+                onChange?.();
             }}
         />
     ];
@@ -617,7 +648,7 @@ const VoiceChannelContext: NavContextMenuPatchCallback = (children, { channel }:
             key="fake-voice-context"
             label="Fake Voice"
         >
-            {renderFakeVoiceMenuItems(true)}
+            {renderFakeVoiceMenuItems(true, faked, undefined, refreshContextMenus)}
         </Menu.MenuItem>
     );
 };
@@ -636,6 +667,7 @@ const AudioDeviceContext: NavContextMenuPatchCallback = (children, props: any) =
                 action={() => {
                     settings.store.fakeMute = !settings.store.fakeMute;
                     applyAndSync();
+                    refreshContextMenus();
                 }}
             />
         );
@@ -652,6 +684,7 @@ const AudioDeviceContext: NavContextMenuPatchCallback = (children, props: any) =
                     settings.store.fakeDeafen = !settings.store.fakeDeafen;
                     applyAutoMute();
                     applyAndSync();
+                    refreshContextMenus();
                 }}
             />
         );
@@ -669,6 +702,7 @@ const VideoDeviceContext: NavContextMenuPatchCallback = children => {
             checked={settings.store.fakeCam}
             action={() => {
                 setFakeCameraEnabled(!settings.store.fakeCam);
+                refreshContextMenus();
             }}
         />
     );

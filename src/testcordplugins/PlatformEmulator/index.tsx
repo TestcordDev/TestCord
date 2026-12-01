@@ -124,6 +124,7 @@ export default definePlugin({
     patches: [
         {
             find: "_doIdentify(){",
+            predicate: () => isIdentifySafe(settings.store.plateforme ?? "windows"),
             replacement: [
                 {
                     match: /window._ws=null,null!=\i/,
@@ -147,7 +148,7 @@ export default definePlugin({
             browser: info.browser
         };
     },
-    getIdentifyOverrides() {
+    getIdentifyOverrides(): Record<string, string> {
         // No-op unless aggressive spoofing is explicitly enabled.
         if (!settings.store.aggressiveSpoofing) return {};
 
@@ -160,7 +161,6 @@ export default definePlugin({
         // merges them into the payload's `properties` object.
         const overrides: Record<string, any> = {
             os: profile.os,
-            browser: "Chrome",
             device: "",
             system_locale: "en-US"
         };
@@ -185,9 +185,22 @@ export default definePlugin({
         {
             name: "verify-platform",
             description: "Verify the spoofed platform by triggering a reconnect and displaying the current spoof.",
-            execute: (args, ctx) => {
+            execute: (_args, ctx) => {
                 const platform = settings.store.plateforme ?? "windows";
                 const info = infos[platform] ?? infos.windows;
+
+                if (!isIdentifySafe(platform)) {
+                    const family = hostFamily();
+                    const allowed = family === "web" ? "Web" : "Windows, Linux, or macOS";
+                    sendBotMessage(ctx.channel.id, {
+                        content: `IDENTIFY spoofing for ${info.os} (${info.browser}) is blocked on ${family} to prevent Discord session invalidation. Select ${allowed} for active IDENTIFY spoofing.`,
+                        author: {
+                            username: "PlatformEmulator"
+                        }
+                    });
+                    return;
+                }
+
                 const aggressive = settings.store.aggressiveSpoofing
                     ? ` | Aggressive: ${settings.store.aggressiveLevel ?? "medium"}`
                     : "";

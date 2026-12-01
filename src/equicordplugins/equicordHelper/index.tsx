@@ -70,11 +70,11 @@ export default definePlugin({
             find: '"refresh-title-bar-small"',
             replacement: [
                 {
-                    match: /\i===\i\.PlatformTypes\.WINDOWS/g,
+                    match: /(?:\i===\i\.\i\.WINDOWS|\i\.\i\.WINDOWS===\i)/g,
                     replace: "false"
                 },
                 {
-                    match: /\i===\i\.PlatformTypes\.WEB/g,
+                    match: /(?:\i===\i\.\i\.WEB|\i\.\i\.WEB===\i)/g,
                     replace: "true"
                 }
             ],

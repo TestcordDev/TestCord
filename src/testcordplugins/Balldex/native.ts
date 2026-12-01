@@ -126,8 +126,9 @@ function decodePNG(buffer: Buffer): DecodedPNG {
     const currRow = Buffer.alloc(stride);
 
     for (let y = 0; y < height; y++) {
-        const filterType = raw[y * stride];
-        const rowStart = y * stride + 1;
+        const scanlineStart = y * (stride + 1);
+        const filterType = raw[scanlineStart];
+        const rowStart = scanlineStart + 1;
 
         for (let x = 0; x < width * bpp; x++) {
             const rawByte = raw[rowStart + x];

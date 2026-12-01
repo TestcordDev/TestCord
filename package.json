@@ -3,13 +3,13 @@
     "private": "true",
     "version": "2.3.6",
     "description": "The less stable fork of Equicord",
-    "homepage": "https://codeberg.org/Testcord/TestCord#readme",
+    "homepage": "https://git.testcord.dev/testcord-devs/testcord#readme",
     "bugs": {
-        "url": "https://codeberg.org/Testcord/TestCord/issues"
+        "url": "https://git.testcord.dev/testcord-devs/testcord/-/issues"
     },
     "repository": {
         "type": "git",
-        "url": "git+https://codeberg.org/Testcord/TestCord.git"
+        "url": "git+https://git.testcord.dev/testcord-devs/testcord.git"
     },
     "license": "GPL-3.0-or-later",
     "author": "x2b",

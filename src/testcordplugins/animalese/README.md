@@ -2,7 +2,7 @@
 animalese yapping in your discord client
 
 > [!WARNING]
-> don't go to Vencord support if you can't install this. 
+> don't go to Vencord support if you can't install this.
 
 ### demo
 

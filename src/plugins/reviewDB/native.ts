@@ -4,9 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { readCappedText, safeFetch } from "@main/utils/safeFetch";
 import { IpcMainInvokeEvent } from "electron";
 
 const API_URL = "https://manti.vendicated.dev/api/reviewdb";
+const ALLOWED_HOSTS = ["manti.vendicated.dev"] as const;
 
 type RequestMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
 
@@ -17,7 +19,7 @@ export async function requestReviewDb(
     token: string,
     body?: string
 ) {
-    if (!path.startsWith("/") || path.includes("://")) {
+    if (!path.startsWith("/") || path.startsWith("//") || path.includes("://")) {
         throw new Error("Invalid ReviewDB API path");
     }
 
@@ -29,18 +31,18 @@ export async function requestReviewDb(
         if (token) headers.Authorization = token;
         if (body !== undefined) headers["Content-Type"] = "application/json";
 
-        const res = await fetch(API_URL + path, {
+        const res = await safeFetch(API_URL + path, {
             method,
             headers,
             body,
-            redirect: "error",
+            allowedHosts: ALLOWED_HOSTS,
         });
 
         return {
             ok: res.ok,
             status: res.status,
             statusText: res.statusText,
-            body: await res.text(),
+            body: await readCappedText(res),
         };
     } catch (error) {
         return {

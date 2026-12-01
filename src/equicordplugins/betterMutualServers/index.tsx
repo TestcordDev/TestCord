@@ -71,6 +71,7 @@ function MemberDetails({ user, guild }: MemberDetailsProps) {
 }
 
 export default definePlugin({
+    id: "BetterMutualServers",
     name: "BetterMutualServers",
     description: "Shows roles and join dates in the Mutual Servers list.",
     tags: ["Roles", "Servers"],

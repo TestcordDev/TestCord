@@ -238,12 +238,47 @@ test("default git updater branch follows the build branch when no branch setting
     assert.ok(dev2Hash.startsWith(check.value.changes[0].hash));
 });
 
-test("macOS build PATH augmentation prepends Homebrew paths and leaves non-macOS PATH untouched", () => {
-    const { getBuildEnvPath } = loadModule<typeof import("../src/main/updater/common.ts")>("main/updater/common.ts", {});
-    assert.equal(getBuildEnvPath("/usr/bin:/bin", "linux"), "/usr/bin:/bin");
-    const macPath = getBuildEnvPath("/usr/bin:/bin", "darwin");
-    const entries = macPath.split(":");
+test("macOS build PATH augmentation prepends Homebrew paths and leaves Linux PATH untouched", async () => {
+    const env = { PATH: "/usr/bin:/bin" };
+    const load = (platform: string) => loadModule<typeof import("../src/main/updater/common.ts")>("main/updater/common.ts", {}, { process: { platform, env } });
+    assert.equal((await load("linux").getBuildEnv()).PATH, env.PATH);
+    const entries = (await load("darwin").getBuildEnv()).PATH?.split(":") ?? [];
     assert.ok(entries.indexOf("/opt/homebrew/bin") >= 0);
     assert.ok(entries.indexOf("/usr/local/bin") >= 0);
     assert.ok(entries.indexOf("/opt/homebrew/bin") < entries.indexOf("/usr/bin"));
+});
+
+test("Windows build environment finds Git in a custom installation missing from Discord's Path", async () => {
+    const env = { Path: "C:\\Windows\\System32", SystemRoot: "C:\\Windows" };
+    const install = "D:\\Developer Tools\\Git";
+    const { getBuildEnv } = loadModule<typeof import("../src/main/updater/common.ts")>("main/updater/common.ts", {
+        fs: { existsSync: (file: string) => file === `${install}\\cmd\\git.exe` },
+        child_process: {
+            execFile: Object.assign(() => undefined, {
+                [promisify.custom]: async (file: string, args: string[]) => {
+                    assert.equal(file, "C:\\Windows\\System32\\reg.exe");
+                    assert.deepEqual(Array.from(args), ["query", "HKCU\\SOFTWARE\\GitForWindows", "/v", "InstallPath"]);
+                    return { stdout: `\r\nHKEY_CURRENT_USER\\SOFTWARE\\GitForWindows\r\n    InstallPath    REG_SZ    ${install}\r\n`, stderr: "" };
+                }
+            })
+        }
+    }, { process: { platform: "win32", env } });
+
+    assert.deepEqual({ ...await getBuildEnv() }, { ...env, Path: `${env.Path};${install}\\cmd` });
+    assert.equal(env.Path, "C:\\Windows\\System32");
+});
+
+test("Windows build environment preserves Git already on Path and falls back to a standard install", async () => {
+    const env = { Path: '"D:\\Tools\\Git\\cmd"', LOCALAPPDATA: "C:\\Users\\Example\\AppData\\Local" };
+    const fallback = `${env.LOCALAPPDATA}\\Programs\\Git\\cmd`;
+    const files = new Set(["D:\\Tools\\Git\\cmd\\git.exe", `${fallback}\\git.exe`]);
+    const { getBuildEnv } = loadModule<typeof import("../src/main/updater/common.ts")>("main/updater/common.ts", {
+        fs: { existsSync: (file: string) => files.has(file) }
+    }, { process: { platform: "win32", env } });
+
+    assert.equal((await getBuildEnv()).Path, env.Path);
+    files.delete("D:\\Tools\\Git\\cmd\\git.exe");
+    assert.equal((await getBuildEnv()).Path, `${env.Path};${fallback}`);
+    files.clear();
+    assert.equal((await getBuildEnv()).Path, env.Path);
 });

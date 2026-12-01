@@ -190,20 +190,19 @@ export default definePlugin({
             replacement: [
                 // Use Decor avatar decoration hook
                 {
-                    match: /(?<=\i\)\(\(\{avatarDecoration:)\i(?=,)(?<=currentUser:(\i).+?)/,
+                    match: /(?<=\i\)\({avatarDecoration:)\i(?=,)(?<=currentUser:(\i).{0,250}?)/,
                     replace: "$self.useUserAvatarDecoration($1)??$&"
                 }
             ]
         },
         ...[
-            '"Message Username"', // Messages
-            ".nameplatePreview,{", // Nameplate preview
-            "#{intl::ayozFl::raw}", // Avatar preview
+            "#{intl::COLLECTIBLES_NAMEPLATE_PREVIEW_A11Y}", // Nameplate preview
+            "#{intl::COLLECTIBLES_PROFILE_PREVIEW_A11Y}", // Avatar preview
         ].map(find => ({
             find,
             replacement: [
                 {
-                    match: /(?<=userValue.{0,25}void 0:)((\i)\.avatarDecoration)/,
+                    match: /(?<=userValue:)((\i(?:\.author)?)\?\.avatarDecoration)/,
                     replace: "$self.useUserAvatarDecoration($2)??$1"
                 }
             ]
@@ -222,10 +221,10 @@ export default definePlugin({
             ]
         },
         {
-            find: "role:\"listitem\",innerRef",
+            find: "wrapContent:",
             replacement: {
-                match: /focusProps.\i\}=(\i).*?children:\[/,
-                replace: "$&$1.banner,"
+                match: /children:\[(?=.{0,100}\.MEMBER_LIST)/,
+                replace: "$&arguments[0].banner,"
             }
         }
     ],

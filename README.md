@@ -1,6 +1,6 @@
 <img src="./browser/icon.png" width="50" align="left" alt="Testcord">Testcord
 
-[![Release](https://img.shields.io/gitea/v/release/Testcord/TestCord?gitea_url=https%3A%2F%2Fcodeberg.org&label=Latest+Release&color=blue)](https://codeberg.org/Testcord/TestCord/releases)
+[![Release](https://img.shields.io/gitlab/v/release/testcord-devs%2Ftestcord?gitlab_url=https%3A%2F%2Fgit.testcord.dev&label=Latest+Release&color=blue)](https://git.testcord.dev/testcord-devs/testcord/-/releases)
 [![Discord](https://img.shields.io/discord/1434211283317690502?color=5865F2&label=Discord&logo=discord&logoColor=white)](https://discord.gg/EMDpkV57gW)
 [![Owner](https://img.shields.io/badge/Owner-x2b1-red?logo=codeberg&logoColor=white)](https://codeberg.org/x2b1)
 [![CO-Owner](https://img.shields.io/badge/Owner-dxrx99-orange?logo=codeberg&logoColor=white)](https://codeberg.org/dxrx99)
@@ -24,8 +24,8 @@ Testcord's included plugins can be found [here](https://Testcord.dev).
 
 **Windows**
 
-- [CLI](https://codeberg.org/Testcord/TestCord/releases/download/latest/Windows_Testcord_installer-rel_cli.exe)
-- [GUI](https://codeberg.org/Testcord/TestCord/releases/download/latest/Windows_Testcord_installer-rel.exe)
+- [CLI](https://git.testcord.dev/testcord-devs/testcord/-/releases)
+- [GUI](https://git.testcord.dev/testcord-devs/testcord/-/releases)
 
 **MacOS**
 
@@ -33,17 +33,17 @@ Testcord's included plugins can be found [here](https://Testcord.dev).
 
 **Linux**
 
-- [CLI x11 & Wayland](https://codeberg.org/Testcord/TestCord/releases/download/latest/Linux_Testcord_installer-rel_cli)
-- [GUI x11 & Wayland](https://codeberg.org/Testcord/TestCord/releases/download/latest/Linux_Testcord_installer-rel)
-- [Wayland only](https://codeberg.org/Testcord/TestCord/releases/download/latest/Linux_Testcord_installer-rel_wayland)
-- [x11 only](https://codeberg.org/Testcord/TestCord/releases/download/latest/Linux_Testcord_installer-rel_x11)
+- [CLI x11 & Wayland](https://git.testcord.dev/testcord-devs/testcord/-/releases)
+- [GUI x11 & Wayland](https://git.testcord.dev/testcord-devs/testcord/-/releases)
+- [Wayland only](https://git.testcord.dev/testcord-devs/testcord/-/releases)
+- [x11 only](https://git.testcord.dev/testcord-devs/testcord/-/releases)
 
 ## Installing Testcord Devbuild — recommended
 
 shell:
 
 ```sh
-bash -c "$(curl -fsSL https://codeberg.org/api/v1/repos/Testcord/TestCord/raw/misc/install.sh)"
+bash -c "$(curl -fsSL https://git.testcord.dev/testcord-devs/testcord/-/raw/main/misc/install.sh)"
 ```
 
 ### Dependencies
@@ -63,8 +63,8 @@ npm i -g pnpm
 Clone Testcord:
 
 ```sh
-git clone https://codeberg.org/Testcord/TestCord
-cd TestCord
+git clone https://git.testcord.dev/testcord-devs/testcord
+cd testcord
 ```
 
 Install dependencies:

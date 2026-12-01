@@ -20,4 +20,31 @@ const ModalAPI: t.ModalAPI = mapMangledModuleLazy(".modalKey?", {
     closeAllModals: filters.byCode(".getState();for", " in ")
 });
 
-export const { openModalLazy, openModal, closeModal, closeAllModals } = ModalAPI;
+const ModalsStoreAPI = mapMangledModuleLazy(".modalKey?", {
+    useModalsStore: filters.byProps("getState", "setState")
+}) as {
+    useModalsStore?: {
+        getState(): Record<string, Array<{ key?: string; }>>;
+    };
+};
+
+export const { openModalLazy, openModal, closeModal } = ModalAPI;
+
+export function closeAllModals(): void {
+    const state = ModalsStoreAPI.useModalsStore?.getState?.();
+    if (state && typeof ModalAPI.closeModal === "function") {
+        for (const contextKey in state) {
+            const modals = state[contextKey];
+            if (!Array.isArray(modals)) continue;
+            for (const modal of [...modals]) {
+                if (modal?.key) ModalAPI.closeModal(modal.key, contextKey);
+            }
+        }
+        return;
+    }
+    try {
+        ModalAPI.closeAllModals();
+    } catch {
+        (ModalAPI.closeAllModals as unknown as (excluded?: Set<string>) => void)(new Set());
+    }
+}

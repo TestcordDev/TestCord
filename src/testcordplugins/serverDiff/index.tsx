@@ -38,6 +38,7 @@ function guildContext(children: any[], props: any) {
 }
 
 export default definePlugin({
+    id: "ServerDiff",
     name: "ServerDiff",
     description: "Time machine for servers: structure snapshots, change diffs for channels, roles, permissions, and events, audit log attribution, rollback, and notifications.",
     authors: [TestcordDevs.dsghwww_41599],

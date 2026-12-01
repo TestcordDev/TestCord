@@ -211,42 +211,32 @@ export default definePlugin({
 
     patches: [
         {
-            find: "return f(r.bb.STICKERS_EVERYWHERE,e)",
-            replacement: {
-                match: /function B\(e\)\{return f\(r\.bb\.STICKERS_EVERYWHERE,e\)\}/,
-                replace: "function B(e){return true;return f(r.bb.STICKERS_EVERYWHERE,e)}",
-            },
-            predicate: () => settings.store.enableStickerBypass
-        },
-        {
-            find: "return f(r.bb.INCREASED_VIDEO_UPLOAD_QUALITY,e)",
-            replacement: {
-                match: /function O\(e\)\{return f\(r\.bb\.INCREASED_VIDEO_UPLOAD_QUALITY,e\)\}/,
-                replace: "function O(e){return true;return f(r.bb.INCREASED_VIDEO_UPLOAD_QUALITY,e)}",
-            },
-            predicate: () => settings.store.enableStreamQualityBypass
-        },
-        {
-            find: "function x(e,t){return\"high\"===e?",
-            replacement: {
-                match: /function x\(e,t\)\{return"high"===e\?/,
-                replace: 'function x(e,t){return true;return"high"===e?'
-            },
-            predicate: () => settings.store.enableStreamQualityBypass
-        },
-        {
-            find: "return f(r.bb.CLIENT_THEMES,e)",
-            replacement: {
-                match: /function G\(e\)\{return f\(r\.bb\.CLIENT_THEMES,e\)\}/,
-                replace: "function G(e){return true;return f(r.bb.CLIENT_THEMES,e)}",
-            }
-        },
-        {
-            find: "return f(r.bb.APP_ICONS,e)",
-            replacement: {
-                match: /function U\(e\)\{return f\(r\.bb\.APP_ICONS,e\)\}/,
-                replace: "function U(e){return true;return f(r.bb.APP_ICONS,e)}",
-            }
+            find: '"ProductCatalog.tsx"',
+            replacement: [
+                {
+                    match: /(?<=function \i\(\i\)\{)(?=return \i\(\i\.\i\.STICKERS_EVERYWHERE,\i\)\})/,
+                    replace: "return!0;",
+                    predicate: () => settings.store.enableStickerBypass
+                },
+                {
+                    match: /(?<=function \i\(\i\)\{)(?=return \i\(\i\.\i\.INCREASED_VIDEO_UPLOAD_QUALITY,\i\)\})/,
+                    replace: "return!0;",
+                    predicate: () => settings.store.enableStreamQualityBypass
+                },
+                {
+                    match: /(?<=function \i\(\i,\i\)\{)(?=return"high"===\i\?)/,
+                    replace: "return!0;",
+                    predicate: () => settings.store.enableStreamQualityBypass
+                },
+                {
+                    match: /(?<=function \i\(\i\)\{)(?=return \i\(\i\.\i\.CLIENT_THEMES,\i\)\})/,
+                    replace: "return!0;"
+                },
+                {
+                    match: /(?<=function \i\(\i\)\{)(?=return \i\(\i\.\i\.APP_ICONS,\i\)\})/,
+                    replace: "return!0;"
+                }
+            ]
         },
         // Patch the emoji picker in voice calls to not be bypassed by fake nitro
         {
@@ -312,7 +302,7 @@ export default definePlugin({
             find: "#{intl::STREAM_FPS_OPTION}",
             predicate: () => settings.store.enableStreamQualityBypass,
             replacement: {
-                match: /guildPremiumTier:\i\.\i\.TIER_\d,?/g,
+                match: /guildPremiumTier:(?:\i\.\i\.TIER_\d|\d),?/g,
                 replace: ""
             }
         },

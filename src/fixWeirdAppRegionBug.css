@@ -21,8 +21,15 @@ body {
 
 /* All interactive elements inside the titlebar (and overlays) must be clickable (no-drag) */
 .vc-titlebar-drag a,
+.vc-titlebar-drag a *,
 .vc-titlebar-drag button,
+.vc-titlebar-drag button *,
+.vc-titlebar-drag .backForwardButtons,
+.vc-titlebar-drag .backForwardButtons *,
+.vc-titlebar-drag [class*="backForwardButtons"],
+.vc-titlebar-drag [class*="backForwardButtons"] *,
 .vc-titlebar-drag [role="button"],
+.vc-titlebar-drag [role="button"] *,
 .vc-titlebar-drag [tabindex],
 .vc-titlebar-drag [class*="clickable"],
 .vc-titlebar-drag [class*="winButton"],
@@ -60,6 +67,10 @@ body {
 }
 
 /* Ensure interactive elements inside the titlebar can receive clicks */
+.vc-titlebar-drag .backForwardButtons,
+.vc-titlebar-drag .backForwardButtons *,
+.vc-titlebar-drag [class*="backForwardButtons"],
+.vc-titlebar-drag [class*="backForwardButtons"] *,
 .vc-titlebar-drag a,
 .vc-titlebar-drag button,
 .vc-titlebar-drag [role="button"],

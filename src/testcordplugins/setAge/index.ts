@@ -6,7 +6,9 @@
 
 import { RuntimeInterposition, RuntimeInterpositionPriority } from "@api/RuntimeInterposition";
 import { migratePluginSettings } from "@api/Settings";
+import { managedStyleRootNode } from "@api/Styles";
 import { TestcordDevs } from "@utils/constants";
+import { createAndAppendStyle } from "@utils/css";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 import { filters, find } from "@webpack";
@@ -38,6 +40,7 @@ const AgeVerificationStatus = {
 
 const CHANNEL_URL_RE = /\/(?:api\/v\d+\/)?channels\/(\d+)(?:\/|$)/;
 const JOIN_URL_RE = /\/(?:api\/v\d+\/)?(?:invites\/[A-Za-z0-9_-]+|guilds\/\d+\/members\/@me)/;
+const AGE_GATE_HIDE_CSS = 'div[data-testid="age-gate-nsfw_channel_underage"] { display: none !important; /* override Discord age gate overlay */ }';
 
 const USER_DESCRIPTOR_PROPS = [
     "date_of_birth",
@@ -62,6 +65,23 @@ let savedUserFlags: number | null = null;
 let savedDirectAgeStatus: unknown = undefined;
 let hasSavedDirectAgeStatus = false;
 let savedUserDescriptors: Record<string, PropertyDescriptor | undefined> | null = null;
+let origChannelIsNsfw: ((this: unknown, channel?: unknown) => boolean) | null = null;
+let ageGateStyle: HTMLStyleElement | null = null;
+
+function syncAgeGateStyle() {
+    const shouldHide = active && (settings.store.ageMethod !== "off" || settings.store.nsfwMethod !== "off");
+    if (shouldHide) {
+        if (!ageGateStyle) {
+            ageGateStyle = createAndAppendStyle("vc-setage-age-gate", managedStyleRootNode);
+        }
+        if (ageGateStyle.textContent !== AGE_GATE_HIDE_CSS) {
+            ageGateStyle.textContent = AGE_GATE_HIDE_CSS;
+        }
+    } else if (ageGateStyle) {
+        ageGateStyle.remove();
+        ageGateStyle = null;
+    }
+}
 
 function safe(label: string, fn: () => void) {
     try {
@@ -111,10 +131,11 @@ function isNsfwChannelRequest(url: string): boolean {
     if (!m) return false;
 
     try {
-        const channel = ChannelStore?.getChannel?.(m[1]);
+        const channel = ChannelStore?.getChannel?.(m[1]) as ({ nsfw?: boolean; nsfw_?: boolean; isNSFW?: () => boolean; }) | undefined;
         if (!channel) return false;
-        if (channel.nsfw === true) return true;
-        if (typeof (channel as any).isNSFW === "function" && (channel as any).isNSFW()) return true;
+        if (channel.nsfw === true || channel.nsfw_ === true) return true;
+        if (origChannelIsNsfw) return Boolean(origChannelIsNsfw.call(channel, channel));
+        if (typeof channel.isNSFW === "function" && channel.isNSFW()) return true;
         return false;
     } catch {
         return false;
@@ -428,6 +449,7 @@ function applyClientNsfwConsent() {
 
 function reconcileDynamicPatches() {
     clearModeRestores();
+    syncAgeGateStyle();
     if (!active) return;
 
     if (settings.store.stageMethod === "unlock") {
@@ -448,11 +470,15 @@ function reconcileDynamicPatches() {
         const ChannelNSFW = safeFindByProps("isNSFW");
         if (ChannelNSFW) {
             const origDescriptor = Object.getOwnPropertyDescriptor(ChannelNSFW, "isNSFW");
+            origChannelIsNsfw = typeof ChannelNSFW.isNSFW === "function"
+                ? (ChannelNSFW.isNSFW as (this: unknown, channel?: unknown) => boolean)
+                : null;
             Object.defineProperty(ChannelNSFW, "isNSFW", {
                 get: () => () => false,
                 configurable: true
             });
             modeRestores.push(() => {
+                origChannelIsNsfw = null;
                 if (origDescriptor) Object.defineProperty(ChannelNSFW, "isNSFW", origDescriptor);
                 else delete ChannelNSFW.isNSFW;
             });
@@ -498,6 +524,7 @@ export default definePlugin({
         active = false;
         setOnSettingsChanged(null);
         clearModeRestores();
+        syncAgeGateStyle();
         while (globalRestores.length) {
             const restore = globalRestores.pop();
             try { restore?.(); } catch (e) { logger.error("restore failed", e); }

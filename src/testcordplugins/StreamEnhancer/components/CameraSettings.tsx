@@ -16,7 +16,7 @@ import type { RenderModalProps, VideoDevice } from "@vencord/discord-types";
 import { FluxDispatcher, MediaEngineStore, Modal, openModalLazy, Select, useEffect, useRef, useState, useStateFromStores } from "@webpack/common";
 import type { CSSProperties } from "react";
 
-import { SectionHeading, streamEnhancerSettings } from "../settings";
+import { SectionHeading, streamEnhancerSettings, useStreamEnhancerModalStyle } from "../settings";
 import { Field, Segmented, Warn } from "./StreamSettings";
 
 const ccl = classNameFactory("vc-stream-enhancer-camera-");
@@ -86,6 +86,7 @@ function Preview({ deviceId }: { deviceId: string; }) {
 }
 
 const CameraSettings = ErrorBoundary.wrap(function CameraSettings({ modalProps }: { modalProps: RenderModalProps; }) {
+    useStreamEnhancerModalStyle();
     const [, redraw] = useState(0);
     const { noMirroredCamera } = streamEnhancerSettings.use(["noMirroredCamera"]);
     const deviceMap = useStateFromStores([MediaEngineStore], () => MediaEngineStore.getVideoDevices());
@@ -138,7 +139,9 @@ const CameraSettings = ErrorBoundary.wrap(function CameraSettings({ modalProps }
                             Video Settings
                         </BaseText>
                         <Paragraph style={{ color: "var(--text-muted)", fontSize: "13px", marginTop: "2px" }}>
-                            Configure camera device, live preview, mirroring, and HD capture presets.
+                            {api
+                                ? "Configure camera device, live preview, mirroring, and HD capture presets."
+                                : "Configure camera device, live preview, and mirroring."}
                         </Paragraph>
                     </div>
                 </Flex>
@@ -191,25 +194,28 @@ const CameraSettings = ErrorBoundary.wrap(function CameraSettings({ modalProps }
                         </Flex>
                     </Card>
 
-                    <SectionHeading>Advanced Camera Controls</SectionHeading>
-                    <Card variant="primary">
-                        <Flex flexDirection="column" gap={12}>
-                            <FormSwitch
-                                title="Unlocked Camera"
-                                description={api ? "Removes Discord's 720p limit." : "Needs the desktop shell. Not available in this window."}
-                                value={unlocked}
-                                disabled={!api}
-                                onChange={toggle}
-                            />
-                            <Warn title="Unlocked camera.">
-                                Resolution is negotiated up to the preset below. Your camera and connection decide the real result, and more cameras on a call cost more CPU and GPU.
-                            </Warn>
-                            <Field title="Quality Preset">
-                                <Segmented label="Quality preset" choices={presetChoices} value={active} disabled={!api || !unlocked} onChange={pick} />
-                                {api && !unlocked && <Paragraph style={{ color: "var(--text-muted)", fontSize: "12px" }}>Turn on Unlocked Camera to choose a preset.</Paragraph>}
-                            </Field>
-                        </Flex>
-                    </Card>
+                    {api && (
+                        <>
+                            <SectionHeading>Advanced Camera Controls</SectionHeading>
+                            <Card variant="primary">
+                                <Flex flexDirection="column" gap={12}>
+                                    <FormSwitch
+                                        title="Unlocked Camera"
+                                        description="Removes Discord's 720p limit."
+                                        value={unlocked}
+                                        onChange={toggle}
+                                    />
+                                    <Warn title="Unlocked camera.">
+                                        Resolution is negotiated up to the preset below. Your camera and connection decide the real result, and more cameras on a call cost more CPU and GPU.
+                                    </Warn>
+                                    <Field title="Quality Preset">
+                                        <Segmented label="Quality preset" choices={presetChoices} value={active} disabled={!unlocked} onChange={pick} />
+                                        {!unlocked && <Paragraph style={{ color: "var(--text-muted)", fontSize: "12px" }}>Turn on Unlocked Camera to choose a preset.</Paragraph>}
+                                    </Field>
+                                </Flex>
+                            </Card>
+                        </>
+                    )}
                 </Flex>
             </div>
         </Modal>

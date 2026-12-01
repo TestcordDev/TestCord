@@ -20,6 +20,7 @@ import { getNative, injectStyles, PLUGIN_NAME, removeStyles } from "./utils";
 const TOOLBAR_BUTTON_ID = `${PLUGIN_NAME}-toolbar`;
 
 export default definePlugin({
+    id: "StreamPreviewCapture",
     name: "StreamPreviewCapture",
     description: "Saves every new stream preview in the background across servers, voice channels, group chats, and specific users, with a menu, gallery, and stats.",
     authors: [TestcordDevs.dsghwww_41599],

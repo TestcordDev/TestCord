@@ -40,6 +40,39 @@ function loadEncrypted(badgeCrypto: Record<string, unknown>, fetch: unknown) {
     );
 }
 
+function loadGlobalBadges(fetch: typeof globalThis.fetch) {
+    return loadModule<typeof import("../src/equicordplugins/globalBadges/utils")>(
+        "equicordplugins/globalBadges/utils.ts",
+        {
+            "./styles.css": {},
+            "@utils/css": { classNameFactory: (prefix: string) => (name: string) => prefix + name },
+            "./settings": { settings: { store: { apiUrl: "https://badges.example/", showAero: true } } }
+        },
+        { fetch }
+    );
+}
+
+test("global badges coalesce overlapping loads, keep provider filters, and bump the cache version on refresh", async () => {
+    let requests = 0;
+    const badges = loadGlobalBadges(async () => {
+        const badge = `https://badges.example/${++requests}.png`;
+        return Response.json({ users: { "123": [
+            { badge, tooltip: "Aero", mod: "aero" },
+            { badge, tooltip: "Duplicate", mod: "equicord" }
+        ] } });
+    });
+    const first = badges.loadBadges();
+    assert.equal(badges.loadBadges(), first);
+    await first;
+    assert.equal(requests, 1);
+    assert.equal(badges.globalBadgesVersion, 1);
+    assert.equal(badges.GlobalBadges["123"].length, 1);
+    assert.equal(badges.GlobalBadges["123"][0].badge, "https://badges.example/1.png");
+    await badges.loadBadges();
+    assert.equal(badges.globalBadgesVersion, 2);
+    assert.equal(badges.GlobalBadges["123"][0].badge, "https://badges.example/2.png");
+});
+
 test("PoW rejects invalid server difficulty before hashing", async () => {
     let digestCalls = 0;
     const crypto = loadCrypto({

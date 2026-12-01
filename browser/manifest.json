@@ -4,13 +4,13 @@
     "name": "TestCord Web",
     "description": "The other cutest Discord mod now in your browser",
     "author": "TestCord",
-    "homepage_url": "https://codeberg.org/Testcord/TestCord",
+    "homepage_url": "https://git.testcord.dev/testcord-devs/testcord",
     "icons": {
         "128": "icon.png"
     },
     "host_permissions": [
         "*://*.discord.com/*",
-        "https://codeberg.org/*",
+        "https://git.testcord.dev/*",
         "https://raw.githubusercontent.com/*",
         "https://api.groq.com/*",
         "https://api.openai.com/*",

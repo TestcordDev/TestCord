@@ -77,6 +77,7 @@ async function recoverFromNativeCrash() {
 }
 
 export default definePlugin({
+    id: "WaveForge",
     name: "WaveForge",
     description: "Send voice messages with a waveform you design and any length you choose. Records reliably, converts any audio to OggOpus, and fixes the native recorder crash. Right click the upload button and pick WaveForge Voice Message.",
     tags: ["Voice"],

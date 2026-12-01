@@ -63,8 +63,9 @@ export default definePlugin({
         RELATIONSHIP_ADD: syncFriends,
         RELATIONSHIP_UPDATE: syncFriends,
         RELATIONSHIP_REMOVE(e) {
-            onRelationshipRemove(e);
+            const pending = e?.relationship?.type != null ? onRelationshipRemove(e) : undefined;
             syncFriends();
+            return pending;
         },
         CONNECTION_OPEN: syncAndRunChecks
     },

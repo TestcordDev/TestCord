@@ -18,7 +18,7 @@ import { openModal, RTCConnectionStore } from "@webpack/common";
 
 import { getLocation, type IPInfo, VoiceServerIcon, type VoiceServerInfo, VoiceServerModal } from "./VoiceServerModal";
 
-const Native = VencordNative.pluginHelpers.VoiceServerInfo as PluginNative<typeof import("./native")>;
+const Native = VencordNative?.pluginHelpers?.VoiceServerInfo as PluginNative<typeof import("./native")> | undefined;
 const REQUEST_TIMEOUT_MS = 12_000;
 const activeRequests = new Set<AbortController>();
 
@@ -109,19 +109,24 @@ async function getCurrentVoiceServerInfo(): Promise<VoiceServerInfo> {
 
     const hostname = RTCConnectionStore.getHostname();
     if (!hostname) throw new Error("Discord has not provided the voice server hostname yet.");
+    if (!Native) throw new Error("Voice server lookup is not available in this environment.");
 
     const resolved = await Native.resolveVoiceServer(hostname);
     if (!resolved.success || !resolved.addresses.length) {
         throw new Error(resolved.error ?? "Could not resolve the voice server hostname.");
     }
 
-    const info = await fetchIPInfo(resolved.addresses[0]);
-    if (!info) throw new Error("Could not retrieve information for the voice server IP.");
+    let info: IPInfo | undefined;
+    try {
+        info = await fetchIPInfo(resolved.addresses[0]);
+    } catch {
+        info = undefined;
+    }
 
     return {
         hostname: resolved.hostname,
         addresses: resolved.addresses,
-        info,
+        info: info ?? { ip: resolved.addresses[0] },
         ping: RTCConnectionStore.getLastPing()
     };
 }
@@ -229,6 +234,9 @@ export default definePlugin({
 
     flux: {
         RTC_CONNECTION_STATE() {
+            handleConnectionState();
+        },
+        VOICE_SERVER_UPDATE() {
             handleConnectionState();
         }
     },

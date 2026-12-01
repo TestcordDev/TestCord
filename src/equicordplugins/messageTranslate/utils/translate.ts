@@ -12,9 +12,35 @@ import { CachedTranslation, TranslateResponse } from "../types";
 
 const logger = new Logger("MessageTranslate");
 
+const MAX_CONCURRENT = 3;
+const RATE_LIMIT_COOLDOWN_MS = 60_000;
+
 const translationCache = new Map<string, CachedTranslation>();
 const inProgress = new Set<string>();
 const failed = new Map<string, string>();
+const waitQueue: Array<() => void> = [];
+let activeFetches = 0;
+let rateLimitedUntil = 0;
+let loggedRateLimit = false;
+
+function acquireSlot(): Promise<void> {
+    if (activeFetches < MAX_CONCURRENT) {
+        activeFetches++;
+        return Promise.resolve();
+    }
+    return new Promise(resolve => {
+        waitQueue.push(() => {
+            activeFetches++;
+            resolve();
+        });
+    });
+}
+
+function releaseSlot() {
+    activeFetches = Math.max(0, activeFetches - 1);
+    const next = waitQueue.shift();
+    if (next) next();
+}
 
 export function getCached(messageId: string): CachedTranslation | undefined {
     return translationCache.get(messageId);
@@ -33,26 +59,45 @@ export function clearCache(messageId: string) {
     failed.delete(messageId);
 }
 
-async function fetchTranslation(text: string, targetLang: string): Promise<TranslateResponse> {
+async function fetchTranslation(text: string, targetLang: string): Promise<TranslateResponse | null> {
+    if (Date.now() < rateLimitedUntil) return null;
+
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t&dj=1&q=${encodeURIComponent(text)}`;
     const response = await fetch(url);
+
+    if (response.status === 429) {
+        rateLimitedUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+        if (!loggedRateLimit) {
+            loggedRateLimit = true;
+            logger.warn("Translation API returned 429 (rate limit). Pausing translations for 60s.");
+        }
+        return null;
+    }
 
     if (!response.ok) {
         throw new Error(`Translation API returned ${response.status} ${response.statusText}`);
     }
 
+    loggedRateLimit = false;
     return await response.clone().json();
 }
 
 export async function translate(messageId: string, text: string): Promise<CachedTranslation | null> {
     if (inProgress.has(messageId)) return null;
-    if (translationCache.has(messageId)) return translationCache.get(messageId)!;
+    const cached = translationCache.get(messageId);
+    if (cached) return cached;
+    if (Date.now() < rateLimitedUntil) return null;
 
     inProgress.add(messageId);
+    await acquireSlot();
 
     try {
+        if (Date.now() < rateLimitedUntil) return null;
+
         const targetLang = settings.store.targetLanguage.trim().toLowerCase();
         const response = await fetchTranslation(text, targetLang);
+        if (!response) return null;
+
         const sourceLang = response.src.trim().toLowerCase();
 
         if (sourceLang === targetLang || response.confidence < settings.store.confidenceRequirement || getExcludedLanguages().has(sourceLang)) {
@@ -83,13 +128,16 @@ export async function translate(messageId: string, text: string): Promise<Cached
         return entry;
     } catch (e) {
         logger.error("Translation failed", e);
-        failed.set(messageId, text);
-        if (TRANSLATION_CACHE_MAX < Infinity && failed.size > TRANSLATION_CACHE_MAX) {
-            const first = failed.keys().next().value;
-            if (first !== undefined) failed.delete(first);
+        if (Date.now() >= rateLimitedUntil) {
+            failed.set(messageId, text);
+            if (TRANSLATION_CACHE_MAX < Infinity && failed.size > TRANSLATION_CACHE_MAX) {
+                const first = failed.keys().next().value;
+                if (first !== undefined) failed.delete(first);
+            }
         }
         return null;
     } finally {
+        releaseSlot();
         inProgress.delete(messageId);
     }
 }

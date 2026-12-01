@@ -114,7 +114,7 @@ const activeStack: string[] = [];
 const SLOW_CALL_WARN_LIMIT = 5;
 let heapTrackingEnabled = false;
 
-let slowCallThresholdMs = 16; // configurable threshold for slow call spikes
+let slowCallThresholdMs = 32; // configurable threshold for slow call spikes
 
 // ─── Auto-instrumentation state ─────────────────────────────
 let instrumented = false;
@@ -395,14 +395,15 @@ function forgetListener(target: EventTarget, type: string, listener: EventListen
 /**
  * Calculates Composite Impact Score from measurable signals.
  *
- * Impact Score = (CPU_ms * 0.5) + (Slow_Spikes * 25) + (Active_Resources * 5)
+ * Impact Score = (CPU_ms * 0.5) + min(Slow_Spikes * 8, 60) + (Active_Resources * 5)
  */
 export function calculateImpactScore(
     cpuMs: number,
     slowSpikes: number,
     activeResources: number
 ): number {
-    const score = (cpuMs * 0.5) + (slowSpikes * 25) + (activeResources * 5);
+    const spikeScore = Math.min(slowSpikes * 8, 60);
+    const score = (cpuMs * 0.5) + spikeScore + (activeResources * 5);
     return Math.round(score * 10) / 10;
 }
 
@@ -419,8 +420,8 @@ export function computeAdvisoriesAndSignals(
     const signals: SignalFlag[] = [];
 
     if (cpuMs > 50) signals.push("Noticeable CPU");
-    if (slowSpikes > 0) signals.push("Slow spike");
-    if (maxCallMs > 30 || callCount > 200) signals.push("Slow calls");
+    if (slowSpikes >= 3) signals.push("Slow spike");
+    if (maxCallMs > 50 || callCount > 200) signals.push("Slow calls");
     if (activeResources > 5) signals.push("Active listeners");
 
     let advisory: string | null = null;
