@@ -46,6 +46,7 @@ import { CloudUploadPlatform } from "@vencord/discord-types/enums";
 import { ChannelStore, CloudUploader, ConfirmModal, Constants, GuildMemberStore, openModal, Parser, PermissionsBits, PermissionStore, RelationshipStore, RestAPI, SelectedChannelStore, showToast, SnowflakeUtils, Toasts, UserStore } from "@webpack/common";
 import { JSX } from "react";
 
+import gitBranch from "~git-branch";
 import plugins, { PluginMeta } from "~plugins";
 
 import SettingsPlugin from "./settings";
@@ -161,6 +162,7 @@ async function generateDebugInfoMessage() {
         Testcord:
             `v${VERSION} • [${gitHashShort}](<${getRepoCommitUrl(gitHash, gitRemote)}>)` +
             `${IS_EQUIBOP ? "" : SettingsPlugin.getVersionInfo()} - ${Intl.DateTimeFormat("en-US", { dateStyle: "medium" }).format(BUILD_TIMESTAMP)}`,
+        Branch: gitBranch,
         Client: `${RELEASE_CHANNEL} ~ ${clientString}`,
         Platform: platformDisplay
     };

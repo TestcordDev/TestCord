@@ -629,6 +629,11 @@ function shouldAnimateNameEffects(isHovered: boolean, isEffectVisible = true): b
     return isHovered || (isEffectVisible && settings.store.alwaysAnimateEffects);
 }
 
+// wrapEmojis is Discord's useMemo-based emoji splitter, so it may only be called from a component.
+function EmojiText({ text }: { text: string; }) {
+    return <>{wrapEmojis(text)}</>;
+}
+
 function isNativeGradientGlowActive(
     styles: DisplayNameStyles | null | undefined,
     animate: boolean,
@@ -930,31 +935,17 @@ function renderUsername(
     let fourth = outputs.shift();
     let fifth = outputs.shift();
 
-    const firstValueWrapped = hookless ?
-        (first.name || "")
-        : wrapEmojis(first.name || "");
+    // wrapEmojis is React's useMemo-based emoji splitter. It must run inside a component, never in
+    // renderUsername: this function returns early for disabled surfaces and unresolved authors, so a
+    // hook here would register on some renders of a message row and not others, shifting React's
+    // hook slots and crashing the following Discord useMemo with "reading 'length'".
+    const wrapText = (text: string) => hookless ? text : <EmojiText text={text} />;
 
-    const secondValueWrapped = hookless ?
-        ((second ?? {}).name || "")
-        : wrapEmojis((second ?? {}).name || "");
-
-    const thirdValueWrapped = hookless ?
-        ((third ?? {}).name || "")
-        : wrapEmojis((third ?? {}).name || "");
-
-    const fourthValueWrapped = hookless ?
-        ((fourth ?? {}).name || "")
-        : wrapEmojis((fourth ?? {}).name || "");
-
-    const fifthValueWrapped = hookless ?
-        ((fifth ?? {}).name || "")
-        : wrapEmojis((fifth ?? {}).name || "");
-
-    first.wrapped = firstValueWrapped;
-    second && (second.wrapped = secondValueWrapped);
-    third && (third.wrapped = thirdValueWrapped);
-    fourth && (fourth.wrapped = fourthValueWrapped);
-    fifth && (fifth.wrapped = fifthValueWrapped);
+    first.wrapped = wrapText(first.name || "");
+    second && (second.wrapped = wrapText(second.name || ""));
+    third && (third.wrapped = wrapText(third.name || ""));
+    fourth && (fourth.wrapped = wrapText(fourth.name || ""));
+    fifth && (fifth.wrapped = wrapText(fifth.name || ""));
 
     if (isMessage && !messages) {
         return [null, null, null];
