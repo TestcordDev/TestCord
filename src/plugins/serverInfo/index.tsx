@@ -6,12 +6,12 @@
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
+import ErrorBoundary from "@components/ErrorBoundary";
 import { InfoIcon } from "@components/Icons";
 import { Devs, EquicordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { Guild } from "@vencord/discord-types";
-import { Menu } from "@webpack/common";
-import { ComponentType } from "react";
+import { GuildChannelStore, GuildRoleStore, Menu, SnowflakeUtils, UserStore } from "@webpack/common";
 
 import { openGuildInfoModal } from "./GuildInfoModal";
 
@@ -60,18 +60,8 @@ export default definePlugin({
     searchTerms: ["guild", "info", "ServerProfile"],
     isModified: true,
     settings,
-    patches: [
-        {
-            find: ".MUTUAL_FRIENDS_LIST})",
-            replacement: {
-                match: /function (\i)\(\i\)\{let\{user:\i,status:\i,guildId:\i,channelId:\i,onSelect:\i\}=\i/,
-                replace: "$self.FriendRow=$1;$&"
-            }
-        }
-    ],
     contextMenus: {
         "guild-context": makePatch(false),
         "guild-header-popout": makePatch(true)
-    },
-    FriendRow: null as ComponentType<any> | null
+    }
 });
