@@ -515,7 +515,7 @@ export default definePlugin({
             const message = useStateFromStores(
                 [MessageStore],
                 () => MessageStore.getMessage(channelId, messageId) as MLMessage,
-                null,
+                [channelId, messageId],
                 (oldMsg, newMsg) =>
                     oldMsg?.editHistory === newMsg?.editHistory &&
                     oldMsg?.diffViewDisabled === newMsg?.diffViewDisabled &&
