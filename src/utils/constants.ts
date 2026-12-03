@@ -1382,7 +1382,11 @@ export const EquicordDevs = Object.freeze({
     Rockykln: {
         name: "Rockykln",
         id: 722068753617125466n
-    }
+    },
+    greyxp1: {
+        name: "greyxp1",
+        id: 1233920168196046892n
+    },
 } satisfies Record<string, Dev>);
 
 export const TestcordDevs = /* #__PURE__*/ Object.freeze({
