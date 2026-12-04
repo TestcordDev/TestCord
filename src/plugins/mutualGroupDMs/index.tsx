@@ -91,28 +91,9 @@ export default definePlugin({
     description: "Shows mutual group dms in profiles",
     tags: ["Friends", "Appearance"],
     authors: [Devs.amia],
+    isModified: true,
 
     patches: [
-        // Legacy User Profile Modal
-        {
-            find: ".BOT_DATA_ACCESS?(",
-            replacement: [
-                {
-                    match: /(?<=initialSection:\i=\i\.\i\.USER_INFO,onClose:\i\}=)(\i)/,
-                    replace: "$self.getProps($1)"
-                },
-                {
-                    match: /\(0,\i\.jsx\)\(\i,\{items:\i,section:(\i)/,
-                    replace: "$1==='MUTUAL_GDMS'?$self.renderMutualGDMs({...arguments[0],isLegacy:true}):$&"
-                },
-                // Discord adds spacing between each item which pushes our tab off screen.
-                // set the gap to zero to ensure ours stays on screen
-                {
-                    match: /className:\i\.\i(?=,type:"top")/,
-                    replace: '$& + " vc-mutual-gdms-modal-tab-bar"'
-                }
-            ]
-        },
         // User Profile Modal v2
         {
             find: ".WIDGETS?",
@@ -122,7 +103,7 @@ export default definePlugin({
                     replace: "$self.getProps($1)"
                 },
                 {
-                    match: /children:(?=.{0,100}?component:.+?section:(\i))/,
+                    match: /children:(?=.{0,100}?component:.{0,200}?section:(\i))/,
                     replace: "$&$1.section==='MUTUAL_GDMS'?$self.renderMutualGDMs(arguments[0]):"
                 },
                 // Make the gap between each item smaller so our tab can fit.
@@ -181,13 +162,13 @@ export default definePlugin({
         return props;
     },
 
-    renderMutualGDMs: ErrorBoundary.wrap(({ user, onClose, isLegacy }: { user: User, onClose: () => void; isLegacy: boolean; }) => {
+    renderMutualGDMs: ErrorBoundary.wrap(({ user, onClose }: { user: User, onClose: () => void; }) => {
         const mutualGDms = useMemo(() => getMutualGroupDms(user.id), [user.id]);
         const entries = renderClickableGDMs(mutualGDms, onClose);
 
         return (
             <ScrollerThin
-                className={classes(TabBarClasses.tabPanelScroller, !isLegacy && "vc-mutual-gdms-scroller")}
+                className={classes(TabBarClasses.tabPanelScroller, "vc-mutual-gdms-scroller")}
                 fade={true}
                 onClose={onClose}
             >
