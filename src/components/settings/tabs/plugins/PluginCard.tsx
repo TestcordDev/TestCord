@@ -8,6 +8,7 @@ import { showNotice } from "@api/Notices";
 import { PluginHealth } from "@api/PluginHealth";
 import { hasAnyVisibleSettings, isPluginEnabled, pluginRequiresRestart, startDependenciesRecursive, startPlugin, stopPlugin } from "@api/PluginManager";
 import { Settings, useSettings } from "@api/Settings";
+import { ConfirmModal } from "@components/ConfirmModal";
 import { CogWheel, InfoIcon } from "@components/Icons";
 import { Paragraph } from "@components/Paragraph";
 import { AddonCard } from "@components/settings/AddonCard";
@@ -19,7 +20,7 @@ import { classes } from "@utils/misc";
 import { getPluginWarning, PluginWarningInfo } from "@utils/pluginWarnings";
 import { getTestcordModifiedDetails, isTestcordModified, TestcordPluginIconUrl } from "@utils/testcordIcons";
 import { Plugin, PluginTag } from "@utils/types";
-import { ConfirmModal, openModal, React, showToast, Toasts, Tooltip } from "@webpack/common";
+import { openModal, React, showToast, Toasts, Tooltip } from "@webpack/common";
 
 import { PluginMeta } from "~plugins";
 
@@ -46,7 +47,6 @@ function showEnableWarningModal(
             cancelText="Cancel"
             variant={isExp ? "critical-primary" : "primary"}
             onConfirm={onConfirm}
-            onCancel={props.onClose}
         >
             <div>
                 {isExp ? (
