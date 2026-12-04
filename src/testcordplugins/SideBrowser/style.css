@@ -1,0 +1,40 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * Adapted from Evi's Side Browser (BleedDev/evi), 2026.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+.tc-side-browser-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.tc-side-browser-settings-mode,
+.tc-side-browser-settings-sites {
+    display: grid;
+    gap: 8px;
+}
+
+.tc-side-browser-settings-mode label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.tc-side-browser-settings-mode select,
+.tc-side-browser-settings-sites textarea {
+    min-width: 0;
+    padding: 8px;
+    color: var(--text-default, var(--text-normal, #dbdee1));
+    background: var(--background-base-lower, var(--background-secondary, #2b2d31));
+    border: 1px solid var(--border-subtle, var(--background-modifier-accent, #444));
+    border-radius: 4px;
+    font: inherit;
+}
+
+.tc-side-browser-settings-sites textarea { resize: vertical; }
+.tc-side-browser-settings-sites p { margin: 0; color: var(--text-muted, #949ba4); font-size: 12px; }
+.tc-side-browser-settings [class*="divider__"] { margin: 8px 0; }

@@ -20,11 +20,12 @@ function compile(source: string): string {
 }
 
 test("encrypted badge cache and compatibility mirror preserve the server order and all metadata", () => {
-    const source = cacheSource.slice(cacheSource.indexOf("function setCachedUserBadges("), cacheSource.indexOf("async function performHandshake("));
+    const body = cacheSource.slice(cacheSource.indexOf("function setCachedUserBadges("), cacheSource.indexOf("async function performHandshake("));
+    const helpers = cacheSource.slice(cacheSource.indexOf("const VISIBLE_BADGE_KEYS"), cacheSource.indexOf("let activeSession"));
     const mirror: Record<string, EncryptedBadgeRecord[]> = {};
     const cache = new Map<string, { badges: EncryptedBadgeRecord[]; expiresAt: number; }>();
-    const setCached: (userId: string, badges: EncryptedBadgeRecord[]) => void = runInNewContext(`${compile(source)}\nsetCachedUserBadges;`, {
-        decryptedCache: cache, badgesMirrorTarget: mirror, MAX_CACHE_ENTRIES: 2000, CACHE_TTL_MS: 60_000
+    const setCached: (userId: string, badges: EncryptedBadgeRecord[]) => void = runInNewContext(`${compile(helpers)}\n${compile(body)}\nsetCachedUserBadges;`, {
+        decryptedCache: cache, badgesMirrorTarget: mirror, MAX_CACHE_ENTRIES: 2000, CACHE_TTL_MS: 60_000, EMPTY_CACHE_TTL_MS: 30_000
     });
     const badges = [
         { tooltip: "Cat", badge: "cat.png", rarity: 0, detail: "Hello" },
@@ -51,7 +52,10 @@ test("profile badges follow saved order with stable ids, including badges sharin
     ];
     const mirror: Record<string, EncryptedBadgeRecord[]> = {};
     const render: (userId: string) => Array<{ id: string; description: string; rarity?: number; }> = runInNewContext(`${compile(source)}\ngetTestCordCustomBadges;`, {
-        Settings: { plugins: {} }, getEncryptedCustomBadgesSync: () => records,
+        // Viewing another user's custom badges is the opt-in global-spoof feature.
+        Settings: { plugins: { TestcordHelper: { showGlobalSpoofedBadges: true } } }, getEncryptedCustomBadgesSync: () => records,
+        // Helpers the real module provides; this test extracts a single method.
+        globalSpoofsVisible: () => true,
         TestcordCustomBadges: mirror, getTbadgesAssetUrls: (badge: string) => [badge],
         activeTbadgesRawBase: "https://example.com", BadgePosition: { START: 0 },
         safeCosmeticIcon: () => false,

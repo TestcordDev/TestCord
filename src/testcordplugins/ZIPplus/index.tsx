@@ -560,10 +560,11 @@ export default definePlugin({
 
     patches: [
         {
-            find: "#{intl::IMG_ALT_ATTACHMENT_FILE_TYPE}",
+            find: /#{intl::IMG_ALT_ATTACHMENT_FILE_TYPE}|\.\/icon-file-\$\{/,
             replacement: {
-                match: /(?<=\.filesize\(\i\).{0,30}?)null!=(\i)&&\1\(\)(?=\]\}\)\})/,
-                replace: "$&,$self.ZipAttachmentPreview({attachment:{filename:arguments[0].fileName,url:arguments[0].url}})"
+                // The adjacent-content tail can sit hundreds of characters and several lines past the destructure.
+                match: /renderAdjacentContent:(\i)(?:,[^}]{0,100})?\}=(\i);\s{0,20}return[\s\S]{0,600}?null!=\1&&\1\(\)(?=\s{0,20}\]\s{0,20}\})/,
+                replace: "$&,$self.ZipAttachmentPreview({attachment:{url:$2.url,filename:$2.fileName}})"
             }
         }
     ],

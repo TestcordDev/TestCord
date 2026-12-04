@@ -8,8 +8,12 @@ import { showNotification } from "@api/Notifications/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
+import { closeModal, openModal } from "@utils/modal";
+import { escapeRegExp } from "@utils/text";
 import definePlugin, { OptionType } from "@utils/types";
-import { FluxDispatcher, Toasts } from "@webpack/common";
+import { ChannelStore, ConfirmModal, FluxDispatcher, React, Toasts } from "@webpack/common";
+
+import automodPresets from "./automodPresets";
 
 const Flogger = new Logger("RobloxFilter", "#00ff88");
 
@@ -18,6 +22,11 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Enable filtering (censor/replace/block). When off, messages pass through freely.",
         default: true,
+    },
+    warnOnAutomodPresets: {
+        type: OptionType.BOOLEAN,
+        description: "Warn before sending bundled automod preset terms outside one-to-one DMs. Does not change the message or override category filtering.",
+        default: false,
     },
     actionOnViolation: {
         type: OptionType.SELECT,
@@ -466,7 +475,7 @@ function censorContent(content: string, violations: ViolationPattern[]): { newCo
     return { newContent: modified, censored: modified !== content };
 }
 
-async function onBeforeMessageSend(channelId: string, messageObj: { content: string; }) {
+async function applyCategoryFilter(channelId: string, messageObj: { content: string; }) {
     const { content } = messageObj;
     if (!content || content.trim().length === 0) return;
 
@@ -543,6 +552,58 @@ async function onBeforeMessageSend(channelId: string, messageObj: { content: str
     }
 
     return { cancel: false };
+}
+
+const automodRegex = new RegExp(automodPresets.map(escapeRegExp).join("|"), "i");
+const pendingWarnings = new Set<() => void>();
+
+function cancelWarnings() {
+    for (const cancel of pendingWarnings) cancel();
+    pendingWarnings.clear();
+}
+
+function confirmPresetTerm(term: string): Promise<boolean> {
+    return new Promise(resolve => {
+        let settled = false;
+        let key: string | undefined;
+        const finish = (confirmed: boolean) => {
+            if (settled) return;
+            settled = true;
+            pendingWarnings.delete(cancel);
+            resolve(confirmed);
+        };
+        const cancel = () => {
+            finish(false);
+            if (key) closeModal(key);
+        };
+        pendingWarnings.add(cancel);
+        try {
+            key = openModal(props => (
+                <ConfirmModal
+                    {...props}
+                    title="Automod preset warning"
+                    confirmText="Send Anyway"
+                    cancelText="Cancel"
+                    onConfirm={() => finish(true)}
+                    onCancel={() => finish(false)}
+                >
+                    <p>Your message contains the bundled automod preset term <strong>{term}</strong>.</p>
+                    <p>A server may block or moderate it. This local check does not know the server's rules.</p>
+                </ConfirmModal>
+            ), { onCloseCallback: () => finish(false) });
+        } catch {
+            finish(false);
+        }
+    });
+}
+
+async function onBeforeMessageSend(channelId: string, messageObj: { content: string; }) {
+    const result = await applyCategoryFilter(channelId, messageObj);
+    if (result?.cancel) return result;
+    if (!settings.store.warnOnAutomodPresets || !messageObj.content || ChannelStore.getChannel(channelId)?.isDM()) return result;
+    const match = automodRegex.exec(messageObj.content);
+    if (match && !await confirmPresetTerm(match[0])) return { cancel: true };
+    return result;
 }
 
 export default definePlugin({

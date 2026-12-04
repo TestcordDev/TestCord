@@ -10,9 +10,10 @@ import { classes } from "@utils/misc";
 import { ColorPicker, ContextMenuApi, Menu, Tooltip, useEffect, useRef, useStateFromStores } from "@webpack/common";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactElement } from "react";
 
-import { shouldShowViewerResizeSlider } from "../settings";
+import { shouldShowViewerResizeSlider, streamEnhancerSettings } from "../settings";
 import * as streamState from "../state";
 import type { StreamFitMode, StreamParticipant } from "../types";
+import { attachStreamCrop, cropOptions, getStreamCrop, setStreamCrop, setViewerZoom } from "./ZoomCrop";
 
 const cl = classNameFactory("vc-stream-enhancer-");
 
@@ -62,8 +63,11 @@ const streamFitOptions = [
 ] as const satisfies ReadonlyArray<readonly [StreamFitMode, string]>;
 
 const menuSliderDebounceMs = 75;
+const cropSettingsKeys = ["crops", "fillOnZoom"] as const;
 
-function StreamFitMenu({ participant }: { participant: StreamParticipant; }) {
+function StreamFitMenu({ participant, anchor }: { participant: StreamParticipant; anchor: HTMLElement | null; }) {
+    const { fillOnZoom } = streamEnhancerSettings.use(cropSettingsKeys);
+    const crop = getStreamCrop(participant);
     const participantRef = useRef(participant);
     const debouncedWidthChangeRef = useRef<((value: number) => void) | undefined>(undefined);
     const debouncedHeightChangeRef = useRef<((value: number) => void) | undefined>(undefined);
@@ -104,6 +108,12 @@ function StreamFitMenu({ participant }: { participant: StreamParticipant; }) {
                     action={() => streamState.setRenderedStreamFit(participant, value)}
                 />
             ))}
+            {streamState.isStreamParticipant(participant) && <>
+                <Menu.MenuItem id="stream-enhancer-crop" label="Crop stream">
+                    {cropOptions.map(({ label, value }) => <Menu.MenuRadioItem key={label} id={`stream-enhancer-crop-${label}`} group="stream-enhancer-crop" label={label} checked={crop === value} action={() => setStreamCrop(participant, value)} />)}
+                </Menu.MenuItem>
+                <Menu.MenuCheckboxItem id="stream-enhancer-fill-on-zoom" label="Skip black bars when zooming (up to 200%)" checked={fillOnZoom} action={() => { streamEnhancerSettings.store.fillOnZoom = !fillOnZoom; }} />
+            </>}
             <Menu.MenuSeparator />
             <Menu.MenuItem id="stream-enhancer-video-settings" label="Video Settings" action={() => { }}>
                 <>
@@ -246,7 +256,7 @@ function StreamFitMenu({ participant }: { participant: StreamParticipant; }) {
                             minValue={streamState.minRenderedStreamScalePercent}
                             maxValue={streamState.maxRenderedStreamScalePercent}
                             value={scalePercent}
-                            onChange={(value: number) => streamState.setRenderedStreamScale(participant, value / 100)}
+                            onChange={(value: number) => setViewerZoom(participant, value / 100, anchor)}
                             renderValue={(value: number) => `${value.toFixed(0)}%`}
                         />
                         )}
@@ -287,17 +297,19 @@ function StreamFitMenu({ participant }: { participant: StreamParticipant; }) {
                 id="stream-enhancer-reset"
                 className={cl("menu-reset")}
                 label="Reset"
-                action={() => streamState.resetRenderedStreamMenuState(participant)}
+                action={() => { setStreamCrop(participant, 0); streamState.resetRenderedStreamMenuState(participant); }}
             />
         </Menu.Menu>
     );
 }
 
-const openRenderedStreamFitMenu = (event: ReactMouseEvent<HTMLDivElement>, participant: StreamParticipant) => {
-    ContextMenuApi.openContextMenu(event, () => <StreamFitMenu participant={participant} />);
+const openRenderedStreamFitMenu = (event: ReactMouseEvent<HTMLDivElement>, participant: StreamParticipant, anchor: HTMLElement | null) => {
+    ContextMenuApi.openContextMenu(event, () => <StreamFitMenu participant={participant} anchor={anchor} />);
 };
 
 export function ViewerControls({ participant, className }: { participant: StreamParticipant; className?: string; }) {
+    streamEnhancerSettings.use(cropSettingsKeys);
+    const crop = getStreamCrop(participant);
     const canPopout = streamState.isStreamParticipant(participant);
     const mediaLabel = streamState.getParticipantMediaLabel(participant);
     const fitMode = useStateFromStores([streamState.renderedStreamScaleStore], () => streamState.getRenderedStreamFitMode(participant.id), [participant.id]);
@@ -324,9 +336,10 @@ export function ViewerControls({ participant, className }: { participant: Stream
         streamState.setStreamFitAnchor(participant.id, fitButtonRef.current);
         streamState.applyStreamFitToDom(participant.id);
         streamState.applyStreamScaleToDom(participant.id);
+        const detachCrop = attachStreamCrop(fitButtonRef.current, participant, crop);
 
-        return () => streamState.setStreamFitAnchor(participant.id, null);
-    }, [participant.id, fitMode, scalePercent]);
+        return () => { detachCrop(); streamState.setStreamFitAnchor(participant.id, null); };
+    }, [participant.id, fitMode, scalePercent, crop]);
 
     return (
         <div className={cl("viewer-actions")}>
@@ -341,7 +354,7 @@ export function ViewerControls({ participant, className }: { participant: Stream
                         className={classes(cl("viewer-action-button"), cl("viewer-action-button-icon"), className)}
                         role="button"
                         tabIndex={0}
-                        onClick={event => openRenderedStreamFitMenu(event, participant)}
+                        onClick={event => openRenderedStreamFitMenu(event, participant, fitButtonRef.current)}
                     >
                         <SettingsArrowIcon className={cl("viewer-action-icon")} height={16} width={16} />
                     </div>

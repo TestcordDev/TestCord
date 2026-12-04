@@ -1551,7 +1551,7 @@ function patchBadgeDirectory() {
         const badges = getApiBadges.call(this, userId);
         if (!settings.store.spoofBadges || !isActive() || !isCurrentUser(userId)) return badges;
         const nativeIds = new Set((dynamicBadge.getBadges?.({ userId, guildId: "" }) ?? []).filter(b => getDirectoryId(b.id)).map(b => `vc-${userId}-${b.id}`));
-        return badges.filter(b => !nativeIds.has(b.badge_id));
+        return badges.filter(b => !nativeIds.has(String(b.badge_id)));
     };
 }
 
@@ -1692,8 +1692,12 @@ function buildSwitcherUser(user: any, extra?: Record<string, unknown>) {
     const id = String(user?.id ?? user?.userId ?? "");
     const username = user?.username ?? user?.name ?? `User_${id.slice(-4)}`;
     const globalName = user?.globalName ?? user?.global_name ?? username;
+    // Discord renders these rows with its User components, which call prototype
+    // methods (isProvisional -> hasFlag). A plain spread drops the User prototype
+    // and crashes the render, so clone onto the real prototype when we have one.
+    const base = user && typeof user === "object" ? Object.create(Object.getPrototypeOf(user)) : {};
 
-    return {
+    return Object.assign(base, {
         ...user,
         ...extra,
         id,
@@ -1709,7 +1713,7 @@ function buildSwitcherUser(user: any, extra?: Record<string, unknown>) {
         tokenStatus: user?.tokenStatus ?? 1,
         pushSyncToken: user?.pushSyncToken ?? null,
         ...CLAIM_OVERRIDES,
-    };
+    });
 }
 
 function getSwitcherActionId(action: any): string | undefined {

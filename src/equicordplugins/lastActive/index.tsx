@@ -5,10 +5,31 @@
  */
 
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
+import { definePluginSettings } from "@api/Settings";
 import { EquicordDevs } from "@utils/constants";
-import definePlugin from "@utils/types";
+import definePlugin, { OptionType } from "@utils/types";
 import { Channel } from "@vencord/discord-types";
-import { Menu, NavigationRouter, RestAPI, showToast,UserStore } from "@webpack/common";
+import { Menu, NavigationRouter, RestAPI, showToast, UserStore } from "@webpack/common";
+
+import { LastMessageProfileSection } from "./ProfileDate";
+
+export const settings = definePluginSettings({
+    profileSidebar: {
+        type: OptionType.BOOLEAN,
+        description: "Show the last-message date in the DM sidebar profile",
+        default: true
+    },
+    profilePopout: {
+        type: OptionType.BOOLEAN,
+        description: "Show the last-message date in user popouts",
+        default: true
+    },
+    profileModal: {
+        type: OptionType.BOOLEAN,
+        description: "Show the last-message date in the user profile modal",
+        default: true
+    }
+});
 
 async function findLastMessageFromUser(guildId: string, channelId: string, userId: string) {
     try {
@@ -131,6 +152,12 @@ export default definePlugin({
     description: "A plugin to jump to last active message from yourself or another user in a channel/server.",
     tags: ["Chat", "Utility"],
     authors: [EquicordDevs.Crxa],
+    dependencies: ["ProfileSectionsAPI"],
+    settings,
+    renderProfileSection: {
+        render: LastMessageProfileSection,
+        priority: -1
+    },
     contextMenus: {
         "channel-context": ChannelContextMenuPatch,
         "user-context": UserContextMenuPatch,

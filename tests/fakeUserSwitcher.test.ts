@@ -15,6 +15,7 @@ import { transformSync } from "esbuild";
 import ts from "typescript";
 
 import { parseFlexibleColorInt } from "../src/plugins/_api/cosmetics/cosmeticsModel";
+import { cloneWithDescriptors } from "../src/utils/cloneWithDescriptors";
 
 type Data = typeof import("../src/testcordplugins/FakeUserSwitcher/data");
 type Badges = typeof import("../src/testcordplugins/FakeUserSwitcher/badges");
@@ -111,6 +112,7 @@ function createHarness() {
         "@api/Settings": settingsMock,
         "@plugins/_api/cosmetics/cosmeticsModel": { parseFlexibleColorInt },
         "@utils/discord": { fetchUserProfile: (id: string) => fetchProfile(id) },
+        "@utils/cloneWithDescriptors": { cloneWithDescriptors },
         "@utils/Logger": { Logger: class { info() {} log() {} warn() {} error() {} debug() {} } },
         "@utils/misc": { isObject: (value: unknown): value is object => typeof value === "object" && value !== null && !Array.isArray(value) },
         "@utils/types": { __esModule: true, default: (plugin: unknown) => plugin, OptionType: { BOOLEAN: 1, STRING: 2, SELECT: 3, NUMBER: 4 } },

@@ -199,7 +199,7 @@ if (!IS_VANILLA) {
     // the renderer only materialises the default via getDefaultValue.
     if (settings.plugins?.NoTrack?.disableStackDumping === true) process.env.ELECTRON_ENABLE_STACK_DUMPING = "true";
 
-    if (settings.enableBackgroundRendering) {
+    if (settings.disableBackgroundOptimization !== false) {
         app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
     }
 } else {

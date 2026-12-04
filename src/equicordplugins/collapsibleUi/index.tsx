@@ -11,9 +11,10 @@ import { EquicordDevs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
 import { classes } from "@utils/misc";
 import definePlugin from "@utils/types";
-import { Clickable, ContextMenuApi, Menu } from "@webpack/common";
+import { ChannelStore, Clickable, ContextMenuApi, Menu, SelectedChannelStore } from "@webpack/common";
 import type { FocusEvent as ReactFocusEvent, MouseEvent as ReactMouseEvent, ReactNode, SVGProps } from "react";
 
+import { shouldHideDmSidebar, shouldToggleDmSidebar } from "./dmSidebar";
 import { collapseSettingKeys, PanelId, panelRegistry, setCollapseSettingChangeHandler, settings, setUserAreaDetachSettingChangeHandler, toolbarPanelOrder } from "./settings";
 import managedStyle from "./style.css?managed";
 
@@ -169,6 +170,44 @@ function setPanelCollapsed(panelId: PanelId, collapsed: boolean) {
 
 function togglePanel(panelId: PanelId) {
     setPanelCollapsed(panelId, !isPanelCollapsed(panelId));
+}
+
+let focusModePreviousState: Record<"guildBar" | "channelList" | "userArea", boolean> | undefined;
+
+function toggleFocusMode() {
+    if (focusModePreviousState) {
+        for (const panelId of ["guildBar", "channelList", "userArea"] as const) {
+            setPanelCollapsed(panelId, focusModePreviousState[panelId]);
+        }
+        focusModePreviousState = undefined;
+        return;
+    }
+
+    focusModePreviousState = {
+        guildBar: isPanelCollapsed("guildBar"),
+        channelList: isPanelCollapsed("channelList"),
+        userArea: isPanelCollapsed("userArea"),
+    };
+    for (const panelId of ["guildBar", "channelList", "userArea"] as const) {
+        setPanelCollapsed(panelId, true);
+    }
+}
+
+function isPrivateChannel() {
+    const id = SelectedChannelStore.getChannelId();
+    const channel = id ? ChannelStore.getChannel(id) : null;
+    return !!channel && !channel.guild_id;
+}
+
+function hideDmSidebar() {
+    return shouldHideDmSidebar(isPrivateChannel(), isPanelCollapsed("channelList"), settings.plain.hideDmSidebarCompletely);
+}
+
+function handleDmSidebarShortcut(event: KeyboardEvent) {
+    const editable = event.target instanceof Element && !!event.target.closest("input,textarea,select,[contenteditable=true],[role=textbox]");
+    if (!shouldToggleDmSidebar(event, settings.plain.dmSidebarShortcut, isPrivateChannel(), editable)) return;
+    event.preventDefault();
+    togglePanel("channelList");
 }
 
 function openToolbarMenu(event: ReactMouseEvent) {
@@ -373,10 +412,17 @@ function startDetachedUserAreaDrag(event: ReactMouseEvent<HTMLElement>) {
 }
 
 const ToolbarMenu = ErrorBoundary.wrap(({ onClose }: { onClose(): void; }) => {
-    const store = settings.use(collapseSettingKeys);
+    const store = settings.use([...collapseSettingKeys, "hideDmSidebarCompletely"]);
 
     return (
         <Menu.Menu navId="vc-collapsible-ui-toolbar-menu" onClose={onClose} aria-label="Collapsible UI">
+            <Menu.MenuCheckboxItem
+                id="vc-collapsible-ui-focus-mode"
+                label="Focus Mode"
+                checked={!!focusModePreviousState}
+                action={toggleFocusMode}
+            />
+            <Menu.MenuSeparator />
             {toolbarPanelOrder.map(panelId => {
                 const panel = panelRegistry[panelId];
                 const collapsed = store[panel.collapsedKey];
@@ -391,6 +437,12 @@ const ToolbarMenu = ErrorBoundary.wrap(({ onClose }: { onClose(): void; }) => {
                     />
                 );
             })}
+            <Menu.MenuCheckboxItem
+                id="vc-collapsible-ui-hide-dm-sidebar-completely"
+                label="Hide DM Sidebar Completely"
+                checked={store.hideDmSidebarCompletely}
+                action={() => { settings.store.hideDmSidebarCompletely = !settings.plain.hideDmSidebarCompletely; }}
+            />
         </Menu.Menu>
     );
 }, { noop: true });
@@ -465,7 +517,11 @@ export default definePlugin({
         priority: 0,
     },
 
+    flux: {
+        CHANNEL_SELECT() { notifyPanelSurfacesChanged("channelList"); }
+    },
     start() {
+        document.addEventListener("keydown", handleDmSidebarShortcut);
         const panelAttr = (classId: string, collapsed: boolean): SurfaceProvidedProps => ({
             [`data-vc-collapsible-ui-${classId}`]: "",
             [`data-vc-collapsible-ui-${classId}-${collapsed ? "collapsed" : "expanded"}`]: "",
@@ -483,6 +539,7 @@ export default definePlugin({
             addSurfacePropsProvider("channelList", () => {
                 const attrs: SurfaceProvidedProps = panelAttr(panelRegistry.channelList.classId, isPanelCollapsed("channelList"));
                 attrs.ref = setChannelListElement;
+                if (hideDmSidebar()) attrs["data-vc-collapsible-ui-dm-hidden"] = "";
                 return attrs;
             }),
             addSurfacePropsProvider("membersList", () => panelAttr(panelRegistry.membersList.classId, isPanelCollapsed("membersList"))),
@@ -528,6 +585,7 @@ export default definePlugin({
                 const headerBarCollapsed = isPanelCollapsed("headerBar");
                 return {
                     "data-vc-collapsible-ui-base": "",
+                    ...(hideDmSidebar() ? { "data-vc-collapsible-ui-dm-hidden": "" } : {}),
                     [`data-vc-collapsible-ui-base-channel-list-${channelListCollapsed ? "collapsed" : "expanded"}`]: "",
                     ...(channelListCollapsed && channelListExpandedByInteraction ? { "data-vc-collapsible-ui-base-channel-list-interaction-expanded": "" } : {}),
                     ...(headerBarCollapsed && !headerBarExpandedByInteraction ? { "data-vc-collapsible-ui-base-header-bar-collapsed": "" } : {}),
@@ -539,6 +597,7 @@ export default definePlugin({
                 const userAreaDetached = shouldDetachUserArea();
                 return {
                     "data-vc-collapsible-ui-sidebar": "",
+                    ...(hideDmSidebar() ? { "data-vc-collapsible-ui-dm-hidden": "" } : {}),
                     [`data-vc-collapsible-ui-sidebar-channel-list-${collapsed ? "collapsed" : "expanded"}`]: "",
                     ...(collapsed && channelListExpandedByInteraction ? { "data-vc-collapsible-ui-sidebar-channel-list-expanded": "" } : {}),
                     ...(isPanelCollapsed("guildBar") ? { "data-vc-collapsible-ui-sidebar-guild-bar-collapsed": "" } : {}),
@@ -557,6 +616,8 @@ export default definePlugin({
     },
 
     stop() {
+        document.removeEventListener("keydown", handleDmSidebarShortcut);
+        if (focusModePreviousState) toggleFocusMode();
         setCollapseSettingChangeHandler(undefined);
         setUserAreaDetachSettingChangeHandler(undefined);
         stopDetachedUserAreaDrag();

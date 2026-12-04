@@ -16,7 +16,7 @@ import { Paragraph } from "@components/Paragraph";
 import { Switch } from "@components/Switch";
 import { classNameFactory } from "@utils/css";
 import type { RenderModalProps } from "@vencord/discord-types";
-import { Modal, openModalLazy, Select, Slider, useEffect, useRef, useState } from "@webpack/common";
+import { Modal, openModalLazy, Select, Slider, TextInput, useEffect, useRef, useState } from "@webpack/common";
 import type { CSSProperties, KeyboardEvent, ReactElement, ReactNode } from "react";
 
 import { badgeFpsPresets, badgeResolutionPresets, maxBadgeFps, maxBadgeHeight, sanitizeBadgeVisibility } from "../badge";
@@ -50,6 +50,7 @@ import {
 } from "../settings";
 import { sharePanBlocker } from "../shareCapture";
 import { badgeSize, choiceAt, nearestChoice, showChoiceLabel } from "../slider";
+import { StreamAudioRoutingPanel } from "./StreamAudioRoutingPanel";
 
 const cl = classNameFactory("vc-stream-enhancer-share-");
 const MODAL_BODY_HEIGHT = 440;
@@ -661,6 +662,7 @@ const StreamSettings = ErrorBoundary.wrap(function StreamSettings({ modalProps }
                                         <AudioSource value={opts.audio} inputs={inputs} disabled={opts.mute} onChange={audio => set({ audio })} />
                                     </Field>
                                     <PanRow pan={opts.pan} set={pan => set({ pan })} muted={opts.mute} />
+                                    <StreamAudioRoutingPanel />
                                 </Flex>
                             </Card>
                         </>}
@@ -834,6 +836,28 @@ const StreamSettings = ErrorBoundary.wrap(function StreamSettings({ modalProps }
                                     hideBorder
                                 />
                             </Card>
+
+                            <SectionHeading>Immersive Stream Player</SectionHeading>
+                            <Card variant="primary">
+                                <Flex flexDirection="column" gap={12}>
+                                    <FormSwitch value={normalized.immersiveFullscreenDoubleClick} onChange={value => setCfg("immersiveFullscreenDoubleClick", value)} title="Double-click stream fullscreen" description="Open the selected stream in a separate fullscreen portal." />
+                                    <FormSwitch value={normalized.immersiveFullscreenCoverByDefault} onChange={value => setCfg("immersiveFullscreenCoverByDefault", value)} title="Fill screen by default" description="Use cover mode instead of letterboxed fit in the immersive player." />
+                                    <FormSwitch value={normalized.immersiveFullscreenAutoHide} onChange={value => setCfg("immersiveFullscreenAutoHide", value)} title="Hide controls after inactivity" description="Hide the player controls and cursor after two seconds without movement." />
+                                    <Field title="Immersive fullscreen hotkey">
+                                        <TextInput value={normalized.immersiveFullscreenHotkey} onChange={value => setCfg("immersiveFullscreenHotkey", value.trim() || "KeyF")} placeholder="KeyF" />
+                                    </Field>
+                                </Flex>
+                            </Card>
+
+                            <SectionHeading>Camera Controls</SectionHeading>
+                            <Card variant="primary">
+                                <Flex flexDirection="column" gap={12}>
+                                    <FormSwitch value={normalized.cameraWheelZoom} onChange={value => setCfg("cameraWheelZoom", value)} title="Wheel zoom" description="Zoom camera tiles with the mouse wheel." />
+                                    <FormSwitch value={normalized.cameraDragPan} onChange={value => setCfg("cameraDragPan", value)} title="Drag to pan" description="Pan a zoomed camera by dragging it." />
+                                    <FormSwitch value={normalized.cameraFloatingPanels} onChange={value => setCfg("cameraFloatingPanels", value)} title="Floating camera panels" description="Show a per-camera button for a resizable floating panel." hideBorder />
+                                </Flex>
+                            </Card>
+
                         </>}
                     </Flex>
                 </div>

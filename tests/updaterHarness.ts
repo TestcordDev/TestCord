@@ -4,13 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { transformSync } from "esbuild";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
+
+import { transformSync } from "esbuild";
 
 import type { UpdateCheckResult, UpdateOutcome } from "../src/main/updater/common.ts";
 import { IpcEvents } from "../src/shared/IpcEvents.ts";

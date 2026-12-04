@@ -688,6 +688,12 @@ export const settings = definePluginSettings({
         default: true,
         hidden: true,
     },
+    showGlobalSpoofedBadges: {
+        type: OptionType.BOOLEAN,
+        description: "Show the global/spoofed badges other Testcord users share through the API. Off keeps your own badges working.",
+        default: false,
+        onChange: emitBadgeLayoutChange,
+    },
     showSharedCosmeticBadges: {
         type: OptionType.BOOLEAN,
         description: "Show cosmetic badges shared by other Testcord users.",

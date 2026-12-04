@@ -156,4 +156,3 @@ test("tray actions fall back to the Discord window when no renderer sender is tr
     assert.deepEqual(sentToDiscord, [IpcEvents.TRAY_CHECK_UPDATES]);
     assert.deepEqual(sentToOther, []);
 });
-

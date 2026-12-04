@@ -5,6 +5,7 @@
  */
 
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
+import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { HeaderBarButton } from "@api/HeaderBar";
 import { DataStore } from "@api/index";
 import { isPluginEnabled } from "@api/PluginManager";
@@ -21,7 +22,7 @@ import { formatDurationMs } from "@utils/text";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { chooseFile, saveFile } from "@utils/web";
 import { findByProps } from "@webpack";
-import { Button, FluxDispatcher, Forms, IconUtils, Modal, React, Select, showToast, TextArea, Toasts, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
+import { Button, FluxDispatcher, Forms, IconUtils, Menu, Modal, React, Select, showToast, TextArea, Toasts, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
 
 import { type CheckTokenUser, isEncryptedPayload, TOKEN_REGEX_SOURCE } from "./common";
 import managedStyle from "./style.css?managed";
@@ -59,6 +60,44 @@ async function migrateLegacyData(): Promise<void> {
 const TOKEN_REGEX = new RegExp(TOKEN_REGEX_SOURCE, "g");
 const TOKEN_SHAPE = new RegExp(`^${TOKEN_REGEX_SOURCE}$`);
 const SNOWFLAKE_REGEX = /^\d{17,20}$/;
+
+let tokenCopyActive = false;
+let tokenCopySession = 0;
+
+async function copyMyToken(): Promise<void> {
+    if (!tokenCopyActive) return;
+    const session = tokenCopySession;
+    try {
+        const lock = await getLock(true);
+        if (!tokenCopyActive || session !== tokenCopySession) return;
+        if (lock && !lockUnlocked) {
+            showToast("DXTokenImporter is locked. Unlock it via the plugin modal or Alt+G.", Toasts.Type.FAILURE);
+            return;
+        }
+        const token: unknown = findByProps("getToken")?.getToken?.();
+        if (typeof token !== "string" || !token) {
+            showToast("No token found", Toasts.Type.FAILURE);
+            return;
+        }
+        // Do not pass secrets through clipboard helpers that log raw failures.
+        if (typeof window.DiscordNative?.clipboard?.copy === "function") await window.DiscordNative.clipboard.copy(token);
+        else await navigator.clipboard.writeText(token);
+        if (tokenCopyActive && session === tokenCopySession) showToast("Token copied. Never share it.", Toasts.Type.SUCCESS);
+    } catch {
+        if (tokenCopyActive && session === tokenCopySession) showToast("Could not copy token. Check the local lock and clipboard access.", Toasts.Type.FAILURE);
+    }
+}
+
+const tokenContextMenu: NavContextMenuPatchCallback = children => {
+    children.push(
+        <Menu.MenuItem
+            id="dxtokenimporter-copy-session-token"
+            label="Copy my token (never share it)"
+            color="danger"
+            action={() => void copyMyToken()}
+        />
+    );
+};
 
 type ImportDestination = "both" | "importer" | "loginManager";
 
@@ -931,16 +970,6 @@ function TokenModal({ rootProps }: { rootProps: RenderModalProps; }) {
         }, 150);
     }
 
-    function copyMyToken() {
-        try {
-            const token = findByProps("getToken")?.getToken?.();
-            if (token) copyWithToast(token, "Token copied!");
-            else showToast("No token found", Toasts.Type.FAILURE);
-        } catch (e) {
-            logger.debug("copyMyToken failed", e);
-        }
-    }
-
     const validCount = results.filter(r => r.status === "valid").length;
     const invalidCount = results.filter(r => r.status === "invalid").length;
 
@@ -1234,20 +1263,25 @@ interface LockRecord { salt: string; verifier: string; }
 
 // The verifier record is stored as an encrypted blob (same cipher as tokens);
 // only a scrypt verifier ever exists — the passphrase itself is never stored.
-async function getLock(): Promise<LockRecord | null> {
+async function getLock(failClosed = false): Promise<LockRecord | null> {
     const stored = await DataStore.get<LockRecord | string>(LOCK_KEY);
-    if (!stored) return null;
+    if (stored == null) return null;
     if (typeof stored === "string") {
         try {
             const json = await Native.decryptSecret(stored);
-            return json ? JSON.parse(json) as LockRecord : null;
+            const value: unknown = json ? JSON.parse(json) : null;
+            if (value !== null && typeof value === "object" && "salt" in value && "verifier" in value
+                && typeof value.salt === "string" && value.salt && typeof value.verifier === "string" && value.verifier) {
+                return { salt: value.salt, verifier: value.verifier };
+            }
         } catch (e) {
-            logger.debug("lock record decrypt failed", e);
-            return null;
+            if (!failClosed) logger.debug("lock record decrypt failed", e);
         }
+        if (failClosed) throw new Error("The local lock is unavailable.");
+        return null;
     }
-    // Records from before at-rest encryption were plain JSON objects.
-    if (typeof stored.salt === "string" && typeof stored.verifier === "string") return stored;
+    if (typeof stored.salt === "string" && stored.salt && typeof stored.verifier === "string" && stored.verifier) return stored;
+    if (failClosed) throw new Error("The local lock is invalid.");
     return null;
 }
 
@@ -1275,12 +1309,14 @@ function UnlockModal({ rootProps }: { rootProps: RenderModalProps; }) {
 
     async function submit() {
         if (busy) return;
+        const session = tokenCopySession;
         setBusy(true);
         setError(null);
         try {
-            const lock = await getLock();
-            if (!lock) return;
+            const lock = await getLock(true);
+            if (!lock || !tokenCopyActive || session !== tokenCopySession) return;
             const ok = await Native.verifyLock(passphrase, lock.salt, lock.verifier);
+            if (!tokenCopyActive || session !== tokenCopySession) return;
             if (!ok) {
                 setError("Wrong passphrase");
                 await sleep(750); // light throttle against guessing
@@ -1291,6 +1327,8 @@ function UnlockModal({ rootProps }: { rootProps: RenderModalProps; }) {
             const next = pendingAfterUnlock;
             pendingAfterUnlock = null;
             next?.();
+        } catch {
+            if (tokenCopyActive && session === tokenCopySession) setError("Could not verify the local lock. Nothing was unlocked.");
         } finally {
             setBusy(false);
         }
@@ -1758,6 +1796,14 @@ function DXTokenImporterSettingsPanel() {
             <Forms.FormText style={{ marginBottom: 12 }}>
                 All advanced behaviors below are <strong>off by default</strong>. With everything off, the plugin only lets you manually paste or upload tokens, verify them, store them locally (optionally encrypted), and switch between them via a standard token-store + reload — no disk scraping, no Discord-internal patching, no anti-protection bypasses.
             </Forms.FormText>
+            <Forms.FormTitle tag="h5">Current session token</Forms.FormTitle>
+            <Forms.FormText style={{ marginBottom: 8 }}>
+                Copies the token of the account this client is signed in with to your local clipboard. Nothing is posted to chat and nothing leaves the machine.
+            </Forms.FormText>
+            <Button size={Button.Sizes.SMALL} color={Button.Colors.PRIMARY} onClick={() => void requestSurface(() => void copyMyToken())}>
+                <CopyIcon /> Copy my token
+            </Button>
+            <div style={{ height: 12 }} />
             <Forms.FormTitle tag="h5">Import destination</Forms.FormTitle>
             <Select
                 options={[
@@ -2101,6 +2147,9 @@ export default definePlugin({
         icon: FolderIcon,
         priority: 10,
     },
+    contextMenus: {
+        "user-settings-cog-context": tokenContextMenu
+    },
     // Built-in commands live only in this client's command index — other users
     // can neither see nor invoke them — and every handler is gated by the UI
     // passphrase lock. Replies are ephemeral (sendBotMessage).
@@ -2221,7 +2270,28 @@ export default definePlugin({
                 }
             },
         },
+        {
+            name: "token",
+            description: "Copy your current Discord token to the clipboard (never shown in chat)",
+            inputType: ApplicationCommandInputType.BUILT_IN,
+            options: [],
+            async execute() {
+                await copyMyToken();
+            },
+        },
     ],
+    flux: {
+        LOGOUT() {
+            tokenCopySession++;
+            lockUnlocked = false;
+            pendingAfterUnlock = null;
+        },
+        CONNECTION_OPEN() {
+            tokenCopySession++;
+            lockUnlocked = false;
+            pendingAfterUnlock = null;
+        }
+    },
     _injectTimer: null as ReturnType<typeof setTimeout> | null,
     _autoVerifyTimer: null as ReturnType<typeof setInterval> | null,
     _started: false,
@@ -2232,6 +2302,8 @@ export default definePlugin({
         requestSurface(openQuickSwitcher);
     },
     async start() {
+        tokenCopyActive = true;
+        tokenCopySession++;
         this._started = true;
         if (settings.store.enableQuickSwitch) {
             document.addEventListener("keydown", this.handleQuickSwitch);
@@ -2313,6 +2385,8 @@ export default definePlugin({
         }
     },
     stop() {
+        tokenCopyActive = false;
+        tokenCopySession++;
         this._started = false;
         if (this._injectTimer) {
             clearTimeout(this._injectTimer);

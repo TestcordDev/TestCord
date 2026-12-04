@@ -404,17 +404,20 @@ document.addEventListener("DOMContentLoaded", () => {
     enableStyle(fixWeirdAppRegionBugStyles);
     enableStyle(avivFixesStyles);
     // Mark the titlebar so CSS can make it draggable without expensive :has().
-    // Discord's Visual Refresh uses hashed classes like bar_c38106. Match a class
-    // token starting with "bar_" (not substring "bar_", which also matches "sidebar_")
-    // on the ancestor of winButtons_/winButton_.
+    // Cache the connected bar to avoid querying the document on every DOM mutation.
     let markedTitlebar: Element | null = null;
     const markTitlebar = () => {
         if (markedTitlebar?.isConnected) return;
+        // Never query broad "buttons_" selectors: PanelLayout buttons also match them.
         const buttons = document.querySelectorAll('[class*="winButtons_"], [class*="winButton_"]');
         for (const wb of buttons) {
             let cur: Element | null = wb.parentElement;
-            while (cur) {
-                if (typeof cur.className === "string" && /(?:^|\s)bar_/.test(cur.className)) {
+            while (cur && cur !== document.body) {
+                // A substring match for "bar_" also matches "sidebar_". Require a class
+                // token starting with "bar_" and refuse to mark navigation containers.
+                const isNoDragContainer = [...cur.classList].some(c => /^(sidebar|guilds|stack|tree|channelList|friends|scroller)_/.test(c));
+                if (isNoDragContainer) break;
+                if ([...cur.classList].some(c => /^bar_/.test(c))) {
                     cur.classList.add("vc-titlebar-drag");
                     markedTitlebar = cur;
                     break;

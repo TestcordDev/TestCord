@@ -12,6 +12,7 @@ import { ScreenshareIcon } from "@components/Icons";
 import { EquicordDevs, TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
+import { startCameraControls, stopCameraControls } from "./cameraControls";
 import {
     getGoLiveStreamEnhanceSourceOption,
     getGoLiveStreamEnhanceSourceType,
@@ -24,6 +25,7 @@ import { openStreamSettings } from "./components/StreamSettings";
 import { ViewerControls } from "./components/ViewerControls";
 import { mediaButtonMenuPatch, streamContextPatch, userContextPatch } from "./contextMenus";
 import { requestLocalPreview, setLocalPreviewChangeListener } from "./customPreviewImage";
+import { startImmersiveFullscreen, stopImmersiveFullscreen } from "./fullscreen";
 import { streamEnhancerPatches } from "./patches";
 import { startPreviewSender, stopPreviewSender } from "./previewSender";
 import { getPreviewRefreshIntervalMs, getPreviewThumbnailDataUrl, refreshCustomPreview, shouldSpoofStreamPanelPreview, stopCustomPreviewLoader, streamEnhancerRuntime, streamEnhancerSettings } from "./settings";
@@ -86,12 +88,31 @@ const streamEnhancer = definePlugin({
             getIntervalMs: getPreviewRefreshIntervalMs
         });
         streamState.startAutoWatch();
+        startImmersiveFullscreen(() => {
+            const { config } = streamEnhancerSettings.store;
+            return {
+                doubleClick: config.immersiveFullscreenDoubleClick ?? true,
+                hotkey: config.immersiveFullscreenHotkey || "KeyF",
+                coverByDefault: config.immersiveFullscreenCoverByDefault ?? false,
+                autoHide: config.immersiveFullscreenAutoHide ?? true
+            };
+        });
+        startCameraControls(() => {
+            const { config } = streamEnhancerSettings.store;
+            return {
+                wheelZoom: config.cameraWheelZoom ?? true,
+                dragPan: config.cameraDragPan ?? true,
+                floatingPanels: config.cameraFloatingPanels ?? true
+            };
+        });
     },
     stop() {
         uninstallShareCapture();
         removeGlobalContextMenuPatch(mediaButtonMenuPatch);
         stopCustomPreviewLoader();
         stopPreviewSender();
+        stopImmersiveFullscreen();
+        stopCameraControls();
         streamState.stopStreamEnhancerState();
     },
     cameraMirror<T>(mirror: T) {

@@ -8,13 +8,13 @@ body {
 
 /* keep titlebar draggable.
    The JS titlebar patcher (Vencord.ts markTitlebar) adds .vc-titlebar-drag
-   to the bar element that owns the window buttons. */
+   to the bar element that owns the window buttons. Direct-child rules avoid
+   expensive universal descendant matching during style recalculation. */
 .vc-titlebar-drag,
 .vc-titlebar-drag > [class*="trailing_"],
 .vc-titlebar-drag > [class*="title_"],
 .vc-titlebar-drag > [class*="leading_"],
-.vc-titlebar-drag :where([class*="title_"]) *,
-.vc-titlebar-drag :where([class*="leading_"]) * {
+.vc-titlebar-drag > .backForwardButtons {
     -webkit-app-region: drag !important;
     app-region: drag !important;
 }
@@ -43,11 +43,30 @@ body {
 .vc-titlebar-drag input,
 .vc-titlebar-drag textarea,
 .vc-titlebar-drag [contenteditable="true"],
+.vc-titlebar-drag [contenteditable="plaintext-only"],
 .vc-titlebar-drag [role="textbox"],
 [role="menu"],
 [role="dialog"],
 [class*="popout_"],
 [class*="backdrop_"] {
+    -webkit-app-region: no-drag !important;
+    app-region: no-drag !important;
+}
+
+/* CRITICAL: sidebar and guilds must NEVER be draggable.
+   The old markTitlebar JS (with broad [class*="title_"] selector) could add
+   vc-titlebar-drag to the sidebar. This safety net stays — but with direct
+   attribute matches only, NEVER ` *` descendant rules: those forced Chromium
+   to match substring attribute selectors across every ancestor and recompute
+   thousands of no-drag regions on every layout (~6.5 ms/layout).
+   markTitlebar already refuses to mark inside these containers. */
+[class*="sidebar_"].vc-titlebar-drag,
+[class*="guilds_"].vc-titlebar-drag,
+[class*="stack_"].vc-titlebar-drag,
+[class*="tree_"].vc-titlebar-drag,
+[class*="channelList_"].vc-titlebar-drag,
+[class*="friends_"].vc-titlebar-drag,
+[class*="scroller_"].vc-titlebar-drag {
     -webkit-app-region: no-drag !important;
     app-region: no-drag !important;
 }

@@ -11,11 +11,11 @@
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
+import { IS_UNSUPPORTED_VESKTOP_VERSION, isVesktopVersionAtLeast, showUnsupportedVesktopVersionModal } from "./supportHelper";
+
 // Reporter ignores plugin targets, so we need to mock VesktopPatchGlobals & Vesktop version for it to work
 
-const vesktopVersion: string = IS_VESKTOP ? VesktopNative.app.getVersion() : "0";
-
-if (IS_REPORTER && !IS_VESKTOP) {
+if (IS_REPORTER && !IS_VESKTOP && !IS_EQUIBOP) {
     window.VesktopPatchGlobals = new Proxy({}, {
         get(target, prop) {
             return target[prop] || (() => { });
@@ -23,16 +23,18 @@ if (IS_REPORTER && !IS_VESKTOP) {
     });
 }
 
-function isVesktopVersionAtLeast(version: string) {
-    return vesktopVersion.localeCompare(version, undefined, { numeric: true }) >= 0;
-}
-
 export default definePlugin({
     id: "VesktopPatches",
     name: "VesktopPatches",
-    description: "Contains patches for Vesktop",
+    description: "Contains patches for Vesktop and Equibop",
     required: true,
     authors: [Devs.Ven],
+
+    start() {
+        if (IS_UNSUPPORTED_VESKTOP_VERSION) {
+            showUnsupportedVesktopVersionModal();
+        }
+    },
 
     patches: [
         {
@@ -42,7 +44,7 @@ export default definePlugin({
                     // setObservedGamesCallback(detectableDB, callback, currentUserId) {
                     match: /setObservedGamesCallback\(\i,(\i),\i\)\{/,
                     replace: "$&return VesktopPatchGlobals.setObservedGamesCallback($1);",
-                    predicate: () => isVesktopVersionAtLeast("1.7.0")
+                    predicate: () => isVesktopVersionAtLeast(IS_EQUIBOP ? "3.3.3" : "1.7.0")
                 },
             ]
         }

@@ -58,7 +58,8 @@ class LRUThreatStore {
 const flaggedDomains = new LRUThreatStore();
 
 export function flagDomain(domain: string, level: ThreatLevel, reason: string) {
-    const normalized = domain.toLowerCase();
+    const normalized = extractDomain(domain);
+    if (!normalized) return;
     const existing = flaggedDomains.get(normalized);
 
     if (existing) {

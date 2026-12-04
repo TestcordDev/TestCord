@@ -21,6 +21,23 @@
     --vc-cui-transition: 140ms ease;
 }
 
+[data-vc-collapsible-ui-base][data-vc-collapsible-ui-dm-hidden] {
+    grid-template-columns: [start] min-content [guildsend] 0 [channelsend] 1fr [end] !important;
+}
+
+[data-vc-collapsible-ui-base][data-vc-collapsible-ui-dm-hidden].vc-betterFolders-sidebar-grid {
+    grid-template-columns: [start] min-content [guildsend] min-content [sidebarend] 0 [channelsend] 1fr [end] !important;
+}
+
+[data-vc-collapsible-ui-channel-list][data-vc-collapsible-ui-dm-hidden] {
+    display: none !important;
+}
+
+[data-vc-collapsible-ui-sidebar][data-vc-collapsible-ui-dm-hidden] {
+    min-width: 0 !important;
+    width: 0 !important;
+}
+
 [data-vc-collapsible-ui-base-channel-list-collapsed] {
     /* stylelint-disable-next-line value-keyword-case */
     grid-template-columns: [start] min-content [guildsEnd] var(--vc-cui-peek-size) [channelsEnd] 1fr [end] !important;

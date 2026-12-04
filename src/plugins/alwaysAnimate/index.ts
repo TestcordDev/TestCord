@@ -136,7 +136,7 @@ export default definePlugin({
         },
         {
             // Gradient roles in member list
-            find: "dotAlignment:",
+            find: ".roleStyle);",
             predicate: () => !settings.store.excludeMemberList,
             replacement: {
                 match: /,animateGradient:/,

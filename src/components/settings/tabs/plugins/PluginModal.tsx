@@ -21,12 +21,12 @@ import "./PluginModal.css";
 import { generateId } from "@api/Commands";
 import { hasAnyVisibleSettings, isSettingHidden } from "@api/PluginManager";
 import { useSettings } from "@api/Settings";
-import { BaseText } from "@components/BaseText";
 import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
+import { Text } from "@components/Text";
 import { getRepoSourceUrl } from "@shared/repo";
 import { gitRemote } from "@shared/vencordUserAgent";
 import { settings as TestcordHelperSettings, splitPluginsNamesSyntax } from "@testcordplugins/TestcordHelper";
@@ -54,7 +54,6 @@ import { FavoriteButton, GithubButton, WebsiteButton } from "./PluginModalButton
 const cl = classNameFactory("vc-plugin-modal-");
 
 const AvatarStyles = findCssClassesLazy("moreUsers", "avatar", "clickableAvatar");
-const CloseButton = findComponentByCodeLazy("CLOSE_BUTTON_LABEL");
 const ConfirmModal = findComponentByCodeLazy('parentComponent:"ConfirmModal"');
 const WarningIcon = findComponentByCodeLazy("3.15H3.29c-1.74");
 const UserRecord = proxyLazy(() => UserStore.getCurrentUser().constructor) as Constructor<User, [Partial<User>]>;
@@ -296,15 +295,13 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                                             text="Source Code"
                                             href={getRepoSourceUrl(pluginMeta.folderName, gitRemote)}
                                         />
-                                        {!isTestcordPlugin && (
-                                            <WebsiteButton
-                                                text="Website"
-                                                href={isEquicordPlugin ? `https://equicord.org/plugins/${plugin.name}` : `https://vencord.dev/plugins/${plugin.name}`}
-                                            />
-                                        )}
                                         <WebsiteButton
-                                            text="Testcord Website"
-                                            href={`https://testcord.dev/plugins/${plugin.name}`}
+                                            text={isTestcordPlugin ? "Testcord Website" : "Website"}
+                                            href={isTestcordPlugin
+                                                ? `https://testcord.dev/plugins/${plugin.name}`
+                                                : isEquicordPlugin
+                                                    ? `https://equicord.org/plugins/${plugin.name}`
+                                                    : `https://vencord.dev/plugins/${plugin.name}`}
                                         />
                                     </>)}
                                 </div>
@@ -315,7 +312,10 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
             }
             title={
                 <div className={cl("header")}>
-                    <BaseText tag="h1" weight="semibold" size="lg">{(TestcordHelperSettings?.store?.splitPluginNames ?? true) ? splitPluginsNamesSyntax(plugin.name) : plugin.name}</BaseText>                    {warning && (
+                    <Text tag="h1" weight="semibold" size="lg">
+                        {(TestcordHelperSettings?.store?.splitPluginNames ?? true) ? splitPluginsNamesSyntax(plugin.name) : plugin.name}
+                    </Text>
+                    {warning && (
                         <Tooltip text={warningTooltipText}>
                             {({ onMouseEnter, onMouseLeave }) => (
                                 <span
@@ -397,7 +397,7 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                                         src={user.getAvatarURL?.(void 0, 80, true)}
                                         alt={displayName}
                                     />
-                                    <BaseText size="sm" weight="semibold">{displayName}</BaseText>
+                                    <Text size="sm" weight="semibold">{displayName}</Text>
                                 </Clickable>
                             ))}
                             {plugin.authors.length > 6 && renderMoreUsers("more authors")}
@@ -406,7 +406,7 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
                 </section>
 
                 <section className={cl("section")}>
-                    <BaseText size="lg" weight="semibold" color="text-strong" className={Margins.bottom8}>Settings</BaseText>
+                    <Text size="lg" weight="semibold" color="text-strong" className={Margins.bottom8}>Settings</Text>
                     {renderSettings()}
                 </section>
             </div>

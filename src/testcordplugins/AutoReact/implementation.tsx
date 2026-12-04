@@ -83,7 +83,20 @@ const settings = definePluginSettings({
         description: "When set, self-react applies to this user's messages instead of your own. Configure via the /selfreact user option. Empty = your own messages.",
         default: "",
     },
+    manualPreset: {
+        type: OptionType.STRING,
+        description: "Emoji preset for the message right-click 'Auto React' action (space-separated, up to 10)",
+        default: "",
+    },
+    manualDelayMs: {
+        type: OptionType.NUMBER,
+        description: "Delay between each reaction of the manual preset in ms (minimum 300)",
+        default: 1000,
+    },
 });
+
+const MAX_MANUAL_EMOJIS = 10;
+const MIN_MANUAL_DELAY_MS = 300;
 
 function emojiToString(emoji: { name: string; id: string | null; animated: boolean; }): string {
     if (emoji.id) {
@@ -198,6 +211,43 @@ async function addReactionsSequentially(
                 logger.error("Failed to add reaction:", e);
             }
         }
+    }
+}
+
+let manualReacting = false;
+
+// On-demand: right-click any message and apply the ordered emoji preset.
+// (AutoReactor's manual action; the rule engine above is event-driven.)
+async function applyManualPreset(channelId: string, messageId: string) {
+    if (manualReacting) {
+        showToast({ text: "A manual reaction preset is still running.", variant: "critical" });
+        return;
+    }
+
+    const emojis = parseEmojiInput(settings.store.manualPreset).slice(0, MAX_MANUAL_EMOJIS);
+    if (emojis.length === 0) {
+        showToast({ text: "No preset emojis configured. Set them in AutoReact settings.", variant: "critical" });
+        return;
+    }
+
+    const delay = Math.max(MIN_MANUAL_DELAY_MS, settings.store.manualDelayMs || 0);
+    manualReacting = true;
+    try {
+        for (let i = 0; i < emojis.length; i++) {
+            const emoji = emojis[i];
+            try {
+                await RestAPI.put({
+                    url: `/channels/${channelId}/messages/${messageId}/reactions/${emoji.id ? `${emoji.name}:${emoji.id}` : encodeURIComponent(emoji.name)}/@me`
+                });
+            } catch (e: unknown) {
+                const err = e as { status?: number; };
+                if (err?.status !== 404) logger.error("Failed to add preset reaction:", e);
+            }
+            if (i < emojis.length - 1) await sleep(delay);
+        }
+        showToast({ text: `Added ${emojis.length} preset reaction${emojis.length === 1 ? "" : "s"}.`, variant: "success" });
+    } finally {
+        manualReacting = false;
     }
 }
 
@@ -844,6 +894,24 @@ function SettingsPanel() {
     );
 }
 
+function MessageContextMenuPatch(): NavContextMenuPatchCallback {
+    return (children, props) => {
+        const message = props?.message;
+        const channelId = props?.channel?.id ?? message?.channel_id;
+        if (!message?.id || !channelId || message.deleted) return;
+
+        children.push(
+            <Menu.MenuGroup>
+                <Menu.MenuItem
+                    id="autoreact-manual-preset"
+                    label="Auto React"
+                    action={() => applyManualPreset(channelId, message.id)}
+                />
+            </Menu.MenuGroup>
+        );
+    };
+}
+
 export default definePlugin({
     id: "AutoReact",
     name: "AutoReact",
@@ -854,6 +922,7 @@ export default definePlugin({
     settingsPanel: SettingsPanel,
 
     contextMenus: {
+        "message": MessageContextMenuPatch(),
         "user-context": UserContextMenuPatch(),
         "channel-context": ChannelContextMenuPatch(),
     },

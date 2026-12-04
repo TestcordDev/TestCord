@@ -180,6 +180,7 @@ export default definePlugin({
     renderEmbedAccessory() {
         return hasFavourites() ? <EmbedAccessory /> : null;
     },
+    EmbedMosaicContext,
     filterGifs: (item: FavoriteItem) => item.format !== FavoriteItemFormat.NONE,
     fixFavItem: async (item: FullFavoriteItem | string) => {
         if (typeof item === "string") {

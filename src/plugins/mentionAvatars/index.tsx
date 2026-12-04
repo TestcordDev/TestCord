@@ -12,9 +12,11 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import showMeYourName from "@plugins/showMeYourName";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { User } from "@vencord/discord-types";
-import { GuildRoleStore, SelectedGuildStore, UserStore, useState } from "@webpack/common";
-import { JSX } from "react";
+import type { Message, User } from "@vencord/discord-types";
+import { ChannelStore, GuildRoleStore, SelectedGuildStore, UserStore, useState } from "@webpack/common";
+import type { JSX } from "react";
+
+import { getAvatarPresentation } from "./avatarPresentation";
 
 const settings = definePluginSettings({
     showAtSymbol: {
@@ -22,6 +24,28 @@ const settings = definePluginSettings({
         displayName: "Show @ Symbol",
         description: "Whether the the @ symbol should be displayed on user mentions",
         default: true
+    },
+    headerAvatarSize: {
+        type: OptionType.NUMBER,
+        description: "Avatar size in message headers (px)",
+        default: 16,
+        min: 8,
+        max: 64
+    },
+    replyAvatarSize: {
+        type: OptionType.NUMBER,
+        description: "Avatar size in reply previews (px)",
+        default: 12,
+        min: 8,
+        max: 64
+    },
+    headerAvatarShape: {
+        type: OptionType.SELECT,
+        description: "Shape of inline message avatars",
+        options: [
+            { label: "Circle", value: "circle", default: true },
+            { label: "Rounded square", value: "rounded" }
+        ]
     }
 });
 
@@ -46,10 +70,35 @@ function DefaultRoleIcon() {
     );
 }
 
+const avatarSettings = ["headerAvatarSize", "replyAvatarSize", "headerAvatarShape"] as const;
+
+function InlineAvatarComponent({ message, isReply }: { message?: Message; isReply?: boolean; }) {
+    const [isHovering, setIsHovering] = useState(false);
+    const { headerAvatarSize, replyAvatarSize, headerAvatarShape } = settings.use(avatarSettings);
+    const author = message?.author;
+    const { size, borderRadius } = getAvatarPresentation(!!isReply, headerAvatarSize, replyAvatarSize, headerAvatarShape);
+    const guildId = message && ChannelStore.getChannel(message.channel_id)?.guild_id;
+    const avatarUrl = author?.getAvatarURL(guildId, size * 2, isHovering);
+    if (!avatarUrl) return null;
+
+    return (
+        <img
+            className="vc-mentionAvatars-header-avatar"
+            src={avatarUrl}
+            width={size}
+            height={size}
+            onMouseEnter={() => setIsHovering(true)}
+            onMouseLeave={() => setIsHovering(false)}
+            style={{ borderRadius }}
+            alt=""
+        />
+    );
+}
+
 export default definePlugin({
     id: "MentionAvatars",
     name: "MentionAvatars",
-    description: "Shows user avatars and role icons inside mentions",
+    description: "Shows avatars in mentions, message headers and reply previews, and role icons inside mentions.",
     tags: ["Appearance", "Customisation"],
     authors: [Devs.Ven, Devs.SerStars],
     patches: [{
@@ -58,6 +107,13 @@ export default definePlugin({
         replacement: {
             match: /children:`@\$\{(\i\?\?\i)\}`(?<=\.useName\((\i)\).+?)/,
             replace: "children:$self.renderUsername({username:$1,user:$2,showMeYourNameMention:typeof showMeYourNameMention!=='undefined'?showMeYourNameMention:undefined})"
+        }
+    },
+    {
+        find: '="SYSTEM_TAG"',
+        replacement: {
+            match: /(onClick:\i,onContextMenu:\i,children:)(.{0,250}?)(?=,"data-text":)/,
+            replace: "$1[$self.renderHeaderAvatar(arguments[0]),$2]"
         }
     },
     {
@@ -78,9 +134,19 @@ export default definePlugin({
 
     settings,
 
+    renderHeaderAvatar(props: { message?: Message; withMentionPrefix?: boolean; isRepliedMessage?: boolean; }) {
+        const Avatar = this.UsernameAvatar;
+        return <Avatar key="inline-avatar" {...props} />;
+    },
+
+    UsernameAvatar: ErrorBoundary.wrap(({ message, withMentionPrefix, isRepliedMessage }: { message?: Message; withMentionPrefix?: boolean; isRepliedMessage?: boolean; }) => (
+        <InlineAvatarComponent message={message} isReply={!!(withMentionPrefix || isRepliedMessage)} />
+    ), { noop: true }),
+
     renderUsername: ErrorBoundary.wrap(({ user, username, showMeYourNameMention }: { user: User, username: string, showMeYourNameMention: JSX.Element | null | undefined; }) => {
         const [isHovering, setIsHovering] = useState(false);
 
+        const avatarUrl = user?.getAvatarURL(SelectedGuildStore.getGuildId(), 16, isHovering);
         const nameContent = isPluginEnabled(showMeYourName.name) && showMeYourNameMention
             ? showMeYourNameMention : <>{getUsernameString(username)}</>;
 
@@ -92,7 +158,7 @@ export default definePlugin({
             >
                 {user && (
                     <img
-                        src={user.getAvatarURL(SelectedGuildStore.getGuildId(), 16, isHovering)}
+                        src={avatarUrl}
                         className="vc-mentionAvatars-icon"
                         style={{ borderRadius: "50%" }}
                     />

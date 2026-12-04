@@ -16,14 +16,20 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { proxyLazy } from "@utils/lazy";
 import { ConstEnumToRuntimeEnum } from "@utils/types";
 import * as t from "@vencord/discord-types";
 import * as enums from "@vencord/discord-types/enums";
-import { findByCodeLazy, findByPropsLazy } from "@webpack";
+import { findByCodeLazy, findByProps, findByPropsLazy } from "@webpack";
 
 import { waitForStore } from "./internal";
 
-export const Flux: t.Flux = findByPropsLazy("connectStores");
+// Startup misses must stay retryable; cache only the complete Flux namespace.
+export const Flux: t.Flux = proxyLazy(() => {
+    const flux = findByProps("Store", "Emitter", "connectStores");
+    if (!flux || typeof flux.Store?.prototype?.emitChange !== "function") return;
+    return flux;
+}, Infinity);
 
 export type GenericStore = t.FluxStore & Record<string, any>;
 

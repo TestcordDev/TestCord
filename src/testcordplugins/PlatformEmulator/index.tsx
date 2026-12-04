@@ -131,6 +131,7 @@ export default definePlugin({
                     replace: "false"
                 },
                 {
+                    // Keep the overrides inside the gateway's existing `properties` object.
                     match: /(?<="\[IDENTIFY\]"\);let \i=\{.{0,100}?\bproperties:)\i(?=[,}])/,
                     replace: "{...$&,...$self.getData(),...$self.getIdentifyOverrides()}"
                 },
@@ -156,8 +157,9 @@ export default definePlugin({
         const level = settings.store.aggressiveLevel ?? "medium";
         const profile = resolveDesktopProfile(platform);
 
-        // Low: minimal extra fields merged into IDENTIFY d.properties.
-        const overrides: Record<string, string> = {
+        // Low: minimal extra fields. These are identify `properties` keys; the patch above
+        // merges them into the payload's `properties` object.
+        const overrides: Record<string, any> = {
             os: profile.os,
             device: "",
             system_locale: "en-US"

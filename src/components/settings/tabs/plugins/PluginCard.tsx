@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { showNotice } from "@api/Notices";
+import { NoticeColors, showNotice } from "@api/Notices";
 import { PluginHealth } from "@api/PluginHealth";
 import { hasAnyVisibleSettings, isPluginEnabled, pluginRequiresRestart, startDependenciesRecursive, startPlugin, stopPlugin } from "@api/PluginManager";
 import { Settings, useSettings } from "@api/Settings";
@@ -154,7 +154,11 @@ export function PluginCard({
 
             if (failures.length) {
                 logger.error(`Failed to start dependencies for ${plugin.name}: ${failures.join(", ")}`);
-                showNotice("Failed to start dependencies: " + failures.join(", "), "Close", () => null);
+                showNotice({
+                    message: "Failed to start dependencies: " + failures.join(", "),
+                    color: NoticeColors.DANGER
+                });
+
                 return;
             }
 

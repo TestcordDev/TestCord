@@ -4,8 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { ChannelToolbarButton } from "@api/HeaderBar";
 import { MessageSendListener } from "@api/MessageEvents";
 import { definePluginSettings } from "@api/Settings";
+import { TimerIcon } from "@equicordplugins/scheduledMessages/components/Icons";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import { ModalCloseButton, ModalContent, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
@@ -25,7 +27,8 @@ import {
     Toasts,
     useEffect,
     UserStore,
-    useState
+    useState,
+    useStateFromStores
 } from "@webpack/common";
 
 type Channel = NonNullable<ReturnType<typeof ChannelStore.getChannel>>;
@@ -553,6 +556,17 @@ function QueueModal({ modalProps, channelId }: { modalProps: RenderModalProps; c
     );
 }
 
+function openQueue(channelId: string) {
+    openModal(props => <QueueModal modalProps={props} channelId={channelId} />);
+}
+
+function QueueHeaderButton() {
+    const channelId = useStateFromStores([SelectedChannelStore], () => SelectedChannelStore.getChannelId());
+    const available = useStateFromStores([ChannelStore, PermissionStore], () => isSlowmodeChannel(ChannelStore.getChannel(channelId)), [channelId]);
+    if (!channelId || !available) return null;
+    return <ChannelToolbarButton icon={TimerIcon} tooltip="Slowmode Queue" onClick={() => openQueue(channelId)} />;
+}
+
 // ───────────── indicator next to native "Slowmode is enabled" ─────────────
 
 let badge: HTMLSpanElement | null = null;
@@ -590,7 +604,7 @@ function ensureBadge(): HTMLSpanElement {
     el.addEventListener("click", e => {
         e.stopPropagation();
         const id = el.dataset.channelId;
-        if (id) openModal(props => <QueueModal modalProps={props} channelId={id} />);
+        if (id) openQueue(id);
     });
     badge = el;
     return el;
@@ -661,6 +675,7 @@ export default definePlugin({
     description: "Queues messages during slowmode and sends them automatically as soon as the cooldown expires.",
     authors: [TestcordDevs.dsghwww_41599],
     settings,
+    headerBarButton: { location: "channeltoolbar", icon: TimerIcon, render: QueueHeaderButton, priority: 251 },
     onBeforeMessageSend: preSend,
 
     start() {

@@ -12,9 +12,13 @@ import { Heading } from "@components/Heading";
 import { Link } from "@components/Link";
 import { Devs } from "@utils/constants";
 import { identity } from "@utils/misc";
-import definePlugin, { OptionType } from "@utils/types";
+import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { VideoDevice } from "@vencord/discord-types";
 import { FluxDispatcher, MediaEngineStore, Select, Slider, useEffect, useState } from "@webpack/common";
+
+import { startCaptureStreamEnforcement, stopCaptureStreamEnforcement } from "./captureStream";
+
+const Native = VencordNative?.pluginHelpers?.VCPanelSettings as PluginNative<typeof import("./native")> | undefined;
 
 const settings = definePluginSettings({
     title1: {
@@ -87,6 +91,26 @@ const settings = definePluginSettings({
         default: false,
         description: "Show header above camera selector"
     },
+    title4: {
+        type: OptionType.COMPONENT,
+        component: () => <BaseText weight="bold" style={{ fontSize: "1.27rem" }}>Linux microphone fix</BaseText>,
+        description: ""
+    },
+    enforceCaptureStream: {
+        type: OptionType.BOOLEAN,
+        default: false,
+        description: "Linux/PipeWire: keep Discord's capture stream on the input device you picked (the mic switch otherwise needs a restart)"
+    },
+    alsoSetSystemDefault: {
+        type: OptionType.BOOLEAN,
+        default: false,
+        description: "Also make the picked device the system default input (affects other apps)"
+    },
+    debugCaptureLogs: {
+        type: OptionType.BOOLEAN,
+        default: false,
+        description: "Log capture stream reroutes to the console"
+    }
 });
 
 function OutputVolumeComponent() {
@@ -101,7 +125,7 @@ function OutputVolumeComponent() {
     return (
         <>
             {settings.store.showOutputVolumeHeader && <Heading>Output volume</Heading>}
-            <Slider maxValue={200} minValue={0} onValueRender={v => `${v.toFixed(0)}%`} initialValue={outputVolume} asValueChanges={volume => {
+            <Slider maxValue={200} minValue={0} initialValue={outputVolume} onValueRender={v => `${v.toFixed(0)}%`} asValueChanges={volume => {
                 FluxDispatcher.dispatch({
                     type: "AUDIO_SET_OUTPUT_VOLUME",
                     volume
@@ -255,5 +279,11 @@ export default definePlugin({
                 replace: "$&,$self.renderVoiceSettings()"
             }
         }
-    ]
+    ],
+    start() {
+        startCaptureStreamEnforcement(Native, settings);
+    },
+    stop() {
+        stopCaptureStreamEnforcement(Native);
+    }
 });

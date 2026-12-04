@@ -26,6 +26,25 @@ import definePlugin, { OptionType } from "@utils/types";
 
 const cl = classNameFactory("vc-usrbg-");
 const API_URL = "https://usrbg.is-hardly.online/users";
+let requestController: AbortController | undefined;
+const backgroundListeners = new Set<() => void>();
+
+export function subscribeBackgrounds(listener: () => void) {
+    backgroundListeners.add(listener);
+    return () => { backgroundListeners.delete(listener); };
+}
+
+export function safeBannerUrl(value: unknown): string | undefined {
+    if (typeof value !== "string" || !value.trim() || /[\u0000-\u0020\u007f]/.test(value.trim())) return;
+    try {
+        const url = new URL(value.trim());
+        if (url.protocol === "https:" && !url.username && !url.password) return url.href;
+    } catch { return; }
+}
+
+function emitBackgrounds() {
+    for (const listener of backgroundListeners) listener();
+}
 
 interface UsrbgApiReturn {
     endpoint: string;
@@ -69,6 +88,7 @@ export default definePlugin({
         },
         {
             find: "\"data-selenium-video-tile\":",
+            predicate: () => settings.store.voiceBackground,
             replacement: [
                 {
                     match: /function(?:\s+\i)?\s*\((\i)(?:,\i)?\)\{(?=let[^;]+?style:)/,
@@ -98,16 +118,15 @@ export default definePlugin({
         </Button>
     ),
 
-    getVoiceBackgroundStyles({ className, participantUserId }: any) {
-        if (className.includes("tile")) {
-            if (this.userHasBackground(participantUserId)) {
-                return {
-                    backgroundImage: `url(${this.getImageUrl(participantUserId)})`,
-                    backgroundSize: "cover",
-                    backgroundPosition: "center",
-                    backgroundRepeat: "no-repeat"
-                };
-            }
+    getVoiceBackgroundStyles({ className, participantUserId }: { className?: string; participantUserId?: string; } = {}) {
+        const url = participantUserId && settings.store.voiceBackground && this.getImageUrl(participantUserId);
+        if (className?.includes("tile") && url) {
+            return {
+                backgroundImage: `url(${JSON.stringify(url)})`,
+                backgroundSize: "cover",
+                backgroundPosition: "center",
+                backgroundRepeat: "no-repeat"
+            };
         }
     },
 

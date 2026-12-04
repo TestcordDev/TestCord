@@ -1,0 +1,28 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+.vc-better-settings-hub {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.vc-better-settings-actions,
+.vc-better-settings-results {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.vc-better-settings-selection,
+.vc-better-settings-keybind {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 12px;
+}

@@ -115,6 +115,35 @@ test("successful updates clear the tray indicator without restarting", async () 
     }
 });
 
+test("an up-to-date native response also clears the indicator", async () => {
+    const f = fixture();
+    await f.updater.checkForUpdates();
+    f.native.update = async () => ok("upToDate");
+    assert.equal(await f.updater.update(), true);
+    assert.deepEqual(f.trayStates, [true, false]);
+});
+
+test("failed builds leave the update indicator available", async () => {
+    const f = fixture();
+    await f.updater.checkForUpdates();
+    f.native.rebuild = async () => ok(false);
+    await assert.rejects(f.updater.update(), /could not be built/);
+    assert.equal(f.updater.isOutdated, true);
+    assert.deepEqual(f.trayStates, [true]);
+});
+
+test("a late check for another branch does not overwrite the indicator", async () => {
+    const f = fixture();
+    const pending = Promise.withResolvers<ReturnType<typeof ok<UpdateCheckResult>>>();
+    f.native.getUpdates = () => pending.promise;
+    const check = f.updater.checkForUpdates();
+    f.settings.updaterBranch = "dev";
+    pending.resolve(ok({ changes, diverged: true }));
+    assert.equal(await check, true);
+    assert.equal(f.updater.isOutdated, false);
+    assert.deepEqual(f.trayStates, []);
+});
+
 test("updating a different branch does not clear the selected branch indicator", async () => {
     const f = fixture();
     await f.updater.checkForUpdates();

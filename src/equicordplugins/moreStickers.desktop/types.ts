@@ -96,8 +96,23 @@ export interface PickerContentRowGrid {
     onSend?: (sticker?: Sticker, shouldClose?: boolean) => void;
 }
 
+export interface DcconStickerImage {
+    title: string;
+    path: string;
+    ext: string;
+    data: string;
+    mimeType: string;
+}
+
+export interface DcconStickerPack {
+    title: string;
+    icon: DcconStickerImage;
+    stickers: DcconStickerImage[];
+}
+
 export enum SettingsTabsKey {
     ADD_STICKER_PACK_URL = "Add from URL",
+    ADD_DCCON_PACK = "Add DCCON Package",
     ADD_STICKER_PACK_HTML = "Add from HTML",
     ADD_STICKER_PACK_FILE = "Add from File",
     MISC = "Misc",

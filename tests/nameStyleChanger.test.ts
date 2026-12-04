@@ -229,7 +229,7 @@ test("color and effect changes update existing marked names through the managed 
     assert.equal((managedStyle.compiled.match(/--ns-user-color-1:/g) ?? []).length, 1);
     assert.match(css, /var\(--ns-user-color-1, #ff007f\)/);
     assert.match(css, /var\(--ns-user-color-2, #00f0ff\)/);
-    assert.ok(css.split("\n").filter(line => line.includes("[data-ns-paint]")).every(line => line.includes('[data-ns-effect="gradient"]')));
+    assert.ok(css.split("\n").filter(line => line.includes("[data-ns-paint]")).every(line => /\[data-ns-effect="(?:gradient|glow|neon)"\]/.test(line)));
     assert.match(css, /animation: ns-name-scroll var\(--ns-name-duration, 1\.5s\) linear infinite/);
 });
 

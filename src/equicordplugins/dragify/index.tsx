@@ -173,7 +173,7 @@ export default definePlugin({
         {
             find: "__invalid_threadMainContent",
             replacement: {
-                match: /className:\i\.\i,.{0,30},onAuxClick:(?=.{0,100}__invalid_threadMainContent)/,
+                match: /className:\i\.\i,(?:onClick:\i,onMouseDown:\i\.\i|.{0,30}),onAuxClick:(?=.{0,150}__invalid_threadMainContent)/,
                 replace: "draggable:!0,onDragStart:e=>$self.onChannelDragStart(e),$&"
             }
         },
@@ -215,8 +215,8 @@ export default definePlugin({
         {
             find: ".VOICE_CHANNEL_TILE,children:",
             replacement: {
-                match: /(?<=\.VOICE_USER,.{0,250})className:\i\.\i,onDoubleClick:\i\.\i,/,
-                replace: "draggable:!0,onDragStart:e=>$self.onUserDragStart(e,{id:arguments[0].participantUserId}),\"data-dragify-user\":!0,\"data-user-id\":arguments[0].participantUserId,$&"
+                match: /(?<=participantUserId:(\i),children:\(0,\i\.jsxs?\)\(\i\.\i,\{"aria-label":\i,)className:\i\.\i,onDoubleClick:\i\.\i,/,
+                replace: "draggable:!0,onDragStart:event=>$self.onUserDragStart(event,{id:$1}),\"data-dragify-user\":!0,\"data-user-id\":$1,$&"
             }
         },
         // DM list entries (private channel rows)

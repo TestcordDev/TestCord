@@ -206,6 +206,13 @@ export const defaultStreamEnhancerConfig = {
     previewFlipX: false,
     previewFlipY: false,
     viewerResizeSliderEnabled: false,
+    immersiveFullscreenDoubleClick: true,
+    immersiveFullscreenHotkey: "KeyF",
+    immersiveFullscreenCoverByDefault: false,
+    immersiveFullscreenAutoHide: true,
+    cameraWheelZoom: true,
+    cameraDragPan: true,
+    cameraFloatingPanels: true,
 };
 
 export type StreamEnhancerConfig = typeof defaultStreamEnhancerConfig;
@@ -378,7 +385,14 @@ export function normalizeConfig(input: Partial<StreamEnhancerConfig> | undefined
         previewStretchFill: source.previewStretchFill ?? defaultStreamEnhancerConfig.previewStretchFill,
         previewFlipX: source.previewFlipX ?? defaultStreamEnhancerConfig.previewFlipX,
         previewFlipY: source.previewFlipY ?? defaultStreamEnhancerConfig.previewFlipY,
-        viewerResizeSliderEnabled: source.viewerResizeSliderEnabled ?? false
+        viewerResizeSliderEnabled: source.viewerResizeSliderEnabled ?? false,
+        immersiveFullscreenDoubleClick: source.immersiveFullscreenDoubleClick ?? defaultStreamEnhancerConfig.immersiveFullscreenDoubleClick,
+        immersiveFullscreenHotkey: typeof source.immersiveFullscreenHotkey === "string" && source.immersiveFullscreenHotkey ? source.immersiveFullscreenHotkey : defaultStreamEnhancerConfig.immersiveFullscreenHotkey,
+        immersiveFullscreenCoverByDefault: source.immersiveFullscreenCoverByDefault ?? defaultStreamEnhancerConfig.immersiveFullscreenCoverByDefault,
+        immersiveFullscreenAutoHide: source.immersiveFullscreenAutoHide ?? defaultStreamEnhancerConfig.immersiveFullscreenAutoHide,
+        cameraWheelZoom: source.cameraWheelZoom ?? defaultStreamEnhancerConfig.cameraWheelZoom,
+        cameraDragPan: source.cameraDragPan ?? defaultStreamEnhancerConfig.cameraDragPan,
+        cameraFloatingPanels: source.cameraFloatingPanels ?? defaultStreamEnhancerConfig.cameraFloatingPanels
     };
 }
 
@@ -821,6 +835,17 @@ export const streamEnhancerSettings = definePluginSettings({
         type: OptionType.CUSTOM,
         description: "Saved stream tuning values.",
         default: defaultStreamEnhancerConfig,
+    },
+    fillOnZoom: {
+        type: OptionType.BOOLEAN,
+        description: "Skip viewer zoom levels that still leave black bars, within the existing 200% zoom limit.",
+        default: false
+    },
+    crops: {
+        type: OptionType.CUSTOM,
+        description: "Stream crop ratios saved by stream owner.",
+        default: {} as Record<string, number>,
+        hidden: true
     },
     // Screen share picker choices (components/SharePicker.tsx); 0 height means the screen's own size.
     shareHeight: { type: OptionType.NUMBER, description: "Screen share resolution", default: 1080, hidden: true },

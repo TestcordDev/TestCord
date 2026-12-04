@@ -21,7 +21,7 @@ const toastFailure = (err: any) =>
 
 const logger = new Logger("SettingsSync:Offline", "#39b7e0");
 
-function deepMerge<T extends object>(target: T, source: T): T {
+export function deepMerge<T extends object>(target: T, source: T): T {
     for (const key in source) {
         const sourceVal = source[key];
 

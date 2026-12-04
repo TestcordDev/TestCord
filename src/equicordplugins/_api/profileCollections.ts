@@ -13,7 +13,9 @@ export default definePlugin({
     description: "API to add collections to the user profile panel like discords game collection.",
     authors: [Devs.thororen],
     patches: [
-        // user profile popout
+        // user profile popout (clicking someone's profile in chat) — inject after
+        // Discord's widgets component. Only matches the module that renders this
+        // popout variant; the other one ("ConjureBotProfileFooter") is patched below.
         {
             find: '"UserProfilePopout"',
             replacement: {
@@ -29,11 +31,11 @@ export default definePlugin({
                 replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:false})",
             },
         },
-        // dm sidebar
+        // DM sidebar: add collections after the profile body in the scroll area's children array.
         {
             find: ".SIDEBAR,disableToolbar:",
             replacement: {
-                match: /user:(\i),widgets:(\i)\??\.widgets,onOpenUserProfileModal:\i\}\)/,
+                match: /(?<=\.SIDEBAR,disableToolbar:\i\.bot\}\)\]\}\),)\(0,\i\.jsx\)\(\i,\{user:(\i),currentUser:\i,displayProfile:(\i),channel:\i,[^}]{0,150}\}\)(?=\]}\))/,
                 replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:true})"
             }
         }

@@ -6,17 +6,12 @@
 
 import { openModalLazy } from "@utils/modal";
 
-import { checkPassword } from "../data";
+import { unlockChannel } from "../data";
 import { ModalType, PasswordModal } from "./modal";
 
-export async function openAccessModal(channelId: string, cb: (success: boolean) => void) {
-    await openModalLazy(async () => {
-        return (modalProps: any) => <PasswordModal modalProps={modalProps} channelId={channelId} type={ModalType.Access} callback={async password => {
-            if (password) {
-                cb(await checkPassword(password, channelId));
-            } else {
-                cb(false);
-            }
-        }} />;
-    });
+export async function openAccessModal(channelId: string, cb?: (success: boolean) => void) {
+    await openModalLazy(async () => modalProps => <PasswordModal modalProps={modalProps} channelId={channelId} type={ModalType.Access} callback={async password => {
+        if (!await unlockChannel(channelId, password)) throw new Error("Incorrect password, or the selected chat changed. Try again.");
+        cb?.(true);
+    }} />);
 }

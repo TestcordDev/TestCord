@@ -95,26 +95,28 @@ test("mosaic favorites capture each image index before the renderer shadows it",
 });
 
 test("sidebar collections render once with the viewed user even without widgets", () => {
-    const source = 'function panel(user,profile,showWidgets){return[showWidgets&&(0,r.jsx)(Widgets,{user:user,widgets:profile?.widgets,onOpenUserProfileModal:open}),(0,r.jsx)(Other,{profileOwner:user,unownedWishlistItems:[]})]}';
+    const source = 'function panel(n,t,o,i){return(0,r.jsx)(Root,{children:[(0,r.jsx)(Inner,{children:[(0,r.jsx)(sB,{user:n,channel:i.id,themeType:s3.d.SIDEBAR,disableToolbar:n.bot})]}),(0,r.jsx)(oC,{user:n,currentUser:t,displayProfile:o,channel:i,isHoveringOrFocusing:!1,onOpenProfile:E})]})}';
     const patched = applyPatch(source, collectionsPlugin.patches[2], "collectionsPlugin");
     const calls: Array<{ user: object; displayProfile: object; isSideBar: boolean; }> = [];
     const panel = vm.runInNewContext(`${patched};panel`, {
         Vencord: { Api: { ProfileCollections: { renderProfileCollections: (props: typeof calls[number]) => { calls.push(props); return "collection"; } } } },
-        r: { jsx: () => "discord" },
-        Widgets: "widgets",
-        Other: "other",
-        open: () => null
-    }) as (user: object, profile: object, showWidgets: boolean) => string[];
-    for (const showWidgets of [false, true]) {
-        const user = { id: String(showWidgets) };
-        const profile = showWidgets ? { widgets: [] } : {};
-        const rendered = panel(user, profile, showWidgets);
-        assert.equal(rendered.filter(child => child === "collection").length, 1);
-        assert.equal(calls.length, showWidgets ? 2 : 1);
-        assert.equal(calls.at(-1)?.user, user);
-        assert.equal(calls.at(-1)?.displayProfile, profile);
-        assert.equal(calls.at(-1)?.isSideBar, true);
-    }
+        r: { jsx: (type: string, props: unknown) => ({ type, props }) },
+        Root: "root",
+        Inner: "inner",
+        sB: "sb",
+        oC: "oc",
+        s3: { d: { SIDEBAR: "SIDEBAR" } },
+        E: () => null
+    }) as (user: object, currentUser: object, profile: object, channel: object) => { props: { children: unknown[]; }; };
+
+    const user = { id: "1" };
+    const profile = { themeColors: null };
+    const rendered = panel(user, user, profile, { id: "channel" });
+    assert.equal(rendered.props.children.filter(child => child === "collection").length, 1);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].user, user);
+    assert.equal(calls[0].displayProfile, profile);
+    assert.equal(calls[0].isSideBar, true);
 });
 
 for (const [id, plugin, patchIndex] of [

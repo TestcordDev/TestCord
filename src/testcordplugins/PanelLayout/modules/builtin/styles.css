@@ -143,3 +143,27 @@
     color: var(--header-primary, #ffffff);
     flex-shrink: 0;
 }
+
+.vc-panel-connection-ping {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.vc-panel-connection-ping-status {
+    margin-inline-start: 4px;
+}
+
+[data-vc-panel-ping-icon] {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: auto;
+}
+
+.vc-panel-connection-ping-icon {
+    color: var(--text-muted, currentColor);
+    font-size: 10px;
+    line-height: 1.15;
+}

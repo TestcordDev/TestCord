@@ -17,13 +17,11 @@ export function safeToast(message: string, type: string = Toasts.Type.MESSAGE) {
 
 export function extractDomain(url: string): string {
     try {
-        return new URL(url).hostname.toLowerCase();
+        const parsed = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+        return parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "");
     } catch {
-        try {
-            return new URL("https://" + url).hostname.toLowerCase();
-        } catch {
-            return url;
-        }
+        return "";
     }
 }
 

@@ -131,4 +131,15 @@ export default definePlugin({
     description: "Extract modules that have been concatenated by the bundler",
     authors: [Devs.thororen],
     required: true,
+
+    start() {
+        // Building the icon map stringifies every webpack factory (15k+), which
+        // measured 114-135ms on the boot path. Icons are only consumed by folder
+        // icons, forwards, IconViewer and the marketplace tab, so scan once the
+        // client is idle: every later lookup hits the cache in ensureIconEntries.
+        const load = () => void ensureIconEntries();
+
+        if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 3000 });
+        else setTimeout(load, 1000);
+    },
 });

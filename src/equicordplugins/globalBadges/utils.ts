@@ -6,6 +6,7 @@
 
 import "./styles.css";
 
+import type { BadgeRarity } from "@api/Badges";
 import { classNameFactory } from "@utils/css";
 
 import { settings } from "./settings";
@@ -15,6 +16,8 @@ export interface GlobalBadgeItem {
     tooltip: string;
     mod: string;
     key: string;
+    source?: string;
+    rarity?: BadgeRarity;
 }
 
 export let GlobalBadges: Record<string, GlobalBadgeItem[]> = {};
@@ -47,15 +50,15 @@ let inFlightLoad: Promise<void> | null = null;
 
 async function fetchGlobalBadges(): Promise<void> {
     try {
-        const store = settings.plain;
+        const { store } = settings;
         const url = store.apiUrl.endsWith("/") ? store.apiUrl + "users" : store.apiUrl + "/users";
         // `no-cache` forces a revalidation round trip on every poll even when the server
         // sent a usable cache lifetime or a matching ETag. Honouring the normal HTTP cache
         // keeps the 30-minute poll from re-downloading an unchanged badge list.
         const res = await fetch(url);
         if (!res.ok) return;
-        const globalBadges = await res.json() as { users?: Record<string, Array<{ badge: string; tooltip: string; mod: string }>> };
-        if (!globalBadges?.users) return;
+        const globalBadges = await res.json() as { users?: Record<string, Array<{ badge: string; tooltip: string; mod: string; rarity?: BadgeRarity }>> };
+        if (!globalBadges?.users || typeof globalBadges.users !== "object" || Array.isArray(globalBadges.users)) return;
 
         const conditionalMods: Record<string, boolean> = {
             aero: store.showAero,
@@ -75,7 +78,6 @@ async function fetchGlobalBadges(): Promise<void> {
             revenge: store.showRevenge,
             record: store.showReCord
         };
-        const { showModStyle } = store;
         const filteredUsers: Record<string, GlobalBadgeItem[]> = {};
 
         for (const key in globalBadges.users) {
@@ -84,18 +86,11 @@ async function fetchGlobalBadges(): Promise<void> {
                 if (!mod || blockedMods.has(mod)) return false;
                 if (mod in conditionalMods && !conditionalMods[mod]) return false;
                 return true;
-            }).map(b => {
-                const modFormatted = serviceMap[b.mod];
-                const prefix = showModStyle === "prefix" ? `${modFormatted} - ` : "";
-                const suffix = showModStyle === "suffix" ? ` - ${modFormatted}` : "";
-
-                const tooltip = prefix + b.tooltip + suffix;
-                return {
-                    ...b,
-                    key: b.tooltip,
-                    tooltip
-                };
-            });
+            }).map(b => ({
+                ...b,
+                key: b.tooltip,
+                source: serviceMap[b.mod]
+            }));
         }
 
         GlobalBadges = filteredUsers;

@@ -1174,7 +1174,6 @@ export default definePlugin({
     gifBlobUrls: new Set<string>(),
     lazyImageObserver: null as MutationObserver | null,
     consolidatedObserver: null as MutationObserver | null,
-    consolidatedFlushReset: null as (() => void) | null,
     observerCallbacks: new Map<string, (records: MutationRecord[]) => void>(),
     animatedEmojiObserver: null as MutationObserver | null,
     imageDecodingObserver: null as MutationObserver | null,
@@ -1387,87 +1386,16 @@ export default definePlugin({
         if (typeof MutationObserver === "undefined") return;
 
         const callbacks = this.observerCallbacks;
-        const MAX_QUEUED_NODES = 5000;
-        const pendingAdded = new Set<Node>();
-        const pendingRemoved = new Set<Node>();
-        let frame = 0;
-        let flushTimer: ReturnType<typeof setTimeout> | null = null;
-
-        const toNodeList = (nodes: Node[]): NodeList => {
-            const list: Record<number, Node> & {
-                readonly length: number;
-                item(index: number): Node | null;
-                forEach(cb: (value: Node, key: number, parent: NodeList) => void, thisArg?: unknown): void;
-                entries(): ArrayIterator<[number, Node]>;
-                keys(): ArrayIterator<number>;
-                values(): ArrayIterator<Node>;
-                [Symbol.iterator](): ArrayIterator<Node>;
-            } = {
-                get length() { return nodes.length; },
-                item(index: number) { return nodes[index] ?? null; },
-                forEach(cb, thisArg) {
-                    for (let i = 0; i < nodes.length; i++) cb.call(thisArg, nodes[i], i, list);
-                },
-                entries: () => nodes.entries(),
-                keys: () => nodes.keys(),
-                values: () => nodes.values(),
-                [Symbol.iterator]: () => nodes[Symbol.iterator]()
-            };
-            for (let i = 0; i < nodes.length; i++) list[i] = nodes[i];
-            return list;
-        };
-
-        const flush = () => {
-            if (frame) { cancelAnimationFrame(frame); frame = 0; }
-            if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
-            if (pendingAdded.size === 0 && pendingRemoved.size === 0) return;
-
-            const record: MutationRecord = {
-                type: "childList",
-                target: document.body,
-                addedNodes: toNodeList(Array.from(pendingAdded)),
-                removedNodes: toNodeList(Array.from(pendingRemoved)),
-                previousSibling: null,
-                nextSibling: null,
-                attributeName: null,
-                attributeNamespace: null,
-                oldValue: null
-            };
-            pendingAdded.clear();
-            pendingRemoved.clear();
-
-            const batch = [record];
-            for (const cb of callbacks.values()) {
-                try {
-                    cb(batch);
-                } catch (err) {
-                    if (settings.store.verboseLogging) logger.warn("Consolidated observer callback error", err);
-                }
-            }
-        };
-
-        this.consolidatedFlushReset = () => {
-            if (frame) { cancelAnimationFrame(frame); frame = 0; }
-            if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
-            pendingAdded.clear();
-            pendingRemoved.clear();
-        };
-
+        // Deliver native records without delaying scroll/layout updates until the next frame.
         try {
             this.consolidatedObserver = new MutationObserver(records => {
-                if (callbacks.size === 0) return;
-                for (const rec of records) {
-                    for (const node of rec.addedNodes) {
-                        if (pendingAdded.size < MAX_QUEUED_NODES) pendingAdded.add(node);
-                    }
-                    for (const node of rec.removedNodes) {
-                        pendingAdded.delete(node);
-                        if (pendingRemoved.size < MAX_QUEUED_NODES) pendingRemoved.add(node);
+                for (const cb of callbacks.values()) {
+                    try {
+                        cb(records);
+                    } catch (err) {
+                        if (settings.store.verboseLogging) logger.warn("Consolidated observer callback error", err);
                     }
                 }
-                if (pendingAdded.size === 0 && pendingRemoved.size === 0) return;
-                if (!frame) frame = requestAnimationFrame(flush);
-                if (!flushTimer) flushTimer = setTimeout(flush, 1000);
             });
             this.consolidatedObserver.observe(document.body, { childList: true, subtree: true });
             if (settings.store.verboseLogging) logger.info("Installed consolidated MutationObserver");
@@ -1482,10 +1410,6 @@ export default definePlugin({
             this.consolidatedObserver.disconnect();
             this.consolidatedObserver = null;
             this.observerCallbacks.clear();
-        }
-        if (this.consolidatedFlushReset) {
-            this.consolidatedFlushReset();
-            this.consolidatedFlushReset = null;
         }
     },
 

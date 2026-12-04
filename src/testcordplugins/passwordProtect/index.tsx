@@ -5,83 +5,39 @@
  */
 
 import { TestcordDevs } from "@utils/constants";
-import { getCurrentChannel } from "@utils/discord";
 import definePlugin from "@utils/types";
+import { SelectedChannelStore } from "@webpack/common";
 
-import { openAccessModal } from "./components/accessModal";
 import { contextMenus } from "./components/contextMenus";
-import { accessChannel, initData, isLocked, isPasswordProtected, saveData } from "./data";
+import { startOverlay, stopOverlay } from "./components/overlay";
+import { clearAccess, initData, selectChannel } from "./data";
+import { startIdleWatcher, stopIdleWatcher } from "./idleLock";
+import { settings } from "./settings";
 
-interface NSFWBlockProps {
-    title: string;
-    description: string;
-    agreement: string;
-    disagreement: string;
-    onAgree: () => void;
-    onDisagree: () => void;
+function onChannelChange() {
+    selectChannel(SelectedChannelStore.getChannelId(), settings.store.relockOnLeave);
 }
 
 export default definePlugin({
     id: "PasswordProtect",
     name: "PasswordProtect",
-    description: "Passcode protect servers, channels, and dms. WARNING: Disabling the plugin will allow anyone to open the channels!",
+    description: "Local password privacy screens for channels and DMs, with leave and optional idle relocking. Does not encrypt messages. Disabling the plugin removes the screen.",
     tags: ["Privacy", "Utility"],
     authors: [TestcordDevs.x2b],
-
-    contextMenus: contextMenus,
-
-    patches: [
-        {
-            find: "GuildNSFWAgreeStore",
-            replacement: {
-                match: /didAgree\((\i)\){/,
-                replace: "$&if($self.isLocked($1)) return false; if($self.isPasswordProtected($1)) return true;"
-            }
-        },
-        {
-            find: "return this.nsfw",
-            replacement: {
-                match: /return this.nsfw/,
-                replace: "if($self.isLocked(this.id)) return true;$&"
-            }
-        },
-        {
-            find: ".gatedContent,",
-            replacement: {
-                match: /this.props/,
-                replace: "$self.patchProps($&)"
-            }
-        }
-    ],
-
-    patchProps(props: NSFWBlockProps) {
-        const channel = getCurrentChannel();
-        if (!channel) return props;
-        if (!isPasswordProtected(channel.id)) return props;
-        props.title = "This channel is password protected";
-        props.description = "This channel is password protected. Please enter the password to view the content.";
-        props.agreement = "Enter password";
-        props.disagreement = "Cancel";
-        props.onAgree = () => {
-            openAccessModal(channel.id, async success => {
-                console.log(success);
-                if (success) {
-                    accessChannel(channel);
-                }
-            }
-            );
-        };
-        return props;
-    },
-
-    isLocked,
-
-    isPasswordProtected,
-
+    settings,
+    contextMenus,
     start() {
-        initData();
+        clearAccess();
+        onChannelChange();
+        SelectedChannelStore.addChangeListener(onChannelChange);
+        startOverlay();
+        startIdleWatcher();
+        void initData();
     },
     stop() {
-        saveData();
-    },
+        SelectedChannelStore.removeChangeListener(onChannelChange);
+        stopIdleWatcher();
+        stopOverlay();
+        clearAccess();
+    }
 });

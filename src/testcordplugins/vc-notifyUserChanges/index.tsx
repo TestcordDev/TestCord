@@ -6,7 +6,9 @@
 
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { showNotification } from "@api/Notifications";
+import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings, Settings } from "@api/Settings";
+import { targets as stalkerTargets } from "@testcordplugins/stalker";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import type { Channel, Message, User } from "@vencord/discord-types";
@@ -306,7 +308,11 @@ export default definePlugin({
         "user-context": UserContext
     },
 
+    start() { lastStatuses.clear(); },
+    stop() { lastStatuses.clear(); },
     flux: {
+        LOGOUT() { lastStatuses.clear(); },
+        CONNECTION_OPEN() { lastStatuses.clear(); },
         VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
             if (!settings.store.notifyVoice || !settings.store.userIds) {
                 return;
@@ -333,6 +339,7 @@ export default definePlugin({
                 return;
             }
             for (const { user: { id: userId, username }, status, clientStatus } of updates) {
+                if (isPluginEnabled("Stalker") && stalkerTargets.includes(userId)) continue;
                 const isFollowed = getUserIdList().includes(userId);
                 if (!isFollowed) {
                     continue;

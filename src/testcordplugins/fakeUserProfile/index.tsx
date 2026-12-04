@@ -1377,16 +1377,27 @@ export default definePlugin({
     patches: [
         {
             find: ",getUserTag:",
-            replacement: {
-                match: /if\(\i\((\i)\.global_name\)\)return(?=.{0,100}return"\?\?\?")/,
-                replace: "const vcFupName=$self.getUsername($1);if(vcFupName)return vcFupName;$&"
-            }
+            replacement: [
+                {
+                    match: /(?<=function u\(e\)\{)(?=return c\(e\.global_name\))/,
+                    replace: "const vcFupName=$self.getUsername(e);if(vcFupName)return vcFupName;"
+                },
+                {
+                    match: /(?<=function I\(e,t,n\)\{)/,
+                    replace: "const vcFupName=$self.getUsername(e);if(vcFupName)return vcFupName;"
+                },
+                {
+                    match: /(?<=function A\(e\)\{)(?=if\(null!=e\))/,
+                    replace: "const vcFupName=$self.getUsername(e);if(vcFupName)return vcFupName;"
+                }
+            ]
         },
         {
             find: "getUserAvatarURL:",
             replacement: {
-                match: /(getUserAvatarURL:)(\i),/,
-                replace: "$1$self.wrapAvatar($2),"
+                // UserPFP may already have wrapped this export.
+                match: /(?<=\bgetUserAvatarURL:)[^,]+(?=,getDefaultAvatarURL:)/,
+                replace: "$self.wrapAvatar($&)"
             }
         },
         {
@@ -1443,8 +1454,8 @@ export default definePlugin({
             find,
             replacement: [
                 {
-                    match: /(\i)\.length>0\?void 0:(\i)\.avatarDecoration/,
-                    replace: "$self.useUserAvatarDecoration($2)??$2.avatarDecoration"
+                    match: /avatarDecoration:c,/,
+                    replace: "avatarDecoration:$self.getAvatarDecorationURL({user:i,avatarDecoration:$self.useUserAvatarDecoration(i),canAnimate:!0})??c,"
                 }
             ]
         })),
@@ -1452,8 +1463,8 @@ export default definePlugin({
             find: "avatarDecorationPreview",
             replacement: [
                 {
-                    match: /(?<==)\i=>{let{user:\i,guildId:\i,avatarDecoration:/,
-                    replace: "$self.AvatarDecorationModalPreview=$&"
+                    match: /(?<=function L\(e\)\{)/,
+                    replace: "$self.AvatarDecorationModalPreview=L;"
                 }
             ]
         },

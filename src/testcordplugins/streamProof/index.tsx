@@ -60,14 +60,44 @@ const settings = definePluginSettings({
         description: "Automatically enable StreamProof when you start streaming",
         default: false,
         onChange(value) {
-            if (value && isStreaming()) {
-                enableStreamProof();
-            }
+            if (value && isStreaming()) enableStreamProof();
+        }
+    },
+    hoverToReveal: {
+        type: OptionType.BOOLEAN,
+        description: "Reveal blurred content while the pointer is over it",
+        default: false,
+        onChange(value) {
+            document.body.classList.toggle("stream-proof-hover-reveal", value);
+        }
+    },
+    revealKey: {
+        type: OptionType.STRING,
+        description: "Hold this key to reveal all blurred content",
+        default: "Insert"
+    },
+    demoMode: {
+        type: OptionType.BOOLEAN,
+        description: "Mask identifying text, images, names, and avatars for screenshots",
+        default: false,
+        onChange(value) {
+            document.body.classList.toggle("stream-proof-demo", value);
         }
     }
 });
 
-const CONTEXT_MENU_KEYS = ["blackoutStream", "localBlur"] as const;
+function revealKeyDown(event: KeyboardEvent) {
+    if (event.code === settings.store.revealKey) document.body.classList.add("stream-proof-reveal-all");
+}
+function revealKeyUp(event: KeyboardEvent) {
+    if (event.code === settings.store.revealKey) document.body.classList.remove("stream-proof-reveal-all");
+}
+// Keyup never arrives if focus leaves the window while the key is held.
+function revealKeyReset() {
+    document.body.classList.remove("stream-proof-reveal-all");
+}
+
+const CONTEXT_MENU_KEYS = ["blackoutStream", "localBlur", "hoverToReveal", "demoMode"] as const;
 
 let clickHandler: ((e: MouseEvent) => void) | null = null;
 let streamProofActive = false;
@@ -251,6 +281,24 @@ function renderStreamProofMenuItems(includeEnabledToggle = false, enabled = stre
             action={() => {
                 settings.store.localBlur = !settings.store.localBlur;
             }}
+        />,
+        <Menu.MenuCheckboxItem
+            id="update-hover-to-reveal"
+            key="update-hover-to-reveal"
+            label="Hover to Reveal"
+            checked={settings.store.hoverToReveal}
+            action={() => {
+                settings.store.hoverToReveal = !settings.store.hoverToReveal;
+            }}
+        />,
+        <Menu.MenuCheckboxItem
+            id="update-demo-mode"
+            key="update-demo-mode"
+            label="Demonstration Mode"
+            checked={settings.store.demoMode}
+            action={() => {
+                settings.store.demoMode = !settings.store.demoMode;
+            }}
         />
     ];
 }
@@ -330,6 +378,11 @@ export default definePlugin({
     },
 
     start() {
+        document.addEventListener("keydown", revealKeyDown);
+        document.addEventListener("keyup", revealKeyUp);
+        window.addEventListener("blur", revealKeyReset);
+        document.body.classList.toggle("stream-proof-hover-reveal", settings.store.hoverToReveal);
+        document.body.classList.toggle("stream-proof-demo", settings.store.demoMode);
         const { location } = settings.store;
         if (location === "headerbar") {
             addHeaderBarButton("StreamProof", () => (
@@ -355,6 +408,10 @@ export default definePlugin({
         }
     },
     stop() {
+        document.removeEventListener("keydown", revealKeyDown);
+        document.removeEventListener("keyup", revealKeyUp);
+        window.removeEventListener("blur", revealKeyReset);
+        document.body.classList.remove("stream-proof-hover-reveal", "stream-proof-reveal-all", "stream-proof-demo");
         disableStreamProof();
         removeHeaderBarButton("StreamProof");
         removeChannelToolbarButton("StreamProof");

@@ -9,6 +9,15 @@ export type ForgeId = "gitlab" | "codeberg" | "github";
 export const TESTCORD_REPO_URL = "https://git.testcord.dev/testcord-devs/testcord";
 export const TESTCORD_API_BASE = "https://git.testcord.dev/api/v4/projects/testcord-devs%2Ftestcord";
 export const TESTCORD_OG_BADGE_URL = "https://git.testcord.dev/testcord-devs/tbadges/-/raw/main/ogbadge.png";
+export const TESTCORD_TBADGES_GITLAB_RAW_BASE = "https://git.testcord.dev/testcord-devs/tbadges/-/raw/main";
+
+// New badge art on the GitLab tbadges repo: old filenames in stored badge
+// payloads resolve to the refreshed images.
+const TBADGES_ART_REMAP: Record<string, string> = {
+    "adm.png": "admnew.png",
+    "owner.png": "ownnew.png",
+    "dev.png": "devnew.png"
+};
 
 export const UPDATER_BRANCHES = ["main", "dev", "dev2", "x2b"] as const;
 export type UpdaterBranch = (typeof UPDATER_BRANCHES)[number];
@@ -173,14 +182,17 @@ function isGitLabUrl(url: string): boolean {
 
 export function getRepoCommitUrl(hash: string, remote?: string | null): string {
     const base = normalizeGitRemoteToUrl(remote);
-    return `${base}${base === TESTCORD_REPO_URL ? "/-" : ""}/commit/${hash}`;
+    return isGitLabUrl(base) ? `${base}/-/commit/${hash}` : `${base}/commit/${hash}`;
 }
 
 export function getRepoSourceUrl(folderPath: string, remote?: string | null): string {
     const base = normalizeGitRemoteToUrl(remote);
     const cleanPath = folderPath.replace(/^\/+/, "");
-    const isCodeberg = base.includes("codeberg.org");
-    const prefix = isGitLabUrl(base) ? FORGES.gitlab.treePathPrefix : isCodeberg ? FORGES.codeberg.treePathPrefix : FORGES.github.treePathPrefix;
+    const prefix = isGitLabUrl(base)
+        ? FORGES.gitlab.treePathPrefix
+        : base.includes("codeberg.org")
+            ? FORGES.codeberg.treePathPrefix
+            : FORGES.github.treePathPrefix;
     return `${base}/${prefix}/${cleanPath}`;
 }
 
@@ -203,12 +215,14 @@ export function getRawAssetUrls(relativePath: string): string[] {
 
 export function getTbadgesRawUrls(relativePath: string, preferredRawBase?: string): string[] {
     const cleanPath = relativePath.replace(/^\/+/, "");
-    if (cleanPath === "ogbadge.png") return [TESTCORD_OG_BADGE_URL];
+    const artPath = TBADGES_ART_REMAP[cleanPath] ?? cleanPath;
+    if (artPath === "ogbadge.png") return [TESTCORD_OG_BADGE_URL];
     const bases = [
         ...(preferredRawBase ? [preferredRawBase] : []),
+        TESTCORD_TBADGES_GITLAB_RAW_BASE,
         ...ORDERED_FORGES.map(f => f.tbadgesRawBase),
     ];
-    return [...new Set(bases)].map(base => `${base.replace(/\/+$/, "")}/${cleanPath}`);
+    return [...new Set(bases)].map(base => `${base.replace(/\/+$/, "")}/${artPath}`);
 }
 
 const TBADGES_URL_REGEX = /^https?:\/\/(?:git\.testcord\.dev\/testcord-devs\/tbadges\/-\/(?:raw|blob)\/main|raw\.githubusercontent\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:refs\/heads\/)?main|github\.com\/(?:TestcordDev|Testcord|x2b1)\/tbadges\/(?:raw|blob)\/(?:refs\/heads\/)?main|codeberg\.org\/(?:Testcord|TestcordDev|x2b1)\/tbadges\/(?:raw|src)\/branch\/main|codeberg\.org\/api\/v1\/repos\/(?:Testcord|TestcordDev|x2b1)\/tbadges\/raw)\/(.+)$/i;

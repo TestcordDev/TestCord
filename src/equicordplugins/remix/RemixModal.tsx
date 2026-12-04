@@ -17,6 +17,8 @@ type Props = {
     modalProps: RenderModalProps;
     close: () => void;
     url?: string;
+    /** Set when the modal was opened from an intercepted upload. */
+    onSendOriginal?: () => void;
 };
 
 function reset() {
@@ -35,28 +37,30 @@ async function closeModal(closeFunc: () => void, save?: boolean) {
     closeFunc();
 }
 
-export default function RemixModal({ modalProps, close, url }: Props) {
+export default function RemixModal({ modalProps, close, url, onSendOriginal }: Props) {
+    const actions = [
+        {
+            text: (
+                <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                    <SendIcon /> Send edited
+                </span>
+            ) as any,
+            variant: "primary",
+            onClick: () => closeModal(close, true)
+        },
+        ...(onSendOriginal ? [{ text: "Send original", variant: "secondary" as const, onClick: () => { onSendOriginal(); closeModal(close); } }] : []),
+        {
+            text: "Cancel",
+            variant: "dangerPrimary",
+            onClick: () => closeModal(close)
+        }
+    ];
     return (
         <Modal
             {...modalProps}
             size="lg"
             title="Remix"
-            actions={[
-                {
-                    text: (
-                        <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                            <SendIcon /> Send
-                        </span>
-                    ) as any,
-                    variant: "primary",
-                    onClick: () => closeModal(close, true)
-                },
-                {
-                    text: "Close",
-                    variant: "dangerPrimary",
-                    onClick: () => closeModal(close)
-                }
-            ]}
+            actions={actions}
         >
             <Editor url={url} />
         </Modal>

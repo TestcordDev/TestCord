@@ -19,6 +19,7 @@ import { Modal, openModalLazy, React, RTCConnectionStore, Select, Tooltip, useEf
 
 import { defineModuleSettings } from "../moduleSettings";
 import type { UserAreaModule } from "../types";
+import { createConnectionPingPlacements } from "./connectionPing";
 
 const GatewayConnectionStore = findStoreLazy("GatewayConnectionStore");
 
@@ -55,6 +56,16 @@ export const sysMonitorSettings = defineModuleSettings("panelSystemMonitor", {
     showUptime: {
         type: OptionType.BOOLEAN,
         description: "Display session uptime",
+        default: true,
+    },
+    showNearbyConnectionStatus: {
+        type: OptionType.BOOLEAN,
+        description: "Show ping beside the connection status",
+        default: false,
+    },
+    showUnderConnectionIcon: {
+        type: OptionType.BOOLEAN,
+        description: "Show ping under the connection icon",
         default: true,
     },
     refreshInterval: {
@@ -94,10 +105,12 @@ function UptimeIcon({ size = 12, style, className }: { size?: number; style?: Re
     );
 }
 
+const CONNECTION_PING_SETTINGS_KEYS = ["showNearbyConnectionStatus", "showUnderConnectionIcon"] as const;
+
 export function SystemMonitorSettingsModal({ modalProps, onClose }: { modalProps?: RenderModalProps; onClose?: () => void }) {
     const handleClose = () => (modalProps?.onClose ?? onClose)?.();
     const [, forceUpdate] = React.useReducer(x => x + 1, 0);
-    const s = sysMonitorSettings.use(["showPing", "showRam", "showUptime", "refreshInterval"]);
+    const s = sysMonitorSettings.use(["showPing", "showRam", "showUptime", "refreshInterval", ...CONNECTION_PING_SETTINGS_KEYS]);
 
     return (
         <Modal
@@ -179,6 +192,38 @@ export function SystemMonitorSettingsModal({ modalProps, onClose }: { modalProps
                             value={s.showUptime ?? true}
                             onChange={v => {
                                 sysMonitorSettings.store.showUptime = v;
+                                forceUpdate();
+                            }}
+                            hideBorder
+                        />
+                    </Flex>
+
+                    <Flex justifyContent="space-between" alignItems="center">
+                        <div>
+                            <BaseText size="sm" style={{ color: "var(--header-primary)" }}>Ping beside connection status</BaseText>
+                            <BaseText size="xs" color="text-muted">Show live voice or gateway latency alongside the voice connection label</BaseText>
+                        </div>
+                        <FormSwitch
+                            title=""
+                            value={s.showNearbyConnectionStatus ?? false}
+                            onChange={v => {
+                                sysMonitorSettings.store.showNearbyConnectionStatus = v;
+                                forceUpdate();
+                            }}
+                            hideBorder
+                        />
+                    </Flex>
+
+                    <Flex justifyContent="space-between" alignItems="center">
+                        <div>
+                            <BaseText size="sm" style={{ color: "var(--header-primary)" }}>Ping under connection icon</BaseText>
+                            <BaseText size="xs" color="text-muted">Show live voice or gateway latency beneath Discord's connection quality icon</BaseText>
+                        </div>
+                        <FormSwitch
+                            title=""
+                            value={s.showUnderConnectionIcon ?? true}
+                            onChange={v => {
+                                sysMonitorSettings.store.showUnderConnectionIcon = v;
                                 forceUpdate();
                             }}
                             hideBorder
@@ -334,6 +379,44 @@ function SystemMonitorComponent() {
     );
 }
 
+const placementManager = createConnectionPingPlacements(document);
+let connectionPingObserver: MutationObserver | undefined;
+let connectionPingTimer: number | undefined;
+let connectionPingEnabled = false;
+
+function syncConnectionPingPlacements() {
+    if (!connectionPingEnabled) return;
+    let gatewayPing = 0;
+    try {
+        gatewayPing = getGatewayPing();
+    } catch { }
+    placementManager.sync({
+        showNearbyConnectionStatus: sysMonitorSettings.store.showNearbyConnectionStatus ?? false,
+        showUnderConnectionIcon: sysMonitorSettings.store.showUnderConnectionIcon ?? true
+    }, RTCConnectionStore?.isConnected?.() ? RTCConnectionStore?.getLastPing?.() : gatewayPing);
+}
+
+function onConnectionPingMutation() {
+    syncConnectionPingPlacements();
+}
+
+function startConnectionPingPlacements() {
+    connectionPingEnabled = true;
+    syncConnectionPingPlacements();
+    connectionPingTimer = window.setInterval(syncConnectionPingPlacements, 1000);
+    connectionPingObserver = new MutationObserver(syncConnectionPingPlacements);
+    connectionPingObserver.observe(document.body, { childList: true, subtree: true });
+}
+
+function stopConnectionPingPlacements() {
+    connectionPingEnabled = false;
+    connectionPingObserver?.disconnect();
+    connectionPingObserver = undefined;
+    if (connectionPingTimer !== undefined) window.clearInterval(connectionPingTimer);
+    connectionPingTimer = undefined;
+    placementManager.destroy();
+}
+
 export const systemMonitorModule: Omit<UserAreaModule, "order" | "enabled"> = {
     id: "system-monitor",
     name: "System & Ping Monitor",
@@ -344,4 +427,6 @@ export const systemMonitorModule: Omit<UserAreaModule, "order" | "enabled"> = {
     position: "above",
     settingsComponent: SystemMonitorSettingsModal,
     render: SystemMonitorComponent,
+    onEnable: startConnectionPingPlacements,
+    onDisable: stopConnectionPingPlacements,
 };

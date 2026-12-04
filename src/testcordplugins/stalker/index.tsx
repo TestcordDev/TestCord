@@ -8,13 +8,15 @@ import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/Co
 import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
+import ErrorBoundary from "@components/ErrorBoundary";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import type { Message, User } from "@vencord/discord-types";
-import { ChannelStore, GuildStore, Menu, NavigationRouter, UserStore } from "@webpack/common";
+import { ChannelStore, GuildStore, Menu, NavigationRouter, React, Select, TextInput, Toasts, UserStore } from "@webpack/common";
 
 import * as activity from "./activity";
 import * as status from "./status";
+import { bindStatusHistory, clearStatusHistory, type DeliveryMode, getHistoryAccount, getStatusHistory, getStatusTargets, historyReady, saveStatusTargets, subscribeHistory } from "./statusHistory";
 import * as voice from "./voice";
 
 export const logger = new Logger("Stalker");
@@ -71,7 +73,9 @@ async function getLogsFromFile(userId: string, username: string): Promise<Stalke
     if (!Native?.readStalkerLog) return [];
 
     try {
-        const fileContents = await Native.readStalkerLog(userId, username);
+        const account = getHistoryAccount();
+        if (!account) return [];
+        const fileContents = await Native.readStalkerLog(userId, username, account);
         const parsed = JSON.parse(fileContents);
         return Array.isArray(parsed) ? parsed : [];
     } catch (error) {
@@ -90,7 +94,7 @@ function getCacheForUser(userId: string): UserLogCache | undefined {
 }
 
 export function logStalkerEvent(entry: StalkerLogEntry) {
-    if (!settings.store.enableLogging) return;
+    if (!settings.store.enableLogging || !historyReady() || getHistoryAccount() !== UserStore.getCurrentUser()?.id) return;
     if (!Native?.writeStalkerLog) return;
 
     const pending = pendingWrites.get(entry.userId) ?? [];
@@ -105,17 +109,23 @@ export function logStalkerEvent(entry: StalkerLogEntry) {
         const entries = pendingWrites.get(entry.userId) ?? [];
         pendingWrites.delete(entry.userId);
 
+        const account = getHistoryAccount();
+        const token = accountGeneration;
+        if (!account) return;
         const previousLock = writeLocks.get(entry.userId) ?? Promise.resolve();
         const newLock = previousLock.then(async () => {
+            if (token !== accountGeneration) return;
             try {
                 let cache = getCacheForUser(entry.userId);
                 if (!cache) {
                     const logs = await getLogsFromFile(entry.userId, entry.username);
+                    if (token !== accountGeneration) return;
                     cache = { logs, date: getTodayDate() };
                     cachedLogsPerUser.set(entry.userId, cache);
                 }
+                if (token !== accountGeneration) return;
                 cache.logs.push(...entries);
-                await Native.writeStalkerLog(JSON.stringify(cache.logs), entry.userId, entry.username);
+                await Native.writeStalkerLog(JSON.stringify(cache.logs), entry.userId, entry.username, account);
             } catch (error) {
                 logger.error("Failed to write stalker log:", error);
             }
@@ -128,13 +138,80 @@ export function logStalkerEvent(entry: StalkerLogEntry) {
 export let targets: string[] = [];
 
 const parseTargets = (parse: string): string[] => {
+    if (!historyReady()) return [];
     const regex = /\s*(,?)\s*([0-9]+)/g;
     const matches = [...parse.matchAll(regex)].map(match => match.at(match.length - 1) as string);
-    targets = matches;
-    return matches;
+    targets = [...new Set(matches)];
+    saveStatusTargets(targets);
+    return targets;
 };
 
+const notificationModes = [
+    { label: "Use existing notification options", value: "auto", default: true },
+    { label: "Disabled", value: "disabled" },
+    { label: "Toast", value: "toast" },
+    { label: "Desktop", value: "desktop" }
+] as const;
+interface StatusPreference { mode: DeliveryMode; template: string; }
+export function getStatusPreference(key: string): StatusPreference {
+    try {
+        const preferences: Record<string, StatusPreference> = JSON.parse(settings.store.statusPreferences);
+        const pref = preferences[key];
+        return {
+            mode: notificationModes.some(option => option.value === pref?.mode) ? pref.mode : "auto",
+            template: typeof pref?.template === "string" ? pref.template : "$user changed status from $statusOld to $status"
+        };
+    } catch {
+        return { mode: "auto", template: "$user changed status from $statusOld to $status" };
+    }
+}
+const statusKeys = ["online", "offline", "idle", "dnd", "login"];
+const historySettings = ["statusPreferences", "enableStatusHistory"] as const;
+function StatusHistoryPanel() {
+    settings.use(historySettings);
+    const [key, setKey] = React.useState("online");
+    const [mode, setMode] = React.useState<DeliveryMode>(getStatusPreference("online").mode);
+    const [template, setTemplate] = React.useState(getStatusPreference("online").template);
+    const [targetInput, setTargetInput] = React.useState(targets.join(","));
+    const [query, setQuery] = React.useState("");
+    const [, refresh] = React.useReducer(n => n + 1, 0);
+    React.useEffect(() => {
+        let previousTargets = getStatusTargets().join(",");
+        return subscribeHistory(() => {
+            const currentTargets = getStatusTargets().join(",");
+            if (currentTargets !== previousTargets) { previousTargets = currentTargets; setTargetInput(currentTargets); }
+            refresh();
+        });
+    }, []);
+    const showError = () => Toasts.show({ id: Toasts.genId(), message: "Failed to save Stalker data.", type: Toasts.Type.FAILURE });
+    const rows = getStatusHistory().filter(row => `${row.username} ${row.userId} ${row.body}`.toLowerCase().includes(query.toLowerCase()));
+    return <section>
+        <p>Watch only selected users using received presence data. Targets, status history and new local files are separated by your signed-in account. History is opt-in. Desktop delivery needs notification permission; otherwise a toast is used.</p>
+        <label>Watched user IDs<TextInput value={targetInput} onChange={setTargetInput} /></label>
+        <Button disabled={!historyReady()} onClick={() => parseTargets(targetInput)}>Save watchlist</Button>
+        <Button variant="secondary" disabled={!historyReady()} onClick={() => { parseTargets(settings.store.targets); setTargetInput(targets.join(",")); }}>Import previous shared watchlist</Button>
+        <label>Status<Select options={statusKeys.map(value => ({ label: value, value }))} select={value => { setKey(value); const pref = getStatusPreference(value); setMode(pref.mode); setTemplate(pref.template); }} isSelected={value => value === key} serialize={value => value} /></label>
+        <label>Delivery<Select options={[...notificationModes]} select={setMode} isSelected={value => value === mode} serialize={value => value} /></label>
+        <label>Template ($user, $status, $statusOld)<TextInput value={template} onChange={setTemplate} /></label>
+        <Button onClick={() => {
+            let prefs: Record<string, StatusPreference> = {};
+            try { prefs = JSON.parse(settings.store.statusPreferences); } catch { /* Invalid preferences are replaced only on explicit save. */ }
+            settings.store.statusPreferences = JSON.stringify({ ...prefs, [key]: { mode, template } });
+        }}>Save status notification</Button>
+        <h3>Timestamped status history</h3>
+        <TextInput value={query} onChange={setQuery} placeholder="Filter status history by user or status" />
+        <Button variant="dangerSecondary" onClick={() => void clearStatusHistory().catch(showError)}>Clear status history</Button>
+        <div>{rows.slice(0, 100).map(row => <p key={`${row.timestamp}:${row.userId}:${row.to}`}><time>{new Date(row.timestamp).toLocaleString()}</time> · {row.body} · {row.delivery}</p>)}</div>
+        <p>Showing {Math.min(100, rows.length)} of {rows.length} matching entries.</p>
+    </section>;
+}
+
 export const settings = definePluginSettings({
+    statusPreferences: { type: OptionType.STRING, hidden: true, default: "{}", description: "Saved status delivery modes and templates." },
+    muteOnDND: { type: OptionType.BOOLEAN, default: false, description: "Mute status notifications while your own status is Do Not Disturb." },
+    enableStatusHistory: { type: OptionType.BOOLEAN, default: false, description: "Save a local timestamped status history for this account." },
+    statusHistoryLimit: { type: OptionType.NUMBER, default: 500, description: "Maximum status history entries, from 1 to 5000.", isValid: value => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 5000 || "Choose a whole number from 1 to 5000." },
+    statusManager: { type: OptionType.COMPONENT, description: "Watchlist, status notifications and history.", component: ErrorBoundary.wrap(StatusHistoryPanel, { noop: true }) },
     stalkContext: {
         type: OptionType.BOOLEAN,
         default: true,
@@ -256,6 +333,7 @@ export const settings = definePluginSettings({
     },
 
     targets: {
+        hidden: true,
         type: OptionType.STRING,
         placeholder: "1234,5678",
         description: "List of user IDs to stalk, separate with a comma.",
@@ -281,7 +359,7 @@ const patchUserContext: NavContextMenuPatchCallback = (children, { user }: UserC
             id="vc-st-stalk"
             label={stalked ? "Unstalk" : "Stalk"}
             action={() => {
-                const currentTargets = new Set(parseTargets(settings.store.targets));
+                const currentTargets = new Set(targets);
 
                 if (stalked) {
                     currentTargets.delete(user.id);
@@ -291,12 +369,36 @@ const patchUserContext: NavContextMenuPatchCallback = (children, { user }: UserC
                     currentTargets.add(user.id);
                 }
 
-                settings.store.targets = [...currentTargets].join(",");
-                parseTargets(settings.store.targets);
+                parseTargets([...currentTargets].join(","));
             }}
         />
     );
 };
+
+function clearLogCaches() {
+    for (const timer of writeTimers.values()) clearTimeout(timer);
+    writeTimers.clear();
+    pendingWrites.clear();
+    cachedLogsPerUser.clear();
+    writeLocks.clear();
+    typingNotificationCooldowns.clear();
+}
+let running = false;
+let watching = false;
+let accountGeneration = 0;
+async function restoreAccount(account?: string) {
+    const token = ++accountGeneration;
+    if (watching) { activity.deinit(); status.deinit(); voice.deinit(); watching = false; }
+    clearLogCaches();
+    targets = [];
+    await bindStatusHistory(account);
+    if (!running || token !== accountGeneration || !account) return;
+    targets = [...getStatusTargets()];
+    status.init();
+    voice.init();
+    activity.init();
+    watching = true;
+}
 
 export default definePlugin({
     id: "Stalker",
@@ -313,26 +415,25 @@ export default definePlugin({
     },
 
     start() {
-        parseTargets(settings.store.targets);
-        status.init();
-        voice.init();
-        activity.init();
+        running = true;
+        void restoreAccount(UserStore.getCurrentUser()?.id).catch(error => logger.error("Failed to load Stalker account data:", error));
     },
 
     stop() {
-        activity.deinit();
-        status.deinit();
-        voice.deinit();
-        for (const timer of writeTimers.values()) clearTimeout(timer);
-        writeTimers.clear();
-        pendingWrites.clear();
-        cachedLogsPerUser.clear();
-        writeLocks.clear();
-        typingNotificationCooldowns.clear();
+        running = false;
+        void restoreAccount().catch(error => logger.error("Failed to stop Stalker:", error));
     },
 
     flux: {
+        CONNECTION_OPEN() {
+            if (getHistoryAccount() !== UserStore.getCurrentUser()?.id) void restoreAccount(UserStore.getCurrentUser()?.id).catch(console.error);
+        },
+        CURRENT_USER_UPDATE() {
+            if (getHistoryAccount() !== UserStore.getCurrentUser()?.id) void restoreAccount(UserStore.getCurrentUser()?.id).catch(console.error);
+        },
+        LOGOUT() { void restoreAccount().catch(console.error); },
         MESSAGE_CREATE({ message, optimistic, type }: { message: Message; optimistic?: boolean; type?: string; }) {
+            if (getHistoryAccount() !== UserStore.getCurrentUser()?.id) return;
             if (optimistic || type === "MESSAGE_CREATE" && message.state === "SENDING") return;
             if (!targets.includes(message.author.id)) return;
 
@@ -373,6 +474,7 @@ export default definePlugin({
 
                 showNotification({
                     title: "Stalker - New Message",
+                    noPersist: true,
                     body,
                     icon: user.getAvatarURL(void 0, 128, true),
                     onClick: () => {
@@ -388,6 +490,7 @@ export default definePlugin({
         },
 
         TYPING_START({ userId, channelId }: { userId: string; channelId: string; }) {
+            if (getHistoryAccount() !== UserStore.getCurrentUser()?.id) return;
             if (!settings.store.logTyping && !settings.store.notifyTyping) return;
             if (!targets.includes(userId)) return;
 
@@ -429,6 +532,7 @@ export default definePlugin({
 
             showNotification({
                 title: "Stalker - Typing",
+                noPersist: true,
                 body: `${user.username} is typing in ${channelName}`,
                 icon: user.getAvatarURL(void 0, 128, true),
                 onClick: () => {

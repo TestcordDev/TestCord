@@ -17,7 +17,10 @@
 */
 
 import { Devs } from "@utils/constants";
+import { tryOrElse } from "@utils/misc";
 import definePlugin from "@utils/types";
+import type { Channel } from "@vencord/discord-types";
+import type { InviteTargetType } from "@vencord/discord-types/enums";
 import { ChannelRouter, ChannelStore, SelectedChannelStore } from "@webpack/common";
 
 const timers = {} as Record<string, {
@@ -50,12 +53,17 @@ export default definePlugin({
             ]
         },
         {
-            // channel mentions
-            find: 'className:"channelMention",children:[null!=',
-            replacement: {
-                match: /(?<=role:"link",onClick:)(\i)(?=,.{0,180}?className:"channelMention",children:\[null!=(\i)\.inContent)/,
-                replace: "$1&&(vcDoubleClickEvt=>$self.shouldRunOnClick(vcDoubleClickEvt,$2)&&$1(vcDoubleClickEvt))",
-            }
+            find: ",acceptInviteAndTransitionToInviteChannel(",
+            replacement: [
+                {
+                    match: /(?<=role:"link",onClick:)(\i)(?=,.{0,180}?className:"channelMention",children:\[null!=(\i)\.inContent)/,
+                    replace: "$1&&(vcDoubleClickEvt=>$self.shouldRunOnClick(vcDoubleClickEvt,$2)&&$1(vcDoubleClickEvt))",
+                },
+                {
+                    match: /(\i)\.id&&\(0,\i\.\i\)\(\i\)&&(\i)\?\.autoJoin!==!1/,
+                    replace: (match, channel, options) => `${match}&&$self.shouldAutoJoinInvite(${channel},${options})`
+                }
+            ]
         },
         // Voice channels in the active now section
         {
@@ -73,6 +81,16 @@ export default definePlugin({
         const { id } = props ?? {};
         if (!id) return console.error("No channel id found");
         ChannelRouter.transitionToChannel(id);
+    },
+
+    shouldAutoJoinInvite(channel: Channel, options?: {
+        targetType?: InviteTargetType;
+        isGuestInvite?: boolean;
+    }) {
+        if (options?.targetType != null || options?.isGuestInvite) {
+            return true;
+        }
+        return tryOrElse(() => !channel.isGuildVocal(), true);
     },
 
     shouldRunOnClick(e: MouseEvent, { channelId }) {

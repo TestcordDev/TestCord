@@ -9,10 +9,10 @@ import "./style/styles.css";
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { Button, TextButton } from "@components/Button";
 import { LinkIcon, OpenExternalIcon, SafetyIcon } from "@components/Icons";
-import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
+import { closeModal, ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import { Message } from "@vencord/discord-types";
-import { Alerts, Menu, React, TextInput, useState } from "@webpack/common";
+import { ConfirmModal, Menu, React, TextInput, useState } from "@webpack/common";
 
 import { AnalysisAccessory, handleAnalysis } from "./AnalysisAccesory";
 import { analyzeWithCertPL } from "./analyzers/CertPL";
@@ -25,12 +25,15 @@ import { runModularScan } from "./analyzers/ModularScan";
 import { analyzeWithSucuri } from "./analyzers/Sucuri";
 import { analyzeWithVirusTotal } from "./analyzers/VirusTotal";
 import { analyzeWithWhereGoes } from "./analyzers/WhereGoes";
-import { autoAnalyzeMessage, extractUrlsFromMessage, manualAnalyzeUrls } from "./autoAnalyze";
+import { autoAnalyzeMessage, clearAutoAnalyzeState, extractUrlsFromMessage, manualAnalyzeUrls } from "./autoAnalyze";
+import { getLinkThreat, isLinkProtectionActive, startLinkProtection, stopLinkProtection } from "./linkProtection";
 import { getModulesSync } from "./modularScanStore";
 import { settings } from "./settings";
-import { getThreat } from "./threatStore";
+import { clearThreats, getThreat } from "./threatStore";
 import { initFilters, setCustomBlocklist, setCustomWhitelist } from "./urlFilter";
 import { extractCdnFileUrls, truncateUrl } from "./utils";
+
+const pendingAnalysis = new Set<ReturnType<typeof setTimeout>>();
 
 async function genericAnalyze(messageId: string, url: string, analyzer: (url: string, silent: boolean) => Promise<any>, silent = false) {
     const result = await analyzer(url, silent);
@@ -450,6 +453,58 @@ const guildContextPatch: NavContextMenuPatchCallback = (children, { guild }: { g
     );
 };
 
+const linkWarnings = new Map<string, () => void>();
+
+function cleanupProtection() {
+    stopLinkProtection();
+    for (const cancel of linkWarnings.values()) cancel();
+    linkWarnings.clear();
+    clearThreats();
+    clearAutoAnalyzeState();
+    for (const timer of pendingAnalysis) clearTimeout(timer);
+    pendingAnalysis.clear();
+}
+
+function handleLinkClick(data: { href: string; }) {
+    if (!data?.href || !settings.store.warnOnLinkClick) return false;
+    const threat = getLinkThreat(data.href);
+    if (!threat) return false;
+    if (linkWarnings.has(data.href)) return true;
+
+    return new Promise<boolean>(resolve => {
+        let resolved = false;
+        let key: string | undefined;
+        const done = (block: boolean) => {
+            if (resolved) return;
+            resolved = true;
+            linkWarnings.delete(data.href);
+            resolve(block);
+        };
+        linkWarnings.set(data.href, () => {
+            done(true);
+            if (key) closeModal(key);
+        });
+        try {
+            key = openModal(props => (
+                <ConfirmModal
+                    {...props}
+                    title={threat.level === "malicious" ? "Malicious Link Detected" : "Suspicious Link Detected"}
+                    confirmText="Open Anyway"
+                    cancelText="Cancel"
+                    onConfirm={() => done(false)}
+                    onCancel={() => done(true)}
+                >
+                    <p>This link has been flagged as <strong>{threat.level}</strong> by vAnalyzer:</p>
+                    <code>{data.href}</code>
+                    {threat.reasons.map(reason => <p key={reason}>{reason}</p>)}
+                </ConfirmModal>
+            ), { onCloseCallback: () => done(true) });
+        } catch {
+            done(true);
+        }
+    });
+}
+
 export default definePlugin({
     id: "vAnalyzer",
     aliases: ["vAnalyzer-main"],
@@ -460,65 +515,20 @@ export default definePlugin({
     settings,
 
     async start() {
+        startLinkProtection(handleLinkClick);
         await initFilters();
+        if (!isLinkProtectionActive()) return;
 
         const wl = settings.store.customWhitelist;
-        if (wl) setCustomWhitelist(wl.split(",").map(s => s.trim()).filter(Boolean));
+        if (wl) await setCustomWhitelist(wl.split(",").map(s => s.trim()).filter(Boolean));
 
         const bl = settings.store.customBlocklist;
-        if (bl) setCustomBlocklist(bl.split(",").map(s => s.trim()).filter(Boolean));
+        if (bl) await setCustomBlocklist(bl.split(",").map(s => s.trim()).filter(Boolean));
     },
 
-    handleLinkClick(data: { href: string; }) {
-        if (!data?.href || !settings.store.warnOnLinkClick) return false;
+    stop: cleanupProtection,
 
-        const threat = getThreat(data.href);
-        if (!threat) return false;
-
-        return new Promise<boolean>(resolve => {
-            let resolved = false;
-            const done = (block: boolean) => {
-                if (resolved) return;
-                resolved = true;
-                resolve(block);
-            };
-
-            let title: string;
-            let confirmColor: string;
-            if (threat.level === "malicious") {
-                title = "Malicious Link Detected";
-                confirmColor = "var(--button-danger-background)";
-            } else {
-                title = "Suspicious Link Detected";
-                confirmColor = "var(--button-outline-danger-text)";
-            }
-
-            Alerts.show({
-                title,
-                body: (
-                    <div>
-                        <p style={{ marginBottom: "8px" }}>
-                            This link has been flagged as <strong>{threat.level}</strong> by vAnalyzer:
-                        </p>
-                        <div style={{ padding: "8px", background: "var(--background-secondary)", borderRadius: "4px", marginBottom: "8px" }}>
-                            <code>{data.href}</code>
-                        </div>
-                        <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>
-                            {threat.reasons.map((r, i) => (
-                                <div key={i}>• {r}</div>
-                            ))}
-                        </div>
-                    </div>
-                ),
-                confirmText: "Open Anyway",
-                cancelText: "Cancel",
-                confirmColor,
-                onConfirm: () => done(false),
-                onCancel: () => done(true),
-                onCloseCallback: () => done(true)
-            });
-        });
-    },
+    handleLinkClick,
 
     handleFileDownload(url: string) {
         if (!url || !settings.store.warnOnFileDownload) return false;
@@ -530,12 +540,20 @@ export default definePlugin({
     },
 
     flux: {
+        LOGOUT: cleanupProtection,
+        CONNECTION_OPEN() {
+            startLinkProtection(handleLinkClick);
+        },
         MESSAGE_CREATE({ message, optimistic }: { message: Message; optimistic: boolean; }) {
-            if (optimistic) return;
+            if (optimistic || !isLinkProtectionActive()) return;
             if ((message as any).__vaAnalyzed) return;
             if (!message.content && !message.embeds?.length && !message.components?.length && !message.attachments?.length) return;
             (message as any).__vaAnalyzed = true;
-            setTimeout(() => autoAnalyzeMessage(message), 0);
+            const timer = setTimeout(() => {
+                pendingAnalysis.delete(timer);
+                if (isLinkProtectionActive()) void autoAnalyzeMessage(message);
+            }, 0);
+            pendingAnalysis.add(timer);
         }
     },
 

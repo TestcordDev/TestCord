@@ -1,0 +1,4 @@
+FunnyDiscord locale strings and MiddleFinger.tsx are ported from TrashCord/TrashCord, src/userplugins/funnyDiscord (staged daily1 source).
+Copyright (c) 2026 Vendicated and contributors. SPDX-License-Identifier: GPL-3.0-or-later.
+The five original locale maps in messages.json are retained; TROUBLESHOOTING_GUIDE translations extend upstream's English-only literal joke.
+The developer-only voice effect is adapted from ImHisako/Illegalcord, src/illegalcordplugins/illegalcordEasterEgg, GPL-3.0-or-later. Its duplicate quote pool was not copied.

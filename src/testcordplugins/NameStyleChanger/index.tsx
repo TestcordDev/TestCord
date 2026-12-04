@@ -347,8 +347,60 @@ const settings = definePluginSettings({
             userStyleCache.clear();
             notifyUpdate();
         }
+    },
+    gradientSpeed: {
+        type: OptionType.NUMBER,
+        description: "Seconds per gradient sweep (0 = static gradient)",
+        default: 1.5,
+        onChange: () => syncRootVariables()
+    },
+    gradientDirection: {
+        type: OptionType.SELECT,
+        description: "Direction of the gradient sweep",
+        options: [
+            { label: "Left to right", value: "ltr", default: true },
+            { label: "Right to left", value: "rtl" },
+            { label: "Diagonal", value: "diag" }
+        ],
+        onChange: () => syncRootVariables()
+    },
+    glowIntensity: {
+        type: OptionType.SLIDER,
+        description: "Glow spread for the Glow / Neon effects",
+        markers: [4, 8, 12, 16, 20, 24, 32],
+        default: 10,
+        onChange: () => syncRootVariables()
+    },
+    color3: {
+        type: OptionType.NUMBER,
+        description: "Optional third gradient stop (0 = unused)",
+        default: 0,
+        onChange: () => notifyUpdate()
+    },
+    mutedUsers: {
+        type: OptionType.STRING,
+        description: "Comma separated user IDs whose shared name styles are ignored",
+        default: "",
+        onChange: () => {
+            userStyleCache.clear();
+            notifyUpdate();
+        }
+    },
+    mutedGuilds: {
+        type: OptionType.STRING,
+        description: "Comma separated guild IDs where shared name styles are ignored",
+        default: ""
     }
 });
+
+function idList(value: string | undefined): string[] {
+    return (value ?? "").split(",").map(id => id.trim()).filter(Boolean);
+}
+
+function isStyleMuted(userId: string | null | undefined, guildId?: string | null): boolean {
+    if (userId && idList(settings.store.mutedUsers).includes(userId)) return true;
+    return Boolean(guildId && idList(settings.store.mutedGuilds).includes(guildId));
+}
 
 interface CachedUserStyle {
     font: string;
@@ -439,15 +491,18 @@ function applyDisplayNameStylesToUser(target: any, isMe?: boolean) {
     let colors: number[] = [];
 
     if (isCurrentUser) {
-        const { font: stFont, effect: stEffect, customColors, color1: stColor1, color2: stColor2 } = settings.store;
+        const { font: stFont, effect: stEffect, customColors, color1: stColor1, color2: stColor2, color3: stColor3 } = settings.store;
         font = stFont || "gg-sans";
         effect = stEffect || "solid";
 
         if (customColors) {
             colors = resolveNameColors(stColor1, stColor2);
+            // Third stop is optional; Discord keeps the first N stops it is given.
+            if (typeof stColor3 === "number" && stColor3 > 0) colors.push(stColor3 & 0xffffff);
         }
     } else {
         const userId = target.id ?? target.userId;
+        if (isStyleMuted(userId, target.guild_id ?? target.guildId)) return;
         const cached = resolveOtherUserNameStyle(userId);
         if (!cached) return;
         font = cached.font;
@@ -536,16 +591,22 @@ function restoreAllMutatedTargets() {
 }
 
 function syncRootVariables() {
-    const { effect, customColors, color1, color2 } = settings.store;
+    const { effect, customColors, color1, color2, gradientSpeed, gradientDirection, glowIntensity } = settings.store;
     document.documentElement.dataset.nsEffect = effect || "solid";
     document.documentElement.dataset.nsCustomColors = customColors ? "true" : "false";
+    document.documentElement.dataset.nsGradientDir = gradientDirection || "ltr";
+
+    const speed = Number(gradientSpeed);
+    const glow = Math.max(1, Number(glowIntensity) || 10);
+    const gradDuration = `${speed > 0 ? speed : 1.5}s`;
+    const gradPlay = speed > 0 ? "running" : "paused";
 
     const [c1, c2] = customColors ? resolveNameColors(color1, color2) : resolveNameColors(undefined, undefined);
     const toHex = (c: number) => "#" + (c & 0xffffff).toString(16).padStart(6, "0");
     const style = requireStyle(nameStyle);
-    style.source = `${nameStyleSource}\n[data-ns-paint] { --ns-user-color-1: ${toHex(c1)}; --ns-user-color-2: ${toHex(c2)}; }`;
+    style.source = `${nameStyleSource}\n:root { --ns-glow: ${glow}px; --ns-glow-soft: ${Math.round(glow * 1.4)}px; --ns-grad-duration: ${gradDuration}; --ns-grad-play: ${gradPlay}; }\n[data-ns-paint] { --ns-user-color-1: ${toHex(c1)}; --ns-user-color-2: ${toHex(c2)}; }`;
     compileStyle(style);
-    if (effect === "gradient") enableStyle(nameStyle);
+    if (effect === "gradient" || effect === "glow" || effect === "neon") enableStyle(nameStyle);
     else disableStyle(nameStyle);
 }
 
@@ -1078,6 +1139,7 @@ export default definePlugin({
         if (isMe) {
             font = settings.store.font || "gg-sans";
         } else {
+            if (isStyleMuted(authorId, context?.message?.guild_id ?? context?.guildId)) return children;
             const shared = getVisibleSharedNameStyle(authorId);
             if (shared?.font && shared.font !== "gg-sans") {
                 font = shared.font;

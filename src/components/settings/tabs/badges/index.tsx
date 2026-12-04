@@ -21,6 +21,7 @@ import { React, showToast, Toasts, UserProfileStore, useState } from "@webpack/c
 function TestcordBadgesTab() {
     const settings = useSettings([
         "plugins.TestcordHelper.enableCustomBadges",
+        "plugins.TestcordHelper.showGlobalSpoofedBadges",
         "plugins.TestcordHelper.showSharedCosmeticBadges",
         "plugins.TestcordHelper.enabledOGIcon"
     ]);
@@ -97,8 +98,9 @@ function TestcordBadgesTab() {
 
             <FormSwitch
                 title="Shared Cosmetic Badges"
-                description="Show badges other Testcord users share, such as spoofed Nitro and Game Time. This does not affect your own badges."
-                value={helperSettings.showSharedCosmeticBadges ?? true}
+                description="Show badges other Testcord users share, such as spoofed Nitro and Game Time. Turn on Show Global Spoofed Badges in TestcordHelper first. This does not affect your own badges."
+                value={Boolean(helperSettings.showGlobalSpoofedBadges && (helperSettings.showSharedCosmeticBadges ?? true))}
+                disabled={!helperSettings.showGlobalSpoofedBadges}
                 hideBorder
                 onChange={v => helperSettings.showSharedCosmeticBadges = v}
             />

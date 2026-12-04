@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { createPackage } from "@electron/asar";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -12,6 +11,8 @@ import { constants, createWriteStream, promises as fs, readFileSync, writeFileSy
 import { join } from "node:path";
 import test, { TestContext } from "node:test";
 import { promisify } from "node:util";
+
+import { createPackage } from "@electron/asar";
 
 import * as repo from "../src/shared/repo.ts";
 import { loadModule, loadNativeUpdater, temporaryDirectory } from "./updaterHarness.ts";
@@ -224,6 +225,17 @@ test("a truncated GitLab download preserves the current installation", async t =
     assert.ok(!f.requests.some(url => /codeberg\.org|api\.github\.com/.test(url)));
 });
 
+test("packaged builds cannot be redirected outside Testcord GitLab", async t => {
+    const f = await fixture(t);
+    const result = await f.updater.update();
+    assert.ok(result.ok);
+    assert.equal(result.value, "updated");
+    assert.deepEqual(await fs.readFile(f.target), f.archive);
+    assert.ok(f.requests.includes(f.downloadUrl));
+    assert.ok(f.requests.every(url => new URL(url).origin === new URL(repo.TESTCORD_REPO_URL).origin));
+    assert.ok(!f.requests.some(url => /other\.invalid|codeberg\.org|api\.github\.com/.test(url)));
+});
+
 test("outdated prebuilt archives cannot be installed as the latest source commit", async t => {
     const f = await fixture(t);
     f.config.buildSourceHash = oldHash;
@@ -338,21 +350,18 @@ test("failed Windows restoration retains the original backup and reports its loc
 });
 
 test("Windows updates work with a real Electron style archive handle", { skip: process.platform !== "win32" }, async t => {
-    let locker: ReturnType<typeof spawn> | undefined;
-    t.after(async () => {
-        if (!locker || locker.exitCode !== null || locker.signalCode !== null) return;
-        const child = locker;
-        const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
-        child.kill();
-        await closed;
-    });
     const f = await fixture(t);
     const script = "$stream = [IO.File]::Open($env:UPDATER_TEST_ARCHIVE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite); Write-Output 'locked'; [Console]::ReadLine() | Out-Null; $stream.Dispose()";
     const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
         env: { ...process.env, UPDATER_TEST_ARCHIVE: f.target },
         windowsHide: true
     });
-    locker = child;
+    t.after(async () => {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+        child.kill();
+        await closed;
+    });
     await new Promise<void>((resolve, reject) => {
         child.stdout.once("data", output => String(output).trim() === "locked" ? resolve() : reject(new Error("Archive lock was not acquired")));
         child.once("error", reject);
@@ -645,4 +654,3 @@ test("Vesktop standalone builds fetch and replace equibop.asar instead of a miss
     assert.ok(!f.requests.some(url => url.includes("vesktop.asar")));
     assert.deepEqual(await fs.readFile(f.target), f.archive);
 });
-

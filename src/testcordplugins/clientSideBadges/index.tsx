@@ -4,11 +4,16 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { addProfileBadge, BadgePosition, type ProfileBadge,removeProfileBadge } from "@api/Badges";
+import { addProfileBadge, BadgePosition, type ProfileBadge, removeProfileBadge } from "@api/Badges";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { SearchableSelect, UserStore } from "@webpack/common";
+import { findByPropsLazy } from "@webpack";
+import { GuildProfileStore, GuildStore, React, SearchableSelect, UserStore } from "@webpack/common";
+
+import { isServerOwnedBy, parseServerOverrides, ServerFeatureOverrides, type ServerOverride,serverOverrideFeatures } from "./serverOverrides";
+
+const InviteStore = findByPropsLazy("getInviteKeyForGuildId", "getInvites");
 
 const BADGES = [
     ["discordStaff", "Discord Staff", "5e74e9b61934fc1f67c65515d1f7e60d.png", "https://discord.com/company"],
@@ -36,6 +41,93 @@ const BADGES = [
 type BadgeId = (typeof BADGES)[number][0];
 
 const BADGE_IDS = BADGES.map(([id]) => id) as BadgeId[];
+
+// ── Owned-server status (ServerBadges) ─────────────────────────────────────────
+// Masks a server you own as natively Verified / Partnered by adding the real
+// feature strings Discord itself renders from, so header + tooltip badges are
+// genuine rather than an overlay icon. `ServerOverride` and the feature map live
+// in ./serverOverrides alongside the tracked apply/restore helper.
+
+const SERVER_OVERRIDE_OPTIONS: { value: ServerOverride; label: string; }[] = [
+    { value: "none", label: "None" },
+    { value: "verified", label: "Verified" },
+    { value: "partner", label: "Discord Partner" },
+    { value: "both", label: "Verified & Partnered" }
+];
+
+function readOverrides(): Record<string, ServerOverride> {
+    return parseServerOverrides(settings.store.serverOverrides);
+}
+
+function writeOverrides(next: Record<string, ServerOverride>) {
+    settings.store.serverOverrides = JSON.stringify(next);
+}
+
+// Tracks every injected reference so toggling off/stop restores exactly what was there.
+const overrides = new ServerFeatureOverrides();
+
+function ownedOverrideTargets() {
+    const me = UserStore.getCurrentUser();
+    const targets: { id: string; features: string[]; }[] = [];
+    for (const [id, ov] of Object.entries(readOverrides())) {
+        if (ov === "none") continue;
+        if (!isServerOwnedBy(me?.id, GuildStore.getGuild(id)?.ownerId)) continue;
+        targets.push({ id, features: [...serverOverrideFeatures(ov)] });
+    }
+    return targets;
+}
+
+function syncServerBadges() {
+    overrides.restoreAll();
+
+    for (const { id, features } of ownedOverrideTargets()) {
+        if (features.length === 0) continue;
+        overrides.apply(GuildStore.getGuild(id), features);
+        // The server-profile card and invite embeds read their own plain arrays.
+        overrides.apply(GuildProfileStore?.getProfile?.(id), features);
+        const code = InviteStore?.getInviteKeyForGuildId?.(id);
+        if (code) {
+            const invite = InviteStore.getInvite?.(code);
+            overrides.apply(invite?.guild, features);
+            overrides.apply(invite?.profile, features);
+        }
+    }
+}
+
+function ServerBadgesSetting() {
+    const me = UserStore.getCurrentUser();
+    const [, forceUpdate] = React.useReducer((x: number) => x + 1, 0);
+    const guilds = Object.values(GuildStore.getGuilds() as Record<string, any>).filter(g => g?.ownerId === me?.id);
+
+    if (!guilds.length) return <div style={{ color: "var(--text-muted)", padding: "8px 0" }}>You don't own any servers.</div>;
+
+    function setOverride(id: string, value: ServerOverride) {
+        const next: Record<string, ServerOverride> = { ...readOverrides() };
+        if (value === "none") delete next[id];
+        else next[id] = value;
+        writeOverrides(next);
+        forceUpdate();
+        syncServerBadges();
+    }
+
+    return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+            <div style={{ color: "var(--header-secondary)", fontWeight: 600, fontSize: 12 }}>Your servers</div>
+            {guilds.map(g => (
+                <div key={g.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.name}</span>
+                    <select
+                        value={readOverrides()[g.id] ?? "none"}
+                        onChange={e => setOverride(g.id, e.currentTarget.value as ServerOverride)}
+                        style={{ background: "var(--input-background)", color: "var(--text-normal)", borderRadius: 4, padding: "4px 6px" }}
+                    >
+                        {SERVER_OVERRIDE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                </div>
+            ))}
+        </div>
+    );
+}
 
 function BadgePicker() {
     const flags = settings.use(BADGE_IDS);
@@ -96,6 +188,17 @@ const settings = definePluginSettings({
         type: OptionType.COMPONENT,
         description: "Badges to show on your own profile. Nobody else can see these.",
         component: BadgePicker
+    },
+    serverOverrides: {
+        type: OptionType.STRING,
+        description: "Owned-server Verified/Partnered overrides, stored as JSON.",
+        default: "{}",
+        hidden: true,
+    },
+    manageServers: {
+        type: OptionType.COMPONENT,
+        description: "Make servers you own read as Verified or Partnered.",
+        component: ServerBadgesSetting
     }
 });
 
@@ -126,9 +229,17 @@ export default definePlugin({
             addProfileBadge(badge);
             registered.push(badge);
         }
+
+        syncServerBadges();
+        GuildStore.addChangeListener(syncServerBadges);
+        UserStore.addChangeListener(syncServerBadges);
     },
 
     stop() {
+        GuildStore.removeChangeListener(syncServerBadges);
+        UserStore.removeChangeListener(syncServerBadges);
+        overrides.restoreAll();
+
         for (const badge of registered) removeProfileBadge(badge);
         registered.length = 0;
     }

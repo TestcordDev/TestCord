@@ -223,7 +223,7 @@ export default definePlugin({
                 if ((settings.store.guilds.split(", ").includes(guildId) || settings.store.channels.split(", ").includes(channelId)) && mentioned) {
                     await showNotification(message, guildId);
                 } else if (settings.store.users.split(", ").includes(message.author.id)) {
-                    const userChannelId = await ChannelActionCreators.getOrEnsurePrivateChannel(message.author.id);
+                    const userChannelId = channel?.isPrivate() ? channelId : await ChannelActionCreators.getOrEnsurePrivateChannel(message.author.id);
                     if (channelId === userChannelId || (mentioned && settings.store.allowOutsideOfDms === true)) {
                         await showNotification(message, guildId);
                     }

@@ -19,7 +19,7 @@
 import "./checkNodeVersion.js";
 
 import { execFileSync } from "child_process";
-import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
+import { chmodSync, closeSync, copyFileSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { createInterface } from "readline";
 import { Readable } from "stream";
@@ -98,7 +98,118 @@ async function resolveInstallerInfo() {
     };
 }
 
+// Platform/arch tokens used to recognise an already-built installer, so a
+// local build is used instead of downloading one. Kept loose on purpose:
+// release assets have been named both testaller-<os>-<arch>-cli and
+// <Os>_Testcord_installer-rel_cli.
+const PLATFORM_TOKENS = {
+    win32: ["windows", "win32", "win64"],
+    darwin: ["macos", "darwin", "osx", "apple"],
+    linux: ["linux"],
+};
+const ARCH_TOKENS = {
+    x64: ["x64", "x86_64", "amd64"],
+    arm64: ["arm64", "aarch64"],
+    ia32: ["x86", "i386", "ia32"],
+};
+
+function hasExecutableMagic(file) {
+    try {
+        const fd = openSync(file, "r");
+        const head = Buffer.alloc(4);
+        readSync(fd, head, 0, 4, 0);
+        closeSync(fd);
+        const hex = head.toString("hex");
+        // ELF, PE, and Mach-O (both byte orders, plus fat binaries).
+        return hex.startsWith("7f454c46")
+            || hex.startsWith("4d5a")
+            || ["cffaedfe", "cefaedfe", "feedface", "feedfacf", "cafebabe"].includes(hex);
+    } catch {
+        return false;
+    }
+}
+
+function findLocalInstaller() {
+    if (process.env.TESTCORD_INSTALLER_PATH) {
+        const explicit = process.env.TESTCORD_INSTALLER_PATH;
+        if (existsSync(explicit)) return explicit;
+        console.warn(`TESTCORD_INSTALLER_PATH does not exist: ${explicit}`);
+    }
+
+    let entries;
+    try {
+        entries = readdirSync(FILE_DIR, { withFileTypes: true });
+    } catch {
+        return null;
+    }
+
+    const platforms = PLATFORM_TOKENS[process.platform] ?? [process.platform];
+    const arches = ARCH_TOKENS[process.arch] ?? [process.arch];
+    // Any arch token that names a DIFFERENT architecture disqualifies the file
+    // from the platform-only fallback tier: running a wrong-arch installer is
+    // worse than downloading the right one.
+    const foreignArches = Object.entries(ARCH_TOKENS)
+        .filter(([arch]) => arch !== process.arch)
+        .flatMap(([, tokens]) => tokens);
+    const wantExe = process.platform === "win32";
+    const strict = [];
+    const loose = [];
+
+    for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const name = entry.name.toLowerCase();
+        if (!/testaller|installer/.test(name)) continue;
+        if (name.endsWith(".exe") !== wantExe) continue;
+        if (!platforms.some(token => name.includes(token))) continue;
+        const file = join(FILE_DIR, entry.name);
+        if (!hasExecutableMagic(file)) continue;
+        if (arches.some(token => name.includes(token))) strict.push(file);
+        else if (!foreignArches.some(token => name.includes(token))) loose.push(file);
+    }
+
+    // Prefer an exact arch match; fall back to the platform-only name used by
+    // older releases, which builds that arch natively.
+    const pick = (list) => list
+        .map(file => ({ file, mtime: statSync(file).mtimeMs }))
+        .sort((a, b) => b.mtime - a.mtime)[0]?.file ?? null;
+
+    return pick(strict) ?? pick(loose);
+}
+
+// The Phoenix loader must sit next to the installer binary; stage it from a
+// local cargo build so a fresh checkout works without a manual copy.
+function stagePhoenixLoader(installerFile) {
+    if (process.platform !== "linux") return;
+    const dir = dirname(installerFile);
+    if (existsSync(join(dir, "libtestcord_phoenix.so"))) return;
+    for (const candidate of [
+        join(BASE_DIR, "phoenix-loader", "target", "release", "libtestcord_phoenix.so"),
+        join(BASE_DIR, "..", "testcord-rust", "target", "release", "libtestcord_phoenix.so"),
+    ]) {
+        if (!existsSync(candidate)) continue;
+        try {
+            copyFileSync(candidate, join(dir, "libtestcord_phoenix.so"));
+            console.log("Staged the Phoenix loader next to the installer binary.");
+        } catch (err) {
+            console.warn(`Could not stage the Phoenix loader: ${err.message}`);
+        }
+        return;
+    }
+}
+
 async function ensureBinary() {
+    const local = findLocalInstaller();
+    if (local) {
+        console.log(`Using local installer: ${local}`);
+        if (process.platform !== "win32") {
+            try {
+                chmodSync(local, 0o755);
+            } catch { }
+        }
+        stagePhoenixLoader(local);
+        return local;
+    }
+
     const info = await resolveInstallerInfo();
     const filename = info.filename;
     const outputFile = join(FILE_DIR, filename);
@@ -254,10 +365,13 @@ function closeDiscord(installPath) {
 
 function sanitizeDiscordInstall(installPath) {
     if (!installPath) return;
-    closeDiscord(installPath);
 
+    // Resolve the Electron layout first: a Discord Phoenix AppImage has no
+    // resources/ directory, and must never trigger a client kill.
     const resourcesDir = join(installPath, "resources");
     if (!existsSync(resourcesDir)) return;
+
+    closeDiscord(installPath);
 
     const appAsar = join(resourcesDir, "app.asar");
     const backupAsar = join(resourcesDir, "_app.asar");

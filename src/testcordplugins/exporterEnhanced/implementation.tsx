@@ -6,12 +6,15 @@
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
+import { isPluginEnabled } from "@api/PluginManager";
+import ErrorBoundary from "@components/ErrorBoundary";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { ContextMenuApi, Menu, SelectedChannelStore, SelectedGuildStore } from "@webpack/common";
 import type { MouseEvent } from "react";
 
 import { cancelJob } from "./job";
+import { appendSelectionMenu, endMessageSelection, handleSelectionClick, isSelectingMessages, MessageSelectionControl, SelectionToolbar } from "./selection";
 import { settings } from "./settings";
 import pluginStyle from "./styles.css?managed";
 import { IconDownload } from "./ui/parts";
@@ -66,6 +69,7 @@ function ToolbarEntry() {
 const channelItem = (children: any[], props: any) => {
     const channel = props?.channel;
     if (!channel?.id) return;
+    appendSelectionMenu(children, channel);
     children.push(
         <Menu.MenuSeparator key="edx-sep" />,
         <Menu.MenuItem
@@ -111,6 +115,9 @@ export default definePlugin({
     },
 
     contextMenus: {
+        "message"(children, { channel, message }) {
+            if (channel && message) appendSelectionMenu(children, channel, message);
+        },
         "channel-context": channelItem,
         "thread-context": channelItem,
         "gdm-context": dmItem,
@@ -118,12 +125,28 @@ export default definePlugin({
         "guild-context": guildItem,
     },
 
+    onMessageClick(message, channel, event) {
+        if (!isPluginEnabled("MessageClickActions")) handleSelectionClick(message, channel, event);
+    },
+
+    renderMessageAccessory: props => <ErrorBoundary noop><MessageSelectionControl message={props.message} /></ErrorBoundary>,
+
+    flux: {
+        CHANNEL_SELECT({ channelId }) {
+            if (!channelId || !isSelectingMessages(channelId)) endMessageSelection();
+        },
+        CONNECTION_OPEN: endMessageSelection
+    },
+
     start() {
+        addHeaderBarButton("exporter-enhanced-selection", () => <ErrorBoundary noop><SelectionToolbar /></ErrorBoundary>, 6);
         addHeaderBarButton("exporter-enhanced-headerbar", () => <HeaderEntry />, 4);
         addChannelToolbarButton("exporter-enhanced-channeltoolbar", () => <ToolbarEntry />, 5);
     },
 
     stop() {
+        endMessageSelection();
+        removeHeaderBarButton("exporter-enhanced-selection");
         removeHeaderBarButton("exporter-enhanced-headerbar");
         removeChannelToolbarButton("exporter-enhanced-channeltoolbar");
         cancelJob();

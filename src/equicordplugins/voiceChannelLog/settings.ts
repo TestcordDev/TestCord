@@ -58,6 +58,38 @@ const settings = definePluginSettings({
         default: 0.5,
         markers: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]
     },
+    notifyStream: {
+        type: OptionType.BOOLEAN,
+        description: "Show a native notification when someone starts screensharing.",
+        default: false
+    },
+    notifyCamera: {
+        type: OptionType.BOOLEAN,
+        description: "Show a native notification when someone turns on their camera.",
+        default: false
+    },
+    ignoreSelf: {
+        type: OptionType.BOOLEAN,
+        description: "Ignore your own screen share and camera alerts.",
+        default: true
+    },
+    onlyCurrentChannel: {
+        type: OptionType.BOOLEAN,
+        description: "Only alert for users in your current voice channel.",
+        default: true
+    },
+    permanent: {
+        type: OptionType.BOOLEAN,
+        description: "Keep voice alerts visible until dismissed.",
+        default: false
+    },
+    alertCooldown: {
+        type: OptionType.SLIDER,
+        description: "Seconds before the same user can trigger the same alert again.",
+        default: 30,
+        markers: [0, 15, 30, 60, 120],
+        stickToMarkers: false
+    },
 });
 
 export default settings;

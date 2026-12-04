@@ -39,7 +39,7 @@
 }
 
 .vc-duplicate-category-icon {
-    color: currentColor;
+    color: currentcolor;
     flex-shrink: 0;
 }
 
@@ -68,13 +68,13 @@
     width: 18px;
     height: 18px;
     border-radius: 50%;
-    background-color: #ffffff;
+    background-color: #fff;
     position: absolute;
     top: 3px;
     left: 3px;
     transform: translateX(0);
     transition: transform 0.15s ease-in-out;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
 }
 
 .vc-duplicate-category-switch.vc-duplicate-category-checked .vc-duplicate-category-switch-thumb {

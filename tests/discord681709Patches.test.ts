@@ -12,6 +12,7 @@ import vm from "node:vm";
 import esbuild from "esbuild";
 import ts from "typescript";
 
+import { EmojiIntention } from "../packages/discord-types/enums/misc";
 import { canonicalizeMatch, canonicalizeReplace } from "../src/utils/patches";
 import type { Patch } from "../src/utils/types";
 
@@ -69,7 +70,8 @@ const decorPatches = extractPatches("../src/plugins/decor/index.tsx");
 const fakeProfilePatches = extractPatches("../src/testcordplugins/FakeProfile/index.tsx");
 const fakeUserSwitcherPatches = extractPatches("../src/testcordplugins/FakeUserSwitcher/index.tsx");
 const fakeUserProfilePatches = extractPatches("../src/testcordplugins/fakeUserProfile/index.tsx");
-const superReactionTweaksPatches = extractPatches("../src/plugins/superReactionTweaks/index.ts");
+const emojiIntention = { REACTION: EmojiIntention.REACTION };
+const superReactionTweaksPatches = extractPatches("../src/plugins/superReactionTweaks/index.ts", { EmojiIntention: emojiIntention });
 const voiceSettingsPatches = extractPatches("../src/testcordplugins/voiceSettings/index.ts");
 
 test("CosmeticsAPI, Decor, and fake-profile decoration patches coexist on getAvatarDecorationURL", () => {
@@ -124,16 +126,16 @@ test("SuperReactionTweaks defaults burst reaction state on Discord build 681709 
                 useRef: (initial: unknown) => ({ current: initial }),
             },
             $: { y: () => {} },
-            eZ: { EmojiIntention: { REACTION: 1, CHAT: 0 } },
+            eZ: { EmojiIntention: emojiIntention },
             Vencord: { Plugins: { plugins: { SuperReactionTweaks: { shouldSuperReactByDefault } } } },
         })({}, {}, {}) as (props: { pickerIntention: number; }) => { viewing: boolean; burst: boolean; };
         const { viewing, burst } = component({ pickerIntention });
         return { viewing, burst };
     };
 
-    assert.deepEqual(run(true, 1), { viewing: false, burst: true });
-    assert.deepEqual(run(true, 0), { viewing: false, burst: false });
-    assert.deepEqual(run(false, 1), { viewing: false, burst: false });
+    assert.deepEqual(run(true, EmojiIntention.REACTION), { viewing: false, burst: true });
+    assert.deepEqual(run(true, EmojiIntention.CHAT), { viewing: false, burst: false });
+    assert.deepEqual(run(false, EmojiIntention.REACTION), { viewing: false, burst: false });
 
     const legacyShape = build681709.replace("i===eZ.EmojiIntention.REACTION", "e.intention===eZ.EmojiIntention.REACTION");
     assert.doesNotThrow(() => applyPatch(legacyShape, patch, 'Vencord.Plugins.plugins["SuperReactionTweaks"]'));

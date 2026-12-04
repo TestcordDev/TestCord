@@ -6,12 +6,14 @@
 
 import "./style.css";
 
+import { findOption, RequiredMessageOption, sendBotMessage } from "@api/Commands";
 import { EquicordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
 import { clearRegistry, getCommandById } from "./api/registry";
 import type { PaletteContext } from "./api/types";
 import { registerBuiltinCommands } from "./commands";
+import { evaluateExpression } from "./commands/calculator/evaluator";
 import { DEFAULT_HOTKEY, settings } from "./settings";
 import { loadAliases } from "./state/aliases";
 import { loadFrecency, recordUse } from "./state/frecency";
@@ -76,8 +78,22 @@ export default definePlugin({
     description: "Raycast style command palette for running actions anywhere in Discord",
     authors: [EquicordDevs.justjxke],
     tags: ["Customisation", "Commands", "Shortcuts"],
-    dependencies: ["UserSettingsAPI"],
+    dependencies: ["UserSettingsAPI", "CommandsAPI"],
     settings,
+    commands: [{
+        name: "calc",
+        description: "Evaluate an arithmetic expression using the command palette calculator.",
+        options: [RequiredMessageOption],
+        execute(opts, ctx) {
+            const expression = findOption(opts, "message", "").trim();
+            const result = evaluateExpression(expression);
+            if (!result) {
+                sendBotMessage(ctx.channel.id, { content: "Couldn't calculate that expression. Use numbers and arithmetic operators." });
+                return;
+            }
+            return { content: `\`${expression}\` = **${result.plain}**` };
+        }
+    }],
 
     async start() {
         const generation = ++startGeneration;

@@ -194,7 +194,7 @@ function encodeU25519(value: bigint): Uint8Array {
     return out;
 }
 
-function x25519ScalarMultPure(privateKey32: Uint8Array, peerPublicKey32: Uint8Array): Uint8Array {
+async function x25519ScalarMultPure(privateKey32: Uint8Array, peerPublicKey32: Uint8Array, signal?: AbortSignal): Promise<Uint8Array> {
     const k = decodeScalar25519(privateKey32);
     const x1 = decodeU25519(peerPublicKey32);
 
@@ -205,6 +205,11 @@ function x25519ScalarMultPure(privateKey32: Uint8Array, peerPublicKey32: Uint8Ar
     let swap = 0n;
 
     for (let t = 254n; t >= 0n; t--) {
+        if ((t & 7n) === 0n) {
+            signal?.throwIfAborted();
+            await new Promise<void>(resolve => setTimeout(resolve, 0));
+            signal?.throwIfAborted();
+        }
         const kt = (k >> t) & 1n;
         swap ^= kt;
         [x2, x3] = cswap25519(swap, x2, x3);
@@ -232,13 +237,14 @@ function x25519ScalarMultPure(privateKey32: Uint8Array, peerPublicKey32: Uint8Ar
     [x2, x3] = cswap25519(swap, x2, x3);
     [z2, z3] = cswap25519(swap, z2, z3);
 
+    signal?.throwIfAborted();
     return encodeU25519(modP(x2 * powModP(z2, P25519 - 2n)));
 }
 
-function x25519PublicFromPrivatePure(privateKey32: Uint8Array): Uint8Array {
+async function x25519PublicFromPrivatePure(privateKey32: Uint8Array, signal?: AbortSignal): Promise<Uint8Array> {
     const basePoint = new Uint8Array(32);
     basePoint[0] = 9;
-    return x25519ScalarMultPure(privateKey32, basePoint);
+    return x25519ScalarMultPure(privateKey32, basePoint, signal);
 }
 
 type SubtleKey = Parameters<typeof globalThis.crypto.subtle.exportKey>[1];
@@ -256,41 +262,53 @@ async function hasNativeX25519(): Promise<boolean> {
     return webCryptoX25519Supported;
 }
 
-async function generateX25519KeyPairRaw(): Promise<{ privateKey: Uint8Array; publicKey: Uint8Array; }> {
-    if (await hasNativeX25519()) {
+async function generateX25519KeyPairRaw(signal?: AbortSignal): Promise<{ privateKey: Uint8Array; publicKey: Uint8Array; }> {
+    const nativeX25519 = await hasNativeX25519();
+    signal?.throwIfAborted();
+    if (nativeX25519) {
         const kp = await globalThis.crypto.subtle.generateKey(
             { name: "X25519" },
             true,
             ["deriveBits"]
         ) as unknown as { privateKey: SubtleKey; publicKey: SubtleKey; };
+        signal?.throwIfAborted();
         const pkcs8 = new Uint8Array(await globalThis.crypto.subtle.exportKey("pkcs8", kp.privateKey));
+        signal?.throwIfAborted();
         const publicKey = new Uint8Array(await globalThis.crypto.subtle.exportKey("raw", kp.publicKey));
+        signal?.throwIfAborted();
         const privateKey = pkcs8.slice(pkcs8.length - 32);
         return { privateKey, publicKey };
     }
     const privateKey = randomBytes(32);
-    const publicKey = x25519PublicFromPrivatePure(privateKey);
+    const publicKey = await x25519PublicFromPrivatePure(privateKey, signal);
+    signal?.throwIfAborted();
     return { privateKey, publicKey };
 }
 
-async function deriveX25519SharedSecret(privateKey32: Uint8Array, peerPublicKey32: Uint8Array): Promise<Uint8Array> {
+async function deriveX25519SharedSecret(privateKey32: Uint8Array, peerPublicKey32: Uint8Array, signal?: AbortSignal): Promise<Uint8Array> {
     let shared: Uint8Array;
-    if (await hasNativeX25519()) {
+    const nativeX25519 = await hasNativeX25519();
+    signal?.throwIfAborted();
+    if (nativeX25519) {
         try {
             const pkcs8 = concatBytes(X25519_PKCS8_PREFIX, privateKey32);
             const [privKey, pubKey] = await Promise.all([
                 globalThis.crypto.subtle.importKey("pkcs8", toBufferSource(pkcs8), { name: "X25519" }, false, ["deriveBits"]),
                 globalThis.crypto.subtle.importKey("raw", toBufferSource(peerPublicKey32), { name: "X25519" }, false, [])
             ]);
+            signal?.throwIfAborted();
             const bits = await globalThis.crypto.subtle.deriveBits({ name: "X25519", public: pubKey }, privKey, 256);
+            signal?.throwIfAborted();
             shared = new Uint8Array(bits);
         } catch {
+            signal?.throwIfAborted();
             throw new Error("Rejected low-order X25519 public key");
         }
     } else {
-        shared = x25519ScalarMultPure(privateKey32, peerPublicKey32);
+        shared = await x25519ScalarMultPure(privateKey32, peerPublicKey32, signal);
     }
 
+    signal?.throwIfAborted();
     let nonZero = 0;
     for (let i = 0; i < shared.length; i++) nonZero |= shared[i];
     if (nonZero === 0) throw new Error("Rejected low-order X25519 public key");
@@ -411,26 +429,33 @@ export interface SealedClientEnvelope {
 export async function sealClientEnvelope(
     serverPublicKey32: Uint8Array,
     endpointPath: string,
-    payload: unknown
+    payload: unknown,
+    signal?: AbortSignal
 ): Promise<SealedClientEnvelope> {
-    const eph = await generateX25519KeyPairRaw();
-    const sharedSecret = await deriveX25519SharedSecret(eph.privateKey, serverPublicKey32);
+    signal?.throwIfAborted();
+    const eph = await generateX25519KeyPairRaw(signal);
+    signal?.throwIfAborted();
+    const sharedSecret = await deriveX25519SharedSecret(eph.privateKey, serverPublicKey32, signal);
+    signal?.throwIfAborted();
     const salt = concatBytes(eph.publicKey, serverPublicKey32);
     const [reqKey, resKey] = await Promise.all([
         hkdfSha256(sharedSecret, salt, "testcord:envelope:req:v1", 32),
         hkdfSha256(sharedSecret, salt, "testcord:envelope:res:v1", 32)
     ]);
+    signal?.throwIfAborted();
 
     const reqNonce = randomBytes(12);
     const padded = padToBucket(utf8ToBytes(JSON.stringify(payload)), ENVELOPE_BUCKET_BYTES);
     const reqAad = concatBytes(new Uint8Array([PROTOCOL_VERSION]), eph.publicKey, utf8ToBytes(endpointPath));
     const ciphertext = await aes256GcmEncrypt(reqKey, reqNonce, padded, reqAad);
+    signal?.throwIfAborted();
 
     const wireBytes = concatBytes(new Uint8Array([PROTOCOL_VERSION]), eph.publicKey, reqNonce, ciphertext);
 
     return {
         wireBytes,
         openResponse: async <T>(responseWireBytes: Uint8Array): Promise<T> => {
+            signal?.throwIfAborted();
             if (responseWireBytes.length < 1 + 12 + ENVELOPE_BUCKET_BYTES + 16) {
                 throw new Error("Encrypted response envelope truncated");
             }
@@ -441,23 +466,28 @@ export async function sealClientEnvelope(
             const resCiphertext = responseWireBytes.subarray(13);
             const resAad = concatBytes(new Uint8Array([PROTOCOL_VERSION]), eph.publicKey, reqNonce);
             const resPadded = await aes256GcmDecrypt(resKey, resNonce, resCiphertext, resAad);
+            signal?.throwIfAborted();
             const resJsonBytes = unpadFromBucket(resPadded, ENVELOPE_BUCKET_BYTES);
             return JSON.parse(bytesToUtf8(resJsonBytes)) as T;
         }
     };
 }
 
-export async function computeClientBlindToken(discordId: string, clientBlindSalt: Uint8Array): Promise<string> {
+export async function computeClientBlindToken(discordId: string, clientBlindSalt: Uint8Array, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
     const cleanId = discordId.trim();
     const mac = await hmacSha256(clientBlindSalt, utf8ToBytes(`testcord:blind:v1:${cleanId}`));
+    signal?.throwIfAborted();
     return bytesToBase64Url(mac);
 }
 
 export async function decryptUserBadgeBlob(
     discordId: string,
     blob: Uint8Array,
-    badgeClientKey: Uint8Array
+    badgeClientKey: Uint8Array,
+    signal?: AbortSignal
 ): Promise<EncryptedBadgeRecord> {
+    signal?.throwIfAborted();
     const cleanId = discordId.trim();
     if (blob.length < 1 + 12 + BADGE_BLOB_BUCKET_BYTES + 16) {
         throw new Error("Badge blob truncated");
@@ -468,8 +498,10 @@ export async function decryptUserBadgeBlob(
     const iv = blob.subarray(1, 13);
     const ciphertext = blob.subarray(13);
     const recordKey = await hkdfSha256(utf8ToBytes(cleanId), badgeClientKey, "testcord:badge-blob:v1", 32);
+    signal?.throwIfAborted();
     const aad = utf8ToBytes(`testcord:badge-aad:v1:${cleanId}`);
     const padded = await aes256GcmDecrypt(recordKey, iv, ciphertext, aad);
+    signal?.throwIfAborted();
     const jsonBytes = unpadFromBucket(padded, BADGE_BLOB_BUCKET_BYTES);
     return JSON.parse(bytesToUtf8(jsonBytes)) as EncryptedBadgeRecord;
 }
@@ -560,17 +592,28 @@ function countLeadingZeroBits(bytes: Uint8Array): number {
     return count;
 }
 
-export async function solvePowChallenge(powPrefix: string, difficultyBits: number): Promise<string> {
+export async function solvePowChallenge(powPrefix: string, difficultyBits: number, signal?: AbortSignal): Promise<string> {
+    if (!Number.isInteger(difficultyBits) || difficultyBits < 0 || difficultyBits > 64) {
+        throw new Error("Invalid PoW difficulty");
+    }
+
+    const startedAt = performance.now();
     let counter = 0;
     while (true) {
+        signal?.throwIfAborted();
         const candidate = counter.toString(36);
         const digest = await sha256Bytes(utf8ToBytes(`${powPrefix}:${candidate}`));
+        signal?.throwIfAborted();
         if (countLeadingZeroBits(digest) >= difficultyBits) {
             return candidate;
         }
         counter++;
         if ((counter & 511) === 0) {
+            if (performance.now() - startedAt >= 30_000) {
+                throw new Error("PoW work limit exceeded");
+            }
             await new Promise<void>(resolve => setTimeout(resolve, 0));
+            signal?.throwIfAborted();
         }
     }
 }
@@ -580,9 +623,12 @@ export async function computeClientAttestation(
     powPrefix: string,
     solution: string,
     clientVersion: string,
-    buildHash: string
+    buildHash: string,
+    signal?: AbortSignal
 ): Promise<string> {
+    signal?.throwIfAborted();
     const msg = utf8ToBytes(`testcord:attest:v1:${powPrefix}:${solution}:${clientVersion}:${buildHash}`);
     const mac = await hmacSha256(attestationKey, msg);
+    signal?.throwIfAborted();
     return bytesToBase64Url(mac);
 }

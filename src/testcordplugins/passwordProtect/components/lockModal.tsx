@@ -7,18 +7,8 @@
 import { openModalLazy } from "@utils/modal";
 
 import { setPassword } from "../data";
-import { isChannelCurrent, reloadChannel } from "../utils";
 import { ModalType, PasswordModal } from "./modal";
 
 export async function openLockModal(channelId: string) {
-    await openModalLazy(async () => {
-        return (modalProps: any) => <PasswordModal modalProps={modalProps} channelId={channelId} type={ModalType.Lock} callback={password => {
-            if (password) {
-                setPassword(channelId, password);
-                if (isChannelCurrent(channelId)) {
-                    reloadChannel();
-                }
-            }
-        }} />;
-    });
+    await openModalLazy(async () => modalProps => <PasswordModal modalProps={modalProps} channelId={channelId} type={ModalType.Lock} callback={password => setPassword(channelId, password)} />);
 }

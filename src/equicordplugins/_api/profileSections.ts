@@ -15,8 +15,10 @@ export default definePlugin({
     patches: [
         // dm user sidebar
         {
-            find: "SIDEBAR,disableToolbar:",
+            find: ".SIDEBAR,disableToolbar:",
             replacement: {
+                // Anchored on the member-since row of the DM sidebar profile body; the
+                // earlier widgets/wishlist anchors no longer exist in this Discord build.
                 match: /(a6XYD9\),headingColor:"text-strong",children:\(0,\i\.jsx\)\(\i\.A,\{userId:(\i\.id)\}\)\}\))/,
                 replace: "$1,Vencord.Api.ProfileSections.renderProfileSections({userId:$2,isSideBar:true})"
             }

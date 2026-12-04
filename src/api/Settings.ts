@@ -48,7 +48,7 @@ export interface Settings {
     updaterBranch: "main" | "dev" | "dev2" | "x2b";
     useQuickCss: boolean;
     eagerPatches: boolean;
-    enableBackgroundRendering: boolean;
+    disableBackgroundOptimization: boolean;
     enabledThemes: string[];
     enabledThemeLinks: string[];
     enableOnlineThemes: boolean;
@@ -125,7 +125,7 @@ const DefaultSettings: Settings = {
     hideThemeMarketplace: false,
     hideSnippetMarketplace: false,
     themeLinks: [],
-    enableBackgroundRendering: false,
+    disableBackgroundOptimization: false,
     eagerPatches: false, // Eagerly patching no longer works due to module factories with the same id being able to have different sources now.
     enabledThemes: [],
     enabledThemeLinks: [],
@@ -172,6 +172,11 @@ const DefaultSettings: Settings = {
 };
 
 const settings = !IS_REPORTER ? VencordNative.settings.get() : {} as Settings;
+// Testcord's old enableBackgroundRendering meant the same thing as
+// disableBackgroundOptimization (true = keep rendering while occluded).
+const legacyBackgroundRendering = (settings as any).enableBackgroundRendering;
+if (!Object.hasOwn(settings, "disableBackgroundOptimization") && typeof legacyBackgroundRendering === "boolean")
+    settings.disableBackgroundOptimization = legacyBackgroundRendering;
 mergeDefaults(settings, DefaultSettings);
 
 export const SettingsStore = new SettingsStoreClass(settings, {

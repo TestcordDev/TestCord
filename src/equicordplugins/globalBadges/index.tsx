@@ -15,7 +15,7 @@ import definePlugin from "@utils/types";
 import { ContextMenuApi, React, showToast } from "@webpack/common";
 
 import { settings } from "./settings";
-import { cl, GlobalBadges, globalBadgesVersion, INVITE_LINK, loadBadges, serviceMap } from "./utils";
+import { cl, GlobalBadges, globalBadgesVersion, INVITE_LINK, loadBadges } from "./utils";
 
 let intervalId: ReturnType<typeof setInterval> | undefined;
 
@@ -32,7 +32,6 @@ const openBadgeContextMenu: NonNullable<ProfileBadge["onContextMenu"]> = (event,
 };
 
 let cachedVersion = -1;
-let cachedModStyle = "";
 const userBadgeCache = new Map<string, ProfileBadge[] | undefined>();
 
 export default definePlugin({
@@ -40,7 +39,7 @@ export default definePlugin({
     name: "GlobalBadges",
     description: "Adds global badges from other client mods",
     tags: ["Appearance"],
-    authors: [Devs.HypedDomi, EquicordDevs.Wolfie, Devs.thororen],
+    authors: [Devs.HypedDomi, EquicordDevs.Wolfie, Devs.thororen, EquicordDevs.auggeeo],
     settings,
     settingsAboutComponent: () => (
         <>
@@ -53,16 +52,14 @@ export default definePlugin({
             </Button>
         </>
     ),
-    async start() {
-        await loadBadges();
-        if (intervalId !== undefined) clearInterval(intervalId);
+    start() {
+        void loadBadges();
+        clearInterval(intervalId);
         intervalId = setInterval(loadBadges, 1000 * 60 * 30);
     },
-    async stop() {
-        if (intervalId !== undefined) {
-            clearInterval(intervalId);
-            intervalId = undefined;
-        }
+    stop() {
+        clearInterval(intervalId);
+        intervalId = undefined;
         userBadgeCache.clear();
         cachedVersion = -1;
     },
@@ -76,36 +73,25 @@ export default definePlugin({
         return GlobalBadges;
     },
     getGlobalBadges(userId: string) {
-        const currentModStyle = settings.plain.showModStyle ?? "none";
-        if (cachedVersion !== globalBadgesVersion || cachedModStyle !== currentModStyle) {
+        if (cachedVersion !== globalBadgesVersion) {
             userBadgeCache.clear();
             cachedVersion = globalBadgesVersion;
-            cachedModStyle = currentModStyle;
         }
 
         if (userBadgeCache.has(userId)) {
             return userBadgeCache.get(userId);
         }
 
-        const rawBadges = GlobalBadges[userId];
-        const badges = rawBadges?.map((badge, idx) => {
-            const modFormatted = serviceMap[badge.mod];
-            const baseTooltip = badge.key || badge.tooltip;
-            const description = currentModStyle === "prefix" && modFormatted
-                ? `${modFormatted} - ${baseTooltip}`
-                : currentModStyle === "suffix" && modFormatted
-                    ? `${baseTooltip} - ${modFormatted}`
-                    : baseTooltip;
-
-            return {
-                id: `global_badges_badge_${idx}`,
-                iconSrc: badge.badge,
-                description,
-                position: BadgePosition.START,
-                props: BADGE_PROPS,
-                onContextMenu: openBadgeContextMenu,
-            } satisfies ProfileBadge;
-        });
+        const badges = GlobalBadges[userId]?.map((badge, idx) => ({
+            id: `global_badges_badge_${idx}`,
+            iconSrc: badge.badge,
+            description: badge.tooltip,
+            position: BadgePosition.START,
+            infoLabel: badge.source,
+            rarity: badge.rarity,
+            props: BADGE_PROPS,
+            onContextMenu: openBadgeContextMenu,
+        } satisfies ProfileBadge));
 
         if (userBadgeCache.size >= MAX_USER_BADGE_CACHE) {
             const oldestKey = userBadgeCache.keys().next().value;

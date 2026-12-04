@@ -1,0 +1,13 @@
+{
+    "id": "FileConverter",
+    "name": "FileConverter",
+    "version": "0.1.0-testcord",
+    "description": "Desktop local-file and attachment conversion using system FFmpeg",
+    "authors": ["emily7305", "zfrancesck1"],
+    "license": "GPL-3.0-or-later",
+    "entry": "index.tsx",
+    "repository": "https://github.com/emily7305/vc-file-converter",
+    "targets": ["testcord"],
+    "platforms": ["desktop"],
+    "runtime": { "executable": "ffmpeg", "source": "system PATH", "downloaded": false }
+}

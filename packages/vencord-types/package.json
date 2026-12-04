@@ -1,7 +1,7 @@
 {
     "name": "@equicord/types",
     "private": false,
-    "version": "1.15.16",
+    "version": "1.15.20",
     "description": "",
     "types": "index.d.ts",
     "repository": {

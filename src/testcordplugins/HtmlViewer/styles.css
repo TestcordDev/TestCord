@@ -1,0 +1,203 @@
+/* html-viewer - Discord's theme tokens churn between versions, so every color
+   is a fallback chain: old name -> a token confirmed present on current builds
+   -> a dark hardcode. Theme-aware where tokens exist; never falls back to light.
+   Locals are declared on both the card and the (portaled) modal root. */
+
+.vc-hv-card,
+.vc-hv-modal {
+    --al-surface: var(--background-secondary, var(--background-secondary-alt, #2b2d31));
+    --al-surface-2: var(--button-secondary-background, var(--background-secondary-alt, rgba(255, 255, 255, 0.07)));
+    --al-border: var(--background-modifier-accent, var(--border-subtle, rgba(255, 255, 255, 0.09)));
+    --al-text: var(--text-normal, var(--text-default, #dbdee1));
+    --al-muted: var(--text-muted, #949ba4);
+    --al-link: var(--text-link, #5aa0f2);
+    --al-brand: var(--brand-500, var(--brand-experiment, #5865f2));
+    --al-on-brand: var(--white-500, #fff);
+    --al-warning: var(--text-warning, #f0b232);
+    --al-danger: var(--text-danger, #f23f42);
+}
+
+.vc-hv-card {
+    margin-top: 4px;
+    border: 1px solid var(--al-border);
+    border-radius: 8px;
+    background: var(--al-surface);
+    overflow: hidden;
+    max-width: min(960px, 100%);
+}
+
+.vc-hv-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+}
+
+.vc-hv-lock {
+    font-size: 13px;
+    cursor: help;
+    flex: 0 0 auto;
+}
+
+.vc-hv-name {
+    font-weight: 600;
+    color: var(--al-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 260px;
+}
+
+.vc-hv-size {
+    color: var(--al-muted);
+    font-size: 12px;
+    flex: 0 0 auto;
+}
+
+.vc-hv-spacer {
+    flex: 1 1 auto;
+}
+
+.vc-hv-btn {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border: none;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    color: var(--al-text);
+    background: var(--al-surface-2);
+    transition: filter 120ms ease;
+}
+
+.vc-hv-icon {
+    flex: 0 0 auto;
+    display: block;
+}
+
+.vc-hv-link .vc-hv-icon {
+    display: inline-block;
+    vertical-align: -3px;
+    margin-right: 4px;
+}
+
+.vc-hv-btn:hover {
+    filter: brightness(1.25);
+}
+
+.vc-hv-btn-primary {
+    color: var(--al-on-brand);
+    background: var(--al-brand);
+}
+
+.vc-hv-note {
+    padding: 8px 10px;
+    font-size: 12px;
+    color: var(--al-muted);
+    border-top: 1px solid var(--al-border);
+}
+
+.vc-hv-hint {
+    color: var(--al-warning);
+}
+
+.vc-hv-error {
+    color: var(--al-danger);
+}
+
+.vc-hv-link {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    color: var(--al-link);
+    cursor: pointer;
+    text-decoration: underline;
+}
+
+.vc-hv-frame {
+    border: none;
+    background: #fff;
+    display: block;
+}
+
+.vc-hv-frame-inline {
+    width: 100%;
+    height: 480px;
+    border-top: 1px solid var(--al-border);
+}
+
+.vc-hv-frame-modal {
+    width: 100%;
+    height: 80vh;
+}
+
+/* Widen the Full view modal well beyond Discord's LARGE default. */
+.vc-hv-modal {
+    width: min(1280px, 94vw) !important;
+    max-width: 94vw !important;
+}
+
+.vc-hv-toggle {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    color: var(--al-muted);
+    background: transparent;
+    transition: color 120ms ease, background 120ms ease;
+}
+
+.vc-hv-toggle:hover {
+    color: var(--al-text);
+    background: var(--al-surface-2);
+}
+
+.vc-hv-toggle-on {
+    color: var(--al-on-brand);
+    background: var(--al-brand);
+}
+
+.vc-hv-toggle-on:hover {
+    color: var(--al-on-brand);
+    background: var(--al-brand);
+    filter: brightness(1.1);
+}
+
+.vc-hv-modal-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.vc-hv-modal-title {
+    flex: 1 1 auto;
+    font-weight: 600;
+    color: var(--al-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.vc-hv-modal-sub {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--al-muted);
+}
+
+.vc-hv-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.vc-hv-modal-content {
+    padding: 0;
+}

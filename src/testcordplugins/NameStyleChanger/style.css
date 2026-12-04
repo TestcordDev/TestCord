@@ -41,6 +41,27 @@
     }
 }
 
+/* Multi-stop + direction variants (GradientNickname: speed/direction/glow stops) */
+@keyframes ns-name-scroll-rtl {
+    0% {
+        background-position: 250px 0;
+    }
+
+    100% {
+        background-position: 0 0;
+    }
+}
+
+@keyframes ns-name-scroll-diag {
+    0% {
+        background-position: 0 0;
+    }
+
+    100% {
+        background-position: 250px 250px;
+    }
+}
+
 [data-ns-effect="gradient"] [data-ns-paint][data-ns-paint] {
     background-image: linear-gradient(90deg, var(--ns-user-color-1, #ff007f), var(--ns-user-color-2, #00f0ff)) !important;
     background-size: 100% 100% !important;
@@ -74,4 +95,23 @@
     background-repeat: repeat-x !important;
     text-decoration: none !important;
     animation: ns-name-scroll var(--ns-name-duration, 1.5s) linear infinite;
+    animation-duration: var(--ns-grad-duration, 1.5s);
+    animation-play-state: var(--ns-grad-play, running);
+}
+
+/* Direction variants; only the hover scroll changes, the paint rule stays. */
+[data-ns-effect="gradient"][data-ns-gradient-dir="rtl"] [data-ns-paint][data-ns-paint]:hover {
+    animation-name: ns-name-scroll-rtl;
+}
+
+[data-ns-effect="gradient"][data-ns-gradient-dir="diag"] [data-ns-paint][data-ns-paint]:hover {
+    animation-name: ns-name-scroll-diag;
+}
+
+/* Glow stops: intensity comes from --ns-glow (set from settings). */
+[data-ns-effect="glow"] [data-ns-paint][data-ns-paint],
+[data-ns-effect="neon"] [data-ns-paint][data-ns-paint] {
+    text-shadow:
+        0 0 var(--ns-glow, 10px) var(--ns-user-color-2, #00f0ff),
+        0 0 var(--ns-glow-soft, 14px) var(--ns-user-color-1, #ff007f);
 }

@@ -32,7 +32,6 @@ import { PlainSettings, Settings, SettingsStore } from "@api/Settings";
 import { disableStyle, enableStyle, removeStyle } from "@api/Styles";
 import { traceFunction } from "@debug/Tracer";
 import { Logger } from "@utils/Logger";
-import { sleep } from "@utils/misc";
 import { onlyOnce } from "@utils/onlyOnce";
 import { canonicalizeFind, canonicalizeReplacement } from "@utils/patches";
 import { DefinedSettings, Patch, Plugin, PluginDef, PluginSettingDef, ReporterTestable, StartAt } from "@utils/types";
@@ -281,16 +280,12 @@ export const startAllPlugins = traceFunction("startAllPlugins", async function s
             }
         }
     }
-    // Time-sliced: with hundreds of plugins a tight start loop blocks the main
-    // thread for seconds right when Discord paints its first screens. Handing
-    // control back to the event loop every ~12ms keeps startup interactive.
-    let lastSlice = performance.now();
+    // Single synchronous pass: every pending start runs back-to-back with no
+    // inter-plugin yields, so the full enabled set is started (registered,
+    // patched, subscribed) by the time Discord finishes loading instead of
+    // trickling in over later event-loop turns.
     for (const start of pending) {
         try { start(); } catch (e) { logger.error("Failed to start plugin", e); }
-        if (performance.now() - lastSlice > 12) {
-            await sleep(0);
-            lastSlice = performance.now();
-        }
     }
     if (deferred.length > 0) {
         const flush = () => {

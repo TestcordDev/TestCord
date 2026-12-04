@@ -62,3 +62,84 @@
 .stream-proof-enabled [class*="markup_"]:not(.stream-proof-revealed) a {
     pointer-events: none;
 }
+
+/* Hover-to-reveal: same surfaces, revealed only while hovered (DoNotLeak hoverToView) */
+.stream-proof-enabled.stream-proof-hover-reveal [class*="messageContent_"],
+.stream-proof-enabled.stream-proof-hover-reveal [class*="markup_"],
+.stream-proof-enabled.stream-proof-hover-reveal [id^="message-accessories-"] article,
+.stream-proof-enabled.stream-proof-hover-reveal [class*="imageWrapper_"],
+.stream-proof-enabled.stream-proof-hover-reveal [class*="embedWrapper_"],
+.stream-proof-enabled.stream-proof-hover-reveal [class*="attachment_"],
+.stream-proof-enabled.stream-proof-hover-reveal [class*="visualMediaItemContainer_"] {
+    transition: filter 0.15s ease-in-out;
+}
+
+.stream-proof-enabled.stream-proof-hover-reveal [class*="messageContent_"]:hover,
+.stream-proof-enabled.stream-proof-hover-reveal [class*="markup_"]:hover,
+.stream-proof-enabled.stream-proof-hover-reveal [id^="message-accessories-"] article:hover,
+.stream-proof-enabled.stream-proof-hover-reveal [class*="imageWrapper_"]:hover,
+.stream-proof-enabled.stream-proof-hover-reveal [class*="embedWrapper_"]:hover,
+.stream-proof-enabled.stream-proof-hover-reveal [class*="attachment_"]:hover,
+.stream-proof-enabled.stream-proof-hover-reveal [class*="visualMediaItemContainer_"]:hover {
+    filter: none !important;
+}
+
+/* Press-and-hold: reveal everything while the key is down, restore on keyup */
+.stream-proof-enabled.stream-proof-reveal-all [class*="messageContent_"],
+.stream-proof-enabled.stream-proof-reveal-all [class*="markup_"],
+.stream-proof-enabled.stream-proof-reveal-all [id^="message-accessories-"] article,
+.stream-proof-enabled.stream-proof-reveal-all [class*="imageWrapper_"],
+.stream-proof-enabled.stream-proof-reveal-all [class*="embedWrapper_"],
+.stream-proof-enabled.stream-proof-reveal-all [class*="attachment_"],
+.stream-proof-enabled.stream-proof-reveal-all [class*="video_"],
+.stream-proof-enabled.stream-proof-reveal-all [class*="stickerAsset_"],
+.stream-proof-enabled.stream-proof-reveal-all [class*="wrapperPaused_"],
+.stream-proof-enabled.stream-proof-reveal-all [class*="wrapperPlaying_"],
+.stream-proof-enabled.stream-proof-reveal-all [class*="voiceMessage_"],
+.stream-proof-enabled.stream-proof-reveal-all [class*="fileUpload_"],
+.stream-proof-enabled.stream-proof-reveal-all [class*="privateChannels_"] [class*="channel_"][class*="interactive_"] {
+    filter: none !important;
+}
+
+.stream-proof-enabled.stream-proof-reveal-all [class*="messageContent_"] a,
+.stream-proof-enabled.stream-proof-reveal-all [class*="markup_"] a {
+    pointer-events: auto;
+}
+
+/* Demonstration mode: mask identifying text/images everywhere for screenshots.
+   Entry point is the coordinates of Discord's short/textual name containers,
+   avatars, server icons and channel names — not a remote theme file. */
+.stream-proof-demo [class*="username_"],
+.stream-proof-demo [class*="globalName_"],
+.stream-proof-demo [class*="nickname_"],
+.stream-proof-demo [class*="userTag_"],
+.stream-proof-demo [class*="discriminator_"],
+.stream-proof-demo [class*="activityText_"],
+.stream-proof-demo [class*="customStatus_"],
+.stream-proof-demo [class*="headerText_"],
+.stream-proof-demo [class*="name_"] [class*="overflow_"],
+.stream-proof-demo [class*="guildName_"],
+.stream-proof-demo [class*="channelName_"],
+.stream-proof-demo [class*="tooltip_"] [class*="content_"] {
+    filter: blur(4px) !important;
+}
+
+.stream-proof-demo [class*="avatar_"] img,
+.stream-proof-demo [class*="avatar_"] svg foreignObject,
+.stream-proof-demo [class*="icon_"] img[class*="image_"],
+.stream-proof-demo [class*="guildIcon_"],
+.stream-proof-demo [class*="serverIcon_"] {
+    filter: blur(8px) !important;
+}
+
+.stream-proof-demo [class*="imageWrapper_"] img,
+.stream-proof-demo [class*="embedWrapper_"] img,
+.stream-proof-demo [class*="attachment_"] img,
+.stream-proof-demo [class*="stickerAsset_"] {
+    filter: blur(16px) !important;
+}
+
+.stream-proof-demo [class*="messageContent_"],
+.stream-proof-demo [class*="markup_"] {
+    filter: blur(6px) !important;
+}

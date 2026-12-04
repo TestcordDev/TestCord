@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -11,7 +11,7 @@ import { Settings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { CopyIcon, LinkIcon } from "@components/Icons";
 import { openContributorModal } from "@components/settings/tabs";
-import { getRawAssetUrls, getTbadgesAssetUrls, getTbadgesRawUrls, PRIMARY_FORGE } from "@shared/repo";
+import { getRawAssetUrls, getTbadgesAssetUrls, getTbadgesRawUrls, TESTCORD_TBADGES_GITLAB_RAW_BASE } from "@shared/repo";
 import { Devs } from "@utils/constants";
 import { copyWithToast } from "@utils/discord";
 import { Logger } from "@utils/Logger";
@@ -24,6 +24,7 @@ import testcordArtistIconBase64 from "file://../../../../browser/TestcordArtist.
 import Plugins, { PluginMeta } from "~plugins";
 
 import type { EncryptedBadgeRecord } from "./badgeCrypto";
+import { BadgeDirectoryDetail } from "./BadgeDirectoryDetail";
 import { type BadgeLayoutCandidate,openBadgeEditorChoice, openPersonalBadgeEditor } from "./BadgeLayoutEditor";
 import {
     bindEncryptedBadgesState,
@@ -37,7 +38,7 @@ import { applyBadgeOrder, badgeLayoutKey, baseLayoutKey, buildFallbackNativeDire
 import { TestCordDonorModal, TestcordTranslatorModal, VencordDonorModal } from "./modals";
 import { resetOwnerSessions, restoreOwnerSessions } from "./ownerSessions";
 import { getLayoutOwnerId, getPersonalBadgeLayout, getSharedCosmeticBadges, getVisibleBadgeLayoutCosmetics, loadLocalBadgeLayout, startPersonalBadgeLayouts, stopPersonalBadgeLayouts } from "./personalLayouts";
-import { isVerifiedTestcordOG, isVerifiedTestcordUser, startUserBadgeAuth, stopUserBadgeAuth } from "./userBadgeAuth";
+import { emitUserBadgeAuthChange, isVerifiedTestcordOG, isVerifiedTestcordUser, startUserBadgeAuth, stopUserBadgeAuth } from "./userBadgeAuth";
 import { openUserBadgeAuthModal } from "./UserBadgeAuthModal";
 
 const CONTRIBUTOR_BADGE = "https://cdn.discordapp.com/emojis/1092089799109775453.png?size=64";
@@ -49,7 +50,7 @@ const TESTCORD_ARTIST_BADGE_URLS = getRawAssetUrls("browser/TestcordArtist.png")
 
 const TESTCORD_ARTIST_BADGE = `data:image/png;base64,${testcordArtistIconBase64}`;
 
-const activeTbadgesRawBase = PRIMARY_FORGE.tbadgesRawBase;
+const activeTbadgesRawBase = TESTCORD_TBADGES_GITLAB_RAW_BASE;
 
 function withImageFallbackProps(urls: string[], style: React.CSSProperties) {
     return {
@@ -193,6 +194,18 @@ function updateBadgeLayoutViews() {
     nativeDirectoryStore?.emitChange();
 }
 
+// Other users' shared badge cosmetics and encrypted custom badges are opt-in.
+// Verified Testcord badges use the same lookup, but don't depend on this setting.
+function globalSpoofsVisible(userId: string): boolean {
+    if (userId === UserStore.getCurrentUser()?.id) return true;
+    if (userId === getLayoutOwnerId()) return true;
+    return (Settings as any).plugins?.TestcordHelper?.showGlobalSpoofedBadges === true;
+}
+
+function sharedCosmeticsFor(userId: string) {
+    return globalSpoofsVisible(userId) ? getSharedCosmeticBadges(userId) : [];
+}
+
 function getCurrentBadgeCandidates(): BadgeLayoutCandidate[] {
     const userId = getLayoutOwnerId();
     const native = (nativeDirectoryStore?.getBadges(userId) ?? []).filter(badge => badge.owned === true);
@@ -258,6 +271,12 @@ function getCurrentBadgeCandidates(): BadgeLayoutCandidate[] {
     return applyBadgeOrder([...candidates.values()], getPersonalBadgeLayout(userId)?.order ?? []);
 }
 
+let directoryState = {} as {
+    badge?: DirectoryBadge;
+    userId?: string;
+    isViewingOtherUser?: boolean;
+};
+
 async function loadBadges(url: string, noCache = false) {
     const init = {} as RequestInit;
     if (noCache) init.cache = "no-cache";
@@ -286,6 +305,9 @@ async function loadAllBadges(noCache = false) {
         }
     });
 
+    // Matches upstream's cache invalidation: catalog data may have changed.
+    DirectoryBadges = {};
+
     const selfId = getLayoutOwnerId() || UserStore.getCurrentUser()?.id;
     if (noCache) {
         await refetchEncryptedBadges(selfId);
@@ -313,7 +335,9 @@ function toDirectoryBadge(b: ProfileBadge, userId: string): DirectoryBadge {
         is_earnable: false,
         owned: true,
         hidden: false,
-        tiers: []
+        tiers: [],
+        userId,
+        originalBadgeId: b.id
     };
 }
 
@@ -408,6 +432,14 @@ export default definePlugin({
                 {
                     match: /(\i)\(\),(\i\.\i)\.setState\(\{isOpen:!0\}\),((?:\(0,\i\.\i\)\(\i\)\|\|)?\(0,\i\.\i\)\(\{userId:\i\}\))/,
                     replace: "$1(),$self.openBadgeEditorChooser(()=>{$2.setState({isOpen:!0});$3})"
+                },
+                {
+                    match: /(?<=\}\),)(?=null!=(\i)&&(?:\(\i\?)?\(0,\i\.jsx\)\(\i,\{badge:\1,.{0,100}?isViewingOtherUser:(\i),.{0,100}?displayedUserId:(\i))/,
+                    replace: "$self.setDirectoryBadgeState($1,$3,$2),"
+                },
+                {
+                    match: /(?<=!\i&&\i)(?=\]\}\))/,
+                    replace: ",$self.renderDirectoryBadgeContent()"
                 }
             ]
         },
@@ -454,7 +486,8 @@ export default definePlugin({
     },
 
     flux: {
-        LOGOUT({ isSwitchingAccount }: { isSwitchingAccount?: boolean; }) {
+        LOGOUT({ isSwitchingAccount }: { isSwitchingAccount?: boolean; } = {}) {
+            stopEncryptedBadges();
             resetOwnerSessions(!isSwitchingAccount);
             stopPersonalBadgeLayouts();
             startPersonalBadgeLayouts(updateBadgeLayoutViews);
@@ -462,6 +495,7 @@ export default definePlugin({
             startUserBadgeAuth(updateBadgeLayoutViews);
         },
         CONNECTION_OPEN() {
+            bindEncryptedBadgesState(TestcordCustomBadges, emitUserBadgeAuthChange);
             const userId = getLayoutOwnerId();
             if (userId) {
                 void restoreOwnerSessions(userId);
@@ -470,12 +504,12 @@ export default definePlugin({
             }
         },
         USER_PROFILE_FETCH_START({ userId }: { userId?: string; }) {
-            if (userId) {
+            if (userId && Settings.plugins.TestcordHelper?.enableCustomBadges !== false && globalSpoofsVisible(userId)) {
                 enqueueEncryptedBadgeLookup(userId);
             }
         },
         USER_PROFILE_MODAL_OPEN({ userId }: { userId?: string; }) {
-            if (userId) {
+            if (userId && Settings.plugins.TestcordHelper?.enableCustomBadges !== false && globalSpoofsVisible(userId)) {
                 enqueueEncryptedBadgeLookup(userId, true);
             }
         }
@@ -490,10 +524,11 @@ export default definePlugin({
         });
         startPersonalBadgeLayouts(updateBadgeLayoutViews);
         startUserBadgeAuth(updateBadgeLayoutViews);
-        bindEncryptedBadgesState(TestcordCustomBadges, updateBadgeLayoutViews);
+        bindEncryptedBadgesState(TestcordCustomBadges, emitUserBadgeAuthChange);
         const ownerId = getLayoutOwnerId();
         if (ownerId) await Promise.all([loadLocalBadgeLayout(ownerId), restoreOwnerSessions(ownerId)]);
         await loadAllBadges();
+        if (generation !== layoutGeneration) return;
         clearInterval(intervalId);
         intervalId = setInterval(loadAllBadges, 1000 * 60 * 30); // 30 minutes
     },
@@ -509,6 +544,7 @@ export default definePlugin({
         DirectoryBadges = {};
         HydratedNativeDirectoryBadges.clear();
         NativeCatalogTemplates.clear();
+        directoryState = {};
     },
 
     getBadges(profile: { userId: string; guildId: string; }) {
@@ -543,14 +579,17 @@ export default definePlugin({
 
     getDirectoryBadge(id: string | number, userId?: string) {
         if (typeof id === "string") return DirectoryBadges[id];
-        if (typeof id === "number" && userId) return HydratedNativeDirectoryBadges.get(`${userId}:${id}`);
+        if (typeof id === "number" && userId && globalSpoofsVisible(userId)
+            && getVisibleBadgeLayoutCosmetics(userId).some(b => parseCosmeticDirectoryId(b.key) === id)) {
+            return HydratedNativeDirectoryBadges.get(`${userId}:${id}`);
+        }
         return undefined;
     },
 
     getDirectoryBadges(userId: string) {
         const own = this.getBadges({ userId, guildId: "" }).filter(b => b.iconSrc);
         const seenBase = new Set(own.map(b => baseLayoutKey(badgeLayoutKey(b))));
-        const sharedCustom = getSharedCosmeticBadges(userId).filter(b => {
+        const sharedCustom = sharedCosmeticsFor(userId).filter(b => {
             if (!b.iconSrc) return false;
             const key = badgeLayoutKey(b);
             if (parseCosmeticDirectoryId(key) !== undefined) return false;
@@ -590,7 +629,7 @@ export default definePlugin({
             const base = baseLayoutKey(badgeLayoutKey(result[i]));
             if (!baseToIndex.has(base)) baseToIndex.set(base, i);
         }
-        for (const shared of getSharedCosmeticBadges(userId)) {
+        for (const shared of sharedCosmeticsFor(userId)) {
             const key = badgeLayoutKey(shared);
             if (exactKeys.has(key)) continue;
             const base = baseLayoutKey(key);
@@ -621,8 +660,8 @@ export default definePlugin({
             }
         }
         const fallbackSharedNative: DirectoryBadge[] = [];
-        const cosmetics = getVisibleBadgeLayoutCosmetics(userId);
-        const sharedProfileByKey = new Map(getSharedCosmeticBadges(userId).map(b => [badgeLayoutKey(b), b]));
+        const cosmetics = globalSpoofsVisible(userId) ? getVisibleBadgeLayoutCosmetics(userId) : [];
+        const sharedProfileByKey = new Map(sharedCosmeticsFor(userId).map(b => [badgeLayoutKey(b), b]));
 
         for (const shared of cosmetics) {
             const nativeId = parseCosmeticDirectoryId(shared.key);
@@ -690,7 +729,12 @@ export default definePlugin({
         const userId = directoryOwners.get(source);
         if (!userId) return groups;
         const order = getPersonalBadgeLayout(userId)?.order ?? this.getDirectoryBadges(userId).map(badgeLayoutKey);
-        return { ...groups, owned: applyBadgeOrder(groups.owned, order) };
+        const owned = applyBadgeOrder(groups.owned, order);
+        // Keep referential identity when the order did not actually change: this runs inside
+        // Discord's useMemo, and returning a fresh object every render makes any effect or
+        // memo that depends on it re-run forever (React "Maximum update depth exceeded").
+        if (owned.length === groups.owned.length && owned.every((badge, index) => badge === groups.owned[index])) return groups;
+        return { ...groups, owned };
     },
 
     getDirectoryBadgeId(badgeId: string, userId?: string) {
@@ -700,7 +744,7 @@ export default definePlugin({
             .find(b => b.id === badgeId && b.iconSrc);
         if (badge) return toDirectoryBadge(badge, userId).badge_id;
 
-        const shared = getSharedCosmeticBadges(userId)
+        const shared = sharedCosmeticsFor(userId)
             .find(b => b.id === badgeId && b.iconSrc);
         if (!shared) return;
 
@@ -713,6 +757,29 @@ export default definePlugin({
         const Component = badge.component!;
         return <Component {...badge} />;
     }, { noop: true }),
+
+    setDirectoryBadgeState(badge?: DirectoryBadge, userId?: string, isViewingOtherUser?: boolean) {
+        directoryState = { badge, userId, isViewingOtherUser };
+        return null;
+    },
+
+    renderDirectoryBadgeContent() {
+        const badgeId = typeof directoryState.badge?.badge_id === "string"
+            ? directoryState.badge.badge_id
+            : typeof directoryState.badge?.badge_id === "number"
+                ? String(directoryState.badge.badge_id)
+                : "";
+
+        return (
+            <ErrorBoundary key={badgeId} noop>
+                <BadgeDirectoryDetail
+                    badge={directoryState.badge}
+                    userId={directoryState.userId}
+                    isViewingOtherUser={directoryState.isViewingOtherUser}
+                />
+            </ErrorBoundary>
+        );
+    },
 
     getBadgeMouseEventHandlers(badge: ProfileBadge & BadgeUserArgs) {
         const handlers = {} as Record<string, (e: React.MouseEvent) => void>;
@@ -766,7 +833,7 @@ export default definePlugin({
             iconSrc: badge.badge,
             description: badge.tooltip,
             name: badge.tooltip,
-            infoLabel: "Testcord Donor",
+            infoLabel: badge.tooltip === "Equicord Translator" ? "Equicord" : "Testcord Donor",
             rarity: BadgeRarity.MYTHIC,
             position: BadgePosition.START,
             props: {
@@ -787,6 +854,9 @@ export default definePlugin({
     // Get Zero-Snitch encrypted custom Testcord badges from api.testcord.dev
     getTestCordCustomBadges(userId: string) {
         if ((Settings as any).plugins?.TestcordHelper?.enableCustomBadges === false) return [];
+        // Encrypted custom badges are someone else's global spoof: honour the opt-in for
+        // everyone but yourself (own badges always render).
+        if (!globalSpoofsVisible(userId)) return [];
 
         const encryptedBadges = getEncryptedCustomBadgesSync(userId);
         let badgesArray: EncryptedBadgeRecord[];

@@ -61,6 +61,17 @@ export default definePlugin({
         "expression-picker"(children, { target }: { target: Target; }) {
             if (target.dataset.type !== "emoji" || !target.dataset.id) return;
 
+            const emojiId = target.dataset.id;
+            if (/^\d+$/.test(emojiId) && !children.some(child => child?.props?.id === "vc-copy-emoji-id" || child?.props?.id === "copy-emoji-id")) {
+                children.push(<Menu.MenuItem
+                    id="vc-copy-emoji-id"
+                    key="vc-copy-emoji-id"
+                    label="Copy Emoji ID"
+                    leadingAccessory={{ type: "icon", icon: CopyIcon }}
+                    action={() => copyWithToast(emojiId, "Success! Copied emoji ID.")}
+                />);
+            }
+
             children.push(
                 <Menu.MenuItem
                     id="vc-copy-emoji-markdown"
