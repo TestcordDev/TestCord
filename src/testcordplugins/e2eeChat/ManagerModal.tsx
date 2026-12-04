@@ -41,11 +41,9 @@ function Body({ options: initial }: { options: BackendOptions; }) {
         return <section className="e2ee-provider" key={provider.id}>
             <header><strong>{provider.name}</strong> <small>{status?.connected ? "Connected" : status?.detected ? "Installed, not connected" : "Unavailable"}</small></header>
             {status?.detail && <p>{status.detail}</p>}
-            {provider.id === "simplex" && <label className="e2ee-warning"><input type="checkbox" checked={!!options.allowSimplexWs} onChange={event => setOptions(current => ({ ...current, allowSimplexWs: event.target.checked }))} />
-                I accept SimpleX CLI's unauthenticated localhost control port. Other local software can access this dedicated profile while it runs. Leave off on an untrusted machine.
-            </label>}
+            {provider.id === "simplex" && <p className="e2ee-warning">SimpleX runs directly through its installed chat-core library. No provider GUI or local control-server port is opened.</p>}
             <div className="e2ee-actions">
-                <Button size={Button.Sizes.SMALL} disabled={!!busy || (provider.id === "simplex" && !options.allowSimplexWs && !status?.connected)} onClick={() => void run(provider.id, async () => {
+                <Button size={Button.Sizes.SMALL} disabled={!!busy} onClick={() => void run(provider.id, async () => {
                     if (status?.connected) { await stopProvider(provider.id); return; }
                     const result = await startProvider(provider.id, options);
                     if (!result.connected) throw new Error(result.detail ?? "Could not connect.");

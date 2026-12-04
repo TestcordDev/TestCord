@@ -72,7 +72,7 @@ export async function accept(message: Message, code: number): Promise<void> {
         const own = await providerAddress(provider.id);
         if (typeof own.address !== "string") throw new Error("Your public provider address is unavailable.");
         const proof = newNonce();
-        const digest = await proofDigest(proof);
+        const digest = await proofDigest(`${message.author.id}:${me.id}:${message.channel_id}:${nonce}:${code}:${proof}`);
         const pairing: Pairing = { nonce, providerCode: code, conversationId: opened.conversationId, peerUserId: message.author.id, digest, proof, role: "recipient", channelId: message.channel_id, autoDeleteSeconds: invite.autoDeleteSeconds };
         state().pairings.push(pairing);
         await saveStore();
@@ -117,8 +117,14 @@ export async function handleControl(code: number, cid: string, text: string): Pr
     const provider = PROVIDERS.find(p => p.code === code);
     if (!provider) return;
     if (control.kind === "proof") {
-        const digest = await proofDigest(control.proof);
-        const receipt = Object.entries(state().receipts).find(([key, r]) => key.startsWith(control.nonce + ":") && r.code === code && r.digest === digest)?.[1];
+        const me = UserStore.getCurrentUser();
+        if (!me) return;
+        let receipt: ReturnType<typeof state>["receipts"][string] | undefined;
+        for (const [key, candidate] of Object.entries(state().receipts)) {
+            if (!key.startsWith(control.nonce + ":") || candidate.code !== code) continue;
+            const digest = await proofDigest(`${me.id}:${candidate.peerUserId}:${candidate.channelId}:${control.nonce}:${code}:${control.proof}`);
+            if (candidate.digest === digest) { receipt = candidate; break; }
+        }
         if (!receipt) return; // history replay recovers proofs that preceded their Discord receipt
         const invite = state().invites[control.nonce];
         if (!invite || (invite.expiresAt > 0 && Date.now() >= invite.expiresAt)) return;

@@ -20,7 +20,7 @@ export type Result = Record<string, unknown>;
 const approved = new Set<string>();
 const kinds = {
     python: ["/usr/bin/python3", "/usr/local/bin/python3"],
-    simplex: ["/usr/bin/simplex-chat", "/usr/local/bin/simplex-chat"],
+    simplex: ["/opt/simplex/lib/app/resources/libsimplex.so", "/usr/lib/simplex/libsimplex.so", "/usr/local/lib/libsimplex.so"],
     cwtch: ["/usr/lib/cwtch/libCwtch.so", "/usr/local/lib/libCwtch.so"],
     tor: ["/usr/bin/tor", "/usr/local/bin/tor"],
 };
@@ -36,12 +36,12 @@ const calls = new Map<number, { resolve: (value: Result) => void; timer: ReturnT
 function pathFor(kind: keyof typeof kinds, requested: string): string {
     const env = process.env[`TESTCORD_E2EE_${kind.toUpperCase()}`];
     const candidates = [...kinds[kind], ...(env ? [env] : [])];
-    const selected = requested && !["python3", "simplex-chat", "tor"].includes(requested) ? requested : candidates.find(existsSync);
+    const selected = requested && !["python3", "simplex-chat", "libsimplex.so", "tor"].includes(requested) ? requested : candidates.find(existsSync);
     if (!selected || !existsSync(selected)) throw new Error(`${kind} is not installed. Use Choose file to select its executable or library.`);
     const canonical = realpathSync(selected);
     if (!approved.has(canonical) && !candidates.some(p => existsSync(p) && realpathSync(p) === canonical)) throw new Error("Custom program paths must be approved with the native file chooser.");
     if (!lstatSync(canonical).isFile()) throw new Error("The selected path is not a regular file.");
-    accessSync(canonical, kind === "cwtch" ? constants.R_OK : constants.X_OK);
+    accessSync(canonical, ["cwtch", "simplex"].includes(kind) ? constants.R_OK : constants.X_OK);
     return canonical;
 }
 function failCalls(error: string) {
@@ -89,7 +89,7 @@ export async function choosePath(_: IpcMainInvokeEvent, kind: string): Promise<R
     if (result.canceled || !result.filePaths[0]) return {};
     const path = realpathSync(result.filePaths[0]);
     if (!lstatSync(path).isFile()) return { error: "Select a regular executable or shared library." };
-    accessSync(path, kind === "cwtch" ? constants.R_OK : constants.X_OK);
+    accessSync(path, ["cwtch", "simplex"].includes(kind) ? constants.R_OK : constants.X_OK);
     approved.add(path);
     return { path };
 }
@@ -140,10 +140,10 @@ export async function start(_: IpcMainInvokeEvent, opts: StartOptions): Promise<
     })().catch(error => ({ error: String(error) })).finally(() => { pending = undefined; });
     return pending;
 }
-function password(): string {
+function password(provider: string): string {
     if (!session) throw new Error("No active provider account.");
-    if (!safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === "basic_text") throw new Error("Cwtch requires an OS keyring; unencrypted key storage is refused.");
-    const path = join(session.root, "cwtch.secret");
+    if (!safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === "basic_text") throw new Error("Private-chat providers require an OS keyring; unencrypted key storage is refused.");
+    const path = join(session.root, `${provider}.secret`);
     if (existsSync(path)) return safeStorage.decryptString(readFileSync(path));
     const value = randomBytes(32).toString("hex");
     writeFileSync(path, safeStorage.encryptString(value), { mode: 0o600, flag: "wx" });
@@ -156,8 +156,8 @@ export async function call(_: IpcMainInvokeEvent, action: string, payload: Resul
     if (action === "send" && (typeof payload.text !== "string" || !payload.text.trim() || Buffer.byteLength(payload.text) > 10_000)) return { error: "Message must contain 1 to 10000 UTF-8 bytes." };
     const options = { name: String((payload.options as Result | undefined)?.name ?? "Testcord user") };
     let body = { ...payload, action, options };
-    if (action === "connect" && payload.provider === "cwtch") {
-        try { body = { ...body, options: { ...options, password: password() } } as typeof body; }
+    if (action === "connect") {
+        try { body = { ...body, options: { ...options, password: password(String(payload.provider)) } } as typeof body; }
         catch (error) { return { connected: false, detail: String(error) }; }
     }
     const id = ++nextId;

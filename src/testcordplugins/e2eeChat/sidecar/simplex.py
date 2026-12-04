@@ -107,7 +107,7 @@ class Simplex:
                 users = self._cmd("/users")
                 if users.get("users"):
                     raise SimpleXError("Existing SimpleX profile is not active.")
-                profile = json.dumps({"displayName": name, "fullName": ""}, ensure_ascii=False)
+                profile = json.dumps({"profile": {"displayName": name, "fullName": ""}, "sameServers": True, "pastTimestamp": False}, ensure_ascii=False)
                 user = self._cmd("/_create user " + profile, "activeUser")
             self.user_id = int(user["user"]["userId"])
             self.name = user["user"].get("localDisplayName", name)

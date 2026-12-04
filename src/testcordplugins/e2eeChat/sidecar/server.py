@@ -77,7 +77,7 @@ def adapter(name):
     if name not in ADAPTERS:
         if name == "simplex":
             from simplex import Simplex
-            item = Simplex(os.environ.get("SIMPLEX_BIN", "simplex-chat"),
+            item = Simplex(os.environ.get("SIMPLEX_BIN", "/opt/simplex/lib/app/resources/libsimplex.so"),
                            os.path.join(ROOT, name))
         elif name == "cwtch":
             from cwtch import Cwtch
@@ -90,11 +90,10 @@ def adapter(name):
 
 
 def detects(name):
-    from shutil import which
     if name == "simplex":
-        path = os.environ.get("SIMPLEX_BIN", "simplex-chat")
-        found = bool(which(path) or os.path.isfile(path))
-        return {"detected": found, "detail": "" if found else "simplex-chat was not found"}
+        path = os.environ.get("SIMPLEX_BIN", "/opt/simplex/lib/app/resources/libsimplex.so")
+        found = os.path.isfile(path)
+        return {"detected": found, "detail": "" if found else "SimpleX chat core was not found"}
     path = os.environ.get("CWTCH_LIB", "/usr/lib/cwtch/libCwtch.so")
     found = os.path.isfile(path)
     return {"detected": found, "detail": "" if found else "libCwtch.so was not found"}
@@ -171,7 +170,7 @@ def dispatch(request):
         options = request.get("options", {})
         if not isinstance(options, dict):
             raise ValueError("invalid options")
-        allowed = {"name", "password"} if provider == "cwtch" else {"name"}
+        allowed = {"name", "password"}
         if set(options) - allowed:
             raise ValueError("invalid options")
         name = options.get("name", "testcord")
