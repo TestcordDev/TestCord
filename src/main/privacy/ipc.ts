@@ -106,4 +106,8 @@ export function registerPrivacyIpcHandlers() {
     ipcMain.handle(IpcEvents.PRIVACY_POST_SCIENCE_EVENTS, async (_, payload: any, token?: string, cookie?: string, superProps?: string) => {
         return await trafficGuard.postScienceEvents(payload, token, cookie, superProps);
     });
+
+    ipcMain.handle(IpcEvents.PRIVACY_SET_BADGE_SPOOFER_BYPASS, (_, active: boolean) => {
+        return trafficGuard.setBadgeSpooferBypass(Boolean(active));
+    });
 }

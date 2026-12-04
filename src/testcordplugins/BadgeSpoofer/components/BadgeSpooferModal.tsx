@@ -10,13 +10,14 @@ import { Button, Forms, Modal, React, Text, TextInput, Toasts, useEffect, useRef
 
 import { badgeSpooferEngine } from "../engine";
 import { HypeSquadPicker } from "../hypesquad";
+import { settings } from "../settings";
 import type { ServerProgress, SpoofJob, SpoofLog, SpoofProgress } from "../types";
 
 export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps }) {
-    const [hours, setHours] = useState("24");
-    const [streamHours, setStreamHours] = useState("2");
+    const [hours, setHours] = useState(() => String(settings.store.defaultHours ?? 24));
+    const [streamHours, setStreamHours] = useState(() => String(settings.store.defaultStreamHours ?? 2));
     const [gameCount, setGameCount] = useState("");
-    const [fingerprint, setFingerprint] = useState("");
+    const [fingerprint, setFingerprint] = useState(() => settings.store.customFingerprint || "");
     const [stats, setStats] = useState(() => badgeSpooferEngine.getStats());
     const [totalAvailableGames, setTotalAvailableGames] = useState(0);
     const [isRunning, setIsRunning] = useState(badgeSpooferEngine.getIsRunning());
@@ -27,7 +28,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             id: "init",
             timestamp: Date.now(),
             type: "info",
-            message: "Badge Spoofer ready. Spoofs games played and playtime, and can run a real Go Live auto-stream for Streaming badge hours."
+            message: "Badge Spoofer ready. Automatically bypasses TestCord privacy/security guards while active."
         }
     ]);
 
@@ -47,7 +48,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
         (async () => {
             const currentStats = await badgeSpooferEngine.loadStats();
             setStats(currentStats);
-            setFingerprint(currentStats.fingerprint || "");
+            setFingerprint(currentStats.fingerprint || settings.store.customFingerprint || "");
 
             const games = await badgeSpooferEngine.loadGames();
             setTotalAvailableGames(games.length);
@@ -104,6 +105,8 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             count: parsedCount,
             hours: parsedHours,
             streamHours: parsedStreamHours,
+            batchSize: settings.store.batchSize || 3,
+            batchDelay: settings.store.batchDelay || 90_000,
             fingerprint: fingerprint.trim() || undefined,
             onProgress: p => {
                 setProgress(p);
@@ -281,7 +284,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                                 placeholder="2"
                             />
                             <Forms.FormText style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "4px" }}>
-                                Auto streams your screen in an empty voice channel for this many hours
+                                Auto streams your screen in voice (Discord requires at least one other user in the call to credit hours)
                             </Forms.FormText>
                         </div>
 
@@ -426,7 +429,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                         Note
                     </Text>
                     <Text variant="text-xs/normal" color="text-muted" style={{ lineHeight: 1.4 }}>
-                        Events flow through Discord's own analytics pipeline with the exact shape the desktop client sends: a launch, then playtime heartbeats every 5 minutes, claimed per game and capped at 24 hours. For Streaming, the spoofer really goes live (preferably in an empty voice channel of a server you own, since your screen is genuinely broadcast) because Discord only credits streams its RTC backend actually saw. Progress is saved after every wave and resumes after a restart. Badge tiers refresh on Discord's backend within a few hours.
+                        While BadgeSpoofer is running, TestCord's privacy and telemetry guards (TrafficGuard, NoTrack, GoofcordSecurity, Optimizer, WebCordHardened) are temporarily bypassed for Discord badge/science traffic and restored automatically when it finishes. Make sure Discord's "Use data to personalize my Discord experience" setting is enabled in Data &amp; Privacy. Events are sent as a launch followed by 5-minute playtime heartbeats (up to 24h per wave, with automatic direct /api/v9/science fallback). For Streaming, the spoofer genuinely goes live because Discord's RTC backend validates streams and requires at least one other user in the voice channel to credit hours. Discord may enforce server-side playtime caps and can take 24–48 hours to refresh badge tiers.
                     </Text>
                 </div>
             </ModalContent>

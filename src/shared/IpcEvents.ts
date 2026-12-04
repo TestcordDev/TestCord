@@ -80,4 +80,5 @@ export const enum IpcEvents {
     PRIVACY_SET_MAX_LOGS = "TestCordPrivacySetMaxLogs",
     PRIVACY_CLEAR_ALLOWED_LOGS = "TestCordPrivacyClearAllowedLogs",
     PRIVACY_POST_SCIENCE_EVENTS = "TestCordPrivacyPostScienceEvents",
+    PRIVACY_SET_BADGE_SPOOFER_BYPASS = "TestCordPrivacySetBadgeSpooferBypass",
 }

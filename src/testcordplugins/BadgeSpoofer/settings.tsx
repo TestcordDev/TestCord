@@ -31,7 +31,7 @@ export const settings = definePluginSettings({
     },
     defaultStreamHours: {
         type: OptionType.NUMBER,
-        description: "Hours to auto-stream (real Go Live in an empty voice channel)",
+        description: "Hours to auto-stream (real Go Live; Discord requires at least one other user in voice to credit Streaming hours)",
         default: 2,
     },
     batchSize: {

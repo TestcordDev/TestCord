@@ -130,6 +130,8 @@ export default {
         acknowledgeAlerts: () => invoke<any[]>(IpcEvents.PRIVACY_ACK_ALERTS),
         postScienceEvents: (payload: any, token?: string, cookie?: string, superProps?: string) =>
             invoke<{ status: number; body?: any; error?: string; }>(IpcEvents.PRIVACY_POST_SCIENCE_EVENTS, payload, token, cookie, superProps),
+        setBadgeSpooferBypass: (active: boolean) =>
+            invoke<boolean>(IpcEvents.PRIVACY_SET_BADGE_SPOOFER_BYPASS, active),
         onSecurityAlert: (cb: (alert: any) => void) => {
             const listener = (_: unknown, alert: any) => cb(alert);
             ipcRenderer.on(IpcEvents.PRIVACY_SECURITY_ALERT, listener);

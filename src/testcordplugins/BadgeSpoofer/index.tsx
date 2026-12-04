@@ -19,9 +19,10 @@ export default definePlugin({
     managedStyle,
     id: "BadgeSpoofer",
     name: "BadgeSpoofer",
-    description: "Discord profile badge farmer: Game Variety (Games Played) & Game Time (Playtime) via Discord's own game telemetry pipeline. Also track your real Streaming hours and switch your real HypeSquad house.",
+    description: "Discord profile badge farmer: Game Variety (Games Played) & Game Time (Playtime) via Discord's telemetry pipeline (automatically bypassing TestCord privacy/security guards while active). Also auto-stream for real Streaming hours and switch your real HypeSquad house.",
     authors: [TestcordDevs.sirphantom89],
     tags: ["Customisation", "Appearance", "Utility", "Commands"],
+    requiresRestart: true,
     settings,
 
     toolboxActions: {

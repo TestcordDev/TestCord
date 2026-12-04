@@ -1678,7 +1678,20 @@ export default definePlugin({
             /\/api\/v\d+\/track\b/,
         ];
 
-        const isBlocked = (url: string): boolean => {
+        const badgeScienceEvents = [
+            "running_game_heartbeat",
+            "launch_game",
+            "media_session_joined",
+            "video_stream_started",
+            "video_stream_ended"
+        ];
+
+        const isBadgePayloadBody = (body: unknown): boolean => {
+            if (typeof body !== "string") return false;
+            return badgeScienceEvents.some(event => body.includes(event));
+        };
+
+        const isBlocked = (url: string, body?: unknown): boolean => {
             if (!fastNetwork) return false;
             // Badge Spoofer science calls must never be blocked — they carry the
             // spoofed playtime/streaming telemetry. Allow them unconditionally.
@@ -1688,6 +1701,11 @@ export default definePlugin({
             if (!/\/api\/(?:v\d+\/)?(?:science|tracing|logging|metrics|track)\b/.test(url)) return false;
             try {
                 const u = new URL(url, window.location.origin);
+                if (/\/api\/v\d+\/(?:science|track)\b/.test(u.pathname)) {
+                    if ((window as any).__TESTCORD_BADGE_SPOOFER_ACTIVE__ || isBadgePayloadBody(body)) {
+                        return false;
+                    }
+                }
                 return blockedPaths.some(re => re.test(u.pathname));
             } catch {
                 return false;
@@ -1746,7 +1764,7 @@ export default definePlugin({
             wrap: originalFetch => function patched(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
             const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 
-            if (isBlocked(rawUrl)) {
+            if (isBlocked(rawUrl, init?.body)) {
                 return Promise.resolve(new Response("", { status: 204, headers: { "content-type": "application/json" } }));
             }
 

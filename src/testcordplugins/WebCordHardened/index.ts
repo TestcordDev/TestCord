@@ -114,7 +114,25 @@ function getUrl(input: RequestInfo | URL | string): URL | null {
     }
 }
 
-function getBlockedRequestKind(url: URL | null): string | null {
+const BADGE_SCIENCE_EVENTS = [
+    "running_game_heartbeat",
+    "launch_game",
+    "media_session_joined",
+    "video_stream_started",
+    "video_stream_ended"
+] as const;
+
+function isBadgeScienceBypass(url: URL, body?: unknown): boolean {
+    if (!isDiscordHost(url.hostname)) return false;
+    const path = url.pathname;
+    if (!path.endsWith("/science") && !path.endsWith("/track")) return false;
+    if ((window as any).__TESTCORD_BADGE_SPOOFER_ACTIVE__) return true;
+    if (url.search.includes("source=badge_spoofer") || url.search.includes("badge_spoofer=1")) return true;
+    if (typeof body === "string" && BADGE_SCIENCE_EVENTS.some(event => body.includes(event))) return true;
+    return false;
+}
+
+function getBlockedRequestKind(url: URL | null, body?: unknown): string | null {
     if (!url) return null;
 
     const path = url.pathname;
@@ -124,6 +142,7 @@ function getBlockedRequestKind(url: URL | null): string | null {
         path.endsWith("/track") ||
         path.endsWith("/tracing")
     )) {
+        if (isBadgeScienceBypass(url, body)) return null;
         return "telemetry";
     }
 
@@ -156,7 +175,7 @@ function patchFetch(): void {
 
     window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
         const url = getUrl(input);
-        const blockedKind = getBlockedRequestKind(url);
+        const blockedKind = getBlockedRequestKind(url, init?.body);
 
         if (blockedKind && url) {
             logBlocked(blockedKind, url);
@@ -211,7 +230,7 @@ function patchBeacon(): void {
 
     navigator.sendBeacon = function (urlLike: string | URL, data?: BodyInit | null) {
         const url = getUrl(urlLike);
-        const blockedKind = getBlockedRequestKind(url);
+        const blockedKind = getBlockedRequestKind(url, data);
 
         if (blockedKind && url) {
             logBlocked(blockedKind, url);

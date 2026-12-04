@@ -27,14 +27,10 @@ const JOB_KEY = "badge_spoofer_job";
 // whose duration matches the spacing between them, and the whole session stays
 // inside the ~24h window the backend tolerates.
 const MAX_BACKFILL_HOURS = 24;
-const MAX_BEATS_PER_SESSION = 120;
 const BEAT_MS = 5 * 60 * 1000;
-
-interface AnalyticsModule {
-    default?: {
-        track?: (event: string, properties?: Record<string, unknown>) => Promise<void>;
-    };
-}
+const MAX_BEATS_PER_SESSION = Math.ceil((MAX_BACKFILL_HOURS * 60 * 60 * 1000) / BEAT_MS); // 288 beats = 5 min cadence across 24h
+const SCIENCE_CHUNK_SIZE = 50;
+const ANALYTICS_TOKEN_TTL_MS = 15 * 60 * 1000;
 
 interface AnalyticsTrackingStoreModule {
     submitEventsImmediately?: () => Promise<unknown>;
@@ -47,14 +43,30 @@ interface StreamerMetaStore {
 
 interface MediaEngineModule {
     getMediaEngine: () => {
-        getDesktopSource: (size: { width: number; height: number }, primary: boolean) => Promise<string | null>;
+        getDesktopSource?: (size: { width: number; height: number }, primary: boolean) => Promise<string | null>;
+        getDesktopSources?: (types: string[], size?: { width: number; height: number }) => Promise<Array<{ id: string }>>;
     };
 }
 
-const Analytics = findByPropsLazy("addExtraAnalyticsDecorator") as AnalyticsModule;
+interface AuthStoreModule {
+    getToken?: () => string | null;
+}
+
+interface SuperPropsModule {
+    getSuperPropertiesBase64?: () => string | null;
+}
+
+interface ScienceEvent {
+    type: string;
+    properties: Record<string, unknown>;
+}
+
+const Analytics = findByPropsLazy("addExtraAnalyticsDecorator") as Record<string, any>;
 const AnalyticsTrackingStore = findByPropsLazy("submitEventsImmediately", "requestDrain") as AnalyticsTrackingStoreModule;
 const StreamerMeta = findByPropsLazy("getStreamerActiveStreamMetadata") as StreamerMetaStore;
 const MediaEngineModule = findByPropsLazy("getMediaEngine") as MediaEngineModule;
+const AuthStore = findByPropsLazy("getToken") as AuthStoreModule;
+const SuperProps = findByPropsLazy("getSuperPropertiesBase64") as SuperPropsModule;
 
 function isNoTrackBlockingAnalytics(): boolean {
     try {
@@ -65,11 +77,30 @@ function isNoTrackBlockingAnalytics(): boolean {
     }
 }
 
-async function track(event: string, properties: Record<string, unknown>): Promise<boolean> {
+function resolveTrackFn(): ((event: string, properties?: Record<string, unknown>) => Promise<unknown> | void) | null {
     try {
-        const trackFn = Analytics?.default?.track;
+        if (!Analytics || typeof Analytics !== "object") return null;
+        if (typeof Analytics.default?.track === "function") {
+            return Analytics.default.track.bind(Analytics.default);
+        }
+        if (typeof Analytics.track === "function") {
+            return Analytics.track.bind(Analytics);
+        }
+        // Modern Discord Webpack/Rspack builds mangle the default export key (e.g. A, ZP).
+        for (const value of Object.values(Analytics)) {
+            if (value && typeof value === "object" && typeof (value as any).track === "function") {
+                return (value as any).track.bind(value);
+            }
+        }
+    } catch { /* webpack module not ready */ }
+    return null;
+}
+
+async function trackViaAnalytics(event: string, properties: Record<string, unknown>): Promise<boolean> {
+    try {
+        const trackFn = resolveTrackFn();
         if (typeof trackFn !== "function") {
-            logger.error(`Analytics.default.track is unavailable for ${event}`);
+            logger.error(`Analytics track function is unavailable for ${event}`);
             return false;
         }
         await trackFn(event, properties);
@@ -84,6 +115,15 @@ function windowState(): string {
     if (typeof document === "undefined") return "focused";
     if (document.hasFocus()) return "focused";
     return document.visibilityState === "visible" ? "visible" : "hidden";
+}
+
+function setGuardBypassState(active: boolean) {
+    try {
+        (globalThis as any).__TESTCORD_BADGE_SPOOFER_ACTIVE__ = active;
+    } catch { /* ignore */ }
+    try {
+        void (globalThis as any).VencordNative?.privacy?.setBadgeSpooferBypass?.(active);
+    } catch { /* ignore */ }
 }
 
 export class BadgeSpooferEngine {
@@ -103,6 +143,10 @@ export class BadgeSpooferEngine {
     private autoStreamChannelId: string | null = null;
     private autoStreamTargetHours = 0;
     private autoStreamStartHours = 0;
+    private analyticsToken = "";
+    private analyticsTokenFetchedAt = 0;
+    private heartbeatSessionId = "";
+    private eventSequenceNumber = 0;
 
     private stats: SpooferStats = {
         totalGamesClaimed: 0,
@@ -117,6 +161,10 @@ export class BadgeSpooferEngine {
             BadgeSpooferEngine.instance = new BadgeSpooferEngine();
         }
         return BadgeSpooferEngine.instance;
+    }
+
+    private syncGuardBypass() {
+        setGuardBypassState(this.isRunning || Boolean(this.autoStreamChannelId));
     }
 
     public async init() {
@@ -299,6 +347,24 @@ export class BadgeSpooferEngine {
         };
     }
 
+    private async getAnalyticsToken(forceRefresh = false): Promise<string> {
+        if (!forceRefresh && this.analyticsToken && Date.now() - this.analyticsTokenFetchedAt < ANALYTICS_TOKEN_TTL_MS) {
+            return this.analyticsToken;
+        }
+        try {
+            const res = await RestAPI.get({ url: "/users/@me?with_analytics_token=true" });
+            const token = typeof res?.body?.analytics_token === "string" ? res.body.analytics_token : "";
+            if (token) {
+                this.analyticsToken = token;
+                this.analyticsTokenFetchedAt = Date.now();
+            }
+            return token;
+        } catch (e) {
+            logger.error("Failed to fetch analytics token:", e);
+            return this.analyticsToken;
+        }
+    }
+
     private selectGames(allGames: Game[], count: number): Game[] {
         const pool = allGames.map(g => g.id);
         const usedSet = new Set(this.stats.usedGames);
@@ -361,7 +427,8 @@ export class BadgeSpooferEngine {
         durationMs: number,
         initial: boolean,
         final: boolean,
-        timestamp?: number
+        timestamp?: number,
+        fingerprint?: string
     ): Record<string, unknown> {
         const props: Record<string, unknown> = {
             game_id: game.id,
@@ -379,44 +446,158 @@ export class BadgeSpooferEngine {
             media_session_id: null,
             discord_window_state: windowState()
         };
-        // The analytics store spreads caller properties over its own defaults,
-        // so passing client_track_timestamp backdates the beat exactly like
-        // the real client would have recorded it.
+        if (fingerprint) {
+            props.executable_fingerprint = fingerprint;
+        }
         if (timestamp != null) {
-            props.client_track_timestamp = timestamp;
+            props.client_track_timestamp = Math.round(timestamp);
         }
         return props;
     }
 
-    private async claimGameSession(game: Game, claimMs: number, fingerprint?: string): Promise<boolean> {
-        const beatCount = Math.min(MAX_BEATS_PER_SESSION, Math.max(1, Math.ceil(claimMs / BEAT_MS)));
-        const beatLength = claimMs / beatCount;
-        const start = Date.now() - claimMs;
+    private buildSessionEvents(game: Game, claimMs: number, fingerprint: string | undefined, endTime: number): ScienceEvent[] {
+        const events: ScienceEvent[] = [];
+        const start = endTime - claimMs;
+        const gameSessionId = crypto.randomUUID();
 
         const launchProps = this.buildLaunchProperties(game, fingerprint);
-        launchProps.client_track_timestamp = start;
-        if (!await track("launch_game", launchProps)) return false;
+        launchProps.client_track_timestamp = Math.round(start);
+        events.push({ type: "launch_game", properties: launchProps });
 
-        const gameSessionId = crypto.randomUUID();
-        if (!await track("running_game_heartbeat", this.buildHeartbeatProperties(game, gameSessionId, 0, true, false, start))) {
-            return false;
+        events.push({
+            type: "running_game_heartbeat",
+            properties: this.buildHeartbeatProperties(game, gameSessionId, 0, true, false, start, fingerprint)
+        });
+
+        if (claimMs <= 0) {
+            events.push({
+                type: "running_game_heartbeat",
+                properties: this.buildHeartbeatProperties(game, gameSessionId, 0, false, true, endTime, fingerprint)
+            });
+            return events;
         }
 
+        const beatCount = Math.min(MAX_BEATS_PER_SESSION, Math.max(1, Math.ceil(claimMs / BEAT_MS)));
+        const beatLength = claimMs / beatCount;
+
         for (let i = 1; i <= beatCount; i++) {
-            if (!await track("running_game_heartbeat", this.buildHeartbeatProperties(
-                game,
-                gameSessionId,
-                beatLength,
-                false,
-                i === beatCount,
-                start + i * beatLength
-            ))) {
+            events.push({
+                type: "running_game_heartbeat",
+                properties: this.buildHeartbeatProperties(
+                    game,
+                    gameSessionId,
+                    beatLength,
+                    false,
+                    i === beatCount,
+                    start + i * beatLength,
+                    fingerprint
+                )
+            });
+        }
+
+        return events;
+    }
+
+    private async sendEventsViaAnalytics(events: ScienceEvent[]): Promise<boolean> {
+        if (isNoTrackBlockingAnalytics() || !resolveTrackFn()) return false;
+
+        for (const ev of events) {
+            if (!await trackViaAnalytics(ev.type, ev.properties)) {
                 return false;
             }
         }
 
-        this.stats.totalGamesClaimed++;
-        this.stats.totalHoursClaimed += claimMs / 3600_000;
+        if (typeof AnalyticsTrackingStore?.submitEventsImmediately === "function") {
+            try {
+                await AnalyticsTrackingStore.submitEventsImmediately();
+            } catch (e) {
+                logger.error("AnalyticsTrackingStore.submitEventsImmediately failed:", e);
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private async sendEventsDirect(
+        events: ScienceEvent[],
+        log: (type: "info" | "success" | "warn" | "error", message: string) => void
+    ): Promise<boolean> {
+        if (!this.heartbeatSessionId) {
+            this.heartbeatSessionId = crypto.randomUUID();
+        }
+
+        let analyticsToken = await this.getAnalyticsToken();
+        const authToken = AuthStore?.getToken?.() ?? undefined;
+        const superProps = SuperProps?.getSuperPropertiesBase64?.() ?? undefined;
+        const nativePost = (globalThis as any).VencordNative?.privacy?.postScienceEvents as
+            | ((payload: any, token?: string, cookie?: string, superProps?: string) => Promise<{ status: number; body?: any; error?: string }>)
+            | undefined;
+
+        for (let offset = 0; offset < events.length; offset += SCIENCE_CHUNK_SIZE) {
+            if (this.abortController?.signal.aborted || this.cancelRequested) return false;
+
+            const slice = events.slice(offset, offset + SCIENCE_CHUNK_SIZE);
+            const sendTimestamp = Date.now();
+            const decorated = slice.map(ev => ({
+                type: ev.type,
+                properties: {
+                    ...ev.properties,
+                    client_heartbeat_session_id: this.heartbeatSessionId,
+                    event_sequence_number: ++this.eventSequenceNumber,
+                    client_send_timestamp: sendTimestamp
+                }
+            }));
+
+            let authRetried = false;
+            let delivered = false;
+
+            for (let attempt = 0; attempt < 4; attempt++) {
+                if (this.abortController?.signal.aborted || this.cancelRequested) return false;
+
+                const payload: Record<string, unknown> = { events: decorated };
+                if (analyticsToken) payload.token = analyticsToken;
+
+                let status = 0;
+                if (typeof nativePost === "function") {
+                    const res = await nativePost(payload, authToken, undefined, superProps);
+                    status = res?.status ?? 0;
+                    if (status === 0 && res?.error) {
+                        logger.error("Direct science POST error:", res.error);
+                    }
+                } else {
+                    try {
+                        const res = await RestAPI.post({ url: "/science", body: payload });
+                        status = res?.status ?? 204;
+                    } catch (err: any) {
+                        status = err?.status ?? 0;
+                    }
+                }
+
+                if (status >= 200 && status < 300) {
+                    delivered = true;
+                    break;
+                }
+
+                if ((status === 401 || status === 403) && !authRetried) {
+                    authRetried = true;
+                    analyticsToken = await this.getAnalyticsToken(true);
+                    continue;
+                }
+
+                if (status === 429 || (status >= 500 && status < 600)) {
+                    log("warn", `Discord /science returned HTTP ${status}; retrying (${attempt + 1}/3)...`);
+                    await sleep(2500 * (attempt + 1));
+                    continue;
+                }
+
+                log("error", `Discord /science rejected batch with HTTP ${status || "network error"}.`);
+                return false;
+            }
+
+            if (!delivered) return false;
+        }
+
         return true;
     }
 
@@ -466,7 +647,7 @@ export class BadgeSpooferEngine {
         const selectedGames = this.selectGames(allGames, targetCount);
 
         if (streamHours > 0) {
-            // Fire and forget: the run keeps farming playtime while the stream
+            // Fire and forget: the run keeps farming games while the stream
             // stays up. Real Go Live is the only thing Discord credits for the
             // Streaming badge, so we run one for real.
             void this.startAutoStream(Math.min(streamHours, MAX_BACKFILL_HOURS), log).catch(error => {
@@ -489,6 +670,7 @@ export class BadgeSpooferEngine {
         this.isRunning = true;
         this.cancelRequested = false;
         this.activeJob = job;
+        this.syncGuardBypass();
         await this.saveJob(job);
 
         log("info", `Targeting ${targetCount} games: up to ${hours}h claimed play per game, ${batchSize} games per wave.`);
@@ -538,6 +720,7 @@ export class BadgeSpooferEngine {
         this.abortController = new AbortController();
         this.isRunning = true;
         this.cancelRequested = false;
+        this.syncGuardBypass();
         this.runPromise = this.runJob(job, log, onProgress);
         try {
             await this.runPromise;
@@ -559,24 +742,12 @@ export class BadgeSpooferEngine {
         // Clamp here too: jobs saved by older versions can carry huge claims.
         const claimMs = Math.floor(Math.min(Math.max(0, hours), MAX_BACKFILL_HOURS) * 3600 * 1000);
 
-        log("info", `Starting spoofing run: ${targetCount} games in ${totalBatches} waves.`);
+        this.syncGuardBypass();
+        log("info", `Starting spoofing run: ${targetCount} games in ${totalBatches} waves (privacy/security shields temporarily bypassed for badge telemetry).`);
 
-        if (isNoTrackBlockingAnalytics()) {
-            log("error", "NoTrack is currently blocking Discord analytics, so badge events would be dropped. Restart Discord (or enable Allow Badge Tracking in NoTrack settings and restart) and try again.");
-            this.isRunning = false;
-            job.updatedAt = Date.now();
-            await this.saveJob(job);
-            onProgress?.({
-                total: targetCount,
-                sent: job.nextIndex,
-                hours,
-                streamHours: job.options.streamHours,
-                currentBatch: Math.ceil(job.nextIndex / batchSize),
-                totalBatches,
-                isRunning: false,
-                status: "Paused: NoTrack is blocking analytics. Restart Discord to resume."
-            });
-            return;
+        let useDirectDelivery = isNoTrackBlockingAnalytics() || !resolveTrackFn();
+        if (useDirectDelivery) {
+            log("info", "Using direct privacy-bypassed /api/v9/science delivery (Discord Analytics pipeline is stubbed or unavailable).");
         }
 
         let index = job.nextIndex;
@@ -590,29 +761,43 @@ export class BadgeSpooferEngine {
 
                 const batchIndex = Math.floor(index / batchSize) + 1;
                 const chunk = selectedGames.slice(index, index + batchSize);
+                const now = Date.now();
+                const waveEvents: ScienceEvent[] = [];
 
-                let sentInWave = 0;
-                for (const game of chunk) {
-                    if (await this.claimGameSession(game, claimMs, fingerprint)) {
-                        sentInWave++;
+                for (let i = 0; i < chunk.length; i++) {
+                    waveEvents.push(...this.buildSessionEvents(chunk[i], claimMs, fingerprint, now - i * 1500));
+                }
+
+                let ok = false;
+                if (!useDirectDelivery) {
+                    ok = await this.sendEventsViaAnalytics(waveEvents);
+                    if (!ok && !this.abortController?.signal.aborted && !this.cancelRequested) {
+                        log("warn", "Discord Analytics pipeline flush failed; switching to direct privacy-bypassed /api/v9/science delivery.");
+                        useDirectDelivery = true;
                     }
                 }
 
-                if (sentInWave === 0) {
-                    log("error", `Wave ${batchIndex}/${totalBatches} failed: Discord analytics did not accept events. Check that NoTrack is not blocking badge tracking.`);
+                if (useDirectDelivery && !ok) {
+                    ok = await this.sendEventsDirect(waveEvents, log);
+                }
+
+                if (!ok) {
+                    if (this.abortController?.signal.aborted || this.cancelRequested) {
+                        log("warn", "Spoofing cancelled by user.");
+                    } else {
+                        log("error", `Wave ${batchIndex}/${totalBatches} failed: Discord did not accept the telemetry batch.`);
+                    }
                     break;
                 }
 
-                index += sentInWave;
+                this.stats.totalGamesClaimed += chunk.length;
+                this.stats.totalHoursClaimed += (chunk.length * claimMs) / 3600_000;
+                index += chunk.length;
                 job.nextIndex = index;
                 job.updatedAt = Date.now();
                 await Promise.all([this.saveStats(), this.saveJob(job)]);
 
-                if (sentInWave < chunk.length) {
-                    log("warn", `Wave ${batchIndex}/${totalBatches} partially sent (${sentInWave}/${chunk.length} games succeeded; ${index}/${targetCount} total).`);
-                } else {
-                    log("success", `Wave ${batchIndex}/${totalBatches} sent (${index}/${targetCount} games, up to ${hours}h claimed each).`);
-                }
+                log("success", `Wave ${batchIndex}/${totalBatches} accepted (${index}/${targetCount} games, ${waveEvents.length} events).`);
 
                 onProgress?.({
                     total: targetCount,
@@ -635,6 +820,7 @@ export class BadgeSpooferEngine {
             log("error", `Run paused: ${e instanceof Error ? e.message : String(e)}. It will resume on next start.`);
         } finally {
             this.isRunning = false;
+            this.syncGuardBypass();
 
             const completed = job.nextIndex >= targetCount;
             if (completed || this.cancelRequested) {
@@ -660,7 +846,7 @@ export class BadgeSpooferEngine {
             });
 
             if (completed) {
-                log("success", `Finished: ${job.nextIndex} games claimed. Discord updates badge progress on its backend within a few hours.`);
+                log("success", `Finished: ${job.nextIndex} games claimed. Discord updates badge progress on its backend within 24–48 hours.`);
             } else if (!this.cancelRequested) {
                 log("warn", `Paused at ${job.nextIndex}/${targetCount} games. It will resume automatically on the next Discord start.`);
             }
@@ -678,6 +864,7 @@ export class BadgeSpooferEngine {
         if (this.runPromise) await this.runPromise;
         this.isRunning = false;
         this.stopAutoStream("Spoofing stopped.");
+        this.syncGuardBypass();
     }
 
     public stopSpoofing() {
@@ -693,46 +880,73 @@ export class BadgeSpooferEngine {
             this.resumeTimeout = null;
         }
         this.abortController?.abort();
+        this.isRunning = false;
+        this.syncGuardBypass();
     }
 
-    private pickStreamChannel(): string | null {
-        const inVoice = SelectedChannelStore.getVoiceChannelId();
-        if (inVoice) return inVoice;
+    private countOtherVoiceUsers(channelId: string, currentUserId?: string): number {
+        const states = VoiceStateStore?.getVoiceStatesForChannel?.(channelId) ?? {};
+        const userIds = Object.keys(states);
+        if (!currentUserId) return userIds.length;
+        return userIds.filter(id => id !== currentUserId).length;
+    }
 
-        const userId = UserStore.getCurrentUser()?.id;
-        const guilds = Object.values(GuildStore.getGuilds())
+    private pickStreamChannel(): { channelId: string; hasOtherParticipants: boolean } | null {
+        const userId = UserStore?.getCurrentUser?.()?.id;
+        const inVoice = SelectedChannelStore?.getVoiceChannelId?.();
+        if (inVoice) {
+            return {
+                channelId: inVoice,
+                hasOtherParticipants: this.countOtherVoiceUsers(inVoice, userId) > 0
+            };
+        }
+
+        const guilds = Object.values(GuildStore?.getGuilds?.() ?? {})
             .filter(g => g.ownerId === userId);
 
+        let emptyFallback: string | null = null;
+
         for (const guild of guilds) {
-            for (const channelId of GuildChannelStore.getVocalChannelIds(guild.id) ?? []) {
-                const channel = ChannelStore.getChannel(channelId);
+            for (const channelId of GuildChannelStore?.getVocalChannelIds?.(guild.id) ?? []) {
+                const channel = ChannelStore?.getChannel?.(channelId);
                 if (!channel || channel.isGuildStageVoice?.()) continue;
                 if (guild.afkChannelId === channelId) continue;
-                if (!PermissionStore.can(PermissionsBits.CONNECT, channel)) continue;
-                if (!PermissionStore.can(PermissionsBits.STREAM, channel)) continue;
-                // Prefer empty channels: the screen capture is a real stream,
-                // so nobody should be watching it.
-                if (Object.keys(VoiceStateStore.getVoiceStatesForChannel(channelId) ?? {}).length > 0) continue;
-                return channelId;
+                if (!PermissionStore?.can?.(PermissionsBits.CONNECT, channel)) continue;
+                if (!PermissionStore?.can?.(PermissionsBits.STREAM, channel)) continue;
+
+                // Discord only credits Streaming badge hours when at least one
+                // other participant is in the voice channel, so prefer an
+                // occupied channel in a server you own (e.g. with an alt/friend)
+                // and fall back to an empty one only if none is available.
+                if (this.countOtherVoiceUsers(channelId, userId) > 0) {
+                    return { channelId, hasOtherParticipants: true };
+                }
+                if (!emptyFallback) emptyFallback = channelId;
             }
         }
 
-        return null;
+        return emptyFallback ? { channelId: emptyFallback, hasOtherParticipants: false } : null;
     }
 
     private async startAutoStream(targetHours: number, log: (type: "info" | "success" | "warn" | "error", message: string) => void) {
         if (!this.enabled || this.streamController || StreamerMeta.getStreamerActiveStreamMetadata()) return;
 
-        const channelId = this.pickStreamChannel();
-        if (!channelId) {
-            log("error", "Auto Stream found no usable voice channel. Join one yourself or create a server you own with a voice channel, then run it again.");
+        const picked = this.pickStreamChannel();
+        if (!picked) {
+            log("error", "Auto Stream found no usable voice channel. Join one yourself (with at least one other user for Discord to credit Streaming hours) or create a server you own with a voice channel, then run it again.");
             return;
+        }
+
+        const { channelId, hasOtherParticipants } = picked;
+        if (!hasOtherParticipants) {
+            log("warn", "No other user is currently in the selected voice channel. Discord only credits Streaming badge hours when at least one other person (e.g. a friend or alt) is in the call.");
         }
 
         const channel = ChannelStore.getChannel(channelId);
         const controller = new AbortController();
         this.streamController = controller;
         this.autoStreamChannelId = channelId;
+        this.syncGuardBypass();
         ChannelActions.selectVoiceChannel(channelId);
         for (let i = 0; i < 40 && !RTCConnectionStore.getMediaSessionId(); i++) {
             await sleep(250);
@@ -754,7 +968,13 @@ export class BadgeSpooferEngine {
 
         let sourceId: string | null = null;
         try {
-            sourceId = await MediaEngineModule.getMediaEngine().getDesktopSource({ width: 1920, height: 1080 }, true);
+            const mediaEngine = MediaEngineModule.getMediaEngine();
+            if (typeof mediaEngine.getDesktopSource === "function") {
+                sourceId = await mediaEngine.getDesktopSource({ width: 1920, height: 1080 }, true);
+            } else if (typeof mediaEngine.getDesktopSources === "function") {
+                const sources = await mediaEngine.getDesktopSources(["screen"], { width: 1920, height: 1080 });
+                sourceId = sources?.[0]?.id ?? null;
+            }
         } catch (e) {
             logger.error("getDesktopSource failed:", e);
         }
@@ -765,10 +985,11 @@ export class BadgeSpooferEngine {
             return;
         }
 
+        const guildId = channel?.guild_id ?? null;
         FluxDispatcher.dispatch({
             type: "STREAM_START",
-            streamType: "guild",
-            guildId: channel?.guild_id ?? null,
+            streamType: guildId ? "guild" : "call",
+            guildId,
             channelId,
             appContext: "APP",
             pid: null,
@@ -791,19 +1012,24 @@ export class BadgeSpooferEngine {
         this.autoStreamChannelId = channelId;
         this.autoStreamTargetHours = targetHours;
         this.autoStreamStartHours = this.stats.totalStreamHoursClaimed;
+        this.syncGuardBypass();
         log("success", `Auto Stream is live in ${channel?.name ?? channelId}. Streaming badge hours accrue in real time; it stops automatically after ${targetHours}h.`);
     }
 
     public stopAutoStream(reason: string) {
         this.streamController?.abort();
         this.streamController = null;
-        if (!this.autoStreamChannelId) return;
+        if (!this.autoStreamChannelId) {
+            this.syncGuardBypass();
+            return;
+        }
 
         if (SelectedChannelStore.getVoiceChannelId() === this.autoStreamChannelId) {
             ChannelActions.selectVoiceChannel(null);
         }
         this.autoStreamChannelId = null;
         this.autoStreamTargetHours = 0;
+        this.syncGuardBypass();
         logger.info(`Auto Stream stopped: ${reason}`);
     }
 

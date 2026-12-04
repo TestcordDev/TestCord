@@ -6,6 +6,7 @@
 
 import { release } from "node:os";
 
+import { trafficGuard } from "@main/privacy/trafficGuard";
 import { RendererSettings } from "@main/settings";
 import { app, BrowserWindow, session } from "electron";
 
@@ -86,6 +87,9 @@ function initFirewall() {
 
     if (blocklist.length && blocklist[0] !== "") {
         session.defaultSession.webRequest.onBeforeRequest({ urls: blocklist }, (details, callback) => {
+            if (trafficGuard.shouldAllowBadgeScienceRequest(details)) {
+                return callback({ cancel: false });
+            }
             // Whitelist wins over the blocklist so Badge Spoofer science events
             // aren't cancelled mid-flight. Only this plugin's traffic matches,
             // real telemetry still gets blocked.
@@ -98,14 +102,12 @@ function initFirewall() {
     }
 
     const blockRegex = blockedStrings.length ? new RegExp(blockedStrings.join("|"), "i") : null;
-    // ⚠️ Electron only allows ONE listener per webRequest event.
-    // We combine the firewall's substring filter with anti-tracking header
-    // mutation in the same onBeforeSendHeaders call below.
     session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["<all_urls>"] }, (details, callback) => {
+        const isBadgeScience = trafficGuard.shouldAllowBadgeScienceRequest({ url: details.url });
         const headers: Record<string, string> = { ...details.requestHeaders };
 
-        // Anti-tracking headers
-        if (store.stripReferer !== false && !/\.hcaptcha\.com/i.test(details.url)) {
+        // Anti-tracking headers (preserve Referer on bypassed Badge Spoofer science requests)
+        if (!isBadgeScience && store.stripReferer !== false && !/\.hcaptcha\.com/i.test(details.url)) {
             delete headers.Referer;
             delete headers.referer;
         }
@@ -114,7 +116,7 @@ function initFirewall() {
         }
 
         // Firewall (XHR-only substring filter)
-        if (blockRegex && details.resourceType === "xhr") {
+        if (!isBadgeScience && blockRegex && details.resourceType === "xhr") {
             if (blockRegex.test(details.url) && !(allowRegex && allowRegex.test(details.url))) {
                 return callback({ cancel: true, requestHeaders: headers });
             }
@@ -276,17 +278,33 @@ const REQUEST_INTERCEPTOR_SCRIPT = `
         /youtubei\\/v\\d\\/log_event/,
     ];
 
-    const shouldBlock = (url) => {
+    const badgeScienceEvents = [
+        "running_game_heartbeat",
+        "launch_game",
+        "media_session_joined",
+        "video_stream_started",
+        "video_stream_ended",
+    ];
+
+    const isBadgeScienceUrl = (url) =>
+        typeof url === "string" && /\\/api\\/v\\d+\\/(?:science|track)(?:$|[?#])/.test(url);
+
+    const isBadgeBody = (body) =>
+        typeof body === "string" && badgeScienceEvents.some(ev => body.includes(ev));
+
+    const shouldBlock = (url, body) => {
         if (typeof url !== "string") return false;
-        // Badge Spoofer science events are intentionally spoofed telemetry, not
+        // Badge Spoofer science events are intentionally allowed telemetry, not
         // real tracking. Never intercept them.
         if (url.includes("source=badge_spoofer") || url.includes("x-badge-spoofer")) return false;
+        if (isBadgeScienceUrl(url) && (window.__TESTCORD_BADGE_SPOOFER_ACTIVE__ || isBadgeBody(body))) return false;
         return blockedPatterns.some(p => p.test(url));
     };
 
     // Intercept XMLHttpRequest
     const _xhrOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function(method, url, ...rest) {
+        this._gcBlocked = false;
         if (shouldBlock(url)) {
             this._gcBlocked = true;
             return;
@@ -308,7 +326,7 @@ const REQUEST_INTERCEPTOR_SCRIPT = `
     const _fetch = window.fetch;
     window.fetch = function(input, init) {
         const url = typeof input === "string" ? input : input?.url;
-        if (url && shouldBlock(url)) return Promise.resolve(new Response(null, { status: 204 }));
+        if (url && shouldBlock(url, init?.body)) return Promise.resolve(new Response(null, { status: 204 }));
         return _fetch.call(this, input, init);
     };
 })();`;
