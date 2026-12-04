@@ -1,0 +1,137 @@
+{
+    "id": "pretty-notifications",
+    "name": "Pretty Notifications",
+    "description": "Discord's notifications as clean cards in the corner of your screen: who it's from, where, and the message, with a Reply box that sends without opening Discord. Works while Discord is minimized or in the tray.",
+    "version": "1.0.1",
+    "authors": [
+        "Evi"
+    ],
+    "tags": [
+        "notifications",
+        "messages",
+        "appearance"
+    ],
+    "permissions": {
+        "network": [
+            "discordapp.com",
+            "discordapp.net",
+            "discord.com"
+        ],
+        "readMessages": true,
+        "sendMessages": true
+    },
+    "changelog": [
+        {
+            "version": "1.0.1",
+            "notes": [
+                "Uses less memory when no notifications are showing: the notification window closes after a minute without any, and opens again for the next one."
+            ]
+        },
+        {
+            "version": "1.0.0",
+            "notes": [
+                "First release."
+            ]
+        }
+    ],
+    "enabledByDefault": false,
+    "minEviVersion": "2.3.0",
+    "locales": {
+        "de": {
+            "name": "Pretty Notifications",
+            "description": "Discords Benachrichtigungen als schlichte Karten in der Ecke deines Bildschirms: von wem, wo und die Nachricht, mit einem Antwortfeld, das sendet, ohne Discord zu öffnen. Funktioniert auch, wenn Discord minimiert oder im Infobereich ist.",
+            "changelog": {
+                "1.0.1": [
+                    "Braucht weniger Arbeitsspeicher, wenn keine Benachrichtigungen angezeigt werden: Das Benachrichtigungsfenster schließt sich nach einer Minute ohne welche und öffnet sich bei der nächsten wieder."
+                ],
+                "1.0.0": [
+                    "Erste Version."
+                ]
+            }
+        },
+        "es": {
+            "name": "Pretty Notifications",
+            "description": "Las notificaciones de Discord como tarjetas limpias en una esquina de tu pantalla: de quién son, dónde y el mensaje, con un cuadro de respuesta que envía sin abrir Discord. Funciona con Discord minimizado o en la bandeja.",
+            "changelog": {
+                "1.0.1": [
+                    "Usa menos memoria cuando no se muestran notificaciones: la ventana de notificaciones se cierra tras un minuto sin ninguna y vuelve a abrirse con la siguiente."
+                ],
+                "1.0.0": [
+                    "Primera versión."
+                ]
+            }
+        },
+        "fr": {
+            "name": "Pretty Notifications",
+            "description": "Les notifications de Discord en cartes épurées dans un coin de ton écran : qui, où et le message, avec une zone de réponse qui envoie sans ouvrir Discord. Fonctionne même quand Discord est réduit ou dans la barre des tâches.",
+            "changelog": {
+                "1.0.1": [
+                    "Utilise moins de mémoire quand aucune notification n'est affichée : la fenêtre des notifications se ferme après une minute sans notification et se rouvre pour la suivante."
+                ],
+                "1.0.0": [
+                    "Première version."
+                ]
+            }
+        },
+        "ja": {
+            "name": "Pretty Notifications",
+            "description": "Discord の通知を画面の隅にすっきりしたカードで表示。誰から、どこで、メッセージの内容まで。Discord を開かずに送れる返信欄つき。Discord が最小化中やトレイにあっても動きます。",
+            "changelog": {
+                "1.0.1": [
+                    "通知が表示されていないときのメモリ使用量を減らしました。通知が 1 分間ないと通知ウィンドウを閉じ、次の通知で再び開きます。"
+                ],
+                "1.0.0": [
+                    "最初のリリース。"
+                ]
+            }
+        },
+        "pl": {
+            "name": "Pretty Notifications",
+            "description": "Powiadomienia Discorda jako schludne karty w rogu ekranu: od kogo, gdzie i treść wiadomości, z polem odpowiedzi, które wysyła bez otwierania Discorda. Działa też, gdy Discord jest zminimalizowany lub w zasobniku.",
+            "changelog": {
+                "1.0.1": [
+                    "Zużywa mniej pamięci, gdy nie ma powiadomień: okno powiadomień zamyka się po minucie bez żadnego i otwiera ponownie przy następnym."
+                ],
+                "1.0.0": [
+                    "Pierwsze wydanie."
+                ]
+            }
+        },
+        "pt-BR": {
+            "name": "Pretty Notifications",
+            "description": "As notificações do Discord como cartões limpos no canto da tela: de quem, onde e a mensagem, com uma caixa de resposta que envia sem abrir o Discord. Funciona com o Discord minimizado ou na bandeja.",
+            "changelog": {
+                "1.0.1": [
+                    "Usa menos memória quando não há notificações na tela: a janela de notificações fecha depois de um minuto sem nenhuma e abre de novo na próxima."
+                ],
+                "1.0.0": [
+                    "Primeira versão."
+                ]
+            }
+        },
+        "ru": {
+            "name": "Pretty Notifications",
+            "description": "Уведомления Discord в виде аккуратных карточек в углу экрана: от кого, где и само сообщение, с полем ответа, которое отправляет, не открывая Discord. Работает, даже когда Discord свёрнут или в трее.",
+            "changelog": {
+                "1.0.1": [
+                    "Расходует меньше памяти, когда уведомлений нет: окно уведомлений закрывается через минуту без них и снова открывается при следующем."
+                ],
+                "1.0.0": [
+                    "Первый выпуск."
+                ]
+            }
+        },
+        "tr": {
+            "name": "Pretty Notifications",
+            "description": "Discord bildirimleri ekranının köşesinde sade kartlar olarak: kimden, nerede ve mesajın kendisi, Discord'u açmadan gönderen bir yanıt kutusuyla. Discord simge durumunda ya da sistem tepsisindeyken de çalışır.",
+            "changelog": {
+                "1.0.1": [
+                    "Bildirim gösterilmediğinde daha az bellek kullanır: bildirim penceresi bir dakika boyunca bildirim gelmezse kapanır ve sonraki bildirimde yeniden açılır."
+                ],
+                "1.0.0": [
+                    "İlk sürüm."
+                ]
+            }
+        }
+    }
+}

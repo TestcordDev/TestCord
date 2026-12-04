@@ -1,0 +1,182 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import { sendMessage } from "@utils/discord";
+import type { Message } from "@vencord/discord-types";
+import { ChannelStore, GuildMemberStore, GuildStore, PermissionStore, UserStore } from "@webpack/common";
+
+import { openPublicConversation, providerAddress, providerContacts, providerHistory, providerStatus, sendProviderMessage } from "./backend";
+import { contactName, controllerSettings, isAccountCurrent, openContact } from "./controller";
+import { buildControl, buildReceipt, isReceipt, parseControl, parseReceipt, proofDigest } from "./handshake";
+import { buildInvite, canAccept, InvitePeer, isExpired, newNonce, parseInvite } from "./protocol";
+import { Provider,PROVIDERS } from "./providers";
+import { Pairing, saveStore, state } from "./store";
+
+export { isReceipt };
+const inFlight = new Set<string>();
+function decoded(message: Message) { return parseInvite(message.content.trim()); }
+export function inviteGate(message: Message): { ok: boolean; reason?: string; } {
+    const parsed = decoded(message);
+    if (!parsed.ok) return { ok: false, reason: parsed.reason };
+    if (!isAccountCurrent()) return { ok: false, reason: "The private-chat account is not active." };
+    const { invite } = parsed;
+    if (!invite.from || !invite.channelId || !invite.nonce) return { ok: false, reason: "This older invitation needs to be sent again." };
+    const me = UserStore.getCurrentUser();
+    const channel = ChannelStore.getChannel(message.channel_id);
+    return canAccept(invite, {
+        userId: me?.id ?? "", authorId: message.author.id, channelId: message.channel_id,
+        guildId: channel?.guild_id, privateChannel: channel?.type === 1 || channel?.type === 3,
+        recipientIds: channel?.recipients ?? [],
+        member: !!(channel?.guild_id && GuildStore.getGuild(channel.guild_id) && GuildMemberStore.getMember(channel.guild_id, me?.id ?? "")),
+        sentAt: Date.parse(String(message.timestamp)),
+    });
+}
+export function compatible(message: Message): Provider[] {
+    const parsed = decoded(message);
+    return parsed.ok ? PROVIDERS.filter(p => parsed.invite.providers.includes(p.code) && providerStatus(p.id)?.connected && parsed.invite.peers.some(peer => peer.code === p.code)) : [];
+}
+export function inviteState(message: Message): string | undefined {
+    const parsed = decoded(message);
+    return parsed.ok && parsed.invite.nonce ? state().accepted[parsed.invite.nonce] : undefined;
+}
+export async function decline(message: Message): Promise<void> {
+    const gate = inviteGate(message);
+    const parsed = decoded(message);
+    if (!gate.ok || !parsed.ok || !parsed.invite.nonce) throw new Error(gate.reason ?? "Invalid invitation.");
+    state().accepted[parsed.invite.nonce] = "declined";
+    await saveStore();
+}
+
+/** A public Discord receipt commits to a proof delivered only on the provider channel.
+ * This binds a Discord author to a provider contact without claiming Discord is a trusted CA.
+ */
+export async function accept(message: Message, code: number): Promise<void> {
+    const gate = inviteGate(message);
+    const parsed = decoded(message);
+    if (!gate.ok || !parsed.ok) throw new Error(gate.reason ?? "Invalid invitation.");
+    const { invite } = parsed;
+    const { nonce } = invite;
+    const me = UserStore.getCurrentUser();
+    const provider = compatible(message).find(p => p.code === code);
+    const address = invite.peers.find(p => p.code === code)?.handle;
+    if (!nonce || !me || !provider || !address) throw new Error("Connect a compatible provider first.");
+    if (state().accepted[nonce] || inFlight.has(nonce)) throw new Error("This invitation is already being handled.");
+    inFlight.add(nonce);
+    try {
+        const opened = await openPublicConversation(provider.id, address);
+        if (!isAccountCurrent() || UserStore.getCurrentUser()?.id !== me.id) throw new Error("Account changed while connecting.");
+        if (typeof opened.conversationId !== "string" || !opened.conversationId) throw new Error("Provider connection failed.");
+        const own = await providerAddress(provider.id);
+        if (typeof own.address !== "string") throw new Error("Your public provider address is unavailable.");
+        const proof = newNonce();
+        const digest = await proofDigest(proof);
+        const pairing: Pairing = { nonce, providerCode: code, conversationId: opened.conversationId, peerUserId: message.author.id, digest, proof, role: "recipient", channelId: message.channel_id, autoDeleteSeconds: invite.autoDeleteSeconds };
+        state().pairings.push(pairing);
+        await saveStore();
+        const receipt = buildReceipt({ code, nonce, inviter: message.author.id, recipient: me.id, channelId: message.channel_id, digest, address: own.address });
+        await sendMessage(message.channel_id, { content: receipt }, true);
+        const sent = await sendProviderMessage(provider.id, opened.conversationId, buildControl({ v: 1, kind: "proof", nonce, proof }));
+        if (!sent.ok) throw new Error("Verification was queued in Discord but not confirmed by the provider. Reconnect and use Retry pairing.");
+        state().accepted[nonce] = "waiting for peer verification";
+        await saveStore();
+    } finally { inFlight.delete(nonce); }
+}
+
+export async function handleReceipt(message: Message): Promise<boolean> {
+    const receipt = parseReceipt(message.content.trim());
+    if (!receipt) return false;
+    const me = UserStore.getCurrentUser();
+    if (!me || !isAccountCurrent() || receipt.inviter !== me.id || receipt.recipient !== message.author.id || receipt.channelId !== message.channel_id) return true;
+    const published = state().invites[receipt.nonce];
+    if (!published || published.channelId !== message.channel_id || (published.scope === "dm" && published.target !== message.author.id)) return true;
+    const parsed = parseInvite(published.raw);
+    if (!parsed.ok || isExpired(parsed.invite) || !parsed.invite.providers.includes(receipt.code)) return true;
+    const provider = PROVIDERS.find(p => p.code === receipt.code);
+    if (!provider || !providerStatus(provider.id)?.connected) throw new Error("Reconnect the selected provider to finish pairing.");
+    const key = `${receipt.nonce}:${receipt.recipient}`;
+    const existing = state().receipts[key];
+    if (existing && existing.digest !== receipt.digest) throw new Error("A conflicting acceptance was already recorded.");
+    state().receipts[key] = { peerUserId: receipt.recipient, code: receipt.code, digest: receipt.digest, channelId: receipt.channelId };
+    await saveStore();
+    // Cwtch needs explicit acceptance of the incoming onion. SimpleX's dedicated public
+    // address accepts provider contacts; neither step associates Discord identity yet.
+    if (provider.id === "cwtch") {
+        const result = await openPublicConversation(provider.id, receipt.address);
+        if (!result.conversationId) throw new Error("The Cwtch contact could not be accepted.");
+    }
+    await retryPairings();
+    return true;
+}
+
+export async function handleControl(code: number, cid: string, text: string): Promise<void> {
+    const control = parseControl(text);
+    if (!control || !isAccountCurrent()) return;
+    const provider = PROVIDERS.find(p => p.code === code);
+    if (!provider) return;
+    if (control.kind === "proof") {
+        const digest = await proofDigest(control.proof);
+        const receipt = Object.entries(state().receipts).find(([key, r]) => key.startsWith(control.nonce + ":") && r.code === code && r.digest === digest)?.[1];
+        if (!receipt) return; // history replay recovers proofs that preceded their Discord receipt
+        const invite = state().invites[control.nonce];
+        if (!invite || (invite.expiresAt > 0 && Date.now() >= invite.expiresAt)) return;
+        const sent = await sendProviderMessage(provider.id, cid, buildControl({ ...control, kind: "ack" }));
+        if (!sent.ok) return;
+        state().accepted[`${control.nonce}:${receipt.peerUserId}`] = "verified";
+        await saveStore();
+        await openContact(code, cid, contactName(code, cid), receipt.peerUserId, invite.autoDeleteSeconds);
+    } else {
+        const pairing = state().pairings.find(p => p.role === "recipient" && p.nonce === control.nonce && p.providerCode === code && p.conversationId === cid && p.proof === control.proof);
+        if (!pairing) return;
+        state().accepted[control.nonce] = "verified";
+        state().pairings = state().pairings.filter(p => p !== pairing);
+        await saveStore();
+        await openContact(code, cid, contactName(code, cid), pairing.peerUserId, pairing.autoDeleteSeconds);
+    }
+}
+
+export async function retryPairings(): Promise<void> {
+    if (!isAccountCurrent()) return;
+    for (const provider of PROVIDERS) {
+        if (!providerStatus(provider.id)?.connected) continue;
+        for (const contact of providerContacts(provider.id).slice(0, 100)) {
+            const response = await providerHistory(provider.id, contact.conversationId, 100);
+            for (const value of Array.isArray(response.messages) ? response.messages : []) {
+                if (!value || typeof value !== "object") continue;
+                const row = value as Record<string, unknown>;
+                if (row.outgoing === false && typeof row.text === "string" && row.text.startsWith("e2e-control:")) await handleControl(provider.code, contact.conversationId, row.text);
+            }
+        }
+    }
+    for (const pairing of state().pairings.filter(p => p.role === "recipient" && p.proof)) {
+        const provider = PROVIDERS.find(p => p.code === pairing.providerCode);
+        if (providerStatus(provider?.id ?? "")?.connected) await sendProviderMessage(provider!.id, pairing.conversationId, buildControl({ v: 1, kind: "proof", nonce: pairing.nonce, proof: pairing.proof! }));
+    }
+}
+
+export async function publish(channelId: string, scope: "dm" | "server", target: string, codes: number[]): Promise<void> {
+    const me = UserStore.getCurrentUser();
+    if (!me || !isAccountCurrent()) throw new Error("Sign into Discord first.");
+    const channel = ChannelStore.getChannel(channelId);
+    if (!channel || (scope === "server" ? channel.guild_id !== target : ![1, 3].includes(channel.type) || !channel.recipients.includes(target))) throw new Error("Invitation target does not match this channel.");
+    if (scope === "server" && !PermissionStore.can(1n << 11n, channel)) throw new Error("You cannot send invitations in this channel.");
+    const providers = PROVIDERS.filter(p => codes.includes(p.code) && providerStatus(p.id)?.connected);
+    if (!providers.length) throw new Error("Connect at least one provider first.");
+    const peers: InvitePeer[] = [];
+    for (const provider of providers) {
+        const response = await providerAddress(provider.id);
+        if (typeof response.address !== "string") throw new Error(`Your ${provider.name} public address is unavailable.`);
+        peers.push({ code: provider.code, handle: response.address });
+    }
+    const opts = controllerSettings();
+    const raw = buildInvite({ providers: providers.map(p => p.code), scope, target, from: me.id, channelId, autoDeleteSeconds: Math.round(opts.autoDeleteHours * 3600), ttlMinutes: opts.invitationTtlMinutes, peers });
+    const parsed = parseInvite(raw);
+    if (!parsed.ok || !parsed.invite.nonce) throw new Error("Invitation validation failed.");
+    const { nonce } = parsed.invite;
+    state().invites[nonce] = { raw, channelId, target, scope, expiresAt: parsed.invite.expiresAt, autoDeleteSeconds: parsed.invite.autoDeleteSeconds };
+    await saveStore();
+    try { await sendMessage(channelId, { content: raw }, true); }
+    catch (error) { delete state().invites[nonce]; await saveStore(); throw error; }
+}

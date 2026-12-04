@@ -4,87 +4,49 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { classNameFactory } from "@api/Styles";
-import { ModalContent, ModalFooter, ModalHeader, ModalProps, ModalRoot } from "@utils/modal";
-import { Button, Forms, Text, TextInput, useEffect, useState } from "@webpack/common";
+import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot } from "@utils/modal";
+import type { RenderModalProps } from "@vencord/discord-types";
+import { Button, React, Text, TextInput, useState } from "@webpack/common";
 
-import { checkPassword } from "../data";
-
-export enum ModalType {
-    Lock = "Lock",
-    Unlock = "Unlock",
-    Access = "Access"
-}
-
+export enum ModalType { Lock = "Set Password", Unlock = "Remove Protection", Access = "Unlock Chat" }
 interface Props {
     channelId: string;
     type: ModalType;
-    callback: (password?: string) => void;
-    modalProps: ModalProps;
+    callback: (password: string) => Promise<void>;
+    modalProps: RenderModalProps;
 }
 
-const cl = classNameFactory("vc-password-modal-");
-
-export function PasswordModal({ channelId, type, callback, modalProps }: Props) {
-
+export function PasswordModal({ type, callback, modalProps }: Props) {
     const [password, setPassword] = useState("");
-    const [confirmPasswordValue, setConfirmPasswordValue] = useState("");
+    const [confirmation, setConfirmation] = useState("");
     const [error, setError] = useState("");
-
-    useEffect(() => {
-        (async () => {
-            if (password !== confirmPasswordValue && [ModalType.Lock, ModalType.Unlock].includes(type)) {
-                setError("Passwords do not match");
-            } else if (password === "") {
-                setError("Please enter a password");
-            }
-            else if (type !== ModalType.Lock && !(await checkPassword(password, channelId))) {
-                setError("Incorrect Password");
-            } else {
-                setError("");
-            }
-        })();
-    }, [password, confirmPasswordValue]);
-
-    const onSubmit = async (e: React.FormEvent<HTMLFormElement> | React.MouseEvent<HTMLButtonElement, MouseEvent>) => {
-        e.preventDefault();
-        if (error) return callback();
-        modalProps.onClose();
-        callback(password);
-    };
+    const [busy, setBusy] = useState(false);
+    async function submit(event: React.FormEvent) {
+        event.preventDefault();
+        if (busy) return;
+        if (!password) return setError("Enter a password.");
+        if (type === ModalType.Lock && password !== confirmation) return setError("Passwords do not match.");
+        setBusy(true);
+        try {
+            await callback(password);
+            setPassword("");
+            setConfirmation("");
+            modalProps.onClose();
+        } catch (error) {
+            setError(error instanceof Error ? error.message : "Unable to update protection. Nothing has been reset.");
+        } finally { setBusy(false); }
+    }
     return (
         <ModalRoot {...modalProps}>
-            <ModalHeader>
-                <Text variant="heading-lg/semibold" style={{ flexGrow: 1 }}>{type}</Text>
-            </ModalHeader>
-
-            {/* form is here so when you press enter while in the text input it submits */}
-            <form onSubmit={onSubmit}>
-                <ModalContent className={cl("content")}>
-                    <Forms.FormSection>
-                        <Forms.FormTitle>Password</Forms.FormTitle>
-                        <TextInput
-                            type="password"
-                            value={password}
-                            onChange={e => setPassword(e)}
-                        />
-                    </Forms.FormSection>
-                    {[ModalType.Lock, ModalType.Unlock].includes(type) && (
-                        <Forms.FormSection>
-                            <Forms.FormTitle>Confirm Password</Forms.FormTitle>
-                            <TextInput
-                                type="password"
-                                value={confirmPasswordValue}
-                                onChange={e => setConfirmPasswordValue(e)}
-                            />
-                        </Forms.FormSection>
-                    )}
-                    <Forms.FormDivider {...({} as any)} />
-                    {error && <Text color="text-danger">{error}</Text>}
+            <form onSubmit={submit}>
+                <ModalHeader><Text variant="heading-lg/semibold">{type}</Text><ModalCloseButton onClick={modalProps.onClose} /></ModalHeader>
+                <ModalContent>
+                    <Text>Local privacy screen only. This does not encrypt messages or secure your Discord account.</Text>
+                    <TextInput type="password" aria-label="Password" autoComplete="off" autoFocus maxLength={1024} value={password} onChange={setPassword} disabled={busy} />
+                    {type === ModalType.Lock && <TextInput type="password" aria-label="Confirm password" autoComplete="off" maxLength={1024} value={confirmation} onChange={setConfirmation} disabled={busy} />}
+                    {error && <Text color="text-danger" role="alert">{error}</Text>}
                 </ModalContent>
-                <ModalFooter>
-                    <Button type="submit" onClick={onSubmit} disabled={!!error}>{type}</Button>
-                </ModalFooter>
+                <ModalFooter><Button type="submit" disabled={busy}>{busy ? "Please wait…" : type}</Button><Button onClick={modalProps.onClose} look={Button.Looks.LINK}>Cancel</Button></ModalFooter>
             </form>
         </ModalRoot>
     );

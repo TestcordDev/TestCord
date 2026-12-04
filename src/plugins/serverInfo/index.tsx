@@ -6,11 +6,12 @@
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
+import ErrorBoundary from "@components/ErrorBoundary";
 import { InfoIcon } from "@components/Icons";
 import { Devs, EquicordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { Guild } from "@vencord/discord-types";
-import { Menu } from "@webpack/common";
+import { GuildChannelStore, GuildRoleStore, Menu, SnowflakeUtils, UserStore } from "@webpack/common";
 
 import { openGuildInfoModal } from "./GuildInfoModal";
 

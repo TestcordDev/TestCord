@@ -73,8 +73,8 @@ async function resizeImage(url: string) {
     return blob;
 }
 
-async function toGIF(url: string, ffmpeg: FFmpeg): Promise<File> {
-    const filename = (new URL(url)).pathname.split("/").pop() ?? "image.png";
+async function toGIF(url: string, ffmpeg: FFmpeg, filenameHint?: string): Promise<File> {
+    const filename = filenameHint ?? (new URL(url)).pathname.split("/").pop() ?? "image.png";
     const res = await nativeFetch(url);
     if (!res.ok) throw new Error("Failed to fetch image for GIF conversion");
     const arr = new Uint8Array(await res.arrayBuffer());
@@ -128,7 +128,7 @@ export async function sendSticker({ channelId, sticker, ctrlKey, shiftKey, ffmpe
 
     if (sticker?.isAnimated) {
         if (!ffmpegState?.ffmpeg || !ffmpegState.isLoaded) throw new Error("FFmpeg not ready");
-        file = await toGIF(sticker.image, ffmpegState.ffmpeg);
+        file = await toGIF(sticker.image, ffmpegState.ffmpeg, sticker.filename);
     } else {
         const res = await nativeFetch(sticker.image);
         if (!res.ok) throw new Error("Failed to fetch sticker image");

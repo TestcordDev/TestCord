@@ -7,6 +7,7 @@
 import * as DataStore from "@api/DataStore";
 
 import { settings } from "./settings";
+import { extractDomain } from "./utils";
 
 const STORE_KEY_CUSTOM_WHITELIST = "vAnalyzer_customWhitelist";
 const STORE_KEY_CUSTOM_BLOCKLIST = "vAnalyzer_customBlocklist";
@@ -62,16 +63,7 @@ let customBlocklist = new Set<string>();
 let fmhyBlocklist = new Set<string>();
 
 function extractHostname(url: string): string | null {
-    try {
-        let normalized = url.trim();
-        if (!/^https?:\/\//i.test(normalized)) {
-            normalized = "https://" + normalized;
-        }
-        const parsed = new URL(normalized);
-        return parsed.hostname.toLowerCase();
-    } catch {
-        return null;
-    }
+    return extractDomain(url) || null;
 }
 
 async function readCappedText(response: Response) {
@@ -134,7 +126,7 @@ export async function getCustomWhitelist(): Promise<string[]> {
 }
 
 export async function setCustomWhitelist(domains: string[]): Promise<void> {
-    const normalized = domains.map(d => d.trim().toLowerCase()).filter(Boolean);
+    const normalized = domains.map(extractDomain).filter(Boolean);
     await DataStore.set(STORE_KEY_CUSTOM_WHITELIST, normalized);
     customWhitelist = new Set(normalized);
 }
@@ -144,7 +136,7 @@ export async function getCustomBlocklist(): Promise<string[]> {
 }
 
 export async function setCustomBlocklist(domains: string[]): Promise<void> {
-    const normalized = domains.map(d => d.trim().toLowerCase()).filter(Boolean);
+    const normalized = domains.map(extractDomain).filter(Boolean);
     await DataStore.set(STORE_KEY_CUSTOM_BLOCKLIST, normalized);
     customBlocklist = new Set(normalized);
 }

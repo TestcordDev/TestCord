@@ -9,6 +9,7 @@ import { findByPropsLazy, findStoreLazy } from "@webpack";
 import { ChannelStore, GuildStore, UserStore } from "@webpack/common";
 
 import { logStalkerEvent, settings, targets } from ".";
+import { getHistoryAccount } from "./statusHistory";
 
 interface VoiceActions {
     selectVoiceChannel(channelId: string): void;
@@ -121,6 +122,7 @@ export const deinit = () => {
 };
 
 export const voiceStateChange = () => {
+    if (getHistoryAccount() !== UserStore.getCurrentUser()?.id) return;
     const newVoiceState: Record<string, VoiceStateData> = {};
 
     for (const id of targets) {
@@ -144,6 +146,7 @@ export const voiceStateChange = () => {
 
                 showNotification({
                     title: "Stalker",
+                    noPersist: true,
                     body: `${user.username} joined VC: ${channelName}\nClick to join them.`,
                     icon: user.getAvatarURL(),
                     color: NOTIFICATION_COLOR,
@@ -171,6 +174,7 @@ export const voiceStateChange = () => {
             if (settings.store.notifyCallLeave) {
                 showNotification({
                     title: "Stalker",
+                    noPersist: true,
                     body: `${user.username} left VC: ${channelName}`,
                     icon: user.getAvatarURL(),
                     color: NOTIFICATION_COLOR,

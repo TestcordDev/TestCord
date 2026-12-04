@@ -10,12 +10,13 @@ import { HeaderBarButton } from "@api/HeaderBar";
 import { addMessagePreSendListener, removeMessagePreSendListener } from "@api/MessageEvents";
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings, migratePluginSettings, migratePluginToSettings } from "@api/Settings";
+import { FormSwitch } from "@components/FormSwitch";
 import { ShieldIcon, WarningIcon } from "@components/Icons";
 import customRPC from "@plugins/customRPC";
 import { Devs, EquicordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { StandingState } from "@vencord/discord-types/enums";
-import { filters, find } from "@webpack";
+import { filters, find, findStoreLazy, mapMangledModuleLazy } from "@webpack";
 import { ApplicationCommandIndexStore, Constants, ExpressionPickerStore, Menu, React, RestAPI, SafetyHubStore, SettingsRouter, UserGuildSettingsStore, UserStore, useStateFromStores, VoiceStateStore } from "@webpack/common";
 import { ComponentType } from "react";
 
@@ -139,6 +140,81 @@ const listener = async (channelId, msg) => {
     msg.content = textProcessing(msg.content);
 };
 
+interface VisibleBadge {
+    id?: string;
+    badge_id?: string | number;
+    originalBadgeId?: string;
+}
+
+interface CatalogBadge extends VisibleBadge {
+    name?: string;
+}
+
+const badgeDirectory = findStoreLazy("BadgeDirectoryStore") as {
+    getBadges(userId?: string): CatalogBadge[];
+    emitChange(): void;
+};
+const badgeIds = mapMangledModuleLazy(["staff_hidden", "staff_personal", "guild_booster_lvl1"], {
+    toBadgeId: filters.byCode(/\i\.get\(\i\)\?\?\(0,\i\.\i\)\(\i\)/),
+    toNumericId: filters.byCode(/\[\i\.toUpperCase\(\)\];return"number"==typeof/)
+}) as { toBadgeId(id: number): string | undefined; toNumericId(id: string): number | undefined; };
+const BADGE_VISIBILITY_KEYS = ["filterMemberBadges", "badgeVisibility"] as const;
+let badgeCatalog: { userId: string; request: Promise<CatalogBadge[]>; } | undefined;
+
+function numericBadgeId(id: string | number): number | undefined {
+    if (typeof id === "number" || /^\d+$/.test(id)) {
+        const numeric = Number(id);
+        return Number.isSafeInteger(numeric) && numeric >= 0 ? numeric : undefined;
+    }
+    try {
+        const numeric = badgeIds.toNumericId(id);
+        return typeof numeric === "number" && Number.isSafeInteger(numeric) && numeric >= 0 ? numeric : undefined;
+    } catch { return; }
+}
+
+function BadgeVisibilitySettings() {
+    const { filterMemberBadges, badgeVisibility } = settings.use(BADGE_VISIBILITY_KEYS);
+    const userId = UserStore.getCurrentUser()?.id;
+    const [badges, setBadges] = React.useState<CatalogBadge[]>([]);
+    const [error, setError] = React.useState(false);
+    React.useEffect(() => {
+        if (!filterMemberBadges || !userId) return;
+        let active = true;
+        const cached = badgeDirectory.getBadges(userId);
+        if (cached.length) {
+            setBadges(cached);
+            return;
+        }
+        if (badgeCatalog?.userId !== userId) {
+            badgeCatalog = {
+                userId,
+                request: RestAPI.get({ url: "/users/@me/badges" }).then(({ body }) =>
+                    Array.isArray(body?.badges) ? body.badges.filter((badge: CatalogBadge) =>
+                        badge && (typeof badge.badge_id === "number" || typeof badge.badge_id === "string") && typeof badge.name === "string"
+                    ) : []
+                )
+            };
+        }
+        badgeCatalog.request.then(result => { if (active) setBadges(result); }, () => { if (active) setError(true); });
+        return () => { active = false; };
+    }, [filterMemberBadges, userId]);
+    if (!filterMemberBadges) return null;
+    if (error) return <div>Could not load the badge catalog. Reopen settings after restarting the plugin to retry.</div>;
+    if (!badges.length) return <div>No cached badge catalog yet. Loading available badges.</div>;
+    return <>{badges.map(badge => {
+        const id = String(badge.badge_id ?? badge.id);
+        return <FormSwitch
+            key={id}
+            title={`Show ${badge.name ?? id}`}
+            value={badgeVisibility[id] !== false}
+            onChange={visible => {
+                settings.store.badgeVisibility = { ...badgeVisibility, [id]: visible };
+                badgeDirectory.emitChange();
+            }}
+        />;
+    })}</>;
+}
+
 const settings = definePluginSettings({
     noMirroredCamera: {
         type: OptionType.BOOLEAN,
@@ -234,6 +310,22 @@ const settings = definePluginSettings({
         description: "Shows every profile badge instead of collapsing the rest behind +n",
         restartNeeded: true,
         default: false,
+    },
+    filterMemberBadges: {
+        type: OptionType.BOOLEAN,
+        description: "Filter selected badges on other users' profiles and badge directories. Your own badges are unchanged.",
+        default: false,
+        onChange: () => badgeDirectory.emitChange()
+    },
+    badgeVisibility: {
+        type: OptionType.CUSTOM,
+        description: "Per-badge visibility map used by the controls below.",
+        default: {} as Record<string, boolean>,
+        onChange: () => badgeDirectory.emitChange()
+    },
+    memberBadgeControls: {
+        type: OptionType.COMPONENT,
+        component: BadgeVisibilitySettings
     },
     gifPickerTyping: {
         type: OptionType.BOOLEAN,
@@ -452,6 +544,30 @@ export default definePlugin({
             },
             predicate: () => settings.store.showAllBadges
         },
+        {
+            find: "UserProfileBadgeListRows",
+            replacement: {
+                match: /(\},\[\i,\i,\i,\i,\i,\i\]\);)(?=if\(0===(\i)\.length)/,
+                replace: "$1$self.useBadgeVisibility();$2=$self.filterBadges($2,arguments[0]?.displayProfile?.userId);"
+            }
+        },
+        {
+            find: "badge_directory_closed",
+            replacement: [
+                {
+                    match: /(\(\[\i\.\i\],\(\)=>null!=(\i)\?)(.{0,160}?\.getBadges\(\2\)(?:,\2\))?)(?=:\[\],\[\2\]\))/g,
+                    replace: "$1$self.filterBadges($3,$2)"
+                },
+                {
+                    match: /(function \i\(\i\)\{)(?=let\{(?:transitionState:|selectedBadgeId:))/g,
+                    replace: "$1$self.useBadgeVisibility();"
+                },
+                {
+                    match: /(?<=,)(\i)=(\i)\?\?(\i)(?=,\i=!\i&&!\i)/,
+                    replace: "$1=$self.visibleDirectoryBadge($2,$3,arguments[0]?.targetUserId)"
+                }
+            ]
+        },
         // Add opening profile functionality to some connections
         {
             find: "getPlatformUserUrl:",
@@ -511,9 +627,28 @@ export default definePlugin({
         }
     },
     stop() {
+        badgeCatalog = undefined;
         if (settings.store.noBulletPoints) {
             removeMessagePreSendListener(listener);
         }
+    },
+    useBadgeVisibility() {
+        settings.use(BADGE_VISIBILITY_KEYS);
+    },
+    shouldHideBadge(id?: string | number) {
+        if (id == null) return false;
+        const { badgeVisibility } = settings.store;
+        if (badgeVisibility[id] === false) return true;
+        const numeric = numericBadgeId(id);
+        return numeric !== undefined && Object.keys(badgeVisibility).some(key => badgeVisibility[key] === false && numericBadgeId(key) === numeric);
+    },
+    filterBadges<T extends VisibleBadge>(badges: T[], userId?: string): T[] {
+        if (!settings.store.filterMemberBadges || !userId || userId === UserStore.getCurrentUser()?.id) return badges;
+        const filtered = badges.filter(badge => !this.shouldHideBadge(badge.originalBadgeId ?? badge.id ?? badge.badge_id));
+        return filtered.length === badges.length ? badges : filtered;
+    },
+    visibleDirectoryBadge<T extends VisibleBadge>(selected: T | undefined, fallback: T | undefined, userId?: string): T | undefined {
+        return this.filterBadges(selected ? [selected] : [], userId)[0] ?? fallback;
     },
     isChannelMuted(guildId: string, channelId: string) {
         const currentUserVoiceState = VoiceStateStore.getVoiceStateForUser(UserStore.getCurrentUser()?.id);

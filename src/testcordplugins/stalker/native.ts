@@ -17,25 +17,28 @@ const sanitizeUsername = (username: string): string =>
 const getTodayFileName = (): string =>
     `stalker-log-${new Date().toISOString().slice(0, 10)}.json`;
 
-async function getUserStalkerDirPath(userId: string, username: string): Promise<string> {
+async function getUserStalkerDirPath(userId: string, username: string, accountId: string): Promise<string> {
+    if (typeof userId !== "string" || !/^\d{1,30}$/.test(userId) || typeof accountId !== "string" || !/^\d{1,30}$/.test(accountId)
+        || typeof username !== "string" || username.length > 100 || username.includes("\0")) throw new Error("Invalid log identity.");
     const safeUsername = sanitizeUsername(username);
-    return path.join(STALKER_DATA_DIR, `@${safeUsername}_${userId}`);
+    return path.join(STALKER_DATA_DIR, accountId, `@${safeUsername}_${userId}`);
 }
 
-export async function getUserStalkerDir(_event: Electron.IpcMainInvokeEvent, userId: string, username: string): Promise<string> {
-    const userDir = await getUserStalkerDirPath(userId, username);
+export async function getUserStalkerDir(_event: Electron.IpcMainInvokeEvent, userId: string, username: string, accountId: string): Promise<string> {
+    const userDir = await getUserStalkerDirPath(userId, username, accountId);
     await mkdir(userDir, { recursive: true });
     return userDir;
 }
 
-export async function writeStalkerLog(_event: Electron.IpcMainInvokeEvent, contents: string, userId: string, username: string): Promise<void> {
-    const userDir = await getUserStalkerDir(_event, userId, username);
+export async function writeStalkerLog(_event: Electron.IpcMainInvokeEvent, contents: string, userId: string, username: string, accountId: string): Promise<void> {
+    if (typeof contents !== "string" || contents.length > 16_000_000 || !Array.isArray(JSON.parse(contents))) throw new Error("Invalid log contents.");
+    const userDir = await getUserStalkerDir(_event, userId, username, accountId);
     const filePath = path.join(userDir, getTodayFileName());
     await writeFile(filePath, contents, "utf8");
 }
 
-export async function readStalkerLog(_event: Electron.IpcMainInvokeEvent, userId: string, username: string): Promise<string> {
-    const userDir = await getUserStalkerDirPath(userId, username);
+export async function readStalkerLog(_event: Electron.IpcMainInvokeEvent, userId: string, username: string, accountId: string): Promise<string> {
+    const userDir = await getUserStalkerDirPath(userId, username, accountId);
     const filePath = path.join(userDir, getTodayFileName());
 
     try {

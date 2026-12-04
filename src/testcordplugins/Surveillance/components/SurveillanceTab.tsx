@@ -7,6 +7,7 @@
 import "./styles.css";
 
 import { plugins } from "@api/PluginManager";
+import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { HeadingPrimary, HeadingTertiary } from "@components/Heading";
 import { CogWheel, HeadphonesIcon, Microphone, ScreenshareIcon, VideoIcon } from "@components/Icons";
@@ -19,9 +20,9 @@ import { ModalContent, type ModalProps, openModal } from "@utils/modal";
 import { formatDurationMs } from "@utils/text";
 import { ChannelStore, GuildStore, IconUtils, Modal, NavigationRouter, React, Select, TextInput, Toasts, Tooltip, useEffect, useMemo, UserStore, useState, useStateFromStores } from "@webpack/common";
 
-import { addServerTarget, getServerTargets, getTargets, removeServerTarget, removeTarget, setTargets, settings, subscribeServerTargets, subscribeTargets } from "..";
+import { addServerTarget, getLiveVoiceDuration, getServerTargets, getTargets, importLegacyTargets, removeServerTarget, removeTarget, setTargets, settings, subscribeServerTargets, subscribeTargets } from "..";
 import { analyzeSurveillanceEvents, OsintAnalysisResult } from "../osintAnalysis";
-import { clearEvents, getEvents, loadEvents, subscribe } from "../store";
+import { clearEvents, eventCategories, type EventCategory, getEvents, getObservedDurations, getUserHistory, getUserPolicy, importLegacyEvents, loadEvents, parseQuietTime, setUserPolicy, subscribe, type UserPolicy } from "../store";
 import type { IdentityHistoryEntry, SurveillanceEvent, SurveillanceEventType } from "../types";
 
 type EventFilter = "all" | "activity" | "message" | "presence" | "profile" | "reaction" | "server" | "typing" | "voice";
@@ -447,13 +448,50 @@ const openEventModal = (event: SurveillanceEvent) => {
 function TargetPill({ userId }: { userId: string; }) {
     const user = UserStore.getUser(userId);
     const avatarUrl = user ? IconUtils.getUserAvatarURL(user, true, 32) : undefined;
+    const policy = getUserPolicy(userId);
+    const [draft, setDraft] = useState<UserPolicy>(() => structuredClone(policy));
+    const [category, setCategory] = useState<EventCategory>("status");
+    const [cap, setCap] = useState(policy.maxEvents?.toString() ?? "");
+    const asTime = (minutes: number | undefined) => minutes == null ? "" : `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+    const [quietStart, setQuietStart] = useState(asTime(policy.quiet?.start));
+    const [quietEnd, setQuietEnd] = useState(asTime(policy.quiet?.end));
+    const options = [{ label: "Inherit", value: "inherit" }, { label: "On", value: "on" }, { label: "Off", value: "off" }];
+    const save = (field: "log" | "notify", value: string) => void setUserPolicy(userId, { ...policy, [field]: value === "inherit" ? undefined : value === "on" })
+        .catch(() => toast("Failed to save user policy.", Toasts.Type.FAILURE));
 
     return (
-        <button className={cl("target-pill")} onClick={() => removeTarget(userId)}>
-            {avatarUrl ? <img className={cl("target-avatar")} src={avatarUrl} alt="" /> : <span className={cl("target-avatar-placeholder")} />}
-            <span>{user?.globalName ?? user?.username ?? userId}</span>
-            <span className={cl("target-id")}>{userId}</span>
-        </button>
+        <div>
+            <Button variant="secondary" onClick={() => removeTarget(userId)} aria-label={`Remove ${userId} from Surveillance`}>
+                {avatarUrl ? <img className={cl("target-avatar")} src={avatarUrl} alt="" /> : null}
+                {user?.globalName ?? user?.username ?? userId} ({userId}) · Remove
+            </Button>
+            <Button variant="secondary" onClick={() => void setUserPolicy(userId, { ...policy, pinned: !policy.pinned }).catch(() => toast("Failed to save pin.", Toasts.Type.FAILURE))}>{policy.pinned ? "Unpin" : "Pin"}</Button>
+            <label>Local logging<Select options={options} select={value => save("log", value)} isSelected={value => value === (policy.log == null ? "inherit" : policy.log ? "on" : "off")} serialize={value => value} /></label>
+            <label>Notifications<Select options={options} select={value => save("notify", value)} isSelected={value => value === (policy.notify == null ? "inherit" : policy.notify ? "on" : "off")} serialize={value => value} /></label>
+            <details onToggle={event => {
+                if (!event.currentTarget.open) return;
+                const current = getUserPolicy(userId);
+                setDraft(structuredClone(current));
+                setCap(current.maxEvents?.toString() ?? "");
+                setQuietStart(asTime(current.quiet?.start));
+                setQuietEnd(asTime(current.quiet?.end));
+            }}>
+                <summary>Event categories and retention</summary>
+                <label>Event category<Select options={eventCategories.map(value => ({ label: value, value }))} select={setCategory} isSelected={value => value === category} serialize={value => value} /></label>
+                {(["categories", "notifyCategories"] as const).map(field => <label key={field}>{field === "categories" ? "Log category" : "Notify category"}<Select options={options} select={value => setDraft({ ...draft, [field]: { ...draft[field], [category]: value === "inherit" ? undefined : value === "on" } })} isSelected={value => value === (draft[field]?.[category] == null ? "inherit" : draft[field]?.[category] ? "on" : "off")} serialize={value => value} /></label>)}
+                <label>Per-user event cap (blank inherits global cap)<TextInput value={cap} onChange={setCap} /></label>
+                <label>Quiet start (HH:MM, blank inherits global)<TextInput value={quietStart} onChange={setQuietStart} /></label>
+                <label>Quiet end (HH:MM, equal times disable quiet hours)<TextInput value={quietEnd} onChange={setQuietEnd} /></label>
+                <label><input type="checkbox" checked={draft.cleanupOnRemove ?? false} onChange={event => setDraft({ ...draft, cleanupOnRemove: event.currentTarget.checked })} />Delete this user's local logs and baseline when removed</label>
+                <Button onClick={() => {
+                    const start = parseQuietTime(quietStart), end = parseQuietTime(quietEnd);
+                    if ((quietStart || quietEnd) && (start == null || end == null)) { toast("Enter both quiet times as HH:MM.", Toasts.Type.FAILURE); return; }
+                    void setUserPolicy(userId, { ...policy, categories: draft.categories, notifyCategories: draft.notifyCategories, cleanupOnRemove: draft.cleanupOnRemove, maxEvents: cap === "" ? undefined : Number(cap), quiet: start == null || end == null ? undefined : { start, end } })
+                        .then(() => toast("User policy saved."), error => toast(String(error.message ?? error), Toasts.Type.FAILURE));
+                }}>Save category and retention policy</Button>
+                <Button variant="dangerSecondary" onClick={() => void clearEvents(userId).then(() => toast("User logs and baseline cleared."), () => toast("Failed to clear user data.", Toasts.Type.FAILURE))}>Clear this user's logs and baseline</Button>
+            </details>
+        </div>
     );
 }
 
@@ -709,6 +747,13 @@ const getUserStats = (events: SurveillanceEvent[], userId: string): UserStats =>
         stats.activityMs += now - startedAt;
     }
 
+    const durations = getObservedDurations(userId);
+    stats.onlineMs = durations.online ?? 0;
+    stats.idleMs = durations.idle ?? 0;
+    stats.dndMs = durations.dnd ?? 0;
+    stats.offlineMs = durations.offline ?? 0;
+    stats.totalVoiceMs = (durations.voice ?? 0) + getLiveVoiceDuration(userId);
+    stats.identityHistory = getUserHistory(userId)?.identity ?? stats.identityHistory;
     stats.topChannel = getTopLabel(channelCounts);
     stats.topGuild = getTopLabel(guildCounts);
     return stats;
@@ -717,7 +762,7 @@ const getUserStats = (events: SurveillanceEvent[], userId: string): UserStats =>
 function UserStatsPanel({ events, selectedUserId, setSelectedUserId }: { events: SurveillanceEvent[]; selectedUserId?: string; setSelectedUserId: (userId: string) => void; }) {
     const [showAllStats, setShowAllStats] = useState(false);
     const userOptions = useMemo<UserOption[]>(() => {
-        const options = new Map<string, string>();
+        const options = new Map<string, string>(getTargets().map(id => [id, `${UserStore.getUser(id)?.username ?? id} (${id})`]));
 
         for (const event of events) {
             if (!options.has(event.userId)) options.set(event.userId, `${event.username} (${event.userId})`);
@@ -817,6 +862,7 @@ function UserStatsPanel({ events, selectedUserId, setSelectedUserId }: { events:
                             <UserStat label="Profile Updates" value={formatCount(stats.profileUpdates)} />
                         </UserStatGroup>
                         <IdentityHistory history={stats.identityHistory} />
+                        <details><summary>Received profile baseline</summary><pre>{JSON.stringify(getUserHistory(stats.userId)?.profiles ?? {}, null, 2)}</pre></details>
                     </div>
                     ) : null}
                 </>
@@ -936,7 +982,7 @@ function SurveillanceTab() {
     const guilds = useStateFromStores([GuildStore], () => GuildStore.getGuildsArray());
 
     useEffect(() => {
-        void loadEvents(settings.store.maxEvents).then(() => setEvents([...getEvents()]));
+        void loadEvents(settings.store.maxEvents).then(() => setEvents([...getEvents()])).catch(() => toast("Failed to load this account's Surveillance data.", Toasts.Type.FAILURE));
 
         const unsubscribeEvents = subscribe(() => setEvents([...getEvents()]));
         const unsubscribeTargets = subscribeTargets(() => setLocalTargets([...getTargets()]));
@@ -1027,6 +1073,11 @@ function SurveillanceTab() {
                             )}
                         </Tooltip>
                     </div>
+                    <p>Only selected users and servers are monitored. Data stays local and is separated by signed-in account. Durations cover observed sessions, not time while Discord was closed. Previously shared logs remain untouched until you explicitly import them.</p>
+                    <Button variant="secondary" onClick={() => {
+                        importLegacyTargets();
+                        void importLegacyEvents().then(() => toast("Previous targets and logs imported for this account."), () => toast("Import failed.", Toasts.Type.FAILURE));
+                    }}>Import previous shared targets and logs into this account</Button>
                     <div className={cl("actions")}>
                         <span className={cl("summary")}>{stats.events} events · {stats.users} users · {stats.guilds} servers · {stats.channels} channels</span>
                         {SECTION_NAV.map(section => (
@@ -1086,7 +1137,7 @@ function SurveillanceTab() {
                             <button className={cl("action")} onClick={addInputTargets}>Add</button>
                         </div>
                         <div className={cl("target-list")}>
-                            {targets.length ? targets.map(userId => (
+                            {targets.length ? [...targets].sort((a, b) => Number(Boolean(getUserPolicy(b).pinned)) - Number(Boolean(getUserPolicy(a).pinned))).map(userId => (
                                 <TargetPill key={userId} userId={userId} />
                             )) : <span className={cl("empty")}>No person targets.</span>}
                         </div>

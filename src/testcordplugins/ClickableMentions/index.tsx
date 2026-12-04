@@ -1,0 +1,26 @@
+/*
+ * BetterDiscordAddons, a Discord client mod
+ * Copyright (c) DevilBro
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import definePlugin from "@utils/types";
+
+export default definePlugin({
+    id: "ClickableMentions",
+    name: "ClickableMentions",
+    description: "Open a user popout by clicking a user mention in the unsent message composer.",
+    tags: ["Chat", "Accessibility"],
+    authors: [{ name: "DevilBro", id: 278543574059057154n }],
+    patches: [
+        {
+            // Current Discord renders composer mentions as a non-selectable Slate leaf.
+            // The leaf's mouse handlers swallow the click before its existing user popout can open.
+            find: 'case"userMention":',
+            replacement: {
+                match: /,preventSelection:!0,/,
+                replace: ","
+            }
+        }
+    ]
+});

@@ -21,13 +21,18 @@ import {
     NavContextMenuPatchCallback
 } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
+import { Button } from "@components/Button";
 import { CogWheel } from "@components/Icons";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import { sleep } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { Guild } from "@vencord/discord-types";
+import { GuildSettingsFlags } from "@vencord/discord-types/enums";
 import { findByCodeLazy, findByPropsLazy, mapMangledModuleLazy } from "@webpack";
-import { ChannelStore, CollapsedVoiceChannelStore, Menu, SortedGuildStore, UserStore } from "@webpack/common";
+import { Alerts, ChannelStore, CollapsedVoiceChannelStore, Constants, FluxDispatcher, GuildStore, Menu, RestAPI, showToast, SortedGuildStore, useEffect, UserGuildSettingsStore, UserStore, useState } from "@webpack/common";
+
+import { applyExistingGuilds, GuildDefaults, notificationFields } from "./bulkApply";
 
 const { updateGuildNotificationSettings } = findByPropsLazy("updateGuildNotificationSettings");
 const { toggleShowAllChannels } = mapMangledModuleLazy(".onboardExistingMember(", {
@@ -131,8 +136,8 @@ const makeContextMenuPatch: (shouldAddIcon: boolean) => NavContextMenuPatchCallb
     }
 };
 
-function applyVoiceNameHidingToGuild(guildId: string) {
-    if (!settings.store.voiceChannels) return;
+function applyVoiceNameHidingToGuild(guildId: string, enabled = settings.store.voiceChannels) {
+    if (!enabled) return;
 
     try {
         ChannelStore.getChannelIds(guildId).filter(channelId => {
@@ -173,6 +178,85 @@ function applyDefaultSettings(guildId: string | null) {
     }
 }
 
+let bulkController: AbortController | null = null;
+let bulkGeneration = 0;
+let bulkStatus = "Apply your configured defaults to every existing server. No messages will be sent.";
+const bulkListeners = new Set<() => void>();
+const refreshBulk = () => bulkListeners.forEach(listener => listener());
+
+function cancelBulk() {
+    bulkController?.abort();
+    bulkStatus = "Cancelling. An in-flight request may finish, but no more will start.";
+    refreshBulk();
+}
+
+async function applyToExistingGuilds() {
+    if (bulkController) return;
+    const generation = bulkGeneration;
+    const ids = Object.keys(GuildStore.getGuilds());
+    const s = settings.store;
+    const config: GuildDefaults = {
+        guild: s.guild, messages: s.messages, mobilePush: s.mobilePush, everyone: s.everyone, role: s.role,
+        events: s.events, highlights: s.highlights, showAllChannels: s.showAllChannels, voiceChannels: s.voiceChannels
+    };
+    if (!ids.length) {
+        showToast({ text: "No existing servers to update.", variant: "critical" });
+        return;
+    }
+    const confirmed = await Alerts.confirm({
+        title: "Apply NewGuildSettings to all servers?",
+        body: `Apply the currently configured defaults to ${ids.length} existing servers? Existing notification preferences will be changed.`,
+        confirmText: "Apply to all servers",
+        cancelText: "Cancel"
+    });
+    if (!confirmed || bulkController || generation !== bulkGeneration) return;
+    const controller = bulkController = new AbortController();
+    const payloads = new Map<string, Record<string, unknown>>();
+    bulkStatus = `Applying defaults to ${ids.length} servers…`;
+    refreshBulk();
+    try {
+        const fields = notificationFields(config);
+        const result = await applyExistingGuilds(ids, async guildId => {
+            const payload = { ...fields };
+            if (config.showAllChannels && isOptInEnabledForGuild(guildId)) {
+                payload.flags = (UserGuildSettingsStore.getGuildFlags(guildId) & ~GuildSettingsFlags.OPT_IN_CHANNELS_ON) | GuildSettingsFlags.OPT_IN_CHANNELS_OFF;
+            }
+            payloads.set(guildId, payload);
+            return RestAPI.patch({ url: Constants.Endpoints.USER_GUILD_SETTINGS(guildId), body: payload, retries: 0, rejectWithError: true });
+        }, guildId => {
+            FluxDispatcher.dispatch({ type: "USER_GUILD_SETTINGS_GUILD_UPDATE", guildId, settings: payloads.get(guildId) });
+            applyVoiceNameHidingToGuild(guildId, config.voiceChannels);
+        }, controller.signal, (ok, failed, retryMs) => {
+            bulkStatus = `Applied to ${ok}/${ids.length} servers, ${failed} failed.${retryMs ? ` Discord rate limit: waiting ${Math.ceil(retryMs / 1000)}s.` : ""}`;
+            refreshBulk();
+        });
+        if (generation !== bulkGeneration) return;
+        bulkStatus = `${result.cancelled ? "Cancelled. " : "Finished. "}Applied to ${result.ok}/${ids.length} servers, ${result.failed} failed.${result.cancelled ? " An in-flight request may have finished." : ""}`;
+        showToast({ text: bulkStatus, variant: result.failed || result.cancelled ? "critical" : "success" });
+    } catch (error) {
+        if (generation !== bulkGeneration) return;
+        bulkStatus = `Stopped applying defaults: ${error instanceof Error ? error.message : "Discord rejected the request."}`;
+        showToast({ text: bulkStatus, variant: "critical" });
+    } finally {
+        if (bulkController === controller) bulkController = null;
+        refreshBulk();
+    }
+}
+
+function ExistingGuildControls() {
+    const [, update] = useState(0);
+    useEffect(() => {
+        const listener = () => update(value => value + 1);
+        bulkListeners.add(listener);
+        return () => { bulkListeners.delete(listener); };
+    }, []);
+    return <section>
+        <Paragraph role="status" aria-live="polite">{bulkStatus}</Paragraph>
+        <Button size="small" disabled={bulkController !== null} onClick={applyToExistingGuilds}>Apply to all existing servers</Button>{" "}
+        <Button size="small" variant="secondary" disabled={bulkController === null || bulkController.signal.aborted} onClick={cancelBulk}>Cancel application</Button>
+    </section>;
+}
+
 export default definePlugin({
     id: "NewGuildSettings",
     name: "NewGuildSettings",
@@ -202,8 +286,21 @@ match: /guildId:(\i),lurker:(\i).{0,20}}\);/,
         }
     ],
     settings,
+    settingsAboutComponent: ExistingGuildControls,
+    stop() {
+        bulkGeneration++;
+        bulkController?.abort();
+    },
     applyDefaultSettings,
     flux: {
+        LOGOUT() {
+            bulkGeneration++;
+            bulkController?.abort();
+        },
+        CONNECTION_OPEN() {
+            bulkGeneration++;
+            bulkController?.abort();
+        },
         GUILD_JOIN_REQUEST_UPDATE({ guildId, request, status }) {
             if (status === "APPROVED" && request.user_id === UserStore.getCurrentUser().id)
                 applyDefaultSettings(guildId);

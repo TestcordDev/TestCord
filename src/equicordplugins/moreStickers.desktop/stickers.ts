@@ -7,8 +7,8 @@
 import * as DataStore from "@api/DataStore";
 
 import { removeRecentStickerByPackId } from "./components";
-import { DynamicPackSetMeta, DynamicStickerPackMeta, StickerPack, StickerPackMeta } from "./types";
-import { Mutex,nativeFetch } from "./utils";
+import { DynamicPackSetMeta, DynamicStickerPackMeta, Sticker, StickerPack, StickerPackMeta } from "./types";
+import { Mutex, Native, nativeFetch } from "./utils";
 
 const mutex = new Mutex();
 
@@ -174,4 +174,39 @@ export async function fetchAndRefreshDynamicPackSet(dpsm: DynamicPackSetMeta, dp
     if (!_new) return;
 
     await saveDynamicPackSetMeta(_new, dpsmKey);
+}
+
+function toStickerPackId(packageIdx: string): string {
+    return "MoreStickers:DCCON:Pack:" + packageIdx;
+}
+
+/**
+ * Fetch a DCCON package through the native helper (cookie bootstrap, detailed package lookup and
+ * on-disk image cache live in native.ts) and convert it into the plugin's own pack shape. Images are
+ * inlined as data URLs so the existing picker/upload flow (nativeFetch + resizeImage) works unchanged.
+ */
+export async function addDcconStickerPack(packageIdx: string): Promise<StickerPack> {
+    const normalizedPackageIdx = packageIdx.trim();
+    const pkg = await Native.fetchDcconPackage(normalizedPackageIdx);
+    const packId = toStickerPackId(normalizedPackageIdx);
+    const toSticker = (image: { title: string; path: string; ext: string; data: string; mimeType: string; }): Sticker => ({
+        id: `${packId}:${image.path}`,
+        image: `data:${image.mimeType};base64,${image.data}`,
+        title: image.title,
+        stickerPackId: packId,
+        filename: `${image.path}.${image.ext}`,
+        // dccon serves animated stickers as .gif; the existing FFmpeg path converts them losslessly enough
+        isAnimated: image.ext.toLowerCase() === "gif"
+    });
+
+    const stickerPack: StickerPack = {
+        id: packId,
+        title: pkg.title,
+        author: { name: "DCCON", url: "https://dccon.dcinside.com/" },
+        logo: toSticker(pkg.icon),
+        stickers: pkg.stickers.map(toSticker)
+    };
+
+    await saveStickerPack(stickerPack);
+    return stickerPack;
 }

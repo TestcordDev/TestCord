@@ -21,6 +21,15 @@ export const settings = definePluginSettings({
             { label: "Hidden (use the context menu only)", value: "disabled" },
         ],
     },
+    selectionFormat: {
+        type: OptionType.SELECT,
+        description: "Clipboard format for messages selected through the message or channel context menu.",
+        options: [
+            { label: "Text", value: "txt", default: true },
+            { label: "Markdown", value: "md" },
+            { label: "JSON", value: "json" }
+        ]
+    },
     defaultTab: {
         type: OptionType.SELECT,
         description: "Tab shown when the Exporter opens.",

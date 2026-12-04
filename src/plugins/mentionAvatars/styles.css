@@ -1,3 +1,10 @@
+.vc-mentionAvatars-header-avatar {
+    vertical-align: middle;
+    margin: 0 4px 0 0;
+    object-fit: cover;
+    flex-shrink: 0;
+}
+
 .vc-mentionAvatars-icon {
     vertical-align: middle;
     width: 1em !important; /* insane discord sets width: 100% in channel topic */

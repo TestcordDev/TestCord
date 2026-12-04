@@ -146,4 +146,15 @@ export const settings = definePluginSettings({
         hidden: true,
         onChange: onCollapseSettingChanged("userArea"),
     },
+    hideDmSidebarCompletely: {
+        type: OptionType.BOOLEAN,
+        description: "Hide a collapsed DM sidebar completely instead of leaving a hover-peek strip.",
+        default: false,
+        onChange: onCollapseSettingChanged("channelList")
+    },
+    dmSidebarShortcut: {
+        type: OptionType.BOOLEAN,
+        description: "Toggle the DM sidebar with Ctrl+B or Cmd+B outside text inputs.",
+        default: false
+    },
 });

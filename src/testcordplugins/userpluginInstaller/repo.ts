@@ -38,7 +38,7 @@ export function parseRepoLink(link: string): RepoRef | null {
         return null;
     }
 
-    if (url.protocol !== "https:") return null;
+    if (url.protocol !== "https:" || url.username || url.password || url.port || url.search || url.hash || /[\\\\\s]|%(?:2e|2f|5c|00)/i.test(link) || /\/(?:\.|\.\.)(?:\/|$)/.test(link)) return null;
 
     const host = url.hostname.toLowerCase();
     if (!ALLOWED_HOSTS.has(host) && !SELF_HOSTED.test(host)) return null;

@@ -14,3 +14,10 @@
     border: 1px solid var(--background-modifier-accent);
     border-radius: 8px;
 }
+
+.vc-userplugin-source {
+    min-height: 240px;
+    font-family: var(--font-code);
+    white-space: pre;
+}
+

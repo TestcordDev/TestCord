@@ -297,3 +297,19 @@ body.tc-backpack-collapsed .vc-chatbar-button:not(:has(.tc-backpack-marker)) {
     display: flex;
     gap: 4px;
 }
+
+[data-tc-backpack-dm-search-collapsed] > :is([class^="search_"], [class*=" search_"]):not(:focus-within) {
+    display: none !important;
+}
+
+.tc-backpack-dm-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 6px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    background: var(--background-surface-highest, var(--background-floating, #232428));
+    box-shadow: var(--elevation-high, var(--shadow-high));
+}

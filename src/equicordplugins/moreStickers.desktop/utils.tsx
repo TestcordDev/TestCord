@@ -15,10 +15,13 @@ import { FFmpegState } from "./types";
 export const cl = classNameFactory("vc-more-stickers-");
 export const clPicker = (className: string, ...args: any[]) => cl("picker-" + className, ...args);
 
-const Native = VencordNative.pluginHelpers.MoreStickers as PluginNative<typeof import("./native")>;
+export const Native = VencordNative?.pluginHelpers?.MoreStickers as PluginNative<typeof import("./native")>;
 
 export async function nativeFetch(url: string | URL, init?: RequestInit) {
-    const { status, type, data } = await Native.fetchLine(url.toString(), init);
+    const href = url.toString();
+    // Data URLs (used by the DCCON pack adapter) are fetched in the renderer; the native helper only allows LINE hosts.
+    if (href.startsWith("data:")) return fetch(href, init);
+    const { status, type, data } = await Native.fetchLine(href, init);
     return new Response(data, { status, headers: { "content-type": type } });
 }
 

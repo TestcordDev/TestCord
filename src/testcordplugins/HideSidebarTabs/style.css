@@ -1,0 +1,14 @@
+/*
+ * Position the top-bar toggle. The `leading` container (back/forward arrows
+ * plus the top-bar toggles) is a flexbox, so `order` decides placement
+ * deterministically — no dependence on plugin patch order.
+ *
+ * `order: 1` parks this button after the arrows and the Hide-DM-sidebar
+ * (eye) button, which both stay at the default `order: 0`.
+ *
+ * Selector hook: HeaderBarIcon does not forward `className`, but it does set
+ * `aria-label` (to the tooltip text), and both labels end with "sidebar tabs".
+ */
+[class*="leading_"] > [aria-label$="sidebar tabs"] {
+    order: 1;
+}

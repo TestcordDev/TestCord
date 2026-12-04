@@ -1,0 +1,6 @@
+.vc-password-chat { position: relative; }
+.vc-password-chat > .vc-password-obscured { filter: blur(24px); pointer-events: none; user-select: none; }
+.vc-password-mount { position: absolute; inset: 0; z-index: 100; pointer-events: none; }
+.vc-password-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; pointer-events: auto; background: var(--background-primary); color: var(--text-normal); }
+.vc-password-background { position: absolute; inset: -40px; background-position: center; background-size: cover; opacity: 0.45; }
+.vc-password-card { z-index: 1; display: flex; flex-direction: column; gap: 16px; padding: 24px; max-width: 420px; border-radius: 12px; background: var(--background-secondary); }

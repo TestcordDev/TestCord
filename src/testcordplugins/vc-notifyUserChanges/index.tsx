@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { isPluginEnabled } from "@api/PluginManager";
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { showNotification } from "@api/Notifications";
 import { definePluginSettings, Settings } from "@api/Settings";
@@ -14,6 +15,7 @@ import { findByPropsLazy, findStoreLazy } from "@webpack";
 import { ChannelStore, GuildStore, Menu, NavigationRouter, PresenceStore, React, SelectedChannelStore, Tooltip, UserStore } from "@webpack/common";
 import { CSSProperties } from "react";
 
+import { targets as stalkerTargets } from "@testcordplugins/stalker";
 import { NotificationsOffIcon } from "./components/NotificationsOffIcon";
 import { NotificationsOnIcon } from "./components/NotificationsOnIcon";
 
@@ -306,7 +308,11 @@ export default definePlugin({
         "user-context": UserContext
     },
 
+    start() { lastStatuses.clear(); },
+    stop() { lastStatuses.clear(); },
     flux: {
+        LOGOUT() { lastStatuses.clear(); },
+        CONNECTION_OPEN() { lastStatuses.clear(); },
         VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
             if (!settings.store.notifyVoice || !settings.store.userIds) {
                 return;
@@ -333,6 +339,7 @@ export default definePlugin({
                 return;
             }
             for (const { user: { id: userId, username }, status, clientStatus } of updates) {
+                if (isPluginEnabled("Stalker") && stalkerTargets.includes(userId)) continue;
                 const isFollowed = getUserIdList().includes(userId);
                 if (!isFollowed) {
                     continue;

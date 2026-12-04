@@ -18,6 +18,7 @@
 
 import "./styles.css";
 
+import { ApplicationCommandInputType, sendBotMessage } from "@api/Commands";
 import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -25,7 +26,7 @@ import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { findComponentByCodeLazy, findCssClassesLazy } from "@webpack";
-import { AuthSessionsStore, Constants, React, RestAPI, SettingsRouter, Tooltip, useState } from "@webpack/common";
+import { AuthSessionsStore, Constants, React, RestAPI, SessionsStore, SettingsRouter, Tooltip, useState } from "@webpack/common";
 
 import { NewButton, RenameButton } from "./components/RenameButton";
 import { Session, SessionInfo } from "./types";
@@ -57,6 +58,26 @@ export default definePlugin({
     authors: [Devs.amia],
     tags: ["Notifications", "Customisation", "Utility"],
     settings: settings,
+    dependencies: ["CommandsAPI"],
+    commands: [{
+        name: "sessions",
+        description: "Shows all active sessions on your account",
+        inputType: ApplicationCommandInputType.BUILT_IN,
+        options: [],
+        execute: (_, ctx) => {
+            const sessions = Object.values(SessionsStore.getSessions()).filter(session => session.sessionId !== "all");
+            const currentSessionId = SessionsStore.getSession()?.sessionId;
+            const lines = sessions.map((session, index) => {
+                const activities = session.activities.map(activity => [activity.name, activity.state, activity.details].filter(Boolean).join(" · ")).join(", ") || "None";
+                const current = session.sessionId === currentSessionId ? " [current session]" : "";
+                return `${index + 1}. ${session.clientInfo.client} · ${session.clientInfo.os} · ${session.status}${current}\n   Activities: ${activities}`;
+            });
+            const report = `Active sessions (${sessions.length})${lines.length ? `\n${lines.join("\n")}` : ""}`;
+            for (let start = 0; start < report.length; start += 1900) {
+                sendBotMessage(ctx.channel.id, { content: report.slice(start, start + 1900) });
+            }
+        }
+    }],
 
     patches: [
         {

@@ -10,6 +10,7 @@ import { ActivityType } from "@vencord/discord-types/enums";
 import { PresenceStore, UserStore } from "@webpack/common";
 
 import { logStalkerEvent, settings, targets } from ".";
+import { getHistoryAccount } from "./statusHistory";
 
 interface ActivitySnapshot {
     key: string;
@@ -141,6 +142,7 @@ const maybeNotifyActivityStart = (userId: string, activity: ActivitySnapshot) =>
 
     showNotification({
         title: "Stalker",
+        noPersist: true,
         body: `${user.username} started ${formatActivity(activity)}`,
         icon: user.getAvatarURL(),
         color: NOTIFICATION_COLOR,
@@ -232,6 +234,7 @@ const handleClientStatus = (userId: string, currentClientStatus: string) => {
 };
 
 const presenceChange = () => {
+    if (getHistoryAccount() !== UserStore.getCurrentUser()?.id) return;
     pruneRemovedTargets();
 
     for (const userId of targets) {

@@ -25,6 +25,8 @@ import { ViewerControls } from "./components/ViewerControls";
 import { mediaButtonMenuPatch, streamContextPatch, userContextPatch } from "./contextMenus";
 import { requestLocalPreview, setLocalPreviewChangeListener } from "./customPreviewImage";
 import { streamEnhancerPatches } from "./patches";
+import { startImmersiveFullscreen, stopImmersiveFullscreen } from "./fullscreen";
+import { startCameraControls, stopCameraControls } from "./cameraControls";
 import { startPreviewSender, stopPreviewSender } from "./previewSender";
 import { getPreviewRefreshIntervalMs, getPreviewThumbnailDataUrl, refreshCustomPreview, shouldSpoofStreamPanelPreview, stopCustomPreviewLoader, streamEnhancerRuntime, streamEnhancerSettings } from "./settings";
 import { installShareCapture, uninstallShareCapture } from "./shareCapture";
@@ -86,12 +88,31 @@ const streamEnhancer = definePlugin({
             getIntervalMs: getPreviewRefreshIntervalMs
         });
         streamState.startAutoWatch();
+        startImmersiveFullscreen(() => {
+            const config = streamEnhancerSettings.store.config;
+            return {
+                doubleClick: config.immersiveFullscreenDoubleClick ?? true,
+                hotkey: config.immersiveFullscreenHotkey || "KeyF",
+                coverByDefault: config.immersiveFullscreenCoverByDefault ?? false,
+                autoHide: config.immersiveFullscreenAutoHide ?? true
+            };
+        });
+        startCameraControls(() => {
+            const config = streamEnhancerSettings.store.config;
+            return {
+                wheelZoom: config.cameraWheelZoom ?? true,
+                dragPan: config.cameraDragPan ?? true,
+                floatingPanels: config.cameraFloatingPanels ?? true
+            };
+        });
     },
     stop() {
         uninstallShareCapture();
         removeGlobalContextMenuPatch(mediaButtonMenuPatch);
         stopCustomPreviewLoader();
         stopPreviewSender();
+        stopImmersiveFullscreen();
+        stopCameraControls();
         streamState.stopStreamEnhancerState();
     },
     cameraMirror<T>(mirror: T) {

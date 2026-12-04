@@ -6,6 +6,7 @@
 
 import "./style.css";
 
+import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { DataStore } from "@api/index";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
@@ -13,6 +14,8 @@ import { Logger } from "@utils/Logger";
 import { isArabicMode, t } from "@utils/testcordI18n";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelActions, ChannelStore, Menu, RestAPI, SelectedChannelStore, Toasts, UserStore } from "@webpack/common";
+
+import { handleManagedVoiceStates, managedVoiceContextMenu, startManagedVoice, stopManagedVoice } from "./managed";
 
 const logger = new Logger("VoiceGuard");
 const PIN_KEY = "VoiceGuard_pinnedChannel";
@@ -53,6 +56,15 @@ const settings = definePluginSettings({
         type: OptionType.COMPONENT,
         description: "",
         component: PinNotice
+    },
+    managedMembers: {
+        type: OptionType.BOOLEAN,
+        description: "Enable session-only member unmute and undeafen controls in guild user menus. Requires your real moderation permissions and a higher role. Does not change local mute or deafen preferences.",
+        default: false,
+        onChange(value: boolean) {
+            if (!value) stopManagedVoice();
+            else startManagedVoice(() => settings.store.managedMembers === true);
+        }
     },
     autoReconnect: {
         type: OptionType.BOOLEAN,
@@ -114,6 +126,7 @@ function rejoin(channelId: string, message: string) {
 }
 
 function handleVoiceStateUpdate(voiceStates: VoiceState[]) {
+    handleManagedVoiceStates(voiceStates);
     const myId = UserStore.getCurrentUser()?.id;
     if (!myId) return;
 
@@ -161,7 +174,7 @@ function handleVoiceStateUpdate(voiceStates: VoiceState[]) {
     }
 }
 
-function pinChannelContextMenu(children: any, { channel }: { channel: { id: string; name: string; type: number; }; }) {
+const pinChannelContextMenu: NavContextMenuPatchCallback = (children, { channel }: { channel: { id: string; name: string; type: number; }; }) => {
     // 2 = guild voice, 13 = stage
     if (!channel || (channel.type !== 2 && channel.type !== 13)) return;
 
@@ -177,7 +190,7 @@ function pinChannelContextMenu(children: any, { channel }: { channel: { id: stri
             }}
         />
     );
-}
+};
 
 export default definePlugin({
     id: "VoiceGuard",
@@ -187,6 +200,10 @@ export default definePlugin({
     settings,
 
     flux: {
+        LOGOUT: stopManagedVoice,
+        CONNECTION_OPEN() {
+            startManagedVoice(() => settings.store.managedMembers === true);
+        },
         VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
             handleVoiceStateUpdate(voiceStates);
         },
@@ -199,10 +216,12 @@ export default definePlugin({
     },
 
     contextMenus: {
-        "channel-context": pinChannelContextMenu
+        "channel-context": pinChannelContextMenu,
+        "user-context": managedVoiceContextMenu
     },
 
     async start() {
+        startManagedVoice(() => settings.store.managedMembers === true);
         lastChannelId = SelectedChannelStore.getVoiceChannelId() ?? null;
 
         // The pin used to live only in memory, so it silently vanished on every
@@ -216,6 +235,7 @@ export default definePlugin({
     },
 
     stop() {
+        stopManagedVoice();
         // Keep the pin on disk; only clear the in-memory session state.
         pinnedChannelId = null;
         lastChannelId = null;

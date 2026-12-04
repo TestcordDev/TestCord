@@ -4,9 +4,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./hub.css";
+
 import { definePluginSettings } from "@api/Settings";
 import { disableStyle, enableStyle } from "@api/Styles";
+import { Button } from "@components/Button";
 import { AchievementsIcon, AppsIcon, CreditCardIcon, GameControllerIcon, HammerAndChiselIcon, MainSettingsIcon, PencilSparkleIcon, TestCordIcon, UserIcon } from "@components/Icons";
+import CoreSettings from "@plugins/_core/settings";
 import { buildPluginMenuEntries, buildThemeMenuEntries } from "@testcordplugins/testcordToolbox/menu";
 import { Devs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
@@ -15,10 +19,56 @@ import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { Icon } from "@vencord/discord-types";
 import { findCssClassesLazy } from "@webpack";
-import { ComponentDispatch, FocusLock, Menu, useRef } from "@webpack/common";
+import { closeModal, ComponentDispatch, FocusLock, Menu, openModal, React, useRef } from "@webpack/common";
 import type { HTMLAttributes, ReactElement, ReactNode } from "react";
 
+import Plugins from "~plugins";
+
 import fullHeightStyle from "./fullHeightContext.css?managed";
+import { HubModal, SettingsHub } from "./Hub";
+import { registerKeybind, registerSchema } from "./registry";
+
+const registrations: (() => void)[] = [];
+const hubModals = new Set<string>();
+const hubEntry = { key: "testcord_plugin_settings_hub", title: "Plugin settings and keybinds", Component: SettingsHub, Icon: MainSettingsIcon };
+
+export function openSettingsHub(query = "") {
+    const key = openModal(props => <HubModal {...props} initialQuery={query} onClose={() => {
+        hubModals.delete(key);
+        props.onClose();
+    }} />);
+    hubModals.add(key);
+}
+
+function HubShortcut() {
+    return <Button onClick={() => openSettingsHub()}>Search all plugin settings and keybinds</Button>;
+}
+
+function registerConsumers() {
+    const hotkeys = Plugins.HotkeyNav;
+    const header = Plugins.EnrichedHeader;
+    for (const plugin of [hotkeys, header]) {
+        if (!plugin?.settings) continue;
+        const definitions = plugin.settings;
+        registrations.push(registerSchema({
+            plugin: plugin.name, description: plugin.description, settings: definitions,
+            sections: [
+                { id: "keybinds", label: "Keyboard shortcuts", keys: Object.keys(definitions.def).filter(key => key.startsWith("keybind_")) },
+                { id: "appearance", label: "Appearance and behavior", keys: Object.keys(definitions.def).filter(key => !key.startsWith("keybind_")) }
+            ]
+        }));
+    }
+    if (hotkeys?.settings) for (const [key, label] of [
+        ["keybind_notificationLayer", "Notification jump"],
+        ["keybind_dmPositionalLayer", "DM position jump"],
+        ["keybind_serverPositionalLayer", "Server position jump"],
+        ["keybind_channelNav", "Channel navigation"]
+    ]) registrations.push(registerKeybind({ plugin: hotkeys.name, settings: hotkeys.settings, key, label, enabledKey: `${key}_enabled`, modifiersOnly: true }));
+    if (header?.settings) registrations.push(registerKeybind({
+        plugin: header.name, settings: header.settings, key: "keybind_cycleSidebar", label: "Cycle sidebar visibility", enabledKey: "keybind_cycleSidebar_enabled",
+        unavailableReason: "EnrichedHeader currently hard-codes Ctrl+Backquote. Editing needs its owner to consume matchesKeybind(event, settings.keybind_cycleSidebar)."
+    }));
+}
 
 const cl = classNameFactory("");
 const Classes = findCssClassesLazy("animating", "baseLayer", "bg", "layer", "layers");
@@ -90,13 +140,22 @@ export default definePlugin({
     authors: [Devs.Kyuuhachi],
     tags: ["Appearance", "Customisation", "Organisation"],
     settings,
+    settingsAboutComponent: HubShortcut,
+    toolboxActions: { "Plugin settings and keybinds": () => openSettingsHub() },
 
     start() {
+        registerConsumers();
+        if (!CoreSettings.customEntries.includes(hubEntry)) CoreSettings.customEntries.push(hubEntry);
         if (settings.store.organizeMenu)
             enableStyle(fullHeightStyle);
     },
 
     stop() {
+        registrations.splice(0).forEach(dispose => dispose());
+        const index = CoreSettings.customEntries.indexOf(hubEntry);
+        if (index !== -1) CoreSettings.customEntries.splice(index, 1);
+        hubModals.forEach(key => closeModal(key));
+        hubModals.clear();
         disableStyle(fullHeightStyle);
     },
 

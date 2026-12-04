@@ -12,6 +12,7 @@ import { mkdir, readdir, rm } from "fs/promises";
 import { basename, join, sep } from "path";
 
 import { type Commit, parseRepoLink, type PluginMeta } from "./repo";
+import { cancelRepositoryReview, finishRepositoryReview, loadRepository, previewRepositoryPlugin } from "./repositoryImports";
 
 const IS_WINDOWS = process.platform === "win32";
 
@@ -173,7 +174,7 @@ export async function build() {
 
 export async function pendingCommits(_: unknown, directory: string): Promise<Commit[]> {
     const dir = pluginDir(directory);
-    if (!existsSync(dir)) return [];
+    if (!existsSync(dir) || !existsSync(join(dir, ".git"))) return [];
 
     const fetched = await git(["fetch", "--quiet"], dir);
     if (fetched.code !== 0) return [];
@@ -197,11 +198,28 @@ export async function hasUpdates(_: unknown, directory: string) {
 export async function updatePlugin(_: unknown, directory: string) {
     const dir = pluginDir(directory);
     if (!existsSync(dir)) throw new Error("That plugin is not installed");
+    if (!existsSync(join(dir, ".git"))) throw new Error("Reviewed source imports do not use git updates. Preview a new manifest manually.");
 
     const result = await git(["rebase", "@{upstream}"], dir);
     if (result.code !== 0) {
         throw new Error(result.err.trim() || `git rebase exited with ${result.code}`);
     }
+}
+
+export async function loadRepositoryManifest(_: unknown, url: unknown, consent: unknown) {
+    return loadRepository(repoRoot(), url, consent);
+}
+
+export async function previewRepositoryImport(_: unknown, token: unknown, name: unknown) {
+    return previewRepositoryPlugin(repoRoot(), token, name);
+}
+
+export async function saveRepositoryImport(_: unknown, token: unknown, pin: unknown, consent: unknown, install: unknown) {
+    return finishRepositoryReview(repoRoot(), token, pin, consent, install);
+}
+
+export function cancelRepositoryImport(_: unknown, token: unknown) {
+    cancelRepositoryReview(token);
 }
 
 export async function checkGit() {

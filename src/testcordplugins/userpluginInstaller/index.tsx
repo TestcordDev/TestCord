@@ -21,6 +21,7 @@ import definePlugin, { OptionType, PluginNative, StartAt } from "@utils/types";
 import { showToast, Toasts, useState } from "@webpack/common";
 
 import { type Commit, isRepoLink, type PluginMeta } from "./repo";
+import { RepositoryCatalogPanel } from "./RepositoryCatalog";
 
 const Native = VencordNative.pluginHelpers.UserpluginInstaller as PluginNative<typeof import("./native")>;
 
@@ -191,12 +192,13 @@ function PluginRow({ plugin }: { plugin: PluginMeta }) {
 }
 
 function InstalledPlugins() {
-    const [plugins] = useAwaiter(() => Native.getUserplugins(), { fallbackValue: [] as PluginMeta[] });
-
-    if (plugins.length === 0) return <Paragraph size="xs">No userplugins installed yet.</Paragraph>;
+    const [revision, setRevision] = useState(0);
+    const [plugins] = useAwaiter(() => Native.getUserplugins(), { fallbackValue: [] as PluginMeta[], deps: [revision] });
 
     return (
         <div className="vc-userplugin-list">
+            <RepositoryCatalogPanel installed={plugins} onImported={() => setRevision(value => value + 1)} />
+            {plugins.length === 0 && <Paragraph size="xs">No userplugins installed yet.</Paragraph>}
             {plugins.map(plugin => <PluginRow key={plugin.directory} plugin={plugin} />)}
         </div>
     );

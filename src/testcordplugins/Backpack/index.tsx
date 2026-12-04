@@ -15,6 +15,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import type { RenderModalProps } from "@vencord/discord-types";
 import { ChannelStore, Clickable, ContextMenuApi, Menu, openModal, Popout, React, ScrollerThin, SelectedChannelStore, useEffect, useRef, useState } from "@webpack/common";
 
+import { renderDirectMessageToolbar } from "./dmToolbar";
 import backpackStyle from "./style.css?managed";
 
 const BACKPACK_ID = "Backpack";
@@ -126,6 +127,12 @@ function getBackpackIcon(type: string) {
 // --- Settings ---
 
 const settings = definePluginSettings({
+    collapseDmToolbar: {
+        type: OptionType.BOOLEAN,
+        description: "Put native toolbar actions behind a menu and reveal Discord search on demand in one-to-one DMs.",
+        default: false,
+        restartNeeded: true
+    },
     autoPackNewButtons: {
         type: OptionType.BOOLEAN,
         description: "Automatically pack newly added chat bar buttons into the backpack",
@@ -885,6 +892,21 @@ export default definePlugin({
     authors: [TestcordDevs.sirphantom89],
     dependencies: ["ChatInputButtonAPI", "ContextMenuAPI", "HeaderBarAPI"],
     settings,
+
+    patches: [
+        {
+            find: "toolbar:this.renderHeaderToolbar()",
+            predicate: () => settings.store.collapseDmToolbar,
+            replacement: {
+                match: /toolbar:this\.renderHeaderToolbar\(\)/,
+                replace: "toolbar:$self.wrapDirectMessageToolbar(this.renderHeaderToolbar(),this.props.channel)"
+            }
+        }
+    ],
+
+    wrapDirectMessageToolbar(items: React.ReactNode[] | null | undefined, channel: import("@vencord/discord-types").Channel | null | undefined) {
+        return renderDirectMessageToolbar(items, channel);
+    },
 
     chatBarButton: {
         icon: BackpackIcon,

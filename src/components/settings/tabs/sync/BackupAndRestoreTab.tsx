@@ -20,6 +20,7 @@ import { useSettings } from "@api/Settings";
 import { downloadSettingsBackup, uploadSettingsBackup } from "@api/SettingsSync/offline";
 import { Button } from "@components/Button";
 import { Divider } from "@components/Divider";
+import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
@@ -27,6 +28,9 @@ import { Notice } from "@components/Notice";
 import { Paragraph } from "@components/Paragraph";
 import { SettingsTab, wrapTab } from "@components/settings/tabs/BaseTab";
 import { Margins } from "@utils/margins";
+
+import ConfigManager from "./ConfigManager";
+import SharedConfig from "./SharedConfig";
 
 function BackupAndRestoreTab() {
     const settings = useSettings();
@@ -121,7 +125,15 @@ function BackupAndRestoreTab() {
             </Flex>
 
             <Divider className={Margins.bottom20} />
+            <ErrorBoundary>
+                <ConfigManager />
+            </ErrorBoundary>
+            <Divider className={Margins.bottom20} />
+            <ErrorBoundary>
+                <SharedConfig />
+            </ErrorBoundary>
 
+            <Divider className={Margins.bottom20} />
             <Heading>Experimental</Heading>
             <Notice.Danger className={Margins.bottom16}>
                 These features are experimental and may cause issues. Use with caution.

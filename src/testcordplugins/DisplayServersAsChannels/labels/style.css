@@ -1,0 +1,299 @@
+/* ============================================================
+   ServerLabels - label styles
+   Font size, weight, and max-width come from CSS variables
+   set by the plugin's start() method, so they update without
+   needing a rebuild when changed in settings.
+   ============================================================ */
+
+.vc-serverlabels-name {
+    font-size: var(--serverlabels-font-size, 14px);
+    font-weight: var(--serverlabels-font-weight, 400);
+    font-family: var(--serverlabels-font-family, var(--font-primary));
+    max-width: var(--serverlabels-max-width, 160px);
+    color: #ffffff;
+    white-space: nowrap;
+    overflow: hidden;
+
+    /* Stretch to full height of the icon row; center text vertically */
+    display: inline-flex;
+    align-items: center;
+    padding: 0 12px;
+    border-radius: var(--serverlabels-radius, 16px);
+
+    /* Default background for servers not in a colored folder */
+    background-color: rgba(255, 255, 255, 0.1);
+    transition: opacity 0.15s ease;
+
+    /*
+     * Absolutely positioned so the label never participates in flex layout
+     * and therefore never moves the icon. left: 100% = right edge of iconSpan.
+     * top: 0 / bottom: 0 stretches the label to match the iconSpan's full height.
+     */
+    position: absolute;
+    left: 100%;
+    top: 50%;
+    transform: translateY(-50%);
+    height: 32px;
+    margin-left: 8px;
+
+    /*
+     * pointer-events: none makes all labels invisible to Discord's event system
+     * so hovering them never triggers the tooltip. Clicks and hover effects are
+     * handled by document-level listeners in index.tsx instead.
+     */
+    pointer-events: none;
+}
+
+/*
+ * The direct container of a label (iconSpan for guilds, folderButton for folders)
+ * becomes the absolute positioning anchor.
+ */
+.vc-serverlabels-active :has(> .vc-serverlabels-name) {
+    position: relative;
+    overflow: visible;
+}
+
+/*
+ * For folder labels, the label is inside folderButton (the treeitem), which sits
+ * inside folderHeader → listItem. JS marks both ancestors with this class at inject
+ * time so we avoid deep :has() chains, which are the most expensive CSS selectors.
+ */
+.vc-serverlabels-active .vc-serverlabels-anc {
+    overflow: visible;
+}
+
+/*
+ * Folder labels: 38px - reduced from the 48px folderPreviewWrapper height to reduce empty space.
+ * Standalone server labels: 32px base height, border-radius: 16px to match folder style.
+ * In-folder servers: 34px - slightly shorter than folder labels to avoid overlap.
+ */
+.vc-serverlabels-name[data-folder-id] {
+    height: 38px;
+}
+
+/* Standalone server height matches base rule; no border-radius override needed. */
+
+/* Servers inside a folder get a tree branch connector before the label */
+.vc-serverlabels-name[data-in-folder="true"] {
+    margin-left: 23px;
+    height: 34px;
+}
+
+/*
+ * Connector drawn on the iconSpan (the direct parent of the label) rather than
+ * on the label itself - the label has overflow:hidden for text ellipsis, which
+ * clips ::before. The iconSpan already has position:relative and overflow:visible.
+ */
+.vc-serverlabels-active :has(> .vc-serverlabels-name[data-in-folder="true"])::before {
+    content: "";
+    position: absolute;
+    left: 100%;
+    margin-left: 8px;   /* sits in the gap between icon and label */
+    top: -50%;          /* vertical line reaches upward toward the item above */
+    bottom: 50%;        /* stops at vertical center - the elbow of the L */
+    width: 8px;
+    border-left: 1.5px solid var(--text-muted);
+    border-bottom: 1.5px solid var(--text-muted);
+    border-bottom-left-radius: 2px;
+    pointer-events: none;
+}
+
+/* Hides the L-shaped connector when the showTreeConnector setting is off */
+.vc-serverlabels-no-connector :has(> .vc-serverlabels-name[data-in-folder="true"])::before {
+    display: none;
+}
+
+/* Colored variant - folder color at ~40% opacity to match the folder icon transparency */
+.vc-serverlabels-name[data-has-color="true"] {
+    background-color: color-mix(in srgb, var(--serverlabels-folder-color) 40%, transparent);
+    color: #ffffff;
+}
+
+/* Open folder - more transparent to match Discord's folder icon open state */
+[aria-expanded="true"] > .vc-serverlabels-name[data-has-color="true"] {
+    background-color: color-mix(in srgb, var(--serverlabels-folder-color) 20%, transparent);
+}
+
+/* In-folder server labels - JS toggles this class via aria-expanded observation */
+.vc-serverlabels-name.vc-serverlabels-folder-open[data-has-color="true"] {
+    background-color: color-mix(in srgb, var(--serverlabels-folder-color) 20%, transparent);
+}
+
+/*
+ * Light theme overrides - Discord adds .theme-light to the <html> element.
+ * The base rule swaps to dark text on a subtle dark-tinted background.
+ * The [data-has-color] rule restores the folder color and white text -
+ * it needs the extra attribute selector to beat the base rule's specificity.
+ */
+.theme-light .vc-serverlabels-name {
+    color: #060607;
+    background-color: rgba(0, 0, 0, 0.12);
+}
+
+.theme-light .vc-serverlabels-name[data-has-color="true"] {
+    /* 60% opacity (vs 40% in dark theme) - dark folder colors need more saturation for legibility on light backgrounds */
+    background-color: color-mix(in srgb, var(--serverlabels-folder-color) 60%, transparent);
+}
+
+/* Open-state overrides for light theme - bump from 20% to 40% for the same reason */
+.theme-light [aria-expanded="true"] > .vc-serverlabels-name[data-has-color="true"],
+.theme-light .vc-serverlabels-name.vc-serverlabels-folder-open[data-has-color="true"] {
+    background-color: color-mix(in srgb, var(--serverlabels-folder-color) 40%, transparent);
+}
+
+/*
+ * User-specified font color - placed after the light-theme rules so it wins in the
+ * cascade at equal specificity. Only applied when the user sets a non-empty fontColor.
+ */
+.vc-serverlabels-custom-color .vc-serverlabels-name {
+    color: var(--serverlabels-color);
+}
+
+/* Inner text span - must be inline-block so transform animates it independently */
+.vc-serverlabels-name > span {
+    display: inline-block;
+    white-space: nowrap;
+}
+
+/*
+ * Right-edge fade signals the text is truncated. Only applied when JS confirms
+ * the text actually overflows (vc-serverlabels-overflow class set by measureMarquee).
+ */
+.vc-serverlabels-name.vc-serverlabels-overflow {
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 20px), transparent 100%);
+    mask-image: linear-gradient(to right, black calc(100% - 20px), transparent 100%);
+}
+
+/*
+ * Hover and active states are driven by JS (document mousemove in index.tsx)
+ * since pointer-events: none prevents CSS :hover from firing.
+ */
+.vc-serverlabels-name--hover {
+    opacity: 0.85;
+}
+
+.vc-serverlabels-name--hover:active {
+    opacity: 0.7;
+}
+
+/* On hover, remove the fade mask and scroll the inner span to reveal the full name */
+.vc-serverlabels-name--hover.vc-serverlabels-overflow {
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+
+.vc-serverlabels-name--hover.vc-serverlabels-overflow > span {
+    animation: vc-serverlabels-marquee 3s ease-in-out infinite alternate;
+}
+
+@keyframes vc-serverlabels-marquee {
+    0%, 8%   { transform: translateX(0); }
+    92%, 100% { transform: translateX(var(--marquee-offset, 0px)); }
+}
+
+/* ============================================================
+   Expand the guild sidebar so its internal scroll container
+   is wide enough to show the labels (which start ~72–80 px
+   from the left and extend up to 150 px further right).
+   Without this, the scroll container stays at 72 px and clips
+   everything to the right of the icon column.
+   ============================================================ */
+
+/* Top-level guild sidebar - scales with the max-width setting.
+   Offset: ~80px icon column + 8px gap + 12px buffer = 100px.
+   At the default maxWidth of 160px this equals the previous hardcoded 260/300px. */
+.vc-serverlabels-active nav:has(.vc-serverlabels-name) {
+    position: relative;
+    min-width: calc(var(--serverlabels-max-width, 160px) + 100px);
+    max-width: calc(var(--serverlabels-max-width, 160px) + 140px);
+    overflow: visible;
+}
+
+/* Folder group container - let labels overflow through it */
+.vc-serverlabels-active div:has(> ul[id^="folder-items-"]) {
+    overflow: visible;
+}
+
+/* The folder guild list itself */
+.vc-serverlabels-active ul[id^="folder-items-"] {
+    overflow: visible;
+}
+
+/* Push the first server row down to match the inter-server gap.
+   The folder label is taller than standalone server labels, so without this
+   the visual gap between folder→first server is smaller than server→server. */
+.vc-serverlabels-active ul[id^="folder-items-"] > :first-child {
+    margin-top: 4px;
+}
+
+/* ============================================================
+   Settings shortcut button - injected directly into guildsNav
+   ============================================================ */
+
+.vc-serverlabels-settings-btn {
+    position: absolute;
+    right: 8px;
+    /* top is set by JS, calculated from the home row's bounding rect */
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+    cursor: pointer;
+    opacity: 0.7;
+    transition: opacity 0.15s ease, background 0.15s ease;
+
+    pointer-events: auto;
+    z-index: 1;
+    outline: none;
+}
+
+.vc-serverlabels-settings-btn:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.18);
+}
+
+.vc-serverlabels-settings-btn:active {
+    opacity: 0.8;
+}
+
+.theme-light .vc-serverlabels-settings-btn {
+    color: #060607;
+    background: rgba(0, 0, 0, 0.12);
+}
+
+.theme-light .vc-serverlabels-settings-btn:hover {
+    background: rgba(0, 0, 0, 0.18);
+}
+
+
+/* ============================================================
+   Settings panel - 2-column layout rows
+   ============================================================ */
+
+.vc-serverlabels-settings-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    width: 100%;
+}
+
+.vc-serverlabels-settings-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.vc-serverlabels-settings-cell-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted, #80848e);
+}

@@ -7,20 +7,24 @@
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import NoReplyMentionPlugin from "@plugins/noReplyMention";
+import { handleSelectionClick, isSelectingMessages } from "@testcordplugins/exporterEnhanced/selection";
 import { Devs, EquicordDevs } from "@utils/constants";
 import { copyWithToast, insertTextIntoChatInputBox } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 import type { Channel, Message } from "@vencord/discord-types";
 import { ApplicationIntegrationType, MessageFlags } from "@vencord/discord-types/enums";
-import { AuthenticationStore, Constants, EditMessageStore, FluxDispatcher, MessageActions, MessageTypeSets, PermissionsBits, PermissionStore, PinActions, RestAPI, showToast,WindowStore } from "@webpack/common";
+import { findByPropsLazy } from "@webpack";
+import { AuthenticationStore, Constants, EditMessageStore, FluxDispatcher, MessageActions, MessageTypeSets, PermissionsBits, PermissionStore, PinActions, RestAPI, showToast, WindowStore } from "@webpack/common";
 
+import { getLastVisibleQuickReaction } from "./quickReaction";
 import { AdditionalReactEmojisSetting, MAX_ADDITIONAL_REACT_EMOJIS, ReactEmojiSetting } from "./ReactEmojiSetting";
 
 type Modifier = "NONE" | "SHIFT" | "CTRL" | "ALT" | "BACKSPACE" | "DELETE";
 type ClickAction = "NONE" | "DELETE" | "COPY_LINK" | "COPY_ID" | "COPY_CONTENT" | "COPY_USER_ID" | "EDIT" | "REPLY" | "REACT" | "OPEN_THREAD" | "OPEN_TAB" | "EDIT_REPLY" | "QUOTE" | "PIN";
 
 const logger = new Logger("MessageClickActions");
+const EmojiConversion = findByPropsLazy("convertNameToSurrogate") as { convertNameToSurrogate(name: string): string | null; };
 const ADDITIONAL_REACTION_DELAY_MS = 300; // discord seems to rate limit this for 300ms but that might not be constant
 
 const actions: { label: string; value: ClickAction; }[] = [
@@ -194,6 +198,14 @@ export const settings = definePluginSettings({
         options: modifiers,
         default: "NONE"
     },
+    reactionSource: {
+        type: OptionType.SELECT,
+        description: "Use a fixed emoji or the last visible quick reaction, falling back to the fixed emoji when unavailable.",
+        options: [
+            { label: "Configured emoji", value: "configured", default: true },
+            { label: "Last visible quick reaction", value: "quick-menu" }
+        ]
+    },
     reactEmoji: {
         type: OptionType.COMPONENT,
         description: "Emoji to use for react actions.",
@@ -297,7 +309,15 @@ function normalizeEmoji(emoji: string): string | null {
 }
 
 function getConfiguredReactionEmojis() {
-    const baseEmoji = normalizeEmoji(settings.store.reactEmoji);
+    let quickEmoji: string | null = null;
+    if (settings.store.reactionSource === "quick-menu") {
+        try {
+            quickEmoji = getLastVisibleQuickReaction(document, (name, id) => id ? `${name}:${id}` : EmojiConversion.convertNameToSurrogate(name) || (/[^\x00-\x7F]/.test(name) ? name : null));
+        } catch (error) {
+            logger.warn("Could not read quick reaction, using the configured emoji.", error);
+        }
+    }
+    const baseEmoji = quickEmoji ?? normalizeEmoji(settings.store.reactEmoji);
     const configured = [baseEmoji];
 
     if (settings.store.addAdditionalReacts) {
@@ -457,6 +477,7 @@ async function executeAction(
     event: MouseEvent,
     triggerModifier: Modifier = "NONE"
 ) {
+    if (isSelectingMessages(channel.id)) return;
     const myId = AuthenticationStore.getId();
     const isMe = msg.author.id === myId;
 
@@ -605,6 +626,13 @@ export default definePlugin({
     },
 
     onMessageClick(msg, channel, event) {
+        if (handleSelectionClick(msg, channel, event)) {
+            clearClickTimeouts();
+            pendingDoubleClickAction = null;
+            resetClickState();
+            pressedModifiers.clear();
+            return;
+        }
         let target = event.target as HTMLElement;
         if (target.nodeType === Node.TEXT_NODE) target = target.parentElement as HTMLElement;
 

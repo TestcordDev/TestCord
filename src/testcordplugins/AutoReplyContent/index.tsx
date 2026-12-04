@@ -280,6 +280,12 @@ const settings = definePluginSettings({
         type: OptionType.COMPONENT,
         component: RulesComponent,
     },
+    targetUserId: {
+        type: OptionType.STRING,
+        description: "Optional author user ID to reply to. Leave empty to keep matching all authors.",
+        default: "",
+        isValid: value => typeof value === "string" && (!value.trim() || /^\d{17,20}$/.test(value.trim())) || "Enter a Discord user ID or leave empty."
+    },
     channelId: {
         type: OptionType.STRING,
         description: "Optional single channel ID (also merged into Channel Whitelist)",
@@ -385,6 +391,7 @@ export default definePlugin({
             if (!isPluginRunning) return;
 
             const {
+                targetUserId,
                 channelId,
                 channelWhitelist,
                 delayMs,
@@ -404,6 +411,8 @@ export default definePlugin({
             if (!message.id || typeof message.id !== "string") return;
             if (hasProcessedMessage(message.id, Date.now())) return;
             if (!message.author?.id) return;
+            const targetAuthor = targetUserId.trim();
+            if (targetAuthor && message.author.id !== targetAuthor) return;
             if (!triggerOnBotMessages && message.author?.bot) return;
 
             const currentUserId = UserStore?.getCurrentUser?.()?.id;
@@ -432,6 +441,8 @@ export default definePlugin({
             const timeoutId = setTimeout(async () => {
                 pendingTimeouts.delete(timeoutId);
                 if (!isPluginRunning) return;
+                const currentTargetAuthor = settings.store.targetUserId.trim();
+                if (currentTargetAuthor && message.author.id !== currentTargetAuthor) return;
 
                 const latestId = lastMessageIds.get(message.channel_id);
                 if (latestId !== triggeredMessageId) return;

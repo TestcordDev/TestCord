@@ -4,11 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { showToast, Toasts } from "@webpack/common";
+import { closeModal, showToast, Toasts } from "@webpack/common";
 
 const EMBED_ORIGIN = "https://open.spotify.com";
 const MESSAGE_PREFIX = "vc-spotifyaddtoqueue__";
@@ -31,6 +32,9 @@ const settings = definePluginSettings({
 });
 
 let lastQueued = 0;
+let searching = false;
+let lifecycle = 0;
+const searchModals = new Set<string>();
 
 async function queue(trackId: string) {
     const now = Date.now();
@@ -74,10 +78,66 @@ function onMessage(event: MessageEvent) {
 export default definePlugin({
     id: "SpotifyAddToQueue",
     name: "SpotifyAddToQueue",
-    description: "Adds a button to Spotify embeds that queues the track",
-    tags: ["Media", "Utility"],
+    description: "Search Spotify with /spotify, share a track link, and queue tracks from embeds.",
+    tags: ["Media", "Utility", "Commands"],
+    searchTerms: ["SpotifySearch"],
     authors: [TestcordDevs.x2b],
+    dependencies: ["CommandsAPI"],
     settings,
+
+    commands: [{
+        name: "spotify",
+        description: "Search Spotify and pick a track link to send",
+        inputType: ApplicationCommandInputType.BUILT_IN,
+        options: [{
+            name: "query",
+            description: "Track name, artist or keywords",
+            type: ApplicationCommandOptionType.STRING,
+            required: true
+        }],
+        async execute(args, { channel }) {
+            const query = findOption<string>(args, "query", "").trim().slice(0, 200);
+            if (query.length < 2) {
+                sendBotMessage(channel.id, { content: "Please provide a Spotify search query of at least 2 characters." });
+                return;
+            }
+            if (searching) {
+                showToast("A Spotify search is already running.", Toasts.Type.MESSAGE);
+                return;
+            }
+
+            searching = true;
+            const currentLifecycle = lifecycle;
+            try {
+                const { socket } = SpotifySocket.getActiveSocketAndDevice();
+                if (!socket) {
+                    sendBotMessage(channel.id, { content: "Connect Spotify to Discord and open Spotify on this device first." });
+                    return;
+                }
+
+                showToast("Searching Spotify…", Toasts.Type.MESSAGE);
+                const { body } = await SpotifyAPI.get(socket.accountId, socket.accessToken, {
+                    url: "https://api.spotify.com/v1/search",
+                    query: { q: query, type: "track", limit: 5 }
+                });
+                if (currentLifecycle !== lifecycle) return;
+                const { parseTracks, openTrackPicker } = await import("./search");
+                if (currentLifecycle !== lifecycle) return;
+                const tracks = parseTracks(body);
+                if (!tracks.length) {
+                    sendBotMessage(channel.id, { content: "No Spotify tracks found. Try another search." });
+                    return;
+                }
+                const key = openTrackPicker(channel.id, tracks, () => currentLifecycle === lifecycle, () => searchModals.delete(key));
+                searchModals.add(key);
+            } catch {
+                if (currentLifecycle === lifecycle)
+                    sendBotMessage(channel.id, { content: "Spotify search failed. Check your Spotify connection and try again." });
+            } finally {
+                if (currentLifecycle === lifecycle) searching = false;
+            }
+        }
+    }],
 
     start() {
         window.addEventListener("message", onMessage);
@@ -85,6 +145,10 @@ export default definePlugin({
 
     stop() {
         window.removeEventListener("message", onMessage);
+        lifecycle++;
+        searching = false;
+        for (const key of searchModals) closeModal(key);
+        searchModals.clear();
     },
 
     patches: [

@@ -20,6 +20,8 @@ import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { Alerts, Button, DraftType, Menu, PermissionsBits, PermissionStore, React, Select, SelectedChannelStore, showToast, TextInput, Toasts, UploadManager, useEffect, useState } from "@webpack/common";
 
+import { compressVideoFile, setCompressionSettings, startCompressionInterception, stopCompressionInterception } from "./compression";
+import { isCompressibleVideo } from "./compressionPlan";
 import { LoggingLevel, pluginLogger as log, setLoggingLevelProvider } from "./logging";
 import { UploadProgressBar } from "./renderer/components/UploadProgressBar";
 import { disableDragDropOverride, enableDragDropOverride, setNitroLimitChecker, setUploadFunction } from "./renderer/dragDrop";
@@ -985,6 +987,32 @@ const settings = definePluginSettings({
         description: "Ask for confirmation, showing the file size and destination host, before uploading",
         hidden: true
     },
+    compressVideos: {
+        type: OptionType.BOOLEAN,
+        default: false,
+        description: "Compress oversized videos into a Discord-sized file instead of uploading them to a third-party host",
+        restartNeeded: true
+    },
+    compressionLimitMiB: {
+        type: OptionType.SELECT,
+        description: "Target size for compressed videos",
+        options: [
+            { label: "10 MB (no Nitro)", value: "10", default: true },
+            { label: "25 MB", value: "25" },
+            { label: "50 MB (Nitro Basic)", value: "50" },
+            { label: "100 MB", value: "100" },
+            { label: "500 MB (Nitro)", value: "500" },
+        ]
+    },
+    compressionPasses: {
+        type: OptionType.SELECT,
+        description: "Encoding attempts used to reach the target size",
+        options: [
+            { label: "1 pass (fastest)", value: "1" },
+            { label: "2 passes", value: "2", default: true },
+            { label: "3 passes (closest)", value: "3" },
+        ]
+    },
     customSettings: {
         type: OptionType.COMPONENT,
         component: SettingsComponent,
@@ -1157,6 +1185,32 @@ async function handleSmallFileUpload(file: File, skipBatchStart = false) {
         if (!skipBatchStart) {
             startUploadBatch(1);
             log.debug("Started upload batch for single file from drag/paste handler");
+        }
+
+        // Compress oversized videos in-client and hand them to Discord's own uploader.
+        const compression = settings.store.compressVideos
+            ? { limitMiB: parseInt(settings.store.compressionLimitMiB || "10", 10) || 10 }
+            : null;
+        if (compression && isCompressibleVideo(file) && file.size > compression.limitMiB * 1024 * 1024) {
+            showUploadNotification(`Compressing ${file.name} to fit ${compression.limitMiB} MB`, Toasts.Type.MESSAGE);
+            try {
+                const compressed = await compressVideoFile(file);
+                const channelId = SelectedChannelStore.getChannelId();
+                if (channelId) {
+                    UploadManager.addFiles({
+                        channelId,
+                        draftType: DraftType.ChannelMessage,
+                        files: [{ file: compressed, platform: 1 }],
+                        showLargeMessageDialog: false
+                    });
+                }
+                showUploadNotification(`${file.name} compressed to ${formatFileSize(compressed.size)}`, Toasts.Type.SUCCESS);
+                clearAndForceHide();
+                return;
+            } catch (error) {
+                showUploadNotification(`Compression failed: ${getErrorMessage(error)}. Uploading the original file instead.`, Toasts.Type.FAILURE);
+            }
+            clearAndForceHide();
         }
 
         // Load file into buffer (safe - size limited)
@@ -1567,6 +1621,13 @@ export default definePlugin({
         startNativeNotificationPolling();
         log.debug("Progress polling initialized from plugin start");
 
+        setCompressionSettings(() => ({
+            compressVideos: Boolean(settings.store.compressVideos),
+            compressionLimitMiB: parseInt(settings.store.compressionLimitMiB || "10", 10) || 10,
+            compressionPasses: parseInt(settings.store.compressionPasses || "2", 10) || 2
+        }));
+        if (settings.store.compressVideos) startCompressionInterception();
+
         // Enable drag-and-drop if enabled in settings
         if (settings.store.dragAndDropEnabled !== "No") {
             enableDragDropOverride();
@@ -1587,6 +1648,8 @@ export default definePlugin({
     stop() {
         // Stop progress polling to prevent memory leaks
         stopProgressPolling();
+
+        stopCompressionInterception();
 
         // Disable drag-and-drop
         disableDragDropOverride();

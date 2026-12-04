@@ -170,9 +170,9 @@ export default definePlugin({
 
         if (avatar) {
             const user = UserStore.getUser(userId);
-            if (user?.avatar) {
-                return IconUtils.getUserAvatarURL(user, canAnimate, size);
-            }
+            return user
+                ? IconUtils.getUserAvatarURL(user, canAnimate, size)
+                : IconUtils.getDefaultAvatarURL(userId);
         }
 
         return original(config);
