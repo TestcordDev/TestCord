@@ -259,6 +259,7 @@ export function ChromeTab({
             aria-selected={isActive}
             draggable
             onClick={() => activateTab(tab.id)}
+            onDoubleClick={e => e.stopPropagation()}
             onAuxClick={handleAuxClick}
             onContextMenu={e => ContextMenuApi.openContextMenu(e, () => (
                 <TabContextMenu tab={tab} index={index} tabCount={getTabs().length} />

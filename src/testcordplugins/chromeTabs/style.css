@@ -17,10 +17,12 @@
     z-index: 102;
 
     -webkit-app-region: no-drag;
+    app-region: no-drag;
 }
 
 .tc-chrometabs-container-titlebar {
     -webkit-app-region: drag;
+    app-region: drag;
 }
 
 [class*="notice"] + .tc-chrometabs-container {
@@ -63,7 +65,13 @@
     cursor: default;
     flex-shrink: 1;
     -webkit-app-region: no-drag;
+    app-region: no-drag;
     transition: width 0.1s cubic-bezier(0.2, 0, 0, 1), max-width 0.1s cubic-bezier(0.2, 0, 0, 1), margin 0.1s ease;
+}
+
+.tc-chrometabs-tab * {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
 }
 
 .tc-chrometabs-shape {
@@ -336,7 +344,13 @@
     cursor: pointer;
     flex-shrink: 0;
     -webkit-app-region: no-drag;
+    app-region: no-drag;
     transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.tc-chrometabs-new-tab * {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
 }
 
 .tc-chrometabs-new-tab:hover {

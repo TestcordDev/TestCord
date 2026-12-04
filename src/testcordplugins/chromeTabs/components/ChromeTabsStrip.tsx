@@ -400,6 +400,7 @@ export function ChromeTabsStrip({
                 <button
                     className={classes(cl("new-tab"))}
                     onClick={openNewTab}
+                    onDoubleClick={e => e.stopPropagation()}
                     onMouseLeave={e => e.currentTarget.blur()}
                     aria-label="New tab"
                 >
