@@ -278,7 +278,12 @@ function onAuxClick(event: MouseEvent) {
     event.preventDefault();
 }
 
+function syncFullscreenClass() {
+    document.documentElement.classList.toggle("vc-stream-enhancer-fullscreen", !!document.fullscreenElement);
+}
+
 function onFullscreenChange() {
+    syncFullscreenClass();
     if (cameraFullscreen && !cameraFullscreen.overlay.ownerDocument.fullscreenElement) closeCameraFullscreen();
 }
 
@@ -289,6 +294,7 @@ export function startCameraControls(options: () => CameraControlsOptions) {
     document.addEventListener("dblclick", onDoubleClick, true);
     document.addEventListener("auxclick", onAuxClick, true);
     document.addEventListener("fullscreenchange", onFullscreenChange);
+    syncFullscreenClass();
     scan();
     observer = new MutationObserver(scheduleScan);
     observer.observe(document.body, { childList: true, subtree: true });
@@ -302,6 +308,7 @@ export function stopCameraControls() {
     document.removeEventListener("pointermove", onPointerMove, true);
     document.removeEventListener("pointerup", onPointerUp, true);
     document.removeEventListener("fullscreenchange", onFullscreenChange);
+    document.documentElement.classList.remove("vc-stream-enhancer-fullscreen");
     observer?.disconnect();
     observer = null;
     if (scanTimer !== null) clearTimeout(scanTimer);
