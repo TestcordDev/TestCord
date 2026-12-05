@@ -224,9 +224,20 @@ export async function parseFile(fileName: string) {
     } as PluginData;
 
     for (const prop of pluginObj.properties) {
-        if (!isSpreadAssignment(prop) || !isCallExpression(prop.expression)) continue;
-        const call = prop.expression;
-        if (!isIdentifier(call.expression) || call.expression.text !== "mergePluginFeatures") continue;
+        if (!isSpreadAssignment(prop)) continue;
+        let call = isCallExpression(prop.expression) ? prop.expression : undefined;
+        if (!call && isIdentifier(prop.expression)) {
+            const spreadName = prop.expression.text;
+            for (const statement of file.statements) {
+                if (!isVariableStatement(statement)) continue;
+                const declaration = statement.declarationList.declarations.find(d => hasName(d, spreadName));
+                if (declaration?.initializer && isCallExpression(declaration.initializer)) {
+                    call = declaration.initializer;
+                    break;
+                }
+            }
+        }
+        if (!call || !isIdentifier(call.expression) || call.expression.text !== "mergePluginFeatures") continue;
         const features = call.arguments[1];
         if (!features || !isArrayLiteralExpression(features)) throw fail("merged feature list is not an array literal");
 
@@ -245,7 +256,7 @@ export async function parseFile(fileName: string) {
 
             const path = join(dirname(fileName), declaration.moduleSpecifier.text);
             let entry: string | undefined;
-            for (const candidate of [`${path}.ts`, `${path}.tsx`]) {
+            for (const candidate of [`${path}.ts`, `${path}.tsx`, join(path, "index.ts"), join(path, "index.tsx")]) {
                 try {
                     await access(candidate);
                     entry = candidate;
