@@ -129,6 +129,9 @@ export class SettingsStore<T extends object> {
                 }
 
                 const { root, path } = proxyContext;
+                if (path === "" || path === "plugins") {
+                    self.structureVersion++;
+                }
 
                 const setPath = `${path}${path && "."}${key}`;
                 self.notifyListeners(setPath, value, root);
@@ -146,6 +149,9 @@ export class SettingsStore<T extends object> {
                 }
 
                 const { root, path } = proxyContext;
+                if (path === "" || path === "plugins") {
+                    self.structureVersion++;
+                }
 
                 const deletePath = `${path}${path && "."}${key}`;
                 self.notifyListeners(deletePath, undefined, root);
@@ -154,6 +160,12 @@ export class SettingsStore<T extends object> {
             }
         };
     })();
+
+    /**
+     * Monotonic counter bumped whenever the root object, top-level keys, or
+     * `plugins[name]` entries are replaced/deleted or `markAsChanged()` runs.
+     */
+    public structureVersion = 0;
 
     /**
      * The store object. Making changes to this object will trigger the applicable change listeners
@@ -227,6 +239,7 @@ export class SettingsStore<T extends object> {
 
         this.plain = value;
         this.store = this.makeProxy(value);
+        this.structureVersion++;
 
         if (pathToNotify) {
             let v = value;
@@ -330,6 +343,7 @@ export class SettingsStore<T extends object> {
      * Call all global change listeners
      */
     public markAsChanged() {
+        this.structureVersion++;
         this.globalListeners.forEach(cb => cb(this.plain, ""));
     }
 }

@@ -446,6 +446,8 @@ export function definePluginSettings<
     }
 
     let cachedPluginName = "";
+    let cachedPlainVersion = -1;
+    let cachedStoreVersion = -1;
     let cachedPlainTarget: unknown;
     let cachedStoreProxy: unknown;
     let cachedWildcardPluginName = "";
@@ -455,23 +457,45 @@ export function definePluginSettings<
     const definedSettings: DefinedSettings<Def, PrivateSettings> = {
         get store() {
             const name = definedSettings.pluginName;
+            const version = SettingsStore.structureVersion;
+            if (version === cachedStoreVersion && name === cachedPluginName && cachedStoreProxy !== undefined) {
+                return cachedStoreProxy as any;
+            }
             if (!name) throw new Error("Cannot access settings before plugin is initialized");
             const raw = PlainSettings.plugins[name];
-            if (raw !== undefined && raw === cachedPlainTarget && name === cachedPluginName) {
+            if (raw !== undefined && raw === cachedPlainTarget && name === cachedPluginName && cachedStoreProxy !== undefined) {
+                cachedStoreVersion = version;
                 return cachedStoreProxy as any;
             }
             const proxy = Settings.plugins[name];
             const resolvedRaw = PlainSettings.plugins[name];
             if (resolvedRaw !== undefined) {
                 cachedPluginName = name;
+                cachedPlainVersion = version;
+                cachedStoreVersion = version;
                 cachedPlainTarget = resolvedRaw;
                 cachedStoreProxy = proxy;
             }
             return proxy as any;
         },
         get plain() {
-            if (!definedSettings.pluginName) throw new Error("Cannot access settings before plugin is initialized");
-            return PlainSettings.plugins[definedSettings.pluginName] as any;
+            const name = definedSettings.pluginName;
+            const version = SettingsStore.structureVersion;
+            if (version === cachedPlainVersion && name === cachedPluginName && cachedPlainTarget !== undefined) {
+                return cachedPlainTarget as any;
+            }
+            if (!name) throw new Error("Cannot access settings before plugin is initialized");
+            const raw = PlainSettings.plugins[name];
+            if (raw !== undefined) {
+                if (raw !== cachedPlainTarget || name !== cachedPluginName) {
+                    cachedStoreProxy = undefined;
+                    cachedStoreVersion = -1;
+                }
+                cachedPluginName = name;
+                cachedPlainVersion = version;
+                cachedPlainTarget = raw;
+            }
+            return raw as any;
         },
         use: settings => {
             const name = definedSettings.pluginName;
