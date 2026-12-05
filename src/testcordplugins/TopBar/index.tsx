@@ -60,7 +60,7 @@ function getGatewayPing(): number | null {
         const socket = GatewayConnectionStore.getSocket?.();
         const sent = socket?.lastHeartbeatTime;
         const acked = socket?.lastHeartbeatAckTime;
-        if (typeof sent !== "number" || typeof acked !== "number" || acked < sent) return null;
+        if (typeof sent !== "number" || typeof acked !== "number" || sent <= 0 || acked < sent) return null;
 
         const elapsed = acked - sent;
         return elapsed < 60_000 && Date.now() - acked < 90_000 ? Math.round(elapsed) : null;
@@ -69,14 +69,18 @@ function getGatewayPing(): number | null {
     }
 }
 
-const style: CSSProperties = {
+const style: CSSProperties & { WebkitAppRegion?: "no-drag"; } = {
     alignItems: "center",
-    color: "var(--header-secondary, var(--interactive-normal))",
+    color: "var(--interactive-text-default, var(--interactive-icon-default, var(--text-default, var(--vc-plugin-icon-color, #b5bac1))))",
     display: "flex",
+    flexShrink: 0,
     fontSize: 12,
     fontVariantNumeric: "tabular-nums",
+    fontWeight: 500,
     lineHeight: "20px",
     padding: "0 6px",
+    userSelect: "none",
+    WebkitAppRegion: "no-drag",
     whiteSpace: "nowrap",
 };
 
@@ -110,7 +114,7 @@ function TopBarWidgets() {
     if (pieces.length === 0) return null;
 
     const label = pieces.join(separator);
-    return <div aria-label={label} title={label} style={style}>{label}</div>;
+    return <div className="vc-topbar-widgets" aria-label={label} title={label} style={style}>{label}</div>;
 }
 
 function TopBarIcon() {
