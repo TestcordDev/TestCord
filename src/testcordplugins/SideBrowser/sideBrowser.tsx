@@ -104,6 +104,7 @@ function openInPanel(rawUrl: unknown): boolean {
     const activeWebId = getActiveWebTab()?.web?.pageId;
     if (activeWebId) hideNativeView(activeWebId);
 
+    mountPortal();
     publish({
         ...previous,
         phase: "open",
@@ -787,7 +788,6 @@ function unmountPortal() {
 
 function start() {
     refreshRules();
-    mountPortal();
     if (Native) {
         let activeWebId = getActiveWebTab()?.web?.pageId;
         unsubscribeTabs = subscribeTabs(() => {
