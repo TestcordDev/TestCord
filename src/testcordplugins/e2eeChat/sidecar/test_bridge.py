@@ -202,6 +202,23 @@ class Fake:
         return {"connected": True}
 
 
+class CwtchIdentityTest(unittest.TestCase):
+    def test_mutable_display_name_does_not_replace_a_stored_identity(self):
+        sys.path.insert(0, str(HERE))
+        from cwtch import _Native
+        native = _Native.__new__(_Native)
+        onion = "a" * 56
+        native.handle, native.started, native.progress = "", True, 100
+        native.profiles, native.peers = {onion: {"name": "old display name"}}, {}
+        native.detail, native.bootstrap_seconds = "Done", 1
+        native.load = lambda *_: None
+        native.wait = lambda predicate, timeout: bool(predicate())
+        native.configure = lambda *_: None
+        result = native.connect("new display name", "fixture-password")
+        self.assertTrue(result["connected"], result)
+        self.assertEqual(result["handle"], onion)
+
+
 class ParentDeathTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux prctl only")
     def test_simplex_child_dies_with_server(self):
@@ -221,7 +238,10 @@ class ParentDeathTest(unittest.TestCase):
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 stat = Path(f"/proc/{child}/stat")
-                if not stat.exists() or stat.read_text().rsplit(") ", 1)[1].split()[0] == "Z":
+                try:
+                    if stat.read_text().rsplit(") ", 1)[1].split()[0] == "Z":
+                        break
+                except FileNotFoundError:
                     break
                 time.sleep(0.05)
             else:

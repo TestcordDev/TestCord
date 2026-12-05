@@ -146,13 +146,10 @@ class _Native:
         self.load(pw, len(pw))
         self.wait(lambda: bool(self.profiles), 1.5)
         # Display names are mutable; use the stable stored identity when present.
-        candidates = [onion for onion, info in self.profiles.items() if info.get("name") == name]
-        if len(candidates) > 1:
+        if len(self.profiles) > 1:
             return {"connected": False, "detail": "multiple stored identities; select by onion"}
-        if candidates:
-            self.handle = candidates[0]
-        elif self.profiles:
-            return {"connected": False, "detail": "stored profile identity does not match requested name"}
+        if self.profiles:
+            self.handle = next(iter(self.profiles))
         else:
             self.handle = self.take(self.create(label, len(label), pw, len(pw), b"\x00"))
             if not re.fullmatch(r"[a-z2-7]{56}", self.handle):

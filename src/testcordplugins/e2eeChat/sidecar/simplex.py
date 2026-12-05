@@ -4,7 +4,6 @@ Official ABI: Simplex.Chat.Mobile chat_migrate_init/chat_send_cmd/chat_recv_msg_
 The owning private stdio sidecar provides process isolation and the OS-keyring DB key.
 """
 import ctypes
-import datetime
 import json
 import os
 import re
@@ -127,15 +126,20 @@ class Simplex:
             raw = json.loads(_take(self._lib.chat_send_cmd(self._ctrl, command.encode())))
         response = raw.get("result")
         if not isinstance(response, dict):
-            raise SimpleXError("SimpleX rejected the operation.")
+            error = raw.get("error") or {}
+            kind = (error.get("errorType") or error.get("agentError") or {}).get("type", error.get("type", "unknown"))
+            raise SimpleXError("SimpleX rejected the operation (" + str(kind) + ").")
         if expect and response.get("type") != expect:
             raise SimpleXError("Unexpected SimpleX response: " + str(response.get("type")))
         return response
 
     def _receive(self):
+        lib, controller = self._lib, self._ctrl
+        if lib is None or controller is None:
+            return
         while not self._stop.is_set():
             try:
-                raw = _take(self._lib.chat_recv_msg_wait(self._ctrl, 500000))
+                raw = _take(lib.chat_recv_msg_wait(controller, 500000))
                 if not raw:
                     continue
                 event = json.loads(raw).get("result")
@@ -179,7 +183,7 @@ class Simplex:
                 raise SimpleXError("Unknown local contact.")
             if not isinstance(handle, str) or any(c.isspace() for c in handle):
                 raise SimpleXError("Invalid contact address.")
-            response = self._cmd("/_connect %d %s" % (self.user_id, handle))
+            response = self._cmd("/connect " + handle)
             contact_id = response.get("contact", {}).get("contactId")
             connection_id = response.get("connection", {}).get("pccConnId")
             if contact_id is None and connection_id is None:

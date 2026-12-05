@@ -30,6 +30,8 @@ export interface PendingInvite {
     scope: "dm" | "server";
     expiresAt: number;
     autoDeleteSeconds: number;
+    messageId?: string;
+    deleteAt?: number;
 }
 export interface Pairing {
     nonce: string;
@@ -38,6 +40,8 @@ export interface Pairing {
     peerUserId: string;
     digest: string;
     proof?: string;
+    invitation?: string;
+    sentAt?: number;
     role: "initiator" | "recipient";
     channelId: string;
     autoDeleteSeconds: number;
@@ -47,22 +51,26 @@ interface State {
     invites: Record<string, PendingInvite>;
     pairings: Pairing[];
     accepted: Record<string, string>;
-    receipts: Record<string, { peerUserId: string; code: number; digest: string; channelId: string; }>;
+    receipts: Record<string, { peerUserId: string; code: number; digest: string; channelId: string; conversationId?: string; }>;
 }
 function empty(): State { return { conversations: [], invites: {}, pairings: [], accepted: {}, receipts: {} }; }
 let owner = "";
 let data = empty();
 const cache = new Map<string, StoredMessage[]>();
 let writes = Promise.resolve();
+let generation = 0;
 
 export async function loadStore(ownerId: string): Promise<void> {
-    await writes;
-    owner = ownerId;
-    cache.clear();
+    const ticket = ++generation;
+    owner = ""; data = empty(); cache.clear();
+    await writes.catch(() => {});
+    if (ticket !== generation) return;
     const stored = await DataStore.get<State>(`e2eeChat-v2:${ownerId}`);
+    if (ticket !== generation) return;
+    owner = ownerId;
     data = stored?.conversations && stored?.invites && stored?.pairings && stored?.accepted && stored?.receipts ? stored : empty();
 }
-export function clearStore(): void { owner = ""; data = empty(); cache.clear(); }
+export function clearStore(): void { generation++; owner = ""; data = empty(); cache.clear(); }
 export function state(): State { return data; }
 export function saveStore(): Promise<void> {
     if (!owner) return Promise.reject(new Error("No private-chat account."));
