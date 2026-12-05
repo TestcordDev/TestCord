@@ -6,7 +6,7 @@
 
 import { PlainSettings } from "@api/Settings";
 import { Logger } from "@utils/Logger";
-import { DisplayProfileUtils, GuildMemberStore, UserProfileStore, UserStore } from "@webpack/common";
+import { AuthenticationStore, DisplayProfileUtils, GuildMemberStore, UserProfileStore, UserStore } from "@webpack/common";
 
 import {
     base64UrlToBytes,
@@ -147,10 +147,14 @@ export async function acceptSyncedProfileCosmetics(
 
 let cachedCurrentUserId: string | undefined;
 let currentUserIdValid = false;
+let cachedRealAccountId = "";
+let realAccountIdValid = false;
 let userStoreListenerAttached = false;
+let authStoreListenerAttached = false;
 
-function invalidateCurrentUserId(): void {
+function invalidateAccountIds(): void {
     currentUserIdValid = false;
+    realAccountIdValid = false;
 }
 
 function getCachedCurrentUserId(): string | undefined {
@@ -164,8 +168,19 @@ function getCachedCurrentUserId(): string | undefined {
     return cachedCurrentUserId;
 }
 
+function getCachedRealAccountId(): string {
+    if (!authStoreListenerAttached) {
+        return getRealAccountId();
+    }
+    if (!realAccountIdValid) {
+        cachedRealAccountId = getRealAccountId();
+        realAccountIdValid = true;
+    }
+    return cachedRealAccountId;
+}
+
 function isSelfAccount(userId: string): boolean {
-    const realId = getCosmeticsOwnerId();
+    const realId = getCachedRealAccountId();
     if (realId && userId === realId) return true;
     const currentId = getCachedCurrentUserId();
     return Boolean(currentId && userId === currentId);
@@ -439,10 +454,19 @@ export function startPersonalCosmetics(onChange: () => void): void {
     controller = new AbortController();
     updateListener = onChange;
     currentUserIdValid = false;
+    realAccountIdValid = false;
     if (!userStoreListenerAttached && typeof UserStore?.addChangeListener === "function") {
         try {
-            UserStore.addChangeListener(invalidateCurrentUserId);
+            UserStore.addChangeListener(invalidateAccountIds);
             userStoreListenerAttached = true;
+        } catch {
+            // ignore if store isn't ready
+        }
+    }
+    if (!authStoreListenerAttached && typeof AuthenticationStore?.addChangeListener === "function") {
+        try {
+            AuthenticationStore.addChangeListener(invalidateAccountIds);
+            authStoreListenerAttached = true;
         } catch {
             // ignore if store isn't ready
         }
@@ -454,14 +478,24 @@ export function stopPersonalCosmetics(): void {
     syncedCosmetics.clear();
     currentUserIdValid = false;
     cachedCurrentUserId = undefined;
+    realAccountIdValid = false;
+    cachedRealAccountId = "";
     if (userStoreListenerAttached && typeof UserStore?.removeChangeListener === "function") {
         try {
-            UserStore.removeChangeListener(invalidateCurrentUserId);
+            UserStore.removeChangeListener(invalidateAccountIds);
         } catch {
             // ignore
         }
     }
     userStoreListenerAttached = false;
+    if (authStoreListenerAttached && typeof AuthenticationStore?.removeChangeListener === "function") {
+        try {
+            AuthenticationStore.removeChangeListener(invalidateAccountIds);
+        } catch {
+            // ignore
+        }
+    }
+    authStoreListenerAttached = false;
     updateListener = () => {
         try {
             UserProfileStore?.emitChange?.();

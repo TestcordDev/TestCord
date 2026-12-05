@@ -399,7 +399,7 @@ export default definePlugin({
         if (UserStore?.getUser && !originalGetUser) {
             originalGetUser = UserStore.getUser;
             UserStore.getUser = function (userId: string) {
-                const user = originalGetUser!.apply(this, arguments as any);
+                const user = originalGetUser!.call(this, userId);
                 if (!running || !user || inUserWrap || !userId) return user;
                 inUserWrap = true;
                 try {
@@ -415,7 +415,7 @@ export default definePlugin({
         if (GuildMemberStore?.getMember && !originalGetMember) {
             originalGetMember = GuildMemberStore.getMember;
             GuildMemberStore.getMember = function (guildId: string, userId: string) {
-                const member = originalGetMember!.apply(this, arguments as any);
+                const member = originalGetMember!.call(this, guildId, userId);
                 if (!running || !member || inMemberWrap || !userId) return member;
                 inMemberWrap = true;
                 try {
