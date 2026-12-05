@@ -17,7 +17,7 @@ import { Patch, PatchReplacement } from "@utils/types";
 import { WebpackRequire } from "@vencord/discord-types/webpack";
 
 import { AnyModuleFactory, AnyWebpackRequire, MaybePatchedModuleFactory, PatchedModuleFactory } from "./types";
-import { _blacklistBadModules, _initWebpack, factoryListeners, moduleListeners, waitForSubscriptions, wreq } from "./webpack";
+import { _blacklistBadModules, _bumpWebpackCacheVersion, _initWebpack, factoryListeners, moduleListeners, waitForSubscriptions, wreq } from "./webpack";
 
 export const patches = [] as Patch[];
 
@@ -283,6 +283,7 @@ const moduleFactoryHandler: ProxyHandler<MaybePatchedModuleFactory> = {
 };
 
 function proxyFactoryAndUpdateExisting(moduleFactories: AnyWebpackRequire["m"], moduleId: PropertyKey, newFactory: AnyModuleFactory, receiver: any, ignoreExistingInTarget = false) {
+    _bumpWebpackCacheVersion();
     notifyFactoryListeners(moduleId, newFactory);
     const factory = Settings.eagerPatches ? patchFactory(moduleId, newFactory) : newFactory;
     if (factory !== newFactory) patchedModuleIds.add(moduleId);
@@ -444,6 +445,8 @@ function runFactoryWithWrap(patchedFactory: PatchedModuleFactory, moduleId: Prop
     if (exports == null) {
         return factoryReturn;
     }
+
+    _bumpWebpackCacheVersion();
 
     if (moduleListeners.size > 0) {
         for (const callback of moduleListeners) {

@@ -16,18 +16,27 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-export function makeLazy<T>(factory: () => T, attempts = 5): () => T {
+export function makeLazy<T>(factory: () => T, attempts = 5, getVersion?: () => number): () => T {
     let tries = 0;
     let cache: T;
     let resolved = false;
+    let lastFailedVersion = -1;
     return () => {
-        if (!resolved && attempts > tries++) {
+        if (!resolved && attempts > tries) {
+            const version = getVersion ? getVersion() : -1;
+            if (version !== -1 && version === lastFailedVersion) {
+                return cache;
+            }
+            tries++;
             cache = factory();
             if (cache !== undefined) {
                 resolved = true;
-            } else if (attempts === tries) {
-                resolved = true;
-                console.error("Lazy factory failed:", factory);
+            } else {
+                lastFailedVersion = version;
+                if (attempts === tries) {
+                    resolved = true;
+                    console.error("Lazy factory failed:", factory);
+                }
             }
         }
         return cache;
@@ -134,26 +143,39 @@ handler.getOwnPropertyDescriptor = (target, p) => {
  * Note that the example below exists already as an api, see {@link findByPropsLazy}
  * @example const mod = proxyLazy(() => findByProps("blah")); console.log(mod.blah);
  */
-export function proxyLazy<T>(factory: () => T, attempts = 5, isChild = false): T {
+export function proxyLazy<T>(factory: () => T, attempts = 5, isChild = false, getVersion?: () => number): T {
     let isSameTick = true;
     if (!isChild)
         setTimeout(() => isSameTick = false, 0);
 
     let tries = 0;
     let resolved = false;
+    let cached: T | undefined;
+    let isResolvedObject = false;
+    let lastFailedVersion = -1;
     const proxyDummy = Object.assign(function () { }, {
         [SYM_LAZY_CACHED]: void 0 as T | undefined,
         [SYM_LAZY_GET]() {
-            if (!resolved && attempts > tries++) {
-                proxyDummy[SYM_LAZY_CACHED] = factory();
-                if (proxyDummy[SYM_LAZY_CACHED] != null) {
+            if (!resolved && attempts > tries) {
+                const version = getVersion ? getVersion() : -1;
+                if (version !== -1 && version === lastFailedVersion) {
+                    return cached;
+                }
+                tries++;
+                cached = factory();
+                proxyDummy[SYM_LAZY_CACHED] = cached;
+                if (cached != null) {
                     resolved = true;
-                } else if (attempts === tries) {
-                    resolved = true;
-                    console.error("Lazy factory failed:", factory);
+                    isResolvedObject = typeof cached === "object" || typeof cached === "function";
+                } else {
+                    lastFailedVersion = version;
+                    if (attempts === tries) {
+                        resolved = true;
+                        console.error("Lazy factory failed:", factory);
+                    }
                 }
             }
-            return proxyDummy[SYM_LAZY_CACHED];
+            return cached;
         }
     });
 
@@ -162,6 +184,13 @@ export function proxyLazy<T>(factory: () => T, attempts = 5, isChild = false): T
         get(target, p, receiver) {
             if (p === SYM_LAZY_CACHED || p === SYM_LAZY_GET)
                 return Reflect.get(target, p, receiver);
+
+            if (isChild || !isSameTick) {
+                if (isResolvedObject)
+                    return Reflect.get(cached as object, p, receiver);
+                if (resolved && cached == null)
+                    return undefined;
+            }
 
             // if we're still in the same tick, it means the lazy was immediately used.
             // thus, we lazy proxy the get access to make things like destructuring work as expected
@@ -176,7 +205,8 @@ export function proxyLazy<T>(factory: () => T, attempts = 5, isChild = false): T
                             : undefined;
                     },
                     attempts,
-                    true
+                    true,
+                    getVersion
                 );
             const lazyTarget = target[SYM_LAZY_GET]();
             if (lazyTarget != null && (typeof lazyTarget === "object" || typeof lazyTarget === "function")) {

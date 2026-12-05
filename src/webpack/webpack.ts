@@ -178,9 +178,20 @@ export function addFactoryListener(cb: FactoryListernFn) {
     return () => factoryListeners.delete(cb);
 }
 
+let webpackCacheVersion = 0;
+
+export function _bumpWebpackCacheVersion() {
+    webpackCacheVersion++;
+}
+
+function getWebpackCacheVersion() {
+    return webpackCacheVersion > 0 ? webpackCacheVersion : -1;
+}
+
 export function _initWebpack(webpackRequire: WebpackRequire) {
     wreq = webpackRequire;
     cache = webpackRequire.c;
+    _bumpWebpackCacheVersion();
 
     Reflect.defineProperty(webpackRequire.c, Symbol.toStringTag, {
         value: "ModuleCache",
@@ -518,7 +529,7 @@ export function LazyComponentWebpack<T extends object = any>(factory: () => any,
 export function findLazy(filter: FilterFn, warning: boolean = true) {
     if (IS_REPORTER && warning) lazyWebpackSearchHistory.push(["find", [filter], new Error().stack]);
 
-    return proxyLazy(() => find(filter));
+    return proxyLazy(() => find(filter), 5, false, getWebpackCacheVersion);
 }
 
 /**
@@ -537,7 +548,7 @@ export function findByProps(...props: PropsFilter) {
 export function findByPropsLazy(...props: PropsFilter) {
     if (IS_REPORTER) lazyWebpackSearchHistory.push(["findByProps", props, new Error().stack]);
 
-    return proxyLazy(() => findByProps(...props));
+    return proxyLazy(() => findByProps(...props), 5, false, getWebpackCacheVersion);
 }
 
 /**
@@ -556,7 +567,7 @@ export function findByCode(...code: CodeFilter) {
 export function findByCodeLazy(...code: CodeFilter) {
     if (IS_REPORTER) lazyWebpackSearchHistory.push(["findByCode", code, new Error().stack]);
 
-    return proxyLazy(() => findByCode(...code));
+    return proxyLazy(() => findByCode(...code), 5, false, getWebpackCacheVersion);
 }
 
 /**
@@ -606,7 +617,7 @@ export function findStore(name: StoreNameFilter) {
 export function findStoreLazy(name: StoreNameFilter) {
     if (IS_REPORTER) lazyWebpackSearchHistory.push(["findStore", [name], new Error().stack]);
 
-    return proxyLazy(() => findStore(name));
+    return proxyLazy(() => findStore(name), 5, false, getWebpackCacheVersion);
 }
 
 /**
@@ -694,7 +705,7 @@ export function findCssClasses<S extends string>(...classes: S[]): Record<S, str
 export function findCssClassesLazy<S extends string>(...classes: S[]) {
     if (IS_REPORTER) lazyWebpackSearchHistory.push(["findCssClasses", classes, new Error().stack]);
 
-    return proxyLazy(() => findCssClasses(...classes));
+    return proxyLazy(() => findCssClasses(...classes), 5, false, getWebpackCacheVersion);
 }
 
 function getAllPropertyNames(object: Record<PropertyKey, any>, includeNonEnumerable: boolean) {
@@ -758,7 +769,7 @@ export const mapMangledModule = traceFunction("mapMangledModule", function mapMa
 export function mapMangledModuleLazy<S extends string>(code: string | RegExp | CodeFilter, mappers: Record<S, FilterFn>, includeBlacklistedExports = false): Record<S, any> {
     if (IS_REPORTER) lazyWebpackSearchHistory.push(["mapMangledModule", [code, mappers, includeBlacklistedExports], new Error().stack]);
 
-    return proxyLazy(() => mapMangledModule(code, mappers, includeBlacklistedExports));
+    return proxyLazy(() => mapMangledModule(code, mappers, includeBlacklistedExports), 5, false, getWebpackCacheVersion);
 }
 
 export const DefaultExtractAndLoadChunksRegex = /(?:(?:Promise\.all\(\[)?((?:\i\.e\("?[^)]+?"?\),?)+?)(?:\]\))?|Promise\.resolve\(\))\.then\(\i\.bind\(\i,"?([^)]+?)"?\)\)/;
