@@ -24,14 +24,53 @@ export const settings = definePluginSettings({
     }
 });
 
+let cachedHasFavourites: boolean | undefined;
+let protoListenerAttached = false;
+
+function invalidateHasFavourites() {
+    cachedHasFavourites = undefined;
+}
+
+function ensureProtoListener() {
+    if (protoListenerAttached) return true;
+    try {
+        if (typeof UserSettingsProtoStore?.addChangeListener === "function") {
+            UserSettingsProtoStore.addChangeListener(invalidateHasFavourites);
+            protoListenerAttached = true;
+            return true;
+        }
+    } catch { }
+    return false;
+}
+
+function detachProtoListener() {
+    cachedHasFavourites = undefined;
+    if (!protoListenerAttached) return;
+    protoListenerAttached = false;
+    try {
+        UserSettingsProtoStore?.removeChangeListener?.(invalidateHasFavourites);
+    } catch { }
+}
+
 function hasFavourites() {
+    if (protoListenerAttached && cachedHasFavourites !== undefined) {
+        return cachedHasFavourites;
+    }
     try {
         const gifs = UserSettingsProtoStore.frecencyWithoutFetchingLatest.favoriteGifs?.gifs;
-        if (!gifs) return false;
-        for (const key in gifs) {
-            if (Object.hasOwn(gifs, key)) return true;
+        let result = false;
+        if (gifs) {
+            for (const key in gifs) {
+                if (Object.hasOwn(gifs, key)) {
+                    result = true;
+                    break;
+                }
+            }
         }
-        return false;
+        if (ensureProtoListener()) {
+            cachedHasFavourites = result;
+        }
+        return result;
     } catch { return false; }
 }
 
@@ -45,6 +84,12 @@ export default definePlugin({
     searchTerms: ["favorite"],
     managedStyle,
     settings,
+    start() {
+        ensureProtoListener();
+    },
+    stop() {
+        detachProtoListener();
+    },
     patches: [
         // EMBEDS
         {
