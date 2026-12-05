@@ -21,7 +21,7 @@ import { getCurrentChannel, getCurrentGuild } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import { GuildMember, Message, RenderModalProps, User } from "@vencord/discord-types";
 import { findByCodeLazy, findByPropsLazy, findComponentByCodeLazy } from "@webpack";
-import { AccessibilityStore, ChannelStore, GuildMemberStore, GuildStore, Menu, MessageStore, Modal, openModal, RelationshipStore, StreamerModeStore, TextInput, useEffect, useMemo, UsernameUtils, UserStore, useState } from "@webpack/common";
+import { AccessibilityStore, ChannelStore, GuildMemberStore, GuildStore, Menu, MessageStore, Modal, openModal, RelationshipStore, StreamerModeStore, TextInput, useEffect, UsernameUtils, UserStore, useState } from "@webpack/common";
 import { JSX } from "react";
 
 const SMYNC = classNameFactory();
@@ -547,7 +547,7 @@ function getActiveNowNameElement({ user, guildId, isHovered }: activeNowNameProp
 function getMessageName(props: messageProps, hookless = false): [string | null, JSX.Element | null, string | null] {
     const { hideDefaultAtSign, replies } = hookless
         ? settings.store
-        : settings.use(["hideDefaultAtSign", "replies"]);
+        : settings.use(MESSAGE_NAME_SETTINGS_KEYS);
     const { message, userOverride, isRepliedMessage, withMentionPrefix } = props;
     const isWebhook = !!message?.webhookId && !message?.interaction;
     const channel = message ? ChannelStore.getChannel(message.channel_id) || null : null;
@@ -568,7 +568,7 @@ function getMessageNameText(props: messageProps): string | null {
 }
 
 function getMentionNameElement(props: mentionProps): JSX.Element | null {
-    const { hideDefaultAtSign, mentions } = settings.use(["hideDefaultAtSign", "mentions"]);
+    const { hideDefaultAtSign, mentions } = settings.use(MENTION_NAME_SETTINGS_KEYS);
     const { channelId, userId, props: nestedProps } = props;
     const channel = channelId ? ChannelStore.getChannel(channelId) || null : null;
     const user = UserStore.getUser(userId);
@@ -790,7 +790,7 @@ function renderUsername(
     const isReaction = isReactionsTooltip || isReactionsPopout;
     const isVoice = type === "voiceChannel";
 
-    const config = hookless ? settings.store : settings.use(["messages", "replies", "mentions", "typingIndicator", "memberList", "searchAutocomplete", "styleDirectMessagesList", "styleDirectMessagesMessages", "styleFriendsList", "styleActiveNow", "profilePopout", "reactions", "voiceChannels", "friendNameOnlyInDirectMessages", "customNameOnlyInDirectMessages", "discriminators", "hideDefaultAtSign", "truncateAllNamesWithStreamerMode", "removeDuplicates", "ignoreEffects", "ignoreFonts", "animateEffects", "alwaysAnimateEffects", "gradientGlow", "includedNames", "customNameColor", "friendNameColor", "nicknameColor", "displayNameColor", "usernameColor", "nameSeparator", "triggerNameRerender"]);
+    const config = hookless ? settings.store : settings.use(SETTINGS_KEYS);
     const { messages, replies, mentions, typingIndicator, memberList, searchAutocomplete, styleDirectMessagesMessages, profilePopout, reactions, voiceChannels, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages, discriminators, truncateAllNamesWithStreamerMode, removeDuplicates, ignoreEffects, ignoreFonts, animateEffects, includedNames, customNameColor, friendNameColor, nicknameColor, displayNameColor, usernameColor, nameSeparator, triggerNameRerender } = config;
     if (!hookless) useNameRefreshSignal();
 
@@ -836,9 +836,7 @@ function renderUsername(
     const topRoleStyle = author ? resolveColor(authorColorStrings, authorDisplayNameStyles, "Role", canUseGradient, inGuild, ircColorsEnabled, shouldShowHoverEffects) : null;
     const hasGradient = !!topRoleStyle?.gradient && Object.keys(topRoleStyle.gradient).length > 0;
 
-    const textMutedValue = hookless
-        ? getCachedTextMuted()
-        : useMemo(() => getComputedStyle(document.documentElement)?.getPropertyValue("--text-muted")?.trim() || "#72767d", []);
+    const textMutedValue = getCachedTextMuted();
 
     // Fast path: this surface is disabled. Bail before store lookups, color
     // resolution and template parsing — the dominant per-row cost in the
@@ -1418,15 +1416,17 @@ migratePluginSetting("ShowMeYourName", "animateEffects", "animateGradients");
 migratePluginSetting("ShowMeYourName", "alwaysAnimateEffects", "alwaysShowEffects");
 
 // renderUsername runs for every username in every message and every member list row,
-// so this array is hoisted to keep the settings subscription on a stable identity.
+// so these arrays are hoisted to keep the settings subscription on a stable identity.
+const MESSAGE_NAME_SETTINGS_KEYS = ["hideDefaultAtSign", "replies"] as const;
+const MENTION_NAME_SETTINGS_KEYS = ["hideDefaultAtSign", "mentions"] as const;
 const SETTINGS_KEYS = [
     "messages", "replies", "mentions", "typingIndicator", "memberList", "searchAutocomplete",
     "styleDirectMessagesList", "styleDirectMessagesMessages", "styleFriendsList", "styleActiveNow",
-    "profilePopout", "reactions", "friendNameOnlyInDirectMessages", "customNameOnlyInDirectMessages",
+    "profilePopout", "reactions", "voiceChannels", "friendNameOnlyInDirectMessages", "customNameOnlyInDirectMessages",
     "discriminators", "hideDefaultAtSign", "truncateAllNamesWithStreamerMode", "removeDuplicates",
     "ignoreEffects", "ignoreFonts", "animateEffects", "alwaysAnimateEffects", "gradientGlow",
     "includedNames", "customNameColor", "friendNameColor", "nicknameColor", "displayNameColor",
-    "usernameColor", "nameSeparator"
+    "usernameColor", "nameSeparator", "triggerNameRerender"
 ] as const;
 
 const settings = definePluginSettings({
