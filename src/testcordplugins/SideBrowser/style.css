@@ -37,4 +37,4 @@
 
 .tc-side-browser-settings-sites textarea { resize: vertical; }
 .tc-side-browser-settings-sites p { margin: 0; color: var(--text-muted, #949ba4); font-size: 12px; }
-.tc-side-browser-settings [class*="divider__"] { margin: 8px 0; }
+.tc-side-browser-settings .vc-divider { margin: 8px 0; }

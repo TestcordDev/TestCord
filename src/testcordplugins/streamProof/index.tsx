@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./styles.css";
-
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
@@ -13,6 +11,8 @@ import { EquicordDevs } from "@utils/constants";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { ContextMenuApi, Menu, React, useEffect, UserStore, useState, useStateFromStores } from "@webpack/common";
+
+import managedStyle from "./styles.css?managed";
 
 const Native = IS_DISCORD_DESKTOP
     ? (VencordNative?.pluginHelpers?.StreamProof as PluginNative<typeof import("./native")>)
@@ -362,6 +362,7 @@ export default definePlugin({
     authors: [EquicordDevs.TheArmagan],
     dependencies: ["ChatInputButtonAPI", "HeaderBarAPI"],
     settings,
+    managedStyle,
 
     chatBarButton: {
         icon: () => (streamProofActive ? <EyeSlashIcon /> : <EyeIcon />),

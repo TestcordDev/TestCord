@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { definePluginSettings, Settings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
 import { GuildStore, SelectedChannelStore, SelectedGuildStore } from "@webpack/common";
@@ -30,6 +28,7 @@ import {
     getSidebarMode,
     setSidebarMode,
 } from "./sidebar";
+import managedStyle from "./style.css?managed";
 import { createMacosWindowFullscreenController, type MacosWindowFullscreenController } from "./windowState";
 
 type LayoutRegistry = ReturnType<typeof createHeaderLayoutRegistry>;
@@ -381,6 +380,7 @@ export default definePlugin({
     description: "Moves Discord channel header controls into the title bar and exposes a typed header layout API",
     authors: [{ name: "kamaras", id: 132106519264100352n }],
     settings,
+    managedStyle,
     start() {
         migrateChannelTabsSettings(
             getSettingsStore() as unknown as Record<string, unknown>,

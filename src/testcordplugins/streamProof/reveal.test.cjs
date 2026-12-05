@@ -18,7 +18,7 @@ test("hold reveal resets on key release, focus loss and stop", () => {
     } }, querySelectorAll: () => [] };
     const nativeSettings = def => ({ store: Object.fromEntries(Object.entries(def).map(([key, value]) => [key, value.default ?? value.options?.find(x => x.default)?.value])), use() {} });
     const mocks = {
-        "./styles.css": {}, "@api/ChatButtons": {},
+        "./styles.css?managed": "streamproof-style", "@api/ChatButtons": {},
         "@api/HeaderBar": { removeHeaderBarButton() {}, removeChannelToolbarButton() {} },
         "@api/Settings": { definePluginSettings: nativeSettings },
         "@utils/constants": { EquicordDevs: { TheArmagan: {} } },

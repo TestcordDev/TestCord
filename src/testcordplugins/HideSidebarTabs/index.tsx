@@ -4,11 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./style.css";
-
 import { HeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
+
+import managedStyle from "./style.css?managed";
 
 const CSS = `
 /* 1. Friends button — hidden unless it shows a notification badge. */
@@ -81,6 +81,7 @@ export default definePlugin({
     authors: [{ name: "fagner", id: 0n }],
     tags: ["Appearance"],
     settings,
+    managedStyle,
 
     dependencies: ["HeaderBarAPI"],
     headerBarButton: {
