@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { BrowserWindow, clipboard, type ContextMenuParams, type Event, type IpcMainInvokeEvent, Menu, type MenuItemConstructorOptions, type Session, session, shell, type WebContents, WebContentsView } from "electron";
+import { BrowserWindow, clipboard, type ContextMenuParams, type Event, type IpcMainInvokeEvent, Menu, type MenuItemConstructorOptions, type Session, session, shell, View, type WebContents, WebContentsView } from "electron";
 
 import { classifyUrl, discordLinkTarget, HandoffGate, isAllowedSubframeUrl, isAllowedWebBlobUrl, type Rect, sameRect, toViewBounds, viewScale } from "./links";
 
@@ -30,6 +30,7 @@ interface Page {
     id: number;
     owner: WebContents;
     win: BrowserWindow;
+    hostView: View;
     view: WebContentsView;
     isolated: Session;
     privateMode: boolean;
@@ -62,6 +63,55 @@ const DISCORD_ORIGINS = new Set([
 const pagesByOwner = new WeakMap<WebContents, Map<number, Page>>();
 const pagesByContents = new WeakMap<WebContents, Page>();
 const configuredSessions = new WeakSet<Session>();
+const hostViews = new WeakMap<BrowserWindow, View>();
+
+/**
+ * Electron's BrowserWindow uses a WebContentsView directly as win.contentView.
+ * Adding another WebContentsView as a child of a WebContentsView triggers Electron
+ * z-order/compositing bugs (#43255, #47990) where the parent paints over the child.
+ * Wrapping the window's original WebContentsView inside a plain View lets Discord's
+ * UI and Side Browser views sit as siblings so child views render cleanly on top.
+ */
+function ensureHostView(win: BrowserWindow): View | null {
+    const existing = hostViews.get(win);
+    if (existing) return existing;
+
+    const current = win.contentView;
+    if (!current) return null;
+    if (!(current instanceof WebContentsView) || typeof View !== "function" || typeof win.setContentView !== "function") {
+        return current;
+    }
+
+    const root = new View();
+    const syncMainBounds = (preferRoot = false) => {
+        if (win.isDestroyed() || current.webContents?.isDestroyed?.()) return;
+        const rootBounds = typeof root.getBounds === "function" ? root.getBounds() : null;
+        const content = win.getContentBounds();
+        const source = preferRoot && rootBounds && rootBounds.width > 0 && rootBounds.height > 0
+            ? rootBounds
+            : content.width > 0 && content.height > 0
+                ? content
+                : rootBounds;
+        if (source && source.width > 0 && source.height > 0) {
+            current.setBounds({ x: 0, y: 0, width: source.width, height: source.height });
+        }
+    };
+
+    win.setContentView(root);
+    root.addChildView(current);
+    syncMainBounds(false);
+
+    root.on?.("bounds-changed", () => syncMainBounds(true));
+    win.on("resize", () => syncMainBounds(false));
+    win.on("maximize", () => syncMainBounds(false));
+    win.on("unmaximize", () => syncMainBounds(false));
+    win.on("restore", () => syncMainBounds(false));
+    win.on("enter-full-screen", () => syncMainBounds(false));
+    win.on("leave-full-screen", () => syncMainBounds(false));
+
+    hostViews.set(win, root);
+    return root;
+}
 
 function ownerOf(event: IpcMainInvokeEvent): BrowserWindow | null {
     if (event.sender.isDestroyed()) return null;
@@ -236,7 +286,7 @@ async function dispose(page: Page) {
     pagesByContents.delete(page.view.webContents);
     hide(page);
     if (!page.win.isDestroyed()) {
-        try { page.win.contentView.removeChildView(page.view); } catch { /* Already detached. */ }
+        try { page.hostView.removeChildView(page.view); } catch { /* Already detached. */ }
     }
     if (!page.view.webContents.isDestroyed()) {
         page.view.webContents.close({ waitForBeforeUnload: false });
@@ -462,7 +512,8 @@ export function open(event: IpcMainInvokeEvent, id: unknown, url: unknown, priva
     const win = ownerOf(event);
     const target = classifyUrl(url);
     if (!win || target.kind !== "web" || typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) return false;
-    if (!win.contentView) return false;
+    const hostView = ensureHostView(win);
+    if (!hostView) return false;
 
     const isPrivate = privateMode === true;
     const pages = getOwnerPages(event.sender, win);
@@ -499,6 +550,7 @@ export function open(event: IpcMainInvokeEvent, id: unknown, url: unknown, priva
         id,
         owner: event.sender,
         win,
+        hostView,
         view,
         isolated: ses,
         privateMode: isPrivate,
@@ -525,7 +577,7 @@ export function open(event: IpcMainInvokeEvent, id: unknown, url: unknown, priva
         view.setBackgroundColor("#111214");
         view.setVisible(false);
         wire(page);
-        win.contentView.addChildView(view);
+        hostView.addChildView(view);
         load(page, target.href!, true);
         return true;
     } catch (error) {
@@ -584,6 +636,10 @@ export async function sync(
             }
         }
         page.shown = true;
+        const siblings = (page.hostView as View & { children?: View[]; }).children;
+        if (Array.isArray(siblings) && siblings[siblings.length - 1] !== page.view) {
+            page.hostView.addChildView(page.view);
+        }
         page.view.setVisible(true);
         setBackgroundThrottling(page, false);
         if (page.escapeCloses && page.win.isFocused()) page.view.webContents.focus();
