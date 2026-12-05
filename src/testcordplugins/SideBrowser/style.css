@@ -244,6 +244,11 @@
     text-overflow: ellipsis;
 }
 
+.tc-side-browser-title small svg {
+    margin-inline-end: 4px;
+    vertical-align: -2px;
+}
+
 /* --- Shared Body, Loading, Snapshot & Progress --- */
 
 .tc-side-browser-body {

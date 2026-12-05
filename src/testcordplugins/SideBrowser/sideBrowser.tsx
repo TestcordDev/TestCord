@@ -677,7 +677,15 @@ function SidePanel({ state, floating = false, tabId, pageId = panelId }: SidePan
                 </IconButton>
                 <div className="tc-side-browser-title" title={state.url}>
                     <strong>{state.title || host}</strong>
-                    <small>{state.url.startsWith("https:") && <span aria-label="Secure connection">🔒 </span>}{host}</small>
+                    <small>
+                        {state.url.startsWith("https:") && (
+                            <svg role="img" aria-label="HTTPS connection" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                                <rect x="3.5" y="7" width="9" height="7" rx="1.5" />
+                                <path d="M5 7V5a3 3 0 0 1 6 0v2M8 10v1.5" />
+                            </svg>
+                        )}
+                        {host}
+                    </small>
                 </div>
                 {!isTab && <IconButton label="Expand to Glance" onClick={() => setViewMode("glance")}>
                     <PopoutGlanceSvg />
