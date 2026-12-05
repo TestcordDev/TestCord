@@ -102,6 +102,9 @@ export default definePlugin({
             }
         }
     ],
+    shouldRenderMessageAccessory(props) {
+        return isEquicordGuild(props.message.channel_id);
+    },
     renderMessageAccessory(props) {
         if (!isEquicordGuild(props.message.channel_id)) return null;
         return (

@@ -211,6 +211,10 @@ export default definePlugin({
         }
     },
 
+    shouldRenderMessageAccessory({ message }) {
+        return Boolean(decodeGameMessage((message as Message)?.content));
+    },
+
     renderMessageAccessory({ message }) {
         if (!decodeGameMessage((message as Message)?.content)) return null;
         return <GameAccessory message={message as Message} />;

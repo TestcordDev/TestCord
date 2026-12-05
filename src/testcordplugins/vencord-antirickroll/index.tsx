@@ -164,11 +164,17 @@ export default definePlugin({
     settings,
 
     start() {
-        addMessageAccessory("rickrollWarning", (props: Record<string, any>) => {
-            return (
+        addMessageAccessory(
+            "rickrollWarning",
+            (props: Record<string, any>) => (
                 <RickrollWarningAccessory message={props.message as Message} />
-            );
-        }, 4);
+            ),
+            4,
+            props => {
+                const content = props.message?.content;
+                return typeof content === "string" && content.includes("http");
+            }
+        );
     },
 
     stop() {

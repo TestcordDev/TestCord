@@ -379,6 +379,10 @@ export default definePlugin({
         }
     },
 
+    shouldRenderMessageAccessory({ message }) {
+        return Array.isArray(message?.attachments) && message.attachments.length > 0 && Boolean(findModeAttachment(message.attachments));
+    },
+
     renderMessageAccessory({ message }) {
         if (!findModeAttachment(message.attachments)) return null;
         return <ModeImportCard message={message} />;

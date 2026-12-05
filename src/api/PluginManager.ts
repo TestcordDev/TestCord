@@ -414,7 +414,7 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
     const {
         name, commands, contextMenus, managedStyle, userProfileBadges,
         onBeforeMessageEdit, onBeforeMessageSend, onMessageClick,
-        chatBarButton, renderMemberListDecorator, renderMessageAccessory, renderMessageDecoration, messagePopoverButton,
+        chatBarButton, renderMemberListDecorator, renderMessageAccessory, shouldRenderMessageAccessory, renderMessageDecoration, messagePopoverButton,
         renderChatBarButton,
         // Custom
         renderNicknameIcon, headerBarButton, audioProcessor, userAreaButton, renderProfileCollection, chatBarButtonWrapper,
@@ -482,7 +482,7 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
     if (renderChatBarButton) addChatBarButton(name, renderChatBarButton as any, () => null);
     if (renderMemberListDecorator) addMemberListDecorator(name, renderMemberListDecorator);
     if (renderMessageDecoration) addMessageDecoration(name, renderMessageDecoration);
-    if (renderMessageAccessory) addMessageAccessory(name, renderMessageAccessory);
+    if (renderMessageAccessory) addMessageAccessory(name, renderMessageAccessory, undefined, shouldRenderMessageAccessory);
     if (messagePopoverButton) addMessagePopoverButton(name, messagePopoverButton.render, messagePopoverButton.icon);
 
     // Custom
@@ -640,9 +640,9 @@ export const initPluginManager = onlyOnce(function init() {
     // canonical id to each plugin's settings store.
     migratePluginConfigs(pluginsValues);
 
-    const pluginKeysToBind: Array<keyof PluginDef & `${"on" | "render"}${string}`> = [
+    const pluginKeysToBind: Array<keyof PluginDef & `${"on" | "render" | "shouldRender"}${string}`> = [
         "onBeforeMessageEdit", "onBeforeMessageSend", "onMessageClick",
-        "renderMemberListDecorator", "renderMessageAccessory", "renderMessageDecoration",
+        "renderMemberListDecorator", "renderMessageAccessory", "shouldRenderMessageAccessory", "renderMessageDecoration",
         "renderChatBarButton",
         // Custom
         "renderNicknameIcon"

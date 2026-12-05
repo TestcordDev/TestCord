@@ -43,6 +43,10 @@ export default definePlugin({
         return attachments.filter(att => !isHtmlAttachment(att));
     },
 
+    shouldRenderMessageAccessory({ message }) {
+        return Array.isArray(message?.attachments) && message.attachments.length > 0 && message.attachments.some(isHtmlAttachment);
+    },
+
     renderMessageAccessory({ message }) {
         const artifacts = (message.attachments ?? []).filter(isHtmlAttachment);
         if (!artifacts.length) return null;

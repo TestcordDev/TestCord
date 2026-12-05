@@ -2062,6 +2062,13 @@ export default definePlugin({
         showToast("Audio engine reset, skipped reload", Toasts.Type.MESSAGE);
     },
 
+    shouldRenderMessageAccessory(props) {
+        const { content } = props.message;
+        if (!content || content.length < 5) return false;
+        return (!(isPerformanceEnabled() && settings.store.performanceDisablePluginCards) && PLUGIN_CARD_MARKER_PATTERN.test(content))
+            || (!settings.store.disableProfilePopoutEmbeds && USER_CARD_MARKER_PATTERN.test(content));
+    },
+
     renderMessageAccessory(props) {
         const { content } = props.message;
         if (content.length < 5) return null;

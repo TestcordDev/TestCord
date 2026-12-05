@@ -144,6 +144,10 @@ export default definePlugin({
     }),
     settings,
     authors: [Devs.nin0dev],
+    shouldRenderMessageAccessory: props => {
+        const content = props?.message?.content;
+        return Boolean(content && CLONE_LINK_REGEX.test(content));
+    },
     renderMessageAccessory: props => {
         if (!props?.message?.content) return null;
         if (!CLONE_LINK_REGEX.test(props.message.content)) return null;

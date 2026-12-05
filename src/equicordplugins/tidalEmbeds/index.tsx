@@ -33,6 +33,11 @@ export default definePlugin({
         ].some(prefix => embed?.url?.startsWith?.(prefix));
     },
 
+    shouldRenderMessageAccessory({ message }) {
+        const embeds = message?.embeds;
+        return Array.isArray(embeds) && embeds.length > 0 && embeds.some(embed => this.isTidalEmbed(embed));
+    },
+
     renderMessageAccessory({ message }) {
         const tidalEmbed = message.embeds?.find(embed => this.isTidalEmbed(embed));
         if (!tidalEmbed) return null;
