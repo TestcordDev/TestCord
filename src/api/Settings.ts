@@ -435,10 +435,26 @@ export function definePluginSettings<
         }
     }
 
+    let cachedPluginName = "";
+    let cachedPlainTarget: unknown;
+    let cachedStoreProxy: unknown;
+
     const definedSettings: DefinedSettings<Def, PrivateSettings> = {
         get store() {
-            if (!definedSettings.pluginName) throw new Error("Cannot access settings before plugin is initialized");
-            return Settings.plugins[definedSettings.pluginName] as any;
+            const name = definedSettings.pluginName;
+            if (!name) throw new Error("Cannot access settings before plugin is initialized");
+            const raw = PlainSettings.plugins[name];
+            if (raw !== undefined && raw === cachedPlainTarget && name === cachedPluginName) {
+                return cachedStoreProxy as any;
+            }
+            const proxy = Settings.plugins[name];
+            const resolvedRaw = PlainSettings.plugins[name];
+            if (resolvedRaw !== undefined) {
+                cachedPluginName = name;
+                cachedPlainTarget = resolvedRaw;
+                cachedStoreProxy = proxy;
+            }
+            return proxy as any;
         },
         get plain() {
             if (!definedSettings.pluginName) throw new Error("Cannot access settings before plugin is initialized");

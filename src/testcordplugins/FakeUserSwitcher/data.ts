@@ -33,8 +33,9 @@ const failedGuildTargets = new Set<string>();
 
 let _guildIdentitiesCache: Record<string, string> | null = null;
 let _guildIdentitiesRaw: string | null = null;
+let _guildIdentitiesHasEntries = false;
 function getGuildIdentities(): Record<string, string> {
-    const raw = settings.store.guildIdentities || "{}";
+    const raw = settings.plain.guildIdentities || "{}";
     if (raw === _guildIdentitiesRaw && _guildIdentitiesCache) return _guildIdentitiesCache;
     try {
         const parsed = JSON.parse(raw);
@@ -43,10 +44,12 @@ function getGuildIdentities(): Record<string, string> {
         _guildIdentitiesCache = {};
     }
     _guildIdentitiesRaw = raw;
+    _guildIdentitiesHasEntries = Object.keys(_guildIdentitiesCache!).length > 0;
     return _guildIdentitiesCache!;
 }
 
 let _savedUsersCache: SavedUser[] | null = null;
+let _savedUsersById: Map<string, SavedUser> | null = null;
 let _savedUsersRaw: string | null = null;
 
 // Bumped on every notify() so the manual/overlay target cache in
@@ -56,6 +59,22 @@ let manualTargetEpoch = 0;
 let _manualTargetCache: { user: any; profile: any; isManual: boolean; manualData?: any; } | null = null;
 let _manualTargetKey: string | null = null;
 let savedManualTargets = new WeakMap<SavedUser, ReturnType<typeof buildManualActiveTarget>>();
+const cachedActiveTargets = new WeakMap<CachedTarget, { isManual: false; user: any; profile: any; }>();
+
+function getWrappedCachedTarget(target: CachedTarget) {
+    let wrapped = cachedActiveTargets.get(target);
+    if (!wrapped) {
+        wrapped = { isManual: false, user: target.user, profile: target.profile };
+        cachedActiveTargets.set(target, wrapped);
+    }
+    return wrapped;
+}
+
+function isTargetSelf(meId: string | null | undefined, t: { user: any; isManual: boolean; } | null): boolean {
+    if (!t || !meId) return false;
+    const uid = t.user?.id;
+    return !!uid && uid !== "0" && String(uid) === String(meId);
+}
 
 export function notify() {
     if (notifying) return;
@@ -491,7 +510,8 @@ export function buildManualActiveTarget(md: any): { user: any; profile: any; isM
 }
 
 export function getActiveTargetForGuild(guildId: string | null | undefined): { user: any; profile: any; isManual: boolean; manualData?: any; } | null {
-    if (!settings.store.spoofActive) return null;
+    const { plain } = settings;
+    if (!plain.spoofActive) return null;
 
     // Self-spoof guard: if the resolved target is our own account, return null so
     // the real user is never wrapped into itself. Wrapping self re-enters the
@@ -499,62 +519,54 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
     // triggers a Flux render loop that freezes Discord. Overlay mode (below) is the
     // only sanctioned way to apply cosmetics onto the real account.
     const meId = getOriginalMeId();
-    const targetIsSelf = (t: { user: any; isManual: boolean; } | null): boolean => {
-        if (!t) return false;
-        const uid = t.user?.id;
-        return !!meId && !!uid && uid !== "0" && String(uid) === String(meId);
-    };
 
-    const gId = guildId ?? SelectedGuildStore?.getGuildId?.();
-    if (gId) {
-        try {
-            const map = getGuildIdentities();
-            const savedId = map[gId];
-            if (savedId) {
-                const saved = getSavedUsers();
-                const found = saved.find(s => s.id === savedId);
-                if (found) {
-                    if (isManualSavedIdentity(found)) {
-                        let t = savedManualTargets.get(found);
-                        if (!t) {
-                            t = buildManualActiveTarget(found);
-                            savedManualTargets.set(found, t);
-                        }
-                        return targetIsSelf(t) ? null : t;
-                    } else {
-                        const cachedTarget = targetsCache.get(found.id) ?? (cached && cached.id === found.id ? cached : null);
-                        if (cachedTarget) {
-                            const t = {
-                                isManual: false,
-                                user: cachedTarget.user,
-                                profile: cachedTarget.profile
-                            };
-                            return targetIsSelf(t) ? null : t;
+    const map = getGuildIdentities();
+    if (_guildIdentitiesHasEntries) {
+        const gId = guildId ?? SelectedGuildStore?.getGuildId?.();
+        if (gId) {
+            try {
+                const savedId = map[gId];
+                if (savedId) {
+                    const found = getSavedUserById(savedId);
+                    if (found) {
+                        if (isManualSavedIdentity(found)) {
+                            let t = savedManualTargets.get(found);
+                            if (!t) {
+                                t = buildManualActiveTarget(found);
+                                savedManualTargets.set(found, t);
+                            }
+                            return isTargetSelf(meId, t) ? null : t;
                         } else {
-                            // Start fetching target profile in the background
-                            if (!loadingGuildTargets.has(found.id) && !failedGuildTargets.has(found.id)) {
-                                loadingGuildTargets.add(found.id);
-                                loadTarget(found.id, false, /* silent */ true).then(() => {
-                                    loadingGuildTargets.delete(found.id);
-                                    failedGuildTargets.delete(found.id);
-                                    scheduleNotify();
-                                }).catch(e => {
-                                    loadingGuildTargets.delete(found.id);
-                                    failedGuildTargets.add(found.id);
-                                    logger.error("Failed to lazy load guild target profile", found.id, e);
-                                });
+                            const cachedTarget = targetsCache.get(found.id) ?? (cached && cached.id === found.id ? cached : null);
+                            if (cachedTarget) {
+                                const t = getWrappedCachedTarget(cachedTarget);
+                                return isTargetSelf(meId, t) ? null : t;
+                            } else {
+                                // Start fetching target profile in the background
+                                if (!loadingGuildTargets.has(found.id) && !failedGuildTargets.has(found.id)) {
+                                    loadingGuildTargets.add(found.id);
+                                    loadTarget(found.id, false, /* silent */ true).then(() => {
+                                        loadingGuildTargets.delete(found.id);
+                                        failedGuildTargets.delete(found.id);
+                                        scheduleNotify();
+                                    }).catch(e => {
+                                        loadingGuildTargets.delete(found.id);
+                                        failedGuildTargets.add(found.id);
+                                        logger.error("Failed to lazy load guild target profile", found.id, e);
+                                    });
+                                }
                             }
                         }
                     }
                 }
-            }
-        } catch { /* ignore */ }
+            } catch { /* ignore */ }
+        }
     }
     // Overlay mode: apply manual cosmetics onto the REAL account, no identity swap.
     // Takes priority over manualMode. Identity stays the real user (so the patched
     // getCurrentUser returns a same-id user and never re-enters into a second target,
     // which is what crashes when you try to "spoof as yourself").
-    if (settings.store.overlaySelf) {
+    if (plain.overlaySelf) {
         const me = getRealCurrentUser();
         if (!me || !me.id) return null;
         // Keyed on epoch + real identity: manual-field edits bump the epoch, and
@@ -604,31 +616,27 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
         return payload;
     }
     // Fallback to global
-    if (settings.store.manualMode) {
+    if (plain.manualMode) {
         const manualKey = `manual:${manualTargetEpoch}:${meId ?? ""}`;
         if (_manualTargetKey === manualKey) return _manualTargetCache;
         const globalManual = buildManualActiveTarget(getManualSettings());
-        const manualResult = targetIsSelf(globalManual) ? null : globalManual;
+        const manualResult = isTargetSelf(meId, globalManual) ? null : globalManual;
         _manualTargetKey = manualKey;
         _manualTargetCache = manualResult;
         return manualResult;
     }
     if (cached) {
-        const t = {
-            isManual: false,
-            user: cached.user,
-            profile: cached.profile
-        };
-        return targetIsSelf(t) ? null : t;
+        const t = getWrappedCachedTarget(cached);
+        return isTargetSelf(meId, t) ? null : t;
     }
     return null;
 }
 
 export function isActive(guildId?: string | null): boolean {
-    if (settings.store.spoofedStatus && settings.store.spoofedStatus !== "none") return true;
-    if (!settings.store.spoofActive) return false;
-    const active = getActiveTargetForGuild(guildId);
-    return !!active;
+    const { plain } = settings;
+    if (plain.spoofedStatus && plain.spoofedStatus !== "none") return true;
+    if (!plain.spoofActive) return false;
+    return !!getActiveTargetForGuild(guildId);
 }
 
 export function setEnabled(value: boolean) {
@@ -842,7 +850,7 @@ export function cancelTargetLoads() {
 }
 
 export function getSavedUsers(): SavedUser[] {
-    const raw = settings.store.savedUsers || "[]";
+    const raw = settings.plain.savedUsers || "[]";
     if (raw === _savedUsersRaw && _savedUsersCache) return _savedUsersCache;
     try {
         const parsed: unknown = JSON.parse(raw);
@@ -853,13 +861,20 @@ export function getSavedUsers(): SavedUser[] {
     } catch {
         _savedUsersCache = [];
     }
+    _savedUsersById = new Map(_savedUsersCache.map(s => [s.id, s]));
     _savedUsersRaw = raw;
     return _savedUsersCache!;
+}
+
+function getSavedUserById(id: string): SavedUser | undefined {
+    getSavedUsers();
+    return _savedUsersById?.get(id);
 }
 
 export function setSavedUsers(list: SavedUser[]) {
     settings.store.savedUsers = JSON.stringify(list);
     _savedUsersCache = null;
+    _savedUsersById = null;
     _savedUsersRaw = null;
     notify();
 }

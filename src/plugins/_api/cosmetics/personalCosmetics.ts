@@ -144,27 +144,46 @@ export async function acceptSyncedProfileCosmetics(
     }
 }
 
+let cachedCurrentUserId: string | undefined;
+let currentUserIdValid = false;
+let userStoreListenerAttached = false;
+
+function invalidateCurrentUserId(): void {
+    currentUserIdValid = false;
+}
+
+function getCachedCurrentUserId(): string | undefined {
+    if (!userStoreListenerAttached) {
+        return UserStore?.getCurrentUser?.()?.id;
+    }
+    if (!currentUserIdValid) {
+        cachedCurrentUserId = UserStore?.getCurrentUser?.()?.id;
+        currentUserIdValid = true;
+    }
+    return cachedCurrentUserId;
+}
+
 function isSelfAccount(userId: string): boolean {
     const realId = getCosmeticsOwnerId();
     if (realId && userId === realId) return true;
-    const currentId = UserStore?.getCurrentUser?.()?.id;
+    const currentId = getCachedCurrentUserId();
     return Boolean(currentId && userId === currentId);
 }
 
 export function getVisibleSharedCosmetics(userId: string | null | undefined): PersonalProfileCosmetics | undefined {
+    if (PlainSettings.plugins.TestcordHelper?.showSharedProfileCosmetics === false) return undefined;
     if (!userId || !isValidSnowflake(userId)) return undefined;
     const cleanId = userId.trim();
     if (isSelfAccount(cleanId)) return undefined;
-    if (PlainSettings.plugins.TestcordHelper?.showSharedProfileCosmetics === false) return undefined;
     enqueueEncryptedBadgeLookup(cleanId);
     return syncedCosmetics.get(cleanId)?.cosmetics;
 }
 
 export function getVisibleSharedNameStyle(userId: string | null | undefined): SharedNameStyle | undefined {
+    if (PlainSettings.plugins.TestcordHelper?.showSharedNameStyles === false) return undefined;
     if (!userId || !isValidSnowflake(userId)) return undefined;
     const cleanId = userId.trim();
     if (isSelfAccount(cleanId)) return undefined;
-    if (PlainSettings.plugins.TestcordHelper?.showSharedNameStyles === false) return undefined;
     enqueueEncryptedBadgeLookup(cleanId);
     return syncedCosmetics.get(cleanId)?.cosmetics.nameStyle;
 }
@@ -402,11 +421,30 @@ export function detectLocalCosmetics(): DetectedLocalCosmetics {
 export function startPersonalCosmetics(onChange: () => void): void {
     controller = new AbortController();
     updateListener = onChange;
+    currentUserIdValid = false;
+    if (!userStoreListenerAttached && typeof UserStore?.addChangeListener === "function") {
+        try {
+            UserStore.addChangeListener(invalidateCurrentUserId);
+            userStoreListenerAttached = true;
+        } catch {
+            // ignore if store isn't ready
+        }
+    }
 }
 
 export function stopPersonalCosmetics(): void {
     controller.abort();
     syncedCosmetics.clear();
+    currentUserIdValid = false;
+    cachedCurrentUserId = undefined;
+    if (userStoreListenerAttached && typeof UserStore?.removeChangeListener === "function") {
+        try {
+            UserStore.removeChangeListener(invalidateCurrentUserId);
+        } catch {
+            // ignore
+        }
+    }
+    userStoreListenerAttached = false;
     updateListener = () => {
         try {
             UserProfileStore?.emitChange?.();

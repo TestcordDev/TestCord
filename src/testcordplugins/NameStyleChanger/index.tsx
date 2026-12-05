@@ -393,13 +393,37 @@ const settings = definePluginSettings({
     }
 });
 
-function idList(value: string | undefined): string[] {
-    return (value ?? "").split(",").map(id => id.trim()).filter(Boolean);
+let mutedUsersRaw: string | undefined;
+let mutedUsersSet: Set<string> | null = null;
+let mutedGuildsRaw: string | undefined;
+let mutedGuildsSet: Set<string> | null = null;
+
+function parseIdSet(value: string | undefined): Set<string> | null {
+    if (!value) return null;
+    const set = new Set<string>();
+    for (const part of value.split(",")) {
+        const trimmed = part.trim();
+        if (trimmed) set.add(trimmed);
+    }
+    return set.size > 0 ? set : null;
 }
 
 function isStyleMuted(userId: string | null | undefined, guildId?: string | null): boolean {
-    if (userId && idList(settings.store.mutedUsers).includes(userId)) return true;
-    return Boolean(guildId && idList(settings.store.mutedGuilds).includes(guildId));
+    const { plain } = settings;
+    const rawUsers = plain.mutedUsers;
+    if (rawUsers !== mutedUsersRaw) {
+        mutedUsersRaw = rawUsers;
+        mutedUsersSet = parseIdSet(rawUsers);
+    }
+    if (userId && mutedUsersSet?.has(userId)) return true;
+
+    if (!guildId) return false;
+    const rawGuilds = plain.mutedGuilds;
+    if (rawGuilds !== mutedGuildsRaw) {
+        mutedGuildsRaw = rawGuilds;
+        mutedGuildsSet = parseIdSet(rawGuilds);
+    }
+    return Boolean(mutedGuildsSet?.has(guildId));
 }
 
 interface CachedUserStyle {
@@ -408,6 +432,72 @@ interface CachedUserStyle {
     effect: string;
     effectId: number;
     colors: number[];
+}
+
+interface SelfStyleSpec {
+    version: number;
+    isDefault: boolean;
+    fontId: number;
+    effectId: number;
+    colors: number[];
+}
+
+let selfStyleVersion = 0;
+let cachedSelfFont: unknown = Symbol();
+let cachedSelfEffect: unknown;
+let cachedSelfCustomColors: unknown;
+let cachedSelfColor1: unknown;
+let cachedSelfColor2: unknown;
+let cachedSelfColor3: unknown;
+let cachedSelfSpec: SelfStyleSpec | null = null;
+const appliedSelfStyleVersions = new WeakMap<object, number>();
+
+function getSelfStyleSpec(): SelfStyleSpec {
+    const { plain } = settings;
+    const stFont = plain.font;
+    const stEffect = plain.effect;
+    const stCustom = plain.customColors;
+    const stColor1 = plain.color1;
+    const stColor2 = plain.color2;
+    const stColor3 = plain.color3;
+
+    if (
+        cachedSelfSpec !== null &&
+        stFont === cachedSelfFont &&
+        stEffect === cachedSelfEffect &&
+        stCustom === cachedSelfCustomColors &&
+        stColor1 === cachedSelfColor1 &&
+        stColor2 === cachedSelfColor2 &&
+        stColor3 === cachedSelfColor3
+    ) {
+        return cachedSelfSpec;
+    }
+
+    cachedSelfFont = stFont;
+    cachedSelfEffect = stEffect;
+    cachedSelfCustomColors = stCustom;
+    cachedSelfColor1 = stColor1;
+    cachedSelfColor2 = stColor2;
+    cachedSelfColor3 = stColor3;
+
+    const font = stFont || "gg-sans";
+    const effect = stEffect || "solid";
+    let colors: number[] = [];
+    if (stCustom) {
+        colors = resolveNameColors(stColor1, stColor2);
+        // Third stop is optional; Discord keeps the first N stops it is given.
+        if (typeof stColor3 === "number" && stColor3 > 0) colors.push(stColor3 & 0xffffff);
+    }
+
+    const isDefault = font === "gg-sans" && (effect === "solid" || !effect) && colors.length === 0;
+    cachedSelfSpec = {
+        version: ++selfStyleVersion,
+        isDefault,
+        fontId: isDefault ? 0 : getFontId(font),
+        effectId: isDefault ? 0 : getEffectId(effect),
+        colors: isDefault ? [] : ensureEffectColors(effect, colors),
+    };
+    return cachedSelfSpec;
 }
 
 const userStyleCache = new Map<string, CachedUserStyle | null>();
@@ -446,7 +536,7 @@ function resolveOtherUserNameStyle(userId: string | null | undefined): CachedUse
         };
     }
 
-    if (!settings.store.decodeOtherUsers) return null;
+    if (!settings.plain.decodeOtherUsers) return null;
     return userStyleCache.get(userId) ?? null;
 }
 
@@ -482,37 +572,49 @@ function unloadFonts() {
     fontLink = null;
 }
 
-function applyDisplayNameStylesToUser(target: any, isMe?: boolean) {
+function applyDisplayNameStylesToUser(target: any, isMe?: boolean, preResolvedOther?: CachedUserStyle | null) {
     if (!target) return;
     const isCurrentUser = isMe ?? (cachedSelfId ? (target.id === cachedSelfId || target.userId === cachedSelfId) : (getCurrentUserId() != null && (target.id === cachedSelfId || target.userId === cachedSelfId)));
 
-    let font = "gg-sans";
-    let effect = "solid";
-    let colors: number[] = [];
+    let fontId: number;
+    let effectId: number;
+    let effectColors: number[];
+    let selfVersion = 0;
 
     if (isCurrentUser) {
-        const { font: stFont, effect: stEffect, customColors, color1: stColor1, color2: stColor2, color3: stColor3 } = settings.store;
-        font = stFont || "gg-sans";
-        effect = stEffect || "solid";
-
-        if (customColors) {
-            colors = resolveNameColors(stColor1, stColor2);
-            // Third stop is optional; Discord keeps the first N stops it is given.
-            if (typeof stColor3 === "number" && stColor3 > 0) colors.push(stColor3 & 0xffffff);
+        const spec = getSelfStyleSpec();
+        if (spec.isDefault) {
+            if (target._nsOriginalDisplayNameStyles !== undefined) {
+                restoreDisplayNameStylesOnUser(target);
+            }
+            return;
         }
+        // Fast path: if this exact object still holds the override stamped by
+        // the current self style spec (i.e. Discord hasn't overwritten it and
+        // settings haven't changed), skip all object allocation and key diffing.
+        if (
+            target._nsOriginalDisplayNameStyles !== undefined &&
+            target.displayNameStyles != null &&
+            appliedSelfStyleVersions.get(target.displayNameStyles) === spec.version
+        ) {
+            return;
+        }
+        fontId = spec.fontId;
+        effectId = spec.effectId;
+        effectColors = spec.colors;
+        selfVersion = spec.version;
     } else {
         const userId = target.id ?? target.userId;
         if (isStyleMuted(userId, target.guild_id ?? target.guildId)) return;
-        const cached = resolveOtherUserNameStyle(userId);
+        const cached = preResolvedOther !== undefined ? preResolvedOther : resolveOtherUserNameStyle(userId);
         if (!cached) return;
-        font = cached.font;
-        effect = cached.effect;
-        colors = cached.colors;
-    }
-
-    if (font === "gg-sans" && (effect === "solid" || !effect) && colors.length === 0) {
-        restoreDisplayNameStylesOnUser(target);
-        return;
+        if (cached.font === "gg-sans" && (cached.effect === "solid" || !cached.effect) && cached.colors.length === 0) {
+            restoreDisplayNameStylesOnUser(target);
+            return;
+        }
+        fontId = cached.fontId;
+        effectId = cached.effectId;
+        effectColors = ensureEffectColors(cached.effect, cached.colors);
     }
 
     if (target._nsOriginalDisplayNameStyles === undefined) {
@@ -524,8 +626,6 @@ function applyDisplayNameStylesToUser(target: any, isMe?: boolean) {
         }
     }
 
-    const fontId = getFontId(font);
-    const effectId = getEffectId(effect);
     const existing = target._nsOriginalDisplayNameStyles;
 
     const next = {
@@ -534,7 +634,7 @@ function applyDisplayNameStylesToUser(target: any, isMe?: boolean) {
         font_id: fontId,
         effectId,
         effect_id: effectId,
-        colors: ensureEffectColors(effect, colors),
+        colors: effectColors,
         [DISPLAY_NAME_STYLES_OVERRIDE_KEY]: true
     };
 
@@ -544,6 +644,9 @@ function applyDisplayNameStylesToUser(target: any, isMe?: boolean) {
     // again. That loop locks up the whole UI.
     if (!displayNameStylesEqual(target.displayNameStyles, next)) {
         target.displayNameStyles = next;
+        if (selfVersion > 0) appliedSelfStyleVersions.set(next, selfVersion);
+    } else if (selfVersion > 0 && target.displayNameStyles != null) {
+        appliedSelfStyleVersions.set(target.displayNameStyles, selfVersion);
     }
 }
 
@@ -903,8 +1006,9 @@ export default definePlugin({
                 const selfId = getCurrentUserId();
                 if (user.id === selfId) {
                     applyDisplayNameStylesToUser(user, true);
-                } else if (resolveOtherUserNameStyle(user.id)) {
-                    applyDisplayNameStylesToUser(user, false);
+                } else {
+                    const otherStyle = resolveOtherUserNameStyle(user.id);
+                    if (otherStyle) applyDisplayNameStylesToUser(user, false, otherStyle);
                 }
             } finally {
                 isStyling = false;
@@ -936,8 +1040,9 @@ export default definePlugin({
                     const selfId = getCurrentUserId();
                     if (userId === selfId) {
                         applyDisplayNameStylesToUser(member, true);
-                    } else if (resolveOtherUserNameStyle(userId)) {
-                        applyDisplayNameStylesToUser(member, false);
+                    } else {
+                        const otherStyle = resolveOtherUserNameStyle(userId);
+                        if (otherStyle) applyDisplayNameStylesToUser(member, false, otherStyle);
                     }
                 } finally {
                     isStyling = false;

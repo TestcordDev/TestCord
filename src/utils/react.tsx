@@ -19,8 +19,6 @@
 import { FluxDispatcher, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "@webpack/common";
 import type { ActionDispatch, DependencyList, ReactNode, RefCallback } from "react";
 
-import { checkIntersecting } from "./misc";
-
 export * from "./lazyReact";
 
 export const NoopComponent = () => null;
@@ -41,8 +39,10 @@ export function isPrimitiveReactNode(node: ReactNode): boolean {
  * own callback on every scroll frame past the viewport. One observer with a
  * callback map does the same work with a single native subscription.
  *
- * `checkIntersecting` is still consulted per element so an element already in
- * view on mount can skip the observer entirely (see useIntersection below).
+ * We intentionally let the shared IntersectionObserver report initial
+ * visibility asynchronously instead of calling getBoundingClientRect() inside
+ * the React commit ref callback, which forced synchronous style/layout reflows
+ * for every mounted codeblock and scroll sentinel.
  */
 const sharedObserverCallbacks = new WeakMap<Element, Set<(entry: IntersectionObserverEntry) => void>>();
 let sharedObserver: IntersectionObserver | null = null;
@@ -91,11 +91,6 @@ export const useIntersection = (intersectOnly = false): [
         unobserveRef.current = null;
 
         if (!element) return;
-
-        if (checkIntersecting(element)) {
-            setIntersecting(true);
-            if (intersectOnly) return;
-        }
 
         let done = false;
         const onEntry = (entry: IntersectionObserverEntry) => {

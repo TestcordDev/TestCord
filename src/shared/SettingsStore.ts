@@ -80,9 +80,11 @@ export class SettingsStore<T extends object> {
                 // on every single read) skips the two most expensive steps of the
                 // trap for the reads that happen most.
                 if (v === null || typeof v !== "object") {
-                    if (key in target) return v;
-                } else if (v[SYM_IS_PROXY]) {
-                    return v;
+                    if (v !== undefined || key in target) return v;
+                } else {
+                    if (v[SYM_IS_PROXY]) return v;
+                    const cachedProxy = self.proxyCache.get(v);
+                    if (cachedProxy !== undefined) return cachedProxy;
                 }
 
                 const proxyContext = self.proxyContexts.get(target);
