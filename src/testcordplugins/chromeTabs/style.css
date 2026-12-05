@@ -479,6 +479,15 @@
     isolation: isolate;
 }
 
+.tc-chrometabs-browser-active-titlebar > .tc-side-browser-tab {
+    top: var(--custom-app-top-bar-height, 32px);
+    height: auto;
+}
+
+.tc-chrometabs-browser-active-titlebar :has(> [data-window-chrome="true"]) > :not([data-window-chrome="true"]) {
+    visibility: hidden;
+}
+
 .tc-chrometabs-discord-content {
     display: contents;
 }

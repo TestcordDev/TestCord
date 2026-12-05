@@ -256,13 +256,21 @@ const openInNewTab: NavContextMenuPatchCallback = (children, props: { channel: C
 
 const SafeBrowserTab = ErrorBoundary.wrap(BrowserTab, { noop: true });
 
-function ChromeTabsAppMain({ children, className, ...rest }: ComponentProps<"div">) {
+interface ChromeTabsAppMainProps extends ComponentProps<"div"> {
+    titleBar?: boolean;
+}
+
+function ChromeTabsAppMain({ children, className, titleBar, ...rest }: ChromeTabsAppMainProps) {
     const tab = React.useSyncExternalStore(ChromeTabsStore.subscribe, ChromeTabsStore.getActiveWebTab);
     if (!IS_DISCORD_DESKTOP || !isPluginEnabled("SideBrowser")) return <div className={className} {...rest}>{children}</div>;
 
     return (
-        <div className={classes(className, tab?.web && "tc-chrometabs-browser-active")} {...rest}>
-            <div className="tc-chrometabs-discord-content" inert={!!tab?.web}>{children}</div>
+        <div className={classes(
+            className,
+            tab?.web && "tc-chrometabs-browser-active",
+            tab?.web && titleBar && "tc-chrometabs-browser-active-titlebar"
+        )} {...rest}>
+            <div className="tc-chrometabs-discord-content" inert={!!tab?.web && !titleBar}>{children}</div>
             {tab?.web && <SafeBrowserTab key={tab.web.pageId} tabId={tab.id} page={tab.web} />}
         </div>
     );
@@ -407,7 +415,7 @@ export default definePlugin({
         const { currentTarget, children, className, ...rest } = props;
         const { tabBarPosition, collapsible } = settings.store;
         if (tabBarPosition === "titlebar") {
-            return <ChromeTabsAppMain className={className} {...rest}>{children}</ChromeTabsAppMain>;
+            return <ChromeTabsAppMain className={className} {...rest} titleBar>{children}</ChromeTabsAppMain>;
         }
 
         const main = <ChromeTabsAppMain className="tc-chrometabs-app-main">{children}</ChromeTabsAppMain>;
