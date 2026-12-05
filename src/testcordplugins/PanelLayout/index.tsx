@@ -286,16 +286,38 @@ function cssVal(val: string): string {
     return JSON.stringify(val);
 }
 
+// Class-indexed CSS selectors stamped onto live panel elements by updateDomAttributes().
+// Replaces ~540 [class*=] substring wildcards in deracul-panel-layout / deracul-panel-custom
+// while keeping S's [class*=] selectors for one-time DOM discovery.
+const CS = {
+    panels: "section.vc-pl-panels",
+    panelContainer: "section.vc-pl-panels > .vc-pl-panel-container",
+    panelButtons: "section.vc-pl-panels > .vc-pl-panel-container > .vc-pl-panel-buttons",
+    panelButton: ".vc-pl-btn",
+    audioParent: ".vc-pl-audio-parent",
+    chevron: ".vc-pl-chevron",
+    callControls: ".vc-pl-call-controls",
+    callButton: ".vc-pl-btn",
+    accountWrapper: ".vc-pl-account-wrapper",
+} as const;
+
+const STAMPED_CLASSES = [
+    "vc-pl-panels",
+    "vc-pl-panel-container",
+    "vc-pl-panel-buttons",
+    "vc-pl-call-controls",
+    "vc-pl-audio-parent",
+    "vc-pl-chevron",
+    "vc-pl-btn",
+    "vc-pl-account-wrapper",
+] as const;
+
 function getBtnSelector(canonical: string): string {
     const label = cssVal(canonical);
     return [
-        `html body ${S.panelButtons} > [data-deracul-label=${label}]`,
-        `html body ${S.panelButtons} [data-deracul-label=${label}]`,
-        `html body ${S.panelContainer} [data-deracul-label=${label}]`,
-        `html body ${S.callControls} > [data-deracul-label=${label}]`,
-        `html body ${S.callControls} [data-deracul-label=${label}]`,
-        `html body ${S.panelButtons} [aria-label=${label}]`,
-        `html body ${S.callControls} [aria-label=${label}]`,
+        `html body ${CS.panels} [data-deracul-label=${label}]`,
+        `html body ${CS.panelButtons} [aria-label=${label}]`,
+        `html body ${CS.callControls} [aria-label=${label}]`,
     ].join(", ");
 }
 
@@ -497,10 +519,58 @@ function unpatchAudioParentRects() {
     patchedAudioParents.clear();
 }
 
+function clearStampedClasses() {
+    for (const cls of STAMPED_CLASSES) {
+        document.querySelectorAll(`.${cls}`).forEach(el => el.classList.remove(cls));
+    }
+}
+
 function updateDomAttributes() {
     const root = observedPanelsRoot?.isConnected
         ? observedPanelsRoot
         : document.querySelector<HTMLElement>(S.panelsContainer);
+    if (root && !root.classList.contains("vc-pl-panels")) {
+        root.classList.add("vc-pl-panels");
+    }
+
+    const panelButtonsEl = root
+        ? root.querySelector<HTMLElement>(SCOPED_PANEL_BUTTONS_SELECTOR)
+        : document.querySelector<HTMLElement>(S.panelButtons);
+    if (panelButtonsEl) {
+        if (!panelButtonsEl.classList.contains("vc-pl-panel-buttons")) {
+            panelButtonsEl.classList.add("vc-pl-panel-buttons");
+        }
+        const panelContainerEl = panelButtonsEl.parentElement;
+        if (panelContainerEl && !panelContainerEl.classList.contains("vc-pl-panel-container")) {
+            panelContainerEl.classList.add("vc-pl-panel-container");
+        }
+        for (const btn of Array.from(panelButtonsEl.querySelectorAll<HTMLElement>(S.panelButton))) {
+            if (!btn.classList.contains("vc-pl-btn")) btn.classList.add("vc-pl-btn");
+        }
+        for (const chev of Array.from(panelButtonsEl.querySelectorAll<HTMLElement>(S.chevron))) {
+            if (!chev.classList.contains("vc-pl-chevron")) chev.classList.add("vc-pl-chevron");
+        }
+    }
+
+    const accountWrapperEl = root
+        ? root.querySelector<HTMLElement>(S.accountWrapper)
+        : document.querySelector<HTMLElement>(S.accountWrapper);
+    if (accountWrapperEl && !accountWrapperEl.classList.contains("vc-pl-account-wrapper")) {
+        accountWrapperEl.classList.add("vc-pl-account-wrapper");
+    }
+
+    const callControlsEl = root
+        ? root.querySelector<HTMLElement>(S.callControls)
+        : document.querySelector<HTMLElement>(S.callControls);
+    if (callControlsEl) {
+        if (!callControlsEl.classList.contains("vc-pl-call-controls")) {
+            callControlsEl.classList.add("vc-pl-call-controls");
+        }
+        for (const btn of Array.from(callControlsEl.querySelectorAll<HTMLElement>(S.callButton))) {
+            if (!btn.classList.contains("vc-pl-btn")) btn.classList.add("vc-pl-btn");
+        }
+    }
+
     const btns = getAllButtons(true, root);
     for (const el of btns) {
         const rawLabel = getBtnLabelWithCallButtons(el);
@@ -511,11 +581,11 @@ function updateDomAttributes() {
         }
     }
 
-    const panelButtonsEl = root
-        ? root.querySelector(SCOPED_PANEL_BUTTONS_SELECTOR)
-        : document.querySelector(S.panelButtons);
     if (panelButtonsEl) {
         for (const parent of Array.from(panelButtonsEl.querySelectorAll<HTMLElement>(`:scope > ${S.audioParent}`))) {
+            if (!parent.classList.contains("vc-pl-audio-parent")) {
+                parent.classList.add("vc-pl-audio-parent");
+            }
             const owner = AUDIO_BUTTON_PAIRS.find(([primary, options]) =>
                 parent.querySelector(`[data-deracul-label=${cssVal(primary)}], [data-deracul-label=${cssVal(options)}]`)
             );
@@ -606,7 +676,7 @@ function gridCSS(selector: string, cols: number, gap: number) {
             justify-content: start !important;
             flex-shrink: 0 !important;
         }
-        ${selector} ${S.audioParent} {
+        ${selector} ${CS.audioParent} {
             display: flex !important;
             flex-direction: row !important;
             align-items: center !important;
@@ -647,9 +717,9 @@ function buildCSS(): string {
     const isCollapsed = Boolean(st.pluginsCollapsed);
     const lines: string[] = [];
 
-    const defaultBtn = `, ${S.callControls} ${S.callButton}[data-deracul-label="`;
-    const baseBtnHover =`${S.panelButtons} ${S.panelButton}:hover, ${S.previewButtonContainer} ${S.previewButton}:not(absolutelyNothing${!callButtonStylingCamera ? ", [data-deracul-label=\"Camera\"]" : ""}${!callButtonStylingScreenShare ? ", [data-deracul-label=\"Screen Share\"]" : ""}${!callButtonStylingActivity ? ", [data-deracul-label=\"Activity\"]" : ""}${!callButtonStylingSoundboard ? ", [data-deracul-label=\"Soundboard\"]" : ""}):hover${callButtonStylingCamera === true ? `${defaultBtn}Camera"]:hover` : ""}${callButtonStylingScreenShare === true ? `${defaultBtn}Screen Share"]:hover` : ""}${callButtonStylingActivity === true ? `${defaultBtn}Activity"]:hover` : ""}${callButtonStylingSoundboard === true ? `, ${S.callControls} [data-deracul-label="Soundboard"] ${S.callButton}[type="button"]:hover` : ""}`;
-    const baseBtn = `${S.panelButtons} ${S.panelButton}, ${S.previewButtonContainer} ${S.previewButton}:not(absolutelyNothing${!callButtonStylingCamera ? ", [data-deracul-label=\"Camera\"]" : ""}${!callButtonStylingScreenShare ? ", [data-deracul-label=\"Screen Share\"]" : ""}${!callButtonStylingActivity ? ", [data-deracul-label=\"Activity\"]" : ""}${!callButtonStylingSoundboard ? ", [data-deracul-label=\"Soundboard\"]" : ""})${callButtonStylingCamera === true ? `${defaultBtn}Camera"]` : ""}${callButtonStylingScreenShare === true ? `${defaultBtn}Screen Share"]` : ""}${callButtonStylingActivity === true ? `${defaultBtn}Activity"]` : ""}${callButtonStylingSoundboard === true ? `, ${S.callControls} [data-deracul-label="Soundboard"] ${S.callButton}[type="button"]` : ""}`;
+    const defaultBtn = `, ${CS.callControls} ${CS.callButton}[data-deracul-label="`;
+    const baseBtnHover = `${CS.panelButtons} ${CS.panelButton}:hover, ${S.previewButtonContainer} ${S.previewButton}:not(absolutelyNothing${!callButtonStylingCamera ? ", [data-deracul-label=\"Camera\"]" : ""}${!callButtonStylingScreenShare ? ", [data-deracul-label=\"Screen Share\"]" : ""}${!callButtonStylingActivity ? ", [data-deracul-label=\"Activity\"]" : ""}${!callButtonStylingSoundboard ? ", [data-deracul-label=\"Soundboard\"]" : ""}):hover${callButtonStylingCamera === true ? `${defaultBtn}Camera"]:hover` : ""}${callButtonStylingScreenShare === true ? `${defaultBtn}Screen Share"]:hover` : ""}${callButtonStylingActivity === true ? `${defaultBtn}Activity"]:hover` : ""}${callButtonStylingSoundboard === true ? `, ${CS.callControls} [data-deracul-label="Soundboard"] ${CS.callButton}[type="button"]:hover` : ""}`;
+    const baseBtn = `${CS.panelButtons} ${CS.panelButton}, ${S.previewButtonContainer} ${S.previewButton}:not(absolutelyNothing${!callButtonStylingCamera ? ", [data-deracul-label=\"Camera\"]" : ""}${!callButtonStylingScreenShare ? ", [data-deracul-label=\"Screen Share\"]" : ""}${!callButtonStylingActivity ? ", [data-deracul-label=\"Activity\"]" : ""}${!callButtonStylingSoundboard ? ", [data-deracul-label=\"Soundboard\"]" : ""})${callButtonStylingCamera === true ? `${defaultBtn}Camera"]` : ""}${callButtonStylingScreenShare === true ? `${defaultBtn}Screen Share"]` : ""}${callButtonStylingActivity === true ? `${defaultBtn}Activity"]` : ""}${callButtonStylingSoundboard === true ? `, ${CS.callControls} [data-deracul-label="Soundboard"] ${CS.callButton}[type="button"]` : ""}`;
 
     lines.push(`
         .SubModalButton {
@@ -812,7 +882,7 @@ function buildCSS(): string {
         .panellayout-scrollbar { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thin-thumb, var(--background-tertiary, var(--background-surface-highest))) transparent; }
     `);
 
-    lines.push(`${S.panelContainer} { height: auto !important; min-height: unset !important; }`);
+    lines.push(`${CS.panelContainer} { height: auto !important; min-height: unset !important; }`);
 
     lines.push(`
         .deracul-btn-preview svg, .deracul-btn-preview [class*="lottieIcon"] {
@@ -871,11 +941,11 @@ function buildCSS(): string {
     `);
 
     switch (st.userPanelLayout) {
-        case "grid2": lines.push(gridCSS(S.panelButtons, 2, gap)); break;
-        case "grid3": lines.push(gridCSS(S.panelButtons, 3, gap)); break;
+        case "grid2": lines.push(gridCSS(CS.panelButtons, 2, gap)); break;
+        case "grid3": lines.push(gridCSS(CS.panelButtons, 3, gap)); break;
         case "vertical":
-            lines.push(verticalCSS(S.panelButtons, gap, S.audioParent, S.panelButton));
-            lines.push(`${S.panelContainer} { flex-wrap: wrap !important; align-items: flex-start !important; padding-bottom: 6px !important; }`);
+            lines.push(verticalCSS(CS.panelButtons, gap, CS.audioParent, CS.panelButton));
+            lines.push(`${CS.panelContainer} { flex-wrap: wrap !important; align-items: flex-start !important; padding-bottom: 6px !important; }`);
             break;
         case "split_row":
         case "split_grid2":
@@ -887,39 +957,39 @@ function buildCSS(): string {
             if (st.userPanelLayout === "split_grid4") flexSize = `0 0 calc(25% - (${gap}px * 3 / 4))`;
 
             lines.push(`
-                ${S.panelContainer} {
+                ${CS.panelContainer} {
                     display: flex !important; flex-wrap: wrap !important; gap: ${gap}px !important;
                     height: auto !important; padding: 8px !important; align-items: center !important;
                 }
-                ${S.panelContainer}::before {
+                ${CS.panelContainer}::before {
                     content: "" !important; order: 20000 !important; width: 100% !important;
                     height: 1px !important; background: var(--background-modifier-accent, var(--border-muted)) !important; margin: 2px 0 !important;
                 }
-                ${S.accountWrapper} {
+                ${CS.accountWrapper} {
                     order: 30000 !important; flex: 1 1 auto !important; min-width: 0 !important; margin-right: auto !important;
                 }
-                ${S.panelButtons} { display: contents !important; }
-                ${S.panelButtons} > :where(*:not(${S.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button)) {
+                ${CS.panelButtons} { display: contents !important; }
+                ${CS.panelButtons} > :where(*:not(${CS.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button)) {
                     order: 10000; justify-content: center !important; align-items: center !important; flex: ${flexSize} !important;
                 }
-                ${S.panelButtons} > :where(*:not(${S.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button)) > button {
+                ${CS.panelButtons} > :where(*:not(${CS.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button)) > button {
                     width: 100% !important; display: flex !important; justify-content: center !important; align-items: center !important;
                 }
-                ${S.panelButtons} > ${S.audioParent},
-                ${S.panelButtons} > [data-deracul-label="User Settings"],
-                ${S.panelButtons} > [data-deracul-label="Mute"],
-                ${S.panelButtons} > [data-deracul-label="Deafen"] {
+                ${CS.panelButtons} > ${CS.audioParent},
+                ${CS.panelButtons} > [data-deracul-label="User Settings"],
+                ${CS.panelButtons} > [data-deracul-label="Mute"],
+                ${CS.panelButtons} > [data-deracul-label="Deafen"] {
                     order: 40000; margin: 0 !important;
                 }
-                ${S.panelButtons} > .vc-panel-collapse-button {
+                ${CS.panelButtons} > .vc-panel-collapse-button {
                     order: 35000 !important; margin: 0 !important;
                 }
             `);
 
             if (isCollapsed) {
                 lines.push(`
-                    ${S.panelContainer}::before { display: none !important; }
-                    ${S.panelButtons} > *:not(${S.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button) {
+                    ${CS.panelContainer}::before { display: none !important; }
+                    ${CS.panelButtons} > *:not(${CS.audioParent}):not([data-deracul-label="User Settings"]):not([data-deracul-label="Mute"]):not([data-deracul-label="Deafen"]):not(.vc-panel-collapse-button) {
                         display: none !important;
                     }
                 `);
@@ -927,7 +997,7 @@ function buildCSS(): string {
 
             if (settings.store.hideLine) {
                 lines.push(`
-                    ${S.panelContainer}::before {
+                    ${CS.panelContainer}::before {
                         opacity: 0
                     }
                 `);
@@ -936,43 +1006,43 @@ function buildCSS(): string {
         }
         case "all_top":
             lines.push(`
-                ${S.panelContainer} { display: flex !important; flex-wrap: wrap !important; gap: ${gap}px !important; height: auto !important; padding: 8px !important; }
-                ${S.panelContainer}::before { content: "" !important; flex-basis: 100% !important; order: 2 !important; height: 0 !important; margin: 0 !important; }
-                ${S.accountWrapper} { order: 3 !important; flex: 1 1 auto !important; min-width: 0 !important; margin-right: auto !important; }
-                ${S.panelButtons} { display: flex !important; flex-wrap: wrap !important; order: 1 !important; gap: ${gap}px !important; width: 100% !important; }
+                ${CS.panelContainer} { display: flex !important; flex-wrap: wrap !important; gap: ${gap}px !important; height: auto !important; padding: 8px !important; }
+                ${CS.panelContainer}::before { content: "" !important; flex-basis: 100% !important; order: 2 !important; height: 0 !important; margin: 0 !important; }
+                ${CS.accountWrapper} { order: 3 !important; flex: 1 1 auto !important; min-width: 0 !important; margin-right: auto !important; }
+                ${CS.panelButtons} { display: flex !important; flex-wrap: wrap !important; order: 1 !important; gap: ${gap}px !important; width: 100% !important; }
             `);
             break;
-        case "hidden": lines.push(`${S.panelButtons} { display: none !important; }`); break;
+        case "hidden": lines.push(`${CS.panelButtons} { display: none !important; }`); break;
         default:
-            if (gap !== 4) lines.push(`${S.panelButtons} { gap: ${gap}px !important; }`);
+            if (gap !== 4) lines.push(`${CS.panelButtons} { gap: ${gap}px !important; }`);
             break;
     }
 
     switch (st.callControlsLayout) {
-        case "grid2": lines.push(gridCSS(S.callControls, 2, gap)); break;
+        case "grid2": lines.push(gridCSS(CS.callControls, 2, gap)); break;
         case "vertical":
             lines.push(`
-                ${S.callControls} { display: flex !important; flex-direction: column !important; gap: ${gap}px !important; height: auto !important; align-items: stretch !important; }
+                ${CS.callControls} { display: flex !important; flex-direction: column !important; gap: ${gap}px !important; height: auto !important; align-items: stretch !important; }
                 ${S.callContainer} { height: auto !important; align-items: flex-start !important; flex-wrap: wrap !important; }
             `);
             break;
-        case "hidden": lines.push(`${S.callControls} { display: none !important; }`); break;
+        case "hidden": lines.push(`${CS.callControls} { display: none !important; }`); break;
         default:
-            if (gap !== 4) lines.push(`${S.callControls} { gap: ${gap}px !important; }`);
+            if (gap !== 4) lines.push(`${CS.callControls} { gap: ${gap}px !important; }`);
             break;
     }
 
     if (st.iconSize !== 20) {
-        lines.push(`${S.panelButtons} ${S.panelButton} svg, ${S.panelButtons} ${S.panelButton} [class*="lottieIcon_"] { width: ${st.iconSize}px !important; height: ${st.iconSize}px !important; }`);
+        lines.push(`${CS.panelButtons} ${CS.panelButton} svg, ${CS.panelButtons} ${CS.panelButton} [class*="lottieIcon_"] { width: ${st.iconSize}px !important; height: ${st.iconSize}px !important; }`);
     }
     if (st.buttonContainerSize !== 32) {
         lines.push(`
-            ${S.panelButtons} ${S.panelButton} {
+            ${CS.panelButtons} ${CS.panelButton} {
                 width: ${st.buttonContainerSize}px !important; height: ${st.buttonContainerSize}px !important;
                 min-width: unset !important; min-height: unset !important; padding: 0 !important;
                 display: flex !important; align-items: center !important; justify-content: center !important;
             }
-            ${S.panelButtons} ${S.panelButton} [class*="contents_"] { display: flex !important; align-items: center !important; justify-content: center !important; }
+            ${CS.panelButtons} ${CS.panelButton} [class*="contents_"] { display: flex !important; align-items: center !important; justify-content: center !important; }
         `);
     }
 
@@ -1003,19 +1073,19 @@ function buildCSS(): string {
 
     // Opacity
     if (st.panelOpacity !== 100) {
-        lines.push(`${S.panelButtons} { opacity: ${st.panelOpacity / 100} !important; transition: opacity 0.2s !important; }`);
-        lines.push(`${S.panelButtons}:hover { opacity: 1 !important; }`);
+        lines.push(`${CS.panelButtons} { opacity: ${st.panelOpacity / 100} !important; transition: opacity 0.2s !important; }`);
+        lines.push(`${CS.panelButtons}:hover { opacity: 1 !important; }`);
     }
 
     if (st.panelBackgroundColor) {
         const bgColor = applyColorAlpha(st.panelBackgroundColor, 100 - st.panelBackgroundOpacity);
         lines.push(`
-            section[class*="panels_"],
+            ${CS.panels},
             .panels__5e434 {
                 background: ${bgColor} !important;
                 background-color: ${bgColor} !important;
             }
-            ${S.panelContainer} {
+            ${CS.panelContainer} {
                 background: transparent !important;
                 background-color: transparent !important;
             }
@@ -1029,30 +1099,30 @@ function buildCSS(): string {
     }
 
     if ((st.buttonStyle === "outlineold" || st.buttonStyle === "outlined") && st.hoverEffect === "glow") {
-        lines.push(`${S.panelButtons} ${S.panelButton}[class*="plated_"]:not([class*="plateMuted_"]) { background: transparent !important }`);
+        lines.push(`${CS.panelButtons} ${CS.panelButton}[class*="plated_"]:not([class*="plateMuted_"]) { background: transparent !important }`);
     }
 
     if (st.buttonStyle === "outlineold" || st.buttonStyle === "outlined") {
-        lines.push(`absolutelyNothing${callButtonStylingCamera === true ? `${defaultBtn}Camera"]:not([aria-pressed="true"])` : ""}${callButtonStylingScreenShare === true ? `${defaultBtn}Screen Share"]:not([aria-pressed="true"])` : ""}${callButtonStylingActivity === true ? `${defaultBtn}Activity"]:not([aria-pressed="true"])` : ""}${callButtonStylingSoundboard === true ? `, ${S.callControls} [data-deracul-label="Soundboard"] ${S.callButton}[type="button"]:not([aria-pressed="true"])` : ""} { background: transparent !important }`);
+        lines.push(`absolutelyNothing${callButtonStylingCamera === true ? `${defaultBtn}Camera"]:not([aria-pressed="true"])` : ""}${callButtonStylingScreenShare === true ? `${defaultBtn}Screen Share"]:not([aria-pressed="true"])` : ""}${callButtonStylingActivity === true ? `${defaultBtn}Activity"]:not([aria-pressed="true"])` : ""}${callButtonStylingSoundboard === true ? `, ${CS.callControls} [data-deracul-label="Soundboard"] ${CS.callButton}[type="button"]:not([aria-pressed="true"])` : ""} { background: transparent !important }`);
     }
 
     if (st.hideDisconnect) lines.push(`${S.disconnect} { display: none !important; }`);
     if (st.hideVoiceStatus) lines.push(`${S.voiceStatus} { display: none !important; }`);
     if (st.hidePingIcon) lines.push(`${S.pingIcon} { display: none !important; }`);
     if (st.callCompact) {
-        lines.push(`${S.callControls} ${S.callButton}[type="button"] { min-width: unset !important; padding: 4px 8px !important; flex: unset !important; }`);
-        lines.push(`${S.callControls} ${S.callButton}[type="button"] [class*="lottieIcon_"], ${S.callControls} ${S.callButton} svg { width: 18px !important; height: 18px !important; }`);
+        lines.push(`${CS.callControls} ${CS.callButton}[type="button"] { min-width: unset !important; padding: 4px 8px !important; flex: unset !important; }`);
+        lines.push(`${CS.callControls} ${CS.callButton}[type="button"] [class*="lottieIcon_"], ${CS.callControls} ${CS.callButton} svg { width: 18px !important; height: 18px !important; }`);
     }
     if (st.hideUserPanelButton) lines.push(`${getBtnSelector("Panel Layout")} { display: none !important; }`);
 
     if (st.lockButtonPosition) {
         const isSplit = ["split_row", "split_grid2", "split_grid3", "split_grid4", "all_top"].includes(st.userPanelLayout);
         if (!isSplit) {
-            lines.push(`${S.panelContainer} { flex-wrap: nowrap !important; }`);
-            lines.push(`${S.panelButtons} { flex-wrap: nowrap !important; flex-shrink: 0 !important; }`);
+            lines.push(`${CS.panelContainer} { flex-wrap: nowrap !important; }`);
+            lines.push(`${CS.panelButtons} { flex-wrap: nowrap !important; flex-shrink: 0 !important; }`);
         }
         lines.push(`
-            ${S.accountWrapper} {
+            ${CS.accountWrapper} {
                 max-width: 100% !important;
                 flex: 1 !important;
             }
@@ -1061,9 +1131,9 @@ function buildCSS(): string {
 
     if (st.fixProfileNameplate) {
         lines.push(`
-            ${S.panelContainer} [class*="container_"] { border-radius: 0px !important; }
-            ${S.panelContainer} { border-radius: 0px !important; overflow: hidden !important; }
-            section[class*="panels_"]:not(:has(.vc-whos-watching-screenshare-panel, .vc-whos-watching-spectating-panel)),
+            ${CS.panelContainer} [class*="container_"] { border-radius: 0px !important; }
+            ${CS.panelContainer} { border-radius: 0px !important; overflow: hidden !important; }
+            ${CS.panels}:not(:has(.vc-whos-watching-screenshare-panel, .vc-whos-watching-spectating-panel)),
             .panels__5e434:not(:has(.vc-whos-watching-screenshare-panel, .vc-whos-watching-spectating-panel)) { overflow: hidden !important; }
         `);
     }
@@ -1084,10 +1154,10 @@ function buildCSS(): string {
 
     lines.push(`
         /* Fix active effect background pill visibility when hovering with scale up */
-        ${S.panelContainer} [class*="item"]:hover [class*="pill"],
-        ${S.panelContainer} [class*="wrapper"]:hover [class*="pill"],
-        ${S.panelContainer} [class*="pill_"]:hover,
-        ${S.panelContainer} [class*="pill"] > [class*="item"] {
+        ${CS.panelContainer} [class*="item"]:hover [class*="pill"],
+        ${CS.panelContainer} [class*="wrapper"]:hover [class*="pill"],
+        ${CS.panelContainer} [class*="pill_"]:hover,
+        ${CS.panelContainer} [class*="pill"] > [class*="item"] {
             opacity: 1 !important;
             visibility: visible !important;
             z-index: 10 !important;
@@ -1103,7 +1173,7 @@ function buildCustomCSS(): string {
     const isSplit = ["split_row", "split_grid2", "split_grid3", "split_grid4"].includes(layout);
 
     lines.push(`
-        section[class*="panels_"],
+        ${CS.panels},
         .panels__5e434 {
             display: flex !important;
             flex-direction: column !important;
@@ -1112,11 +1182,11 @@ function buildCustomCSS(): string {
         /* The quest bar (.mask_ with Discord's native margin-top:-100vh / padding-top:100vh
            flow trick) MUST stay position:static — forcing it absolute breaks its
            containing block and makes the banner overlap the panel module. */
-        section[class*="panels_"] > [class*="mask_"] [class*="wrapper_"] {
+        ${CS.panels} > [class*="mask_"] [class*="wrapper_"] {
             z-index: 2 !important;
         }
-        section[class*="panels_"] .vc-whos-watching-screenshare-panel,
-        section[class*="panels_"] .vc-whos-watching-spectating-panel {
+        ${CS.panels} .vc-whos-watching-screenshare-panel,
+        ${CS.panels} .vc-whos-watching-spectating-panel {
             overflow: visible !important;
             flex-shrink: 0 !important;
         }
@@ -1130,20 +1200,20 @@ function buildCustomCSS(): string {
 
             if (item.type === "voice-connected") {
                 lines.push(`
-                    section[class*="panels_"] > ${classNameToSelector(VoicePanelClasses.wrapper)},
-                    section[class*="panels_"] > ${classNameToSelector(VoicePanelClasses.container)} {
+                    ${CS.panels} > ${classNameToSelector(VoicePanelClasses.wrapper)},
+                    ${CS.panels} > ${classNameToSelector(VoicePanelClasses.container)} {
                         order: ${orderVal} !important;
                         ${hiddenStyle}
                     }
-                    section[class*="panels_"] > .vc-whos-watching-screenshare-panel,
-                    section[class*="panels_"] > .vc-whos-watching-spectating-panel {
+                    ${CS.panels} > .vc-whos-watching-screenshare-panel,
+                    ${CS.panels} > .vc-whos-watching-spectating-panel {
                         order: ${orderVal} !important;
                     }
                 `);
             } else if (item.type === "native-activity-banner" || item.id === "activity-banner" || item.moduleId === "activity-banner") {
                 lines.push(`
-                    section[class*="panels_"] > [class*="activityPanel_"],
-                    section[class*="panels_"] > div:has(> [class*="activityPanel_"]),
+                    ${CS.panels} > [class*="activityPanel_"],
+                    ${CS.panels} > div:has(> [class*="activityPanel_"]),
                     .vc-panel-module-item[data-module-id="activity-banner"] {
                         order: ${orderVal} !important;
                         ${hiddenStyle}
@@ -1151,7 +1221,7 @@ function buildCustomCSS(): string {
                 `);
             } else if (item.type === "account-panel") {
                 lines.push(`
-                    section[class*="panels_"] > [class*="container_"] {
+                    ${CS.panelContainer} {
                         order: ${orderVal} !important;
                         ${hiddenStyle}
                     }
@@ -1185,7 +1255,7 @@ function buildCustomCSS(): string {
 
         if (primaryOrder == null && optionsOrder == null) continue;
 
-        const pairSelector = `${S.panelButtons} > ${S.audioParent}[data-deracul-pair=${cssVal(primary)}]`;
+        const pairSelector = `${CS.panelButtons} > ${CS.audioParent}[data-deracul-pair=${cssVal(primary)}]`;
         const primaryHidden = Boolean(primaryCfg?.hidden);
         const optionsHidden = Boolean(optionsCfg?.hidden);
 
@@ -1267,16 +1337,16 @@ function buildCustomCSS(): string {
             const label = getCanonicalLabel(cfg.label);
 
             lines.push(`
-                ${S.callControls} [data-deracul-label="${label}"] ${S.callButton}[type="button"]:not([aria-pressed="false"], ${S.chevron}):hover,
-                ${S.callControls} [data-deracul-label="${label}"] ${S.callButton}[type="button"]:not([aria-pressed="false"], ${S.chevron}),
-                ${S.panelButtons} ${S.panelButton}[data-deracul-label="${label}"]:not([aria-checked="false"], ${S.chevron}):hover,
-                ${S.panelButtons} ${S.panelButton}[data-deracul-label="${label}"]:not([aria-checked="false"], ${S.chevron}),
-                ${S.callControls} ${S.callButton}[data-deracul-label="${label}"]:not([aria-pressed="false"], ${S.chevron}):hover,
-                ${S.callControls} ${S.callButton}[data-deracul-label="${label}"]:not([aria-pressed="false"], ${S.chevron}),
-                ${S.panelButtons} ${S.panelButton}[aria-label="${label}"]:not([aria-checked="false"], ${S.chevron}):hover,
-                ${S.panelButtons} ${S.panelButton}[aria-label="${label}"]:not([aria-checked="false"], ${S.chevron}),
-                ${S.panelButtons} ${S.chevron}[aria-label="${label}"][class*=popoutOpen_]:hover,
-                ${S.panelButtons} ${S.chevron}[aria-label="${label}"][class*=popoutOpen_],
+                ${CS.callControls} [data-deracul-label="${label}"] ${CS.callButton}[type="button"]:not([aria-pressed="false"], ${CS.chevron}):hover,
+                ${CS.callControls} [data-deracul-label="${label}"] ${CS.callButton}[type="button"]:not([aria-pressed="false"], ${CS.chevron}),
+                ${CS.panelButtons} ${CS.panelButton}[data-deracul-label="${label}"]:not([aria-checked="false"], ${CS.chevron}):hover,
+                ${CS.panelButtons} ${CS.panelButton}[data-deracul-label="${label}"]:not([aria-checked="false"], ${CS.chevron}),
+                ${CS.callControls} ${CS.callButton}[data-deracul-label="${label}"]:not([aria-pressed="false"], ${CS.chevron}):hover,
+                ${CS.callControls} ${CS.callButton}[data-deracul-label="${label}"]:not([aria-pressed="false"], ${CS.chevron}),
+                ${CS.panelButtons} ${CS.panelButton}[aria-label="${label}"]:not([aria-checked="false"], ${CS.chevron}):hover,
+                ${CS.panelButtons} ${CS.panelButton}[aria-label="${label}"]:not([aria-checked="false"], ${CS.chevron}),
+                ${CS.panelButtons} ${CS.chevron}[aria-label="${label}"][class*=popoutOpen_]:hover,
+                ${CS.panelButtons} ${CS.chevron}[aria-label="${label}"][class*=popoutOpen_],
                 ${S.previewButtonOn}[data-deracul-label="${label}"]:hover,
                 ${S.previewButtonOn}[data-deracul-label="${label}"] {
                     background-color: ${finalColor} !important;
@@ -1300,16 +1370,16 @@ function buildCustomCSS(): string {
             const label = getCanonicalLabel(cfg.label);
 
             lines.push(`
-                ${S.callControls} [data-deracul-label="${label}"] ${S.callButton}[aria-pressed="false"][type="button"]:hover,
-                ${S.callControls} [data-deracul-label="${label}"] ${S.callButton}[aria-pressed="false"][type="button"],
-                ${S.panelButtons} ${S.panelButton}[data-deracul-label="${label}"][aria-checked="false"]:hover,
-                ${S.panelButtons} ${S.panelButton}[data-deracul-label="${label}"][aria-checked="false"],
-                ${S.callControls} ${S.callButton}[data-deracul-label="${label}"][aria-pressed="false"]:hover,
-                ${S.callControls} ${S.callButton}[data-deracul-label="${label}"][aria-pressed="false"],
-                ${S.panelButtons} ${S.panelButton}[aria-label="${label}"][aria-checked="false"]:hover,
-                ${S.panelButtons} ${S.panelButton}[aria-label="${label}"][aria-checked="false"],
-                ${S.panelButtons} ${S.chevron}[aria-label="${label}"]:not([class*=popoutOpen_]):hover,
-                ${S.panelButtons} ${S.chevron}[aria-label="${label}"]:not([class*=popoutOpen_]),
+                ${CS.callControls} [data-deracul-label="${label}"] ${CS.callButton}[aria-pressed="false"][type="button"]:hover,
+                ${CS.callControls} [data-deracul-label="${label}"] ${CS.callButton}[aria-pressed="false"][type="button"],
+                ${CS.panelButtons} ${CS.panelButton}[data-deracul-label="${label}"][aria-checked="false"]:hover,
+                ${CS.panelButtons} ${CS.panelButton}[data-deracul-label="${label}"][aria-checked="false"],
+                ${CS.callControls} ${CS.callButton}[data-deracul-label="${label}"][aria-pressed="false"]:hover,
+                ${CS.callControls} ${CS.callButton}[data-deracul-label="${label}"][aria-pressed="false"],
+                ${CS.panelButtons} ${CS.panelButton}[aria-label="${label}"][aria-checked="false"]:hover,
+                ${CS.panelButtons} ${CS.panelButton}[aria-label="${label}"][aria-checked="false"],
+                ${CS.panelButtons} ${CS.chevron}[aria-label="${label}"]:not([class*=popoutOpen_]):hover,
+                ${CS.panelButtons} ${CS.chevron}[aria-label="${label}"]:not([class*=popoutOpen_]),
                 ${S.previewButtonOff}[data-deracul-label="${label}"]:hover,
                 ${S.previewButtonOff}[data-deracul-label="${label}"] {
                     --custom-nameplate-neutral-hovered: ${finalColorHovered} !important;
@@ -4128,6 +4198,7 @@ export default definePlugin({
         stopModuleManager();
         stopObserver();
         unpatchAudioParentRects();
+        clearStampedClasses();
         SettingsStore.removeChangeListener("plugins.TestcordHelper.userAreaButtonIconColor", apply);
         document.getElementById(STYLE_ID)?.remove();
         document.getElementById(CUSTOM_STYLE_ID)?.remove();
