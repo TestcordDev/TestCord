@@ -77,7 +77,7 @@ async function loadDomains(request: AbortController) {
         if (isCachedDomainList(cached)) {
             domains = new Set(cached.domains);
             cachedEtag = cached.etag;
-            cacheFresh = domains.size > 0 && (Date.now() - cached.fetchedAt) < CACHE_REFRESH_TTL_MS;
+            cacheFresh = domains.size > 0 && Boolean(cachedEtag) && (Date.now() - cached.fetchedAt) < CACHE_REFRESH_TTL_MS;
         } else if (Array.isArray(cached)) {
             domains = new Set(normalizeDomains(cached));
         }
