@@ -16,7 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import ErrorBoundary from "@components/ErrorBoundary";
+import { getErrorBoundary } from "@components/ErrorBoundary";
 import { Logger } from "@utils/Logger";
 import { JSX, ReactNode } from "react";
 
@@ -60,11 +60,13 @@ export function _modifyAccessories(
     try {
         if (accessories.size === 0) return elements;
 
-        for (const [key, accessory] of accessories.entries()) {
+        const Boundary = getErrorBoundary();
+
+        for (const [key, accessory] of accessories) {
             const res = (
-                <ErrorBoundary noop message={accessoryErrorMessages.get(key)} key={key}>
+                <Boundary noop message={accessoryErrorMessages.get(key)} key={key}>
                     <accessory.render {...props} />
-                </ErrorBoundary>
+                </Boundary>
             );
 
             if (accessory.position == null) {
