@@ -4,19 +4,19 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "../settings.css";
-
 import { showToast, TextInput, useEffect, useState } from "@webpack/common";
 import type { JSX, KeyboardEvent } from "react";
 
 import { getQuestifySettings } from "../settings/access";
 import { setSettingsSearchQuery, useSettingsSearchMatchCount, useSettingsSearchQuery } from "../settings/search";
 import { q } from "../utils/ui";
+import { useQuestifySettingsStyle } from "./shared";
 
 const KONAMI_CODE_LABEL = "Konami Code";
 const KONAMI_ARROWS: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
 
 export function SettingsSearch(): JSX.Element {
+    useQuestifySettingsStyle();
     const query = useSettingsSearchQuery();
     const matchCount = useSettingsSearchMatchCount();
     const [inputValue, setInputValue] = useState(query);
