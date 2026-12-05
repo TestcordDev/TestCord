@@ -423,9 +423,12 @@ function getButtonLabel(button: HTMLElement): string | null {
 
 // ─── DOM Attribute Injection ──────────────────────────────────────────────────
 
-let observer: ReturnType<typeof setInterval> | null = null;
+let observer: MutationObserver | null = null;
+let reconnectTimer: ReturnType<typeof setInterval> | null = null;
+let observedPanelsRoot: HTMLElement | null = null;
 let updateQueued = false;
 let updateFrame = 0;
+const SCOPED_PANEL_BUTTONS_SELECTOR = ":scope > [class*=\"container_\"] > [class*=\"buttons_\"]";
 
 const patchedAudioParents = new Set<HTMLElement>();
 
@@ -469,7 +472,7 @@ function patchAudioParentRect(el: HTMLElement) {
     };
 }
 
-function patchAudioParentRects() {
+function patchAudioParentRects(panelButtonsEl?: Element | null) {
     for (const el of patchedAudioParents) {
         if (!el.isConnected) {
             delete (el as Partial<HTMLElement>).getBoundingClientRect;
@@ -478,7 +481,7 @@ function patchAudioParentRects() {
         }
     }
 
-    const panelButtons = document.querySelector(S.panelButtons);
+    const panelButtons = panelButtonsEl !== undefined ? panelButtonsEl : document.querySelector(S.panelButtons);
     if (!panelButtons) return;
 
     for (const el of Array.from(panelButtons.querySelectorAll<HTMLElement>(`:scope > ${S.audioParent}`))) {
@@ -495,7 +498,10 @@ function unpatchAudioParentRects() {
 }
 
 function updateDomAttributes() {
-    const btns = getAllButtons();
+    const root = observedPanelsRoot?.isConnected
+        ? observedPanelsRoot
+        : document.querySelector<HTMLElement>(S.panelsContainer);
+    const btns = getAllButtons(true, root);
     for (const el of btns) {
         const rawLabel = getBtnLabelWithCallButtons(el);
         if (!rawLabel) continue;
@@ -505,7 +511,9 @@ function updateDomAttributes() {
         }
     }
 
-    const panelButtonsEl = document.querySelector(S.panelButtons);
+    const panelButtonsEl = root
+        ? root.querySelector(SCOPED_PANEL_BUTTONS_SELECTOR)
+        : document.querySelector(S.panelButtons);
     if (panelButtonsEl) {
         for (const parent of Array.from(panelButtonsEl.querySelectorAll<HTMLElement>(`:scope > ${S.audioParent}`))) {
             const owner = AUDIO_BUTTON_PAIRS.find(([primary, options]) =>
@@ -520,28 +528,58 @@ function updateDomAttributes() {
         }
     }
 
-    patchAudioParentRects();
+    patchAudioParentRects(panelButtonsEl);
+}
+
+function scheduleDomUpdate() {
+    if (updateQueued) return;
+    updateQueued = true;
+    updateFrame = requestAnimationFrame(() => {
+        updateQueued = false;
+        updateFrame = 0;
+        updateDomAttributes();
+    });
+}
+
+function attachPanelsObserver(): boolean {
+    if (observedPanelsRoot?.isConnected && observer) return true;
+    const root = document.querySelector<HTMLElement>(S.panelsContainer);
+    if (!root) return false;
+
+    observer?.disconnect();
+    observedPanelsRoot = root;
+    observer = new MutationObserver(scheduleDomUpdate);
+    observer.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["aria-label", "aria-describedby"],
+    });
+    updateDomAttributes();
+    return true;
 }
 
 function startObserver() {
-    if (observer) return;
-    observer = setInterval(() => {
-        if (updateQueued) return;
-        updateQueued = true;
-        updateFrame = requestAnimationFrame(() => {
-            updateQueued = false;
-            updateFrame = 0;
-            updateDomAttributes();
-        });
-    }, 1000);
-    updateDomAttributes();
+    if (observer || reconnectTimer) return;
+    attachPanelsObserver();
+    // Low-frequency liveness check: O(1) when panels root is still connected,
+    // only re-queries the DOM if the user panel hasn't mounted yet or remounted.
+    reconnectTimer = setInterval(() => {
+        if (observedPanelsRoot?.isConnected && observer) return;
+        attachPanelsObserver();
+    }, 3000);
 }
 
 function stopObserver() {
     if (observer) {
-        clearInterval(observer);
+        observer.disconnect();
         observer = null;
     }
+    if (reconnectTimer) {
+        clearInterval(reconnectTimer);
+        reconnectTimer = null;
+    }
+    observedPanelsRoot = null;
     if (updateFrame) {
         cancelAnimationFrame(updateFrame);
         updateFrame = 0;
