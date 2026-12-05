@@ -18,7 +18,7 @@ import { Logger } from "@utils/Logger";
 import { Margins } from "@utils/margins";
 import { classes } from "@utils/misc";
 import { getPluginWarning, PluginWarningInfo } from "@utils/pluginWarnings";
-import { getTestcordModifiedDetails, isTestcordModified, TestcordPluginIconUrl } from "@utils/testcordIcons";
+import { getTestcordModifiedDetails, isTestcordModified, ModifiedVencordPluginIconUrl, TestcordPluginIconUrl } from "@utils/testcordIcons";
 import { Plugin, PluginTag } from "@utils/types";
 import { openModal, React, showToast, Toasts, Tooltip } from "@webpack/common";
 
@@ -221,7 +221,7 @@ showToast(msg, Toasts.Type.FAILURE, {
         },
         {
             condition: isModifiedPlugin,
-            src: "https://equicord.org/assets/icons/equicord/modified.png",
+            src: ModifiedVencordPluginIconUrl,
             alt: "Modified",
             title: "Modified Vencord Plugin"
         },
