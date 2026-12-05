@@ -19,27 +19,22 @@ body {
     app-region: drag !important;
 }
 
-/* All interactive elements inside the titlebar (and overlays) must be clickable (no-drag) */
+/* All interactive elements inside the titlebar (and overlays) must be clickable (no-drag).
+   app-region: no-drag on an interactive element covers its full hit box without needing
+   universal ` *` descendant selectors (which land in Chromium's universal rule bucket and
+   get tested right-to-left against every DOM node on every style recalc). */
 .vc-titlebar-drag a,
-.vc-titlebar-drag a *,
 .vc-titlebar-drag button,
-.vc-titlebar-drag button *,
 .vc-titlebar-drag .backForwardButtons,
-.vc-titlebar-drag .backForwardButtons *,
 .vc-titlebar-drag [class*="backForwardButtons"],
-.vc-titlebar-drag [class*="backForwardButtons"] *,
 .vc-titlebar-drag [role="button"],
-.vc-titlebar-drag [role="button"] *,
 .vc-titlebar-drag [tabindex],
 .vc-titlebar-drag [class*="clickable"],
 .vc-titlebar-drag [class*="winButton"],
 .vc-titlebar-drag [class*="winButtons"],
 .vc-titlebar-drag .tc-chrometabs-tab,
-.vc-titlebar-drag .tc-chrometabs-tab *,
 .vc-titlebar-drag .tc-chrometabs-new-tab,
-.vc-titlebar-drag .tc-chrometabs-new-tab *,
 .vc-titlebar-drag [role="tab"],
-.vc-titlebar-drag [role="tab"] *,
 .vc-titlebar-drag input,
 .vc-titlebar-drag textarea,
 .vc-titlebar-drag [contenteditable="true"],
@@ -71,11 +66,9 @@ body {
     app-region: no-drag !important;
 }
 
-/* Ensure interactive elements inside the titlebar can receive clicks */
+/* Ensure interactive elements inside the titlebar can receive clicks (pointer-events inherits) */
 .vc-titlebar-drag .backForwardButtons,
-.vc-titlebar-drag .backForwardButtons *,
 .vc-titlebar-drag [class*="backForwardButtons"],
-.vc-titlebar-drag [class*="backForwardButtons"] *,
 .vc-titlebar-drag a,
 .vc-titlebar-drag button,
 .vc-titlebar-drag [role="button"],
