@@ -577,17 +577,38 @@ export default definePlugin({
     },
 
     patchFakeNitroStickers(stickers: Array<any>, message: Message) {
+        const { content, attachments } = message;
+        const contentMightMatch = Boolean(content && (content.includes("/stickers/") || content.includes("/attachments/")));
+        let hasGifAttachment = false;
+        if (attachments?.length) {
+            for (let i = 0; i < attachments.length; i++) {
+                if (attachments[i].content_type === "image/gif") {
+                    hasGifAttachment = true;
+                    break;
+                }
+            }
+        }
+        if (!contentMightMatch && !hasGifAttachment) return stickers;
+
+        const transformCompoundSentence = settings.store.transformCompoundSentence;
         const itemsToMaybePush: Array<string> = [];
 
-        const contentItems = message.content.split(/\s/);
-        if (settings.store.transformCompoundSentence) itemsToMaybePush.push(...contentItems);
-        else if (contentItems.length === 1) itemsToMaybePush.push(contentItems[0]);
-        else if (hyperLinkOnlyRegex.test(message.content)) itemsToMaybePush.push(message.content);
+        if (contentMightMatch) {
+            const contentItems = content.split(/\s/);
+            if (transformCompoundSentence) itemsToMaybePush.push(...contentItems);
+            else if (contentItems.length === 1) itemsToMaybePush.push(contentItems[0]);
+            else if (hyperLinkOnlyRegex.test(content)) itemsToMaybePush.push(content);
+        }
 
-        itemsToMaybePush.push(...message.attachments.filter(attachment => attachment.content_type === "image/gif").map(attachment => attachment.url));
+        if (hasGifAttachment) {
+            for (let i = 0; i < attachments.length; i++) {
+                const attachment = attachments[i];
+                if (attachment.content_type === "image/gif") itemsToMaybePush.push(attachment.url);
+            }
+        }
 
         for (const item of itemsToMaybePush) {
-            if (!settings.store.transformCompoundSentence && !item.startsWith("http") && !hyperLinkRegex.test(item)) continue;
+            if (!transformCompoundSentence && !item.startsWith("http") && !hyperLinkRegex.test(item)) continue;
 
             const imgMatch = item.match(fakeNitroStickerRegex);
             if (imgMatch) {
@@ -609,9 +630,10 @@ export default definePlugin({
 
             const gifMatch = item.match(fakeNitroGifStickerRegex);
             if (gifMatch) {
-                if (!StickersStore.getStickerById(gifMatch[1])) continue;
+                const sticker = StickersStore.getStickerById(gifMatch[1]);
+                if (!sticker) continue;
 
-                const stickerName = StickersStore.getStickerById(gifMatch[1])?.name ?? "FakeNitroSticker";
+                const stickerName = sticker.name ?? "FakeNitroSticker";
                 stickers.push({
                     format_type: 2,
                     id: gifMatch[1],
@@ -625,35 +647,32 @@ export default definePlugin({
     },
 
     shouldIgnoreEmbed(embed: Message["embeds"][number], message: Message) {
+        if (embed.type !== "image") return false;
+        const url = embed.url ?? embed.image?.url;
+        if (!url) return false;
+
         try {
+            const transformCompoundSentence = settings.store.transformCompoundSentence;
             const contentItems = message.content.split(/\s/);
-            if (contentItems.length > 1 && !settings.store.transformCompoundSentence && !hyperLinkOnlyRegex.test(message.content)) return false;
+            if (contentItems.length > 1 && !transformCompoundSentence && !hyperLinkOnlyRegex.test(message.content)) return false;
 
-            switch (embed.type) {
-                case "image": {
-                    const url = embed.url ?? embed.image?.url;
-                    if (!url) return false;
-                    if (
-                        !settings.store.transformCompoundSentence
-                        && !contentItems.some(item => item === url || item.match(hyperLinkRegex)?.[1] === url)
-                        && !hyperLinkOnlyRegex.test(message.content)
-                    ) return false;
+            if (
+                !transformCompoundSentence
+                && !contentItems.some(item => item === url || item.match(hyperLinkRegex)?.[1] === url)
+                && !hyperLinkOnlyRegex.test(message.content)
+            ) return false;
 
-                    if (settings.store.transformEmojis) {
-                        if (fakeNitroEmojiRegex.test(url)) return true;
-                    }
+            if (settings.store.transformEmojis) {
+                if (fakeNitroEmojiRegex.test(url)) return true;
+            }
 
-                    if (settings.store.transformStickers) {
-                        if (fakeNitroStickerRegex.test(url)) return true;
+            if (settings.store.transformStickers) {
+                if (fakeNitroStickerRegex.test(url)) return true;
 
-                        const gifMatch = url.match(fakeNitroGifStickerRegex);
-                        if (gifMatch) {
-                            // There is no way to differentiate a regular gif attachment from a fake nitro animated sticker, so we check if the StickersStore contains the id of the fake sticker
-                            if (StickersStore.getStickerById(gifMatch[1])) return true;
-                        }
-                    }
-
-                    break;
+                const gifMatch = url.match(fakeNitroGifStickerRegex);
+                if (gifMatch) {
+                    // There is no way to differentiate a regular gif attachment from a fake nitro animated sticker, so we check if the StickersStore contains the id of the fake sticker
+                    if (StickersStore.getStickerById(gifMatch[1])) return true;
                 }
             }
         } catch (e) {
