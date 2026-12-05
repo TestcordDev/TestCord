@@ -7,6 +7,7 @@
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
+import { disableStyle, enableStyle } from "@api/Styles";
 import { EquicordDevs } from "@utils/constants";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
@@ -53,6 +54,7 @@ const settings = definePluginSettings({
                 if (value) document.body.classList.add("stream-proof-enabled");
                 else document.body.classList.remove("stream-proof-enabled");
             }
+            syncManagedStyle();
         }
     },
     autoStreamProof: {
@@ -82,6 +84,7 @@ const settings = definePluginSettings({
         default: false,
         onChange(value) {
             document.body.classList.toggle("stream-proof-demo", value);
+            syncManagedStyle();
         }
     }
 });
@@ -101,6 +104,15 @@ const CONTEXT_MENU_KEYS = ["blackoutStream", "localBlur", "hoverToReveal", "demo
 
 let clickHandler: ((e: MouseEvent) => void) | null = null;
 let streamProofActive = false;
+
+// Every rule in styles.css is gated behind .stream-proof-enabled or .stream-proof-demo,
+// with 77 [class*=] wildcards that Chromium still tests right-to-left on every style recalc.
+// Mount the sheet only while local blur or demo mode actually needs it.
+function syncManagedStyle(forceDisable = false) {
+    const needed = !forceDisable && ((streamProofActive && settings.store.localBlur) || settings.store.demoMode);
+    if (needed) enableStyle(managedStyle);
+    else disableStyle(managedStyle);
+}
 
 // Subscribers notified whenever `streamProofActive` changes, so mounted UI (the
 // toggle button) can re-render event-driven instead of polling on an interval.
@@ -173,6 +185,7 @@ function enableStreamProof() {
     if (settings.store.localBlur) {
         document.body.classList.add("stream-proof-enabled");
     }
+    syncManagedStyle();
 
     if (!clickHandler) {
         clickHandler = (e: MouseEvent) => {
@@ -197,6 +210,7 @@ function disableStreamProof() {
     Native?.setContentProtection?.(false);
 
     document.body.classList.remove("stream-proof-enabled");
+    syncManagedStyle();
 
     if (clickHandler) {
         document.removeEventListener("click", clickHandler as any, true);
@@ -362,7 +376,6 @@ export default definePlugin({
     authors: [EquicordDevs.TheArmagan],
     dependencies: ["ChatInputButtonAPI", "HeaderBarAPI"],
     settings,
-    managedStyle,
 
     chatBarButton: {
         icon: () => (streamProofActive ? <EyeSlashIcon /> : <EyeIcon />),
@@ -407,6 +420,7 @@ export default definePlugin({
         if (settings.store.autoStreamProof && isStreaming()) {
             enableStreamProof();
         }
+        syncManagedStyle();
     },
     stop() {
         document.removeEventListener("keydown", revealKeyDown);
@@ -414,6 +428,7 @@ export default definePlugin({
         window.removeEventListener("blur", revealKeyReset);
         document.body.classList.remove("stream-proof-hover-reveal", "stream-proof-reveal-all", "stream-proof-demo");
         disableStreamProof();
+        syncManagedStyle(true);
         removeHeaderBarButton("StreamProof");
         removeChannelToolbarButton("StreamProof");
     }
