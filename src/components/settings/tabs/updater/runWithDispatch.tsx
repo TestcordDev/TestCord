@@ -4,9 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { ConfirmModal } from "@components/ConfirmModal";
 import { ErrorCard } from "@components/ErrorCard";
 import { UpdateLogger } from "@utils/updater";
-import { ConfirmModal, openModal, Parser } from "@webpack/common";
+import { openModal, Parser } from "@webpack/common";
 
 export function getErrorMessage(error: unknown) {
     if (typeof error === "string") return error;

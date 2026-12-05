@@ -84,7 +84,7 @@ export default definePlugin({
         {
             find: "renderEmptyFavorite",
             replacement: {
-                match: /(?<=handleContextMenu.{0,500})(?=link:(\i)\.url)/,
+                match: /(?<=handleContextMenu.{0,400})(?=gif:(\i)\})/,
                 replace: "...$1,"
             }
         },

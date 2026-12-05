@@ -37,24 +37,12 @@
     transition-property: color;
 }
 
-.vc-plugins-settings-button:hover {
-    color: var(--interactive-icon-hover);
-}
-
 .vc-plugins-filter-controls {
     display: grid;
     min-height: 40px;
     gap: 10px;
     grid-template-columns: repeat(3, minmax(120px, 1fr));
     align-items: flex-start;
-}
-
-.vc-plugins-filter-control {
-    height: 40px;
-}
-
-.vc-plugins-dep-name {
-    margin: 0 auto;
 }
 
 .vc-plugins-info-card {

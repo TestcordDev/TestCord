@@ -50,6 +50,13 @@ export default definePlugin({
             }
         },
         {
+            find: "code_block:function(",
+            replacement: {
+                match: /return(?=\(0,\i\.jsx\)\("pre",.{0,220}?\{code:(\i),lang:(\i),)/,
+                replace: "return $self.renderHighlighter({content:$1,lang:$2});$&"
+            }
+        },
+        {
             find: "#{intl::PREVIEW_NUM_LINES}",
             replacement: {
                 match: /(?<=function \i\((\i)\)\{)(?=let\{text:\i,language:)/,
@@ -75,6 +82,6 @@ export default definePlugin({
     shiki,
     isIgnored: (lang?: string) => !!lang && settings.store.ignoredLanguages.split(",").some(l => l.trim().toLowerCase() === lang.toLowerCase()),
     renderHighlighter: ({ lang, content }: { lang: string; content: string; }) => {
-        return <HighlighterContainer lang={lang?.toLowerCase()} content={content} isPreview={false} />;
+        return <HighlighterContainer lang={lang?.toLowerCase()} content={content.replace(/\n$/, "")} isPreview={false} />;
     },
 });

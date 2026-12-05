@@ -340,7 +340,7 @@ export default function OptimizerTab() {
 
             <div className={cl("search")}>
                 <TextInput
-                    inputClassName={cl("search-input")}
+                    className={cl("search-input")}
                     placeholder="Search optimizer settings..."
                     value={query}
                     onChange={setQuery}

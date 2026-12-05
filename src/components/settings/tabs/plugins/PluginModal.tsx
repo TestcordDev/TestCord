@@ -25,6 +25,7 @@ import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { Heading } from "@components/Heading";
+import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { Text } from "@components/Text";
 import { getRepoSourceUrl } from "@shared/repo";
@@ -33,7 +34,6 @@ import { settings as TestcordHelperSettings, splitPluginsNamesSyntax } from "@te
 import { classNameFactory } from "@utils/css";
 import { buildIssueUrl, generateGitHubIssueBody } from "@utils/debugReport";
 import { proxyLazy } from "@utils/lazy";
-import { Margins } from "@utils/margins";
 import { classes, isObjectEmpty } from "@utils/misc";
 import { getPluginId } from "@utils/pluginIds";
 import { getPluginWarning } from "@utils/pluginWarnings";

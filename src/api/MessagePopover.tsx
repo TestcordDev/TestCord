@@ -20,7 +20,6 @@ import "./MessagePopover.css";
 
 import ErrorBoundary from "@components/ErrorBoundary";
 import { ChevronSmallLeftIcon, ChevronSmallRightIcon } from "@components/Icons";
-import { Logger } from "@utils/Logger";
 import { classes } from "@utils/misc";
 import { IconComponent, IconProps } from "@utils/types";
 import { Channel, Message } from "@vencord/discord-types";
@@ -29,8 +28,6 @@ import { Clickable, useLayoutEffect, useMemo, useRef } from "@webpack/common";
 import type { ComponentType, HTMLProps, MouseEventHandler, ReactElement, ReactNode } from "react";
 
 import { useSettings } from "./Settings";
-
-const logger = new Logger("MessagePopover");
 
 const ToolbarClasses = findCssClassesLazy("wrapper", "button", "selected", "separator", "disabled", "dangerous");
 const HoverBarClasses = findCssClassesLazy("popover", "hoverBarButton", "icon", "buttonContent");
@@ -95,15 +92,34 @@ export function _captureToolbarButton(comp: any) {
     return _capturedToolbarButton;
 }
 
-function VencordPopoverButtons(props: { Component?: React.ComponentType<MessagePopoverButtonItem> | null; message: Message; }) {
-    const { Component, message } = props;
+interface PopoverProps {
+    Component?: ComponentType<MessagePopoverButtonItem> | null;
+    message: Message;
+}
 
+function PopoverButton({ Component, message, render }: PopoverProps & { render: MessagePopoverButtonFactory; }) {
+    const item = render(message);
+    if (!item) return null;
+
+    const ButtonComponent = (Component ?? _capturedToolbarButton) as ComponentType<MessagePopoverButtonItem> | null;
+    return ButtonComponent
+        ? <ButtonComponent {...item} />
+        : <Clickable
+            className={classes(ToolbarClasses.button, HoverBarClasses.hoverBarButton)}
+            onClick={item.onClick}
+            onContextMenu={item.onContextMenu}
+            aria-label={item.label}
+        >
+            <item.icon className={HoverBarClasses.icon} width={16} height={16} />
+        </Clickable>;
+}
+
+function VencordPopoverButtons({ Component, message }: PopoverProps) {
     const { messagePopoverButtons } = useSettings(["uiElements.messagePopoverButtons.*"]).uiElements;
 
     // Same rationale as the chat bar row: the popover re-renders on every
-    // hover, re-running all factories each time. Skip when nothing a factory
-    // consumes changed. Factories only get the message; live data flows
-    // through their own hooks/subscriptions.
+    // hover. Keep factory elements stable while the message and enabled set
+    // are unchanged; each factory runs inside its own component/error boundary.
     const enabledKey = (() => {
         let key = "";
         for (const [mapKey] of MessagePopoverButtonMap) {
@@ -112,42 +128,13 @@ function VencordPopoverButtons(props: { Component?: React.ComponentType<MessageP
         return key;
     })();
 
-    const elements = useMemo(() => {
-        const nodes: React.ReactNode[] = [];
-        for (const [key, { render }] of MessagePopoverButtonMap) {
-            if (messagePopoverButtons[key]?.enabled !== false) {
-                try {
-                    const item = render(message);
-                    if (!item) continue;
-
-                    const ButtonComponent = (Component ?? _capturedToolbarButton) as React.ComponentType<MessagePopoverButtonItem> | null;
-
-                    nodes.push(
-                        <ErrorBoundary noop key={key}>
-                            {ButtonComponent
-                                ? <ButtonComponent {...item} />
-                                // The captured toolbar button is only wired up when the
-                                // capturing patch matches. Fall back to Discord's own
-                                // hover-bar button styling instead of a bare icon, which
-                                // renders unstyled and squashed in the toolbar row.
-                                : <Clickable
-                                    className={classes(ToolbarClasses.button, HoverBarClasses.hoverBarButton)}
-                                    onClick={item.onClick}
-                                    onContextMenu={item.onContextMenu}
-                                    aria-label={item.label}
-                                >
-                                    <item.icon className={HoverBarClasses.icon} width={16} height={16} />
-                                </Clickable>
-                            }
-                        </ErrorBoundary>
-                    );
-                } catch (err) {
-                    logger.error(`[${key}]`, err);
-                }
-            }
-        }
-        return nodes;
-    }, [Component, message.id, message.editedTimestamp, message.channel_id, enabledKey, _capturedToolbarButton ? 1 : 0]);
+    const elements = useMemo(() => Array.from(MessagePopoverButtonMap.entries())
+        .filter(([key]) => messagePopoverButtons[key]?.enabled !== false)
+        .map(([key, { render }]) => (
+            <ErrorBoundary key={key} noop message={`Failed to render message popover button ${key}`}>
+                <PopoverButton Component={Component} message={message} render={render} />
+            </ErrorBoundary>
+        )), [Component, message.id, message.editedTimestamp, message.channel_id, enabledKey, _capturedToolbarButton ? 1 : 0]);
 
     // The overflow scroller lives here rather than only in the messagePopover patch
     // so the bar stays usable even when that patch fails to match Discord's build.

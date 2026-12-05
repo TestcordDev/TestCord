@@ -216,8 +216,8 @@ const plugin = definePlugin({
             find: 'type:"IDLE",idle:',
             replacement: [
                 {
-                    match: /(?<=Date\.now\(\)-\i>)6e5\|\|/,
-                    replace: "$self.getIdleTimeout()||"
+                    match: /(?<=Date\.now\(\)-\i>)6e5(?=\|\|)/,
+                    replace: "$self.getIdleTimeout()"
                 },
                 {
                     match: /Math\.min\((\i\*\i\.\i\.\i\.SECOND),6e5\)/,

@@ -10,17 +10,17 @@ import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { classNameFactory } from "@utils/css";
-import { getGuildAcronym, openImageModal, openUserProfile } from "@utils/discord";
+import { getGuildAcronym, openImageModal } from "@utils/discord";
 import { classes } from "@utils/misc";
 import { useAwaiter } from "@utils/react";
 import { Guild, RenderModalProps, User } from "@vencord/discord-types";
-import { findComponentByCodeLazy, findCssClassesLazy } from "@webpack";
-import { FluxDispatcher, GuildChannelStore, GuildMemberStore, GuildRoleStore, GuildStore, IconUtils, Modal, openModal, Parser, PresenceStore, RelationshipStore, ScrollerThin, SnowflakeUtils, TabBar, Timestamp, useEffect, UserStore, UserUtils, useState, useStateFromStores } from "@webpack/common";
+import { findCssClassesLazy } from "@webpack";
+import { FluxDispatcher, GuildChannelStore, GuildMemberStore, GuildRoleStore, GuildStore, IconUtils, Modal, openModal, Parser, RelationshipStore, ScrollerThin, SnowflakeUtils, TabBar, Timestamp, useEffect, UserStore, UserUtils, useState, useStateFromStores } from "@webpack/common";
 
 import { settings } from ".";
+import { UserRow } from "./UserRow";
 
 const IconClasses = findCssClassesLazy("icon", "acronym", "childWrapper");
-const FriendRow = findComponentByCodeLazy("discriminatorClass:", ".isMobileOnline", "avatarSrc:");
 
 const cl = classNameFactory("vc-gp-");
 
@@ -270,9 +270,8 @@ function UserList(type: "friends" | "blocked" | "ignored", guild: Guild, ids: st
     // Used for side effects (rerender on member request success)
     useStateFromStores(
         [GuildMemberStore],
-        () => GuildMemberStore.getMemberIds(guild.id),
-        null,
-        (old, curr) => old.length === curr.length
+        () => GuildMemberStore.getMemberIds(guild.id).length,
+        [guild.id]
     );
 
     useEffect(() => {
@@ -306,15 +305,7 @@ function UserList(type: "friends" | "blocked" | "ignored", guild: Guild, ids: st
 
     return (
         <ScrollerThin fade className={cl("scroller")}>
-            {sortedMembers.map(user => (
-                <FriendRow
-                    key={user.id}
-                    user={user}
-                    status={PresenceStore.getStatus(user.id) || "offline"}
-                    onSelect={() => openUserProfile(user.id)}
-                    onContextMenu={() => { }}
-                />
-            ))}
+            {sortedMembers.map(user => <UserRow key={user.id} id={user.id} />)}
         </ScrollerThin>
     );
 }
@@ -415,19 +406,9 @@ function MutualMembersTab({ guild, setCount }: RelationshipProps) {
                     }
                 })
                 .map(member => (
-                    <div
-                        className={cl("member-row")}
-                        key={member.id}
-                        onClick={() => openUserProfile(member.id)}
-                    >
+                    <div className={cl("member-row")} key={member.id}>
                         <div className={cl("member-content")}>
-                            <FriendRow
-                                user={member.user}
-                                status={PresenceStore.getStatus(member.id) || "offline"}
-                                onSelect={() => { }}
-                                onContextMenu={() => { }}
-                                mutualGuilds={member.mutualCount}
-                            />
+                            <UserRow id={member.id} />
                         </div>
                         <div className={cl("member-icons")} onClick={e => e.stopPropagation()}>
                             <MutualServerIcons member={member} />

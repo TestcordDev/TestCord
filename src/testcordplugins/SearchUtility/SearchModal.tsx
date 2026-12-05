@@ -1053,7 +1053,7 @@ export function SearchModal({ modalProps }: { modalProps: ModalProps; }) {
                 <div className={cl("toolbar")}>
                     <div className={cl("search-row")}>
                         <TextInput
-                            ref={searchInputRef}
+                            inputRef={searchInputRef}
                             value={query}
                             onChange={setQuery}
                             placeholder="Search messages, media, and DMs"

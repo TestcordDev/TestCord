@@ -24,6 +24,7 @@ import { Button } from "@components/Button";
 import { Divider } from "@components/Divider";
 import { Flex } from "@components/Flex";
 import { Heading } from "@components/Heading";
+import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { Text } from "@components/Text";
 import { getRealAccountId } from "@plugins/_api/badges/userBadgeAuth";
@@ -31,7 +32,6 @@ import { decode3y3ThemeColors, parseLocalThemeColors } from "@plugins/_api/cosme
 import { buildNsTag, resolveNameColors } from "@testcordplugins/NameStyleChanger";
 import { Devs } from "@utils/constants";
 import { copyWithToast, fetchUserProfile } from "@utils/discord";
-import { Margins } from "@utils/margins";
 import { classes } from "@utils/misc";
 import { useAwaiter } from "@utils/react";
 import definePlugin, { OptionType } from "@utils/types";

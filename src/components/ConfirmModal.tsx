@@ -5,11 +5,11 @@
  */
 
 import { getIntlMessage } from "@utils/discord";
-import type { ConfirmModalProps } from "@vencord/discord-types";
+import type { ConfirmModalProps, ModalCheckboxProps } from "@vencord/discord-types";
 import { findComponentByCodeLazy } from "@webpack";
 import { Modal, useLayoutEffect, useRef, useState } from "@webpack/common";
 
-const ModalCheckbox = findComponentByCodeLazy<NonNullable<ConfirmModalProps["checkboxProps"]>>(".actionBarCheckbox", ".MODAL_DONT_SHOW_AGAIN");
+const ModalCheckbox = findComponentByCodeLazy<ModalCheckboxProps>(".actionBarCheckbox", ".MODAL_DONT_SHOW_AGAIN");
 
 // Reimplementation of Discord's ConfirmModal, because they wrapped it in some insane tracking wrapper that makes it hard to webpack find
 export function ConfirmModal({
@@ -70,7 +70,7 @@ export function ConfirmModal({
                 }
             ]}
             actionBarInput={checkboxProps && <ModalCheckbox {...checkboxProps} />}
-            notice={error != null ? { message: error, type: "critical" } : undefined}
+            notice={error != null ? { message: error, type: "critical", role: "alert" } : undefined}
             {...modalProps}
         />
     );

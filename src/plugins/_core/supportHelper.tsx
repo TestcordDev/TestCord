@@ -22,9 +22,11 @@ import { definePluginSettings } from "@api/Settings";
 import { getUserSettingLazy } from "@api/UserSettings";
 import { Button } from "@components/Button";
 import { Card } from "@components/Card";
+import { ConfirmModal } from "@components/ConfirmModal";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { Link } from "@components/Link";
+import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { openSettingsTabModal, UpdaterTab } from "@components/settings";
 import { platformName } from "@equicordplugins/equicordHelper/utils";
@@ -32,19 +34,18 @@ import customIdle from "@plugins/customIdle";
 import { getRepoCommitUrl, isOfficialTestcordRepo } from "@shared/repo";
 import { gitHash, gitHashShort, gitRemote } from "@shared/vencordUserAgent";
 import { CONTRIB_ROLE_ID, Devs, DONOR_ROLE_ID, EQUICORD_GUILD_ID, EQUICORD_TEAM, SUPPORT_CHANNEL_ID, VC_CONTRIB_ROLE_ID, VC_DONOR_ROLE_ID, VC_GUILD_ID, VC_REGULAR_ROLE_ID, VENCORD_CONTRIB_ROLE_ID } from "@utils/constants";
-import { confirmAction, sendMessage } from "@utils/discord";
+import { sendMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
-import { Margins } from "@utils/margins";
 import { isAnyPluginDev, isEquicordGuild, isEquicordSupport, isKnownIssuesCategory, isSupportChannel, isTestCordGuild, tryOrElse } from "@utils/misc";
 import { relaunch } from "@utils/native";
 import { onlyOnce } from "@utils/onlyOnce";
 import { makeCodeblock } from "@utils/text";
 import definePlugin from "@utils/types";
 import { checkForUpdates, isOutdated, update } from "@utils/updater";
-import { RenderModalProps } from "@vencord/discord-types";
+import type { RenderModalProps } from "@vencord/discord-types";
 import { CloudUploadPlatform } from "@vencord/discord-types/enums";
-import { ChannelStore, CloudUploader, ConfirmModal, Constants, GuildMemberStore, openModal, Parser, PermissionsBits, PermissionStore, RelationshipStore, RestAPI, SelectedChannelStore, showToast, SnowflakeUtils, Toasts, UserStore } from "@webpack/common";
-import { JSX } from "react";
+import type { JSX } from "react";
+import { ChannelStore, CloudUploader, Constants, GuildMemberStore, openModal, Parser, PermissionsBits, PermissionStore, RelationshipStore, RestAPI, SelectedChannelStore, showToast, SnowflakeUtils, Toasts, UserStore } from "@webpack/common";
 
 import gitBranch from "~git-branch";
 import plugins, { PluginMeta } from "~plugins";
@@ -86,7 +87,15 @@ export function isVesktopVersionAtLeast(version: string) {
     return vesktopVersion.localeCompare(version, undefined, { numeric: true }) >= 0;
 }
 
+export const IS_UNSUPPORTED_INSTALL = !IS_WEB && IS_UPDATER_DISABLED;
 export const IS_UNSUPPORTED_VESKTOP_VERSION = (IS_VESKTOP || IS_EQUIBOP) && !isVesktopVersionAtLeast(IS_EQUIBOP ? "3.3.3" : "1.6.9");
+
+const isContributor = () => isAnyPluginDev(UserStore.getCurrentUser()?.id);
+const isTrustedMember = () => {
+    const roles = GuildMemberStore.getSelfMember(VC_GUILD_ID)?.roles || GuildMemberStore.getSelfMember(EQUICORD_GUILD_ID)?.roles;
+    return !!roles && TrustedRolesIds.some(id => roles.includes(id));
+};
+const canAccessSupport = () => !(IS_UNSUPPORTED_INSTALL || IS_UNSUPPORTED_VESKTOP_VERSION) || isContributor() || isTrustedMember();
 
 async function forceUpdate() {
     const outdated = await checkForUpdates();
@@ -359,6 +368,7 @@ const checkForUpdatesOnce = onlyOnce(checkForUpdates);
 
 const settings = definePluginSettings({}).withPrivateSettings<{
     dismissedDevBuildWarning?: boolean;
+    dismissedOutdatedVesktopWarning?: boolean;
 }>();
 
 function DevBuildConfirmModal(props: RenderModalProps) {
@@ -408,20 +418,36 @@ function showUnsupportedBuildModal() {
     ));
 }
 
-export function showUnsupportedVesktopVersionModal() {
+export function showUnsupportedVesktopVersionModal(force = false) {
+    if (!force && settings.store.dismissedOutdatedVesktopWarning) return;
+
     const name = IS_EQUIBOP ? "Equibop" : "Vesktop";
-    confirmAction({
-        title: `Outdated ${name}`,
-        subtitle:
-            <Flex flexDirection="column">
-                <Paragraph>Your {name} is severely outdated. Update it before troubleshooting client issues.</Paragraph>
-            </Flex>,
-        confirmText: "Update now",
-        variant: "primary",
-        onConfirm() {
-            VencordNative.native.openExternal(IS_EQUIBOP ? "https://equibop.org/install" : "https://vesktop.dev/install");
-        }
-    });
+    const Modal = (modalProps: RenderModalProps) => {
+        const { dismissedOutdatedVesktopWarning } = settings.use(["dismissedOutdatedVesktopWarning"]);
+        return (
+            <ConfirmModal
+                {...modalProps}
+                title={`Outdated ${name}`}
+                subtitle={
+                    <Flex flexDirection="column">
+                        <Paragraph>Your {name} is {IS_EQUIBOP ? "" : "severely "}outdated. Update it before troubleshooting client issues.</Paragraph>
+                        <Paragraph>If you are on <strong>NixOS</strong>, the packaged {name} version may be outdated or broken. Check your package maintainer for a supported build.</Paragraph>
+                    </Flex>
+                }
+                confirmText="Update now"
+                variant="primary"
+                checkboxProps={force ? undefined : {
+                    label: "Don't show this again",
+                    checked: dismissedOutdatedVesktopWarning ?? false,
+                    onChange: checked => settings.store.dismissedOutdatedVesktopWarning = checked,
+                }}
+                onConfirm={() => {
+                    VencordNative.native.openExternal(IS_EQUIBOP ? "https://equibop.org/install" : "https://vesktop.dev/install");
+                }}
+            />
+        );
+    };
+    openModal(modalProps => <Modal {...modalProps} />);
 }
 
 export default definePlugin({
@@ -471,6 +497,20 @@ export default definePlugin({
         }
     ],
 
+    // Denies support message sending to users on unsupported installs.
+    onBeforeMessageSend(channelId) {
+        if (!isSupportChannel(channelId, true) || canAccessSupport()) return;
+
+        if (IS_UNSUPPORTED_INSTALL) {
+            showUnsupportedBuildModal();
+            return { cancel: true };
+        }
+
+        if (IS_UNSUPPORTED_VESKTOP_VERSION) {
+            showUnsupportedVesktopVersionModal(true);
+            return { cancel: true };
+        }
+    },
     flux: {
         async CHANNEL_SELECT({ channelId }) {
             if (!isSupportChannel(channelId, true)) return;
@@ -527,7 +567,7 @@ export default definePlugin({
             }
 
             if (IS_UNSUPPORTED_VESKTOP_VERSION) {
-                showUnsupportedVesktopVersionModal();
+                showUnsupportedVesktopVersionModal(true);
                 return;
             }
 
@@ -548,9 +588,10 @@ export default definePlugin({
         const equicordSupport = isEquicordGuild(props.message.channel_id) && isEquicordSupport(props.message.author.id);
         const isSupportHelper = testCordSupport || equicordSupport;
 
+        const isTestcordSupport = isSupportChannel(props.channel.id) && isSupportHelper;
         const shouldAddUpdateButton =
             !IS_UPDATER_DISABLED
-            && ((isSupportChannel(props.channel.id) && isSupportHelper))
+            && (isTestcordSupport || equicordSupport)
             && props.message.content?.toLowerCase().includes("update");
 
         if (shouldAddUpdateButton) {
