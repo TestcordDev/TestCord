@@ -294,7 +294,7 @@ export function ChromeTabsStrip({
                     break;
                 case "close": {
                     const active = getActiveTab();
-                    if (active && getTabs().length > 1) {
+                    if (active && (active.web || getTabs().length > 1)) {
                         e.preventDefault();
                         e.stopPropagation();
                         e.stopImmediatePropagation();
@@ -384,7 +384,7 @@ export function ChromeTabsStrip({
                         tab={tab}
                         index={index}
                         isActive={tab.id === activeId}
-                        canClose={tabCount > 1}
+                        canClose={!!tab.web || tabCount > 1}
                         isDragging={dragIndex === index}
                         isBeforeActive={tabs[index + 1]?.id === activeId}
                         narrow={!isVertical && tabWidth < NARROW_TAB_WIDTH}

@@ -31,7 +31,7 @@ export function SettingsPanel() {
         <section className="tc-side-browser-settings">
             <Forms.FormTitle tag="h3">Side Browser</Forms.FormTitle>
             <Forms.FormText>
-                Clicked links open in a Zen Glance-style floating popup with quick buttons to close, open in your default browser, or dock to the sidebar. Untrusted-link confirmations still run before opening.
+                Clicked links open in a Glance popup or docked sidebar. With ChromeTabs enabled, use Open in Chrome Tab to move the page into a full-size tab. Web tabs stay open as you switch tabs, but are not restored after restarting Discord. Untrusted-link confirmations still run before opening.
             </Forms.FormText>
             <Forms.FormDivider />
 

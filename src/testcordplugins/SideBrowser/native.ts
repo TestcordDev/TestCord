@@ -10,7 +10,7 @@ import { classifyUrl, discordLinkTarget, HandoffGate, type Rect, sameRect, toVie
 
 export type Action = "back" | "forward" | "reload" | "stop";
 export interface Handoff { type: "discord" | "download"; url: string; }
-export interface PageState {
+export interface PageInfo {
     url: string;
     title: string;
     canGoBack: boolean;
@@ -19,6 +19,8 @@ export interface PageState {
     ready: boolean;
     failed: boolean;
     errorDescription: string;
+}
+export interface PageState extends PageInfo {
     snapshot: string | null;
     handoffs: Handoff[];
     closeRequested: boolean;
@@ -32,6 +34,7 @@ interface Page {
     isolated: Session;
     privateMode: boolean;
     gate: HandoffGate;
+    active: boolean;
     shown: boolean;
     requested: string;
     failed: boolean;
@@ -44,9 +47,10 @@ interface Page {
     lastRadius: number;
     readyTimer: ReturnType<typeof setTimeout> | null;
     handoffs: Handoff[];
-    unhook(): void;
+    syncVersion: number;
 }
 
+const MAX_PAGES_PER_WINDOW = 24;
 const PERSISTENT_PARTITION = "persist:testcord-side-browser";
 const EPHEMERAL_PREFIX = "testcord-side-browser-ephemeral-";
 const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
@@ -55,7 +59,8 @@ const DISCORD_ORIGINS = new Set([
     "https://discordapp.com", "https://canary.discordapp.com", "https://ptb.discordapp.com"
 ]);
 
-const pages = new Map<WebContents, Page>();
+const pagesByOwner = new WeakMap<WebContents, Map<number, Page>>();
+const pagesByContents = new WeakMap<WebContents, Page>();
 const configuredSessions = new WeakSet<Session>();
 
 function ownerOf(event: IpcMainInvokeEvent): BrowserWindow | null {
@@ -68,9 +73,14 @@ function ownerOf(event: IpcMainInvokeEvent): BrowserWindow | null {
 
 function pageOf(event: IpcMainInvokeEvent, id: unknown): Page | null {
     const win = ownerOf(event);
-    const page = pages.get(event.sender);
-    if (!page || !win || page.id !== id || page.win !== win || page.view.webContents.isDestroyed()) return null;
+    if (!win || typeof id !== "number") return null;
+    const page = pagesByOwner.get(event.sender)?.get(id);
+    if (!page || page.win !== win || page.view.webContents.isDestroyed()) return null;
     return page;
+}
+
+function isOpen(page: Page) {
+    return pagesByOwner.get(page.owner)?.get(page.id) === page;
 }
 
 function currentUrl(page: Page) {
@@ -161,7 +171,7 @@ function load(page: Page, url: string, resetReady = false) {
     // Show progressive browser rendering even if a slow page takes long to finish loading subresources.
     page.readyTimer = setTimeout(() => {
         page.readyTimer = null;
-        if (pages.get(page.owner) === page && !page.failed) page.ready = true;
+        if (isOpen(page) && !page.failed) page.ready = true;
     }, 1000);
 
     void page.view.webContents.loadURL(link.href!).catch(() => {
@@ -200,6 +210,7 @@ function navigate(page: Page, action: unknown) {
 }
 
 function hide(page: Page) {
+    page.syncVersion++;
     if (!page.shown) return;
     page.shown = false;
     page.gate.clearGesture();
@@ -211,10 +222,11 @@ function hide(page: Page) {
 
 async function dispose(page: Page) {
     clearReadyTimer(page);
-    if (pages.get(page.owner) !== page) return;
-    pages.delete(page.owner);
+    const pages = pagesByOwner.get(page.owner);
+    if (pages?.get(page.id) !== page) return;
+    pages.delete(page.id);
+    pagesByContents.delete(page.view.webContents);
     hide(page);
-    page.unhook();
     if (!page.win.isDestroyed()) {
         try { page.win.contentView.removeChildView(page.view); } catch { /* Already detached. */ }
     }
@@ -259,16 +271,13 @@ function configureSession(ses: Session) {
 
     ses.on("will-download", (event, item, webContents) => {
         event.preventDefault();
+        const page = pagesByContents.get(webContents);
+        if (!page?.active) return;
         const url = item.getURL();
         const link = classifyUrl(url);
         if (link.kind === "web") {
             void launchExternal(link.href);
-            for (const page of pages.values()) {
-                if (page.view.webContents === webContents) {
-                    handOff(page, { type: "download", url: link.href! });
-                    break;
-                }
-            }
+            handOff(page, { type: "download", url: link.href! });
         }
     });
 
@@ -323,39 +332,35 @@ function guard(page: Page, event: Event & { url: string; isMainFrame: boolean; }
     }
 }
 
-function wire(page: Page) {
-    const { owner, win, view } = page;
-    const wc = view.webContents;
-    const closePage = () => { void dispose(page); };
-    const hidePage = () => hide(page);
-    const onOwnerNavigation = (details: { isMainFrame: boolean; isSameDocument: boolean; }) => {
-        if (details.isMainFrame && !details.isSameDocument) closePage();
-    };
-    const onAppCommand = (_event: Event, cmd: string) => {
-        if (!page.shown || !win.isFocused() || !wc.isFocused()) return;
+function getOwnerPages(owner: WebContents, win: BrowserWindow) {
+    const existing = pagesByOwner.get(owner);
+    if (existing) return existing;
+
+    const pages = new Map<number, Page>();
+    pagesByOwner.set(owner, pages);
+
+    const closeAll = () => { for (const page of pages.values()) void dispose(page); };
+    const hideAll = () => { for (const page of pages.values()) hide(page); };
+    owner.on("did-start-navigation", details => {
+        if (details.isMainFrame && !details.isSameDocument) closeAll();
+    });
+    owner.on("render-process-gone", closeAll);
+    win.on("closed", closeAll);
+    win.on("minimize", hideAll);
+    win.on("hide", hideAll);
+    win.on("app-command", (_event, cmd) => {
+        if (!win.isFocused()) return;
+        const page = [...pages.values()].find(page => page.shown && page.view.webContents.isFocused());
+        if (!page) return;
         if (cmd === "browser-backward") navigate(page, "back");
         else if (cmd === "browser-forward") navigate(page, "forward");
-    };
+    });
+    return pages;
+}
 
-    owner.on("did-start-navigation", onOwnerNavigation);
-    owner.on("render-process-gone", closePage);
-    win.on("closed", closePage);
-    win.on("minimize", hidePage);
-    win.on("hide", hidePage);
-    win.on("app-command", onAppCommand);
-
-    page.unhook = () => {
-        if (!owner.isDestroyed()) {
-            owner.removeListener("did-start-navigation", onOwnerNavigation);
-            owner.removeListener("render-process-gone", closePage);
-        }
-        if (!win.isDestroyed()) {
-            win.removeListener("closed", closePage);
-            win.removeListener("minimize", hidePage);
-            win.removeListener("hide", hidePage);
-            win.removeListener("app-command", onAppCommand);
-        }
-    };
+function wire(page: Page) {
+    const wc = page.view.webContents;
+    const closePage = () => { void dispose(page); };
 
     wc.on("will-frame-navigate", details => {
         if (!(details.isSameDocument && details.url.startsWith("about:"))) {
@@ -372,26 +377,26 @@ function wire(page: Page) {
             if (target.kind === "discord") {
                 handOff(page, { type: "discord", url: target.href! });
             } else {
-                setImmediate(() => { if (pages.get(owner) === page) load(page, target.href!, false); });
+                setImmediate(() => { if (isOpen(page)) load(page, target.href!, false); });
             }
         }
         return { action: "deny" };
     });
 
     wc.on("did-start-loading", () => {
-        if (pages.get(owner) === page) page.loading = true;
+        if (isOpen(page)) page.loading = true;
     });
     wc.on("did-navigate", () => {
-        if (pages.get(owner) === page) markReady(page);
+        if (isOpen(page)) markReady(page);
     });
     wc.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
-        if (isMainFrame && pages.get(owner) === page) markReady(page);
+        if (isMainFrame && isOpen(page)) markReady(page);
     });
     wc.on("dom-ready", () => {
-        if (pages.get(owner) === page) markReady(page);
+        if (isOpen(page)) markReady(page);
     });
     wc.on("did-finish-load", () => {
-        if (pages.get(owner) === page) {
+        if (isOpen(page)) {
             page.loading = false;
             page.failed = false;
             page.errorDescription = "";
@@ -399,11 +404,11 @@ function wire(page: Page) {
         }
     });
     wc.on("did-stop-loading", () => {
-        if (pages.get(owner) === page) page.loading = false;
+        if (isOpen(page)) page.loading = false;
     });
     wc.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
         // Ignore ERR_ABORTED (-3) which happens on normal redirects or user-cancelled loads.
-        if (!isMainFrame || code === -3 || pages.get(owner) !== page) return;
+        if (!isMainFrame || code === -3 || !isOpen(page)) return;
         clearReadyTimer(page);
         page.failed = true;
         page.loading = false;
@@ -442,18 +447,21 @@ function wire(page: Page) {
 export function open(event: IpcMainInvokeEvent, id: unknown, url: unknown, privateMode: unknown): boolean {
     const win = ownerOf(event);
     const target = classifyUrl(url);
-    if (!win || target.kind !== "web" || !Number.isSafeInteger(id) || (id as number) < 1) return false;
+    if (!win || target.kind !== "web" || typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) return false;
     if (!win.contentView) return false;
 
     const isPrivate = privateMode === true;
-    const previous = pages.get(event.sender);
-    if (previous && previous.id === id && previous.privateMode === isPrivate && !previous.view.webContents.isDestroyed()) {
+    const pages = getOwnerPages(event.sender, win);
+    const previous = pages.get(id);
+    if (previous && previous.privateMode === isPrivate && !previous.view.webContents.isDestroyed()) {
+        previous.active = true;
         load(previous, target.href!, false);
         return true;
     }
     if (previous) void dispose(previous);
+    if (pages.size >= MAX_PAGES_PER_WINDOW) return false;
 
-    const ses = getSession(id as number, isPrivate);
+    const ses = getSession(id, isPrivate);
     const view = new WebContentsView({
         webPreferences: {
             session: ses,
@@ -473,13 +481,14 @@ export function open(event: IpcMainInvokeEvent, id: unknown, url: unknown, priva
     });
 
     const page: Page = {
-        id: id as number,
+        id,
         owner: event.sender,
         win,
         view,
         isolated: ses,
         privateMode: isPrivate,
         gate: new HandoffGate(),
+        active: true,
         shown: false,
         requested: target.href!,
         failed: false,
@@ -492,9 +501,10 @@ export function open(event: IpcMainInvokeEvent, id: unknown, url: unknown, priva
         lastRadius: -1,
         readyTimer: null,
         handoffs: [],
-        unhook: () => { }
+        syncVersion: 0
     };
-    pages.set(event.sender, page);
+    pages.set(id, page);
+    pagesByContents.set(view.webContents, page);
 
     try {
         view.setBackgroundColor("#111214");
@@ -521,6 +531,8 @@ export async function sync(
     const page = pageOf(event, id);
     if (!page) return null;
 
+    const version = ++page.syncVersion;
+    page.active = true;
     page.escapeCloses = escapeCloses === true;
 
     const content = page.win.getContentBounds();
@@ -542,18 +554,36 @@ export async function sync(
     }
 
     const visible = wantsVisible === true && !!rect && !page.failed && page.ready && page.win.isVisible() && !page.win.isMinimized();
-    const frame = page.shown && !visible ? await snapshotOf(page) : null;
-    if (visible !== page.shown) {
-        page.shown = visible;
-        page.view.setVisible(visible);
-        if (visible && page.escapeCloses && page.win.isFocused()) {
-            page.view.webContents.focus();
-        } else if (!visible && !page.owner.isDestroyed() && page.view.webContents.isFocused()) {
-            page.owner.focus();
-        }
+    if (!visible) {
+        const frame = page.shown && rect ? await snapshotOf(page) : null;
+        if (version !== page.syncVersion) return null;
+        hide(page);
+        return pageState(page, frame);
     }
 
-    return pageState(page, frame);
+    if (!page.shown) {
+        for (const other of pagesByOwner.get(page.owner)?.values() ?? []) {
+            if (other !== page) {
+                other.active = false;
+                if (other.shown) hide(other);
+            }
+        }
+        page.shown = true;
+        page.view.setVisible(true);
+        if (page.escapeCloses && page.win.isFocused()) page.view.webContents.focus();
+    }
+
+    return pageState(page, null);
+}
+
+export function hideView(event: IpcMainInvokeEvent, id: unknown) {
+    const page = pageOf(event, id);
+    if (page) {
+        page.active = false;
+        page.closeRequested = false;
+        page.escapeCloses = false;
+        hide(page);
+    }
 }
 
 export function go(event: IpcMainInvokeEvent, id: unknown, action: Action) {

@@ -9,7 +9,7 @@ import { NavigationRouter, SelectedChannelStore, SelectedGuildStore } from "@web
 
 import { getSyntheticPage, isSyntheticChannelId } from "./pages";
 import { logger, settings } from "./settings";
-import type { PersistedTabs, Tab, TabTarget } from "./types";
+import type { PersistedTabs, Tab, TabTarget, WebTabPage } from "./types";
 
 const DATASTORE_KEY = "ChromeTabs_tabs_v1";
 
@@ -91,6 +91,11 @@ export function getActiveTab(): Tab | undefined {
     return tabs.find(tab => tab.id === activeId);
 }
 
+export function getActiveWebTab() {
+    const tab = getActiveTab();
+    return tab?.web ? tab : undefined;
+}
+
 export function getActivationHistory(): readonly number[] {
     return activationHistory;
 }
@@ -131,6 +136,7 @@ export function hasClosedTabs(): boolean {
 }
 
 function recordClosedTab(tab: Tab, index: number) {
+    if (tab.web) return;
     closedTabs.push({ tab, index });
     if (closedTabs.length > MAX_CLOSED_TABS) closedTabs.shift();
 }
@@ -175,12 +181,13 @@ export function endSelfNavigation() {
  * Single insertion point for new tabs, so every path (create, create-after,
  * reopen) emits and persists exactly once.
  */
-function insertTabAt(index: number, target: TabTarget, activate = true, messageId?: string): Tab {
+function insertTabAt(index: number, target: TabTarget, activate = true, messageId?: string, web?: WebTabPage): Tab {
     const tab: Tab = {
         id: nextId++,
         guildId: normalizeGuildId(target.guildId),
         channelId: target.channelId,
-        messageId
+        messageId,
+        ...(web && { web })
     };
 
     const next = [...tabs];
@@ -202,14 +209,51 @@ export function createTabAfter(afterId: number, target: TabTarget, activate = tr
     return insertTabAt(tabs.findIndex(tab => tab.id === afterId) + 1, target, activate, messageId);
 }
 
+export function openWebTab(web: WebTabPage) {
+    const index = tabs.findIndex(tab => tab.id === activeId);
+    if (index === -1) return false;
+    insertTabAt(index + 1, tabs[index], true, undefined, web);
+    return true;
+}
+
+export function updateWebTab(web: WebTabPage) {
+    const index = tabs.findIndex(tab => tab.web?.pageId === web.pageId);
+    if (index === -1) return;
+    tabs = tabs.map((tab, i) => i === index ? { ...tab, web } : tab);
+    emit(false);
+}
+
+export function removeWebTabs(navigate = true) {
+    if (!tabs.some(tab => tab.web)) return;
+    const active = getActiveTab();
+    tabs = tabs.filter(tab => !tab.web);
+    activationHistory = activationHistory.filter(id => tabs.some(tab => tab.id === id));
+    if (active?.web) {
+        const fallbackId = activationHistory.at(-1) ?? tabs[0]?.id ?? createTab(active, false).id;
+        if (navigate) activateTab(fallbackId);
+        else {
+            activeId = fallbackId;
+            activationHistory = [...activationHistory.filter(id => id !== fallbackId), fallbackId];
+            emit();
+        }
+    } else emit();
+}
+
 export function closeTab(id: number) {
     const index = tabs.findIndex(tab => tab.id === id);
     if (index === -1) return;
 
-    // never leave the strip empty, there would be nothing to render Discord into
-    if (tabs.length === 1) return;
-
     const closed = tabs[index];
+    // never leave the strip empty, there would be nothing to render Discord into
+    if (tabs.length === 1) {
+        if (closed.web) {
+            tabs = [];
+            activationHistory = [];
+            createTab(closed);
+        }
+        return;
+    }
+
     tabs = tabs.filter(tab => tab.id !== id);
     recordClosedTab(closed, index);
     activationHistory = activationHistory.filter(historyId => historyId !== id);
@@ -294,7 +338,7 @@ export function moveTab(fromIndex: number, toIndex: number) {
 /** Points an existing tab at a different channel, e.g. plain navigation */
 export function retargetTab(id: number, target: TabTarget, messageId?: string) {
     const index = tabs.findIndex(tab => tab.id === id);
-    if (index === -1) return;
+    if (index === -1 || tabs[index].web) return;
 
     tabs = tabs.map((tab, i) => i === index
         ? { ...tab, guildId: normalizeGuildId(target.guildId), channelId: target.channelId, messageId }
@@ -313,6 +357,11 @@ export function activateTab(id: number) {
 
     activeId = id;
     activationHistory = [...activationHistory.filter(historyId => historyId !== id), id];
+
+    if (tab.web) {
+        emit();
+        return;
+    }
 
     beginSelfNavigation();
     emit();
@@ -365,7 +414,8 @@ export function cycleTab(direction: 1 | -1) {
 export function handleNavigation(target: TabTarget) {
     if (!target.channelId) return;
 
-    const existing = tabs.find(tab => isSameTarget(tab, target));
+    const active = getActiveTab();
+    const existing = tabs.find(tab => !tab.web && isSameTarget(tab, target));
 
     if (existing) {
         // already open: just follow it, no matter which setting is on
@@ -378,14 +428,12 @@ export function handleNavigation(target: TabTarget) {
     }
 
     if (settings.store.openInNewTab) {
-        const active = getActiveTab();
         if (active) createTabAfter(active.id, target, true);
         else createTab(target, true);
         return;
     }
 
-    const active = getActiveTab();
-    if (!active) {
+    if (!active || active.web) {
         createTab(target, true);
         return;
     }
@@ -395,7 +443,7 @@ export function handleNavigation(target: TabTarget) {
 
 /** Handles a click on an already-open tab's target arriving from elsewhere */
 export function openTarget(target: TabTarget, activate: boolean, messageId?: string) {
-    const existing = tabs.find(tab => isSameTarget(tab, target));
+    const existing = tabs.find(tab => !tab.web && isSameTarget(tab, target));
     if (existing && settings.store.switchToExistingTab) {
         if (messageId) retargetTab(existing.id, target, messageId);
         if (activate) activateTab(existing.id);
@@ -416,9 +464,11 @@ function saveTabs(): Promise<unknown> {
     if (settings.store.onStartup !== "remember") return Promise.resolve();
 
     const userId = currentUserId;
+    const discordTabs = tabs.filter(tab => !tab.web);
+    const lastDiscordTab = activationHistory.findLast(id => discordTabs.some(tab => tab.id === id));
     const snapshot = {
-        tabs: tabs.map(tab => ({ ...tab })),
-        activeIndex: Math.max(0, tabs.findIndex(tab => tab.id === activeId))
+        tabs: discordTabs,
+        activeIndex: Math.max(0, discordTabs.findIndex(tab => tab.id === lastDiscordTab))
     };
 
     saveChain = saveChain
@@ -443,10 +493,13 @@ export async function initTabs(userId: string, fallback: TabTarget): Promise<voi
     }
 
     currentUserId = userId;
+    const hadWebTabs = tabs.some(tab => tab.web);
     tabs = [];
+    activeId = -1;
     activationHistory = [];
     closedTabs.length = 0;
     nextId = 0;
+    if (hadWebTabs) emit(false);
 
     if (settings.store.onStartup === "remember") {
         try {

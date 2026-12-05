@@ -151,6 +151,13 @@
     box-shadow: -8px 0 32px rgb(0 0 0 / 45%);
 }
 
+.tc-side-browser-tab {
+    position: absolute;
+    inset: 0;
+    min-width: 0;
+    border-left: 0;
+}
+
 .tc-side-browser[data-closing] {
     opacity: 0;
     pointer-events: none;

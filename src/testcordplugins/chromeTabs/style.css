@@ -474,6 +474,19 @@
     flex-direction: column !important;
 }
 
+.tc-chrometabs-browser-active {
+    position: relative;
+    isolation: isolate;
+}
+
+.tc-chrometabs-discord-content {
+    display: contents;
+}
+
+.tc-chrometabs-discord-content[inert] {
+    display: none;
+}
+
 .tc-chrometabs-container-left,
 .tc-chrometabs-container-right {
     --tc-tab-height: 34px;
