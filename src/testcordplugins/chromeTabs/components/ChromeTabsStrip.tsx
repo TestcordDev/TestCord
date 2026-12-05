@@ -196,9 +196,10 @@ export function ChromeTabsStrip({
     const tabCount = tabs.length;
 
     const isTitle = position === "titlebar" || titleBar;
+    const isStripMounted = Boolean(userId && !isFullscreen && tabCount > 0);
 
     useLayoutEffect(() => {
-        if (!isTitle) return;
+        if (!isTitle || !isStripMounted) return;
         const leading = containerRef.current?.parentElement;
         const bar = leading?.parentElement;
         const chromeHost = bar?.closest('[data-window-chrome="true"]')?.parentElement;
@@ -210,7 +211,7 @@ export function ChromeTabsStrip({
             bar?.classList.remove("tc-chrometabs-bar-host");
             chromeHost?.classList.remove("tc-chrometabs-chrome-host");
         };
-    }, [isTitle]);
+    }, [isTitle, isStripMounted]);
 
     const recalculateTabWidth = useCallback(() => {
         const strip = stripRef.current;
@@ -231,9 +232,12 @@ export function ChromeTabsStrip({
         setTabWidth(Math.max(minFloor, Math.min(maxTabWidth, ideal)));
     }, [tabCount, maxTabWidth, isVertical, position, titleBar]);
 
-    useLayoutEffect(recalculateTabWidth, [recalculateTabWidth]);
+    useLayoutEffect(() => {
+        if (isStripMounted) recalculateTabWidth();
+    }, [recalculateTabWidth, isStripMounted]);
 
     useEffect(() => {
+        if (!isStripMounted) return;
         const strip = stripRef.current;
         const container = containerRef.current;
         if (!strip) return;
@@ -246,7 +250,7 @@ export function ChromeTabsStrip({
             observer.disconnect();
             window.removeEventListener("resize", recalculateTabWidth);
         };
-    }, [recalculateTabWidth]);
+    }, [recalculateTabWidth, isStripMounted]);
 
     const openNewTab = useCallback(() => {
         const active = getActiveTab();
@@ -354,7 +358,7 @@ export function ChromeTabsStrip({
 
     const handleDragEnd = useCallback(() => setDragIndex(null), []);
 
-    if (!userId || isFullscreen || tabCount === 0) return null;
+    if (!isStripMounted) return null;
 
     const isCompact = !isVertical && tabWidth < COMPACT_TAB_WIDTH;
     const isSuperCompact = !isVertical && tabWidth < SUPER_COMPACT_TAB_WIDTH;
