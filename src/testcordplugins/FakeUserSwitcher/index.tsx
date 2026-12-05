@@ -570,6 +570,14 @@ function patchStore() {
     try { _setOriginalGetCurrentUser(originalGetCurrentUser); } catch { /* ignore */ }
 
     UserStore.getUser = function (userId: string) {
+        const { plain } = settings;
+        if (!plain.spoofActive) {
+            const u = originalGetUser!.call(this, userId);
+            if (!u || (!((plain.fakeNitroMonths ?? 0) > 0) && !(u as any).isUnclaimed?.()) || !isCurrentUser(userId)) {
+                return u;
+            }
+            return wrapUser(u, null);
+        }
         const active = getActiveTargetForGuild(undefined);
         if (active) {
             const originalMeId = getOriginalMeId();
@@ -589,8 +597,15 @@ function patchStore() {
     UserStore.getCurrentUser = function () {
         const u = originalGetCurrentUser!.call(this);
         if (!u) return u;
+        const { plain } = settings;
+        if (!plain.spoofActive) {
+            if (!((plain.fakeNitroMonths ?? 0) > 0) && !(u as any).isUnclaimed?.()) {
+                return u;
+            }
+            return wrapUser(u, null);
+        }
         const active = getActiveTargetForGuild(undefined);
-        if (!active && !((settings.plain.fakeNitroMonths ?? 0) > 0) && !(u as any).isUnclaimed?.()) {
+        if (!active && !((plain.fakeNitroMonths ?? 0) > 0) && !(u as any).isUnclaimed?.()) {
             return u;
         }
         return wrapUser(u, active);
@@ -600,7 +615,7 @@ function patchStore() {
         originalGetMember = GuildMemberStore.getMember;
         GuildMemberStore.getMember = function (guildId: string, userId: string) {
             const m = originalGetMember!.call(this, guildId, userId);
-            if (!isCurrentUser(userId)) return m;
+            if (!settings.plain.spoofActive || !isCurrentUser(userId)) return m;
             const active = getActiveTargetForGuild(guildId);
             // Overlay mode keeps your REAL identity — return your genuine member
             // (real nick/name) so sent messages and the member list show you, not
@@ -659,7 +674,7 @@ function patchStore() {
 
         originalGetNick = GuildMemberStore.getNick;
         GuildMemberStore.getNick = function (guildId: string, userId: string) {
-            if (isCurrentUser(userId)) {
+            if (settings.plain.spoofActive && isCurrentUser(userId)) {
                 const active = getActiveTargetForGuild(guildId);
                 // Overlay mode keeps your REAL nick — fall through to the original.
                 if (active && !active.manualData?.overlaySelf) {
@@ -758,7 +773,7 @@ function patchUtils() {
     originalGetUserTag = UsernameUtils.getUserTag;
 
     IconUtils.getUserAvatarURL = function (user: any, animated?: any, size?: any, format?: any) {
-        if (isActive() && user && isVisualUser(user.id)) {
+        if (settings.plain.spoofActive && user && isVisualUser(user.id)) {
             const active = getActiveTargetForGuild(undefined);
             if (active) {
                 // Overlay mode keeps the REAL account's avatar — only cosmetics are
@@ -777,7 +792,7 @@ function patchUtils() {
     };
 
     IconUtils.getUserBannerURL = function (params: any) {
-        if (isActive(params?.guildId ?? params?.guild_id) && params && isVisualUser(params.id)) {
+        if (settings.plain.spoofActive && params && isVisualUser(params.id)) {
             const active = getActiveTargetForGuild(params.guildId ?? params.guild_id);
             if (active) {
                 // Overlay mode: use the overlay banner if the user set one, otherwise
@@ -849,7 +864,7 @@ function patchUtils() {
     const isOverlayActive = () => !!getActiveTargetForGuild(undefined)?.manualData?.overlaySelf;
 
     UsernameUtils.getName = function (user: User) {
-        if (isActive() && !isOverlayActive() && user && isCurrentUser(user.id)) {
+        if (settings.plain.spoofActive && !isOverlayActive() && user && isCurrentUser(user.id)) {
             const manualName = getManualDisplayName();
             if (manualName != null) return manualName;
             const t = getTargetUser();
@@ -859,7 +874,7 @@ function patchUtils() {
     };
 
     UsernameUtils.getGlobalName = function (user: User) {
-        if (isActive() && !isOverlayActive() && user && isCurrentUser(user.id)) {
+        if (settings.plain.spoofActive && !isOverlayActive() && user && isCurrentUser(user.id)) {
             const manualName = getManualDisplayName();
             if (manualName != null) return manualName;
             const t = getTargetUser();
@@ -869,7 +884,7 @@ function patchUtils() {
     };
 
     UsernameUtils.getFormattedName = function (user: User, useTag?: boolean) {
-        if (isActive() && !isOverlayActive() && user && isCurrentUser(user.id)) {
+        if (settings.plain.spoofActive && !isOverlayActive() && user && isCurrentUser(user.id)) {
             const manualName = getManualDisplayName();
             if (manualName != null) {
                 if (useTag) {
@@ -885,7 +900,7 @@ function patchUtils() {
     };
 
     UsernameUtils.getUserTag = function (user: User, options?: any) {
-        if (isActive() && !isOverlayActive() && user && isCurrentUser(user.id)) {
+        if (settings.plain.spoofActive && !isOverlayActive() && user && isCurrentUser(user.id)) {
             const t = getTargetUser();
             if (t) {
                 // Build a synthetic user that carries the spoofed manual names so
