@@ -4,39 +4,65 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import ErrorBoundary from "@components/ErrorBoundary";
 import { ChevronSmallLeftIcon, ChevronSmallRightIcon, CopyIcon, OpenExternalIcon } from "@components/Icons";
 import { copyToClipboard } from "@utils/clipboard";
 import { PluginNative } from "@utils/types";
 import { filters, find } from "@webpack";
-import { React, showToast, Toasts } from "@webpack/common";
+import { createRoot, React, showToast, Toasts } from "@webpack/common";
 
-import { clampWidth, classifyUrl, discordLinkTarget, displayHost, type Gesture, intersects, type Mode, MODES, opensInPanel, type PanelBounds, parseSiteRules, type Rect, sameRect, samplePoints, type SiteRules } from "./links";
+import { clampWidth, classifyUrl, discordLinkTarget, displayHost, type Gesture, type Mode, MODES, opensInPanel, type PanelBounds, parseSiteRules, type Rect, samplePoints, type SiteRules, VIEW_MODES, type ViewMode } from "./links";
 import type { Action, PageState } from "./native";
 import { settings } from "./settings";
 
 type NativeApi = PluginNative<typeof import("./native")>;
 const Native = IS_DISCORD_DESKTOP && typeof VencordNative !== "undefined"
-    ? VencordNative.pluginHelpers["Side Browser"] as NativeApi
+    ? ((VencordNative.pluginHelpers["Side Browser"] ?? (VencordNative.pluginHelpers as Record<string, unknown>).SideBrowser) as NativeApi | undefined) ?? null
     : null;
 
 type Phase = "closed" | "open" | "closing";
-type PanelState = PageState & { phase: Phase; };
+type PanelState = PageState & { phase: Phase; viewMode: ViewMode; };
 const CLOSED: PanelState = {
-    phase: "closed", url: "", title: "", canGoBack: false, canGoForward: false,
-    loading: false, loaded: false, failed: false, snapshot: null, handoffs: []
+    phase: "closed",
+    viewMode: "glance",
+    url: "",
+    title: "",
+    canGoBack: false,
+    canGoForward: false,
+    loading: false,
+    ready: false,
+    failed: false,
+    errorDescription: "",
+    snapshot: null,
+    handoffs: [],
+    closeRequested: false
 };
+
+const GLANCE_RADIUS = 14;
+
 let mode: Mode = "all";
 let rules: SiteRules = { open: [], never: [] };
-let panel = CLOSED;
+let panel: PanelState = CLOSED;
 let panelId = 0;
 let hosts = 0;
+let activeMountToken = 0;
 let closeTimer: ReturnType<typeof setTimeout> | undefined;
+let portalContainer: HTMLDivElement | null = null;
+let portalRoot: ReturnType<typeof createRoot> | null = null;
+
 const middleClicks = new WeakSet<Event>();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => (listeners.add(listener), () => void listeners.delete(listener));
+function notify() {
+    for (const listener of [...listeners]) listener();
+}
 function publish(next: PanelState) {
     panel = next;
-    for (const listener of [...listeners]) listener();
+    notify();
+}
+function defaultViewMode(): ViewMode {
+    const configured = settings.store.defaultView as ViewMode;
+    return VIEW_MODES.includes(configured) ? configured : "glance";
 }
 function refreshRules() {
     mode = MODES.includes(settings.store.mode as Mode) ? settings.store.mode as Mode : "all";
@@ -47,30 +73,45 @@ function gesture(event: any): Gesture {
     return middleClicks.has(native) ? "middle" : native?.ctrlKey || native?.metaKey ? "modified" : "click";
 }
 function wantsPanel(url: unknown, event: unknown, props: any): url is string {
-    if (!Native || !hosts || typeof url !== "string" || typeof props?.onConfirm === "function") return false;
+    if (!Native || typeof url !== "string" || typeof props?.onConfirm === "function") return false;
     refreshRules();
     return opensInPanel(url, { mode, rules, gesture: gesture(event) });
 }
-function openInPanel(rawUrl: unknown): boolean {
+function ensurePanelId() {
+    if (!panelId) panelId = Date.now() * 1000 + Math.floor(Math.random() * 1000);
+    return panelId;
+}
+function openInPanel(rawUrl: unknown, forcedView?: ViewMode): boolean {
     const link = classifyUrl(rawUrl);
-    if (!Native || !hosts || link.kind !== "web") return false;
-    if (closeTimer) clearTimeout(closeTimer);
-    closeTimer = undefined;
+    if (!Native || link.kind !== "web") return false;
+    if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = undefined;
+    }
+    const id = ensurePanelId();
     const previous = panel;
+    const isReusingOpen = previous.phase === "open";
+    const nextViewMode: ViewMode = forcedView ?? (isReusingOpen ? previous.viewMode : defaultViewMode());
+    const sameUrl = previous.url === link.href;
+
     publish({
         ...previous,
         phase: "open",
+        viewMode: nextViewMode,
         url: link.href!,
-        title: previous.url === link.href ? previous.title : "",
-        canGoBack: previous.url === link.href && previous.canGoBack,
-        canGoForward: previous.url === link.href && previous.canGoForward,
+        title: sameUrl ? previous.title : "",
+        canGoBack: isReusingOpen && previous.canGoBack,
+        canGoForward: isReusingOpen && previous.canGoForward,
         loading: true,
-        loaded: previous.url === link.href && previous.loaded,
+        ready: isReusingOpen && previous.ready && !previous.failed,
         failed: false,
+        errorDescription: "",
         snapshot: null,
-        handoffs: []
+        handoffs: [],
+        closeRequested: false
     });
-    void Native.open(panelId, link.href!).then(ok => {
+
+    void Native.open(id, link.href!, !!settings.store.privateMode).then(ok => {
         if (!ok) {
             publish(CLOSED);
             showToast("Side Browser couldn't attach to this Discord window.", Toasts.Type.FAILURE);
@@ -82,15 +123,56 @@ function openInPanel(rawUrl: unknown): boolean {
     });
     return true;
 }
+function setViewMode(nextMode: ViewMode) {
+    if (panel.phase !== "open" || panel.viewMode === nextMode) return;
+    publish({ ...panel, viewMode: nextMode });
+}
 function closePanel() {
     if (panel.phase !== "open") return;
+    const closingId = panelId;
     publish({ ...panel, phase: "closing" });
+    if (Native) {
+        void Native.sync(closingId, { x: 0, y: 0, width: 0, height: 0, viewportWidth: window.innerWidth }, false, 0, false).catch(() => { });
+    }
     closeTimer = setTimeout(() => {
         closeTimer = undefined;
         if (panel.phase !== "closing") return;
-        if (Native) void Native.close(panelId).catch(error => console.error("[Side Browser] Couldn't close page", error));
+        if (Native) void Native.close(closingId).catch(error => console.error("[Side Browser] Couldn't close page", error));
+        panelId = 0;
         publish(CLOSED);
-    }, 200);
+    }, 150);
+}
+function openExternalAndClose() {
+    const { url } = panel;
+    if (Native && url && panelId) {
+        void Native.openExternal(panelId, url);
+    }
+    closePanel();
+}
+function openExternalOnly() {
+    const { url } = panel;
+    if (Native && url && panelId) {
+        void Native.openExternal(panelId, url);
+    }
+}
+function goAction(action: Action) {
+    if (Native && panelId) void Native.go(panelId, action);
+}
+function copyCurrentUrl() {
+    if (!panel.url) return;
+    void copyToClipboard(panel.url).then(
+        () => showToast("Link copied.", Toasts.Type.SUCCESS),
+        () => showToast("Couldn't copy the link.", Toasts.Type.FAILURE)
+    );
+}
+export async function clearBrowserData(): Promise<boolean> {
+    if (!Native) return false;
+    try {
+        return await Native.clearData();
+    } catch (error) {
+        console.error("[Side Browser] Couldn't clear browsing data", error);
+        return false;
+    }
 }
 
 const discordLinkFilter = filters.byCode("skipExtensionCheck", "APP_DIRECTORY_PROFILE");
@@ -99,7 +181,7 @@ function handleHandoffs(handoffs: PageState["handoffs"]) {
     if (!Native) return;
     for (const handoff of handoffs) {
         if (handoff.type === "download") {
-            showToast("Downloads open in your browser.", Toasts.Type.MESSAGE);
+            showToast("Download opened in your browser.", Toasts.Type.MESSAGE);
             continue;
         }
         const link = classifyUrl(handoff.url);
@@ -111,18 +193,23 @@ function handleHandoffs(handoffs: PageState["handoffs"]) {
         try {
             discordLinks ??= find(discordLinkFilter) as typeof discordLinks;
             const confirm = discordLinks?.(link.href!, { analyticsLocations: [] });
-            if (confirm) confirm();
-            else void Native.openExternal(panelId, link.href!);
+            if (confirm) {
+                confirm();
+                if (panel.viewMode === "glance") closePanel();
+            } else {
+                void Native.openExternal(panelId, link.href!);
+            }
         } catch (error) {
             console.error("[Side Browser] Discord couldn't handle the page link", error);
             void Native.openExternal(panelId, link.href!);
         }
     }
 }
+
 function onAuxClick(event: MouseEvent) {
-    if (event.button !== 1 || !hosts || !Native) return;
+    if (event.button !== 1 || !Native) return;
     const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
-    if (!anchor || anchor.target !== "_blank" || anchor.closest(".tc-side-browser")) return;
+    if (!anchor || anchor.target !== "_blank" || anchor.closest(".tc-side-browser") || anchor.closest(".tc-side-browser-glance")) return;
     refreshRules();
     if (!opensInPanel(anchor.href, { mode, rules, gesture: "middle" })) return;
     event.preventDefault();
@@ -131,33 +218,310 @@ function onAuxClick(event: MouseEvent) {
     middleClicks.add(click);
     anchor.dispatchEvent(click);
 }
-function layerOver(element: Element, rect: Rect, depth = 2): boolean {
-    if ((element as HTMLElement).checkVisibility?.({ visibilityProperty: true }) === false) return false;
-    const box = element.getBoundingClientRect();
-    const frame = box.width * box.height >= 0.9 * window.innerWidth * window.innerHeight;
-    if (!frame && box.width > 0 && box.height > 0 && intersects(box, rect)) return true;
-    if (depth > 1) for (const child of element.children) if (layerOver(child, rect, depth - 1)) return true;
+
+const IGNORED_OVERLAY_SELECTOR = "#vc-notification-container, .vc-notification-root, .vc-notification, [class*=\"chatToasts_\"], [class*=\"toast_\"]";
+
+/**
+ * Checks whether any interactive Discord UI (modals, context menus, popouts, settings)
+ * is visually stacked on top of our view container. Uses elementFromPoint so invisible
+ * pointer-events:none containers never cause false positives, and ignores corner toasts.
+ */
+function isCoveredByOverlay(body: HTMLElement, rect: Rect): boolean {
+    for (const [x, y] of samplePoints(rect, 5, 5, 16)) {
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || body.contains(hit)) continue;
+        if (hit.closest(IGNORED_OVERLAY_SELECTOR)) continue;
+        return true;
+    }
     return false;
 }
-function coverOf(body: HTMLElement, rect: Rect): Element | null {
-    for (const [x, y] of samplePoints(rect, 5, 7, 8)) {
-        const hit = document.elementFromPoint(x, y);
-        if (hit && !body.contains(hit)) return hit;
-    }
-    for (const container of document.querySelectorAll('[class^="layerContainer_"], [class*=" layerContainer_"]'))
-        for (const layer of container.children) if (layerOver(layer, rect)) return layer;
-    for (const element of document.body.children)
-        if (element.hasAttribute("data-closing") && [...element.children].some(layer => layerOver(layer, rect))) return element;
-    return null;
+
+interface SyncOptions {
+    bodyRef: React.RefObject<HTMLDivElement | null>;
+    shotRef: React.RefObject<HTMLImageElement | null>;
+    borderRadius: number;
+    escapeCloses: boolean;
+    suspended?: boolean;
+    onCoveredChange?: (covered: boolean) => void;
 }
-function IconButton({ label, disabled, onClick, children }: React.PropsWithChildren<{ label: string; disabled?: boolean; onClick(): void; }>) {
-    return <button type="button" className="tc-side-browser-button" aria-label={label} title={label} disabled={disabled} onClick={onClick}>{children}</button>;
+
+function useNativeViewSync({ bodyRef, shotRef, borderRadius, escapeCloses, suspended = false, onCoveredChange }: SyncOptions) {
+    const onCoveredRef = React.useRef(onCoveredChange);
+    onCoveredRef.current = onCoveredChange;
+
+    React.useEffect(() => {
+        const element = bodyRef.current;
+        const image = shotRef.current;
+        if (!Native || !element || !image) return;
+
+        const myToken = ++activeMountToken;
+        let disposed = false;
+        let frame = 0;
+        let inFlight = false;
+        let pending = false;
+
+        const doSync = () => {
+            if (disposed || !element.isConnected || panel.phase === "closed" || !panelId) return;
+            if (inFlight) {
+                pending = true;
+                return;
+            }
+            const rect = element.getBoundingClientRect();
+            const bounds: PanelBounds = {
+                x: rect.left,
+                y: rect.top,
+                width: rect.width,
+                height: rect.height,
+                viewportWidth: window.innerWidth
+            };
+            const screenVisible = document.visibilityState === "visible" && bounds.width > 1 && bounds.height > 1;
+            const covered = screenVisible ? isCoveredByOverlay(element, bounds) : true;
+            onCoveredRef.current?.(covered);
+            const wantsVisible = screenVisible && !covered && !suspended && panel.phase === "open";
+
+            inFlight = true;
+            pending = false;
+            const syncId = panelId;
+
+            void Native.sync(syncId, bounds, wantsVisible, borderRadius, escapeCloses).then(result => {
+                if (!result || disposed || activeMountToken !== myToken) return;
+                if (result.closeRequested && escapeCloses) {
+                    closePanel();
+                    return;
+                }
+                const prev = panel;
+                const changed = prev.url !== result.url
+                    || prev.title !== result.title
+                    || prev.canGoBack !== result.canGoBack
+                    || prev.canGoForward !== result.canGoForward
+                    || prev.loading !== result.loading
+                    || prev.ready !== result.ready
+                    || prev.failed !== result.failed
+                    || prev.errorDescription !== result.errorDescription;
+                if (changed) {
+                    publish({ ...prev, ...result, phase: prev.phase, viewMode: prev.viewMode });
+                }
+                if (result.handoffs.length) handleHandoffs(result.handoffs);
+                if (result.snapshot) {
+                    image.src = result.snapshot;
+                    void image.decode().then(
+                        () => { if (!disposed) image.hidden = wantsVisible; },
+                        () => { image.hidden = true; }
+                    );
+                } else if (wantsVisible && result.ready && !result.failed) {
+                    image.hidden = true;
+                    image.removeAttribute("src");
+                }
+            }).catch(error => {
+                if (!disposed) console.error("[Side Browser] Couldn't sync view", error);
+            }).finally(() => {
+                inFlight = false;
+                if (pending && !disposed) schedule();
+            });
+        };
+
+        const schedule = () => {
+            if (!frame && !disposed) {
+                frame = requestAnimationFrame(() => {
+                    frame = 0;
+                    doSync();
+                });
+            }
+        };
+
+        const resizeObserver = new ResizeObserver(schedule);
+        resizeObserver.observe(element);
+        window.addEventListener("resize", schedule);
+        document.addEventListener("visibilitychange", schedule);
+
+        // Fast poll in Glance mode or while loading (for instant ready/Esc updates), lighter poll when idle in Sidebar.
+        const pollMs = escapeCloses ? 120 : 250;
+        const timer = setInterval(schedule, pollMs);
+        schedule();
+
+        return () => {
+            disposed = true;
+            cancelAnimationFrame(frame);
+            clearInterval(timer);
+            resizeObserver.disconnect();
+            window.removeEventListener("resize", schedule);
+            document.removeEventListener("visibilitychange", schedule);
+            queueMicrotask(() => {
+                if (activeMountToken === myToken && panelId) {
+                    void Native.sync(panelId, { x: 0, y: 0, width: 0, height: 0, viewportWidth: window.innerWidth }, false, 0, false).catch(() => { });
+                }
+            });
+        };
+    }, [bodyRef, shotRef, borderRadius, escapeCloses, suspended]);
 }
-function SidePanel() {
-    const state = React.useSyncExternalStore(subscribe, () => panel);
-    const root = React.useRef<HTMLElement>(null);
-    const body = React.useRef<HTMLDivElement>(null);
-    const shot = React.useRef<HTMLImageElement>(null);
+
+function CloseSvg() {
+    return (
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+    );
+}
+
+function ExpandExternalSvg() {
+    return (
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+        </svg>
+    );
+}
+
+function DockSidebarSvg() {
+    return (
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2.5" />
+            <path d="M14 4v16" />
+        </svg>
+    );
+}
+
+function PopoutGlanceSvg() {
+    return (
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="4" y="5" width="16" height="14" rx="2.5" />
+            <path d="M9 10h6v4H9z" />
+        </svg>
+    );
+}
+
+function ReloadSvg() {
+    return (
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 3v6h-6" />
+        </svg>
+    );
+}
+
+function IconButton({ label, disabled, onClick, className, children }: React.PropsWithChildren<{
+    label: string;
+    disabled?: boolean;
+    onClick(): void;
+    className?: string;
+}>) {
+    return (
+        <button
+            type="button"
+            className={className ?? "tc-side-browser-button"}
+            aria-label={label}
+            title={label}
+            disabled={disabled}
+            onClick={onClick}
+        >
+            {children}
+        </button>
+    );
+}
+
+function PageOverlayState({ state, host }: { state: PanelState; host: string; }) {
+    if (state.ready && !state.failed) return null;
+    return (
+        <div className="tc-side-browser-message">
+            {state.failed ? (
+                <>
+                    <p className="tc-side-browser-message-title">This page couldn&apos;t be loaded.</p>
+                    {host && <span className="tc-side-browser-message-sub">{host}{state.errorDescription ? ` • ${state.errorDescription}` : ""}</span>}
+                    <div className="tc-side-browser-message-actions">
+                        <button type="button" className="tc-side-browser-action-btn tc-side-browser-action-primary" onClick={() => openInPanel(state.url, state.viewMode)}>Reload</button>
+                        <button type="button" className="tc-side-browser-action-btn" onClick={openExternalAndClose}>Open in Browser</button>
+                    </div>
+                </>
+            ) : (
+                <>
+                    <div className="tc-side-browser-spinner" aria-hidden="true" />
+                    <p className="tc-side-browser-message-title">Loading {host || "page"}…</p>
+                </>
+            )}
+        </div>
+    );
+}
+
+function GlanceOverlay({ state }: { state: PanelState; }) {
+    const bodyRef = React.useRef<HTMLDivElement>(null);
+    const shotRef = React.useRef<HTMLImageElement>(null);
+    const [hidden, setHidden] = React.useState(false);
+    const host = displayHost(state.url);
+
+    useNativeViewSync({
+        bodyRef,
+        shotRef,
+        borderRadius: GLANCE_RADIUS,
+        escapeCloses: true,
+        onCoveredChange: setHidden
+    });
+
+    React.useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape") {
+                event.preventDefault();
+                closePanel();
+            }
+        };
+        window.addEventListener("keydown", onKeyDown, true);
+        return () => window.removeEventListener("keydown", onKeyDown, true);
+    }, []);
+
+    return (
+        <div
+            className="tc-side-browser-glance"
+            data-closing={state.phase === "closing" ? "" : undefined}
+            role="dialog"
+            aria-modal="true"
+            aria-label={state.title || host || "Glance Browser"}
+            onMouseDown={event => {
+                if (event.target === event.currentTarget) closePanel();
+            }}
+        >
+            <div className="tc-side-browser-glance-stage">
+                <div className="tc-side-browser-glance-frame">
+                    {state.loading && <div className="tc-side-browser-progress tc-side-browser-progress-top" aria-hidden="true" />}
+                    <div ref={bodyRef} className="tc-side-browser-body tc-side-browser-body-glance">
+                        {hidden && <div className="tc-side-browser-covered" aria-hidden="true" />}
+                        <img ref={shotRef} className="tc-side-browser-snapshot" alt="" hidden />
+                        <PageOverlayState state={state} host={host} />
+                    </div>
+                </div>
+                <div className="tc-side-browser-glance-actions" role="toolbar" aria-label="Glance controls">
+                    <IconButton className="tc-side-browser-glance-btn" label="Close (Esc)" onClick={closePanel}>
+                        <CloseSvg />
+                    </IconButton>
+                    <IconButton className="tc-side-browser-glance-btn" label="Open in Browser" disabled={!state.url} onClick={openExternalAndClose}>
+                        <ExpandExternalSvg />
+                    </IconButton>
+                    <IconButton className="tc-side-browser-glance-btn" label="Open in Sidebar" onClick={() => setViewMode("sidebar")}>
+                        <DockSidebarSvg />
+                    </IconButton>
+
+                    <div className="tc-side-browser-glance-divider" aria-hidden="true" />
+
+                    <IconButton className="tc-side-browser-glance-btn tc-side-browser-glance-btn-secondary" label="Back (Alt+Left)" disabled={!state.canGoBack} onClick={() => goAction("back")}>
+                        <ChevronSmallLeftIcon />
+                    </IconButton>
+                    <IconButton
+                        className="tc-side-browser-glance-btn tc-side-browser-glance-btn-secondary"
+                        label={state.loading ? "Stop loading" : "Reload (F5)"}
+                        onClick={() => goAction(state.loading ? "stop" : "reload")}
+                    >
+                        {state.loading ? <CloseSvg /> : <ReloadSvg />}
+                    </IconButton>
+                    <IconButton className="tc-side-browser-glance-btn tc-side-browser-glance-btn-secondary" label="Copy Link" disabled={!state.url} onClick={copyCurrentUrl}>
+                        <CopyIcon height={16} width={16} />
+                    </IconButton>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function SidePanel({ state, floating = false }: { state: PanelState; floating?: boolean; }) {
+    const rootRef = React.useRef<HTMLElement>(null);
+    const bodyRef = React.useRef<HTMLDivElement>(null);
+    const shotRef = React.useRef<HTMLImageElement>(null);
     const [width, setWidth] = React.useState(() => clampWidth(settings.store.width, window.innerWidth * 0.7));
     const [available, setAvailable] = React.useState(window.innerWidth);
     const [resizing, setResizing] = React.useState(false);
@@ -167,104 +531,43 @@ function SidePanel() {
     currentWidthRef.current = currentWidth;
     const host = displayHost(state.url);
 
-    React.useEffect(() => {
-        const aside = root.current;
-        const element = body.current;
-        const image = shot.current;
-        if (!Native || !aside || !element || !image) return;
-        let disposed = false;
-        let lastBounds: PanelBounds | null = null;
-        let frame = 0;
-        let lastCover: Element | null = null;
-        let coveredSince = 0;
-        let coverLogged = false;
-        let inFlight: Promise<void> | undefined;
-        let pending = false;
-        const sync = async () => {
-            if (disposed || !element.isConnected || panel.phase === "closed") return;
-            const rect = element.getBoundingClientRect();
-            const bounds: PanelBounds = { x: rect.left, y: rect.top, width: rect.width, height: rect.height, viewportWidth: window.innerWidth };
-            const screenVisible = document.visibilityState === "visible" && bounds.width > 0 && bounds.height > 0;
-            const cover = screenVisible ? coverOf(element, bounds) : document.body;
-            setHidden(!!cover);
-            if (cover !== lastCover) { lastCover = cover; coveredSince = performance.now(); coverLogged = false; }
-            else if (cover && !coverLogged && performance.now() - coveredSince > 15000) {
-                coverLogged = true;
-                console.info("[Side Browser] The page remains hidden behind a Discord overlay.");
-            }
-            const visible = screenVisible && !cover && !resizing && panel.phase === "open";
-            if (inFlight) { pending = true; return; }
-            if (sameRect(bounds, lastBounds) && bounds.viewportWidth === lastBounds?.viewportWidth && !pending) return;
-            lastBounds = bounds;
-            pending = false;
-            inFlight = Native.sync(panelId, bounds, visible).then(result => {
-                if (!result || disposed) return;
-                publish({ ...panel, ...result, phase: panel.phase });
-                if (result.handoffs.length) handleHandoffs(result.handoffs);
-                if (result.snapshot) {
-                    image.src = result.snapshot;
-                    void image.decode().then(() => { if (!disposed) image.hidden = visible; }, () => { image.hidden = true; });
-                } else if (visible) { image.hidden = true; image.removeAttribute("src"); }
-            }).catch(error => {
-                if (!disposed) console.error("[Side Browser] Couldn't sync view", error);
-            }).finally(() => {
-                inFlight = undefined;
-                if (pending) schedule();
-            });
-        };
-        const schedule = () => {
-            if (!frame) frame = requestAnimationFrame(() => { frame = 0; void sync(); });
-        };
-        const observed = new WeakSet<Element>();
-        const observer = new MutationObserver(() => { observeTargets(); schedule(); });
-        const observeTargets = () => {
-            for (const target of [document.body, ...document.querySelectorAll('[class^="layerContainer_"], [class*=" layerContainer_"], [class^="layers_"], [class*=" layers_"]')]) {
-                if (observed.has(target)) continue;
-                observed.add(target);
-                observer.observe(target, { childList: true });
-            }
-        };
-        observeTargets();
-        const resizeObserver = new ResizeObserver(schedule);
-        resizeObserver.observe(element);
-        resizeObserver.observe(aside);
-        window.addEventListener("resize", schedule);
-        document.addEventListener("visibilitychange", schedule);
-        const timer = setInterval(() => { observeTargets(); schedule(); }, 250);
-        schedule();
-        return () => {
-            disposed = true;
-            cancelAnimationFrame(frame);
-            clearInterval(timer);
-            observer.disconnect(); resizeObserver.disconnect();
-            window.removeEventListener("resize", schedule);
-            document.removeEventListener("visibilitychange", schedule);
-            void Native.sync(panelId, { x: 0, y: 0, width: 0, height: 0, viewportWidth: window.innerWidth }, false);
-        };
-    }, [resizing]);
+    useNativeViewSync({
+        bodyRef,
+        shotRef,
+        borderRadius: 0,
+        escapeCloses: false,
+        suspended: resizing,
+        onCoveredChange: setHidden
+    });
 
     React.useEffect(() => {
-        const aside = root.current;
+        const aside = rootRef.current;
         const parent = aside?.parentElement;
         if (!aside || !parent) return;
-        const chat = parent.querySelector<HTMLElement>(":scope > [class^=\"chat_\"], :scope > [class*=\" chat_\"]");
         const measure = () => {
-            const room = chat ? chat.getBoundingClientRect().width + aside.getBoundingClientRect().width : parent.clientWidth;
-            setAvailable(Math.max(0, Math.min(room, window.innerWidth - parent.getBoundingClientRect().left)));
+            if (floating) {
+                setAvailable(window.innerWidth);
+                return;
+            }
+            const parentRect = parent.getBoundingClientRect();
+            setAvailable(Math.max(0, Math.min(parentRect.width, window.innerWidth - parentRect.left)));
         };
         measure();
         const observer = new ResizeObserver(measure);
         observer.observe(parent);
-        if (chat) observer.observe(chat);
         window.addEventListener("resize", measure);
-        return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
-    }, []);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener("resize", measure);
+        };
+    }, [floating]);
 
     const resizeStart = (event: React.PointerEvent<HTMLDivElement>) => {
         if (event.button !== 0) return;
         event.preventDefault();
         const handle = event.currentTarget;
-        const startX = event.clientX, startWidth = currentWidth;
+        const startX = event.clientX;
+        const startWidth = currentWidth;
         handle.setPointerCapture(event.pointerId);
         setResizing(true);
         const move = (e: PointerEvent) => setWidth(clampWidth(startWidth + startX - e.clientX, available));
@@ -279,6 +582,7 @@ function SidePanel() {
         handle.addEventListener("pointerup", finish);
         handle.addEventListener("pointercancel", finish);
     };
+
     const resizeKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
@@ -286,61 +590,141 @@ function SidePanel() {
         setWidth(next);
         settings.store.width = next;
     };
-    const copy = () => { void copyToClipboard(state.url).then(() => showToast("Link copied.", Toasts.Type.SUCCESS), () => showToast("Couldn't copy the link.", Toasts.Type.FAILURE)); };
-    const go = (action: Action) => { if (Native) void Native.go(panelId, action); };
 
-    return <aside ref={root} className="tc-side-browser" data-closing={state.phase === "closing" ? "" : undefined} data-resizing={resizing ? "" : undefined}
-        style={{ width: currentWidth, "--tc-side-browser-width": `${currentWidth}px` } as React.CSSProperties}>
-        <div className="tc-side-browser-resize" role="separator" aria-orientation="vertical" aria-label="Resize Side Browser" aria-valuenow={currentWidth} tabIndex={0} onPointerDown={resizeStart} onKeyDown={resizeKey} />
-        <header className="tc-side-browser-header">
-            <IconButton label="Back" disabled={!state.canGoBack} onClick={() => go("back")}><ChevronSmallLeftIcon /></IconButton>
-            <IconButton label="Forward" disabled={!state.canGoForward} onClick={() => go("forward")}><ChevronSmallRightIcon /></IconButton>
-            {state.loading ? <IconButton label="Stop" onClick={() => go("stop")}>×</IconButton> : <IconButton label="Reload" onClick={() => go("reload")}>↻</IconButton>}
-            <div className="tc-side-browser-title" title={state.url}><strong>{state.title || host}</strong><small>{state.url.startsWith("https:") && <span aria-label="Secure connection">🔒 </span>}{host}</small></div>
-            <IconButton label="Copy link" disabled={!state.url} onClick={copy}><CopyIcon height={18} width={18} /></IconButton>
-            <IconButton label="Open in browser" disabled={!state.url} onClick={() => { if (Native) void Native.openExternal(panelId, state.url); }}><OpenExternalIcon height={18} width={18} /></IconButton>
-            <IconButton label="Close" onClick={closePanel}>×</IconButton>
-            {state.loading && <div className="tc-side-browser-progress" aria-hidden="true" />}
-        </header>
-        <div ref={body} className="tc-side-browser-body">
-            {hidden && <div className="tc-side-browser-covered" aria-hidden="true" />}
-            <img ref={shot} className="tc-side-browser-snapshot" alt="" hidden />
-            {(!state.loaded || state.failed) && <div className="tc-side-browser-message">
-                <p>{state.failed ? "This page couldn't be opened." : "Loading…"}</p>
-                {state.failed && <button type="button" onClick={() => openInPanel(state.url)}>Reload</button>}
-            </div>}
-        </div>
-    </aside>;
+    return (
+        <aside
+            ref={rootRef}
+            className={floating ? "tc-side-browser tc-side-browser-floating" : "tc-side-browser"}
+            data-closing={state.phase === "closing" ? "" : undefined}
+            data-resizing={resizing ? "" : undefined}
+            style={{ width: currentWidth }}
+        >
+            <div
+                className="tc-side-browser-resize"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize Side Browser"
+                aria-valuenow={currentWidth}
+                tabIndex={0}
+                onPointerDown={resizeStart}
+                onKeyDown={resizeKey}
+            />
+            <header className="tc-side-browser-header">
+                <IconButton label="Back" disabled={!state.canGoBack} onClick={() => goAction("back")}>
+                    <ChevronSmallLeftIcon />
+                </IconButton>
+                <IconButton label="Forward" disabled={!state.canGoForward} onClick={() => goAction("forward")}>
+                    <ChevronSmallRightIcon />
+                </IconButton>
+                <IconButton label={state.loading ? "Stop" : "Reload"} onClick={() => goAction(state.loading ? "stop" : "reload")}>
+                    {state.loading ? <CloseSvg /> : <ReloadSvg />}
+                </IconButton>
+                <div className="tc-side-browser-title" title={state.url}>
+                    <strong>{state.title || host}</strong>
+                    <small>{state.url.startsWith("https:") && <span aria-label="Secure connection">🔒 </span>}{host}</small>
+                </div>
+                <IconButton label="Expand to Glance" onClick={() => setViewMode("glance")}>
+                    <PopoutGlanceSvg />
+                </IconButton>
+                <IconButton label="Copy link" disabled={!state.url} onClick={copyCurrentUrl}>
+                    <CopyIcon height={16} width={16} />
+                </IconButton>
+                <IconButton label="Open in browser" disabled={!state.url} onClick={openExternalOnly}>
+                    <OpenExternalIcon height={16} width={16} />
+                </IconButton>
+                <IconButton label="Close" onClick={closePanel}>
+                    <CloseSvg />
+                </IconButton>
+                {state.loading && <div className="tc-side-browser-progress" aria-hidden="true" />}
+            </header>
+            <div ref={bodyRef} className="tc-side-browser-body">
+                {hidden && <div className="tc-side-browser-covered" aria-hidden="true" />}
+                <img ref={shotRef} className="tc-side-browser-snapshot" alt="" hidden />
+                <PageOverlayState state={state} host={host} />
+            </div>
+        </aside>
+    );
 }
 
+/** Global portal mounted on document.body so Glance works everywhere in Discord (plus sidebar fallback when no chat view is mounted). */
+function GlancePortalRoot() {
+    const state = React.useSyncExternalStore(subscribe, () => panel);
+    if (state.phase === "closed") return null;
+    if (state.viewMode === "glance") return <GlanceOverlay state={state} />;
+    if (hosts === 0) return <SidePanel state={state} floating />;
+    return null;
+}
+
+/** Inline flex sibling inside Discord's chat layout for docked Sidebar mode. */
 function PanelHost() {
+    const state = React.useSyncExternalStore(subscribe, () => panel);
     const marker = React.useRef<HTMLElement>(null);
     const [usable, setUsable] = React.useState(false);
+
     React.useEffect(() => {
         const parent = marker.current?.parentElement;
         const layout = parent && getComputedStyle(parent);
         if (!parent || !layout || !layout.display.endsWith("flex") || layout.flexDirection !== "row" || parent.ownerDocument !== document) return;
         hosts++;
         setUsable(true);
-        return () => { hosts--; };
+        notify();
+        return () => {
+            hosts = Math.max(0, hosts - 1);
+            notify();
+        };
     }, []);
-    return <><i ref={marker} className="tc-side-browser-marker" hidden />{usable && panel.phase !== "closed" && <SidePanel />}</>;
+
+    return (
+        <>
+            <i ref={marker} className="tc-side-browser-marker" hidden />
+            {usable && state.phase !== "closed" && state.viewMode === "sidebar" && <SidePanel state={state} />}
+        </>
+    );
+}
+
+function mountPortal() {
+    if (portalContainer || !Native) return;
+    portalContainer = document.createElement("div");
+    portalContainer.className = "tc-side-browser-portal";
+    document.body.appendChild(portalContainer);
+    portalRoot = createRoot(portalContainer);
+    portalRoot.render(
+        <ErrorBoundary noop>
+            <GlancePortalRoot />
+        </ErrorBoundary>
+    );
+}
+
+function unmountPortal() {
+    if (portalRoot) {
+        try { portalRoot.unmount(); } catch { /* ignore */ }
+        portalRoot = null;
+    }
+    if (portalContainer) {
+        portalContainer.remove();
+        portalContainer = null;
+    }
 }
 
 function start() {
-    panelId = Date.now() * 1000 + Math.floor(Math.random() * 1000);
     refreshRules();
+    mountPortal();
     document.addEventListener("auxclick", onAuxClick, true);
 }
+
 function stop() {
     document.removeEventListener("auxclick", onAuxClick, true);
-    if (closeTimer) clearTimeout(closeTimer);
-    closeTimer = undefined;
-    if (Native) void Native.close(panelId);
+    if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = undefined;
+    }
+    if (Native && panelId) void Native.close(panelId).catch(() => { });
     panelId = 0;
     hosts = 0;
     publish(CLOSED);
+    unmountPortal();
 }
+
 function openTrusted(url: unknown, event: any, props: any): boolean {
     try {
         if (!wantsPanel(url, event, props) || !openInPanel(url)) return false;
@@ -351,6 +735,7 @@ function openTrusted(url: unknown, event: any, props: any): boolean {
         return false;
     }
 }
+
 function confirmed(open: unknown, url: unknown, event: any, props: any): (() => void) | undefined {
     if (typeof open !== "function" || !wantsPanel(url, event, props)) return undefined;
     return () => {

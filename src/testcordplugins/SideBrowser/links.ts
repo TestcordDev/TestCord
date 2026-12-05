@@ -5,12 +5,14 @@
  */
 
 export type Mode = "all" | "modifier" | "sites";
+export type ViewMode = "glance" | "sidebar";
 export type Gesture = "click" | "modified" | "middle" | "none";
 export type UrlKind = "web" | "discord" | "refused";
 export interface Classified { kind: UrlKind; href?: string; host?: string; }
 export interface SiteRules { open: string[]; never: string[]; }
 
 export const MODES: readonly Mode[] = ["all", "modifier", "sites"];
+export const VIEW_MODES: readonly ViewMode[] = ["glance", "sidebar"];
 export const MODE_OPTIONS = [
     { label: "Every link", value: "all", default: true },
     { label: "Only Ctrl/⌘-click or middle-click", value: "modifier" },
@@ -91,8 +93,8 @@ export function displayHost(url: unknown): string {
     return classifyUrl(url).host?.replace(/^www\./, "") ?? "";
 }
 
-export const MIN_WIDTH = 320;
-export const DEFAULT_WIDTH = 480;
+export const MIN_WIDTH = 340;
+export const DEFAULT_WIDTH = 520;
 export const MIN_CHAT = 360;
 export function clampWidth(width: unknown, available: number): number {
     const wanted = typeof width === "number" && Number.isFinite(width) ? width : DEFAULT_WIDTH;
@@ -109,7 +111,7 @@ export function intersects(a: Rect, b: Rect): boolean {
     return a.width > 0 && a.height > 0 && b.width > 0 && b.height > 0
         && a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
-export function samplePoints(rect: Rect, cols = 5, rows = 7, inset = 2): Array<[number, number]> {
+export function samplePoints(rect: Rect, cols = 5, rows = 5, inset = 6): Array<[number, number]> {
     const points: Array<[number, number]> = [];
     const w = rect.width - inset * 2, h = rect.height - inset * 2;
     if (w <= 0 || h <= 0) return points;
@@ -121,15 +123,18 @@ export function samplePoints(rect: Rect, cols = 5, rows = 7, inset = 2): Array<[
     }
     return points;
 }
+export function viewScale(raw: unknown, content: { width: number; height: number; }, fallbackScale = 1): number {
+    const viewport = raw && typeof raw === "object" ? Number((raw as Record<string, unknown>).viewportWidth) : NaN;
+    let scale = viewport > 0 && Number.isFinite(viewport) ? content.width / viewport : fallbackScale;
+    if (!Number.isFinite(scale) || scale <= 0) scale = 1;
+    return Math.min(5, Math.max(0.2, scale));
+}
 export function toViewBounds(raw: unknown, content: { width: number; height: number; }, fallbackScale = 1): Rect | null {
     if (!raw || typeof raw !== "object") return null;
     const b = raw as Record<string, unknown>;
     const [x, y, width, height] = [b.x, b.y, b.width, b.height].map(Number);
     if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return null;
-    const viewport = Number(b.viewportWidth);
-    let scale = viewport > 0 && Number.isFinite(viewport) ? content.width / viewport : fallbackScale;
-    if (!Number.isFinite(scale) || scale <= 0) scale = 1;
-    scale = Math.min(5, Math.max(0.2, scale));
+    const scale = viewScale(raw, content, fallbackScale);
     const left = Math.max(0, Math.round(x * scale));
     const top = Math.max(0, Math.round(y * scale));
     const right = Math.min(content.width, Math.round((x + width) * scale));
@@ -137,8 +142,8 @@ export function toViewBounds(raw: unknown, content: { width: number; height: num
     return right - left < 1 || bottom - top < 1 ? null : { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-export const GESTURE_MS = 3000;
-export const HANDOFF_GAP_MS = 1000;
+export const GESTURE_MS = 5000;
+export const HANDOFF_GAP_MS = 500;
 export class HandoffGate {
     private gestureAt = -Infinity;
     private lastHandoff = -Infinity;

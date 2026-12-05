@@ -6,6 +6,7 @@
 
 import "./style.css";
 
+import ErrorBoundary from "@components/ErrorBoundary";
 import definePlugin from "@utils/types";
 
 import { settings } from "./settings";
@@ -14,10 +15,12 @@ import { PanelProvider, sideBrowser } from "./sideBrowser";
 
 export { settings };
 
+const SafePanelProvider = ErrorBoundary.wrap(PanelProvider, { noop: true });
+
 export default definePlugin({
     id: "SideBrowser",
     name: "Side Browser",
-    description: "Open clicked chat links in a resizable, private browser alongside the conversation.",
+    description: "Open clicked links in a Zen Glance-style popup or a resizable docked sidebar inside Discord.",
     authors: [{ name: "Evi", id: 0n }],
     tags: ["Utility", "Chat"],
     enabledByDefault: false,
@@ -47,7 +50,7 @@ export default definePlugin({
             }
         }
     ],
-    renderPanel() { return IS_DISCORD_DESKTOP ? <PanelProvider /> : null; },
+    renderPanel() { return IS_DISCORD_DESKTOP ? <SafePanelProvider /> : null; },
     openTrusted(url, event, props) { return sideBrowser.openTrusted(url, event, props); },
     confirmed(open, url, event, props) { return sideBrowser.confirmed(open, url, event, props); },
     start() { sideBrowser.start(); },
