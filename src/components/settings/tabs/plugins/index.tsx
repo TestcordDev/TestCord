@@ -48,6 +48,7 @@ import Plugins, { ExcludedPlugins, PluginMeta } from "~plugins";
 
 import { openSettingsTabModal, wrapTab } from "../BaseTab";
 import { registerJumpListener, setPluginsTabOpener } from "./jumpToPlugin";
+import { resolveNewPlugins } from "./newPlugins";
 import { PluginCard } from "./PluginCard";
 import { openWarningModal } from "./PluginModal";
 import { StockPluginsCard, UserPluginsCard } from "./PluginStatCards";
@@ -387,31 +388,14 @@ function PluginSettings() {
     }, [searchValue, search, searchPrefixMatch]);
 
     const [newPluginsSet] = useAwaiter(() => DataStore.get("Vencord_existingPlugins").then((cachedPlugins: Record<string, number> | undefined) => {
-        const now = Date.now() / 1000;
-        const existingTimestamps: Record<string, number> = {};
-
-        // Genuine first run: no baseline exists, so nothing is "new" yet.
-        // Establish the baseline and return null instead of marking everything new.
-        if (!cachedPlugins) {
-            for (const { name: p } of sortedPlugins) existingTimestamps[p] = now;
+        const { existingTimestamps, newPlugins, changed } = resolveNewPlugins(
+            sortedPlugins.map(p => p.name),
+            cachedPlugins
+        );
+        if (changed) {
             DataStore.set("Vencord_existingPlugins", existingTimestamps);
-            return null;
         }
-
-        const newPlugins: string[] = [];
-        for (const { name: p } of sortedPlugins) {
-            const cached = cachedPlugins[p];
-            if (cached == null) {
-                // Plugin was added since the previous launch
-                existingTimestamps[p] = now;
-                newPlugins.push(p);
-            } else {
-                existingTimestamps[p] = cached;
-            }
-        }
-        DataStore.set("Vencord_existingPlugins", existingTimestamps);
-
-        return newPlugins.length ? new Set(newPlugins) : null;
+        return newPlugins;
     }));
 
     const handleRestartNeeded = useCallback((name: string, key: string) => changes.handleChange(`${name}:${key}`), [changes]);
@@ -468,13 +452,14 @@ function PluginSettings() {
                         onRestartNeeded={handleRestartNeeded}
                         disabled={true}
                         plugin={p}
+                        isNew={newPluginsSet?.has(p.name)}
                         onTagClick={handleTagClick}
                         selectedTags={searchValue.tags}
                     />
                 )}
             </Tooltip>
         );
-    }), [requiredPluginDefs, depMap, settings.plugins, handleRestartNeeded, handleTagClick, searchValue.tags]);
+    }), [requiredPluginDefs, depMap, settings.plugins, newPluginsSet, handleRestartNeeded, handleTagClick, searchValue.tags]);
 
     function resetCheckAndDo() {
         let disabledCount = 0;
