@@ -18,7 +18,8 @@
 
 import { getErrorBoundary } from "@components/ErrorBoundary";
 import { Logger } from "@utils/Logger";
-import { createElement, JSX, ReactNode } from "react";
+import { React } from "@webpack/common";
+import type { JSX, ReactNode } from "react";
 
 export type MessageAccessoryFactory = (props: Record<string, any>) => ReactNode;
 export type MessageAccessoryPredicate = (props: Record<string, any>) => boolean;
@@ -98,10 +99,10 @@ export function _modifyAccessories(
                 }
             }
 
-            const res = createElement(
+            const res = React.createElement(
                 Boundary,
                 { noop: true, message: entry.errorMessage, key: entry.key },
-                createElement(accessory.render, props)
+                React.createElement(accessory.render, props)
             );
 
             if (accessory.position == null) {
