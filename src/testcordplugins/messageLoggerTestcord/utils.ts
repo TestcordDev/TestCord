@@ -11,12 +11,22 @@ export const cl = classNameFactory("vc-testcord-ml-");
 export function deepClone<T>(value: T): T {
     if (value == null || typeof value !== "object") return value;
     if (value instanceof Date) return new Date(value.getTime()) as never;
-    if (Array.isArray(value)) return value.map(deepClone) as never;
+    if (Array.isArray(value)) {
+        const len = value.length;
+        const out = new Array(len);
+        for (let i = 0; i < len; i++) {
+            const item = value[i];
+            out[i] = item != null && typeof item === "object" ? deepClone(item) : item;
+        }
+        return out as never;
+    }
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value)) {
+    for (const key in value) {
+        if (!Object.hasOwn(value, key)) continue;
         const v = (value as Record<string, unknown>)[key];
-        if (typeof v === "function") continue;
-        out[key] = deepClone(v);
+        const t = typeof v;
+        if (t === "function") continue;
+        out[key] = v !== null && t === "object" ? deepClone(v) : v;
     }
     return out as never;
 }
