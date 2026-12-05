@@ -6,6 +6,8 @@
 
 import { Logger } from "@utils/Logger";
 
+import { addStylesheetLoadListener, clearStylesheetLoadListeners } from "./stylesheetLoadListeners";
+
 const logger = new Logger("TestcordHelper");
 
 let observer: MutationObserver | null = null;
@@ -66,9 +68,9 @@ function handleNode(node: Node) {
         if (link.sheet) {
             cleanSheet(link.sheet);
         } else {
-            link.addEventListener("load", () => {
+            addStylesheetLoadListener(link, () => {
                 if (enabled && link.sheet) cleanSheet(link.sheet);
-            }, { once: true });
+            });
         }
     } else if (element.matches("style")) {
         const style = element as HTMLStyleElement;
@@ -95,6 +97,7 @@ export function installFixDiscordCssExperimental() {
 
 export function uninstallFixDiscordCssExperimental() {
     enabled = false;
+    clearStylesheetLoadListeners();
     observer?.disconnect();
     observer = null;
 
