@@ -293,6 +293,8 @@ export const Settings = SettingsStore.store;
  * @returns Settings
  */
 // TODO: Representing paths as essentially "string[].join('.')" wont allow dots in paths, change to "paths?: string[][]" later
+const useSettingsPathKeyCache = new WeakMap<readonly unknown[], string>();
+
 export function useSettings(paths?: readonly UseSettings<Settings>[]) {
     const [, forceUpdate] = useReducer(() => ({}), {});
 
@@ -301,7 +303,15 @@ export function useSettings(paths?: readonly UseSettings<Settings>[]) {
     // the contents instead and read the current paths through a ref.
     const pathsRef = useRef(paths);
     pathsRef.current = paths;
-    const pathKey = paths ? paths.join("\0") : null;
+    let pathKey: string | null = null;
+    if (paths) {
+        let cachedKey = useSettingsPathKeyCache.get(paths);
+        if (cachedKey === undefined) {
+            cachedKey = paths.join("\0");
+            useSettingsPathKeyCache.set(paths, cachedKey);
+        }
+        pathKey = cachedKey;
+    }
 
     useEffect(() => {
         const currentPaths = pathsRef.current;
@@ -438,6 +448,9 @@ export function definePluginSettings<
     let cachedPluginName = "";
     let cachedPlainTarget: unknown;
     let cachedStoreProxy: unknown;
+    let cachedWildcardPluginName = "";
+    let cachedWildcardPaths: UseSettings<Settings>[] | null = null;
+    const mappedPathsCache = new WeakMap<readonly string[], { pluginName: string; paths: UseSettings<Settings>[]; }>();
 
     const definedSettings: DefinedSettings<Def, PrivateSettings> = {
         get store() {
@@ -460,11 +473,28 @@ export function definePluginSettings<
             if (!definedSettings.pluginName) throw new Error("Cannot access settings before plugin is initialized");
             return PlainSettings.plugins[definedSettings.pluginName] as any;
         },
-        use: settings => useSettings((
-            settings
-                ? settings.map(name => `plugins.${definedSettings.pluginName}.${name}`)
-                : [`plugins.${definedSettings.pluginName}.*`]
-        ) as UseSettings<Settings>[]).plugins[definedSettings.pluginName] as any,
+        use: settings => {
+            const name = definedSettings.pluginName;
+            let resolvedPaths: UseSettings<Settings>[];
+            if (settings) {
+                const cached = mappedPathsCache.get(settings);
+                if (cached && cached.pluginName === name && cached.paths.length === settings.length) {
+                    resolvedPaths = cached.paths;
+                } else {
+                    const prefix = `plugins.${name}.`;
+                    resolvedPaths = settings.map(k => (prefix + k) as UseSettings<Settings>);
+                    mappedPathsCache.set(settings, { pluginName: name, paths: resolvedPaths });
+                }
+            } else {
+                if (!cachedWildcardPaths || cachedWildcardPluginName !== name) {
+                    cachedWildcardPluginName = name;
+                    cachedWildcardPaths = [`plugins.${name}.*` as UseSettings<Settings>];
+                }
+                resolvedPaths = cachedWildcardPaths;
+            }
+            const root = useSettings(resolvedPaths);
+            return name ? definedSettings.store : root.plugins[name] as any;
+        },
         def,
         pluginName: "",
 
