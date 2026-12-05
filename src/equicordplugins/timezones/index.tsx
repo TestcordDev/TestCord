@@ -36,8 +36,16 @@ export function resolveUserTimezone(userId: string): string | null {
     return localTimezone;
 }
 
+let cachedSystemTimezone: string | null = null;
+let cachedSystemTimezoneAt = 0;
+
 export function getSystemTimezone(): string {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const now = Date.now();
+    if (cachedSystemTimezone === null || now - cachedSystemTimezoneAt > 60_000) {
+        cachedSystemTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        cachedSystemTimezoneAt = now;
+    }
+    return cachedSystemTimezone;
 }
 
 const classes = findCssClassesLazy("timestamp", "compact", "contentOnly");
@@ -151,6 +159,16 @@ export const settings = definePluginSettings({
     }
 });
 
+const SHORT_TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "numeric" };
+const LONG_TIME_OPTS: Intl.DateTimeFormatOptions = {
+    weekday: "long",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric"
+};
+
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
 const MAX_FORMATTER_CACHE = 100;
 function getCachedFormatter(timezone: string, optsKey: string, localeStr: string, hour12: boolean, props: Intl.DateTimeFormatOptions) {
@@ -165,21 +183,27 @@ function getCachedFormatter(timezone: string, optsKey: string, localeStr: string
     formatterCache.set(key, f);
     return f;
 }
-function getTime(timezone: string, timestamp: string | number, props: Intl.DateTimeFormatOptions = {}) {
-    const date = new Date(timestamp);
-    const localeStr = locale.getLocale() ?? "en-US";
+function getTime(
+    timezone: string,
+    timestamp: string | number | Date,
+    props: Intl.DateTimeFormatOptions = {},
+    optsKey?: string,
+    localeStr?: string
+) {
+    const date = timestamp instanceof Date ? timestamp : new Date(timestamp);
+    const resolvedLocale = localeStr ?? locale.getLocale() ?? "en-US";
     const hour12 = !settings.store.twentyFourHourFormat;
-    const optsKey = JSON.stringify(props);
-    return getCachedFormatter(timezone, optsKey, localeStr, hour12, props).format(date);
+    const key = optsKey ?? JSON.stringify(props);
+    return getCachedFormatter(timezone, key, resolvedLocale, hour12, props).format(date);
 }
 
-function getTimezoneAbbreviation(timezone: string, timestamp: string | number) {
-    const date = new Date(timestamp);
-    const localeStr = locale.getLocale() ?? "en-US";
-    const key = `${localeStr}|${timezone}|abbr`;
+function getTimezoneAbbreviation(timezone: string, timestamp: string | number | Date, localeStr?: string) {
+    const date = timestamp instanceof Date ? timestamp : new Date(timestamp);
+    const resolvedLocale = localeStr ?? locale.getLocale() ?? "en-US";
+    const key = `${resolvedLocale}|${timezone}|abbr`;
     let f = formatterCache.get(key);
     if (!f) {
-        f = new Intl.DateTimeFormat(localeStr, { timeZone: timezone, timeZoneName: "short" });
+        f = new Intl.DateTimeFormat(resolvedLocale, { timeZone: timezone, timeZoneName: "short" });
         if (formatterCache.size >= MAX_FORMATTER_CACHE) {
             const first = formatterCache.keys().next().value;
             if (first) formatterCache.delete(first);
@@ -228,7 +252,9 @@ const TimestampComponent = ErrorBoundary.wrap(({ userId, timestamp, type }: Prop
 
     if (!timezone) return null;
 
-    const shortTime = getTime(timezone, currentTime, { hour: "numeric", minute: "numeric" });
+    const date = new Date(currentTime);
+    const localeStr = locale.getLocale() ?? "en-US";
+    const shortTime = getTime(timezone, date, SHORT_TIME_OPTS, "hm", localeStr);
     let displayTime = shortTime;
     let isLocal = false;
 
@@ -238,21 +264,14 @@ const TimestampComponent = ErrorBoundary.wrap(({ userId, timestamp, type }: Prop
         if (isLocal) {
             displayTime = "local";
         } else {
-            const timezoneInfo = getTimezoneAbbreviation(timezone, currentTime);
+            const timezoneInfo = getTimezoneAbbreviation(timezone, date, localeStr);
             const tz = timezoneInfo || timezone;
             const hideLocalTime = isLocal && type === "message";
             displayTime = hideLocalTime ? tz : `${shortTime} ${tz}`;
         }
     }
 
-    const longTime = getTime(timezone, currentTime, {
-        weekday: "long",
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-        hour: "numeric",
-        minute: "numeric"
-    });
+    const longTime = getTime(timezone, date, LONG_TIME_OPTS, "full", localeStr);
 
     const tooltipText = isLocal ? `${longTime} (Your local timezone)` : longTime;
 
