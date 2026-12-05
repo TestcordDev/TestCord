@@ -4,32 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
-import { OptionType } from "@utils/types";
 import { Forms } from "@webpack/common";
 
 import { parseSiteRules } from "./links";
-
-const settings = definePluginSettings({
-    mode: {
-        type: OptionType.SELECT,
-        description: "Choose which links you open in chat are shown beside the conversation. Ctrl/⌘-click or middle-click switches the normal action. Discord invite, channel, message and application links always stay in Discord.",
-        options: [
-            { label: "Every link", value: "all", default: true },
-            { label: "Only Ctrl/⌘-click or middle-click", value: "modifier" },
-            { label: "Only sites in the list below", value: "sites" },
-        ]
-    },
-    sites: {
-        type: OptionType.STRING,
-        description: "One hostname per line or comma-separated. In sites-only mode, these open in the panel. Prefix a host with ! to always use your browser; # begins a comment.",
-        default: "",
-        multiline: true,
-        placeholder: "youtube.com\n!github.com",
-        isValid(value: string) { return value.length <= 4000 ? true : "Enter a shorter site list."; }
-    }
-});
+import { settings } from "./settings";
 
 export function SettingsPanel() {
     const values = settings.use(["mode", "sites"]);

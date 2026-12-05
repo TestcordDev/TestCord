@@ -4,46 +4,20 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { definePluginSettings } from "@api/Settings";
 import { ChevronSmallLeftIcon, ChevronSmallRightIcon, CopyIcon, OpenExternalIcon } from "@components/Icons";
 import { copyToClipboard } from "@utils/clipboard";
-import { OptionType, PluginNative } from "@utils/types";
+import { PluginNative } from "@utils/types";
 import { filters, find } from "@webpack";
 import { React, showToast, Toasts } from "@webpack/common";
 
-import { clampWidth, classifyUrl, DEFAULT_WIDTH, discordLinkTarget, displayHost, type Gesture, intersects, type Mode, MODES, opensInPanel, type PanelBounds, parseSiteRules, type Rect, sameRect, samplePoints, type SiteRules } from "./links";
+import { clampWidth, classifyUrl, discordLinkTarget, displayHost, type Gesture, intersects, type Mode, MODES, opensInPanel, type PanelBounds, parseSiteRules, type Rect, sameRect, samplePoints, type SiteRules } from "./links";
 import type { Action, PageState } from "./native";
+import { settings } from "./settings";
 
 type NativeApi = PluginNative<typeof import("./native")>;
 const Native = IS_DISCORD_DESKTOP && typeof VencordNative !== "undefined"
     ? VencordNative.pluginHelpers["Side Browser"] as NativeApi
     : null;
-
-const settings = definePluginSettings({
-    mode: {
-        type: OptionType.SELECT,
-        description: "Choose which links you open in chat are shown beside the conversation. Ctrl/⌘-click or middle-click switches the normal action. Discord invite, channel, message and application links always stay in Discord.",
-        options: [
-            { label: "Every link", value: "all", default: true },
-            { label: "Only Ctrl/⌘-click or middle-click", value: "modifier" },
-            { label: "Only sites in the list below", value: "sites" },
-        ]
-    },
-    sites: {
-        type: OptionType.STRING,
-        description: "One hostname per line or comma-separated. In sites-only mode, these open in the panel. Prefix a host with ! to always use your browser; # begins a comment.",
-        default: "",
-        multiline: true,
-        placeholder: "youtube.com\n!github.com",
-        isValid(value: string) { return value.length <= 4000 ? true : "Enter a shorter site list."; }
-    },
-    width: {
-        type: OptionType.NUMBER,
-        description: "Remembered panel width in pixels.",
-        default: DEFAULT_WIDTH,
-        hidden: true
-    }
-});
 
 type Phase = "closed" | "open" | "closing";
 type PanelState = PageState & { phase: Phase; };
