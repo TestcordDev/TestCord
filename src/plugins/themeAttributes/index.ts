@@ -10,6 +10,11 @@ import definePlugin from "@utils/types";
 import { Message } from "@vencord/discord-types";
 import { UserStore } from "@webpack/common";
 
+const EMPTY_STYLE = Object.freeze({});
+const TRAILING_DIGITS_RE = /\d+$/;
+const MAX_AVATAR_STYLE_CACHE = 512;
+const avatarStyleCache = new Map<string, Readonly<Record<string, string>>>();
+
 export default definePlugin({
     id: "ThemeAttributes",
     name: "ThemeAttributes",
@@ -59,14 +64,41 @@ export default definePlugin({
     ],
 
     getAvatarStyles(src: string | null) {
-        if (typeof src !== "string" || src.startsWith("data:")) return {};
+        if (typeof src !== "string" || src.startsWith("data:")) return EMPTY_STYLE;
 
-        return Object.fromEntries(
-            [128, 256, 512, 1024, 2048, 4096].map(size => [
-                `--avatar-url-${size}`,
-                `url(${src.replace(/\d+$/, String(size))})`
-            ])
-        );
+        const cached = avatarStyleCache.get(src);
+        if (cached) return cached;
+
+        const match = TRAILING_DIGITS_RE.exec(src);
+        let style: Readonly<Record<string, string>>;
+        if (match) {
+            const prefix = src.slice(0, match.index);
+            style = Object.freeze({
+                "--avatar-url-128": `url(${prefix}128)`,
+                "--avatar-url-256": `url(${prefix}256)`,
+                "--avatar-url-512": `url(${prefix}512)`,
+                "--avatar-url-1024": `url(${prefix}1024)`,
+                "--avatar-url-2048": `url(${prefix}2048)`,
+                "--avatar-url-4096": `url(${prefix}4096)`,
+            });
+        } else {
+            const url = `url(${src})`;
+            style = Object.freeze({
+                "--avatar-url-128": url,
+                "--avatar-url-256": url,
+                "--avatar-url-512": url,
+                "--avatar-url-1024": url,
+                "--avatar-url-2048": url,
+                "--avatar-url-4096": url,
+            });
+        }
+
+        if (avatarStyleCache.size >= MAX_AVATAR_STYLE_CACHE) {
+            const oldest = avatarStyleCache.keys().next().value;
+            if (oldest !== undefined) avatarStyleCache.delete(oldest);
+        }
+        avatarStyleCache.set(src, style);
+        return style;
     },
 
     getMessageProps(props: { message: Message; }) {
