@@ -59,10 +59,23 @@ const X25519_PKCS8_PREFIX = new Uint8Array([
     0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20
 ]);
 
-const DISCORD_SNOWFLAKE_RE = /^\d{15,22}$/;
+export function normalizeSnowflake(discordId: string | null | undefined): string | null {
+    if (typeof discordId !== "string") return null;
+    let start = 0;
+    let end = discordId.length;
+    while (start < end && discordId.charCodeAt(start) <= 32) start++;
+    while (end > start && discordId.charCodeAt(end - 1) <= 32) end--;
+    const len = end - start;
+    if (len < 15 || len > 22) return null;
+    for (let i = start; i < end; i++) {
+        const code = discordId.charCodeAt(i);
+        if (code < 48 || code > 57) return null;
+    }
+    return start === 0 && end === discordId.length ? discordId : discordId.slice(start, end);
+}
 
 export function isValidSnowflake(discordId: string): boolean {
-    return typeof discordId === "string" && DISCORD_SNOWFLAKE_RE.test(discordId.trim());
+    return normalizeSnowflake(discordId) !== null;
 }
 
 export function utf8ToBytes(value: string): Uint8Array {

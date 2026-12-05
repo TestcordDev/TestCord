@@ -15,6 +15,7 @@ import type { PersonalProfileCosmetics, SharedNameStyle } from "./cosmeticsModel
 import {
     getCosmeticsOwnerId,
     getVisibleSharedCosmetics,
+    getVisibleSharedCosmeticsAndNameStyle,
     getVisibleSharedNameStyle,
     startPersonalCosmetics,
     stopPersonalCosmetics,
@@ -402,10 +403,9 @@ export default definePlugin({
                 if (!running || !user || inUserWrap || !userId) return user;
                 inUserWrap = true;
                 try {
-                    const cosmetics = getVisibleSharedCosmetics(userId);
-                    const nameStyle = getVisibleSharedNameStyle(userId);
-                    if (!cosmetics && !nameStyle) return user;
-                    return applySharedCosmeticsToUser(user, cosmetics, nameStyle);
+                    const shared = getVisibleSharedCosmeticsAndNameStyle(userId);
+                    if (!shared) return user;
+                    return applySharedCosmeticsToUser(user, shared.cosmetics, shared.nameStyle);
                 } finally {
                     inUserWrap = false;
                 }

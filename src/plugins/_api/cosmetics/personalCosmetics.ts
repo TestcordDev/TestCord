@@ -14,12 +14,13 @@ import {
     decryptProfileCosmeticsBlob,
     encryptProfileCosmeticsBlob,
     isValidSnowflake,
+    normalizeSnowflake,
     randomNonceHex,
     sealClientEnvelope,
     toBufferSource
 } from "../badges/badgeCrypto";
 import {
-    enqueueEncryptedBadgeLookup,
+    enqueueNormalizedBadgeLookup,
     getBadgeSessionForLayouts,
     refreshBadgeLayoutsForUser,
     TESTCORD_BADGE_API_BASE,
@@ -171,21 +172,37 @@ function isSelfAccount(userId: string): boolean {
 }
 
 export function getVisibleSharedCosmetics(userId: string | null | undefined): PersonalProfileCosmetics | undefined {
-    if (PlainSettings.plugins.TestcordHelper?.showSharedProfileCosmetics === false) return undefined;
-    if (!userId || !isValidSnowflake(userId)) return undefined;
-    const cleanId = userId.trim();
-    if (isSelfAccount(cleanId)) return undefined;
-    enqueueEncryptedBadgeLookup(cleanId);
+    if (PlainSettings.plugins.TestcordHelper?.showSharedProfileCosmetics === false || !userId) return undefined;
+    const cleanId = normalizeSnowflake(userId);
+    if (!cleanId || isSelfAccount(cleanId)) return undefined;
+    enqueueNormalizedBadgeLookup(cleanId);
     return syncedCosmetics.get(cleanId)?.cosmetics;
 }
 
 export function getVisibleSharedNameStyle(userId: string | null | undefined): SharedNameStyle | undefined {
-    if (PlainSettings.plugins.TestcordHelper?.showSharedNameStyles === false) return undefined;
-    if (!userId || !isValidSnowflake(userId)) return undefined;
-    const cleanId = userId.trim();
-    if (isSelfAccount(cleanId)) return undefined;
-    enqueueEncryptedBadgeLookup(cleanId);
+    if (PlainSettings.plugins.TestcordHelper?.showSharedNameStyles === false || !userId) return undefined;
+    const cleanId = normalizeSnowflake(userId);
+    if (!cleanId || isSelfAccount(cleanId)) return undefined;
+    enqueueNormalizedBadgeLookup(cleanId);
     return syncedCosmetics.get(cleanId)?.cosmetics.nameStyle;
+}
+
+export function getVisibleSharedCosmeticsAndNameStyle(
+    userId: string | null | undefined
+): { cosmetics?: PersonalProfileCosmetics; nameStyle?: SharedNameStyle; } | undefined {
+    const helperSettings = PlainSettings.plugins.TestcordHelper;
+    const showCosmetics = helperSettings?.showSharedProfileCosmetics !== false;
+    const showNameStyles = helperSettings?.showSharedNameStyles !== false;
+    if ((!showCosmetics && !showNameStyles) || !userId) return undefined;
+    const cleanId = normalizeSnowflake(userId);
+    if (!cleanId || isSelfAccount(cleanId)) return undefined;
+    enqueueNormalizedBadgeLookup(cleanId);
+    const entry = syncedCosmetics.get(cleanId);
+    if (!entry) return undefined;
+    const cosmetics = showCosmetics ? entry.cosmetics : undefined;
+    const nameStyle = showNameStyles ? entry.cosmetics.nameStyle : undefined;
+    if (!cosmetics && !nameStyle) return undefined;
+    return { cosmetics, nameStyle };
 }
 
 async function sendCosmeticsRequest<T>(userId: string, path: string, payload: { ownerToken: string; [key: string]: unknown; }, retry = true): Promise<T> {
