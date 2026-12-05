@@ -590,7 +590,7 @@ export default definePlugin({
         }
         if (!contentMightMatch && !hasGifAttachment) return stickers;
 
-        const transformCompoundSentence = settings.store.transformCompoundSentence;
+        const { transformCompoundSentence } = settings.store;
         const itemsToMaybePush: Array<string> = [];
 
         if (contentMightMatch) {
@@ -652,7 +652,7 @@ export default definePlugin({
         if (!url) return false;
 
         try {
-            const transformCompoundSentence = settings.store.transformCompoundSentence;
+            const { transformCompoundSentence } = settings.store;
             const contentItems = message.content.split(/\s/);
             if (contentItems.length > 1 && !transformCompoundSentence && !hyperLinkOnlyRegex.test(message.content)) return false;
 
