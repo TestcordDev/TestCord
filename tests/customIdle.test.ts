@@ -15,7 +15,7 @@ import { canonicalizeMatch, canonicalizeReplace } from "../src/utils/patches";
 
 const pluginSource = transformSync(readFileSync(new URL("../src/plugins/customIdle/index.ts", import.meta.url), "utf8")
     .replace(/^import .*;\r?\n/gm, "")
-    .replace("export default definePlugin(", "globalThis.plugin = definePlugin("), { loader: "ts" }).code;
+    .replace("export default plugin;", "globalThis.plugin = plugin;"), { loader: "ts" }).code;
 
 const accountPopout = 'function iA(e){let{status:t,currentStatus:n}=e;return{action:()=>{(0,iu.A)({nextStatus:t,prevStatus:n})}}}function ig(e){let N=(0,c.bG)([nB.A],()=>nB.A.getStatus(e.id)),C=ih(nL.CY.useSetting());return{action:"PRESS_SET_STATUS",iconStatus:N,select:t=>iA({status:t,currentStatus:N}).action()}}';
 
@@ -31,6 +31,7 @@ function harness(activeNotice?: Notice) {
     const SelfPresenceStore = { getStatus: () => idle && status === "online" ? "idle" : status };
     const sandbox = {
         definePlugin: (plugin: unknown) => plugin,
+        IS_WEB: true,
         definePluginSettings: () => ({ store: { remainInIdle: true } }),
         makeRange: () => [],
         OptionType: {},

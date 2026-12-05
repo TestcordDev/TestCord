@@ -5,14 +5,13 @@
  */
 
 import { DataStore } from "@api/index";
-import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
 import { wreq } from "@webpack";
 import { showToast, Toasts } from "@webpack/common";
 
 const LOCAL_FAVS_KEY = "UnlimitedFavoriteGIFs_localFavs";
-const LIMIT_RE = /\.toBinary\(t\)\.length>\d+/;
+const LIMIT_RE = /(\.toBinary\()(\w+)(\)\.length>)\d+/;
 
 function log(...args: any[]) { console.log("[UnlimitedFavoriteGIFs]", ...args); }
 function warn(...args: any[]) { console.warn("[UnlimitedFavoriteGIFs]", ...args); }
@@ -85,7 +84,7 @@ function applyRuntimePatch() {
 
             if (!LIMIT_RE.test(src)) continue;
 
-            const patched = src.replace(LIMIT_RE, ".toBinary(t).length>Number.MAX_SAFE_INTEGER");
+            const patched = src.replace(LIMIT_RE, "$1$2$3Number.MAX_SAFE_INTEGER");
             if (patched === src) {
                 log("Limit already lifted on module", key);
                 return true;
@@ -135,7 +134,6 @@ export default definePlugin({
     patches: [
         {
             find: "#{intl::FAVORITE_GIFS_LIMIT_REACHED_BODY}",
-            predicate: () => !isPluginEnabled("GifTransfer"),
             replacement: {
                 match: /\.toBinary\((\i)\)\.length>\d+/,
                 replace: ".toBinary($1).length>Number.MAX_SAFE_INTEGER",
