@@ -201,11 +201,14 @@ export function ChromeTabsStrip({
         if (!isTitle) return;
         const leading = containerRef.current?.parentElement;
         const bar = leading?.parentElement;
+        const chromeHost = bar?.closest('[data-window-chrome="true"]')?.parentElement;
         leading?.classList.add("tc-chrometabs-leading-host");
         bar?.classList.add("tc-chrometabs-bar-host");
+        chromeHost?.classList.add("tc-chrometabs-chrome-host");
         return () => {
             leading?.classList.remove("tc-chrometabs-leading-host");
             bar?.classList.remove("tc-chrometabs-bar-host");
+            chromeHost?.classList.remove("tc-chrometabs-chrome-host");
         };
     }, [isTitle]);
 
