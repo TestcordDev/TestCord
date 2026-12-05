@@ -14,17 +14,56 @@ import { extractDomain } from "./utils";
 
 const logger = new Logger("VAnalyzer");
 const STORE_KEY = "vAnalyzer_antiScamDomains";
+const CACHE_VERSION = 1;
+const CACHE_REFRESH_TTL_MS = 6 * 60 * 60 * 1000;
 const LIST_URL = "https://cdn.jsdelivr.net/gh/Discord-AntiScam/scam-links@main/list.txt";
 const MAX_LIST_BYTES = 4 * 1024 * 1024;
+const ALLOWED_RAW_RE = /^[\p{L}\p{N}._-]+$/u;
+const ASCII_HOST_RE = /^[a-zA-Z\d.-]+$/;
+const VALID_DOMAIN_RE = /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?)+$/;
+
+interface CachedDomainList {
+    version: number;
+    fetchedAt: number;
+    etag?: string;
+    domains: string[];
+}
+
 let domains = new Set<string>();
 let controller: AbortController | undefined;
 let checkLink: ((data: { href: string; }) => boolean | Promise<boolean>) | undefined;
 
 function normalizeDomains(values: unknown): string[] {
     if (!Array.isArray(values) || values.length > 200_000) return [];
-    return values.filter((value): value is string => typeof value === "string")
-        .map(value => value.trim()).filter(value => value.length <= 253 && /^[\p{L}\p{N}._-]+$/u.test(value))
-        .map(extractDomain).filter(domain => domain.includes(".") && domain.split(".").every(label => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/.test(label)));
+    const out: string[] = [];
+    for (let i = 0; i < values.length; i++) {
+        const raw = values[i];
+        if (typeof raw !== "string") continue;
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed.length > 253) continue;
+
+        let domain: string;
+        if (ASCII_HOST_RE.test(trimmed)) {
+            domain = trimmed.toLowerCase();
+            let end = domain.length;
+            while (end > 0 && domain.charCodeAt(end - 1) === 46) end--;
+            if (end !== domain.length) domain = domain.slice(0, end);
+            if (domain.startsWith("www.")) domain = domain.slice(4);
+        } else {
+            if (!ALLOWED_RAW_RE.test(trimmed)) continue;
+            domain = extractDomain(trimmed);
+        }
+
+        if (VALID_DOMAIN_RE.test(domain)) out.push(domain);
+    }
+    return out;
+}
+
+function isCachedDomainList(value: unknown): value is CachedDomainList {
+    return typeof value === "object" && value !== null
+        && (value as CachedDomainList).version === CACHE_VERSION
+        && typeof (value as CachedDomainList).fetchedAt === "number"
+        && Array.isArray((value as CachedDomainList).domains);
 }
 
 async function loadDomains(request: AbortController) {
@@ -32,8 +71,27 @@ async function loadDomains(request: AbortController) {
     try {
         const cached = await DataStore.get<unknown>(STORE_KEY);
         if (request.signal.aborted || controller !== request) return;
-        domains = new Set(normalizeDomains(cached));
-        const response = await fetch(LIST_URL, { signal: request.signal, credentials: "omit" });
+
+        let cachedEtag: string | undefined;
+        let cacheFresh = false;
+        if (isCachedDomainList(cached)) {
+            domains = new Set(cached.domains);
+            cachedEtag = cached.etag;
+            cacheFresh = domains.size > 0 && (Date.now() - cached.fetchedAt) < CACHE_REFRESH_TTL_MS;
+        } else if (Array.isArray(cached)) {
+            domains = new Set(normalizeDomains(cached));
+        }
+
+        if (cacheFresh) return;
+
+        const headers: Record<string, string> = {};
+        if (cachedEtag && domains.size > 0) headers["If-None-Match"] = cachedEtag;
+
+        const response = await fetch(LIST_URL, { signal: request.signal, credentials: "omit", headers });
+        if (response.status === 304 && isCachedDomainList(cached)) {
+            await DataStore.set(STORE_KEY, { ...cached, fetchedAt: Date.now() } satisfies CachedDomainList);
+            return;
+        }
         if (!response.ok || !response.body) throw new Error("Could not load the community scam list.");
         if (Number(response.headers.get("content-length")) > MAX_LIST_BYTES) throw new Error("Scam list exceeds the size limit.");
         const reader = response.body.getReader();
@@ -57,7 +115,12 @@ async function loadDomains(request: AbortController) {
         const normalized = normalizeDomains(text.split(/\r?\n/));
         if (!normalized.length) throw new Error("The community scam list is empty.");
         domains = new Set(normalized);
-        await DataStore.set(STORE_KEY, normalized);
+        await DataStore.set(STORE_KEY, {
+            version: CACHE_VERSION,
+            fetchedAt: Date.now(),
+            etag: response.headers.get("etag") ?? undefined,
+            domains: normalized,
+        } satisfies CachedDomainList);
     } catch (error) {
         if (!request.signal.aborted) logger.warn("Could not refresh scam domains; keeping the local cache.", error);
     } finally {
