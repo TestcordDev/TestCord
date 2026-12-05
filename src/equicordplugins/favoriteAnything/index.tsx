@@ -27,7 +27,11 @@ export const settings = definePluginSettings({
 function hasFavourites() {
     try {
         const gifs = UserSettingsProtoStore.frecencyWithoutFetchingLatest.favoriteGifs?.gifs;
-        return !!gifs && Object.keys(gifs).length > 0;
+        if (!gifs) return false;
+        for (const key in gifs) {
+            if (Object.hasOwn(gifs, key)) return true;
+        }
+        return false;
     } catch { return false; }
 }
 
