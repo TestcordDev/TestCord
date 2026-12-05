@@ -49,6 +49,29 @@ export function classifyUrl(raw: unknown): Classified {
     return { kind: discord ? "discord" : "web", href: url.href, host };
 }
 
+/** Allows blob: URLs created by non-Discord web origins (and opaque-origin sandboxed iframes). */
+export function isAllowedWebBlobUrl(raw: unknown, allowOpaque = false): boolean {
+    if (typeof raw !== "string" || raw.length > MAX_URL || !/^blob:/i.test(raw)) return false;
+    const inner = raw.slice(5);
+    if (allowOpaque && /^null\/[^\s]+$/i.test(inner)) return true;
+    return classifyUrl(inner).kind === "web";
+}
+
+/**
+ * Subframes legitimately use about:blank, about:srcdoc, blob:, data:, and javascript: URLs
+ * (for example Cloudflare challenges, Turnstile/reCAPTCHA, and sandboxed embeds).
+ * Still blocks Discord origins, file:, chrome:, and external OS protocol handlers.
+ */
+export function isAllowedSubframeUrl(raw: unknown): boolean {
+    if (typeof raw !== "string" || !raw) return false;
+    if (/^data:/i.test(raw)) return raw.length <= 262_144;
+    if (raw.length > MAX_URL) return false;
+    if (classifyUrl(raw).kind === "web") return true;
+    if (/^about:(?:blank|srcdoc)(?:[?#].*)?$/i.test(raw)) return true;
+    if (/^javascript:/i.test(raw)) return true;
+    return isAllowedWebBlobUrl(raw, true);
+}
+
 /** OAuth, login and QR-login flows need the user's address bar. */
 export function discordLinkTarget(href: string): "discord" | "browser" {
     try {

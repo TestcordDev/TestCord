@@ -6,7 +6,7 @@
 
 import { BrowserWindow, clipboard, type ContextMenuParams, type Event, type IpcMainInvokeEvent, Menu, type MenuItemConstructorOptions, type Session, session, shell, type WebContents, WebContentsView } from "electron";
 
-import { classifyUrl, discordLinkTarget, HandoffGate, type Rect, sameRect, toViewBounds, viewScale } from "./links";
+import { classifyUrl, discordLinkTarget, HandoffGate, isAllowedSubframeUrl, isAllowedWebBlobUrl, type Rect, sameRect, toViewBounds, viewScale } from "./links";
 
 export type Action = "back" | "forward" | "reload" | "stop";
 export interface Handoff { type: "discord" | "download"; url: string; }
@@ -157,10 +157,18 @@ function markReady(page: Page) {
     if (!page.failed) page.ready = true;
 }
 
+function setBackgroundThrottling(page: Page, allowed: boolean) {
+    const wc = page.view.webContents as WebContents & { setBackgroundThrottling?: (allowed: boolean) => void; };
+    if (!wc.isDestroyed() && typeof wc.setBackgroundThrottling === "function") {
+        wc.setBackgroundThrottling(allowed);
+    }
+}
+
 function load(page: Page, url: string, resetReady = false) {
     const link = classifyUrl(url);
     if (link.kind !== "web") return;
     clearReadyTimer(page);
+    setBackgroundThrottling(page, false);
     page.requested = link.href!;
     page.failed = false;
     page.errorDescription = "";
@@ -323,7 +331,9 @@ function popupMenu(page: Page, params: ContextMenuParams) {
     Menu.buildFromTemplate(items).popup({ window: page.win });
 }
 
-function guard(page: Page, event: Event & { url: string; isMainFrame: boolean; }) {
+function guard(page: Page, event: Pick<Event, "preventDefault"> & { url: string; isMainFrame: boolean; }) {
+    if (!event.isMainFrame && isAllowedSubframeUrl(event.url)) return;
+    if (event.isMainFrame && isAllowedWebBlobUrl(event.url)) return;
     const link = classifyUrl(event.url);
     if (link.kind === "web") return;
     event.preventDefault();
@@ -364,11 +374,11 @@ function wire(page: Page) {
 
     wc.on("will-frame-navigate", details => {
         if (!(details.isSameDocument && details.url.startsWith("about:"))) {
-            guard(page, { ...details, preventDefault: () => details.preventDefault() });
+            guard(page, details);
         }
     });
     wc.on("will-redirect", details => {
-        guard(page, { ...details, preventDefault: () => details.preventDefault() });
+        guard(page, details);
     });
 
     wc.setWindowOpenHandler(({ url }) => {
@@ -387,7 +397,11 @@ function wire(page: Page) {
         if (isOpen(page)) page.loading = true;
     });
     wc.on("did-navigate", () => {
-        if (isOpen(page)) markReady(page);
+        if (isOpen(page)) {
+            page.failed = false;
+            page.errorDescription = "";
+            markReady(page);
+        }
     });
     wc.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
         if (isMainFrame && isOpen(page)) markReady(page);
@@ -476,6 +490,7 @@ export function open(event: IpcMainInvokeEvent, id: unknown, url: unknown, priva
             disableDialogs: true,
             navigateOnDragDrop: false,
             devTools: false,
+            backgroundThrottling: false,
             autoplayPolicy: "document-user-activation-required"
         }
     });
@@ -570,6 +585,7 @@ export async function sync(
         }
         page.shown = true;
         page.view.setVisible(true);
+        setBackgroundThrottling(page, false);
         if (page.escapeCloses && page.win.isFocused()) page.view.webContents.focus();
     }
 
