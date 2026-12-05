@@ -7,6 +7,7 @@
 import "./style.css";
 
 import ErrorBoundary from "@components/ErrorBoundary";
+import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
 import { settings } from "./settings";
@@ -21,7 +22,7 @@ export default definePlugin({
     id: "SideBrowser",
     name: "Side Browser",
     description: "Open clicked links in a Zen Glance-style popup or a resizable docked sidebar inside Discord.",
-    authors: [{ name: "Evi", id: 0n }],
+    authors: [{ name: "Evi", id: 0n }, TestcordDevs.sirphantom89],
     tags: ["Utility", "Chat"],
     enabledByDefault: false,
     settings,
