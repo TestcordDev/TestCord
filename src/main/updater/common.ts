@@ -18,14 +18,15 @@
 
 import { execFile } from "child_process";
 import { existsSync, readdirSync } from "fs";
-import { homedir } from "os";
-import { join, win32 } from "path";
+import { homedir, userInfo } from "os";
+import { posix, win32 } from "path";
 import { promisify } from "util";
 
 export const ASAR_FILE = (IS_VESKTOP || IS_EQUIBOP) ? "equibop.asar" : "desktop.asar";
 
 const execFileAsync = promisify(execFile);
 let windowsGitDir: string | undefined;
+let macShellPath: Promise<string> | undefined;
 
 async function findWindowsGit(currentPath: string) {
     const hasGit = (dir: string) => win32.isAbsolute(dir) && existsSync(win32.join(dir, "git.exe"));
@@ -61,9 +62,18 @@ export async function getBuildEnv() {
         const gitDir = await findWindowsGit(currentPath);
         if (gitDir) env[pathKey] = currentPath ? `${currentPath};${gitDir}` : gitDir;
     } else if (process.platform === "darwin") {
-        env.PATH = getMacBuildEnvPath(env.PATH ?? "");
+        env.PATH = await getMacBuildEnvPath(env);
     }
     return env;
+}
+
+async function readMacShellPath(home: string, shell?: string) {
+    const loginShell = shell && posix.isAbsolute(shell) ? shell : userInfo().shell || "/bin/zsh";
+    const { stdout } = await execFileAsync(loginShell, ["-ilc", String.raw`/bin/sh -c 'printf "\000%s\000" "$PATH"'`], {
+        cwd: home,
+        timeout: 5000
+    });
+    return stdout.split("\0")[1] ?? "";
 }
 
 /**
@@ -71,8 +81,13 @@ export async function getBuildEnv() {
  * On macOS, apps launched from Finder/Dock do not inherit shell init PATHs
  * (Homebrew, nvm, fnm, volta, asdf, mise, standalone pnpm).
  */
-function getMacBuildEnvPath(currentPath: string): string {
+async function getMacBuildEnvPath(env: NodeJS.ProcessEnv) {
+    const { isAbsolute, join } = posix;
     const home = homedir();
+    const loginPath = await (macShellPath ??= readMacShellPath(home, env.SHELL).catch(() => ""));
+    const systemPaths = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+    const existing = [...(env.PATH ?? "").split(":"), ...loginPath.split(":")].filter(isAbsolute);
+    const preferred = existing.filter(dir => !systemPaths.includes(dir));
     const candidates = [
         "/opt/homebrew/bin",
         "/usr/local/bin",
@@ -101,10 +116,8 @@ function getMacBuildEnvPath(currentPath: string): string {
         }
     }
 
-    const existing = currentPath ? currentPath.split(":").filter(Boolean) : [];
-    const seen = new Set(existing);
-    const prepended = candidates.filter(dir => !seen.has(dir) && (dir.startsWith("/opt/homebrew") || dir.startsWith("/usr/local") || existsSync(dir)));
-    return [...prepended, ...existing].join(":");
+    const fallbacks = candidates.filter(dir => dir.startsWith("/opt/homebrew") || dir.startsWith("/usr/local") || existsSync(dir));
+    return [...new Set([...preferred, ...fallbacks, ...existing, ...systemPaths])].join(":");
 }
 
 /**

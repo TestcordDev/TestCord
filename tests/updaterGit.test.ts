@@ -238,14 +238,55 @@ test("default git updater branch follows the build branch when no branch setting
     assert.ok(dev2Hash.startsWith(check.value.changes[0].hash));
 });
 
-test("macOS build PATH augmentation prepends Homebrew paths and leaves Linux PATH untouched", async () => {
+test("macOS build PATH falls back to Homebrew if the login shell fails and leaves Linux PATH untouched", async () => {
     const env = { PATH: "/usr/bin:/bin" };
-    const load = (platform: string) => loadModule<typeof import("../src/main/updater/common.ts")>("main/updater/common.ts", {}, { process: { platform, env } });
+    const shells: string[] = [];
+    const load = (platform: string) => loadModule<typeof import("../src/main/updater/common.ts")>("main/updater/common.ts", {
+        os: { homedir: () => "/Users/Example", userInfo: () => ({ shell: "/bin/zsh" }) },
+        fs: { existsSync: () => false },
+        child_process: {
+            execFile: Object.assign(() => undefined, {
+                [promisify.custom]: async (shell: string) => {
+                    shells.push(shell);
+                    throw new Error("Login shell did not respond");
+                }
+            })
+        }
+    }, { process: { platform, env } });
     assert.equal((await load("linux").getBuildEnv()).PATH, env.PATH);
+    assert.deepEqual(shells, []);
     const entries = (await load("darwin").getBuildEnv()).PATH?.split(":") ?? [];
-    assert.ok(entries.indexOf("/opt/homebrew/bin") >= 0);
-    assert.ok(entries.indexOf("/usr/local/bin") >= 0);
-    assert.ok(entries.indexOf("/opt/homebrew/bin") < entries.indexOf("/usr/bin"));
+    assert.deepEqual(shells, ["/bin/zsh"]);
+    assert.deepEqual(entries.slice(0, 4), ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]);
+});
+
+test("macOS builds use the login shell's Node and pnpm paths from a GUI launch", async () => {
+    const home = "/Users/Example";
+    const nodeBin = `${home}/Developer Tools/node/bin`;
+    const pnpmBin = `${home}/Developer Tools/pnpm`;
+    const env = { SHELL: "/opt/homebrew/bin/fish", PATH: "/usr/bin:/bin" };
+    let shellCalls = 0;
+    const { getBuildEnv } = loadModule<typeof import("../src/main/updater/common.ts")>("main/updater/common.ts", {
+        fs: { existsSync: () => false },
+        os: { homedir: () => home },
+        child_process: {
+            execFile: Object.assign(() => undefined, {
+                [promisify.custom]: async (shell: string, args: string[], options: { cwd: string; timeout: number; }) => {
+                    shellCalls++;
+                    assert.equal(shell, env.SHELL);
+                    assert.equal(args[0], "-ilc");
+                    assert.equal(options.cwd, home);
+                    assert.ok(options.timeout > 0);
+                    return { stdout: `Shell greeting\n\0${nodeBin}:${pnpmBin}::.:bin:/usr/bin:${nodeBin}\0\nGoodbye\n`, stderr: "" };
+                }
+            })
+        }
+    }, { process: { platform: "darwin", env } });
+    const first = await getBuildEnv();
+    assert.deepEqual(first.PATH?.split(":"), [nodeBin, pnpmBin, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
+    assert.equal((await getBuildEnv()).PATH, first.PATH);
+    assert.equal(shellCalls, 1);
+    assert.equal(env.PATH, "/usr/bin:/bin");
 });
 
 test("Windows build environment finds Git in a custom installation missing from Discord's Path", async () => {
