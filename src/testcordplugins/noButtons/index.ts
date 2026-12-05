@@ -15,8 +15,9 @@ const STYLE_ELEMENT_ID = "551041413043978242-removeGiftButton";
 
 const logger = new Logger("NoButtonsPlugin", "#f542d7");
 
-const ChannelTextAreaClasses = findCssClassesLazy("channelTextArea", "scrollableContainer", "slateContainer", "textArea");
+const ChannelTextAreaClasses = findCssClassesLazy("buttonContainer", "channelTextArea", "button");
 const ChannelClasses = findCssClassesLazy("channelTextArea", "chat", "threadSidebarOpen");
+const ChannelBottomBarClasses = findCssClassesLazy("channelBottomBarArea");
 const ButtonWrapperClasses = findCssClassesLazy("button", "buttonWrapper", "notificationDot");
 const GiftClasses = findCssClassesLazy("giftButton", "trinketsDecoration");
 const EmojiButtonClasses = findCssClassesLazy("emojiButton", "spriteColored", "spriteContainer");
@@ -211,7 +212,7 @@ function injectCSS() {
     const scopes = Array.from(new Set([
         cssClass(ChannelTextAreaClasses, "channelTextArea", '[class*="channelTextArea"]'),
         cssClass(ChannelClasses, "channelTextArea", '[class*="channelTextArea"]'),
-        cssClass(ChannelClasses, "channelBottomBarArea", '[class*="channelBottomBar"]'),
+        cssClass(ChannelBottomBarClasses, "channelBottomBarArea", '[class*="channelBottomBar"]'),
     ]));
     const buttonsSel = cssClass(ChannelTextAreaClasses, "buttons", '[class*="buttons"]');
     const buttonWrapperSel = cssClass(ButtonWrapperClasses, "buttonWrapper", '[class*="buttonWrapper"]');
