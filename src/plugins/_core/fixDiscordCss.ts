@@ -22,48 +22,72 @@ import definePlugin, { StartAt } from "@utils/types";
 
 let observer: MutationObserver | null;
 const pendingSheets = new Set<CSSStyleSheet>();
+const strippedLinkSheets = new WeakSet<CSSStyleSheet>();
+const strippedStyleText = new WeakMap<HTMLStyleElement, string>();
 let cleanTimer: ReturnType<typeof setTimeout> | null = null;
 
 const logger = new Logger("FixDiscordCss");
 
-const DESCENDANT_HAS_RE = /:has\(\s*(?![>+~])/;
+const HAS_PSEUDO_RE = /:has\(/i;
+const DESCENDANT_HAS_RE = /:has\(\s*(?![>+~])/i;
+
+// Non-style, non-grouping CSSRule.type values that can never contain :has() rules
+const SKIPPABLE_RULE_TYPES = new Set([
+    2, // CHARSET_RULE
+    3, // IMPORT_RULE
+    5, // FONT_FACE_RULE
+    6, // PAGE_RULE
+    7, // KEYFRAMES_RULE
+    8, // KEYFRAME_RULE
+    10, // NAMESPACE_RULE
+    11, // COUNTER_STYLE_RULE
+]);
 
 /* Recursively walk a sheet's rules and delete expensive :has() rules.
    For Discord <link> sheets, strip all :has() rules.
    For <style> sheets (including vencord-css-core), strip unconfined descendant
    :has(.foo) rules while keeping cheap direct-child/sibling :has(> ...)/:has(+ ...) rules. */
 function stripSheet(sheet: CSSStyleSheet): number {
-    let removed = 0;
-    const ownerTag = (sheet.ownerNode as HTMLElement | null)?.tagName;
+    const ownerNode = sheet.ownerNode as HTMLElement | null;
+    const ownerTag = ownerNode?.tagName;
     const isStyleTag = ownerTag === "STYLE";
+
+    if (ownerTag === "LINK") {
+        if (strippedLinkSheets.has(sheet)) return 0;
+    } else if (isStyleTag) {
+        const styleEl = ownerNode as HTMLStyleElement;
+        const text = styleEl.textContent;
+        if (text && text.length > 0) {
+            if (strippedStyleText.get(styleEl) === text) return 0;
+            if (!HAS_PSEUDO_RE.test(text)) {
+                strippedStyleText.set(styleEl, text);
+                return 0;
+            }
+        }
+    }
+
+    let removed = 0;
 
     const walk = (owner: CSSStyleSheet | CSSGroupingRule, rules: CSSRuleList) => {
         for (let i = rules.length - 1; i >= 0; i--) {
             const rule = rules[i];
-            let selector: string | null = null;
-            try {
-                selector =
-                    "selectorText" in rule && typeof rule.selectorText === "string"
-                        ? rule.selectorText
-                        : null;
-            } catch {
-                /* inaccessible rule — skip */
-            }
-            if (selector && selector.includes(":has(")) {
+            const ruleType = rule.type;
+            if (SKIPPABLE_RULE_TYPES.has(ruleType)) continue;
+
+            const selector = (rule as CSSStyleRule).selectorText;
+            if (typeof selector === "string" && selector.includes(":has(")) {
                 const shouldStrip = !isStyleTag || DESCENDANT_HAS_RE.test(selector);
                 if (shouldStrip) {
                     /* Never strip rules that control window dragging — these are
                        needed for the titlebar to remain draggable when no overlay
                        (menu/dialog/popout) is open. Stripping them breaks dragging. */
                     try {
-                        if (rule.cssText && rule.cssText.includes("app-region")) {
+                        const { cssText } = rule;
+                        if (cssText && cssText.includes("app-region")) {
                             continue;
                         }
-                    } catch { /* ignore */ }
-                    try {
-                        const text = rule.cssText;
                         owner.deleteRule(i);
-                        logger.debug("Removed :has() CSS rule", text);
+                        if (IS_DEV) logger.debug("Removed :has() CSS rule", cssText);
                         removed++;
                         continue;
                     } catch {
@@ -71,18 +95,21 @@ function stripSheet(sheet: CSSStyleSheet): number {
                     }
                 }
             }
-            let nested: CSSRuleList | null = null;
-            try {
-                nested = "cssRules" in rule ? (rule as CSSGroupingRule).cssRules : null;
-            } catch {
-                /* inaccessible */
-            }
-            if (nested && nested.length) walk(rule as CSSGroupingRule, nested);
+
+            const nested = (rule as CSSGroupingRule).cssRules;
+            if (nested && nested.length > 0) walk(rule as CSSGroupingRule, nested);
         }
     };
 
     try {
         walk(sheet, sheet.cssRules);
+        if (ownerTag === "LINK") {
+            strippedLinkSheets.add(sheet);
+        } else if (isStyleTag) {
+            const styleEl = ownerNode as HTMLStyleElement;
+            const text = styleEl.textContent;
+            if (text && text.length > 0) strippedStyleText.set(styleEl, text);
+        }
     } catch {
         /* inaccessible or detached sheet */
     }
@@ -110,8 +137,9 @@ function handleNode(node: Node) {
     if (node.nodeType !== Node.ELEMENT_NODE) return;
 
     const element = node as HTMLElement;
+    const tag = element.tagName;
 
-    if (element.matches('link[rel="stylesheet"]')) {
+    if (tag === "LINK" && (element as HTMLLinkElement).rel === "stylesheet") {
         const link = element as HTMLLinkElement;
         if (link.sheet) {
             cleanSheet(link.sheet);
@@ -124,7 +152,7 @@ function handleNode(node: Node) {
                 { once: true }
             );
         }
-    } else if (element.matches("style")) {
+    } else if (tag === "STYLE") {
         const style = element as HTMLStyleElement;
         if (style.sheet) cleanSheet(style.sheet);
     }
@@ -140,11 +168,12 @@ export default definePlugin({
     startAt: StartAt.DOMContentLoaded,
 
     start() {
-        /* Rescan every existing stylesheet once at start */
+        /* Rescan every existing stylesheet once at start, time-sliced to avoid blocking the main thread */
         const sheets = Array.from(document.styleSheets);
         let totalRemoved = 0;
         let next = 0;
         const scanNext = () => {
+            const sliceStart = performance.now();
             while (next < sheets.length) {
                 const sheet = sheets[next++];
                 try {
@@ -152,9 +181,10 @@ export default definePlugin({
                 } catch {
                     /* sheet may be inaccessible (cross-origin) — skip */
                 }
-                /* yield between sheets so we don't block the main thread */
-                setTimeout(scanNext, 0);
-                return;
+                if (next < sheets.length && performance.now() - sliceStart >= 4) {
+                    setTimeout(scanNext, 0);
+                    return;
+                }
             }
             if (totalRemoved > 0) {
                 logger.info(
