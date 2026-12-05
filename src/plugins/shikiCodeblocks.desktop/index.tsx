@@ -82,6 +82,6 @@ export default definePlugin({
     shiki,
     isIgnored: (lang?: string) => !!lang && settings.store.ignoredLanguages.split(",").some(l => l.trim().toLowerCase() === lang.toLowerCase()),
     renderHighlighter: ({ lang, content }: { lang: string; content: string; }) => {
-        return <HighlighterContainer lang={lang?.toLowerCase()} content={content} isPreview={false} />;
+        return <HighlighterContainer lang={lang?.toLowerCase()} content={content.replace(/\n$/, "")} isPreview={false} />;
     },
 });
