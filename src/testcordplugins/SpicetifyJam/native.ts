@@ -302,8 +302,12 @@ const EXTENSION = String.raw`// testcord-spicetify-jam: managed by the Testcord 
         return t.contextTrack.uri;
     }
 
+    function ref(t) {
+        return { uri: uriOf(t), uid: t.contextTrack.uid };
+    }
+
     async function clearQueued() {
-        var queued = ((Spicetify.Queue && Spicetify.Queue.nextTracks) || []).filter(function (t) { return t.provider === "queue"; }).map(function (t) { return { uri: t.contextTrack.uri, uid: t.contextTrack.uid }; });
+        var queued = ((Spicetify.Queue && Spicetify.Queue.nextTracks) || []).filter(function (t) { return t.provider === "queue"; }).map(ref);
         try { await Spicetify.Platform.PlayerAPI.clearQueue(); } catch (e) { }
         try { if (queued.length && Spicetify.removeFromQueue) await Spicetify.removeFromQueue(queued); } catch (e) { }
     }
@@ -314,26 +318,38 @@ const EXTENSION = String.raw`// testcord-spicetify-jam: managed by the Testcord 
         return view || list;
     }
 
-    async function reorder(span, next) {
-        var wanted = next.map(uriOf).join(",");
-        var old = queueItems().slice(0, span.length).map(function (t) { return { uri: uriOf(t), uid: t.contextTrack.uid }; });
+    async function settle(wanted) {
+        var target = wanted.map(uriOf).join(",");
+        for (var i = 0; i < 12; i++) {
+            await sleep(250);
+            if (queueItems().slice(0, wanted.length).map(uriOf).join(",") === target) return true;
+        }
+        return false;
+    }
+
+    async function reorder(from, to, list) {
+        var api = Spicetify.Platform.PlayerAPI;
+        var real = queueItems();
+        if (api.reorderQueue && real[from] && real[to]) {
+            try {
+                await api.reorderQueue([ref(real[from])], to > from ? { after: ref(real[to]) } : { before: ref(real[to]) });
+                if (await settle(list.slice(0, Math.max(from, to) + 1))) return true;
+            } catch (e) { }
+        }
+        var fresh = queueItems();
+        var span = Math.max(from, to, fresh.filter(function (t) { return t.provider === "queue"; }).length - 1) + 1;
         try {
-            await Spicetify.removeFromQueue(old);
+            await Spicetify.removeFromQueue(fresh.slice(0, span).map(ref));
         } catch (e) {
             await clearQueued();
         }
-        await Spicetify.addToQueue(next.map(function (t) { return { uri: uriOf(t) }; }));
-        for (var i = 0; i < 12; i++) {
-            await sleep(250);
-            if (queueItems().slice(0, next.length).map(uriOf).join(",") === wanted) return true;
-        }
-        return false;
+        await Spicetify.addToQueue(list.slice(0, span).map(function (t) { return { uri: uriOf(t) }; }));
+        return settle(list.slice(0, span));
     }
 
     async function move(from, to) {
         var list = currentQueue().slice();
         if (applying || from === to || !list[from] || !list[to]) return;
-        var span = list.slice(0, Math.max(from, to, list.filter(function (t) { return t.provider === "queue"; }).length - 1) + 1);
         list.splice(to, 0, list.splice(from, 1)[0]);
         view = list;
         expected = list.map(uriOf).join(",");
@@ -343,8 +359,8 @@ const EXTENSION = String.raw`// testcord-spicetify-jam: managed by the Testcord 
         if (info.role === "guest") return send({ type: "action", action: "move", v: [from, to] });
         applying = true;
         try {
-            if (await reorder(span, list.slice(0, span.length))) lastQueue = list.map(function (t) { return idOf(uriOf(t)); }).join(",");
-            else throw new Error("the queue didn't change");
+            if (!(await reorder(from, to, list))) throw new Error("the queue didn't change");
+            lastQueue = list.map(function (t) { return idOf(uriOf(t)); }).join(",");
         } catch (error) {
             console.error("[SpicetifyJam]", error);
             view = null;
@@ -368,7 +384,7 @@ const EXTENSION = String.raw`// testcord-spicetify-jam: managed by the Testcord 
         if (info.role === "guest") return send({ type: "action", action: "remove", v: index });
         applying = true;
         try {
-            if (Spicetify.removeFromQueue) await Spicetify.removeFromQueue([{ uri: uriOf(item), uid: item.contextTrack.uid }]);
+            if (Spicetify.removeFromQueue) await Spicetify.removeFromQueue([ref(item)]);
             lastQueue = list.map(function (t) { return idOf(uriOf(t)); }).join(",");
         } catch (error) {
             console.error("[SpicetifyJam]", error);

@@ -222,7 +222,7 @@ function EquicordSettings() {
                 </SpecialCard>
             ) : (
                 <SpecialCard
-                    className="vc-special-card-dark"
+                    className="vc-special-card-special"
                     title="Support the Project"
                     description="Please consider supporting the development of Testcord by donating!"
                     cardImage={donateImage}
