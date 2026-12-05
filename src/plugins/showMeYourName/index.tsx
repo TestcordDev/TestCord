@@ -163,7 +163,10 @@ function validColor(color: string) {
     return !!toCSS(color);
 }
 
-const baseNormalStyle = { "isolation": "isolate" as const };
+// Only gradient names need `isolation: isolate` (so `.smyn-gradient::after` with z-index:-1
+// stays behind its own text). Plain normal names and affixes have no z-index:-1 pseudo-element
+// and previously created 4+ unnecessary stacking contexts per message author.
+const baseNormalStyle = {};
 const baseGradientStyle = {
     "background-clip": "text",
     "background-size": "100px auto",
@@ -873,7 +876,7 @@ function renderUsername(
     const resolvedNicknameColor = _rc(nicknameColor);
     const resolvedFriendNameColor = _rc(friendNameColor);
     const resolvedCustomNameColor = _rc(customNameColor);
-    const affixColor = { color: textMutedValue, "-webkit-text-fill-color": textMutedValue, isolation: "isolate", "white-space": "pre", "font-family": "var(--font-primary)", "letter-spacing": "normal" };
+    const affixColor = { color: textMutedValue, "-webkit-text-fill-color": textMutedValue, "white-space": "pre", "font-family": "var(--font-primary)", "letter-spacing": "normal" };
     const { username, display, nick, friend, custom } = getProcessedNames(author, truncateAllNamesWithStreamerMode, discriminators, inGuild, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages);
 
     if (!username) {
