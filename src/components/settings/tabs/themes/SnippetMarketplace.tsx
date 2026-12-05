@@ -19,13 +19,11 @@ import { classes } from "@utils/misc";
 import { Modal, openModal, React, showToast, TextInput, Toasts, useEffect, useMemo, useState } from "@webpack/common";
 
 import { openCustomUploadModal, openOverrideEditorModal } from "./MarketplaceCustom";
-import { fetchMarketplaceCatalog, getItemLink, MarketplaceItem } from "./MarketplaceData";
+import { decodeThemeContent, fetchMarketplaceCatalog, getItemLink, MarketplaceItem, THEMES_API_URL } from "./MarketplaceData";
 import { deleteOverride, listOverriddenIds } from "./MarketplaceOverrides";
-import { decodeThemeContent, openThemeCodeModal } from "./ThemeMarketplace";
+import { openThemeCodeModal } from "./ThemeMarketplace";
 
 const cl = classNameFactory("vc-settings-theme-market-");
-
-const THEMES_API_URL = "https://themes.equicord.org/api/themes";
 
 type MarketplaceSnippet = MarketplaceItem;
 
@@ -487,8 +485,8 @@ export function SnippetMarketplaceSection() {
         try {
             const data = await fetchMarketplaceSnippets();
             setSnippets(data);
-        } catch (e: any) {
-            setError(e?.message ?? "Unknown error");
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "Could not load the snippet catalog.");
         } finally {
             setLoading(false);
         }
@@ -632,9 +630,10 @@ export function SnippetMarketplaceSection() {
                         ))}
                     </div>
                 ) : error ? (
-                    <Paragraph color="text-muted" className={Margins.top16}>
-                        Failed to load snippets: {error}
-                    </Paragraph>
+                    <div className={Margins.top16}>
+                        <Paragraph color="text-muted" className={Margins.bottom8}>{error}</Paragraph>
+                        <Button size="small" variant="secondary" onClick={load}>Retry</Button>
+                    </div>
                 ) : visible.length === 0 ? (
                     <Paragraph color="text-muted" className={Margins.top16}>No snippets found.</Paragraph>
                 ) : (

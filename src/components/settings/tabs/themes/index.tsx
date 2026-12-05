@@ -28,6 +28,7 @@ import { openModal, React, Select, showToast, TextInput, Toasts, useEffect, useM
 import { SyntheticEvent } from "react";
 
 import { CodeViewerModal } from "./CodeViewerModal";
+import { fetchOnlineThemeCss } from "./MarketplaceData";
 import { OnlineThemesSection } from "./OnlineThemes";
 import { QuickActionsSection } from "./QuickActions";
 import { SnippetMarketplaceSection } from "./SnippetMarketplace";
@@ -277,9 +278,7 @@ function ThemesTab() {
         const themes = await Promise.all(
             settings.themeLinks.map(async link => {
                 try {
-                    const res = await fetch(link);
-                    if (!res.ok) throw new Error(`Failed to fetch ${link}`);
-                    const css = await res.text();
+                    const css = await fetchOnlineThemeCss(link);
                     inferAndStoreThemeActivationMode(link, css);
 
                     return { ...getThemeInfo(css, link), link };
@@ -339,9 +338,7 @@ function ThemesTab() {
 
     async function refreshOnlineTheme(link: string) {
         try {
-            const res = await fetch(link);
-            if (!res.ok) throw new Error(`Failed to fetch ${link}`);
-            const css = await res.text();
+            const css = await fetchOnlineThemeCss(link);
             inferAndStoreThemeActivationMode(link, css);
 
             const updatedTheme = { ...getThemeInfo(css, link), link };
@@ -357,9 +354,7 @@ function ThemesTab() {
 
     async function downloadTheme(link: string, name: string) {
         try {
-            const res = await fetch(link);
-            if (!res.ok) throw new Error(`Failed to fetch ${link}`);
-            const css = await res.text();
+            const css = await fetchOnlineThemeCss(link);
             const fileName = name.replace(/[^a-z0-9]/gi, "-") + ".css";
 
             if (IS_DISCORD_DESKTOP) {
@@ -392,9 +387,7 @@ function ThemesTab() {
 
     async function viewOnlineThemeCode(link: string, displayName: string) {
         try {
-            const res = await fetch(link);
-            if (!res.ok) throw new Error(`Failed to fetch ${link}`);
-            const css = await res.text();
+            const css = await fetchOnlineThemeCss(link);
             openCodeViewer(displayName, css, false);
         } catch {
             showToast("Failed to load theme code", Toasts.Type.FAILURE);

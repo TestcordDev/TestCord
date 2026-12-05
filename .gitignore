@@ -84,5 +84,6 @@ tests/*
 !tests/noNitroMessageLength.test.ts
 !tests/reactionTrackerNotifications.test.ts
 !tests/messageTags.test.ts
+!tests/themeMarketplace.test.ts
 
 .env
