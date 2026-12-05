@@ -173,7 +173,7 @@ export default definePlugin({
         {
             find: "__invalid_threadMainContent",
             replacement: {
-                match: /className:\i\.\i,(?:onClick:\i,onMouseDown:\i\.\i|.{0,30}),onAuxClick:(?=.{0,150}__invalid_threadMainContent)/,
+                match: /(?<=onClickCapture:\i,onMouseDown:\i\.\i,onAuxClick:\i,"aria-label":\i,focusProps:\{enabled:!1\},children:\(0,\i\.jsxs?\)\("div",\{)/,
                 replace: "draggable:!0,onDragStart:e=>$self.onChannelDragStart(e),$&"
             }
         },
