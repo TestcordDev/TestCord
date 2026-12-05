@@ -30,14 +30,10 @@ function evaluateTelemetryRules(urlStr: string, shields: {
     const path = url.pathname.toLowerCase();
 
     const isDiscordApi = isFirstParty(host) && path.includes("/api/");
-    const isGameBadgePayload = path.includes("/science") && (
-        uploadDataStr ? (uploadDataStr.includes("running_game_heartbeat") || uploadDataStr.includes("launch_game")) : false
-    );
-    const isBadgeSpoofer = isDiscordApi && (
-        urlStr.includes("source=badge_spoofer") ||
-        urlStr.includes("badge_spoofer=true") ||
-        urlStr.includes("badge_spoofer=1") ||
-        isGameBadgePayload
+    const isBadgeScienceEndpoint = isDiscordApi && /^\/api\/v\d+\/(?:science|track)\/?$/i.test(path);
+    const source = url.searchParams.get("source");
+    const isBadgeSpoofer = isBadgeScienceEndpoint && (
+        source === "badge_spoofer" || Boolean(uploadDataStr && (uploadDataStr.includes("running_game_heartbeat") || uploadDataStr.includes("launch_game")))
     );
 
     if (isBadgeSpoofer) {
@@ -162,7 +158,7 @@ test("remote logging shield blocks debug-log uploads while preserving normal req
 });
 
 test("badge spoofer requests bypass telemetry shields", () => {
-    const spoofUrl = "https://discord.com/api/v9/tracing?source=badge_spoofer";
+    const spoofUrl = "https://discord.com/api/v9/science?source=badge_spoofer";
 
     assert.deepEqual(evaluateTelemetryRules(spoofUrl, {
         experimentalTracing: true,

@@ -52,6 +52,12 @@ const streamEvents = new Set(["media_session_joined", "video_stream_started", "v
 const shouldAllowBadgeTracking = () =>
     settings.store.allowBadgeTracking || Boolean(Settings.plugins.BadgeSpoofer?.enabled);
 
+function isBadgeEvent(type: string, properties?: Record<string, unknown>) {
+    if (gameEvents.has(type)) return true;
+
+    return streamEvents.has(type) && properties?.context === "stream" && properties.participant_type !== "receiver";
+}
+
 export default definePlugin({
     id: "NoTrack",
     name: "NoTrack",
@@ -110,7 +116,10 @@ export default definePlugin({
     ],
 
     flux: {
-        TRACK(event: { resolve?: () => void }) {
+        TRACK(event: { event?: string; properties?: Record<string, unknown>; resolve?: () => void }) {
+            if (shouldAllowBadgeTracking() && event?.event && isBadgeEvent(event.event, event.properties)) {
+                return;
+            }
             try {
                 VencordNative?.privacy?.incrementCounter?.("tracking");
             } catch { }
@@ -192,11 +201,7 @@ export default definePlugin({
         });
     },
 
-    isBadgeEvent(type: string, properties?: Record<string, unknown>) {
-        if (gameEvents.has(type)) return true;
-
-        return streamEvents.has(type) && properties?.context === "stream" && properties.participant_type !== "receiver";
-    },
+    isBadgeEvent,
 
     analyticsTrackingStoreMaker() {
         class AnalyticsTrackingStoreStub extends Flux.Store {

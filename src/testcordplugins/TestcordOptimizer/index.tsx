@@ -1602,16 +1602,32 @@ export default definePlugin({
             /\/api\/v\d+\/track\b/,
         ];
 
-        const isBlocked = (url: string): boolean => {
+        const badgeScienceEvents = [
+            "running_game_heartbeat",
+            "launch_game",
+            "media_session_joined",
+            "video_stream_started",
+            "video_stream_ended"
+        ];
+
+        const isBadgePayloadBody = (body: unknown): boolean => {
+            if (typeof body !== "string") return false;
+            return badgeScienceEvents.some(event => body.includes(event));
+        };
+
+        const isBlocked = (url: string, body?: unknown): boolean => {
             if (!fastNetwork) return false;
-            // Badge Spoofer science calls must never be blocked — they carry the
-            // spoofed playtime/streaming telemetry. Allow them unconditionally.
-            if (url.includes("source=badge_spoofer") || url.includes("x-badge-spoofer")) return false;
             // Cheap pre-filter: only Discord API paths can match a blocked route.
             // CDN/media/image traffic (the bulk of fetches) skips URL construction.
             if (!/\/api\/(?:v\d+\/)?(?:science|tracing|logging|metrics|track)\b/.test(url)) return false;
             try {
                 const u = new URL(url, window.location.origin);
+                const host = u.hostname.toLowerCase();
+                const isDiscordHost = ["discord.com", "discordapp.com", "discordapp.net", "discord.gg", "discord.media", "discord.dev"]
+                    .some(domain => host === domain || host.endsWith(`.${domain}`));
+                if (isDiscordHost && /^\/api\/v\d+\/(?:science|track)$/.test(u.pathname)) {
+                    if (u.searchParams.get("source") === "badge_spoofer" || isBadgePayloadBody(body)) return false;
+                }
                 return blockedPaths.some(re => re.test(u.pathname));
             } catch {
                 return false;
@@ -1670,7 +1686,7 @@ export default definePlugin({
             wrap: originalFetch => function patched(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
             const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 
-            if (isBlocked(rawUrl)) {
+            if (isBlocked(rawUrl, init?.body)) {
                 return Promise.resolve(new Response("", { status: 204, headers: { "content-type": "application/json" } }));
             }
 

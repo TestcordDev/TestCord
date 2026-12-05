@@ -18,7 +18,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
     const [hours, setHours] = useState(String(settings.store.sessionHours ?? 1));
     const [gameCount, setGameCount] = useState("all");
     const [concurrency, setConcurrency] = useState(String(settings.store.concurrency ?? 5));
-    const [fingerprint, setFingerprint] = useState("");
+    const [fingerprint, setFingerprint] = useState(settings.store.customFingerprint || "");
     const [stats, setStats] = useState(() => badgeSpooferEngine.getStats());
     const [totalAvailableGames, setTotalAvailableGames] = useState(0);
     const [isRunning, setIsRunning] = useState(badgeSpooferEngine.getIsRunning());
@@ -70,7 +70,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
         (async () => {
             const currentStats = await badgeSpooferEngine.loadStats();
             setStats(currentStats);
-            setFingerprint(currentStats.fingerprint || "");
+            setFingerprint(currentStats.fingerprint || settings.store.customFingerprint || "");
 
             const saved = await badgeSpooferEngine.loadCheckpoint();
             setPendingJob(saved);
@@ -443,7 +443,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                         Note
                     </Text>
                     <Text variant="text-xs/normal" color="text-muted" style={{ lineHeight: 1.4 }}>
-                        Stream time above is a local estimate. Discord counts eligible desktop screen sharing when at least one other person is in the call. Check Server-Credited Progress for what Discord has actually counted.
+                        Screen sharing starts only after you choose a source in Discord; the spoofer never automatically streams. Local stream estimates are not server-credited progress. Check Server-Credited Progress for what Discord has counted.
                     </Text>
                 </div>
             </ModalContent>

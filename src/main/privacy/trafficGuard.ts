@@ -7,7 +7,7 @@
 import { app, BrowserWindow, net, session } from "electron";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
-import { gunzipSync } from "zlib";
+import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from "zlib";
 
 export type BlockOutcome = "blocked" | "stripped" | "monitored" | "alert";
 export type HostRule = "allow" | "block";
@@ -128,10 +128,26 @@ function decodeScienceUpload(bytes: Buffer): string {
             return "";
         }
     }
-    return bytes.toString("utf8");
+    const raw = bytes.toString("utf8");
+    if (BADGE_SCIENCE_EVENTS.some(event => raw.includes(event))) {
+        return raw;
+    }
+    if (bytes.length >= 2 && bytes[0] === 0x78) {
+        try {
+            return inflateSync(bytes, { maxOutputLength: MAX_SCIENCE_GUNZIP_BYTES }).toString("utf8");
+        } catch { /* fall through */ }
+    }
+    try {
+        return brotliDecompressSync(bytes, { maxOutputLength: MAX_SCIENCE_GUNZIP_BYTES }).toString("utf8");
+    } catch { /* fall through */ }
+    try {
+        return inflateRawSync(bytes, { maxOutputLength: MAX_SCIENCE_GUNZIP_BYTES }).toString("utf8");
+    } catch {
+        return raw;
+    }
 }
 
-function isBadgeSciencePayload(uploadData?: Electron.UploadData[]): boolean {
+export function isBadgeSciencePayload(uploadData?: Electron.UploadData[]): boolean {
     if (!uploadData?.length) return false;
     const buffers: Buffer[] = [];
     let total = 0;
@@ -614,18 +630,12 @@ class TrafficGuardEngine {
             // shields already claimed.
             const path = loweredPath;
             const isDiscordApi = isFirstParty(host) && path.includes("/api/");
-            const isGameBadgePayload = path.includes("/science") && isBadgeSciencePayload(details.uploadData);
-            const isBadgeSpoofer = isDiscordApi && (
-                url.includes("source=badge_spoofer") ||
-                url.includes("badge_spoofer=true") ||
-                url.includes("badge_spoofer=1") ||
-                isGameBadgePayload
-            );
 
-            // Badge Spoofer: Explicitly permit spoofed playtime & game telemetry payloads through without telemetry shield blocking
-            if (isBadgeSpoofer) {
-                this.trackOutboundRoute(url, false);
-                this.logAllowedEvent(url, details.method, details.resourceType, host);
+            // Allow only the explicit Badge Spoofer marker or a recognized
+            // game/stream science payload. No temporary global bypass state.
+            if (this.shouldAllowBadgeScienceRequest(details)) {
+                this.trackOutboundRoute("badge_spoofer", false);
+                this.logAllowedEvent(url, details.method, details.resourceType, host, "Badge Spoofer (/api/v9/science)");
                 return callback({ cancel: false });
             }
 
@@ -779,7 +789,7 @@ class TrafficGuardEngine {
         }
     }
 
-    public logAllowedEvent(url: string, method = "GET", resourceType = "xhr", knownDomain?: string) {
+    public logAllowedEvent(url: string, method = "GET", resourceType = "xhr", knownDomain?: string, routeGroupOverride?: string) {
         let domain = knownDomain ?? "unknown";
         if (!domain || domain === "unknown") {
             try {
@@ -789,11 +799,13 @@ class TrafficGuardEngine {
             }
         }
 
-        let routeGroup = "Outbound";
-        for (const route of this.outboundRoutes) {
-            if (route.endpoints.some(ep => url.includes(ep))) {
-                routeGroup = route.title;
-                break;
+        let routeGroup = routeGroupOverride || "Outbound";
+        if (!routeGroupOverride) {
+            for (const route of this.outboundRoutes) {
+                if (route.endpoints.some(ep => url.includes(ep))) {
+                    routeGroup = route.title;
+                    break;
+                }
             }
         }
 
@@ -875,6 +887,25 @@ class TrafficGuardEngine {
         this.logs = [];
     }
 
+    public shouldAllowBadgeScienceRequest(details: { url: string; uploadData?: Electron.UploadData[]; }): boolean {
+        const { url } = details;
+        if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) return false;
+
+        let parsed: URL;
+        try {
+            parsed = new URL(url);
+        } catch {
+            return false;
+        }
+
+        const path = parsed.pathname.toLowerCase();
+        const isDiscordBadgeEndpoint = isFirstParty(parsed.hostname) && /^\/api\/v\d+\/(?:science|track)\/?$/.test(path);
+        if (!isDiscordBadgeEndpoint) return false;
+
+        if (parsed.searchParams.get("source") === "badge_spoofer") return true;
+        return isBadgeSciencePayload(details.uploadData);
+    }
+
     public async postScienceEvents(payload: any, token?: string, cookie?: string, superProps?: string): Promise<{ status: number; body?: any; error?: string }> {
         return new Promise(resolve => {
             try {
@@ -883,7 +914,8 @@ class TrafficGuardEngine {
                     method: "POST",
                     protocol: "https:",
                     hostname: "discord.com",
-                    path: "/api/v9/science?source=badge_spoofer"
+                    path: "/api/v9/science",
+                    useSessionCookies: true
                 });
 
                 req.setHeader("content-type", "application/json");
@@ -893,14 +925,13 @@ class TrafficGuardEngine {
                 if (token) req.setHeader("authorization", token);
                 if (cookie) req.setHeader("cookie", cookie);
                 if (superProps) req.setHeader("x-super-properties", superProps);
-                req.setHeader("x-badge-spoofer", "1");
 
                 req.on("response", res => {
                     let resData = "";
                     res.on("data", chunk => resData += chunk.toString());
                     res.on("end", () => {
-                        this.trackOutboundRoute("https://discord.com/api/v9/science?source=badge_spoofer", false);
-                        this.logAllowedEvent("https://discord.com/api/v9/science?source=badge_spoofer", "POST", "xhr");
+                        this.trackOutboundRoute("badge_spoofer", false);
+                        this.logAllowedEvent("https://discord.com/api/v9/science", "POST", "xhr", "discord.com", "Badge Spoofer (/api/v9/science)");
                         resolve({ status: res.statusCode, body: resData });
                     });
                 });

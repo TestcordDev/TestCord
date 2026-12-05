@@ -30,6 +30,7 @@ import test from "node:test";
  * anchor-agnostic: they pin the invariants that make the lookup work, not the exact strings.
  */
 const source = readFileSync(new URL("../src/webpack/common/modals.ts", import.meta.url), "utf8");
+const confirmModalSource = readFileSync(new URL("../src/components/ConfirmModal.tsx", import.meta.url), "utf8");
 
 /** The single `export const <name>:` line, so a comment elsewhere can't satisfy a match. */
 function decl(name: string): string {
@@ -55,15 +56,12 @@ test("Modal is resolved by code, with an anchor specific enough to be unambiguou
     assert.ok(anchors.length >= 2, `expected a multi-string anchor, found ${anchors.length}: ${anchors}`);
 });
 
-test("ConfirmModal is resolved by code, with an anchor unique to it", () => {
-    const line = decl("ConfirmModal");
-    assert.match(line, /ByCodeLazy\(/);
-    assert.doesNotMatch(line, /findExportedComponentLazy\(/);
-    const anchors = line.match(/"[^"]+"/g) ?? [];
-    assert.ok(anchors.length >= 2, `expected a multi-string anchor, found ${anchors.length}: ${anchors}`);
-    // `critical-primary` on its own appears in 20 modules. The button variants only
-    // disambiguate because they are combined with the other strings in the same anchor.
-    assert.doesNotMatch(line, /"critical-primary"/, "not unique to ConfirmModal");
+test("ConfirmModal is re-exported from @components/ConfirmModal and built on Modal", () => {
+    assert.match(source, /export\s*\{[\s\S]*ConfirmModal[\s\S]*\}\s*from\s*"@components\/ConfirmModal"/);
+    assert.doesNotMatch(source, /export const ConfirmModal\b/, "ConfirmModal should not rely on a fragile webpack lookup");
+    assert.match(confirmModalSource, /export function ConfirmModal\(/);
+    assert.match(confirmModalSource, /<Modal\b/);
+    assert.match(confirmModalSource, /modalProps\.onClose\(\)/);
 });
 
 test("the settings layer is not used as the Modal", () => {
@@ -86,7 +84,6 @@ test("the failure mode this guards against is silent", () => {
     // against the file's prose, because modals.ts tracks upstream and its comments are
     // not ours to depend on - a reworded comment must not read as a regression.
     assert.match(source, /export const Modal: t\.Modal = findByCodeLazy\(/);
-    assert.match(source, /export const ConfirmModal: t\.ConfirmModal = findByCodeLazy\(/);
     assert.match(source, /const ModalAPI: t\.ModalAPI = mapMangledModuleLazy\(/);
     // No eager probe: anything that throws on a miss would turn the silent failure into a
     // loud one, which is the opposite of what is wanted here.

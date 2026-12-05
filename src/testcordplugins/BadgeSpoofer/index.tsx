@@ -31,6 +31,7 @@ export default definePlugin({
     description: "Manage game badge runs, view streaming progress, and change your HypeSquad house.",
     authors: [TestcordDevs.sirphantom89],
     tags: ["Customisation", "Appearance", "Utility", "Commands"],
+    requiresRestart: true,
     settings,
 
     toolboxActions: {

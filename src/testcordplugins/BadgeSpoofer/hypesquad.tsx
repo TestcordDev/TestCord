@@ -30,10 +30,22 @@ export async function applyHouse(houseId: HouseId): Promise<boolean> {
             Toasts.Type.MESSAGE
         );
 
-        if (houseId === 0)
+        if (houseId === 0) {
             await RestAPI.del({ url: "/hypesquad/online" });
-        else
-            await RestAPI.post({ url: "/hypesquad/online", body: { house_id: houseId } });
+        } else {
+            try {
+                await RestAPI.post({ url: "/hypesquad/online", body: { house_id: houseId } });
+            } catch (err: any) {
+                const status = err?.status;
+                if (status === 400 || status === 403) {
+                    // Some accounts reject switching houses directly without leaving first.
+                    await RestAPI.del({ url: "/hypesquad/online" }).catch(() => { });
+                    await RestAPI.post({ url: "/hypesquad/online", body: { house_id: houseId } });
+                } else {
+                    throw err;
+                }
+            }
+        }
 
         showToast(
             houseId === 0
@@ -51,10 +63,10 @@ export async function applyHouse(houseId: HouseId): Promise<boolean> {
 export function HypeSquadPicker() {
     const [selectedHouse, setSelectedHouse] = React.useState<HouseId>(currentHouse);
 
-    const handleClick = (id: HouseId) => {
+    const handleClick = async (id: HouseId) => {
         if (selectedHouse === id) return;
-        setSelectedHouse(id);
-        applyHouse(id);
+        const ok = await applyHouse(id);
+        if (ok) setSelectedHouse(id);
     };
 
     return (

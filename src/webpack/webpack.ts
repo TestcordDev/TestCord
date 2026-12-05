@@ -762,7 +762,7 @@ export function mapMangledModuleLazy<S extends string>(code: string | RegExp | C
 }
 
 export const DefaultExtractAndLoadChunksRegex = /(?:(?:Promise\.all\(\[)?((?:\i\.e\("?[^)]+?"?\),?)+?)(?:\]\))?|Promise\.resolve\(\))\.then\(\i\.bind\(\i,"?([^)]+?)"?\)\)/;
-export const ChunkIdsRegex = /\("([^"]+?)"\)/g;
+export const ChunkIdsRegex = /\(["']?([^"')]+?)["']?\)/g;
 
 /**
  * Extract and load chunks using their entry point

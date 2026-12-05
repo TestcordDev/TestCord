@@ -538,8 +538,10 @@ function getActiveNowNameElement({ user, guildId, isHovered }: activeNowNameProp
         : name;
 }
 
-function getMessageName(props: messageProps): [string | null, JSX.Element | null, string | null] {
-    const { hideDefaultAtSign, replies } = settings.use(["hideDefaultAtSign", "replies"]);
+function getMessageName(props: messageProps, hookless = false): [string | null, JSX.Element | null, string | null] {
+    const { hideDefaultAtSign, replies } = hookless
+        ? settings.store
+        : settings.use(["hideDefaultAtSign", "replies"]);
     const { message, userOverride, isRepliedMessage, withMentionPrefix } = props;
     const isWebhook = !!message?.webhookId && !message?.interaction;
     const channel = message ? ChannelStore.getChannel(message.channel_id) || null : null;
@@ -548,7 +550,7 @@ function getMessageName(props: messageProps): [string | null, JSX.Element | null
     const member = isWebhook ? null : target && channel ? GuildMemberStore.getMember(channel.guild_id, target.id) : null;
     const author = user && member ? { ...user, ...member } : user || member || null;
     const mentionSymbol = hideDefaultAtSign && (!isRepliedMessage || replies) ? "" : withMentionPrefix ? "@" : "";
-    return renderUsername(author, channel?.id || null, message?.id || null, isRepliedMessage ? "replies" : "messages", mentionSymbol, false, !!channel?.guild_id, props.colorString, props.colorStrings);
+    return renderUsername(author, channel?.id || null, message?.id || null, isRepliedMessage ? "replies" : "messages", mentionSymbol, hookless, !!channel?.guild_id, props.colorString, props.colorStrings);
 }
 
 function getMessageNameElement(props: messageProps): JSX.Element | null {
@@ -556,7 +558,7 @@ function getMessageNameElement(props: messageProps): JSX.Element | null {
 }
 
 function getMessageNameText(props: messageProps): string | null {
-    return getMessageName(props)[0];
+    return getMessageName(props, true)[0];
 }
 
 function getMentionNameElement(props: mentionProps): JSX.Element | null {
@@ -857,7 +859,7 @@ function renderUsername(
         return [null, null, null];
     } else if (isReaction && !reactions) {
         return [null, null, null];
-    } else if (isVoice && !reactions) {
+    } else if (isVoice && !voiceChannels) {
         return [null, null, null];
     } else if (!author) {
         return [null, null, null];
@@ -874,6 +876,10 @@ function renderUsername(
     const resolvedCustomNameColor = _rc(customNameColor);
     const affixColor = { color: textMutedValue, "-webkit-text-fill-color": textMutedValue, isolation: "isolate", "white-space": "pre", "font-family": "var(--font-primary)", "letter-spacing": "normal" };
     const { username, display, nick, friend, custom } = getProcessedNames(author, truncateAllNamesWithStreamerMode, discriminators, inGuild, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages);
+
+    if (!username) {
+        return [null, null, null];
+    }
 
     const names: Record<string, [string | null, object | null]> = {
         user: [username, resolvedUsernameColor],
@@ -946,28 +952,6 @@ function renderUsername(
     third && (third.wrapped = wrapText(third.name || ""));
     fourth && (fourth.wrapped = wrapText(fourth.name || ""));
     fifth && (fifth.wrapped = wrapText(fifth.name || ""));
-
-    if (isMessage && !messages) {
-        return [null, null, null];
-    } else if (isReply && !replies) {
-        return [null, null, null];
-    } else if (isMention && !mentions) {
-        return [null, null, null];
-    } else if (isTyping && !typingIndicator) {
-        return [null, null, null];
-    } else if (isMember && !memberList) {
-        return [null, null, null];
-    } else if (isAutocomplete && !searchAutocomplete) {
-        return [null, null, null];
-    } else if (isProfile && !profilePopout) {
-        return [null, null, null];
-    } else if (isReaction && !reactions) {
-        return [null, null, null];
-    } else if (isVoice && !voiceChannels) {
-        return [null, null, null];
-    } else if (!author || !username) {
-        return [null, null, null];
-    }
 
     const prioritizeUsername = (new Set([first, second, third, fourth, fifth].filter(Boolean).map(pos => pos.name.toLowerCase())).size > 1);
 
