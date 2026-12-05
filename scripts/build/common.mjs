@@ -583,6 +583,8 @@ const styleModule = readFileSync(
     "utf-8",
 );
 
+const PLUGIN_CSS_DIR_RE = /^(src\/(?:(?:plugins|equicordplugins|testcordplugins|userplugins)\/[^/_][^/]*|Betterdiscordplugins\/generated\/[^/_][^/]*))\//;
+
 /**
  * @type {import("esbuild").Plugin}
  */
@@ -599,6 +601,31 @@ export const stylePlugin = {
                 namespace: "managed-style",
             }),
         );
+        onResolve(
+            { filter: /\.css$/, namespace: "file" },
+            ({ path, resolveDir, importer }) => {
+                if (!importer || !path.startsWith(".")) return;
+                const relPath = relative(
+                    process.cwd(),
+                    join(resolveDir, path),
+                ).replaceAll("\\", "/");
+                const match = PLUGIN_CSS_DIR_RE.exec(relPath);
+                if (!match) return;
+
+                const pluginFolder = match[1];
+                const importerRel = relative(
+                    process.cwd(),
+                    importer,
+                ).replaceAll("\\", "/");
+                if (!importerRel.startsWith(pluginFolder + "/")) return;
+
+                return {
+                    path: relPath,
+                    namespace: "auto-managed-style",
+                    pluginData: { pluginFolder },
+                };
+            },
+        );
         onLoad(
             { filter: /\.css$/, namespace: "managed-style" },
             async ({ path }) => {
@@ -610,9 +637,37 @@ export const stylePlugin = {
 
                 return {
                     loader: "js",
+                    watchFiles: [resolve(path)],
                     contents: styleModule
                         .replaceAll("STYLE_SOURCE", JSON.stringify(css))
                         .replaceAll("STYLE_NAME", JSON.stringify(name)),
+                };
+            },
+        );
+        onLoad(
+            { filter: /\.css$/, namespace: "auto-managed-style" },
+            async ({ path, pluginData }) => {
+                let css = await readFile(path, "utf-8");
+                if (!watch && !IS_REPORTER) {
+                    const transformed = await esbuild.transform(css, {
+                        loader: "css",
+                        minify: true,
+                    });
+                    css = transformed.code.trim();
+                }
+                const name = path.replaceAll("\\", "/");
+                const { pluginFolder } = pluginData;
+
+                return {
+                    loader: "js",
+                    watchFiles: [resolve(path)],
+                    contents:
+                        `const _s=(window.VencordStyles??=new Map());` +
+                        `_s.set(${JSON.stringify(name)},{name:${JSON.stringify(name)},source:${JSON.stringify(css)},classNames:{},enabled:false,compiled:""});` +
+                        `const _a=(window.VencordPluginAutoStyles??=new Map());` +
+                        `let _l=_a.get(${JSON.stringify(pluginFolder)});` +
+                        `if(!_l){_l=[];_a.set(${JSON.stringify(pluginFolder)},_l);}` +
+                        `_l.push(${JSON.stringify(name)});`,
                 };
             },
         );

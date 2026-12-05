@@ -52,6 +52,7 @@ declare global {
     export var VencordNative: typeof import("./VencordNative").default;
     export var Vencord: typeof import("./Vencord");
     export var VencordStyles: Map<string, Style>;
+    export var VencordPluginAutoStyles: Map<string, string[]>;
     export var appSettings: {
         set(setting: string, v: any): void;
     };

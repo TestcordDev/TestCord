@@ -29,7 +29,7 @@ import { addNicknameIcon, removeNicknameIcon } from "@api/NicknameIcons";
 import { PluginHealth } from "@api/PluginHealth";
 import { PluginProfiler } from "@api/PluginProfiler";
 import { PlainSettings, Settings, SettingsStore } from "@api/Settings";
-import { disableStyle, enableStyle, removeStyle } from "@api/Styles";
+import { disablePluginAutoStyles, disableStyle, enablePluginAutoStyles, enableStyle, hasPluginAutoStyles, removeStyle } from "@api/Styles";
 import { traceFunction } from "@debug/Tracer";
 import { Logger } from "@utils/Logger";
 import { onlyOnce } from "@utils/onlyOnce";
@@ -39,7 +39,7 @@ import { FluxEvents } from "@vencord/discord-types";
 import { FluxDispatcher } from "@webpack/common";
 import { patches, removePatchesByPlugin } from "@webpack/patcher";
 
-import Plugins from "~plugins";
+import Plugins, { PluginMeta } from "~plugins";
 export { Plugins as plugins };
 
 import { getPluginId } from "@utils/pluginIds";
@@ -236,6 +236,7 @@ function isDeferrablePlugin(p: Plugin): boolean {
     if (p.flux) return false;
     if (p.patches?.length) return false;
     if (p.start) return false;
+    if (hasPluginAutoStyles(PluginMeta[p.name]?.folderName)) return false;
     return true;
 }
 
@@ -469,6 +470,7 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
     }
 
     if (managedStyle) enableStyle(managedStyle);
+    enablePluginAutoStyles(PluginMeta[name]?.folderName);
 
     if (userProfileBadges) userProfileBadges.forEach(e => addProfileBadge(e));
 
@@ -558,6 +560,7 @@ export const stopPlugin = traceFunction("stopPlugin", function stopPlugin(p: Plu
         disableStyle(managedStyle);
         removeStyle(managedStyle);
     }
+    disablePluginAutoStyles(PluginMeta[name]?.folderName);
 
     if (userProfileBadges) userProfileBadges.forEach(e => removeProfileBadge(e));
 
