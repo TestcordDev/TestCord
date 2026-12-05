@@ -68,13 +68,16 @@ const settings = definePluginSettings({
     }
 });
 
-// Patch the addFavoriteGif function directly at runtime
+let webpackPatchRegistered = false;
+
+// Patch the addFavoriteGif function directly at runtime (fallback when enabled without restart)
 function applyRuntimePatch() {
     try {
         const webpackReq = wreq ?? (window as any).Vencord?.Webpack?.wreq;
         if (!webpackReq?.m) return false;
 
-        for (const key of Object.keys(webpackReq.m)) {
+        for (const key in webpackReq.m) {
+            if (!Object.hasOwn(webpackReq.m, key)) continue;
             const src = webpackReq.m[key]?.toString?.();
             if (!src || !src.includes("+XYXtZ")) continue;
 
@@ -135,7 +138,11 @@ export default definePlugin({
     patches: [
         {
             find: "#{intl::FAVORITE_GIFS_LIMIT_REACHED_BODY}",
-            predicate: () => !isPluginEnabled("GifTransfer"),
+            predicate: () => {
+                if (isPluginEnabled("GifTransfer")) return false;
+                webpackPatchRegistered = true;
+                return true;
+            },
             replacement: {
                 match: /\.toBinary\((\i)\)\.length>\d+/,
                 replace: ".toBinary($1).length>Number.MAX_SAFE_INTEGER",
@@ -143,10 +150,11 @@ export default definePlugin({
         },
     ],
 
-    async start() {
+    start() {
         log("Plugin started.");
-        log(`Local favs in DataStore: ${(await getLocalFavs()).length}`);
-        applyRuntimePatch();
+        if (!webpackPatchRegistered && !isPluginEnabled("GifTransfer")) {
+            applyRuntimePatch();
+        }
     },
 
     stop() {
