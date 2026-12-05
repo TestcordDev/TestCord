@@ -15,7 +15,7 @@ import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, rea
 import { homedir } from "os";
 import { join } from "path";
 
-export interface StartOptions { ownerId: string; pythonPath: string; simplexBinary: string; cwtchLibrary: string; torPath: string; allowSimplexWs?: boolean; }
+export interface StartOptions { ownerId: string; pythonPath: string; simplexBinary: string; cwtchLibrary: string; torPath: string; }
 export type Result = Record<string, unknown>;
 const approved = new Set<string>();
 const kinds = {
@@ -67,8 +67,7 @@ function consume(chunk: Buffer, proc: ChildProcess) {
         call.resolve(msg.result && typeof msg.result === "object" ? msg.result as Result : { error: "Provider operation failed." });
     }
 }
-async function stopProcess() {
-    generation++;
+async function stopCurrentProcess() {
     const proc = child;
     child = undefined; session = undefined; buffer = Buffer.alloc(0);
     ready?.({}); ready = undefined;
@@ -80,6 +79,10 @@ async function stopProcess() {
         proc.stdin?.end();
         proc.kill("SIGTERM");
     });
+}
+async function stopProcess() {
+    generation++;
+    await stopCurrentProcess();
 }
 app.once("before-quit", () => { void stopProcess(); });
 
@@ -103,14 +106,19 @@ export function detect(_: IpcMainInvokeEvent, provider: string, opts: Pick<Start
 }
 export async function start(_: IpcMainInvokeEvent, opts: StartOptions): Promise<Result> {
     if (!opts || !/^\d{17,20}$/.test(opts.ownerId)) return { error: "Sign into Discord first." };
-    const key = JSON.stringify([opts.pythonPath, opts.simplexBinary, opts.cwtchLibrary, opts.torPath, opts.allowSimplexWs]);
+    const epoch = generation;
+    const key = JSON.stringify([opts.pythonPath, opts.simplexBinary, opts.cwtchLibrary, opts.torPath]);
     if (session?.owner === opts.ownerId && session.options === key && child?.exitCode === null) return { ok: true };
-    if (pending) { await pending; if (session?.owner === opts.ownerId && session.options === key) return { ok: true }; }
+    while (pending) {
+        await pending;
+        if (epoch !== generation) return { error: "Provider start was cancelled." };
+        if (session?.owner === opts.ownerId && session.options === key) return { ok: true };
+    }
     pending = (async () => {
-        await stopProcess();
-        const epoch = generation;
+        await stopCurrentProcess();
+        if (epoch !== generation) return { error: "Provider start was cancelled." };
         const python = pathFor("python", opts.pythonPath);
-        const env: NodeJS.ProcessEnv = { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: homedir(), PYTHONDONTWRITEBYTECODE: "1", SIMPLEX_ALLOW_UNAUTHENTICATED_WS: opts.allowSimplexWs ? "1" : "0" };
+        const env: NodeJS.ProcessEnv = { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: homedir(), PYTHONDONTWRITEBYTECODE: "1" };
         for (const [kind, value] of [["simplex", opts.simplexBinary], ["cwtch", opts.cwtchLibrary], ["tor", opts.torPath]] as const) {
             try { env[kind === "simplex" ? "SIMPLEX_BIN" : kind === "cwtch" ? "CWTCH_LIB" : "CWTCH_TOR"] = pathFor(kind, value); } catch { /* unavailable providers stay unavailable */ }
         }

@@ -11,7 +11,7 @@ import { openLocalConversation, pollProviders, providerContacts, providerHistory
 import { providerByCode, PROVIDERS } from "./providers";
 import { allConversations, appendMessage, clearHistory, clearStore, conversationByChannel, conversationByProvider, loadStore, messagesFor, replaceMessages, saveStore, StoredMessage, upsertConversation } from "./store";
 
-export interface ControllerSettings { invitationTtlMinutes: number; autoDeleteHours: number; defaultProvider: string; notifications: boolean; }
+export interface ControllerSettings { invitationTtlMinutes: number; autoDeleteHours: number; localRetentionHours: number; defaultProvider: string; notifications: boolean; }
 let settings: () => ControllerSettings;
 let owner = "";
 let epoch = 0;
@@ -40,11 +40,13 @@ export async function showConversation(id: string) {
     view.showChat(id);
     await refreshHistory(id);
 }
-export async function openContact(code: number, cid: string, name: string, peerUserId = "", autoDeleteSeconds = 0): Promise<void> {
+export async function openContact(code: number, cid: string, name: string, peerUserId = "", autoDeleteSeconds = Math.round(settings().localRetentionHours * 3600)): Promise<void> {
     if (!isAccountCurrent()) throw new Error("Sign into your private-chat account first.");
     const provider = providerByCode(code);
     if (!provider || !providerStatus(provider.id)?.connected) throw new Error("Connect this provider first.");
+    const ticket = epoch;
     const result = await openLocalConversation(provider.id, cid);
+    if (ticket !== epoch || !isAccountCurrent()) throw new Error("Account changed while opening the contact.");
     if (result.error || result.conversationId !== cid) throw new Error("This provider contact is unavailable.");
     const existing = conversationByProvider(code, cid);
     const user = peerUserId ? UserStore.getUser(peerUserId) : undefined;
@@ -54,6 +56,7 @@ export async function openContact(code: number, cid: string, name: string, peerU
     };
     conversation.closed = false;
     await upsertConversation(conversation);
+    if (ticket !== epoch || !isAccountCurrent()) return;
     notifyUi();
     await showConversation(conversation.channelId);
 }

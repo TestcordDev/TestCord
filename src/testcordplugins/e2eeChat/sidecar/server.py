@@ -25,6 +25,7 @@ ACTIONS = {"detect", "status", "connect", "disconnect", "contacts", "address",
            "open", "send", "history", "poll_all"}
 
 ROOT, OWNER = "", ""
+OUT = sys.stdout.buffer
 ADAPTERS = {}
 LOCKS = {name: threading.RLock() for name in PROVIDERS}
 _PR_SET_PDEATHSIG = 1
@@ -239,8 +240,8 @@ def _write(payload):
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
     if len(data) > MAX_RESPONSE:
         data = b'{"error":"response too large"}'
-    sys.stdout.buffer.write(struct.pack(">I", len(data)) + data)
-    sys.stdout.buffer.flush()
+    OUT.write(struct.pack(">I", len(data)) + data)
+    OUT.flush()
 
 
 def serve():
@@ -276,7 +277,7 @@ def cleanup(*_):
 
 
 def main():
-    global ROOT, OWNER
+    global ROOT, OWNER, OUT
     parser = argparse.ArgumentParser()
     parser.add_argument("--stdio", action="store_true")
     parser.add_argument("--root", required=True)
@@ -286,6 +287,10 @@ def main():
     if not _owner_id(args.owner):
         parser.error("--owner must be 17..20 digits")
     ROOT, OWNER = _safe_root(args.root), args.owner
+    OUT = os.fdopen(os.dup(1), "wb", buffering=0)
+    nullfd = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(nullfd, 1)
+    os.close(nullfd)
     _install_parent_death_signal()
 
     def stop(*_):

@@ -15,7 +15,6 @@ export interface BackendOptions {
     simplexName: string;
     cwtchLibrary: string;
     torPath: string;
-    allowSimplexWs?: boolean;
 }
 export interface PublicContact {
     conversationId: string;
@@ -29,6 +28,9 @@ const status = new Map<string, ProviderStatus>();
 const contacts = new Map<string, PublicContact[]>();
 const listeners = new Set<() => void>();
 export let backendRevision = 0;
+let generation = 0;
+let bridgeKey = "";
+function current(ticket: number, owner: string) { return ticket === generation && ownerId() === owner; }
 
 export function notifyBackend() {
     backendRevision++;
@@ -52,8 +54,10 @@ function request(action: string, payload: Record<string, unknown> = {}) {
 }
 
 export async function refreshContacts(provider: string): Promise<PublicContact[]> {
-    const result = await request("contacts", { provider });
-    const list = Array.isArray(result?.contacts) ? result.contacts as PublicContact[] : [];
+    const requestOwner = ownerId(), ticket = generation;
+    const response = await request("contacts", { provider });
+    if (!current(ticket, requestOwner)) return [];
+    const list = Array.isArray(response.contacts) ? response.contacts as PublicContact[] : [];
     contacts.set(provider, list);
     notifyBackend();
     return list;
@@ -61,10 +65,18 @@ export async function refreshContacts(provider: string): Promise<PublicContact[]
 
 /** No provider process starts until the user explicitly connects an account. */
 export async function startProvider(provider: string, options: BackendOptions): Promise<ProviderStatus> {
+    const requestOwner = ownerId();
+    const key = JSON.stringify([requestOwner, options.pythonPath, options.simplexBinary, options.cwtchLibrary, options.torPath]);
+    if (bridgeKey !== key) {
+        generation++; bridgeKey = key;
+        status.clear(); contacts.clear(); notifyBackend();
+    }
+    const ticket = generation;
     const started = await Native.start({
-        ownerId: ownerId(), pythonPath: options.pythonPath, simplexBinary: options.simplexBinary,
-        cwtchLibrary: options.cwtchLibrary, torPath: options.torPath, allowSimplexWs: options.allowSimplexWs ?? false,
+        ownerId: requestOwner, pythonPath: options.pythonPath, simplexBinary: options.simplexBinary,
+        cwtchLibrary: options.cwtchLibrary, torPath: options.torPath,
     });
+    if (!current(ticket, requestOwner)) throw new Error("Account or provider session changed while starting.");
     if (!started?.ok) {
         const failure = { detected: false, configured: false, connected: false, detail: String(started?.error ?? "Provider process failed to start.") };
         status.set(provider, failure);
@@ -72,7 +84,9 @@ export async function startProvider(provider: string, options: BackendOptions): 
         return failure;
     }
     const result = await request("connect", { provider, options: { name: options.simplexName } });
+    if (!current(ticket, requestOwner)) throw new Error("Account or provider session changed while connecting.");
     const next = await request("status", { provider });
+    if (!current(ticket, requestOwner)) throw new Error("Account or provider session changed while connecting.");
     const merged: ProviderStatus = { ...next, detected: true, configured: !!next?.connected, connected: !!next?.connected };
     status.set(provider, merged);
     if (!result?.connected && result?.detail) merged.detail = String(result.detail);
@@ -82,7 +96,9 @@ export async function startProvider(provider: string, options: BackendOptions): 
     return merged;
 }
 export async function refreshProvider(provider: string): Promise<ProviderStatus> {
+    const requestOwner = ownerId(), ticket = generation;
     const next = await request("status", { provider });
+    if (!current(ticket, requestOwner)) throw new Error("Provider session changed while refreshing.");
     const merged: ProviderStatus = { ...next, detected: !!next?.detected, configured: !!next?.connected, connected: !!next?.connected };
     status.set(provider, merged);
     if (merged.connected) void refreshContacts(provider);
@@ -90,19 +106,24 @@ export async function refreshProvider(provider: string): Promise<ProviderStatus>
     return merged;
 }
 export async function detectProvider(provider: string, options: BackendOptions): Promise<ProviderStatus> {
+    const requestOwner = ownerId(), ticket = generation;
     const next = await Native.detect(provider, { simplexBinary: options.simplexBinary, cwtchLibrary: options.cwtchLibrary });
+    if (!current(ticket, requestOwner)) return { detected: false, configured: false, connected: false };
     const merged = { ...status.get(provider), ...next } as ProviderStatus;
     status.set(provider, merged);
     notifyBackend();
     return merged;
 }
 export async function stopProvider(provider: string): Promise<void> {
+    const requestOwner = ownerId(), ticket = generation;
     await request("disconnect", { provider });
+    if (!current(ticket, requestOwner)) return;
     status.delete(provider);
     contacts.delete(provider);
     notifyBackend();
 }
 export function stopAll() {
+    generation++; bridgeKey = "";
     status.clear();
     contacts.clear();
     notifyBackend();

@@ -60,7 +60,7 @@ export function InviteCard({ message }: { message: Message; }) {
             <p>{invite.scope === "server" ? "Server-wide: each acceptance creates an independent private connection." : "Only the named Discord recipient can accept in this DM."}</p>
             <div className="e2ee-provider-chips">{invite.providers.map(code => <span className="e2ee-chip" key={code}>{PROVIDERS.find(p => p.code === code)?.name ?? `Unknown provider ${code}`}</span>)}</div>
             <small>{invite.expiresAt ? `Expires ${new Date(invite.expiresAt).toLocaleString()}.` : "No automatic expiry."}</small>
-            {invite.autoDeleteSeconds > 0 && <small>Local display retention: {Math.round(invite.autoDeleteSeconds / 3600)} hours. Provider copies and peer copies are separate.</small>}
+            {invite.autoDeleteSeconds > 0 && <small>Discord invitation autodeletion: after {Math.round(invite.autoDeleteSeconds / 36) / 100} hours while the inviter has Testcord open. Does not delete private messages.</small>}
         </div>}
         enabled={false} setEnabled={() => {}} disabled
         footer={<div className="e2ee-card-actions">

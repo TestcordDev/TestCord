@@ -51,7 +51,7 @@ function Body({ options: initial }: { options: BackendOptions; }) {
                     if (typeof address.address === "string") setAddresses(current => ({ ...current, [provider.id]: address.address as string }));
                     await refreshContacts(provider.id);
                 })}>{busy === provider.id ? "Working…" : status?.connected ? "Disconnect" : "Connect dedicated profile"}</Button>
-                <Button size={Button.Sizes.SMALL} disabled={!!busy || !!status?.connected} onClick={() => void run("choose", () => choose(provider.id, provider.id === "simplex" ? "simplexBinary" : "cwtchLibrary"))}>Choose trusted {provider.id === "simplex" ? "executable" : "library"}</Button>
+                <Button size={Button.Sizes.SMALL} disabled={!!busy || !!status?.connected} onClick={() => void run("choose", () => choose(provider.id, provider.id === "simplex" ? "simplexBinary" : "cwtchLibrary"))}>Choose trusted library</Button>
                 <Button size={Button.Sizes.SMALL} disabled={!!busy || !status?.connected} onClick={() => void run("refresh", () => refreshContacts(provider.id))}>Refresh contacts</Button>
             </div>
             {addresses[provider.id] && <label>Public address <input readOnly value={addresses[provider.id]} onFocus={event => event.target.select()} /></label>}

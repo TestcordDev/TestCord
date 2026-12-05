@@ -16,7 +16,7 @@ import { ChannelStore, Menu, SelectedChannelStore, UserStore } from "@webpack/co
 import { BackendOptions } from "./backend";
 import { startChatView, stopChatView } from "./ChatView";
 import { configureController, initStore, isAccountCurrent, pump, purgeExpired, stopController } from "./controller";
-import { handleReceipt, isReceipt } from "./invitations";
+import { deleteDueInvitations, handleReceipt, isReceipt, recordPublishedInvitation } from "./invitations";
 import { openSendInvitation } from "./invitationUi";
 import { InviteCard, restoreInvitationPayloads } from "./InviteCard";
 import { openManager } from "./ManagerModal";
@@ -25,7 +25,8 @@ const settings = definePluginSettings({
     simplexName: { type: OptionType.STRING, description: "Display name for your dedicated provider profiles.", default: "Testcord user", isValid: (value: string) => !!value.trim() && value.length <= 64 && !/[\r\n\0]/.test(value) },
     defaultProvider: { type: OptionType.SELECT, description: "Preferred provider when multiple providers are shared.", options: [{ label: "Cwtch", value: "cwtch", default: true }, { label: "SimpleX", value: "simplex" }] },
     invitationTtlMinutes: { type: OptionType.NUMBER, description: "Invitation lifetime in minutes, or 0 for no expiry.", default: 1440, isValid: (value: number) => Number.isInteger(value) && value >= 0 && value <= 525600 },
-    autoDeleteHours: { type: OptionType.NUMBER, description: "Local display retention in hours, or 0 for no expiry. Provider and peer copies are separate.", default: 0, isValid: (value: number) => Number.isFinite(value) && value >= 0 && value <= 8760 },
+    autoDeleteHours: { type: OptionType.NUMBER, description: "Delete your Discord invitations after this many hours, or 0 to keep them. Runs while Testcord is open.", default: 0, isValid: (value: number) => Number.isFinite(value) && value >= 0 && value <= 8760 },
+    localRetentionHours: { type: OptionType.NUMBER, description: "Hide private messages locally after this many hours, or 0 to keep them visible. Does not erase provider or peer history.", default: 0, isValid: (value: number) => Number.isFinite(value) && value >= 0 && value <= 8760 },
     pollSeconds: { type: OptionType.NUMBER, description: "Interval for checking active provider events in seconds.", default: 5, isValid: (value: number) => Number.isFinite(value) && value >= 2 && value <= 300 },
     notifications: { type: OptionType.BOOLEAN, description: "Notify about private messages without showing their contents.", default: true },
     manager: { type: OptionType.COMPONENT, component: () => <button type="button" className="e2ee-settings-button" onClick={() => openManager(backendOptions())}>Manage private chat providers</button> },
@@ -45,7 +46,7 @@ function schedule(ticket: number) {
         if (!running || ticket !== epoch) return;
         if (!isAccountCurrent()) { stopChatView(); stopController(); }
         else {
-            try { purgeExpired(); await pump(); }
+            try { purgeExpired(); await deleteDueInvitations(); await pump(); }
             catch { /* provider status and explicit retries surface failures in the manager */ }
         }
         schedule(ticket);
@@ -70,7 +71,7 @@ export default definePlugin({
     async start() {
         if (!IS_DISCORD_DESKTOP) return;
         running = true; const ticket = ++epoch;
-        configureController(() => ({ invitationTtlMinutes: settings.store.invitationTtlMinutes, autoDeleteHours: settings.store.autoDeleteHours, defaultProvider: settings.store.defaultProvider, notifications: settings.store.notifications }));
+        configureController(() => ({ invitationTtlMinutes: settings.store.invitationTtlMinutes, autoDeleteHours: settings.store.autoDeleteHours, localRetentionHours: settings.store.localRetentionHours, defaultProvider: settings.store.defaultProvider, notifications: settings.store.notifications }));
         await initStore();
         if (!running || ticket !== epoch) return;
         startChatView(); schedule(ticket);
@@ -84,7 +85,9 @@ export default definePlugin({
         CURRENT_USER_UPDATE() { void rebind(); },
         LOGOUT() { stopChatView(); stopController(); },
         MESSAGE_CREATE({ message, optimistic }: { message: Message; optimistic?: boolean; }) {
-            if (!optimistic && running && message?.content && isReceipt(message.content.trim())) void handleReceipt(message).catch(() => {});
+            if (optimistic || !running || !message?.content) return;
+            if (isReceipt(message.content.trim())) void handleReceipt(message).catch(() => {});
+            else if (message.content.trim().startsWith("e2einv:")) void recordPublishedInvitation(message).catch(() => {});
         },
     },
     renderMessageAccessory(props: Record<string, unknown>) {
