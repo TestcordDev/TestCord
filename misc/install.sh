@@ -1,175 +1,85 @@
 #!/bin/bash
-
+# Originally from Equicord/Vencord; rewritten by PhoenixAceVFX.
+# Modified for Testcord by Su6o and contributors.
 set -euo pipefail
+umask 077
 
-# Configuration
-INSTALLER_PATH="$HOME/.testcord"
-CODEBERG_URL="https://codeberg.org/Testcord/Testcordinstaller/releases/download/v0.1.0/testaller-linux-x64-cli"
-CODEBERG_API="https://codeberg.org/api/v1/repos/Testcord/Testcordinstaller/releases/latest"
-DOWNLOAD_URLS=("$CODEBERG_URL")
-RELEASE_APIS=("$CODEBERG_API")
-PRIVILEGE_CMDS=("sudo" "doas")
+# ponytail: assets share SHA256SUMS' directory; use the API if layouts diverge.
+# Pin that directory after resolving GitLab's stable latest download route.
+RELEASE_URL="https://git.testcord.dev/testcord-devs/testcordinstaller/-/releases/permalink/latest/downloads"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/testcord/Installer"
 DEBUG=false
-LOG_FILE="$(dirname "$(realpath "$0")")/testcordinstalldebug.log"
+error() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+download() {
+    curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 120 --retry 2 \
+        -H 'Cache-Control: no-cache' -A 'TestCordInstallerLauncher' "$@"
+}
+file_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1";
+    else shasum -a 256 "$1"; fi | awk '{ print $1 }'
+}
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
+installer_filename() {
+    local os cpu libc=""
+    case "$(uname -s)" in
+        Linux) os=linux; case "$(ldd --version 2>&1 || true)" in *musl*) libc=-musl;; esac;;
+        Darwin) os=macos;;
+        *) error "Unsupported OS: $(uname -s)";;
+    esac
+    case "$(uname -m)" in
+        x86_64|amd64) cpu=x64;;
+        i?86) cpu=x86;;
+        aarch64|arm64) cpu=arm64;;
+        armv7*) cpu=armv7;;
+        armv6*) cpu=armv6;;
+        riscv64|s390x|loongarch64) cpu=$(uname -m);;
+        ppc64le) cpu=powerpc64le;;
+        *) error "Unsupported architecture: $(uname -m)";;
+    esac
+    printf 'testaller-%s%s-%s-cli\n' "$os" "$libc" "$cpu"
+}
 
-# Debug logging
-debug_log() {
-    if $DEBUG; then
-        local timestamp
-        timestamp=$(date +"%Y-%m-%d %T")
-        echo -e "[$timestamp] $1" | tee -a "$LOG_FILE"
+ensure_asset() {
+    local name="$1" expected actual="" destination="$CACHE_DIR/$1"
+    expected=$(awk -v name="$name" '$2 == name || $2 == "*" name { print tolower($1) }' "$stage/SHA256SUMS")
+    [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || error "No unambiguous SHA-256 for $name"
+    [[ ! -d "$destination" ]] || error "Cache path is a directory: $destination"
+    if [[ -f "$destination" && ! -L "$destination" ]]; then actual=$(file_sha256 "$destination"); fi
+    if [[ "$actual" != "$expected" ]]; then
+        download "$asset_base/$name" -o "$stage/$name" || error "Failed downloading $name; old cache preserved"
+        actual=$(file_sha256 "$stage/$name")
+        [[ "$actual" == "$expected" ]] || error "SHA-256 mismatch for $name; old cache preserved"
+        chmod 755 "$stage/$name"
+        mv -f -- "$stage/$name" "$destination"
     fi
+    chmod 755 "$destination"
+    printf 'Verified %s: %s\n' "$name" "$expected"
 }
 
-# Error handling
-error() {
-    echo -e "${RED}Error: $1${NC}" >&2
-    exit 1
-}
-
-# Check for root
-check_root() {
-    if [ "$(id -u)" -eq 0 ]; then
-        error "This script should not be run as root. Please run as a normal user."
-    fi
-}
-
-# Download the installer
-download_installer() {
-    echo -e "${YELLOW}Downloading installer...${NC}"
-    local downloaded=false
-    local active_api=""
-    local active_url=""
-
-    for i in "${!DOWNLOAD_URLS[@]}"; do
-        local url="${DOWNLOAD_URLS[$i]}"
-        local api="${RELEASE_APIS[$i]}"
-        if curl -fsSL "$url" --output "$INSTALLER_PATH"; then
-            downloaded=true
-            active_url="$url"
-            active_api="$api"
-            break
-        fi
+if [[ "${1:-}" == -debug ]]; then DEBUG=true; shift; fi
+[[ "$(id -u)" != 0 ]] || error "Run this script as a normal user, not root"
+command -v curl >/dev/null 2>&1 || error "curl is required"
+command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || error "sha256sum or shasum is required"
+filename=$(installer_filename)
+mkdir -p "$CACHE_DIR"
+stage=$(mktemp -d "$CACHE_DIR/.download.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+checksum_url=$(download "$RELEASE_URL/SHA256SUMS" -o "$stage/SHA256SUMS" -w '%{url_effective}') \
+    || error "Cannot resolve current installer release; refusing to run an old cache"
+case "$checksum_url" in https://*/SHA256SUMS) asset_base=${checksum_url%/SHA256SUMS};; *) error "Invalid checksum download URL";; esac
+if $DEBUG; then printf 'Release snapshot: %s\n' "$asset_base"; fi
+ensure_asset "$filename"
+if [[ "$filename" == testaller-linux-x64-cli ]]; then ensure_asset libtestcord_phoenix.so; fi
+INSTALLER_PATH="$CACHE_DIR/$filename"
+printf 'Installer executable: %s\n' "$INSTALLER_PATH"
+if [[ "${1:-}" == --installer-version ]]; then
+    [[ $# -eq 1 ]] || error "--installer-version cannot be combined with installation arguments"
+    "$INSTALLER_PATH" --version
+else
+    privilege=""
+    for cmd in sudo doas; do
+        if command -v "$cmd" >/dev/null 2>&1; then privilege=$cmd; break; fi
     done
-
-    if ! $downloaded; then
-        error "Failed to download installer"
-    fi
-
-    echo -e "${YELLOW}Verifying installer checksum...${NC}"
-    local expected actual
-    local asset="${active_url##*/}"
-
-    # GitHub: use embedded digest field.
-    # Codeberg: digest field is always null; fall back to a co-uploaded .sha256 file.
-    expected=$(curl -s "$active_api" | awk -v asset="$asset" '
-        $0 ~ "\"name\": \"" asset "\"," { found = 1 }
-        found && /"digest": "sha256:/ { gsub(/.*"digest": "sha256:|",.*/, ""); print; exit }
-    ')
-    if [ -z "$expected" ] && [[ "$active_api" == *codeberg.org* ]]; then
-        # ponytail: only handles .sha256 co-uploaded next to the binary; add GPG when needed
-        expected=$(curl -s "${active_url}.sha256" | awk '{ print $1 }')
-    fi
-    if [ -n "$expected" ]; then
-        actual=$(sha256sum "$INSTALLER_PATH" | cut -d" " -f1)
-        if [ "$actual" != "$expected" ]; then
-            rm -f "$INSTALLER_PATH"
-            error "Installer checksum mismatch (expected $expected, got $actual) - the download may be corrupted"
-        fi
-    elif [[ "$active_api" == *"github.com"* ]]; then
-        rm -f "$INSTALLER_PATH"
-        error "Could not fetch the installer checksum - not running an unverifiable binary"
-    fi
-
-    chmod +x "$INSTALLER_PATH" || error "Failed to make installer executable"
-}
-
-# Check if installer needs update
-check_for_updates() {
-    if [ ! -f "$INSTALLER_PATH" ]; then
-        echo -e "${YELLOW}Installer not found. Downloading...${NC}"
-        download_installer
-        return
-    fi
-
-    local latest_modified="" local_modified
-    for url in "${DOWNLOAD_URLS[@]}"; do
-        if latest_modified=$(curl -fsI "$url" | grep -i "last-modified" | cut -d' ' -f2-) && [ -n "$latest_modified" ]; then
-            break
-        fi
-    done
-
-    if [ -z "$latest_modified" ]; then
-        echo -e "${YELLOW}Warning: Could not fetch last modified date. Using existing installer.${NC}"
-        return
-    fi
-
-    local_modified=$(stat -c "%y" "$INSTALLER_PATH" | cut -d' ' -f1-2) || error "Failed to get local modified date"
-
-    if [ "$local_modified" != "$latest_modified" ]; then
-        echo -e "${YELLOW}Installer is outdated. Do you wish to update? [y/n]${NC}"
-        read -p "" -n 1 -r retval
-
-        # Create a new line before printing our next notice, otherwise it will be printed on the same line
-        # that the prompt was created on!
-        echo ""
-        case "$retval" in
-            y|Y ) download_installer;;
-            n|N ) echo -e "${YELLOW}Update cancelled. Running installer...${NC}" && return;;
-        esac
-    else
-        echo -e "${GREEN}Installer is up-to-date.${NC}"
-    fi
-}
-
-# Find privilege escalation command
-find_privilege_cmd() {
-    for cmd in "${PRIVILEGE_CMDS[@]}"; do
-        if command -v "$cmd" >/dev/null; then
-            echo "$cmd"
-            return
-        fi
-    done
-    error "Neither sudo nor doas found. Please install one to proceed."
-}
-
-# Main execution
-main() {
-    # Check for debug flag
-    if [[ "${1:-}" == "-debug" ]]; then
-        DEBUG=true
-        > "$LOG_FILE" # Clear previous log
-        debug_log "Debug mode enabled"
-    fi
-
-    debug_log "Starting installation process"
-    check_root
-    check_for_updates
-
-    local priv_cmd
-    priv_cmd=$(find_privilege_cmd)
-    debug_log "Using privilege command: $priv_cmd"
-
-    echo -e "${YELLOW}Running installer with $priv_cmd...${NC}"
-    debug_log "Executing installer: $priv_cmd $INSTALLER_PATH"
-    if ! "$priv_cmd" "$INSTALLER_PATH"; then
-        debug_log "Installer failed"
-        error "Installer failed to run"
-    fi
-
-    debug_log "Installation completed successfully"
-    echo -e "\n${GREEN}Installation completed successfully!${NC}"
-    echo -e "\nCredits:"
-    echo "Original script from Equicord, who forked from Vencord"
-    echo "Originally rewritten by PhoenixAceVFX"
-    echo "Modified by Su6o for Testcord"
-}
-
-# Pass arguments to main
-main "$@"
+    [[ -n "$privilege" ]] || error "sudo or doas is required for installation"
+    "$privilege" "$INSTALLER_PATH" "$@"
+fi
