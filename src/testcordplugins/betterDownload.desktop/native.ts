@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { NativeSettings } from "@main/settings";
 import { safeFetch } from "@main/utils/safeFetch";
 import { app, dialog, IpcMainInvokeEvent, shell } from "electron";
 import { mkdir, open, realpath, unlink } from "fs/promises";
@@ -13,7 +14,6 @@ import { pipeline } from "stream/promises";
 
 const ALLOWED_HOSTS = ["cdn.discordapp.com", "media.discordapp.net", "images-ext-1.discordapp.net", "images-ext-2.discordapp.net"];
 const MAX_BYTES = 500 * 1024 * 1024;
-const approvedFolders = new Map<number, Set<string>>();
 const downloads = new Map<number, Set<AbortController>>();
 
 interface DownloadItem {
@@ -26,9 +26,19 @@ function inside(root: string, candidate: string) {
     return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`));
 }
 
-function approved(senderId: number, dir: string) {
+function approvedFolders(): string[] {
+    return NativeSettings.store.plugins.BetterDownload?.approvedFolders ?? [];
+}
+
+function approved(dir: string) {
     return typeof dir === "string" && dir.length <= 4096 && isAbsolute(dir)
-        && (normalize(dir) === normalize(app.getPath("downloads")) || approvedFolders.get(senderId)?.has(normalize(dir)) === true);
+        && (normalize(dir) === normalize(app.getPath("downloads")) || approvedFolders().includes(normalize(dir)));
+}
+
+function approve(dir: string) {
+    if (approved(dir)) return;
+    NativeSettings.store.plugins.BetterDownload ??= {};
+    NativeSettings.store.plugins.BetterDownload.approvedFolders = [...approvedFolders(), normalize(dir)];
 }
 
 function sanitize(name: string) {
@@ -36,41 +46,38 @@ function sanitize(name: string) {
     return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(clean) ? `_${clean}` : clean;
 }
 
-function foldersFor(event: IpcMainInvokeEvent) {
-    let folders = approvedFolders.get(event.sender.id);
-    if (!folders) {
-        folders = new Set();
-        approvedFolders.set(event.sender.id, folders);
-        event.sender.once("destroyed", () => {
-            approvedFolders.delete(event.sender.id);
-            cancelDownloads(event);
-        });
+function jobsFor(event: IpcMainInvokeEvent) {
+    let jobs = downloads.get(event.sender.id);
+    if (!jobs) {
+        jobs = new Set();
+        downloads.set(event.sender.id, jobs);
+        event.sender.once("destroyed", () => cancelDownloads(event));
     }
-    return folders;
+    return jobs;
 }
 
 export function getDefaultFolder(_: IpcMainInvokeEvent) {
     return app.getPath("downloads");
 }
 
-export async function pickFolder(event: IpcMainInvokeEvent, defaultPath: string) {
+export async function pickFolder(_: IpcMainInvokeEvent, defaultPath: string) {
     try {
         const { canceled, filePaths } = await dialog.showOpenDialog({
             title: "Choose where to save",
-            defaultPath: approved(event.sender.id, defaultPath) ? defaultPath : app.getPath("downloads"),
+            defaultPath: approved(defaultPath) ? defaultPath : app.getPath("downloads"),
             properties: ["openDirectory", "createDirectory"]
         });
         const dir = filePaths[0];
         if (canceled || !dir) return { dir: null };
-        foldersFor(event).add(normalize(dir));
+        approve(dir);
         return { dir };
     } catch {
         return { dir: null, error: "Could not choose a download folder." };
     }
 }
 
-export async function openFolder(event: IpcMainInvokeEvent, dir: string) {
-    if (!approved(event.sender.id, dir)) return { success: false, error: "Choose this folder again before opening it." };
+export async function openFolder(_: IpcMainInvokeEvent, dir: string) {
+    if (!approved(dir)) return { success: false, error: "Choose this folder again before opening it." };
     try {
         const error = await shell.openPath(dir);
         return error ? { success: false, error: "Could not open the download folder." } : { success: true };
@@ -85,18 +92,13 @@ export function cancelDownloads(event: IpcMainInvokeEvent) {
 }
 
 export async function downloadFiles(event: IpcMainInvokeEvent, dir: string, items: DownloadItem[]) {
-    if (!approved(event.sender.id, dir)) return { saved: 0, errors: ["Choose your download folder again after restarting Discord."] };
+    if (!approved(dir)) return { saved: 0, errors: ["Choose your download folder again with Browse."] };
     if (!Array.isArray(items) || !items.length || items.length > 1000 || items.some(item => !item
         || typeof item.url !== "string" || item.url.length > 8192 || typeof item.filename !== "string" || item.filename.length > 2048)) {
         return { saved: 0, errors: ["Choose between 1 and 1000 valid files."] };
     }
     const controller = new AbortController();
-    foldersFor(event);
-    let jobs = downloads.get(event.sender.id);
-    if (!jobs) {
-        jobs = new Set();
-        downloads.set(event.sender.id, jobs);
-    }
+    const jobs = jobsFor(event);
     jobs.add(controller);
     const errors: string[] = [];
     let saved = 0;
@@ -171,7 +173,6 @@ export async function downloadFiles(event: IpcMainInvokeEvent, dir: string, item
         errors.push("Could not access the download folder.");
     } finally {
         jobs.delete(controller);
-        if (!jobs.size && downloads.get(event.sender.id) === jobs) downloads.delete(event.sender.id);
     }
     return { saved, errors };
 }
