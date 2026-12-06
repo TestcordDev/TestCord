@@ -582,8 +582,19 @@ const EXTENSION = String.raw`// testcord-spicetify-jam: managed by the Testcord 
         refresh();
     }
 
+    function leftJam() {
+        if (info.role === "guest") return;
+        pending = null;
+        lastRemote = null;
+        lastSync = 0;
+        lastQueue = "";
+        if (applying) return setTimeout(leftJam, 300);
+        clearQueued().then(function () { shown = null; refresh(); });
+    }
+
     function setInfo(m) {
         var role = m.role === "host" || m.role === "guest" ? m.role : "idle";
+        var wasGuest = info.role === "guest";
         var host = typeof m.host === "string" ? m.host.slice(0, 40) : "";
         var members = Array.isArray(m.members) ? m.members.slice(0, 100).map(function (x) {
             return { id: String(x.id), name: String(x.name).slice(0, 40), play: x.play === true, add: x.add === true };
@@ -595,6 +606,7 @@ const EXTENSION = String.raw`// testcord-spicetify-jam: managed by the Testcord 
             else Spicetify.showNotification("Jam: ended");
         }
         info = { role: role, host: host, members: members, play: m.play === true, add: m.add === true, all: { play: !!(m.all && m.all.play), add: !!(m.all && m.all.add) } };
+        if (wasGuest && role !== "guest") leftJam();
         refresh();
     }
 
