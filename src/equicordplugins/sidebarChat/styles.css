@@ -1,4 +1,4 @@
-[class*="content"] > [class*="page"] > * {
+[--content] > [--page] > * {
     min-width: 0;
 }
 

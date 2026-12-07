@@ -14,17 +14,17 @@
 
         > [class*="nonVisualMediaItem"] {
             width: 100%;
+        }
 
-            [class*="mosaicItem"] {
-                min-width: 0;
-                max-width: unset;
-                width: 100%;
-            }
+        [class*="mosaicItem"] {
+            min-width: 0;
+            max-width: unset;
+            width: 100%;
+        }
 
-            [class*="spoilerContent"] {
-                min-width: 0;
-                flex: 1;
-            }
+        [class*="spoilerContent"] {
+            min-width: 0;
+            flex: 1;
         }
     }
 

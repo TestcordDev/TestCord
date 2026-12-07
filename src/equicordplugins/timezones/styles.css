@@ -10,7 +10,8 @@
     color: var(--text-default);
 }
 
-[class*="topSection"] .timezone-profile-item {
+.user-profile-modal .timezone-profile-item,
+.user-profile-modal-v2 .timezone-profile-item {
     margin: 16px;
 }
 

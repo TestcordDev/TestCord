@@ -1,5 +1,5 @@
-.messagelogger-deleted [class*="buttonsInner"] [role="button"]:not([aria-label="Clear history"]),
-.messagelogger-deleted [class*="buttonsInner"] [class*="separator"] {
+.messagelogger-deleted [--buttonsInner] [role="button"]:not([aria-label="Clear history"]),
+.messagelogger-deleted [--buttonsInner] [class*="separator"] {
     display: none;
 }
 

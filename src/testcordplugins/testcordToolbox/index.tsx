@@ -61,7 +61,7 @@ function VencordPopoutButton() {
             >
                 {(_, { isShown }) => (
                     <HeaderBarButton
-                        className="vc-toolbox-btn"
+                        className={isShown ? "vc-toolbox-btn vc-toolbox-btn-selected" : "vc-toolbox-btn"}
                         onClick={e => {
                             e.stopPropagation();
                             setShow(prev => !prev);

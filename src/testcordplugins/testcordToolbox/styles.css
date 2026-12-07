@@ -7,7 +7,7 @@
     color: var(--interactive-icon-default);
 }
 
-.vc-toolbox-btn[class*="selected"] .vc-toolbox-icon {
+.vc-toolbox-btn-selected .vc-toolbox-icon {
     color: var(--interactive-icon-active);
 }
 
