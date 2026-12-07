@@ -662,6 +662,8 @@ function stopObserver() {
 const STYLE_ID = "deracul-panel-layout";
 const CUSTOM_STYLE_ID = "deracul-panel-custom";
 const VoicePanelClasses = findCssClassesLazy("wrapper", "container", "actionButtons");
+const PanelSubtextClasses = findCssClassesLazy("panelSubtextContainer");
+const HoverRollClasses = findCssClassesLazy("hoverRoll", "hovered", "default");
 
 function gridCSS(selector: string, cols: number, gap: number) {
     return `
@@ -1139,25 +1141,32 @@ function buildCSS(): string {
     }
 
     if (st.showUserAndStatus) {
-        lines.push(`
-            [class*=panelSubtextContainer_] [class*=hoverRoll] [class*=hovered_],
-            [class*=panelSubtextContainer_] [class*=hoverRoll] [class*=default_]{
-                opacity: 1 !important;
-                transform: none !important;
-            }
+        const subtextSel = PanelSubtextClasses.panelSubtextContainer ? classNameToSelector(PanelSubtextClasses.panelSubtextContainer) : CS.panelContainer;
+        const hoverRollSel = HoverRollClasses.hoverRoll ? classNameToSelector(HoverRollClasses.hoverRoll) : "";
+        const hoveredSel = HoverRollClasses.hovered ? classNameToSelector(HoverRollClasses.hovered) : '[class*="hovered_"]';
+        const defaultSel = HoverRollClasses.default ? classNameToSelector(HoverRollClasses.default) : '[class*="default_"]';
+        if (hoverRollSel) {
+            lines.push(`
+                ${subtextSel} ${hoverRollSel} ${hoveredSel},
+                ${subtextSel} ${hoverRollSel} ${defaultSel} {
+                    opacity: 1 !important;
+                    transform: none !important;
+                }
 
-            [class*=panelSubtextContainer_] [class*=hoverRoll]:not([class*="rtcConnectionStatusConnected"])>[class*=default] {
-                margin-top: 15px;
-            }
-        `);
+                ${subtextSel} ${hoverRollSel}:not([class*="rtcConnectionStatusConnected"]) > ${defaultSel} {
+                    margin-top: 15px;
+                }
+            `);
+        }
     }
 
     lines.push(`
-        /* Fix active effect background pill visibility when hovering with scale up */
-        ${CS.panelContainer} [class*="item"]:hover [class*="pill"],
-        ${CS.panelContainer} [class*="wrapper"]:hover [class*="pill"],
-        ${CS.panelContainer} [class*="pill_"]:hover,
-        ${CS.panelContainer} [class*="pill"] > [class*="item"] {
+        /* Fix active effect background pill visibility when hovering with scale up.
+           Avoid [class*=] on the left of a combinator — Blink marks that WholeSubtreeInvalidation,
+           causing 85ms+ style recalcs on hover across the entire document. */
+        ${CS.panelContainer} > div:hover [class*="pill"],
+        ${CS.panelContainer} ${CS.panelButton}:hover [class*="pill"],
+        ${CS.panelContainer} [class*="pill_"]:hover {
             opacity: 1 !important;
             visibility: visible !important;
             z-index: 10 !important;
@@ -1181,8 +1190,9 @@ function buildCustomCSS(): string {
         }
         /* The quest bar (.mask_ with Discord's native margin-top:-100vh / padding-top:100vh
            flow trick) MUST stay position:static — forcing it absolute breaks its
-           containing block and makes the banner overlap the panel module. */
-        ${CS.panels} > [class*="mask_"] [class*="wrapper_"] {
+           containing block and makes the banner overlap the panel module.
+           Avoid ancestor [class*="mask_"] to prevent Blink WholeSubtreeInvalidation (~82ms). */
+        ${CS.panels} > div:not(.vc-pl-panel-container):not(.vc-panel-layout-modules-container) [class*="wrapper_"] {
             z-index: 2 !important;
         }
         ${CS.panels} .vc-whos-watching-screenshare-panel,
