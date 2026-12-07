@@ -262,6 +262,16 @@ export default definePlugin({
             }
         },
 
+        // Skip FocusLock initial focus/TreeWalker and focusin/focusout listeners when disable: true (e.g. ManaPopover context menus),
+        // preventing redundant pre-paint focus() calls while keeping stack registration active so underlying modal locks pause cleanly
+        {
+            find: 'return"lock-"+',
+            replacement: {
+                match: /(var (\i)=\i\.disable,.+?\(0,\i\.useLayoutEffect\)\(function\(\)\{)(return \i\.add\((\i),function\(\i\)\{return \i\.current=\i\}\),function\(\)\{return \i\.remove\(\4\)\}\},\[)\4(\]\),\i\);\(0,\i\.useEffect\)\(function\(\)\{\2&&\(\i\.current=!1\)\},\[\2,\i\]\),\(0,\i\.useLayoutEffect\)\(function\(\)\{)(var \i=\i\.current;.+?removeEventListener\("focusout",\i,\{capture:!0\}\)\}\},\[)(\i,\i,\i,\i)(\]\))/,
+                replace: "$1$3$4$5if($2)return;$6$7,$2$8",
+            }
+        },
+
     ],
 
     start() {
