@@ -521,3 +521,422 @@ export function _createFloatingPortalNode(
     return node;
 }
 
+type PlacementSide = "top" | "bottom" | "left" | "right";
+type PlacementAlign = "start" | "end" | undefined;
+
+interface NormalizedPadding {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+}
+
+function normalizePadding(p: any): NormalizedPadding {
+    if (typeof p === "number") return { top: p, right: p, bottom: p, left: p };
+    if (p && typeof p === "object") {
+        return {
+            top: p.top ?? 0,
+            right: p.right ?? 0,
+            bottom: p.bottom ?? 0,
+            left: p.left ?? 0,
+        };
+    }
+    return { top: 0, right: 0, bottom: 0, left: 0 };
+}
+
+function getOppositeSide(side: PlacementSide): PlacementSide {
+    switch (side) {
+        case "top": return "bottom";
+        case "bottom": return "top";
+        case "left": return "right";
+        case "right": return "left";
+    }
+}
+
+function getOppositeAlign(align: PlacementAlign): PlacementAlign {
+    if (align === "start") return "end";
+    if (align === "end") return "start";
+    return undefined;
+}
+
+function computeBaseCoords(
+    rx: number,
+    ry: number,
+    rw: number,
+    rh: number,
+    fw: number,
+    fh: number,
+    side: PlacementSide,
+    align: PlacementAlign,
+    isRTL: boolean
+): { x: number; y: number; } {
+    const isVertical = side === "top" || side === "bottom";
+    const commonX = rx + rw / 2 - fw / 2;
+    const commonY = ry + rh / 2 - fh / 2;
+    const commonAlign = isVertical ? (rw / 2 - fw / 2) : (rh / 2 - fh / 2);
+
+    let x: number;
+    let y: number;
+    switch (side) {
+        case "top":
+            x = commonX;
+            y = ry - fh;
+            break;
+        case "bottom":
+            x = commonX;
+            y = ry + rh;
+            break;
+        case "right":
+            x = rx + rw;
+            y = commonY;
+            break;
+        case "left":
+            x = rx - fw;
+            y = commonY;
+            break;
+    }
+
+    if (align) {
+        if (isVertical) {
+            const dir = isRTL ? -1 : 1;
+            x += (align === "start" ? -commonAlign : commonAlign) * dir;
+        } else {
+            y += align === "start" ? -commonAlign : commonAlign;
+        }
+    }
+
+    return { x, y };
+}
+
+function applyOffset(
+    x: number,
+    y: number,
+    side: PlacementSide,
+    align: PlacementAlign,
+    isRTL: boolean,
+    opts: any
+): { x: number; y: number; dx: number; dy: number; } {
+    if (typeof opts === "function") return { x, y, dx: 0, dy: 0 };
+    const mainAxis = typeof opts === "number" ? opts : (opts?.mainAxis ?? 0);
+    const crossAxis = typeof opts === "number" ? 0 : (opts?.crossAxis ?? 0);
+    const alignmentAxis = typeof opts === "number" ? null : (opts?.alignmentAxis ?? null);
+
+    const isVertical = side === "top" || side === "bottom";
+    const mainMulti = (side === "left" || side === "top") ? -1 : 1;
+    const crossMulti = isRTL && isVertical ? -1 : 1;
+    const rawCross = typeof alignmentAxis === "number" && align
+        ? (align === "end" ? -alignmentAxis : alignmentAxis)
+        : crossAxis;
+
+    const dx = isVertical ? rawCross * crossMulti : mainAxis * mainMulti;
+    const dy = isVertical ? mainAxis * mainMulti : rawCross * crossMulti;
+    return { x: x + dx, y: y + dy, dx, dy };
+}
+
+const KNOWN_SYNC_MIDDLEWARE = new Set(["offset", "flip", "shift", "hide", "size"]);
+
+interface CachedMenuSize {
+    w: number;
+    h: number;
+}
+const MAX_MENU_SIZE_CACHE = 64;
+const menuSizeCache = new Map<string, CachedMenuSize>();
+const syncFloatMeta = new WeakMap<HTMLElement, { key: string; w: number; h: number; usedCache: boolean; }>();
+
+function getMenuSizeCacheKey(floatEl: HTMLElement, vh: number): string {
+    const menuEl = floatEl.querySelector('[role="menu"]');
+    if (!menuEl || !menuEl.id) return "";
+    const itemCount = menuEl.querySelectorAll('[role^="menuitem"]').length;
+    return `${menuEl.id}:${itemCount}:${vh}`;
+}
+
+function setCachedMenuSize(key: string, w: number, h: number) {
+    if (!key || w <= 0 || h <= 0) return;
+    if (!menuSizeCache.has(key) && menuSizeCache.size >= MAX_MENU_SIZE_CACHE) {
+        const oldest = menuSizeCache.keys().next().value;
+        if (oldest !== undefined) menuSizeCache.delete(oldest);
+    }
+    menuSizeCache.set(key, { w, h });
+}
+
+/**
+ * Synchronously computes `@floating-ui/dom` fixed-strategy coordinates for virtual references
+ * (such as context menu click coordinates via `overrideTargetRect`) and applies the final
+ * `transform` directly to `floatEl` during Commit #0 ref attachment.
+ * Uses cached measured menu dimensions when available to avoid a ~6.6-9.4ms forced synchronous
+ * style/layout flush on the critical open path, then verifies and self-corrects against actual
+ * DOM dimensions in `_verifySyncFixedFloating` on the next macrotask.
+ */
+export function _positionSyncFixedFloating(
+    refEl: any,
+    floatEl: any,
+    placement: string,
+    strategy: string,
+    middleware: Array<any> | undefined,
+    useTransform: boolean,
+    isOpen: boolean | undefined,
+    forceMeasure = false
+): {
+    x: number;
+    y: number;
+    strategy: string;
+    placement: string;
+    middlewareData: Record<string, any>;
+    isPositioned: boolean;
+} | null {
+    if (strategy !== "fixed") return null;
+    if (!refEl || "nodeType" in refEl || typeof refEl.getBoundingClientRect !== "function") return null;
+    if (!floatEl || !(floatEl instanceof HTMLElement)) return null;
+
+    const mws = Array.isArray(middleware) ? middleware : [];
+    for (let i = 0; i < mws.length; i++) {
+        const mw = mws[i];
+        if (!mw) continue;
+        if (!KNOWN_SYNC_MIDDLEWARE.has(mw.name)) return null;
+        const opt = mw.options?.[0];
+        if (typeof opt === "function") return null;
+        if (mw.name === "flip" && opt?.fallbackPlacements) return null;
+    }
+
+    const rect = refEl.getBoundingClientRect();
+    if (!rect) return null;
+
+    const rx = rect.x ?? rect.left ?? 0;
+    const ry = rect.y ?? rect.top ?? 0;
+    const rw = rect.width ?? ((rect.right ?? rx) - rx);
+    const rh = rect.height ?? ((rect.bottom ?? ry) - ry);
+
+    const doc = floatEl.ownerDocument || document;
+    const win = doc.defaultView || window;
+    const useWinSize = win === window && cachedNoRootScrollbar === true;
+    const vw = useWinSize ? win.innerWidth : (doc.documentElement.clientWidth || win.innerWidth);
+    const vh = useWinSize ? win.innerHeight : (doc.documentElement.clientHeight || win.innerHeight);
+    const isRTL = doc.documentElement.dir === "rtl";
+
+    const cacheKey = getMenuSizeCacheKey(floatEl, vh);
+    const cached = !forceMeasure && cacheKey ? menuSizeCache.get(cacheKey) : undefined;
+
+    let fw: number;
+    let fh: number;
+    let usedCache = false;
+    if (cached) {
+        fw = cached.w;
+        fh = cached.h;
+        usedCache = true;
+    } else {
+        fw = floatEl.offsetWidth;
+        fh = floatEl.offsetHeight;
+        if (fw === 0 && fh === 0) return null;
+        setCachedMenuSize(cacheKey, fw, fh);
+    }
+
+    syncFloatMeta.set(floatEl, { key: cacheKey, w: fw, h: fh, usedCache });
+
+    const parts = (placement || "bottom").split("-");
+    let curSide = (parts[0] as PlacementSide) || "bottom";
+    let curAlign = parts[1] as PlacementAlign;
+    let curPlacement = curAlign ? `${curSide}-${curAlign}` : curSide;
+
+    let offsetOpts: any = null;
+    let { x, y } = computeBaseCoords(rx, ry, rw, rh, fw, fh, curSide, curAlign, isRTL);
+    const middlewareData: Record<string, any> = {};
+
+    for (let i = 0; i < mws.length; i++) {
+        const mw = mws[i];
+        if (!mw) continue;
+        const opts = mw.options?.[0];
+
+        if (mw.name === "offset") {
+            offsetOpts = opts;
+            const res = applyOffset(x, y, curSide, curAlign, isRTL, opts);
+            x = res.x;
+            y = res.y;
+            middlewareData.offset = { x: res.dx, y: res.dy, placement: curPlacement };
+        } else if (mw.name === "flip") {
+            const pad = normalizePadding(opts?.padding ?? 0);
+            const crossAxisEnabled = opts?.crossAxis !== false;
+
+            const calcOverflow = (cx: number, cy: number, s: PlacementSide, al: PlacementAlign) => {
+                const ovTop = pad.top - cy;
+                const ovBottom = (cy + fh) - (vh - pad.bottom);
+                const ovLeft = pad.left - cx;
+                const ovRight = (cx + fw) - (vw - pad.right);
+                const mainOv = s === "top" ? ovTop : s === "bottom" ? ovBottom : s === "left" ? ovLeft : ovRight;
+                const isVert = s === "top" || s === "bottom";
+                const crossOv = isVert
+                    ? (al === "start" ? ovRight : al === "end" ? ovLeft : Math.max(ovLeft, ovRight))
+                    : (al === "start" ? ovBottom : al === "end" ? ovTop : Math.max(ovTop, ovBottom));
+                return { mainOv, crossOv };
+            };
+
+            const initialOv = calcOverflow(x, y, curSide, curAlign);
+            if (initialOv.mainOv > 0 || (crossAxisEnabled && initialOv.crossOv > 0)) {
+                const oppSide = getOppositeSide(curSide);
+                const oppAlign = getOppositeAlign(curAlign);
+                const candidates: Array<[PlacementSide, PlacementAlign]> = [[oppSide, curAlign]];
+                if (crossAxisEnabled && oppAlign) {
+                    candidates.push([curSide, oppAlign], [oppSide, oppAlign]);
+                }
+
+                let bestSide = curSide;
+                let bestAlign = curAlign;
+                let bestX = x;
+                let bestY = y;
+                let bestDx = middlewareData.offset?.x ?? 0;
+                let bestDy = middlewareData.offset?.y ?? 0;
+                let bestScore = Math.max(0, initialOv.mainOv) + (crossAxisEnabled ? Math.max(0, initialOv.crossOv) : 0);
+
+                for (let c = 0; c < candidates.length; c++) {
+                    const [cs, ca] = candidates[c];
+                    const base = computeBaseCoords(rx, ry, rw, rh, fw, fh, cs, ca, isRTL);
+                    const off = offsetOpts != null
+                        ? applyOffset(base.x, base.y, cs, ca, isRTL, offsetOpts)
+                        : { x: base.x, y: base.y, dx: 0, dy: 0 };
+                    const ov = calcOverflow(off.x, off.y, cs, ca);
+                    const fits = ov.mainOv <= 0 && (!crossAxisEnabled || ov.crossOv <= 0);
+                    const score = Math.max(0, ov.mainOv) + (crossAxisEnabled ? Math.max(0, ov.crossOv) : 0);
+                    if (fits || score < bestScore) {
+                        bestSide = cs;
+                        bestAlign = ca;
+                        bestX = off.x;
+                        bestY = off.y;
+                        bestDx = off.dx;
+                        bestDy = off.dy;
+                        bestScore = score;
+                        if (fits) break;
+                    }
+                }
+
+                curSide = bestSide;
+                curAlign = bestAlign;
+                curPlacement = curAlign ? `${curSide}-${curAlign}` : curSide;
+                x = bestX;
+                y = bestY;
+                if (offsetOpts != null) {
+                    middlewareData.offset = { x: bestDx, y: bestDy, placement: curPlacement };
+                }
+            }
+            middlewareData.flip = {};
+        } else if (mw.name === "shift") {
+            const pad = normalizePadding(opts?.padding ?? 0);
+            const doMain = opts?.mainAxis !== false;
+            const doCross = opts?.crossAxis === true;
+            const isVert = curSide === "top" || curSide === "bottom";
+            const shiftX = (isVert && doMain) || (!isVert && doCross);
+            const shiftY = (!isVert && doMain) || (isVert && doCross);
+            const hasLimiter = Boolean(opts?.limiter);
+
+            let nx = x;
+            let ny = y;
+            if (shiftX) {
+                let minX = pad.left;
+                let maxX = Math.max(pad.left, vw - pad.right - fw);
+                if (hasLimiter) {
+                    const limMin = rx - fw;
+                    const limMax = rx + rw;
+                    if (limMin <= limMax) {
+                        minX = Math.max(minX, limMin);
+                        maxX = Math.min(maxX, limMax);
+                    }
+                }
+                if (minX <= maxX) nx = Math.min(Math.max(nx, minX), maxX);
+            }
+            if (shiftY) {
+                let minY = pad.top;
+                let maxY = Math.max(pad.top, vh - pad.bottom - fh);
+                if (hasLimiter) {
+                    const limMin = ry - fh;
+                    const limMax = ry + rh;
+                    if (limMin <= limMax) {
+                        minY = Math.max(minY, limMin);
+                        maxY = Math.min(maxY, limMax);
+                    }
+                }
+                if (minY <= maxY) ny = Math.min(Math.max(ny, minY), maxY);
+            }
+
+            middlewareData.shift = {
+                x: nx - x,
+                y: ny - y,
+                enabled: { x: shiftX, y: shiftY },
+            };
+            x = nx;
+            y = ny;
+        } else if (mw.name === "hide") {
+            const referenceHidden = (rx + rw < 0) || (rx > vw) || (ry + rh < 0) || (ry > vh);
+            middlewareData.hide = { referenceHidden };
+        } else if (mw.name === "size" && typeof opts?.apply === "function") {
+            const pad = normalizePadding(opts?.padding ?? 0);
+            const availableWidth = Math.max(0, vw - pad.left - pad.right);
+            const availableHeight = Math.max(0, vh - pad.top - pad.bottom);
+            opts.apply({
+                availableWidth,
+                availableHeight,
+                elements: { reference: refEl, floating: floatEl },
+            });
+            if (!usedCache) {
+                const newFh = floatEl.offsetHeight;
+                if (newFh !== fh && newFh > 0) {
+                    fh = newFh;
+                    const maxY = Math.max(pad.top, vh - pad.bottom - fh);
+                    if (y > maxY) y = maxY;
+                }
+            }
+        }
+    }
+
+    const dpr = win.devicePixelRatio || 1;
+    const dx = Math.round(x * dpr) / dpr;
+    const dy = Math.round(y * dpr) / dpr;
+    const hidden = Boolean(middlewareData.hide?.referenceHidden);
+
+    floatEl.style.position = strategy;
+    if (useTransform) {
+        floatEl.style.left = "0px";
+        floatEl.style.top = "0px";
+        floatEl.style.transform = `translate(${dx}px, ${dy}px)`;
+        if (dpr >= 1.5) floatEl.style.willChange = "transform";
+    } else {
+        floatEl.style.left = `${dx}px`;
+        floatEl.style.top = `${dy}px`;
+    }
+    floatEl.style.visibility = hidden ? "hidden" : "visible";
+
+    return {
+        x,
+        y,
+        strategy,
+        placement: curPlacement,
+        middlewareData,
+        isPositioned: isOpen !== false,
+    };
+}
+
+/**
+ * Verifies the actual DOM dimensions of a synchronously positioned floating element on the
+ * deferred macrotask after Commit #0. Updates the size cache and self-corrects the transform
+ * if actual dimensions differ from the cached estimate by >= 1px.
+ */
+export function _verifySyncFixedFloating(
+    refEl: any,
+    floatEl: any,
+    placement: string,
+    strategy: string,
+    middleware: Array<any> | undefined,
+    useTransform: boolean,
+    isOpen: boolean | undefined
+) {
+    if (!floatEl || !(floatEl instanceof HTMLElement) || !floatEl.isConnected) return null;
+    const meta = syncFloatMeta.get(floatEl);
+    if (!meta || !meta.usedCache) return null;
+
+    const realW = floatEl.offsetWidth;
+    const realH = floatEl.offsetHeight;
+    if (realW <= 0 && realH <= 0) return null;
+
+    if (meta.key) setCachedMenuSize(meta.key, realW, realH);
+    if (Math.abs(realW - meta.w) < 1 && Math.abs(realH - meta.h) < 1) return null;
+
+    return _positionSyncFixedFloating(refEl, floatEl, placement, strategy, middleware, useTransform, isOpen, true);
+}
+
