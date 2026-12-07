@@ -242,6 +242,26 @@ export default definePlugin({
             ]
         },
 
+        // Defer Mana Tooltip useTargetElementRef state updates to a microtask so mounting unshown tooltips
+        // (e.g. quick-reaction buttons in MessageContextMenu) does not schedule a SyncLane commit before paint
+        {
+            find: /setTargetElementRef:\i\.useCallback\(/,
+            replacement: {
+                match: /(let\[\i,(\i)\]=\i\.useState\(null\),(\i)=\i\.useRef\(null\),(\i)=\i\.useRef\(null\),(\i)=\i\.useRef\(null!=\i\),(\i)=\i\.useRef\(!1\),(\i)=\i\.useCallback\()(\i)=>\{\8!==\3\.current&&\(\3\.current=\8,\2\(\8\)\)\}(,\[\]\);return \i\.useLayoutEffect\(\(\)=>\{\5\.current=null!=\i,\7\(null!=\i\?\i\.current:\4\.current\)\},\[\i,\7\]\),\{targetElement:\i,setTargetElementRef:\i\.useCallback\(\i=>\{\4\.current=\i,\(0,\i\.\i\)\(\i,\i\),)!\5\.current&&\(null!=\i\?\7\(\i\):\6\.current\|\|\(\6\.current=!0,queueMicrotask\(\(\)=>\{\6\.current=!1,\5\.current\|\|\7\(\4\.current\)\}\)\)\)(\},)/,
+                replace: "$1$8=>{$8!==$3.current&&($3.current=$8,$6.current||($6.current=!0,queueMicrotask(()=>{$6.current=!1,$2($3.current)})))}$9!$5.current&&$7($4.current)$10",
+            }
+        },
+
+        // Skip FocusRing useLayoutEffect invalidations when rings are disabled or no focus ring is visible,
+        // preventing dozens of SyncLane setState({}) calls on every context menu open
+        {
+            find: "FocusRing was given a focusTarget",
+            replacement: {
+                match: /(oP:(\i),vN:function\(.+?(\i)\(\(\)=>\{(\i)&&)(\i)(\.invalidate\(\)\}\))/,
+                replace: "$1$2.ringsEnabled&&$5.visible&&$5$6",
+            }
+        },
+
     ],
 
     start() {
