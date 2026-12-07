@@ -247,26 +247,63 @@ export const SettingsStore = new SettingsStoreClass(settings, {
     }
 });
 
+let flushPendingSettings: () => void = () => { };
+
+export function flushSettings() {
+    flushPendingSettings();
+}
+
 if (!IS_REPORTER) {
-    let flushQueued = false;
+    const SETTINGS_FLUSH_DEBOUNCE_MS = 150;
+    const SETTINGS_FLUSH_MAX_WAIT_MS = 400;
+
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    let firstDirtyAt = 0;
     const changedPaths = new Set<string>();
 
+    const commitSettings = () => {
+        if (flushTimer !== null) {
+            clearTimeout(flushTimer);
+            flushTimer = null;
+        }
+        if (changedPaths.size === 0) return;
+
+        const path = changedPaths.size === 1 ? changedPaths.values().next().value : "";
+        changedPaths.clear();
+        firstDirtyAt = 0;
+
+        SettingsStore.plain.cloud.settingsSyncVersion = Date.now();
+        VencordNative.settings.set(SettingsStore.plain, path);
+    };
+
+    flushPendingSettings = commitSettings;
+
     SettingsStore.addGlobalChangeListener((_, path) => {
+        const now = Date.now();
+        if (changedPaths.size === 0) {
+            firstDirtyAt = now;
+        }
         changedPaths.add(path);
 
-        if (flushQueued) return;
-        flushQueued = true;
+        if (flushTimer !== null) {
+            clearTimeout(flushTimer);
+            flushTimer = null;
+        }
 
-        queueMicrotask(() => {
-            flushQueued = false;
+        const elapsed = now - firstDirtyAt;
+        const remainingMaxWait = SETTINGS_FLUSH_MAX_WAIT_MS - elapsed;
+        if (remainingMaxWait <= 0) {
+            commitSettings();
+            return;
+        }
 
-            const path = changedPaths.size === 1 ? changedPaths.values().next().value : "";
-            changedPaths.clear();
-
-            SettingsStore.plain.cloud.settingsSyncVersion = Date.now();
-            VencordNative.settings.set(SettingsStore.plain, path);
-        });
+        flushTimer = setTimeout(commitSettings, Math.min(SETTINGS_FLUSH_DEBOUNCE_MS, remainingMaxWait));
     });
+
+    if (typeof window !== "undefined") {
+        window.addEventListener("beforeunload", commitSettings);
+        window.addEventListener("pagehide", commitSettings);
+    }
 }
 
 /**
