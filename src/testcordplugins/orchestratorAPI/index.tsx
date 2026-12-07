@@ -6,6 +6,7 @@
 
 import { type GlobalContextMenuPatchCallback, globalPatches, type NavContextMenuPatchCallback, navPatches } from "@api/ContextMenu";
 import { isPluginEnabled, plugins as Plugins } from "@api/PluginManager";
+import { RuntimeInterposition, RuntimeInterpositionPriority } from "@api/RuntimeInterposition";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
@@ -21,6 +22,16 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Coalesce duplicate Flux event subscriptions into a single dispatch. Reduces event-loop overhead when many plugins listen to the same events.",
         default: true,
+    },
+    presenceCoalesce: {
+        type: OptionType.BOOLEAN,
+        description: "Merge rapid PRESENCE_UPDATES bursts into a single Flux dispatch every 250ms (1000ms when hidden), keeping the latest state for every user without dropping updates.",
+        default: true,
+        onChange(value: boolean) {
+            if (!pluginRunning) return;
+            if (value) startPresenceCoalesce();
+            else stopPresenceCoalesce();
+        },
     },
     messageCoalesce: {
         type: OptionType.BOOLEAN,
@@ -380,6 +391,129 @@ function stopContextMenuHardening() {
     disabledPatches.clear();
 }
 
+let pluginRunning = false;
+
+const PRESENCE_COALESCE_VISIBLE_MS = 250;
+const PRESENCE_COALESCE_HIDDEN_MS = 1000;
+const PRESENCE_COALESCE_MAX_PENDING = 250;
+
+const pendingPresenceByKey = new Map<string, any>();
+const pendingPresenceUnkeyed: any[] = [];
+let pendingPresenceTemplate: Record<string, any> | null = null;
+let presenceFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let disposePresenceDispatchHook: (() => void) | null = null;
+let presenceNextDispatch: typeof FluxDispatcher.dispatch | null = null;
+let presenceVisibilityListener: (() => void) | null = null;
+
+function flushPendingPresenceUpdates() {
+    if (presenceFlushTimer !== null) {
+        clearTimeout(presenceFlushTimer);
+        presenceFlushTimer = null;
+    }
+    if (pendingPresenceByKey.size === 0 && pendingPresenceUnkeyed.length === 0) {
+        pendingPresenceTemplate = null;
+        return;
+    }
+
+    const updates: any[] = [];
+    for (const update of pendingPresenceByKey.values()) updates.push(update);
+    for (let i = 0; i < pendingPresenceUnkeyed.length; i++) updates.push(pendingPresenceUnkeyed[i]);
+    const template = pendingPresenceTemplate;
+
+    pendingPresenceByKey.clear();
+    pendingPresenceUnkeyed.length = 0;
+    pendingPresenceTemplate = null;
+
+    const merged = template
+        ? { ...template, type: "PRESENCE_UPDATES", updates }
+        : { type: "PRESENCE_UPDATES", updates };
+
+    try {
+        const dispatch = presenceNextDispatch ?? FluxDispatcher.dispatch.bind(FluxDispatcher);
+        dispatch(merged as any);
+    } catch (e) {
+        logger.error("Failed to dispatch coalesced PRESENCE_UPDATES,", e);
+    }
+}
+
+function schedulePresenceFlush() {
+    if (presenceFlushTimer !== null) return;
+    const delay = (typeof document !== "undefined" && document.hidden)
+        ? PRESENCE_COALESCE_HIDDEN_MS
+        : PRESENCE_COALESCE_VISIBLE_MS;
+    presenceFlushTimer = setTimeout(flushPendingPresenceUpdates, delay);
+}
+
+function queuePresenceUpdates(event: any): boolean {
+    if (!event || event.type !== "PRESENCE_UPDATES") return false;
+    const { updates } = event;
+    if (!Array.isArray(updates) || updates.length === 0) return false;
+
+    pendingPresenceTemplate = event;
+    for (let i = 0; i < updates.length; i++) {
+        const update = updates[i];
+        const userId = update?.user?.id;
+        if (typeof userId === "string" && userId.length > 0) {
+            const guildId = typeof update.guildId === "string"
+                ? update.guildId
+                : typeof update.guild_id === "string"
+                    ? update.guild_id
+                    : "";
+            const key = guildId ? `${guildId}:${userId}` : userId;
+            pendingPresenceByKey.set(key, update);
+        } else {
+            pendingPresenceUnkeyed.push(update);
+        }
+    }
+
+    if (pendingPresenceByKey.size + pendingPresenceUnkeyed.length >= PRESENCE_COALESCE_MAX_PENDING) {
+        flushPendingPresenceUpdates();
+    } else {
+        schedulePresenceFlush();
+    }
+    return true;
+}
+
+function startPresenceCoalesce() {
+    if (disposePresenceDispatchHook) return;
+    if (!FluxDispatcher?.dispatch) return;
+
+    disposePresenceDispatchHook = RuntimeInterposition.register({
+        owner: "OrchestratorAPI",
+        hook: "fluxDispatch",
+        priority: RuntimeInterpositionPriority.BEHAVIOR,
+        wrap: next => {
+            presenceNextDispatch = next.bind(FluxDispatcher);
+            return function (this: typeof FluxDispatcher, event: any) {
+                if (queuePresenceUpdates(event)) {
+                    return Promise.resolve();
+                }
+                return next.call(this, event);
+            } as typeof FluxDispatcher.dispatch;
+        },
+    });
+
+    if (typeof document !== "undefined" && !presenceVisibilityListener) {
+        presenceVisibilityListener = () => {
+            if (!document.hidden && (pendingPresenceByKey.size > 0 || pendingPresenceUnkeyed.length > 0)) {
+                flushPendingPresenceUpdates();
+            }
+        };
+        document.addEventListener("visibilitychange", presenceVisibilityListener);
+    }
+}
+
+function stopPresenceCoalesce() {
+    if (presenceVisibilityListener && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", presenceVisibilityListener);
+        presenceVisibilityListener = null;
+    }
+    flushPendingPresenceUpdates();
+    disposePresenceDispatchHook?.();
+    disposePresenceDispatchHook = null;
+    presenceNextDispatch = null;
+}
+
 export default definePlugin({
     id: "OrchestratorAPI",
     name: "OrchestratorAPI",
@@ -390,10 +524,16 @@ export default definePlugin({
     settings,
 
     start() {
+        pluginRunning = true;
         try {
             if (settings.store.fluxBus) startFluxBus();
         } catch (e) {
             logger.error("Failed to start FluxDispatcherBus,", e);
+        }
+        try {
+            if (settings.store.presenceCoalesce) startPresenceCoalesce();
+        } catch (e) {
+            logger.error("Failed to start PresenceCoalesce,", e);
         }
         try {
             if (settings.store.contextMenuHardening) startContextMenuHardening();
@@ -406,6 +546,12 @@ export default definePlugin({
     },
 
     stop() {
+        pluginRunning = false;
+        try {
+            stopPresenceCoalesce();
+        } catch (e) {
+            logger.error("Failed to stop PresenceCoalesce,", e);
+        }
         try {
             stopContextMenuHardening();
         } catch (e) {
