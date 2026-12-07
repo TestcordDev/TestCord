@@ -17,7 +17,9 @@
 */
 
 import { getErrorBoundary } from "@components/ErrorBoundary";
+import { Logger } from "@utils/Logger";
 import { Channel, Message } from "@vencord/discord-types";
+import { React } from "@webpack/common";
 import { JSX } from "react";
 
 export interface MessageDecorationProps {
@@ -47,36 +49,80 @@ export interface MessageDecorationProps {
     [key: string]: any;
 }
 export type MessageDecorationFactory = (props: MessageDecorationProps) => JSX.Element | null;
+export type MessageDecorationPredicate = (props: MessageDecorationProps) => boolean;
+
+interface DecorationEntry {
+    key: string;
+    render: MessageDecorationFactory;
+    errorMessage: string;
+    shouldRender?: MessageDecorationPredicate;
+}
+
+const logger = new Logger("MessageDecorations");
 
 export const decorationsFactories = new Map<string, MessageDecorationFactory>();
+const decorationPredicates = new Map<string, MessageDecorationPredicate>();
 
-// Built per decoration per rendered message before. The registration set is
-// static between plugin start/stop, so each message is stringified once there.
-const decorationErrorMessages = new Map<string, string>();
+let decorationEntries: DecorationEntry[] = [];
 
-export function addMessageDecoration(identifier: string, decoration: MessageDecorationFactory) {
+function rebuildDecorationEntries() {
+    const next: DecorationEntry[] = [];
+    for (const [key, render] of decorationsFactories) {
+        next.push({
+            key,
+            render,
+            errorMessage: `Failed to render ${key} Message Decoration`,
+            shouldRender: decorationPredicates.get(key)
+        });
+    }
+    decorationEntries = next;
+}
+
+export function addMessageDecoration(
+    identifier: string,
+    decoration: MessageDecorationFactory,
+    shouldRender?: MessageDecorationPredicate
+) {
     decorationsFactories.set(identifier, decoration);
-    decorationErrorMessages.set(identifier, `Failed to render ${identifier} Message Decoration`);
+    if (shouldRender) decorationPredicates.set(identifier, shouldRender);
+    else decorationPredicates.delete(identifier);
+    rebuildDecorationEntries();
 }
 
 export function removeMessageDecoration(identifier: string) {
-    decorationsFactories.delete(identifier);
-    decorationErrorMessages.delete(identifier);
+    const removed = decorationsFactories.delete(identifier);
+    decorationPredicates.delete(identifier);
+    if (removed) rebuildDecorationEntries();
 }
 
 export function __addDecorationsToMessage(props: MessageDecorationProps): JSX.Element | null {
-    if (decorationsFactories.size === 0) return null;
+    const len = decorationEntries.length;
+    if (len === 0) return null;
 
     const Boundary = getErrorBoundary();
     const decorations: JSX.Element[] = [];
 
-    for (const [key, Decoration] of decorationsFactories) {
+    for (let i = 0; i < len; i++) {
+        const entry = decorationEntries[i];
+        if (entry.shouldRender) {
+            try {
+                if (!entry.shouldRender(props)) continue;
+            } catch (e) {
+                logger.error(`Failed to evaluate ${entry.key} Message Decoration predicate`, e);
+                continue;
+            }
+        }
+
         decorations.push(
-            <Boundary noop message={decorationErrorMessages.get(key)} key={key}>
-                <Decoration {...props} />
-            </Boundary>
+            React.createElement(
+                Boundary,
+                { noop: true, message: entry.errorMessage, key: entry.key },
+                React.createElement(entry.render, props)
+            )
         );
     }
+
+    if (decorations.length === 0) return null;
 
     return (
         <div className="vc-message-decorations-wrapper">
