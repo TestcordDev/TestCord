@@ -985,3 +985,115 @@ export function _useStableContextMenuLayer(
     );
 }
 
+let pendingLazyGeneration = 0;
+
+let deferDevtoolsCommit = false;
+let deferDevtoolsTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Wraps React DevTools' `onCommitFiberRoot` hook so that ONLY the single commit
+ * opening a context menu is deferred by one macrotask (`setTimeout(..., 0)`).
+ * When `enableReactDevtools` is enabled, synchronous `onCommitFiberRoot` traversal
+ * burns ~8-11ms on every context menu open before the browser can paint.
+ * All other React commits and DevTools inspection continue to work identically.
+ */
+export function _initDevtoolsCommitDefer() {
+    if (typeof window === "undefined") return;
+    const hook = (window as any).__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    if (!hook || typeof hook.onCommitFiberRoot !== "function" || hook._vcCmWrapped) return;
+    const origOnCommit = hook.onCommitFiberRoot;
+    hook.onCommitFiberRoot = function (this: unknown) {
+        if (deferDevtoolsCommit) {
+            deferDevtoolsCommit = false;
+            if (deferDevtoolsTimer !== undefined) {
+                clearTimeout(deferDevtoolsTimer);
+                deferDevtoolsTimer = undefined;
+            }
+            const args = arguments;
+            setTimeout(() => origOnCommit.apply(this, args), 0);
+            return;
+        }
+        return origOnCommit.apply(this, arguments);
+    };
+    hook._vcCmWrapped = true;
+}
+
+function armDevtoolsCommitDefer() {
+    _initDevtoolsCommitDefer();
+    deferDevtoolsCommit = true;
+    if (deferDevtoolsTimer !== undefined) clearTimeout(deferDevtoolsTimer);
+    deferDevtoolsTimer = setTimeout(() => {
+        deferDevtoolsCommit = false;
+        deferDevtoolsTimer = undefined;
+    }, 50);
+}
+
+export function _cancelPendingLazyOpen() {
+    pendingLazyGeneration++;
+    deferDevtoolsCommit = false;
+    if (deferDevtoolsTimer !== undefined) {
+        clearTimeout(deferDevtoolsTimer);
+        deferDevtoolsTimer = undefined;
+    }
+}
+
+/**
+ * Starts `renderLazy()` immediately when opening a lazy context menu instead of waiting
+ * for Discord's wrapper PureComponent to mount an empty `null` shell and trigger `componentDidMount`.
+ * For already-loaded webpack chunks (nearly all right-clicks), resolves within a microtask and
+ * dispatches directly with `render`, eliminating an extra React mount + commit cycle.
+ * If a cold chunk takes longer than 16ms, falls back cleanly to Discord's native lazy path
+ * reusing the already-in-flight promise so the loading spinner still works identically.
+ */
+export function _dispatchContextMenuOpen(contextMenu: any, dispatch: (cm: any) => void) {
+    const gen = ++pendingLazyGeneration;
+    const renderLazy = contextMenu?.renderLazy;
+    if (contextMenu?.render != null || typeof renderLazy !== "function") {
+        armDevtoolsCommitDefer();
+        dispatch(contextMenu);
+        return;
+    }
+
+    let promise: Promise<any>;
+    try {
+        promise = Promise.resolve(renderLazy());
+    } catch {
+        armDevtoolsCommitDefer();
+        dispatch(contextMenu);
+        return;
+    }
+
+    let settled = false;
+    const reusedLazy = () => promise;
+    const fallbackTimer = setTimeout(() => {
+        if (settled || gen !== pendingLazyGeneration) return;
+        settled = true;
+        armDevtoolsCommitDefer();
+        dispatch({ ...contextMenu, renderLazy: reusedLazy });
+    }, 16);
+
+    promise.then(
+        resolvedRender => {
+            if (settled || gen !== pendingLazyGeneration) return;
+            settled = true;
+            clearTimeout(fallbackTimer);
+            armDevtoolsCommitDefer();
+            dispatch({
+                ...contextMenu,
+                render: resolvedRender,
+                renderLazy: undefined,
+                config: {
+                    repositionOnContentChange: true,
+                    ...contextMenu.config,
+                },
+            });
+        },
+        () => {
+            if (settled || gen !== pendingLazyGeneration) return;
+            settled = true;
+            clearTimeout(fallbackTimer);
+            armDevtoolsCommitDefer();
+            dispatch({ ...contextMenu, renderLazy: reusedLazy });
+        }
+    );
+}

@@ -188,9 +188,25 @@ export default definePlugin({
             }
         },
 
+        // Eagerly invoke renderLazy() on right-click so already-loaded context menu chunks mount in 1 React pass instead of 2
+        {
+            find: 'type:"CONTEXT_MENU_OPEN",contextMenu:',
+            replacement: [
+                {
+                    match: /function (\i)\((\i)\)\{(\i\.\i\.dispatch\(\{type:"CONTEXT_MENU_OPEN",contextMenu:\2\}\))\}/,
+                    replace: "function $1($2){Vencord.Api.ContextMenu._dispatchContextMenuOpen($2,function(_vcCm){$2=_vcCm;$3})}",
+                },
+                {
+                    match: /\{(let\{flushSync:\i\}=\i\(\d+\);\i\(\(\)=>\{\i\.\i\.dispatch\(\{type:"CONTEXT_MENU_CLOSE"\}\))/,
+                    replace: "{Vencord.Api.ContextMenu._cancelPendingLazyOpen();$1",
+                }
+            ]
+        },
+
     ],
 
     start() {
+        Vencord.Api.ContextMenu._initDevtoolsCommitDefer();
         if (typeof requestIdleCallback === "function") {
             requestIdleCallback(() => Vencord.Api.ContextMenu._initBodyOverflowCache(), { timeout: 2000 });
         } else {
