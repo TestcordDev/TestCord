@@ -23,6 +23,12 @@ export interface NativeCaptchaResponse {
     task?: VoidSolverTaskResult;
 }
 
+export interface NativeCaptchaTestResponse {
+    success: boolean;
+    message?: string;
+    error?: string;
+}
+
 export interface NativeWebhookResponse {
     status: number;
     data: string;

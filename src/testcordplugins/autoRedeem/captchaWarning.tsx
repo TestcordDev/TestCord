@@ -17,7 +17,7 @@ function AutoRedeemWarning() {
                 <p>Nothing in this notice excludes liability that cannot be excluded under applicable law.</p>
             </Notice.Warning>
             <Notice.Warning>
-                Automatic CAPTCHA solving sends the site key, request data, Discord page URL, and your user agent to the selected third-party service and may spend credits. If solving fails, AutoRedeem falls back to retrying the code with backoff. NoCaptchaAI does not currently document hCaptcha token tasks, so its compatible task mode may stop working if the provider rejects it.
+                Automatic CAPTCHA solving sends the site key, request data, Discord page URL, and optional proxy to the selected third-party service (NoneCap or VoidSolver) and may spend credits. For Discord&apos;s hCaptcha Enterprise challenges, using a sticky proxy can improve acceptance. If solving fails, AutoRedeem reports the error and retries with backoff.
             </Notice.Warning>
         </>
     );
