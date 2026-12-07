@@ -188,7 +188,7 @@ export function ForwardPicker() {
     if (!message || message.embeds.length + message.attachments.length === 0) return null;
 
     return (
-        <Flex gap={12} flexDirection="column">
+        <Flex gap={12} flexDirection="column" className={cl("picker")}>
             {message.attachments.length > 0 && <AttachmentPicker {...state} message={message} />}
             {message.embeds.length > 0 && <EmbedPicker {...state} message={message} />}
         </Flex>
