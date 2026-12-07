@@ -53,7 +53,29 @@ export interface SyncedCosmeticsEntry {
     revision: number;
 }
 
-const syncedCosmetics = new Map<string, SyncedCosmeticsEntry>();
+interface SharedCosmeticsView {
+    cosmetics?: PersonalProfileCosmetics;
+    nameStyle?: SharedNameStyle;
+}
+
+interface CachedCosmeticsEntry extends SyncedCosmeticsEntry {
+    bothView: SharedCosmeticsView;
+    cosmeticsOnlyView: SharedCosmeticsView;
+    nameStyleOnlyView?: SharedCosmeticsView;
+}
+
+function createCachedCosmeticsEntry(cosmetics: PersonalProfileCosmetics, revision: number): CachedCosmeticsEntry {
+    const { nameStyle } = cosmetics;
+    return {
+        cosmetics,
+        revision,
+        bothView: { cosmetics, nameStyle },
+        cosmeticsOnlyView: { cosmetics, nameStyle: undefined },
+        nameStyleOnlyView: nameStyle ? { cosmetics: undefined, nameStyle } : undefined,
+    };
+}
+
+const syncedCosmetics = new Map<string, CachedCosmeticsEntry>();
 const subscribers = new Set<() => void>();
 
 let updateListener: () => void = () => {
@@ -66,6 +88,34 @@ let updateListener: () => void = () => {
     }
 };
 let controller = new AbortController();
+let scheduledEmitRaf: number | null = null;
+let scheduledEmitTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelScheduledCosmeticsEmit(): void {
+    if (scheduledEmitRaf !== null) {
+        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(scheduledEmitRaf);
+        scheduledEmitRaf = null;
+    }
+    if (scheduledEmitTimer !== null) {
+        clearTimeout(scheduledEmitTimer);
+        scheduledEmitTimer = null;
+    }
+}
+
+function scheduleCosmeticsEmit(): void {
+    if (scheduledEmitRaf !== null || scheduledEmitTimer !== null) return;
+    if (typeof requestAnimationFrame === "function") {
+        scheduledEmitRaf = requestAnimationFrame(() => {
+            scheduledEmitRaf = null;
+            emitCosmeticsChange();
+        });
+    } else {
+        scheduledEmitTimer = setTimeout(() => {
+            scheduledEmitTimer = null;
+            emitCosmeticsChange();
+        }, 0);
+    }
+}
 
 export function getCosmeticsOwnerId(): string {
     return getRealAccountId();
@@ -85,6 +135,7 @@ export function subscribeCosmetics(listener: () => void): () => void {
 }
 
 export function emitCosmeticsChange(): void {
+    cancelScheduledCosmeticsEmit();
     try {
         updateListener();
     } catch {
@@ -118,7 +169,7 @@ export async function acceptSyncedProfileCosmetics(
     const cleanId = userId.trim();
     if (!record) {
         if (syncedCosmetics.delete(cleanId)) {
-            emitCosmeticsChange();
+            scheduleCosmeticsEmit();
         }
         return;
     }
@@ -132,14 +183,14 @@ export async function acceptSyncedProfileCosmetics(
                 const oldest = syncedCosmetics.keys().next().value;
                 if (oldest) syncedCosmetics.delete(oldest);
             }
-            syncedCosmetics.set(cleanId, { cosmetics: parsed, revision: record.revision });
-            emitCosmeticsChange();
+            syncedCosmetics.set(cleanId, createCachedCosmeticsEntry(parsed, record.revision));
+            scheduleCosmeticsEmit();
         } else if (syncedCosmetics.delete(cleanId)) {
-            emitCosmeticsChange();
+            scheduleCosmeticsEmit();
         }
     } catch {
         if (syncedCosmetics.delete(cleanId)) {
-            emitCosmeticsChange();
+            scheduleCosmeticsEmit();
         }
         logger.debug("Ignoring an invalid shared profile cosmetics record.");
     }
@@ -214,10 +265,10 @@ export function getVisibleSharedCosmeticsAndNameStyle(
     enqueueNormalizedBadgeLookup(cleanId);
     const entry = syncedCosmetics.get(cleanId);
     if (!entry) return undefined;
-    const cosmetics = showCosmetics ? entry.cosmetics : undefined;
-    const nameStyle = showNameStyles ? entry.cosmetics.nameStyle : undefined;
-    if (!cosmetics && !nameStyle) return undefined;
-    return { cosmetics, nameStyle };
+    if (showCosmetics) {
+        return showNameStyles ? entry.bothView : entry.cosmeticsOnlyView;
+    }
+    return entry.nameStyleOnlyView;
 }
 
 async function sendCosmeticsRequest<T>(userId: string, path: string, payload: { ownerToken: string; [key: string]: unknown; }, retry = true): Promise<T> {
@@ -384,7 +435,7 @@ export async function publishProfileCosmetics(
         }
     );
 
-    syncedCosmetics.set(userId, { cosmetics: parsed, revision: result.revision });
+    syncedCosmetics.set(userId, createCachedCosmeticsEntry(parsed, result.revision));
     emitCosmeticsChange();
     return result.revision;
 }
@@ -474,6 +525,7 @@ export function startPersonalCosmetics(onChange: () => void): void {
 }
 
 export function stopPersonalCosmetics(): void {
+    cancelScheduledCosmeticsEmit();
     controller.abort();
     syncedCosmetics.clear();
     currentUserIdValid = false;
