@@ -831,7 +831,7 @@ function SettingsPanel() {
 
 export default definePlugin({
     id: "notificationSounds",
-    name: PLUGIN,
+    name: "NotificationSounds",
     description: "Different notification sounds for DMs, group DMs, pings, reply pings, role pings, @everyone, @here, threads and more. Upload your own sounds or pick Discord's.",
     authors: [TestcordDevs.visiuun],
     tags: ["Notifications", "Customisation"],
