@@ -518,12 +518,6 @@ interface AppliedReplacement {
     replace: string;
 }
 
-/**
- * Replacements applied per module, in order, so a module that fails to parse can be
- * bisected back to the one that broke it. Only read on the failure path.
- */
-const appliedReplacements = new Map<string, AppliedReplacement[]>();
-
 /** Whether a factory body parses. Only a SyntaxError counts as "does not parse". */
 function parsesAsFactory(code: string): boolean {
     try {
@@ -550,9 +544,8 @@ function parsesAsFactory(code: string): boolean {
  */
 function dropSyntaxOffenders(
     originalPatchedCode: string,
-    moduleIdStr: string
+    applied: AppliedReplacement[] | null
 ): { code: string; offenders: AppliedReplacement[]; } | null {
-    const applied = appliedReplacements.get(moduleIdStr);
     if (!applied?.length) return null;
 
     const offenders: AppliedReplacement[] = [];
@@ -592,7 +585,7 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
     let patchedSource = patchedCode;
     let patchedFactory = originalFactory;
     const moduleIdStr = String(moduleId);
-    appliedReplacements.set(moduleIdStr, []);
+    let applied: AppliedReplacement[] | null = null;
 
     const patchedBy = new Set<string>();
 
@@ -622,6 +615,7 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
         const previousPatchedCode = patchedCode;
         const previousPatchedSource = patchedSource;
         const previousPatchedFactory = patchedFactory;
+        const previousAppliedLength = applied?.length ?? 0;
 
         let shouldRestorePrevious = false;
         let markedAsPatched = false;
@@ -712,15 +706,12 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
                 }
 
                 patchedCode = newPatchedCode;
-                const applied = appliedReplacements.get(moduleIdStr);
-                if (applied) {
-                    applied.push({
-                        plugin: patch.plugin,
-                        find: String(patch.find),
-                        match: replacement.match,
-                        replace: replacement.replace as string
-                    });
-                }
+                (applied ??= []).push({
+                    plugin: patch.plugin,
+                    find: String(patch.find),
+                    match: replacement.match,
+                    replace: replacement.replace as string
+                });
             } catch (err) {
                 // FIXME: Maybe fix this properly
                 const shouldSuppressError = patch.plugin === "ContextMenuAPI" && err instanceof SyntaxError && err.message.includes("arguments");
@@ -770,6 +761,9 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
             patchedCode = previousPatchedCode;
             patchedSource = previousPatchedSource;
             patchedFactory = previousPatchedFactory;
+            if (applied) {
+                applied.length = previousAppliedLength;
+            }
 
             if (markedAsPatched) {
                 patchedBy.delete(patch.plugin);
@@ -826,7 +820,7 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
             patchedFactory = (0, eval)(patchedSource);
         } catch (err) {
             const error = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-            const recovered = dropSyntaxOffenders(originalPatchedCode, moduleIdStr);
+            const recovered = dropSyntaxOffenders(originalPatchedCode, applied);
 
             for (const offender of recovered?.offenders ?? []) {
                 logger.error(
