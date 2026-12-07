@@ -98,6 +98,12 @@ export default definePlugin({
                     replace: "function $1($2){let _vcAct=$4.useRef(!1);$2.isFocused&&(_vcAct.current=!0);let[_vcO,_vcSO]=$4.useState(!1);return _vcO||_vcAct.current?(0,$7.jsx)(_vcSubmenuInner,$2):(0,$7.jsx)(\"div\",{onMouseEnter:()=>{_vcAct.current=!0,_vcSO(!0)},children:$2.parentItem})}function _vcSubmenuInner($2){$3()=>$6,$8$5()$9"
                 },
 
+                // Defer Menu container auto-focus to the next macrotask so it doesn't force pre-paint layout (~5.5ms) or a synchronous focusin commit
+                {
+                    match: /(\(0,\i\.\i\)\((\i),\{disable:(\i)\}\),(\i)\.useEffect\(\(\)=>\{)\3&&\2\.current\?\.focus\(\)(\},\[\3\]\))/,
+                    replace: "$1if(!$3)return;let _vcT=setTimeout(()=>{let _vcE=$2.current;_vcE&&!_vcE.contains(document.activeElement)&&_vcE.focus({preventScroll:!0})},0);return()=>clearTimeout(_vcT)$5"
+                },
+
                 // Demangle Discord's Menu Item module
                 {
                     match: /(?<=(\(\i\.type===(\i\.\i)\).{0,500}?navigable:.+Menu API).+?)}$/s,
@@ -168,6 +174,10 @@ export default definePlugin({
                 {
                     match: /(let\{open:\i,onOpenChange:\i,elements:(\i),dataRef:\i\}=(\i),.+?!\i\(\i,)\2\.floating(\).+?if\(\i\(\i,)\2\.floating(\)\|\|\i\(\i,\2\.domReference\))/,
                     replace: "$1($2.floating||$3.refs?.floating?.current)$4($2.floating||$3.refs?.floating?.current)$5",
+                },
+                {
+                    match: /(let \i=\(\)=>null==(\i))\?(void 0:\2\.focus\(\{preventScroll:\i\}\);\i\?\i\(\):\i=requestAnimationFrame\(\i\))/,
+                    replace: "$1||$2.contains?.(document.activeElement)?$3",
                 }
             ]
         },
