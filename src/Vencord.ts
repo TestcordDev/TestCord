@@ -22,6 +22,7 @@ import "~plugins";
 import avivFixesStyles from "./avivFixes.css?managed";
 import fixWeirdAppRegionBugStyles from "./fixWeirdAppRegionBug.css?managed";
 import nativeTitleBarStyles from "./nativeTitleBar.css?managed";
+import scrollerCompositingStyles from "./scrollerCompositing.css?managed";
 
 export * as Api from "./api";
 export * as Plugins from "./api/PluginManager";
@@ -404,8 +405,27 @@ document.addEventListener("DOMContentLoaded", () => {
     enableStyle(fixWeirdAppRegionBugStyles);
     waitFor(filters.byClassNames("statusEmoji"), () => {
         const cls = findCssClasses("statusEmoji");
-        if (cls?.statusEmoji) setStyleClassNames(fixWeirdAppRegionBugStyles, { statusEmoji: cls.statusEmoji });
+        if (cls?.statusEmoji) setStyleClassNames(fixWeirdAppRegionBugStyles, { statusEmoji: cls.statusEmoji.split(" ")[0] });
     });
+    enableStyle(scrollerCompositingStyles);
+    {
+        const scrollerClasses: Record<string, string> = {};
+        const updateScrollers = (token: string, raw?: string) => {
+            const first = raw?.split(" ")[0];
+            if (!first || scrollerClasses[token] === first) return;
+            scrollerClasses[token] = first;
+            setStyleClassNames(scrollerCompositingStyles, { ...scrollerClasses });
+        };
+        waitFor(filters.byClassNames("scroller", "scrollerInner", "scrollerContent", "messagesWrapper"), () => {
+            updateScrollers("chatScroller", findCssClasses("scroller", "scrollerInner", "scrollerContent", "messagesWrapper")?.scroller);
+        });
+        waitFor(filters.byClassNames("members", "membersWrap"), () => {
+            updateScrollers("memberScroller", findCssClasses("members", "membersWrap")?.members);
+        });
+        waitFor(filters.byClassNames("scroller", "unreadTop", "unreadBottom"), () => {
+            updateScrollers("channelScroller", findCssClasses("scroller", "unreadTop", "unreadBottom")?.scroller);
+        });
+    }
     enableStyle(avivFixesStyles);
     if (!(IS_DISCORD_DESKTOP && Settings.nativeTitleBar)) {
         // Mark the titlebar so CSS can make it draggable without expensive :has().
