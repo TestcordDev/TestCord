@@ -307,17 +307,27 @@ function handlePatchFailure(fn: AnyContextMenuPatch, err: unknown, navId?: strin
     }
 }
 
+function invokeHardened(fn: (...args: any[]) => any, args: IArguments) {
+    switch (args.length) {
+        case 1: return fn(args[0]);
+        case 2: return fn(args[0], args[1]);
+        case 3: return fn(args[0], args[1], args[2]);
+        case 4: return fn(args[0], args[1], args[2], args[3]);
+        default: return Reflect.apply(fn, undefined, args);
+    }
+}
+
 function makeHardenedNav(fn: NavContextMenuPatchCallback): NavContextMenuPatchCallback {
-    const wrapped: NavContextMenuPatchCallback = function (children, ...args) {
+    const wrapped: NavContextMenuPatchCallback = function () {
         if (!hardeningActive) {
-            return fn(children, ...args);
+            return invokeHardened(fn, arguments);
         }
-        if (disabledPatches.has(fn)) {
+        if (disabledPatches.size > 0 && disabledPatches.has(fn)) {
             return;
         }
         try {
-            fn(children, ...args);
-            failCounts.delete(fn);
+            invokeHardened(fn, arguments);
+            if (failCounts.size > 0) failCounts.delete(fn);
         } catch (e) {
             handlePatchFailure(fn, e);
         }
@@ -327,16 +337,16 @@ function makeHardenedNav(fn: NavContextMenuPatchCallback): NavContextMenuPatchCa
 }
 
 function makeHardenedGlobal(fn: GlobalContextMenuPatchCallback): GlobalContextMenuPatchCallback {
-    const wrapped: GlobalContextMenuPatchCallback = function (navId, children, ...args) {
+    const wrapped: GlobalContextMenuPatchCallback = function (navId) {
         if (!hardeningActive) {
-            return fn(navId, children, ...args);
+            return invokeHardened(fn, arguments);
         }
-        if (disabledPatches.has(fn)) {
+        if (disabledPatches.size > 0 && disabledPatches.has(fn)) {
             return;
         }
         try {
-            fn(navId, children, ...args);
-            failCounts.delete(fn);
+            invokeHardened(fn, arguments);
+            if (failCounts.size > 0) failCounts.delete(fn);
         } catch (e) {
             handlePatchFailure(fn, e, navId);
         }
