@@ -272,6 +272,15 @@ export default definePlugin({
             }
         },
 
+        // Replace DisambiguatedEmojiContext's 1-entry _lastInstance cache with an 8-entry LRU Map
+        // so cross-guild or null-guild queries don't evict the active guild and force a ~7-12ms full emoji rebuild on message right-click
+        {
+            find: "resetFrequentlyUsedReactionEmojis",
+            replacement: {
+                match: /static get\((\i)\)\{return void 0===\1&&\(\1=null\),\(null==(\i)\._lastInstance\|\|\2\._lastInstance\.guildId!==\1\)&&\(\2\._lastInstance=new \2\(\1\)\),\2\._lastInstance\}static reset\(\)\{\2\._lastInstance=null\}static resetFrequentlyUsed\(\)\{null!=\2\._lastInstance&&\(\2\._lastInstance\.frequentlyUsed=null\)\}static resetFrequentlyUsedReactionEmojis\(\)\{null!=\2\._lastInstance&&\(\2\._lastInstance\.frequentlyUsedReactionEmojis=null,\2\._lastInstance\.frequentlyUsedReactionNamesAndIds=null\)\}static clear\((\i)\)\{null!=\2\._lastInstance&&\2\._lastInstance\.guildId===\3&&\(\2\._lastInstance=null\)\}/,
+                replace: "static get($1){void 0===$1&&($1=null);let _vcM=$2._vcCache||($2._vcCache=new Map),_vcI=_vcM.get($1);if(null!=_vcI){_vcM.delete($1);_vcM.set($1,_vcI)}else{_vcI=new $2($1);_vcM.set($1,_vcI);if(_vcM.size>8)_vcM.delete(_vcM.keys().next().value)}return $2._lastInstance=_vcI}static reset(){$2._lastInstance=null;$2._vcCache?.clear()}static resetFrequentlyUsed(){$2._vcCache?.forEach(_vcI=>{_vcI.frequentlyUsed=null});null!=$2._lastInstance&&($2._lastInstance.frequentlyUsed=null)}static resetFrequentlyUsedReactionEmojis(){$2._vcCache?.forEach(_vcI=>{_vcI.frequentlyUsedReactionEmojis=null;_vcI.frequentlyUsedReactionNamesAndIds=null});null!=$2._lastInstance&&($2._lastInstance.frequentlyUsedReactionEmojis=null,$2._lastInstance.frequentlyUsedReactionNamesAndIds=null)}static clear($3){$2._vcCache?.clear();null!=$2._lastInstance&&$2._lastInstance.guildId===$3&&($2._lastInstance=null)}",
+            }
+        },
     ],
 
     start() {
