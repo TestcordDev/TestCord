@@ -80,6 +80,24 @@ export default definePlugin({
                     replace: "$1$2=Vencord.Api.ContextMenu._usePatchContextMenu($2);"
                 },
 
+                // Skip redundant mount re-render when Menu's initial useEffect dispatches UPDATE_ITEMS with the same items reference
+                {
+                    match: /((\i)\.useEffect\(\(\)=>\{(\i)\(\{type:\i\.UPDATE_ITEMS,items:(\i)\}\)\},\[\4\]\);)/,
+                    replace: "let _vcPrevItems=$2.useRef($4);$2.useEffect(()=>{if(_vcPrevItems.current!==$4){_vcPrevItems.current=$4;$3({type:\"UPDATE_ITEMS\",items:$4})}},[$4]);"
+                },
+
+                // Eliminate dead Menu container isFocused useState that triggers a full Menu re-render on initial focus()
+                {
+                    match: /(let\{focusPath:\i\}=\i,)\[(\i),(\i)\]=\i\.useState\(!1\),/,
+                    replace: "$1$2=!1,$3=()=>{},"
+                },
+
+                // Lazy-mount closed MenuSubmenuItem ManaPopovers and defer building submenu JSX until hovered/focused
+                {
+                    match: /function (\i)\((\i)\)\{(let \i=(\i)\.useContext\(\i\),\{subMenuClassName:\i,parentItem:\i,isFocused:\i,menuSubmenuProps:\i,renderSubmenu:\i\}=\2,\{focusIndex:\i,isUsingKeyboardNavigation:\i,\.\.\.\i\}=\i,\i=\4\.useRef\(null\),(\i)=)(\(0,(\i)\.jsx\)\("div",\{className:\i\.submenuPaddingContainer,.+?children:\i\(\)\}\)\}\)\}\)),(.+?renderLayer:\i=>\{let\{placement:\i\}=\i;return\(0,\7\.jsx\)\(\i\.Provider,\{value:\i,children:)\5(\}\)\})/,
+                    replace: "function $1($2){let _vcAct=$4.useRef(!1);$2.isFocused&&(_vcAct.current=!0);let[_vcO,_vcSO]=$4.useState(!1);return _vcO||_vcAct.current?(0,$7.jsx)(_vcSubmenuInner,$2):(0,$7.jsx)(\"div\",{onMouseEnter:()=>{_vcAct.current=!0,_vcSO(!0)},children:$2.parentItem})}function _vcSubmenuInner($2){$3()=>$6,$8$5()$9"
+                },
+
                 // Demangle Discord's Menu Item module
                 {
                     match: /(?<=(\(\i\.type===(\i\.\i)\).{0,500}?navigable:.+Menu API).+?)}$/s,
