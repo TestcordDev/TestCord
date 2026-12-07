@@ -60,6 +60,15 @@ const SLOW_PATCH_MS = 2;
 /** Log total patch pass slower than this (ms). Only when IS_DEV. */
 const SLOW_TOTAL_MS = 8;
 
+let combinedMessagePatchesCache: Set<NavContextMenuPatchCallback> | null = null;
+let combinedMessagePatchesDirty = true;
+
+function invalidateCombinedMessagePatches(id: string) {
+    if (id === "message" || id === "message-actions") {
+        combinedMessagePatchesDirty = true;
+    }
+}
+
 /**
  * Add a context menu patch
  * @param navId The navId(s) for the context menu(s) to patch
@@ -75,6 +84,7 @@ export function addContextMenuPatch(navId: string | Array<string>, patch: NavCon
         }
 
         contextMenuPatches.add(patch);
+        invalidateCombinedMessagePatches(id);
     }
 }
 
@@ -95,7 +105,11 @@ export function addGlobalContextMenuPatch(patch: GlobalContextMenuPatchCallback)
 export function removeContextMenuPatch<T extends string | Array<string>>(navId: T, patch: NavContextMenuPatchCallback): T extends string ? boolean : Array<boolean> {
     const navIds: string[] = Array.isArray(navId) ? navId : [navId];
 
-    const results = navIds.map(id => navPatches.get(id)?.delete(patch) ?? false);
+    const results = navIds.map(id => {
+        const deleted = navPatches.get(id)?.delete(patch) ?? false;
+        if (deleted) invalidateCombinedMessagePatches(id);
+        return deleted;
+    });
 
     return (Array.isArray(navId) ? results : results[0]) as T extends string ? boolean : Array<boolean>;
 }
@@ -110,7 +124,8 @@ export function removeGlobalContextMenuPatch(patch: GlobalContextMenuPatchCallba
 }
 
 let findCacheChildren: Array<ReactElement<any> | null> | null = null;
-let findCache: Map<string, Array<ReactElement<any> | null | undefined> | null> | null = null;
+const sharedFindCache = new Map<string, Array<ReactElement<any> | null | undefined> | null>();
+let findCacheActive = false;
 
 /**
  * A helper function for finding the children array of a group nested inside a context menu based on the id(s) of its children
@@ -119,13 +134,13 @@ let findCache: Map<string, Array<ReactElement<any> | null | undefined> | null> |
  * @param matchSubstring Whether to check if the id is a substring of the child id
  */
 export function findGroupChildrenByChildId(id: string | string[], children: Array<ReactElement<any> | null | undefined>, matchSubstring = false): Array<ReactElement<any> | null | undefined> | null {
-    if (findCache && children === findCacheChildren) {
+    if (findCacheActive && children === findCacheChildren) {
         const key = `${matchSubstring ? "substring" : "exact"}\0${Array.isArray(id) ? id.join("\0") : id}`;
-        if (findCache.has(key)) {
-            return findCache.get(key) ?? null;
+        if (sharedFindCache.has(key)) {
+            return sharedFindCache.get(key) ?? null;
         }
         const result = findGroupChildrenByChildIdImpl(id, children, matchSubstring);
-        findCache.set(key, result);
+        sharedFindCache.set(key, result);
         return result;
     }
     return findGroupChildrenByChildIdImpl(id, children, matchSubstring);
@@ -170,18 +185,21 @@ interface ContextMenuProps {
 }
 
 function getPatchesForNavId(navId: string): Set<NavContextMenuPatchCallback> | undefined {
-    const direct = navPatches.get(navId);
     if (navId === "message-actions" || navId === "message") {
         const messagePatches = navPatches.get("message");
         const messageActionPatches = navPatches.get("message-actions");
         if (messagePatches && messageActionPatches) {
-            const combined = new Set(messagePatches);
-            for (const p of messageActionPatches) combined.add(p);
-            return combined;
+            if (combinedMessagePatchesDirty || !combinedMessagePatchesCache) {
+                const combined = new Set(messagePatches);
+                for (const p of messageActionPatches) combined.add(p);
+                combinedMessagePatchesCache = combined;
+                combinedMessagePatchesDirty = false;
+            }
+            return combinedMessagePatchesCache;
         }
-        return messagePatches ?? messageActionPatches ?? direct;
+        return messagePatches ?? messageActionPatches;
     }
-    return direct;
+    return navPatches.get(navId);
 }
 
 function applyAllPatches(
@@ -202,10 +220,10 @@ function applyAllPatches(
 
     const timed = typeof IS_DEV !== "undefined" && IS_DEV;
     const totalStart = timed ? performance.now() : 0;
-    const slowPatches: string[] = [];
+    const slowPatches: string[] | null = timed ? [] : null;
 
     findCacheChildren = children;
-    findCache = new Map();
+    findCacheActive = true;
     const safeArgs = args && args.length > 0 && args[0] !== undefined ? args : [{}];
     try {
         if (contextMenuPatches?.size) {
@@ -219,7 +237,7 @@ function applyAllPatches(
                 }
                 if (timed) {
                     const dt = performance.now() - t0;
-                    if (dt >= SLOW_PATCH_MS) slowPatches.push(`nav#${i}=${dt.toFixed(1)}ms`);
+                    if (dt >= SLOW_PATCH_MS) slowPatches!.push(`nav#${i}=${dt.toFixed(1)}ms`);
                 }
                 i++;
             }
@@ -236,22 +254,23 @@ function applyAllPatches(
                 }
                 if (timed) {
                     const dt = performance.now() - t0;
-                    if (dt >= SLOW_PATCH_MS) slowPatches.push(`global#${i}=${dt.toFixed(1)}ms`);
+                    if (dt >= SLOW_PATCH_MS) slowPatches!.push(`global#${i}=${dt.toFixed(1)}ms`);
                 }
                 i++;
             }
         }
     } finally {
-        findCache = null;
+        findCacheActive = false;
         findCacheChildren = null;
+        if (sharedFindCache.size > 0) sharedFindCache.clear();
     }
 
     if (timed) {
         const total = performance.now() - totalStart;
-        if (total >= SLOW_TOTAL_MS || slowPatches.length) {
+        if (total >= SLOW_TOTAL_MS || slowPatches!.length) {
             ContextMenuLogger.debug(
                 `Patched ${navId} in ${total.toFixed(1)}ms` +
-                (slowPatches.length ? ` [${slowPatches.join(", ")}]` : "") +
+                (slowPatches!.length ? ` [${slowPatches!.join(", ")}]` : "") +
                 ` (nav=${contextMenuPatches?.size ?? 0}, global=${globalPatches.size})`
             );
         }
@@ -276,7 +295,7 @@ export function _usePatchContextMenu(props: ContextMenuProps) {
         return () => { openMenuListeners.delete(forceRender); };
     }, [hasPatches]);
 
-    if (!Menu.MenuItem) return props; // Prevent crashes if menu items failed to resolve
+    if (!Menu.MenuItem || !hasPatches) return props; // Prevent crashes if menu items failed to resolve, or skip copy when unpatched
 
     const children = applyAllPatches(props.navId, props.children, args, contextMenuPatches);
     return { ...props, children };
@@ -300,3 +319,4 @@ function cloneMenuChildren(obj: ReactElement<any> | Array<ReactElement<any> | nu
 
     return obj;
 }
+
