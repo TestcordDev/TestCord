@@ -4,10 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./fixDiscordBadgePadding.css";
-
 import { _getBadges, BadgePosition, BadgeRarity, BadgeUserArgs, DirectoryBadge, normalizeBadges,ProfileBadge } from "@api/Badges";
 import { Settings } from "@api/Settings";
+import { disableStyle, enableStyle, setStyleClassNames } from "@api/Styles";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { CopyIcon, LinkIcon } from "@components/Icons";
 import { openContributorModal } from "@components/settings/tabs";
@@ -17,7 +16,7 @@ import { copyWithToast } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { shouldShowContributorBadge, shouldShowEquicordContributorBadge } from "@utils/misc";
 import definePlugin from "@utils/types";
-import { waitFor } from "@webpack";
+import { filters, findCssClasses, waitFor } from "@webpack";
 import { ContextMenuApi, DisplayProfileUtils, Menu, showToast, UserProfileStore, UserStore } from "@webpack/common";
 import testcordArtistIconBase64 from "file://../../../../browser/TestcordArtist.png?base64";
 
@@ -34,6 +33,7 @@ import {
     stopEncryptedBadges,
     warmUpEncryptedBadges
 } from "./encryptedBadges";
+import fixDiscordBadgePadding from "./fixDiscordBadgePadding.css?managed";
 import { applyBadgeOrder, badgeLayoutKey, baseLayoutKey, buildFallbackNativeDirectoryBadge, type HydratableDirectoryBadge, hydrateSharedNativeDirectoryBadge, parseCosmeticDirectoryId, safeCosmeticIcon } from "./layoutModel";
 import { TestCordDonorModal, TestcordTranslatorModal, VencordDonorModal } from "./modals";
 import { resetOwnerSessions, restoreOwnerSessions } from "./ownerSessions";
@@ -513,6 +513,19 @@ export default definePlugin({
 
     async start() {
         const generation = ++layoutGeneration;
+        const applyBadgePaddingStyle = (container?: string) => {
+            if (generation !== layoutGeneration || !container) return;
+            setStyleClassNames(fixDiscordBadgePadding, { container });
+            enableStyle(fixDiscordBadgePadding);
+        };
+        const badgeContainerClasses = findCssClasses("container", "badge", "editButton");
+        if (badgeContainerClasses?.container) {
+            applyBadgePaddingStyle(badgeContainerClasses.container);
+        } else {
+            waitFor(filters.byClassNames("container", "badge", "editButton"), () => {
+                applyBadgePaddingStyle(findCssClasses("container", "badge", "editButton")?.container);
+            });
+        }
         waitFor(["getBadgeById", "hasCatalogFor"], (store: NonNullable<typeof nativeDirectoryStore>) => {
             if (generation === layoutGeneration) nativeDirectoryStore = store;
         });
@@ -529,6 +542,7 @@ export default definePlugin({
 
     async stop() {
         layoutGeneration++;
+        disableStyle(fixDiscordBadgePadding);
         nativeDirectoryStore = undefined;
         clearInterval(intervalId);
         stopEncryptedBadges();
