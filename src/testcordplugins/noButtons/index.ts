@@ -228,7 +228,7 @@ function injectCSS() {
     // If the chat textarea chunk isn't loaded yet at start(), re-inject once it loads.
     if ((!scopeGroup || !buttonsSel) && !waitingForTextAreaClasses) {
         waitingForTextAreaClasses = true;
-        waitFor(filters.byProps("buttons", "channelTextArea"), () => {
+        waitFor(filters.byClassNames("buttons", "channelTextArea"), () => {
             waitingForTextAreaClasses = false;
             if (isRunning) injectCSS();
         });
