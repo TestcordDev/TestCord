@@ -465,3 +465,59 @@ export function _getLiveRegions(root: Element | null | undefined): Element[] {
     return nodes;
 }
 
+/**
+ * Synchronously creates a FloatingPortal container div during initial `useState` so the portal
+ * mounts its children on Render #1 instead of returning `null`, flushing effects, and doing a
+ * second React commit cycle. Falls back to `null` (deferring to Floating UI's native layout effects)
+ * if `root` is an unresolved ref object or explicitly `null`.
+ */
+export function _createFloatingPortalNode(
+    id: string | undefined,
+    root: any,
+    portalId: string | undefined,
+    parentPortal: { portalNode?: HTMLElement | null; } | null | undefined,
+    attr: string
+): HTMLDivElement | null {
+    if (typeof document === "undefined" || !portalId) return null;
+
+    if (id) {
+        const existing = document.getElementById(id);
+        if (existing) {
+            const doc = existing.ownerDocument || document;
+            const node = doc.createElement("div");
+            node.id = portalId;
+            node.setAttribute(attr, "");
+            existing.appendChild(node);
+            return node;
+        }
+    }
+
+    if (root === null) return null;
+
+    let target: any = root || parentPortal?.portalNode;
+    if (target && typeof target.appendChild !== "function") {
+        if ("current" in target) {
+            if (!target.current) return null;
+            target = target.current;
+        } else {
+            target = null;
+        }
+    }
+    target = target || document.body;
+    if (!target || typeof target.appendChild !== "function") return null;
+
+    const doc = target.ownerDocument || document;
+    if (id) {
+        const wrapper = doc.createElement("div");
+        wrapper.id = id;
+        target.appendChild(wrapper);
+        target = wrapper;
+    }
+
+    const node = doc.createElement("div");
+    node.id = portalId;
+    node.setAttribute(attr, "");
+    target.appendChild(node);
+    return node;
+}
+

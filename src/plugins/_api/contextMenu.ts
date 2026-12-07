@@ -134,6 +134,22 @@ export default definePlugin({
                 {
                     match: /Array\.from\((\i)\.querySelectorAll\('\[aria-live\],\[role="status"\],output'\)\)/,
                     replace: "Vencord.Api.ContextMenu._getLiveRegions($1)",
+                },
+                {
+                    match: /(let\{id:(\i),root:(\i)\}=\i,(\i)=\i\(\),(\i)=\i\(\),)\[(\i),(\i)\]=(\i)\.useState\(null\),(\i)=\8\.useRef\(null\);(?=return \i\(\(\)=>\(\)=>\{null==\6\|\|\6\.remove\(\).{0,260}?setAttribute\((\i),""\))/,
+                    replace: "$1[$6,$7]=$8.useState(()=>Vencord.Api.ContextMenu._createFloatingPortalNode($2,$3,$4,$5,$10)),$9=$8.useRef($6);",
+                },
+                {
+                    match: /(if\(!\i&&\i)(\)return \i\.setFocusManagerState\(\{modal:(\i),closeOnFocusOut:\i,open:\i,onOpenChange:\i,domReference:\i\}\))/,
+                    replace: "$1&&!$3$2",
+                },
+                {
+                    match: /(!!(\i)&&!\2\.modal&&\2\.open&&\i&&!!\(.+?\);return \i\.useEffect\(\(\)=>\{if\((\i)&&(\i)&&!(\i))(\)return \3\.addEventListener\("focusin",)/,
+                    replace: "$1&&$2$6",
+                },
+                {
+                    match: /(let\{open:\i,onOpenChange:\i,elements:(\i),dataRef:\i\}=(\i),.+?!\i\(\i,)\2\.floating(\).+?if\(\i\(\i,)\2\.floating(\)\|\|\i\(\i,\2\.domReference\))/,
+                    replace: "$1($2.floating||$3.refs?.floating?.current)$4($2.floating||$3.refs?.floating?.current)$5",
                 }
             ]
         },
