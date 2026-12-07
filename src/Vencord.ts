@@ -32,7 +32,7 @@ export * as Webpack from "./webpack";
 export * as WebpackPatcher from "./webpack/patchWebpack";
 export { PlainSettings, Settings };
 
-import { enableStyle, initStyles } from "@api/Styles";
+import { enableStyle, initStyles, setStyleClassNames } from "@api/Styles";
 import { openSettingsTabModal, UpdaterTab } from "@components/settings";
 import { openUpdateAvailableModal } from "@components/UpdateAvailableModal";
 import { debounce } from "@shared/debounce";
@@ -48,7 +48,7 @@ import { PlainSettings, Settings, SettingsStore } from "./api/Settings";
 import { areLocalSettingsDirty, getCloudSettings, getCloudSyncDirection, markLocalSettingsDirty, putCloudSettings, shouldCloudSync } from "./api/SettingsSync/cloudSync";
 import { relaunch } from "./utils/native";
 import { changes, checkForUpdates, forceUpdate, hasDiverged, isOutdated as getIsOutdated, update, UpdateLogger } from "./utils/updater";
-import { onceReady } from "./webpack";
+import { filters, findCssClasses, onceReady, waitFor } from "./webpack";
 import { patches } from "./webpack/patchWebpack";
 
 if (typeof __DEV__ === "undefined") {
@@ -402,6 +402,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     enableStyle(fixWeirdAppRegionBugStyles);
+    waitFor(filters.byClassNames("statusEmoji"), () => {
+        const cls = findCssClasses("statusEmoji");
+        if (cls?.statusEmoji) setStyleClassNames(fixWeirdAppRegionBugStyles, { statusEmoji: cls.statusEmoji });
+    });
     enableStyle(avivFixesStyles);
     if (!(IS_DISCORD_DESKTOP && Settings.nativeTitleBar)) {
         // Mark the titlebar so CSS can make it draggable without expensive :has().

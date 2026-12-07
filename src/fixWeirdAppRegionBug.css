@@ -85,13 +85,15 @@ body {
 
 /* Prevent custom status emoji images from stretching the profile popout.
    Scoped to status/profile contexts only — NOT chat messages (those use
-   img.emoji at 24px+ and must keep their normal size). */
+   img.emoji at 24px+ and must keep their normal size).
+   Avoid ancestor [class*=] combinators so Blink does not fall back to
+   WholeSubtreeInvalidation across the entire DOM. */
 [class*="statusEmoji"],
-[class*="statusEmoji"] img,
-[class*="userProfile"] img.emoji,
-[class*="userPopout"] img.emoji,
-[class*="profile-popout"] img.emoji,
-[class*="profilePopout"] img.emoji {
+[--statusEmoji] img,
+.user-profile-popout img.emoji,
+.user-profile-modal-v2 img.emoji,
+.user-profile-sidebar img.emoji,
+.user-profile-embed img.emoji {
     width: 16px !important;
     height: 16px !important;
     min-width: 0 !important;
