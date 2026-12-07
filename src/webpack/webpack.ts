@@ -520,7 +520,7 @@ export function proxyLazyWebpack<T = any>(factory: () => T, attempts?: number) {
 export function LazyComponentWebpack<T extends object = any>(factory: () => any, attempts?: number) {
     if (IS_REPORTER) lazyWebpackSearchHistory.push(["LazyComponentWebpack", [factory], new Error().stack]);
 
-    return LazyComponent<T>(factory, attempts);
+    return LazyComponent<T>(factory, attempts, getWebpackCacheVersion);
 }
 
 /**
@@ -640,8 +640,8 @@ export function findComponentLazy<T extends object = any>(filter: FilterFn) {
         const res = find(filter, { isIndirect: true });
         if (!res)
             handleModuleNotFound("findComponent", filter);
-        return res;
-    });
+        return res ?? undefined;
+    }, 5, getWebpackCacheVersion);
 }
 
 /**
@@ -654,8 +654,8 @@ export function findComponentByCodeLazy<T extends object = any>(...code: CodeFil
         const res = find(filters.componentByCode(...code), { isIndirect: true });
         if (!res)
             handleModuleNotFound("findComponentByCode", ...code);
-        return res;
-    });
+        return res ?? undefined;
+    }, 5, getWebpackCacheVersion);
 }
 
 /**
@@ -668,10 +668,10 @@ export function findExportedComponentLazy<T extends object = any>(...props: Prop
         const res = find(filters.byProps(...props), { isIndirect: true });
         if (!res) {
             handleModuleNotFound("findExportedComponent", ...props);
-return (() => null) as any;
+            return (() => null) as any;
         }
         return (res[props[0]] ?? (() => null)) as any;
-    });
+    }, 5, getWebpackCacheVersion);
 }
 
 export function mapMangledCssClasses<S extends string>(mappedModule: object, classes: S[] | ReadonlyArray<S>): Record<S, string> {
