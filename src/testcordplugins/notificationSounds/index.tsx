@@ -18,14 +18,13 @@
 
 import "./styles.css";
 
-import { addAudioProcessor, defaultAudioNames, playAudio, PreprocessAudioData, removeAudioProcessor } from "@api/AudioPlayer";
+import { AudioType, defaultAudioNames, playAudio, PreprocessAudioData } from "@api/AudioPlayer";
 import * as DataStore from "@api/DataStore";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { findStoreLazy } from "@webpack";
-import { ChannelStore, FluxDispatcher, GuildMemberStore, PresenceStore, SelectedChannelStore, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
+import { Alerts, ApplicationStreamingStore, ChannelStore, FluxDispatcher, GuildMemberStore, PresenceStore, SelectedChannelStore, SelfPresenceStore, useEffect, useMemo, useRef, UserGuildSettingsStore, UserStore, useState } from "@webpack/common";
 
 const PLUGIN = "NotificationSounds";
 const logger = new Logger(PLUGIN, "#f0b232");
@@ -168,12 +167,6 @@ const settings = definePluginSettings({
     }
 });
 
-// ─── Stores that might not exist in every fork/version ─────────────────────────────────────────
-
-const UserGuildSettingsStore = findStoreLazy("UserGuildSettingsStore");
-const SelfPresenceStore = findStoreLazy("SelfPresenceStore");
-const ApplicationStreamingStore = findStoreLazy("ApplicationStreamingStore");
-
 function safe<T>(fn: () => T, fallback: T): T {
     try {
         return fn();
@@ -193,8 +186,11 @@ function isStreaming(): boolean {
 
 // ─── Uploaded files ─────────────────────────────────────────────────────────────────────────────
 
+const MAX_FILES = 100;
 const fileCache = new Map<string, string>();
 const fileLoads = new Map<string, Promise<string | null>>();
+/** Bumped on stop() and file removal so loads that finish late can't refill the cache. */
+let generation = 0;
 
 function loadFile(id: string): Promise<string | null> {
     const cached = fileCache.get(id);
@@ -202,17 +198,21 @@ function loadFile(id: string): Promise<string | null> {
 
     let p = fileLoads.get(id);
     if (!p) {
-        p = DataStore.get<string>(FILE_KEY(id))
+        const gen = generation;
+        const load: Promise<string | null> = DataStore.get<string>(FILE_KEY(id))
             .then(uri => {
-                if (uri) fileCache.set(id, uri);
-                else logger.warn(`Sound file ${id} is missing from storage`);
+                if (!uri) logger.warn(`Sound file ${id} is missing from storage`);
+                else if (gen === generation && settings.store.files?.[id] && referencedFileIds().has(id)) fileCache.set(id, uri);
                 return uri ?? null;
             })
             .catch(err => {
                 logger.error(`Could not load sound file ${id}`, err);
                 return null;
             })
-            .finally(() => fileLoads.delete(id));
+            .finally(() => {
+                if (fileLoads.get(id) === load) fileLoads.delete(id);
+            });
+        p = load;
         fileLoads.set(id, p);
     }
     return p;
@@ -260,6 +260,9 @@ function probeAudio(src: string): Promise<void> {
 }
 
 async function addFile(file: File): Promise<string> {
+    if (Object.keys(settings.store.files ?? {}).length >= MAX_FILES)
+        throw new Error(`You can keep up to ${MAX_FILES} sounds. Delete one to add more`);
+    if (!file.size) throw new Error(`${file.name} is empty`);
     if (file.size > MAX_FILE_BYTES)
         throw new Error(`${file.name} is ${(file.size / 1048576).toFixed(1)} MB; the limit is ${MAX_FILE_BYTES / 1048576} MB`);
 
@@ -268,7 +271,6 @@ async function addFile(file: File): Promise<string> {
 
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     await DataStore.set(FILE_KEY(id), uri);
-    fileCache.set(id, uri);
     settings.store.files = { ...settings.store.files, [id]: { name: file.name, size: file.size, added: Date.now() } };
     return id;
 }
@@ -294,13 +296,16 @@ async function removeFile(id: string) {
 
     const { [id]: _, ...rest } = settings.store.files ?? {};
     settings.store.files = rest;
+    generation++;
     fileCache.delete(id);
+    fileLoads.delete(id);
     await DataStore.del(FILE_KEY(id));
 }
 
 // ─── Classification ─────────────────────────────────────────────────────────────────────────────
 
 let pending: { cat: CategoryId; ts: number; } | null = null;
+const LOW_PRIORITY = new Set<CategoryId>(["server", "thread", "current"]);
 const recent: MatchLog[] = [];
 
 function debugLog(entry: Omit<MatchLog, "time">) {
@@ -359,7 +364,15 @@ function onMessageCreate(action: any) {
     if (!channel) return;
 
     const cat = classify(msg, channel, me.id);
-    if (cat) pending = { cat, ts: Date.now() };
+    if (!cat) return;
+
+    // Plain messages never beat a DM or ping that is still waiting for its sound, and plain
+    // messages in muted places make no sound at all, so they must not take the slot.
+    if (LOW_PRIORITY.has(cat)) {
+        if (UserGuildSettingsStore.isGuildOrCategoryOrChannelMuted(channel.guild_id ?? null, channel.id)) return;
+        if (pending && !LOW_PRIORITY.has(pending.cat) && Date.now() - pending.ts <= MATCH_WINDOW_MS) return;
+    }
+    pending = { cat, ts: Date.now() };
 }
 
 /** Runs before every Flux action handler. Must return false or Discord drops the action. */
@@ -439,9 +452,8 @@ function categoryConfig(cat: CategoryId): SoundConfig {
 }
 
 function processAudio(data: PreprocessAudioData) {
-    if (previewing) return;
+    if (previewing || data.type !== AudioType.DISCORD) return;
     const name = data.audio;
-    if (typeof name !== "string" || name.length > 64) return; // data URIs / URLs from other code
 
     try {
         const base = baseSoundName(name);
@@ -477,14 +489,24 @@ function processAudio(data: PreprocessAudioData) {
 // ─── Preview ────────────────────────────────────────────────────────────────────────────────────
 
 let lastPreview: { stop(): void; } | null = null;
+let previewGeneration = 0;
+
+function stopPreview() {
+    previewGeneration++;
+    try {
+        lastPreview?.stop();
+    } catch { }
+    lastPreview = null;
+}
 
 async function preview(cfg: SoundConfig, fallback = "message1") {
+    const gen = ++previewGeneration;
     let audio: string | null | undefined;
     if (cfg.src.startsWith("f:")) audio = await loadFile(cfg.src.slice(2));
     else audio = resolveSource(cfg.src);
     const volume = Math.min(100, scaledVolume(100, cfg));
     // AudioPlayerAPI treats volume 0 as "unset" (full volume), so skip silent previews entirely.
-    if (audio === null || volume <= 0) return;
+    if (gen !== previewGeneration || audio === null || volume <= 0) return;
 
     try {
         lastPreview?.stop();
@@ -513,7 +535,7 @@ function formatBytes(n: number) {
 const MESSAGE_SOUNDS = ["message1", "message2", "message3", "mention1", "mention2", "mention3"];
 
 /** Splits the sound list into dropdown groups so the message/mention sounds aren't buried alphabetically. */
-function groupSounds(all: string[]): [string, string[]][] {
+function groupSounds(all: string[]): SoundGroups {
     const listed = new Set(safe(listableSounds, [] as string[]));
     const message = MESSAGE_SOUNDS.filter(n => all.includes(n));
     const packs = all.filter(n => /_(?:message|mention)\d$/.test(n)).sort();
@@ -534,16 +556,18 @@ function soundLabel(n: string): string {
     return pretty.toLowerCase().replace(/ /g, "_") === n.toLowerCase() ? pretty : `${pretty} (${n})`;
 }
 
-function SourceSelect({ value, onChange, files, discordSounds, defaultLabel, allowKeep }: {
+type SoundGroups = [string, string[]][];
+
+function SourceSelect({ value, onChange, files, discordSounds, groups, defaultLabel, allowKeep }: {
     value: string;
     onChange(v: string): void;
     files: Record<string, FileMeta>;
     discordSounds: string[];
+    groups: SoundGroups;
     defaultLabel: string;
     allowKeep?: boolean;
 }) {
     const fileEntries = Object.entries(files);
-    const groups = useMemo(() => groupSounds(discordSounds), [discordSounds]);
     const known = !value || value === "none" || (allowKeep && value === "keep")
         || (value.startsWith("f:") && files[value.slice(2)])
         || (value.startsWith("d:") && discordSounds.includes(value.slice(2)));
@@ -568,12 +592,13 @@ function SourceSelect({ value, onChange, files, discordSounds, defaultLabel, all
     );
 }
 
-function SoundRow({ title, hint, cfg, files, discordSounds, previewFallback, defaultLabel, isCategory, statusToggles, onChange }: {
+function SoundRow({ title, hint, cfg, files, discordSounds, groups, previewFallback, defaultLabel, isCategory, statusToggles, onChange }: {
     title: string;
     hint?: string;
     cfg: SoundConfig;
     files: Record<string, FileMeta>;
     discordSounds: string[];
+    groups: SoundGroups;
     /** What ▶ plays when the source is "" or "keep". */
     previewFallback: string | ((src: string) => string);
     defaultLabel: string;
@@ -586,13 +611,34 @@ function SoundRow({ title, hint, cfg, files, discordSounds, previewFallback, def
     const fallbackFor = (src: string) => typeof previewFallback === "function" ? previewFallback(src) : previewFallback;
     const [volume, setVolume] = useState(cfg.volume ?? 100);
     const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const pendingVolume = useRef<number | undefined>(undefined);
+    // The debounced save reads these at fire time, so a dropdown or checkbox change made
+    // in the meantime isn't overwritten with the config from when the slider moved.
+    const latest = useRef({ cfg, onChange });
+    latest.current = { cfg, onChange };
     useEffect(() => setVolume(cfg.volume ?? 100), [cfg.volume]);
-    useEffect(() => () => clearTimeout(timer.current), []);
+
+    const flushVolume = () => {
+        clearTimeout(timer.current);
+        const v = pendingVolume.current;
+        if (v === undefined) return;
+        pendingVolume.current = undefined;
+        latest.current.onChange({ ...latest.current.cfg, volume: v });
+    };
+    useEffect(() => flushVolume, []);
 
     const changeVolume = (v: number) => {
         setVolume(v);
+        pendingVolume.current = v;
         clearTimeout(timer.current);
-        timer.current = setTimeout(() => onChange({ ...cfg, volume: v }), 300);
+        timer.current = setTimeout(flushVolume, 300);
+    };
+
+    // Other edits already carry the current slider value, so a pending save is no longer needed.
+    const commit = (next: SoundConfig) => {
+        clearTimeout(timer.current);
+        pendingVolume.current = undefined;
+        onChange(next);
     };
 
     return (
@@ -614,11 +660,12 @@ function SoundRow({ title, hint, cfg, files, discordSounds, previewFallback, def
                     value={cfg.src}
                     files={files}
                     discordSounds={discordSounds}
+                    groups={groups}
                     defaultLabel={defaultLabel}
                     allowKeep={isCategory}
                     onChange={src => {
                         const next = { ...cfg, src, volume };
-                        onChange(next);
+                        commit(next);
                         if (src !== "none") void preview(next, fallbackFor(src));
                     }}
                 />
@@ -637,11 +684,11 @@ function SoundRow({ title, hint, cfg, files, discordSounds, previewFallback, def
             {statusToggles && replaces && (
                 <div className="vc-ns-toggles">
                     <label>
-                        <input type="checkbox" checked={!!cfg.muteInvisible} onChange={e => onChange({ ...cfg, volume, muteInvisible: e.currentTarget.checked })} />
+                        <input type="checkbox" checked={!!cfg.muteInvisible} onChange={e => commit({ ...cfg, volume, muteInvisible: e.currentTarget.checked })} />
                         Silent while Invisible
                     </label>
                     <label>
-                        <input type="checkbox" checked={!!cfg.muteStreaming} onChange={e => onChange({ ...cfg, volume, muteStreaming: e.currentTarget.checked })} />
+                        <input type="checkbox" checked={!!cfg.muteStreaming} onChange={e => commit({ ...cfg, volume, muteStreaming: e.currentTarget.checked })} />
                         Silent while streaming
                     </label>
                 </div>
@@ -691,9 +738,13 @@ function FilesSection({ files }: { files: Record<string, FileMeta>; }) {
                         <button
                             className="vc-ns-btn vc-ns-icon-btn vc-ns-danger"
                             title="Delete"
-                            onClick={() => {
-                                if (confirm(`Delete "${f.name}"? Rules using it go back to Discord's default.`)) void removeFile(id);
-                            }}
+                            onClick={() => Alerts.show({
+                                title: "Delete sound?",
+                                body: `Delete "${f.name}"? Rules using it go back to Discord's default.`,
+                                confirmText: "Delete",
+                                cancelText: "Cancel",
+                                onConfirm: () => void removeFile(id).catch(err => logger.error("Could not delete sound file", err))
+                            })}
                         >✕</button>
                     </div>
                 ))}
@@ -707,10 +758,11 @@ function FilesSection({ files }: { files: Record<string, FileMeta>; }) {
     );
 }
 
-function OtherSoundsSection({ sounds, files, discordSounds }: {
+function OtherSoundsSection({ sounds, files, discordSounds, groups }: {
     sounds: Record<string, SoundConfig>;
     files: Record<string, FileMeta>;
     discordSounds: string[];
+    groups: SoundGroups;
 }) {
     const [query, setQuery] = useState("");
     const [changedOnly, setChangedOnly] = useState(false);
@@ -742,6 +794,7 @@ function OtherSoundsSection({ sounds, files, discordSounds }: {
                     cfg={{ ...DEFAULT_CFG, ...sounds[name] }}
                     files={files}
                     discordSounds={discordSounds}
+                    groups={groups}
                     previewFallback={name}
                     defaultLabel="Discord default"
                     statusToggles
@@ -789,9 +842,11 @@ function DebugSection() {
 function SettingsPanel() {
     const { categories = {}, sounds = {}, files = {}, debug } = settings.use(["categories", "sounds", "files", "debug"]);
     const discordSounds = useDiscordSounds();
+    const groups = useMemo(() => groupSounds(discordSounds), [discordSounds]);
 
     useEffect(() => {
         for (const id of referencedFileIds()) void loadFile(id);
+        return stopPreview;
     }, []);
 
     return (
@@ -809,6 +864,7 @@ function SettingsPanel() {
                         cfg={{ ...DEFAULT_CFG, ...categories[c.id] }}
                         files={files}
                         discordSounds={discordSounds}
+                        groups={groups}
                         previewFallback={src => src === "keep" ? (c.id === "current" ? "message3" : "message1") : c.def}
                         defaultLabel={`Default (${c.def})`}
                         isCategory
@@ -821,7 +877,7 @@ function SettingsPanel() {
                 ))}
             </div>
             <FilesSection files={files} />
-            <OtherSoundsSection sounds={sounds} files={files} discordSounds={discordSounds} />
+            <OtherSoundsSection sounds={sounds} files={files} discordSounds={discordSounds} groups={groups} />
             {debug && <DebugSection />}
         </div>
     );
@@ -837,9 +893,9 @@ export default definePlugin({
     tags: ["Notifications", "Customisation"],
     dependencies: ["AudioPlayerAPI"],
     settings,
+    audioProcessor: processAudio,
 
     start() {
-        addAudioProcessor(PLUGIN, processAudio);
 
         if (typeof FluxDispatcher.addInterceptor === "function") {
             FluxDispatcher.addInterceptor(interceptor);
@@ -855,7 +911,6 @@ export default definePlugin({
     },
 
     stop() {
-        removeAudioProcessor(PLUGIN);
 
         const list: unknown[] | undefined = (FluxDispatcher as any)._interceptors;
         const idx = list?.indexOf(interceptor) ?? -1;
@@ -865,13 +920,12 @@ export default definePlugin({
             subscribedFallback = false;
         }
 
-        try {
-            lastPreview?.stop();
-        } catch { }
-        lastPreview = null;
+        stopPreview();
         pending = null;
         recent.length = 0;
+        generation++;
         fileCache.clear();
+        fileLoads.clear();
     },
 
     /** Console helper: Vencord.Plugins.plugins.NotificationSounds.test("role") */

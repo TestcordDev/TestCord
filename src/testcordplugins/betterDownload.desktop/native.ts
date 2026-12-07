@@ -14,6 +14,7 @@ import { pipeline } from "stream/promises";
 
 const ALLOWED_HOSTS = ["cdn.discordapp.com", "media.discordapp.net", "images-ext-1.discordapp.net", "images-ext-2.discordapp.net"];
 const MAX_BYTES = 500 * 1024 * 1024;
+const MAX_APPROVED_FOLDERS = 20;
 const downloads = new Map<number, Set<AbortController>>();
 
 interface DownloadItem {
@@ -27,7 +28,8 @@ function inside(root: string, candidate: string) {
 }
 
 function approvedFolders(): string[] {
-    return NativeSettings.store.plugins.BetterDownload?.approvedFolders ?? [];
+    const folders: unknown = NativeSettings.store.plugins.BetterDownload?.approvedFolders;
+    return Array.isArray(folders) ? folders.filter((folder): folder is string => typeof folder === "string") : [];
 }
 
 function approved(dir: string) {
@@ -36,9 +38,14 @@ function approved(dir: string) {
 }
 
 function approve(dir: string) {
-    if (approved(dir)) return;
+    const folder = normalize(dir);
+    if (folder === normalize(app.getPath("downloads"))) return;
     NativeSettings.store.plugins.BetterDownload ??= {};
-    NativeSettings.store.plugins.BetterDownload.approvedFolders = [...approvedFolders(), normalize(dir)];
+    NativeSettings.store.plugins.BetterDownload.approvedFolders = [...approvedFolders().filter(approvedFolder => approvedFolder !== folder), folder].slice(-MAX_APPROVED_FOLDERS);
+}
+
+export function clearApprovedFolders(_: IpcMainInvokeEvent) {
+    if (NativeSettings.store.plugins.BetterDownload) NativeSettings.store.plugins.BetterDownload.approvedFolders = [];
 }
 
 function sanitize(name: string) {
@@ -46,12 +53,18 @@ function sanitize(name: string) {
     return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(clean) ? `_${clean}` : clean;
 }
 
+function cancelJobs(senderId: number) {
+    for (const controller of downloads.get(senderId) ?? []) controller.abort();
+    downloads.delete(senderId);
+}
+
 function jobsFor(event: IpcMainInvokeEvent) {
-    let jobs = downloads.get(event.sender.id);
+    const senderId = event.sender.id;
+    let jobs = downloads.get(senderId);
     if (!jobs) {
         jobs = new Set();
-        downloads.set(event.sender.id, jobs);
-        event.sender.once("destroyed", () => cancelDownloads(event));
+        downloads.set(senderId, jobs);
+        event.sender.once("destroyed", () => cancelJobs(senderId));
     }
     return jobs;
 }
@@ -87,8 +100,7 @@ export async function openFolder(_: IpcMainInvokeEvent, dir: string) {
 }
 
 export function cancelDownloads(event: IpcMainInvokeEvent) {
-    for (const controller of downloads.get(event.sender.id) ?? []) controller.abort();
-    downloads.delete(event.sender.id);
+    cancelJobs(event.sender.id);
 }
 
 export async function downloadFiles(event: IpcMainInvokeEvent, dir: string, items: DownloadItem[]) {

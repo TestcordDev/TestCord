@@ -14,14 +14,16 @@ import { Logger } from "@utils/Logger";
 import { pluralize } from "@utils/misc";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { Channel, Guild, Message, User } from "@vencord/discord-types";
-import { ChannelStore, Menu, MessageStore, UserProfileStore } from "@webpack/common";
+import { ChannelStore, Menu, MessageStore, showToast, Toasts, UserProfileStore } from "@webpack/common";
 import type { ReactElement } from "react";
 
-import { applyTemplate, bannerMedia, collectEmojis, collectMedia, guildMedia, Media, mediaFromUrl, Source, sourceFromMessage, sourceFromUser, userMedia } from "./media";
+import { applyTemplate, bannerMedia, collectEmojis, collectMedia, guildMedia, Media, mediaFromUrl, originalUrl, Source, sourceFromMessage, sourceFromUser, userMedia } from "./media";
 import style from "./styles.css?managed";
 
 const Native = VencordNative.pluginHelpers.BetterDownload as PluginNative<typeof import("./native")>;
 const logger = new Logger("BetterDownload");
+let running = false;
+
 function DownloadIcon({ height = 24, width = 24, className }: { height?: number | string; width?: number | string; className?: string; }) {
     return (
         <svg className={className} height={height} width={width} viewBox="0 0 24 24" aria-hidden="true">
@@ -37,6 +39,11 @@ async function pickFolder() {
     return dir;
 }
 
+function resetFolder() {
+    settings.store.folder = "";
+    Native.clearApprovedFolders().catch(error => logger.warn("Could not clear approved folders.", error));
+}
+
 function FolderPicker() {
     const { folder } = settings.use(["folder"]);
     return (
@@ -45,7 +52,7 @@ function FolderPicker() {
                 {folder || "Downloads folder"}
             </code>
             <Button size="small" onClick={pickFolder}>Browse</Button>
-            {folder && <Button size="small" variant="secondary" onClick={() => settings.store.folder = ""}>Reset</Button>}
+            {folder && <Button size="small" variant="secondary" onClick={resetFolder}>Reset</Button>}
         </div>
     );
 }
@@ -102,7 +109,11 @@ const settings = definePluginSettings({
 let pillTimer: ReturnType<typeof setTimeout> | undefined;
 
 function pill(text: string, state: "busy" | "ok" | "warn" | "fail", opts: { thumb?: string; onClick?: () => void; } = {}) {
-    if (!settings.store.notify) return;
+    if (!running) return;
+    if (!settings.store.notify) {
+        if (state === "fail" || state === "warn") showToast(text, Toasts.Type.FAILURE);
+        return;
+    }
     clearTimeout(pillTimer);
     let el = document.getElementById("bd-pill");
     if (!el) {
@@ -126,36 +137,43 @@ function pill(text: string, state: "busy" | "ok" | "warn" | "fail", opts: { thum
 type Item = Media & { source?: Source; };
 
 async function download(items: Item[], source?: Source) {
-    if (!items.length) return;
-    const { askEveryTime, folder, filenameTemplate, openFolderAfter } = settings.store;
+    if (!items.length || !running) return;
+    try {
+        const { askEveryTime, folder, filenameTemplate, openFolderAfter } = settings.store;
 
-    const dir = askEveryTime ? await pickFolder() : folder || await Native.getDefaultFolder();
-    if (!dir) return;
+        const dir = askEveryTime ? await pickFolder() : folder || await Native.getDefaultFolder();
+        if (!dir || !running) return;
 
-    const named = items.map((m, i) => ({ url: m.url, filename: applyTemplate(filenameTemplate, m, m.source ?? source, i) }));
-    pill(`Downloading ${pluralize(items.length, "file")}...`, "busy");
+        const named = items.map((m, i) => ({ url: m.url, filename: applyTemplate(filenameTemplate, m, m.source ?? source, i) }));
+        pill(`Downloading ${pluralize(items.length, "file")}...`, "busy");
 
-    const { saved, errors } = await Native.downloadFiles(dir, named);
-    if (errors.length) logger.warn("Some downloads failed:", errors);
+        const { saved, errors } = await Native.downloadFiles(dir, named);
+        if (!running) return;
+        if (errors.length) logger.warn("Some downloads failed:", errors);
 
-    if (!saved) {
-        pill(`Download failed. ${errors[0] ?? ""}`, "fail");
-        return;
+        if (!saved) {
+            pill(`Download failed. ${errors[0] ?? ""}`, "fail");
+            return;
+        }
+
+        const folderName = dir.split(/[/\\]/).filter(Boolean).pop() ?? dir;
+        pill(
+            errors.length ? `Saved ${saved} of ${items.length}, ${errors.length} failed` : `Saved ${pluralize(saved, "file")} to ${folderName}`,
+            errors.length ? "warn" : "ok",
+            { thumb: items.find(m => /\.(png|jpe?g|gif|webp)$/i.test(m.filename))?.url, onClick: () => Native.openFolder(dir) }
+        );
+
+        if (openFolderAfter) await Native.openFolder(dir);
+    } catch (error) {
+        logger.error("Download failed.", error);
+        pill("Download failed.", "fail");
     }
-
-    const folderName = dir.split(/[/\\]/).filter(Boolean).pop();
-    pill(
-        errors.length ? `Saved ${saved} of ${items.length}, ${errors.length} failed` : `Saved ${pluralize(saved, "file")} to ${folderName}`,
-        errors.length ? "warn" : "ok",
-        { thumb: items.find(m => /\.(png|jpe?g|gif|webp)$/i.test(m.filename))?.url, onClick: () => Native.openFolder(dir) }
-    );
-
-    if (openFolderAfter) Native.openFolder(dir);
 }
 
 async function downloadBanners(user: User, guildId: string | undefined, which: "user" | "server" | "both") {
     pill("Fetching profile...", "busy");
     const profile = await fetchUserProfile(user.id, guildId ? { guild_id: guildId } : undefined, false).catch(() => undefined);
+    if (!running) return;
     const media = [
         which !== "server" && bannerMedia(user, profile?.banner),
         which !== "user" && guildId && bannerMedia(user, UserProfileStore.getGuildMemberProfile(user.id, guildId)?.banner, guildId)
@@ -167,15 +185,8 @@ async function downloadBanners(user: User, guildId: string | undefined, which: "
 const downloadMessage = (message: Message) => download(collectMedia(message, settings.store.includeEmbeds), sourceFromMessage(message));
 
 function mediaUrlOf(el: Element | null | undefined) {
-    const media = el?.closest("img, video") ?? el?.querySelector("img, video");
-    const src = media?.getAttribute("src") ?? el?.closest("a[href]")?.getAttribute("href");
-    if (!src) return null;
-    try {
-        const { hostname } = new URL(src);
-        return hostname.endsWith("discordapp.net") || hostname.endsWith("discordapp.com") ? src : null;
-    } catch {
-        return null;
-    }
+    const src = el?.closest("img, video")?.getAttribute("src");
+    return src ? originalUrl(src) : null;
 }
 
 function onKeyDown(e: KeyboardEvent) {
@@ -195,12 +206,14 @@ function onKeyDown(e: KeyboardEvent) {
 
     if (message) {
         const items = collectMedia(message, settings.store.includeEmbeds);
-        const hoveredMedia = e.shiftKey && hoveredUrl ? mediaFromUrl(hoveredUrl, items) : null;
-        if (hoveredMedia) download([hoveredMedia], sourceFromMessage(message));
-        else if (items.length) download(items, sourceFromMessage(message));
+        if (e.shiftKey) {
+            const hoveredMedia = hoveredUrl ? mediaFromUrl(hoveredUrl, items) : null;
+            if (!hoveredMedia) return;
+            download([hoveredMedia], sourceFromMessage(message));
+        } else if (items.length) download(items, sourceFromMessage(message));
         else return;
     } else {
-        const hoveredMedia = hoveredUrl ? mediaFromUrl(hoveredUrl) : null;
+        const hoveredMedia = hoveredUrl && hovered.closest("[role='dialog']") ? mediaFromUrl(hoveredUrl) : null;
         if (!hoveredMedia) return;
         download([hoveredMedia]);
     }
@@ -213,11 +226,11 @@ const item = (id: string, label: string, action: () => void, icon = DownloadIcon
     <Menu.MenuItem id={id} key={id} label={label} icon={icon} leadingAccessory={{ type: "icon", icon }} action={action} />
 );
 
-const messageContextMenuPatch: NavContextMenuPatchCallback = (children, { message, target }: { message?: Message; target?: HTMLElement; }) => {
+const messageContextMenuPatch: NavContextMenuPatchCallback = (children, { message, mediaItem, target }: { message?: Message; mediaItem?: { url: string; }; target?: HTMLElement; }) => {
     if (!message) return;
     const media = collectMedia(message, settings.store.includeEmbeds);
     const emojis = collectEmojis(message);
-    const clickedUrl = mediaUrlOf(target);
+    const clickedUrl = mediaItem?.url ?? mediaUrlOf(target);
     const clicked = clickedUrl ? mediaFromUrl(clickedUrl, media) : null;
     const source = sourceFromMessage(message);
 
@@ -236,6 +249,7 @@ const userContextMenuPatch: NavContextMenuPatchCallback = (children, { user, gui
     const all = userMedia(user, guildId);
     const downloadAll = async () => {
         const profile = await fetchUserProfile(user.id, guildId ? { guild_id: guildId } : undefined, false).catch(() => undefined);
+        if (!running) return;
         const banners = [bannerMedia(user, profile?.banner), guildId && bannerMedia(user, UserProfileStore.getGuildMemberProfile(user.id, guildId)?.banner, guildId)];
         download([...all.map(a => a.media), ...banners.filter((m): m is Media => !!m)], sourceFromUser(user));
     };
@@ -313,10 +327,13 @@ export default definePlugin({
     },
 
     start() {
+        running = true;
         window.addEventListener("keydown", onKeyDown, true);
     },
 
     stop() {
+        running = false;
+        clearTimeout(pillTimer);
         window.removeEventListener("keydown", onKeyDown, true);
         document.getElementById("bd-pill")?.remove();
         Native.cancelDownloads().catch(error => logger.warn("Could not cancel downloads.", error));
