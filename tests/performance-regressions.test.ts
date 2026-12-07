@@ -128,6 +128,63 @@ test("profiler listener accounting does not strongly retain event targets", () =
     assert.ok(file.includes("listenerCountByPlugin.get(pluginName) ?? 0"));
 });
 
+function loadProfiler() {
+    let now = 0;
+    const module = { exports: {} as typeof import("../src/api/PluginProfiler") };
+    const { code } = esbuild.transformSync(source("src/api/PluginProfiler.ts"), { loader: "ts", format: "cjs" });
+    vm.runInNewContext(code, {
+        module,
+        performance: { now: () => now },
+        setTimeout: () => 1,
+        clearTimeout() { },
+        require(id: string) {
+            if (id === "@utils/Logger") return { Logger: class { warn() { } } };
+            if (id === "./RuntimeInterposition") return { RuntimeInterposition: { getActiveHooks: () => [] } };
+            throw new Error(`Unexpected require: ${id}`);
+        }
+    });
+    return { ...module.exports, advance: (ms: number) => { now += ms; } };
+}
+
+test("impact uses callback and spike rates rather than accumulating with session length", () => {
+    const { calculateImpactScore } = loadProfiler();
+    const oneMinute = calculateImpactScore(240, 1, 40, 60_000);
+    assert.equal(calculateImpactScore(2_400, 10, 40, 600_000), oneMinute);
+    assert.equal(calculateImpactScore(240, 1, 40, 1_000), oneMinute);
+    assert.ok(calculateImpactScore(480, 1, 40, 60_000) > oneMinute);
+    assert.ok(calculateImpactScore(240, 3, 40, 60_000) > oneMinute);
+    assert.ok(calculateImpactScore(240, 1, 120, 60_000) > oneMinute);
+    assert.equal(calculateImpactScore(30_000, 500, 2_000, 60_000), 100);
+});
+
+test("idle resources remain visible without increasing lag impact", () => {
+    const { PluginProfiler } = loadProfiler();
+    for (let i = 0; i < 9; i++) PluginProfiler.registerInterval("IdlePlugin", i);
+    const profile = PluginProfiler.getProfile("IdlePlugin", "session");
+    assert.equal(profile.activeResources, 9);
+    assert.equal(profile.impactScore, 0);
+});
+
+test("whole session retains startup stalls and uses elapsed time since reset", () => {
+    const { PluginProfiler, calculateImpactScore, advance } = loadProfiler();
+    PluginProfiler.profileExecution("TestPlugin", "start", () => advance(120));
+    advance(600_000 - 120);
+
+    assert.equal(PluginProfiler.getProfile("TestPlugin").impactScore, 0);
+    const session = PluginProfiler.getProfile("TestPlugin", "session");
+    assert.equal(session.totalCpuTimeMs, 120);
+    assert.equal(session.sessionAgeSeconds, 600);
+    assert.equal(session.impactScore, calculateImpactScore(120, 1, 120, 600_000));
+    assert.ok(session.impactScore > 15);
+
+    PluginProfiler.resetMetrics();
+    PluginProfiler.profileExecution("TestPlugin", "interval", () => advance(60));
+    assert.equal(
+        PluginProfiler.getProfile("TestPlugin", "session").impactScore,
+        PluginProfiler.getProfile("TestPlugin").impactScore
+    );
+});
+
 test("plugin stop failures still run managed cleanup", () => {
     const file = source("src/api/PluginManager.ts");
     const start = file.indexOf("export const stopPlugin");

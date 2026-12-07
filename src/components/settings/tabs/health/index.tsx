@@ -1297,6 +1297,7 @@ function HealthTab() {
     // Diagnostic & profiling states
     const [diagSearchQuery, setDiagSearchQuery] = useState("");
     const [diagScope, setDiagScope] = useState<ProfileScope>("window");
+    const diagRange = diagScope === "session" ? "whole session" : `max ${PROFILE_WINDOW_SECONDS}s`;
     const [sortColumn, setSortColumn] = useState<keyof PluginProfileData>("impactScore");
     const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
 
@@ -1383,7 +1384,7 @@ function HealthTab() {
             "Plugin Health & Diagnostics",
             `Renderer Heap: ${heapUsed}`,
             "",
-            `Plugin | Impact | CPU (ms, max ${PROFILE_WINDOW_SECONDS}s) | Calls (max ${PROFILE_WINDOW_SECONDS}s) | Slow Spikes (max ${PROFILE_WINDOW_SECONDS}s) | Live Resources | Hot Surface | Max Call (ms)`,
+            `Plugin | Impact (0 to 100) | CPU (ms, ${diagRange}) | Calls (${diagRange}) | Slow Spikes (${diagRange}) | Live Resources | Hot Surface | Max Call (ms)`,
             ...diagRows.map(p => [
                 p.pluginName,
                 p.impactScore.toFixed(1),
@@ -2211,9 +2212,9 @@ function HealthTab() {
                             <div className="vc-health-stat-label">Measured plugins</div>
                         </div>
                         <div className="vc-health-stat-card">
-                            <div className="vc-health-stat-value">{totalCpuTimeMs.toFixed(1)} ms</div>
+                            <div className="vc-health-stat-value">{diagProfiles.reduce((sum, p) => sum + p.totalCpuTimeMs, 0).toFixed(1)} ms</div>
                             <div className="vc-health-stat-label">
-                                Callback time ({diagScope === "session" ? "whole session" : `max ${PROFILE_WINDOW_SECONDS}s`})
+                                Callback time ({diagRange})
                             </div>
                         </div>
                         <div className="vc-health-stat-card">
@@ -2290,10 +2291,10 @@ function HealthTab() {
                             <thead>
                                 <tr>
                                     <SortableTh column="pluginName" label="Plugin" sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSortColumn} />
-                                    <SortableTh column="impactScore" label="Impact" title="Composite Impact Score for the current performance window plus live resources" sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSortColumn} />
-                                    <SortableTh column="totalCpuTimeMs" label="CPU" title={`Callback CPU time in the current ${PROFILE_WINDOW_SECONDS}-second window`} sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSortColumn} />
-                                    <SortableTh column="callCount" label="Calls" title={`Execution calls in the current ${PROFILE_WINDOW_SECONDS}-second window`} sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSortColumn} />
-                                    <SortableTh column="slowSpikes" label="Spikes" title={`Slow call spikes in the current ${PROFILE_WINDOW_SECONDS}-second window`} sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSortColumn} />
+                                    <SortableTh column="impactScore" label="Impact" title="Lag impact from 0 to 100 based on callback time and slow spikes per minute, plus the longest call" sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSortColumn} />
+                                    <SortableTh column="totalCpuTimeMs" label="CPU" title={`Callback time (${diagRange})`} sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSortColumn} />
+                                    <SortableTh column="callCount" label="Calls" title={`Execution calls (${diagRange})`} sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSortColumn} />
+                                    <SortableTh column="slowSpikes" label="Spikes" title={`Slow call spikes (${diagRange})`} sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSortColumn} />
                                     <SortableTh column="maxCallMs" label="Max Call" title="Maximum Single Call Duration (ms)" sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSortColumn} />
                                     <SortableTh column="activeResources" label="Resources" title="Live persistent resources (intervals + listeners + hooks)" sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSortColumn} />
                                     <SortableTh column="hotSurface" label="Hot Surface" title="Most Time-Consuming Execution Surface" sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSortColumn} />
@@ -2920,20 +2921,20 @@ function HealthTab() {
                         <Card className="vc-health-guide-card">
                             <HeadingSecondary>Performance Diagnostics Engine</HeadingSecondary>
                             <Paragraph color="text-subtle">
-                                The diagnostic suite instruments plugin lifecycle hooks (`start`, `stop`), Flux event dispatches, UI renders, message handlers, slash commands, context menus, and timers with high-resolution timers (`performance.now()`). Any single callback taking longer than 16ms is flagged as a slow call spike.
+                                The diagnostic suite instruments plugin lifecycle hooks (`start`, `stop`), Flux event dispatches, UI renders, message handlers, slash commands, context menus, and timers with high-resolution timers (`performance.now()`). Callbacks taking at least {PluginProfiler.getSlowCallThreshold()} ms are counted as slow spikes.
                             </Paragraph>
                         </Card>
 
                         <Card className="vc-health-guide-card">
                             <HeadingSecondary>Composite Impact Score Algorithm</HeadingSecondary>
                             <Paragraph color="text-subtle">
-                                Impact Score ranks plugins by measurable resource footprint using the formula:
+                                Impact Score estimates how much a plugin contributes to lag on a scale from 0 to 100.
                             </Paragraph>
                             <div className="vc-health-formula-box">
-                                Impact Score = (CPU_ms * 0.5) + (Slow_Spikes * 25) + (Active_Resources * 5)
+                                Score = min(callback ms/min ÷ 20, 60) + min(spikes/min × 4, 20) + min(max(longest call ms − 16, 0) ÷ 4, 20)
                             </div>
                             <Paragraph color="text-subtle" style={{ marginTop: "0.5rem", fontSize: "0.85rem" }}>
-                                CPU time and slow spikes come from the current {PROFILE_WINDOW_SECONDS}-second window, so client uptime does not inflate rankings. Active resources are live counts of persistent unreleased handles (intervals, event listeners, and runtime interposition hooks) and do not reset with the performance window.
+                                The rates use the selected range, with a minimum of one minute so short samples are not inflated. The longest call is taken from that same range. Live resources are shown separately because an idle timer or listener does not tell you how much work a plugin did.
                             </Paragraph>
                         </Card>
 

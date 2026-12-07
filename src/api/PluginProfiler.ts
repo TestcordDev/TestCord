@@ -62,13 +62,14 @@ export interface PluginProfileData {
     sessionCallCount: number;
     sessionMaxCallMs: number;
     sessionSlowSpikes: number;
-    /** Age of the session in seconds, so the UI can label the range honestly. */
+    /** Time since the plugin's session counters started or were reset. */
     sessionAgeSeconds: number;
 }
 
 export type SignalFlag = "Noticeable CPU" | "Slow spike" | "Slow calls" | "Active listeners";
 
 interface SessionTotals {
+    startedAt: number;
     cpuTimeMs: number;
     callCount: number;
     maxCallMs: number;
@@ -102,8 +103,6 @@ interface RawPluginMetrics {
 }
 
 const metricsRegistry = new Map<string, RawPluginMetrics>();
-/** Wall-clock start of the session, used only to label the range in the UI. */
-const sessionStartedAt = Date.now();
 const listeners = new Set<() => void>();
 // Plugin name of the frame currently executing, innermost last. A plain string
 // stack rather than an array of context objects: `profileExecution` runs for
@@ -143,15 +142,16 @@ function currentPlugin(): string | undefined {
     return activeStack.length > 0 ? activeStack[activeStack.length - 1] : undefined;
 }
 
-function emptySession(): SessionTotals {
-    return { cpuTimeMs: 0, callCount: 0, maxCallMs: 0, slowSpikes: 0, asyncTimeMs: 0, surfaces: {} };
+function emptySession(startedAt: number): SessionTotals {
+    return { startedAt, cpuTimeMs: 0, callCount: 0, maxCallMs: 0, slowSpikes: 0, asyncTimeMs: 0, surfaces: {} };
 }
 
 function ensureMetrics(pluginName: string): RawPluginMetrics {
     let metrics = metricsRegistry.get(pluginName);
     if (!metrics) {
+        const now = performance.now();
         metrics = {
-            windowStartedAt: performance.now(),
+            windowStartedAt: now,
             totalCpuTimeMs: 0,
             callCount: 0,
             maxCallMs: 0,
@@ -163,7 +163,7 @@ function ensureMetrics(pluginName: string): RawPluginMetrics {
             lastHeapDeltaMB: 0,
             warnedSlowCalls: 0,
             surfaces: {},
-            session: emptySession()
+            session: emptySession(now)
         };
         metricsRegistry.set(pluginName, metrics);
     }
@@ -183,7 +183,7 @@ function resetPerformanceWindow(metrics: RawPluginMetrics, now: number, clearSes
     metrics.warnedSlowCalls = 0;
     metrics.surfaces = {};
     if (clearSession)
-        metrics.session = emptySession();
+        metrics.session = emptySession(now);
 }
 
 function rollPerformanceWindow(metrics: RawPluginMetrics, now: number) {
@@ -360,7 +360,7 @@ const reactRootContainers = new WeakSet<EventTarget>();
  * React 18+ `createRoot(container)` synchronously attaches ~138 delegated event listeners
  * directly onto its container element and never calls `removeEventListener` on unmount
  * (relying on GC of the detached element). Counting those internal listeners inflates
- * a plugin's activeResources by +138 (+690 impact score) and leaks the count permanently.
+ * a plugin's activeResources by +138 and leaks the count permanently.
  */
 function isReactRootContainer(target: EventTarget): boolean {
     if (target === window || target === document || typeof target !== "object" || target === null) return false;
@@ -425,18 +425,19 @@ function forgetListener(target: EventTarget, type: string, listener: EventListen
 }
 
 /**
- * Calculates Composite Impact Score from measurable signals.
- *
- * Impact Score = (CPU_ms * 0.5) + min(Slow_Spikes * 8, 60) + (Active_Resources * 5)
+ * Estimates lag impact on a 0 to 100 scale. Short samples are not extrapolated to a full minute.
  */
 export function calculateImpactScore(
     cpuMs: number,
     slowSpikes: number,
-    activeResources: number
+    maxCallMs: number,
+    elapsedMs: number
 ): number {
-    const spikeScore = Math.min(slowSpikes * 8, 60);
-    const score = (cpuMs * 0.5) + spikeScore + (activeResources * 5);
-    return Math.round(score * 10) / 10;
+    const minutes = Math.max(elapsedMs / 60_000, 1);
+    const cpuScore = Math.min(cpuMs / minutes / 20, 60);
+    const spikeScore = Math.min(slowSpikes / minutes * 4, 20);
+    const peakScore = Math.min(Math.max(maxCallMs - 16, 0) / 4, 20);
+    return Math.round((cpuScore + spikeScore + peakScore) * 10) / 10;
 }
 
 /**
@@ -798,14 +799,15 @@ export const PluginProfiler = {
 
         const session = metrics?.session;
         const useSession = scope === "session";
+        const sessionAgeMs = session ? now - session.startedAt : 0;
 
         const heapBytes = metrics?.lastHeapBytes ?? 0;
         const heapMB = Math.round((heapBytes / (1024 * 1024)) * 100) / 100;
         const extraRAMMB = Math.round(((metrics?.allocatedHeapBytes ?? 0) / (1024 * 1024)) * 100) / 100;
 
-        const cpuMs = Math.round((useSession ? session?.cpuTimeMs : metrics?.totalCpuTimeMs) ?? 0) * 10 / 10;
+        const cpuMs = (useSession ? session?.cpuTimeMs : metrics?.totalCpuTimeMs) ?? 0;
         const callCount = (useSession ? session?.callCount : metrics?.callCount) ?? 0;
-        const maxCallMs = Math.round((useSession ? session?.maxCallMs : metrics?.maxCallMs) ?? 0) * 10 / 10;
+        const maxCallMs = (useSession ? session?.maxCallMs : metrics?.maxCallMs) ?? 0;
         const slowSpikes = (useSession ? session?.slowSpikes : metrics?.slowSpikes) ?? 0;
         const asyncTimeMs = Math.round((useSession ? session?.asyncTimeMs : metrics?.asyncTimeMs) ?? 0) * 10 / 10;
         const activeIntervals = metrics?.activeIntervals.size ?? 0;
@@ -815,7 +817,7 @@ export const PluginProfiler = {
         const activeResources = activeIntervals + activeListeners + activeHookLayers;
         const lastHeapDeltaMB = metrics?.lastHeapDeltaMB ?? 0;
 
-        const impactScore = calculateImpactScore(cpuMs, slowSpikes, activeResources);
+        const impactScore = calculateImpactScore(cpuMs, slowSpikes, maxCallMs, useSession ? sessionAgeMs : PROFILE_WINDOW_MS);
         const { signals, advisory } = computeAdvisoriesAndSignals(
             cpuMs, slowSpikes, maxCallMs, callCount, activeResources
         );
@@ -856,7 +858,7 @@ export const PluginProfiler = {
             sessionCallCount: session?.callCount ?? 0,
             sessionMaxCallMs: Math.round((session?.maxCallMs ?? 0) * 10) / 10,
             sessionSlowSpikes: session?.slowSpikes ?? 0,
-            sessionAgeSeconds: Math.round((Date.now() - sessionStartedAt) / 1000)
+            sessionAgeSeconds: Math.round(sessionAgeMs / 1000)
         };
     },
 
