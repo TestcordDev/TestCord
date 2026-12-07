@@ -82,7 +82,6 @@ const EffectsClasses = findCssClassesLazy("effects", "effectsWrapper", "messageE
 const EffectClasses = findCssClassesLazy("effect");
 const EffectsCanvasClasses = findCssClassesLazy("effectsCanvas");
 const ProfileEffectClasses = findCssClassesLazy("profileEffects", "profileEffect");
-const ProfileClasses = findCssClassesLazy("profile");
 const ForumClasses = findCssClassesLazy("mainCard");
 const SearchClasses = findCssClassesLazy("searchResult");
 const LayerClasses = findCssClassesLazy("layer", "animating");
@@ -1303,6 +1302,9 @@ export default definePlugin({
         try { if (settings.store.freezeWhenUnfocused) this.installUnfocusedFreezer(); } catch (e) { logger.warn("installUnfocusedFreezer failed", e); }
         try { if (settings.store.killVoiceVideo) this.installVoiceVideoKiller(); } catch (e) { logger.warn("installVoiceVideoKiller failed", e); }
         try { if (settings.store.preventWebSocketFlood) this.installWebSocketFloodPreventer(); } catch (e) { logger.warn("installWebSocketFloodPreventer failed", e); }
+        try { if (settings.store.reduceFpsBackground) applyBgFpsPatch(true); } catch (e) { logger.warn("applyBgFpsPatch failed", e); }
+        try { if (settings.store.throttlePresence) applyPresenceThrottle(true); } catch (e) { logger.warn("applyPresenceThrottle failed", e); }
+        try { if (settings.store.limitMsgCache) startCacheCleaner(); } catch (e) { logger.warn("startCacheCleaner failed", e); }
         this.deferCssTimer = (typeof requestIdleCallback === "function"
             ? requestIdleCallback(() => { try { this.installExtraCSS(); } catch (e) { logger.warn("installExtraCSS failed", e); } }, { timeout: 3000 })
             : setTimeout(() => { try { this.installExtraCSS(); } catch (e) { logger.warn("installExtraCSS failed", e); } }, 100));
@@ -1389,6 +1391,7 @@ export default definePlugin({
         // Deliver native records without delaying scroll/layout updates until the next frame.
         try {
             this.consolidatedObserver = new MutationObserver(records => {
+                if (callbacks.size === 0) return;
                 for (const cb of callbacks.values()) {
                     try {
                         cb(records);
@@ -1455,13 +1458,14 @@ export default definePlugin({
                 for (const node of r.addedNodes) {
                     if (!(node instanceof HTMLElement)) continue;
                     if (node instanceof HTMLIFrameElement) continue;
-                    if (node.querySelector?.("iframe")) continue;
-                    if (matches(node)) apply(node);
+                    if (!matches(node)) continue;
+                    if (node.childElementCount > 0 && node.getElementsByTagName("iframe").length > 0) continue;
+                    apply(node);
                 }
                 for (const node of r.removedNodes) {
                     if (!(node instanceof Element)) continue;
                     release(node);
-                    if (timers.size) node.querySelectorAll?.("[data-op-throttled]").forEach(release);
+                    if (timers.size && node.childElementCount > 0) node.querySelectorAll?.("[data-op-throttled]").forEach(release);
                 }
             }
         };
@@ -1492,7 +1496,9 @@ export default definePlugin({
     installRafReduction() {
         const skip = settings.store.animationFrameReduction;
         if (skip <= 0) return;
-        const minInterval = 1000 / (60 * (1 - Math.min(skip, 95) / 100));
+        const keepRatio = 1 - Math.min(skip, 95) / 100;
+        let measuredFrameMs = 1000 / 60;
+        let lastRawTime = 0;
         let lastFrame = 0;
         // closest() walks up the whole ancestor chain, and this runs on every single
         // requestAnimationFrame registration — hundreds per frame under React. The answer
@@ -1514,31 +1520,39 @@ export default definePlugin({
             wrap: next => {
                 this.originalRaf = next.bind(window);
                 return (cb: FrameRequestCallback) => {
-            const { originalRaf } = this;
-            if (!originalRaf) return 0;
-            if (RuntimeInteractions.isActive() || isEditorFocused()) return originalRaf(cb);
-            const id = this.nextRafReductionId++;
-            const pending: { raf?: number; timeout?: ReturnType<typeof setTimeout>; } = {};
-            this.pendingRafReduction.set(id, pending);
-            pending.raf = originalRaf(time => {
-                const remaining = minInterval - (time - lastFrame);
-                if (remaining <= 0) {
-                    this.pendingRafReduction.delete(id);
-                    lastFrame = time;
-                    cb(time);
-                    return;
-                }
-                pending.timeout = setTimeout(() => {
-                    const { originalRaf: raf } = this;
-                    if (!raf || !this.pendingRafReduction.has(id)) return;
-                    pending.raf = raf(nextTime => {
-                        this.pendingRafReduction.delete(id);
-                        lastFrame = nextTime;
-                        cb(nextTime);
+                    const { originalRaf } = this;
+                    if (!originalRaf) return 0;
+                    if (RuntimeInteractions.isActive() || isEditorFocused()) return originalRaf(cb);
+                    const id = this.nextRafReductionId++;
+                    const pending: { raf?: number; timeout?: ReturnType<typeof setTimeout>; } = {};
+                    this.pendingRafReduction.set(id, pending);
+                    pending.raf = originalRaf(time => {
+                        if (lastRawTime > 0) {
+                            const dt = time - lastRawTime;
+                            if (dt > 2 && dt < 50) {
+                                measuredFrameMs = measuredFrameMs * 0.85 + dt * 0.15;
+                            }
+                        }
+                        lastRawTime = time;
+                        const minInterval = measuredFrameMs / keepRatio;
+                        const remaining = minInterval - (time - lastFrame);
+                        if (remaining <= 0) {
+                            this.pendingRafReduction.delete(id);
+                            lastFrame = time;
+                            cb(time);
+                            return;
+                        }
+                        pending.timeout = setTimeout(() => {
+                            const { originalRaf: raf } = this;
+                            if (!raf || !this.pendingRafReduction.has(id)) return;
+                            pending.raf = raf(nextTime => {
+                                this.pendingRafReduction.delete(id);
+                                lastFrame = nextTime;
+                                cb(nextTime);
+                            });
+                        }, remaining);
                     });
-                }, remaining);
-            });
-            return id;
+                    return id;
                 };
             }
         });
@@ -1564,7 +1578,7 @@ export default definePlugin({
             this.originalRaf = null;
             throw error;
         }
-        if (settings.store.verboseLogging) logger.info(`rAF reduction active: target ${Math.round(1000 / minInterval)}fps`);
+        if (settings.store.verboseLogging) logger.info(`rAF reduction active: keeping ${Math.round(keepRatio * 100)}% of native display refresh rate`);
     },
 
     restoreRafReduction() {
@@ -1679,95 +1693,94 @@ export default definePlugin({
             }
         };
 
-        const inflight = new Map<string, Promise<Response>>();
+        const inflight = new Map<string, { promise: Promise<Response>; waiters: number; }>();
+        const cloneIfUsable = (res: Response): Response | null => {
+            if (res.bodyUsed || res.body?.locked) return null;
+            try {
+                return res.clone();
+            } catch {
+                return null;
+            }
+        };
 
         this.disposeNetworkFetchHook = RuntimeInterposition.register({
             owner: "TestcordOptimizer",
             hook: "fetch",
             priority: RuntimeInterpositionPriority.BEHAVIOR,
             wrap: originalFetch => function patched(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-            const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+                const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 
-            if (isBlocked(rawUrl, init?.body)) {
-                return Promise.resolve(new Response("", { status: 204, headers: { "content-type": "application/json" } }));
-            }
-
-            const finalUrl = rewriteSize(rawUrl);
-            const method = init?.method?.toUpperCase() ?? (input instanceof Request ? input.method.toUpperCase() : "GET");
-            const isGet = method === "GET";
-            const useCache = cacheEnabled && isGet && isImage(finalUrl);
-            // One key computation per request instead of one per branch.
-            const cacheKey = useCache || (fastNetwork && isGet) ? normalizeCacheKey(finalUrl) : null;
-
-            const cloneIfUsable = (res: Response): Response | null => {
-                if (res.bodyUsed || res.body?.locked) return null;
-                try {
-                    return res.clone();
-                } catch {
-                    return null;
+                if (isBlocked(rawUrl, init?.body)) {
+                    return Promise.resolve(new Response("", { status: 204, headers: { "content-type": "application/json" } }));
                 }
-            };
 
-            if (useCache && cacheKey) {
-                const hit = cache.get(cacheKey);
-                if (hit && Date.now() - hit.timestamp < cacheMs) {
-                    const cloned = cloneIfUsable(hit.response);
-                    if (cloned) {
-                        touch(cacheKey);
-                        return Promise.resolve(cloned);
-                    }
-                }
-                if (hit) {
-                    cacheBytes -= hit.bytes;
-                    cache.delete(cacheKey);
-                    const idx = order.indexOf(cacheKey);
-                    if (idx !== -1) order.splice(idx, 1);
-                }
-            }
+                const finalUrl = rewriteSize(rawUrl);
+                const method = init?.method?.toUpperCase() ?? (input instanceof Request ? input.method.toUpperCase() : "GET");
+                const isGet = method === "GET";
+                const useCache = cacheEnabled && isGet && isImage(finalUrl);
+                // One key computation per request instead of one per branch.
+                const cacheKey = useCache || (fastNetwork && isGet) ? normalizeCacheKey(finalUrl) : null;
 
-            const target: RequestInfo | URL = finalUrl !== rawUrl
-                ? (typeof input === "string" ? finalUrl : new Request(finalUrl, input instanceof Request ? input : undefined))
-                : input;
-
-            if (fastNetwork && isGet && cacheKey) {
-                const existing = inflight.get(cacheKey);
-                if (existing) {
-                    return existing.then(r => cloneIfUsable(r) ?? originalFetch(target, init));
-                }
-            }
-
-            const shouldDedupe = fastNetwork && isGet && cacheKey !== null;
-            const sharedPromise = originalFetch(target, init).then(res => {
-                if (cacheKey) inflight.delete(cacheKey);
-                if (useCache && res.ok) {
-                    const bytes = Number(res.headers.get("content-length")) || 0;
-                    if (bytes > 0 && bytes <= maxBytes && cacheKey) {
-                        const cachedClone = cloneIfUsable(res);
-                        if (cachedClone) {
-                            const old = cache.get(cacheKey);
-                            if (old) cacheBytes -= old.bytes;
-                            cache.set(cacheKey, { response: cachedClone, timestamp: Date.now(), bytes });
-                            cacheBytes += bytes;
+                if (useCache && cacheKey) {
+                    const hit = cache.get(cacheKey);
+                    if (hit && Date.now() - hit.timestamp < cacheMs) {
+                        const cloned = cloneIfUsable(hit.response);
+                        if (cloned) {
                             touch(cacheKey);
-                            evict();
+                            return Promise.resolve(cloned);
                         }
                     }
+                    if (hit) {
+                        cacheBytes -= hit.bytes;
+                        cache.delete(cacheKey);
+                        const idx = order.indexOf(cacheKey);
+                        if (idx !== -1) order.splice(idx, 1);
+                    }
                 }
-                return res;
-            });
 
-            if (shouldDedupe && cacheKey) {
-                // Keep an untouched Response in `inflight` and hand a clone to the
-                // initial caller too; otherwise the first caller can consume the body
-                // before a deduplicated subscriber's `.then(r => r.clone())` microtask runs.
-                // Rejections must clear the slot too, or a failed request permanently
-                // dedupes that URL into a dead promise.
-                inflight.set(cacheKey, sharedPromise);
-                sharedPromise.catch(() => inflight.delete(cacheKey));
-                return sharedPromise.then(r => cloneIfUsable(r) ?? r);
-            }
+                const target: RequestInfo | URL = finalUrl !== rawUrl
+                    ? (typeof input === "string" ? finalUrl : new Request(finalUrl, input instanceof Request ? input : undefined))
+                    : input;
 
-            return sharedPromise;
+                if (fastNetwork && isGet && cacheKey) {
+                    const existing = inflight.get(cacheKey);
+                    if (existing) {
+                        existing.waiters++;
+                        return existing.promise.then(r => cloneIfUsable(r) ?? originalFetch(target, init));
+                    }
+                }
+
+                const shouldDedupe = fastNetwork && isGet && cacheKey !== null;
+                const sharedPromise = originalFetch(target, init).then(res => {
+                    if (cacheKey) inflight.delete(cacheKey);
+                    if (useCache && res.ok) {
+                        const bytes = Number(res.headers.get("content-length")) || 0;
+                        if (bytes > 0 && bytes <= maxBytes && cacheKey) {
+                            const cachedClone = cloneIfUsable(res);
+                            if (cachedClone) {
+                                const old = cache.get(cacheKey);
+                                if (old) cacheBytes -= old.bytes;
+                                cache.set(cacheKey, { response: cachedClone, timestamp: Date.now(), bytes });
+                                cacheBytes += bytes;
+                                touch(cacheKey);
+                                evict();
+                            }
+                        }
+                    }
+                    return res;
+                });
+
+                if (shouldDedupe && cacheKey) {
+                    // Only clone the Response when another concurrent caller actually
+                    // deduplicated onto this in-flight request; single-caller requests
+                    // (99%+ of traffic) avoid ReadableStream tee overhead completely.
+                    const entry = { promise: sharedPromise, waiters: 1 };
+                    inflight.set(cacheKey, entry);
+                    sharedPromise.catch(() => inflight.delete(cacheKey));
+                    return sharedPromise.then(r => (entry.waiters > 1 ? cloneIfUsable(r) : null) ?? r);
+                }
+
+                return sharedPromise;
             }
         });
 
@@ -1907,13 +1920,21 @@ export default definePlugin({
                 for (const node of r.addedNodes) {
                     if (node instanceof HTMLMediaElement) {
                         this.intersectionObserver?.observe(node);
-                    } else if (node instanceof Element && node.querySelector("video, audio")) {
-                        watch(node);
+                    } else if (node instanceof Element && node.childElementCount > 0) {
+                        const videos = node.getElementsByTagName("video");
+                        for (let i = 0; i < videos.length; i++) this.intersectionObserver?.observe(videos[i]);
+                        const audios = node.getElementsByTagName("audio");
+                        for (let i = 0; i < audios.length; i++) this.intersectionObserver?.observe(audios[i]);
                     }
                 }
                 for (const node of r.removedNodes) {
                     if (node instanceof HTMLMediaElement) release(node);
-                    else if (node instanceof Element) node.querySelectorAll<HTMLMediaElement>("video, audio").forEach(release);
+                    else if (node instanceof Element && node.childElementCount > 0) {
+                        const videos = node.getElementsByTagName("video");
+                        for (let i = 0; i < videos.length; i++) release(videos[i]);
+                        const audios = node.getElementsByTagName("audio");
+                        for (let i = 0; i < audios.length; i++) release(audios[i]);
+                    }
                 }
             }
         };
@@ -2137,11 +2158,17 @@ export default definePlugin({
             for (const r of records) {
                 for (const node of r.addedNodes) {
                     if (node instanceof HTMLImageElement) freeze(node);
-                    else if (node instanceof Element && node.querySelector("img")) node.querySelectorAll<HTMLImageElement>("img").forEach(freeze);
+                    else if (node instanceof Element && node.childElementCount > 0) {
+                        const imgs = node.getElementsByTagName("img");
+                        for (let i = 0; i < imgs.length; i++) freeze(imgs[i]);
+                    }
                 }
                 for (const node of r.removedNodes) {
                     if (node instanceof HTMLImageElement) release(node);
-                    else if (node instanceof Element && node.querySelector?.("img")) node.querySelectorAll<HTMLImageElement>("img").forEach(release);
+                    else if (node instanceof Element && node.childElementCount > 0) {
+                        const imgs = node.getElementsByTagName("img");
+                        for (let i = 0; i < imgs.length; i++) release(imgs[i]);
+                    }
                 }
             }
         };
@@ -2187,7 +2214,10 @@ export default definePlugin({
             for (const r of records) {
                 for (const node of r.addedNodes) {
                     if (node instanceof HTMLImageElement) apply(node);
-                    else if (node instanceof Element && node.querySelector("img")) node.querySelectorAll<HTMLImageElement>("img").forEach(apply);
+                    else if (node instanceof Element && node.childElementCount > 0) {
+                        const imgs = node.getElementsByTagName("img");
+                        for (let i = 0; i < imgs.length; i++) apply(imgs[i]);
+                    }
                 }
             }
         };
@@ -2243,7 +2273,10 @@ export default definePlugin({
             for (const r of records) {
                 for (const node of r.addedNodes) {
                     if (node instanceof HTMLIFrameElement) observeIframe(node);
-                    else if (node instanceof Element && node.querySelector("iframe")) node.querySelectorAll<HTMLIFrameElement>("iframe").forEach(observeIframe);
+                    else if (node instanceof Element && node.childElementCount > 0) {
+                        const iframes = node.getElementsByTagName("iframe");
+                        for (let i = 0; i < iframes.length; i++) observeIframe(iframes[i]);
+                    }
                 }
             }
         };
@@ -2291,7 +2324,10 @@ export default definePlugin({
             for (const r of records) {
                 for (const node of r.addedNodes) {
                     if (node instanceof HTMLImageElement) apply(node);
-                    else if (node instanceof Element && node.querySelector("img")) node.querySelectorAll<HTMLImageElement>("img").forEach(apply);
+                    else if (node instanceof Element && node.childElementCount > 0) {
+                        const imgs = node.getElementsByTagName("img");
+                        for (let i = 0; i < imgs.length; i++) apply(imgs[i]);
+                    }
                 }
             }
         };
@@ -2325,7 +2361,7 @@ export default definePlugin({
             );
         }
         if (settings.store.killWillChange) {
-            push(ruleFor(orSel(ScrollerClasses.scroller, MessageClasses.messageListItem), "will-change: auto !important"));
+            push(ruleFor(sel(MessageClasses.messageListItem), "will-change: auto !important"));
         }
         if (settings.store.disableTypingIndicator) {
             push(ruleFor(orSel(TypingClasses.typing, TypingClasses.typingDots), "display: none !important"));
@@ -2371,7 +2407,12 @@ export default definePlugin({
             push(ruleFor(`${orSel(AvatarClasses.avatarDecoration, ProfileEffectClasses.profileEffect)}, img${sel(DecorationClasses.decoration)}, video[src*="decorations"]`, "display: none !important"));
         }
         if (settings.store.suppressProfileEffects) {
-            push(ruleFor(`${orSel(ProfileEffectClasses.profileEffects, ProfileClasses.profile)}, ${sel(ProfileEffectClasses.profileEffect)}${sel(ProfileClasses.profile)}, video${sel(EffectClasses.effect)}`, "display: none !important"));
+            const effectVideoSel = sel(EffectClasses.effect);
+            const parts = [
+                orSel(ProfileEffectClasses.profileEffects, ProfileEffectClasses.profileEffect),
+                effectVideoSel ? `video${effectVideoSel}` : ""
+            ].filter(Boolean);
+            if (parts.length) push(ruleFor(parts.join(", "), "display: none !important"));
         }
         if (settings.store.hideServerBoosting) {
             push(ruleFor(orSel(BoostClasses.boostBar, BoostClasses.boostedGuild), "display: none !important"));
@@ -2543,8 +2584,12 @@ export default definePlugin({
                     if (!(node instanceof Element)) continue;
                     if (node instanceof HTMLImageElement) {
                         if (node.classList.contains("emoji") || node.src.includes("emojis")) rewrite(node);
-                    } else if (node.querySelector("img.emoji, img")) {
-                        node.querySelectorAll<HTMLImageElement>("img.emoji, img[src*=\"emojis\"]").forEach(rewrite);
+                    } else if (node.childElementCount > 0) {
+                        const imgs = node.getElementsByTagName("img");
+                        for (let i = 0; i < imgs.length; i++) {
+                            const img = imgs[i];
+                            if (img.classList.contains("emoji") || img.src.includes("emojis")) rewrite(img);
+                        }
                     }
                 }
             }
@@ -2594,8 +2639,15 @@ export default definePlugin({
             for (const r of records) {
                 for (const node of r.addedNodes) {
                     if (!(node instanceof Element)) continue;
-                    if (node instanceof HTMLVideoElement && /gif|media\.discord/i.test(node.src)) pause(node);
-                    else if (node.querySelector("video")) node.querySelectorAll<HTMLVideoElement>("video[src*=\"gif\"], video[src*=\"media.discord\"]").forEach(pause);
+                    if (node instanceof HTMLVideoElement) {
+                        if (/gif|media\.discord/i.test(node.src)) pause(node);
+                    } else if (node.childElementCount > 0) {
+                        const videos = node.getElementsByTagName("video");
+                        for (let i = 0; i < videos.length; i++) {
+                            const v = videos[i];
+                            if (/gif|media\.discord/i.test(v.src)) pause(v);
+                        }
+                    }
                 }
             }
         };
@@ -3030,8 +3082,12 @@ export default definePlugin({
             for (const r of records) {
                 for (const node of r.addedNodes) {
                     if (!(node instanceof Element)) continue;
-                    if (node instanceof HTMLImageElement && isAvatar(node)) freeze(node);
-                    else if (avatarSel && node.querySelector("img")) node.querySelectorAll<HTMLImageElement>(avatarSel).forEach(freeze);
+                    if (node instanceof HTMLImageElement) {
+                        freeze(node);
+                    } else if (node.childElementCount > 0) {
+                        const imgs = node.getElementsByTagName("img");
+                        for (let i = 0; i < imgs.length; i++) freeze(imgs[i]);
+                    }
                 }
             }
         };
@@ -3084,8 +3140,12 @@ export default definePlugin({
             for (const r of records) {
                 for (const node of r.addedNodes) {
                     if (!(node instanceof Element)) continue;
-                    if (node instanceof HTMLImageElement && isAvatar(node)) rewrite(node);
-                    else if (avatarSel && node.querySelector("img")) node.querySelectorAll<HTMLImageElement>(avatarSel).forEach(rewrite);
+                    if (node instanceof HTMLImageElement) {
+                        rewrite(node);
+                    } else if (node.childElementCount > 0) {
+                        const imgs = node.getElementsByTagName("img");
+                        for (let i = 0; i < imgs.length; i++) rewrite(imgs[i]);
+                    }
                 }
             }
         };
@@ -3131,15 +3191,23 @@ export default definePlugin({
     },
 
     installSpellcheckOpt() {
+        const seen = new WeakSet<Element>();
+        const disableSpellcheck = (target: Element) => {
+            if (target.getAttribute("data-op-nospell") === "1") return;
+            target.setAttribute("spellcheck", "false");
+            target.setAttribute("data-op-nospell", "1");
+        };
+        const isEditable = (el: Element): boolean => {
+            const tag = el.tagName;
+            return tag === "TEXTAREA" || tag === "INPUT" || el.hasAttribute("contenteditable");
+        };
         const set = (el: Element) => {
-            if (el.getAttribute("data-op-nospell") === "1") return;
-            if (el.matches("textarea, input, [contenteditable]")) {
-                el.setAttribute("spellcheck", "false");
+            if (seen.has(el)) return;
+            seen.add(el);
+            if (isEditable(el)) disableSpellcheck(el);
+            if (el.childElementCount > 0) {
+                el.querySelectorAll("textarea, input, [contenteditable]").forEach(disableSpellcheck);
             }
-            el.querySelectorAll("textarea, input, [contenteditable]").forEach(child => {
-                child.setAttribute("spellcheck", "false");
-            });
-            el.setAttribute("data-op-nospell", "1");
         };
         set(document.body);
 
