@@ -383,6 +383,7 @@ const placementManager = createConnectionPingPlacements(document);
 let connectionPingObserver: MutationObserver | undefined;
 let connectionPingTimer: number | undefined;
 let connectionPingEnabled = false;
+let connectionPingRafId: number | undefined;
 
 function syncConnectionPingPlacements() {
     if (!connectionPingEnabled) return;
@@ -396,20 +397,38 @@ function syncConnectionPingPlacements() {
     }, RTCConnectionStore?.isConnected?.() ? RTCConnectionStore?.getLastPing?.() : gatewayPing);
 }
 
-function onConnectionPingMutation() {
-    syncConnectionPingPlacements();
+function scheduleConnectionPingSync(records: MutationRecord[]) {
+    if (!connectionPingEnabled || connectionPingRafId !== undefined) return;
+    // Ignore mutations confined inside popover/menu overlays
+    let relevant = false;
+    for (let i = 0; i < records.length; i++) {
+        const target = records[i].target as Element | null;
+        if (target && !target.closest?.("#popover-portal")) {
+            relevant = true;
+            break;
+        }
+    }
+    if (!relevant) return;
+    connectionPingRafId = requestAnimationFrame(() => {
+        connectionPingRafId = undefined;
+        syncConnectionPingPlacements();
+    });
 }
 
 function startConnectionPingPlacements() {
     connectionPingEnabled = true;
     syncConnectionPingPlacements();
     connectionPingTimer = window.setInterval(syncConnectionPingPlacements, 1000);
-    connectionPingObserver = new MutationObserver(syncConnectionPingPlacements);
+    connectionPingObserver = new MutationObserver(scheduleConnectionPingSync);
     connectionPingObserver.observe(document.body, { childList: true, subtree: true });
 }
 
 function stopConnectionPingPlacements() {
     connectionPingEnabled = false;
+    if (connectionPingRafId !== undefined) {
+        cancelAnimationFrame(connectionPingRafId);
+        connectionPingRafId = undefined;
+    }
     connectionPingObserver?.disconnect();
     connectionPingObserver = undefined;
     if (connectionPingTimer !== undefined) window.clearInterval(connectionPingTimer);
