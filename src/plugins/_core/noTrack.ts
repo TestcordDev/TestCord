@@ -58,6 +58,49 @@ function isBadgeEvent(type: string, properties?: Record<string, unknown>) {
     return streamEvents.has(type) && properties?.context === "stream" && properties.participant_type !== "receiver";
 }
 
+let pendingTrackingCount = 0;
+let trackingFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let trackingUnloadHooked = false;
+
+function sendTrackingCounterIncrement(count: number) {
+    try {
+        VencordNative?.privacy?.incrementCounter?.("tracking", count);
+    } catch { }
+}
+
+function flushTrackingCounter() {
+    if (trackingFlushTimer !== null) {
+        clearTimeout(trackingFlushTimer);
+        trackingFlushTimer = null;
+    }
+    if (pendingTrackingCount <= 0) return;
+    const count = pendingTrackingCount;
+    pendingTrackingCount = 0;
+    sendTrackingCounterIncrement(count);
+}
+
+function queueTrackingCounterIncrement() {
+    if (!trackingUnloadHooked && typeof window !== "undefined") {
+        trackingUnloadHooked = true;
+        window.addEventListener("pagehide", flushTrackingCounter);
+        window.addEventListener("beforeunload", flushTrackingCounter);
+    }
+    // Leading-edge dispatch: report the first event immediately so counters
+    // reflect activity right away, then coalesce any burst within 1s into a
+    // single batched IPC call.
+    if (trackingFlushTimer === null) {
+        sendTrackingCounterIncrement(1);
+        if (typeof setTimeout === "function") {
+            trackingFlushTimer = setTimeout(flushTrackingCounter, 1000);
+            if (typeof (trackingFlushTimer as { unref?: () => void; })?.unref === "function") {
+                (trackingFlushTimer as { unref: () => void; }).unref();
+            }
+        }
+        return;
+    }
+    pendingTrackingCount++;
+}
+
 export default definePlugin({
     id: "NoTrack",
     name: "NoTrack",
@@ -121,9 +164,7 @@ export default definePlugin({
             if ((shouldAllowBadgeTracking() || badgeSpooferActive) && event?.event && isBadgeEvent(event.event, event.properties)) {
                 return;
             }
-            try {
-                VencordNative?.privacy?.incrementCounter?.("tracking");
-            } catch { }
+            queueTrackingCounterIncrement();
             event?.resolve?.();
         }
     },
