@@ -48,7 +48,10 @@ export function removeNicknameIcon(id: string) {
     return nicknameIcons.delete(id);
 }
 
+const EMPTY_ICONS: ReactNode[] = [];
+
 export function _renderIcons(props: NicknameIconProps) {
-    return getSortedIcons()
-        .map(([id, { factory: NicknameIcon }]) => <NicknameIcon key={id} {...props} />);
+    const icons = getSortedIcons();
+    if (icons.length === 0) return EMPTY_ICONS;
+    return icons.map(([id, { factory: NicknameIcon }]) => <NicknameIcon key={id} {...props} />);
 }
