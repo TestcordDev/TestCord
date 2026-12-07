@@ -103,6 +103,49 @@ export function makeClassNameRegex(className: string) {
     return new RegExp(`(?<=^|\\s)${escapeRegExp(className)}(?:_\\S*)?(?=$|\\s)`);
 }
 
+const CSS_TOKEN_FALLBACK = Symbol("cssTokenFallback");
+const cssClassTokenCache = new WeakMap<object, Set<string> | null | typeof CSS_TOKEN_FALLBACK>();
+const WHITESPACE_RE = /\s/;
+const WHITESPACE_SPLIT_RE = /\s+/;
+const MAX_CACHED_CSS_VALUE_LEN = 512;
+
+function getCssClassTokens(m: Record<string, unknown>): Set<string> | null | typeof CSS_TOKEN_FALLBACK {
+    const cached = cssClassTokenCache.get(m);
+    if (cached !== undefined) return cached;
+
+    let tokens: Set<string> | null = null;
+    for (const k in m) {
+        if (!Object.prototype.hasOwnProperty.call(m, k)) continue;
+        let v: unknown;
+        try {
+            v = m[k];
+        } catch {
+            continue;
+        }
+        if (typeof v !== "string" || v.length === 0) continue;
+        if (v.length > MAX_CACHED_CSS_VALUE_LEN) {
+            cssClassTokenCache.set(m, CSS_TOKEN_FALLBACK);
+            return CSS_TOKEN_FALLBACK;
+        }
+
+        if (tokens === null) tokens = new Set();
+        const parts = WHITESPACE_RE.test(v) ? v.split(WHITESPACE_SPLIT_RE) : [v];
+        for (let i = 0; i < parts.length; i++) {
+            const tok = parts[i];
+            if (!tok) continue;
+            tokens.add(tok);
+            let u = tok.indexOf("_");
+            while (u !== -1) {
+                if (u > 0) tokens.add(tok.slice(0, u));
+                u = tok.indexOf("_", u + 1);
+            }
+        }
+    }
+
+    cssClassTokenCache.set(m, tokens);
+    return tokens;
+}
+
 export const filters = {
     byProps: (...props: PropsFilter): FilterFn => {
         const filter = m => props.length === 1
@@ -150,11 +193,24 @@ export const filters = {
     },
 
     byClassNames: (...classes: string[]): FilterFn => {
-        const regexes = classes.map(makeClassNameRegex);
+        const canUseTokenCache = classes.length > 0 && classes.every(c => c.length > 0 && !WHITESPACE_RE.test(c));
+        let regexes: RegExp[] | null = canUseTokenCache ? null : classes.map(makeClassNameRegex);
 
         return (m: any) => {
-            if (typeof m !== "object") return false;
+            if (typeof m !== "object" || m === null) return false;
 
+            if (canUseTokenCache) {
+                const tokens = getCssClassTokens(m);
+                if (tokens === null) return false;
+                if (tokens !== CSS_TOKEN_FALLBACK) {
+                    for (let i = 0; i < classes.length; i++) {
+                        if (!tokens.has(classes[i])) return false;
+                    }
+                    return true;
+                }
+            }
+
+            if (regexes === null) regexes = classes.map(makeClassNameRegex);
             const values = Object.values(m);
             return regexes.every(cls => values.some(v => typeof v === "string" && cls.test(v)));
         };
