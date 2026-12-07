@@ -17,7 +17,9 @@
 */
 
 import { getErrorBoundary } from "@components/ErrorBoundary";
+import { Logger } from "@utils/Logger";
 import { Channel, User } from "@vencord/discord-types";
+import { React } from "@webpack/common";
 import { JSX } from "react";
 
 export type DecoratorProps = {
@@ -30,38 +32,84 @@ export type DecoratorProps = {
 };
 
 export type MemberListDecoratorFactory = (props: DecoratorProps) => JSX.Element | null;
+export type MemberListDecoratorPredicate = (props: DecoratorProps) => boolean;
 type OnlyIn = "guilds" | "dms";
 
-export const decoratorsFactories = new Map<string, { render: MemberListDecoratorFactory, onlyIn?: OnlyIn; }>();
+interface DecoratorEntry {
+    key: string;
+    render: MemberListDecoratorFactory;
+    errorMessage: string;
+    shouldRender?: MemberListDecoratorPredicate;
+}
 
-// Same reasoning as the message decoration/accessory registries: this string was
-// rebuilt for every decorator on every rendered member row, and the member list
-// renders a row per member per scroll frame.
-const decoratorErrorMessages = new Map<string, string>();
+const logger = new Logger("MemberListDecorators");
 
-export function addMemberListDecorator(identifier: string, render: MemberListDecoratorFactory, onlyIn?: OnlyIn) {
-    decoratorsFactories.set(identifier, { render, onlyIn });
-    decoratorErrorMessages.set(identifier, `Failed to render ${identifier} Member List Decorator`);
+export const decoratorsFactories = new Map<string, { render: MemberListDecoratorFactory, onlyIn?: OnlyIn; shouldRender?: MemberListDecoratorPredicate; }>();
+
+let guildDecoratorEntries: DecoratorEntry[] = [];
+let dmDecoratorEntries: DecoratorEntry[] = [];
+
+function rebuildDecoratorEntries() {
+    const guild: DecoratorEntry[] = [];
+    const dm: DecoratorEntry[] = [];
+
+    for (const [key, { render, onlyIn, shouldRender }] of decoratorsFactories) {
+        const entry: DecoratorEntry = {
+            key,
+            render,
+            errorMessage: `Failed to render ${key} Member List Decorator`,
+            shouldRender
+        };
+        if (onlyIn !== "dms") guild.push(entry);
+        if (onlyIn !== "guilds") dm.push(entry);
+    }
+
+    guildDecoratorEntries = guild;
+    dmDecoratorEntries = dm;
+}
+
+export function addMemberListDecorator(
+    identifier: string,
+    render: MemberListDecoratorFactory,
+    onlyIn?: OnlyIn,
+    shouldRender?: MemberListDecoratorPredicate
+) {
+    decoratorsFactories.set(identifier, { render, onlyIn, shouldRender });
+    rebuildDecoratorEntries();
 }
 
 export function removeMemberListDecorator(identifier: string) {
-    decoratorsFactories.delete(identifier);
-    decoratorErrorMessages.delete(identifier);
+    if (decoratorsFactories.delete(identifier)) {
+        rebuildDecoratorEntries();
+    }
 }
 
 export function __getDecorators(props: DecoratorProps, type: "guild" | "dm"): JSX.Element | null {
-    if (decoratorsFactories.size === 0) return null;
+    const entries = type === "guild" ? guildDecoratorEntries : dmDecoratorEntries;
+    const len = entries.length;
+    if (len === 0) return null;
 
     const Boundary = getErrorBoundary();
+    const childProps = props.type === type ? props : { ...props, type };
     const decorators: JSX.Element[] = [];
 
-    for (const [key, { render: Decoration, onlyIn }] of decoratorsFactories) {
-        if ((onlyIn === "guilds" && type !== "guild") || (onlyIn === "dms" && type !== "dm")) continue;
+    for (let i = 0; i < len; i++) {
+        const entry = entries[i];
+        if (entry.shouldRender) {
+            try {
+                if (!entry.shouldRender(childProps)) continue;
+            } catch (e) {
+                logger.error(`Failed to evaluate ${entry.key} Member List Decorator predicate`, e);
+                continue;
+            }
+        }
 
         decorators.push(
-            <Boundary noop key={key} message={decoratorErrorMessages.get(key)}>
-                <Decoration {...props} type={type} />
-            </Boundary>
+            React.createElement(
+                Boundary,
+                { noop: true, key: entry.key, message: entry.errorMessage },
+                React.createElement(entry.render, childProps)
+            )
         );
     }
 
