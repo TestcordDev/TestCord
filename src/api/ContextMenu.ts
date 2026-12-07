@@ -940,3 +940,48 @@ export function _verifySyncFixedFloating(
     return _positionSyncFixedFloating(refEl, floatEl, placement, strategy, middleware, useTransform, isOpen, true);
 }
 
+interface MemoizedLayerProps {
+    render: (pos: { position: any; }, update: () => void) => any;
+    position: any;
+    update: () => void;
+}
+
+let MemoizedContextMenuLayer: React.MemoExoticComponent<(props: MemoizedLayerProps) => any> | null = null;
+
+function getMemoizedContextMenuLayer() {
+    if (!MemoizedContextMenuLayer) {
+        MemoizedContextMenuLayer = React.memo(function ContextMenuLayerContent({ render, position, update }: MemoizedLayerProps) {
+            return render({ position }, update);
+        });
+    }
+    return MemoizedContextMenuLayer;
+}
+
+/**
+ * Returns a stable `renderLayer` callback for Discord's Mana Popover context menu wrapper.
+ * Prevents Floating UI's internal positioning state updates (`setFloating`, `setPositionReference`,
+ * and async `computePosition`) from re-rendering the entire context menu tree and all Vencord patches
+ * multiple times per open while preserving live `onHeightUpdate` and internal store reactivity.
+ */
+export function _useStableContextMenuLayer(
+    render: (pos: { position: any; }, update: () => void) => any,
+    position: any
+) {
+    const updateRef = React.useRef<(() => void) | undefined>(undefined);
+    const stableUpdate = React.useCallback(() => {
+        updateRef.current?.();
+    }, []);
+
+    return React.useCallback(
+        ({ update }: { update: () => void; }) => {
+            updateRef.current = update;
+            return React.createElement(getMemoizedContextMenuLayer(), {
+                render,
+                position,
+                update: stableUpdate,
+            });
+        },
+        [render, position, stableUpdate]
+    );
+}
+

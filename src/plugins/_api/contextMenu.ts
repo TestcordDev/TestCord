@@ -179,6 +179,15 @@ export default definePlugin({
             }
         },
 
+        // Memoize ContextMenu renderLayer so Floating UI positioning updates do not re-render the entire menu tree 3x per open
+        {
+            find: "repositionOnContentChange:null!=",
+            replacement: {
+                match: /renderLayer:(\i)=>\{let\{update:(\i)\}=\1;return (\i)\(\{position:(\i)\},\2\)\}/,
+                replace: "renderLayer:Vencord.Api.ContextMenu._useStableContextMenuLayer($3,$4)",
+            }
+        },
+
     ],
 
     start() {
