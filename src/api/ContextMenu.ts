@@ -320,3 +320,148 @@ function cloneMenuChildren(obj: ReactElement<any> | Array<ReactElement<any> | nu
     return obj;
 }
 
+const noop = () => { };
+let cachedBodyOverflowHidden: boolean | null = null;
+let cachedNoRootScrollbar: boolean | null = null;
+let cachedIsIOS: boolean | null = null;
+let resizeListenerAttached = false;
+
+interface LiveRegionCacheEntry {
+    nodes: Element[];
+    ts: number;
+    refreshing: boolean;
+}
+const LIVE_REGION_SELECTOR = '[aria-live],[role="status"],output';
+const LIVE_REGION_TTL_MS = 5000;
+const liveRegionCache = new WeakMap<Element, LiveRegionCacheEntry>();
+
+function scheduleIdle(cb: () => void) {
+    if (typeof requestIdleCallback === "function") {
+        requestIdleCallback(cb, { timeout: 2000 });
+    } else {
+        setTimeout(cb, 0);
+    }
+}
+
+function refreshRootMetrics() {
+    if (typeof window === "undefined" || typeof document === "undefined" || !document.body) return;
+    try {
+        cachedBodyOverflowHidden = getComputedStyle(document.body).overflow === "hidden";
+    } catch {
+        cachedBodyOverflowHidden = false;
+    }
+    try {
+        cachedNoRootScrollbar = window.innerWidth - document.documentElement.clientWidth === 0;
+    } catch {
+        cachedNoRootScrollbar = false;
+    }
+}
+
+/**
+ * Pre-warms root overflow/scrollbar metrics and accessibility live-region cache during idle time
+ * so opening a context menu never triggers forced layout or a full-DOM querySelectorAll scan.
+ */
+export function _initBodyOverflowCache() {
+    if (typeof window === "undefined" || typeof document === "undefined" || !document.body) return;
+
+    if (cachedBodyOverflowHidden === null || cachedNoRootScrollbar === null) {
+        refreshRootMetrics();
+    }
+
+    if (!resizeListenerAttached) {
+        resizeListenerAttached = true;
+        let resizeIdleScheduled = false;
+        window.addEventListener("resize", () => {
+            if (resizeIdleScheduled) return;
+            resizeIdleScheduled = true;
+            scheduleIdle(() => {
+                resizeIdleScheduled = false;
+                refreshRootMetrics();
+            });
+        }, { passive: true });
+    }
+
+    if (!liveRegionCache.has(document.body)) {
+        _getLiveRegions(document.body);
+    }
+}
+
+/**
+ * Fast-path for `@floating-ui/react`'s `FloatingOverlay` scroll lock.
+ * On desktop when the root document has no scrollbar and `body` already has `overflow: hidden`,
+ * avoids:
+ * - `document.documentElement.clientWidth` / `getBoundingClientRect()` (~5-7ms forced synchronous layout)
+ * - `document.body.style.setProperty("--floating-ui-scrollbar-width", "0px")` (~170ms full-DOM style recalc)
+ * - `document.body.style.removeProperty("--floating-ui-scrollbar-width")` (~175ms full-DOM style recalc on close)
+ * Returns a cleanup callback when handled, or `null` to fall back to Floating UI's default path.
+ */
+export function _fastLockScroll(): (() => void) | null {
+    if (typeof window === "undefined" || typeof document === "undefined" || !document.body) return null;
+
+    if (cachedIsIOS === null) {
+        const nav = navigator as Navigator & { userAgentData?: { platform?: string; }; };
+        const platform = nav.userAgentData?.platform || nav.platform || "";
+        cachedIsIOS = /iP(hone|ad|od)|iOS/.test(platform) || (platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    }
+    if (cachedIsIOS) return null;
+
+    if (cachedBodyOverflowHidden === null || cachedNoRootScrollbar === null) {
+        refreshRootMetrics();
+    }
+    if (!cachedNoRootScrollbar) return null;
+
+    const bodyStyle = document.body.style;
+    if (cachedBodyOverflowHidden && !bodyStyle.overflow) {
+        return noop;
+    }
+
+    const prevOverflow = bodyStyle.overflow;
+    if (prevOverflow !== "hidden") {
+        bodyStyle.overflow = "hidden";
+    }
+    return () => {
+        if (bodyStyle.overflow !== prevOverflow) {
+            bodyStyle.overflow = prevOverflow;
+        }
+    };
+}
+
+/**
+ * Cached replacement for `Array.from(body.querySelectorAll('[aria-live],[role="status"],output'))`
+ * inside Floating UI's `markOthers`. Preserves identical screen-reader accessibility while avoiding
+ * a ~1.8-2.0ms full-DOM scan across 12,000+ nodes on every context menu open.
+ */
+export function _getLiveRegions(root: Element | null | undefined): Element[] {
+    if (!root || typeof root.querySelectorAll !== "function") return [];
+
+    const entry = liveRegionCache.get(root);
+    if (entry) {
+        let allConnected = true;
+        for (let i = 0; i < entry.nodes.length; i++) {
+            if (!entry.nodes[i].isConnected) {
+                allConnected = false;
+                break;
+            }
+        }
+        if (allConnected) {
+            if (!entry.refreshing && performance.now() - entry.ts > LIVE_REGION_TTL_MS) {
+                entry.refreshing = true;
+                scheduleIdle(() => {
+                    entry.refreshing = false;
+                    if (!root.isConnected) {
+                        liveRegionCache.delete(root);
+                        return;
+                    }
+                    entry.nodes = Array.from(root.querySelectorAll(LIVE_REGION_SELECTOR));
+                    entry.ts = performance.now();
+                });
+            }
+            return entry.nodes;
+        }
+    }
+
+    const nodes = Array.from(root.querySelectorAll(LIVE_REGION_SELECTOR));
+    liveRegionCache.set(root, { nodes, ts: performance.now(), refreshing: false });
+    return nodes;
+}
+

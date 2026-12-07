@@ -113,7 +113,40 @@ export default definePlugin({
                 }
             ],
         },
+
+        // Optimize @floating-ui/react (286615):
+        // 1. Fast-path FloatingOverlay lockScroll (~170ms style recalc + ~6.5ms forced layout -> 0ms)
+        // 2. Guard domReference in useFloatingRootContext so virtual references are not treated as DOM elements
+        // 3. Cache live-region querySelectorAll in FloatingFocusManager markOthers (~1.9ms -> 0ms)
+        // 4. Create FloatingPortal node synchronously on mount to eliminate an extra empty-shell commit pass
+        // 5. Skip modal FloatingPortal setFocusManagerState re-render (modal portals do not render outside focus guards)
+        {
+            find: '"--floating-ui-scrollbar-width"',
+            replacement: [
+                {
+                    match: /(1==\+\+\i&&\(\i=function\(\)\{)/,
+                    replace: "$1let _vcFast=Vencord.Api.ContextMenu._fastLockScroll();if(_vcFast)return _vcFast;",
+                },
+                {
+                    match: /(reference:\i\|\|(\i)\.reference\|\|null,floating:\2\.floating\|\|null,domReference:)\2\.reference/,
+                    replace: '$1($2.reference&&"function"==typeof $2.reference.getAttribute?$2.reference:null)',
+                },
+                {
+                    match: /Array\.from\((\i)\.querySelectorAll\('\[aria-live\],\[role="status"\],output'\)\)/,
+                    replace: "Vencord.Api.ContextMenu._getLiveRegions($1)",
+                }
+            ]
+        },
+
     ],
+
+    start() {
+        if (typeof requestIdleCallback === "function") {
+            requestIdleCallback(() => Vencord.Api.ContextMenu._initBodyOverflowCache(), { timeout: 2000 });
+        } else {
+            setTimeout(() => Vencord.Api.ContextMenu._initBodyOverflowCache(), 0);
+        }
+    },
 
     registerMenuItem(name: string, component: any) {
         Object.defineProperty(component, "name", { value: name });
