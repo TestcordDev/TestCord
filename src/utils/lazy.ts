@@ -133,6 +133,18 @@ handler.getOwnPropertyDescriptor = (target, p) => {
     return descriptor;
 };
 
+let lazyTickId = 0;
+let tickAdvanceScheduled = false;
+
+function scheduleLazyTickAdvance() {
+    if (tickAdvanceScheduled) return;
+    tickAdvanceScheduled = true;
+    setTimeout(() => {
+        tickAdvanceScheduled = false;
+        lazyTickId++;
+    }, 0);
+}
+
 /**
  * Wraps the result of {@link makeLazy} in a Proxy you can consume as if it wasn't lazy.
  * On first property access, the lazy is evaluated
@@ -144,9 +156,9 @@ handler.getOwnPropertyDescriptor = (target, p) => {
  * @example const mod = proxyLazy(() => findByProps("blah")); console.log(mod.blah);
  */
 export function proxyLazy<T>(factory: () => T, attempts = 5, isChild = false, getVersion?: () => number): T {
-    let isSameTick = true;
+    const createdTick = isChild ? -1 : lazyTickId;
     if (!isChild)
-        setTimeout(() => isSameTick = false, 0);
+        scheduleLazyTickAdvance();
 
     let tries = 0;
     let resolved = false;
@@ -185,7 +197,9 @@ export function proxyLazy<T>(factory: () => T, attempts = 5, isChild = false, ge
             if (p === SYM_LAZY_CACHED || p === SYM_LAZY_GET)
                 return Reflect.get(target, p, receiver);
 
-            if (isChild || !isSameTick) {
+            const isSameTick = !isChild && lazyTickId === createdTick;
+
+            if (!isSameTick) {
                 if (isResolvedObject)
                     return Reflect.get(cached as object, p, receiver);
                 if (resolved && cached == null)
@@ -196,7 +210,7 @@ export function proxyLazy<T>(factory: () => T, attempts = 5, isChild = false, ge
             // thus, we lazy proxy the get access to make things like destructuring work as expected
             // meow here will also be a lazy
             // `const { meow } = findByPropsLazy("meow");`
-            if (!isChild && isSameTick)
+            if (isSameTick)
                 return proxyLazy(
                     () => {
                         const val = target[SYM_LAZY_GET]();
