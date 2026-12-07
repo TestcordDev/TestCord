@@ -54,8 +54,8 @@ export const settings = definePluginSettings({
         stickToMarkers: true
     },
     reduceHardwareAcceleration: {
-        type: OptionType.BOOLEAN, default: true,
-        description: "Disable hardware acceleration (requires a Discord restart)"
+        type: OptionType.BOOLEAN, default: false,
+        description: "Prompt to disable hardware acceleration (reduces GPU use for games, but lowers Discord UI FPS to CPU software rendering)"
     },
     // Hardware acceleration change restart prompt option
     autoRestartOnHardwareChange: {
