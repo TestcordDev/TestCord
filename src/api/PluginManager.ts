@@ -364,18 +364,19 @@ export function subscribePluginFluxEvents(p: Plugin, fluxDispatcher: typeof Flux
             const original = originals[event] ?? currentHandler;
             originals[event] = original;
 
+            const fluxCategory = `flux:${event}`;
             const wrappedHandler = p.flux[event] = function () {
                 try {
-                    const res = PluginProfiler.profileExecution(p.name, `flux:${event}`, () => original.apply(p, arguments as any));
+                    const res = PluginProfiler.profileApply(p.name, fluxCategory, original, p, arguments);
                     return res instanceof Promise
                         ? res.catch(e => {
                             logger.error(`${p.name}: Error while handling ${event}\n`, e);
-                            PluginHealth.recordRuntimeError(p.name, `flux:${event}`, e);
+                            PluginHealth.recordRuntimeError(p.name, fluxCategory, e);
                         })
                         : res;
                 } catch (e) {
                     logger.error(`${p.name}: Error while handling ${event}\n`, e);
-                    PluginHealth.recordRuntimeError(p.name, `flux:${event}`, e);
+                    PluginHealth.recordRuntimeError(p.name, fluxCategory, e);
                 }
             };
 

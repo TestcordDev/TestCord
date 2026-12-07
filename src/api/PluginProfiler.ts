@@ -226,6 +226,8 @@ function ensureSurface(metrics: RawPluginMetrics, surface: string): SurfaceStats
 let notifyTimer: ReturnType<typeof setTimeout> | null = null;
 
 function notifySubscribers(immediate = false) {
+    if (listeners.size === 0) return;
+
     if (immediate) {
         if (notifyTimer) {
             clearTimeout(notifyTimer);
@@ -244,6 +246,7 @@ function notifySubscribers(immediate = false) {
     if (notifyTimer) return;
     notifyTimer = setTimeout(() => {
         notifyTimer = null;
+        if (listeners.size === 0) return;
         for (const listener of listeners) {
             try {
                 listener();
@@ -258,6 +261,9 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
     if (value === null) return false;
     const valueType = typeof value;
     if (valueType !== "object" && valueType !== "function") return false;
+    // Fast-path skip React elements (the most common return value on render surfaces)
+    // to avoid a prototype-chain miss on `.then` for every decorated row.
+    if ((value as { $$typeof?: unknown }).$$typeof !== undefined) return false;
     const { then } = (value as { then?: unknown });
     return typeof then === "function";
 }
@@ -326,8 +332,8 @@ function wrapObjectMethod(owner: Record<PropertyKey, unknown>, key: string, plug
         if (typeof original !== "function" || measuredFunctions.has(original)) return;
 
         rememberSourceSnippet(pluginName, surface, `${surface} callback`, original);
-        const wrapped = function (this: unknown, ...args: unknown[]) {
-            return PluginProfiler.profileExecution(pluginName, surface, () => (original as Function).apply(this, args));
+        const wrapped = function (this: unknown) {
+            return PluginProfiler.profileApply(pluginName, surface, original as (...args: any[]) => unknown, this, arguments);
         };
         measuredFunctions.add(wrapped);
         owner[key] = wrapped;
@@ -411,14 +417,17 @@ function rememberListener(target: EventTarget, type: string, listener: EventList
 
 function forgetListener(target: EventTarget, type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) {
     const targetListeners = listenerOwners.get(target);
-    const key = getEventKey(type, options);
-    const listenersForType = targetListeners?.get(key);
-    const pluginName = listenersForType?.get(listener);
+    if (!targetListeners) return;
 
+    const key = getEventKey(type, options);
+    const listenersForType = targetListeners.get(key);
+    if (!listenersForType) return;
+
+    const pluginName = listenersForType.get(listener);
     if (!pluginName) return;
 
-    listenersForType?.delete(listener);
-    if (listenersForType?.size === 0) targetListeners?.delete(key);
+    listenersForType.delete(listener);
+    if (listenersForType.size === 0) targetListeners.delete(key);
     changeListenerCount(pluginName, -1);
 
     if (metricsRegistry.has(pluginName)) notifySubscribers();
@@ -646,13 +655,28 @@ export const PluginProfiler = {
      */
     profileExecution<T>(pluginName: string, category: string, fn: () => T): T {
         if (!pluginName) return fn();
+        return this.profileApply(pluginName, category, fn, undefined, undefined);
+    },
 
-        // `performance.memory.usedJSHeapSize` is not a plain field read in Chromium; it
-        // materialises heap statistics. This wrapper runs for every flux handler, every
-        // message accessory and every lifecycle call, so the two reads per invocation
-        // are skipped until something has actually asked to see them. Sticky rather than
-        // "currently subscribed", so closing the Health tab does not silently blank the
-        // heap columns for the rest of the session.
+    /**
+     * Measure synchronous execution time while invoking `fn` with `(thisArg, args)` directly,
+     * avoiding per-call closure and rest-array allocations on hot render and Flux surfaces.
+     */
+    profileApply<T>(
+        pluginName: string,
+        category: string,
+        fn: (...args: any[]) => T,
+        thisArg: unknown,
+        args: ArrayLike<unknown> | undefined
+    ): T {
+        if (!pluginName) {
+            return args ? fn.apply(thisArg, args as unknown[]) : fn.call(thisArg);
+        }
+
+        // `performance.memory.usedJSHeapSize` materialises V8 heap statistics on every read.
+        // Only sample it while an active profiler subscriber is watching so closing the Health
+        // tab stops paying 2× C++ heap queries on every hot render/Flux callback; previously
+        // recorded `lastHeapBytes`/`allocatedHeapBytes` stay intact on `metrics`.
         const trackHeap = heapTrackingEnabled;
         const beforeHeap = trackHeap ? (performance as any)?.memory?.usedJSHeapSize : undefined;
         const start = performance.now();
@@ -661,7 +685,7 @@ export const PluginProfiler = {
         activeStack.push(pluginName);
 
         try {
-            const result = fn();
+            const result = args ? fn.apply(thisArg, args as unknown[]) : fn.call(thisArg);
 
             if (isPromiseLike(result)) {
                 const asyncStart = performance.now();
@@ -900,7 +924,16 @@ export const PluginProfiler = {
     subscribe(listener: () => void): () => void {
         listeners.add(listener);
         heapTrackingEnabled = true;
-        return () => listeners.delete(listener);
+        return () => {
+            listeners.delete(listener);
+            if (listeners.size === 0) {
+                heapTrackingEnabled = false;
+                if (notifyTimer) {
+                    clearTimeout(notifyTimer);
+                    notifyTimer = null;
+                }
+            }
+        };
     }
 };
 
