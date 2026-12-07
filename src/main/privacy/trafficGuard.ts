@@ -120,6 +120,20 @@ const BADGE_SCIENCE_EVENTS = [
 
 const MAX_SCIENCE_GUNZIP_BYTES = 2 * 1024 * 1024;
 
+function looksLikePlainJson(bytes: Buffer): boolean {
+    let i = 0;
+    const len = bytes.length;
+    while (i < len) {
+        const b = bytes[i];
+        if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) {
+            i++;
+            continue;
+        }
+        return b === 0x7b || b === 0x5b; // '{' or '['
+    }
+    return false;
+}
+
 function decodeScienceUpload(bytes: Buffer): string {
     if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
         try {
@@ -130,6 +144,11 @@ function decodeScienceUpload(bytes: Buffer): string {
     }
     const raw = bytes.toString("utf8");
     if (BADGE_SCIENCE_EVENTS.some(event => raw.includes(event))) {
+        return raw;
+    }
+    // Plain JSON uploads cannot be zlib/brotli/raw-deflate streams; avoid throwing
+    // two native C++ decompression exceptions on every non-badge science payload.
+    if (looksLikePlainJson(bytes)) {
         return raw;
     }
     if (bytes.length >= 2 && bytes[0] === 0x78) {
@@ -144,6 +163,59 @@ function decodeScienceUpload(bytes: Buffer): string {
         return inflateRawSync(bytes, { maxOutputLength: MAX_SCIENCE_GUNZIP_BYTES }).toString("utf8");
     } catch {
         return raw;
+    }
+}
+
+class RingBuffer<T> {
+    private items: Array<T | undefined>;
+    private head = 0;
+    private count = 0;
+    private capacity: number;
+
+    constructor(capacity: number) {
+        this.capacity = Math.max(1, capacity);
+        this.items = new Array(this.capacity);
+    }
+
+    push(item: T): void {
+        if (this.count < this.capacity) {
+            const idx = (this.head + this.count) % this.capacity;
+            this.items[idx] = item;
+            this.count++;
+        } else {
+            this.items[this.head] = item;
+            this.head = (this.head + 1) % this.capacity;
+        }
+    }
+
+    toNewestFirstArray(): T[] {
+        const out = new Array<T>(this.count);
+        for (let i = 0; i < this.count; i++) {
+            const idx = (this.head + this.count - 1 - i) % this.capacity;
+            out[i] = this.items[idx]!;
+        }
+        return out;
+    }
+
+    setCapacity(newCapacity: number): void {
+        const nextCap = Math.max(1, newCapacity);
+        if (nextCap === this.capacity) return;
+        const keep = Math.min(this.count, nextCap);
+        const nextItems = new Array<T | undefined>(nextCap);
+        const startOffset = this.count - keep;
+        for (let i = 0; i < keep; i++) {
+            nextItems[i] = this.items[(this.head + startOffset + i) % this.capacity];
+        }
+        this.items = nextItems;
+        this.capacity = nextCap;
+        this.head = 0;
+        this.count = keep;
+    }
+
+    clear(): void {
+        this.items = new Array(this.capacity);
+        this.head = 0;
+        this.count = 0;
     }
 }
 
@@ -281,10 +353,10 @@ class TrafficGuardEngine {
         metrics: 0,
         linkTracker: 0
     };
-    private logs: BlockedEventLog[] = [];
     private maxLogs = 500;
-    private allowedLogs: AllowedEventLog[] = [];
+    private logs = new RingBuffer<BlockedEventLog>(500);
     private maxAllowedLogs = 1000;
+    private allowedLogs = new RingBuffer<AllowedEventLog>(1000);
     private alerts: SecurityAlert[] = [];
     private maxAlerts = 100;
 
@@ -398,6 +470,8 @@ class TrafficGuardEngine {
                 if (typeof parsed.maxLogs === "number" && parsed.maxLogs >= 50) {
                     this.maxLogs = parsed.maxLogs;
                     this.maxAllowedLogs = parsed.maxLogs;
+                    this.logs.setCapacity(this.maxLogs);
+                    this.allowedLogs.setCapacity(this.maxAllowedLogs);
                 }
                 if (parsed.shields && typeof parsed.shields === "object") {
                     for (const [key, value] of Object.entries(parsed.shields)) {
@@ -446,12 +520,8 @@ class TrafficGuardEngine {
         const num = Math.max(50, Math.min(20000, Math.floor(limit)));
         this.maxLogs = num;
         this.maxAllowedLogs = num;
-        while (this.logs.length > this.maxLogs) {
-            this.logs.pop();
-        }
-        while (this.allowedLogs.length > this.maxAllowedLogs) {
-            this.allowedLogs.pop();
-        }
+        this.logs.setCapacity(this.maxLogs);
+        this.allowedLogs.setCapacity(this.maxAllowedLogs);
         this.saveHostRules();
         return this.maxLogs;
     }
@@ -592,15 +662,15 @@ class TrafficGuardEngine {
             if (this.ruleForHost(host) === "block") {
                 this.counters.totalBlocked++;
                 this.trackOutboundRoute(url, true);
-                this.logBlockedEvent(url, "Blocked by Host Rule", "hostRule", "blocked");
+                this.logBlockedEvent(url, "Blocked by Host Rule", "hostRule", "blocked", host);
                 return callback({ cancel: true });
             }
 
             // Always permit official Testcord hosts (testcord.dev and subdomains)
             // unless the user explicitly added a per-host block rule above.
             if (isTestcordHost(host)) {
-                this.trackOutboundRoute(url, false);
-                this.logAllowedEvent(url, details.method, details.resourceType, host);
+                const routeGroup = this.trackOutboundRoute(url, false);
+                this.logAllowedEvent(url, details.method, details.resourceType, host, routeGroup);
                 return callback({ cancel: false });
             }
 
@@ -612,14 +682,14 @@ class TrafficGuardEngine {
                     this.counters.totalBlocked++;
                     this.counters.remoteCode++;
                     this.trackOutboundRoute(url, true);
-                    this.logBlockedEvent(url, `Malicious Remote Code Blocked ("${keyword}")`, "remoteCode", "alert");
+                    this.logBlockedEvent(url, `Malicious Remote Code Blocked ("${keyword}")`, "remoteCode", "alert", host);
                     this.raiseAlert(url, host, keyword);
                     return callback({ cancel: true });
                 }
                 // No signature — log for visibility and let it through. Counted
                 // and logged only here so the request isn't double-bookkept in
                 // the allowed list as well.
-                this.logBlockedEvent(url, "Remote Code Observed", "remoteCode", "monitored");
+                this.logBlockedEvent(url, "Remote Code Observed", "remoteCode", "monitored", host);
                 this.trackOutboundRoute(url, false);
                 return callback({ cancel: false });
             }
@@ -676,7 +746,7 @@ class TrafficGuardEngine {
                 else if (isRtcDiagnostics) category = "rtcDiagnostics";
                 else if (isRemoteLogging) category = "remoteLogging";
 
-                this.logBlockedEvent(url, "Dropped & Stripped", category, "blocked");
+                this.logBlockedEvent(url, "Dropped & Stripped", category, "blocked", host);
                 return callback({ cancel: true });
             }
 
@@ -684,7 +754,7 @@ class TrafficGuardEngine {
             // Logged only here so it doesn't also appear in the allowed list.
             if (url.includes("/api/webhooks/") && this.shields.webhookGuard) {
                 this.counters.webhooks++;
-                this.logBlockedEvent(url, "Webhook Payload Monitored", "webhooks", "monitored");
+                this.logBlockedEvent(url, "Webhook Payload Monitored", "webhooks", "monitored", host);
                 this.trackOutboundRoute(url, false);
                 return callback({ cancel: false });
             }
@@ -700,15 +770,15 @@ class TrafficGuardEngine {
                 if (cleaned && cleaned !== url) {
                     this.counters.totalStripped++;
                     this.counters.linkTracker++;
-                    this.logBlockedEvent(url, `Tracking Params Stripped \u2192 ${cleaned}`, "linkTracker", "stripped");
+                    this.logBlockedEvent(url, `Tracking Params Stripped \u2192 ${cleaned}`, "linkTracker", "stripped", host);
                     // The redirected request re-enters this interceptor and is
                     // counted as allowed there; don't count it here as well.
                     return callback({ redirectURL: cleaned });
                 }
             }
 
-            this.trackOutboundRoute(url, false);
-            this.logAllowedEvent(url, details.method, details.resourceType, host);
+            const routeGroup = this.trackOutboundRoute(url, false);
+            this.logAllowedEvent(url, details.method, details.resourceType, host, routeGroup);
             callback({ cancel: false });
         });
 
@@ -717,6 +787,31 @@ class TrafficGuardEngine {
 
             if (!url.startsWith("http://") && !url.startsWith("https://")) {
                 return callback({ requestHeaders: details.requestHeaders });
+            }
+
+            // Fast-path: most requests (CDN, images, assets) carry no Authorization
+            // header. Check headers before parsing the URL or evaluating host rules.
+            const headers = details.requestHeaders;
+            if (!headers) {
+                return callback({ requestHeaders: headers });
+            }
+
+            let authKey: string | undefined;
+            if (headers.Authorization) {
+                authKey = "Authorization";
+            } else if (headers.authorization) {
+                authKey = "authorization";
+            } else {
+                for (const key in headers) {
+                    if (key.length === 13 && key.toLowerCase() === "authorization" && headers[key]) {
+                        authKey = key;
+                        break;
+                    }
+                }
+            }
+
+            if (!authKey) {
+                return callback({ requestHeaders: headers });
             }
 
             let host = "";
@@ -732,36 +827,34 @@ class TrafficGuardEngine {
             // An explicit allow rule means the user trusts this host with the
             // token — do not strip.
             if (rule === "allow") {
-                return callback({ requestHeaders: details.requestHeaders });
+                return callback({ requestHeaders: headers });
             }
 
-            const authKey = Object.keys(details.requestHeaders || {}).find(k => k.toLowerCase() === "authorization");
-            const hasAuth = Boolean(authKey && details.requestHeaders[authKey]);
             const isExempt = TOKEN_GUARD_EXEMPT_HOSTS.some(h => host === h || host.endsWith("." + h));
 
-            const shouldStrip = hasAuth
-                && (!isDiscordDomain || rule === "block")
+            const shouldStrip = (!isDiscordDomain || rule === "block")
                 && (rule === "block" || (this.shields.tokenGuard && !isExempt));
 
-            if (shouldStrip && authKey) {
-                delete details.requestHeaders[authKey];
+            if (shouldStrip) {
+                delete headers[authKey];
                 this.counters.totalStripped++;
                 this.counters.tokens++;
-                this.logBlockedEvent(url, "Authorization Header Stripped", "tokens", "stripped");
+                this.logBlockedEvent(url, "Authorization Header Stripped", "tokens", "stripped", host);
             }
 
-            callback({ requestHeaders: details.requestHeaders });
+            callback({ requestHeaders: headers });
         });
     }
 
-    private trackOutboundRoute(url: string, blocked: boolean) {
+    private trackOutboundRoute(url: string, blocked: boolean): string {
         for (const route of this.outboundRoutes) {
             if (route.endpoints.some(ep => url.includes(ep))) {
                 if (blocked) route.blockedCount++;
                 else route.count++;
-                break;
+                return route.title;
             }
         }
+        return "Outbound";
     }
 
     public logBlockedEvent(url: string, action: string, category: string, outcome: BlockOutcome = "blocked", knownDomain?: string) {
@@ -784,10 +877,7 @@ class TrafficGuardEngine {
             outcome
         };
 
-        this.logs.unshift(log);
-        if (this.logs.length > this.maxLogs) {
-            this.logs.pop();
-        }
+        this.logs.push(log);
     }
 
     public logAllowedEvent(url: string, method = "GET", resourceType = "xhr", knownDomain?: string, routeGroupOverride?: string) {
@@ -820,18 +910,15 @@ class TrafficGuardEngine {
             routeGroup
         };
 
-        this.allowedLogs.unshift(log);
-        if (this.allowedLogs.length > this.maxAllowedLogs) {
-            this.allowedLogs.pop();
-        }
+        this.allowedLogs.push(log);
     }
 
     public getAllowedLogs(): AllowedEventLog[] {
-        return [...this.allowedLogs];
+        return this.allowedLogs.toNewestFirstArray();
     }
 
     public clearAllowedLogs() {
-        this.allowedLogs = [];
+        this.allowedLogs.clear();
     }
 
     public incrementCounter(key: keyof typeof this.counters, amount = 1, url?: string) {
@@ -848,14 +935,21 @@ class TrafficGuardEngine {
             // testcord:// URL so the log entry is visibly not an intercepted
             // network request instead of fabricating a plausible-looking one.
             const targetUrl = url || `testcord://renderer-patch/${key}`;
+            let knownDomain: string;
+            try {
+                knownDomain = new URL(targetUrl).hostname;
+            } catch {
+                knownDomain = targetUrl;
+            }
             let action = "Blocked by renderer patch";
             let outcome: BlockOutcome = "blocked";
             if (key === "tokens") { action = "Authorization Header Stripped"; outcome = "stripped"; }
             else if (key === "sentry") action = "Sentry Telemetry Blocked";
             else if (key === "metrics") action = "Metrics Reporting Disabled";
 
-            for (let i = 0; i < amount; i++) {
-                this.logBlockedEvent(targetUrl, action, key as string, outcome);
+            const logCount = Math.min(amount, this.maxLogs);
+            for (let i = 0; i < logCount; i++) {
+                this.logBlockedEvent(targetUrl, action, key as string, outcome, knownDomain);
             }
         }
     }
@@ -881,11 +975,11 @@ class TrafficGuardEngine {
     }
 
     public getLogs(): BlockedEventLog[] {
-        return [...this.logs];
+        return this.logs.toNewestFirstArray();
     }
 
     public clearLogs() {
-        this.logs = [];
+        this.logs.clear();
     }
 
     public setBadgeSpooferBypass(active: boolean): boolean {
