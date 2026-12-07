@@ -40,11 +40,13 @@ const fluxSubscribers = new Map<string, Set<FluxHandler>>();
 const fluxFans = new Map<string, FluxHandler>();
 let fluxBusActive = false;
 
-const COALESCE_MS = 50;
+const COALESCE_HIDDEN_MS = 50;
 // Every swallowed event is queued, never dropped. Dropping intermediates silently
 // broke every plugin watching MESSAGE_CREATE (snipers, loggers, autoresponders)
 // whenever two messages landed in the same channel within the window.
-const pendingCoalesce = new Map<string, { queued: any[]; timer: ReturnType<typeof setTimeout> }>();
+const pendingCoalesce = new Map<string, any[]>();
+let coalesceRafId: number | null = null;
+let coalesceTimer: ReturnType<typeof setTimeout> | null = null;
 
 function dispatchCoalesced(actionType: string, event: any) {
     const set = fluxSubscribers.get(actionType);
@@ -54,42 +56,79 @@ function dispatchCoalesced(actionType: string, event: any) {
     }
 }
 
+function flushCoalescedMessages() {
+    coalesceRafId = null;
+    coalesceTimer = null;
+    if (pendingCoalesce.size === 0) return;
+
+    const batches = Array.from(pendingCoalesce.values());
+    pendingCoalesce.clear();
+
+    for (const queued of batches) {
+        for (const ev of queued) {
+            dispatchCoalesced("MESSAGE_CREATE", ev);
+        }
+    }
+}
+
+function scheduleCoalesceFlush() {
+    if (coalesceRafId !== null || coalesceTimer !== null) return;
+    if (typeof requestAnimationFrame === "function" && (typeof document === "undefined" || !document.hidden)) {
+        coalesceRafId = requestAnimationFrame(flushCoalescedMessages);
+    } else {
+        coalesceTimer = setTimeout(flushCoalescedMessages, COALESCE_HIDDEN_MS);
+    }
+}
+
 // Leading-edge throttle per channel. The first message of a burst goes through
-// immediately (no added latency). Later messages inside the window are held and
-// replayed together in one synchronous task when the timer fires, so React batches
-// the re-renders instead of paying one render pass per message.
-function maybeCoalesce(actionType: string, event: any): boolean {
-    if (actionType !== "MESSAGE_CREATE" || !settings.store.messageCoalesce) return false;
+// immediately (no added latency). Later messages inside the same frame are held
+// and replayed together on the next animation frame (or 50ms timer when hidden),
+// syncing React batching to the display refresh rate without dropping events.
+function maybeCoalesceMessageCreate(event: any): boolean {
+    if (!settings.store.messageCoalesce) return false;
     const channelId = event.message?.channel_id;
     if (!channelId) return false;
 
-    const pending = pendingCoalesce.get(channelId);
-    if (pending) {
-        pending.queued.push(event);
+    const queued = pendingCoalesce.get(channelId);
+    if (queued) {
+        queued.push(event);
         return true;
     }
 
-    const entry: { queued: any[]; timer: ReturnType<typeof setTimeout>; } = {
-        queued: [],
-        timer: setTimeout(() => {
-            const batch = pendingCoalesce.get(channelId);
-            pendingCoalesce.delete(channelId);
-            if (!batch) return;
-            for (const ev of batch.queued) dispatchCoalesced(actionType, ev);
-        }, COALESCE_MS)
-    };
-    pendingCoalesce.set(channelId, entry);
+    pendingCoalesce.set(channelId, []);
+    scheduleCoalesceFlush();
     return false;
 }
 
 function clearAllCoalesce() {
-    for (const { timer } of pendingCoalesce.values()) clearTimeout(timer);
+    if (coalesceRafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(coalesceRafId);
+        coalesceRafId = null;
+    }
+    if (coalesceTimer !== null) {
+        clearTimeout(coalesceTimer);
+        coalesceTimer = null;
+    }
     pendingCoalesce.clear();
 }
 
 function fluxFan(actionType: string): FluxHandler {
+    if (actionType === "MESSAGE_CREATE") {
+        return event => {
+            if (maybeCoalesceMessageCreate(event)) return;
+            const set = fluxSubscribers.get(actionType);
+            if (!set) return;
+            for (const handler of set) {
+                try {
+                    handler(event);
+                } catch (e) {
+                    logger.error(`Flux handler for ${actionType} errored,`, e);
+                }
+            }
+        };
+    }
+
     return event => {
-        if (maybeCoalesce(actionType, event)) return;
         const set = fluxSubscribers.get(actionType);
         if (!set) return;
         for (const handler of set) {
@@ -362,7 +401,7 @@ export default definePlugin({
             logger.error("Failed to start ContextMenuHardening,", e);
         }
         if (settings.store.messageCoalesce) {
-            logger.info("MESSAGE_CREATE coalescing active (window:", COALESCE_MS, "ms)");
+            logger.info("MESSAGE_CREATE coalescing active (rAF when visible, hidden fallback:", COALESCE_HIDDEN_MS, "ms)");
         }
     },
 
