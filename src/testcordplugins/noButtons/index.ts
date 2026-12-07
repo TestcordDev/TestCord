@@ -19,7 +19,7 @@ const ChannelTextAreaClasses = findCssClassesLazy("buttonContainer", "channelTex
 const ChannelClasses = findCssClassesLazy("channelTextArea", "chat", "threadSidebarOpen");
 const ChannelBottomBarClasses = findCssClassesLazy("channelBottomBarArea");
 const ButtonWrapperClasses = findCssClassesLazy("button", "buttonWrapper", "notificationDot");
-const GiftClasses = findCssClassesLazy("giftButton", "trinketsDecoration");
+const GiftClasses = findCssClassesLazy("giftButton", "innerGiftButton");
 const EmojiButtonClasses = findCssClassesLazy("emojiButton", "spriteColored", "spriteContainer");
 const HeaderBarClasses = findCssClassesLazy("toolbar", "title", "upperContainer", "iconWrapper");
 
@@ -183,11 +183,13 @@ function getHideSelectors(): { chat: string[]; global: string[]; } {
 }
 
 function injectCSS() {
-    const oldStyle = document.getElementById(STYLE_ELEMENT_ID);
-    if (oldStyle) oldStyle.remove();
+    const existingStyle = document.getElementById(STYLE_ELEMENT_ID);
 
     const { chat: chatSelectors, global: globalSelectors } = getHideSelectors();
-    if (chatSelectors.length === 0 && globalSelectors.length === 0) return;
+    if (chatSelectors.length === 0 && globalSelectors.length === 0) {
+        existingStyle?.remove();
+        return;
+    }
 
     // Measured on a live session: emitting these rules per-selector (~115 rules, most
     // with :has()) cost ~200ms of EVERY full style recalc, which made all hover UI
@@ -266,9 +268,17 @@ function injectCSS() {
 
     cssRules.push(`${boost(['[id="channel-attach-THREAD"]']).join(",\n")} {\n    ${hideStyles}\n}`);
 
+    const nextCss = cssRules.join("\n");
+    if (existingStyle) {
+        if (existingStyle.textContent !== nextCss) {
+            existingStyle.textContent = nextCss;
+        }
+        return;
+    }
+
     const style = document.createElement("style");
     style.id = STYLE_ELEMENT_ID;
-    style.textContent = cssRules.join("\n");
+    style.textContent = nextCss;
     document.head.appendChild(style);
 }
 
