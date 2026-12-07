@@ -25,8 +25,8 @@ import { classes } from "@utils/misc";
 import { IconComponent, IconProps } from "@utils/types";
 import { Channel, Message } from "@vencord/discord-types";
 import { findCssClassesLazy } from "@webpack";
-import { Clickable, useLayoutEffect, useMemo, useRef } from "@webpack/common";
-import type { ComponentType, HTMLProps, MouseEventHandler, ReactElement, ReactNode } from "react";
+import { Clickable, React, useEffect, useMemo, useRef } from "@webpack/common";
+import type { ComponentType, Context, HTMLProps, MouseEventHandler, ReactElement, ReactNode } from "react";
 
 import { useSettings } from "./Settings";
 
@@ -34,6 +34,12 @@ const logger = new Logger("MessagePopover");
 
 const ToolbarClasses = findCssClassesLazy("wrapper", "button", "selected", "separator", "disabled", "dangerous");
 const HoverBarClasses = findCssClassesLazy("popover", "hoverBarButton", "icon", "buttonContent");
+const MESSAGE_POPOVER_SETTINGS: readonly ["uiElements.messagePopoverButtons.*"] = ["uiElements.messagePopoverButtons.*"];
+
+let InsidePopoverOverflowContext: Context<boolean> | null = null;
+function getInsidePopoverOverflowContext(): Context<boolean> {
+    return (InsidePopoverOverflowContext ??= React.createContext(false));
+}
 
 export interface MessagePopoverButtonItem extends HTMLProps<HTMLDivElement> {
     key?: string,
@@ -97,20 +103,18 @@ export function _captureToolbarButton(comp: any) {
 
 function VencordPopoverButtons(props: { Component?: React.ComponentType<MessagePopoverButtonItem> | null; message: Message; }) {
     const { Component, message } = props;
+    const isInsideOverflow = React.useContext(getInsidePopoverOverflowContext());
 
-    const { messagePopoverButtons } = useSettings(["uiElements.messagePopoverButtons.*"]).uiElements;
+    const { messagePopoverButtons } = useSettings(MESSAGE_POPOVER_SETTINGS).uiElements;
 
     // Same rationale as the chat bar row: the popover re-renders on every
     // hover, re-running all factories each time. Skip when nothing a factory
     // consumes changed. Factories only get the message; live data flows
     // through their own hooks/subscriptions.
-    const enabledKey = (() => {
-        let key = "";
-        for (const [mapKey] of MessagePopoverButtonMap) {
-            if (messagePopoverButtons[mapKey]?.enabled !== false) key += mapKey + ",";
-        }
-        return key;
-    })();
+    let enabledKey = "";
+    for (const [mapKey] of MessagePopoverButtonMap) {
+        if (messagePopoverButtons[mapKey]?.enabled !== false) enabledKey += mapKey + ",";
+    }
 
     const elements = useMemo(() => {
         const nodes: React.ReactNode[] = [];
@@ -149,8 +153,10 @@ function VencordPopoverButtons(props: { Component?: React.ComponentType<MessageP
         return nodes;
     }, [Component, message.id, message.editedTimestamp, message.channel_id, enabledKey, _capturedToolbarButton ? 1 : 0]);
 
-    // The overflow scroller lives here rather than only in the messagePopover patch
-    // so the bar stays usable even when that patch fails to match Discord's build.
+    // When _wrapPopoverBar already wrapped the entire bar in PopoverOverflow,
+    // render our buttons directly instead of nesting a second overflow scroller.
+    // Keep the fallback wrapper when the bar patch didn't match Discord's build.
+    if (isInsideOverflow) return <>{elements}</>;
     return <PopoverOverflow>{elements}</PopoverOverflow>;
 }
 
@@ -173,19 +179,37 @@ function OverflowArrow({ direction, onClick }: { direction: "left" | "right", on
 function PopoverOverflow({ children }: { children: ReactNode; }) {
     const scrollerRef = useRef<HTMLDivElement>(null);
 
-    useLayoutEffect(() => {
+    useEffect(() => {
         const scroller = scrollerRef.current;
         if (!scroller) return;
-        scroller.scrollLeft = scroller.scrollWidth;
 
+        let wheelAttached = false;
         const onWheel = (e: WheelEvent) => {
             if (scroller.scrollWidth <= scroller.clientWidth) return;
             e.preventDefault();
             const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
             scroller.scrollLeft += e.deltaMode === WheelEvent.DOM_DELTA_LINE ? delta * 16 : delta;
         };
-        scroller.addEventListener("wheel", onWheel, { passive: false });
-        return () => scroller.removeEventListener("wheel", onWheel);
+
+        // Check overflow on the next animation frame instead of forcing a synchronous
+        // layout inside useLayoutEffect on every hovered message. Only attach the
+        // non-passive wheel handler when the bar actually overflows horizontally so
+        // normal message hovers keep Chromium's compositor-thread scroll path active.
+        const rafId = requestAnimationFrame(() => {
+            if (!scroller.isConnected) return;
+            if (scroller.scrollWidth > scroller.clientWidth) {
+                scroller.scrollLeft = scroller.scrollWidth;
+                scroller.addEventListener("wheel", onWheel, { passive: false });
+                wheelAttached = true;
+            }
+        });
+
+        return () => {
+            cancelAnimationFrame(rafId);
+            if (wheelAttached) {
+                scroller.removeEventListener("wheel", onWheel);
+            }
+        };
     }, []);
 
     const scroll = (direction: 1 | -1) => {
@@ -193,14 +217,18 @@ function PopoverOverflow({ children }: { children: ReactNode; }) {
         scroller?.scrollBy({ left: direction * scroller.clientWidth * 0.75, behavior: "smooth" });
     };
 
+    const OverflowContext = getInsidePopoverOverflowContext();
+
     return (
-        <div ref={scrollerRef} className="vc-popover-overflow">
-            <div className="vc-popover-overflow-track">
-                <OverflowArrow direction="left" onClick={() => scroll(-1)} />
-                {children}
-                <OverflowArrow direction="right" onClick={() => scroll(1)} />
+        <OverflowContext.Provider value={true}>
+            <div ref={scrollerRef} className="vc-popover-overflow">
+                <div className="vc-popover-overflow-track">
+                    <OverflowArrow direction="left" onClick={() => scroll(-1)} />
+                    {children}
+                    <OverflowArrow direction="right" onClick={() => scroll(1)} />
+                </div>
             </div>
-        </div>
+        </OverflowContext.Provider>
     );
 }
 
