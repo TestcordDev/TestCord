@@ -403,32 +403,76 @@ document.addEventListener("DOMContentLoaded", () => {
 
     enableStyle(fixWeirdAppRegionBugStyles);
     enableStyle(avivFixesStyles);
-    // Mark the titlebar so CSS can make it draggable without expensive :has().
-    // Cache the connected bar to avoid querying the document on every DOM mutation.
-    let markedTitlebar: Element | null = null;
-    const markTitlebar = () => {
-        if (markedTitlebar?.isConnected) return;
-        // Never query broad "buttons_" selectors: PanelLayout buttons also match them.
-        const buttons = document.querySelectorAll('[class*="winButtons_"], [class*="winButton_"]');
-        for (const wb of buttons) {
-            let cur: Element | null = wb.parentElement;
-            while (cur && cur !== document.body) {
-                // A substring match for "bar_" also matches "sidebar_". Require a class
-                // token starting with "bar_" and refuse to mark navigation containers.
-                const isNoDragContainer = [...cur.classList].some(c => /^(sidebar|guilds|stack|tree|channelList|friends|scroller)_/.test(c));
-                if (isNoDragContainer) break;
-                if ([...cur.classList].some(c => /^bar_/.test(c))) {
-                    cur.classList.add("vc-titlebar-drag");
-                    markedTitlebar = cur;
-                    break;
+    if (!(IS_DISCORD_DESKTOP && Settings.nativeTitleBar)) {
+        // Mark the titlebar so CSS can make it draggable without expensive :has().
+        // Once found, observe only the titlebar's parent (without subtree) so chat,
+        // member list, and scroll mutations never wake this observer.
+        let markedTitlebar: Element | null = null;
+        let searchRaf: number | null = null;
+        let observingBody = false;
+        let searchDeadline = 0;
+
+        const markTitlebar = () => {
+            if (markedTitlebar?.isConnected) return true;
+            // Never query broad "buttons_" selectors: PanelLayout buttons also match them.
+            const buttons = document.querySelectorAll('[class*="winButtons_"], [class*="winButton_"]');
+            for (const wb of buttons) {
+                let cur: Element | null = wb.parentElement;
+                while (cur && cur !== document.body) {
+                    // A substring match for "bar_" also matches "sidebar_". Require a class
+                    // token starting with "bar_" and refuse to mark navigation containers.
+                    const isNoDragContainer = [...cur.classList].some(c => /^(sidebar|guilds|stack|tree|channelList|friends|scroller)_/.test(c));
+                    if (isNoDragContainer) break;
+                    if ([...cur.classList].some(c => /^bar_/.test(c))) {
+                        cur.classList.add("vc-titlebar-drag");
+                        markedTitlebar = cur;
+                        return true;
+                    }
+                    cur = cur.parentElement;
                 }
-                cur = cur.parentElement;
             }
+            return false;
+        };
+
+        const watchTitlebarParent = () => {
+            titlebarObserver.disconnect();
+            observingBody = false;
+            const parent = markedTitlebar?.parentElement;
+            if (parent) {
+                titlebarObserver.observe(parent, { childList: true });
+            }
+        };
+
+        const watchBodyForTitlebar = () => {
+            if (observingBody) return;
+            titlebarObserver.disconnect();
+            observingBody = true;
+            searchDeadline = Date.now() + 15_000;
+            titlebarObserver.observe(document.body, { childList: true, subtree: true });
+        };
+
+        const titlebarObserver = new MutationObserver(() => {
+            if (markedTitlebar?.isConnected) return;
+            markedTitlebar = null;
+            if (searchRaf !== null) return;
+            searchRaf = requestAnimationFrame(() => {
+                searchRaf = null;
+                if (markTitlebar()) {
+                    watchTitlebarParent();
+                } else if (observingBody && Date.now() > searchDeadline) {
+                    // Platform/theme without Discord's custom winButtons_: stop scanning body.
+                    titlebarObserver.disconnect();
+                    observingBody = false;
+                } else {
+                    watchBodyForTitlebar();
+                }
+            });
+        });
+
+        if (markTitlebar()) {
+            watchTitlebarParent();
+        } else {
+            watchBodyForTitlebar();
         }
-    };
-    markTitlebar();
-    const titlebarObserver = new MutationObserver(() => {
-        if (!markedTitlebar?.isConnected) markTitlebar();
-    });
-    titlebarObserver.observe(document.body, { childList: true, subtree: true });
+    }
 }, { once: true });
