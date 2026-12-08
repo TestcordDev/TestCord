@@ -68,7 +68,53 @@ export default definePlugin({
             find: "GuildRoleConnectionEligibilityStore",
             replacement: {
                 match: /(\{avatarSrc:(\i),avatarDecorationSrc:(\i),isAnimating:\i,eventHandlers:\i\}=\(0,\i\.A\)\(\{userId:(\i)\.author\.id,guildId:\i,size:\i,animateOnHover:null!=(\i)\?!\i:!\i,avatarDecorationOverride:(\i)\.avatarDecorationOverride,avatarOverride:\6\.avatarOverride\}\),.{0,700}?if\()(\i)\.useEffect\(\(\)=>\{if\(null!=\5\)return (\i\._)\.subscribeKeyed\((\i\.zOV\.ANIMATE_CHAT_AVATAR),`\$\{\5\}:\$\{\4\.author\.id\}`,(\i)\),(\(\)=>\{\8\.unsubscribeKeyed\(\9,`\$\{\5\}:\$\{\4\.author\.id\}`,\10\)\})\},\[\4\.author\.id,\5\]\)/,
-                replace: '$1$7.useEffect(()=>{let _vcCan=null!=$3||null!=$6.avatarDecorationOverride||null!=$6.avatarOverride||!!$4.author.avatar?.startsWith("a_")||!!$6.author?.guildMemberAvatar?.startsWith("a_")||("string"==typeof $2&&($2.includes(".gif")||$2.includes("animated=true")));if(null!=$5&&_vcCan)return $8.subscribeKeyed($9,`${$5}:${$4.author.id}`,$10),$11},[$4.author.id,$5,$3,$2,$6.avatarDecorationOverride,$6.avatarOverride,$4.author.avatar,$6.author?.guildMemberAvatar])',
+                replace: '$1$7.useEffect(()=>{let _vcCan=null!=$3||null!=$6.avatarDecorationOverride||null!=$6.avatarOverride||!!$4.author.avatar?.startsWith("a_")||!!$6.author?.guildMemberAvatar?.startsWith("a_")||("string"==typeof $2&&($2.includes("/a_")||$2.includes(".gif")||$2.includes("animated=true")));if(null!=$5&&_vcCan)return $8.subscribeKeyed($9,`${$5}:${$4.author.id}`,$10),$11},[$4.author.id,$5,$3,$2,$6.avatarDecorationOverride,$6.avatarOverride,$4.author.avatar,$6.author?.guildMemberAvatar])',
+            },
+        },
+
+        // DM item (PrivateChannel): skip hovered setState when the row has no nameplate, displayNameStyles,
+        // animated avatar/decoration, animated custom status emoji, or muted/ignored/blocked un-dimming
+        {
+            find: "PrivateChannel.renderAvatar:",
+            replacement: [
+                {
+                    match: /(\{channel:\i,selected:(\i)=!1,user:(\i),activities:(\i),applicationStream:\i,voiceChannel:\i,isTyping:\i,status:\i,isMobile:\i,isVR:\i,nameplate:(\i),ref:\i,"aria-posinset":\i,"aria-setsize":\i\}=\i,\[(\i),\i\]=\i\.useState\(!1\),.{0,220}?\{avatarSrc:(\i),avatarDecorationSrc:(\i),eventHandlers:\i\}=\(0,\i\.A\)\(\{userId:\3\?\.id,size:\i\._3\.SIZE_32,animateOnHover:!\(\2\|\|\6\|\|\i\|\|\i\)\}\),)/,
+                    replace: '$1_vcHov=$6,_vcSel=$2,_vcNH=null!=$5||$3?.displayNameStyles!=null||(!$2&&(null!=$8||!!$3?.avatar?.startsWith("a_")||("string"==typeof $7&&($7.includes("/a_")||$7.includes(".gif")||$7.includes("animated=true")))))||!!$4?.some(_a=>_a?.emoji?.animated),',
+                },
+                {
+                    match: /(\i=\((\i\|\|\i\|\|\i)\)&&!\(\i\|\|\i\),)/,
+                    replace: "$1_vcNH2=_vcNH||(!_vcSel&&($2)),",
+                },
+                {
+                    match: /function (\i)\(\)\{(\i)\(!0\)\}function (\i)\(\)\{\2\(!1\)\}/,
+                    replace: "function $1(){_vcNH2&&$2(!0)}function $3(){_vcHov&&$2(!1)}",
+                },
+            ],
+        },
+
+        // MemberListItem: skip hovered setState when the row has no nameplate, gradient role, displayNameStyles,
+        // animated avatar/decoration, or animated custom status emoji
+        {
+            find: '"QuestMembersListPopout"',
+            replacement: [
+                {
+                    match: /(\{selected:(\i)=!1,colorString:\i,colorStrings:\i,colorRoleName:\i,isOwner:\i,ownerTooltipText:\i,lostPermissionTooltipText:\i,isTyping:\i=!1,nick:\i,user:(\i),currentUser:\i,activities:(\i),applicationStream:\i,status:\i,shouldAnimateStatus:\i=!1,isMobile:\i,isVR:\i,premiumSince:\i,channel:\i,guildId:(\i),className:\i,nameplate:(\i),hideClanTag:\i=!1,hideSubtext:(\i)=!1,.{0,260}?}=\i,)/,
+                    replace: "$1_vcSel=$2,_vcUsr=$3,_vcAct=$4,_vcGid=$5,_vcNp=$6,_vcHS=$7,",
+                },
+                {
+                    match: /(\[(\i),(\i)\]=(\i)\.useState\(!1\),.{0,300}?\{avatarDecorationSrc:(\i),avatarSrc:(\i),eventHandlers:\i\}=\(0,\i\.A\)\(\{userId:\i,size:\i\._3\.SIZE_32,animateOnHover:!\(\i\|\|\2\),guildId:\i\}\),\{onFocus:\i,\.\.\.\i\}=\i\?\?\{\},(\i)=\(0,\i\.\i\)\(\i,\i,\i\?\?null\),.{0,350}?)(\i)=\4\.useCallback\(\(\)=>\{\3\(!0\)\},\[\]\),(\i)=\4\.useCallback\(\(\)=>\{\3\(!1\)\},\[\]\),/,
+                    replace: '$1_vcNR=$4.useRef(!1),_vcHR=$4.useRef(!1),_vcSet=(_vcHR.current=$2,_vcNR.current=null!=_vcNp||null!=$7?.secondaryColor||(null==_vcGid&&_vcUsr?.displayNameStyles!=null)||(!_vcSel&&(null!=$5||!!_vcUsr?.avatar?.startsWith("a_")||("string"==typeof $6&&($6.includes("/a_")||$6.includes(".gif")||$6.includes("animated=true")))))||(!_vcHS&&!!_vcAct?.some(_a=>_a?.emoji?.animated))),$8=$4.useCallback(()=>{_vcNR.current&&$3(!0)},[]),$9=$4.useCallback(()=>{_vcHR.current&&$3(!1)},[]),',
+                },
+            ],
+        },
+
+        // Nameplate video: debounce video.play() by 60ms on hover so rapid cursor sweeps across DMs/members
+        // cancel cleanly without spinning up and aborting Chromium video decoders
+        {
+            find: /preload:"none",ref:\i,playsInline:!0/,
+            replacement: {
+                match: /(\i)\.useEffect\(\(\)=>\{null!=(\i)\.current&&\((\i)\|\|(\i)\?\2\.current\.play\(\)\?\.catch\((\i)=>\{if\(!\(\5 instanceof DOMException&&"AbortError"===\5\.name\)\)throw \5\}\):\2\.current\.pause\(\)\)\},\[\3,\4\]\)/,
+                replace: '$1.useEffect(()=>{let _vcV=$2.current;if(null==_vcV)return;if($3||$4){let _vcT=setTimeout(()=>{_vcV.isConnected&&_vcV.play()?.catch($5=>{if(!($5 instanceof DOMException&&"AbortError"===$5.name))throw $5})},60);return()=>clearTimeout(_vcT)}_vcV.pause()},[$3,$4])',
             },
         },
     ],
