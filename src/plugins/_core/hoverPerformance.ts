@@ -374,5 +374,35 @@ export default definePlugin({
                 },
             ],
         },
+
+        // ApplicationStreamingStore: maintain a lazy O(1) channelId -> Stream[] index and cached
+        // permission-filtered stream list invalidated on VOICE_STATE_UPDATES / PermissionStore /
+        // CONNECTION_OPEN / OVERLAY_INITIALIZE (eliminates O(150+) full-guild scans + canBasicChannel
+        // checks on every channel/popout/guild render)
+        {
+            find: 'displayName="ApplicationStreamingStore"',
+            replacement: [
+                {
+                    match: /function (\i)\(\)\{(\i=new Map,(\i)=\{\},\i=\{\},\i=\{\},\i=new Map)\}/,
+                    replace: "let _vcAll=null,_vcByCh=null;function _vcInv(){_vcAll=null;_vcByCh=null}function _vcBuild(_k){if(null!=_vcAll)return;let _a=[],_m=new Map;for(let _u in $3){let _g=$3[_u];for(let _gid in _g){let _s=_g[_gid];if(null!=_s&&_k(_s.streamType,_s.channelId)){_a.push(_s);let _c=_m.get(_s.channelId);if(null==_c)_m.set(_s.channelId,[_s]);else _c.push(_s)}}}_vcAll=_a;_vcByCh=_m}function $1(){$2;_vcInv()}",
+                },
+                {
+                    match: /initialize\((\i)\)\{this\.syncWith\(\[(\i\.A)\],\(\)=>!0\)/,
+                    replace: "initialize($1){this.syncWith([$2],()=>(_vcInv(),!0))",
+                },
+                {
+                    match: /getAllApplicationStreams\(\)\{return(\(0,\i\.A\)\(\i\.Ay\))\?\i\(\)\.filter\(\i=>null!=\i&&(\i)\(\i\.streamType,\i\.channelId\)\):\[\]\}getAllApplicationStreamsForChannel\((\i)\)\{return\1\?\i\(\)\.filter\(\i=>null!=\i&&\i\.channelId===\3&&\2\(\i\.streamType,\i\.channelId\)\):\[\]\}/,
+                    replace: "getAllApplicationStreams(){return $1?(_vcBuild($2),_vcAll.slice()):[]}getAllApplicationStreamsForChannel($3){if(!$1)return[];_vcBuild($2);let _c=_vcByCh.get($3);return null!=_c?_c.slice():[]}",
+                },
+                {
+                    match: /(OVERLAY_INITIALIZE:function\(\i\)\{let\{applicationStreamState:\i\}=\i;\i=\i\.streamsByUserAndGuild,\i=new Map\(\i\.activeStreams\),\i=\i\.rtcStreams,\i=\i\.streamerActiveStreamMetadatas,\i=new Map)(\})/,
+                    replace: "$1,_vcInv()$2",
+                },
+                {
+                    match: /(VOICE_STATE_UPDATES:function\(\i\)\{let\{voiceStates:(\i)\}=\i;return )(\2\.reduce\(.{0,700}?,!1\))(\},STREAM_WATCH:)/,
+                    replace: "$1($3&&(_vcInv(),!0))$4",
+                },
+            ],
+        },
     ],
 });
