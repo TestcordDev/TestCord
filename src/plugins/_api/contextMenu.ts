@@ -287,6 +287,22 @@ export default definePlugin({
             }
         },
 
+        // Legacy VoidTooltip: resolve domElementRef before setState and drop flushSync so hover open/close
+        // runs in 1 batched React commit instead of 2 synchronous commits (flushSync + forceUpdate)
+        {
+            find: "VoidTooltip cannot find DOM node",
+            replacement: [
+                {
+                    match: /componentDidUpdate\((\i),(\i)\)\{let (\i)=this\.shouldShowTooltip\(this\.props,this\.state\);\3!==this\.shouldShowTooltip\(\1,\2\)&&\(\3\?this\.setDomElement\(\):this\.hasDomElement=!1\)\}/,
+                    replace: "componentDidUpdate($1,$2){this._vcPending=void 0;let $3=this.shouldShowTooltip(this.props,this.state);$3!==this.shouldShowTooltip($1,$2)&&($3?!this.hasDomElement&&this.setDomElement():this.hasDomElement=!1)}",
+                },
+                {
+                    match: /toggleShow\((\i)\)\{this\.state\.shouldShowTooltip!==\1&&\(\1\?this\.props\.onTooltipShow\?\.\(\):this\.props\.onTooltipHide\?\.\(\),\i\.flushSync\(\(\)=>\{this\.setState\(\{shouldShowTooltip:\1\}\)\}\)\)\}/,
+                    replace: "toggleShow($1){let _vcP=void 0!==this._vcPending?this._vcPending:this.state.shouldShowTooltip;if(_vcP!==$1){this._vcPending=$1;$1?this.props.onTooltipShow?.():this.props.onTooltipHide?.();if($1&&!this.hasDomElement&&null!=this.props.text){let _vcE=null!=this.props.targetElementRef?this.props.targetElementRef.current:this.siblingDomRef.current?.previousElementSibling;if(_vcE&&1===_vcE.nodeType){this.domElementRef.current=_vcE;this.hasDomElement=!0}}else !$1&&!this.state.shouldShowTooltip&&(this.hasDomElement=!1);this.setState({shouldShowTooltip:$1},()=>{this._vcPending===$1&&(this._vcPending=void 0)})}}",
+                },
+            ]
+        },
+
         // Skip FocusRing useLayoutEffect invalidations when rings are disabled or no focus ring is visible,
         // preventing dozens of SyncLane setState({}) calls on every context menu open
         {
