@@ -121,14 +121,24 @@ export default definePlugin({
             ],
         },
 
-        // Nameplate video: debounce video.play() by 60ms on hover so rapid cursor sweeps across DMs/members
-        // cancel cleanly without spinning up and aborting Chromium video decoders
+        // Nameplate video:
+        // 1. Render static <img> instead of a paused <video> when neither animate nor loop is active
+        //    (visually identical to <video poster={staticImageUrl} preload="none">, eliminates 70+ GPU
+        //    compositor layers and Overlap cascades on every PaintArtifactCompositor::Update)
+        // 2. Debounce video.play() by 60ms on hover so rapid cursor sweeps across DMs/members
+        //    cancel cleanly without spinning up and aborting Chromium video decoders
         {
             find: /preload:"none",ref:\i,playsInline:!0/,
-            replacement: {
-                match: /(\i)\.useEffect\(\(\)=>\{null!=(\i)\.current&&\((\i)\|\|(\i)\?\2\.current\.play\(\)\?\.catch\((\i)=>\{if\(!\(\5 instanceof DOMException&&"AbortError"===\5\.name\)\)throw \5\}\):\2\.current\.pause\(\)\)\},\[\3,\4\]\)/,
-                replace: '$1.useEffect(()=>{let _vcV=$2.current;if(null==_vcV)return;if($3||$4){let _vcT=setTimeout(()=>{_vcV.isConnected&&_vcV.play()?.catch($5=>{if(!($5 instanceof DOMException&&"AbortError"===$5.name))throw $5})},60);return()=>clearTimeout(_vcT)}_vcV.pause()},[$3,$4])',
-            },
+            replacement: [
+                {
+                    match: /(let\{nameplate:\i,className:\i,style:\i,animate:(\i),loop:(\i)\}=\i,\{staticImageUrl:\i,animatedImageUrl:\i,videoUrl:(\i)\}=\(0,\i\.\i\)\(\i\);if\(null==\i\)return null;if\(null!=)\4(\)return)/,
+                    replace: "$1$4&&($2||$3)$5",
+                },
+                {
+                    match: /(\i)\.useEffect\(\(\)=>\{null!=(\i)\.current&&\((\i)\|\|(\i)\?\2\.current\.play\(\)\?\.catch\((\i)=>\{if\(!\(\5 instanceof DOMException&&"AbortError"===\5\.name\)\)throw \5\}\):\2\.current\.pause\(\)\)\},\[\3,\4\]\)/,
+                    replace: '$1.useEffect(()=>{let _vcV=$2.current;if(null==_vcV)return;if($3||$4){let _vcT=setTimeout(()=>{_vcV.isConnected&&_vcV.play()?.catch($5=>{if(!($5 instanceof DOMException&&"AbortError"===$5.name))throw $5})},60);return()=>clearTimeout(_vcT)}_vcV.pause()},[$3,$4])',
+                },
+            ],
         },
 
         // useAvatar: skip hover setState on static avatars and debounce animated avatar hover by 32ms
