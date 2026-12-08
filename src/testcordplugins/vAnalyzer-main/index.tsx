@@ -568,5 +568,12 @@ export default definePlugin({
         "guild-header-popout": guildContextPatch
     },
 
+    shouldRenderMessageAccessory({ message }) {
+        if (!message) return false;
+        if (message.attachments?.length || message.embeds?.length || message.components?.length) return true;
+        const c = message.content;
+        return typeof c === "string" && c.length >= 4 && /[a-z0-9]\.[a-z]{2}/i.test(c);
+    },
+
     renderMessageAccessory: props => <AnalysisAccessory message={props.message} />,
 });
