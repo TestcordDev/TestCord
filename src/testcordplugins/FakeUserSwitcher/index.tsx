@@ -137,9 +137,14 @@ function getTargetProfile(): any {
 }
 
 function isVisualUser(userId: string | null | undefined, target?: NonNullable<ReturnType<typeof getActiveTargetForGuild>>): boolean {
+    if (!userId) return false;
     if (isCurrentUser(userId)) return true;
+    if (!target) {
+        const { plain } = settings;
+        if (!plain.spoofActive || ((!plain.manualMode || plain.overlaySelf) && !hasGuildIdentityOverrides(plain))) return false;
+    }
     const active = target ?? getActiveTargetForGuild(undefined);
-    return !!userId && !!active?.isManual && userId === active.user.id;
+    return !!active?.isManual && userId === active.user.id;
 }
 
 function buildOverrides(active: any): Record<string, unknown> {
@@ -528,9 +533,28 @@ function wrapUserForManualId(base: any, manualId: string, active: any): any {
     return wrap;
 }
 
+interface CachedDynamicBadges {
+    userId: string;
+    active: any;
+    target: any;
+    dirStore: BadgeDirectoryStore | null;
+    badges: ProfileBadge[];
+    dirBadges: NativeBadge[] | null;
+    dirById: Map<number, NativeBadge> | null;
+    nativeIds: Set<string> | null;
+}
+
+let cachedDynamicBadges: CachedDynamicBadges | null = null;
+
 function clearWrapCache() {
     wrappedUsers = new WeakMap();
     cachedManualWrap = null;
+    cachedDynamicBadges = null;
+}
+
+function hasGuildIdentityOverrides(plain: any): boolean {
+    const gi = plain.guildIdentities;
+    return typeof gi === "string" && gi.length > 2;
 }
 
 let originalGetUser: typeof UserStore.getUser | null = null;
@@ -571,27 +595,34 @@ function patchStore() {
 
     UserStore.getUser = function (userId: string) {
         const { plain } = settings;
+        const originalMeId = getOriginalMeId();
         if (!plain.spoofActive) {
             const u = originalGetUser!.call(this, userId);
-            if (!u || (!((plain.fakeNitroMonths ?? 0) > 0) && !(u as any).isUnclaimed?.()) || !isCurrentUser(userId)) {
+            if (!u || userId !== originalMeId || (!((plain.fakeNitroMonths ?? 0) > 0) && !(u as any).isUnclaimed?.())) {
                 return u;
             }
             return wrapUser(u, null);
         }
-        const active = getActiveTargetForGuild(undefined);
-        if (active) {
-            const originalMeId = getOriginalMeId();
-            if (userId === originalMeId) {
+        if (userId === originalMeId) {
+            const active = getActiveTargetForGuild(undefined);
+            if (active) {
                 const me = originalGetCurrentUser!.call(UserStore);
                 if (me) return wrapUser(me, active);
-            } else if (userId === active.user.id && active.isManual) {
-                const me = originalGetCurrentUser!.call(UserStore);
-                if (me) return wrapUserForManualId(me, active.user.id, active);
             }
+            const u = originalGetUser!.call(this, userId);
+            return u ? wrapUser(u, active) : u;
         }
-        const u = originalGetUser!.call(this, userId);
-        if (!u || !isCurrentUser(userId)) return u;
-        return wrapUser(u, active);
+        // 99%+ of getUser calls are for other users. Only manual-ID mode or per-guild
+        // manual identities can ever map a non-self userId to the spoofed user.
+        if ((!plain.manualMode || plain.overlaySelf) && !hasGuildIdentityOverrides(plain)) {
+            return originalGetUser!.call(this, userId);
+        }
+        const active = getActiveTargetForGuild(undefined);
+        if (active && active.isManual && userId === active.user.id) {
+            const me = originalGetCurrentUser!.call(UserStore);
+            if (me) return wrapUserForManualId(me, active.user.id, active);
+        }
+        return originalGetUser!.call(this, userId);
     };
 
     UserStore.getCurrentUser = function () {
@@ -1382,123 +1413,175 @@ function FakeUserSwitcherButton({ iconForeground, hideTooltips, nameplate }: Use
     );
 }
 
+function getOrBuildCachedDynamicBadges(userId: string): CachedDynamicBadges | null {
+    const target = getTargetUser();
+    if (!target) return null;
+    const active = getActiveTargetForGuild(undefined);
+    const hasCatalog = directoryStore ? !!(directoryStore as any).hasCatalogFor?.(userId) : false;
+    if (
+        cachedDynamicBadges &&
+        cachedDynamicBadges.userId === userId &&
+        cachedDynamicBadges.active === active &&
+        cachedDynamicBadges.target === target &&
+        cachedDynamicBadges.dirStore === directoryStore &&
+        (cachedDynamicBadges as any).hasCatalog === hasCatalog
+    ) {
+        return cachedDynamicBadges;
+    }
+
+    const flags = (target as any).publicFlags ?? (target as any).flags ?? 0;
+    const badges: ProfileBadge[] = [];
+
+    for (const fb of FLAG_BADGES) {
+        if ((flags & fb.flag) === fb.flag) {
+            badges.push({
+                id: FLAG_IDS[fb.flag],
+                key: `fakeuserswitcher-flag-${fb.flag}`,
+                description: fb.description,
+                iconSrc: fb.image,
+                position: BadgePosition.END,
+            });
+        }
+    }
+
+    const manual = active?.isManual ? active.manualData : null;
+    const profileBadges = active?.profile?.badges;
+    if (!manual && Array.isArray(profileBadges) && profileBadges.length) {
+        const empty: CachedDynamicBadges = {
+            userId,
+            active,
+            target,
+            dirStore: directoryStore,
+            badges: [],
+            dirBadges: [],
+            dirById: new Map(),
+            nativeIds: new Set(),
+        };
+        (empty as any).hasCatalog = hasCatalog;
+        cachedDynamicBadges = empty;
+        return empty;
+    }
+
+    // Parse a user-entered YYYY-MM-DD (or any Date-parseable string) to a Date,
+    // mid-day local to avoid timezone day-rollover. Returns null when blank/invalid
+    // so callers fall back to the auto makeDateInRange date.
+    const parseManualSince = (raw: string | undefined | null): Date | null => {
+        if (!raw || raw.trim() === "") return null;
+        const ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+        const d = ymd
+            ? new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]), 12, 0, 0, 0)
+            : new Date(raw);
+        return isNaN(d.getTime()) ? null : d;
+    };
+
+    const premium = (target as any).premiumType ?? active?.profile?.premiumType ?? 0;
+    if (premium >= 1 && (!manual || (manual.manualNitroLevel ?? -1) >= 0)) {
+        const realSince = new Date(target.premiumSince ?? active?.profile?.premiumSince ?? NaN);
+        const nitroLevel: number = manual?.manualNitroLevel ?? (Number.isFinite(realSince.getTime()) ? inferNitroLevel(realSince) : 0);
+        const icon = nitroLevel >= 0 && nitroLevel < NITRO_BADGE_ICONS.length ? NITRO_BADGE_ICONS[nitroLevel] : NITRO_BADGE_ICONS[0];
+        const tierName = nitroLevel >= 0 && nitroLevel < NITRO_TIER_NAMES.length ? NITRO_TIER_NAMES[nitroLevel] : "";
+        let dateStr = "";
+        let obtainedAt: string | undefined;
+        if (nitroLevel >= 0) {
+            // Prefer the user-specified 'Nitro since' date; fall back to the auto date.
+            const manualSince = parseManualSince(manual?.manualNitroSince);
+            const nitroDate = manualSince ?? (!manual && Number.isFinite(realSince.getTime()) ? realSince : null) ?? makeDateInRange(
+                target.id,
+                NITRO_TIER_MONTHS[nitroLevel] ?? 1,
+                NITRO_TIER_MONTHS[nitroLevel + 1] ?? (NITRO_TIER_MONTHS[nitroLevel] ?? 1) + 12
+            );
+            dateStr = `${nitroDate.getMonth() + 1}/${nitroDate.getDate()}/${String(nitroDate.getFullYear()).slice(-2)}`;
+            obtainedAt = nitroDate.toISOString();
+        }
+        const description = dateStr ? `NITRO ${tierName}\nSubscriber since ${dateStr}` : (tierName ? `NITRO ${tierName}` : "Discord Nitro");
+        badges.push({
+            id: "premium",
+            key: "fakeuserswitcher-nitro",
+            name: "Nitro",
+            detail: "Stay subscribed to Nitro to level up this badge.",
+            description,
+            infoLabel: `Subscriber since ${dateStr}`,
+            obtainedAt,
+            iconSrc: icon,
+            largeIconSrc: NITRO_LEVELS[nitroLevel]?.complexIcon,
+            position: BadgePosition.END,
+            onClick: () => openNativeBadge("premium", userId),
+        });
+    }
+
+    // Boost tier badge (manual mode only — derived from the chosen boost tier)
+    const boostMonths: number = manual?.manualBoostMonths ?? -1;
+    if (boostMonths >= 0 && boostMonths < BOOST_BADGE_ICONS.length) {
+        // Prefer the user-specified 'Boosting since' date; fall back to the auto date.
+        const manualBoostSince = parseManualSince(manual?.manualBoostSince);
+        const boostDate = manualBoostSince ?? makeDateInRange(
+            target.id,
+            BOOST_MONTHS[boostMonths] ?? 1,
+            BOOST_MONTHS[boostMonths + 1] ?? (BOOST_MONTHS[boostMonths] ?? 1) + 6
+        );
+        const dateStr = `${BOOST_MONTH_NAMES[boostDate.getMonth()]} ${boostDate.getDate()}, ${boostDate.getFullYear()}`;
+        badges.push({
+            id: `guild_booster_lvl${boostMonths + 1}`,
+            key: "fakeuserswitcher-boost",
+            description: `Server boosting since ${dateStr}`,
+            iconSrc: BOOST_BADGE_ICONS[boostMonths],
+            infoLabel: `Server boosting since ${dateStr}`,
+            obtainedAt: boostDate.toISOString(),
+            position: BadgePosition.END,
+        });
+    }
+
+    if (manual) {
+        const createdAt = new Date((manual.overlaySelf ? undefined : manual.manualCreatedAt) || getRealCurrentUser()?.createdAt || NaN);
+        badges.push(...getAchievementBadges(manual, createdAt));
+    }
+
+    const dirBadges: NativeBadge[] = [];
+    const dirById = new Map<number, NativeBadge>();
+    const nativeIds = new Set<string>();
+    const mapped = badges.map(badge => {
+        const directoryId = getDirectoryId(badge.id);
+        if (!directoryId) return { ...badge, cosmetic: true };
+        const base = directoryStore ? originalDirectoryGetById?.call(directoryStore, directoryId, userId) : undefined;
+        const native = buildDirectoryBadge(badge, base || undefined);
+        const dirEntry = directoryId === 1
+            ? buildDirectoryBadge(badge, base || undefined, manual?.manualNitroLevel)
+            : native;
+        dirBadges.push(dirEntry);
+        if (!dirById.has(dirEntry.badge_id)) dirById.set(dirEntry.badge_id, dirEntry);
+        nativeIds.add(`vc-${userId}-${badge.id}`);
+        return {
+            ...badge,
+            cosmetic: true,
+            name: badge.name ?? native.name,
+            detail: badge.detail ?? native.description,
+            largeIconSrc: badge.largeIconSrc ?? native.complex_icon_static_url,
+            rarity: native.rarity,
+            onClick: badge.onClick ?? (() => openNativeBadge(badge.id, userId)),
+        };
+    });
+
+    const entry: CachedDynamicBadges = {
+        userId,
+        active,
+        target,
+        dirStore: directoryStore,
+        badges: mapped,
+        dirBadges,
+        dirById,
+        nativeIds,
+    };
+    (entry as any).hasCatalog = hasCatalog;
+    cachedDynamicBadges = entry;
+    return entry;
+}
+
 const dynamicBadge: ProfileBadge = {
     id: "fakeuserswitcher-target",
     description: "Fake User Switcher",
     position: BadgePosition.END,
-    shouldShow: ({ userId }) => settings.store.spoofBadges && isActive() && isVisualUser(userId),
-    getBadges: ({ userId }) => {
-        const target = getTargetUser();
-        if (!target) return [];
-
-        const flags = (target as any).publicFlags ?? (target as any).flags ?? 0;
-        const badges: ProfileBadge[] = [];
-
-        for (const fb of FLAG_BADGES) {
-            if ((flags & fb.flag) === fb.flag) {
-                badges.push({
-                    id: FLAG_IDS[fb.flag],
-                    key: `fakeuserswitcher-flag-${fb.flag}`,
-                    description: fb.description,
-                    iconSrc: fb.image,
-                    position: BadgePosition.END,
-                });
-            }
-        }
-
-        const active = getActiveTargetForGuild(undefined);
-        const manual = active?.isManual ? active.manualData : null;
-        const profileBadges = active?.profile?.badges;
-        if (!manual && Array.isArray(profileBadges) && profileBadges.length) return [];
-
-        // Parse a user-entered YYYY-MM-DD (or any Date-parseable string) to a Date,
-        // mid-day local to avoid timezone day-rollover. Returns null when blank/invalid
-        // so callers fall back to the auto makeDateInRange date.
-        const parseManualSince = (raw: string | undefined | null): Date | null => {
-            if (!raw || raw.trim() === "") return null;
-            const ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
-            const d = ymd
-                ? new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]), 12, 0, 0, 0)
-                : new Date(raw);
-            return isNaN(d.getTime()) ? null : d;
-        };
-
-        const premium = (target as any).premiumType ?? active?.profile?.premiumType ?? 0;
-        if (premium >= 1 && (!manual || (manual.manualNitroLevel ?? -1) >= 0)) {
-            const realSince = new Date(target.premiumSince ?? active?.profile?.premiumSince ?? NaN);
-            const nitroLevel: number = manual?.manualNitroLevel ?? (Number.isFinite(realSince.getTime()) ? inferNitroLevel(realSince) : 0);
-            const icon = nitroLevel >= 0 && nitroLevel < NITRO_BADGE_ICONS.length ? NITRO_BADGE_ICONS[nitroLevel] : NITRO_BADGE_ICONS[0];
-            const tierName = nitroLevel >= 0 && nitroLevel < NITRO_TIER_NAMES.length ? NITRO_TIER_NAMES[nitroLevel] : "";
-            let dateStr = "";
-            let obtainedAt: string | undefined;
-            if (nitroLevel >= 0) {
-                // Prefer the user-specified 'Nitro since' date; fall back to the auto date.
-                const manualSince = parseManualSince(manual?.manualNitroSince);
-                const nitroDate = manualSince ?? (!manual && Number.isFinite(realSince.getTime()) ? realSince : null) ?? makeDateInRange(
-                    target.id,
-                    NITRO_TIER_MONTHS[nitroLevel] ?? 1,
-                    NITRO_TIER_MONTHS[nitroLevel + 1] ?? (NITRO_TIER_MONTHS[nitroLevel] ?? 1) + 12
-                );
-                dateStr = `${nitroDate.getMonth() + 1}/${nitroDate.getDate()}/${String(nitroDate.getFullYear()).slice(-2)}`;
-                obtainedAt = nitroDate.toISOString();
-            }
-            const description = dateStr ? `NITRO ${tierName}\nSubscriber since ${dateStr}` : (tierName ? `NITRO ${tierName}` : "Discord Nitro");
-            badges.push({
-                id: "premium",
-                key: "fakeuserswitcher-nitro",
-                name: "Nitro",
-                detail: "Stay subscribed to Nitro to level up this badge.",
-                description,
-                infoLabel: `Subscriber since ${dateStr}`,
-                obtainedAt,
-                iconSrc: icon,
-                largeIconSrc: NITRO_LEVELS[nitroLevel]?.complexIcon,
-                position: BadgePosition.END,
-                onClick: () => openNativeBadge("premium", userId),
-            });
-        }
-
-        // Boost tier badge (manual mode only — derived from the chosen boost tier)
-        const boostMonths: number = manual?.manualBoostMonths ?? -1;
-        if (boostMonths >= 0 && boostMonths < BOOST_BADGE_ICONS.length) {
-            // Prefer the user-specified 'Boosting since' date; fall back to the auto date.
-            const manualBoostSince = parseManualSince(manual?.manualBoostSince);
-            const boostDate = manualBoostSince ?? makeDateInRange(
-                target.id,
-                BOOST_MONTHS[boostMonths] ?? 1,
-                BOOST_MONTHS[boostMonths + 1] ?? (BOOST_MONTHS[boostMonths] ?? 1) + 6
-            );
-            const dateStr = `${BOOST_MONTH_NAMES[boostDate.getMonth()]} ${boostDate.getDate()}, ${boostDate.getFullYear()}`;
-            badges.push({
-                id: `guild_booster_lvl${boostMonths + 1}`,
-                key: "fakeuserswitcher-boost",
-                description: `Server boosting since ${dateStr}`,
-                iconSrc: BOOST_BADGE_ICONS[boostMonths],
-                infoLabel: `Server boosting since ${dateStr}`,
-                obtainedAt: boostDate.toISOString(),
-                position: BadgePosition.END,
-            });
-        }
-
-        if (manual) {
-            const createdAt = new Date((manual.overlaySelf ? undefined : manual.manualCreatedAt) || getRealCurrentUser()?.createdAt || NaN);
-            badges.push(...getAchievementBadges(manual, createdAt));
-        }
-        return badges.map(badge => {
-            const directoryId = getDirectoryId(badge.id);
-            if (!directoryId) return { ...badge, cosmetic: true };
-            const native = buildDirectoryBadge(badge, directoryStore ? originalDirectoryGetById?.call(directoryStore, directoryId, userId) : undefined);
-            return {
-                ...badge,
-                cosmetic: true,
-                name: badge.name ?? native.name,
-                detail: badge.detail ?? native.description,
-                largeIconSrc: badge.largeIconSrc ?? native.complex_icon_static_url,
-                rarity: native.rarity,
-                onClick: badge.onClick ?? (() => openNativeBadge(badge.id, userId)),
-            };
-        });
-    },
+    shouldShow: ({ userId }) => settings.plain.spoofBadges && isActive() && isVisualUser(userId),
+    getBadges: ({ userId }) => getOrBuildCachedDynamicBadges(userId)?.badges ?? [],
 };
 
 interface BadgeDirectoryStore {
@@ -1518,14 +1601,7 @@ function openNativeBadge(id: string, userId: string) {
 }
 
 function getFakeDirectoryBadges(userId: string): NativeBadge[] {
-    const badges = dynamicBadge.getBadges?.({ userId, guildId: "" }) ?? [];
-    return badges.flatMap(badge => {
-        const id = getDirectoryId(badge.id);
-        if (!id) return [];
-        const base = directoryStore && originalDirectoryGetById?.call(directoryStore, id, userId);
-        const manual = getActiveTargetForGuild(undefined)?.manualData;
-        return [buildDirectoryBadge(badge, base || undefined, id === 1 ? manual?.manualNitroLevel : undefined)];
-    });
+    return getOrBuildCachedDynamicBadges(userId)?.dirBadges ?? [];
 }
 
 function patchBadgeDirectory() {
@@ -1537,22 +1613,23 @@ function patchBadgeDirectory() {
         directoryStore = store;
         originalDirectoryGetBadges = getBadges;
         originalDirectoryGetById = getBadgeById;
+        cachedDynamicBadges = null;
         store.getBadges = function (userId) {
             const id = userId ?? getOriginalMeId();
-            if (!settings.store.spoofBadges || !isActive() || !isVisualUser(id)) return getBadges.call(this, userId);
+            if (!settings.plain.spoofBadges || !isActive() || !isVisualUser(id)) return getBadges.call(this, userId);
             const active = getActiveTargetForGuild(undefined);
             if (active && !active.isManual) return getBadges.call(this, active.user.id).map(badge => ({ ...badge, cosmetic: true }));
             return getFakeDirectoryBadges(id);
         };
         store.getBadgeById = function (badgeId, userId) {
             const id = userId ?? getOriginalMeId();
-            if (!settings.store.spoofBadges || !isActive() || !isVisualUser(id)) return getBadgeById.call(this, badgeId, userId);
+            if (!settings.plain.spoofBadges || !isActive() || !isVisualUser(id)) return getBadgeById.call(this, badgeId, userId);
             const active = getActiveTargetForGuild(undefined);
             if (active && !active.isManual) {
                 const badge = getBadgeById.call(this, badgeId, active.user.id);
                 return badge ? { ...badge, cosmetic: true } : undefined;
             }
-            return getFakeDirectoryBadges(id).find(b => b.badge_id === badgeId) ?? getBadgeById.call(this, badgeId, userId);
+            return getOrBuildCachedDynamicBadges(id)?.dirById?.get(badgeId) ?? getBadgeById.call(this, badgeId, userId);
         };
         store.emitChange();
     });
@@ -1560,8 +1637,9 @@ function patchBadgeDirectory() {
     originalApiDirectoryBadges = getApiBadges;
     BadgeAPIPlugin.getDirectoryBadges = function (userId) {
         const badges = getApiBadges.call(this, userId);
-        if (!settings.store.spoofBadges || !isActive() || !isCurrentUser(userId)) return badges;
-        const nativeIds = new Set((dynamicBadge.getBadges?.({ userId, guildId: "" }) ?? []).filter(b => getDirectoryId(b.id)).map(b => `vc-${userId}-${b.id}`));
+        if (!settings.plain.spoofBadges || !isActive() || !isCurrentUser(userId)) return badges;
+        const nativeIds = getOrBuildCachedDynamicBadges(userId)?.nativeIds;
+        if (!nativeIds || nativeIds.size === 0) return badges;
         return badges.filter(b => !nativeIds.has(String(b.badge_id)));
     };
 }
@@ -1577,6 +1655,7 @@ function unpatchBadgeDirectory() {
     originalDirectoryGetBadges = null;
     originalDirectoryGetById = null;
     originalApiDirectoryBadges = null;
+    cachedDynamicBadges = null;
 }
 
 function buildFakeMessage(channelId: string, content: string, replyMessageReference: any) {
@@ -2281,7 +2360,7 @@ const plugin = definePlugin({
     useUserAvatarDecoration,
 
     getAvatarDecorationURL({ user, canAnimate }: { user?: User; avatarDecoration?: any; canAnimate?: boolean; }) {
-        if (!running || !isActive() || !settings.store.spoofAvatarDecoration) return undefined;
+        if (!running || !isActive() || !settings.plain.spoofAvatarDecoration) return undefined;
         const targetUserId = user?.id;
         if (!isVisualUser(targetUserId)) return undefined;
         const deco = normalizeAvatarDecoration(getTargetUser()?.avatarDecorationData);
@@ -2311,7 +2390,7 @@ const plugin = definePlugin({
     },
 
     getProfileEffectById(skuId: string, effects: Record<string, any>) {
-        if (!running || !isActive() || !settings.store.spoofProfileEffect) return null;
+        if (!running || !isActive() || !settings.plain.spoofProfileEffect) return null;
         const targetProfile = getTargetProfile();
         const eff = targetProfile?.profileEffect;
         if (eff && (eff.skuId === skuId || (eff as any).id === skuId)) return eff;
@@ -2319,13 +2398,11 @@ const plugin = definePlugin({
     },
 
     profileHook(userId: string, original: any) {
-        if (!running) return original;
+        if (!running || !userId || !isVisualUser(userId)) return original;
         const active = getActiveTargetForGuild(undefined);
         const activeSpoof = isActive() && active;
-        const selfNitroSince = getFakeNitroSince(settings.store.fakeNitroMonths);
+        const selfNitroSince = getFakeNitroSince(settings.plain.fakeNitroMonths);
         const selfNitro = selfNitroSince != null;
-
-        if (!isVisualUser(userId)) return original;
         if (!activeSpoof && !selfNitro) return original;
 
         const overrides: any = {};
