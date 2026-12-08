@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./hoverPerformance.css";
+
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
@@ -142,6 +144,65 @@ export default definePlugin({
             replacement: {
                 match: /return(\{avatarPlaceholderSrc:\i,avatarDecorationSrc:(\i),isAvatarDecorationAnimating:\i,eventHandlers:)\{onMouseEnter:(\i)\.useCallback\(\(\)=>(\i)\(!0\),\[\]\),onMouseLeave:\3\.useCallback\(\(\)=>\4\(!1\),\[\]\)\}/,
                 replace: "let _vcHD=$3.useRef(!1),_vcHV=$3.useRef(!1);_vcHD.current=null!=$2;return$1{onMouseEnter:$3.useCallback(()=>{if(_vcHD.current){_vcHV.current=!0;$4(!0)}},[]),onMouseLeave:$3.useCallback(()=>{if(_vcHV.current){_vcHV.current=!1;$4(!1)}},[])}",
+            },
+        },
+
+        // GuildPill: expose marker classes so non-animated guild/folder pills animate via pure CSS :hover
+        {
+            find: /selected:\i=!1,hovered:\i=!1,unread:\i=!1,disabled:\i=!1,className:\i,overlay:\i=!1,size:\i="medium"/,
+            replacement: {
+                match: /(\{selected:(\i)=!1,hovered:\i=!1,unread:\i=!1,disabled:(\i)=!1,className:\i,overlay:\i=!1,size:(\i)="medium"\}=\i;.{0,160}?\[\i\.\i\]:"small"===\4)(\}\),"aria-hidden":!0,children:\(0,\i\.jsx\)\("span",\{className:\i\(\)\(\i\.\i,\{\[\i\.\i\]:\i,\[\i\.\i\]:\i,\[\i\.\i\]:\2)(\}\)\}\)\})/,
+                replace: '$1,"vc-pill-sm":"small"===$4$5,"vc-pill-item":!$2&&!$3$6',
+            },
+        },
+
+        // GuildItem & GuildTooltip:
+        // 1. Skip GuildItem hover setState when guild has no animated a_ icon (pill & icon hover are pure CSS)
+        // 2. Bypass GuildTooltip's redundant shouldRenderRichContent useState (saves 2 commits per hover; closed tooltips already return null)
+        // 3. O(1) gate on GuildTooltip's voice/stage/stream/activity/mute block so quiet guilds skip 10 Flux subscriptions & 4 affinity sorts
+        {
+            find: '"GuildTooltip"',
+            replacement: [
+                {
+                    match: /(\{guildNode:\i,setRef:\i,onDragStart:\i,onDragEnd:\i,route:\i,guild:(\i),animatable:(\i),selected:\i=!1,unread:\i=!1,.{0,1100}?\[(\i),(\i)\]=\i\.useState\(!1\),\i=!(\i)&&\4,.{0,1500}?)function (\i)\(\)\{\6\|\|\5\(!0\)\}function (\i)\(\)\{\6\|\|\5\(!1\)\}/,
+                    replace: '$1function $7(){!$6&&$3&&$2?.icon?.startsWith("a_")&&$5(!0)}function $8(){$4&&$5(!1)}',
+                },
+                {
+                    match: /(\(0,\i\.jsx\)\(\i\.A,\{overlay:!0,hovered:!(\i)&&\i,selected:!\2&&\i,unread:!\2&&\i)(\}\),\(0,\i\.jsx\)\(\i,\{guild:\i,disabled:(\i),isDragging:\2,)/,
+                    replace: '$1,className:!$2&&!$4?"vc-pill-hover":void 0$3',
+                },
+                {
+                    match: /function (\i)\((\i)\)\{let\{guild:(\i),disabled:(\i)=!1,children:(\i)\}=\2,\{shouldRenderRichContent:(\i),handleTooltipShow:(\i),handleTooltipHide:(\i)\}=\i\("GuildTooltip"\),(\i)=(\i)\.useMemo\(\(\)=>\4\?null:(\(0,\i\.jsx\)\(\i\.E,\{variant:"body-md\/semibold",color:"text-default",className:\i\.\i,children:)\6\?(\(0,\i\.jsx\)\(\i,\{guild:\3\}\)):\3\.name\}\),\[\4,\3,\6\]\);return(\(0,\i\.jsx\)\(\i\.m,\{__unsupportedReactNodeAsText:\9),onTooltipShow:\7,onTooltipHide:\8,(hideOnClick:!0,spacing:12,position:"right",asContainer:!0,children:\5\}\)\})/,
+                    replace: "function $1($2){let{guild:$3,disabled:$4=!1,children:$5}=$2,$9=$10.useMemo(()=>$4?null:$11$12}),[$4,$3]);return$13,$14",
+                },
+                {
+                    match: /function (\i)\((\i)\)(\{let .{0,100}?\{guild:(\i)\}=\2,\i=\4\.id,.{0,150}?\(0,(\i)\.yK\)\(\[\i\.A,\i\.A,(\i\.Ay)\],.{0,350}?\(0,\5\.bG\)\(\[(\i\.Ay)\],\(\)=>\7\.getVoiceStates\(.{0,750}?\(0,\5\.yK\)\(\[(\i\.A),\6\],.{0,260}?\(0,\5\.yK\)\(\[(\i\.Ay),\i\.A\],.{0,2200}?return\(0,(\i)\.jsxs\)\(\10\.Fragment,.{0,220}?\]\}\)\})/,
+                    replace: "function _vcIyIn($2)$3function $1($2){let _vcL=$2.guild.id,_vcH=(0,$5.bG)([$6,$7,$8,$9],()=>{if($6.isMuted(_vcL))return!0;let _vs=$7.getVoiceStates(_vcL);for(let _k in _vs)return!0;if($9.getEmbeddedActivitiesForGuild(_vcL).length>0)return!0;let _st=$8.getAllApplicationStreams();for(let _i=0;_i<_st.length;_i++)if(_st[_i].guildId===_vcL)return!0;return!1},[_vcL]);return _vcH?(0,$10.jsx)(_vcIyIn,$2):null}",
+                },
+            ],
+        },
+
+        // FolderItem: use pure CSS pill hover and skip hover setState when collapsed folder has no animated mini guild icons
+        {
+            find: "guild-folder-media-badge",
+            replacement: [
+                {
+                    match: /(\(0,\i\.jsx\)\(\i\.A,\{overlay:!0,disabled:(\i)\|\|(\i)&&null==(\i),hovered:\i,selected:\i,unread:\i)(\}\),\(0,\i\.jsx\)\(\i\.A,\{text:\i,disabled:(\i),)/,
+                    replace: '$1,className:!$2&&!$6&&!($3&&null==$4)?"vc-pill-hover":void 0$5',
+                },
+                {
+                    match: /(\{folderNode:(\i),expanded:(\i),sorting:(\i),.{0,380}?\[(\i),(\i)\]=(\i)\.useState\(!1\),)(\i)=\7\.useCallback\(\(\)=>\{\4\|\|\6\(!0\),(\i)\?\.\(!0\)\},\[\4,\9\]\),(\i)=\7\.useCallback\(\(\)=>\{\4\|\|\6\(!1\),\9\?\.\(!1\)\},\[\4,\9\]\),/,
+                    replace: '$1_vcH=$7.useRef(!1),$8=$7.useCallback(()=>{if(!$4&&!$3&&$2.children.slice(0,4).some(_c=>Vencord.Webpack.Common.GuildStore?.getGuild(_c.id)?.icon?.startsWith("a_"))){_vcH.current=!0;$6(!0)}},[$4,$3,$2]),$10=$7.useCallback(()=>{if(_vcH.current){_vcH.current=!1;$6(!1)}},[]),',
+                },
+            ],
+        },
+
+        // VoiceChannel: skip hovered setState unless connected or showing a voice channel subtitle
+        {
+            find: "handleVoiceStatusClick=",
+            replacement: {
+                match: /handleMouseEnter=\(\)=>\{this\.setState\(\{hovered:!0\}\)\};handleMouseLeave=\(\)=>\{this\.setState\(\{hovered:!1\}\)\};/,
+                replace: "handleMouseEnter=()=>{(this.props.connected||null!=this.props.subtitle)&&this.setState({hovered:!0})};handleMouseLeave=()=>{this.state.hovered&&this.setState({hovered:!1})};",
             },
         },
     ],

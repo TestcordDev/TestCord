@@ -1,0 +1,16 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/* Pure CSS guild/folder pill hover so non-animated icons require zero React commits on hover */
+div:hover > .vc-pill-hover > .vc-pill-item {
+    opacity: 1;
+    transform: translateX(0) translateZ(0);
+    height: 20px;
+}
+
+div:hover > .vc-pill-hover.vc-pill-sm > .vc-pill-item {
+    height: 10px;
+}
