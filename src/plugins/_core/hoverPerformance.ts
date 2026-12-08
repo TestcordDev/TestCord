@@ -8,6 +8,116 @@ import "./hoverPerformance.css";
 
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
+import { React } from "@webpack/common";
+
+interface NameplateCanvasProps {
+    staticAsset: string;
+    animatedAsset: string;
+    animate: boolean;
+    loop: boolean;
+    className?: string;
+    containerClassName?: string;
+    style?: React.CSSProperties;
+}
+
+function NameplateCanvasVideo({
+    staticAsset,
+    animatedAsset,
+    animate,
+    loop,
+    className,
+    containerClassName,
+    style,
+}: NameplateCanvasProps) {
+    const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
+    const shouldPlay = !!(animate || loop);
+
+    React.useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas || !shouldPlay || !animatedAsset) return;
+
+        let alive = true;
+        let drawnFirstFrame = false;
+        let vfcHandle = 0;
+        let playTimer: ReturnType<typeof setTimeout> | null = null;
+
+        const video = document.createElement("video");
+        video.muted = true;
+        video.playsInline = true;
+        video.loop = !!loop;
+        video.preload = "auto";
+        video.src = animatedAsset;
+
+        const ctx = canvas.getContext("2d");
+        const drawFrame = () => {
+            if (!alive || !ctx) return;
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            if (vw > 0 && vh > 0) {
+                if (canvas.width !== vw || canvas.height !== vh) {
+                    canvas.width = vw;
+                    canvas.height = vh;
+                }
+                if (!drawnFirstFrame) {
+                    drawnFirstFrame = true;
+                    canvas.style.backgroundImage = "";
+                }
+                ctx.clearRect(0, 0, vw, vh);
+                ctx.drawImage(video, 0, 0, vw, vh);
+            }
+            if (typeof video.requestVideoFrameCallback === "function") {
+                vfcHandle = video.requestVideoFrameCallback(drawFrame);
+            }
+        };
+
+        const startPlayback = () => {
+            if (!alive || !canvas.isConnected) return;
+            if (typeof video.requestVideoFrameCallback === "function") {
+                vfcHandle = video.requestVideoFrameCallback(drawFrame);
+            }
+            video.play().catch(err => {
+                if (!(err instanceof DOMException && err.name === "AbortError")) {
+                    // Ignore autoplay policy or transient detach errors
+                }
+            });
+        };
+
+        // Keep 60ms debounce for hover-triggered nameplates; start immediately if already looping/account
+        if (loop && !animate) {
+            startPlayback();
+        } else {
+            playTimer = setTimeout(startPlayback, 60);
+        }
+
+        return () => {
+            alive = false;
+            if (playTimer !== null) clearTimeout(playTimer);
+            if (vfcHandle && typeof video.cancelVideoFrameCallback === "function") {
+                video.cancelVideoFrameCallback(vfcHandle);
+            }
+            video.pause();
+            video.removeAttribute("src");
+            video.load();
+        };
+    }, [animatedAsset, shouldPlay, loop]);
+
+    return React.createElement(
+        "div",
+        { className: containerClassName, style },
+        React.createElement("canvas", {
+            ref: canvasRef,
+            className,
+            style: staticAsset
+                ? {
+                    backgroundImage: `url(${staticAsset})`,
+                    backgroundSize: "contain",
+                    backgroundRepeat: "no-repeat",
+                    backgroundPosition: "center",
+                }
+                : undefined,
+        })
+    );
+}
 
 export default definePlugin({
     id: "HoverPerformance",
@@ -15,6 +125,7 @@ export default definePlugin({
     description: "Eliminates unnecessary React re-renders and layout work during hover interactions across messages, DMs, member list, and tooltips.",
     authors: [Devs.Ven],
     required: true,
+    NameplateCanvasVideo,
 
     patches: [
         // Message outer (n$):
@@ -125,8 +236,8 @@ export default definePlugin({
         // 1. Render static <img> instead of a paused <video> when neither animate nor loop is active
         //    (visually identical to <video poster={staticImageUrl} preload="none">, eliminates 70+ GPU
         //    compositor layers and Overlap cascades on every PaintArtifactCompositor::Update)
-        // 2. Debounce video.play() by 60ms on hover so rapid cursor sweeps across DMs/members
-        //    cancel cleanly without spinning up and aborting Chromium video decoders
+        // 2. Render active nameplate animations onto a <canvas> via an off-DOM <video> + rVFC so Chromium's
+        //    VideoConferenceMatcher never locks the window to 12.7fps (78.8ms) when 2+ nameplates play
         {
             find: /preload:"none",ref:\i,playsInline:!0/,
             replacement: [
@@ -135,8 +246,8 @@ export default definePlugin({
                     replace: "$1$4&&($2||$3)$5",
                 },
                 {
-                    match: /(\i)\.useEffect\(\(\)=>\{null!=(\i)\.current&&\((\i)\|\|(\i)\?\2\.current\.play\(\)\?\.catch\((\i)=>\{if\(!\(\5 instanceof DOMException&&"AbortError"===\5\.name\)\)throw \5\}\):\2\.current\.pause\(\)\)\},\[\3,\4\]\)/,
-                    replace: '$1.useEffect(()=>{let _vcV=$2.current;if(null==_vcV)return;if($3||$4){let _vcT=setTimeout(()=>{_vcV.isConnected&&_vcV.play()?.catch($5=>{if(!($5 instanceof DOMException&&"AbortError"===$5.name))throw $5})},60);return()=>clearTimeout(_vcT)}_vcV.pause()},[$3,$4])',
+                    match: /function (\i)\((\i)\)\{let\{staticAsset:\i,animatedAsset:\i,animate:\i,loop:\i,className:\i,style:\i\}=\2,\i=\i\.useRef\(null\);return \i\.useEffect\(\(\)=>\{null!=\i\.current&&\(\i\|\|\i\?\i\.current\.play\(\)\?\.catch\(\i=>\{if\(!\(\i instanceof DOMException&&"AbortError"===\i\.name\)\)throw \i\}\):\i\.current\.pause\(\)\)\},\[\i,\i\]\),\(0,(\i)\.jsx\)\("div",\{className:(\i\.\i),style:\i,children:\(0,\3\.jsx\)\(\i\.\i,\{src:\i,poster:\i,preload:"none",ref:\i,playsInline:!0,loop:\i,controls:!1,className:\i,tabIndex:-1\}\)\}\)\}/,
+                    replace: "function $1($2){return(0,$3.jsx)($self.NameplateCanvasVideo,{...$2,containerClassName:$4})}",
                 },
             ],
         },
