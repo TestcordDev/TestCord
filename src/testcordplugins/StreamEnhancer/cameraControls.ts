@@ -194,8 +194,11 @@ const ensurePanelButton = (tile: HTMLElement, video: HTMLVideoElement) => {
     tile.append(button);
 };
 
+const liveVideos = typeof document !== "undefined" ? document.getElementsByTagName("video") : null;
+
 function scan() {
     if (!readOptions?.().floatingPanels) return;
+    if (!liveVideos || liveVideos.length === 0) return;
     document.querySelectorAll<HTMLElement>("div[data-selenium-video-tile]").forEach(tile => {
         if (tileKind(tile) !== "camera") return;
         const camera = findTileVideo(tile);
@@ -205,6 +208,7 @@ function scan() {
 
 function scheduleScan() {
     if (scanTimer !== null) return;
+    if (!liveVideos || liveVideos.length === 0) return;
     scanTimer = setTimeout(() => {
         scanTimer = null;
         scan();
