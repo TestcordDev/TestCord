@@ -64,6 +64,7 @@ export const decorationsFactories = new Map<string, MessageDecorationFactory>();
 const decorationPredicates = new Map<string, MessageDecorationPredicate>();
 
 let decorationEntries: DecorationEntry[] = [];
+let decorationVersion = 0;
 
 function rebuildDecorationEntries() {
     const next: DecorationEntry[] = [];
@@ -76,6 +77,7 @@ function rebuildDecorationEntries() {
         });
     }
     decorationEntries = next;
+    decorationVersion++;
 }
 
 export function addMessageDecoration(
@@ -95,7 +97,12 @@ export function removeMessageDecoration(identifier: string) {
     if (removed) rebuildDecorationEntries();
 }
 
-export function __addDecorationsToMessage(props: MessageDecorationProps): JSX.Element | null {
+interface MemoizedDecorationsProps {
+    decorationProps: MessageDecorationProps;
+    version: number;
+}
+
+function MessageDecorationsList({ decorationProps }: MemoizedDecorationsProps): JSX.Element | null {
     const len = decorationEntries.length;
     if (len === 0) return null;
 
@@ -106,7 +113,7 @@ export function __addDecorationsToMessage(props: MessageDecorationProps): JSX.El
         const entry = decorationEntries[i];
         if (entry.shouldRender) {
             try {
-                if (!entry.shouldRender(props)) continue;
+                if (!entry.shouldRender(decorationProps)) continue;
             } catch (e) {
                 logger.error(`Failed to evaluate ${entry.key} Message Decoration predicate`, e);
                 continue;
@@ -117,7 +124,7 @@ export function __addDecorationsToMessage(props: MessageDecorationProps): JSX.El
             React.createElement(
                 Boundary,
                 { noop: true, message: entry.errorMessage, key: entry.key },
-                React.createElement(entry.render, props)
+                React.createElement(entry.render, decorationProps)
             )
         );
     }
@@ -129,4 +136,26 @@ export function __addDecorationsToMessage(props: MessageDecorationProps): JSX.El
             {decorations}
         </div>
     );
+}
+
+let MemoizedMessageDecorations: React.MemoExoticComponent<typeof MessageDecorationsList> | null = null;
+
+function areMessageDecorationPropsEqual(prev: MemoizedDecorationsProps, next: MemoizedDecorationsProps): boolean {
+    if (prev.version !== next.version) return false;
+    const a = prev.decorationProps;
+    const b = next.decorationProps;
+    return (
+        a.message === b.message &&
+        a.channel === b.channel &&
+        a.author === b.author &&
+        a.compact === b.compact &&
+        a.showPopout === b.showPopout
+    );
+}
+
+export function __addDecorationsToMessage(props: MessageDecorationProps): JSX.Element | null {
+    if (decorationEntries.length === 0) return null;
+
+    MemoizedMessageDecorations ??= React.memo(MessageDecorationsList, areMessageDecorationPropsEqual);
+    return React.createElement(MemoizedMessageDecorations, { decorationProps: props, version: decorationVersion });
 }

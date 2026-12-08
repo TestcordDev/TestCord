@@ -53,23 +53,32 @@ export default definePlugin({
         },
 
         // BaseMessage: skip animate context setState on hover when message has no gradient role,
-        // display name styles, system message, reply, or executed command consuming BaseMessage's animate context
+        // display name styles, system message, reply, or executed command consuming BaseMessage's animate context.
+        // Header-only effects (gradient role, displayNameStyles) are also skipped on grouped messages (no childrenHeader).
         {
             find: 'location:"BaseMessage"',
             replacement: {
-                match: /(childrenExecutedCommand:(\i),childrenHeader:\i,childrenSystemMessage:\i,childrenButtons:\i,childrenMessageContent:\i,childrenAccessories:\i,messageRef:\i,focusProps:\i=\{offset:\{left:4,right:4\}\},hasThread:\i,isSystemMessage:(\i),hasReply:(\i),author:(\i),onMouseEnter:(\i),onMouseLeave:(\i),\.\.\.\i\}=\i,\i=\(0,\i\.bG\)\(\[\i\.A\],\(\)=>\5\?\.guildId==null\|\|\5\?\.colorRoleId==null\?null:\i\.A\.getRole\(\5\.guildId,\5\.colorRoleId\)\),(\i)=\(0,\i\.\i\)\(\5\?\.guildId,\i\)&&\(0,\i\.\i\)\(\5\),\[(\i),(\i)\]=(\i)\.useState\(!1\),)(\i)=\11\.useCallback\((\i)=>\{\10\(!0\),\6\?\.\(\13\)\},\[\6\]\),(\i)=\11\.useCallback\((\i)=>\{\10\(!1\),\7\?\.\(\15\)\},\[\7\]\),(\i=\(0,\i\.\i\)\(\{location:"BaseMessage"\}\)),/,
-                replace: "$1_vcNR=$11.useRef(!1),_vcDR=$11.useRef(!1),$12=$11.useCallback($13=>{_vcNR.current&&$10(!0),$6?.($13)},[$6]),$14=$11.useCallback($15=>{_vcDR.current&&$10(!1),$7?.($15)},[$7]),$16,_vcSet=(_vcDR.current=$9,_vcNR.current=$8||$3||$4||null!=$2||$5?.displayNameStyles!=null||$5?.colorStrings?.secondaryColor!=null),",
+                match: /(childrenExecutedCommand:(\i),childrenHeader:(\i),childrenSystemMessage:\i,childrenButtons:\i,childrenMessageContent:\i,childrenAccessories:\i,messageRef:\i,focusProps:\i=\{offset:\{left:4,right:4\}\},hasThread:\i,isSystemMessage:(\i),hasReply:(\i),author:(\i),onMouseEnter:(\i),onMouseLeave:(\i),\.\.\.\i\}=\i,\i=\(0,\i\.bG\)\(\[\i\.A\],\(\)=>\6\?\.guildId==null\|\|\6\?\.colorRoleId==null\?null:\i\.A\.getRole\(\6\.guildId,\6\.colorRoleId\)\),(\i)=\(0,\i\.\i\)\(\6\?\.guildId,\i\)&&\(0,\i\.\i\)\(\6\),\[(\i),(\i)\]=(\i)\.useState\(!1\),)(\i)=\12\.useCallback\((\i)=>\{\11\(!0\),\7\?\.\(\14\)\},\[\7\]\),(\i)=\12\.useCallback\((\i)=>\{\11\(!1\),\8\?\.\(\16\)\},\[\8\]\),(\i=\(0,\i\.\i\)\(\{location:"BaseMessage"\}\)),/,
+                replace: "$1_vcNR=$12.useRef(!1),_vcDR=$12.useRef(!1),$13=$12.useCallback($14=>{_vcNR.current&&$11(!0),$7?.($14)},[$7]),$15=$12.useCallback($16=>{_vcDR.current&&$11(!1),$8?.($16)},[$8]),$17,_vcSet=(_vcDR.current=$10,_vcNR.current=$4||$5||null!=$2||(null!=$3&&($9||$6?.displayNameStyles!=null||$6?.colorStrings?.secondaryColor!=null))),",
             },
         },
 
-        // MessageHeader: only subscribe to ANIMATE_CHAT_AVATAR when the author actually has an animated
-        // avatar, avatar decoration, or override, avoiding full header re-renders on every message hover
+        // MessageHeader:
+        // 1. Extract the inline avatar IIFE into a memoized child component so ANIMATE_CHAT_AVATAR state updates
+        //    only re-render the avatar <img> instead of the entire MessageHeader, username, timestamps, and decorations
+        // 2. Only subscribe to ANIMATE_CHAT_AVATAR when the author actually has an animated avatar, decoration, or override
         {
             find: "GuildRoleConnectionEligibilityStore",
-            replacement: {
-                match: /(\{avatarSrc:(\i),avatarDecorationSrc:(\i),isAnimating:\i,eventHandlers:\i\}=\(0,\i\.A\)\(\{userId:(\i)\.author\.id,guildId:\i,size:\i,animateOnHover:null!=(\i)\?!\i:!\i,avatarDecorationOverride:(\i)\.avatarDecorationOverride,avatarOverride:\6\.avatarOverride\}\),.{0,700}?if\()(\i)\.useEffect\(\(\)=>\{if\(null!=\5\)return (\i\._)\.subscribeKeyed\((\i\.zOV\.ANIMATE_CHAT_AVATAR),`\$\{\5\}:\$\{\4\.author\.id\}`,(\i)\),(\(\)=>\{\8\.unsubscribeKeyed\(\9,`\$\{\5\}:\$\{\4\.author\.id\}`,\10\)\})\},\[\4\.author\.id,\5\]\)/,
-                replace: '$1$7.useEffect(()=>{let _vcCan=null!=$3||null!=$6.avatarDecorationOverride||null!=$6.avatarOverride||!!$4.author.avatar?.startsWith("a_")||!!$6.author?.guildMemberAvatar?.startsWith("a_")||("string"==typeof $2&&($2.includes("/a_")||$2.includes(".gif")||$2.includes("animated=true")));if(null!=$5&&_vcCan)return $8.subscribeKeyed($9,`${$5}:${$4.author.id}`,$10),$11},[$4.author.id,$5,$3,$2,$6.avatarDecorationOverride,$6.avatarOverride,$4.author.avatar,$6.author?.guildMemberAvatar])',
-            },
+            replacement: [
+                {
+                    match: /(let \i=(\i)\.memo\(function\(\i\)\{let\{message:\i,repliedMessage:\i,compact:\i=!1,renderPopout:\i,showTimestampOnHover:\i,roleIcon:\i,subscribeToGroupId:\i,hideTimestamp:\i,hideGuildTag:\i,className:\i,channel:\i,preview:\i\}=\i,.{0,420}?,\i=)function\((\i)\)\{(let\{props:\i,guildId:\i,handleRenderPopout:\i,showCommunicationDisabledStyles:\i=!1,className:\i\}=\3,.{0,1700}?return null!=\i&&null!=\i\?\(0,(\i)\.jsx\)\(.{0,520}?\):\(0,\5\.jsx\)\(.{0,220}?className:\i\}\)\}\))\}\((\{props:\i,guildId:\i\.guildId,handleRenderPopout:\i,showCommunicationDisabledStyles:\i\})\)/,
+                    replace: "let _vcAv;$1(0,$5.jsx)(_vcAv??=(_vcAv=$2.memo(function($3){$4;return null})),$6)",
+                },
+                {
+                    match: /(\{avatarSrc:(\i),avatarDecorationSrc:(\i),isAnimating:\i,eventHandlers:\i\}=\(0,\i\.A\)\(\{userId:(\i)\.author\.id,guildId:\i,size:\i,animateOnHover:null!=(\i)\?!\i:!\i,avatarDecorationOverride:(\i)\.avatarDecorationOverride,avatarOverride:\6\.avatarOverride\}\),.{0,700}?if\()(\i)\.useEffect\(\(\)=>\{if\(null!=\5\)return (\i\._)\.subscribeKeyed\((\i\.zOV\.ANIMATE_CHAT_AVATAR),`\$\{\5\}:\$\{\4\.author\.id\}`,(\i)\),(\(\)=>\{\8\.unsubscribeKeyed\(\9,`\$\{\5\}:\$\{\4\.author\.id\}`,\10\)\})\},\[\4\.author\.id,\5\]\)/,
+                    replace: '$1$7.useEffect(()=>{let _vcCan=null!=$3||null!=$6.avatarDecorationOverride||null!=$6.avatarOverride||!!$4.author.avatar?.startsWith("a_")||!!$6.author?.guildMemberAvatar?.startsWith("a_")||("string"==typeof $2&&($2.includes("/a_")||$2.includes(".gif")||$2.includes("animated=true")));if(null!=$5&&_vcCan)return $8.subscribeKeyed($9,`${$5}:${$4.author.id}`,$10),$11},[$4.author.id,$5,$3,$2,$6.avatarDecorationOverride,$6.avatarOverride,$4.author.avatar,$6.author?.guildMemberAvatar])',
+                },
+            ],
         },
 
         // DM item (PrivateChannel): skip hovered setState when the row has no nameplate, displayNameStyles,

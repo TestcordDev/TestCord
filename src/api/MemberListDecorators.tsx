@@ -48,6 +48,7 @@ export const decoratorsFactories = new Map<string, { render: MemberListDecorator
 
 let guildDecoratorEntries: DecoratorEntry[] = [];
 let dmDecoratorEntries: DecoratorEntry[] = [];
+let decoratorVersion = 0;
 
 function rebuildDecoratorEntries() {
     const guild: DecoratorEntry[] = [];
@@ -66,6 +67,7 @@ function rebuildDecoratorEntries() {
 
     guildDecoratorEntries = guild;
     dmDecoratorEntries = dm;
+    decoratorVersion++;
 }
 
 export function addMemberListDecorator(
@@ -84,13 +86,19 @@ export function removeMemberListDecorator(identifier: string) {
     }
 }
 
-export function __getDecorators(props: DecoratorProps, type: "guild" | "dm"): JSX.Element | null {
+interface MemoizedDecoratorsProps {
+    decoratorProps: DecoratorProps;
+    type: "guild" | "dm";
+    version: number;
+}
+
+function MemberListDecoratorsList({ decoratorProps, type }: MemoizedDecoratorsProps): JSX.Element | null {
     const entries = type === "guild" ? guildDecoratorEntries : dmDecoratorEntries;
     const len = entries.length;
     if (len === 0) return null;
 
     const Boundary = getErrorBoundary();
-    const childProps = props.type === type ? props : { ...props, type };
+    const childProps = decoratorProps.type === type ? decoratorProps : { ...decoratorProps, type };
     const decorators: JSX.Element[] = [];
 
     for (let i = 0; i < len; i++) {
@@ -120,4 +128,25 @@ export function __getDecorators(props: DecoratorProps, type: "guild" | "dm"): JS
             {decorators}
         </div>
     );
+}
+
+let MemoizedMemberListDecorators: React.MemoExoticComponent<typeof MemberListDecoratorsList> | null = null;
+
+function areMemberListDecoratorPropsEqual(prev: MemoizedDecoratorsProps, next: MemoizedDecoratorsProps): boolean {
+    if (prev.version !== next.version || prev.type !== next.type) return false;
+    const a = prev.decoratorProps;
+    const b = next.decoratorProps;
+    return (
+        a.user === b.user &&
+        a.channel === b.channel &&
+        a.isOwner === b.isOwner
+    );
+}
+
+export function __getDecorators(props: DecoratorProps, type: "guild" | "dm"): JSX.Element | null {
+    const entries = type === "guild" ? guildDecoratorEntries : dmDecoratorEntries;
+    if (entries.length === 0) return null;
+
+    MemoizedMemberListDecorators ??= React.memo(MemberListDecoratorsList, areMemberListDecoratorPropsEqual);
+    return React.createElement(MemoizedMemberListDecorators, { decoratorProps: props, type, version: decoratorVersion });
 }
