@@ -119,6 +119,195 @@ function NameplateCanvasVideo({
     );
 }
 
+const RELATIVE_URL_RE = /url\(\s*(["']?)(?!data:|https?:|\/|#)([^"')]+)\1\s*\)/g;
+
+function extractLinkCss(link: HTMLLinkElement): string | null {
+    if (link.rel !== "stylesheet" || link.disabled || link.dataset.vcMerged === "1") return null;
+    if (!link.href || !link.href.startsWith(location.origin)) return null;
+
+    let rules: CSSRuleList | undefined;
+    try {
+        rules = link.sheet?.cssRules;
+    } catch {
+        return null;
+    }
+    if (!rules || rules.length === 0) return null;
+
+    const parts: string[] = [];
+    for (let i = 0; i < rules.length; i++) {
+        const rule = rules[i];
+        // Skip sheets containing @import or @layer to preserve exact cascade semantics
+        if (rule.type === 3) return null;
+        let text = rule.cssText;
+        if (text.startsWith("@layer")) return null;
+        if (text.includes("url(")) {
+            text = text.replace(RELATIVE_URL_RE, (_m, q, rel) => {
+                try {
+                    return `url(${q}${new URL(rel, link.href).href}${q})`;
+                } catch {
+                    return _m;
+                }
+            });
+        }
+        parts.push(text);
+    }
+    return parts.join("\n");
+}
+
+let primaryMergedStyle: HTMLStyleElement | null = null;
+let lazyMergedStyle: HTMLStyleElement | null = null;
+let headObserver: MutationObserver | null = null;
+let mergeTimers: ReturnType<typeof setTimeout>[] = [];
+let lazyChunks: string[] = [];
+let lazyTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingLinks = new Set<HTMLLinkElement>();
+
+function ensureMergedContainers(): boolean {
+    const head = document.head;
+    if (!head) return false;
+    if (!primaryMergedStyle || !primaryMergedStyle.isConnected) {
+        primaryMergedStyle = document.createElement("style");
+        primaryMergedStyle.id = "vc-merged-discord-css";
+        const firstLink = head.querySelector('link[rel="stylesheet"]');
+        if (firstLink) head.insertBefore(primaryMergedStyle, firstLink);
+        else head.prepend(primaryMergedStyle);
+    }
+    if (!lazyMergedStyle || !lazyMergedStyle.isConnected) {
+        lazyMergedStyle = document.createElement("style");
+        lazyMergedStyle.id = "vc-merged-discord-css-lazy";
+        primaryMergedStyle.after(lazyMergedStyle);
+    }
+    return true;
+}
+
+function consolidatePrimaryLinks(minLinks = 30) {
+    const head = document.head;
+    if (!head) return;
+    const links = head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"])');
+    if (links.length < minLinks) return;
+
+    const parts: string[] = [];
+    const merged: HTMLLinkElement[] = [];
+    for (let i = 0; i < links.length; i++) {
+        const link = links[i];
+        const css = extractLinkCss(link);
+        if (css !== null) {
+            parts.push(css);
+            merged.push(link);
+        }
+    }
+    if (merged.length === 0 || !ensureMergedContainers()) return;
+
+    const existing = primaryMergedStyle!.textContent;
+    primaryMergedStyle!.textContent = existing ? `${existing}\n${parts.join("\n")}` : parts.join("\n");
+    for (let i = 0; i < merged.length; i++) {
+        merged[i].disabled = true;
+        merged[i].dataset.vcMerged = "1";
+    }
+}
+
+function flushLazyLinks() {
+    lazyTimer = null;
+    if (pendingLinks.size === 0) return;
+
+    const batch = Array.from(pendingLinks);
+    pendingLinks.clear();
+
+    const parts: string[] = [];
+    const merged: HTMLLinkElement[] = [];
+    for (let i = 0; i < batch.length; i++) {
+        const link = batch[i];
+        if (!link.isConnected) continue;
+        const css = extractLinkCss(link);
+        if (css !== null) {
+            parts.push(css);
+            merged.push(link);
+        }
+    }
+    if (merged.length === 0 || !ensureMergedContainers()) return;
+
+    lazyChunks.push(parts.join("\n"));
+    lazyMergedStyle!.textContent = lazyChunks.join("\n");
+    for (let i = 0; i < merged.length; i++) {
+        merged[i].disabled = true;
+        merged[i].dataset.vcMerged = "1";
+    }
+}
+
+function scheduleLazyLink(link: HTMLLinkElement) {
+    if (link.rel !== "stylesheet" || link.disabled || link.dataset.vcMerged === "1") return;
+    if (!link.href || !link.href.startsWith(location.origin)) return;
+
+    const enqueue = () => {
+        if (!link.isConnected || link.dataset.vcMerged === "1") return;
+        pendingLinks.add(link);
+        if (lazyTimer === null) {
+            lazyTimer = setTimeout(flushLazyLinks, 500);
+        }
+    };
+
+    if (link.sheet) {
+        enqueue();
+    } else {
+        link.addEventListener("load", enqueue, { once: true });
+    }
+}
+
+function startStylesheetConsolidation() {
+    const runSweep = (minLinks: number) => {
+        const run = () => consolidatePrimaryLinks(minLinks);
+        if (typeof requestIdleCallback === "function") {
+            requestIdleCallback(run, { timeout: 1500 });
+        } else {
+            run();
+        }
+    };
+
+    // Consolidate initial Webpack CSS chunks once Discord finishes initial mount,
+    // plus a second pass for late-arriving boot chunks, then fold any future lazy chunks
+    mergeTimers.push(setTimeout(() => runSweep(30), 2500));
+    mergeTimers.push(setTimeout(() => {
+        runSweep(20);
+        if (!headObserver && document.head) {
+            headObserver = new MutationObserver(mutations => {
+                for (let i = 0; i < mutations.length; i++) {
+                    const added = mutations[i].addedNodes;
+                    for (let j = 0; j < added.length; j++) {
+                        const node = added[j];
+                        if (node.nodeType === 1 && (node as Element).tagName === "LINK") {
+                            scheduleLazyLink(node as HTMLLinkElement);
+                        }
+                    }
+                }
+            });
+            headObserver.observe(document.head, { childList: true });
+        }
+    }, 6000));
+}
+
+function stopStylesheetConsolidation() {
+    for (const t of mergeTimers) clearTimeout(t);
+    mergeTimers = [];
+    if (lazyTimer !== null) {
+        clearTimeout(lazyTimer);
+        lazyTimer = null;
+    }
+    headObserver?.disconnect();
+    headObserver = null;
+    pendingLinks.clear();
+    lazyChunks = [];
+
+    const mergedLinks = document.querySelectorAll<HTMLLinkElement>('link[data-vc-merged="1"]');
+    for (let i = 0; i < mergedLinks.length; i++) {
+        mergedLinks[i].disabled = false;
+        delete mergedLinks[i].dataset.vcMerged;
+    }
+    primaryMergedStyle?.remove();
+    primaryMergedStyle = null;
+    lazyMergedStyle?.remove();
+    lazyMergedStyle = null;
+}
+
 export default definePlugin({
     id: "HoverPerformance",
     name: "HoverPerformance",
@@ -126,6 +315,14 @@ export default definePlugin({
     authors: [Devs.Ven],
     required: true,
     NameplateCanvasVideo,
+
+    start() {
+        startStylesheetConsolidation();
+    },
+
+    stop() {
+        stopStylesheetConsolidation();
+    },
 
     patches: [
         // Message outer (n$):
