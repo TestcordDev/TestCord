@@ -409,7 +409,7 @@ export async function parseFile(fileName: string) {
 
 export async function getEntryPoint(dir: string, dirent: Dirent) {
     const base = join(dir, dirent.name);
-    if (!dirent.isDirectory()) return base;
+    if (!dirent.isDirectory()) return /\.tsx?$/.test(dirent.name) ? base : null;
 
     for (const name of ["index.ts", "index.tsx"]) {
         const full = join(base, name);
@@ -422,7 +422,10 @@ export async function getEntryPoint(dir: string, dirent: Dirent) {
     return null;
 }
 
-export function isPluginFile({ name }: { name: string; }) {
-    if (name === "index.ts") return false;
-    return !name.startsWith("_") && !name.startsWith(".");
+export function isPluginFile(dirent: { name: string; isDirectory?: () => boolean; }) {
+    const { name } = dirent;
+    if (name === "index.ts" || name === "index.tsx") return false;
+    if (name.startsWith("_") || name.startsWith(".")) return false;
+    if (typeof dirent.isDirectory === "function" && !dirent.isDirectory() && !/\.tsx?$/.test(name)) return false;
+    return true;
 }
