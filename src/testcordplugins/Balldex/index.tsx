@@ -707,6 +707,7 @@ function setAwaitingModal(channelId: string, messageId: string, ballName: string
 
 function clearAwaitingModal(): void {
     awaitingCatchModal = null;
+    stopModalObserver();
 }
 
 function getTargetBallName(): string | null {
@@ -902,10 +903,7 @@ function startModalPolling(): void {
         attempts++;
         const filled = tryAutoFillModal();
         if (filled || attempts > 60 || !getTargetBallName()) {
-            if (modalPollTimer) {
-                clearInterval(modalPollTimer);
-                modalPollTimer = null;
-            }
+            stopModalObserver();
         }
     }, 50);
 }
@@ -913,6 +911,10 @@ function startModalPolling(): void {
 function startModalObserver(): void {
     if (modalObserver) return;
     modalObserver = new MutationObserver(mutations => {
+        if (!getTargetBallName()) {
+            stopModalObserver();
+            return;
+        }
         for (const mutation of mutations) {
             for (const node of mutation.addedNodes) {
                 if (node.nodeType === 1) {
@@ -922,7 +924,7 @@ function startModalObserver(): void {
                         el.querySelector?.('div[role="dialog"]') ||
                         el.className?.toString().includes("modal")
                     ) {
-                        tryAutoFillModal();
+                        if (tryAutoFillModal()) return;
                     }
                 }
             }
@@ -1188,9 +1190,11 @@ export default definePlugin({
                 Icon: BalldexIcon
             });
         }
-        startModalObserver();
         document.addEventListener("click", onDocumentClick, true);
-        tryAutoFillModal();
+        if (getTargetBallName()) {
+            startModalObserver();
+            tryAutoFillModal();
+        }
     },
 
     stop() {
