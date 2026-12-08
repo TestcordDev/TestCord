@@ -959,7 +959,7 @@ export function _getSyncFloatingDelay(
 ): number {
     if (!refEl || !("nodeType" in refEl)) return 0;
     if (res.placement !== requestedPlacement) return 0;
-    const shift = res.middlewareData.shift;
+    const { shift } = res.middlewareData;
     if (shift && (Math.abs(shift.x) >= 1 || Math.abs(shift.y) >= 1)) return 0;
     if (res.middlewareData.hide?.referenceHidden) return 0;
     return 48;
