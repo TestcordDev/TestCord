@@ -240,9 +240,24 @@ export function _wrapPopoverBar(children: ReactNode[]) {
     );
 }
 
+let MemoizedVencordPopoverButtons: React.MemoExoticComponent<typeof VencordPopoverButtons> | null = null;
+
+function arePopoverButtonPropsEqual(
+    prev: { Component?: React.ComponentType<MessagePopoverButtonItem> | null; message: Message; },
+    next: { Component?: React.ComponentType<MessagePopoverButtonItem> | null; message: Message; }
+): boolean {
+    return (
+        prev.Component === next.Component &&
+        prev.message.id === next.message.id &&
+        prev.message.editedTimestamp === next.message.editedTimestamp &&
+        prev.message.channel_id === next.message.channel_id
+    );
+}
+
 export function _buildPopoverElements(
     Component: React.ComponentType<MessagePopoverButtonItem> | null,
     message: Message
 ) {
-    return <VencordPopoverButtons Component={Component} message={message} />;
+    MemoizedVencordPopoverButtons ??= React.memo(VencordPopoverButtons, arePopoverButtonPropsEqual);
+    return <MemoizedVencordPopoverButtons Component={Component} message={message} />;
 }

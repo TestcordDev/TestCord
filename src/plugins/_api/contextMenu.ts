@@ -277,14 +277,26 @@ export default definePlugin({
             }
         },
 
-        // Mana Tooltip inner: lazily initialize ownerDocument from anchorRef/targetElement/targetElementRef
-        // to eliminate a synchronous SyncLane useLayoutEffect re-render on tooltip open
+        // Mana Tooltip inner:
+        // 1. Lazily initialize ownerDocument from anchorRef/targetElement/targetElementRef to skip a SyncLane layout commit
+        // 2. Wrap exported inner tooltip in React.memo ignoring unused isVisible flips during exit fade-out so mouseLeave
+        //    never re-renders Popover, FloatingPortal, ThemeProvider, or rich tooltip content
         {
             find: '"data-mana-component":"tooltip"',
-            replacement: {
-                match: /(\[\i,\i\]=\i\.useState\()(\i\?\.ownerDocument)(\);if\(\i\.useLayoutEffect\(\(\)=>\{var \i,\i;\i\(\(\i=(\i\?\.current),\i=(\i\.current),\i\?\.ownerDocument\?\?\2\?\?\i\?\.ownerDocument\)\)\},\[\i,\i,\i\]\),)/,
-                replace: "$1()=>$4?.ownerDocument??$2??$5?.ownerDocument$3",
-            }
+            replacement: [
+                {
+                    match: /(\[\i,\i\]=\i\.useState\()(\i\?\.ownerDocument)(\);if\(\i\.useLayoutEffect\(\(\)=>\{var \i,\i;\i\(\(\i=(\i\?\.current),\i=(\i\.current),\i\?\.ownerDocument\?\?\2\?\?\i\?\.ownerDocument\)\)\},\[\i,\i,\i\]\),)/,
+                    replace: "$1()=>$4?.ownerDocument??$2??$5?.ownerDocument$3",
+                },
+                {
+                    match: /(\i\.d\(\i,\{\i:\(\)=>)\i(\}\);)/,
+                    replace: "let _vcMI;$1_vcMI$2",
+                },
+                {
+                    match: /(function (\i)\(\i\)\{let\{isVisible:\i,isRendered:\i=\i,.{0,220}?,\[\i,\i\]=(\i)\.useState\(.{0,1200}?children:\(\)=>null\}\)\})/,
+                    replace: "$1_vcMI=$3.memo($2,(_a,_b)=>(_a.isRendered??_a.isVisible)===(_b.isRendered??_b.isVisible)&&_a.content===_b.content&&_a.targetElement===_b.targetElement&&_a.targetElementRef===_b.targetElementRef&&_a.anchorRef===_b.anchorRef&&_a.id===_b.id&&_a.position===_b.position&&_a.align===_b.align&&_a.spacing===_b.spacing&&_a.animationStyle===_b.animationStyle&&_a.positionKey===_b.positionKey&&(_a.caretConfig===_b.caretConfig||(_a.caretConfig!=null&&_b.caretConfig!=null&&_a.caretConfig.position===_b.caretConfig.position&&_a.caretConfig.align===_b.caretConfig.align&&_a.caretConfig.customOffset===_b.caretConfig.customOffset)));",
+                },
+            ]
         },
 
         // Legacy VoidTooltip: resolve domElementRef before setState and drop flushSync so hover open/close
