@@ -965,6 +965,22 @@ export function _getSyncFloatingDelay(
     return 48;
 }
 
+let lastTooltipLeave = 0;
+
+export function _markTooltipLeave() {
+    lastTooltipLeave = performance.now();
+}
+
+/**
+ * Returns 0ms (or caller's `delay`) for normal isolated hovers, and at least 32ms when the user
+ * just left another tooltip within 80ms (active rapid sweep across icons/buttons) so intermediate
+ * tooltips cancel before mounting portals or triggering layout.
+ */
+export function _getTooltipSweepDelay(delay?: number): number {
+    const base = delay ?? 0;
+    return lastTooltipLeave > 0 && performance.now() - lastTooltipLeave <= 80 ? Math.max(base, 32) : base;
+}
+
 interface MemoizedLayerProps {
     render: (pos: { position: any; }, update: () => void) => any;
     position: any;

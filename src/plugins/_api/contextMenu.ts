@@ -299,18 +299,58 @@ export default definePlugin({
             ]
         },
 
-        // Legacy VoidTooltip: resolve domElementRef before setState and drop flushSync so hover open/close
-        // runs in 1 batched React commit instead of 2 synchronous commits (flushSync + forceUpdate)
+        // Mana useTooltipTrigger: coalesce rapid cursor sweeps across adjacent icons/buttons (32ms when
+        // leaving another tooltip within 80ms) while keeping isolated single hovers at 0ms
+        {
+            find: /overflowOnly:\i=!1,hideOnClick:\i=!0/,
+            replacement: [
+                {
+                    match: /(let \i=)(\i)\?\?0(,\i=\i\.current;null!=\i&&\i\.start\(\i,\(\)=>\{\i\(!0\),\i\?\.\(\)\},!1\))/,
+                    replace: "$1Vencord.Api.ContextMenu._getTooltipSweepDelay($2)$3",
+                },
+                {
+                    match: /(\i=\i\.useCallback\(\(\)=>\{)(\i\.current\?\.stop\(\),\i\(\)\},\[\i\]\),\i=\i\.useMemo\(\(\)=>\(\{onMouseEnter:\i,onMouseLeave:\i,)/,
+                    replace: "$1Vencord.Api.ContextMenu._markTooltipLeave(),$2",
+                },
+            ]
+        },
+
+        // Mana useTooltipTransition: skip 100ms spring exit animation when a tooltip closes within 80ms
+        // of opening during a rapid sweep so ghost fade-outs never pile up in the portal container
+        {
+            find: /shouldShow:\i,onExitComplete:\i,onAnimationRest:\i/,
+            replacement: {
+                match: /(\{shouldShow:(\i),onExitComplete:\i,onAnimationRest:\i\}=\i,\{reducedMotion:\i\}=(\i)\.useContext\(\i\.\i\),.{0,90}?;)(return\(0,\i\.\i\)\(\2,\{keys:\i=>\i\?"tooltip":"empty",config:\i,)/,
+                replace: "$1let _vcO=$3.useRef(0),_vcP=$3.useRef(!1);$2&&!_vcP.current&&(_vcO.current=performance.now()),_vcP.current=$2;$4immediate:!$2&&_vcO.current>0&&performance.now()-_vcO.current<80,",
+            }
+        },
+
+        // Legacy VoidTooltip:
+        // 1. Resolve domElementRef before setState and drop flushSync so hover open/close runs in 1 batched commit
+        // 2. Coalesce rapid sweeps (32ms when leaving another tooltip within 80ms) while keeping isolated hovers synchronous
+        // 3. Skip 100ms spring exit animation when closing within 80ms of opening during a rapid sweep
         {
             find: "VoidTooltip cannot find DOM node",
             replacement: [
+                {
+                    match: /(function \i\(\i\)\{let\{isVisible:(\i),onAnimationRest:\i,targetElementRef:\i,\.\.\.\i\}=\i,\{reducedMotion:\i\}=(\i)\.useContext\(\i\.\i\);)(return\(0,\i\.\i\)\(\2,\{keys:\i=>\i\?"tooltip":"empty",config:\i,)/,
+                    replace: "$1let _vcO=$3.useRef(0),_vcP=$3.useRef(!1);$2&&!_vcP.current&&(_vcO.current=performance.now()),_vcP.current=$2;$4immediate:!$2&&_vcO.current>0&&performance.now()-_vcO.current<80,",
+                },
                 {
                     match: /componentDidUpdate\((\i),(\i)\)\{let (\i)=this\.shouldShowTooltip\(this\.props,this\.state\);\3!==this\.shouldShowTooltip\(\1,\2\)&&\(\3\?this\.setDomElement\(\):this\.hasDomElement=!1\)\}/,
                     replace: "componentDidUpdate($1,$2){this._vcPending=void 0;let $3=this.shouldShowTooltip(this.props,this.state);$3!==this.shouldShowTooltip($1,$2)&&($3?!this.hasDomElement&&this.setDomElement():this.hasDomElement=!1)}",
                 },
                 {
+                    match: /null!=(\i)\?this\.showTimeout\.start\(\1,\(\)=>this\.toggleShow\(!0\),!1\):this\.toggleShow\(!0\)/,
+                    replace: "let _vcD=Vencord.Api.ContextMenu._getTooltipSweepDelay($1);null!=$1||_vcD>0?this.showTimeout.start(_vcD,()=>this.toggleShow(!0),!1):this.toggleShow(!0)",
+                },
+                {
                     match: /toggleShow\((\i)\)\{this\.state\.shouldShowTooltip!==\1&&\(\1\?this\.props\.onTooltipShow\?\.\(\):this\.props\.onTooltipHide\?\.\(\),\i\.flushSync\(\(\)=>\{this\.setState\(\{shouldShowTooltip:\1\}\)\}\)\)\}/,
                     replace: "toggleShow($1){let _vcP=void 0!==this._vcPending?this._vcPending:this.state.shouldShowTooltip;if(_vcP!==$1){this._vcPending=$1;$1?this.props.onTooltipShow?.():this.props.onTooltipHide?.();if($1&&!this.hasDomElement&&null!=this.props.text){let _vcE=null!=this.props.targetElementRef?this.props.targetElementRef.current:this.siblingDomRef.current?.previousElementSibling;if(_vcE&&1===_vcE.nodeType){this.domElementRef.current=_vcE;this.hasDomElement=!0}}else !$1&&!this.state.shouldShowTooltip&&(this.hasDomElement=!1);this.setState({shouldShowTooltip:$1},()=>{this._vcPending===$1&&(this._vcPending=void 0)})}}",
+                },
+                {
+                    match: /handleMouseLeave=\(\)=>\{(\(\i\.\i\|\|\i\.\i\)&&!0===this\.props\.clickableOnMobile)\|\|this\.hide\(\)\}/,
+                    replace: "handleMouseLeave=()=>{$1||(Vencord.Api.ContextMenu._markTooltipLeave(),this.hide())}",
                 },
             ]
         },
