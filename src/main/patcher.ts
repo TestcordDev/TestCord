@@ -210,6 +210,9 @@ if (!IS_VANILLA) {
         if (!app.commandLine.hasSwitch("enable-zero-copy")) {
             app.commandLine.appendSwitch("enable-zero-copy");
         }
+        if (!app.commandLine.hasSwitch("disable-gpu-vsync")) {
+            app.commandLine.appendSwitch("disable-gpu-vsync");
+        }
     }
 } else {
     console.log("[Testcord] Running in vanilla mode. Not loading Testcord");
