@@ -29,15 +29,15 @@ import {
     mergeProtonRouteCatalog,
     PROTON_APP_VERSION_UNSUPPORTED_MESSAGE,
     protonLoginPresentation,
+    type ProtonRouteCandidate,
+    type ProtonRouteCatalogEntry,
     protonRouteLocation,
+    type ProtonRouteProgressPhase,
     protonRouteStateLabel,
     protonRouteTierLabel,
     recommendProtonRoute,
     shouldMeasureRouteCatalogOnFailure,
     sortProtonRouteCandidates,
-    type ProtonRouteCandidate,
-    type ProtonRouteCatalogEntry,
-    type ProtonRouteProgressPhase,
 } from "./proton-manual-selection";
 import {
     evaluateStreamClaim,
@@ -49,7 +49,7 @@ import {
     type StreamObservationStatus,
 } from "./stability";
 import { pickConfiguredStreamRegion } from "./stream-region";
-import { formatVpnRouteSummary, protonUsernamesMatch, safeDiagnosticDetail, vpnRouteStateLabel, type VpnPlatform, type VpnRouteInfo, type VpnState } from "./vpn-types";
+import { formatVpnRouteSummary, protonUsernamesMatch, safeDiagnosticDetail, type VpnPlatform, type VpnRouteInfo, vpnRouteStateLabel, type VpnState } from "./vpn-types";
 
 type PluginUpdateChannel = "stable" | "beta";
 
@@ -2316,7 +2316,6 @@ function VpnPanel() {
             if (mountedRef.current) setBusy(false);
         }
     };
-
 
     const login = async () => {
         if (!Native || busy || optimizing) return;

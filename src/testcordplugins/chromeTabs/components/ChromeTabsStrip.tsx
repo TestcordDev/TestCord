@@ -196,18 +196,22 @@ export function ChromeTabsStrip({
     const tabCount = tabs.length;
 
     const isTitle = position === "titlebar" || titleBar;
+    const isStripMounted = Boolean(userId && !isFullscreen && tabCount > 0);
 
     useLayoutEffect(() => {
-        if (!isTitle) return;
+        if (!isTitle || !isStripMounted) return;
         const leading = containerRef.current?.parentElement;
         const bar = leading?.parentElement;
+        const chromeHost = bar?.closest('[data-window-chrome="true"]')?.parentElement;
         leading?.classList.add("tc-chrometabs-leading-host");
         bar?.classList.add("tc-chrometabs-bar-host");
+        chromeHost?.classList.add("tc-chrometabs-chrome-host");
         return () => {
             leading?.classList.remove("tc-chrometabs-leading-host");
             bar?.classList.remove("tc-chrometabs-bar-host");
+            chromeHost?.classList.remove("tc-chrometabs-chrome-host");
         };
-    }, [isTitle]);
+    }, [isTitle, isStripMounted]);
 
     const recalculateTabWidth = useCallback(() => {
         const strip = stripRef.current;
@@ -228,9 +232,12 @@ export function ChromeTabsStrip({
         setTabWidth(Math.max(minFloor, Math.min(maxTabWidth, ideal)));
     }, [tabCount, maxTabWidth, isVertical, position, titleBar]);
 
-    useLayoutEffect(recalculateTabWidth, [recalculateTabWidth]);
+    useLayoutEffect(() => {
+        if (isStripMounted) recalculateTabWidth();
+    }, [recalculateTabWidth, isStripMounted]);
 
     useEffect(() => {
+        if (!isStripMounted) return;
         const strip = stripRef.current;
         const container = containerRef.current;
         if (!strip) return;
@@ -243,7 +250,7 @@ export function ChromeTabsStrip({
             observer.disconnect();
             window.removeEventListener("resize", recalculateTabWidth);
         };
-    }, [recalculateTabWidth]);
+    }, [recalculateTabWidth, isStripMounted]);
 
     const openNewTab = useCallback(() => {
         const active = getActiveTab();
@@ -294,7 +301,7 @@ export function ChromeTabsStrip({
                     break;
                 case "close": {
                     const active = getActiveTab();
-                    if (active && getTabs().length > 1) {
+                    if (active && (active.web || getTabs().length > 1)) {
                         e.preventDefault();
                         e.stopPropagation();
                         e.stopImmediatePropagation();
@@ -351,7 +358,7 @@ export function ChromeTabsStrip({
 
     const handleDragEnd = useCallback(() => setDragIndex(null), []);
 
-    if (!userId || isFullscreen || tabCount === 0) return null;
+    if (!isStripMounted) return null;
 
     const isCompact = !isVertical && tabWidth < COMPACT_TAB_WIDTH;
     const isSuperCompact = !isVertical && tabWidth < SUPER_COMPACT_TAB_WIDTH;
@@ -384,7 +391,7 @@ export function ChromeTabsStrip({
                         tab={tab}
                         index={index}
                         isActive={tab.id === activeId}
-                        canClose={tabCount > 1}
+                        canClose={!!tab.web || tabCount > 1}
                         isDragging={dragIndex === index}
                         isBeforeActive={tabs[index + 1]?.id === activeId}
                         narrow={!isVertical && tabWidth < NARROW_TAB_WIDTH}

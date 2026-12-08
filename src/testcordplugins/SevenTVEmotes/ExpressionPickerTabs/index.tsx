@@ -1,5 +1,5 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -26,7 +26,6 @@ export interface ExpressionPickerPanelProps {
 export type ExpressionPickerButtonComponent = (props: ExpressionPickerButtonProps) => JSX.Element;
 export type ExpressionPickerPanelComponent = (props: ExpressionPickerPanelProps) => JSX.Element | null;
 
-
 export interface ExpressionPickerTabItem {
     title: string,
     Component: ExpressionPickerPanelComponent;
@@ -35,7 +34,6 @@ export interface ExpressionPickerTabItem {
 export type ExpressionPickerTabs = ExpressionPickerTabItem | Array<ExpressionPickerTabItem> | ExpressionPickerPanelComponent;
 
 const ExpressionPickerComponents = new Map<string, ExpressionPickerTabItem>();
-
 
 export const addExpressionPickerTab = (id: string, title: string, PanelComponent: ExpressionPickerPanelComponent) => ExpressionPickerComponents.set(id, { title: title, Component: PanelComponent });
 export const removeExpressionPickerTab = (id: string) => ExpressionPickerComponents.delete(id);

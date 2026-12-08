@@ -1,9 +1,10 @@
 /*
- * Vencipher/vencord-customplugins
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { app, shell, IpcMainInvokeEvent } from "electron";
+import { app, IpcMainInvokeEvent,shell } from "electron";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "fs";
 import { basename, extname, join, relative, resolve, sep } from "path";
 

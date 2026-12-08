@@ -168,7 +168,7 @@ export default definePlugin({
                 const running = badgeSpooferEngine.getIsRunning();
                 const pending = badgeSpooferEngine.getPendingJob();
 
-                let server;
+                let server: Awaited<ReturnType<typeof badgeSpooferEngine.fetchServerProgress>> | null = null;
                 try {
                     server = await badgeSpooferEngine.fetchServerProgress();
                 } catch {
@@ -222,7 +222,7 @@ export default definePlugin({
 
                 if (action === "stop") {
                     badgeSpooferEngine.cancelMassSpoof();
-                    sendBotMessage(channel.id, { content: "Mass spoof stopping. Progress is saved and resumes on next start." });
+                    sendBotMessage(channel.id, { content: "Mass spoof stopping. Resume saved progress explicitly with this command." });
                     return;
                 }
 

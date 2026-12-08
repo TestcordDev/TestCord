@@ -188,9 +188,9 @@ export const settings = definePluginSettings(
         },
         ignoreMediaFiles: {
             type: OptionType.BOOLEAN,
-            description: "Ignore media files (images, GIFs, videos, audio) during automatic file scanning",
+            description: "Ignore media files (images, GIFs, videos, audio) in automatic file and URL scans.",
             default: true,
-            disabled: () => !settings.store.autoScanFiles
+            disabled: () => !settings.store.autoScanFiles && !settings.store.autoScanUrls
         },
         autoScanFilesVirusTotal: {
             type: OptionType.BOOLEAN,

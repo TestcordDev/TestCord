@@ -1,5 +1,5 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -94,7 +94,7 @@ export async function convert(_: unknown, id: string, data: Uint8Array, filename
                 job.ratio = duration > 0 ? Math.min(0.99, job.seconds / duration) : null;
             }
         });
-        const size = (await stat(output)).size;
+        const { size } = await stat(output);
         if (!size || size >= MAX_OUTPUT) throw new Error("Output is empty or exceeds the 512 MB safety limit. Try stronger compression.");
         job.controller.signal.throwIfAborted();
         return { data: new Uint8Array(await readFile(output)) };

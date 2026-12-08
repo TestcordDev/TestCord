@@ -249,6 +249,12 @@ export default definePlugin({
         });
     },
 
+    shouldRenderMessageAccessory: props => {
+        const { allowlistedChannels } = settings.plain;
+        if (allowlistedChannels && !listed(allowlistedChannels).includes(props.message.channel_id)) return false;
+        return ((props.message.content ?? "").match(/https:\/\/\S+/g) ?? []).some(isRepoLink);
+    },
+
     renderMessageAccessory: props => {
         const { allowlistedChannels } = settings.plain;
         if (allowlistedChannels && !listed(allowlistedChannels).includes(props.message.channel_id)) return null;

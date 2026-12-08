@@ -4,8 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "../settings.css";
-
+import { disableStyle, enableStyle } from "@api/Styles";
 import { Card } from "@components/Card";
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
@@ -13,8 +12,24 @@ import { findComponentByCodeLazy } from "@webpack";
 import { ColorPicker, React, Slider, TextInput } from "@webpack/common";
 import type { ComponentProps, ComponentType, JSX, ReactElement, ReactNode } from "react";
 
+import settingsStyle from "../settings.css?managed";
 import { collectSettingsSearchTerms, getSettingsSearchMatchScore, registerSettingsSearchTerms, SettingsSearchPriority, useSettingsSearchQuery } from "../settings/search";
 import { q } from "../utils/ui";
+
+let settingsStyleMountCount = 0;
+
+export function useQuestifySettingsStyle(): void {
+    React.useLayoutEffect(() => {
+        if (settingsStyleMountCount++ === 0) {
+            enableStyle(settingsStyle);
+        }
+        return () => {
+            if (--settingsStyleMountCount === 0) {
+                disableStyle(settingsStyle);
+            }
+        };
+    }, []);
+}
 
 const searchComponentPriorities = new Map<ReactElement["type"], SettingsSearchPriority>([
     [SettingsHeader, SettingsSearchPriority.Title],
@@ -24,6 +39,7 @@ const searchComponentPriorities = new Map<ReactElement["type"], SettingsSearchPr
 ]);
 
 export function SettingsCard({ children }: { children: ReactNode; }): JSX.Element {
+    useQuestifySettingsStyle();
     const query = useSettingsSearchQuery();
     const id = React.useId();
     const terms = React.useMemo(() => collectSettingsSearchTerms(children, searchComponentPriorities), [children]);

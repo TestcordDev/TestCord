@@ -17,9 +17,10 @@ import definePlugin, { OptionType, StartAt } from "@utils/types";
 import { findLazy, mapMangledModuleLazy } from "@webpack";
 import { React, showToast, SoundpackStore, TextInput } from "@webpack/common";
 
-import { getAllAudio, getAudioDataURI } from "./audioStore";
+import { ExportedAudioFile, getAllAudio, getAudioDataURI, importAudioFiles } from "./audioStore";
 import { SoundOverrideComponent } from "./SoundOverrideComponent";
 import { makeEmptyOverride, SoundOverride, soundTypes } from "./types";
+import { applyBoost, cleanupBoost, startVolumeBoost, stopVolumeBoost } from "./volumeBoost";
 
 const Soundpacks: Record<string, string> = findLazy(m => m.WINTER_HOLIDAY === "winter_holiday");
 const { getSoundpackMap } = mapMangledModuleLazy('message1:"bit_message1"', {
@@ -49,6 +50,68 @@ function getOverride(id: string): SoundOverride {
 
 function setOverride(id: string, override: SoundOverride) {
     settings.store[id] = JSON.stringify(override);
+}
+
+export async function importSettings(json: string): Promise<void> {
+    const imported: unknown = JSON.parse(json);
+    if (!imported || typeof imported !== "object" || !("overrides" in imported) || !Array.isArray(imported.overrides)
+        || ("files" in imported && !Array.isArray(imported.files))) {
+        throw new Error("Invalid CustomSounds backup.");
+    }
+
+    const overrides = new Map<string, SoundOverride>();
+    for (const setting of imported.overrides as unknown[]) {
+        if (!setting || typeof setting !== "object" || !("id" in setting) || typeof setting.id !== "string"
+            || !allSoundTypes.some(type => type.id === setting.id) || overrides.has(setting.id)) {
+            throw new Error("Invalid sound ID in backup.");
+        }
+        const value = { ...makeEmptyOverride(), ...setting };
+        if (typeof value.enabled !== "boolean" || typeof value.selectedSound !== "string" || !value.selectedSound
+            || typeof value.volume !== "number" || !Number.isFinite(value.volume) || value.volume < 0 || value.volume > 500
+            || (value.selectedFileId != null && (typeof value.selectedFileId !== "string" || !value.selectedFileId))) {
+            throw new Error("Invalid sound override in backup.");
+        }
+        overrides.set(setting.id, {
+            enabled: value.enabled,
+            selectedSound: value.selectedSound,
+            selectedFileId: value.selectedFileId ?? undefined,
+            volume: value.volume,
+            useFile: false
+        });
+    }
+
+    const files: unknown[] = "files" in imported ? imported.files as unknown[] : [];
+    const availableIds = new Set(Object.keys(await getAllAudio()));
+    for (const file of files) {
+        if (file && typeof file === "object" && "id" in file && typeof file.id === "string") availableIds.add(file.id);
+    }
+    for (const override of overrides.values()) {
+        if (override.selectedFileId && !availableIds.has(override.selectedFileId)) throw new Error("A referenced audio file is missing from this backup and storage.");
+    }
+    const remap = await importAudioFiles(files);
+    for (const override of overrides.values()) {
+        if (override.selectedFileId) override.selectedFileId = remap.get(override.selectedFileId) ?? override.selectedFileId;
+    }
+    dataUriCache.clear();
+    for (const override of overrides.values()) {
+        if (override.selectedFileId) await ensureDataURICached(override.selectedFileId);
+    }
+    for (const type of allSoundTypes) setOverride(type.id, overrides.get(type.id) ?? makeEmptyOverride());
+}
+
+export async function exportSettings() {
+    const overrides = allSoundTypes.map(type => ({ id: type.id, ...getOverride(type.id) }))
+        .filter(override => override.enabled || override.selectedSound !== "default" || override.selectedFileId || override.volume !== 100);
+    const files: ExportedAudioFile[] = [];
+    const all = await getAllAudio();
+    for (const id of new Set(overrides.map(override => override.selectedFileId).filter((id): id is string => !!id))) {
+        const file = all[id];
+        if (!file) throw new Error("A referenced audio file is missing. Re-upload it before exporting.");
+        const dataUri = await getAudioDataURI(id);
+        if (!dataUri) throw new Error("A referenced audio file could not be exported.");
+        files.push({ id, name: file.name, type: file.type, dataUri });
+    }
+    return { overrides, files };
 }
 
 export const getCustomSoundURL: AudioProcessor = (data: PreprocessAudioData) => {
@@ -260,24 +323,7 @@ const settings = definePluginSettings({
                     const reader = new FileReader();
                     reader.onload = async (e: ProgressEvent<FileReader>) => {
                         try {
-                            resetOverrides();
-                            const imported = JSON.parse(e.target?.result as string);
-
-                            if (imported.overrides && Array.isArray(imported.overrides)) {
-                                imported.overrides.forEach((setting: any) => {
-                                    if (setting.id) {
-                                        const override: SoundOverride = {
-                                            enabled: setting.enabled ?? false,
-                                            selectedSound: setting.selectedSound ?? "default",
-                                            selectedFileId: setting.selectedFileId ?? undefined,
-                                            volume: setting.volume ?? 100,
-                                            useFile: false
-                                        };
-                                        setOverride(setting.id, override);
-                                    }
-                                });
-                            }
-
+                            await importSettings(e.target?.result as string);
                             setResetTrigger(prev => prev + 1);
                             showToast({ text: "Settings imported successfully!" });
                         } catch (error) {
@@ -292,31 +338,20 @@ const settings = definePluginSettings({
             };
 
             const downloadSettings = async () => {
-                const overrides = allSoundTypes.map(type => {
-                    const override = getOverride(type.id);
-                    return {
-                        id: type.id,
-                        enabled: override.enabled,
-                        selectedSound: override.selectedSound,
-                        selectedFileId: override.selectedFileId ?? undefined,
-                        volume: override.volume
-                    };
-                }).filter(o => o.enabled || o.selectedSound !== "default");
-
-                const exportPayload = {
-                    overrides,
-                    __note: "Audio files are not included in exports and will need to be re-uploaded after import"
-                };
-
-                const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: "application/json" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = "customSounds-settings.json";
-                a.click();
-                URL.revokeObjectURL(url);
-
-                showToast({ text: `Exported ${overrides.length} settings (audio files not included)` });
+                try {
+                    const exportPayload = await exportSettings();
+                    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: "application/json" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = "customSounds-settings.json";
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    showToast({ text: `Exported ${exportPayload.overrides.length} settings and ${exportPayload.files.length} audio files` });
+                } catch (error) {
+                    console.error("[CustomSounds] Export failed:", error);
+                    showToast({ text: "Error exporting settings. Check console for details." });
+                }
             };
 
             const filteredSoundTypes = allSoundTypes.filter(type =>
@@ -402,8 +437,20 @@ export default definePlugin({
     settings,
     startAt: StartAt.Init,
     audioProcessor: getCustomSoundURL,
+    applyBoost,
+    cleanupBoost,
+
+    patches: [{
+        find: "could not play audio",
+        group: true,
+        replacement: [
+            { match: /(?<=(\i).onloadeddata=\(\)=>{)/, replace: "$self.applyBoost(this,$1)," },
+            { match: /(\i.pause\(\),(\i).src="".{0,20}?null)/, replace: "$self.cleanupBoost($2),$1" }
+        ]
+    }],
 
     async start() {
+        startVolumeBoost();
         console.log("[CustomSounds] Plugin starting...");
 
         try {
@@ -415,6 +462,8 @@ export default definePlugin({
     },
 
     stop() {
+        stopVolumeBoost();
+        dataUriCache.clear();
         console.log("[CustomSounds] Plugin stopped");
     }
 });

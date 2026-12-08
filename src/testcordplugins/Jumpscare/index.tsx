@@ -1,10 +1,8 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-
-import managedStyle from "./styles.css?managed";
 
 import { createAudioPlayer } from "@api/AudioPlayer";
 import { definePluginSettings } from "@api/Settings";
@@ -12,6 +10,8 @@ import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { createRoot, FluxDispatcher, useCallback, useEffect, useState } from "@webpack/common";
 import { Root } from "react-dom/client";
+
+import managedStyle from "./styles.css?managed";
 
 let jumpscareRoot: Root | undefined;
 

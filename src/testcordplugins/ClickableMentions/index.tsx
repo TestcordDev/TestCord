@@ -1,6 +1,6 @@
 /*
- * BetterDiscordAddons, a Discord client mod
- * Copyright (c) DevilBro
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
@@ -16,10 +16,10 @@ export default definePlugin({
         {
             // Current Discord renders composer mentions as a non-selectable Slate leaf.
             // The leaf's mouse handlers swallow the click before its existing user popout can open.
-            find: 'case"userMention":',
+            find: "preventSelection:!0",
             replacement: {
-                match: /,preventSelection:!0,/,
-                replace: ","
+                match: /(case"userMention":.{0,100}?preventSelection:)!0/,
+                replace: "$1!1"
             }
         }
     ]

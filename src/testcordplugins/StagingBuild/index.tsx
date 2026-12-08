@@ -1,5 +1,5 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -35,13 +35,13 @@ export default definePlugin({
     previousChannel: undefined as string | undefined,
 
     start() {
-        if (this.previousChannel !== undefined) return;
+        if (!window.GLOBAL_ENV || this.previousChannel !== undefined) return;
         this.previousChannel = window.GLOBAL_ENV.RELEASE_CHANNEL;
         window.GLOBAL_ENV.RELEASE_CHANNEL = "staging";
     },
 
     stop() {
-        if (this.previousChannel !== undefined && window.GLOBAL_ENV.RELEASE_CHANNEL === "staging") window.GLOBAL_ENV.RELEASE_CHANNEL = this.previousChannel;
+        if (this.previousChannel !== undefined && window.GLOBAL_ENV?.RELEASE_CHANNEL === "staging") window.GLOBAL_ENV.RELEASE_CHANNEL = this.previousChannel;
         this.previousChannel = undefined;
     }
 });

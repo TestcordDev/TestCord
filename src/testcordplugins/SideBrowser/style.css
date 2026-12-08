@@ -5,6 +5,409 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+/* --- Zen Glance Overlay --- */
+
+.tc-side-browser-portal {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 3000;
+}
+
+.tc-side-browser-glance {
+    position: fixed;
+    inset: 0;
+    z-index: 3000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 38px 68px 22px 32px;
+    background: rgb(0 0 0 / 58%);
+    backdrop-filter: blur(4px);
+    pointer-events: auto;
+    animation: tc-side-browser-fade-in 140ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: opacity 140ms ease;
+}
+
+.tc-side-browser-glance[data-closing] {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.tc-side-browser-glance-stage {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    width: min(86vw, 1520px);
+    height: min(90vh, calc(100vh - 60px));
+    max-width: 100%;
+    max-height: 100%;
+    animation: tc-side-browser-scale-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.tc-side-browser-glance-frame {
+    position: relative;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 14px;
+    background: #111214;
+    border: 1px solid rgb(255 255 255 / 12%);
+    box-shadow: 0 24px 64px rgb(0 0 0 / 68%), 0 2px 10px rgb(0 0 0 / 40%);
+}
+
+.tc-side-browser-glance-actions {
+    position: absolute;
+    top: 12px;
+    left: calc(100% + 14px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    pointer-events: auto;
+}
+
+.tc-side-browser-glance-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    color: #1e1f22;
+    background: rgb(242 243 245 / 92%);
+    box-shadow: 0 4px 14px rgb(0 0 0 / 38%);
+    transition: transform 120ms ease, background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.tc-side-browser-glance-btn:hover:not(:disabled) {
+    background: #fff;
+    transform: scale(1.07);
+}
+
+.tc-side-browser-glance-btn:active:not(:disabled) {
+    transform: scale(0.95);
+}
+
+.tc-side-browser-glance-btn:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+}
+
+.tc-side-browser-glance-divider {
+    width: 18px;
+    height: 1px;
+    margin: 2px 0;
+    background: rgb(255 255 255 / 20%);
+    border-radius: 1px;
+}
+
+.tc-side-browser-glance-btn-secondary {
+    width: 32px;
+    height: 32px;
+    color: #dbdee1;
+    background: rgb(30 31 34 / 80%);
+    border: 1px solid rgb(255 255 255 / 14%);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 32%);
+}
+
+.tc-side-browser-glance-btn-secondary:hover:not(:disabled) {
+    color: #fff;
+    background: rgb(49 51 56 / 95%);
+}
+
+/* --- Docked Sidebar --- */
+
+.tc-side-browser {
+    position: relative;
+    flex: 0 0 auto;
+    height: 100%;
+    min-width: 340px;
+    display: flex;
+    flex-direction: column;
+    background: var(--background-base-lower, var(--background-secondary, #1e1f22));
+    border-left: 1px solid var(--border-subtle, var(--background-modifier-accent, rgb(255 255 255 / 8%)));
+    box-sizing: border-box;
+    overflow: hidden;
+    pointer-events: auto;
+    transition: opacity 140ms ease;
+}
+
+.tc-side-browser-floating {
+    position: fixed;
+    top: 32px;
+    right: 0;
+    bottom: 0;
+    height: auto;
+    z-index: 2999;
+    box-shadow: -8px 0 32px rgb(0 0 0 / 45%);
+}
+
+.tc-side-browser-tab {
+    position: absolute;
+    inset: 0;
+    min-width: 0;
+    border-left: 0;
+}
+
+.tc-side-browser[data-closing] {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.tc-side-browser-resize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -3px;
+    width: 7px;
+    cursor: ew-resize;
+    z-index: 5;
+}
+
+.tc-side-browser-resize:hover,
+.tc-side-browser[data-resizing] .tc-side-browser-resize {
+    background: var(--brand-500, #5865f2);
+    opacity: 0.55;
+}
+
+.tc-side-browser-header {
+    position: relative;
+    flex: 0 0 auto;
+    height: 40px;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    background: var(--background-base-lowest, var(--background-tertiary, #18191c));
+    border-bottom: 1px solid var(--border-subtle, var(--background-modifier-accent, rgb(255 255 255 / 8%)));
+    user-select: none;
+}
+
+.tc-side-browser-button {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    color: var(--interactive-normal, #b5bac1);
+    background: transparent;
+    transition: background-color 110ms ease, color 110ms ease;
+}
+
+.tc-side-browser-button:hover:not(:disabled) {
+    color: var(--interactive-hover, #dbdee1);
+    background: var(--background-modifier-hover, rgb(255 255 255 / 8%));
+}
+
+.tc-side-browser-button:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.tc-side-browser-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0 6px;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.15;
+}
+
+.tc-side-browser-title strong {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--header-primary, #f2f3f5);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tc-side-browser-title small {
+    font-size: 11px;
+    color: var(--text-muted, #949ba4);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tc-side-browser-title small svg {
+    margin-inline-end: 4px;
+    vertical-align: -2px;
+}
+
+/* --- Shared Body, Loading, Snapshot & Progress --- */
+
+.tc-side-browser-body {
+    position: relative;
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    background: #111214;
+    overflow: hidden;
+}
+
+.tc-side-browser-body-glance {
+    border-radius: 14px;
+}
+
+.tc-side-browser-snapshot {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    pointer-events: none;
+}
+
+.tc-side-browser-covered {
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / 25%);
+    pointer-events: none;
+    z-index: 2;
+}
+
+.tc-side-browser-message {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 24px;
+    text-align: center;
+    color: var(--text-normal, #dbdee1);
+    background: #111214;
+    z-index: 3;
+}
+
+.tc-side-browser-message-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--header-primary, #f2f3f5);
+}
+
+.tc-side-browser-message-sub {
+    font-size: 12px;
+    color: var(--text-muted, #949ba4);
+    max-width: 420px;
+    word-break: break-word;
+}
+
+.tc-side-browser-message-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.tc-side-browser-action-btn {
+    padding: 7px 14px;
+    border-radius: 6px;
+    border: 1px solid rgb(255 255 255 / 12%);
+    background: var(--background-modifier-accent, #2b2d31);
+    color: var(--text-normal, #f2f3f5);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 110ms ease;
+}
+
+.tc-side-browser-action-btn:hover {
+    background: var(--background-modifier-hover, #383a40);
+}
+
+.tc-side-browser-action-primary {
+    border-color: transparent;
+    background: var(--brand-500, #5865f2);
+    color: #fff;
+}
+
+.tc-side-browser-action-primary:hover {
+    background: var(--brand-560, #4752c4);
+}
+
+.tc-side-browser-spinner {
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    border: 2.5px solid rgb(255 255 255 / 16%);
+    border-top-color: var(--brand-500, #5865f2);
+    animation: tc-side-browser-spin 700ms linear infinite;
+}
+
+.tc-side-browser-progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    overflow: hidden;
+    background: transparent;
+    z-index: 4;
+    pointer-events: none;
+}
+
+.tc-side-browser-progress-top {
+    top: 0;
+    bottom: auto;
+    height: 3px;
+}
+
+.tc-side-browser-progress::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 38%;
+    background: var(--brand-500, #5865f2);
+    border-radius: 999px;
+    animation: tc-side-browser-indeterminate 1.15s ease-in-out infinite;
+}
+
+@keyframes tc-side-browser-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes tc-side-browser-scale-in {
+    from {
+        opacity: 0;
+        transform: scale(0.97);
+    }
+
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+@keyframes tc-side-browser-spin {
+    to { transform: rotate(360deg); }
+}
+
+@keyframes tc-side-browser-indeterminate {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(360%); }
+}
+
+/* --- Settings Panel --- */
+
 .tc-side-browser-settings {
     display: flex;
     flex-direction: column;
@@ -12,7 +415,8 @@
 }
 
 .tc-side-browser-settings-mode,
-.tc-side-browser-settings-sites {
+.tc-side-browser-settings-sites,
+.tc-side-browser-settings-session {
     display: grid;
     gap: 8px;
 }
@@ -22,6 +426,21 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
+}
+
+.tc-side-browser-settings-toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    color: var(--text-normal, #dbdee1);
+    font-size: 14px;
+}
+
+.tc-side-browser-settings-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
 }
 
 .tc-side-browser-settings-mode select,
@@ -35,6 +454,16 @@
     font: inherit;
 }
 
-.tc-side-browser-settings-sites textarea { resize: vertical; }
-.tc-side-browser-settings-sites p { margin: 0; color: var(--text-muted, #949ba4); font-size: 12px; }
-.tc-side-browser-settings [class*="divider__"] { margin: 8px 0; }
+.tc-side-browser-settings-sites textarea {
+    resize: vertical;
+}
+
+.tc-side-browser-settings-sites p {
+    margin: 0;
+    color: var(--text-muted, #949ba4);
+    font-size: 12px;
+}
+
+.tc-side-browser-settings .vc-divider {
+    margin: 8px 0;
+}

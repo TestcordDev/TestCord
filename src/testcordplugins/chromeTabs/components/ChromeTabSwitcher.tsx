@@ -6,6 +6,8 @@
 
 import { Badge } from "@components/Badge";
 import { BaseText } from "@components/BaseText";
+import { WebsiteIcon } from "@components/Icons";
+import { displayHost } from "@testcordplugins/SideBrowser/links";
 import { getGuildAcronym, getUniqueUsername } from "@utils/discord";
 import { classes } from "@utils/misc";
 import type { Channel, Guild, User } from "@vencord/discord-types";
@@ -26,7 +28,7 @@ import {
 } from "@webpack/common";
 
 import { ChannelTypeIcon, CloseIcon, UsersIcon } from "../util/icons";
-import { getSyntheticPage, isSyntheticChannelId } from "../util/pages";
+import { getSyntheticPage, getWebTabLabel, isSyntheticChannelId } from "../util/pages";
 import { settings } from "../util/settings";
 import { activateTab, closeTab, getActiveTabId, getMRUTabs } from "../util/store";
 import type { Tab } from "../util/types";
@@ -65,6 +67,21 @@ interface TabMeta {
 }
 
 function getTabMeta(tab: Tab): TabMeta {
+    if (tab.web) {
+        const title = getWebTabLabel(tab.web);
+        return {
+            title,
+            sub: displayHost(tab.web.url),
+            isChannelSub: false,
+            guildName: "",
+            iconUrl: null,
+            initial: title.charAt(0).toUpperCase(),
+            isDM: false,
+            isGroupDM: false,
+            mentionCount: 0,
+            syntheticIcon: WebsiteIcon
+        };
+    }
     if (isSyntheticChannelId(tab.channelId)) {
         const page = getSyntheticPage(tab.channelId);
         return {

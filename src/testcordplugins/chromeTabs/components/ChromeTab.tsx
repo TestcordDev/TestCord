@@ -5,6 +5,7 @@
  */
 
 import { BaseText } from "@components/BaseText";
+import { WebsiteIcon } from "@components/Icons";
 import { classNameFactory } from "@utils/css";
 import { getGuildAcronym, getUniqueUsername } from "@utils/discord";
 import { classes } from "@utils/misc";
@@ -12,7 +13,7 @@ import type { Channel, Guild, User } from "@vencord/discord-types";
 import { ActiveJoinedThreadsStore, Avatar, ChannelStore, ContextMenuApi, GuildStore, IconUtils, PresenceStore, ReadStateStore, Tooltip, useCallback, UserStore, useStateFromStores } from "@webpack/common";
 
 import { ChannelTypeIcon, CircleQuestionIcon, CloseIcon, UsersIcon } from "../util/icons";
-import { getSyntheticPage, isSyntheticChannelId } from "../util/pages";
+import { getSyntheticPage, getWebTabLabel, isSyntheticChannelId } from "../util/pages";
 import { settings } from "../util/settings";
 import { activateTab, closeTab, getTabs } from "../util/store";
 import type { Tab } from "../util/types";
@@ -222,6 +223,7 @@ export function ChromeTab({
     const { showUnreadBadges } = settings.use(["showUnreadBadges"]);
 
     const tooltipText = (() => {
+        if (tab.web) return getWebTabLabel(tab.web);
         const page = getSyntheticPage(tab.channelId);
         if (page) return page.label;
 
@@ -274,8 +276,17 @@ export function ChromeTab({
             <Tooltip text={tooltipText} delay={300}>
                 {tooltipProps => (
                     <div className={cl("content")} {...tooltipProps}>
-                        <TabLabel tab={tab} />
-                        {showUnreadBadges && <UnreadBadge channelId={tab.channelId} />}
+                        {tab.web ? (
+                            <>
+                                <div className={cl("favicon", "glyph")}><WebsiteIcon width={16} height={16} /></div>
+                                <BaseText className={cl("label")} size="sm">{tooltipText}</BaseText>
+                            </>
+                        ) : (
+                            <>
+                                <TabLabel tab={tab} />
+                                {showUnreadBadges && <UnreadBadge channelId={tab.channelId} />}
+                            </>
+                        )}
 
                         {canClose && (
                             <button

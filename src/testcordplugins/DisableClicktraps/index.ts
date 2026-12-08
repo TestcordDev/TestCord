@@ -1,11 +1,11 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import { managedStyleRootNode } from "@api/Styles";
-import { createAndAppendStyle, classNameToSelector } from "@utils/css";
+import { classNameToSelector,createAndAppendStyle } from "@utils/css";
 import definePlugin from "@utils/types";
 import { findCssClassesLazy } from "@webpack";
 
@@ -21,7 +21,7 @@ export default definePlugin({
     enabledByDefault: false,
     start() {
         style = createAndAppendStyle("VcDisableClicktraps", managedStyleRootNode);
-        const show = TitleBarClasses.show;
+        const { show } = TitleBarClasses;
         style.textContent = show ? `${classNameToSelector(show)} { display: none; flex: unset; }` : "";
     },
     stop() {

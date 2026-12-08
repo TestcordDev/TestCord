@@ -142,6 +142,14 @@ export default definePlugin({
     addToCache(link, data: SongLinkResult) {
         this.cache[link] = data;
     },
+    shouldRenderMessageAccessory(props: Record<string, any>) {
+        const content = props.message?.content;
+        if (typeof content !== "string" || !content.includes("https")) return false;
+        musicLinkRegex.lastIndex = 0;
+        const matched = musicLinkRegex.test(content);
+        musicLinkRegex.lastIndex = 0;
+        return matched;
+    },
     renderMessageAccessory(props: Record<string, any>) {
         const { content }: {
             content: string;

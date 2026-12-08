@@ -16,6 +16,49 @@ export interface StoredAudioFile {
     dataUri?: string;
 }
 
+export interface ExportedAudioFile {
+    id: string;
+    name: string;
+    type: string;
+    dataUri: string;
+}
+
+export async function importAudioFiles(files: unknown[]): Promise<Map<string, string>> {
+    const decoded = files.map(file => {
+        if (!file || typeof file !== "object" || !("id" in file) || typeof file.id !== "string" || !file.id
+            || !("name" in file) || typeof file.name !== "string" || !file.name
+            || !("dataUri" in file) || typeof file.dataUri !== "string"
+            || !("type" in file) || typeof file.type !== "string") {
+            throw new Error("Invalid audio file in backup.");
+        }
+        const match = /^data:(?:audio\/[\w.+-]+|video\/(?:mp4|webm)|application\/(?:ogg|octet-stream));base64,([A-Za-z0-9+/]*={0,2})$/.exec(file.dataUri);
+        if (!match) throw new Error("Invalid audio data in backup.");
+        const binary = atob(match[1]);
+        if (!binary.length) throw new Error("Empty audio file in backup.");
+        const { buffer } = Uint8Array.from(binary, c => c.charCodeAt(0));
+        return { oldId: file.id, name: file.name, type: file.type, dataUri: file.dataUri, buffer };
+    });
+    if (new Set(decoded.map(file => file.oldId)).size !== decoded.length) {
+        throw new Error("Duplicate audio file IDs in backup.");
+    }
+
+    const imported = await Promise.all(decoded.map(async ({ oldId, ...file }) => {
+        const digest = await crypto.subtle.digest("SHA-256", file.buffer);
+        const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+        return { oldId, file: { ...file, id } };
+    }));
+    const remap = new Map<string, string>();
+    if (imported.length) {
+        const current = { ...await getAllAudio() };
+        for (const { oldId, file } of imported) {
+            current[file.id] = file;
+            remap.set(oldId, file.id);
+        }
+        await set(STORAGE_KEY, current);
+    }
+    return remap;
+}
+
 export async function saveAudio(file: File): Promise<string> {
     const id = crypto.randomUUID();
     const buffer = await file.arrayBuffer();

@@ -1,9 +1,10 @@
 /*
- * Vencipher/vencord-customplugins
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { addHeaderBarButton, removeHeaderBarButton, HeaderBarButton } from "@api/HeaderBar";
+import { addHeaderBarButton, HeaderBarButton,removeHeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
 import { FolderIcon } from "@components/Icons";
 import definePlugin, { OptionType, type PluginNative } from "@utils/types";

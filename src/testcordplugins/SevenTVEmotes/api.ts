@@ -1,15 +1,13 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-
 import { EmoteSetData, ParsedEmoteSet, ParsedEmoteUrls, SevenTVEmoteData } from "./interfaces/data";
 import { GQLBody, GQLFuncResult } from "./interfaces/gql";
-import { settings } from "./settings";
 import { logger } from "./logger";
-
+import { settings } from "./settings";
 
 const emoteImageSizes: number = 4;
 const emoteSetFields = `
@@ -45,7 +43,6 @@ const emoteSetFields = `
     }
 `;
 
-
 export class SevenTVApi {
     public readonly baseUrl: string;
 
@@ -53,11 +50,10 @@ export class SevenTVApi {
         this.baseUrl = "https://api.7tv.app";
     }
 
-
     async gql(query: string, variables: Record<string, unknown> = {}, version: number = 4): Promise<GQLFuncResult> {
-        let url = `${this.baseUrl}/v${version}/gql`;
+        const url = `${this.baseUrl}/v${version}/gql`;
 
-        let res: Response = await fetch(url, {
+        const res: Response = await fetch(url, {
             method: "POST",
             body: JSON.stringify({
                 query: query,
@@ -77,26 +73,25 @@ export class SevenTVApi {
             data = {};
         }
 
-        let result: GQLFuncResult = {
+        const result: GQLFuncResult = {
             status: res.status,
             ok: res.ok,
             data: data,
         };
 
-        if (res.status != 200) {
+        if (res.status !== 200) {
             return result;
         }
 
         if (body && body.errors) {
-            result["errors"] = body.errors;
+            result.errors = body.errors;
         }
 
         return result;
     }
 
-
     async getGlobals(): Promise<ParsedEmoteSet | null> {
-        let query = `
+        const query = `
             query GetGlobalEmotes {
                 emoteSets {
                     global {
@@ -106,26 +101,25 @@ export class SevenTVApi {
             }
         `;
 
-        let res = await this.gql(query);
+        const res = await this.gql(query);
 
         if (!res.ok || res.errors) {
             logger.error(`Failed to get global emotes, ${JSON.stringify(res)}`);
             return null;
         }
 
-        let data = res.data;
-        let globalSet: EmoteSetData = data["emoteSets"]["global"];
+        const { data } = res;
+        const globalSet: EmoteSetData = data.emoteSets.global;
 
         return parseEmoteSet(globalSet);
     }
-
 
     async getEmoteSets(emoteSetIds: string[]): Promise<ParsedEmoteSet[] | null> {
         if (!emoteSetIds.length) {
             return [];
         }
 
-        let query = `
+        const query = `
             query GetEmoteSets($ids: [Id!]) {
                 emoteSets {
                     emoteSets(ids: $ids) {
@@ -134,20 +128,20 @@ export class SevenTVApi {
                 }
             }
         `;
-        let variables = {
+        const variables = {
             ids: emoteSetIds
         };
 
-        let res = await this.gql(query, variables);
+        const res = await this.gql(query, variables);
 
         if (!res.ok || res.errors) {
             logger.error(`Failed to get emote sets, ${JSON.stringify(res)}`);
             return null;
         }
-        let data = res.data;
-        let emoteSets: EmoteSetData[] = data["emoteSets"]["emoteSets"];
+        const { data } = res;
+        const { emoteSets } = data.emoteSets;
 
-        let parsedEmoteSets = emoteSets.map((emoteSet) => {
+        const parsedEmoteSets = emoteSets.map(emoteSet => {
             emoteSetIds.splice(emoteSetIds.indexOf(emoteSet.id), 1);
             return parseEmoteSet(emoteSet);
         });
@@ -160,16 +154,15 @@ export class SevenTVApi {
     }
 }
 
-
 function getEmoteUrls(emote: SevenTVEmoteData): ParsedEmoteUrls {
-    let result: ParsedEmoteUrls = {
+    const result: ParsedEmoteUrls = {
         width: 0,
         static: {},
         animated: {},
     };
 
-    let images = emote.emote.images;
-    let animated = emote.emote.flags.animated;
+    const { images } = emote.emote;
+    const { animated } = emote.emote.flags;
 
     let imageCount: number = 0;
     for (let i = 0; i < images.length; i++) {
@@ -177,7 +170,7 @@ function getEmoteUrls(emote: SevenTVEmoteData): ParsedEmoteUrls {
             break;
         }
 
-        let image = images[i];
+        const image = images[i];
 
         if (!result.width) {
             result.width = (image.width / image.scale) * 1.25;
@@ -203,12 +196,11 @@ function getEmoteUrls(emote: SevenTVEmoteData): ParsedEmoteUrls {
     }
 
     return result;
-};
-
+}
 
 function parseEmoteSet(setData: EmoteSetData): ParsedEmoteSet {
-    let emotes = setData.emotes.items ?? [];
-    let parsedEmotes = emotes.map((emote) => {
+    const emotes = setData.emotes.items ?? [];
+    const parsedEmotes = emotes.map(emote => {
         return {
             id: emote.id,
             alias: emote.alias,
@@ -217,21 +209,21 @@ function parseEmoteSet(setData: EmoteSetData): ParsedEmoteSet {
         };
     });
 
-    let setOwner = setData.owner;
-    let customAvatarId = setOwner.style.activeProfilePicture?.id;
+    const setOwner = setData.owner;
+    const customAvatarId = setOwner.style.activeProfilePicture?.id;
 
     let staticAvatar: string, animatedAvatar: string;
     if (customAvatarId) {
-        let basePfpUrl = `https://cdn.7tv.app/user/${setOwner.id}/profile-picture/${customAvatarId}/${settings.store.loadEmoteScale}x`;
+        const basePfpUrl = `https://cdn.7tv.app/user/${setOwner.id}/profile-picture/${customAvatarId}/${settings.store.loadEmoteScale}x`;
         staticAvatar = `${basePfpUrl}_static.${settings.store.staticImageFormat}`;
         animatedAvatar = `${basePfpUrl}.${settings.store.animatedImageFormat}`;
     } else {
-        let platformAvatarUrl = setOwner.mainConnection.platformAvatarUrl;
+        const { platformAvatarUrl } = setOwner.mainConnection;
         staticAvatar = platformAvatarUrl;
         animatedAvatar = platformAvatarUrl;
     }
 
-    let result = {
+    const result = {
         id: setData.id,
         name: setData.name,
         emotes: parsedEmotes,
@@ -243,6 +235,5 @@ function parseEmoteSet(setData: EmoteSetData): ParsedEmoteSet {
 
     return result;
 }
-
 
 export const stv = new SevenTVApi();

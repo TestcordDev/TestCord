@@ -90,6 +90,11 @@ export default definePlugin({
             else if (message.content.trim().startsWith("e2einv:")) void recordPublishedInvitation(message).catch(() => {});
         },
     },
+    shouldRenderMessageAccessory(props: Record<string, unknown>) {
+        if (!IS_DISCORD_DESKTOP) return false;
+        const content = (props.message as Message | undefined)?.content;
+        return typeof content === "string" && content.trimStart().startsWith("e2einv:");
+    },
     renderMessageAccessory(props: Record<string, unknown>) {
         if (!IS_DISCORD_DESKTOP) return null;
         const message = props.message as Message | undefined;

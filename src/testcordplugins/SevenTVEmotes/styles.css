@@ -94,7 +94,7 @@
     padding: 0 8px;
 }
 
-.vc-stv-picker-set-img[stv-animated] {
+.vc-stv-picker-set-img[data-stv-animated] {
     display: none;
 }
 
@@ -114,7 +114,7 @@
     display: none;
 }
 
-.vc-stv-picker-set-img-wrapper:hover .vc-stv-picker-set-img[stv-animated] {
+.vc-stv-picker-set-img-wrapper:hover .vc-stv-picker-set-img[data-stv-animated] {
     display: block;
 }
 

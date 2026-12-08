@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { AsyncLocalStorage } from "async_hooks";
 import { RendererSettings } from "@main/settings";
-import { execFile, execFileSync, spawn, type ChildProcess } from "child_process";
+import { AsyncLocalStorage } from "async_hooks";
+import { type ChildProcess,execFile, execFileSync, spawn } from "child_process";
 import { createHash, randomUUID } from "crypto";
 import { app, BrowserWindow, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type OpenDialogOptions } from "electron";
 import {
@@ -53,6 +53,8 @@ import {
     resultadoSegredoRemanescente,
     resultadoTituloObrigatorio,
 } from "./bug-report";
+import { resolveWindowsPnpmBuildCommand } from "./plugin-build";
+import { createOperationId, createPluginLogger, formatarLinhaDoArquivo, montarResumoDoPlugin, pendingNamespaceRelaunch, type PluginLogContext,trimJsonlTailByBytes } from "./plugin-log";
 import {
     choosePluginRelease,
     comparePluginVersions,
@@ -61,9 +63,7 @@ import {
     type PluginUpdateChannel,
 } from "./update-channel";
 import { isCompatiblePluginManifest, releaseAssetUrl, securePluginUpdateUrl } from "./update-security";
-import { resolveWindowsPnpmBuildCommand } from "./plugin-build";
 import { defaultPluginVpnDataDir, PluginVpnController, type ProtonLoginPayload, type ProtonOptimizationOptions, type ProtonRouteDiscoveryContext } from "./vpn-controller";
-import { disposeWireSockSnapshotWorker } from "./vpn-snapshot-worker";
 import {
     DEFAULT_AUTH_PROMPT_TIMEOUT_MS,
     findSystemBinary,
@@ -77,10 +77,10 @@ import {
     relaunchEnvironment,
     waitForFile,
 } from "./vpn-linux";
-import { installerFolderDiagnosis, windowsEnvironmentSnapshot } from "./vpn-windows";
 import * as proton from "./vpn-proton";
+import { disposeWireSockSnapshotWorker } from "./vpn-snapshot-worker";
 import { safeDiagnosticDetail } from "./vpn-types";
-import { createOperationId, createPluginLogger, formatarLinhaDoArquivo, montarResumoDoPlugin, pendingNamespaceRelaunch, trimJsonlTailByBytes, type PluginLogContext } from "./plugin-log";
+import { installerFolderDiagnosis, windowsEnvironmentSnapshot } from "./vpn-windows";
 
 const PLUGIN_VERSION = "2.0.21";
 const PLUGIN_ASSET = "goLiveBypass-vencord.zip";
@@ -744,7 +744,7 @@ async function requestRelaunch(namespace: string | null): Promise<boolean> {
             }
 
             const relaunch = spawnRelaunchDetached(command, spawnArgs, childEnv);
-            const child = relaunch.child;
+            const { child } = relaunch;
             const { promise: falhaDoRelaunch, resolve: relatarFalha } = Promise.withResolvers<Error>();
             let falhaSettled = false;
             const relatarUmaVez = (error: Error) => {
@@ -812,7 +812,7 @@ async function requestRelaunch(namespace: string | null): Promise<boolean> {
             ...clientArgs,
         ];
         const relaunch = spawnRelaunchDetached(flatpakSpawn, spawnArgs);
-        const child = relaunch.child;
+        const { child } = relaunch;
         child.unref();
         const { promise: relancado, resolve, reject } = Promise.withResolvers<void>();
         let settled = false;
@@ -1019,11 +1019,13 @@ function solveCaptcha(rawUrl: string, parent: BrowserWindow | null, signal?: Abo
     });
 }
 
-export function enable(_: IpcMainInvokeEvent) {
+export async function enable(_: IpcMainInvokeEvent) {
+    await ensureNativeInitialized();
     return runLogOperation("vpn-activation", () => controller.enable());
 }
 
-export function enableAutomatic(_: IpcMainInvokeEvent) {
+export async function enableAutomatic(_: IpcMainInvokeEvent) {
+    await ensureNativeInitialized();
     return runLogOperation("vpn-autostart", () => controller.enableAutomatic());
 }
 
@@ -1036,7 +1038,8 @@ export function shutdown(_: IpcMainInvokeEvent) {
     return runLogOperation("vpn-shutdown", () => controller.shutdown(process.platform === "linux"));
 }
 
-export function restoreNetwork(_: IpcMainInvokeEvent) {
+export async function restoreNetwork(_: IpcMainInvokeEvent) {
+    await ensureNativeInitialized();
     return runLogOperation("vpn-restore", () => controller.restoreNetwork());
 }
 
@@ -1044,17 +1047,13 @@ export function restartDiscord(_: IpcMainInvokeEvent) {
     return runLogOperation("vpn-restart", () => controller.restartDiscord());
 }
 
-export function getVpnStatus(_: IpcMainInvokeEvent) {
-    // O modo de armazenamento da sessão é uma propriedade da máquina, não do
-    // tunel: a UI avisa antes do login quando a sessão não poderá ser guardada.
-    //
-    // A ponte IPC já devolve promessa ao renderer; usar o caminho assíncrono aqui tira a
-    // consulta do WireSock (PowerShell, ~285ms medidos na VM) da thread principal, que é o
-    // que engasgava a interface do Discord no watchdog e no polling do painel.
-    return controller.getStatusAsync().then(status => ({
+export async function getVpnStatus(_: IpcMainInvokeEvent) {
+    await ensureNativeInitialized();
+    const status = await controller.getStatusAsync();
+    return {
         ...status,
         sessionStorage: proton.protonSessionStorageMode(),
-    }));
+    };
 }
 
 export function getProtonOptimizationStatus(_: IpcMainInvokeEvent): PluginOptimizationStatus {
@@ -1362,7 +1361,6 @@ export async function logoutProton(_: IpcMainInvokeEvent) {
         return result;
     });
 }
-
 
 export function optimizeProtonRoute(event: IpcMainInvokeEvent, value: unknown) {
     const options = cleanOptimizationOptions(value);
@@ -1988,7 +1986,7 @@ async function recoverPendingUpdateInternal(options: { allowStaged?: boolean }):
     if (pending.phase === "staged") {
         // A prova do staging vem do próprio inspect (árvore dentro do staging com o
         // digest esperado); sem ela o journal é descartado no apply.
-        const trusted = inspectPendingUpdate().trusted;
+        const { trusted } = inspectPendingUpdate();
         if (trusted) await applyStagedPluginUpdate(projectRoot, target, trusted);
         return;
     }
@@ -2850,23 +2848,48 @@ async function rebuildUserplugin(projectRoot: string): Promise<void> {
     }
 }
 
+let nativeInitialized = false;
+let nativeInitPromise: Promise<void> | null = null;
+
+function ensureNativeInitialized(): Promise<void> {
+    if (nativeInitialized) return Promise.resolve();
+    if (nativeInitPromise) return nativeInitPromise;
+    nativeInitPromise = (async () => {
+        const relaunchPendente = process.platform === "linux" ? pendingNamespaceRelaunch(pluginLogger.records()) : null;
+        log("info", `abrindo plugin VPN | ${process.platform} ${process.arch} | electron ${process.versions.electron}`);
+        const ambiente = pluginEnvironmentSnapshot();
+        log("info", "env.snapshot", ambiente);
+        if (relaunchPendente && !isProcessInNamespace()) {
+            log("warn", "relaunch.cliente_nao_subiu", {
+                namespace: relaunchPendente.namespace,
+                segundos_desde: Math.max(0, Math.round((Date.now() - Date.parse(relaunchPendente.at)) / 1000)),
+                operacao: relaunchPendente.operation_id,
+                motivo: "o cliente relançado no namespace não chegou a carregar o plugin; provável crash ao iniciar (no Linux, 'coredumpctl list' mostra se houve)",
+            });
+        }
+        if (ambiente.msi_pasta_installer === "nao") log("warn", "env.windows_installer_ausente", { ...installerFolderDiagnosis(false) });
+        try {
+            const lock = acquirePluginUpdateLock();
+            try { await recoverInterruptedPluginUpdate({ allowStaged: true }); }
+            finally { releasePluginUpdateLock(lock); }
+        } catch (error) {
+            log("warn", "não consegui concluir a recuperação de update interrompido", { erro: describeUpdateRecoveryError(error) });
+        }
+        pluginRuntimeVersion = currentPluginVersion();
+        await controller.initialize();
+        nativeInitialized = true;
+    })().finally(() => {
+        nativeInitPromise = null;
+    });
+    return nativeInitPromise;
+}
+
 app.on("before-quit", event => {
-    if (controller.isRelaunching() || quitting) return;
+    if (!nativeInitialized || controller.isRelaunching() || quitting) return;
     controller.cancelProtonLogin();
     if (!controller.hasCleanupWork()) return;
     event.preventDefault();
     quitting = true;
-    // A limpeza precisa terminar antes de o processo morrer, mas o fechamento NAO pode ficar
-    // pendurado. `event.preventDefault()` cancela o quit com as janelas ja destruidas: se a
-    // restauracao nao confirmar, o app vira um processo SEM interface -- nao fecha (so pelo
-    // gerenciador de tarefas) e nao reabre, porque o processo antigo continua segurando o
-    // lugar. Relato real no Windows, com o log do plugin registrando
-    // "fechamento aguardou porque a restauracao da VPN nao foi confirmada".
-    //
-    // Por isso a saida acontece de qualquer forma, como no before-quit da GUI
-    // (restore.catch(log).finally(app.quit)): o que falhou fica no log e o boot seguinte
-    // adota owner.lock + WireSock para concluir a restauracao. Continuar vivo nao restaura
-    // nada -- so esconde o erro e deixa o usuario sem conseguir fechar nem reabrir.
     void runLogOperation("vpn-shutdown", () => controller.shutdown(false))
         .then(result => {
             if (!result.success)
@@ -2876,16 +2899,13 @@ app.on("before-quit", event => {
             log("error", "falha ao restaurar a rede antes do fechamento", { erro: safeDiagnosticDetail(error, 500) });
         })
         .finally(() => {
-            // `app.exit()` não emite `will-quit`: encerra a worker aqui também, para nenhuma
-            // sessão do PowerShell ficar pendurada quando o app sai por este caminho.
             disposeWireSockSnapshotWorker();
             app.exit(0);
         });
 });
 
-// A worker da inspeção não pode sobreviver ao processo: o `unref` já não a segura, mas
-// encerrar aqui garante que nenhuma sessão do PowerShell fique órfã quando o app sai.
 app.on("will-quit", () => {
+    if (!nativeInitialized) return;
     disposeWireSockSnapshotWorker();
 });
 
@@ -2896,43 +2916,17 @@ export function describeUpdateRecoveryError(error: unknown): string {
 }
 
 app.whenReady().then(async () => {
-    const relaunchPendente = process.platform === "linux" ? pendingNamespaceRelaunch(pluginLogger.records()) : null;
-    log("info", `abrindo plugin VPN | ${process.platform} ${process.arch} | electron ${process.versions.electron}`);
-    const ambiente = pluginEnvironmentSnapshot();
-    log("info", "env.snapshot", ambiente);
-    // O cliente relançado no namespace nunca abriu o plugin e este processo está fora dele: o relaunch
-    // morreu ao iniciar. Sem esta linha o log ficava mudo entre o relaunch e a reabertura manual.
-    if (relaunchPendente && !isProcessInNamespace()) {
-        log("warn", "relaunch.cliente_nao_subiu", {
-            namespace: relaunchPendente.namespace,
-            segundos_desde: Math.max(0, Math.round((Date.now() - Date.parse(relaunchPendente.at)) / 1000)),
-            operacao: relaunchPendente.operation_id,
-            motivo: "o cliente relançado no namespace não chegou a carregar o plugin; provável crash ao iniciar (no Linux, 'coredumpctl list' mostra se houve)",
-        });
-    }
-    // O plugin não conserta a pasta do sistema; só deixa explícito, já na abertura, que instalar ou
-    // atualizar o WireSock vai falhar e o que fazer à mão.
-    if (ambiente.msi_pasta_installer === "nao") log("warn", "env.windows_installer_ausente", { ...installerFolderDiagnosis(false) });
-    try {
-        const lock = acquirePluginUpdateLock();
-        try { await recoverInterruptedPluginUpdate({ allowStaged: true }); }
-        finally { releasePluginUpdateLock(lock); }
-    } catch (error) {
-        log("warn", "não consegui concluir a recuperação de update interrompido", { erro: describeUpdateRecoveryError(error) });
-    }
-    // Capture antes de qualquer update automático: depois do preparo o
-    // manifest do checkout pode estar novo, embora este processo ainda seja o
-    // antigo e aguarde o reload explícito.
-    pluginRuntimeVersion = currentPluginVersion();
-    await controller.initialize();
-    if (pluginEnabled() && pluginSettings().onboardingCompleted === true) {
+    // Do not touch logs, update locks, PowerShell/system snapshots, or WireSock when disabled.
+    if (!pluginEnabled()) return;
+    await ensureNativeInitialized();
+    if (pluginSettings().onboardingCompleted === true) {
         if (controller.shouldSkipAutomaticEnable()) {
             log("warn", "VPN não foi ativada automaticamente após relaunch não confirmado");
         } else {
             const result = await controller.enableAutomatic();
             if (!result.success && !result.suppressed) log("warn", "VPN não foi ativada no boot", { estado: result.state, erro: result.error });
         }
-    } else if (pluginEnabled()) {
+    } else {
         log("info", "VPN não foi ativada no boot porque o onboarding ainda não foi concluído");
     }
 }).catch(error => log("error", "falha ao inicializar o controlador VPN", { erro: error }));

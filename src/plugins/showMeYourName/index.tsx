@@ -21,11 +21,17 @@ import { getCurrentChannel, getCurrentGuild } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import { GuildMember, Message, RenderModalProps, User } from "@vencord/discord-types";
 import { findByCodeLazy, findByPropsLazy, findComponentByCodeLazy } from "@webpack";
-import { AccessibilityStore, ChannelStore, GuildMemberStore, GuildStore, Menu, MessageStore, Modal, openModal, RelationshipStore, StreamerModeStore, TextInput, useEffect, useMemo, UsernameUtils, UserStore, useState } from "@webpack/common";
+import { AccessibilityStore, ChannelStore, GuildMemberStore, GuildStore, Menu, MessageStore, Modal, openModal, RelationshipStore, StreamerModeStore, TextInput, useEffect, UsernameUtils, UserStore, useState } from "@webpack/common";
 import { JSX } from "react";
 
 const SMYNC = classNameFactory();
 const wrapEmojis = findByCodeLazy("lastIndex;return");
+
+// wrapEmojis uses React.useMemo internally, so isolate it in a component
+// rather than calling it inside renderUsername where early bailouts run.
+function WrappedEmojiText({ text }: { text: string; }) {
+    return <>{wrapEmojis(text)}</>;
+}
 
 interface SearchUserResult {
     text: string;
@@ -157,7 +163,10 @@ function validColor(color: string) {
     return !!toCSS(color);
 }
 
-const baseNormalStyle = { "isolation": "isolate" as const };
+// Only gradient names need `isolation: isolate` (so `.smyn-gradient::after` with z-index:-1
+// stays behind its own text). Plain normal names and affixes have no z-index:-1 pseudo-element
+// and previously created 4+ unnecessary stacking contexts per message author.
+const baseNormalStyle = {};
 const baseGradientStyle = {
     "background-clip": "text",
     "background-size": "100px auto",
@@ -541,7 +550,7 @@ function getActiveNowNameElement({ user, guildId, isHovered }: activeNowNameProp
 function getMessageName(props: messageProps, hookless = false): [string | null, JSX.Element | null, string | null] {
     const { hideDefaultAtSign, replies } = hookless
         ? settings.store
-        : settings.use(["hideDefaultAtSign", "replies"]);
+        : settings.use(MESSAGE_NAME_SETTINGS_KEYS);
     const { message, userOverride, isRepliedMessage, withMentionPrefix } = props;
     const isWebhook = !!message?.webhookId && !message?.interaction;
     const channel = message ? ChannelStore.getChannel(message.channel_id) || null : null;
@@ -562,7 +571,7 @@ function getMessageNameText(props: messageProps): string | null {
 }
 
 function getMentionNameElement(props: mentionProps): JSX.Element | null {
-    const { hideDefaultAtSign, mentions } = settings.use(["hideDefaultAtSign", "mentions"]);
+    const { hideDefaultAtSign, mentions } = settings.use(MENTION_NAME_SETTINGS_KEYS);
     const { channelId, userId, props: nestedProps } = props;
     const channel = channelId ? ChannelStore.getChannel(channelId) || null : null;
     const user = UserStore.getUser(userId);
@@ -629,11 +638,6 @@ function getDisplayNameEffectDisplayType(isHovered: boolean, showStaticEffect = 
 
 function shouldAnimateNameEffects(isHovered: boolean, isEffectVisible = true): boolean {
     return isHovered || (isEffectVisible && settings.store.alwaysAnimateEffects);
-}
-
-// wrapEmojis is Discord's useMemo-based emoji splitter, so it may only be called from a component.
-function EmojiText({ text }: { text: string; }) {
-    return <>{wrapEmojis(text)}</>;
 }
 
 function isNativeGradientGlowActive(
@@ -789,7 +793,7 @@ function renderUsername(
     const isReaction = isReactionsTooltip || isReactionsPopout;
     const isVoice = type === "voiceChannel";
 
-    const config = hookless ? settings.store : settings.use(["messages", "replies", "mentions", "typingIndicator", "memberList", "searchAutocomplete", "styleDirectMessagesList", "styleDirectMessagesMessages", "styleFriendsList", "styleActiveNow", "profilePopout", "reactions", "voiceChannels", "friendNameOnlyInDirectMessages", "customNameOnlyInDirectMessages", "discriminators", "hideDefaultAtSign", "truncateAllNamesWithStreamerMode", "removeDuplicates", "ignoreEffects", "ignoreFonts", "animateEffects", "alwaysAnimateEffects", "gradientGlow", "includedNames", "customNameColor", "friendNameColor", "nicknameColor", "displayNameColor", "usernameColor", "nameSeparator", "triggerNameRerender"]);
+    const config = hookless ? settings.store : settings.use(SETTINGS_KEYS);
     const { messages, replies, mentions, typingIndicator, memberList, searchAutocomplete, styleDirectMessagesMessages, profilePopout, reactions, voiceChannels, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages, discriminators, truncateAllNamesWithStreamerMode, removeDuplicates, ignoreEffects, ignoreFonts, animateEffects, includedNames, customNameColor, friendNameColor, nicknameColor, displayNameColor, usernameColor, nameSeparator, triggerNameRerender } = config;
     if (!hookless) useNameRefreshSignal();
 
@@ -835,9 +839,7 @@ function renderUsername(
     const topRoleStyle = author ? resolveColor(authorColorStrings, authorDisplayNameStyles, "Role", canUseGradient, inGuild, ircColorsEnabled, shouldShowHoverEffects) : null;
     const hasGradient = !!topRoleStyle?.gradient && Object.keys(topRoleStyle.gradient).length > 0;
 
-    const textMutedValue = hookless
-        ? getCachedTextMuted()
-        : useMemo(() => getComputedStyle(document.documentElement)?.getPropertyValue("--text-muted")?.trim() || "#72767d", []);
+    const textMutedValue = getCachedTextMuted();
 
     // Fast path: this surface is disabled. Bail before store lookups, color
     // resolution and template parsing — the dominant per-row cost in the
@@ -874,7 +876,7 @@ function renderUsername(
     const resolvedNicknameColor = _rc(nicknameColor);
     const resolvedFriendNameColor = _rc(friendNameColor);
     const resolvedCustomNameColor = _rc(customNameColor);
-    const affixColor = { color: textMutedValue, "-webkit-text-fill-color": textMutedValue, isolation: "isolate", "white-space": "pre", "font-family": "var(--font-primary)", "letter-spacing": "normal" };
+    const affixColor = { color: textMutedValue, "-webkit-text-fill-color": textMutedValue, "white-space": "pre", "font-family": "var(--font-primary)", "letter-spacing": "normal" };
     const { username, display, nick, friend, custom } = getProcessedNames(author, truncateAllNamesWithStreamerMode, discriminators, inGuild, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages);
 
     if (!username) {
@@ -941,17 +943,11 @@ function renderUsername(
     let fourth = outputs.shift();
     let fifth = outputs.shift();
 
-    // wrapEmojis is React's useMemo-based emoji splitter. It must run inside a component, never in
-    // renderUsername: this function returns early for disabled surfaces and unresolved authors, so a
-    // hook here would register on some renders of a message row and not others, shifting React's
-    // hook slots and crashing the following Discord useMemo with "reading 'length'".
-    const wrapText = (text: string) => hookless ? text : <EmojiText text={text} />;
-
-    first.wrapped = wrapText(first.name || "");
-    second && (second.wrapped = wrapText(second.name || ""));
-    third && (third.wrapped = wrapText(third.name || ""));
-    fourth && (fourth.wrapped = wrapText(fourth.name || ""));
-    fifth && (fifth.wrapped = wrapText(fifth.name || ""));
+    first.wrapped = hookless ? (first.name || "") : <WrappedEmojiText text={first.name || ""} />;
+    second && (second.wrapped = hookless ? (second.name || "") : <WrappedEmojiText text={second.name || ""} />);
+    third && (third.wrapped = hookless ? (third.name || "") : <WrappedEmojiText text={third.name || ""} />);
+    fourth && (fourth.wrapped = hookless ? (fourth.name || "") : <WrappedEmojiText text={fourth.name || ""} />);
+    fifth && (fifth.wrapped = hookless ? (fifth.name || "") : <WrappedEmojiText text={fifth.name || ""} />);
 
     const prioritizeUsername = (new Set([first, second, third, fourth, fifth].filter(Boolean).map(pos => pos.name.toLowerCase())).size > 1);
 
@@ -1423,15 +1419,17 @@ migratePluginSetting("ShowMeYourName", "animateEffects", "animateGradients");
 migratePluginSetting("ShowMeYourName", "alwaysAnimateEffects", "alwaysShowEffects");
 
 // renderUsername runs for every username in every message and every member list row,
-// so this array is hoisted to keep the settings subscription on a stable identity.
+// so these arrays are hoisted to keep the settings subscription on a stable identity.
+const MESSAGE_NAME_SETTINGS_KEYS = ["hideDefaultAtSign", "replies"] as const;
+const MENTION_NAME_SETTINGS_KEYS = ["hideDefaultAtSign", "mentions"] as const;
 const SETTINGS_KEYS = [
     "messages", "replies", "mentions", "typingIndicator", "memberList", "searchAutocomplete",
     "styleDirectMessagesList", "styleDirectMessagesMessages", "styleFriendsList", "styleActiveNow",
-    "profilePopout", "reactions", "friendNameOnlyInDirectMessages", "customNameOnlyInDirectMessages",
+    "profilePopout", "reactions", "voiceChannels", "friendNameOnlyInDirectMessages", "customNameOnlyInDirectMessages",
     "discriminators", "hideDefaultAtSign", "truncateAllNamesWithStreamerMode", "removeDuplicates",
     "ignoreEffects", "ignoreFonts", "animateEffects", "alwaysAnimateEffects", "gradientGlow",
     "includedNames", "customNameColor", "friendNameColor", "nicknameColor", "displayNameColor",
-    "usernameColor", "nameSeparator"
+    "usernameColor", "nameSeparator", "triggerNameRerender"
 ] as const;
 
 const settings = definePluginSettings({

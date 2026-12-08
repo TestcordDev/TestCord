@@ -1,11 +1,16 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 import { definePluginSettings } from "@api/Settings";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType, type PluginNative } from "@utils/types";
 import { filters, find, findStore } from "@webpack";
 import { Button, React } from "@webpack/common";
 
-import type { Corner, Placement, Screen, ToastAction, ToastLabels, ToastPayload } from "./shared";
-import { safeImage } from "./shared";
+import { type Corner, type Placement, safeImage, type Screen, type ToastAction, type ToastLabels, type ToastPayload } from "./shared";
 import { t } from "./strings";
 
 const Native = VencordNative.pluginHelpers["Pretty Notifications"] as PluginNative<typeof import("./native")>;

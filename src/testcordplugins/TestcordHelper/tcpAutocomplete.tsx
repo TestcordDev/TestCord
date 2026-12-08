@@ -6,7 +6,7 @@
 
 import { TestCordIcon } from "@components/TestCordLogo";
 import { Logger } from "@utils/Logger";
-import { getTestcordModifiedDetails, isTestcordModified, TestcordPluginIconUrl } from "@utils/testcordIcons";
+import { getTestcordModifiedDetails, isTestcordModified, ModifiedVencordPluginIconUrl, TestcordPluginIconUrl } from "@utils/testcordIcons";
 import { Plugin } from "@utils/types";
 import { filters, findByProps, findByPropsLazy, findCssClassesLazy, waitFor } from "@webpack";
 import { React } from "@webpack/common";
@@ -73,7 +73,7 @@ export function getPluginProvider(pluginName: string): ProviderInfo {
         if (plugin?.isModified) {
             return {
                 provider: "Equicord",
-                iconUrl: "https://equicord.org/assets/icons/equicord/modified.png"
+                iconUrl: ModifiedVencordPluginIconUrl
             };
         }
         return {

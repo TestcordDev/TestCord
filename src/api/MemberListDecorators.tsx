@@ -16,7 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import ErrorBoundary from "@components/ErrorBoundary";
+import { getErrorBoundary } from "@components/ErrorBoundary";
 import { Channel, User } from "@vencord/discord-types";
 import { JSX } from "react";
 
@@ -52,15 +52,16 @@ export function removeMemberListDecorator(identifier: string) {
 export function __getDecorators(props: DecoratorProps, type: "guild" | "dm"): JSX.Element | null {
     if (decoratorsFactories.size === 0) return null;
 
+    const Boundary = getErrorBoundary();
     const decorators: JSX.Element[] = [];
 
     for (const [key, { render: Decoration, onlyIn }] of decoratorsFactories) {
         if ((onlyIn === "guilds" && type !== "guild") || (onlyIn === "dms" && type !== "dm")) continue;
 
         decorators.push(
-            <ErrorBoundary noop key={key} message={decoratorErrorMessages.get(key)}>
+            <Boundary noop key={key} message={decoratorErrorMessages.get(key)}>
                 <Decoration {...props} type={type} />
-            </ErrorBoundary>
+            </Boundary>
         );
     }
 

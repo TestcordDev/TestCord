@@ -1,13 +1,7 @@
 /*
- * EditChannels
- * Ported from mwittrien/BetterDiscordAddons/Plugins/EditChannels (DevilBro)
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
- *
- * Client-only channel overrides: name, colour, icon URL / icon removal and
- * category-colour inheritance. Getters are installed on the channel objects
- * ChannelStore hands out, so every surface (list, header, messages, mentions,
- * search, autocomplete, title) sees the override; server state is untouched and
- * `stop()` restores the original property descriptors.
  */
 
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
@@ -20,7 +14,7 @@ import { Button, ChannelStore, Menu, React, TextInput, useState } from "@webpack
 export interface ChannelOverride {
     name?: string;
     color?: string;
-    icon?: string | null;   // null = remove icon
+    icon?: string | null; // null = remove icon
     inheritCategoryColor?: boolean;
 }
 

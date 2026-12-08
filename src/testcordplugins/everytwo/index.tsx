@@ -1,11 +1,7 @@
 /*
- * everytwo
- * Ported from TrashCord src/userplugins/everytwo
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
- *
- * ToS RISK: mass-mentions every non-bot member of the current server. Discord
- * may flag the account as spam — enabled off by default. Chunked sends are
- * spaced by a second instead of the upstream back-to-back loop.
  */
 
 import { ApplicationCommandInputType, ApplicationCommandOptionType, sendBotMessage } from "@api/Commands";

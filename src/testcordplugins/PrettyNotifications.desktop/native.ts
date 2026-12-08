@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 /**
  * Main-process side of Pretty Notifications: the toast window. Notifications matter most while
  * Discord is minimized, in the tray or behind a game, when its page can't show anything, so the
@@ -11,8 +17,7 @@ import { app, BrowserWindow, ipcMain, type IpcMainInvokeEvent, screen, type WebC
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 
-import type { Corner, Placement, Screen, ToastAction, ToastCommand, ToastMessage, ToastPayload } from "./shared";
-import { safeImage } from "./shared";
+import { type Corner, type Placement, safeImage, type Screen, type ToastAction, type ToastCommand, type ToastMessage, type ToastPayload } from "./shared";
 import { CMD_CHANNEL, MSG_CHANNEL, TOAST_HTML, TOAST_PRELOAD } from "./toastPage";
 
 /** 360px cards plus room for their shadow */
@@ -121,7 +126,7 @@ function onMessage(msg: ToastMessage) {
             }, IDLE_CLOSE_MS);
             break;
         case "action": {
-            const action = msg.action;
+            const { action } = msg;
             if (!action || typeof action.id !== "string") return;
             if (action.kind === "click") {
                 const main = discordWindow();

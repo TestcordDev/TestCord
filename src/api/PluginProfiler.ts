@@ -354,7 +354,33 @@ function changeListenerCount(pluginName: string, delta: 1 | -1) {
     else listenerCountByPlugin.set(pluginName, count);
 }
 
+const reactRootContainers = new WeakSet<EventTarget>();
+
+/**
+ * React 18+ `createRoot(container)` synchronously attaches ~138 delegated event listeners
+ * directly onto its container element and never calls `removeEventListener` on unmount
+ * (relying on GC of the detached element). Counting those internal listeners inflates
+ * a plugin's activeResources by +138 (+690 impact score) and leaks the count permanently.
+ */
+function isReactRootContainer(target: EventTarget): boolean {
+    if (target === window || target === document || typeof target !== "object" || target === null) return false;
+    if (reactRootContainers.has(target)) return true;
+    for (const key of Object.keys(target)) {
+        if (key.startsWith("__reactContainer$") || key.startsWith("_reactListening")) {
+            reactRootContainers.add(target);
+            return true;
+        }
+    }
+    return false;
+}
+
 function rememberListener(target: EventTarget, type: string, listener: EventListenerOrEventListenerObject, pluginName: string, options?: boolean | AddEventListenerOptions) {
+    if (isReactRootContainer(target)) return;
+    if (typeof options === "object" && options !== null) {
+        if (options.once) return;
+        if (options.signal?.aborted) return;
+    }
+
     const key = getEventKey(type, options);
     let targetListeners = listenerOwners.get(target);
 
@@ -375,6 +401,12 @@ function rememberListener(target: EventTarget, type: string, listener: EventList
     rememberSourceSnippet(pluginName, `event listener ${type}`, `event listener ${type}`, getListenerSource(listener));
     changeListenerCount(pluginName, 1);
     notifySubscribers();
+
+    if (typeof options === "object" && options?.signal) {
+        options.signal.addEventListener("abort", () => {
+            forgetListener(target, type, listener, options);
+        }, { once: true });
+    }
 }
 
 function forgetListener(target: EventTarget, type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) {

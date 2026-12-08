@@ -418,19 +418,18 @@ test("sessions command reports real sessions locally with proper newlines and ac
 
 test("inline header/reply avatars keep name wrappers, source guild and validated size", () => {
     const avatarCalls = [];
-    const props = { message: { author: { id: otherId }, channel_id: channelId }, withMentionPrefix: false };
+    const props = { message: { author: { id: otherId, getAvatarURL: (...args) => { avatarCalls.push(args); return "avatar"; } }, channel_id: channelId }, withMentionPrefix: false };
     const plugin = loader({
         "@webpack/common": {
             useState: () => [false, () => {}],
             ChannelStore: { getChannel: () => ({ guild_id: guildId }) },
             SelectedGuildStore: { getGuildId: () => "wrong-guild" },
             UserStore: {}, GuildRoleStore: {}
-        },
-        "@plugins/editUsers/images": { useUserAvatarURL: (...args) => { avatarCalls.push(args); return "avatar"; } }
+        }
     })("src/plugins/mentionAvatars/index.tsx").default;
     let image = expand(plugin.UsernameAvatar(props)).find(node => node.type === "img");
     assert.equal(image.props.width, 16);
-    assert.equal(avatarCalls.at(-1)[1], guildId);
+    assert.equal(avatarCalls.at(-1)[0], guildId);
     assert.equal(plugin.renderHeaderAvatar(props).type, plugin.UsernameAvatar, "patches must return a keyed React boundary, never directly call a hook-using component");
     plugin.settings.store.replyAvatarSize = 20;
     plugin.settings.store.headerAvatarShape = "rounded";

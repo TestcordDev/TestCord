@@ -189,13 +189,6 @@
     background-blend-mode: luminosity;
     pointer-events: none;
     z-index: 0;
-    -webkit-mask-image: linear-gradient(
-        to bottom,
-        transparent 0,
-        black 2px,
-        black calc(100% - 2px),
-        transparent 100%
-    );
     mask-image: linear-gradient(
         to bottom,
         transparent 0,
@@ -213,7 +206,7 @@
 .vc-special-card-dark .vc-special-title,
 .vc-special-card-dark .vc-special-subtitle,
 .vc-special-card-dark .vc-special-text {
-    color: #ffffff !important;
+    color: #fff !important;
 }
 
 .vc-special-card-dark .vc-donate-button,

@@ -1,19 +1,13 @@
 /*
- * EditRoles
- * Ported from mwittrien/BetterDiscordAddons/Plugins/EditRoles (DevilBro)
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
- *
- * Client-only role overrides: name, colour, icon URL and icon removal. Applied
- * by wrapping GuildRoleStore so every role rendering (member list, mentions,
- * role picker, profiles) sees the override, and by wrapping
- * GuildMemberStore.getMember so the highest overridden role colour/icon in a
- * member's role list wins — matching upstream behaviour without server edits.
  */
 
 import { definePluginSettings } from "@api/Settings";
-import { Button, GuildMemberStore, GuildRoleStore, Menu, React, TextInput } from "@webpack/common";
 import { openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
+import { Button, GuildMemberStore, GuildRoleStore, Menu, React, TextInput } from "@webpack/common";
 
 import { applyRoleOverride, normalizeColor, RoleOverride, RoleOverrideMap } from "./logic";
 
@@ -70,6 +64,7 @@ const channelRoleMenu = (children: any[], props: { role?: any; guild?: any; }) =
     const has = !!getMap()[role.id];
     const items = [(
         <Menu.MenuItem
+            key="vc-edit-roles"
             id="vc-edit-roles"
             label="Edit Role (local)"
             action={() => openModal(p => <RoleEditor role={role} onClose={() => p.onClose()} />)}
@@ -78,6 +73,7 @@ const channelRoleMenu = (children: any[], props: { role?: any; guild?: any; }) =
     if (has) {
         items.push((
             <Menu.MenuItem
+                key="vc-edit-roles-reset"
                 id="vc-edit-roles-reset"
                 label="Reset Role Override"
                 color="danger"

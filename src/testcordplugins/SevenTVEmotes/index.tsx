@@ -1,18 +1,17 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import managedStyle from "./styles.css?managed";
-
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
-import { stv } from "./api";
-import { addExpressionPickerTab, ExpressionPickerPanelProps, removeExpressionPickerTab, RenderTabButtons, TabPanels } from "./ExpressionPickerTabs";
-import { settings } from "./settings";
-import { SevenTVChatBarIcon, SevenTVIcon, SevenTVExpressionPicker } from "./ui";
 
+import { stv } from "./api";
+import { addExpressionPickerTab, removeExpressionPickerTab, RenderTabButtons, TabPanels } from "./ExpressionPickerTabs";
+import { settings } from "./settings";
+import managedStyle from "./styles.css?managed";
+import { SevenTVChatBarIcon, SevenTVExpressionPicker,SevenTVIcon } from "./ui";
 
 export default definePlugin({
     name: "SevenTVEmotes",
@@ -30,7 +29,6 @@ export default definePlugin({
     managedStyle,
 
     settings,
-    aba: false,
     patches: [
         { // module 731231
             find: "#{intl::EXPRESSION_PICKER_CATEGORIES_A11Y_LABEL}",
@@ -47,7 +45,6 @@ export default definePlugin({
         },
     ],
 
-
     chatBarButton: {
         icon: SevenTVIcon,
         render: SevenTVChatBarIcon
@@ -59,7 +56,7 @@ export default definePlugin({
     TabPanels: TabPanels,
 
     start: () => {
-        addExpressionPickerTab("SevenTVEmotes", "7TV", (props: ExpressionPickerPanelProps) => { return SevenTVExpressionPicker(props); });
+        addExpressionPickerTab("SevenTVEmotes", "7TV", SevenTVExpressionPicker);
     },
 
     stop: () => {

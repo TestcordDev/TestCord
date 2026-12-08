@@ -21,6 +21,7 @@ import "./PluginModal.css";
 import { generateId } from "@api/Commands";
 import { hasAnyVisibleSettings, isSettingHidden } from "@api/PluginManager";
 import { useSettings } from "@api/Settings";
+import { disablePluginAutoStyles, enablePluginAutoStyles } from "@api/Styles";
 import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
@@ -117,6 +118,16 @@ export default function PluginModal({ plugin, onRestartNeeded, onClose, transiti
     const pluginId = getPluginId(plugin);
     const pluginSettings = useSettings([`plugins.${pluginId}.*`]).plugins[pluginId];
     const hasSettings = hasAnyVisibleSettings(plugin);
+
+    useEffect(() => {
+        if (plugin.started) return;
+        const folderName = PluginMeta[plugin.name]?.folderName;
+        if (!folderName) return;
+        enablePluginAutoStyles(folderName);
+        return () => {
+            if (!plugin.started) disablePluginAutoStyles(folderName);
+        };
+    }, [plugin]);
 
     // avoid layout shift by showing dummy users while loading users
     const fallbackAuthors = useMemo<ResolvedAuthor[]>(

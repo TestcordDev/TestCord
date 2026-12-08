@@ -1,4 +1,8 @@
-/* Núcleo puro de eventos locais do plugin: sem Electron, filesystem ou Vencord. */
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 
 export type PluginLogLevel = "info" | "warn" | "error";
 

@@ -19,13 +19,10 @@ import { Modal, openModal, React, showToast, TextInput, Toasts, useEffect, useMe
 
 import { CodeViewerModal } from "./CodeViewerModal";
 import { openCustomUploadModal, openOverrideEditorModal } from "./MarketplaceCustom";
-import { fetchMarketplaceCatalog, getItemLink, MarketplaceItem } from "./MarketplaceData";
+import { decodeThemeContent, fetchMarketplaceCatalog, getItemLink, MarketplaceItem, THEMES_API_URL } from "./MarketplaceData";
 import { deleteOverride, listOverriddenIds } from "./MarketplaceOverrides";
 
 const cl = classNameFactory("vc-settings-theme-market-");
-
-const THEMES_API_URL = "https://themes.equicord.org/api/themes";
-const THEME_RAW_API_URL = "https://themes.equicord.org/api";
 
 type MarketplaceTheme = MarketplaceItem;
 
@@ -37,16 +34,6 @@ const SORTS: { key: SortKey; label: string }[] = [
     { key: "name", label: "Name" },
     { key: "newest", label: "Newest" }
 ];
-
-export function decodeThemeContent(content: string): string {
-    if (!content) return "";
-    try {
-        return window.atob(content);
-    } catch {
-        // content wasn't base64 to begin with, use as-is
-        return content;
-    }
-}
 
 export function slugifyThemeName(name: string): string {
     return (name || "theme").replace(/[^a-z0-9]/gi, "-").toLowerCase();
@@ -544,8 +531,8 @@ export function ThemeMarketplaceSection() {
         try {
             const data = await fetchMarketplaceThemes();
             setThemes(data);
-        } catch (e: any) {
-            setError(e?.message ?? "Unknown error");
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "Could not load the theme catalog.");
         } finally {
             setLoading(false);
         }
@@ -700,9 +687,10 @@ export function ThemeMarketplaceSection() {
                         ))}
                     </div>
                 ) : error ? (
-                    <Paragraph color="text-muted" className={Margins.top16}>
-                        Failed to load themes: {error}
-                    </Paragraph>
+                    <div className={Margins.top16}>
+                        <Paragraph color="text-muted" className={Margins.bottom8}>{error}</Paragraph>
+                        <Button size="small" variant="secondary" onClick={load}>Retry</Button>
+                    </div>
                 ) : visible.length === 0 ? (
                     <Paragraph color="text-muted" className={Margins.top16}>No themes found.</Paragraph>
                 ) : (

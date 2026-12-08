@@ -89,7 +89,7 @@ export function parseRepositoryManifest(source: string, manifestUrl: string): Re
         const parsedFiles = files.map((file: unknown) => {
             if (!record(file)) throw new Error("Invalid source file.");
             validateImportPath(file.path);
-            const path = file.path;
+            const { path } = file;
             const lower = path.toLowerCase();
             if (paths.has(lower) || [...paths].some(other => other.startsWith(lower + "/") || lower.startsWith(other + "/"))) throw new Error("Overlapping source paths.");
             paths.add(lower);

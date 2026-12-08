@@ -119,12 +119,21 @@ const ErrorBoundary = LazyComponent(() => {
         wrap<T extends object = any>(Component: React.ComponentType<T>, errorBoundaryProps?: Omit<Props<T>, "wrappedProps"> & { displayName?: string; }): React.FunctionComponent<T>;
     }>;
 
+let cachedBoundary: React.ComponentType<React.PropsWithChildren<Props>> | undefined;
+
+export function getErrorBoundary(): React.ComponentType<React.PropsWithChildren<Props>> {
+    return (cachedBoundary ??= ErrorBoundary.$$vencordGetWrappedComponent()) ?? ErrorBoundary;
+}
+
 ErrorBoundary.wrap = (Component, errorBoundaryProps) => {
-    const wrapper: ComponentType<any> = props => (
-        <ErrorBoundary {...errorBoundaryProps} wrappedProps={props}>
-            <Component {...props} />
-        </ErrorBoundary>
-    );
+    const wrapper: ComponentType<any> = props => {
+        const Boundary = getErrorBoundary();
+        return (
+            <Boundary {...errorBoundaryProps} wrappedProps={props}>
+                <Component {...props} />
+            </Boundary>
+        );
+    };
 
     if (errorBoundaryProps?.displayName) {
         wrapper.displayName = errorBoundaryProps.displayName;

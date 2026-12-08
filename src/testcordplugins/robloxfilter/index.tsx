@@ -8,8 +8,8 @@ import { showNotification } from "@api/Notifications/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
-import { escapeRegExp } from "@utils/text";
 import { closeModal, openModal } from "@utils/modal";
+import { escapeRegExp } from "@utils/text";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, ConfirmModal, FluxDispatcher, React, Toasts } from "@webpack/common";
 

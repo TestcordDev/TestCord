@@ -262,11 +262,42 @@ export const setStyleClassNames = (name: string, classNames: Record<string, stri
  * @see {@link setStyleClassNames} for more info on style classnames
  */
 export const compileStyle = (style: Style) => {
-    style.compiled = style.source
-        .replace(/\[--(\w+)\]/g, (match, name) => {
+    let hasClassNames = false;
+    for (const _ in style.classNames) {
+        hasClassNames = true;
+        break;
+    }
+
+    style.compiled = hasClassNames
+        ? style.source.replace(/\[--(\w+)\]/g, (match, name) => {
             const className = style.classNames[name];
             return className ? classNameToSelector(className) : match;
-        });
+        })
+        : style.source;
 
     scheduleCompose();
 };
+
+export function hasPluginAutoStyles(folderName?: string): boolean {
+    if (!folderName) return false;
+    const list = window.VencordPluginAutoStyles?.get(folderName);
+    return !!list && list.length > 0;
+}
+
+export function enablePluginAutoStyles(folderName?: string) {
+    if (!folderName) return;
+    const list = window.VencordPluginAutoStyles?.get(folderName);
+    if (!list) return;
+    for (let i = 0; i < list.length; i++) {
+        enableStyle(list[i]);
+    }
+}
+
+export function disablePluginAutoStyles(folderName?: string) {
+    if (!folderName) return;
+    const list = window.VencordPluginAutoStyles?.get(folderName);
+    if (!list) return;
+    for (let i = 0; i < list.length; i++) {
+        disableStyle(list[i]);
+    }
+}

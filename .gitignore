@@ -78,10 +78,12 @@ tests/*
 !tests/loggerCloneRetry.test.ts
 !tests/toastModuleResolution.test.ts
 !tests/serverDiffPermissions.test.ts
+!tests/sideBrowserChromeTabs.test.ts
 !tests/profileAndMosaicPatches.test.ts
 !tests/nameStyleChanger.test.ts
 !tests/noNitroMessageLength.test.ts
 !tests/reactionTrackerNotifications.test.ts
 !tests/messageTags.test.ts
+!tests/themeMarketplace.test.ts
 
 .env

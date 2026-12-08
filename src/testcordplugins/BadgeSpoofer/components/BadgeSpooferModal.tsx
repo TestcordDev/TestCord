@@ -15,16 +15,16 @@ import { settings } from "../settings";
 import type { ServerProgress, SpoofJob, SpoofLog, SpoofProgress } from "../types";
 
 export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps }) {
-    const [hours, setHours] = useState(String(settings.store.sessionHours ?? 1));
+    const [hours, setHours] = useState(() => String(settings.store.sessionHours ?? 1));
     const [gameCount, setGameCount] = useState("all");
-    const [concurrency, setConcurrency] = useState(String(settings.store.concurrency ?? 5));
-    const [fingerprint, setFingerprint] = useState(settings.store.customFingerprint || "");
+    const [concurrency, setConcurrency] = useState(() => String(settings.store.concurrency ?? 5));
+    const [fingerprint, setFingerprint] = useState(() => settings.store.customFingerprint || "");
     const [stats, setStats] = useState(() => badgeSpooferEngine.getStats());
     const [totalAvailableGames, setTotalAvailableGames] = useState(0);
-    const [isRunning, setIsRunning] = useState(badgeSpooferEngine.getIsRunning());
+    const [isRunning, setIsRunning] = useState(() => badgeSpooferEngine.getIsRunning());
     const [pendingJob, setPendingJob] = useState<SpoofJob | null>(null);
     const [progress, setProgress] = useState<SpoofProgress | null>(null);
-    const [logs, setLogs] = useState<SpoofLog[]>([
+    const [logs, setLogs] = useState<SpoofLog[]>(() => [
         {
             id: "init",
             timestamp: Date.now(),
@@ -81,10 +81,10 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
                     total: saved.games.length,
                     sent: saved.completed,
                     hours: saved.sessionHours,
-                    activeSessions: 0,
+                    activeSessions: badgeSpooferEngine.getActiveSessions(),
                     isRunning: running,
                     status: running
-                        ? "Resuming saved run..."
+                        ? "Run active."
                         : `${saved.incomplete ? "Ended early" : "Saved checkpoint"}: ${saved.completed}/${saved.games.length} sessions finished locally.`
                 });
             }
@@ -121,7 +121,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
             ? totalAvailableGames
             : Math.min(Math.max(1, Math.floor(Number(gameCount) || 1)), totalAvailableGames);
         const parsedHours = Math.min(Math.max(0.25, Number(hours) || 1), 24);
-        const parsedConcurrency = Math.min(Math.max(1, Number(concurrency) || 5), 10);
+        const parsedConcurrency = Math.min(Math.max(1, Math.floor(Number(concurrency) || 5)), 10);
 
         setIsRunning(true);
         setPendingJob(null);
@@ -195,7 +195,7 @@ export function BadgeSpooferModal({ modalProps }: { modalProps: RenderModalProps
         p.threshold != null ? `${p.current}/${p.threshold}${p.unit ? ` ${p.unit}` : ""}` : `${p.current}${p.unit ? ` ${p.unit}` : ""}`;
 
     return (
-            <Modal
+        <Modal
             {...modalProps}
             size="md"
             title="Discord Badge Spoofer"

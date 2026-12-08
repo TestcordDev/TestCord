@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 /** What the page side, the main-process side and the toast window say to each other */
 
 export type Corner = "bottom-right" | "bottom-left" | "top-right" | "top-left";

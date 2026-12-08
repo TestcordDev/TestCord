@@ -5,14 +5,16 @@
  */
 
 import { findGroupChildrenByChildId, type NavContextMenuPatchCallback } from "@api/ContextMenu";
+import { isPluginEnabled } from "@api/PluginManager";
 import { disableStyle, enableStyle } from "@api/Styles";
 import ErrorBoundary from "@components/ErrorBoundary";
+import { BrowserTab } from "@testcordplugins/SideBrowser/sideBrowser";
 import { TestcordDevs } from "@utils/constants";
 import { classes } from "@utils/misc";
 import definePlugin from "@utils/types";
 import type { Channel, Message } from "@vencord/discord-types";
-import { ChannelStore, GuildChannelStore, GuildMemberStore, Menu, SelectedChannelStore, UserStore } from "@webpack/common";
-import type { JSX } from "react";
+import { ChannelStore, GuildChannelStore, GuildMemberStore, Menu, React, SelectedChannelStore, UserStore } from "@webpack/common";
+import type { ComponentProps, JSX } from "react";
 
 import { ChromeTabsStrip } from "./components/ChromeTabsStrip";
 import { removeChromeTabSwitcher } from "./components/ChromeTabSwitcher";
@@ -252,6 +254,28 @@ const openInNewTab: NavContextMenuPatchCallback = (children, props: { channel: C
     else children.splice(-1, 0, <Menu.MenuGroup>{item}</Menu.MenuGroup>);
 };
 
+const SafeBrowserTab = ErrorBoundary.wrap(BrowserTab, { noop: true });
+
+interface ChromeTabsAppMainProps extends ComponentProps<"div"> {
+    titleBar?: boolean;
+}
+
+function ChromeTabsAppMain({ children, className, titleBar, ...rest }: ChromeTabsAppMainProps) {
+    const tab = React.useSyncExternalStore(ChromeTabsStore.subscribe, ChromeTabsStore.getActiveWebTab);
+    if (!IS_DISCORD_DESKTOP || !isPluginEnabled("SideBrowser")) return <div className={className} {...rest}>{children}</div>;
+
+    return (
+        <div className={classes(
+            className,
+            tab?.web && "tc-chrometabs-browser-active",
+            tab?.web && titleBar && "tc-chrometabs-browser-active-titlebar"
+        )} {...rest}>
+            <div className="tc-chrometabs-discord-content" inert={!!tab?.web && !titleBar}>{children}</div>
+            {tab?.web && <SafeBrowserTab key={tab.web.pageId} tabId={tab.id} page={tab.web} />}
+        </div>
+    );
+}
+
 export default definePlugin({
     id: "ChromeTabs",
     name: "ChromeTabs",
@@ -268,6 +292,7 @@ export default definePlugin({
     stop() {
         window.removeEventListener("click", handleGlobalClick, true);
         removeChromeTabSwitcher();
+        ChromeTabsStore.removeWebTabs();
         disableStyle(style);
     },
 
@@ -311,6 +336,8 @@ export default definePlugin({
     ],
 
     flux: {
+        LOGOUT() { ChromeTabsStore.removeWebTabs(false); },
+
         CHANNEL_SELECT({ channelId, guildId }: { channelId: string | null; guildId: string | null; }) {
             if (isSelfNavigation()) {
                 ChromeTabsStore.endSelfNavigation();
@@ -351,9 +378,9 @@ export default definePlugin({
             if (!isMentioned && !isRoleMentioned) return;
 
             const active = ChromeTabsStore.getActiveTab();
-            if (active && active.channelId === message.channel_id) return;
+            if (active && !active.web && active.channelId === message.channel_id) return;
 
-            const existing = ChromeTabsStore.getTabs().find(t => t.channelId === message.channel_id);
+            const existing = ChromeTabsStore.getTabs().find(t => !t.web && t.channelId === message.channel_id);
             if (existing) {
                 ChromeTabsStore.retargetTab(existing.id, { guildId, channelId: message.channel_id }, message.id);
                 if (settings.store.focusTabOnMention) {
@@ -388,9 +415,10 @@ export default definePlugin({
         const { currentTarget, children, className, ...rest } = props;
         const { tabBarPosition, collapsible } = settings.store;
         if (tabBarPosition === "titlebar") {
-            return <div className={className} {...rest}>{children}</div>;
+            return <ChromeTabsAppMain className={className} {...rest} titleBar>{children}</ChromeTabsAppMain>;
         }
 
+        const main = <ChromeTabsAppMain className="tc-chrometabs-app-main">{children}</ChromeTabsAppMain>;
         const strip = (
             <ErrorBoundary noop>
                 <ChromeTabsStrip
@@ -405,7 +433,7 @@ export default definePlugin({
         if (tabBarPosition === "bottom") {
             return (
                 <div className={classes("tc-chrometabs-app-col", "tc-chrometabs-layout-bottom", className)} {...rest}>
-                    <div className="tc-chrometabs-app-main">{children}</div>
+                    {main}
                     {strip}
                 </div>
             );
@@ -415,7 +443,7 @@ export default definePlugin({
             return (
                 <div className={classes("tc-chrometabs-app-row", "tc-chrometabs-layout-left", className)} {...rest}>
                     {strip}
-                    <div className="tc-chrometabs-app-main">{children}</div>
+                    {main}
                 </div>
             );
         }
@@ -423,7 +451,7 @@ export default definePlugin({
         if (tabBarPosition === "right") {
             return (
                 <div className={classes("tc-chrometabs-app-row", "tc-chrometabs-layout-right", className)} {...rest}>
-                    <div className="tc-chrometabs-app-main">{children}</div>
+                    {main}
                     {strip}
                 </div>
             );
@@ -432,7 +460,7 @@ export default definePlugin({
         return (
             <div className={classes("tc-chrometabs-app-col", "tc-chrometabs-layout-top", className)} {...rest}>
                 {strip}
-                <div className="tc-chrometabs-app-main">{children}</div>
+                {main}
             </div>
         );
     },

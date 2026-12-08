@@ -19,7 +19,7 @@ const ownerFor = (participant: StreamParticipant) => participant.id ? streamStat
 
 export function getStreamCrop(participant: StreamParticipant) {
     const owner = ownerFor(participant);
-    const crops = streamEnhancerSettings.store.crops;
+    const { crops } = streamEnhancerSettings.store;
     const crop: unknown = owner && crops && Object.hasOwn(crops, owner) ? crops[owner] : 0;
     return validCrop(crop) ? crop : 0;
 }

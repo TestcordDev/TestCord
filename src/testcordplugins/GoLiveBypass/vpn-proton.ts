@@ -12,8 +12,8 @@ import path from "path";
 import { StringDecoder } from "string_decoder";
 import { gunzipSync } from "zlib";
 
-import { normalizeProtonUsername, protonUsernamesMatch, safeDiagnosticDetail, type ProtonSessionStorage } from "./vpn-types";
 import { createOperationId } from "./plugin-log";
+import { normalizeProtonUsername, type ProtonSessionStorage,protonUsernamesMatch, safeDiagnosticDetail } from "./vpn-types";
 
 export type ProtonLoginErrorCode =
     | "INVALID_CREDENTIALS"
@@ -1591,7 +1591,7 @@ async function diagnoseSpeedPreflightFailure(options: SpeedPreflightDiagnosisOpt
     options.log?.("info", "sonda estendida da verificação rápida", { servidor: options.server });
     try {
         const result = await runConfgen({ args, timeoutMs: 45_000, runtimeDirectory: options.dataDir, signal: options.signal, log: options.log });
-        const json = result.json;
+        const { json } = result;
         if (result.code === 0 && json?.success === true && json?.manual === true && json?.preflight === "success") {
             return `sonda estendida (15 s) em ${options.server}: a rota respondeu pelo túnel — o limite de 6 s expirou nesta rede; escolha essa rota na seleção manual para aplicá-la.`;
         }
@@ -1727,7 +1727,7 @@ export async function generateProtonRouteCatalog(
         if (options.freeOnly !== false) args.push("-free-only");
         try {
             const result = await runConfgen({ args, timeoutMs: 60_000, signal: options.signal, runtimeDirectory: dataDir, onProgress: options.onProgress, log: options.log });
-            const json = result.json;
+            const { json } = result;
             if (result.code !== 0 || json?.success !== true) {
                 return { success: false, error: appVersionRejection(result) ?? safeDiagnosticDetail(json?.error || result.stderr || result.stdout || "Não foi possível carregar o catálogo de rotas ProtonVPN.") };
             }
@@ -1771,7 +1771,7 @@ export async function generateManualProtonConfig(
         options.log?.("info", "validando rota ProtonVPN escolhida manualmente", { servidor: requestedServer, pais: options.country?.trim() || "AUTO" });
         try {
             const result = await runConfgen({ args, timeoutMs: 60_000, signal: options.signal, runtimeDirectory: dataDir, onProgress: options.onProgress, log: options.log });
-            const json = result.json;
+            const { json } = result;
             const pingMs = Number(json?.pingMs);
             const validated = result.code === 0 && json?.success === true && json?.manual === true &&
                 json?.preflight === "success" &&

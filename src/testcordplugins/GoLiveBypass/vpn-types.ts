@@ -300,7 +300,7 @@ export function vpnRouteStateLabel(input: {
     optimizationNotice: string;
 }): string {
     if (input.optimizing) return "otimizando a rota automaticamente";
-    const status = input.status;
+    const { status } = input;
     if (!status) return input.optimizationNotice;
     if (status.active || status.state === "active") return "ativa";
     switch (status.state) {

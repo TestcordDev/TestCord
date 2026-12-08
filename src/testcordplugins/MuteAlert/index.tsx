@@ -1,10 +1,8 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-
-import managedStyle from "./styles.css?managed";
 
 import { DataStore } from "@api/index";
 import { definePluginSettings } from "@api/Settings";
@@ -18,6 +16,7 @@ import { findComponentByCodeLazy, findStoreLazy } from "@webpack";
 import { React, showToast } from "@webpack/common";
 
 import { StoreKey } from "./constants";
+import managedStyle from "./styles.css?managed";
 import { checkFileMime, getFileNative, getFileWeb, hexToBase64 } from "./utils";
 
 const VoiceMessage = findComponentByCodeLazy("waveform:", "onVolumeChange");

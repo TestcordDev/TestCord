@@ -516,6 +516,11 @@ export default definePlugin({
     managedStyle,
     settings,
 
+    shouldRenderMessageAccessory({ message }) {
+        const atts = (message as Message)?.attachments;
+        return Array.isArray(atts) && atts.length > 0 && atts.some(isPdf);
+    },
+
     renderMessageAccessory({ message }) {
         const msg = message as Message;
         const pdfs = msg?.attachments?.filter(isPdf);

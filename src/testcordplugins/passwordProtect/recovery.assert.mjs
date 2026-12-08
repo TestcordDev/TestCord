@@ -41,7 +41,7 @@ function load(file) {
     const exports = {};
     cache.set(file, exports);
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
-    const code = transformSync(source, { loader: file.endsWith("tsx") ? "tsx" : "ts", format: "cjs", jsxFactory: "React.createElement" }).code;
+    const { code } = transformSync(source, { loader: file.endsWith("tsx") ? "tsx" : "ts", format: "cjs", jsxFactory: "React.createElement" });
     const localRequire = id => {
         if (id === "./accessModal") return { openAccessModal() {} };
         if (id.endsWith(".css")) return {};

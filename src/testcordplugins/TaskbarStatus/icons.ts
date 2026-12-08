@@ -1,10 +1,10 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { nativeImage, NativeImage } from "electron";
+import { NativeImage,nativeImage } from "electron";
 
 import { Status } from "./merge";
 

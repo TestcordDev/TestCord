@@ -7,7 +7,7 @@
 import { NativeSettings } from "@main/settings";
 import { spawn } from "child_process";
 import { dialog } from "electron";
-import { existsSync, mkdirSync, readdirSync,readFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "fs";
 import { mkdir, readdir, rm } from "fs/promises";
 import { basename, join, sep } from "path";
 
@@ -37,7 +37,7 @@ function userpluginsDir() {
 /** Every directory argument crosses the IPC boundary, so it gets checked against the root. */
 function pluginDir(directory: string) {
     const root = userpluginsDir();
-    if (!directory || basename(directory) !== directory || directory.includes("..")) {
+    if (typeof directory !== "string" || !directory || basename(directory) !== directory || directory.includes("..")) {
         throw new Error("Invalid plugin name");
     }
 
@@ -51,6 +51,7 @@ function gitPath() {
 }
 
 export async function setGitPath(_: unknown, path: string) {
+    if (typeof path !== "string" || path.includes("\0")) throw new Error("Invalid git path");
     if (!NativeSettings.store.plugins.UserpluginInstaller) {
         NativeSettings.store.plugins.UserpluginInstaller = { gitPath: undefined };
     }
@@ -223,7 +224,7 @@ export function cancelRepositoryImport(_: unknown, token: unknown) {
 }
 
 export async function checkGit() {
-    const { code, out, err } = await run(gitPath(), ["--version"], repoRoot());
+    const { code, out, err } = await git(["--version"], repoRoot());
     if (code !== 0) throw new Error(err.trim() || "git is not runnable at that path");
     return out.trim();
 }

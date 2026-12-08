@@ -1,5 +1,5 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -195,7 +195,6 @@ export function extensionOf(filename: string): string {
     const dot = filename.lastIndexOf(".");
     return dot === -1 ? "" : filename.slice(dot + 1).toLowerCase();
 }
-
 
 export function detectMediaKind(filename: string, mime = ""): MediaKind | null {
     const ext = extensionOf(filename);

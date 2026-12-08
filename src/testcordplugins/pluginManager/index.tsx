@@ -11,7 +11,7 @@ import { ChangeList } from "@utils/ChangeList";
 import { TestcordDevs } from "@utils/constants";
 import { ModalContent, ModalFooter, ModalHeader, ModalProps, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
-import { Alerts, Button, Forms, Parser, React, Switch, Text, showToast, TextInput, Toasts, Tooltip, useMemo } from "@webpack/common";
+import { Alerts, Button, Forms, Parser, React, showToast, Switch, Text, TextInput, Toasts, Tooltip, useMemo } from "@webpack/common";
 
 import Plugins from "~plugins";
 

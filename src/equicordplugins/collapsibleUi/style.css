@@ -22,11 +22,11 @@
 }
 
 [data-vc-collapsible-ui-base][data-vc-collapsible-ui-dm-hidden] {
-    grid-template-columns: [start] min-content [guildsEnd] 0 [channelsEnd] 1fr [end] !important;
+    grid-template-columns: [start] min-content [guildsend] 0 [channelsend] 1fr [end] !important;
 }
 
 [data-vc-collapsible-ui-base][data-vc-collapsible-ui-dm-hidden].vc-betterFolders-sidebar-grid {
-    grid-template-columns: [start] min-content [guildsEnd] min-content [sidebarEnd] 0 [channelsEnd] 1fr [end] !important;
+    grid-template-columns: [start] min-content [guildsend] min-content [sidebarend] 0 [channelsend] 1fr [end] !important;
 }
 
 [data-vc-collapsible-ui-channel-list][data-vc-collapsible-ui-dm-hidden] {

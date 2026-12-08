@@ -1,15 +1,15 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-
-import managedStyle from "./styles.css?managed";
 
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import definePlugin, { OptionType } from "@utils/types";
 import { TextInput } from "@webpack/common";
+
+import managedStyle from "./styles.css?managed";
 
 type WarningRule = { id: string; match: string; message: string; };
 

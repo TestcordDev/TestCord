@@ -1,17 +1,17 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ModalCloseButton, ModalContent, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import { Text } from "@components/Text";
+import { ModalCloseButton, ModalContent, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import { useEffect, useState } from "@webpack/common";
 
 import { hasId, toggleId } from "./allowlist";
-import { HtmlFrame } from "./HtmlFrame";
 import { hasUntrustedRefs } from "./detect";
 import { TRUSTED_CDNS } from "./harden";
+import { HtmlFrame } from "./HtmlFrame";
 import { CollapseIcon, DownloadIcon, ExpandIcon, RenderIcon, ServerIcon, UserIcon } from "./Icons";
 import { settings } from "./settings";
 import { dropCached, useArtifactHtml } from "./useArtifact";

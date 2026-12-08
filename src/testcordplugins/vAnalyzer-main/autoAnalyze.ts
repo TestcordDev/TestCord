@@ -20,7 +20,7 @@ import { analyzeWithWhereGoes } from "./analyzers/WhereGoes";
 import { getModulesSync, ModularScanModule } from "./modularScanStore";
 import { settings } from "./settings";
 import { getBlocklistReason, isBlocklisted, isWhitelisted } from "./urlFilter";
-import { type AnalysisValue, analyzerLimiter, extractCdnFileUrls, pruneMap } from "./utils";
+import { type AnalysisValue, analyzerLimiter, extractCdnFileUrls, isDiscordChannelUrl, pruneMap } from "./utils";
 
 const URL_REGEX = /\b(?:https?:\/\/|www\.)[^\s<>"')\]]+|\b[a-z0-9][a-z0-9-]*\.[a-z]{2,}(?:\/[^\s<>"')\]]*)?\b/gi;
 const MARKDOWN_LINK_REGEX = /\[[^\]]+\]\((?:<)?([^\s)<>]+)(?:>)?\)/gi;
@@ -31,7 +31,7 @@ const MAX_URLS_PER_MESSAGE = 25;
 const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 const AUTO_ANALYZED_MESSAGE_IDS = new Map<string, number>();
 const NON_SCANNABLE_ATTACHMENT_EXTENSIONS = new Set([
-    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "tif", "tiff",
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "tif", "tiff", "avif", "apng", "heic", "heif",
     "mp4", "webm", "mov", "m4v", "avi", "mkv", "wmv",
     "mp3", "wav", "ogg", "flac", "aac", "m4a"
 ]);
@@ -171,7 +171,8 @@ const urlExtractCache = new Map<string, string[]>();
 const MAX_URL_CACHE = 2000;
 
 export function extractUrlsFromMessage(message: Message): string[] {
-    const cached = urlExtractCache.get(message.id);
+    const cacheKey = `${message.id}:${settings.store.ignoreMediaFiles}`;
+    const cached = urlExtractCache.get(cacheKey);
     if (cached) return cached;
 
     const urls = new Set<string>(extractUrls(message.content ?? ""));
@@ -188,8 +189,8 @@ export function extractUrlsFromMessage(message: Message): string[] {
         walkMessageValue(component, urls, new WeakSet<object>());
     }
 
-    const result = [...urls].slice(0, MAX_URLS_PER_MESSAGE);
-    urlExtractCache.set(message.id, result);
+    const result = [...urls].filter(isScannableUrl).slice(0, MAX_URLS_PER_MESSAGE);
+    urlExtractCache.set(cacheKey, result);
     if (urlExtractCache.size > MAX_URL_CACHE) {
         const first = urlExtractCache.keys().next().value;
         if (first) urlExtractCache.delete(first);
@@ -211,7 +212,7 @@ export function extractUrlsFromEmbeds(message: Message): string[] {
         walkMessageValue(embed, urls, new WeakSet<object>());
     }
 
-    return [...urls].slice(0, MAX_URLS_PER_MESSAGE);
+    return [...urls].filter(isScannableUrl).slice(0, MAX_URLS_PER_MESSAGE);
 }
 
 function analyzeUrlsAndInvites(
@@ -223,6 +224,7 @@ function analyzeUrlsAndInvites(
     }
 ) {
     const s = settings.store;
+    urls = urls.filter(isScannableUrl);
     const inviteUrls = urls.filter(isDiscordInvite);
     const normalUrls = urls.filter(u => !isDiscordInvite(u) && !isWhitelisted(u));
 
@@ -322,6 +324,17 @@ function isEphemeralMessage(message: Message): boolean {
 function isDM(channelId: string): boolean {
     const channel = ChannelStore.getChannel(channelId);
     return !channel?.guild_id;
+}
+
+function isScannableUrl(url: string): boolean {
+    if (isDiscordChannelUrl(url)) return false;
+    if (!settings.store.ignoreMediaFiles) return true;
+    try {
+        const fileName = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
+        return isScannableFileName(fileName);
+    } catch {
+        return true;
+    }
 }
 
 function isScannableFileName(name: string): boolean {

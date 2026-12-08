@@ -63,13 +63,6 @@
     background-blend-mode: luminosity;
     pointer-events: none;
     z-index: 0;
-    -webkit-mask-image: linear-gradient(
-        to bottom,
-        transparent 0,
-        black 2px,
-        black calc(100% - 2px),
-        transparent 100%
-    );
     mask-image: linear-gradient(
         to bottom,
         transparent 0,
@@ -88,7 +81,7 @@
 .vc-badge-directory-equicord-donor .vc-special-title,
 .vc-badge-directory-equicord-donor .vc-special-subtitle,
 .vc-badge-directory-equicord-donor .vc-special-text {
-    color: #ffffff !important;
+    color: #fff !important;
 }
 
 .vc-badge-directory-equicord-donor .vc-donate-button,

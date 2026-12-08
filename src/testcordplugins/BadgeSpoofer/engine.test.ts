@@ -185,7 +185,7 @@ test("failed final report is not announced as a completed game", async () => {
 
 test("all games and configured defaults reach the modal without the hidden 25-game cap", () => {
     const source = readFileSync(new URL("./components/BadgeSpooferModal.tsx", import.meta.url), "utf8");
-    assert.match(source, /useState\(String\(settings\.store\.sessionHours/);
+    assert.match(source, /useState\(\(\) => String\(settings\.store\.sessionHours/);
     assert.match(source, /\? totalAvailableGames/);
 });
 
@@ -194,4 +194,45 @@ test("the stop command cancels both the run and the mass worker", () => {
     const stopCommand = source.slice(source.indexOf('name: "badgespoof-stop"'));
     assert.ok(stopCommand.indexOf("cancelSpoofing()") < stopCommand.indexOf("cancelMassSpoof()"));
     assert.ok(stopCommand.includes("cancelMassSpoof()"));
+});
+
+test("stop during initialization does not recreate the accounting timer", async () => {
+    const h = harness();
+    let resolveStats!: () => void;
+    h.engine.loadStats = () => new Promise<void>(resolve => { resolveStats = resolve; });
+    const initializing = h.engine.init();
+    h.engine.stopSpoofing();
+    resolveStats();
+    assert.equal(await initializing, false);
+    assert.equal(h.engine.streamTimer, null);
+    assert.equal(h.requests.length, 0);
+});
+
+test("a stale launch cannot report activity after a new lifecycle resets cancellation", async () => {
+    const h = harness();
+    let resolveScience!: (status: number) => void;
+    h.engine.sendScience = () => new Promise<number>(resolve => { resolveScience = resolve; });
+    const launching = h.engine.launchSession(session().game, 1);
+    h.engine.stopSpoofing();
+    // A subsequent explicit start clears this flag; the generation must still reject the old response.
+    h.engine.cancelRequested = false;
+    resolveScience(204);
+    await launching;
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.engine.getActiveSessions(), 0);
+});
+
+test("stop during game loading cannot start telemetry after cancellation is reset", async () => {
+    const h = harness();
+    let resolveGames!: (games: unknown[]) => void;
+    h.engine.loadGames = () => new Promise<unknown[]>(resolve => { resolveGames = resolve; });
+    const starting = h.engine.startSpoofing({ count: 1, hours: 1 });
+    h.engine.stopSpoofing();
+    h.engine.cancelRequested = false;
+    resolveGames([session().game]);
+    await starting;
+    assert.equal(h.engine.getIsRunning(), false);
+    assert.equal(h.engine.getPendingJob(), null);
+    assert.equal(h.nativeCalls(), 0);
+    assert.equal(h.requests.length, 0);
 });

@@ -11,7 +11,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { GuildProfileStore, GuildStore, React, SearchableSelect, UserStore } from "@webpack/common";
 
-import { isServerOwnedBy, parseServerOverrides, ServerFeatureOverrides, serverOverrideFeatures, type ServerOverride } from "./serverOverrides";
+import { isServerOwnedBy, parseServerOverrides, ServerFeatureOverrides, type ServerOverride,serverOverrideFeatures } from "./serverOverrides";
 
 const InviteStore = findByPropsLazy("getInviteKeyForGuildId", "getInvites");
 

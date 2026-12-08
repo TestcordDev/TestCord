@@ -1,17 +1,16 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import managedStyle from "./styles.css?managed";
-
 import definePlugin from "@utils/types";
 import { ChannelStore } from "@webpack/common";
 
-import { HtmlCard } from "./HtmlCard";
 import { isHtmlAttachment } from "./detect";
+import { HtmlCard } from "./HtmlCard";
 import { settings } from "./settings";
+import managedStyle from "./styles.css?managed";
 
 export default definePlugin({
     name: "HtmlViewer",
@@ -42,6 +41,10 @@ export default definePlugin({
     filterAttachments(attachments: any[]) {
         if (!Array.isArray(attachments)) return attachments;
         return attachments.filter(att => !isHtmlAttachment(att));
+    },
+
+    shouldRenderMessageAccessory({ message }) {
+        return Array.isArray(message?.attachments) && message.attachments.length > 0 && message.attachments.some(isHtmlAttachment);
     },
 
     renderMessageAccessory({ message }) {

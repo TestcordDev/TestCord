@@ -473,20 +473,21 @@ function cloneWithPremium(user: any, months: number): any {
     return clone;
 }
 
-function wrapUser(base: any): any {
-    const active = getActiveTargetForGuild(undefined);
+function wrapUser(base: any, resolvedActive?: ReturnType<typeof getActiveTargetForGuild>): any {
     if (!base) return base;
+    const active = resolvedActive !== undefined ? resolvedActive : getActiveTargetForGuild(undefined);
 
-    if (!active || !isActive()) {
+    if (!active) {
         if (isCurrentUser(base.id)) {
             const unclaimed = base.isUnclaimed?.();
-            const needPremium = settings.store.fakeNitroMonths && settings.store.fakeNitroMonths > 0;
+            const fakeNitroMonths = settings.plain.fakeNitroMonths ?? 0;
+            const needPremium = fakeNitroMonths > 0;
             if (!unclaimed && !needPremium) return base;
             let wrapped = wrappedUsers.get(base)?.wrapped;
             if (!wrapped) {
                 wrapped = base;
                 if (unclaimed) wrapped = mergeUser(wrapped, CLAIM_OVERRIDES);
-                if (needPremium) wrapped = cloneWithPremium(wrapped, settings.store.fakeNitroMonths);
+                if (needPremium) wrapped = cloneWithPremium(wrapped, fakeNitroMonths);
                 if (wrapped) wrappedUsers.set(base, { active, wrapped });
             }
             return wrapped;
@@ -499,8 +500,9 @@ function wrapUser(base: any): any {
     let wrapped = entry && entry.active === targetKey ? entry.wrapped : undefined;
     if (!wrapped) {
         wrapped = mergeUser(base, buildOverrides(active));
-        if (active.isManual && settings.store.fakeNitroMonths && settings.store.fakeNitroMonths > 0) {
-            wrapped = cloneWithPremium(wrapped, settings.store.fakeNitroMonths);
+        const fakeNitroMonths = settings.plain.fakeNitroMonths ?? 0;
+        if (active.isManual && fakeNitroMonths > 0) {
+            wrapped = cloneWithPremium(wrapped, fakeNitroMonths);
         }
         if (wrapped) wrappedUsers.set(base, { active: targetKey, wrapped });
     }
@@ -518,8 +520,9 @@ function wrapUserForManualId(base: any, manualId: string, active: any): any {
         id: manualId,
     };
     let wrap = mergeUser(base, overrides);
-    if (settings.store.fakeNitroMonths && settings.store.fakeNitroMonths > 0) {
-        wrap = cloneWithPremium(wrap, settings.store.fakeNitroMonths);
+    const fakeNitroMonths = settings.plain.fakeNitroMonths ?? 0;
+    if (fakeNitroMonths > 0) {
+        wrap = cloneWithPremium(wrap, fakeNitroMonths);
     }
     cachedManualWrap = { base, manualId, active, wrap };
     return wrap;
@@ -567,106 +570,114 @@ function patchStore() {
     try { _setOriginalGetCurrentUser(originalGetCurrentUser); } catch { /* ignore */ }
 
     UserStore.getUser = function (userId: string) {
-        if (isActive()) {
-            const active = getActiveTargetForGuild(undefined);
+        const { plain } = settings;
+        if (!plain.spoofActive) {
+            const u = originalGetUser!.call(this, userId);
+            if (!u || (!((plain.fakeNitroMonths ?? 0) > 0) && !(u as any).isUnclaimed?.()) || !isCurrentUser(userId)) {
+                return u;
+            }
+            return wrapUser(u, null);
+        }
+        const active = getActiveTargetForGuild(undefined);
+        if (active) {
             const originalMeId = getOriginalMeId();
-            if (active) {
-                if (userId === originalMeId) {
-                    const me = originalGetCurrentUser!.call(UserStore);
-                    if (me) return wrapUser(me);
-                } else if (userId === active.user.id) {
-                    if (active.isManual) {
-                        const me = originalGetCurrentUser!.call(UserStore);
-                        if (me) return wrapUserForManualId(me, active.user.id, active);
-                    }
-                }
+            if (userId === originalMeId) {
+                const me = originalGetCurrentUser!.call(UserStore);
+                if (me) return wrapUser(me, active);
+            } else if (userId === active.user.id && active.isManual) {
+                const me = originalGetCurrentUser!.call(UserStore);
+                if (me) return wrapUserForManualId(me, active.user.id, active);
             }
         }
         const u = originalGetUser!.call(this, userId);
-        if (!isActive()) return wrapUser(u);
-        if (!u) return u;
-        if (!isCurrentUser(userId)) return u;
-        return wrapUser(u);
+        if (!u || !isCurrentUser(userId)) return u;
+        return wrapUser(u, active);
     };
 
     UserStore.getCurrentUser = function () {
         const u = originalGetCurrentUser!.call(this);
-        if (!isActive()) return wrapUser(u);
-        return wrapUser(u);
+        if (!u) return u;
+        const { plain } = settings;
+        if (!plain.spoofActive) {
+            if (!((plain.fakeNitroMonths ?? 0) > 0) && !(u as any).isUnclaimed?.()) {
+                return u;
+            }
+            return wrapUser(u, null);
+        }
+        const active = getActiveTargetForGuild(undefined);
+        if (!active && !((plain.fakeNitroMonths ?? 0) > 0) && !(u as any).isUnclaimed?.()) {
+            return u;
+        }
+        return wrapUser(u, active);
     };
 
     if (GuildMemberStore && !memberPatched) {
         originalGetMember = GuildMemberStore.getMember;
         GuildMemberStore.getMember = function (guildId: string, userId: string) {
             const m = originalGetMember!.call(this, guildId, userId);
-            if (isActive(guildId) && isCurrentUser(userId)) {
-                const active = getActiveTargetForGuild(guildId);
-                // Overlay mode keeps your REAL identity — return your genuine member
-                // (real nick/name) so sent messages and the member list show you, not
-                // "FakeUser". Cosmetics are applied elsewhere, not via the member nick.
-                if (active?.manualData?.overlaySelf) return m;
-                if (active) {
-                    if (active.isManual) {
-                        const nick = active.manualData?.manualUsername || active.manualData?.name || "FakeUser";
-                        const manualClan = active.user.clan;
-                        if (m) {
-                            return {
-                                ...m,
-                                nick,
-                                clan: manualClan,
-                                primaryGuild: manualClan,
-                                primary_guild: manualClan,
-                            };
-                        }
-                        return {
-                            nick,
-                            userId,
-                            roles: [],
-                            joinedAt: new Date().toISOString(),
-                            clan: manualClan,
-                            primaryGuild: manualClan,
-                            primary_guild: manualClan,
-                        } as any;
-                    } else {
-                        const target = active.user;
-                        const targetMember = originalGetMember!.call(this, guildId, target.id);
-                        const nick = targetMember?.nick || target.globalName || target.global_name || target.username;
-                        const targetProfile = active.profile;
-                        const clan = targetProfile?.clan ?? target?.clan ?? null;
-                        const primaryGuild = targetProfile?.primaryGuild ?? targetProfile?.primary_guild ?? target?.primaryGuild ?? target?.primary_guild ?? null;
-                        const primary_guild = targetProfile?.primary_guild ?? targetProfile?.primaryGuild ?? target?.primary_guild ?? target?.primaryGuild ?? null;
-
-                        if (m) {
-                            return {
-                                ...m,
-                                nick,
-                                clan,
-                                primaryGuild,
-                                primary_guild,
-                            };
-                        }
-                        return {
-                            nick,
-                            userId,
-                            roles: [],
-                            joinedAt: new Date().toISOString(),
-                            clan,
-                            primaryGuild,
-                            primary_guild,
-                        } as any;
-                    }
+            if (!settings.plain.spoofActive || !isCurrentUser(userId)) return m;
+            const active = getActiveTargetForGuild(guildId);
+            // Overlay mode keeps your REAL identity — return your genuine member
+            // (real nick/name) so sent messages and the member list show you, not
+            // "FakeUser". Cosmetics are applied elsewhere, not via the member nick.
+            if (!active || active.manualData?.overlaySelf) return m;
+            if (active.isManual) {
+                const nick = active.manualData?.manualUsername || active.manualData?.name || "FakeUser";
+                const manualClan = active.user.clan;
+                if (m) {
+                    return {
+                        ...m,
+                        nick,
+                        clan: manualClan,
+                        primaryGuild: manualClan,
+                        primary_guild: manualClan,
+                    };
                 }
+                return {
+                    nick,
+                    userId,
+                    roles: [],
+                    joinedAt: new Date().toISOString(),
+                    clan: manualClan,
+                    primaryGuild: manualClan,
+                    primary_guild: manualClan,
+                } as any;
+            } else {
+                const target = active.user;
+                const targetMember = originalGetMember!.call(this, guildId, target.id);
+                const nick = targetMember?.nick || target.globalName || target.global_name || target.username;
+                const targetProfile = active.profile;
+                const clan = targetProfile?.clan ?? target?.clan ?? null;
+                const primaryGuild = targetProfile?.primaryGuild ?? targetProfile?.primary_guild ?? target?.primaryGuild ?? target?.primary_guild ?? null;
+                const primary_guild = targetProfile?.primary_guild ?? targetProfile?.primaryGuild ?? target?.primary_guild ?? target?.primaryGuild ?? null;
+
+                if (m) {
+                    return {
+                        ...m,
+                        nick,
+                        clan,
+                        primaryGuild,
+                        primary_guild,
+                    };
+                }
+                return {
+                    nick,
+                    userId,
+                    roles: [],
+                    joinedAt: new Date().toISOString(),
+                    clan,
+                    primaryGuild,
+                    primary_guild,
+                } as any;
             }
-            return m;
         };
 
         originalGetNick = GuildMemberStore.getNick;
         GuildMemberStore.getNick = function (guildId: string, userId: string) {
-            if (isActive(guildId) && isCurrentUser(userId)) {
+            if (settings.plain.spoofActive && isCurrentUser(userId)) {
                 const active = getActiveTargetForGuild(guildId);
                 // Overlay mode keeps your REAL nick — fall through to the original.
-                if (active?.manualData?.overlaySelf) return originalGetNick!.call(this, guildId, userId);
-                if (active) {
+                if (active && !active.manualData?.overlaySelf) {
                     if (active.isManual) {
                         return active.manualData?.manualUsername || active.manualData?.name || "FakeUser";
                     } else {
@@ -762,7 +773,7 @@ function patchUtils() {
     originalGetUserTag = UsernameUtils.getUserTag;
 
     IconUtils.getUserAvatarURL = function (user: any, animated?: any, size?: any, format?: any) {
-        if (isActive() && user && isVisualUser(user.id)) {
+        if (settings.plain.spoofActive && user && isVisualUser(user.id)) {
             const active = getActiveTargetForGuild(undefined);
             if (active) {
                 // Overlay mode keeps the REAL account's avatar — only cosmetics are
@@ -781,7 +792,7 @@ function patchUtils() {
     };
 
     IconUtils.getUserBannerURL = function (params: any) {
-        if (isActive(params?.guildId ?? params?.guild_id) && params && isVisualUser(params.id)) {
+        if (settings.plain.spoofActive && params && isVisualUser(params.id)) {
             const active = getActiveTargetForGuild(params.guildId ?? params.guild_id);
             if (active) {
                 // Overlay mode: use the overlay banner if the user set one, otherwise
@@ -853,7 +864,7 @@ function patchUtils() {
     const isOverlayActive = () => !!getActiveTargetForGuild(undefined)?.manualData?.overlaySelf;
 
     UsernameUtils.getName = function (user: User) {
-        if (isActive() && !isOverlayActive() && user && isCurrentUser(user.id)) {
+        if (settings.plain.spoofActive && !isOverlayActive() && user && isCurrentUser(user.id)) {
             const manualName = getManualDisplayName();
             if (manualName != null) return manualName;
             const t = getTargetUser();
@@ -863,7 +874,7 @@ function patchUtils() {
     };
 
     UsernameUtils.getGlobalName = function (user: User) {
-        if (isActive() && !isOverlayActive() && user && isCurrentUser(user.id)) {
+        if (settings.plain.spoofActive && !isOverlayActive() && user && isCurrentUser(user.id)) {
             const manualName = getManualDisplayName();
             if (manualName != null) return manualName;
             const t = getTargetUser();
@@ -873,7 +884,7 @@ function patchUtils() {
     };
 
     UsernameUtils.getFormattedName = function (user: User, useTag?: boolean) {
-        if (isActive() && !isOverlayActive() && user && isCurrentUser(user.id)) {
+        if (settings.plain.spoofActive && !isOverlayActive() && user && isCurrentUser(user.id)) {
             const manualName = getManualDisplayName();
             if (manualName != null) {
                 if (useTag) {
@@ -889,7 +900,7 @@ function patchUtils() {
     };
 
     UsernameUtils.getUserTag = function (user: User, options?: any) {
-        if (isActive() && !isOverlayActive() && user && isCurrentUser(user.id)) {
+        if (settings.plain.spoofActive && !isOverlayActive() && user && isCurrentUser(user.id)) {
             const t = getTargetUser();
             if (t) {
                 // Build a synthetic user that carries the spoofed manual names so

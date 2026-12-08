@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -382,7 +382,7 @@ export default definePlugin({
                     replace: "...$1.props,$&"
                 },
                 {
-                    match: /(?<=fallbackIconSrc:.{0,50}?)children:(?=.{0,50}?(\i)\.id)/,
+                    match: /(?<=fallbackIconSrc:.{0,75}?)children:(?=.{0,50}?(\i)\.id)/,
                     replace: "children:$1.component?$self.renderBadgeComponent({...$1}):"
                 },
                 // handle onClick and onContextMenu
@@ -404,7 +404,7 @@ export default definePlugin({
             }
         },
         {
-            find: '\"BadgeDirectoryStore\"',
+            find: '"BadgeDirectoryStore"',
             replacement: {
                 match: /getBadgeById\((\i),(\i)\)\{/,
                 replace: "$&const vencordBadge=$self.getDirectoryBadge($1,$2);if(vencordBadge)return vencordBadge;"

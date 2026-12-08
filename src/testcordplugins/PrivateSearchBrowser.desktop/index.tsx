@@ -1,5 +1,5 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -13,7 +13,7 @@ import type { SVGProps } from "react";
 
 import { ENGINES } from "./shared";
 
-const Native = VencordNative.pluginHelpers["PrivateSearchBrowser"] as PluginNative<typeof import("./native")> | undefined;
+const Native = VencordNative.pluginHelpers.PrivateSearchBrowser as PluginNative<typeof import("./native")> | undefined;
 const ENGINE_KEYS = ["searchEngine"] as const;
 const settings = definePluginSettings({
     hideFromToolbox: {

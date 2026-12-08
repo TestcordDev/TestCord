@@ -16,41 +16,65 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import ErrorBoundary from "@components/ErrorBoundary";
+import { getErrorBoundary } from "@components/ErrorBoundary";
 import { Logger } from "@utils/Logger";
-import { JSX, ReactNode } from "react";
+import { React } from "@webpack/common";
+import type { JSX, ReactNode } from "react";
 
 export type MessageAccessoryFactory = (props: Record<string, any>) => ReactNode;
+export type MessageAccessoryPredicate = (props: Record<string, any>) => boolean;
 export type MessageAccessory = {
     render: MessageAccessoryFactory;
     position?: number;
+    shouldRender?: MessageAccessoryPredicate;
 };
+
+interface AccessoryEntry {
+    key: string;
+    accessory: MessageAccessory;
+    errorMessage: string;
+}
 
 const logger = new Logger("MessageAccessories");
 
 export const accessories = new Map<string, MessageAccessory>();
 
-// `Failed to render ${key} Message Accessory` was rebuilt for every accessory on
-// every rendered message, so a chat full of messages built one throwaway string
-// per accessory per message. The key set changes only when a plugin starts or
-// stops, so the messages are built once per registration instead.
-const accessoryErrorMessages = new Map<string, string>();
+// Flat snapshot rebuilt only on add/remove so _modifyAccessories doesn't
+// allocate a Map iterator, look up error strings per message, or spread props.
+// Holds references to the same MessageAccessory objects stored in `accessories`
+// so in-place instrumentation (e.g. TestcordHelper render profiler) still works.
+let accessoryEntries: AccessoryEntry[] = [];
+
+function rebuildAccessoryEntries() {
+    const next: AccessoryEntry[] = [];
+    for (const [key, accessory] of accessories) {
+        next.push({
+            key,
+            accessory,
+            errorMessage: `Failed to render ${key} Message Accessory`,
+        });
+    }
+    accessoryEntries = next;
+}
 
 export function addMessageAccessory(
     identifier: string,
     render: MessageAccessoryFactory,
-    position?: number
+    position?: number,
+    shouldRender?: MessageAccessoryPredicate
 ) {
     accessories.set(identifier, {
         render,
         position,
+        shouldRender,
     });
-    accessoryErrorMessages.set(identifier, `Failed to render ${identifier} Message Accessory`);
+    rebuildAccessoryEntries();
 }
 
 export function removeMessageAccessory(identifier: string) {
-    accessories.delete(identifier);
-    accessoryErrorMessages.delete(identifier);
+    if (accessories.delete(identifier)) {
+        rebuildAccessoryEntries();
+    }
 }
 
 export function _modifyAccessories(
@@ -58,13 +82,27 @@ export function _modifyAccessories(
     props: Record<string, any>
 ) {
     try {
-        if (accessories.size === 0) return elements;
+        const len = accessoryEntries.length;
+        if (len === 0) return elements;
 
-        for (const [key, accessory] of accessories.entries()) {
-            const res = (
-                <ErrorBoundary noop message={accessoryErrorMessages.get(key)} key={key}>
-                    <accessory.render {...props} />
-                </ErrorBoundary>
+        const Boundary = getErrorBoundary();
+
+        for (let i = 0; i < len; i++) {
+            const entry = accessoryEntries[i];
+            const { accessory } = entry;
+            if (accessory.shouldRender) {
+                try {
+                    if (!accessory.shouldRender(props)) continue;
+                } catch (e) {
+                    logger.error(`Failed to evaluate ${entry.key} Message Accessory predicate`, e);
+                    continue;
+                }
+            }
+
+            const res = React.createElement(
+                Boundary,
+                { noop: true, message: entry.errorMessage, key: entry.key },
+                React.createElement(accessory.render, props)
             );
 
             if (accessory.position == null) {

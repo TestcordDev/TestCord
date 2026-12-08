@@ -15,6 +15,17 @@ export function safeToast(message: string, type: string = Toasts.Type.MESSAGE) {
     } catch { }
 }
 
+export function isDiscordChannelUrl(url: string): boolean {
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === "https:" && !parsed.username && !parsed.password && !parsed.port
+            && /^(?:(?:www|canary|ptb)\.)?discord(?:app)?\.com$/.test(parsed.hostname)
+            && /^\/channels(?:\/|$)/.test(parsed.pathname);
+    } catch {
+        return false;
+    }
+}
+
 export function extractDomain(url: string): string {
     try {
         const parsed = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`);

@@ -1,5 +1,5 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -55,7 +55,7 @@ export class FFmpegService {
     }
 
     convert(input: Blob, filename: string, preset: Preset, opts: ConvertOptions = {}): Promise<File> {
-        const generation = this.generation;
+        const { generation } = this;
         const job = this.queue.then(() => {
             if (this.stopped || generation !== this.generation || opts.signal?.aborted) throw new AbortError();
             return this.runJob(input, filename, preset, opts);

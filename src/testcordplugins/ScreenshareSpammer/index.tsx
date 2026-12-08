@@ -1,5 +1,5 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -26,16 +26,16 @@ const settings = definePluginSettings({
 
 const streamStart = findByCodeLazy('dispatch({type:"STREAM_START"');
 
-let interval:    ReturnType<typeof setInterval> | null = null;
-let keyListener: ((e: KeyboardEvent) => void)  | null = null;
-let styleEl:     HTMLStyleElement              | null = null;
+let interval: ReturnType<typeof setInterval> | null = null;
+let keyListener: ((e: KeyboardEvent) => void) | null = null;
+let styleEl: HTMLStyleElement | null = null;
 let on = false;
 let uid = "";
 
 let startArgs: Readonly<object> | null = null;
-let stopEvt:   Readonly<object> | null = null;
+let stopEvt: Readonly<object> | null = null;
 let deleteEvt: Readonly<object> | null = null;
-let cachedGuildId:   string | null = null;
+let cachedGuildId: string | null = null;
 let cachedChannelId: string | null = null;
 
 const listeners = new Set<() => void>();
@@ -117,7 +117,7 @@ function onVoiceSelect(payload: any) {
 }
 
 function forceClose() {
-    if (stopEvt)   FluxDispatcher.dispatch(stopEvt as any);
+    if (stopEvt) FluxDispatcher.dispatch(stopEvt as any);
     if (deleteEvt) FluxDispatcher.dispatch(deleteEvt as any);
 }
 
@@ -182,12 +182,12 @@ async function startSpam() {
     }
 
     const channel = ChannelStore.getChannel(cachedChannelId);
-    cachedGuildId  = channel.guild_id;
-    const key      = streamKey(cachedGuildId, cachedChannelId);
+    cachedGuildId = channel.guild_id;
+    const key = streamKey(cachedGuildId, cachedChannelId);
 
-    startArgs  = Object.freeze({ pid: null, sourceId: src.id, sourceName: src.name, audioSourceId: null, sound: true, previewDisabled: true });
-    stopEvt    = Object.freeze({ type: "STREAM_STOP",   streamKey: key });
-    deleteEvt  = Object.freeze({ type: "STREAM_DELETE", streamKey: key });
+    startArgs = Object.freeze({ pid: null, sourceId: src.id, sourceName: src.name, audioSourceId: null, sound: true, previewDisabled: true });
+    stopEvt = Object.freeze({ type: "STREAM_STOP", streamKey: key });
+    deleteEvt = Object.freeze({ type: "STREAM_DELETE", streamKey: key });
 
     keyListener = (e: KeyboardEvent) => {
         if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === "S") { e.preventDefault(); stopSpam(); }

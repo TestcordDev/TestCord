@@ -12,6 +12,8 @@ import https from "https";
 import os from "os";
 import path from "path";
 
+import { parseWireSockSnapshot, type WireSockSnapshot } from "./vpn-snapshot";
+import { runWireSockSnapshotOutsideMainThread } from "./vpn-snapshot-worker";
 import {
     formatAllowedApps,
     safeDiagnosticDetail,
@@ -20,8 +22,6 @@ import {
     VPN_SERVICE_NAMES,
     type WireGuardConfigValidation,
 } from "./vpn-types";
-import { parseWireSockSnapshot, type WireSockSnapshot } from "./vpn-snapshot";
-import { runWireSockSnapshotOutsideMainThread } from "./vpn-snapshot-worker";
 
 // 3.8.2.1 corrige o checksum TCP de fragmentos IPv4 recebidos (wiresock/WireSockUI#168);
 // também é o mínimo aceito, então uma instalação anterior é trocada pelo instalador fixado.
@@ -320,7 +320,7 @@ export function inspectWireSock(configPath?: string, guiConfigPath?: string, sna
     }
     const serviceStates = snapshot.services.map(service => ({ name: service.name, running: service.running }));
     const services = serviceStates.filter(service => service.running === true).map(service => service.name);
-    const processes = snapshot.processes;
+    const { processes } = snapshot;
     const processIds = processes.map(process => process.pid);
     // A lista de processos veio do mesmo snapshot: se ela não existisse, `readWireSockSnapshot`
     // teria devolvido null. Sobra saber se cada nome de serviço respondeu um estado definitivo.
@@ -1298,7 +1298,6 @@ export async function inspectWireSockUntilReliableAsync(configPath: string, guiC
     }
     return inspection;
 }
-
 
 export async function stopOwnedWireSock(
     configPath: string,

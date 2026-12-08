@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import * as DataStore from "@api/DataStore";
 import { showNotification } from "@api/Notifications";
 import { Logger } from "@utils/Logger";
 import type { Channel, Message, MessageJSON } from "@vencord/discord-types";
@@ -1345,12 +1346,31 @@ async function primeLoggedCache() {
     }
 }
 
+const EDITED_REPAIR_VERSION = 1;
+const EDITED_REPAIR_VERSION_KEY = "MessageLoggerTestcord_editedRepairVersion";
+
+async function repairEditedRecordsOnce(): Promise<number> {
+    try {
+        const doneVersion = await DataStore.get<number>(EDITED_REPAIR_VERSION_KEY);
+        if (doneVersion === EDITED_REPAIR_VERSION) return 0;
+    } catch {
+        // Fall through and run repair if DataStore read fails
+    }
+    const repaired = await repairEditedRecords();
+    try {
+        await DataStore.set(EDITED_REPAIR_VERSION_KEY, EDITED_REPAIR_VERSION);
+    } catch {
+        // Non-fatal: repair is idempotent and will simply re-check next boot
+    }
+    return repaired;
+}
+
 export function startEngine() {
     active = true;
     // Defer DB/prime work so Discord can paint first; chunking inside primeLoggedCache keeps it off the main thread.
     const scheduleStart = () => {
         void getDatabase()
-            .then(repairEditedRecords)
+            .then(repairEditedRecordsOnce)
             .then(repaired => {
                 if (repaired) log.info(`Repaired ${repaired} edited record(s) with duplicate embed state.`);
             })

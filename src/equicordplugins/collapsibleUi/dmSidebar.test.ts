@@ -3,8 +3,10 @@
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
+
 import { shouldHideDmSidebar, shouldToggleDmSidebar } from "./dmSidebar";
 
 test("DM shortcut is opt-in, private-only, and leaves editing and modified combos alone", () => {

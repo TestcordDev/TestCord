@@ -73,8 +73,8 @@ export function SoundOverrideComponent({ type, override, onChange }: {
                     return;
                 }
 
-                sound.current = playAudio(dataUri, {
-                    volume: override.volume, onError: e => {
+                sound.current = playAudio(type.id, {
+                    onError: e => {
                         console.error("[CustomSounds] Error playing custom audio:", e);
                         showToast({ text: "Error playing custom sound. File may be corrupted." });
                     }
@@ -83,10 +83,8 @@ export function SoundOverrideComponent({ type, override, onChange }: {
                 console.error("[CustomSounds] Error in previewSound:", error);
                 showToast({ text: "Error playing sound." });
             }
-        } else if (selectedSound === "default") {
-            sound.current = playAudio(type.id);
         } else {
-            sound.current = playAudio(selectedSound);
+            sound.current = playAudio(type.id);
         }
     };
 
@@ -196,12 +194,15 @@ export function SoundOverrideComponent({ type, override, onChange }: {
                     <div className={Margins.bottom16}>
                         <Heading>Volume</Heading>
                         <Slider
-                            markers={makeRange(0, 100, 10)}
+                            minValue={0}
+                            maxValue={500}
+                            markers={makeRange(0, 500, 50)}
                             initialValue={override.volume}
-                            onValueChange={val => {
-                                sound.current && (sound.current.volume = val);
+                            onValueRender={(value: number) => `${Math.round(value)}%`}
+                            onValueChange={async val => {
                                 override.volume = val;
-                                saveAndNotify();
+                                await saveAndNotify();
+                                if (sound.current) sound.current.volume = val;
                             }}
                             disabled={!override.enabled}
                         />

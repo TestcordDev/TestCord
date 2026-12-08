@@ -579,6 +579,14 @@ export default definePlugin({
         }
     },
 
+    shouldRenderMessageAccessory(props) {
+        if (props.message.vencordEmbeddedBy) return false;
+        return isTestCordGuild(props.channel.id)
+            || isEquicordGuild(props.message.channel_id)
+            || isSupportChannel(props?.channel?.id, true)
+            || isKnownIssuesCategory(props?.channel?.parent_id, true);
+    },
+
     renderMessageAccessory(props) {
         if (props.message.vencordEmbeddedBy) return null;
 

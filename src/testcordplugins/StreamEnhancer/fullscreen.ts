@@ -74,7 +74,10 @@ export function openFullscreenPlayer(doc: Document, options: PlayerOptions) {
         if (signal.aborted) return;
         abort.abort();
         clearTimeout(idleTimer);
-        clearInterval(syncTimer);
+        if (syncTimer !== undefined) {
+            clearInterval(syncTimer);
+            syncTimer = undefined;
+        }
         if (player?.close === close) player = null;
         if (doc.fullscreenElement === surface) void doc.exitFullscreen().catch(() => { });
         releaseVideoCopy(video);

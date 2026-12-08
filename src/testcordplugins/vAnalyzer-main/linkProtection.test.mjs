@@ -17,13 +17,20 @@ const listeners = new Map();
 const modals = [];
 const opened = [];
 const requests = [];
+const analyzed = [];
 const stored = new Map([["vAnalyzer_antiScamDomains", ["Cached.Example."]]]);
 const config = { warnOnLinkClick: true, enableBlocklists: true, enableFmhyBlocklist: false, useBuiltinWhitelist: true, customWhitelist: "", customBlocklist: "" };
 class Element {
-    closest() { return this.anchor ?? null; }
+    closest(selector) {
+        if (selector === "a[href]") return this.anchor ?? null;
+        if (selector === '[id^="message-content-"], [id^="message-accessories-"]') {
+            return this.scope === "content" || this.scope === "accessories" ? this : null;
+        }
+        throw new Error(`Unexpected selector: ${selector}`);
+    }
 }
 class Anchor extends Element {
-    constructor(href) { super(); this.href = href; this.protocol = new URL(href).protocol; this.anchor = this; }
+    constructor(href, scope) { super(); this.href = href; this.protocol = new URL(href).protocol; this.anchor = this; this.scope = scope; }
 }
 const modules = new Map();
 let online = true;
@@ -60,10 +67,19 @@ function load(path) {
         if (spec === "@webpack/common") return { React: { createElement: jsx }, ConfirmModal: "ConfirmModal" };
         if (spec === "./settings") return { settings: { store: config } };
         if (spec === "./autoAnalyze") return { clearAutoAnalyzeState() {} };
+        if (spec === "./AnalysisAccesory") return { handleAnalysis: (id, result, url) => analyzed.push({ id, result, url }) };
+        if (spec === "./modularScanStore") return { getModulesSync: () => [{ id: "fixture", type: "url", autoScan: true }] };
+        if (spec === "./analyzers/ModularScan") return { runModularScan: async (_module, url) => ({ details: [{ message: url, type: "safe" }], timestamp: Date.now() }) };
+        if (spec === "./analyzers/HybridAnalysis") return {
+            analyzeFileWithHybridAnalysis: async url => ({ details: [{ message: url, type: "safe" }], timestamp: Date.now() }),
+            analyzeUrlWithHybridAnalysis: async url => ({ details: [{ message: url, type: "safe" }], timestamp: Date.now() })
+        };
+        if (spec === "./analyzers/VirusTotal") return { analyzeWithVirusTotal: async (_id, url) => ({ details: [{ message: url, type: "safe" }], timestamp: Date.now() }) };
+        if (spec === "./analyzers/DiscordInvite") return { isDiscordInvite: () => false };
         if (spec.startsWith(".") && ["./utils", "./threatStore", "./urlFilter", "./linkProtection"].includes(spec)) return load(resolve(dirname(path), `${spec}.ts`));
         return {};
     };
-    const code = transformSync(readFileSync(path, "utf8"), { loader: path.endsWith("tsx") ? "tsx" : "ts", format: "cjs", jsx: "transform", jsxFactory: "React.createElement" }).code;
+    const { code } = transformSync(readFileSync(path, "utf8"), { loader: path.endsWith("tsx") ? "tsx" : "ts", format: "cjs", jsx: "transform", jsxFactory: "React.createElement" });
     vm.runInContext(`(function(require,module,exports){${code}\n})`, context, { filename: path })(require, module, module.exports);
     return module.exports;
 }
@@ -73,8 +89,8 @@ const threats = load(resolve(root, "threatStore.ts"));
 const utils = load(resolve(root, "utils.ts"));
 const filters = load(resolve(root, "urlFilter.ts"));
 const tick = () => new Promise(resolve => setImmediate(resolve));
-function click(href, type = "click", button = 0) {
-    const event = { target: new Anchor(href), type, button, prevented: false, stopped: false,
+function click(href, type = "click", button = 0, scope = "content") {
+    const event = { target: new Anchor(href, scope), type, button, prevented: false, stopped: false,
         preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
     listeners.get(type)?.(event);
     return event;
@@ -87,6 +103,18 @@ assert.equal(requests[0].options.credentials, "omit");
 assert.equal(utils.extractDomain("https://WWW.BAD.EXAMPLE.:443/a"), "bad.example");
 assert.equal(utils.extractDomain("https://BÜCHER.example"), "xn--bcher-kva.example");
 assert.equal(utils.extractDomain("not a host"), "");
+for (const scope of ["sidebar", "profile", "settings", "message-header"]) {
+    for (const [type, button] of [["click", 0], ["auxclick", 1]]) {
+        const event = click("https://bad.example/navigation", type, button, scope);
+        assert.equal(event.prevented || event.stopped, false, `${scope} links must not be intercepted`);
+    }
+}
+assert.equal(modals.length, 0);
+for (const scope of ["content", "accessories"]) {
+    assert.ok(click("https://bad.example/user-link", "click", 0, scope).prevented);
+    modals.at(-1).node.props.onCancel();
+    await tick();
+}
 for (const href of ["https://notbad.example", "https://bad.example.safe.example", "https://safe.example/bad.example", "https://bad.example@safe.example", "https://a.com"]) {
     assert.equal(click(href).prevented, false, href);
 }
@@ -117,6 +145,32 @@ assert.equal(opened.length, 1);
 threats.flagDomain("WWW.FLAGGED.EXAMPLE.", "suspicious", "fixture");
 assert.ok(protection.getLinkThreat("https://a.flagged.example"));
 assert.equal(protection.getLinkThreat("https://notflagged.example"), null);
+for (const host of ["discord.com", "canary.discord.com", "ptb.discord.com", "www.discord.com", "discordapp.com", "canary.discordapp.com", "ptb.discordapp.com"]) {
+    threats.flagDomain(host, "suspicious", "fixture: an invite must not flag channel navigation");
+    for (const path of ["/channels/@me", "/channels/123/456", "/channels/123/456/789?jump=true#message"]) {
+        const href = `https://${host}${path}`;
+        assert.equal(protection.getLinkThreat(href), null, href);
+        for (const [type, button] of [["click", 0], ["auxclick", 1]]) {
+            const event = click(href, type, button);
+            assert.equal(event.prevented || event.stopped, false, href);
+        }
+        assert.equal(await plugin.handleLinkClick({ href }), false, href);
+    }
+}
+for (const href of [
+    "https://canary.discord.com.evil.example/channels/123/456",
+    "https://canary.discord.com@evil.example/channels/123/456",
+    "https://canary.discord.com:8443/channels/123/456",
+    "http://canary.discord.com/channels/123/456",
+    "https://canary.discord.com/channels-redirect/123/456",
+    "https://canary.discord.com/invite/unsafe",
+    "https://cdn.discordapp.com/attachments/123/456/file.exe"
+]) {
+    threats.flagDomain(href, "malicious", "fixture: not channel navigation");
+    assert.ok(click(href).prevented, href);
+    modals.at(-1).node.props.onCancel();
+    await tick();
+}
 await filters.setCustomBlocklist(["Blocked.Example."]);
 assert.ok(click("https://child.blocked.example").prevented);
 modals.at(-1).node.props.onCancel();
@@ -139,4 +193,55 @@ await tick();
 assert.equal(listeners.size, 0);
 assert.equal(opened.length, 1);
 assert.equal(requests.length, 2, "clicks must not send analysis requests");
-console.log("PASS VAnalyzer real-source click/auxclick blocking, confirm/cancel/close, cache, domain boundaries and stop/logout cleanup; 0 pre-confirm navigations or click requests");
+const auto = load(resolve(root, "autoAnalyze.ts"));
+const channelUrl = "https://canary.discord.com/channels/123/456";
+const userUrl = "https://user-link.example/download";
+const message = { id: "message-links", content: `${channelUrl} ${userUrl}`, author: { id: "user" }, channel_id: "channel", attachments: [], embeds: [{ url: channelUrl }], components: [{ url: channelUrl }] };
+config.checkEmbeds = true;
+config.useBuiltinWhitelist = false;
+assert.deepEqual(Array.from(auto.extractUrlsFromMessage(message)), [userUrl], "channel URLs must not be offered to message analyzers");
+assert.equal(auto.extractUrlsFromEmbeds(message).length, 0, "embedded channel URLs are not scan targets");
+config.autoScanUrls = true;
+auto.autoAnalyzeMessage(message);
+auto.manualAnalyzeUrls({ ...message, id: "manual-links" }, [channelUrl, userUrl]);
+await tick();
+assert.deepEqual(analyzed.map(result => result.url), [userUrl, userUrl], "automatic and manual scans only receive user links, never channel navigation");
+const mediaUrls = [
+    "https://cdn.discordapp.com/attachments/1541960185948672011/1579525530020225217/image.png?ex=6b182748&is=6b16d5c8&hm=f5d258ec449a5c8d7a6baa6faab80f1d57ef76372e667ad589ca623cc2f175d0&",
+    "https://media.discordapp.net/attachments/123/456/PHOTO%2EJPG?format=webp",
+    "https://images.example/photo.avif?width=900#preview",
+    "https://images.example/animated.apng",
+    "https://images.example/photo.heic",
+    "https://images.example/clip.webm?download=1",
+    "https://images.example/sound.mp3"
+];
+const fileUrl = "https://cdn.discordapp.com/attachments/123/456/image.png.exe?download=image.png";
+const pageUrl = "https://user-link.example/download?preview=image.png";
+const mediaMessage = { ...message, id: "media-links", content: mediaUrls.join(" "), embeds: [{ url: mediaUrls[1] }], components: [{ url: mediaUrls[2] }], attachments: [{ filename: "image.png", content_type: "image/png", url: mediaUrls[0] }] };
+config.ignoreMediaFiles = true;
+assert.equal(auto.extractUrlsFromMessage(mediaMessage).length, 0, "signed and encoded image URLs are not scan targets");
+assert.equal(auto.extractUrlsFromEmbeds(mediaMessage).length, 0, "embedded images are not scan targets");
+analyzed.length = 0;
+config.autoScanUrlsHybridAnalysis = true;
+config.autoScanFiles = true;
+config.autoScanFilesVirusTotal = true;
+config.autoScanFilesHybridAnalysis = true;
+auto.autoAnalyzeMessage(mediaMessage);
+auto.manualAnalyzeUrls({ ...mediaMessage, id: "manual-media" }, mediaUrls);
+await tick();
+assert.equal(analyzed.length, 0, "media must not reach URL, file, or modular analyzers");
+const mixedMessage = { ...mediaMessage, id: "mixed-links", content: [...mediaUrls, fileUrl, pageUrl].join(" ") };
+assert.deepEqual(Array.from(auto.extractUrlsFromMessage(mixedMessage)), [fileUrl, pageUrl], "non-media links and double-extension executables remain scannable");
+auto.autoAnalyzeMessage(mixedMessage);
+await tick();
+assert.equal(analyzed.length, 6, "both URL analyzers and both CDN file analyzers still run for non-media targets");
+assert.ok(analyzed.every(result => result.url === fileUrl || result.url === pageUrl));
+config.ignoreMediaFiles = false;
+assert.ok(auto.extractUrlsFromMessage(mediaMessage).includes(mediaUrls[0]), "cached extraction respects disabling the media filter");
+analyzed.length = 0;
+auto.autoAnalyzeMessage({ ...mediaMessage, id: "media-opt-in" });
+await tick();
+assert.ok(analyzed.some(result => result.url === mediaUrls[0]), "media scanning can still be explicitly enabled");
+config.ignoreMediaFiles = true;
+assert.equal(auto.extractUrlsFromMessage(mediaMessage).length, 0, "cached extraction respects re-enabling the media filter");
+console.log("PASS VAnalyzer message-only link protection, channel exclusions, signed/encoded media skipped across URL/file/modular scans, non-media scans and media opt-in preserved");

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { React } from "@webpack/common";
 import type { ComponentType } from "react";
 
 import { makeLazy } from "./lazy";
@@ -20,9 +21,10 @@ export type LazyComponentWrapper<ComponentType> = ComponentType & { $$vencordGet
  */
 export function LazyComponent<T extends object = any>(factory: () => ComponentType<T>, attempts = 5): LazyComponentWrapper<ComponentType<T>> {
     const get = makeLazy(factory, attempts);
+    let resolved: ComponentType<T> | undefined;
     const LazyComponent = (props: T) => {
-        const Component = get() ?? NoopComponent;
-        return <Component {...props} />;
+        const Component = resolved ?? (resolved = get()) ?? NoopComponent;
+        return React.createElement(Component, props);
     };
 
     LazyComponent.$$vencordGetWrappedComponent = get;

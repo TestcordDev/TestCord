@@ -12,9 +12,9 @@ import { closeOtherTabs, closeTab, closeTabsToTheLeft, closeTabsToTheRight, crea
 import type { Tab } from "../util/types";
 
 export function TabContextMenu({ tab, index, tabCount }: { tab: Tab; index: number; tabCount: number; }) {
-    const channel = ChannelStore.getChannel(tab.channelId);
+    const channel = tab.web ? undefined : ChannelStore.getChannel(tab.channelId);
     const isSyntheticPage = !!getSyntheticPage(tab.channelId);
-    const canClose = tabCount > 1;
+    const canClose = !!tab.web || tabCount > 1;
 
     return (
         <Menu.Menu
@@ -22,7 +22,7 @@ export function TabContextMenu({ tab, index, tabCount }: { tab: Tab; index: numb
             onClose={() => FluxDispatcher.dispatch({ type: "CONTEXT_MENU_CLOSE" })}
             aria-label="Chrome Tabs Tab Context Menu"
         >
-            <Menu.MenuGroup>
+            {!tab.web && <Menu.MenuGroup>
                 <Menu.MenuItem
                     id="duplicate-tab"
                     label="Duplicate"
@@ -36,7 +36,7 @@ export function TabContextMenu({ tab, index, tabCount }: { tab: Tab; index: numb
                         action={() => ReadStateUtils.ackChannel(channel)}
                     />
                 )}
-            </Menu.MenuGroup>
+            </Menu.MenuGroup>}
 
             <Menu.MenuGroup>
                 <Menu.MenuItem
@@ -48,7 +48,7 @@ export function TabContextMenu({ tab, index, tabCount }: { tab: Tab; index: numb
                 <Menu.MenuItem
                     id="close-other-tabs"
                     label="Close other tabs"
-                    disabled={!canClose}
+                    disabled={tabCount <= 1}
                     action={() => closeOtherTabs(tab.id)}
                 />
                 <Menu.MenuItem

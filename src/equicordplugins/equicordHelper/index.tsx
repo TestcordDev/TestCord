@@ -82,11 +82,17 @@ export default definePlugin({
         },
         // gif-picker context menu doesnt get full context so give it
         {
-            find: "renderEmptyFavorite",
-            replacement: {
-                match: /(?<=handleContextMenu.{0,400})(?=gif:(\i)\})/,
-                replace: "...$1,"
-            }
+            find: 'navId:"gif-picker"',
+            replacement: [
+                {
+                    match: /(?<=\{)navId:"gif-picker",/,
+                    replace: "...arguments[0]?.gif,$&",
+                },
+                {
+                    match: /(?<=jsx\)\(\i,\{)(?=link:(\i)\.url)/g,
+                    replace: "gif:$1,",
+                }
+            ]
         },
         {
             find: 'id:"quiet-mode"',
@@ -96,6 +102,9 @@ export default definePlugin({
             }
         }
     ],
+    shouldRenderMessageAccessory(props) {
+        return isEquicordGuild(props.message.channel_id);
+    },
     renderMessageAccessory(props) {
         if (!isEquicordGuild(props.message.channel_id)) return null;
         return (

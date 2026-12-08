@@ -6,7 +6,7 @@
 
 import { PlainSettings } from "@api/Settings";
 import { Logger } from "@utils/Logger";
-import { DisplayProfileUtils, GuildMemberStore, UserProfileStore, UserStore } from "@webpack/common";
+import { AuthenticationStore, DisplayProfileUtils, GuildMemberStore, UserProfileStore, UserStore } from "@webpack/common";
 
 import {
     base64UrlToBytes,
@@ -14,12 +14,13 @@ import {
     decryptProfileCosmeticsBlob,
     encryptProfileCosmeticsBlob,
     isValidSnowflake,
+    normalizeSnowflake,
     randomNonceHex,
     sealClientEnvelope,
     toBufferSource
 } from "../badges/badgeCrypto";
 import {
-    enqueueEncryptedBadgeLookup,
+    enqueueNormalizedBadgeLookup,
     getBadgeSessionForLayouts,
     refreshBadgeLayoutsForUser,
     TESTCORD_BADGE_API_BASE,
@@ -144,29 +145,79 @@ export async function acceptSyncedProfileCosmetics(
     }
 }
 
+let cachedCurrentUserId: string | undefined;
+let currentUserIdValid = false;
+let cachedRealAccountId = "";
+let realAccountIdValid = false;
+let userStoreListenerAttached = false;
+let authStoreListenerAttached = false;
+
+function invalidateAccountIds(): void {
+    currentUserIdValid = false;
+    realAccountIdValid = false;
+}
+
+function getCachedCurrentUserId(): string | undefined {
+    if (!userStoreListenerAttached) {
+        return UserStore?.getCurrentUser?.()?.id;
+    }
+    if (!currentUserIdValid) {
+        cachedCurrentUserId = UserStore?.getCurrentUser?.()?.id;
+        currentUserIdValid = true;
+    }
+    return cachedCurrentUserId;
+}
+
+function getCachedRealAccountId(): string {
+    if (!authStoreListenerAttached) {
+        return getRealAccountId();
+    }
+    if (!realAccountIdValid) {
+        cachedRealAccountId = getRealAccountId();
+        realAccountIdValid = true;
+    }
+    return cachedRealAccountId;
+}
+
 function isSelfAccount(userId: string): boolean {
-    const realId = getCosmeticsOwnerId();
+    const realId = getCachedRealAccountId();
     if (realId && userId === realId) return true;
-    const currentId = UserStore?.getCurrentUser?.()?.id;
+    const currentId = getCachedCurrentUserId();
     return Boolean(currentId && userId === currentId);
 }
 
 export function getVisibleSharedCosmetics(userId: string | null | undefined): PersonalProfileCosmetics | undefined {
-    if (!userId || !isValidSnowflake(userId)) return undefined;
-    const cleanId = userId.trim();
-    if (isSelfAccount(cleanId)) return undefined;
-    if (PlainSettings.plugins.TestcordHelper?.showSharedProfileCosmetics === false) return undefined;
-    enqueueEncryptedBadgeLookup(cleanId);
+    if (PlainSettings.plugins.TestcordHelper?.showSharedProfileCosmetics === false || !userId) return undefined;
+    const cleanId = normalizeSnowflake(userId);
+    if (!cleanId || isSelfAccount(cleanId)) return undefined;
+    enqueueNormalizedBadgeLookup(cleanId);
     return syncedCosmetics.get(cleanId)?.cosmetics;
 }
 
 export function getVisibleSharedNameStyle(userId: string | null | undefined): SharedNameStyle | undefined {
-    if (!userId || !isValidSnowflake(userId)) return undefined;
-    const cleanId = userId.trim();
-    if (isSelfAccount(cleanId)) return undefined;
-    if (PlainSettings.plugins.TestcordHelper?.showSharedNameStyles === false) return undefined;
-    enqueueEncryptedBadgeLookup(cleanId);
+    if (PlainSettings.plugins.TestcordHelper?.showSharedNameStyles === false || !userId) return undefined;
+    const cleanId = normalizeSnowflake(userId);
+    if (!cleanId || isSelfAccount(cleanId)) return undefined;
+    enqueueNormalizedBadgeLookup(cleanId);
     return syncedCosmetics.get(cleanId)?.cosmetics.nameStyle;
+}
+
+export function getVisibleSharedCosmeticsAndNameStyle(
+    userId: string | null | undefined
+): { cosmetics?: PersonalProfileCosmetics; nameStyle?: SharedNameStyle; } | undefined {
+    const helperSettings = PlainSettings.plugins.TestcordHelper;
+    const showCosmetics = helperSettings?.showSharedProfileCosmetics !== false;
+    const showNameStyles = helperSettings?.showSharedNameStyles !== false;
+    if ((!showCosmetics && !showNameStyles) || !userId) return undefined;
+    const cleanId = normalizeSnowflake(userId);
+    if (!cleanId || isSelfAccount(cleanId)) return undefined;
+    enqueueNormalizedBadgeLookup(cleanId);
+    const entry = syncedCosmetics.get(cleanId);
+    if (!entry) return undefined;
+    const cosmetics = showCosmetics ? entry.cosmetics : undefined;
+    const nameStyle = showNameStyles ? entry.cosmetics.nameStyle : undefined;
+    if (!cosmetics && !nameStyle) return undefined;
+    return { cosmetics, nameStyle };
 }
 
 async function sendCosmeticsRequest<T>(userId: string, path: string, payload: { ownerToken: string; [key: string]: unknown; }, retry = true): Promise<T> {
@@ -402,11 +453,49 @@ export function detectLocalCosmetics(): DetectedLocalCosmetics {
 export function startPersonalCosmetics(onChange: () => void): void {
     controller = new AbortController();
     updateListener = onChange;
+    currentUserIdValid = false;
+    realAccountIdValid = false;
+    if (!userStoreListenerAttached && typeof UserStore?.addChangeListener === "function") {
+        try {
+            UserStore.addChangeListener(invalidateAccountIds);
+            userStoreListenerAttached = true;
+        } catch {
+            // ignore if store isn't ready
+        }
+    }
+    if (!authStoreListenerAttached && typeof AuthenticationStore?.addChangeListener === "function") {
+        try {
+            AuthenticationStore.addChangeListener(invalidateAccountIds);
+            authStoreListenerAttached = true;
+        } catch {
+            // ignore if store isn't ready
+        }
+    }
 }
 
 export function stopPersonalCosmetics(): void {
     controller.abort();
     syncedCosmetics.clear();
+    currentUserIdValid = false;
+    cachedCurrentUserId = undefined;
+    realAccountIdValid = false;
+    cachedRealAccountId = "";
+    if (userStoreListenerAttached && typeof UserStore?.removeChangeListener === "function") {
+        try {
+            UserStore.removeChangeListener(invalidateAccountIds);
+        } catch {
+            // ignore
+        }
+    }
+    userStoreListenerAttached = false;
+    if (authStoreListenerAttached && typeof AuthenticationStore?.removeChangeListener === "function") {
+        try {
+            AuthenticationStore.removeChangeListener(invalidateAccountIds);
+        } catch {
+            // ignore
+        }
+    }
+    authStoreListenerAttached = false;
     updateListener = () => {
         try {
             UserProfileStore?.emitChange?.();

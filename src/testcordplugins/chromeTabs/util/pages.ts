@@ -4,9 +4,15 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { displayHost } from "@testcordplugins/SideBrowser/links";
 import type { ComponentType } from "react";
 
 import { ActivityIcon, DiscoveryIcon, EnvelopeIcon, FriendsIcon, ICYMIIcon, LibraryIcon, NitroIcon, QuestIcon, ShopIcon } from "./icons";
+import type { WebTabPage } from "./types";
+
+export function getWebTabLabel(page: WebTabPage) {
+    return page.title || displayHost(page.url) || "Web page";
+}
 
 /**
  * Discord pages that aren't channels (Friends, Shop, Quests, ...) get a synthetic

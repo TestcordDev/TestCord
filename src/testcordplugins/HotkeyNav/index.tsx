@@ -1,6 +1,6 @@
 /*
- * Vencord userplugin
- * Authors: kamaras
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
@@ -68,7 +68,6 @@ function parseModifier(str: string): { ctrl: boolean; shift: boolean; alt: boole
     };
 }
 
-
 // ─── NotificationTracker ───────────────────────────────────────────────────
 
 const NotificationTracker = {
@@ -77,7 +76,7 @@ const NotificationTracker = {
 
     rebuild() {
         const entries: NotificationEntry[] = [];
-        const store = settings.store;
+        const { store } = settings;
 
         // DMs
         if (store.trackDms) {
@@ -809,7 +808,7 @@ function modOverlaps(layerMod: string, held: { ctrl: boolean; alt: boolean; shif
 
 function updateHeldLayers(held: { ctrl: boolean; alt: boolean; shift: boolean; meta: boolean; }) {
     const newLayers = new Set<string>();
-    const store = settings.store;
+    const { store } = settings;
 
     if (store.keybind_notificationLayer_enabled && modOverlaps(store.keybind_notificationLayer, held)) newLayers.add("notification");
     if (store.keybind_dmPositionalLayer_enabled && modOverlaps(store.keybind_dmPositionalLayer, held)) newLayers.add("dm");
@@ -830,7 +829,6 @@ function updateHeldLayers(held: { ctrl: boolean; alt: boolean; shift: boolean; m
         scheduleChannelUpdate();
     }
 }
-
 
 function shouldShowLayer(layer: string): boolean {
     if (settings.store.alwaysShowHints) return true;
@@ -1021,7 +1019,7 @@ function onLayerKeyDown(e: KeyboardEvent) {
     const digitMatch = e.code.match(/^Digit([1-9])$/);
     if (!digitMatch) return;
     const digit = parseInt(digitMatch[1]);
-    const store = settings.store;
+    const { store } = settings;
 
     if (store.keybind_dmPositionalLayer_enabled && matchesLayer(e, store.keybind_dmPositionalLayer)) {
         e.preventDefault();

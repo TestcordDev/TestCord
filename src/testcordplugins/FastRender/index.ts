@@ -1,14 +1,7 @@
 /*
- * FastRender
- * Ported from TrashCord src/userplugins/FastRender
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
- *
- * Consolidates Discord's hundreds of small <link>/<style> stylesheet nodes into
- * a handful of <style> elements so the browser matches fewer sheet roots on
- * every redraw. Only *consecutive* mergeable sheets are combined, so cascade
- * order is preserved; import/media/onload/disabled sheets and anything between
- * them act as hard boundaries. On stop the original nodes are re-inserted in
- * order ahead of the merged sheet, then the merged sheets are removed.
  */
 
 import definePlugin from "@utils/types";
@@ -37,7 +30,15 @@ function linkCss(el: Element): string | null {
 }
 
 function isMergeableStyle(el: Element): boolean {
-    return el instanceof HTMLStyleElement && !el.media;
+    if (!(el instanceof HTMLStyleElement)) return false;
+    if (el.media || el.disabled || el.id || el.className || el.title) return false;
+    // Skip Vencord/Testcord managed styles, QuickCSS, themes, and any dynamically tracked <style> nodes.
+    for (const attr of Array.from(el.attributes)) {
+        if (attr.name !== "type") return false;
+    }
+    const text = el.textContent;
+    if (!text || /@import\b/i.test(text)) return false;
+    return true;
 }
 
 function merge(run: [Element, string][]) {
@@ -51,6 +52,7 @@ function merge(run: [Element, string][]) {
 }
 
 function compact() {
+    if (!started) return;
     let run: [Element, string][] = [];
     const flush = () => {
         if (run.length > 1) merge(run);
@@ -66,7 +68,6 @@ function compact() {
         }
 
         if (css != null) run.push([el, css]);
-        else if (el instanceof HTMLStyleElement || (el instanceof HTMLLinkElement && el.rel === "stylesheet")) flush();
         else flush();
     }
     flush();
@@ -80,8 +81,12 @@ function schedule() {
     if (timer !== undefined) clearTimeout(timer);
     timer = setTimeout(() => {
         timer = undefined;
-        if (idleId !== undefined) cancelIdleCallback(idleId);
-        idleId = requestIdleCallback(compact, { timeout: 5000 });
+        if (typeof requestIdleCallback === "function") {
+            if (idleId !== undefined) cancelIdleCallback(idleId);
+            idleId = requestIdleCallback(compact, { timeout: 5000 });
+        } else {
+            compact();
+        }
     }, 1000);
 }
 
@@ -108,7 +113,7 @@ export default definePlugin({
         document.removeEventListener("load", onLoad, true);
         if (timer !== undefined) clearTimeout(timer);
         timer = undefined;
-        if (idleId !== undefined) cancelIdleCallback(idleId);
+        if (idleId !== undefined && typeof cancelIdleCallback === "function") cancelIdleCallback(idleId);
         idleId = undefined;
 
         for (const { style, originals } of mergedRuns.reverse()) {

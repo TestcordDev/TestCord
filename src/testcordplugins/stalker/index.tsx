@@ -16,8 +16,8 @@ import { ChannelStore, GuildStore, Menu, NavigationRouter, React, Select, TextIn
 
 import * as activity from "./activity";
 import * as status from "./status";
-import * as voice from "./voice";
 import { bindStatusHistory, clearStatusHistory, type DeliveryMode, getHistoryAccount, getStatusHistory, getStatusTargets, historyReady, saveStatusTargets, subscribeHistory } from "./statusHistory";
+import * as voice from "./voice";
 
 export const logger = new Logger("Stalker");
 

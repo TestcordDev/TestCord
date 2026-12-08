@@ -173,7 +173,7 @@ test("name styling starts and stops without timers or DOM scans", () => {
     plugin.started = false;
     assert.equal(userStore.getCurrentUser().displayNameStyles, original);
     assert.equal(root.dataset.nsEffect, undefined);
-    assert.equal(root.style.size, 4);
+    assert.equal(root.style.size, 0);
     assert.equal(managedStyle.enabled, false);
     assert.equal(plugin.getSelfNamePaintProps("Display Name"), undefined);
     assert.doesNotMatch(source, /setInterval|querySelector|MutationObserver|paintSelfName/);
@@ -215,7 +215,7 @@ test("color and effect changes update existing marked names through the managed 
     assert.match(managedStyle.compiled, /--ns-user-color-2: #424949;/);
     store.customColors = false;
     settingsDefinitions.customColors.onChange?.(false);
-    assert.equal(root.style.size, 4);
+    assert.equal(root.style.size, 0);
     assert.match(managedStyle.compiled, /--ns-user-color-1: #ff007f;/);
     assert.match(managedStyle.compiled, /--ns-user-color-2: #00f0ff;/);
     store.effect = "solid";
@@ -229,7 +229,7 @@ test("color and effect changes update existing marked names through the managed 
     assert.equal((managedStyle.compiled.match(/--ns-user-color-1:/g) ?? []).length, 1);
     assert.match(css, /var\(--ns-user-color-1, #ff007f\)/);
     assert.match(css, /var\(--ns-user-color-2, #00f0ff\)/);
-    assert.ok(css.split("\n").filter(line => line.includes("[data-ns-paint]")).every(line => line.includes("data-ns-effect")));
+    assert.ok(css.split("\n").filter(line => line.includes("[data-ns-paint]")).every(line => /\[data-ns-effect="(?:gradient|glow|neon)"\]/.test(line)));
     assert.match(css, /animation: ns-name-scroll var\(--ns-name-duration, 1\.5s\) linear infinite/);
 });
 
@@ -245,6 +245,7 @@ test("dark name colors survive Discord replacing the root inline styles", () => 
     assert.equal(managedStyle.enabled, true);
     assert.equal(managedStyle.compiled, stylesheet);
     assert.match(stylesheet, /\[data-ns-paint\] \{ --ns-user-color-1: #0a0809; --ns-user-color-2: #424949; \}/);
+    assert.doesNotMatch(source, /document\.documentElement\.style/);
 });
 
 test("server refreshes and account switches still reapply self styles", () => {

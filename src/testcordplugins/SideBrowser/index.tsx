@@ -1,24 +1,29 @@
 /*
  * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
- * Adapted from Evi's Side Browser (BleedDev/evi), 2026.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import "./style.css";
 
-import { PanelProvider, sideBrowser } from "./sideBrowser";
+import ErrorBoundary from "@components/ErrorBoundary";
+import { TestcordDevs } from "@utils/constants";
+import definePlugin from "@utils/types";
+
 import { settings } from "./settings";
 import { SettingsPanel } from "./SettingsPanel";
-import definePlugin from "@utils/types";
+import { PanelProvider, sideBrowser } from "./sideBrowser";
 
 export { settings };
 
+const SafePanelProvider = ErrorBoundary.wrap(PanelProvider, { noop: true });
+
 export default definePlugin({
     id: "SideBrowser",
-    name: "Side Browser",
-    description: "Open clicked chat links in a resizable, private browser alongside the conversation.",
-    authors: [{ name: "Evi", id: 0n }],
+    name: "SideBrowser",
+    aliases: ["Side Browser"],
+    description: "Open clicked links in a Zen Glance-style popup or a resizable docked sidebar inside Discord.",
+    authors: [{ name: "Evi", id: 0n }, TestcordDevs.sirphantom89],
     tags: ["Utility", "Chat"],
     enabledByDefault: false,
     settings,
@@ -47,7 +52,7 @@ export default definePlugin({
             }
         }
     ],
-    renderPanel() { return IS_DISCORD_DESKTOP ? <PanelProvider /> : null; },
+    renderPanel() { return IS_DISCORD_DESKTOP ? <SafePanelProvider /> : null; },
     openTrusted(url, event, props) { return sideBrowser.openTrusted(url, event, props); },
     confirmed(open, url, event, props) { return sideBrowser.confirmed(open, url, event, props); },
     start() { sideBrowser.start(); },

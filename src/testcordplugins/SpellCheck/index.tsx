@@ -2,10 +2,6 @@
  * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
- *
- * Port of DevilBro's BetterDiscord SpellCheck 1.7.5 (upstream repo is GPL-2.0),
- * rewritten for the Vencord/Equicord plugin API. No BdApi, BDFDB or @webpack
- * module ids are used.
  */
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
@@ -132,7 +128,7 @@ function getSuggestions(word: string) {
 }
 
 async function loadDictionary() {
-    const language = settings.store.language;
+    const { language } = settings.store;
     if (loadedLanguage === language || loading) return loading ?? undefined;
 
     const started = ++generation;
@@ -249,7 +245,7 @@ function wordAtPoint(x: number, y: number) {
 }
 
 async function addToDictionary(word: string) {
-    const language = settings.store.language;
+    const { language } = settings.store;
     const lower = word.toLowerCase();
     const list = (ownWords[language] ??= []);
 
@@ -267,7 +263,7 @@ async function addToDictionary(word: string) {
 }
 
 async function removeFromDictionary(word: string) {
-    const language = settings.store.language;
+    const { language } = settings.store;
     const lower = word.toLowerCase();
     const list = ownWords[language] ?? [];
 
@@ -355,7 +351,7 @@ const SpellCheckMenu: NavContextMenuPatchCallback = children => {
 };
 
 function onContextMenu(event: MouseEvent) {
-    const target = event.target;
+    const { target } = event;
     if (!(target instanceof Element) || !target.closest(EDITOR_SELECTOR)) {
         pendingWord = null;
         pendingRange = null;
@@ -367,7 +363,7 @@ function onContextMenu(event: MouseEvent) {
 }
 
 function onInput(event: Event) {
-    const target = event.target;
+    const { target } = event;
     if (!(target instanceof Element) || !target.closest(EDITOR_SELECTOR)) return;
     scheduleRefresh();
 }

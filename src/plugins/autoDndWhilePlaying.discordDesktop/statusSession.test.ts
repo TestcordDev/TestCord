@@ -3,8 +3,10 @@
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
+
 import { type StatusSession, transitionStatus } from "./statusSession";
 const empty: StatusSession = { saved: null, applied: null, active: false };
 

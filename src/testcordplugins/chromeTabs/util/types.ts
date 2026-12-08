@@ -4,6 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import type { PageInfo } from "@testcordplugins/SideBrowser/native";
+
+export interface WebTabPage extends PageInfo {
+    pageId: number;
+}
+
 /** The minimum information needed to point a tab at something */
 export interface TabTarget {
     guildId: string;
@@ -14,6 +20,7 @@ export interface Tab extends TabTarget {
     id: number;
     /** set when the tab should jump to a specific message on activation */
     messageId?: string;
+    web?: WebTabPage;
 }
 
 export interface PersistedTabs {

@@ -16,8 +16,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import * as DataStore from "@api/DataStore";
 import { Settings, SettingsStore, type ThemeActivationMode } from "@api/Settings";
+import { fetchMarketplaceCss, getItemLink, parseMarketplaceId } from "@components/settings/tabs/themes/MarketplaceData";
+import { getOverride } from "@components/settings/tabs/themes/MarketplaceOverrides";
 import { createAndAppendStyle } from "@utils/css";
 import { isNonNullish } from "@utils/guards";
 import { Logger } from "@utils/Logger";
@@ -58,9 +59,8 @@ async function toggle(isEnabled: boolean) {
         style.disabled = !isEnabled;
 }
 
-// for cleanup
-let previousThemeBlobObjectURLs = [] as string[];
-let previousOverrideBlobObjectURLs = [] as string[];
+let appliedBlobURLs: string[] = [];
+let themeUpdate = 0;
 
 const warnedMissingThemes = new Set<string>();
 
@@ -102,6 +102,7 @@ function resolveThemeFile(entry: string, map: Map<string, string>): string {
 }
 
 async function initThemes() {
+    const update = ++themeUpdate;
     themesStyle ??= createAndAppendStyle("vencord-themes", userStyleRootNode);
 
     const { enabledThemeLinks, enabledThemes } = Settings;
@@ -115,15 +116,19 @@ async function initThemes() {
         : ThemeStore.theme === "light" ? "light" : "dark";
 
     const links = new Set<string>();
+    const marketplaceLinks = new Map<string, number>();
+    const blobUrls: string[] = [];
 
     for (const rawLink of enabledThemeLinks) {
         const match = /^@(light|dark) (.*)/.exec(rawLink);
         const link = match?.[2] ?? rawLink;
         const mode = getThemeActivationMode(rawLink);
 
-        if (shouldApplyTheme(mode, activeTheme)) {
-            links.add(link);
-        }
+        if (!shouldApplyTheme(mode, activeTheme)) continue;
+        const id = parseMarketplaceId(link);
+        const cssLink = id === null ? link : getItemLink(id);
+        links.add(cssLink);
+        if (id !== null) marketplaceLinks.set(cssLink, id);
     }
 
     // Build id → file map once per init; on web themes are fetched by entry as-is
@@ -151,8 +156,6 @@ async function initThemes() {
     }
 
     if (IS_WEB) {
-        previousThemeBlobObjectURLs.forEach(url => URL.revokeObjectURL(url));
-
         const themesToApply = enabledThemes.filter(theme => {
             const file = resolveThemeFile(theme, idMap);
             return shouldApplyTheme(getThemeActivationMode(theme) ?? getThemeActivationMode(file), activeTheme);
@@ -167,8 +170,9 @@ async function initThemes() {
             return URL.createObjectURL(blob);
         }));
 
-        previousThemeBlobObjectURLs = objectUrls.filter(isNonNullish);
-        previousThemeBlobObjectURLs.forEach(url => links.add(url));
+        const localUrls = objectUrls.filter(isNonNullish);
+        blobUrls.push(...localUrls);
+        localUrls.forEach(url => links.add(url));
     } else {
         const version = Date.now();
         for (const entry of enabledThemes) {
@@ -197,24 +201,44 @@ async function initThemes() {
     // Custom versions: per-marketplace-item CSS overrides from DataStore.
     // They are appended after the base @imports so they win the cascade.
     // Only enabled base links get their override applied.
-    previousOverrideBlobObjectURLs.forEach(url => URL.revokeObjectURL(url));
-    previousOverrideBlobObjectURLs = [];
-    const overrideUrls = await Promise.all(
-        Array.from(links).map(async link => {
-            // Matches https://themes.equicord.org/api/<id> and .../api/themes/<id>
-            const match = /(?:\/api\/themes\/|\/api\/)(\d+)(?:[/?#]|$)/.exec(link);
-            if (!match) return null;
-            const css = await DataStore.get<string>(`MarketplaceOverride_${Number(match[1])}`).catch(() => undefined);
-            if (!css || !css.trim()) return null;
-            return URL.createObjectURL(new Blob([css], { type: "text/css" }));
-        })
-    );
-    previousOverrideBlobObjectURLs = overrideUrls.filter(isNonNullish);
-    previousOverrideBlobObjectURLs.forEach(url => links.add(url));
+    const overrides = await Promise.all(Array.from(marketplaceLinks.values(), id => getOverride(id).catch(() => undefined)));
+    if (update !== themeUpdate) {
+        blobUrls.forEach(url => URL.revokeObjectURL(url));
+        return;
+    }
+    for (const css of overrides) {
+        if (!css?.trim()) continue;
+        const url = URL.createObjectURL(new Blob([css], { type: "text/css" }));
+        blobUrls.push(url);
+        links.add(url);
+    }
 
-    themesStyle.textContent = Array.from(links).map(link => `@import url("${link.trim()}");`).join("\n");
-    updatePopoutWindows();
+    const previousBlobURLs = appliedBlobURLs;
+    appliedBlobURLs = blobUrls;
+    applyThemeImports(links);
+    previousBlobURLs.forEach(url => URL.revokeObjectURL(url));
     themeChangeListeners.forEach(listener => listener());
+
+    if (!marketplaceLinks.size) return;
+    const results = await Promise.all(Array.from(marketplaceLinks, async ([link, id]) => ({
+        link,
+        theme: await fetchMarketplaceCss(id).catch(() => null),
+    })));
+    if (update !== themeUpdate) return;
+
+    const replacements = new Map<string, string>();
+    for (const { link, theme } of results) {
+        if (!theme?.fromSnapshot) continue;
+        const url = URL.createObjectURL(new Blob([theme.css], { type: "text/css" }));
+        blobUrls.push(url);
+        replacements.set(link, url);
+    }
+    if (replacements.size) applyThemeImports(Array.from(links, link => replacements.get(link) ?? link));
+}
+
+function applyThemeImports(links: Iterable<string>) {
+    themesStyle.textContent = Array.from(links, link => `@import url("${link.trim()}");`).join("\n");
+    updatePopoutWindows();
 }
 
 function applyToPopout(popoutWindow: Window | undefined, key: string) {

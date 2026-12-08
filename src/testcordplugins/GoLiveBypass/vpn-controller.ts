@@ -2009,7 +2009,6 @@ export class PluginVpnController {
                 return { success: false, state: this.state, error: detail };
             }
 
-
             if (existingInspection.active) {
                 const cleanupTarget = existing?.namespace && existing.interfaceName
                     ? existing

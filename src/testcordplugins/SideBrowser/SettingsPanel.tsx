@@ -1,65 +1,107 @@
 /*
  * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
- * Adapted from Evi's Side Browser (BleedDev/evi), 2026.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { copyToClipboard } from "@utils/clipboard";
 import { Button } from "@components/Button";
-import { definePluginSettings } from "@api/Settings";
-import { Forms } from "@webpack/common";
-import { OptionType } from "@utils/types";
-import { parseSiteRules } from "./links";
+import { Forms, React, showToast, Toasts } from "@webpack/common";
 
-const settings = definePluginSettings({
-    mode: {
-        type: OptionType.SELECT,
-        description: "Choose which links you open in chat are shown beside the conversation. Ctrl/⌘-click or middle-click switches the normal action. Discord invite, channel, message and application links always stay in Discord.",
-        options: [
-            { label: "Every link", value: "all", default: true },
-            { label: "Only Ctrl/⌘-click or middle-click", value: "modifier" },
-            { label: "Only sites in the list below", value: "sites" },
-        ]
-    },
-    sites: {
-        type: OptionType.STRING,
-        description: "One hostname per line or comma-separated. In sites-only mode, these open in the panel. Prefix a host with ! to always use your browser; # begins a comment.",
-        default: "",
-        multiline: true,
-        placeholder: "youtube.com\n!github.com",
-        isValid(value: string) { return value.length <= 4000 ? true : "Enter a shorter site list."; }
-    }
-});
+import { parseSiteRules } from "./links";
+import { settings } from "./settings";
+import { clearBrowserData } from "./sideBrowser";
 
 export function SettingsPanel() {
-    const values = settings.use(["mode", "sites"]);
+    const values = settings.use(["defaultView", "mode", "sites", "privateMode"]);
+    const [clearing, setClearing] = React.useState(false);
     const parsed = parseSiteRules(values.sites);
-    return <section className="tc-side-browser-settings">
-        <Forms.FormTitle tag="h3">Side Browser</Forms.FormTitle>
-        <Forms.FormText>Links which start a browser window are covered by Discord's own untrusted-link confirmation before the side panel opens. Links refused by Link Safety still need its separate confirmation.</Forms.FormText>
-        <Forms.FormDivider />
-        <div className="tc-side-browser-settings-mode">
-            <Forms.FormTitle tag="h5">Links to open in the panel</Forms.FormTitle>
-            <Forms.FormText>Use the mode setting below. Ctrl/⌘-click or middle-click switches the normal action.</Forms.FormText>
-            <label>
-                <span>Mode</span>
-                <select aria-label="Links to open in the panel" value={values.mode} onChange={event => { settings.store.mode = event.currentTarget.value as "all" | "modifier" | "sites"; }}>
-                    <option value="all">Every link</option>
-                    <option value="modifier">Only Ctrl/⌘-click or middle-click</option>
-                    <option value="sites">Only listed sites</option>
-                </select>
-            </label>
-        </div>
-        <div className="tc-side-browser-settings-sites">
-            <Forms.FormTitle tag="h5">Sites</Forms.FormTitle>
-            <Forms.FormText>Hostnames only: subdomains are included; schemes and paths are ignored. Prefix a host with ! to always open it in your browser.</Forms.FormText>
-            <textarea aria-label="Side Browser site rules" value={values.sites} onChange={event => { settings.store.sites = event.currentTarget.value; }} placeholder="youtube.com&#10;!github.com" rows={5} />
-            <p>{parsed.open.length} panel rules; {parsed.never.length} browser-only rules. Invalid lines are ignored.</p>
-            <Button onClick={() => { settings.store.sites = ""; }}>Clear site list</Button>
-        </div>
-        <Forms.FormDivider />
-        <Forms.FormTitle tag="h5">Separate page session</Forms.FormTitle>
-        <Forms.FormText>Pages use a separate temporary browser session without Discord cookies or storage. Camera, microphone, other device permissions, pop-ups and app protocols are blocked. Closing the panel clears this session's stored data and cache.</Forms.FormText>
-    </section>;
+
+    const onClearData = () => {
+        if (clearing) return;
+        setClearing(true);
+        void clearBrowserData().then(ok => {
+            showToast(
+                ok ? "Side Browser cookies, storage, and cache cleared." : "Couldn't clear Side Browser data.",
+                ok ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE
+            );
+        }).finally(() => setClearing(false));
+    };
+
+    return (
+        <section className="tc-side-browser-settings">
+            <Forms.FormTitle tag="h3">Side Browser</Forms.FormTitle>
+            <Forms.FormText>
+                Clicked links open in a Glance popup or docked sidebar. With ChromeTabs enabled, use Open in Chrome Tab to move the page into a full-size tab. Web tabs stay open as you switch tabs, but are not restored after restarting Discord. Untrusted-link confirmations still run before opening.
+            </Forms.FormText>
+            <Forms.FormDivider />
+
+            <div className="tc-side-browser-settings-mode">
+                <Forms.FormTitle tag="h5">Opening behavior</Forms.FormTitle>
+                <label>
+                    <span>Default view</span>
+                    <select
+                        aria-label="Default view"
+                        value={values.defaultView}
+                        onChange={event => { settings.store.defaultView = event.currentTarget.value as "glance" | "sidebar"; }}
+                    >
+                        <option value="glance">Glance popup (recommended)</option>
+                        <option value="sidebar">Docked sidebar</option>
+                    </select>
+                </label>
+                <label>
+                    <span>Links to intercept</span>
+                    <select
+                        aria-label="Links to open in Side Browser"
+                        value={values.mode}
+                        onChange={event => { settings.store.mode = event.currentTarget.value as "all" | "modifier" | "sites"; }}
+                    >
+                        <option value="all">Every link</option>
+                        <option value="modifier">Only Ctrl/⌘-click or middle-click</option>
+                        <option value="sites">Only listed sites</option>
+                    </select>
+                </label>
+                <Forms.FormText>Ctrl/⌘-click or middle-click switches the normal action.</Forms.FormText>
+            </div>
+
+            <div className="tc-side-browser-settings-sites">
+                <Forms.FormTitle tag="h5">Site rules</Forms.FormTitle>
+                <Forms.FormText>
+                    Hostnames only: subdomains are included; schemes and paths are ignored. Prefix a host with ! to always open it in your default browser.
+                </Forms.FormText>
+                <textarea
+                    aria-label="Side Browser site rules"
+                    value={values.sites}
+                    onChange={event => { settings.store.sites = event.currentTarget.value; }}
+                    placeholder={"youtube.com\n!github.com"}
+                    rows={4}
+                />
+                <p>{parsed.open.length} in-app rules; {parsed.never.length} external-browser rules. Invalid lines are ignored.</p>
+                <div className="tc-side-browser-settings-row">
+                    <Button onClick={() => { settings.store.sites = ""; }}>Clear site list</Button>
+                </div>
+            </div>
+
+            <Forms.FormDivider />
+
+            <div className="tc-side-browser-settings-session">
+                <Forms.FormTitle tag="h5">Browser session &amp; privacy</Forms.FormTitle>
+                <Forms.FormText>
+                    Side Browser runs in its own isolated browser partition completely separate from Discord&apos;s session and cookies. By default, logins and cookies are remembered across opens.
+                </Forms.FormText>
+                <label className="tc-side-browser-settings-toggle">
+                    <input
+                        type="checkbox"
+                        checked={!!values.privateMode}
+                        onChange={event => { settings.store.privateMode = event.currentTarget.checked; }}
+                    />
+                    <span>Private mode (wipe cookies, storage, and cache on every close)</span>
+                </label>
+                <div className="tc-side-browser-settings-row">
+                    <Button disabled={clearing} onClick={onClearData}>
+                        {clearing ? "Clearing…" : "Clear browsing data"}
+                    </Button>
+                </div>
+            </div>
+        </section>
+    );
 }

@@ -1,34 +1,33 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
-import { IconComponent } from "@utils/types";
-import { Clickable, ComponentDispatch, TextInput, Tooltip, useState, useEffect, ScrollerThin, ExpressionPickerStore, ChannelStore, DraftType, SelectedChannelStore } from "@webpack/common";
-import { ExpressionPickerPanelComponent } from "./ExpressionPickerTabs";
-import { classNameFactory } from "@utils/css";
-import { Divider } from "@components/Divider";
-import { stv } from "./api";
-import { ParsedEmote, ParsedEmoteSet } from "./interfaces/data";
-import { JSX } from "react";
-import { DownArrow, PlusIcon, RightArrow } from "@components/Icons";
 import { DataStore } from "@api/index";
-import { isObjectEmpty } from "@utils/misc";
-import { settings } from "./settings";
-import { insertTextIntoChatInputBox } from "@utils/discord";
-import { logger } from "./logger";
 import { Card } from "@components/Card";
+import { Divider } from "@components/Divider";
+import { DownArrow, PlusIcon, RightArrow } from "@components/Icons";
 import { Paragraph } from "@components/Paragraph";
+import { classNameFactory } from "@utils/css";
+import { insertTextIntoChatInputBox } from "@utils/discord";
+import { IconComponent } from "@utils/types";
+import { ChannelStore, Clickable, ComponentDispatch, DraftType, ExpressionPickerStore, ScrollerThin, SelectedChannelStore,TextInput, Tooltip, useEffect, useState } from "@webpack/common";
+import { JSX } from "react";
+
+import { stv } from "./api";
+import { ExpressionPickerPanelComponent } from "./ExpressionPickerTabs";
+import { ParsedEmote, ParsedEmoteSet } from "./interfaces/data";
+import { logger } from "./logger";
+import { settings } from "./settings";
 
 const cl = classNameFactory("vc-stv-");
 
 const stvIdPattern = new RegExp(/^(?=(?:.{24}|.{26})$)[0-9a-hjkmnp-tv-zA-HJKMNP-TV-Z]*$/i);
 
 let globalSetId: string | undefined;
-let emoteSets: Record<string, ParsedEmoteSet> = {};
-
+const emoteSets: Record<string, ParsedEmoteSet> = {};
 
 export const SevenTVIcon: IconComponent = ({ height = 20, width = 20, className }) => {
     return (
@@ -46,14 +45,13 @@ export const SevenTVIcon: IconComponent = ({ height = 20, width = 20, className 
     );
 };
 
-
 export const SevenTVChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
     if (!isMainChat) return null;
 
-    let button = (
+    const button = (
         <ChatBarButton
             tooltip="7TV Emotes"
-            onClick={(e) => {
+            onClick={e => {
                 ComponentDispatch.dispatch("OPEN_EXPRESSION_PICKER", { activeView: "SevenTVEmotes" });
             }}
         >
@@ -63,7 +61,6 @@ export const SevenTVChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
 
     return button;
 };
-
 
 export const GlobalIcon: IconComponent = ({ height, width, className }) => {
     return (
@@ -80,25 +77,25 @@ export const GlobalIcon: IconComponent = ({ height, width, className }) => {
                 <line
                     x1="64" y1="0"
                     x2="64" y2="128"
-                    stroke="black" stroke-width="8"
+                    stroke="black" strokeWidth="8"
                 />
                 <ellipse
                     cx="64" cy="64"
                     rx="36" ry="68"
-                    stroke="black" stroke-width="8"
+                    stroke="black" strokeWidth="8"
                     fill="none"
                 />
                 <ellipse
                     cx="64" cy="36"
                     rx="90" ry="32"
-                    stroke="black" stroke-width="8"
-                    stroke-dasharray="140,1000" stroke-dashoffset="-30"
+                    stroke="black" strokeWidth="8"
+                    strokeDasharray="140,1000" strokeDashoffset="-30"
                     fill="none"
                 />
                 <ellipse
                     cx="64" cy="64"
                     rx="80" ry="40"
-                    stroke="black" stroke-width="8"
+                    stroke="black" strokeWidth="8"
                     fill="none"
 
                 />
@@ -114,8 +111,6 @@ export const GlobalIcon: IconComponent = ({ height, width, className }) => {
         </svg>
     );
 };
-
-
 
 type WarningCardProps = { warning: string; dismissable?: boolean; };
 export const WarningCard = ({ warning, dismissable = true }: WarningCardProps): JSX.Element => {
@@ -143,36 +138,38 @@ export const WarningCard = ({ warning, dismissable = true }: WarningCardProps): 
     );
 };
 
-
 export const SevenTVExpressionPicker: ExpressionPickerPanelComponent = () => {
     const [emoteSetsData, setEmoteSetsData] = useState<{ sets: ParsedEmoteSet[]; warnings: string[]; } | null>(null);
     const [emoteDisplayData, setEmoteDisplayData] = useState<JSX.Element[] | Record<string, unknown> | null>(null);
     const [previewData, setPreviewData] = useState<EmoteInspectorPreviewState | null>(null);
-
 
     function updatePreview(e) {
         let emoteEl: Element = e.target;
 
         if (!emoteEl) { return; }
 
-        if (emoteEl.tagName == "IMG") {
+        if (emoteEl.tagName === "IMG") {
             if (!emoteEl.parentElement) { return; }
             emoteEl = emoteEl.parentElement;
         }
 
-        let inspectorContent: EmoteInspectorPreviewState = {
-            setId: emoteEl.attributes["stv-set-id"].value,
-            emoteName: emoteEl.attributes["stv-emote-name"].value,
-            emoteSrc: emoteEl.attributes["stv-emote-inspector-url"].value,
+        const setId = emoteEl.getAttribute("data-stv-set-id");
+        const emoteName = emoteEl.getAttribute("data-stv-emote-name");
+        const emoteSrc = emoteEl.getAttribute("data-stv-emote-inspector-url");
+        if (!setId || !emoteName || !emoteSrc) { return; }
+
+        const inspectorContent: EmoteInspectorPreviewState = {
+            setId,
+            emoteName,
+            emoteSrc,
         };
 
         setPreviewData(inspectorContent);
     }
 
-
     useEffect(() => {
         async function getEmoteSets() {
-            let warnings: string[] = [];
+            const warnings: string[] = [];
             let sets: ParsedEmoteSet[] = [];
 
             if (!settings.store.globalEmoteSet && globalSetId) {
@@ -181,29 +178,29 @@ export const SevenTVExpressionPicker: ExpressionPickerPanelComponent = () => {
             }
 
             if (settings.store.globalEmoteSet && !globalSetId) {
-                let globalSetData = await stv.getGlobals();
+                const globalSetData = await stv.getGlobals();
                 globalSetId = globalSetData?.id;
                 globalSetData
                     ? sets.push(globalSetData)
                     : warnings.push("Failed to load global emote set");
             }
 
-            let setIds: string[] = (settings.store.emoteSetIds ?? "").replaceAll(" ", "").split(",");
-            let validSetIds: string[] = [], invalidSetIds: string[] = [];
+            const setIds: string[] = (settings.store.emoteSetIds ?? "").replaceAll(" ", "").split(",");
+            const validSetIds: string[] = [], invalidSetIds: string[] = [];
 
-            setIds.forEach((setId) => {
+            setIds.forEach(setId => {
                 if (emoteSets[setId]) { return; }
 
                 (stvIdPattern.test(setId) ? validSetIds : invalidSetIds).push(setId);
             });
 
             if (validSetIds.length) {
-                let setsData = await stv.getEmoteSets(validSetIds);
+                const setsData = await stv.getEmoteSets(validSetIds);
                 if (setsData) {
                     sets = sets.concat(setsData);
                 } else {
                     warnings.push(`Failed to load ${validSetIds.length} emote set(s)`);
-                };
+                }
             }
 
             if (invalidSetIds.length) {
@@ -215,36 +212,33 @@ export const SevenTVExpressionPicker: ExpressionPickerPanelComponent = () => {
                     sets: sets,
                     warnings: warnings
                 });
-            };
+            }
         }
 
         getEmoteSets();
     }, []);
 
-
-    let setIcons: JSX.Element[] = [];
-    let emoteSections: JSX.Element[] = [];
-
+    const setIcons: JSX.Element[] = [];
+    const emoteSections: JSX.Element[] = [];
 
     if (emoteSetsData) {
-        emoteSetsData.warnings.length && emoteSetsData.warnings.forEach((warning) => {
+        emoteSetsData.warnings.length && emoteSetsData.warnings.forEach(warning => {
             emoteSections.push(
                 <WarningCard key={warning} warning={warning} />
             );
         });
 
         for (let i = 0; i < emoteSetsData.sets.length; i++) {
-            let emoteSet = emoteSetsData.sets[i];
+            const emoteSet = emoteSetsData.sets[i];
             emoteSets[emoteSet.id] = emoteSet;
         }
     }
 
-
-    for (let emoteSet of Object.values(emoteSets)) {
+    for (const emoteSet of Object.values(emoteSets)) {
         setIcons.push(SevenTVSetIcon(emoteSet.id, emoteSet.name, emoteSet.avatarUrl));
 
         if (!emoteDisplayData) {
-            emoteSections.push(<EmoteSection setData={emoteSet} updatePreview={updatePreview} />);
+            emoteSections.push(<EmoteSection key={emoteSet.id} setData={emoteSet} updatePreview={updatePreview} />);
         }
     }
 
@@ -296,10 +290,11 @@ export const SevenTVExpressionPicker: ExpressionPickerPanelComponent = () => {
     );
 };
 
-
 function SevenTVSetIcon(setId: string, setName: string, avatarUrl: { static: string, animated: string; }): JSX.Element {
     return (
-        <div className={cl("picker-set-icon-wrapper")}
+        <div
+            key={setId}
+            className={cl("picker-set-icon-wrapper")}
             style={setId === globalSetId ? { order: "-1" } : {}}
         >
             <div className={cl("picker-set-icon")}>
@@ -309,11 +304,13 @@ function SevenTVSetIcon(setId: string, setName: string, avatarUrl: { static: str
                             onMouseEnter={onMouseEnter}
                             onMouseLeave={onMouseLeave}
                             className={cl("picker-set-img-wrapper", "clickable-button")}
-                            onClick={(e) => {
+                            onClick={e => {
+                                const targetSetId = e.currentTarget.getAttribute("data-stv-set-id");
+                                if (!targetSetId) return;
                                 window.location.hash = "";
-                                window.location.hash = "#" + cl(`emote-section-${e.currentTarget.attributes["stv-set-id"].value}`);
+                                window.location.hash = "#" + cl(`emote-section-${targetSetId}`);
                             }}
-                            stv-set-id={setId}
+                            data-stv-set-id={setId}
                         >
                             <img
                                 className={cl("picker-set-img")}
@@ -321,7 +318,7 @@ function SevenTVSetIcon(setId: string, setName: string, avatarUrl: { static: str
                             />
                             <img
                                 className={cl("picker-set-img")}
-                                stv-animated="true"
+                                data-stv-animated="true"
                                 src={avatarUrl.animated}
                             />
                         </div>
@@ -332,11 +329,10 @@ function SevenTVSetIcon(setId: string, setName: string, avatarUrl: { static: str
     );
 }
 
-
 type EmoteSectionProps = { setData: ParsedEmoteSet, updatePreview?: Function; };
 
 function EmoteSection(props: EmoteSectionProps): JSX.Element {
-    let setData: ParsedEmoteSet = props.setData;
+    const { setData } = props;
 
     const dataStoreKey = `SevenTVEmotes_expanded_${setData.id}`;
     const [expanded, setExpanded] = useState<boolean | null>(null);
@@ -350,7 +346,7 @@ function EmoteSection(props: EmoteSectionProps): JSX.Element {
         <div
             className={cl("picker-section-wrapper")}
             id={cl(`emote-section-${setData.id}`)}
-            style={setData.id == globalSetId ? { order: "-1" } : {}}
+            style={setData.id === globalSetId ? { order: "-1" } : {}}
         >
             <Clickable
                 className={cl("picker-section-expandable")}
@@ -375,7 +371,7 @@ function EmoteSection(props: EmoteSectionProps): JSX.Element {
 
             {expanded
                 ? <div className={cl("picker-section-content")}>
-                    {setData.emotes.map(emote => <EmoteButton setId={setData.id} emoteData={emote} updatePreview={props.updatePreview} />)}
+                    {setData.emotes.map(emote => <EmoteButton key={emote.id} setId={setData.id} emoteData={emote} updatePreview={props.updatePreview} />)}
                 </div>
                 : null
             }
@@ -383,25 +379,24 @@ function EmoteSection(props: EmoteSectionProps): JSX.Element {
     );
 }
 
-
 type EmoteButtonProps = { setId: string, emoteData: ParsedEmote, updatePreview?: Function; };
 
 function EmoteButton(props: EmoteButtonProps): JSX.Element {
-    let emote = props.emoteData;
-    let loadEmoteScale = settings.store.loadEmoteScale;
-    let sendEmoteScale = settings.store.sendEmoteScale;
+    const emote = props.emoteData;
+    const { loadEmoteScale } = settings.store;
+    const { sendEmoteScale } = settings.store;
 
-    let pickerUrls = settings.store.animatedPickerEmotes ? emote.urls.animated : emote.urls.static;
-    let inspectorUrls = settings.store.animatedInspectorEmotes ? emote.urls.animated : emote.urls.static;
-    let sendUrls = settings.store.sendAnimatedEmotes ? emote.urls.animated : emote.urls.static;
+    const pickerUrls = settings.store.animatedPickerEmotes ? emote.urls.animated : emote.urls.static;
+    const inspectorUrls = settings.store.animatedInspectorEmotes ? emote.urls.animated : emote.urls.static;
+    const sendUrls = settings.store.sendAnimatedEmotes ? emote.urls.animated : emote.urls.static;
 
     return (
         <div
             className={cl("picker-emote-wrapper", "clickable-button")}
-            stv-set-id={props.setId}
-            stv-emote-name={emote.alias}
-            stv-emote-send-url={sendUrls[sendEmoteScale]}
-            stv-emote-inspector-url={inspectorUrls[loadEmoteScale]}
+            data-stv-set-id={props.setId}
+            data-stv-emote-name={emote.alias}
+            data-stv-emote-send-url={sendUrls[sendEmoteScale]}
+            data-stv-emote-inspector-url={inspectorUrls[loadEmoteScale]}
             onMouseEnter={props.updatePreview as unknown as React.MouseEventHandler<HTMLDivElement>}
             onClick={insertEmoteIntoChatInput}
         >
@@ -414,18 +409,17 @@ function EmoteButton(props: EmoteButtonProps): JSX.Element {
     );
 }
 
-
 type EmoteInspectorPreviewState = { setId: string, emoteName: string, emoteSrc: string; };
 type EmoteInspectorPreviewProps = { data: EmoteInspectorPreviewState | null; };
 
 function EmoteInspectorPreview(props: EmoteInspectorPreviewProps): JSX.Element {
-    let content: Partial<EmoteInspectorPreviewState> = props.data ?? {};
+    const content: Partial<EmoteInspectorPreviewState> = props.data ?? {};
 
     if (!content.setId || !content.emoteName || !content.emoteSrc) {
         return (<div></div>);
     }
 
-    let setData = emoteSets[content.setId];
+    const setData = emoteSets[content.setId];
 
     return (
         <div className={cl("inspector-wrapper")}>
@@ -446,37 +440,34 @@ function EmoteInspectorPreview(props: EmoteInspectorPreviewProps): JSX.Element {
     );
 }
 
-
-
 function searchEmotes(setEmoteDisplayData: Function, updatePreview: Function, query: string = "", global: boolean = false) {
     // TODO: add global check here
 
     query = query.trim().toLowerCase();
 
-    let result: JSX.Element[] = [];
+    const result: JSX.Element[] = [];
 
     if (query) {
-        for (let [setId, setData] of Object.entries(emoteSets)) {
+        for (const [setId, setData] of Object.entries(emoteSets)) {
             setData.emotes.forEach(emote => {
                 if (emote.alias.toLowerCase().includes(query)) {
-                    result.push(<EmoteButton setId={setId} emoteData={emote} updatePreview={updatePreview} />);
+                    result.push(<EmoteButton key={`${setId}-${emote.id}`} setId={setId} emoteData={emote} updatePreview={updatePreview} />);
                 }
             });
         }
     } else {
-        for (let [setId, setData] of Object.entries(emoteSets)) {
-            result.push(<EmoteSection setData={setData} updatePreview={updatePreview} />);
+        for (const [setId, setData] of Object.entries(emoteSets)) {
+            result.push(<EmoteSection key={setId} setData={setData} updatePreview={updatePreview} />);
         }
     }
 
     setEmoteDisplayData(result);
 }
 
-
 function insertEmoteIntoChatInput(e) {
     let targetEl: Element = e.target;
 
-    if (targetEl.tagName == "IMG") {
+    if (targetEl.tagName === "IMG") {
         if (!targetEl.parentElement) {
             logger.error("Failed to get clicked emote: img tag does not have a parent");
             return;
@@ -484,8 +475,9 @@ function insertEmoteIntoChatInput(e) {
         targetEl = targetEl.parentElement;
     }
 
-    let url = targetEl.attributes["stv-emote-send-url"].value;
-    let emoteName = targetEl.attributes["stv-emote-name"].value ?? "emote";
+    const url = targetEl.getAttribute("data-stv-emote-send-url");
+    if (!url) return;
+    const emoteName = targetEl.getAttribute("data-stv-emote-name") ?? "emote";
 
     settings.store.sendAttachments
         ? uploadEmote(url, emoteName)
@@ -496,10 +488,9 @@ function insertEmoteIntoChatInput(e) {
     }
 }
 
-
 async function uploadEmote(url: string, name: string = "emote") {
-    let channelId = SelectedChannelStore.getChannelId();
-    let channel = ChannelStore.getChannel(channelId);
+    const channelId = SelectedChannelStore.getChannelId();
+    const channel = ChannelStore.getChannel(channelId);
 
     let filename = url.split("/").pop();
     filename = filename ? [name, filename].join("_") : name;

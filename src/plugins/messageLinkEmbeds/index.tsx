@@ -441,19 +441,30 @@ export default definePlugin({
     },
 
     start() {
-        addMessageAccessory("MessageLinkEmbeds", props => {
-            if (!messageLinkRegex.test(props.message.content))
-                return null;
+        addMessageAccessory(
+            "MessageLinkEmbeds",
+            props => {
+                if (!messageLinkRegex.test(props.message.content))
+                    return null;
 
-            // need to reset the regex because it's global
-            messageLinkRegex.lastIndex = 0;
+                // need to reset the regex because it's global
+                messageLinkRegex.lastIndex = 0;
 
-            return (
-                <MessageEmbedAccessory
-                    message={props.message}
-                />
-            );
-        }, 4 /* just above rich embeds */);
+                return (
+                    <MessageEmbedAccessory
+                        message={props.message}
+                    />
+                );
+            },
+            4 /* just above rich embeds */,
+            props => {
+                const content = props.message?.content;
+                if (!content || !content.includes("/channels/")) return false;
+                const matched = messageLinkRegex.test(content);
+                messageLinkRegex.lastIndex = 0;
+                return matched;
+            }
+        );
     },
     stop() {
         removeMessageAccessory("MessageLinkEmbeds");

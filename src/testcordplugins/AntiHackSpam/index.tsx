@@ -1,31 +1,31 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import { definePluginSettings } from "@api/Settings";
-import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
-import definePlugin, { OptionType } from "@utils/types";
-import { findByPropsLazy } from "@webpack";
 import { Button } from "@components/Button";
 import { Divider } from "@components/Divider";
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
 import { Text } from "@components/Text";
+import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
+import definePlugin, { OptionType } from "@utils/types";
+import { findByPropsLazy } from "@webpack";
 import {
     Constants,
     FluxDispatcher,
     GuildStore,
     React,
     RestAPI,
+    showToast,
     TextInput,
     UserStore,
-    showToast,
 } from "@webpack/common";
 
 interface Attachment { url: string; proxy_url?: string; }
-interface Mention    { id: string; }
+interface Mention { id: string; }
 interface Embed { type?: string; url?: string; }
 interface Message {
     id: string;
@@ -47,7 +47,7 @@ interface SearchHit {
     mention_everyone?: boolean;
 }
 
-const GuildChannelStore    = findByPropsLazy("getChannels", "getDefaultChannel");
+const GuildChannelStore = findByPropsLazy("getChannels", "getDefaultChannel");
 const PrivateChannelsStore = findByPropsLazy("getSortedPrivateChannels");
 
 const DEF_BLACKLIST = "u.to";
@@ -161,14 +161,14 @@ const settings = definePluginSettings({
     },
 });
 
-const tsRings      = new Map<string, Float64Array>();
-const tsHeads      = new Map<string, number>();
-const tsCounts     = new Map<string, number>();
-let   cachedUid    = "";
-const blocked      = new Set<string>();
-const channelBuf   = new Map<string, string[]>();
+const tsRings = new Map<string, Float64Array>();
+const tsHeads = new Map<string, number>();
+const tsCounts = new Map<string, number>();
+let cachedUid = "";
+const blocked = new Set<string>();
+const channelBuf = new Map<string, string[]>();
 const channelPurge = new Map<string, number>();
-const channelCool  = new Map<string, number>();
+const channelCool = new Map<string, number>();
 const recentChannelHits = new Map<string, number>();
 const CHAN_BUF_MAX = 30;
 const PURGE_WINDOW = 60_000;
@@ -238,8 +238,8 @@ function pushTsChan(cid: string, now: number): void {
 }
 
 function countRecentChan(cid: string, now: number, windowMs: number): number {
-    const ring  = tsRings.get(cid);
-    const head  = tsHeads.get(cid) ?? 0;
+    const ring = tsRings.get(cid);
+    const head = tsHeads.get(cid) ?? 0;
     const count = tsCounts.get(cid) ?? 0;
     if (!ring) return 0;
     let n = 0;
@@ -257,7 +257,7 @@ function toArr<T>(x: any): T[] {
 }
 
 function effectiveMentions(msg: Message): number {
-    const uid   = getUid();
+    const uid = getUid();
     const users = toArr<Mention>(msg.mentions).filter(m => m.id !== uid).length;
     const broad = (msg.mention_everyone || /@everyone|@here/.test(msg.content)) ? 1 : 0;
     return users + broad;
@@ -277,7 +277,7 @@ let cachedWlStr = "";
 function getBlRe(): RegExp {
     if (cachedBlStr !== settings.store.blacklistDomains) {
         cachedBlStr = settings.store.blacklistDomains;
-        cachedBlRe  = makeDomainRe(cachedBlStr);
+        cachedBlRe = makeDomainRe(cachedBlStr);
     }
     return cachedBlRe!;
 }
@@ -285,14 +285,14 @@ function getBlRe(): RegExp {
 function getWlRe(): RegExp {
     if (cachedWlStr !== settings.store.whitelistDomains) {
         cachedWlStr = settings.store.whitelistDomains;
-        cachedWlRe  = makeDomainRe(cachedWlStr);
+        cachedWlRe = makeDomainRe(cachedWlStr);
     }
     return cachedWlRe!;
 }
 
 let scamDomainSet: Set<string> = new Set();
 let scamListFetchedAt = 0;
-let scamListFetching  = false;
+let scamListFetching = false;
 
 async function refreshScamList(force = false): Promise<void> {
     if (!settings.store.scamListEnabled) return;
@@ -306,7 +306,7 @@ async function refreshScamList(force = false): Promise<void> {
         if (!res.ok) return;
         const data = await res.json();
         if (Array.isArray(data) && data.length) {
-            scamDomainSet    = new Set(data.map((d: unknown) => String(d).trim().toLowerCase()).filter(Boolean));
+            scamDomainSet = new Set(data.map((d: unknown) => String(d).trim().toLowerCase()).filter(Boolean));
             scamListFetchedAt = Date.now();
         }
     } catch { }
@@ -385,13 +385,13 @@ function blockIds(cid: string, ids: string[]): void {
 }
 
 function historicalEffectiveMentions(m: SearchHit): number {
-    const uid   = getUid();
+    const uid = getUid();
     const users = toArr<Mention>(m.mentions).filter(x => x.id !== uid).length;
     const broad = (m.mention_everyone || /@everyone|@here/.test(m.content ?? "")) ? 1 : 0;
     return users + broad;
 }
 
-let sweepingChannels = new Set<string>();
+const sweepingChannels = new Set<string>();
 // Bumped on stop so an in-flight sweep stops deleting instead of outliving the plugin.
 let sweepGeneration = 0;
 
@@ -402,11 +402,11 @@ async function autoSweepChannel(cid: string, excludeIds: string[]): Promise<void
     sweepingChannels.add(cid);
     const generation = sweepGeneration;
 
-    const uid       = getUid();
-    const hashes    = getSpamHashes(settings.store.spamImageHashes);
-    const exclude   = new Set(excludeIds);
-    const maxP      = Math.max(1, settings.store.autoCleanPages);
-    const delay     = settings.store.deleteCooldownMs;
+    const uid = getUid();
+    const hashes = getSpamHashes(settings.store.spamImageHashes);
+    const exclude = new Set(excludeIds);
+    const maxP = Math.max(1, settings.store.autoCleanPages);
+    const delay = settings.store.deleteCooldownMs;
     const minAttach = settings.store.minAttachmentsPerMessage;
 
     try {
@@ -430,11 +430,11 @@ async function autoSweepChannel(cid: string, excludeIds: string[]): Promise<void
                 if (m.author?.id !== uid) continue;
                 if (exclude.has(m.id) || blocked.has(m.id)) continue;
 
-                const content     = m.content ?? "";
+                const content = m.content ?? "";
                 const attachCount = toArr<Attachment>(m.attachments).length;
-                const hasAttach   = attachCount > 0;
-                const hasLink     = contentHasAnyNonWhitelistedLink(content);
-                const manyImages  = attachCount >= minAttach;
+                const hasAttach = attachCount > 0;
+                const hasLink = contentHasAnyNonWhitelistedLink(content);
+                const manyImages = attachCount >= minAttach;
                 const hasMentions = historicalEffectiveMentions(m) > 0;
 
                 const isMatch = hasSpamAttachment(m, hashes)
@@ -478,12 +478,12 @@ function onMessage({ message: msg }: { message: Message }): void {
 
     if (isCooled(msg.channel_id)) return;
 
-    const eff         = effectiveMentions(msg);
-    const hasLink     = contentHasAnyNonWhitelistedLink(msg.content);
+    const eff = effectiveMentions(msg);
+    const hasLink = contentHasAnyNonWhitelistedLink(msg.content);
     const attachCount = toArr(msg.attachments).length + toArr<Embed>(msg.embeds).length;
-    const hasFile     = attachCount > 0;
-    const hasSus      = hasLink || hasFile;
-    const manyImages  = attachCount >= settings.store.minAttachmentsPerMessage;
+    const hasFile = attachCount > 0;
+    const hasSus = hasLink || hasFile;
+    const manyImages = attachCount >= settings.store.minAttachmentsPerMessage;
 
     if (manyImages || (hasSus && eff > 0)) {
         const distinctChannels = markGlobalHit(msg.channel_id, Date.now());
@@ -544,14 +544,14 @@ function hasSpamAttachment(msg: SearchHit, hashes: Set<string>): boolean {
 }
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
-let abortPurge    = false;
-let purgeRunning  = false;
-let purgeDeleted  = 0;
-let purgeStatus   = "Ready.";
+let abortPurge = false;
+let purgeRunning = false;
+let purgeDeleted = 0;
+let purgeStatus = "Ready.";
 let purgeListeners: Array<(status: string, deleted: number, done: boolean) => void> = [];
 
 function notifyListeners(status: string, deleted: number, done: boolean): void {
-    purgeStatus  = status;
+    purgeStatus = status;
     purgeDeleted = deleted;
     for (const fn of purgeListeners) fn(status, deleted, done);
 }
@@ -564,17 +564,17 @@ async function purgeSpamMessages(
     scanGuilds: boolean,
 ): Promise<void> {
     if (purgeRunning) return;
-    abortPurge   = false;
+    abortPurge = false;
     purgeRunning = true;
     purgeDeleted = 0;
     await refreshScamList();
 
-    const uid      = getUid();
-    const hashes   = getSpamHashes(hashesRaw);
-    const delay    = settings.store.deleteCooldownMs;
-    const maxP     = settings.store.maxPagesPerChannel;
-    const blRe     = makeDomainRe(blacklistRaw);
-    const wlRe     = makeDomainRe(whitelistRaw);
+    const uid = getUid();
+    const hashes = getSpamHashes(hashesRaw);
+    const delay = settings.store.deleteCooldownMs;
+    const maxP = settings.store.maxPagesPerChannel;
+    const blRe = makeDomainRe(blacklistRaw);
+    const wlRe = makeDomainRe(whitelistRaw);
     const minAttach = settings.store.minAttachmentsPerMessage;
 
     function hitsBl(content: string): boolean {
@@ -622,7 +622,7 @@ async function purgeSpamMessages(
                 const q: Record<string, string> = { limit: "100" };
                 if (before) q.before = before;
 
-                const res  = await RestAPI.get({ url: `/channels/${cid}/messages`, query: q });
+                const res = await RestAPI.get({ url: `/channels/${cid}/messages`, query: q });
                 const msgs = (res?.body ?? []) as SearchHit[];
                 if (!msgs.length) break;
                 before = msgs[msgs.length - 1].id;
@@ -631,9 +631,9 @@ async function purgeSpamMessages(
                     if (abortPurge) break;
                     if (m.author?.id !== uid) continue;
                     const attachCount = toArr<Attachment>(m.attachments).length;
-                    const hasAttach   = attachCount > 0;
-                    const hasLink     = contentHasAnyNonWhitelistedLink(m.content ?? "");
-                    const manyImages  = attachCount >= minAttach;
+                    const hasAttach = attachCount > 0;
+                    const hasLink = contentHasAnyNonWhitelistedLink(m.content ?? "");
+                    const manyImages = attachCount >= minAttach;
                     const hasMentions = historicalEffectiveMentions(m) > 0;
                     const isMatch = hasSpamAttachment(m, hashes)
                         || hitsBl(m.content ?? "")
@@ -713,13 +713,13 @@ function Toggle({ checked, onChange, disabled }: {
 }
 
 function PurgeModal({ modalProps }: { modalProps: any; }) {
-    const [status,    setStatus]    = React.useState<string>(purgeStatus);
-    const [running,   setRunning]   = React.useState(purgeRunning);
-    const [done,      setDone]      = React.useState(false);
-    const [deleted,   setDeleted]   = React.useState(purgeDeleted);
-    const [scanDMs,   setScanDMs]   = React.useState(true);
-    const [scanG,     setScanG]     = React.useState(true);
-    const [hashes,    setHashes]    = React.useState(settings.store.spamImageHashes);
+    const [status, setStatus] = React.useState<string>(purgeStatus);
+    const [running, setRunning] = React.useState(purgeRunning);
+    const [done, setDone] = React.useState(false);
+    const [deleted, setDeleted] = React.useState(purgeDeleted);
+    const [scanDMs, setScanDMs] = React.useState(true);
+    const [scanG, setScanG] = React.useState(true);
+    const [hashes, setHashes] = React.useState(settings.store.spamImageHashes);
     const [blacklist, setBlacklist] = React.useState(settings.store.blacklistDomains);
     const [whitelist, setWhitelist] = React.useState(settings.store.whitelistDomains);
 
@@ -754,7 +754,7 @@ function PurgeModal({ modalProps }: { modalProps: any; }) {
         </div>
     );
 
-    const statusColor  = done ? "#3ba55d" : running ? "#00b0f4" : "var(--text-normal, #dcddde)";
+    const statusColor = done ? "#3ba55d" : running ? "#00b0f4" : "var(--text-normal, #dcddde)";
     const statusBorder = done ? "1px solid #3ba55d" : running ? "1px solid #00b0f4" : "1px solid var(--background-modifier-accent, #4f545c)";
 
     return (

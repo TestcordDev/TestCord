@@ -12,6 +12,7 @@ import { ScreenshareIcon } from "@components/Icons";
 import { EquicordDevs, TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
+import { startCameraControls, stopCameraControls } from "./cameraControls";
 import {
     getGoLiveStreamEnhanceSourceOption,
     getGoLiveStreamEnhanceSourceType,
@@ -24,9 +25,8 @@ import { openStreamSettings } from "./components/StreamSettings";
 import { ViewerControls } from "./components/ViewerControls";
 import { mediaButtonMenuPatch, streamContextPatch, userContextPatch } from "./contextMenus";
 import { requestLocalPreview, setLocalPreviewChangeListener } from "./customPreviewImage";
-import { streamEnhancerPatches } from "./patches";
 import { startImmersiveFullscreen, stopImmersiveFullscreen } from "./fullscreen";
-import { startCameraControls, stopCameraControls } from "./cameraControls";
+import { streamEnhancerPatches } from "./patches";
 import { startPreviewSender, stopPreviewSender } from "./previewSender";
 import { getPreviewRefreshIntervalMs, getPreviewThumbnailDataUrl, refreshCustomPreview, shouldSpoofStreamPanelPreview, stopCustomPreviewLoader, streamEnhancerRuntime, streamEnhancerSettings } from "./settings";
 import { installShareCapture, uninstallShareCapture } from "./shareCapture";
@@ -89,7 +89,7 @@ const streamEnhancer = definePlugin({
         });
         streamState.startAutoWatch();
         startImmersiveFullscreen(() => {
-            const config = streamEnhancerSettings.store.config;
+            const { config } = streamEnhancerSettings.store;
             return {
                 doubleClick: config.immersiveFullscreenDoubleClick ?? true,
                 hotkey: config.immersiveFullscreenHotkey || "KeyF",
@@ -98,7 +98,7 @@ const streamEnhancer = definePlugin({
             };
         });
         startCameraControls(() => {
-            const config = streamEnhancerSettings.store.config;
+            const { config } = streamEnhancerSettings.store;
             return {
                 wheelZoom: config.cameraWheelZoom ?? true,
                 dragPan: config.cameraDragPan ?? true,

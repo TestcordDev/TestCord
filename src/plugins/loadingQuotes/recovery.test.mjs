@@ -17,7 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const read = path => readFileSync(resolve(here, path), "utf8");
 function load(path, imports = {}) {
     const filename = resolve(here, path);
-    const code = transformSync(readFileSync(filename, "utf8"), { loader: filename.endsWith("tsx") ? "tsx" : "ts", format: "cjs", jsxFactory: "React.createElement" }).code;
+    const { code } = transformSync(readFileSync(filename, "utf8"), { loader: filename.endsWith("tsx") ? "tsx" : "ts", format: "cjs", jsxFactory: "React.createElement" });
     const module = { exports: {} };
     vm.runInNewContext(code, { module, exports: module.exports, require(id) {
         assert.ok(Object.hasOwn(imports, id), `Unexpected import ${id}`);
@@ -58,7 +58,7 @@ const plugin = load("index.ts", {
     "./MiddleFinger": { MiddleFinger: load("MiddleFinger.tsx", { "@webpack/common": common }).MiddleFinger },
     "./style.css?managed": { default: "spectrum-style" }
 }).default;
-const store = plugin.settings.store;
+const { store } = plugin.settings;
 for (const key of ["jokeStrings", "loadingIllustration", "developerVoiceSpectrum"]) assert.equal(store[key], false, `${key} must be opt-in`);
 for (const [key, translations] of Object.entries(messages)) {
     for (const locale of Object.keys(translations)) assert.equal(localizeJoke("Original", key, locale, true), translations[locale]);

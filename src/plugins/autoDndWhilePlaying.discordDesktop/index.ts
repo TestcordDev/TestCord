@@ -125,7 +125,7 @@ export default definePlugin({
         generation++;
         UserSettingsProtoStore.removeChangeListener(handleUserSettingsChange);
         const restore = session.saved;
-        const applied = session.applied;
+        const { applied } = session;
         session = { saved: null, applied: null, active: false };
         if (restore !== null && applied === StatusSettings.getSetting()) {
             return StatusSettings.updateSetting(restore).catch(error => console.error("[AutoDNDWhilePlaying] Could not restore presence", error));

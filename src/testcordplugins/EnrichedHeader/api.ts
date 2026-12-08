@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 export const HEADER_ZONES = ["leading", "beforeBreadcrumb", "breadcrumb", "title", "afterTitle", "toolbar", "trailing"] as const;
 
 export type HeaderZone = typeof HEADER_ZONES[number];
@@ -48,4 +54,3 @@ declare global {
         __enrichedHeader?: EnrichedHeaderAPI;
     }
 }
-

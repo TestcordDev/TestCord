@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 /** Discord's free Favorites quota. Nitro (tier 2) raises this to 200 on the server. */
 export const SERVER_CHANNEL_LIMIT = 3;
 

@@ -1,15 +1,14 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import { randomUUID } from "node:crypto";
-import { BrowserWindow, Menu, session } from "electron";
-import type { Event, IpcMainInvokeEvent, Session, WebContents } from "electron";
 
-import { blockedHost, BROWSERLEAKS_URL, ENGINES, parseOptions, removeHeader, safeUrl } from "./shared";
-import type { BrowserOptions, NativeResult } from "./shared";
+import { BrowserWindow, type Event, type IpcMainInvokeEvent, Menu, type Session, session, type WebContents } from "electron";
+
+import { blockedHost, BROWSERLEAKS_URL, type BrowserOptions, ENGINES, type NativeResult, parseOptions, removeHeader, safeUrl } from "./shared";
 
 interface Page {
     owner: WebContents;

@@ -33,8 +33,8 @@ const settings = definePluginSettings({
     },
     messageLengthLimit: {
         type: OptionType.NUMBER,
-        description: "Maximum length of message to process",
-        default: 50,
+        description: "Skip messages longer than this limit (0 processes the first 200 characters)",
+        default: 0,
     },
     processOwnMessages: {
         type: OptionType.BOOLEAN,
@@ -67,6 +67,8 @@ const settings = definePluginSettings({
 });
 
 let audioContext: AudioContext | null = null;
+const MAX_SOUND_BYTES = 512 * 1024;
+const FETCH_TIMEOUT_MS = 10000;
 
 // better than my old hardcoded garbage
 const highSounds = Array.from(
@@ -90,10 +92,19 @@ async function initSoundBuffers() {
 
 async function loadSound(url: string): Promise<AudioBuffer> {
     if (!audioContext) audioContext = new AudioContext();
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("Network response was not OK");
-    const arrayBuffer = await response.arrayBuffer();
-    return audioContext.decodeAudioData(arrayBuffer);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error("Network response was not OK");
+        const length = Number(response.headers.get("content-length"));
+        if (length > MAX_SOUND_BYTES) throw new Error("Sound exceeds size limit");
+        const arrayBuffer = await response.arrayBuffer();
+        if (arrayBuffer.byteLength > MAX_SOUND_BYTES) throw new Error("Sound exceeds size limit");
+        return audioContext.decodeAudioData(arrayBuffer);
+    } finally {
+        clearTimeout(timeout);
+    }
 }
 
 async function generateAnimalese(text: string): Promise<AudioBuffer | null> {
@@ -130,8 +141,10 @@ async function generateAnimalese(text: string): Promise<AudioBuffer | null> {
         return null;
     }
 
-    const totalDuration = soundIndices.length * 0.1;
-    const frameCount = Math.max(1, Math.floor(audioContext.sampleRate * totalDuration));
+    const { speed, pitch } = settings.store;
+    const baseLetterDuration = Math.floor(audioContext.sampleRate * (0.09 / speed));
+    const maxSoundLength = Math.max(...soundIndices.map(index => soundBuffers[index]?.length ?? 0));
+    const frameCount = Math.max(1, (soundIndices.length - 1) * baseLetterDuration + Math.ceil(maxSoundLength / (2.8 * pitch)));
 
     const outputBuffer = audioContext.createBuffer(
         1,
@@ -141,7 +154,6 @@ async function generateAnimalese(text: string): Promise<AudioBuffer | null> {
     const outputData = outputBuffer.getChannelData(0);
 
     let offset = 0;
-    const baseLetterDuration = audioContext.sampleRate * (0.09 / settings.store.speed);
     // ~90ms per letter at 1x speed (tweakable!)
 
     for (let i = 0; i < soundIndices.length; i++) {
@@ -149,7 +161,7 @@ async function generateAnimalese(text: string): Promise<AudioBuffer | null> {
         if (!buffer) continue;
 
         const variation = 0.15;
-        let pitchShift = (2.8 * settings.store.pitch) + (Math.random() * variation);
+        let pitchShift = (2.8 * pitch) + (Math.random() * variation);
 
         const isQuestion = text_lower.endsWith("?");
         if (isQuestion && i >= soundIndices.length * 0.8) {
@@ -207,19 +219,17 @@ export default definePlugin({
             if (message.state === "SENDING") return;
             if (!message.content || message.author?.bot || channelId !== SelectedChannelStore.getChannelId()) return;
 
-            const urlPattern = /https?:\/\/[^\s]+/;
-            const maxLength = settings.store.messageLengthLimit || 100;
+            const maxLength = settings.store.messageLengthLimit;
             const processOwnMessages = settings.store.processOwnMessages ?? true;
 
             if (
-                urlPattern.test(message.content)
-                || message.content.length > maxLength
+                maxLength > 0 && message.content.length > maxLength
                 || !processOwnMessages
                 && String(message.author.id) === String(UserStore.getCurrentUser().id)
             ) return;
 
             try {
-                const buffer = await generateAnimalese(message.content);
+                const buffer = await generateAnimalese(message.content.slice(0, 200));
                 if (buffer) await playSound(buffer, settings.store.volume);
             } catch (err) {
                 console.error("[Animalese]", err);

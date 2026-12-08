@@ -15,7 +15,7 @@ import { Paragraph } from "@components/Paragraph";
 import { convert as convertLineEP, getIdFromUrl as getLineEmojiPackIdFromUrl, getStickerPackById as getLineEmojiPackById, isLineEmojiPackHtml, parseHtml as getLineEPFromHtml } from "@equicordplugins/moreStickers.desktop/lineEmojis";
 import { convert as convertLineSP, getIdFromUrl as getLineStickerPackIdFromUrl, getStickerPackById as getLineStickerPackById, isLineStickerPackHtml, parseHtml as getLineSPFromHtml } from "@equicordplugins/moreStickers.desktop/lineStickers";
 import { isV1, migrate } from "@equicordplugins/moreStickers.desktop/migrate-v1";
-import { deleteStickerPack, getStickerPack, getStickerPackMetas, saveStickerPack, addDcconStickerPack } from "@equicordplugins/moreStickers.desktop/stickers";
+import { addDcconStickerPack,deleteStickerPack, getStickerPack, getStickerPackMetas, saveStickerPack } from "@equicordplugins/moreStickers.desktop/stickers";
 import { SettingsTabsKey, Sticker, StickerPack, StickerPackMeta } from "@equicordplugins/moreStickers.desktop/types";
 import { cl, clPicker, Mutex } from "@equicordplugins/moreStickers.desktop/utils";
 import { React, showToast, TabBar, TextArea } from "@webpack/common";

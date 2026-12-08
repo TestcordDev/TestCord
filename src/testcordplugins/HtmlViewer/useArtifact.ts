@@ -1,9 +1,11 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+
 import { useEffect, useState } from "@webpack/common";
+
 import { fetchArtifact } from "./fetchArtifact";
 
 const htmlCache = new Map<string, string>();

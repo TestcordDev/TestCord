@@ -3,6 +3,7 @@
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+
 import { mergePluginFeatures } from "@utils/mergedPlugins";
 import definePlugin, { OptionType } from "@utils/types";
 

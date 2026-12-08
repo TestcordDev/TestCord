@@ -25,11 +25,41 @@ export type ClassNameFactoryArg = string | string[] | Record<string, unknown> | 
  * // => "plugin-base plugin-item plugin-editable plugin-disabled"
  */
 export const classNameFactory = (prefix: string = "") => (...args: ClassNameFactoryArg[]) => {
-    const classNames = new Set<string>();
-    for (const arg of args) {
-        if (arg && typeof arg === "string") classNames.add(arg);
-        else if (Array.isArray(arg)) arg.forEach(name => classNames.add(name));
-        else if (arg && typeof arg === "object") Object.entries(arg).forEach(([name, value]) => value && classNames.add(name));
+    const len = args.length;
+    if (len === 0) return "";
+    if (len === 1) {
+        const a = args[0];
+        if (!a) return "";
+        if (typeof a === "string") return prefix + a;
+    } else if (len === 2) {
+        const a = args[0];
+        const b = args[1];
+        if (typeof a === "string" && typeof b === "string") {
+            if (!a) return b ? prefix + b : "";
+            if (!b || a === b) return prefix + a;
+            return `${prefix}${a} ${prefix}${b}`;
+        }
     }
-    return Array.from(classNames, name => prefix + name).join(" ");
+
+    const classNames = new Set<string>();
+    for (let i = 0; i < len; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (typeof arg === "string") {
+            classNames.add(arg);
+        } else if (Array.isArray(arg)) {
+            for (let j = 0; j < arg.length; j++) classNames.add(arg[j]);
+        } else if (typeof arg === "object") {
+            for (const key in arg) {
+                if (Object.hasOwn(arg, key) && arg[key]) classNames.add(key);
+            }
+        }
+    }
+
+    if (classNames.size === 0) return "";
+    let out = "";
+    for (const name of classNames) {
+        out = out ? `${out} ${prefix}${name}` : prefix + name;
+    }
+    return out;
 };

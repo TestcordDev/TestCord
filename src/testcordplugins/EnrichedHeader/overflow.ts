@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 export interface HeaderOverflowController {
     setup(titleBar: HTMLElement, toolbar: HTMLElement): void;
     update(): void;
@@ -69,8 +75,8 @@ export function createHeaderOverflowController(): HeaderOverflowController {
     }
 
     function hasMeasuredOverflow(element: HTMLElement): boolean | null {
-        const clientWidth = element.clientWidth;
-        const scrollWidth = element.scrollWidth;
+        const { clientWidth } = element;
+        const { scrollWidth } = element;
         if (clientWidth > 0 || scrollWidth > 0) {
             return scrollWidth > clientWidth + 1;
         }

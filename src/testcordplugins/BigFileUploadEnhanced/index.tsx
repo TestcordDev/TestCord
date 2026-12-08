@@ -882,6 +882,16 @@ export default definePlugin({
         "channel-attach": ctxMenuPatch,
     },
 
+    shouldRenderMessageAccessory(props: Record<string, any>) {
+        if (!settings.store.renderImagePreviews) return false;
+        const message = props?.message;
+        const content = message?.content;
+        if (typeof content !== "string" || !content) return false;
+        if (Array.isArray(message?.embeds) && message.embeds.length) return false;
+        if (Array.isArray(message?.attachments) && message.attachments.length) return false;
+        return Boolean(tryGetPreviewableCatboxUrl(content));
+    },
+
     renderMessageAccessory(props: Record<string, any>) {
         if (!settings.store.renderImagePreviews) return;
 

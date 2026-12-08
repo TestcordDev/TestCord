@@ -111,10 +111,20 @@ export function getBtnLabel(el: HTMLElement): string | null {
     );
 }
 
-export function getAllButtons(withCallButtons = true): HTMLElement[] {
+const SCOPED_PANEL_BUTTONS = ":scope > [class*=\"container_\"] > [class*=\"buttons_\"]";
+
+export function getAllButtons(withCallButtons = true, panelsRoot?: Element | null): HTMLElement[] {
     const out: HTMLElement[] = [];
-    collectButtons(document.querySelector(S.panelButtons) as HTMLElement | null, out);
-    if (withCallButtons) collectButtons(document.querySelector(S.callControls) as HTMLElement | null, out);
+    const panelButtonsEl = panelsRoot
+        ? panelsRoot.querySelector<HTMLElement>(SCOPED_PANEL_BUTTONS)
+        : document.querySelector<HTMLElement>(S.panelButtons);
+    collectButtons(panelButtonsEl, out);
+    if (withCallButtons) {
+        const callControlsEl = panelsRoot
+            ? panelsRoot.querySelector<HTMLElement>(S.callControls)
+            : document.querySelector<HTMLElement>(S.callControls);
+        collectButtons(callControlsEl, out);
+    }
     return out;
 }
 

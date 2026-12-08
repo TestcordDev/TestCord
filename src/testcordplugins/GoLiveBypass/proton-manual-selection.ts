@@ -135,7 +135,7 @@ export function reduceProtonRouteEvent(
         return next;
     }
 
-    const server = event.server;
+    const { server } = event;
     const candidate = { ...(next.get(server) ?? emptyCandidate(server)) };
 
     if (isPublicText(event.country, 64)) candidate.country = cleanText(event.country, 64);

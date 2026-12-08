@@ -73,5 +73,5 @@ test("ShowMeYourName runs every hook before its surface and author gates", () =>
 test("emoji wrapping lives in its own component so it cannot shift the name renderer's hook order", () => {
     const body = namedFunction("renderUsername").getText(source);
     assert.equal(body.includes("wrapEmojis("), false, "renderUsername must not call the useMemo-based wrapEmojis hook");
-    assert.equal(namedFunction("EmojiText").getText(source).includes("wrapEmojis("), true);
+    assert.equal(namedFunction("WrappedEmojiText").getText(source).includes("wrapEmojis("), true);
 });

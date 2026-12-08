@@ -658,7 +658,7 @@ export function restoreManualProfileIfNeeded(): boolean {
 }
 
 export function isActive(): boolean {
-    return !!settings.store.spoofActive && !!cached;
+    return !!cached && !!settings.plain.spoofActive;
 }
 
 export function setEnabled(value: boolean) {

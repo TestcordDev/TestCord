@@ -13,17 +13,113 @@ import serverSource from "file://./sidecar/server.py?trim=false";
 import simplexSource from "file://./sidecar/simplex.py?trim=false";
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "fs";
 import { homedir } from "os";
-import { join } from "path";
+import { basename, delimiter, join } from "path";
 
 export interface StartOptions { ownerId: string; pythonPath: string; simplexBinary: string; cwtchLibrary: string; torPath: string; }
 export type Result = Record<string, unknown>;
-const approved = new Set<string>();
-const kinds = {
-    python: ["/usr/bin/python3", "/usr/local/bin/python3"],
-    simplex: ["/opt/simplex/lib/app/resources/libsimplex.so", "/usr/lib/simplex/libsimplex.so", "/usr/local/lib/libsimplex.so"],
-    cwtch: ["/usr/lib/cwtch/libCwtch.so", "/usr/local/lib/libCwtch.so"],
-    tor: ["/usr/bin/tor", "/usr/local/bin/tor"],
-};
+
+const IS_WIN = process.platform === "win32";
+const IS_MAC = process.platform === "darwin";
+const APPROVED_FILE = join(DATA_DIR, "e2eeChat", "approved-paths.json");
+
+function loadApproved(): Set<string> {
+    try {
+        if (!existsSync(APPROVED_FILE)) return new Set();
+        const parsed = JSON.parse(readFileSync(APPROVED_FILE, "utf8"));
+        if (!Array.isArray(parsed)) return new Set();
+        return new Set(parsed.filter((p): p is string => typeof p === "string"));
+    } catch {
+        return new Set();
+    }
+}
+
+function saveApproved(set: Set<string>) {
+    try {
+        const dir = join(DATA_DIR, "e2eeChat");
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        writeFileSync(APPROVED_FILE, JSON.stringify([...set], null, 2), { mode: 0o600 });
+    } catch { /* best-effort persistence */ }
+}
+
+const approved = loadApproved();
+
+function findOnPath(names: string[]): string[] {
+    const pathEnv = process.env.PATH ?? "";
+    const found: string[] = [];
+    for (const dir of pathEnv.split(delimiter).filter(Boolean)) {
+        for (const name of names) {
+            const candidate = join(dir, name);
+            if (existsSync(candidate)) found.push(candidate);
+        }
+    }
+    return found;
+}
+
+function candidatesFor(kind: "python" | "simplex" | "cwtch" | "tor"): string[] {
+    const localAppData = process.env.LOCALAPPDATA ?? "";
+    const programFiles = process.env.ProgramFiles ?? "C:\\Program Files";
+    const programFilesX86 = process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";
+
+    if (kind === "python") {
+        if (IS_WIN) return findOnPath(["python3.exe", "python.exe", "py.exe"]);
+        if (IS_MAC) return ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3", ...findOnPath(["python3"])];
+        return ["/usr/bin/python3", "/usr/local/bin/python3", ...findOnPath(["python3"])];
+    }
+    if (kind === "simplex") {
+        if (IS_WIN) {
+            return [
+                join(programFiles, "SimpleX", "libsimplex.dll"),
+                join(localAppData, "Programs", "SimpleX", "libsimplex.dll"),
+                ...findOnPath(["simplex-chat.exe", "libsimplex.dll"]),
+            ];
+        }
+        if (IS_MAC) {
+            return [
+                "/Applications/SimpleX.app/Contents/Resources/libsimplex.dylib",
+                "/opt/homebrew/bin/simplex-chat",
+                "/usr/local/bin/simplex-chat",
+                ...findOnPath(["simplex-chat"]),
+            ];
+        }
+        return ["/opt/simplex/lib/app/resources/libsimplex.so", "/usr/lib/simplex/libsimplex.so", "/usr/local/lib/libsimplex.so", ...findOnPath(["simplex-chat"])];
+    }
+    if (kind === "cwtch") {
+        if (IS_WIN) {
+            return [
+                join(programFiles, "Cwtch", "libCwtch.dll"),
+                join(programFilesX86, "Cwtch", "libCwtch.dll"),
+                join(localAppData, "Programs", "Cwtch", "libCwtch.dll"),
+            ];
+        }
+        if (IS_MAC) {
+            return [
+                "/Applications/Cwtch.app/Contents/Frameworks/libCwtch.dylib",
+                "/opt/homebrew/lib/libCwtch.dylib",
+                "/usr/local/lib/libCwtch.dylib",
+            ];
+        }
+        return ["/usr/lib/cwtch/libCwtch.so", "/usr/local/lib/libCwtch.so"];
+    }
+    // tor
+    if (IS_WIN) {
+        return [
+            join(programFiles, "Tor", "tor.exe"),
+            join(localAppData, "Tor Browser", "Browser", "TorBrowser", "Tor", "tor.exe"),
+            ...findOnPath(["tor.exe"]),
+        ];
+    }
+    if (IS_MAC) return ["/opt/homebrew/bin/tor", "/usr/local/bin/tor", ...findOnPath(["tor"])];
+    return ["/usr/bin/tor", "/usr/local/bin/tor", ...findOnPath(["tor"])];
+}
+
+const VALID_KINDS = new Set(["python", "simplex", "cwtch", "tor"]);
+const DEFAULT_PLACEHOLDERS = new Set(["python3", "python", "python.exe", "simplex-chat", "libsimplex.so", "libsimplex.dll", "libCwtch.so", "libCwtch.dll", "tor", "tor.exe"]);
+
+function checkAccess(path: string, kind: string) {
+    const mode = IS_WIN || kind === "cwtch" || kind === "simplex" ? constants.R_OK : constants.X_OK;
+    accessSync(path, mode);
+}
+
 let child: ChildProcess | undefined;
 let session: { owner: string; root: string; options: string; } | undefined;
 let pending: Promise<Result> | undefined;
@@ -33,15 +129,15 @@ let buffer: Buffer = Buffer.alloc(0);
 let ready: ((message: Result) => void) | undefined;
 const calls = new Map<number, { resolve: (value: Result) => void; timer: ReturnType<typeof setTimeout>; }>();
 
-function pathFor(kind: keyof typeof kinds, requested: string): string {
+function pathFor(kind: "python" | "simplex" | "cwtch" | "tor", requested: string): string {
     const env = process.env[`TESTCORD_E2EE_${kind.toUpperCase()}`];
-    const candidates = [...kinds[kind], ...(env ? [env] : [])];
-    const selected = requested && !["python3", "simplex-chat", "libsimplex.so", "tor"].includes(requested) ? requested : candidates.find(existsSync);
+    const candidates = [...candidatesFor(kind), ...(env ? [env] : [])];
+    const selected = requested && !DEFAULT_PLACEHOLDERS.has(requested) ? requested : candidates.find(existsSync);
     if (!selected || !existsSync(selected)) throw new Error(`${kind} is not installed. Use Choose file to select its executable or library.`);
     const canonical = realpathSync(selected);
     if (!approved.has(canonical) && !candidates.some(p => existsSync(p) && realpathSync(p) === canonical)) throw new Error("Custom program paths must be approved with the native file chooser.");
     if (!lstatSync(canonical).isFile()) throw new Error("The selected path is not a regular file.");
-    accessSync(canonical, ["cwtch", "simplex"].includes(kind) ? constants.R_OK : constants.X_OK);
+    checkAccess(canonical, kind);
     return canonical;
 }
 function failCalls(error: string) {
@@ -74,10 +170,10 @@ async function stopCurrentProcess() {
     failCalls("Provider process stopped. Check history before retrying an uncertain send.");
     if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
     await new Promise<void>(resolve => {
-        const timer = setTimeout(() => { proc.kill("SIGKILL"); resolve(); }, 10_000);
+        const timer = setTimeout(() => { try { proc.kill(IS_WIN ? undefined : "SIGKILL"); } catch { } resolve(); }, 10_000);
         proc.once("exit", () => { clearTimeout(timer); resolve(); });
         proc.stdin?.end();
-        proc.kill("SIGTERM");
+        try { proc.kill(IS_WIN ? undefined : "SIGTERM"); } catch { clearTimeout(timer); resolve(); }
     });
 }
 async function stopProcess() {
@@ -87,13 +183,14 @@ async function stopProcess() {
 app.once("before-quit", () => { void stopProcess(); });
 
 export async function choosePath(_: IpcMainInvokeEvent, kind: string): Promise<Result> {
-    if (!(kind in kinds)) return { error: "Unknown provider program." };
+    if (!VALID_KINDS.has(kind)) return { error: "Unknown provider program." };
     const result = await dialog.showOpenDialog({ title: `Select trusted ${kind} program`, properties: ["openFile"] });
     if (result.canceled || !result.filePaths[0]) return {};
     const path = realpathSync(result.filePaths[0]);
     if (!lstatSync(path).isFile()) return { error: "Select a regular executable or shared library." };
-    accessSync(path, ["cwtch", "simplex"].includes(kind) ? constants.R_OK : constants.X_OK);
+    checkAccess(path, kind);
     approved.add(path);
+    saveApproved(approved);
     return { path };
 }
 export function detect(_: IpcMainInvokeEvent, provider: string, opts: Pick<StartOptions, "simplexBinary" | "cwtchLibrary">): Result {
@@ -118,17 +215,35 @@ export async function start(_: IpcMainInvokeEvent, opts: StartOptions): Promise<
         await stopCurrentProcess();
         if (epoch !== generation) return { error: "Provider start was cancelled." };
         const python = pathFor("python", opts.pythonPath);
-        const env: NodeJS.ProcessEnv = { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: homedir(), PYTHONDONTWRITEBYTECODE: "1" };
+        const env: NodeJS.ProcessEnv = IS_WIN
+            ? {
+                PATH: process.env.PATH ?? "",
+                SystemRoot: process.env.SystemRoot ?? "C:\\Windows",
+                TEMP: process.env.TEMP ?? "",
+                TMP: process.env.TMP ?? "",
+                USERPROFILE: process.env.USERPROFILE ?? homedir(),
+                APPDATA: process.env.APPDATA ?? "",
+                LOCALAPPDATA: process.env.LOCALAPPDATA ?? "",
+                PYTHONDONTWRITEBYTECODE: "1",
+                PYTHONUTF8: "1"
+            }
+            : {
+                PATH: "/usr/local/bin:/usr/bin:/bin",
+                HOME: homedir(),
+                PYTHONDONTWRITEBYTECODE: "1"
+            };
         for (const [kind, value] of [["simplex", opts.simplexBinary], ["cwtch", opts.cwtchLibrary], ["tor", opts.torPath]] as const) {
             try { env[kind === "simplex" ? "SIMPLEX_BIN" : kind === "cwtch" ? "CWTCH_LIB" : "CWTCH_TOR"] = pathFor(kind, value); } catch { /* unavailable providers stay unavailable */ }
         }
         const root = join(DATA_DIR, "e2eeChat", opts.ownerId);
         if (existsSync(root) && lstatSync(root).isSymbolicLink()) throw new Error("Private-chat directory must not be a symlink.");
-        mkdirSync(root, { recursive: true, mode: 0o700 }); chmodSync(root, 0o700);
+        mkdirSync(root, { recursive: true, mode: 0o700 });
+        if (!IS_WIN) chmodSync(root, 0o700);
         for (const [name, source] of [["server.py", serverSource], ["simplex.py", simplexSource], ["cwtch.py", cwtchSource]]) {
             const path = join(root, name);
             if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error("Provider program must not be a symlink.");
-            writeFileSync(path, source, { mode: 0o600 }); chmodSync(path, 0o600);
+            writeFileSync(path, source, { mode: 0o600 });
+            if (!IS_WIN) chmodSync(path, 0o600);
         }
         const proc = spawn(python, ["-u", join(root, "server.py"), "--stdio", "--owner", opts.ownerId, "--root", root], { cwd: root, env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
         child = proc;
@@ -181,5 +296,22 @@ export async function call(_: IpcMainInvokeEvent, action: string, payload: Resul
 }
 export async function stop(_: IpcMainInvokeEvent): Promise<void> { await stopProcess(); }
 export function telegramClients(_: IpcMainInvokeEvent): { name: string; path: string; supported: false; }[] {
-    return ["/usr/bin/Telegram", "/usr/bin/telegram-desktop", "/usr/bin/ayugram-desktop", "/usr/bin/kotatogram-desktop", "/usr/bin/64gram-desktop", "/var/lib/flatpak/exports/bin/org.telegram.desktop", join(homedir(), ".local/share/flatpak/exports/bin/org.telegram.desktop")].filter(existsSync).map(path => ({ name: path.split("/").pop() ?? path, path, supported: false }));
+    const candidates = IS_WIN
+        ? [
+            join(process.env.APPDATA ?? "", "Telegram Desktop", "Telegram.exe"),
+            join(process.env.LOCALAPPDATA ?? "", "Programs", "Telegram Desktop", "Telegram.exe"),
+            join(process.env.ProgramFiles ?? "C:\\Program Files", "Telegram Desktop", "Telegram.exe"),
+        ]
+        : IS_MAC
+            ? ["/Applications/Telegram.app", "/Applications/Telegram Desktop.app"]
+            : [
+                "/usr/bin/Telegram",
+                "/usr/bin/telegram-desktop",
+                "/usr/bin/ayugram-desktop",
+                "/usr/bin/kotatogram-desktop",
+                "/usr/bin/64gram-desktop",
+                "/var/lib/flatpak/exports/bin/org.telegram.desktop",
+                join(homedir(), ".local/share/flatpak/exports/bin/org.telegram.desktop"),
+            ];
+    return candidates.filter(existsSync).map(path => ({ name: basename(path), path, supported: false }));
 }

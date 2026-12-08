@@ -24,7 +24,8 @@ const groups = [
     { folder: "exporterEnhanced", extension: "tsx", name: "ExporterEnhanced", aliases: ["Exporter", "ExportDM"], oldFolders: ["exporter", "exportDM"] },
     { folder: "vc-followUser", extension: "tsx", name: "FollowUser", aliases: ["FollowVoiceUser-Extand"], oldFolders: ["followVoiceUser-advanced"] },
     { folder: "ReactionTracker", extension: "tsx", name: "ReactionTracker", aliases: ["ReactionLogger"], oldFolders: ["ReactionLogger"] },
-    { folder: "RoundedVcPfp", extension: "tsx", name: "RoundedVCPFP", aliases: ["FullVCPFP"], oldFolders: [] }
+    { folder: "RoundedVcPfp", extension: "tsx", name: "RoundedVCPFP", aliases: ["FullVCPFP"], oldFolders: [] },
+    { folder: "DisplayServersAsChannels", extension: "tsx", name: "DisplayServersAsChannels", aliases: ["ServerLabels"], oldFolders: [] }
 ];
 
 const warningSource = readFileSync("src/utils/pluginWarnings.ts", "utf8");

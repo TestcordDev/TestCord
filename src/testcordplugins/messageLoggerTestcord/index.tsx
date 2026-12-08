@@ -1350,6 +1350,38 @@ export default definePlugin({
 
             const latestMessage = oldGetMessage!.call(MessageStore, channelId, messageId) as any;
 
+            // Fast path: untouched live message cached only as a future delete snapshot
+            // has no logger overrides to merge, so return Discord's live Message instance directly.
+            if (
+                latestMessage
+                && !(loggedMessage as any).deleted
+                && !(loggedMessage as any).ghostPinged
+                && !(loggedMessage as any).deletedTimestamp
+                && (!Array.isArray((loggedMessage as any).editHistory) || (loggedMessage as any).editHistory.length === 0)
+                && !latestMessage.editedTimestamp
+            ) {
+                const loggedAtts = loggedMessage.attachments as any[] | undefined;
+                const latestAtts = latestMessage.attachments as any[] | undefined;
+                const needsAttachmentMerge = Boolean(
+                    settings.plain.preserveRemovedAttachments
+                    && Array.isArray(loggedAtts)
+                    && loggedAtts.length > 0
+                    && (!Array.isArray(latestAtts) || latestAtts.length < loggedAtts.length)
+                );
+                if (!needsAttachmentMerge) {
+                    if (Array.isArray(latestAtts) && latestAtts.length > 0) {
+                        for (let i = 0; i < latestAtts.length; i++) {
+                            const att = latestAtts[i];
+                            if (att?.path && !att.blobUrl) {
+                                void restoreAttachmentBlobs(latestAtts as any).catch(() => { });
+                                break;
+                            }
+                        }
+                    }
+                    return latestMessage;
+                }
+            }
+
             // Reuse the cached merged object while the message hasn't been edited again
             // and the live store object (reactions, poll state, flags) hasn't been replaced
             const cachedMerge = mergedMessageCache.get(messageId);

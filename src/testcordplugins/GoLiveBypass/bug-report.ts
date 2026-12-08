@@ -129,7 +129,7 @@ export function montarAmbiente(fontes: Record<string, unknown> | undefined): Rec
         const texto = typeof valor === "boolean" ? (valor ? "sim" : "nao") : textoCurto(valor, 80);
         // Letras, dígitos, espaço e . _ : + - entram ("nixos 25.05", "-03:00"); barra e o resto
         // viram "_", para que um valor inesperado nunca carregue caminho para a issue.
-        if (texto) saida[campo] = texto.replace(/[^A-Za-z0-9 ._:+\-]/g, "_");
+        if (texto) saida[campo] = texto.replace(/[^A-Za-z0-9 ._:+-]/g, "_");
     }
     return saida;
 }

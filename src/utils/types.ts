@@ -22,7 +22,7 @@ import type { ChatBarButtonData, ChatBarButtonWrapperData } from "@api/ChatButto
 import type { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { HeaderBarButtonData } from "@api/HeaderBar";
 import type { MemberListDecoratorFactory } from "@api/MemberListDecorators";
-import type { MessageAccessoryFactory } from "@api/MessageAccessories";
+import type { MessageAccessoryFactory, MessageAccessoryPredicate } from "@api/MessageAccessories";
 import type { MessageDecorationFactory } from "@api/MessageDecorations";
 import type { MessageClickListener, MessageEditListener, MessageSendListener } from "@api/MessageEvents";
 import type { MessagePopoverButtonData } from "@api/MessagePopover";
@@ -250,6 +250,7 @@ export interface PluginDef {
     onBeforeMessageEdit?: MessageEditListener;
 
     renderMessageAccessory?: MessageAccessoryFactory;
+    shouldRenderMessageAccessory?: MessageAccessoryPredicate;
     renderMessageDecoration?: MessageDecorationFactory;
 
     renderMemberListDecorator?: MemberListDecoratorFactory;

@@ -53,17 +53,18 @@ export default definePlugin({
             ]
         },
         {
+            find: '"channelMention",children:[null',
+            replacement: {
+                match: /(?<=role:"link",onClick:)(\i)(?=,.{0,180}?className:"channelMention",children:\[null!=(\i)\.inContent)/,
+                replace: "$1&&(vcDoubleClickEvt=>$self.shouldRunOnClick(vcDoubleClickEvt,$2)&&$1(vcDoubleClickEvt))",
+            }
+        },
+        {
             find: ",acceptInviteAndTransitionToInviteChannel(",
-            replacement: [
-                {
-                    match: /(?<=role:"link",onClick:)(\i)(?=,.{0,180}?className:"channelMention",children:\[null!=(\i)\.inContent)/,
-                    replace: "$1&&(vcDoubleClickEvt=>$self.shouldRunOnClick(vcDoubleClickEvt,$2)&&$1(vcDoubleClickEvt))",
-                },
-                {
-                    match: /(\i)\.id&&\(0,\i\.\i\)\(\i\)&&(\i)\?\.autoJoin!==!1/,
-                    replace: (match, channel, options) => `${match}&&$self.shouldAutoJoinInvite(${channel},${options})`
-                }
-            ]
+            replacement: {
+                match: /(\i)\.id&&\(0,\i\.\i\)\(\i\)&&(\i)\?\.autoJoin!==!1/,
+                replace: (match, channel, options) => `${match}&&$self.shouldAutoJoinInvite(${channel},${options})`
+            }
         },
         // Voice channels in the active now section
         {

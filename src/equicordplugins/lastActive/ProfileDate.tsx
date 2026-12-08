@@ -4,8 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { useEffect, useState } from "@webpack/common";
-import { ChannelStore, PermissionStore, PermissionsBits, RestAPI, SelectedChannelStore, SnowflakeUtils } from "@webpack/common";
+import { ChannelStore, PermissionsBits, PermissionStore, RestAPI, SelectedChannelStore, SnowflakeUtils, useEffect, useState } from "@webpack/common";
 
 import { settings } from ".";
 import { formatLastMessageDate, getCachedLastMessage, isProfilePlacementEnabled, type LastMessageResult } from "./messageLookup";

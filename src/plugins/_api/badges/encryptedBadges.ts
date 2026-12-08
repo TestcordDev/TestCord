@@ -19,6 +19,7 @@ import {
     HandshakeSessionResponse,
     isValidSnowflake,
     MAX_BATCH_HASHES,
+    normalizeSnowflake,
     randomNonceHex,
     sealClientEnvelope,
     solvePowChallenge,
@@ -489,9 +490,8 @@ export function bindEncryptedBadgesState(
     updateListener = onBadgesDiscovered;
 }
 
-export function enqueueEncryptedBadgeLookup(userId: string, force = false): void {
-    if (!isConfigured() || !isValidSnowflake(userId)) return;
-    const cleanId = userId.trim();
+export function enqueueNormalizedBadgeLookup(cleanId: string, force = false): void {
+    if (!isConfigured()) return;
     if (!force) {
         const cached = decryptedCache.get(cleanId);
         if (cached && Date.now() < cached.expiresAt) return;
@@ -502,14 +502,21 @@ export function enqueueEncryptedBadgeLookup(userId: string, force = false): void
     scheduleFlush();
 }
 
+export function enqueueEncryptedBadgeLookup(userId: string, force = false): void {
+    if (!isConfigured()) return;
+    const cleanId = normalizeSnowflake(userId);
+    if (!cleanId) return;
+    enqueueNormalizedBadgeLookup(cleanId, force);
+}
+
 export function getEncryptedCustomBadgesSync(userId: string): EncryptedBadgeRecord[] {
-    if (!isValidSnowflake(userId)) return [];
-    const cleanId = userId.trim();
+    const cleanId = normalizeSnowflake(userId);
+    if (!cleanId) return [];
     const cached = decryptedCache.get(cleanId);
     if (cached && Date.now() < cached.expiresAt) {
         return cached.badges;
     }
-    enqueueEncryptedBadgeLookup(cleanId);
+    enqueueNormalizedBadgeLookup(cleanId);
     return cached?.badges ?? [];
 }
 

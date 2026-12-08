@@ -1,5 +1,5 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -32,6 +32,6 @@ export interface GQLBodyError {
 export interface GQLFuncResult {
     status: number;
     ok: boolean;
-    data: Record<string, {}>;
+    data: Record<string, any>;
     errors?: GQLBodyError[];
 }

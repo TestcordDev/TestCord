@@ -16,7 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import ErrorBoundary from "@components/ErrorBoundary";
+import { getErrorBoundary } from "@components/ErrorBoundary";
 import { Channel, Message } from "@vencord/discord-types";
 import { JSX } from "react";
 
@@ -67,13 +67,14 @@ export function removeMessageDecoration(identifier: string) {
 export function __addDecorationsToMessage(props: MessageDecorationProps): JSX.Element | null {
     if (decorationsFactories.size === 0) return null;
 
+    const Boundary = getErrorBoundary();
     const decorations: JSX.Element[] = [];
 
     for (const [key, Decoration] of decorationsFactories) {
         decorations.push(
-            <ErrorBoundary noop message={decorationErrorMessages.get(key)} key={key}>
+            <Boundary noop message={decorationErrorMessages.get(key)} key={key}>
                 <Decoration {...props} />
-            </ErrorBoundary>
+            </Boundary>
         );
     }
 

@@ -19,8 +19,9 @@
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
+import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { plugins } from "@api/PluginManager";
-import { definePluginSettings } from "@api/Settings";
+import { definePluginSettings, SettingsStore } from "@api/Settings";
 import { openPluginModal } from "@components/settings";
 import { Devs, EquicordDevs } from "@utils/constants";
 import { useForceUpdater } from "@utils/react";
@@ -36,7 +37,37 @@ function triggerChatToggleRerender() {
     }
 }
 
+const legacySettings = SettingsStore.plain.plugins.SilentTyping;
+if (legacySettings && ["isEnabled", "specificChats", "disabledFor", "showIcon"].some(key => Object.hasOwn(legacySettings, key))) {
+    const migrated = {
+        enabledGlobally: legacySettings.isEnabled ?? true,
+        defaultHidden: true,
+        disabledLocations: legacySettings.specificChats && typeof legacySettings.disabledFor === "string" ? legacySettings.disabledFor : "",
+        chatIcon: legacySettings.showIcon ?? true,
+        chatIconLeftClickAction: legacySettings.specificChats ? "guild" : "global"
+    };
+    for (const [key, value] of Object.entries(migrated)) {
+        if (!Object.hasOwn(legacySettings, key)) legacySettings[key] = value;
+    }
+    delete legacySettings.isEnabled;
+    delete legacySettings.specificChats;
+    delete legacySettings.disabledFor;
+    delete legacySettings.showIcon;
+    SettingsStore.markAsChanged();
+}
+
 const settings = definePluginSettings({
+    location: {
+        type: OptionType.SELECT,
+        description: "Where to show the button.",
+        options: [
+            { label: "Chat bar", value: "chatbar", default: true },
+            { label: "Header bar", value: "headerbar" },
+            { label: "Channel toolbar", value: "channeltoolbar" },
+            { label: "Disabled", value: "disabled" }
+        ],
+        restartNeeded: true
+    },
     enabledGlobally: {
         type: OptionType.BOOLEAN,
         description: "Toggle functionality of your own typing indicator globally.",
@@ -186,7 +217,7 @@ const SilentTypingChatToggle: ChatBarButtonFactory = ({ channel, type }) => {
 
     const validChat = ["normal", "sidebar"].some(x => type.analyticsName === x);
 
-    if (!validChat || !chatIcon) return null;
+    if (!validChat || !chatIcon || settings.store.location !== "chatbar") return null;
 
     const effectiveList = getEffectiveList();
     const isLocallyDisallowed = isExplicitlyDisallowed(channel);
@@ -211,7 +242,8 @@ const SilentTypingChatToggle: ChatBarButtonFactory = ({ channel, type }) => {
                 toggleLocation(channel.id, effectiveList, defaultHidden);
                 break;
             case "guild":
-                channel.guild_id ? toggleLocation(channel.guild_id, effectiveList, defaultHidden) : null;
+                if (!settings.store.enabledGlobally) toggleGlobal();
+                else toggleLocation(channel.guild_id ?? channel.id, effectiveList, defaultHidden);
                 break;
             case "settings":
                 openPluginModal(plugins.SilentTyping);
@@ -259,6 +291,15 @@ function SilentTypingChatIcon() {
             <path fill="currentColor" d="M18.333 15.556H1.667a1.667 1.667 0 0 1 -1.667 -1.667v-10a1.667 1.667 0 0 1 1.667 -1.667h16.667a1.667 1.667 0 0 1 1.667 1.667v10a1.667 1.667 0 0 1 -1.667 1.667M4.444 6.25V4.861a0.417 0.417 0 0 0 -0.417 -0.417H2.639a0.417 0.417 0 0 0 -0.417 0.417V6.25a0.417 0.417 0 0 0 0.417 0.417h1.389a0.417 0.417 0 0 0 0.417 -0.417m3.333 0V4.861a0.417 0.417 0 0 0 -0.417 -0.417H5.973a0.417 0.417 0 0 0 -0.417 0.417V6.25a0.417 0.417 0 0 0 0.417 0.417h1.389a0.417 0.417 0 0 0 0.417 -0.417m3.333 0V4.861a0.417 0.417 0 0 0 -0.417 -0.417h-1.389a0.417 0.417 0 0 0 -0.417 0.417V6.25a0.417 0.417 0 0 0 0.417 0.417h1.389a0.417 0.417 0 0 0 0.417 -0.417m3.333 0V4.861a0.417 0.417 0 0 0 -0.417 -0.417h-1.389a0.417 0.417 0 0 0 -0.417 0.417V6.25a0.417 0.417 0 0 0 0.417 0.417h1.389a0.417 0.417 0 0 0 0.417 -0.417m3.333 0V4.861a0.417 0.417 0 0 0 -0.417 -0.417h-1.389a0.417 0.417 0 0 0 -0.417 0.417V6.25a0.417 0.417 0 0 0 0.417 0.417h1.389a0.417 0.417 0 0 0 0.417 -0.417m-11.667 3.333V8.194a0.417 0.417 0 0 0 -0.417 -0.417H4.306a0.417 0.417 0 0 0 -0.417 0.417V9.583a0.417 0.417 0 0 0 0.417 0.417h1.389a0.417 0.417 0 0 0 0.417 -0.417m3.333 0V8.194a0.417 0.417 0 0 0 -0.417 -0.417H7.639a0.417 0.417 0 0 0 -0.417 0.417V9.583a0.417 0.417 0 0 0 0.417 0.417h1.389a0.417 0.417 0 0 0 0.417 -0.417m3.333 0V8.194a0.417 0.417 0 0 0 -0.417 -0.417h-1.389a0.417 0.417 0 0 0 -0.417 0.417V9.583a0.417 0.417 0 0 0 0.417 0.417h1.389a0.417 0.417 0 0 0 0.417 -0.417m3.333 0V8.194a0.417 0.417 0 0 0 -0.417 -0.417h-1.389a0.417 0.417 0 0 0 -0.417 0.417V9.583a0.417 0.417 0 0 0 0.417 0.417h1.389a0.417 0.417 0 0 0 0.417 -0.417m-11.667 3.333v-1.389a0.417 0.417 0 0 0 -0.417 -0.417H2.639a0.417 0.417 0 0 0 -0.417 0.417V12.917a0.417 0.417 0 0 0 0.417 0.417h1.389a0.417 0.417 0 0 0 0.417 -0.417m10 0v-1.389a0.417 0.417 0 0 0 -0.417 -0.417H5.973a0.417 0.417 0 0 0 -0.417 0.417V12.917a0.417 0.417 0 0 0 0.417 0.417h8.056a0.417 0.417 0 0 0 0.417 -0.417m3.333 0v-1.389a0.417 0.417 0 0 0 -0.417 -0.417h-1.389a0.417 0.417 0 0 0 -0.417 0.417V12.917a0.417 0.417 0 0 0 0.417 0.417h1.389a0.417 0.417 0 0 0 0.417 -0.417" transform="translate(2, 3)" />
         </svg>
     );
+}
+
+const HEADER_BUTTON_KEYS = ["enabledGlobally", "chatIcon"] as const;
+
+function SilentTypingHeaderToggle({ toolbar = false }: { toolbar?: boolean; }) {
+    const { enabledGlobally, chatIcon } = settings.use(HEADER_BUTTON_KEYS);
+    if (!chatIcon) return null;
+    const Button = toolbar ? ChannelToolbarButton : HeaderBarButton;
+    return <Button icon={SilentTypingChatIcon} tooltip={`Silent Typing: ${enabledGlobally ? "ON" : "OFF"}`} onClick={toggleGlobal} />;
 }
 
 function getEffectiveList(): string[] {
@@ -378,7 +419,7 @@ export default definePlugin({
     name: "SilentTyping",
     authors: [Devs.Ven, Devs.Rini, Devs.ImBanana, EquicordDevs.Etorix],
     description: "Hide that you are typing",
-    dependencies: ["CommandsAPI", "ChatInputButtonAPI"],
+    dependencies: ["CommandsAPI", "ChatInputButtonAPI", "HeaderBarAPI"],
     tags: ["Chat", "Privacy"],
     isModified: true,
     settings,
@@ -473,6 +514,23 @@ export default definePlugin({
     ],
 
     commands: [
+        {
+            name: "silenttype",
+            description: "Toggle whether your typing indicator is hidden.",
+            inputType: ApplicationCommandInputType.BUILT_IN,
+            options: [{
+                name: "value",
+                description: "Whether to hide typing (defaults to toggle).",
+                required: false,
+                type: ApplicationCommandOptionType.BOOLEAN
+            }],
+            execute: async (args, ctx) => {
+                settings.store.enabledGlobally = !!findOption(args, "value", !settings.store.enabledGlobally);
+                sendBotMessage(ctx.channel.id, {
+                    content: settings.store.enabledGlobally ? "Silent typing enabled!" : "Silent typing disabled!"
+                });
+            }
+        },
         {
             name: "silent-typing",
             description: "Hide your typing indicator from chat.",
@@ -584,6 +642,20 @@ export default definePlugin({
             },
         }
     ],
+
+    start() {
+        const { location } = settings.store;
+        if (location === "headerbar") {
+            addHeaderBarButton("SilentTyping", () => <SilentTypingHeaderToggle />, 5);
+        } else if (location === "channeltoolbar") {
+            addChannelToolbarButton("SilentTyping", () => <SilentTypingHeaderToggle toolbar />, 5);
+        }
+    },
+
+    stop() {
+        removeHeaderBarButton("SilentTyping");
+        removeChannelToolbarButton("SilentTyping");
+    },
 
     async startTyping(channelId: string) {
         if (isExplicitlyDisallowed(channelId) && !isImplicitlyAllowed(channelId)) {

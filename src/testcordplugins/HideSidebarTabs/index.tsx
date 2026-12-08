@@ -1,31 +1,14 @@
 /*
- * Vencord userplugin: HideSidebarTabs
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
- *
- * Hides the Friends / Library / Nitro Home / Shop / Quests links at the top
- * of the DM sidebar. Toggle with a button in the app's top bar, right next
- * to the back/forward arrows. State is remembered across restarts.
- *
- * Exceptions, so nothing important is missed:
- *  - The Friends button reappears whenever it shows a red notification badge
- *    (pending friend requests).
- *  - The Message Requests row is a non-DM channel row like the others, so it
- *    reappears whenever it shows a red notification badge (message requests).
- *
- * The top-bar button pattern is documented in docs/top-bar-buttons.md.
- *
- * DOM facts (confirmed via DevTools):
- *  - Friends button container: class contains `friendsButtonContainer`
- *  - Nav-tab rows:  <li class="channel_… container_…">           (no `dm_`)
- *  - DM rows:       <li class="channel_… dm_… container_…">      (has `dm_`)
- *  - All of the above live inside the `privateChannels_…` sidebar.
  */
-
-import "./style.css";
 
 import { HeaderBarButton } from "@api/HeaderBar";
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
+
+import managedStyle from "./style.css?managed";
 
 const CSS = `
 /* 1. Friends button — hidden unless it shows a notification badge. */
@@ -98,6 +81,7 @@ export default definePlugin({
     authors: [{ name: "fagner", id: 0n }],
     tags: ["Appearance"],
     settings,
+    managedStyle,
 
     dependencies: ["HeaderBarAPI"],
     headerBarButton: {

@@ -1,12 +1,11 @@
 /*
- * TrashCord, a Discord client mod
+ * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import { PluginNative } from "@utils/types";
 import { chooseFile } from "@utils/web";
-
 
 const Native = VencordNative.pluginHelpers.MuteAlert as PluginNative<typeof import("./native")>;
 

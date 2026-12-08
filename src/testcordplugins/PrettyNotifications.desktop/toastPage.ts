@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 /**
  * The toast window: one small page, no network beyond Discord's image hosts, no text of its own
  * (every label arrives with the toast, in Discord's language). It talks to native.ts through the
