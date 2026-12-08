@@ -218,5 +218,29 @@ export default definePlugin({
                 replace: "handleMouseEnter=()=>{(this.props.connected||null!=this.props.subtitle)&&this.setState({hovered:!0})};handleMouseLeave=()=>{this.state.hovered&&this.setState({hovered:!1})};",
             },
         },
+
+        // LiveAnnouncer (react-aria / Discord a11y): appendChild instead of prepend on document.body/dialog roots
+        // Prepending at index 0 of document.body invalidates sibling/first-child selectors across all 10,000+ DOM nodes
+        // (~145ms UpdateLayoutTree on open AND ~145ms on close of settings, quick switcher, inbox, modals)
+        {
+            find: "this.parentNode.prepend(this.node)",
+            replacement: [
+                {
+                    match: /move\((\i)=null\)\{this\.node&&\(this\.parentNode=null!=\1\?\1:document\.body,this\.parentNode\.prepend\(this\.node\)\)\}/,
+                    replace: "move($1=null){if(this.node){let _vcP=null!=$1?$1:document.body;if(this.node.parentNode!==_vcP){this.parentNode=_vcP;_vcP.appendChild(this.node)}}}",
+                },
+                {
+                    match: /this\.parentNode\.prepend\(this\.node\)/,
+                    replace: "this.parentNode.appendChild(this.node)",
+                },
+            ],
+        },
+        {
+            find: "document.body.prepend(this.node)",
+            replacement: {
+                match: /document\.body\.prepend\(this\.node\)/,
+                replace: "document.body.appendChild(this.node)",
+            },
+        },
     ],
 });
