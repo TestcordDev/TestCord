@@ -4,10 +4,20 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+/* Replace Discord's translateZ(0) on guild pills with 2D translateX to prevent 68+ GPU compositor layers
+   and an Overlap cascade across the guild sidebar on every PaintArtifactCompositor::Update */
+span.vc-pill-2d {
+    transform: translateX(-4px);
+}
+
+span.vc-pill-2d.vc-pill-vis {
+    transform: translateX(0);
+}
+
 /* Pure CSS guild/folder pill hover so non-animated icons require zero React commits on hover */
 div:hover > .vc-pill-hover > .vc-pill-item {
     opacity: 1;
-    transform: translateX(0) translateZ(0);
+    transform: translateX(0);
     height: 20px;
 }
 

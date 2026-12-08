@@ -160,11 +160,12 @@ export default definePlugin({
         },
 
         // GuildPill: expose marker classes so non-animated guild/folder pills animate via pure CSS :hover
+        // and use 2D translateX instead of translateZ(0) to avoid 68+ GPU compositor layers in the sidebar
         {
             find: /selected:\i=!1,hovered:\i=!1,unread:\i=!1,disabled:\i=!1,className:\i,overlay:\i=!1,size:\i="medium"/,
             replacement: {
-                match: /(\{selected:(\i)=!1,hovered:\i=!1,unread:\i=!1,disabled:(\i)=!1,className:\i,overlay:\i=!1,size:(\i)="medium"\}=\i;.{0,160}?\[\i\.\i\]:"small"===\4)(\}\),"aria-hidden":!0,children:\(0,\i\.jsx\)\("span",\{className:\i\(\)\(\i\.\i,\{\[\i\.\i\]:\i,\[\i\.\i\]:\i,\[\i\.\i\]:\2)(\}\)\}\)\})/,
-                replace: '$1,"vc-pill-sm":"small"===$4$5,"vc-pill-item":!$2&&!$3$6',
+                match: /(\{selected:(\i)=!1,hovered:\i=!1,unread:\i=!1,disabled:(\i)=!1,className:\i,overlay:\i=!1,size:(\i)="medium"\}=\i;.{0,160}?\[\i\.\i\]:"small"===\4)(\}\),"aria-hidden":!0,children:\(0,\i\.jsx\)\("span",\{className:\i\(\)\(\i\.\i,\{\[\i\.\i\]:(\i),\[\i\.\i\]:\i,\[\i\.\i\]:\2)(\}\)\}\)\})/,
+                replace: '$1,"vc-pill-sm":"small"===$4$5,"vc-pill-2d":!0,"vc-pill-vis":$6,"vc-pill-item":!$2&&!$3$7',
             },
         },
 
