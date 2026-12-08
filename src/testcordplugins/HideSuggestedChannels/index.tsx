@@ -10,14 +10,17 @@ import definePlugin from "@utils/types";
 const SUGGESTED_HEADER_TEXT = "Suggested";
 
 let observer: MutationObserver | null = null;
-let scanQueued = false;
+let observedList: Element | null = null;
+let scanTimer: ReturnType<typeof setTimeout> | null = null;
 const dismissed = new WeakSet<Element>();
 
 function dismissSuggested() {
-    const scope = document.querySelector('ul[aria-label="Channels"]') ?? document.body;
-    const headers = scope.querySelectorAll("h3");
+    const scope = document.querySelector('ul[aria-label="Channels"]');
+    if (!scope) return;
 
-    for (const h of headers) {
+    const headers = scope.querySelectorAll("h3");
+    for (let i = 0; i < headers.length; i++) {
+        const h = headers[i];
         if (h.textContent?.trim() !== SUGGESTED_HEADER_TEXT) continue;
 
         const item = h.closest("li");
@@ -31,13 +34,24 @@ function dismissSuggested() {
     }
 }
 
-function queueScan() {
-    if (scanQueued) return;
-    scanQueued = true;
-    requestAnimationFrame(() => {
-        scanQueued = false;
+function scheduleScan() {
+    if (scanTimer !== null) return;
+    scanTimer = setTimeout(() => {
+        scanTimer = null;
+        attachToChannelList();
         dismissSuggested();
-    });
+    }, 50);
+}
+
+function attachToChannelList() {
+    const list = document.querySelector('ul[aria-label="Channels"]');
+    if (list === observedList && observedList?.isConnected) return;
+    observer?.disconnect();
+    observedList = list;
+    if (list) {
+        observer ??= new MutationObserver(scheduleScan);
+        observer.observe(list, { childList: true, subtree: true });
+    }
 }
 
 export default definePlugin({
@@ -47,14 +61,30 @@ export default definePlugin({
     authors: [TestcordDevs.Aviv],
     tags: ["Utility", "Servers"],
 
+    flux: {
+        CHANNEL_SELECT() {
+            scheduleScan();
+        },
+        GUILD_SELECT() {
+            scheduleScan();
+        },
+        LOAD_CHANNELS() {
+            scheduleScan();
+        },
+    },
+
     start() {
+        attachToChannelList();
         dismissSuggested();
-        observer = new MutationObserver(queueScan);
-        observer.observe(document.body, { childList: true, subtree: true });
     },
 
     stop() {
+        if (scanTimer !== null) {
+            clearTimeout(scanTimer);
+            scanTimer = null;
+        }
         observer?.disconnect();
         observer = null;
+        observedList = null;
     },
 });
