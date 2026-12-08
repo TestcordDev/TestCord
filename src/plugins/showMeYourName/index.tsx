@@ -1020,6 +1020,7 @@ function renderUsername(
 
     const nameElement = (
         <span
+            ref={observeGradientContainer}
             style={{
                 ...topLevelStyle,
                 ...(shouldShowDisplayNameEffect ? {} : topRoleStyle?.normal.original || {})
@@ -1123,11 +1124,10 @@ let hoverNameRerenderQueued = false;
 // so freezing mid-cycle and resuming shows no jump — on-screen visuals are
 // identical, offscreen names simply stop repainting.
 //
-// Deliberately hook-free (a MutationObserver picks up mounted names instead
-// of per-component refs): name rendering must stay hook-count stable across
-// every call site, including ones running outside React render.
+// Hook-free module-level ref callback so every call site stays hook-count stable
+// while avoiding a document.body MutationObserver scanning every DOM mutation in Discord.
 let gradientObserver: IntersectionObserver | null = null;
-let gradientMountObserver: MutationObserver | null = null;
+let gradientTrackingActive = false;
 
 function getGradientObserver(): Pick<IntersectionObserver, "observe" | "unobserve"> {
     if (!gradientObserver) {
@@ -1136,6 +1136,10 @@ function getGradientObserver(): Pick<IntersectionObserver, "observe" | "unobserv
         }
         gradientObserver = new IntersectionObserver(entries => {
             for (const entry of entries) {
+                if (!entry.target.isConnected) {
+                    gradientObserver?.unobserve(entry.target);
+                    continue;
+                }
                 (entry.target as HTMLElement).classList.toggle("smyn-offscreen", !entry.isIntersecting);
             }
         }, { rootMargin: "200px" });
@@ -1143,60 +1147,22 @@ function getGradientObserver(): Pick<IntersectionObserver, "observe" | "unobserv
     return gradientObserver;
 }
 
-function untrackGradientNode(el: Element) {
-    const io = gradientObserver;
-    if (!io) return;
-    if (el.classList.contains("smyn-container")) io.unobserve(el);
-    if (el.childElementCount > 0) {
-        const nested = el.querySelectorAll(":scope .smyn-container");
-        for (const n of nested) io.unobserve(n);
+function observeGradientContainer(el: HTMLSpanElement | null) {
+    if (el && gradientTrackingActive) {
+        getGradientObserver().observe(el);
     }
 }
 
 function startGradientVisibilityTracking() {
-    if (gradientMountObserver || typeof MutationObserver === "undefined") return;
+    if (gradientTrackingActive) return;
+    gradientTrackingActive = true;
     const io = getGradientObserver();
-    let pending: Element[] = [];
-    let queued = false;
-    const flush = () => {
-        queued = false;
-        for (const el of pending) {
-            if (el.isConnected) io.observe(el);
-        }
-        pending = [];
-    };
     // Initial sweep for names already mounted before start ran.
     for (const el of document.querySelectorAll(".smyn-container")) io.observe(el);
-    gradientMountObserver = new MutationObserver(records => {
-        for (const record of records) {
-            const added = record.addedNodes;
-            for (let i = 0; i < added.length; i++) {
-                const node = added[i];
-                if (!(node instanceof Element)) continue;
-                if (node.classList.contains("smyn-container")) {
-                    pending.push(node);
-                } else if (node.childElementCount > 0) {
-                    const found = node.querySelectorAll(":scope .smyn-container");
-                    for (const f of found) pending.push(f);
-                }
-            }
-            const removed = record.removedNodes;
-            for (let i = 0; i < removed.length; i++) {
-                const node = removed[i];
-                if (node instanceof Element) untrackGradientNode(node);
-            }
-        }
-        if (pending.length > 0 && !queued) {
-            queued = true;
-            requestAnimationFrame(flush);
-        }
-    });
-    gradientMountObserver.observe(document.body, { childList: true, subtree: true });
 }
 
 function stopGradientVisibilityTracking() {
-    gradientMountObserver?.disconnect();
-    gradientMountObserver = null;
+    gradientTrackingActive = false;
     gradientObserver?.disconnect();
     gradientObserver = null;
     for (const el of document.querySelectorAll(".smyn-offscreen")) {
