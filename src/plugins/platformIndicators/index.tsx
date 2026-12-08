@@ -240,10 +240,16 @@ export default definePlugin({
             <PlatformIndicator user={UserStore.getUser(props.userId)} isProfile />
         );
     },
+    shouldRenderMemberListDecorator(props) {
+        return !!settings.store.list && !!props.user && (!props.user.bot || !!settings.store.showBots);
+    },
     renderMemberListDecorator(props) {
         if (!settings.store.list) return null;
         return <PlatformIndicator user={props.user} isMemberList />;
 
+    },
+    shouldRenderMessageDecoration(props) {
+        return !!settings.store.messages && !!props.message?.author && (!props.message.author.bot || !!settings.store.showBots);
     },
     renderMessageDecoration(props) {
         if (!settings.store.messages) return null;

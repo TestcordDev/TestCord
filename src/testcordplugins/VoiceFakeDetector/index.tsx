@@ -207,6 +207,9 @@ export default definePlugin({
     renderVoiceRow: (userId?: string) =>
         userId ? <FakeIndicator userId={userId} small /> : null,
 
+    shouldRenderMemberListDecorator: ({ user }: { user?: User; }) =>
+        !!settings.store.memberList && !!user && !user.bot,
+
     renderMemberListDecorator: ({ user }: { user?: User; }) =>
         settings.store.memberList && user ? <FakeIndicator userId={user.id} small /> : null,
 

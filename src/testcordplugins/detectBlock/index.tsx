@@ -390,8 +390,15 @@ export default definePlugin({
     renderNicknameIcon({ userId }) {
         return <DetectBlockBadge user={UserStore.getUser(userId)} isProfile />;
     },
+    shouldRenderMemberListDecorator({ user }) {
+        return !!user && !user.bot && user.id !== UserStore.getCurrentUser()?.id;
+    },
     renderMemberListDecorator({ user }) {
         return <DetectBlockBadge user={user} isMemberList />;
+    },
+    shouldRenderMessageDecoration({ message }) {
+        const author = message?.author;
+        return !!author && !author.bot && author.id !== UserStore.getCurrentUser()?.id;
     },
     renderMessageDecoration({ message }) {
         return <DetectBlockBadge user={message?.author} isMessage />;

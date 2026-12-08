@@ -150,7 +150,7 @@ function getBadgesToApply() {
     });
 }
 
-const FriendDecoration = ErrorBoundary.wrap(({ userId }: { userId: string; }) => {
+function FriendDecoration({ userId }: { userId: string; }) {
     const isFriend = useStateFromStores([RelationshipStore], () => RelationshipStore.isFriend(userId), [userId]);
     if (!isFriend) return null;
 
@@ -166,7 +166,7 @@ const FriendDecoration = ErrorBoundary.wrap(({ userId }: { userId: string; }) =>
             )}
         </Tooltip>
     );
-}, { noop: true });
+}
 
 export default definePlugin({
     id: "FriendshipRanks",
@@ -175,6 +175,9 @@ export default definePlugin({
     tags: ["Friends"],
     authors: [Devs.Samwich, EquicordDevs.lucabeyer],
     settings,
+    shouldRenderMessageDecoration({ message }) {
+        return !!settings.store.showFriendsInChat && !!message?.author && !message.author.bot;
+    },
     renderMessageDecoration({ message }) {
         if (!settings.store.showFriendsInChat || !message?.author) return null;
         return <FriendDecoration userId={message.author.id} />;

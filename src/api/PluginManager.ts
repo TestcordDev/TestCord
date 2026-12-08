@@ -415,7 +415,7 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
     const {
         name, commands, contextMenus, managedStyle, userProfileBadges,
         onBeforeMessageEdit, onBeforeMessageSend, onMessageClick,
-        chatBarButton, renderMemberListDecorator, renderMessageAccessory, shouldRenderMessageAccessory, renderMessageDecoration, messagePopoverButton,
+        chatBarButton, renderMemberListDecorator, shouldRenderMemberListDecorator, renderMessageAccessory, shouldRenderMessageAccessory, renderMessageDecoration, shouldRenderMessageDecoration, messagePopoverButton,
         renderChatBarButton,
         // Custom
         renderNicknameIcon, headerBarButton, audioProcessor, userAreaButton, renderProfileCollection, chatBarButtonWrapper,
@@ -481,8 +481,8 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
 
     if (chatBarButton) addChatBarButton(name, chatBarButton.render, chatBarButton.icon);
     if (renderChatBarButton) addChatBarButton(name, renderChatBarButton as any, () => null);
-    if (renderMemberListDecorator) addMemberListDecorator(name, renderMemberListDecorator);
-    if (renderMessageDecoration) addMessageDecoration(name, renderMessageDecoration);
+    if (renderMemberListDecorator) addMemberListDecorator(name, renderMemberListDecorator, undefined, shouldRenderMemberListDecorator);
+    if (renderMessageDecoration) addMessageDecoration(name, renderMessageDecoration, shouldRenderMessageDecoration);
     if (renderMessageAccessory) addMessageAccessory(name, renderMessageAccessory, undefined, shouldRenderMessageAccessory);
     if (messagePopoverButton) addMessagePopoverButton(name, messagePopoverButton.render, messagePopoverButton.icon);
 
@@ -643,7 +643,7 @@ export const initPluginManager = onlyOnce(function init() {
 
     const pluginKeysToBind: Array<keyof PluginDef & `${"on" | "render" | "shouldRender"}${string}`> = [
         "onBeforeMessageEdit", "onBeforeMessageSend", "onMessageClick",
-        "renderMemberListDecorator", "renderMessageAccessory", "shouldRenderMessageAccessory", "renderMessageDecoration",
+        "renderMemberListDecorator", "shouldRenderMemberListDecorator", "renderMessageAccessory", "shouldRenderMessageAccessory", "renderMessageDecoration", "shouldRenderMessageDecoration",
         "renderChatBarButton",
         // Custom
         "renderNicknameIcon"
