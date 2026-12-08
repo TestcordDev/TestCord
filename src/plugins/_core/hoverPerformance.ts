@@ -563,7 +563,7 @@ export default definePlugin({
                 },
                 {
                     match: /get games\(\)\{return (\i)\}get usersPlaying\(\)\{return (\i)\}get gameIds\(\)\{return Object\.keys\(\1\)\}getNowPlaying\((\i)\)\{return \1\[\3\]\}/,
-                    replace: "get games(){if(_vcDG){$1={...$1};_vcDG=!1}return $1}get usersPlaying(){if(_vcDE){$2={...$2};_vcDE=!1}return $2}get gameIds(){return Object.keys($1)}getNowPlaying($3){if(_vcDK.has($3)){if(null!=$1[$3])$1[$3]={...$1[$3]};_vcDK.delete($3)}return $1[$3]}",
+                    replace: "get games(){if(_vcDG){$1={...$1};_vcDG=!1}return $1}get usersPlaying(){return $2}get gameIds(){return Object.keys($1)}getNowPlaying($3){if(_vcDK.has($3)){if(null!=$1[$3])$1[$3]={...$1[$3]};_vcDK.delete($3)}return $1[$3]}",
                 },
                 {
                     match: /PRESENCE_UPDATES:function\((\i)\)\{let\{updates:(\i)\}=\1;return \2\.map\(\i=>\i\(\i\)\)\.some\(\i=>\i\)\},PRESENCES_REPLACE:function\((\i)\)\{let\{presences:(\i)\}=\3;return (\i)\(\4\)\}/,
