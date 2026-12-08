@@ -61,10 +61,6 @@ export default definePlugin({
     authors: [Devs.Samwich, Devs.thororen, EquicordDevs.neoarz, Devs.prism],
     settings,
 
-    async start() {
-        await ensureFontLoaded();
-    },
-
     stop() {
         const style = document.getElementById("quoter-font-style");
         if (style) style.remove();
@@ -97,6 +93,10 @@ function QuoteModal({ message, ...props }: RenderModalProps & { message: Message
     const [quoteImage, setQuoteImage] = useState<Blob | null>(null);
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
     const { quoteFont } = settings.store;
+
+    useEffect(() => {
+        void ensureFontLoaded();
+    }, []);
 
     useEffect(() => {
         settings.store.grayscale = gray;
