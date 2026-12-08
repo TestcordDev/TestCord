@@ -40,6 +40,7 @@ import { debounce } from "@shared/debounce";
 import { StartAt } from "@utils/types";
 import { SettingsRouter } from "@webpack/common";
 
+import { _initDevtoolsCommitDefer } from "./api/ContextMenu";
 import { get as dsGet } from "./api/DataStore";
 import { popNotice, showNotice } from "./api/Notices";
 import { showNotification } from "./api/Notifications";
@@ -310,6 +311,7 @@ async function init() {
     setTimeout(initTrayIpc, 0);
 }
 
+_initDevtoolsCommitDefer();
 initPluginManager();
 
 if (!IS_DEV) {

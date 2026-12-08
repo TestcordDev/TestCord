@@ -1031,19 +1031,64 @@ let pendingLazyGeneration = 0;
 let deferDevtoolsCommit = false;
 let deferDevtoolsTimer: ReturnType<typeof setTimeout> | undefined;
 
+let devtoolsFrontendConnected = false;
+
 /**
- * Wraps React DevTools' `onCommitFiberRoot` hook so that ONLY the single commit
- * opening a context menu is deferred by one macrotask (`setTimeout(..., 0)`).
- * When `enableReactDevtools` is enabled, synchronous `onCommitFiberRoot` traversal
- * burns ~8-11ms on every context menu open before the browser can paint.
- * All other React commits and DevTools inspection continue to work identically.
+ * Optimizes React DevTools' global hook (`__REACT_DEVTOOLS_GLOBAL_HOOK__`):
+ * 1. While no DevTools frontend is connected (no `"operations"` listener and no attached backend),
+ *    skips `handleCommitFiberRoot` / `handlePostCommitFiberRoot` / `handleCommitFiberUnmount`
+ *    while still maintaining `hook.getFiberRoots(rendererID)` identically to `installHook.js`.
+ *    When DevTools is opened, `flushInitialOperations()` mounts the full live Fiber tree from
+ *    `getFiberRoots()` on demand. This eliminates synchronous `updateFiberRecursively`,
+ *    `measureHostInstance` (`getBoundingClientRect()` forced style recalc/layout of 50-180ms),
+ *    and unbounded pending-operations GC churn during normal usage.
+ * 2. Once DevTools connects, defers context-menu-open commits by one macrotask so opening
+ *    context menus never blocks paint.
  */
 export function _initDevtoolsCommitDefer() {
     if (typeof window === "undefined") return;
     const hook = (window as any).__REACT_DEVTOOLS_GLOBAL_HOOK__;
     if (!hook || typeof hook.onCommitFiberRoot !== "function" || hook._vcCmWrapped) return;
+
+    const isFrontendConnected = () => {
+        if (devtoolsFrontendConnected) return true;
+        if ((hook.backends && hook.backends.size > 0) || (hook.listeners?.operations?.length > 0)) {
+            devtoolsFrontendConnected = true;
+            return true;
+        }
+        return false;
+    };
+
+    if (typeof hook.on === "function") {
+        const origOn = hook.on;
+        hook.on = function (this: unknown, event: string, fn: unknown) {
+            if (event === "operations" || event === "startProfiling" || event === "overrideValueAtPath") {
+                devtoolsFrontendConnected = true;
+            }
+            return origOn.apply(this, arguments);
+        };
+    }
+
+    const syncMountedRoots = (rendererID: number, root: any) => {
+        if (typeof hook.getFiberRoots !== "function" || !root) return;
+        const mountedRoots: Set<any> | undefined = hook.getFiberRoots(rendererID);
+        if (!mountedRoots) return;
+        const current = root.current;
+        const isKnownRoot = mountedRoots.has(root);
+        const isUnmounting = current == null || current.memoizedState == null || current.memoizedState.element == null;
+        if (!isKnownRoot && !isUnmounting) {
+            mountedRoots.add(root);
+        } else if (isKnownRoot && isUnmounting) {
+            mountedRoots.delete(root);
+        }
+    };
+
     const origOnCommit = hook.onCommitFiberRoot;
-    hook.onCommitFiberRoot = function (this: unknown) {
+    hook.onCommitFiberRoot = function (this: unknown, rendererID: number, root: any) {
+        if (!isFrontendConnected()) {
+            syncMountedRoots(rendererID, root);
+            return;
+        }
         if (deferDevtoolsCommit) {
             deferDevtoolsCommit = false;
             if (deferDevtoolsTimer !== undefined) {
@@ -1056,6 +1101,23 @@ export function _initDevtoolsCommitDefer() {
         }
         return origOnCommit.apply(this, arguments);
     };
+
+    if (typeof hook.onPostCommitFiberRoot === "function") {
+        const origOnPostCommit = hook.onPostCommitFiberRoot;
+        hook.onPostCommitFiberRoot = function (this: unknown) {
+            if (!isFrontendConnected()) return;
+            return origOnPostCommit.apply(this, arguments);
+        };
+    }
+
+    if (typeof hook.onCommitFiberUnmount === "function") {
+        const origOnUnmount = hook.onCommitFiberUnmount;
+        hook.onCommitFiberUnmount = function (this: unknown) {
+            if (!isFrontendConnected()) return;
+            return origOnUnmount.apply(this, arguments);
+        };
+    }
+
     hook._vcCmWrapped = true;
 }
 
