@@ -242,13 +242,48 @@ export default definePlugin({
             ]
         },
 
-        // Defer Mana Tooltip useTargetElementRef state updates to a microtask so mounting unshown tooltips
-        // (e.g. quick-reaction buttons in MessageContextMenu) does not schedule a SyncLane commit before paint
+        // Skip Mana Tooltip useTargetElementRef state updates while closed & not forceOpen,
+        // eliminating Commit #2 on button/popover mounts while keeping live DOM ref reads on hover
         {
             find: /setTargetElementRef:\i\.useCallback\(/,
             replacement: {
-                match: /(let\[\i,(\i)\]=\i\.useState\(null\),(\i)=\i\.useRef\(null\),(\i)=\i\.useRef\(null\),(\i)=\i\.useRef\(null!=\i\),(\i)=\i\.useRef\(!1\),(\i)=\i\.useCallback\()(\i)=>\{\8!==\3\.current&&\(\3\.current=\8,\2\(\8\)\)\}(,\[\]\);return \i\.useLayoutEffect\(\(\)=>\{\5\.current=null!=\i,\7\(null!=\i\?\i\.current:\4\.current\)\},\[\i,\7\]\),\{targetElement:\i,setTargetElementRef:\i\.useCallback\(\i=>\{\4\.current=\i,\(0,\i\.\i\)\(\i,\i\),)!\5\.current&&\(null!=\i\?\7\(\i\):\6\.current\|\|\(\6\.current=!0,queueMicrotask\(\(\)=>\{\6\.current=!1,\5\.current\|\|\7\(\4\.current\)\}\)\)\)(\},)/,
-                replace: "$1$8=>{$8!==$3.current&&($3.current=$8,$6.current||($6.current=!0,queueMicrotask(()=>{$6.current=!1,$2($3.current)})))}$9!$5.current&&$7($4.current)$10",
+                match: /(\i:function\()(\i),(\i)\)\{let\[\i,(\i)\]=(\i)\.useState\(null\),(\i)=\5\.useRef\(null\),(\i)=\5\.useRef\(null\),(\i)=\5\.useRef\(null!=\2\),(\i)=\5\.useRef\(!1\),(\i)=\5\.useCallback\((\i)=>\{\11!==\6\.current&&\(\6\.current=\11,\4\(\11\)\)\},\[\]\);return \5\.useLayoutEffect\(\(\)=>\{\8\.current=null!=\2,\10\(null!=\2\?\2\.current:\7\.current\)\},\[\2,\10\]\),\{targetElement:\i,setTargetElementRef:\5\.useCallback\((\i)=>\{\7\.current=\12,(\(0,\i\.\i\))\(\3,\12\),!\8\.current&&\(null!=\12\?\10\(\12\):\9\.current\|\|\(\9\.current=!0,queueMicrotask\(\(\)=>\{\9\.current=!1,\8\.current\|\|\10\(\7\.current\)\}\)\)\)\},/,
+                replace: "$1$2,$3,_vcAct){let[,$4]=$5.useState(0),$6=$5.useRef(null),$7=$5.useRef(null),$8=$5.useRef(null!=$2),$9=$5.useRef(!1),$10=$5.useCallback($11=>{$11!==$6.current&&($6.current=$11,(!_vcAct||_vcAct.current)&&($9.current||($9.current=!0,queueMicrotask(()=>{$9.current=!1,$4(_vcN=>_vcN+1)}))))},[]);return $5.useLayoutEffect(()=>{$8.current=null!=$2,$10(null!=$2?$2.current:$7.current)},[$2,$10]),{targetElement:$6.current,setTargetElementRef:$5.useCallback($12=>{$7.current=$12,$13($3,$12),!$8.current&&$10($7.current)},",
+            }
+        },
+
+        // Mana Tooltip: pass active ref to useTargetElementRef and track exit-animation persistence in a ref
+        // instead of useState + useEffect (eliminates a redundant React commit on every tooltip open)
+        {
+            find: /__unsupportedReactNodeAsText:\i,asContainer:\i=!1/,
+            replacement: [
+                {
+                    match: /(\{targetElement:\i,setTargetElementRef:\i\}=\(0,\i\.\i\)\((\i),(\i))(\),\{tooltipId:\i,isVisible:(\i),targetElementRef:\i,trigger:\i\}=\(0,\i\.\i\)\(\{children:\i,targetElementRef:\i,asContainer:\i,containerTag:\i,ariaHidden:\i,\.\.\.(\i)\}\)),\[(\i),(\i)\]=(\i)\.useState\(!1\),/,
+                    replace: "_vcAct=$9.useRef(!!$6.forceOpen),$1,_vcAct$4,_vcSetAct=(_vcAct.current=$5||!!$6.forceOpen),_vcM=$9.useRef(!1),",
+                },
+                {
+                    match: /(\i)=(\i)\|\|(\i);(\i)\.useEffect\(\(\)=>\{\2&&(\i)\?(\i)\(!0\):\5\|\|\6\(!1\)\},\[\2,\5\]\);let (\i)=\4\.useCallback\(\(\)=>\{\6\(!1\)\},\[\]\),/,
+                    replace: "$3=($2&&$5?(_vcM.current=!0):$5||(_vcM.current=!1),_vcM.current),$1=$2||$3;let $7=$4.useCallback(()=>{_vcM.current=!1},[]),",
+                },
+            ]
+        },
+
+        // Mana RichTooltip: pass active ref to useTargetElementRef so closed mounts skip setState
+        {
+            find: "isRichTooltip:!0,richTooltipPadding:",
+            replacement: {
+                match: /(\{targetElement:\i,setTargetElementRef:\i\}=\(0,\i\.\i\)\(\i,\i)(\),\{tooltipId:\i,isVisible:(\i),targetElementRef:\i,trigger:\i\}=\(0,\i\.\i\)\(\{children:\i,targetElementRef:\i,asContainer:\i,containerTag:\i,ariaHidden:\i,\.\.\.(\i)\}\))(?=.{0,80}!(\i)\.isValidElement\()/,
+                replace: "_vcAct=$5.useRef(!!$4.forceOpen),$1,_vcAct$2,_vcSetAct=(_vcAct.current=$3||!!$4.forceOpen)",
+            }
+        },
+
+        // Mana Tooltip inner: lazily initialize ownerDocument from anchorRef/targetElement/targetElementRef
+        // to eliminate a synchronous SyncLane useLayoutEffect re-render on tooltip open
+        {
+            find: '"data-mana-component":"tooltip"',
+            replacement: {
+                match: /(\[\i,\i\]=\i\.useState\()(\i\?\.ownerDocument)(\);if\(\i\.useLayoutEffect\(\(\)=>\{var \i,\i;\i\(\(\i=(\i\?\.current),\i=(\i\.current),\i\?\.ownerDocument\?\?\2\?\?\i\?\.ownerDocument\)\)\},\[\i,\i,\i\]\),)/,
+                replace: "$1()=>$4?.ownerDocument??$2??$5?.ownerDocument$3",
             }
         },
 
