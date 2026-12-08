@@ -117,5 +117,23 @@ export default definePlugin({
                 replace: '$1.useEffect(()=>{let _vcV=$2.current;if(null==_vcV)return;if($3||$4){let _vcT=setTimeout(()=>{_vcV.isConnected&&_vcV.play()?.catch($5=>{if(!($5 instanceof DOMException&&"AbortError"===$5.name))throw $5})},60);return()=>clearTimeout(_vcT)}_vcV.pause()},[$3,$4])',
             },
         },
+
+        // useAvatar: skip hover setState when user/member has no animated avatar, override, or pending avatar
+        {
+            find: /showPending:\i=!1,animateOnHover:\i=!1,avatarOverride:\i\}/,
+            replacement: {
+                match: /(\{user:(\i),guildId:\i,size:\i,showPending:(\i)=!1,animateOnHover:\i=!1,avatarOverride:(\i)\}=\i,\{onMouseEnter:(\i),onMouseLeave:(\i),shouldAnimate:\i\}=\(0,\i\.A\)\(\i\),\{pendingAvatar:(\i)\}=\(0,\i\.A\)\(\{guildId:.{0,260}?,(\i)=\(0,\i\.bG\)\(\[\i\.Ay\],\(\)=>null!=\i&&null!=\2\?\i\.Ay\.getMember\(\i,\2\.id\):null\);)(return\{avatarSrc:(\i)\.useMemo\(.{0,120}?\),isAvatarAnimating:\i,eventHandlers:)\{onMouseEnter:\5,onMouseLeave:\6\}/,
+                replace: '$1let _vcCan=$10.useRef(!1),_vcHov=$10.useRef(!1);_vcCan.current=!!$2?.avatar?.startsWith("a_")||!!$8?.avatar?.startsWith("a_")||null!=$4||($3&&null!=$7);let _vcEn=$10.useCallback(()=>{if(_vcCan.current){_vcHov.current=!0;$5()}},[$5]),_vcLv=$10.useCallback(()=>{if(_vcHov.current){_vcHov.current=!1;$6()}},[$6]);$9{onMouseEnter:_vcEn,onMouseLeave:_vcLv}',
+            },
+        },
+
+        // useAvatarDecoration: skip hover setState when user has no resolved avatar decoration
+        {
+            find: /avatarDecorationOverride:\i,onlyAnimateOnHoverOrFocus:\i=!1\}/,
+            replacement: {
+                match: /return(\{avatarPlaceholderSrc:\i,avatarDecorationSrc:(\i),isAvatarDecorationAnimating:\i,eventHandlers:)\{onMouseEnter:(\i)\.useCallback\(\(\)=>(\i)\(!0\),\[\]\),onMouseLeave:\3\.useCallback\(\(\)=>\4\(!1\),\[\]\)\}/,
+                replace: "let _vcHD=$3.useRef(!1),_vcHV=$3.useRef(!1);_vcHD.current=null!=$2;return$1{onMouseEnter:$3.useCallback(()=>{if(_vcHD.current){_vcHV.current=!0;$4(!0)}},[]),onMouseLeave:$3.useCallback(()=>{if(_vcHV.current){_vcHV.current=!1;$4(!1)}},[])}",
+            },
+        },
     ],
 });
