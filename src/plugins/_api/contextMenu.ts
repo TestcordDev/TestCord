@@ -182,14 +182,14 @@ export default definePlugin({
             ]
         },
 
-        // Synchronously position fixed virtual-reference popovers (context menus) on Commit #0 ref attachment
-        // and defer Floating UI's setFloating state sync + actual size verification to avoid 2 extra commits & forced layout
+        // Synchronously position fixed virtual- and DOM-reference popovers/tooltips on Commit #0 ref attachment
+        // and defer Floating UI's setFloating state sync + autoUpdate to avoid extra commits & forced layouts during sweeps
         {
             find: "middlewareData:{},isPositioned:!1",
             replacement: [
                 {
-                    match: /(let\{placement:(\i)="bottom",strategy:(\i)="absolute",middleware:\i=\[\],platform:\i,elements:\{reference:\i,floating:\i\}=\{\},transform:(\i)=!0,whileElementsMounted:\i,open:\i\}=\i,\[\i,(\i)\]=(\i)\.useState\(\{x:0,y:0,strategy:\3,placement:\2,middlewareData:\{\},isPositioned:!1\}\),\[(\i),\i\]=\6\.useState\(\i\);.+?\[(\i),(\i)\]=\6\.useState\(null\),\i=\6\.useCallback\(.+?\),)(\i)=\6\.useCallback\((\i)=>\{\11!==(\i)\.current&&\(\12\.current=\11,\9\(\11\)\)\},\[\]\),((\i)=\i\|\|\i,\i=\i\|\|\8,\i=\6\.useRef\(null\),\12=\6\.useRef\(null\),(\i)=\6\.useRef\(\i\),\i=null!=\i,\i=\i\(\i\),(\i)=\i\(\i\),(\i)=\i\(\i\),)/,
-                    replace: "$1$10=$6.useCallback($11=>{if($11!==$12.current){$12.current=$11;if($11&&_vcOpts.current.C&&!$16.current){let _vcRes=Vencord.Api.ContextMenu._positionSyncFixedFloating(_vcOpts.current.C,$11,_vcOpts.current.t,_vcOpts.current.n,_vcOpts.current.w,_vcOpts.current.y,$17.current);if(_vcRes){$15.current=_vcRes;_vcSyncEl.current=$11;setTimeout(()=>{if($12.current===$11){let _vcV=Vencord.Api.ContextMenu._verifySyncFixedFloating(_vcOpts.current.C,$11,_vcOpts.current.t,_vcOpts.current.n,_vcOpts.current.w,_vcOpts.current.y,$17.current)||_vcRes;$15.current=_vcV;$5(_vcV);$9($11)}},0);return}}_vcSyncEl.current=null;$9($11)}},[]),$13_vcSyncEl=$6.useRef(null),_vcOpts=$6.useRef(null),_vcInit=(_vcOpts.current={C:$14,t:$2,n:$3,w:$7,y:$4}),"
+                    match: /(let\{placement:(\i)="bottom",strategy:(\i)="absolute",middleware:\i=\[\],platform:\i,elements:\{reference:\i,floating:\i\}=\{\},transform:(\i)=!0,whileElementsMounted:\i,open:\i\}=\i,\[\i,(\i)\]=(\i)\.useState\(\{x:0,y:0,strategy:\3,placement:\2,middlewareData:\{\},isPositioned:!1\}\),\[(\i),\i\]=\6\.useState\(\i\);.{0,120}?\[(\i),(\i)\]=\6\.useState\(null\),\i=\6\.useCallback\(.{0,120}?\),)(\i)=\6\.useCallback\((\i)=>\{\11!==(\i)\.current&&\(\12\.current=\11,\9\(\11\)\)\},\[\]\),((\i)=\i\|\|\i,\i=\i\|\|\8,\i=\6\.useRef\(null\),\12=\6\.useRef\(null\),(\i)=\6\.useRef\(\i\),\i=null!=\i,\i=\i\(\i\),(\i)=\i\(\i\),(\i)=\i\(\i\),)/,
+                    replace: "$1$10=$6.useCallback($11=>{if($11!==$12.current){$12.current=$11;clearTimeout(_vcTimer.current);if($11&&_vcOpts.current.C&&!$16.current){let _vcRes=Vencord.Api.ContextMenu._positionSyncFixedFloating(_vcOpts.current.C,$11,_vcOpts.current.t,_vcOpts.current.n,_vcOpts.current.w,_vcOpts.current.y,$17.current);if(_vcRes){$15.current=_vcRes;_vcSyncEl.current=$11;let _vcD=Vencord.Api.ContextMenu._getSyncFloatingDelay(_vcRes,_vcOpts.current.t,_vcOpts.current.C);_vcTimer.current=setTimeout(()=>{if($12.current===$11){let _vcV=Vencord.Api.ContextMenu._verifySyncFixedFloating(_vcOpts.current.C,$11,_vcOpts.current.t,_vcOpts.current.n,_vcOpts.current.w,_vcOpts.current.y,$17.current)||_vcRes;$15.current=_vcV;$5(_vcV);$9($11)}},_vcD);return}}_vcSyncEl.current=null;$9($11)}},[]),$13_vcSyncEl=$6.useRef(null),_vcTimer=$6.useRef(0),_vcOpts=$6.useRef(null),_vcInit=(_vcOpts.current={C:$14,t:$2,n:$3,w:$7,y:$4}),"
                 },
                 {
                     match: /(if\((\i)&&\(\i\.current=\2\),(\i)&&\(\i\.current=\3\),\2&&\3\)\{)(if\((\i)\.current\)return \5\.current\(\2,\3,(\i)\);\6\(\)\})/,
@@ -209,12 +209,12 @@ export default definePlugin({
             }
         },
 
-        // Supply overrideTargetRect via initial useFloating elements to avoid redundant synchronous setPositionReference re-render
+        // Supply overrideTargetRect or DOM reference via initial useFloating elements to avoid redundant synchronous setReference re-render
         {
             find: "data-popover-layer",
             replacement: {
-                match: /(\{refs:(\i),floatingStyles:\i,placement:\i,middlewareData:\i,update:\i,context:(\i)\}=\(0,\i\.\i\)\(\{)(nodeId:\i,placement:\i,open:\i,onOpenChange:\i,strategy:\i,middleware:\i,whileElementsMounted:.+?:void 0)(\}\);)(\i)\.useLayoutEffect\(\(\)=>\{null!=(\i)\?\2\.setPositionReference\(\{getBoundingClientRect:\(\)=>\7\}\):/,
-                replace: "_vcRef=$6.useMemo(()=>null!=$7?{getBoundingClientRect:()=>$7}:void 0,[$7]),$1elements:_vcRef?{reference:_vcRef}:void 0,$4$5$6.useLayoutEffect(()=>{null!=$7?_vcRef!==$3.elements.reference&&$2.setPositionReference(_vcRef):",
+                match: /(\{refs:(\i),floatingStyles:\i,placement:\i,middlewareData:\i,update:\i,context:(\i)\}=\(0,\i\.\i\)\(\{)(nodeId:\i,placement:\i,open:\i,onOpenChange:\i,strategy:\i,middleware:\i,whileElementsMounted:.{0,180}?:void 0)(\}\);)(\i)\.useLayoutEffect\(\(\)=>\{null!=(\i)\?\2\.setPositionReference\(\{getBoundingClientRect:\(\)=>\7\}\):null!=(\i)&&\2\.setReference\(\8\)/,
+                replace: "_vcRef=$6.useMemo(()=>null!=$7?{getBoundingClientRect:()=>$7}:$8??void 0,[$7,$8]),$1elements:_vcRef?{reference:_vcRef}:void 0,$4$5$6.useLayoutEffect(()=>{null!=$7?_vcRef!==$3.elements.reference&&$2.setPositionReference(_vcRef):null!=$8&&$8!==$3.elements.reference&&$2.setReference($8)",
             }
         },
 

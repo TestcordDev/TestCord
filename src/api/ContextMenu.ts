@@ -661,11 +661,11 @@ function setCachedMenuSize(key: string, w: number, h: number) {
 
 /**
  * Synchronously computes `@floating-ui/dom` fixed-strategy coordinates for virtual references
- * (such as context menu click coordinates via `overrideTargetRect`) and applies the final
- * `transform` directly to `floatEl` during Commit #0 ref attachment.
- * Uses cached measured menu dimensions when available to avoid a ~6.6-9.4ms forced synchronous
- * style/layout flush on the critical open path, then verifies and self-corrects against actual
- * DOM dimensions in `_verifySyncFixedFloating` on the next macrotask.
+ * (context menus) and viewport-fixed DOM references (Mana Tooltips & Popovers) and applies
+ * the final `transform` directly to `floatEl` during Commit #0 ref attachment.
+ * Uses cached measured menu dimensions when available to avoid forced layout on context menus,
+ * and computes exact 1-pass coordinates for DOM-reference tooltips so rapid hover sweeps paint
+ * at final coordinates in 1 commit without 7+ ancestor forced layouts or autoUpdate thrashing.
  */
 export function _positionSyncFixedFloating(
     refEl: any,
@@ -685,9 +685,13 @@ export function _positionSyncFixedFloating(
     isPositioned: boolean;
 } | null {
     if (strategy !== "fixed") return null;
-    if (!refEl || "nodeType" in refEl || typeof refEl.getBoundingClientRect !== "function") return null;
+    if (!refEl || typeof refEl.getBoundingClientRect !== "function") return null;
     if (!floatEl || !(floatEl instanceof HTMLElement)) return null;
 
+    const isDomRef = "nodeType" in refEl;
+    if (isDomRef && !refEl.isConnected) return null;
+
+    const doc = floatEl.ownerDocument || document;
     const mws = Array.isArray(middleware) ? middleware : [];
     for (let i = 0; i < mws.length; i++) {
         const mw = mws[i];
@@ -696,6 +700,7 @@ export function _positionSyncFixedFloating(
         const opt = mw.options?.[0];
         if (typeof opt === "function") return null;
         if (mw.name === "flip" && opt?.fallbackPlacements) return null;
+        if (opt?.boundary && opt.boundary !== doc.body && opt.boundary !== doc.documentElement) return null;
     }
 
     const rect = refEl.getBoundingClientRect();
@@ -705,15 +710,15 @@ export function _positionSyncFixedFloating(
     const ry = rect.y ?? rect.top ?? 0;
     const rw = rect.width ?? ((rect.right ?? rx) - rx);
     const rh = rect.height ?? ((rect.bottom ?? ry) - ry);
+    if (isDomRef && rx === 0 && ry === 0 && rw === 0 && rh === 0) return null;
 
-    const doc = floatEl.ownerDocument || document;
     const win = doc.defaultView || window;
     const useWinSize = win === window && cachedNoRootScrollbar === true;
     const vw = useWinSize ? win.innerWidth : (doc.documentElement.clientWidth || win.innerWidth);
     const vh = useWinSize ? win.innerHeight : (doc.documentElement.clientHeight || win.innerHeight);
     const isRTL = doc.documentElement.dir === "rtl";
 
-    const cacheKey = getMenuSizeCacheKey(floatEl, vh);
+    const cacheKey = isDomRef ? "" : getMenuSizeCacheKey(floatEl, vh);
     const cached = !forceMeasure && cacheKey ? menuSizeCache.get(cacheKey) : undefined;
 
     let fw: number;
@@ -724,10 +729,11 @@ export function _positionSyncFixedFloating(
         fh = cached.h;
         usedCache = true;
     } else {
+        if (isDomRef && floatEl.offsetParent !== null) return null;
         fw = floatEl.offsetWidth;
         fh = floatEl.offsetHeight;
         if (fw === 0 && fh === 0) return null;
-        setCachedMenuSize(cacheKey, fw, fh);
+        if (cacheKey) setCachedMenuSize(cacheKey, fw, fh);
     }
 
     syncFloatMeta.set(floatEl, { key: cacheKey, w: fw, h: fh, usedCache });
@@ -938,6 +944,25 @@ export function _verifySyncFixedFloating(
     if (Math.abs(realW - meta.w) < 1 && Math.abs(realH - meta.h) < 1) return null;
 
     return _positionSyncFixedFloating(refEl, floatEl, placement, strategy, middleware, useTransform, isOpen, true);
+}
+
+/**
+ * Returns the settle delay (ms) before syncing Floating UI React state & attaching `autoUpdate`
+ * after synchronous Commit #0 positioning. Virtual references (context menus) and flipped/shifted
+ * tooltips sync immediately (0ms), while unflipped DOM-reference tooltips wait 48ms so rapid
+ * mouse sweeps cancel before triggering Commit #2 or `IntersectionObserver`/`ResizeObserver` setup.
+ */
+export function _getSyncFloatingDelay(
+    res: { placement: string; middlewareData: Record<string, any>; },
+    requestedPlacement: string,
+    refEl: any
+): number {
+    if (!refEl || !("nodeType" in refEl)) return 0;
+    if (res.placement !== requestedPlacement) return 0;
+    const shift = res.middlewareData.shift;
+    if (shift && (Math.abs(shift.x) >= 1 || Math.abs(shift.y) >= 1)) return 0;
+    if (res.middlewareData.hide?.referenceHidden) return 0;
+    return 48;
 }
 
 interface MemoizedLayerProps {
