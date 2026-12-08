@@ -385,7 +385,7 @@ ${blur > 0 ? `#${SMOOTH_CARET_ID}.is-moving {
 [data-slate-leaf],
 [data-slate-string],
 [data-slate-zero-width] { caret-color: transparent !important; }
-::highlight(vc-smoothtype-hide) { color: transparent; }
+[data-slate-string]::highlight(vc-smoothtype-hide) { color: transparent; }
 `;
 }
 
