@@ -24,3 +24,20 @@ div:hover > .vc-pill-hover > .vc-pill-item {
 div:hover > .vc-pill-hover.vc-pill-sm > .vc-pill-item {
     height: 10px;
 }
+
+/* Skip style & layout work for offscreen guild sidebar, chat message, and member list items.
+   On-screen/focused items remain fully unclipped (no paint containment); `auto` remembers measured heights. */
+[data-list-id="guildsnav"] [class*="listItem_"] {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 40px;
+}
+
+ol[data-list-id="chat-messages"] > li[id^="chat-messages-"] {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 60px;
+}
+
+[data-list-id^="members-"] [class*="member_"] {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 44px;
+}
