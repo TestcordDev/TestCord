@@ -377,38 +377,62 @@ ${blur > 0 ? `#${SMOOTH_CARET_ID}.is-moving {
     transition: transform ${ms}ms ${easing}, height ${ms}ms ${easing}, filter 40ms linear;
 }
 ` : ""}
-/* Children are covered too: Discord's own stylesheets re-color the caret on
-   inner editor nodes (.editor__*, slate leaves), which brings the native
-   blinking caret back on top of ours while smooth typing is active. */
-[data-slate-editor], [data-slate-editor] * { caret-color: transparent !important; }
+/* Inner Slate nodes are covered explicitly instead of `[data-slate-editor] *`,
+   which otherwise lands in Blink's universal `*` rule bucket and gets retested
+   against every element on every style recalc across the entire app. */
+[data-slate-editor],
+[data-slate-node],
+[data-slate-leaf],
+[data-slate-string],
+[data-slate-zero-width] { caret-color: transparent !important; }
 ::highlight(vc-smoothtype-hide) { color: transparent; }
 `;
 }
 
+let smoothCaretEl: HTMLDivElement | null = null;
+let lastCaretDisplay = "";
+let lastCaretTransform = "";
+let lastCaretHeight = "";
+let caretBlinking = false;
+
 function getSmoothCaret(): HTMLDivElement {
+    if (smoothCaretEl && smoothCaretEl.isConnected) return smoothCaretEl;
     let el = document.getElementById(SMOOTH_CARET_ID) as HTMLDivElement | null;
     if (!el) {
         el = document.createElement("div");
         el.id = SMOOTH_CARET_ID;
         document.body.appendChild(el);
     }
+    smoothCaretEl = el;
+    lastCaretDisplay = el.style.display;
+    lastCaretTransform = el.style.transform;
+    lastCaretHeight = el.style.height;
+    caretBlinking = el.classList.contains("is-blinking");
     return el;
 }
 
 let blinkTimer: ReturnType<typeof setTimeout> | null = null;
 let motionBlurTimer: ReturnType<typeof setTimeout> | null = null;
 
-function startBlink() { getSmoothCaret().classList.add("is-blinking"); }
+function startBlink() {
+    if (!caretBlinking) {
+        getSmoothCaret().classList.add("is-blinking");
+        caretBlinking = true;
+    }
+}
 
 function stopBlink() {
-    getSmoothCaret().classList.remove("is-blinking");
+    if (caretBlinking) {
+        getSmoothCaret().classList.remove("is-blinking");
+        caretBlinking = false;
+    }
     if (blinkTimer) clearTimeout(blinkTimer);
     blinkTimer = setTimeout(startBlink, 1000);
 }
 
 function markCaretMoving(el: HTMLElement) {
     if (!settings.store.motionBlur || !(settings.store.motionBlurAmount > 0)) return;
-    el.classList.add("is-moving");
+    if (!motionBlurTimer) el.classList.add("is-moving");
     if (motionBlurTimer) clearTimeout(motionBlurTimer);
     motionBlurTimer = setTimeout(() => {
         motionBlurTimer = null;
@@ -416,48 +440,26 @@ function markCaretMoving(el: HTMLElement) {
     }, Math.max(60, settings.store.transitionDelay ?? 60) + 30);
 }
 
-function applyCaretPosition() {
-    const el = getSmoothCaret();
-    const activeEditor = document.activeElement?.closest<HTMLElement>("[data-slate-editor]") ?? null;
-    // Re-pinning here self-heals when React swaps the focused editor node
-    // without a blur/focusin cycle.
-    if (!activeEditor) {
-        el.style.display = "none"; return;
-    }
-    hideNativeCaretInline(activeEditor);
-    const sel = window.getSelection();
-    if (!sel?.rangeCount) { el.style.display = "none"; return; }
-    const range = sel.getRangeAt(0).cloneRange();
-    range.collapse(false);
-    const rects = range.getClientRects();
-    let rect: DOMRect | null = rects.length > 0 ? rects[rects.length - 1] : null;
-    if (!rect || rect.height === 0) {
-        const node = range.startContainer;
-        const parent = (node.nodeType === Node.TEXT_NODE ? node.parentElement : node) as HTMLElement | null;
-        if (parent) rect = parent.getBoundingClientRect();
-    }
-    if (!rect || rect.height === 0) { el.style.display = "none"; return; }
-    const newTransform = `translate3d(${rect.right}px, ${rect.top}px, 0)`;
-    if (el.style.transform !== newTransform) {
-        if (el.style.display !== "none") {
-            stopBlink();
-            markCaretMoving(el);
-        }
-    }
-    el.style.display = "block";
-    el.style.transform = newTransform;
-    el.style.height = rect.height + "px";
-}
-
 let observer: MutationObserver | null = null;
-let caretQueued = false;
-let caretFrame: number | null = null;
+let smoothFrame: number | null = null;
+let caretDirty = false;
+let charFadeDirty = false;
 
 let observedEditor: Element | null = null;
 
 function hideSmoothCaret() {
-    const el = document.getElementById(SMOOTH_CARET_ID) as HTMLDivElement | null;
-    if (el) el.style.display = "none";
+    const el = smoothCaretEl && smoothCaretEl.isConnected
+        ? smoothCaretEl
+        : (document.getElementById(SMOOTH_CARET_ID) as HTMLDivElement | null);
+    if (el && lastCaretDisplay !== "none") {
+        el.style.display = "none";
+        lastCaretDisplay = "none";
+    }
+}
+
+function scheduleSmoothFrame() {
+    if (smoothFrame !== null) return;
+    smoothFrame = requestAnimationFrame(flushSmoothFrame);
 }
 
 function scheduleApplyCaretPosition() {
@@ -465,14 +467,8 @@ function scheduleApplyCaretPosition() {
         hideSmoothCaret();
         return;
     }
-    if (caretQueued) return;
-
-    caretQueued = true;
-    caretFrame = requestAnimationFrame(() => {
-        caretFrame = null;
-        caretQueued = false;
-        applyCaretPosition();
-    });
+    caretDirty = true;
+    scheduleSmoothFrame();
 }
 
 // The caret moves on selection changes (typing, arrows, clicks), which the direct
@@ -503,11 +499,12 @@ function stopObserver() {
     observer?.disconnect();
     observer = null;
     observedEditor = null;
-    if (caretFrame !== null) {
-        cancelAnimationFrame(caretFrame);
-        caretFrame = null;
+    if (smoothFrame !== null) {
+        cancelAnimationFrame(smoothFrame);
+        smoothFrame = null;
     }
-    caretQueued = false;
+    caretDirty = false;
+    charFadeDirty = false;
 }
 
 // Editors currently carrying an inline caret-color override. The stylesheet rule
@@ -526,11 +523,10 @@ function pruneInlineHiddenEditors() {
 }
 
 function hideNativeCaretInline(editor: HTMLElement) {
+    if (inlineHiddenEditors.has(editor)) return;
     pruneInlineHiddenEditors();
-    if (!inlineHiddenEditors.has(editor)) {
-        editor.style.setProperty("caret-color", "transparent", "important");
-        inlineHiddenEditors.add(editor);
-    }
+    editor.style.setProperty("caret-color", "transparent", "important");
+    inlineHiddenEditors.add(editor);
 }
 
 function restoreInlineHiddenEditors() {
@@ -551,9 +547,18 @@ let charOverlay: HTMLSpanElement | null = null;
 let charHiddenRange: Range | null = null;
 let charOverlayAnimation: Animation | null = null;
 let charFadeCleanup: ReturnType<typeof setTimeout> | null = null;
-let charRangeFrame: number | null = null;
 let charFadeAttempts = 0;
 let pendingChars = 0;
+let lastOverlayParent: HTMLElement | null = null;
+let lastOverlayHeight = "";
+let lastOverlayFont: {
+    fontFamily: string;
+    fontSize: string;
+    fontWeight: string;
+    fontStyle: string;
+    color: string;
+    letterSpacing: string;
+} | null = null;
 
 function getHideHighlight() {
     if (!hideHighlight) {
@@ -584,6 +589,11 @@ function getCharOverlay() {
     return charOverlay;
 }
 
+function invalidateOverlayFontCache() {
+    lastOverlayParent = null;
+    lastOverlayFont = null;
+}
+
 function stopCharFade() {
     charOverlayAnimation?.cancel();
     charOverlayAnimation = null;
@@ -599,20 +609,149 @@ function stopCharFade() {
     charOverlay = null;
     pendingChars = 0;
     charFadeAttempts = 0;
+    charFadeDirty = false;
+    lastOverlayHeight = "";
+    invalidateOverlayFontCache();
+}
+
+interface PendingCharFade {
+    range: Range;
+    rect: DOMRect;
+    text: string;
+    parent: HTMLElement;
+    font: {
+        fontFamily: string;
+        fontSize: string;
+        fontWeight: string;
+        fontStyle: string;
+        color: string;
+        letterSpacing: string;
+    } | null;
+    duration: number;
+}
+
+// Batches ALL DOM reads (caret selection rect, char fade range rect, computed font)
+// before ANY DOM writes so caret movement and character fade never cause read-write-read
+// forced synchronous layout thrashing inside the same animation frame.
+function flushSmoothFrame() {
+    smoothFrame = null;
+    const doCaret = caretDirty;
+    const doCharFade = charFadeDirty;
+    caretDirty = false;
+    charFadeDirty = false;
+
+    const activeEl = document.activeElement;
+    const activeEditor = activeEl?.closest<HTMLElement>("[data-slate-editor]") ?? null;
+    const sel = activeEditor ? window.getSelection() : null;
+
+    // --- PHASE 1: DOM / LAYOUT READS ONLY ---
+    let caretRect: DOMRect | null = null;
+    if (doCaret && activeEditor && sel?.rangeCount) {
+        const range = sel.getRangeAt(0).cloneRange();
+        range.collapse(false);
+        const rects = range.getClientRects();
+        caretRect = rects.length > 0 ? rects[rects.length - 1] : null;
+        if (!caretRect || caretRect.height === 0) {
+            const node = range.startContainer;
+            const parent = (node.nodeType === Node.TEXT_NODE ? node.parentElement : node) as HTMLElement | null;
+            if (parent) caretRect = parent.getBoundingClientRect();
+        }
+    }
+
+    let charFade: PendingCharFade | null = null;
+    let charFadeHandled = true;
+    if (doCharFade && pendingChars > 0) {
+        const count = pendingChars;
+        const duration = settings.store.fadeSpeed;
+        if (!(duration > 0)) {
+            pendingChars = 0;
+        } else {
+            const node = sel?.focusNode;
+            const textParent = node && node.nodeType === Node.TEXT_NODE ? (node as Text).parentElement : null;
+            if (activeEditor && sel?.rangeCount && textParent && activeEditor.contains(textParent) && sel.focusOffset >= count) {
+                pendingChars = 0;
+                const charRange = document.createRange();
+                charRange.setStart(node!, sel.focusOffset - count);
+                charRange.setEnd(node!, sel.focusOffset);
+                const rects = charRange.getClientRects();
+                const rect = rects[rects.length - 1];
+                if (rect) {
+                    let font: PendingCharFade["font"] = null;
+                    if (textParent !== lastOverlayParent || !lastOverlayFont) {
+                        const style = getComputedStyle(textParent);
+                        font = {
+                            fontFamily: style.fontFamily,
+                            fontSize: style.fontSize,
+                            fontWeight: style.fontWeight,
+                            fontStyle: style.fontStyle,
+                            color: style.color,
+                            letterSpacing: style.letterSpacing
+                        };
+                    }
+                    charFade = {
+                        range: charRange,
+                        rect,
+                        text: charRange.toString(),
+                        parent: textParent,
+                        font,
+                        duration
+                    };
+                }
+            } else {
+                charFadeHandled = false;
+            }
+        }
+    }
+
+    // --- PHASE 2: DOM / STYLE WRITES ONLY ---
+    if (doCaret) {
+        if (!activeEditor || !caretRect || caretRect.height === 0) {
+            hideSmoothCaret();
+        } else {
+            const el = getSmoothCaret();
+            hideNativeCaretInline(activeEditor);
+            const newTransform = `translate3d(${caretRect.right}px, ${caretRect.top}px, 0)`;
+            if (lastCaretTransform !== newTransform) {
+                if (lastCaretDisplay !== "none" && lastCaretDisplay !== "") {
+                    stopBlink();
+                    markCaretMoving(el);
+                }
+                el.style.transform = newTransform;
+                lastCaretTransform = newTransform;
+            }
+            if (lastCaretDisplay !== "block") {
+                el.style.display = "block";
+                lastCaretDisplay = "block";
+            }
+            const newHeight = `${caretRect.height}px`;
+            if (lastCaretHeight !== newHeight) {
+                el.style.height = newHeight;
+                lastCaretHeight = newHeight;
+            }
+        }
+    }
+
+    if (doCharFade) {
+        if (charFade) {
+            charFadeAttempts = 0;
+            applyCharFadeWrites(charFade);
+        } else if (charFadeHandled) {
+            charFadeAttempts = 0;
+        } else if (pendingChars && ++charFadeAttempts < 3) {
+            charFadeDirty = true;
+            scheduleSmoothFrame();
+        } else {
+            charFadeAttempts = 0;
+            pendingChars = 0;
+        }
+    }
 }
 
 // A leaf keeps all of its text in one text node, so the typed character cannot be
 // styled on its own. It is hidden with a custom highlight while a positioned copy
 // fades in on top. The copy is reused because creating a node and animation per
 // keystroke forces the compositor to build a new layer, which stutters badly.
-function fadeInTypedRange(range: Range) {
-    const duration = settings.store.fadeSpeed;
-    if (!(duration > 0)) return;
-    const rects = range.getClientRects();
-    const rect = rects[rects.length - 1];
-    const parent = range.startContainer.parentElement;
-    if (!rect || !parent) return;
-
+function applyCharFadeWrites({ range, rect, text, parent, font, duration }: PendingCharFade) {
     // Finish the previous letter early; only the newest character needs to fade.
     if (charHiddenRange) hideHighlight?.delete(charHiddenRange);
     charOverlayAnimation?.cancel();
@@ -622,19 +761,26 @@ function fadeInTypedRange(range: Range) {
         charFadeCleanup = null;
     }
 
-    const style = getComputedStyle(parent);
     const overlay = getCharOverlay();
-    overlay.textContent = range.toString();
-    // individual properties instead of the `font` shorthand: browsers hand back an
-    // empty string for it on some elements, which dropped the copy to the body font
-    overlay.style.fontFamily = style.fontFamily;
-    overlay.style.fontSize = style.fontSize;
-    overlay.style.fontWeight = style.fontWeight;
-    overlay.style.fontStyle = style.fontStyle;
-    overlay.style.lineHeight = `${rect.height}px`;
-    overlay.style.color = style.color;
-    overlay.style.letterSpacing = style.letterSpacing;
-    overlay.style.height = `${rect.height}px`;
+    overlay.textContent = text;
+    if (font) {
+        // individual properties instead of the `font` shorthand: browsers hand back an
+        // empty string for it on some elements, which dropped the copy to the body font
+        overlay.style.fontFamily = font.fontFamily;
+        overlay.style.fontSize = font.fontSize;
+        overlay.style.fontWeight = font.fontWeight;
+        overlay.style.fontStyle = font.fontStyle;
+        overlay.style.color = font.color;
+        overlay.style.letterSpacing = font.letterSpacing;
+        lastOverlayParent = parent;
+        lastOverlayFont = font;
+    }
+    const heightPx = `${rect.height}px`;
+    if (lastOverlayHeight !== heightPx) {
+        overlay.style.lineHeight = heightPx;
+        overlay.style.height = heightPx;
+        lastOverlayHeight = heightPx;
+    }
     overlay.style.transform = `translate3d(${rect.left}px, ${rect.top}px, 0)`;
 
     getHideHighlight().add(range);
@@ -664,39 +810,9 @@ function fadeInTypedRange(range: Range) {
     charFadeCleanup = setTimeout(finish, duration + 300);
 }
 
-// Returns false while the selection has not caught up with the typed character yet,
-// so the caller can retry on a later frame.
-function applyCharFade() {
-    const count = pendingChars;
-    if (!count) return true;
-    const sel = window.getSelection();
-    const node = sel?.focusNode;
-    if (!sel?.rangeCount || !node || node.nodeType !== Node.TEXT_NODE) return false;
-    const editor = (node as Text).parentElement?.closest("[data-slate-editor]");
-    if (!editor || !editor.contains(document.activeElement)) return false;
-    if (sel.focusOffset < count) return false;
-
-    pendingChars = 0;
-    const range = document.createRange();
-    range.setStart(node, sel.focusOffset - count);
-    range.setEnd(node, sel.focusOffset);
-    fadeInTypedRange(range);
-    return true;
-}
-
 function scheduleCharFade() {
-    if (charRangeFrame !== null) return;
-    charRangeFrame = requestAnimationFrame(() => {
-        charRangeFrame = null;
-        if (applyCharFade()) {
-            charFadeAttempts = 0;
-        } else if (pendingChars && ++charFadeAttempts < 3) {
-            scheduleCharFade();
-        } else {
-            charFadeAttempts = 0;
-            pendingChars = 0;
-        }
-    });
+    charFadeDirty = true;
+    scheduleSmoothFrame();
 }
 
 function closestSlateEditor(target: EventTarget | null): HTMLElement | null {
@@ -723,12 +839,14 @@ const smoothHandlers = {
         scheduleCharFade();
     },
     focus: (e: FocusEvent) => {
+        invalidateOverlayFontCache();
         const editor = closestSlateEditor(e.target);
         if (editor) hideNativeCaretInline(editor);
         observeEditor();
         scheduleApplyCaretPosition();
     },
     blur: () => {
+        invalidateOverlayFontCache();
         // Re-check after focus settles so tabbing between editors does not
         // flash the native caret; unpins editors that lost focus entirely.
         setTimeout(() => {
@@ -809,16 +927,17 @@ function stopSmoothTyping() {
     removeSmoothCSS();
     restoreInlineHiddenEditors();
     stopCharFade();
-    if (charRangeFrame !== null) {
-        cancelAnimationFrame(charRangeFrame);
-        charRangeFrame = null;
-    }
     if (motionBlurTimer) {
         clearTimeout(motionBlurTimer);
         motionBlurTimer = null;
     }
     if (blinkTimer) clearTimeout(blinkTimer);
     document.getElementById(SMOOTH_CARET_ID)?.remove();
+    smoothCaretEl = null;
+    lastCaretDisplay = "";
+    lastCaretTransform = "";
+    lastCaretHeight = "";
+    caretBlinking = false;
 }
 
 function applySettings() {
