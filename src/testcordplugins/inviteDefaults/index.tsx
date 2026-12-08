@@ -54,7 +54,7 @@ export default definePlugin({
             find: ".GUILD_CREATE_INVITE_SUGGESTION,defaultMaxAge",
             replacement: [
                 {
-                    match: /maxAge:null!=\(\i=null!=\i\?\i:\i\)\?\i:\i.value/,
+                    match: /maxAge:(?:\i\?\?\i\?\?\i|null!=\(\i=null!=\i\?\i:\i\)\?\i:\i.value)(?=,savedMaxAge:)/,
                     replace: "maxAge:$self.settings.store.inviteDuration"
                 },
                 {
@@ -62,7 +62,7 @@ export default definePlugin({
                     replace: "maxUses:$self.settings.store.maxUses"
                 },
                 {
-                    match: /temporary:null!=\i&&\i/,
+                    match: /temporary:(?:\i\?\?!1|null!=\i&&\i)(?=,networkError:)/,
                     replace: "temporary:$self.settings.store.temporaryMembership"
                 }
             ]

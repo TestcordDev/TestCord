@@ -36,10 +36,10 @@ export default definePlugin({
     settings,
 
     patches: [{
-        find: "playbackCacheKey",
+        find: /playbackCacheKey:\i\}=.{0,100}?\.getPlaybackPosition\(/,
         replacement: {
-            match: /(?<=\i>0\),\[(\i),(\i)\].{0,50}useState\(!1\).{0,10})(\[\i,\i\]=)(\i\.useState\(!1\))(?=.{0,100}\("none"\))/,
-            replace: "$3$self.useBackgroundPlayback($4,$1,arguments[0]?.src,arguments[0]?.playbackCacheKey,$2)"
+            match: /(\.useState\(\i>0\),\[(\i),(\i)\]=(\i)\.useState\(\i\),\[\i,\i\]=\4\.useState\(\i\),\[\i,\i\]=\4\.useState\(!1\),\[\i,\i\]=)(\4\.useState\(!1\))(?=[,;])/,
+            replace: "$1$self.useBackgroundPlayback($5,$2,arguments[0]?.src,arguments[0]?.playbackCacheKey,$3)"
         }
     }],
 

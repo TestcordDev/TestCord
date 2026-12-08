@@ -45,10 +45,10 @@ export default definePlugin({
             }
         },
         {
-            find: "inQuote:",
+            find: "everyoneOrHere:",
             replacement: {
-                match: /\|Clyde/,
-                replace: "$&|everytwo"
+                match: /(?<=\(@\(\?:everyone\|here)(?=\)\))/,
+                replace: "|everytwo(?!\\w)"
             }
         }
     ],

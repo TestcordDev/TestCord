@@ -7,6 +7,7 @@
 import "./styles.css";
 
 import { addMessagePreSendListener, removeMessagePreSendListener } from "@api/MessageEvents";
+import { PluginHealth } from "@api/PluginHealth";
 import { EyeIcon } from "@components/Icons";
 import SettingsPlugin from "@plugins/_core/settings";
 import { EquicordDevs } from "@utils/constants";
@@ -15,6 +16,8 @@ import definePlugin from "@utils/types";
 
 import { Data } from "./components/data";
 import DataUI from "./components/ui";
+
+let dataManager: Data | undefined;
 
 export default definePlugin({
     id: "IRememberYou",
@@ -27,18 +30,23 @@ export default definePlugin({
     patches: [],
 
     async start() {
+        const data = dataManager = new Data();
+        try {
+            await data.initializeUsersCollection();
+        } catch (error) {
+            if (dataManager === data) PluginHealth.recordRuntimeError(this.name, "load collection", error);
+            return;
+        }
+        if (dataManager !== data) return;
+
+        data.writeGuildsOwnersToCollection();
+        data.writeMembersFromUserGuildsToCollection();
         SettingsPlugin.customEntries.push({
             key: "equicord_i_remember_you",
             title: "I Remember You",
             Component: () => <DataUI usersCollection={data.usersCollection} />,
             Icon: EyeIcon
         });
-
-        const data = (this.dataManager = await new Data().withStart());
-
-        await data.initializeUsersCollection();
-        data.writeGuildsOwnersToCollection();
-        data.writeMembersFromUserGuildsToCollection();
         data._onMessagePreSend_preSend = addMessagePreSendListener(
             data.onMessagePreSend.bind(data)
         );
@@ -48,8 +56,10 @@ export default definePlugin({
     stop() {
         removeFromArray(SettingsPlugin.customEntries, e => e.key === "equicord_i_remember_you");
 
-        const dataManager = this.dataManager as Data;
-        removeMessagePreSendListener(dataManager._onMessagePreSend_preSend);
-        clearInterval(dataManager._storageAutoSaveProtocol_interval);
+        const data = dataManager;
+        dataManager = undefined;
+        if (!data) return;
+        removeMessagePreSendListener(data._onMessagePreSend_preSend);
+        clearInterval(data._storageAutoSaveProtocol_interval);
     },
 });

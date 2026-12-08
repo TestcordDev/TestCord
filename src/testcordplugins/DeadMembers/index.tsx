@@ -36,7 +36,7 @@ export default definePlugin({
         {
             find: '"data-username-has-gradient"',
             replacement: {
-                match: /(?<=children:)(.{0,300}?)(?=,"data-text":)/,
+                match: /(?<=onContextMenu:\i,children:).{1,450}?(?=,"data-text":)/,
                 replace: "$self.wrapMessageAuthor(arguments[0],$&)"
             }
         },
