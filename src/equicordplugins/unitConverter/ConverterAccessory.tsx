@@ -16,11 +16,22 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { rerenderMessageAccessories } from "@api/MessageAccessories";
 import { classNameFactory } from "@utils/css";
 import { Message } from "@vencord/discord-types";
-import { useState } from "@webpack/common";
 
-export const conversions = new Map<string, (conv: string) => void>();
+const activeConversions = new Map<string, string>();
+
+export function hasConversion(messageId: string | undefined): boolean {
+    return !!messageId && activeConversions.size > 0 && activeConversions.has(messageId);
+}
+
+export function setConversion(messageId: string, conversion: string) {
+    if (conversion) activeConversions.set(messageId, conversion);
+    else activeConversions.delete(messageId);
+    rerenderMessageAccessories(messageId);
+}
+
 const cl = classNameFactory("vc-converter-");
 function Dismiss({ onDismiss }: { onDismiss: () => void; }) {
     return (
@@ -64,15 +75,14 @@ export function SmallConvertIcon() {
 }
 
 export function ConverterAccessory({ message }: { message: Message; }) {
-    const [conversion, setConversion] = useState<string>("");
-    conversions.set(message.id, setConversion);
+    const conversion = activeConversions.get(message.id);
     if (!conversion) return null;
     return (
         <span className={cl("accessory")}>
             <SmallConvertIcon />
             {conversion}
             {" - "}
-            <Dismiss onDismiss={() => setConversion("")} />
+            <Dismiss onDismiss={() => setConversion(message.id, "")} />
         </span>
     );
 }

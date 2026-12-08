@@ -6,8 +6,8 @@
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback, refreshContextMenus } from "@api/ContextMenu";
 import { get, set } from "@api/DataStore";
+import { rerenderMessageAccessories } from "@api/MessageAccessories";
 import { updateMessage } from "@api/MessageUpdater";
-import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
@@ -62,6 +62,7 @@ function toggleTag(msg: Message, tag: string) {
     refreshContextMenus();
     void persist();
     updateMessage(msg.channel_id, msg.id);
+    rerenderMessageAccessories(msg.id);
 }
 
 function TagsModal({ rootProps }: { rootProps: RenderModalProps; }) {
@@ -79,6 +80,7 @@ function TagsModal({ rootProps }: { rootProps: RenderModalProps; }) {
     function removeAll(id: string) {
         delete store[id];
         persist();
+        rerenderMessageAccessories(id);
         forceUpdate();
     }
 
@@ -171,8 +173,6 @@ const MessageContextMenuPatch: NavContextMenuPatchCallback = (children, { messag
     );
 };
 
-const TagChips = ErrorBoundary.wrap(TagChipsInner, { noop: true });
-
 export default definePlugin({
     id: "MessageTags",
     name: "MessageTags",
@@ -185,8 +185,12 @@ export default definePlugin({
         "message": MessageContextMenuPatch
     },
 
+    shouldRenderMessageAccessory({ message }) {
+        return Boolean(message?.id && store[message.id]?.tags?.length);
+    },
+
     renderMessageAccessory({ message }) {
-        return <TagChips message={message} />;
+        return <TagChipsInner message={message} />;
     },
 
     toolboxActions: {

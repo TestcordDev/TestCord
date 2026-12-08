@@ -6,7 +6,7 @@
 
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { DataStore } from "@api/index";
-import { addMessageAccessory, removeMessageAccessory } from "@api/MessageAccessories";
+import { addMessageAccessory, removeMessageAccessory, rerenderUserMessageAccessories } from "@api/MessageAccessories";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { Parser, React, Text } from "@webpack/common";
@@ -82,6 +82,7 @@ function setFlag(userId: string, flag: Flag | null) {
     else flags.delete(userId);
 
     notifyChanged();
+    rerenderUserMessageAccessories(userId);
     scheduleFlush();
 }
 
@@ -107,7 +108,13 @@ export default definePlugin({
 
     async start() {
         flags = await load();
-        addMessageAccessory("UserFlags", props => <FlagBadge userId={props.message.author.id} />, 4);
+        addMessageAccessory(
+            "UserFlags",
+            props => <FlagBadge userId={props.message.author.id} />,
+            4,
+            props => flags.size > 0 && flags.has(props?.message?.author?.id)
+        );
+        for (const userId of flags.keys()) rerenderUserMessageAccessories(userId);
     },
 
     stop() {
