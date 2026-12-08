@@ -22,7 +22,7 @@ const Patches: Record<string, ConfigurablePatchDefinition> = {
     removeChatboxGiftButton: {
         description: "Remove the nitro gifting button in the chatbox",
         patches: {
-            find: '"sticker")',
+            find: '("ChannelTextAreaButtons")',
             replacement: {
                 match: /\i\.gifts\?\.button!=null/,
                 replace: "false"
