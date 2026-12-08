@@ -242,5 +242,21 @@ export default definePlugin({
                 replace: "document.body.appendChild(this.node)",
             },
         },
+
+        // NowPlayingStore: eliminate O(N^2) object-spread cloning (_={..._}, E={...E}) on every user in
+        // PRESENCE_UPDATES / CONNECTION_OPEN_SUPPLEMENTAL / PRESENCES_REPLACE batches (saves 100ms+ CPU & MajorGC stalls)
+        {
+            find: 'displayName="NowPlayingStore"',
+            replacement: [
+                {
+                    match: /let (\i)=!1,(\i)=\{\},(\i)=\{\};function (\i)\(\i\)\{let \i=!1;return \i\.forEach\(\i=>\{\i=!1!==(\i)\(\i\)\|\|\i\}\),\i\}function (\i)\(\i\)\{let \i=\3\[\i\];if\(null==\i\)return!1;let \i=\i\.gameId;return null!=\2\[\i\]&&\(\2=\{\.\.\.\2\},delete \2\[\i\]\[\i\],0===Object\.values\(\2\[\i\]\)\.length&&delete \2\[\i\]\),\3=\{\.\.\.\3\},delete \3\[\i\],!0\}function \5\(\i\)\{let\{user:\i,activities:\i\}=\i;if\(null==\i\)return!1;let \i=\i\.filter\(\i=>\i\.type!==(\i\.\$\.CUSTOM_STATUS)&&!(\(0,\i\.\$_\))\(\i\)\);if\(0===\i\.length\)return \6\(\i\.id\);let \i=!1;return \i\.forEach\(\i=>\{\(function\(\i,\i\)\{let \i=(\(0,\i\.\i\))\(\i\);if\(null==\i\)return \6\(\i\.id\);let \i=\3\[\i\.id\];null!=\i&&\i\.gameId!==\i&&\6\(\i\.id\);let \i=\i\.timestamps\?\.start\?\?Date\.now\(\),\i=\{userId:\i\.id,activity:\i,startedPlaying:\i\};return \2=\{\.\.\.\2,\[\i\]:\{\.\.\.\2\[\i\],\[\i\.userId\]:\i\}\},\3=\{\.\.\.\3,\[\i\.userId\]:\{gameId:\i,startedPlaying:\i\.startedPlaying\}\},!0\}\)\(\i,\i\)&&\(\i=!0\)\}\),\i\}/,
+                    replace: "let $1=!1,$2={},$3={},_vcB=0,_vcCG=!1,_vcCE=!1,_vcCK=new Set;function _vcG(){if(!_vcB||!_vcCG){$2={...$2};_vcCG=!0}}function _vcE(){if(!_vcB||!_vcCE){$3={...$3};_vcCE=!0}}function _vcK(_k){if(!_vcB||!_vcCK.has(_k)){$2[_k]={...$2[_k]};if(_vcB)_vcCK.add(_k)}}function _vcEmp(_o){for(let _k in _o)return!1;return!0}function $4(_arr){let _ch=!1;if(++_vcB===1){_vcCG=_vcCE=!1;_vcCK.clear()}try{for(let _i=0;_i<_arr.length;_i++){if(!1!==$5(_arr[_i]))_ch=!0}}finally{if(--_vcB===0){_vcCG=_vcCE=!1;_vcCK.clear()}}return _ch}function $6(_uid){let _u=$3[_uid];if(null==_u)return!1;let _g=_u.gameId;if(null!=$2[_g]){_vcG();_vcK(_g);delete $2[_g][_uid];if(_vcEmp($2[_g])){delete $2[_g];_vcCK.delete(_g)}}_vcE();delete $3[_uid];return!0}function $5(_p){let{user:_usr,activities:_acts}=_p;if(null==_usr)return!1;let _ch=!1,_has=!1;if(null!=_acts&&_acts.length>0){for(let _i=0;_i<_acts.length;_i++){let _a=_acts[_i];if(_a.type===$7||$8(_a))continue;_has=!0;let _g=$9(_a);if(null==_g){if($6(_usr.id))_ch=!0;continue}let _pr=$3[_usr.id];if(null!=_pr&&_pr.gameId!==_g)$6(_usr.id);let _st=_a.timestamps?.start??Date.now(),_en={userId:_usr.id,activity:_a,startedPlaying:_st};_vcG();_vcK(_g);$2[_g][_usr.id]=_en;_vcE();$3[_usr.id]={gameId:_g,startedPlaying:_st};_ch=!0}}return _has?_ch:$6(_usr.id)}",
+                },
+                {
+                    match: /PRESENCE_UPDATES:function\((\i)\)\{let\{updates:(\i)\}=\1;return \2\.map\(\i=>\i\(\i\)\)\.some\(\i=>\i\)\},PRESENCES_REPLACE:function\((\i)\)\{let\{presences:(\i)\}=\3;return (\i)\(\4\)\}/,
+                    replace: "PRESENCE_UPDATES:function($1){let{updates:$2}=$1;return $5($2)},PRESENCES_REPLACE:function($3){let{presences:$4}=$3;return $5($4)}",
+                },
+            ],
+        },
     ],
 });
