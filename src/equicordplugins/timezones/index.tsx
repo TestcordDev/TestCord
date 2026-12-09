@@ -223,10 +223,11 @@ interface Props {
 
 const TimestampComponent = ErrorBoundary.wrap(({ userId, timestamp, type }: Props) => {
     const [currentTime, setCurrentTime] = useState(timestamp || Date.now());
-    const [timezone, setTimezone] = useState<string | null>(null);
+    const [timezone, setTimezone] = useState<string | null>(() => resolveUserTimezone(userId));
 
     useEffect(() => {
-        setTimezone(resolveUserTimezone(userId));
+        const next = resolveUserTimezone(userId);
+        setTimezone(prev => (prev === next ? prev : next));
     }, [userId, settings.store.useDatabase, settings.store.preferDatabaseOverLocal]);
 
     useEffect(() => {
@@ -397,6 +398,7 @@ export default definePlugin({
         const userId = props.user.id;
         const currentUserId = (UserStore.getCurrentUser() as User | null | undefined)?.id;
         if (userId === currentUserId && !settings.store.showOwnTimezone) return null;
+        if (!resolveUserTimezone(userId)) return null;
 
         return <TimestampComponent userId={userId} type="profile" />;
     },
@@ -420,6 +422,8 @@ export default definePlugin({
                 return null;
             }
         }
+
+        if (!resolveUserTimezone(userId)) return null;
 
         const rawTs: any = (props.message as any).timestamp;
         let iso: string | undefined;
