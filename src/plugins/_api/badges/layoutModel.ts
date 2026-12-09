@@ -119,14 +119,34 @@ export function moveLayoutBadge<T>(badges: T[], from: number, to: number): T[] {
     return next;
 }
 
+const SAFE_COSMETIC_ICON_HOSTS = new Set([
+    "cdn.discordapp.com",
+    "media.discordapp.net",
+    "cdn.discord.com",
+    "git.testcord.dev",
+    "codeberg.org",
+    "raw.githubusercontent.com",
+]);
+const safeCosmeticIconCache = new Map<string, boolean>();
+const SAFE_COSMETIC_ICON_CACHE_MAX = 512;
+
 export function safeCosmeticIcon(value: unknown): value is string {
-    if (typeof value !== "string" || value.length > 2048) return false;
+    if (typeof value !== "string" || value.length > 2048 || !value.startsWith("https://")) return false;
+    const cached = safeCosmeticIconCache.get(value);
+    if (cached !== undefined) return cached;
+    let valid = false;
     try {
         const url = new URL(value);
-        return url.protocol === "https:" && !url.username && !url.password && !url.port && ["cdn.discordapp.com", "media.discordapp.net", "cdn.discord.com", "git.testcord.dev", "codeberg.org", "raw.githubusercontent.com"].includes(url.hostname);
+        valid = url.protocol === "https:" && !url.username && !url.password && !url.port && SAFE_COSMETIC_ICON_HOSTS.has(url.hostname);
     } catch {
-        return false;
+        valid = false;
     }
+    if (safeCosmeticIconCache.size >= SAFE_COSMETIC_ICON_CACHE_MAX) {
+        const oldest = safeCosmeticIconCache.keys().next().value;
+        if (oldest !== undefined) safeCosmeticIconCache.delete(oldest);
+    }
+    safeCosmeticIconCache.set(value, valid);
+    return valid;
 }
 
 function inferAgeYears(obtainedAt: string | undefined): number | undefined {
