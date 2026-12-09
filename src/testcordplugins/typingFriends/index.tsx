@@ -29,7 +29,14 @@ const TYPING_USERS = new Map<string, string>();
 const TYPING_LOCATIONS = new Map<string, string | null>();
 const ORIGINAL_TYPES = new Map<string, number>();
 const TIMERS = new Map<string, number>();
-const GUILD_ICON_LISTENERS = new Set<() => void>();
+const GUILD_ICON_LISTENERS = new Map<string, Set<() => void>>();
+const WRAP_STYLE: React.CSSProperties = { position: "relative", overflow: "visible" };
+const OVERLAY_STYLE: React.CSSProperties = {
+    position: "absolute",
+    inset: 0,
+    overflow: "visible",
+    pointerEvents: "none"
+};
 
 const PLUS_ICON = "data:image/svg+xml;utf8," + encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">
@@ -58,7 +65,7 @@ function TypingBadge({ src, offsetY, z }: { src: string; offsetY: number; z: num
             src={src}
             style={{
                 position: "absolute",
-                right: settings.store.iconHorizontalOffset,
+                right: settings.plain.iconHorizontalOffset,
                 top: "50%",
                 transform: `translateY(calc(-50% + ${offsetY}px))`,
                 width: 16,
@@ -80,23 +87,46 @@ function getTypingBadgeOffsets(count: number): number[] {
     }
 }
 
-function notifyGuildIconListeners() {
-    for (const listener of GUILD_ICON_LISTENERS) listener();
+function notifyGuildIconListeners(guildId?: string | null) {
+    if (guildId != null) {
+        const listeners = GUILD_ICON_LISTENERS.get(guildId);
+        if (!listeners) return;
+        for (const listener of listeners) listener();
+        return;
+    }
+    for (const listeners of GUILD_ICON_LISTENERS.values()) {
+        for (const listener of listeners) listener();
+    }
 }
 
 const GuildTypingIcons = ErrorBoundary.wrap(function GuildTypingIcons({ guildId }: { guildId: string; }) {
     const forceUpdate = useForceUpdater();
 
     React.useEffect(() => {
-        GUILD_ICON_LISTENERS.add(forceUpdate);
-        return () => void GUILD_ICON_LISTENERS.delete(forceUpdate);
-    }, [forceUpdate]);
+        let listeners = GUILD_ICON_LISTENERS.get(guildId);
+        if (!listeners) {
+            listeners = new Set();
+            GUILD_ICON_LISTENERS.set(guildId, listeners);
+        }
+        listeners.add(forceUpdate);
+        return () => {
+            const set = GUILD_ICON_LISTENERS.get(guildId);
+            if (!set) return;
+            set.delete(forceUpdate);
+            if (set.size === 0) GUILD_ICON_LISTENERS.delete(guildId);
+        };
+    }, [guildId, forceUpdate]);
 
-    if (!settings.store.showGuildIcons) return null;
+    if (!settings.plain.showGuildIcons) return null;
 
-    const users = [...(TYPING_GUILDS.get(guildId) ?? [])]
-        .map(id => UserStore.getUser(id))
-        .filter(Boolean);
+    const typingIds = TYPING_GUILDS.get(guildId);
+    if (!typingIds || typingIds.size === 0) return null;
+
+    const users: NonNullable<ReturnType<typeof UserStore.getUser>>[] = [];
+    for (const id of typingIds) {
+        const u = UserStore.getUser(id);
+        if (u) users.push(u);
+    }
 
     if (!users.length) return null;
 
@@ -105,14 +135,7 @@ const GuildTypingIcons = ErrorBoundary.wrap(function GuildTypingIcons({ guildId 
     const offsets = getTypingBadgeOffsets(showOverflow ? 3 : visible.length);
 
     return (
-        <div
-            style={{
-                position: "absolute",
-                inset: 0,
-                overflow: "visible",
-                pointerEvents: "none"
-            }}
-        >
+        <div style={OVERLAY_STYLE}>
             {visible[0] && <TypingBadge src={visible[0].getAvatarURL(null, 32, true)} offsetY={offsets[0]} z={22} />}
             {visible[1] && <TypingBadge src={visible[1].getAvatarURL(null, 32, true)} offsetY={offsets[1]} z={21} />}
             {showOverflow
@@ -123,9 +146,10 @@ const GuildTypingIcons = ErrorBoundary.wrap(function GuildTypingIcons({ guildId 
 }, { noop: true });
 
 function cleanupTyping(gid: string | null, userId: string): void {
+    const uid = String(userId);
     const relationships = RelationshipStore.getMutableRelationships();
     const original = ORIGINAL_TYPES.get(userId);
-    const previousGuildId = gid ?? TYPING_LOCATIONS.get(userId) ?? null;
+    const previousGuildId = gid ?? TYPING_LOCATIONS.get(uid) ?? null;
 
     if (original != null) {
         relationships.set(userId, original);
@@ -133,71 +157,89 @@ function cleanupTyping(gid: string | null, userId: string): void {
         RelationshipStore.emitChange();
     }
 
-    TYPING_USERS.delete(String(userId));
-    TYPING_LOCATIONS.delete(String(userId));
+    TYPING_USERS.delete(uid);
+    TYPING_LOCATIONS.delete(uid);
     TIMERS.delete(userId);
 
     if (!previousGuildId) return;
 
     const set = TYPING_GUILDS.get(previousGuildId);
-    set?.delete(String(userId));
-    if (set?.size === 0) TYPING_GUILDS.delete(previousGuildId);
-    notifyGuildIconListeners();
+    if (set?.delete(uid)) {
+        if (set.size === 0) TYPING_GUILDS.delete(previousGuildId);
+        notifyGuildIconListeners(previousGuildId);
+    }
 }
 
 function onTypingStart(e: TypingEvent) {
     if (!RelationshipStore.isFriend(e.userId)) return;
 
+    const channel = ChannelStore.getChannel(e.channelId);
+    if (!channel) return;
+
+    const uid = String(e.userId);
     const relationships = RelationshipStore.getMutableRelationships();
 
     if (!ORIGINAL_TYPES.has(e.userId)) {
         ORIGINAL_TYPES.set(e.userId, RelationshipStore.getRelationshipType(e.userId));
     }
 
-    const channel = ChannelStore.getChannel(e.channelId);
-    if (!channel) return;
-
-    const previousGuildId = TYPING_LOCATIONS.get(e.userId) ?? null;
+    const previousGuildId = TYPING_LOCATIONS.get(uid) ?? null;
     if (previousGuildId && previousGuildId !== channel.guild_id) {
         const previousSet = TYPING_GUILDS.get(previousGuildId);
-        previousSet?.delete(String(e.userId));
-        if (previousSet?.size === 0) TYPING_GUILDS.delete(previousGuildId);
+        if (previousSet?.delete(uid)) {
+            if (previousSet.size === 0) TYPING_GUILDS.delete(previousGuildId);
+            notifyGuildIconListeners(previousGuildId);
+        }
     }
 
-    if (!channel.guild_id) {
-        TYPING_USERS.set(String(e.userId), "DMs");
-        TYPING_LOCATIONS.set(String(e.userId), null);
+    const timeoutMs = settings.plain.typingTimeout;
 
-        relationships.set(e.userId, TYPING_REL as any);
-        RelationshipStore.emitChange();
+    if (!channel.guild_id) {
+        const prevLabel = TYPING_USERS.get(uid);
+        TYPING_USERS.set(uid, "DMs");
+        TYPING_LOCATIONS.set(uid, null);
+
+        const prevRel = relationships.get(e.userId);
+        if (prevRel !== (TYPING_REL as any) || prevLabel !== "DMs") {
+            relationships.set(e.userId, TYPING_REL as any);
+            RelationshipStore.emitChange();
+        }
 
         clearTimeout(TIMERS.get(e.userId));
         TIMERS.set(
             e.userId,
-            window.setTimeout(() => cleanupTyping(null, e.userId), settings.store.typingTimeout)
+            window.setTimeout(() => cleanupTyping(null, e.userId), timeoutMs)
         );
-        notifyGuildIconListeners();
-
         return;
     }
 
     const gid = channel.guild_id;
     const guild = GuildStore.getGuild(gid);
-    if (guild) TYPING_USERS.set(String(e.userId), guild.name);
-    TYPING_LOCATIONS.set(String(e.userId), gid);
+    const prevLabel = TYPING_USERS.get(uid);
+    const nextLabel = guild ? guild.name : prevLabel;
+    if (guild) TYPING_USERS.set(uid, guild.name);
+    TYPING_LOCATIONS.set(uid, gid);
 
-    if (!TYPING_GUILDS.has(gid)) TYPING_GUILDS.set(gid, new Set());
-    TYPING_GUILDS.get(gid)!.add(String(e.userId));
-    relationships.set(e.userId, TYPING_REL as any);
-    RelationshipStore.emitChange();
+    let guildSet = TYPING_GUILDS.get(gid);
+    if (!guildSet) {
+        guildSet = new Set();
+        TYPING_GUILDS.set(gid, guildSet);
+    }
+    const addedToGuild = !guildSet.has(uid);
+    if (addedToGuild) guildSet.add(uid);
+
+    const prevRel = relationships.get(e.userId);
+    if (prevRel !== (TYPING_REL as any) || prevLabel !== nextLabel) {
+        relationships.set(e.userId, TYPING_REL as any);
+        RelationshipStore.emitChange();
+    }
 
     clearTimeout(TIMERS.get(e.userId));
-
     TIMERS.set(
         e.userId,
-        window.setTimeout(() => cleanupTyping(gid, e.userId), settings.store.typingTimeout)
+        window.setTimeout(() => cleanupTyping(gid, e.userId), timeoutMs)
     );
-    notifyGuildIconListeners();
+    if (addedToGuild) notifyGuildIconListeners(gid);
 }
 
 function onTypingStop(e: TypingEvent) {
@@ -316,7 +358,7 @@ export default definePlugin({
         if (node?.type !== "guild") return rendered;
 
         return (
-            <div style={{ position: "relative", overflow: "visible" }}>
+            <div style={WRAP_STYLE}>
                 {rendered}
                 <GuildTypingIcons guildId={node.id} />
             </div>
