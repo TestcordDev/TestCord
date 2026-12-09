@@ -17,7 +17,7 @@
 */
 
 import ErrorBoundary from "@components/ErrorBoundary";
-import { ComponentType } from "react";
+import { ComponentType, JSX } from "react";
 
 export { ServerListItem, type ServerListItemBadgeProps, type ServerListItemIconProps, type ServerListItemProps } from "@components/ServerListItem";
 
@@ -31,6 +31,12 @@ const componentsIn = new Map<ComponentType, number>();
 const componentsAbove = new Map<ComponentType, number>();
 const componentsBelow = new Map<ComponentType, number>();
 
+const sortedCache: Record<ServerListRenderPosition, ComponentType[] | null> = {
+    [ServerListRenderPosition.Above]: null,
+    [ServerListRenderPosition.In]: null,
+    [ServerListRenderPosition.Below]: null,
+};
+
 function getRenderMap(position: ServerListRenderPosition) {
     switch (position) {
         case ServerListRenderPosition.Above:
@@ -42,20 +48,37 @@ function getRenderMap(position: ServerListRenderPosition) {
     }
 }
 
+function getSortedComponents(position: ServerListRenderPosition): ComponentType[] {
+    let cached = sortedCache[position];
+    if (!cached) {
+        cached = Array.from(getRenderMap(position).entries())
+            .sort((a, b) => b[1] - a[1])
+            .map(([Component]) => Component);
+        sortedCache[position] = cached;
+    }
+    return cached;
+}
+
 export function addServerListElement(position: ServerListRenderPosition, renderFunction: ComponentType, priority = 0) {
     getRenderMap(position).set(renderFunction, priority);
+    sortedCache[position] = null;
 }
 
 export function removeServerListElement(position: ServerListRenderPosition, renderFunction: ComponentType) {
-    getRenderMap(position).delete(renderFunction);
+    if (getRenderMap(position).delete(renderFunction)) {
+        sortedCache[position] = null;
+    }
 }
 
+const EMPTY_SERVER_LIST_ELEMENTS: JSX.Element[] = [];
+
 export const renderAll = (position: ServerListRenderPosition) => {
-    return Array.from(getRenderMap(position).entries())
-        .sort((a, b) => b[1] - a[1])
-        .map(([Component], i) => (
-            <ErrorBoundary noop key={i}>
-                <Component />
-            </ErrorBoundary>
-        ));
+    const components = getSortedComponents(position);
+    if (components.length === 0) return EMPTY_SERVER_LIST_ELEMENTS;
+
+    return components.map((Component, i) => (
+        <ErrorBoundary noop key={i}>
+            <Component />
+        </ErrorBoundary>
+    ));
 };

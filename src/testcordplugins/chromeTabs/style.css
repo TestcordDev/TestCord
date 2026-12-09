@@ -313,7 +313,6 @@
     z-index: 2;
 }
 
-[class*="theme-light"] .tc-chrometabs-separator,
 .theme-light .tc-chrometabs-separator {
     background-color: var(--border-subtle, rgba(0, 0, 0, 0.2));
 }

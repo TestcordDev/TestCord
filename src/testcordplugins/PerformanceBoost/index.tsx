@@ -70,7 +70,7 @@ function removeCss() {
 }
 
 // ── Runtime Optimizations (One-shot per activation, no loops/timers) ──
-const PASSIVE_EVENTS = ["wheel", "mousewheel", "touchstart", "touchmove", "touchend"];
+const PASSIVE_EVENTS = new Set(["wheel", "mousewheel", "touchstart", "touchmove", "touchend"]);
 let disposePassiveListeners: (() => void) | null = null;
 let springs: { Globals?: { assign?: (o: Record<string, unknown>) => void; }; }[] = [];
 
@@ -91,7 +91,11 @@ function clearStoreCaches() {
             if (typeof store?.clearCache === "function") { store.clearCache(); n++; }
         } catch (e) { logger.warn(`clearCache ${name} failed`, e); }
     }
-    if (typeof (window as any).gc === "function") { try { (window as any).gc(); } catch { /* gc unavailable */ } }
+    if (typeof (window as any).gc === "function") {
+        const runGc = () => { try { (window as any).gc?.(); } catch { /* gc unavailable */ } };
+        if (typeof requestIdleCallback === "function") requestIdleCallback(runGc, { timeout: 2000 });
+        else setTimeout(runGc, 0);
+    }
     logger.info(`Cleared ${n} store caches`);
 }
 
@@ -108,7 +112,7 @@ function applyRuntimeOpts() {
             hook: "addEventListener",
             priority: RuntimeInterpositionPriority.BEHAVIOR,
             wrap: next => function (this: EventTarget, type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) {
-                if (PASSIVE_EVENTS.includes(type) && listener != null) {
+                if (PASSIVE_EVENTS.has(type) && listener != null) {
                     if (typeof options === "boolean" || options === undefined) options = { capture: !!options, passive: true };
                     else if (options.passive === undefined) options = { ...options, passive: true };
                 }

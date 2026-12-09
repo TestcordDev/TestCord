@@ -62,13 +62,14 @@ export interface PluginProfileData {
     sessionCallCount: number;
     sessionMaxCallMs: number;
     sessionSlowSpikes: number;
-    /** Age of the session in seconds, so the UI can label the range honestly. */
+    /** Time since the plugin's session counters started or were reset. */
     sessionAgeSeconds: number;
 }
 
 export type SignalFlag = "Noticeable CPU" | "Slow spike" | "Slow calls" | "Active listeners";
 
 interface SessionTotals {
+    startedAt: number;
     cpuTimeMs: number;
     callCount: number;
     maxCallMs: number;
@@ -102,8 +103,6 @@ interface RawPluginMetrics {
 }
 
 const metricsRegistry = new Map<string, RawPluginMetrics>();
-/** Wall-clock start of the session, used only to label the range in the UI. */
-const sessionStartedAt = Date.now();
 const listeners = new Set<() => void>();
 // Plugin name of the frame currently executing, innermost last. A plain string
 // stack rather than an array of context objects: `profileExecution` runs for
@@ -143,15 +142,16 @@ function currentPlugin(): string | undefined {
     return activeStack.length > 0 ? activeStack[activeStack.length - 1] : undefined;
 }
 
-function emptySession(): SessionTotals {
-    return { cpuTimeMs: 0, callCount: 0, maxCallMs: 0, slowSpikes: 0, asyncTimeMs: 0, surfaces: {} };
+function emptySession(startedAt: number): SessionTotals {
+    return { startedAt, cpuTimeMs: 0, callCount: 0, maxCallMs: 0, slowSpikes: 0, asyncTimeMs: 0, surfaces: {} };
 }
 
 function ensureMetrics(pluginName: string): RawPluginMetrics {
     let metrics = metricsRegistry.get(pluginName);
     if (!metrics) {
+        const now = performance.now();
         metrics = {
-            windowStartedAt: performance.now(),
+            windowStartedAt: now,
             totalCpuTimeMs: 0,
             callCount: 0,
             maxCallMs: 0,
@@ -163,7 +163,7 @@ function ensureMetrics(pluginName: string): RawPluginMetrics {
             lastHeapDeltaMB: 0,
             warnedSlowCalls: 0,
             surfaces: {},
-            session: emptySession()
+            session: emptySession(now)
         };
         metricsRegistry.set(pluginName, metrics);
     }
@@ -183,7 +183,7 @@ function resetPerformanceWindow(metrics: RawPluginMetrics, now: number, clearSes
     metrics.warnedSlowCalls = 0;
     metrics.surfaces = {};
     if (clearSession)
-        metrics.session = emptySession();
+        metrics.session = emptySession(now);
 }
 
 function rollPerformanceWindow(metrics: RawPluginMetrics, now: number) {
@@ -226,6 +226,8 @@ function ensureSurface(metrics: RawPluginMetrics, surface: string): SurfaceStats
 let notifyTimer: ReturnType<typeof setTimeout> | null = null;
 
 function notifySubscribers(immediate = false) {
+    if (listeners.size === 0) return;
+
     if (immediate) {
         if (notifyTimer) {
             clearTimeout(notifyTimer);
@@ -244,6 +246,7 @@ function notifySubscribers(immediate = false) {
     if (notifyTimer) return;
     notifyTimer = setTimeout(() => {
         notifyTimer = null;
+        if (listeners.size === 0) return;
         for (const listener of listeners) {
             try {
                 listener();
@@ -258,6 +261,9 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
     if (value === null) return false;
     const valueType = typeof value;
     if (valueType !== "object" && valueType !== "function") return false;
+    // Fast-path skip React elements (the most common return value on render surfaces)
+    // to avoid a prototype-chain miss on `.then` for every decorated row.
+    if ((value as { $$typeof?: unknown }).$$typeof !== undefined) return false;
     const { then } = (value as { then?: unknown });
     return typeof then === "function";
 }
@@ -326,8 +332,8 @@ function wrapObjectMethod(owner: Record<PropertyKey, unknown>, key: string, plug
         if (typeof original !== "function" || measuredFunctions.has(original)) return;
 
         rememberSourceSnippet(pluginName, surface, `${surface} callback`, original);
-        const wrapped = function (this: unknown, ...args: unknown[]) {
-            return PluginProfiler.profileExecution(pluginName, surface, () => (original as Function).apply(this, args));
+        const wrapped = function (this: unknown) {
+            return PluginProfiler.profileApply(pluginName, surface, original as (...args: any[]) => unknown, this, arguments);
         };
         measuredFunctions.add(wrapped);
         owner[key] = wrapped;
@@ -360,7 +366,7 @@ const reactRootContainers = new WeakSet<EventTarget>();
  * React 18+ `createRoot(container)` synchronously attaches ~138 delegated event listeners
  * directly onto its container element and never calls `removeEventListener` on unmount
  * (relying on GC of the detached element). Counting those internal listeners inflates
- * a plugin's activeResources by +138 (+690 impact score) and leaks the count permanently.
+ * a plugin's activeResources by +138 and leaks the count permanently.
  */
 function isReactRootContainer(target: EventTarget): boolean {
     if (target === window || target === document || typeof target !== "object" || target === null) return false;
@@ -411,32 +417,36 @@ function rememberListener(target: EventTarget, type: string, listener: EventList
 
 function forgetListener(target: EventTarget, type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) {
     const targetListeners = listenerOwners.get(target);
-    const key = getEventKey(type, options);
-    const listenersForType = targetListeners?.get(key);
-    const pluginName = listenersForType?.get(listener);
+    if (!targetListeners) return;
 
+    const key = getEventKey(type, options);
+    const listenersForType = targetListeners.get(key);
+    if (!listenersForType) return;
+
+    const pluginName = listenersForType.get(listener);
     if (!pluginName) return;
 
-    listenersForType?.delete(listener);
-    if (listenersForType?.size === 0) targetListeners?.delete(key);
+    listenersForType.delete(listener);
+    if (listenersForType.size === 0) targetListeners.delete(key);
     changeListenerCount(pluginName, -1);
 
     if (metricsRegistry.has(pluginName)) notifySubscribers();
 }
 
 /**
- * Calculates Composite Impact Score from measurable signals.
- *
- * Impact Score = (CPU_ms * 0.5) + min(Slow_Spikes * 8, 60) + (Active_Resources * 5)
+ * Estimates lag impact on a 0 to 100 scale. Short samples are not extrapolated to a full minute.
  */
 export function calculateImpactScore(
     cpuMs: number,
     slowSpikes: number,
-    activeResources: number
+    maxCallMs: number,
+    elapsedMs: number
 ): number {
-    const spikeScore = Math.min(slowSpikes * 8, 60);
-    const score = (cpuMs * 0.5) + spikeScore + (activeResources * 5);
-    return Math.round(score * 10) / 10;
+    const minutes = Math.max(elapsedMs / 60_000, 1);
+    const cpuScore = Math.min(cpuMs / minutes / 20, 60);
+    const spikeScore = Math.min(slowSpikes / minutes * 4, 20);
+    const peakScore = Math.min(Math.max(maxCallMs - 16, 0) / 4, 20);
+    return Math.round((cpuScore + spikeScore + peakScore) * 10) / 10;
 }
 
 /**
@@ -645,13 +655,28 @@ export const PluginProfiler = {
      */
     profileExecution<T>(pluginName: string, category: string, fn: () => T): T {
         if (!pluginName) return fn();
+        return this.profileApply(pluginName, category, fn, undefined, undefined);
+    },
 
-        // `performance.memory.usedJSHeapSize` is not a plain field read in Chromium; it
-        // materialises heap statistics. This wrapper runs for every flux handler, every
-        // message accessory and every lifecycle call, so the two reads per invocation
-        // are skipped until something has actually asked to see them. Sticky rather than
-        // "currently subscribed", so closing the Health tab does not silently blank the
-        // heap columns for the rest of the session.
+    /**
+     * Measure synchronous execution time while invoking `fn` with `(thisArg, args)` directly,
+     * avoiding per-call closure and rest-array allocations on hot render and Flux surfaces.
+     */
+    profileApply<T>(
+        pluginName: string,
+        category: string,
+        fn: (...args: any[]) => T,
+        thisArg: unknown,
+        args: ArrayLike<unknown> | undefined
+    ): T {
+        if (!pluginName) {
+            return args ? fn.apply(thisArg, args as unknown[]) : fn.call(thisArg);
+        }
+
+        // `performance.memory.usedJSHeapSize` materialises V8 heap statistics on every read.
+        // Only sample it while an active profiler subscriber is watching so closing the Health
+        // tab stops paying 2× C++ heap queries on every hot render/Flux callback; previously
+        // recorded `lastHeapBytes`/`allocatedHeapBytes` stay intact on `metrics`.
         const trackHeap = heapTrackingEnabled;
         const beforeHeap = trackHeap ? (performance as any)?.memory?.usedJSHeapSize : undefined;
         const start = performance.now();
@@ -660,7 +685,7 @@ export const PluginProfiler = {
         activeStack.push(pluginName);
 
         try {
-            const result = fn();
+            const result = args ? fn.apply(thisArg, args as unknown[]) : fn.call(thisArg);
 
             if (isPromiseLike(result)) {
                 const asyncStart = performance.now();
@@ -798,14 +823,15 @@ export const PluginProfiler = {
 
         const session = metrics?.session;
         const useSession = scope === "session";
+        const sessionAgeMs = session ? now - session.startedAt : 0;
 
         const heapBytes = metrics?.lastHeapBytes ?? 0;
         const heapMB = Math.round((heapBytes / (1024 * 1024)) * 100) / 100;
         const extraRAMMB = Math.round(((metrics?.allocatedHeapBytes ?? 0) / (1024 * 1024)) * 100) / 100;
 
-        const cpuMs = Math.round((useSession ? session?.cpuTimeMs : metrics?.totalCpuTimeMs) ?? 0) * 10 / 10;
+        const cpuMs = (useSession ? session?.cpuTimeMs : metrics?.totalCpuTimeMs) ?? 0;
         const callCount = (useSession ? session?.callCount : metrics?.callCount) ?? 0;
-        const maxCallMs = Math.round((useSession ? session?.maxCallMs : metrics?.maxCallMs) ?? 0) * 10 / 10;
+        const maxCallMs = (useSession ? session?.maxCallMs : metrics?.maxCallMs) ?? 0;
         const slowSpikes = (useSession ? session?.slowSpikes : metrics?.slowSpikes) ?? 0;
         const asyncTimeMs = Math.round((useSession ? session?.asyncTimeMs : metrics?.asyncTimeMs) ?? 0) * 10 / 10;
         const activeIntervals = metrics?.activeIntervals.size ?? 0;
@@ -815,7 +841,7 @@ export const PluginProfiler = {
         const activeResources = activeIntervals + activeListeners + activeHookLayers;
         const lastHeapDeltaMB = metrics?.lastHeapDeltaMB ?? 0;
 
-        const impactScore = calculateImpactScore(cpuMs, slowSpikes, activeResources);
+        const impactScore = calculateImpactScore(cpuMs, slowSpikes, maxCallMs, useSession ? sessionAgeMs : PROFILE_WINDOW_MS);
         const { signals, advisory } = computeAdvisoriesAndSignals(
             cpuMs, slowSpikes, maxCallMs, callCount, activeResources
         );
@@ -856,7 +882,7 @@ export const PluginProfiler = {
             sessionCallCount: session?.callCount ?? 0,
             sessionMaxCallMs: Math.round((session?.maxCallMs ?? 0) * 10) / 10,
             sessionSlowSpikes: session?.slowSpikes ?? 0,
-            sessionAgeSeconds: Math.round((Date.now() - sessionStartedAt) / 1000)
+            sessionAgeSeconds: Math.round(sessionAgeMs / 1000)
         };
     },
 
@@ -898,7 +924,16 @@ export const PluginProfiler = {
     subscribe(listener: () => void): () => void {
         listeners.add(listener);
         heapTrackingEnabled = true;
-        return () => listeners.delete(listener);
+        return () => {
+            listeners.delete(listener);
+            if (listeners.size === 0) {
+                heapTrackingEnabled = false;
+                if (notifyTimer) {
+                    clearTimeout(notifyTimer);
+                    notifyTimer = null;
+                }
+            }
+        };
     }
 };
 

@@ -138,7 +138,7 @@ function Controls() {
                 <SkipNext />
             </Button>
             <Button
-                className={classes(cl("button"), cl(repeatClassName))}
+                className={classes(cl("button"), cl("repeat"), cl(repeatClassName))}
                 onClick={() => TidalStore.setRepeat(nextRepeat)}
             >
                 {repeat === 2 && <span className={cl("repeat-1")}>1</span>}

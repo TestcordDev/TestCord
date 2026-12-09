@@ -501,6 +501,8 @@ function getSelfStyleSpec(): SelfStyleSpec {
 }
 
 const userStyleCache = new Map<string, CachedUserStyle | null>();
+const sharedStyleCache = new WeakMap<object, CachedUserStyle | null>();
+const appliedOtherStyles = new WeakMap<object, CachedUserStyle>();
 
 const MAX_TRACKED_TARGETS = 5000;
 const mutatedTargets = new Set<any>();
@@ -523,17 +525,26 @@ function resolveOtherUserNameStyle(userId: string | null | undefined): CachedUse
     if (!userId) return null;
 
     const shared = getVisibleSharedNameStyle(userId);
-    if (shared && (shared.font || shared.effect || (shared.colors && shared.colors.length > 0))) {
-        const font = shared.font ?? "gg-sans";
-        const effect = shared.effect ?? "solid";
-        const colors = Array.isArray(shared.colors) ? shared.colors : [];
-        return {
-            font,
-            fontId: getFontId(font),
-            effect,
-            effectId: getEffectId(effect),
-            colors,
-        };
+    if (shared) {
+        let resolved = sharedStyleCache.get(shared);
+        if (resolved === undefined) {
+            if (shared.font || shared.effect || (shared.colors && shared.colors.length > 0)) {
+                const font = shared.font ?? "gg-sans";
+                const effect = shared.effect ?? "solid";
+                const colors = Array.isArray(shared.colors) ? shared.colors : [];
+                resolved = {
+                    font,
+                    fontId: getFontId(font),
+                    effect,
+                    effectId: getEffectId(effect),
+                    colors,
+                };
+            } else {
+                resolved = null;
+            }
+            sharedStyleCache.set(shared, resolved);
+        }
+        if (resolved) return resolved;
     }
 
     if (!settings.plain.decodeOtherUsers) return null;
@@ -580,6 +591,7 @@ function applyDisplayNameStylesToUser(target: any, isMe?: boolean, preResolvedOt
     let effectId: number;
     let effectColors: number[];
     let selfVersion = 0;
+    let appliedOther: CachedUserStyle | null = null;
 
     if (isCurrentUser) {
         const spec = getSelfStyleSpec();
@@ -612,9 +624,19 @@ function applyDisplayNameStylesToUser(target: any, isMe?: boolean, preResolvedOt
             restoreDisplayNameStylesOnUser(target);
             return;
         }
+        // Fast path: if this exact target.displayNameStyles object was already
+        // stamped from this cached other-user style, skip allocation & key diffing.
+        if (
+            target._nsOriginalDisplayNameStyles !== undefined &&
+            target.displayNameStyles != null &&
+            appliedOtherStyles.get(target.displayNameStyles) === cached
+        ) {
+            return;
+        }
         fontId = cached.fontId;
         effectId = cached.effectId;
         effectColors = ensureEffectColors(cached.effect, cached.colors);
+        appliedOther = cached;
     }
 
     if (target._nsOriginalDisplayNameStyles === undefined) {
@@ -645,8 +667,10 @@ function applyDisplayNameStylesToUser(target: any, isMe?: boolean, preResolvedOt
     if (!displayNameStylesEqual(target.displayNameStyles, next)) {
         target.displayNameStyles = next;
         if (selfVersion > 0) appliedSelfStyleVersions.set(next, selfVersion);
-    } else if (selfVersion > 0 && target.displayNameStyles != null) {
-        appliedSelfStyleVersions.set(target.displayNameStyles, selfVersion);
+        else if (appliedOther) appliedOtherStyles.set(next, appliedOther);
+    } else if (target.displayNameStyles != null) {
+        if (selfVersion > 0) appliedSelfStyleVersions.set(target.displayNameStyles, selfVersion);
+        else if (appliedOther) appliedOtherStyles.set(target.displayNameStyles, appliedOther);
     }
 }
 

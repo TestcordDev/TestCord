@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import "./messageLogger.css";
-
 import {
     findGroupChildrenByChildId,
     NavContextMenuPatchCallback,
@@ -13,7 +11,7 @@ import {
 import { updateMessage } from "@api/MessageUpdater";
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
-import { disableStyle, enableStyle } from "@api/Styles";
+import { disableStyle, enableStyle, setStyleClassNames } from "@api/Styles";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { EyeIcon, HistoryIcon } from "@components/Icons";
 import { Devs, EQUIBOT_USER_ID, EquicordDevs, SUPPORT_CHANNEL_ID, VC_SUPPORT_CATEGORY_ID, VENBOT_USER_ID } from "@utils/constants";
@@ -22,13 +20,14 @@ import { Logger } from "@utils/Logger";
 import { classes } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { Message, MessageAttachment } from "@vencord/discord-types";
-import { findCssClassesLazy } from "@webpack";
+import { filters, findCssClasses, findCssClassesLazy, waitFor } from "@webpack";
 import { ChannelStore, FluxDispatcher, Menu, MessageStore, Parser, SelectedChannelStore, Timestamp, UserStore, useStateFromStores } from "@webpack/common";
 
 import overlayStyle from "./deleteStyleOverlay.css?managed";
 import textStyle from "./deleteStyleText.css?managed";
 import { computeDiffAsync, DiffPart,precomputeDiff } from "./diffUtils";
 import { openHistoryModal } from "./HistoryModal";
+import messageLoggerStyle from "./messageLogger.css?managed";
 
 interface MLMessage extends Message {
     deleted?: boolean;
@@ -483,7 +482,22 @@ export default definePlugin({
         "gdm-context": patchChannelContextMenu,
     },
 
+    managedStyle: messageLoggerStyle,
+
     start() {
+        const apply = () => {
+            const cls = findCssClasses("buttonsInner");
+            if (cls?.buttonsInner) {
+                setStyleClassNames(messageLoggerStyle, {
+                    buttonsInner: cls.buttonsInner.split(" ")[0],
+                });
+                return true;
+            }
+            return false;
+        };
+        if (!apply()) {
+            waitFor(filters.byClassNames("buttonsInner"), apply);
+        }
         addDeleteStyle();
     },
 

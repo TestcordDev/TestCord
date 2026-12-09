@@ -7,6 +7,7 @@
 import "./styles.css";
 
 import { definePluginSettings } from "@api/Settings";
+import { setStyleClassNames } from "@api/Styles";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Paragraph } from "@components/Paragraph";
 import { Devs, EquicordDevs } from "@utils/constants";
@@ -15,6 +16,7 @@ import { useFixedTimer, useTimer } from "@utils/react";
 import { formatDuration, formatDurationMs } from "@utils/text";
 import definePlugin, { OptionType } from "@utils/types";
 import type { Channel, PassiveUpdateState, User, VoiceState } from "@vencord/discord-types";
+import { filters, findCssClasses, waitFor } from "@webpack";
 import { FluxDispatcher, GuildStore, React, UserStore, useStateFromStores, VoiceStateStore } from "@webpack/common";
 
 import alignedChatInputFix from "./alignedChatInputFix.css?managed";
@@ -283,6 +285,19 @@ export default definePlugin({
     },
 
     start() {
+        const apply = () => {
+            const cls = findCssClasses("panels");
+            if (cls?.panels) {
+                setStyleClassNames(alignedChatInputFix, {
+                    panels: cls.panels.split(" ")[0],
+                });
+                return true;
+            }
+            return false;
+        };
+        if (!apply()) {
+            waitFor(filters.byClassNames("panels"), apply);
+        }
         if (settings.store.watchLargeGuilds) {
             this.subscribeToAllGuilds();
         }

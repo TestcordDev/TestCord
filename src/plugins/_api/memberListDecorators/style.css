@@ -16,6 +16,6 @@
     margin-left: 0.25em;
 }
 
-[class*="withDisplayNameStyles"] [class^="name"] {
+[--withDisplayNameStyles] [--name] {
     flex: initial;
 }

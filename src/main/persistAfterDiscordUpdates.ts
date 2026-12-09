@@ -27,15 +27,19 @@ function patchLatest() {
 }
 
 if (process.platform === "win32" || process.platform === "linux") {
-    EventEmitter.prototype.emit = new Proxy(EventEmitter.prototype.emit, {
-        apply(target, thisArg, argArray) {
-            if (argArray[0] === "host-updated") {
-                patchLatest();
-            }
+    const originalEmit = EventEmitter.prototype.emit;
+    EventEmitter.prototype.emit = function (this: EventEmitter, type: string | symbol) {
+        if (type === "host-updated") {
+            patchLatest();
+        }
 
-            return Reflect.apply(target, thisArg, argArray);
-        },
-    });
+        switch (arguments.length) {
+            case 1: return originalEmit.call(this, type);
+            case 2: return originalEmit.call(this, type, arguments[1]);
+            case 3: return originalEmit.call(this, type, arguments[1], arguments[2]);
+            default: return originalEmit.apply(this, arguments as unknown as [string | symbol, ...any[]]);
+        }
+    };
 
     // Try to patch latest on before-quit
     // Discord's Win32 updater will call app.quit() on restart and open new version on will-quit

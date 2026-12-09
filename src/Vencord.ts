@@ -22,6 +22,7 @@ import "~plugins";
 import avivFixesStyles from "./avivFixes.css?managed";
 import fixWeirdAppRegionBugStyles from "./fixWeirdAppRegionBug.css?managed";
 import nativeTitleBarStyles from "./nativeTitleBar.css?managed";
+import scrollerCompositingStyles from "./scrollerCompositing.css?managed";
 
 export * as Api from "./api";
 export * as Plugins from "./api/PluginManager";
@@ -32,13 +33,14 @@ export * as Webpack from "./webpack";
 export * as WebpackPatcher from "./webpack/patchWebpack";
 export { PlainSettings, Settings };
 
-import { enableStyle, initStyles } from "@api/Styles";
+import { enableStyle, initStyles, setStyleClassNames } from "@api/Styles";
 import { openSettingsTabModal, UpdaterTab } from "@components/settings";
 import { openUpdateAvailableModal } from "@components/UpdateAvailableModal";
 import { debounce } from "@shared/debounce";
 import { StartAt } from "@utils/types";
 import { SettingsRouter } from "@webpack/common";
 
+import { _initDevtoolsCommitDefer } from "./api/ContextMenu";
 import { get as dsGet } from "./api/DataStore";
 import { popNotice, showNotice } from "./api/Notices";
 import { showNotification } from "./api/Notifications";
@@ -48,7 +50,7 @@ import { PlainSettings, Settings, SettingsStore } from "./api/Settings";
 import { areLocalSettingsDirty, getCloudSettings, getCloudSyncDirection, markLocalSettingsDirty, putCloudSettings, shouldCloudSync } from "./api/SettingsSync/cloudSync";
 import { relaunch } from "./utils/native";
 import { changes, checkForUpdates, forceUpdate, hasDiverged, isOutdated as getIsOutdated, update, UpdateLogger } from "./utils/updater";
-import { onceReady } from "./webpack";
+import { filters, findCssClasses, onceReady, waitFor } from "./webpack";
 import { patches } from "./webpack/patchWebpack";
 
 if (typeof __DEV__ === "undefined") {
@@ -309,6 +311,7 @@ async function init() {
     setTimeout(initTrayIpc, 0);
 }
 
+_initDevtoolsCommitDefer();
 initPluginManager();
 
 if (!IS_DEV) {
@@ -402,33 +405,100 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     enableStyle(fixWeirdAppRegionBugStyles);
-    enableStyle(avivFixesStyles);
-    // Mark the titlebar so CSS can make it draggable without expensive :has().
-    // Cache the connected bar to avoid querying the document on every DOM mutation.
-    let markedTitlebar: Element | null = null;
-    const markTitlebar = () => {
-        if (markedTitlebar?.isConnected) return;
-        // Never query broad "buttons_" selectors: PanelLayout buttons also match them.
-        const buttons = document.querySelectorAll('[class*="winButtons_"], [class*="winButton_"]');
-        for (const wb of buttons) {
-            let cur: Element | null = wb.parentElement;
-            while (cur && cur !== document.body) {
-                // A substring match for "bar_" also matches "sidebar_". Require a class
-                // token starting with "bar_" and refuse to mark navigation containers.
-                const isNoDragContainer = [...cur.classList].some(c => /^(sidebar|guilds|stack|tree|channelList|friends|scroller)_/.test(c));
-                if (isNoDragContainer) break;
-                if ([...cur.classList].some(c => /^bar_/.test(c))) {
-                    cur.classList.add("vc-titlebar-drag");
-                    markedTitlebar = cur;
-                    break;
-                }
-                cur = cur.parentElement;
-            }
-        }
-    };
-    markTitlebar();
-    const titlebarObserver = new MutationObserver(() => {
-        if (!markedTitlebar?.isConnected) markTitlebar();
+    waitFor(filters.byClassNames("statusEmoji"), () => {
+        const cls = findCssClasses("statusEmoji");
+        if (cls?.statusEmoji) setStyleClassNames(fixWeirdAppRegionBugStyles, { statusEmoji: cls.statusEmoji.split(" ")[0] });
     });
-    titlebarObserver.observe(document.body, { childList: true, subtree: true });
+    enableStyle(scrollerCompositingStyles);
+    {
+        const scrollerClasses: Record<string, string> = {};
+        const updateScrollers = (token: string, raw?: string) => {
+            const first = raw?.split(" ")[0];
+            if (!first || scrollerClasses[token] === first) return;
+            scrollerClasses[token] = first;
+            setStyleClassNames(scrollerCompositingStyles, { ...scrollerClasses });
+        };
+        waitFor(filters.byClassNames("scroller", "scrollerInner", "scrollerContent", "messagesWrapper"), () => {
+            updateScrollers("chatScroller", findCssClasses("scroller", "scrollerInner", "scrollerContent", "messagesWrapper")?.scroller);
+        });
+        waitFor(filters.byClassNames("members", "membersWrap"), () => {
+            updateScrollers("memberScroller", findCssClasses("members", "membersWrap")?.members);
+        });
+        waitFor(filters.byClassNames("scroller", "unreadTop", "unreadBottom"), () => {
+            updateScrollers("channelScroller", findCssClasses("scroller", "unreadTop", "unreadBottom")?.scroller);
+        });
+    }
+    enableStyle(avivFixesStyles);
+    if (!(IS_DISCORD_DESKTOP && Settings.nativeTitleBar)) {
+        // Mark the titlebar so CSS can make it draggable without expensive :has().
+        // Once found, observe only the titlebar's parent (without subtree) so chat,
+        // member list, and scroll mutations never wake this observer.
+        let markedTitlebar: Element | null = null;
+        let searchRaf: number | null = null;
+        let observingBody = false;
+        let searchDeadline = 0;
+
+        const markTitlebar = () => {
+            if (markedTitlebar?.isConnected) return true;
+            // Never query broad "buttons_" selectors: PanelLayout buttons also match them.
+            const buttons = document.querySelectorAll('[class*="winButtons_"], [class*="winButton_"]');
+            for (const wb of buttons) {
+                let cur: Element | null = wb.parentElement;
+                while (cur && cur !== document.body) {
+                    // A substring match for "bar_" also matches "sidebar_". Require a class
+                    // token starting with "bar_" and refuse to mark navigation containers.
+                    const isNoDragContainer = [...cur.classList].some(c => /^(sidebar|guilds|stack|tree|channelList|friends|scroller)_/.test(c));
+                    if (isNoDragContainer) break;
+                    if ([...cur.classList].some(c => /^bar_/.test(c))) {
+                        cur.classList.add("vc-titlebar-drag");
+                        markedTitlebar = cur;
+                        return true;
+                    }
+                    cur = cur.parentElement;
+                }
+            }
+            return false;
+        };
+
+        const watchTitlebarParent = () => {
+            titlebarObserver.disconnect();
+            observingBody = false;
+            const parent = markedTitlebar?.parentElement;
+            if (parent) {
+                titlebarObserver.observe(parent, { childList: true });
+            }
+        };
+
+        const watchBodyForTitlebar = () => {
+            if (observingBody) return;
+            titlebarObserver.disconnect();
+            observingBody = true;
+            searchDeadline = Date.now() + 15_000;
+            titlebarObserver.observe(document.body, { childList: true, subtree: true });
+        };
+
+        const titlebarObserver = new MutationObserver(() => {
+            if (markedTitlebar?.isConnected) return;
+            markedTitlebar = null;
+            if (searchRaf !== null) return;
+            searchRaf = requestAnimationFrame(() => {
+                searchRaf = null;
+                if (markTitlebar()) {
+                    watchTitlebarParent();
+                } else if (observingBody && Date.now() > searchDeadline) {
+                    // Platform/theme without Discord's custom winButtons_: stop scanning body.
+                    titlebarObserver.disconnect();
+                    observingBody = false;
+                } else {
+                    watchBodyForTitlebar();
+                }
+            });
+        });
+
+        if (markTitlebar()) {
+            watchTitlebarParent();
+        } else {
+            watchBodyForTitlebar();
+        }
+    }
 }, { once: true });

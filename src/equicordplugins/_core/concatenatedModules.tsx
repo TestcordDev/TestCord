@@ -9,6 +9,7 @@ import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { Icon } from "@vencord/discord-types";
 import { wreq } from "@webpack";
+import { SYM_ORIGINAL_MODULE_FACTORIES } from "@webpack/patcher";
 
 interface IconEntry {
     id: string;
@@ -21,33 +22,118 @@ let iconEntries: Record<string, IconEntry> | null = null;
 const loadedIconCache = new Map<string, Icon>();
 const pendingIconLoads = new Map<string, Promise<Icon | undefined>>();
 
+let scanKeys: string[] | null = null;
+let scanIndex = 0;
+let idleScanHandle: number | ReturnType<typeof setTimeout> | null = null;
+let idleScanUsesRic = false;
+
+function getRawModuleFactories(): Record<string, unknown> | undefined {
+    const m = wreq?.m as Record<PropertyKey, unknown> | undefined;
+    if (!m) return undefined;
+    return (m[SYM_ORIGINAL_MODULE_FACTORIES] ?? m) as Record<string, unknown>;
+}
+
+function tryParseIconFactory(factory: unknown): Record<string, IconEntry> | null {
+    if (typeof factory !== "function") return null;
+
+    const src = factory.toString();
+    if (!src.includes("AngleBracketsIcon.web.tsx")) return null;
+
+    const entries: Record<string, IconEntry> = {};
+    for (const match of src.matchAll(ICON_ENTRY_RE)) {
+        const [, name, modId, rawChunks] = match;
+        const chunks = rawChunks
+            ? rawChunks.split(",").map(s => Number(s.trim())).filter(n => !Number.isNaN(n))
+            : [];
+        entries[name] = { id: modId, chunks };
+    }
+
+    return Object.keys(entries).length > 0 ? entries : null;
+}
+
+function clearIdleScan() {
+    if (idleScanHandle === null) return;
+    if (idleScanUsesRic && typeof cancelIdleCallback === "function") {
+        cancelIdleCallback(idleScanHandle as number);
+    } else {
+        clearTimeout(idleScanHandle as ReturnType<typeof setTimeout>);
+    }
+    idleScanHandle = null;
+}
+
 function ensureIconEntries(): Record<string, IconEntry> {
     if (iconEntries) return iconEntries;
-    if (!wreq?.m) return {};
+    const modules = getRawModuleFactories();
+    if (!modules) return {};
 
-    for (const id in wreq.m) {
-        const factory = wreq.m[id];
-        if (typeof factory !== "function") continue;
-
-        const src = factory.toString();
-        if (!src.includes("AngleBracketsIcon.web.tsx")) continue;
-
-        const entries: Record<string, IconEntry> = {};
-        for (const match of src.matchAll(ICON_ENTRY_RE)) {
-            const [, name, modId, rawChunks] = match;
-            const chunks = rawChunks
-                ? rawChunks.split(",").map(s => Number(s.trim())).filter(n => !Number.isNaN(n))
-                : [];
-            entries[name] = { id: modId, chunks };
-        }
-
-        if (Object.keys(entries).length > 0) {
-            iconEntries = entries;
+    clearIdleScan();
+    const keys = scanKeys ?? Object.keys(modules);
+    for (let i = scanIndex; i < keys.length; i++) {
+        const parsed = tryParseIconFactory(modules[keys[i]]);
+        if (parsed) {
+            iconEntries = parsed;
+            scanKeys = null;
+            scanIndex = 0;
             return iconEntries;
         }
     }
 
+    scanKeys = null;
+    scanIndex = 0;
     return {};
+}
+
+function scheduleIdleIconScan() {
+    if (iconEntries || idleScanHandle !== null) return;
+
+    const step = (deadline?: IdleDeadline) => {
+        idleScanHandle = null;
+        if (iconEntries) {
+            scanKeys = null;
+            scanIndex = 0;
+            return;
+        }
+
+        const modules = getRawModuleFactories();
+        if (!modules) return;
+
+        if (!scanKeys) {
+            scanKeys = Object.keys(modules);
+            scanIndex = 0;
+        }
+
+        const sliceStart = performance.now();
+        // Keep each idle slice <= 4ms so it fits inside a 90-144Hz frame budget
+        // instead of blocking the main thread for 114-135ms in one pass.
+        while (scanIndex < scanKeys.length) {
+            const parsed = tryParseIconFactory(modules[scanKeys[scanIndex++]]);
+            if (parsed) {
+                iconEntries = parsed;
+                scanKeys = null;
+                scanIndex = 0;
+                return;
+            }
+            if ((scanIndex & 63) === 0) {
+                if (deadline && deadline.timeRemaining() <= 2) break;
+                if (performance.now() - sliceStart >= 4) break;
+            }
+        }
+
+        if (scanIndex < scanKeys.length) {
+            scheduleIdleIconScan();
+        } else {
+            scanKeys = null;
+            scanIndex = 0;
+        }
+    };
+
+    if (typeof requestIdleCallback === "function") {
+        idleScanUsesRic = true;
+        idleScanHandle = requestIdleCallback(step);
+    } else {
+        idleScanUsesRic = false;
+        idleScanHandle = setTimeout(() => step(), 16);
+    }
 }
 
 function getLoadedIcon(name: string): Icon | undefined {
@@ -133,13 +219,16 @@ export default definePlugin({
     required: true,
 
     start() {
-        // Building the icon map stringifies every webpack factory (15k+), which
-        // measured 114-135ms on the boot path. Icons are only consumed by folder
-        // icons, forwards, IconViewer and the marketplace tab, so scan once the
-        // client is idle: every later lookup hits the cache in ensureIconEntries.
-        const load = () => void ensureIconEntries();
+        // Building the icon map stringifies webpack factories (15k+), which
+        // measured 114-135ms when run synchronously in a single pass. Scan in
+        // <=4ms idle slices instead; any early lookup resumes and finishes
+        // synchronously via ensureIconEntries().
+        scheduleIdleIconScan();
+    },
 
-        if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 3000 });
-        else setTimeout(load, 1000);
+    stop() {
+        clearIdleScan();
+        scanKeys = null;
+        scanIndex = 0;
     },
 });

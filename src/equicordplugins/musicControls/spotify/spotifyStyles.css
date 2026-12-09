@@ -154,20 +154,20 @@
     padding: 0 !important;
 }
 
-#vc-spotify-progress-bar > [class*="slider"] [class*="bar"] {
+#vc-spotify-progress-bar [class*="bar"] {
     height: 3px !important;
     top: calc(12px - 4px / 2 + var(--bar-offset));
 }
 
-#vc-spotify-progress-bar > [class*="slider"] [class*="barFill"] {
+#vc-spotify-progress-bar [class*="barFill"] {
     background-color: var(--interactive-icon-active);
 }
 
-#vc-spotify-progress-bar > [class*="slider"]:hover [class*="barFill"] {
+#vc-spotify-progress-bar > div:hover [class*="barFill"] {
     background-color: var(--vc-spotify-green);
 }
 
-#vc-spotify-progress-bar > [class*="slider"] [class*="grabber"] {
+#vc-spotify-progress-bar [class*="grabber"] {
     /* these importants are necessary, it applies a width and height through inline styles */
     height: 16px !important;
     width: 16px !important;
@@ -180,7 +180,7 @@
     transition: opacity 0.1s;
 }
 
-#vc-spotify-progress-bar:hover > [class*="slider"] [class*="grabber"] {
+#vc-spotify-progress-bar:hover [class*="grabber"] {
     opacity: 1;
 }
 

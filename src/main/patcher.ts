@@ -199,8 +199,17 @@ if (!IS_VANILLA) {
     // the renderer only materialises the default via getDefaultValue.
     if (settings.plugins?.NoTrack?.disableStackDumping === true) process.env.ELECTRON_ENABLE_STACK_DUMPING = "true";
 
-    if (settings.disableBackgroundOptimization !== false) {
+    if (settings.disableBackgroundOptimization === true) {
         app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+    }
+
+    if (!app.commandLine.hasSwitch("disable-gpu")) {
+        if (!app.commandLine.hasSwitch("enable-gpu-rasterization")) {
+            app.commandLine.appendSwitch("enable-gpu-rasterization");
+        }
+        if (!app.commandLine.hasSwitch("enable-zero-copy")) {
+            app.commandLine.appendSwitch("enable-zero-copy");
+        }
     }
 } else {
     console.log("[Testcord] Running in vanilla mode. Not loading Testcord");

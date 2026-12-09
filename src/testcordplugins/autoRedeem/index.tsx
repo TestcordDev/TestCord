@@ -14,9 +14,9 @@ import { Logger } from "@utils/Logger";
 import { removeFromArray } from "@utils/misc";
 import definePlugin, { OptionType, type PluginNative } from "@utils/types";
 import { Message } from "@vencord/discord-types";
-import { Button, ChannelStore, GuildStore, IconUtils, MessageActions, MessageStore, NavigationRouter, PermissionsBits, PermissionStore, RestAPI, SelectedChannelStore, showToast, Toasts, UserStore } from "@webpack/common";
+import { Button, ChannelStore, GuildStore, IconUtils, MessageActions, MessageStore, NavigationRouter, PermissionsBits, PermissionStore, React, RestAPI, SelectedChannelStore, showToast, Toasts, UserStore } from "@webpack/common";
 
-import { buildCaptchaHeaders, parseCaptchaChallenge } from "./captcha";
+import { buildCaptchaHeaders, extractRestError, parseCaptchaChallenge } from "./captcha";
 import { AutoRedeemLegalWarning } from "./captchaWarning";
 import { DEFAULT_CHANNEL_WARMUP_CONCURRENCY, warmupChannels } from "./channelWarmup";
 import { isExternalClaimed, onExternalClaimRelease } from "./claimFence";
@@ -58,6 +58,14 @@ function classifyGift(data: unknown): RedeemType {
     return "other";
 }
 
+function getCaptchaProviderLabel(provider: CaptchaProvider): string {
+    switch (provider) {
+        case "voidsolver": return "VoidSolver";
+        case "nocaptchaai": return "NoCaptchaAI";
+        default: return "NoneCap";
+    }
+}
+
 function handleCaptchaKeyChanged() {
     if (!getCaptchaApiKey()) return;
     clearCaptchaRetry();
@@ -67,6 +75,51 @@ function handleCaptchaKeyChanged() {
     pauseToastShown = false;
     pumpQueue();
     requestWarmup();
+}
+
+function TestCaptchaSolverButton() {
+    const { captchaProvider, noneCapApiKey, noCaptchaAiApiKey, voidSolverApiKey } = settings.use([
+        "captchaProvider",
+        "noneCapApiKey",
+        "noCaptchaAiApiKey",
+        "voidSolverApiKey",
+    ]);
+    const [testing, setTesting] = React.useState(false);
+
+    const provider = captchaProvider as CaptchaProvider;
+    const apiKey = (
+        provider === "voidsolver" ? voidSolverApiKey
+            : provider === "nocaptchaai" ? noCaptchaAiApiKey
+                : noneCapApiKey
+    ).trim();
+    const disabled = testing || !Native || apiKey.length === 0;
+
+    return (
+        <Button
+            disabled={disabled}
+            onClick={() => {
+                if (!Native) {
+                    showToast("CAPTCHA solver testing requires desktop native support.", Toasts.Type.FAILURE);
+                    return;
+                }
+                setTesting(true);
+                void Native.testCaptchaSolver(provider, apiKey)
+                    .then(result => {
+                        if (result.success) {
+                            showToast(result.message || `${getCaptchaProviderLabel(provider)} connected.`, Toasts.Type.SUCCESS);
+                        } else {
+                            showToast(result.error || `${getCaptchaProviderLabel(provider)} test failed.`, Toasts.Type.FAILURE);
+                        }
+                    })
+                    .catch((error: unknown) => {
+                        showToast(error instanceof Error ? error.message : "Failed to test CAPTCHA solver.", Toasts.Type.FAILURE);
+                    })
+                    .finally(() => setTesting(false));
+            }}
+        >
+            {testing ? "Testing CAPTCHA Solver..." : "Test CAPTCHA Solver"}
+        </Button>
+    );
 }
 
 function TestWebhookButton() {
@@ -138,9 +191,9 @@ const settings = definePluginSettings({
         description: "Service used to solve gift redemption hCaptchas.",
         options: [
             { label: "NoneCap", value: "nonecap", default: true },
-            { label: "NoCaptchaAI", value: "nocaptchaai" },
             { label: "VoidSolver", value: "voidsolver" },
         ],
+        onChange: handleCaptchaKeyChanged,
     },
     noneCapApiKey: {
         type: OptionType.STRING,
@@ -155,12 +208,19 @@ const settings = definePluginSettings({
         restartNeeded: false,
         onChange: handleCaptchaKeyChanged,
     },
+    noneCapProxy: {
+        type: OptionType.STRING,
+        description: "Optional sticky proxy sent to NoneCap in http://user:pass@ip:port format.",
+        default: "",
+        placeholder: "http://user:pass@ip:port",
+        hidden: () => settings.store.captchaProvider !== "nonecap",
+    },
     noCaptchaAiApiKey: {
         type: OptionType.STRING,
-        description: "NoCaptchaAI API key for automatically solving CAPTCHAs. Leave empty to retry challenged gifts with backoff.",
+        description: "Legacy NoCaptchaAI API key (unsupported for hCaptcha token tasks).",
         default: "",
         placeholder: "nocap_...",
-        hidden: () => settings.store.captchaProvider !== "nocaptchaai",
+        hidden: true,
         componentProps: {
             type: "password",
             autoComplete: "new-password",
@@ -187,6 +247,11 @@ const settings = definePluginSettings({
         default: "",
         placeholder: "http://user:pass@ip:port",
         hidden: () => settings.store.captchaProvider !== "voidsolver",
+    },
+    testCaptchaSolver: {
+        type: OptionType.COMPONENT,
+        description: "Verify your CAPTCHA solver API key and check remaining balance.",
+        component: TestCaptchaSolverButton,
     },
     webhookUrl: {
         type: OptionType.STRING,
@@ -215,6 +280,14 @@ function getCaptchaApiKey() {
         case "nocaptchaai": return settings.store.noCaptchaAiApiKey.trim();
         case "voidsolver": return settings.store.voidSolverApiKey.trim();
         default: return settings.store.noneCapApiKey.trim();
+    }
+}
+
+function getCaptchaProxy(): string | undefined {
+    switch (settings.store.captchaProvider) {
+        case "voidsolver": return settings.store.voidSolverProxy.trim() || undefined;
+        case "nonecap": return settings.store.noneCapProxy.trim() || undefined;
+        default: return undefined;
     }
 }
 
@@ -414,8 +487,6 @@ function jitter(minMs: number, maxMs: number) {
     return minMs + Math.floor(Math.random() * Math.max(1, maxMs - minMs));
 }
 
-type ErrorBody = Record<string, unknown>;
-
 // Fire a lightweight request on start to warm up DNS + TLS session for discord.com.
 // Subsequent requests reuse the cached connection, cutting first-request latency. Idle
 // sockets get reaped, so a refocus re-warms rather than paying TLS on the next gift.
@@ -436,8 +507,9 @@ function handleWindowFocus() {
 }
 
 function getRetryAt(error: unknown): number {
-    const value = error as { status?: number; body?: { retry_after?: number }; headers?: { "retry-after"?: string } };
-    const retryAfter = Number(value?.body?.retry_after ?? value?.headers?.["retry-after"] ?? 0);
+    const { body, headers } = extractRestError(error);
+    const retryAfterHeader = headers?.["retry-after"] ?? headers?.["Retry-After"];
+    const retryAfter = Number(body?.retry_after ?? retryAfterHeader ?? 0);
     const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.max(retryAfter * 1000, 1000) : 1000;
     return Date.now() + waitMs;
 }
@@ -514,14 +586,24 @@ function resumeAfterCaptcha() {
 }
 
 async function trySolveCaptcha(sitekey: string, rqdata: string | undefined, pageUrl: string): Promise<CaptchaSolveResult> {
-    const apiKey = getCaptchaApiKey();
-    if (!apiKey || !Native) return { success: false, error: "" };
-
     const provider = getCaptchaProvider();
+    if (provider === "nocaptchaai") {
+        return {
+            success: false,
+            error: "NoCaptchaAI does not support hCaptcha token tasks (/createTask). Switch AutoRedeem's CAPTCHA service to NoneCap or VoidSolver.",
+        };
+    }
+
+    const apiKey = getCaptchaApiKey();
+    if (!apiKey) return { success: false, error: "" };
+    if (!Native) {
+        return { success: false, error: "Automatic CAPTCHA solving requires desktop native support." };
+    }
+
     return Native.solveCaptcha(
         provider,
         apiKey,
-        provider === "voidsolver" ? settings.store.voidSolverProxy.trim() || undefined : undefined,
+        getCaptchaProxy(),
         sitekey,
         rqdata,
         pageUrl,
@@ -573,6 +655,7 @@ async function precheckGift(code: string): Promise<{ ok: boolean; data?: GiftPre
             run: () => RestAPI.get({
                 url: `/entitlements/gift-codes/${code}?with_application=false&with_subscription_plan=true`,
                 retries: 0,
+                rejectWithError: true,
             }) as Promise<{ body?: GiftPrecheckBody; }>,
         });
         if (body?.redeemed) return { ok: false, data: body, reason: "already claimed" };
@@ -584,8 +667,7 @@ async function precheckGift(code: string): Promise<{ ok: boolean; data?: GiftPre
         }
         return { ok: true, data: body };
     } catch (error: unknown) {
-        const body = getErrorBody(error);
-        const status = Number((error as { status?: number; })?.status ?? 0);
+        const { body, status } = extractRestError(error);
         if (parseCaptchaChallenge(body, status)) {
             return { ok: true, captcha: true, reason: "captcha required" };
         }
@@ -605,14 +687,8 @@ function isCurrentJob(item: QueueItem, jobGeneration: number) {
     return started && jobGeneration === generation && item.generation === generation;
 }
 
-function getErrorBody(error: unknown): ErrorBody | undefined {
-    const body = (error as { body?: unknown; })?.body;
-    return body && typeof body === "object" ? body as ErrorBody : undefined;
-}
-
 function getErrorMessage(error: unknown): string {
-    const message = getErrorBody(error)?.message;
-    return typeof message === "string" && message ? message : "Unknown error";
+    return extractRestError(error).message ?? "Unknown error";
 }
 
 function buildNotificationClick(item: QueueItem) {
@@ -678,8 +754,7 @@ async function failItem(item: QueueItem, reason: string, jobGeneration: number) 
 }
 
 async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration: number, captchaAttempted = false) {
-    const body = getErrorBody(error);
-    const status = Number((error as { status?: number; })?.status ?? 0);
+    const { body, status } = extractRestError(error);
     const challenge = parseCaptchaChallenge(body, status);
     const wasSubmitted = item.submitted === true;
 
@@ -696,60 +771,109 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
             return;
         }
 
-        pauseForCaptcha("captcha required", false);
+        const provider = getCaptchaProvider();
+        const providerLabel = getCaptchaProviderLabel(provider);
         const apiKey = getCaptchaApiKey();
-        if (challenge.service === "hcaptcha" && challenge.sitekey && apiKey) {
-            let solveResult: CaptchaSolveResult;
-            const solvePromise = captchaSolvePromise ??= trySolveCaptcha(challenge.sitekey, challenge.rqdata, location.href);
+
+        if (provider === "nocaptchaai") {
+            pauseForCaptcha("NoCaptchaAI does not support hCaptcha token tasks. Switch to NoneCap or VoidSolver.", true);
+            requeueItem(item, Date.now() + 1000);
+            return;
+        }
+
+        if (!apiKey) {
+            pauseForCaptcha("captcha required (no solver API key configured)", true);
+            requeueItem(item, Date.now() + 1000);
+            return;
+        }
+
+        if (challenge.service !== "hcaptcha") {
+            logger.warn(`Cannot auto-solve ${challenge.service} challenge for ${code}.`);
+            pauseForCaptcha(`unsupported CAPTCHA service (${challenge.service})`, true);
+            requeueItem(item, Date.now() + 1000);
+            return;
+        }
+
+        if (!challenge.sitekey) {
+            logger.warn(`Discord CAPTCHA challenge for ${code} was missing captcha_sitekey.`);
+            pauseForCaptcha("CAPTCHA challenge did not include a sitekey", true);
+            requeueItem(item, Date.now() + 1000);
+            return;
+        }
+
+        // Pause additional queue dispatches while solving, without showing a premature failure toast.
+        captchaPaused = true;
+        logger.info(`Solving ${challenge.service} challenge for ${code} with ${providerLabel}...`);
+
+        let solveResult: CaptchaSolveResult;
+        const solvePromise = captchaSolvePromise ??= trySolveCaptcha(challenge.sitekey, challenge.rqdata, location.href);
+        try {
+            solveResult = await solvePromise;
+        } catch (solveError) {
+            const detail = solveError instanceof Error ? solveError.message : "unknown error";
+            logger.warn(`${providerLabel} solve threw for ${code}:`, solveError);
+            pauseToastShown = false;
+            pauseForCaptcha(`${providerLabel} error: ${detail}`, true);
+            requeueItem(item, Date.now() + 1000);
+            return;
+        } finally {
+            if (captchaSolvePromise === solvePromise) captchaSolvePromise = null;
+        }
+
+        if (!isCurrentJob(item, jobGeneration)) return;
+        if (!isMessageCodeCurrent(item) || !isItemAllowed(item)) {
+            cancelItem(item);
+            resumeAfterCaptcha();
+            return;
+        }
+
+        if (solveResult.success && solveResult.token) {
+            voidSolverTask = solveResult.task;
+            let headers: Record<string, string>;
             try {
-                solveResult = await solvePromise;
-            } catch (error) {
-                logger.warn(`${getCaptchaProvider()} solve threw for ${code}:`, error);
-                pauseForCaptcha("captcha required", true);
+                headers = buildCaptchaHeaders(solveResult.token, challenge);
+            } catch (headerError) {
+                const detail = headerError instanceof Error ? headerError.message : "invalid CAPTCHA token";
+                logger.warn(`${providerLabel} returned an invalid CAPTCHA token for ${code}:`, headerError);
+                pauseToastShown = false;
+                pauseForCaptcha(`${providerLabel} returned invalid token: ${detail}`, true);
                 requeueItem(item, Date.now() + 1000);
                 return;
-            } finally {
-                if (captchaSolvePromise === solvePromise) captchaSolvePromise = null;
             }
-            if (!isCurrentJob(item, jobGeneration)) return;
-            if (!isMessageCodeCurrent(item) || !isItemAllowed(item)) {
-                cancelItem(item);
-                resumeAfterCaptcha();
+
+            try {
+                const result = await RestAPI.post({
+                    url: `/entitlements/gift-codes/${code}/redeem`,
+                    retries: 0,
+                    headers,
+                    oldFormErrors: true,
+                    rejectWithError: true,
+                    body: { channel_id: item.channelId ?? null, gateway_checkout_context: null },
+                });
+                await completeRedeem(item, result.body, jobGeneration);
+                if (isCurrentJob(item, jobGeneration)) resumeAfterCaptcha();
+                return;
+            } catch (retryError) {
+                if (!isCurrentJob(item, jobGeneration)) return handleRedeemError(item, retryError, jobGeneration, true);
+                captchaPaused = false;
+                pauseToastShown = false;
+                await handleRedeemError(item, retryError, jobGeneration, true);
+                if (isCurrentJob(item, jobGeneration) && !isPaused()) {
+                    clearCaptchaRetry();
+                    captchaRetryAttempt = 0;
+                    pumpQueue();
+                    requestWarmup();
+                }
                 return;
             }
-            if (solveResult.success && solveResult.token) {
-                voidSolverTask = solveResult.task;
-                let headers: Record<string, string>;
-                try {
-                    headers = buildCaptchaHeaders(solveResult.token, challenge);
-                } catch (error) {
-                    logger.warn(`${getCaptchaProvider()} returned an invalid CAPTCHA token for ${code}:`, error);
-                    pauseForCaptcha("captcha required", true);
-                    requeueItem(item, Date.now() + 1000);
-                    return;
-                }
-                try {
-                    const result = await RestAPI.post({
-                        url: `/entitlements/gift-codes/${code}/redeem`,
-                        retries: 0,
-                        headers,
-                        oldFormErrors: true,
-                        rejectWithError: true,
-                        body: { channel_id: item.channelId ?? null, gateway_checkout_context: null },
-                    });
-                    await completeRedeem(item, result.body, jobGeneration);
-                    if (isCurrentJob(item, jobGeneration)) resumeAfterCaptcha();
-                    return;
-                } catch (retryError) {
-                    if (!isCurrentJob(item, jobGeneration)) return handleRedeemError(item, retryError, jobGeneration, true);
-                    captchaPaused = false;
-                    pauseToastShown = false;
-                    return handleRedeemError(item, retryError, jobGeneration, true);
-                }
-            }
-            if (solveResult.error) logger.warn(`${getCaptchaProvider()} solve failed for ${code}: ${solveResult.error}`);
         }
-        pauseForCaptcha("captcha required", true);
+
+        const reason = solveResult.error
+            ? `${providerLabel} solve failed: ${solveResult.error}`
+            : `${providerLabel} solve failed`;
+        logger.warn(`${providerLabel} solve failed for ${code}: ${solveResult.error || "no token returned"}`);
+        pauseToastShown = false;
+        pauseForCaptcha(reason, true);
         requeueItem(item, Date.now() + 1000);
         return;
     }
@@ -763,8 +887,13 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
     }
 
     if (challenge) {
-        if (captchaAttempted) logger.warn("CAPTCHA retry was challenged again; the retry headers may not have been accepted.");
-        pauseForCaptcha("captcha required", true);
+        if (captchaAttempted) {
+            const providerLabel = getCaptchaProviderLabel(getCaptchaProvider());
+            logger.warn(`${providerLabel} CAPTCHA token was rejected by Discord; retry was challenged again.`);
+            pauseForCaptcha(`Discord rejected ${providerLabel}'s CAPTCHA token`, true);
+        } else {
+            pauseForCaptcha("captcha required", true);
+        }
         requeueItem(item, Date.now() + 1000);
         return;
     }
@@ -1151,8 +1280,8 @@ async function warmChannels(jobGeneration = generation) {
                 for (const message of messages) enqueueGifts(message, guildId);
             },
             onError: (_channelId, error) => {
-                const status = Number((error as { status?: number; })?.status ?? 0);
-                if (status === 429 || getErrorBody(error)?.retry_after != null) pauseWarmup(getRetryAt(error));
+                const { status, body } = extractRestError(error);
+                if (status === 429 || body?.retry_after != null) pauseWarmup(getRetryAt(error));
             },
             isCurrent: () => started && jobGeneration === generation && settings.store.instantMode && !isPaused() && warmupBlockedUntil <= Date.now(),
             concurrency: DEFAULT_CHANNEL_WARMUP_CONCURRENCY,

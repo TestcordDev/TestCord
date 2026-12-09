@@ -33,9 +33,12 @@ export function originalUrl(value: string) {
     return url.href;
 }
 
-export function mediaFromUrl(url: string): Media | null {
+export function mediaFromUrl(url: string, inMessage: Media[] = []): Media | null {
     const full = originalUrl(url);
     if (!full) return null;
+    const path = new URL(full).pathname;
+    const known = inMessage.find(media => new URL(media.url).pathname === path);
+    if (known) return known;
     const name = new URL(full).pathname.split("/").pop() || "file";
     try {
         return { url: full, filename: decodeURIComponent(name) };

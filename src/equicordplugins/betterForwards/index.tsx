@@ -5,6 +5,7 @@
  */
 
 import { definePluginSettings, migratePluginSettings } from "@api/Settings";
+import { setStyleClassNames } from "@api/Styles";
 import { BaseText } from "@components/BaseText";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
@@ -15,7 +16,7 @@ import { classNameFactory } from "@utils/css";
 import { sendMessage } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import { Message } from "@vencord/discord-types";
-import { proxyLazyWebpack } from "@webpack";
+import { filters, findCssClasses, proxyLazyWebpack, waitFor } from "@webpack";
 import { ChannelActionCreators, ChannelStore, Checkbox, React, Tooltip, useMemo, useState } from "@webpack/common";
 import { Dispatch, MouseEvent, ReactNode, SetStateAction } from "react";
 
@@ -97,6 +98,22 @@ export default definePlugin({
     authors: [Devs.thororen, Devs.sadan, Devs.nin0dev, EquicordDevs.VillainsRule, Devs.Davri],
     settings,
     managedStyle,
+    start() {
+        const apply = () => {
+            const cls = findCssClasses("forwardPreview", "contentWrapper");
+            if (cls?.forwardPreview && cls?.contentWrapper) {
+                setStyleClassNames(managedStyle, {
+                    forwardPreview: cls.forwardPreview,
+                    contentWrapper: cls.contentWrapper,
+                });
+                return true;
+            }
+            return false;
+        };
+        if (!apply()) {
+            waitFor(filters.byClassNames("forwardPreview", "contentWrapper"), apply);
+        }
+    },
     patches: [
         {
             find: "#{intl::MESSAGE_FORWARDING_NSFW_NOT_ALLOWED}",

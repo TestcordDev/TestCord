@@ -9,19 +9,22 @@ import { TestcordDevs } from "@utils/constants";
 import { classNameToSelector } from "@utils/css";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { findCssClassesLazy } from "@webpack";
+import { filters, findCssClassesLazy, waitFor } from "@webpack";
 
 const STYLE_ELEMENT_ID = "551041413043978242-removeGiftButton";
 
 const logger = new Logger("NoButtonsPlugin", "#f542d7");
 
-const ChannelTextAreaClasses = findCssClassesLazy("buttonContainer", "channelTextArea", "button");
+const ChannelTextAreaClasses = findCssClassesLazy("buttons", "buttonContainer", "channelTextArea", "button");
 const ChannelClasses = findCssClassesLazy("channelTextArea", "chat", "threadSidebarOpen");
 const ChannelBottomBarClasses = findCssClassesLazy("channelBottomBarArea");
 const ButtonWrapperClasses = findCssClassesLazy("button", "buttonWrapper", "notificationDot");
-const GiftClasses = findCssClassesLazy("giftButton", "trinketsDecoration");
+const GiftClasses = findCssClassesLazy("giftButton");
 const EmojiButtonClasses = findCssClassesLazy("emojiButton", "spriteColored", "spriteContainer");
 const HeaderBarClasses = findCssClassesLazy("toolbar", "title", "upperContainer", "iconWrapper");
+
+let waitingForTextAreaClasses = false;
+let isRunning = false;
 
 function cssClass(classes: Record<string, string>, key: string, fallback: string): string {
     try {
@@ -183,11 +186,13 @@ function getHideSelectors(): { chat: string[]; global: string[]; } {
 }
 
 function injectCSS() {
-    const oldStyle = document.getElementById(STYLE_ELEMENT_ID);
-    if (oldStyle) oldStyle.remove();
+    const existingStyle = document.getElementById(STYLE_ELEMENT_ID);
 
     const { chat: chatSelectors, global: globalSelectors } = getHideSelectors();
-    if (chatSelectors.length === 0 && globalSelectors.length === 0) return;
+    if (chatSelectors.length === 0 && globalSelectors.length === 0) {
+        existingStyle?.remove();
+        return;
+    }
 
     // Measured on a live session: emitting these rules per-selector (~115 rules, most
     // with :has()) cost ~200ms of EVERY full style recalc, which made all hover UI
@@ -209,14 +214,25 @@ function injectCSS() {
     // via :has(), we dissolve it with display:contents. The wrapper then generates
     // no box (slot gone) while its children lay out as direct flex items, so the
     // container's own gap keeps the remaining buttons spaced exactly as before.
-    const scopes = Array.from(new Set([
-        cssClass(ChannelTextAreaClasses, "channelTextArea", '[class*="channelTextArea"]'),
-        cssClass(ChannelClasses, "channelTextArea", '[class*="channelTextArea"]'),
-        cssClass(ChannelBottomBarClasses, "channelBottomBarArea", '[class*="channelBottomBar"]'),
-    ]));
-    const buttonsSel = cssClass(ChannelTextAreaClasses, "buttons", '[class*="buttons"]');
+    const resolvedScopes = Array.from(new Set([
+        cssClass(ChannelTextAreaClasses, "channelTextArea", ""),
+        cssClass(ChannelClasses, "channelTextArea", ""),
+        cssClass(ChannelBottomBarClasses, "channelBottomBarArea", ""),
+    ].filter(Boolean)));
+    const buttonsSel = cssClass(ChannelTextAreaClasses, "buttons", "");
     const buttonWrapperSel = cssClass(ButtonWrapperClasses, "buttonWrapper", '[class*="buttonWrapper"]');
-    const scopeGroup = scopes.length > 1 ? `:is(${scopes.join(", ")})` : scopes[0];
+    const scopeGroup = resolvedScopes.length > 1 ? `:is(${resolvedScopes.join(", ")})` : resolvedScopes[0] ?? "";
+
+    // Never emit an ancestor `[class*=...]` on the left of a combinator: in Blink
+    // that forces WholeSubtreeInvalidation across the entire DOM (~33ms per recalc).
+    // If the chat textarea chunk isn't loaded yet at start(), re-inject once it loads.
+    if ((!scopeGroup || !buttonsSel) && !waitingForTextAreaClasses) {
+        waitingForTextAreaClasses = true;
+        waitFor(filters.byClassNames("buttons", "channelTextArea"), () => {
+            waitingForTextAreaClasses = false;
+            if (isRunning) injectCSS();
+        });
+    }
 
     const hideStyles = "display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; min-width: 0 !important; flex: 0 0 0 !important;";
     const cssRules: string[] = [];
@@ -227,48 +243,64 @@ function injectCSS() {
         cssRules.push(`${boost(selectorList).join(",\n")} {\n    ${hideStyles}\n}`);
     };
 
-    if (chatSelectors.length) {
+    if (chatSelectors.length && scopeGroup) {
         const chatGroup = `:is(${chatSelectors.join(",")})`;
         const targets = [`${scopeGroup} ${chatGroup}`];
-        if (!buttonsSel.includes("[class*=")) {
+        if (buttonsSel) {
             targets.push(`${buttonsSel} > ${chatGroup}`);
         }
         pushHideRule(targets);
 
         // NOTE: never anchor dissolve rules to bare [class*="buttons__"] — that substring
-        // also matches the voice/user panel's buttons container, dissolving its layout.
-        // Chat wrappers are only dissolved inside the message-box scopes below.
+        // also matches the voice/user panel's buttons container, dissolving its layout,
+        // and any ancestor [class*=] triggers Blink WholeSubtreeInvalidation.
         // NOTE: never dissolve .vc-chatbar-button containers: Discord's Tooltip
         // measures that exact div for positioning, and without a box it reads a
         // zero rect and parks the tooltip at the top-left corner.
-        const dissolveSelectors = [
-            `${scopeGroup} ${buttonsSel} > div:not(${buttonWrapperSel}):not(.vc-chatbar-button)`,
-            `${scopeGroup} ${buttonsSel} > * > div:not([class])`
-        ];
-        cssRules.push(`${dissolveSelectors.join(",\n")} {\n    display: contents !important;\n}`);
+        if (buttonsSel) {
+            const dissolveSelectors = [
+                `${scopeGroup} ${buttonsSel} > div:not(${buttonWrapperSel}):not(.vc-chatbar-button)`,
+                `${scopeGroup} ${buttonsSel} > * > div:not([class])`
+            ];
+            cssRules.push(`${dissolveSelectors.join(",\n")} {\n    display: contents !important;\n}`);
+        }
     }
 
     if (globalSelectors.length) {
-        const toolbarSel = cssClass(HeaderBarClasses, "toolbar", '[class*="toolbar__"]');
-        const titleSel = cssClass(HeaderBarClasses, "title", '[class*="title__"]');
+        const toolbarSel = cssClass(HeaderBarClasses, "toolbar", "");
+        const titleSel = cssClass(HeaderBarClasses, "title", "");
         pushHideRule(globalSelectors);
         // Header leftovers: plugin buttons (e.g. Popout chat) render inside a
         // span.vc-plugin-icon-button wrapper that survives the inner button being
         // hidden and keeps its toolbar slot; native buttons can sit in classless
         // toolbar wrapper divs too. Dissolve both so no gap remains.
-        cssRules.push(`${[
-            `${toolbarSel} > span.vc-plugin-icon-button`,
-            `${titleSel} span.vc-plugin-icon-button`,
-            `${titleSel} ${toolbarSel} > div:not([class])`,
-            `${titleSel} ${toolbarSel} > * > div:not([class])`
-        ].join(",\n")} {\n    display: contents !important;\n}`);
+        const headerDissolve: string[] = [];
+        if (toolbarSel) headerDissolve.push(`${toolbarSel} > span.vc-plugin-icon-button`);
+        if (titleSel) headerDissolve.push(`${titleSel} span.vc-plugin-icon-button`);
+        if (titleSel && toolbarSel) {
+            headerDissolve.push(
+                `${titleSel} ${toolbarSel} > div:not([class])`,
+                `${titleSel} ${toolbarSel} > * > div:not([class])`
+            );
+        }
+        if (headerDissolve.length) {
+            cssRules.push(`${headerDissolve.join(",\n")} {\n    display: contents !important;\n}`);
+        }
     }
 
     cssRules.push(`${boost(['[id="channel-attach-THREAD"]']).join(",\n")} {\n    ${hideStyles}\n}`);
 
+    const nextCss = cssRules.join("\n");
+    if (existingStyle) {
+        if (existingStyle.textContent !== nextCss) {
+            existingStyle.textContent = nextCss;
+        }
+        return;
+    }
+
     const style = document.createElement("style");
     style.id = STYLE_ELEMENT_ID;
-    style.textContent = cssRules.join("\n");
+    style.textContent = nextCss;
     document.head.appendChild(style);
 }
 
@@ -282,10 +314,12 @@ export default definePlugin({
     settings,
     start() {
         logger.info("Plugin is starting");
+        isRunning = true;
         injectCSS();
     },
     stop() {
         logger.info("Plugin is stopping");
+        isRunning = false;
         const styleElement = document.getElementById(STYLE_ELEMENT_ID);
         if (styleElement) {
             styleElement.remove();

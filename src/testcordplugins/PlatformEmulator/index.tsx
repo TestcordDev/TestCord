@@ -11,64 +11,69 @@ import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByProps } from "@webpack";
 
-const infos: Record<string, { os: string; browser: string; }> = {
-    windows: { os: "Windows", browser: "Discord Client" },
-    linux: { os: "Linux", browser: "Discord Client" },
-    macos: { os: "Mac OS X", browser: "Discord Client" },
-    android: { os: "Android", browser: "Discord Android" },
-    mobile: { os: "iOS", browser: "Discord iOS" },
-    xbox: { os: "Xbox", browser: "Discord Embedded" },
-    playstation: { os: "PlayStation", browser: "Discord Embedded" },
-    vr: { os: "VR", browser: "Discord VR" },
-    web: { os: "Web", browser: "Discord Web" },
+interface PlatformInfo {
+    label: string;
+    browser: string;
+    os?: string;
+}
+
+// Discord determines `client_status` (desktop, web, mobile, embedded, vr) from
+// `properties.browser`. Only desktop picks override `os`; leaving `os`, `os_version`,
+// `client_build_number`, and `browser_user_agent` intact for web/mobile/console/VR
+// avoids sending contradictory or invalid OS metadata (e.g. `os: "Web"` or Windows
+// build numbers paired with `os: "iOS"`), which triggers Discord anti-abuse checks.
+const infos: Record<string, PlatformInfo> = {
+    windows: { label: "Windows", os: "Windows", browser: "Discord Client" },
+    linux: { label: "Linux", os: "Linux", browser: "Discord Client" },
+    macos: { label: "macOS", os: "Mac OS X", browser: "Discord Client" },
+    android: { label: "Android", browser: "Discord Android" },
+    mobile: { label: "iOS (iPhone)", browser: "Discord iOS" },
+    xbox: { label: "Xbox", browser: "Discord Embedded" },
+    playstation: { label: "PlayStation", browser: "Discord Embedded" },
+    vr: { label: "VR Headset", browser: "Discord VR" },
+    web: { label: "Web", browser: "Discord Web" },
 };
 
-// Desktop OS profiles used for aggressive (deep) IDENTIFY spoofing.
-const desktopProfiles: Record<string, { os: string; osVersion: string; userAgent: string; }> = {
-    windows: {
-        os: "Windows",
-        osVersion: "10.0.22631",
-        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    },
-    macos: {
-        os: "Mac OS X",
-        osVersion: "13.6.1",
-        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 13_6_1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    },
-    linux: {
-        os: "Linux",
-        osVersion: "6.6.0",
-        userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    }
-};
-
-// IDENTIFY is what Discord's risk system reads. A desktop build that identifies as a
-// console or mobile client contradicts its own client_version/capabilities and is a
-// session-invalidation signal — that reads as a stolen token and forces a password
-// reset. Only spoof inside the host's own family; console/mobile picks stay cosmetic.
 const DESKTOP_PLATFORMS = new Set(["windows", "linux", "macos"]);
-
-function hostFamily(): "desktop" | "web" {
-    return IS_WEB ? "web" : "desktop";
+function matchesHost(platform: string) {
+    return IS_WEB ? platform === "web" : DESKTOP_PLATFORMS.has(platform);
 }
 
-function isIdentifySafe(platform: string): boolean {
-    return hostFamily() === "web" ? platform === "web" : DESKTOP_PLATFORMS.has(platform);
+const RECONNECT_COOLDOWN_MS = 15_000;
+
+let lastReconnectAt = 0;
+let pendingReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+function detectChromeVersion(): string {
+    const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+    const match = /Chrome\/(\d+\.\d+\.\d+\.\d+)/.exec(ua);
+    return match?.[1] ?? "134.0.0.0";
 }
 
-// Maps the selected platform onto a coherent desktop profile for deep spoofing.
-// Non-desktop platforms fall back to Linux since desktop UA strings only make
-// sense for desktop operating systems.
-function resolveDesktopProfile(platform: string) {
+// Desktop OS profiles used for optional aggressive (deep) IDENTIFY spoofing.
+function resolveDesktopProfile(platform: string): { os: string; osVersion: string; userAgent: string; } | null {
+    const chrome = detectChromeVersion();
     switch (platform) {
         case "windows":
-            return desktopProfiles.windows;
+            return {
+                os: "Windows",
+                osVersion: "10.0.22631",
+                userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome} Safari/537.36`
+            };
         case "macos":
-            return desktopProfiles.macos;
+            return {
+                os: "Mac OS X",
+                osVersion: "14.7.0",
+                userAgent: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome} Safari/537.36`
+            };
         case "linux":
-            return desktopProfiles.linux;
+            return {
+                os: "Linux",
+                osVersion: "6.6.0",
+                userAgent: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome} Safari/537.36`
+            };
         default:
-            return desktopProfiles.linux;
+            return null;
     }
 }
 
@@ -92,19 +97,19 @@ const settings = definePluginSettings({
     },
     aggressiveSpoofing: {
         type: OptionType.BOOLEAN,
-        description: "Enable aggressive OS spoofing (injects extra IDENTIFY / client metadata). Choose the depth with the level selector below.",
+        description: "Enable aggressive desktop OS spoofing (injects extra IDENTIFY metadata on Windows/Linux/macOS picks only). Off by default to minimize Discord verification prompts.",
         restartNeeded: true,
         default: false
     },
     aggressiveLevel: {
         type: OptionType.SELECT,
-        description: "How much extra metadata to spoof when aggressive spoofing is enabled",
+        description: "How much extra desktop metadata to spoof when aggressive spoofing is enabled",
         restartNeeded: true,
         default: "medium",
         options: [
             { label: "Low (device + locale)", value: "low" },
-            { label: "Medium (+ versions + release channel)", value: "medium", default: true },
-            { label: "High (+ user agent + client build)", value: "high" }
+            { label: "Medium (+ OS version + referrer)", value: "medium", default: true },
+            { label: "High (+ desktop user agent)", value: "high" }
         ]
     }
 });
@@ -118,17 +123,19 @@ export default definePlugin({
     settings,
     settingsAboutComponent: () => (
         <Notice.Warning>
-            Aggressive spoofing modifies IDENTIFY and client metadata. Risk is non-zero and may get you warned or banned.
+            Gateway identity changes apply only within this client's platform family. Other selections leave the connection unchanged. Aggressive mode can trigger account verification.
         </Notice.Warning>
     ),
     patches: [
         {
             find: "_doIdentify(){",
-            predicate: () => isIdentifySafe(settings.store.plateforme ?? "windows"),
             replacement: [
                 {
-                    match: /window._ws=null,null!=\i/,
-                    replace: "false"
+                    // Clear window._ws and cleanly close any pre-opened fast-connect socket
+                    // so Discord does not keep a conflicting Desktop session alive alongside
+                    // our spoofed IDENTIFY session.
+                    match: /window\._ws=null,null!=(\i)/,
+                    replace: "window._ws=null,$self.closeFastConnect($1),false"
                 },
                 {
                     // Keep the overrides inside the gateway's existing `properties` object.
@@ -138,28 +145,36 @@ export default definePlugin({
             ]
         }
     ],
-    getData() {
+    getData(): Record<string, string> {
         const selected = settings.store.plateforme ?? "windows";
-        if (!isIdentifySafe(selected)) return {};
+        if (!matchesHost(selected)) return {};
         const info = infos[selected] ?? infos.windows;
 
-        return {
-            os: info.os,
-            browser: info.browser
-        };
+        return info.os
+            ? { os: info.os, browser: info.browser }
+            : { browser: info.browser };
+    },
+    closeFastConnect(fastConnect: { ws?: { close?: (code?: number) => void; }; } | null | undefined) {
+        try {
+            fastConnect?.ws?.close?.(1000);
+        } catch {
+            // Ignore errors if the fast-connect socket is already closed or unavailable.
+        }
     },
     getIdentifyOverrides(): Record<string, string> {
-        // No-op unless aggressive spoofing is explicitly enabled.
-        if (!settings.store.aggressiveSpoofing) return {};
+        // No-op unless aggressive spoofing is explicitly enabled for a desktop platform.
+        // Never inject desktop OS/UA fields onto mobile/console/VR/web sessions.
+        if (IS_WEB || !settings.store.aggressiveSpoofing) return {};
 
         const platform = settings.store.plateforme ?? "windows";
-        if (!isIdentifySafe(platform)) return {};
-        const level = settings.store.aggressiveLevel ?? "medium";
+        if (!DESKTOP_PLATFORMS.has(platform)) return {};
         const profile = resolveDesktopProfile(platform);
+        if (!profile) return {};
 
-        // Low: minimal extra fields. These are identify `properties` keys; the patch above
-        // merges them into the payload's `properties` object.
-        const overrides: Record<string, any> = {
+        const level = settings.store.aggressiveLevel ?? "medium";
+
+        // Low: minimal extra fields merged into IDENTIFY d.properties.
+        const overrides: Record<string, string> = {
             os: profile.os,
             device: "",
             system_locale: "en-US"
@@ -167,19 +182,24 @@ export default definePlugin({
 
         if (level === "medium" || level === "high") {
             overrides.os_version = profile.osVersion;
-            overrides.browser_version = "120.0.0.0";
             overrides.referrer = "";
             overrides.referring_domain = "";
         }
 
         if (level === "high") {
-            overrides.browser = "Chrome";
             overrides.browser_user_agent = profile.userAgent;
-            // client_version / client_build_number / release_channel are deliberately NOT
-            // spoofed: a build number that doesn't exist is itself an invalid-session signal.
+            // browser, client_version, client_build_number, and release_channel are
+            // deliberately NOT spoofed: fake build numbers or mismatched browser fields
+            // are strong invalid-session / verification triggers.
         }
 
         return overrides;
+    },
+    stop() {
+        if (pendingReconnectTimer != null) {
+            clearTimeout(pendingReconnectTimer);
+            pendingReconnectTimer = null;
+        }
     },
     commands: [
         {
@@ -188,12 +208,21 @@ export default definePlugin({
             execute: (_args, ctx) => {
                 const platform = settings.store.plateforme ?? "windows";
                 const info = infos[platform] ?? infos.windows;
+                if (!matchesHost(platform)) {
+                    sendBotMessage(ctx.channel.id, { content: `${info.label} is not supported on this client. Gateway identity is unchanged.`, author: { username: "PlatformEmulator" } });
+                    return;
+                }
+                const summary = info.os ? `${info.os} (${info.browser})` : `${info.label} (${info.browser})`;
+                const aggressive = settings.store.aggressiveSpoofing && DESKTOP_PLATFORMS.has(platform)
+                    ? ` | Aggressive: ${settings.store.aggressiveLevel ?? "medium"}`
+                    : "";
 
-                if (!isIdentifySafe(platform)) {
-                    const family = hostFamily();
-                    const allowed = family === "web" ? "Web" : "Windows, Linux, or macOS";
+                const now = Date.now();
+                const remainingMs = RECONNECT_COOLDOWN_MS - (now - lastReconnectAt);
+                if (remainingMs > 0) {
+                    const seconds = Math.ceil(remainingMs / 1000);
                     sendBotMessage(ctx.channel.id, {
-                        content: `IDENTIFY spoofing for ${info.os} (${info.browser}) is blocked on ${family} to prevent Discord session invalidation. Select ${allowed} for active IDENTIFY spoofing.`,
+                        content: `Current spoofed platform: ${summary}${aggressive}. Please wait ${seconds}s before reconnecting again to avoid triggering Discord rate limits or verification checks.`,
                         author: {
                             username: "PlatformEmulator"
                         }
@@ -201,21 +230,41 @@ export default definePlugin({
                     return;
                 }
 
-                const aggressive = settings.store.aggressiveSpoofing
-                    ? ` | Aggressive: ${settings.store.aggressiveLevel ?? "medium"}`
-                    : "";
+                const gatewayStore = findByProps("getSocket");
+                const socket = gatewayStore?.getSocket?.();
+                if (!socket || typeof socket.close !== "function" || typeof socket.connect !== "function") {
+                    sendBotMessage(ctx.channel.id, {
+                        content: `Current spoofed platform: ${summary}${aggressive}. Could not access the Gateway socket directly — restart Discord to apply the new IDENTIFY payload.`,
+                        author: {
+                            username: "PlatformEmulator"
+                        }
+                    });
+                    return;
+                }
+
+                lastReconnectAt = now;
                 sendBotMessage(ctx.channel.id, {
-                    content: `Current spoofed platform: ${info.os} (${info.browser})${aggressive}. Triggering reconnect to send IDENTIFY payload.`,
+                    content: `Current spoofed platform: ${summary}${aggressive}. Reconnecting Gateway to send a fresh IDENTIFY payload.`,
                     author: {
                         username: "PlatformEmulator"
                     }
                 });
-                // Trigger reconnect
-                const gateway = findByProps("connect", "destroy");
-                if (gateway) {
-                    gateway.destroy();
-                    setTimeout(() => gateway.connect(), 1000);
+
+                // close() without keepSession clears sessionId/token so connect() sends
+                // a fresh IDENTIFY rather than RESUME (which does not resend properties).
+                if (pendingReconnectTimer != null) {
+                    clearTimeout(pendingReconnectTimer);
+                    pendingReconnectTimer = null;
                 }
+                socket.close();
+                pendingReconnectTimer = setTimeout(() => {
+                    pendingReconnectTimer = null;
+                    try {
+                        socket.connect();
+                    } catch {
+                        // Gateway already reconnecting or closed cleanly.
+                    }
+                }, 1000);
             }
         }
     ]

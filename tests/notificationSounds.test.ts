@@ -16,7 +16,6 @@ interface Audio { audio: string; volume: number; }
 interface Action { type: string; optimistic?: boolean; message?: Record<string, unknown>; }
 
 function harness() {
-    const defaults = { dm: "message3", groupdm: "message3", mention: "message2", reply: "message2", role: "mention1", everyone: "mention2", here: "mention3", thread: "message1", server: "message1", current: "message3" };
     const interceptors: ((action: Action) => boolean)[] = [];
     const microtasks: (() => void)[] = [];
     const store = { categories: {} as Record<string, Config>, sounds: {} as Record<string, Config>, debug: false };
@@ -27,35 +26,35 @@ function harness() {
     let status = "online";
     const names = ["message1", "message2", "message3", "mention1", "mention2", "mention3", "mute", "deafen", "unmute", "user_join"];
     names.push(...names.map(name => `winter_${name}`));
-    const sandbox = {
-        TestcordDevs: { visiuun: {} },
-        Logger: class { warn() { } debug() { } },
-        definePlugin: (plugin: unknown) => plugin,
-        settings: { store },
-        CATEGORIES: Object.entries(defaults).map(([id, def]) => ({ id, def })),
-        DEFAULT_CFG: { src: "", volume: 100 },
-        previewing: false,
-        style: "",
-        defaultAudioNames: () => names,
-        queueMicrotask: (callback: () => void) => microtasks.push(callback),
-        referencedFileIds: () => [], loadFile() { }, stopAudio() { },
-        resolveSource: (src: string) => src === "none" ? null : src.startsWith("d:") ? src.slice(2) : undefined,
-        scaledVolume: (base: number, config: Config) => base * config.volume / 100,
-        ApplicationStreamingStore: { getCurrentUserActiveStream: () => streaming ? {} : null },
-        ChannelStore: { getChannel: () => ({ id: "channel", type: channelType, guild_id: "guild", isThread: () => channelType === 11 }) },
-        SelectedChannelStore: { getChannelId: () => "other" },
-        SelfPresenceStore: { getStatus: () => status },
-        UserStore: { getCurrentUser: () => ({ id: "me" }) },
-        GuildMemberStore: { getMember: () => ({ roles: ["myrole"] }) },
-        UserGuildSettingsStore: { isSuppressRolesEnabled: () => suppressRoles, isSuppressEveryoneEnabled: () => suppressEveryone },
-        FluxDispatcher: { _interceptors: interceptors, addInterceptor: (callback: (action: Action) => boolean) => interceptors.push(callback) }
+    const imports: Record<string, unknown> = {
+        "./styles.css": {},
+        "@api/AudioPlayer": { AudioType: { DISCORD: "discord" }, defaultAudioNames: () => names },
+        "@api/DataStore": {},
+        "@api/Settings": { definePluginSettings: () => ({ store }) },
+        "@utils/constants": { TestcordDevs: { visiuun: {} } },
+        "@utils/Logger": { Logger: class { error(message: string, error: unknown) { throw new Error(message, { cause: error }); } } },
+        "@utils/types": { __esModule: true, default: (plugin: unknown) => plugin, OptionType: {} },
+        "@webpack/common": {
+            ApplicationStreamingStore: { getCurrentUserActiveStream: () => streaming ? {} : null },
+            ChannelStore: { getChannel: () => ({ id: "channel", type: channelType, guild_id: "guild" }) },
+            SelectedChannelStore: { getChannelId: () => "other" },
+            SelfPresenceStore: { getStatus: () => status },
+            UserStore: { getCurrentUser: () => ({ id: "me" }) },
+            GuildMemberStore: { getMember: () => ({ roles: ["myrole"] }) },
+            UserGuildSettingsStore: {
+                isSuppressRolesEnabled: () => suppressRoles, isSuppressEveryoneEnabled: () => suppressEveryone,
+                isGuildOrCategoryOrChannelMuted: () => false
+            },
+            FluxDispatcher: { _interceptors: interceptors, addInterceptor: (callback: (action: Action) => boolean) => interceptors.push(callback) }
+        }
     };
-    const source = readFileSync(new URL("../src/testcordplugins/notificationSounds/index.tsx", import.meta.url), "utf8")
-        .replace(/^import .*;\r?\n/gm, "")
-        .replace("export default definePlugin(", "globalThis.plugin = definePlugin(");
-    vm.createContext(sandbox);
-    vm.runInContext(transformSync(source, { loader: "tsx" }).code, sandbox);
-    const plugin = (sandbox as typeof sandbox & { plugin: { start(): void; stop(): void; audioProcessor(data: Audio): void; }; }).plugin;
+    const source = readFileSync(new URL("../src/testcordplugins/notificationSounds/index.tsx", import.meta.url), "utf8");
+    const module = { exports: {} as { default: { start(): void; stop(): void; audioProcessor(data: Audio & { type: string; speed: number; }): void; }; } };
+    vm.runInNewContext(transformSync(source, { loader: "tsx", format: "cjs" }).code, {
+        module, require: (id: string) => { assert.ok(id in imports, `Unexpected import: ${id}`); return imports[id]; },
+        queueMicrotask: (callback: () => void) => microtasks.push(callback)
+    });
+    const plugin = module.exports.default;
     plugin.start();
     return {
         plugin, store, interceptors,
@@ -67,9 +66,9 @@ function harness() {
             return interceptors[0]({ type: "MESSAGE_CREATE", message: { author: { id: "other" }, channel_id: "channel", guild_id: "guild", content: "", mentions: [], mention_roles: [], mention_everyone: false, type: 0, ...overrides } });
         },
         sound(name = "message1") {
-            const audio = { audio: name, volume: 80 };
-            plugin.audioProcessor(audio);
-            return audio;
+            const data = { audio: name, volume: 80, speed: 1, type: names.includes(name) ? "discord" : "url" };
+            plugin.audioProcessor(data);
+            return { audio: data.audio, volume: data.volume };
         },
         flush: () => { for (const callback of microtasks.splice(0)) callback(); }
     };

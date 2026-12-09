@@ -19,8 +19,8 @@ export type LazyComponentWrapper<ComponentType> = ComponentType & { $$vencordGet
  * @param attempts How many times to try to get the component before giving up
  * @returns Result of factory function
  */
-export function LazyComponent<T extends object = any>(factory: () => ComponentType<T>, attempts = 5): LazyComponentWrapper<ComponentType<T>> {
-    const get = makeLazy(factory, attempts);
+export function LazyComponent<T extends object = any>(factory: () => ComponentType<T>, attempts = 5, getVersion?: () => number): LazyComponentWrapper<ComponentType<T>> {
+    const get = makeLazy(factory, attempts, getVersion);
     let resolved: ComponentType<T> | undefined;
     const LazyComponent = (props: T) => {
         const Component = resolved ?? (resolved = get()) ?? NoopComponent;

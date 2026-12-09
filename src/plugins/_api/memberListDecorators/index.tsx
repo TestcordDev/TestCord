@@ -16,8 +16,10 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { setStyleClassNames } from "@api/Styles";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
+import { filters, findCssClasses, waitFor } from "@webpack";
 
 import managedStyle from "./style.css?managed";
 
@@ -28,6 +30,23 @@ export default definePlugin({
     authors: [Devs.TheSun, Devs.Ven],
 
     managedStyle,
+
+    start() {
+        const apply = () => {
+            const cls = findCssClasses("withDisplayNameStyles", "name");
+            if (cls?.withDisplayNameStyles && cls?.name) {
+                setStyleClassNames(managedStyle, {
+                    withDisplayNameStyles: cls.withDisplayNameStyles.split(" ")[0],
+                    name: cls.name.split(" ")[0],
+                });
+                return true;
+            }
+            return false;
+        };
+        if (!apply()) {
+            waitFor(filters.byClassNames("withDisplayNameStyles", "name"), apply);
+        }
+    },
 
     patches: [
         {

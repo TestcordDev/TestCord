@@ -6,6 +6,7 @@
 
 import { type GlobalContextMenuPatchCallback, globalPatches, type NavContextMenuPatchCallback, navPatches } from "@api/ContextMenu";
 import { isPluginEnabled, plugins as Plugins } from "@api/PluginManager";
+import { RuntimeInterposition, RuntimeInterpositionPriority } from "@api/RuntimeInterposition";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
@@ -21,6 +22,16 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Coalesce duplicate Flux event subscriptions into a single dispatch. Reduces event-loop overhead when many plugins listen to the same events.",
         default: true,
+    },
+    presenceCoalesce: {
+        type: OptionType.BOOLEAN,
+        description: "Merge rapid PRESENCE_UPDATES bursts into a single Flux dispatch every 250ms (1000ms when hidden), keeping the latest state for every user without dropping updates.",
+        default: true,
+        onChange(value: boolean) {
+            if (!pluginRunning) return;
+            if (value) startPresenceCoalesce();
+            else stopPresenceCoalesce();
+        },
     },
     messageCoalesce: {
         type: OptionType.BOOLEAN,
@@ -40,11 +51,13 @@ const fluxSubscribers = new Map<string, Set<FluxHandler>>();
 const fluxFans = new Map<string, FluxHandler>();
 let fluxBusActive = false;
 
-const COALESCE_MS = 50;
+const COALESCE_HIDDEN_MS = 50;
 // Every swallowed event is queued, never dropped. Dropping intermediates silently
 // broke every plugin watching MESSAGE_CREATE (snipers, loggers, autoresponders)
 // whenever two messages landed in the same channel within the window.
-const pendingCoalesce = new Map<string, { queued: any[]; timer: ReturnType<typeof setTimeout> }>();
+const pendingCoalesce = new Map<string, any[]>();
+let coalesceRafId: number | null = null;
+let coalesceTimer: ReturnType<typeof setTimeout> | null = null;
 
 function dispatchCoalesced(actionType: string, event: any) {
     const set = fluxSubscribers.get(actionType);
@@ -54,42 +67,79 @@ function dispatchCoalesced(actionType: string, event: any) {
     }
 }
 
+function flushCoalescedMessages() {
+    coalesceRafId = null;
+    coalesceTimer = null;
+    if (pendingCoalesce.size === 0) return;
+
+    const batches = Array.from(pendingCoalesce.values());
+    pendingCoalesce.clear();
+
+    for (const queued of batches) {
+        for (const ev of queued) {
+            dispatchCoalesced("MESSAGE_CREATE", ev);
+        }
+    }
+}
+
+function scheduleCoalesceFlush() {
+    if (coalesceRafId !== null || coalesceTimer !== null) return;
+    if (typeof requestAnimationFrame === "function" && (typeof document === "undefined" || !document.hidden)) {
+        coalesceRafId = requestAnimationFrame(flushCoalescedMessages);
+    } else {
+        coalesceTimer = setTimeout(flushCoalescedMessages, COALESCE_HIDDEN_MS);
+    }
+}
+
 // Leading-edge throttle per channel. The first message of a burst goes through
-// immediately (no added latency). Later messages inside the window are held and
-// replayed together in one synchronous task when the timer fires, so React batches
-// the re-renders instead of paying one render pass per message.
-function maybeCoalesce(actionType: string, event: any): boolean {
-    if (actionType !== "MESSAGE_CREATE" || !settings.store.messageCoalesce) return false;
+// immediately (no added latency). Later messages inside the same frame are held
+// and replayed together on the next animation frame (or 50ms timer when hidden),
+// syncing React batching to the display refresh rate without dropping events.
+function maybeCoalesceMessageCreate(event: any): boolean {
+    if (!settings.store.messageCoalesce) return false;
     const channelId = event.message?.channel_id;
     if (!channelId) return false;
 
-    const pending = pendingCoalesce.get(channelId);
-    if (pending) {
-        pending.queued.push(event);
+    const queued = pendingCoalesce.get(channelId);
+    if (queued) {
+        queued.push(event);
         return true;
     }
 
-    const entry: { queued: any[]; timer: ReturnType<typeof setTimeout>; } = {
-        queued: [],
-        timer: setTimeout(() => {
-            const batch = pendingCoalesce.get(channelId);
-            pendingCoalesce.delete(channelId);
-            if (!batch) return;
-            for (const ev of batch.queued) dispatchCoalesced(actionType, ev);
-        }, COALESCE_MS)
-    };
-    pendingCoalesce.set(channelId, entry);
+    pendingCoalesce.set(channelId, []);
+    scheduleCoalesceFlush();
     return false;
 }
 
 function clearAllCoalesce() {
-    for (const { timer } of pendingCoalesce.values()) clearTimeout(timer);
+    if (coalesceRafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(coalesceRafId);
+        coalesceRafId = null;
+    }
+    if (coalesceTimer !== null) {
+        clearTimeout(coalesceTimer);
+        coalesceTimer = null;
+    }
     pendingCoalesce.clear();
 }
 
 function fluxFan(actionType: string): FluxHandler {
+    if (actionType === "MESSAGE_CREATE") {
+        return event => {
+            if (maybeCoalesceMessageCreate(event)) return;
+            const set = fluxSubscribers.get(actionType);
+            if (!set) return;
+            for (const handler of set) {
+                try {
+                    handler(event);
+                } catch (e) {
+                    logger.error(`Flux handler for ${actionType} errored,`, e);
+                }
+            }
+        };
+    }
+
     return event => {
-        if (maybeCoalesce(actionType, event)) return;
         const set = fluxSubscribers.get(actionType);
         if (!set) return;
         for (const handler of set) {
@@ -257,17 +307,27 @@ function handlePatchFailure(fn: AnyContextMenuPatch, err: unknown, navId?: strin
     }
 }
 
+function invokeHardened(fn: (...args: any[]) => any, args: IArguments) {
+    switch (args.length) {
+        case 1: return fn(args[0]);
+        case 2: return fn(args[0], args[1]);
+        case 3: return fn(args[0], args[1], args[2]);
+        case 4: return fn(args[0], args[1], args[2], args[3]);
+        default: return Reflect.apply(fn, undefined, args);
+    }
+}
+
 function makeHardenedNav(fn: NavContextMenuPatchCallback): NavContextMenuPatchCallback {
-    const wrapped: NavContextMenuPatchCallback = function (children, ...args) {
+    const wrapped: NavContextMenuPatchCallback = function () {
         if (!hardeningActive) {
-            return fn(children, ...args);
+            return invokeHardened(fn, arguments);
         }
-        if (disabledPatches.has(fn)) {
+        if (disabledPatches.size > 0 && disabledPatches.has(fn)) {
             return;
         }
         try {
-            fn(children, ...args);
-            failCounts.delete(fn);
+            invokeHardened(fn, arguments);
+            if (failCounts.size > 0) failCounts.delete(fn);
         } catch (e) {
             handlePatchFailure(fn, e);
         }
@@ -277,16 +337,16 @@ function makeHardenedNav(fn: NavContextMenuPatchCallback): NavContextMenuPatchCa
 }
 
 function makeHardenedGlobal(fn: GlobalContextMenuPatchCallback): GlobalContextMenuPatchCallback {
-    const wrapped: GlobalContextMenuPatchCallback = function (navId, children, ...args) {
+    const wrapped: GlobalContextMenuPatchCallback = function (navId) {
         if (!hardeningActive) {
-            return fn(navId, children, ...args);
+            return invokeHardened(fn, arguments);
         }
-        if (disabledPatches.has(fn)) {
+        if (disabledPatches.size > 0 && disabledPatches.has(fn)) {
             return;
         }
         try {
-            fn(navId, children, ...args);
-            failCounts.delete(fn);
+            invokeHardened(fn, arguments);
+            if (failCounts.size > 0) failCounts.delete(fn);
         } catch (e) {
             handlePatchFailure(fn, e, navId);
         }
@@ -341,6 +401,129 @@ function stopContextMenuHardening() {
     disabledPatches.clear();
 }
 
+let pluginRunning = false;
+
+const PRESENCE_COALESCE_VISIBLE_MS = 250;
+const PRESENCE_COALESCE_HIDDEN_MS = 1000;
+const PRESENCE_COALESCE_MAX_PENDING = 250;
+
+const pendingPresenceByKey = new Map<string, any>();
+const pendingPresenceUnkeyed: any[] = [];
+let pendingPresenceTemplate: Record<string, any> | null = null;
+let presenceFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let disposePresenceDispatchHook: (() => void) | null = null;
+let presenceNextDispatch: typeof FluxDispatcher.dispatch | null = null;
+let presenceVisibilityListener: (() => void) | null = null;
+
+function flushPendingPresenceUpdates() {
+    if (presenceFlushTimer !== null) {
+        clearTimeout(presenceFlushTimer);
+        presenceFlushTimer = null;
+    }
+    if (pendingPresenceByKey.size === 0 && pendingPresenceUnkeyed.length === 0) {
+        pendingPresenceTemplate = null;
+        return;
+    }
+
+    const updates: any[] = [];
+    for (const update of pendingPresenceByKey.values()) updates.push(update);
+    for (let i = 0; i < pendingPresenceUnkeyed.length; i++) updates.push(pendingPresenceUnkeyed[i]);
+    const template = pendingPresenceTemplate;
+
+    pendingPresenceByKey.clear();
+    pendingPresenceUnkeyed.length = 0;
+    pendingPresenceTemplate = null;
+
+    const merged = template
+        ? { ...template, type: "PRESENCE_UPDATES", updates }
+        : { type: "PRESENCE_UPDATES", updates };
+
+    try {
+        const dispatch = presenceNextDispatch ?? FluxDispatcher.dispatch.bind(FluxDispatcher);
+        dispatch(merged as any);
+    } catch (e) {
+        logger.error("Failed to dispatch coalesced PRESENCE_UPDATES,", e);
+    }
+}
+
+function schedulePresenceFlush() {
+    if (presenceFlushTimer !== null) return;
+    const delay = (typeof document !== "undefined" && document.hidden)
+        ? PRESENCE_COALESCE_HIDDEN_MS
+        : PRESENCE_COALESCE_VISIBLE_MS;
+    presenceFlushTimer = setTimeout(flushPendingPresenceUpdates, delay);
+}
+
+function queuePresenceUpdates(event: any): boolean {
+    if (!event || event.type !== "PRESENCE_UPDATES") return false;
+    const { updates } = event;
+    if (!Array.isArray(updates) || updates.length === 0) return false;
+
+    pendingPresenceTemplate = event;
+    for (let i = 0; i < updates.length; i++) {
+        const update = updates[i];
+        const userId = update?.user?.id;
+        if (typeof userId === "string" && userId.length > 0) {
+            const guildId = typeof update.guildId === "string"
+                ? update.guildId
+                : typeof update.guild_id === "string"
+                    ? update.guild_id
+                    : "";
+            const key = guildId ? `${guildId}:${userId}` : userId;
+            pendingPresenceByKey.set(key, update);
+        } else {
+            pendingPresenceUnkeyed.push(update);
+        }
+    }
+
+    if (pendingPresenceByKey.size + pendingPresenceUnkeyed.length >= PRESENCE_COALESCE_MAX_PENDING) {
+        flushPendingPresenceUpdates();
+    } else {
+        schedulePresenceFlush();
+    }
+    return true;
+}
+
+function startPresenceCoalesce() {
+    if (disposePresenceDispatchHook) return;
+    if (!FluxDispatcher?.dispatch) return;
+
+    disposePresenceDispatchHook = RuntimeInterposition.register({
+        owner: "OrchestratorAPI",
+        hook: "fluxDispatch",
+        priority: RuntimeInterpositionPriority.BEHAVIOR,
+        wrap: next => {
+            presenceNextDispatch = next.bind(FluxDispatcher);
+            return function (this: typeof FluxDispatcher, event: any) {
+                if (queuePresenceUpdates(event)) {
+                    return Promise.resolve();
+                }
+                return next.call(this, event);
+            } as typeof FluxDispatcher.dispatch;
+        },
+    });
+
+    if (typeof document !== "undefined" && !presenceVisibilityListener) {
+        presenceVisibilityListener = () => {
+            if (!document.hidden && (pendingPresenceByKey.size > 0 || pendingPresenceUnkeyed.length > 0)) {
+                flushPendingPresenceUpdates();
+            }
+        };
+        document.addEventListener("visibilitychange", presenceVisibilityListener);
+    }
+}
+
+function stopPresenceCoalesce() {
+    if (presenceVisibilityListener && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", presenceVisibilityListener);
+        presenceVisibilityListener = null;
+    }
+    flushPendingPresenceUpdates();
+    disposePresenceDispatchHook?.();
+    disposePresenceDispatchHook = null;
+    presenceNextDispatch = null;
+}
+
 export default definePlugin({
     id: "OrchestratorAPI",
     name: "OrchestratorAPI",
@@ -351,10 +534,16 @@ export default definePlugin({
     settings,
 
     start() {
+        pluginRunning = true;
         try {
             if (settings.store.fluxBus) startFluxBus();
         } catch (e) {
             logger.error("Failed to start FluxDispatcherBus,", e);
+        }
+        try {
+            if (settings.store.presenceCoalesce) startPresenceCoalesce();
+        } catch (e) {
+            logger.error("Failed to start PresenceCoalesce,", e);
         }
         try {
             if (settings.store.contextMenuHardening) startContextMenuHardening();
@@ -362,11 +551,17 @@ export default definePlugin({
             logger.error("Failed to start ContextMenuHardening,", e);
         }
         if (settings.store.messageCoalesce) {
-            logger.info("MESSAGE_CREATE coalescing active (window:", COALESCE_MS, "ms)");
+            logger.info("MESSAGE_CREATE coalescing active (rAF when visible, hidden fallback:", COALESCE_HIDDEN_MS, "ms)");
         }
     },
 
     stop() {
+        pluginRunning = false;
+        try {
+            stopPresenceCoalesce();
+        } catch (e) {
+            logger.error("Failed to stop PresenceCoalesce,", e);
+        }
         try {
             stopContextMenuHardening();
         } catch (e) {

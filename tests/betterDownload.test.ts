@@ -32,6 +32,7 @@ async function harness(t: { after(callback: () => Promise<void>): void; }) {
     const destroyed: (() => void)[] = [];
     const event = { sender: { id: 42, once: (_name: string, callback: () => void) => destroyed.push(callback) } };
     const sandbox = {
+        NativeSettings: { store: { plugins: {} } },
         app: { getPath: () => root },
         dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [outside] }) },
         shell: { openPath: async () => "" },

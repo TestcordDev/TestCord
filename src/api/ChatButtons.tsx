@@ -152,8 +152,10 @@ function getSortedChatBarButtons() {
     return cachedChatBarButtons;
 }
 
+const CHAT_BAR_BUTTON_SETTINGS: readonly ["uiElements.chatBarButtons.*"] = ["uiElements.chatBarButtons.*"];
+
 function VencordChatBarButtons(props: ChatBarProps) {
-    useSettings(["uiElements.chatBarButtons.*"]);
+    useSettings(CHAT_BAR_BUTTON_SETTINGS);
     const [, forceUpdate] = useState(0);
 
     useEffect(() => {
@@ -169,10 +171,14 @@ function VencordChatBarButtons(props: ChatBarProps) {
     const analyticsName = props.type?.analyticsName;
     const isMainChat = analyticsName === "normal";
     const isAnyChat = isMainChat || analyticsName === "sidebar";
-    const enabledKey = getSortedChatBarButtons()
-        .filter(({ key }) => isChatBarButtonEnabled(key) && !BackpackedButtons.has(key))
-        .map(({ key }) => key)
-        .join(",");
+    const sortedButtons = getSortedChatBarButtons();
+    let enabledKey = "";
+    for (let i = 0; i < sortedButtons.length; i++) {
+        const { key } = sortedButtons[i];
+        if (isChatBarButtonEnabled(key) && !BackpackedButtons.has(key)) {
+            enabledKey += key + ",";
+        }
+    }
 
     // The parent re-renders on every keystroke (Discord-driven). Re-running
     // all ~40 factories per keystroke is the typing lag. Skip it when nothing
@@ -181,15 +187,19 @@ function VencordChatBarButtons(props: ChatBarProps) {
     // read channel.id/guild_id/type (immutable per channel), analyticsName,
     // attachments and isEmpty from props; everything live (draft, settings,
     // local state) flows through their own hooks, which still fire.
-    const buttons = useMemo(() => getSortedChatBarButtons()
-        .filter(({ key }) => isChatBarButtonEnabled(key) && !BackpackedButtons.has(key))
-        .map(({ key, render: Button }) => (
-            <ErrorBoundary noop key={key} onError={e => logger.error(`Failed to render ${key}`, e.error)}>
-                <Button {...props} isMainChat={isMainChat} isAnyChat={isAnyChat} />
-            </ErrorBoundary>
-        )),
-        [props.channel?.id, analyticsName, enabledKey]
-    );
+    const buttons = useMemo(() => {
+        const rendered: ReactNode[] = [];
+        for (let i = 0; i < sortedButtons.length; i++) {
+            const { key, render: Button } = sortedButtons[i];
+            if (!isChatBarButtonEnabled(key) || BackpackedButtons.has(key)) continue;
+            rendered.push(
+                <ErrorBoundary noop key={key} onError={e => logger.error(`Failed to render ${key}`, e.error)}>
+                    <Button {...props} isMainChat={isMainChat} isAnyChat={isAnyChat} />
+                </ErrorBoundary>
+            );
+        }
+        return rendered;
+    }, [props.channel?.id, analyticsName, enabledKey]);
 
     return <>{buttons}</>;
 }
@@ -297,16 +307,32 @@ export interface ChatBarButtonWrapperData {
  */
 export const ChatBarButtonWrappers = new Map<string, ChatBarButtonWrapperData>();
 
-export const addChatBarButtonWrapper = (id: string, wrapper: ChatBarButtonWrapper, priority: number = 0) => ChatBarButtonWrappers.set(id, { wrapper, priority });
-export const removeChatBarButtonWrapper = (id: string) => ChatBarButtonWrappers.delete(id);
+let cachedSortedWrappers: ChatBarButtonWrapperData[] | null = null;
+
+function getSortedChatBarWrappers(): ChatBarButtonWrapperData[] {
+    if (!cachedSortedWrappers) {
+        cachedSortedWrappers = [...ChatBarButtonWrappers.values()]
+            .sort((a, b) => a.priority - b.priority);
+    }
+    return cachedSortedWrappers;
+}
+
+export const addChatBarButtonWrapper = (id: string, wrapper: ChatBarButtonWrapper, priority: number = 0) => {
+    cachedSortedWrappers = null;
+    return ChatBarButtonWrappers.set(id, { wrapper, priority });
+};
+export const removeChatBarButtonWrapper = (id: string) => {
+    cachedSortedWrappers = null;
+    return ChatBarButtonWrappers.delete(id);
+};
 
 export function _wrapButtons(buttons: ReactNode) {
-    const sorted = [...ChatBarButtonWrappers.values()]
-        .sort((a, b) => a.priority - b.priority);
+    if (ChatBarButtonWrappers.size === 0) return buttons;
 
+    const sorted = getSortedChatBarWrappers();
     let wrapped = buttons;
-    for (const { wrapper } of sorted) {
-        wrapped = wrapper(wrapped);
+    for (let i = 0; i < sorted.length; i++) {
+        wrapped = sorted[i].wrapper(wrapped);
     }
     return wrapped;
 }

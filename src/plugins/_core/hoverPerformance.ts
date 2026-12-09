@@ -1,0 +1,211 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import "./hoverPerformance.css";
+
+import { Devs } from "@utils/constants";
+import definePlugin from "@utils/types";
+
+export default definePlugin({
+    id: "HoverPerformance",
+    name: "HoverPerformance",
+    description: "Eliminates unnecessary React re-renders and layout work during hover interactions across messages, DMs, member list, and tooltips.",
+    authors: [Devs.Ven],
+    required: true,
+
+    patches: [
+        // Message outer (n$):
+        // 1. Gate animated-emoji context (tr.x) to messages whose content can contain animated emoji
+        // 2. Gate MessageAccessories isInteracting to messages with stickers (only consumer of isInteracting)
+        // 3. Stop passing dead isFocused={O||G} prop into React.memo MessagePopover so popover never re-renders on hover
+        {
+            find: "Message must not be a thread starter message",
+            replacement: [
+                {
+                    match: /((\i)=\i\|\|\i\|\|\i&&\i,(\i)=\2\|\|\i,)(?=\i=\(0,\i\.bG\)\(\[\i\.A\],\(\)=>(\i)\.hasFlag\(\i\.pr7\.HAS_THREAD\))/,
+                    replace: '$1_vcEmo=!!($4.content&&($4.content.includes("<a:")||$4.content.includes(".gif")||$4.content.includes("animated=true")))?$3:$2,_vcStk=($4.stickerItems?.length>0||$4.stickers?.length>0)?$3:$2,',
+                },
+                {
+                    match: /((\i)=\(0,\i\.jsx\)\(\i\.x,\{value:)\i(,children:\2\}\);)/,
+                    replace: "$1_vcEmo$3",
+                },
+                {
+                    match: /(childrenAccessories:\(0,\i\.\i\)\(\{channelMessageProps:\i,hasSpoilerEmbeds:\i,hasBailedAst:\i,handleContextMenu:\i,isInteracting:)\i(,isAutomodBlockedMessage:)/,
+                    replace: "$1_vcStk$2",
+                },
+                {
+                    match: /(setPopout:\i,messagePopouts:\i,isFocused:)\i\|\|\i(,messageWindow:)/,
+                    replace: "$1!1$2",
+                },
+            ],
+        },
+
+        // useMessageHover:
+        // 1. Deduplicate ANIMATE_CHAT_AVATAR dispatches with a ref and skip isHovered toggles on plain messages
+        //    after first hover mounts the popover
+        // 2. Coalesce rapid cursor sweeps across messages (28ms when leaving another message within 80ms) while
+        //    keeping isolated single hovers synchronous on Frame 1
+        {
+            find: "MESSAGE_POPOUT_MENU_OPENED_DESKTOP,{message_id:",
+            replacement: {
+                match: /function (\i)\((\i)\)\{let\{groupId:(\i),message:(\i),defaultValue:(\i)\}=\2,(\i)=\4\.author\.id,(\i)=`\$\{\3\}:\$\{\6\}`,(\i)=(\i)\.useRef\(\5\),\[(\i),(\i)\]=\9\.useState\(\5\);\8\.current=\10\|\|\8\.current;let (\i)=\9\.useCallback\(\(\)=>\{\(0,\i\.\i\)\(\),\10\|\|\((\i\._\.dispatchKeyed\(\i\.zOV\.ANIMATE_CHAT_AVATAR,\7),!0\),\11\(!0\)\)\},\[\10,\7\]\),(\i)=\9\.useCallback\(\(\)=>\{\13,!1\),\11\(!1\)\},\[\7\]\);return\{hasHovered:\8\.current,isHovered:\10,handleMouseEnter:\12,handleMouseLeave:\14\}\}/,
+                replace: 'let _vcLML=0;function $1($2){let{groupId:$3,message:$4,defaultValue:$5}=$2,$6=$4.author.id,$7=`${$3}:${$6}`,$8=$9.useRef($5),[$10,$11]=$9.useState($5),[,_vcTick]=$9.useState(0),_vcHov=$9.useRef(!1),_vcNeed=$9.useRef(!1),_vcT=$9.useRef(0);_vcNeed.current=$4.stickerItems?.length>0||$4.stickers?.length>0||!!($4.content&&($4.content.includes("<a:")||$4.content.includes(".gif")||$4.content.includes("animated=true")));$9.useEffect(()=>()=>clearTimeout(_vcT.current),[]);$8.current=$10||$8.current;let $12=$9.useCallback(()=>{let _vcRun=()=>{if(!_vcHov.current){_vcHov.current=!0;$13,!0)}if(_vcNeed.current){$10||$11(!0)}else if(!$8.current){$8.current=!0;_vcTick(1)}};if(_vcLML>0&&performance.now()-_vcLML<=80){if(!_vcT.current)_vcT.current=setTimeout(()=>{_vcT.current=0;_vcRun()},28)}else{if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}_vcRun()}},[$10,$7]),$14=$9.useCallback(()=>{if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}_vcLML=performance.now();if(_vcHov.current){_vcHov.current=!1;$13,!1)}$10&&$11(!1)},[$10,$7]);return{hasHovered:$8.current,isHovered:$10,handleMouseEnter:$12,handleMouseLeave:$14}}',
+            },
+        },
+
+        // BaseMessage: skip animate context setState on hover when message has no gradient role,
+        // display name styles, system message, reply, or executed command consuming BaseMessage's animate context,
+        // and debounce decorative hover animations by 32ms while forwarding onMouseEnter/Leave immediately.
+        {
+            find: 'location:"BaseMessage"',
+            replacement: {
+                match: /(childrenExecutedCommand:(\i),childrenHeader:(\i),childrenSystemMessage:\i,childrenButtons:\i,childrenMessageContent:\i,childrenAccessories:\i,messageRef:\i,focusProps:\i=\{offset:\{left:4,right:4\}\},hasThread:\i,isSystemMessage:(\i),hasReply:(\i),author:(\i),onMouseEnter:(\i),onMouseLeave:(\i),\.\.\.\i\}=\i,\i=\(0,\i\.bG\)\(\[\i\.A\],\(\)=>\6\?\.guildId==null\|\|\6\?\.colorRoleId==null\?null:\i\.A\.getRole\(\6\.guildId,\6\.colorRoleId\)\),(\i)=\(0,\i\.\i\)\(\6\?\.guildId,\i\)&&\(0,\i\.\i\)\(\6\),\[(\i),(\i)\]=(\i)\.useState\(!1\),)(\i)=\12\.useCallback\((\i)=>\{\11\(!0\),\7\?\.\(\14\)\},\[\7\]\),(\i)=\12\.useCallback\((\i)=>\{\11\(!1\),\8\?\.\(\16\)\},\[\8\]\),(\i=\(0,\i\.\i\)\(\{location:"BaseMessage"\}\)),/,
+                replace: "$1_vcNR=$12.useRef(!1),_vcDR=$12.useRef(!1),_vcT=$12.useRef(0),_vcCl=$12.useEffect(()=>()=>clearTimeout(_vcT.current),[]),$13=$12.useCallback($14=>{if(_vcNR.current&&!_vcDR.current&&!_vcT.current)_vcT.current=setTimeout(()=>{_vcT.current=0;_vcDR.current=!0;$11(!0)},32);$7?.($14)},[$7]),$15=$12.useCallback($16=>{if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}if(_vcDR.current){_vcDR.current=!1;$11(!1)}$8?.($16)},[$8]),$17,_vcSet=(_vcDR.current=$10||_vcDR.current,_vcNR.current=$4||$5||null!=$2||(null!=$3&&($9||$6?.displayNameStyles!=null||$6?.colorStrings?.secondaryColor!=null))),",
+            },
+        },
+
+        // MessageHeader:
+        // 1. Extract the inline avatar IIFE into a memoized child component so ANIMATE_CHAT_AVATAR state updates
+        //    only re-render the avatar <img> instead of the entire MessageHeader, username, timestamps, and decorations
+        // 2. Only subscribe to ANIMATE_CHAT_AVATAR when the author actually has an animated avatar, decoration, or override
+        {
+            find: "GuildRoleConnectionEligibilityStore",
+            replacement: [
+                {
+                    match: /(let \i=(\i)\.memo\(function\(\i\)\{let\{message:\i,repliedMessage:\i,compact:\i=!1,renderPopout:\i,showTimestampOnHover:\i,roleIcon:\i,subscribeToGroupId:\i,hideTimestamp:\i,hideGuildTag:\i,className:\i,channel:\i,preview:\i\}=\i,.{0,420}?,\i=)function\((\i)\)\{(let\{props:\i,guildId:\i,handleRenderPopout:\i,showCommunicationDisabledStyles:\i=!1,className:\i\}=\3,.{0,1700}?return null!=\i&&null!=\i\?\(0,(\i)\.jsx\)\(.{0,520}?\):\(0,\5\.jsx\)\(.{0,220}?className:\i\}\)\}\))\}\((\{props:\i,guildId:\i\.guildId,handleRenderPopout:\i,showCommunicationDisabledStyles:\i\})\)/,
+                    replace: "let _vcAv;$1(0,$5.jsx)(_vcAv??=(_vcAv=$2.memo(function($3){$4;return null})),$6)",
+                },
+                {
+                    match: /(\{avatarSrc:(\i),avatarDecorationSrc:(\i),isAnimating:\i,eventHandlers:\i\}=\(0,\i\.A\)\(\{userId:(\i)\.author\.id,guildId:\i,size:\i,animateOnHover:null!=(\i)\?!\i:!\i,avatarDecorationOverride:(\i)\.avatarDecorationOverride,avatarOverride:\6\.avatarOverride\}\),.{0,700}?if\()(\i)\.useEffect\(\(\)=>\{if\(null!=\5\)return (\i\._)\.subscribeKeyed\((\i\.zOV\.ANIMATE_CHAT_AVATAR),`\$\{\5\}:\$\{\4\.author\.id\}`,(\i)\),(\(\)=>\{\8\.unsubscribeKeyed\(\9,`\$\{\5\}:\$\{\4\.author\.id\}`,\10\)\})\},\[\4\.author\.id,\5\]\)/,
+                    replace: '$1$7.useEffect(()=>{let _vcCan=null!=$3||null!=$6.avatarDecorationOverride||null!=$6.avatarOverride||!!$4.author.avatar?.startsWith("a_")||!!$6.author?.guildMemberAvatar?.startsWith("a_")||("string"==typeof $2&&($2.includes("/a_")||$2.includes(".gif")||$2.includes("animated=true")));if(null!=$5&&_vcCan)return $8.subscribeKeyed($9,`${$5}:${$4.author.id}`,$10),$11},[$4.author.id,$5,$3,$2,$6.avatarDecorationOverride,$6.avatarOverride,$4.author.avatar,$6.author?.guildMemberAvatar])',
+                },
+            ],
+        },
+
+        // DM item (PrivateChannel): skip hovered setState on plain DMs, keep muted/ignored/blocked un-dimming
+        // immediate (0ms), and debounce decorative-only Nitro animations (nameplate/DNS/avatar/deco/emoji) by 32ms
+        {
+            find: "PrivateChannel.renderAvatar:",
+            replacement: [
+                {
+                    match: /(\{channel:\i,selected:(\i)=!1,user:(\i),activities:(\i),applicationStream:\i,voiceChannel:\i,isTyping:\i,status:\i,isMobile:\i,isVR:\i,nameplate:(\i),ref:\i,"aria-posinset":\i,"aria-setsize":\i\}=\i,\[(\i),\i\]=(\i)\.useState\(!1\),.{0,220}?\{avatarSrc:(\i),avatarDecorationSrc:(\i),eventHandlers:\i\}=\(0,\i\.A\)\(\{userId:\3\?\.id,size:\i\._3\.SIZE_32,animateOnHover:!\(\2\|\|\6\|\|\i\|\|\i\)\}\),)/,
+                    replace: '$1_vcHov=$6,_vcSel=$2,_vcT=$7.useRef(0),_vcSt=$7.useRef(!1),_vcCl=$7.useEffect(()=>()=>clearTimeout(_vcT.current),[]),_vcNH=null!=$5||$3?.displayNameStyles!=null||(!$2&&(null!=$9||!!$3?.avatar?.startsWith("a_")||("string"==typeof $8&&($8.includes("/a_")||$8.includes(".gif")||$8.includes("animated=true")))))||!!$4?.some(_a=>_a?.emoji?.animated),',
+                },
+                {
+                    match: /(\i=\((\i\|\|\i\|\|\i)\)&&!\(\i\|\|\i\),)/,
+                    replace: "$1_vcImm=!_vcSel&&($2),",
+                },
+                {
+                    match: /function (\i)\(\)\{(\i)\(!0\)\}function (\i)\(\)\{\2\(!1\)\}/,
+                    replace: "function $1(){if(_vcImm){if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}_vcSt.current=!0;$2(!0)}else if(_vcNH&&!_vcHov&&!_vcSt.current&&!_vcT.current){_vcT.current=setTimeout(()=>{_vcT.current=0;_vcSt.current=!0;$2(!0)},32)}}function $3(){if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}if(_vcHov||_vcSt.current){_vcSt.current=!1;$2(!1)}}",
+                },
+            ],
+        },
+
+        // MemberListItem: skip hovered setState on plain members and debounce decorative-only Nitro animations
+        // (nameplate, gradient role, displayNameStyles, animated avatar/decoration, animated emoji) by 32ms
+        {
+            find: '"QuestMembersListPopout"',
+            replacement: [
+                {
+                    match: /(\{selected:(\i)=!1,colorString:\i,colorStrings:\i,colorRoleName:\i,isOwner:\i,ownerTooltipText:\i,lostPermissionTooltipText:\i,isTyping:\i=!1,nick:\i,user:(\i),currentUser:\i,activities:(\i),applicationStream:\i,status:\i,shouldAnimateStatus:\i=!1,isMobile:\i,isVR:\i,premiumSince:\i,channel:\i,guildId:(\i),className:\i,nameplate:(\i),hideClanTag:\i=!1,hideSubtext:(\i)=!1,.{0,260}?}=\i,)/,
+                    replace: "$1_vcSel=$2,_vcUsr=$3,_vcAct=$4,_vcGid=$5,_vcNp=$6,_vcHS=$7,",
+                },
+                {
+                    match: /(\[(\i),(\i)\]=(\i)\.useState\(!1\),.{0,300}?\{avatarDecorationSrc:(\i),avatarSrc:(\i),eventHandlers:\i\}=\(0,\i\.A\)\(\{userId:\i,size:\i\._3\.SIZE_32,animateOnHover:!\(\i\|\|\2\),guildId:\i\}\),\{onFocus:\i,\.\.\.\i\}=\i\?\?\{\},(\i)=\(0,\i\.\i\)\(\i,\i,\i\?\?null\),.{0,350}?)(\i)=\4\.useCallback\(\(\)=>\{\3\(!0\)\},\[\]\),(\i)=\4\.useCallback\(\(\)=>\{\3\(!1\)\},\[\]\),/,
+                    replace: '$1_vcNR=$4.useRef(!1),_vcHR=$4.useRef(!1),_vcT=$4.useRef(0),_vcCl=$4.useEffect(()=>()=>clearTimeout(_vcT.current),[]),_vcSet=(_vcHR.current=$2||_vcHR.current,_vcNR.current=null!=_vcNp||null!=$7?.secondaryColor||(null==_vcGid&&_vcUsr?.displayNameStyles!=null)||(!_vcSel&&(null!=$5||!!_vcUsr?.avatar?.startsWith("a_")||("string"==typeof $6&&($6.includes("/a_")||$6.includes(".gif")||$6.includes("animated=true")))))||(!_vcHS&&!!_vcAct?.some(_a=>_a?.emoji?.animated))),$8=$4.useCallback(()=>{if(_vcNR.current&&!_vcHR.current&&!_vcT.current)_vcT.current=setTimeout(()=>{_vcT.current=0;_vcHR.current=!0;$3(!0)},32)},[]),$9=$4.useCallback(()=>{if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}if(_vcHR.current){_vcHR.current=!1;$3(!1)}},[]),',
+                },
+            ],
+        },
+
+        // Nameplate video: debounce video.play() by 60ms on hover so rapid cursor sweeps across DMs/members
+        // cancel cleanly without spinning up and aborting Chromium video decoders
+        {
+            find: /preload:"none",ref:\i,playsInline:!0/,
+            replacement: {
+                match: /(\i)\.useEffect\(\(\)=>\{null!=(\i)\.current&&\((\i)\|\|(\i)\?\2\.current\.play\(\)\?\.catch\((\i)=>\{if\(!\(\5 instanceof DOMException&&"AbortError"===\5\.name\)\)throw \5\}\):\2\.current\.pause\(\)\)\},\[\3,\4\]\)/,
+                replace: '$1.useEffect(()=>{let _vcV=$2.current;if(null==_vcV)return;if($3||$4){let _vcT=setTimeout(()=>{_vcV.isConnected&&_vcV.play()?.catch($5=>{if(!($5 instanceof DOMException&&"AbortError"===$5.name))throw $5})},60);return()=>clearTimeout(_vcT)}_vcV.pause()},[$3,$4])',
+            },
+        },
+
+        // useAvatar: skip hover setState on static avatars and debounce animated avatar hover by 32ms
+        {
+            find: /showPending:\i=!1,animateOnHover:\i=!1,avatarOverride:\i\}/,
+            replacement: {
+                match: /(\{user:(\i),guildId:\i,size:\i,showPending:(\i)=!1,animateOnHover:\i=!1,avatarOverride:(\i)\}=\i,\{onMouseEnter:(\i),onMouseLeave:(\i),shouldAnimate:\i\}=\(0,\i\.A\)\(\i\),\{pendingAvatar:(\i)\}=\(0,\i\.A\)\(\{guildId:.{0,260}?,(\i)=\(0,\i\.bG\)\(\[\i\.Ay\],\(\)=>null!=\i&&null!=\2\?\i\.Ay\.getMember\(\i,\2\.id\):null\);)(return\{avatarSrc:(\i)\.useMemo\(.{0,120}?\),isAvatarAnimating:\i,eventHandlers:)\{onMouseEnter:\5,onMouseLeave:\6\}/,
+                replace: '$1let _vcCan=$10.useRef(!1),_vcHov=$10.useRef(!1),_vcT=$10.useRef(0);_vcCan.current=!!$2?.avatar?.startsWith("a_")||!!$8?.avatar?.startsWith("a_")||null!=$4||($3&&null!=$7);$10.useEffect(()=>()=>clearTimeout(_vcT.current),[]);let _vcEn=$10.useCallback(()=>{if(_vcCan.current&&!_vcHov.current&&!_vcT.current)_vcT.current=setTimeout(()=>{_vcT.current=0;_vcHov.current=!0;$5()},32)},[$5]),_vcLv=$10.useCallback(()=>{if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}if(_vcHov.current){_vcHov.current=!1;$6()}},[$6]);$9{onMouseEnter:_vcEn,onMouseLeave:_vcLv}',
+            },
+        },
+
+        // useAvatarDecoration: skip hover setState without a decoration and debounce decoration hover by 32ms
+        {
+            find: /avatarDecorationOverride:\i,onlyAnimateOnHoverOrFocus:\i=!1\}/,
+            replacement: {
+                match: /return(\{avatarPlaceholderSrc:\i,avatarDecorationSrc:(\i),isAvatarDecorationAnimating:\i,eventHandlers:)\{onMouseEnter:(\i)\.useCallback\(\(\)=>(\i)\(!0\),\[\]\),onMouseLeave:\3\.useCallback\(\(\)=>\4\(!1\),\[\]\)\}/,
+                replace: "let _vcHD=$3.useRef(!1),_vcHV=$3.useRef(!1),_vcT=$3.useRef(0);_vcHD.current=null!=$2;$3.useEffect(()=>()=>clearTimeout(_vcT.current),[]);return$1{onMouseEnter:$3.useCallback(()=>{if(_vcHD.current&&!_vcHV.current&&!_vcT.current)_vcT.current=setTimeout(()=>{_vcT.current=0;_vcHV.current=!0;$4(!0)},32)},[]),onMouseLeave:$3.useCallback(()=>{if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}if(_vcHV.current){_vcHV.current=!1;$4(!1)}},[])}",
+            },
+        },
+
+        // GuildPill: expose marker classes so non-animated guild/folder pills animate via pure CSS :hover
+        {
+            find: /selected:\i=!1,hovered:\i=!1,unread:\i=!1,disabled:\i=!1,className:\i,overlay:\i=!1,size:\i="medium"/,
+            replacement: {
+                match: /(\{selected:(\i)=!1,hovered:\i=!1,unread:\i=!1,disabled:(\i)=!1,className:\i,overlay:\i=!1,size:(\i)="medium"\}=\i;.{0,160}?\[\i\.\i\]:"small"===\4)(\}\),"aria-hidden":!0,children:\(0,\i\.jsx\)\("span",\{className:\i\(\)\(\i\.\i,\{\[\i\.\i\]:\i,\[\i\.\i\]:\i,\[\i\.\i\]:\2)(\}\)\}\)\})/,
+                replace: '$1,"vc-pill-sm":"small"===$4$5,"vc-pill-item":!$2&&!$3$6',
+            },
+        },
+
+        // GuildItem & GuildTooltip:
+        // 1. Skip GuildItem hover setState when guild has no animated a_ icon (pill & icon hover are pure CSS)
+        // 2. Bypass GuildTooltip's redundant shouldRenderRichContent useState (saves 2 commits per hover; closed tooltips already return null)
+        // 3. O(1) gate on GuildTooltip's voice/stage/stream/activity/mute block so quiet guilds skip 10 Flux subscriptions & 4 affinity sorts
+        {
+            find: '"GuildTooltip"',
+            replacement: [
+                {
+                    match: /(\{guildNode:\i,setRef:\i,onDragStart:\i,onDragEnd:\i,route:\i,guild:(\i),animatable:(\i),selected:\i=!1,unread:\i=!1,.{0,1100}?\[(\i),(\i)\]=\i\.useState\(!1\),\i=!(\i)&&\4,.{0,1500}?)function (\i)\(\)\{\6\|\|\5\(!0\)\}function (\i)\(\)\{\6\|\|\5\(!1\)\}/,
+                    replace: '$1function $7(){!$6&&$3&&$2?.icon?.startsWith("a_")&&$5(!0)}function $8(){$4&&$5(!1)}',
+                },
+                {
+                    match: /(\(0,\i\.jsx\)\(\i\.A,\{overlay:!0,hovered:!(\i)&&\i,selected:!\2&&\i,unread:!\2&&\i)(\}\),\(0,\i\.jsx\)\(\i,\{guild:\i,disabled:(\i),isDragging:\2,)/,
+                    replace: '$1,className:!$2&&!$4?"vc-pill-hover":void 0$3',
+                },
+                {
+                    match: /function (\i)\((\i)\)\{let\{guild:(\i),disabled:(\i)=!1,children:(\i)\}=\2,\{shouldRenderRichContent:(\i),handleTooltipShow:(\i),handleTooltipHide:(\i)\}=\i\("GuildTooltip"\),(\i)=(\i)\.useMemo\(\(\)=>\4\?null:(\(0,\i\.jsx\)\(\i\.E,\{variant:"body-md\/semibold",color:"text-default",className:\i\.\i,children:)\6\?(\(0,\i\.jsx\)\(\i,\{guild:\3\}\)):\3\.name\}\),\[\4,\3,\6\]\);return(\(0,\i\.jsx\)\(\i\.m,\{__unsupportedReactNodeAsText:\9),onTooltipShow:\7,onTooltipHide:\8,(hideOnClick:!0,spacing:12,position:"right",asContainer:!0,children:\5\}\)\})/,
+                    replace: "function $1($2){let{guild:$3,disabled:$4=!1,children:$5}=$2,$9=$10.useMemo(()=>$4?null:$11$12}),[$4,$3]);return$13,$14",
+                },
+                {
+                    match: /function (\i)\((\i)\)(\{let .{0,100}?\{guild:(\i)\}=\2,\i=\4\.id,.{0,150}?\(0,(\i)\.yK\)\(\[\i\.A,\i\.A,(\i\.Ay)\],.{0,350}?\(0,\5\.bG\)\(\[(\i\.Ay)\],\(\)=>\7\.getVoiceStates\(.{0,750}?\(0,\5\.yK\)\(\[(\i\.A),\6\],.{0,260}?\(0,\5\.yK\)\(\[(\i\.Ay),\i\.A\],.{0,2200}?return\(0,(\i)\.jsxs\)\(\10\.Fragment,.{0,220}?\]\}\)\})/,
+                    replace: "function _vcIyIn($2)$3function $1($2){let _vcL=$2.guild.id,_vcH=(0,$5.bG)([$6,$7,$8,$9],()=>{if($6.isMuted(_vcL))return!0;let _vs=$7.getVoiceStates(_vcL);for(let _k in _vs)return!0;if($9.getEmbeddedActivitiesForGuild(_vcL).length>0)return!0;let _st=$8.getAllApplicationStreams();for(let _i=0;_i<_st.length;_i++)if(_st[_i].guildId===_vcL)return!0;return!1},[_vcL]);return _vcH?(0,$10.jsx)(_vcIyIn,$2):null}",
+                },
+            ],
+        },
+
+        // FolderItem: use pure CSS pill hover and skip hover setState when collapsed folder has no animated mini guild icons
+        {
+            find: "guild-folder-media-badge",
+            replacement: [
+                {
+                    match: /(\(0,\i\.jsx\)\(\i\.A,\{overlay:!0,disabled:(\i)\|\|(\i)&&null==(\i),hovered:\i,selected:\i,unread:\i)(\}\),\(0,\i\.jsx\)\(\i\.A,\{text:\i,disabled:(\i),)/,
+                    replace: '$1,className:!$2&&!$6&&!($3&&null==$4)?"vc-pill-hover":void 0$5',
+                },
+                {
+                    match: /(\{folderNode:(\i),expanded:(\i),sorting:(\i),.{0,380}?\[(\i),(\i)\]=(\i)\.useState\(!1\),)(\i)=\7\.useCallback\(\(\)=>\{\4\|\|\6\(!0\),(\i)\?\.\(!0\)\},\[\4,\9\]\),(\i)=\7\.useCallback\(\(\)=>\{\4\|\|\6\(!1\),\9\?\.\(!1\)\},\[\4,\9\]\),/,
+                    replace: '$1_vcH=$7.useRef(!1),$8=$7.useCallback(()=>{if(!$4&&!$3&&$2.children.slice(0,4).some(_c=>Vencord.Webpack.Common.GuildStore?.getGuild(_c.id)?.icon?.startsWith("a_"))){_vcH.current=!0;$6(!0)}},[$4,$3,$2]),$10=$7.useCallback(()=>{if(_vcH.current){_vcH.current=!1;$6(!1)}},[]),',
+                },
+            ],
+        },
+
+        // VoiceChannel: skip hovered setState unless connected or showing a voice channel subtitle
+        {
+            find: "handleVoiceStatusClick=",
+            replacement: {
+                match: /handleMouseEnter=\(\)=>\{this\.setState\(\{hovered:!0\}\)\};handleMouseLeave=\(\)=>\{this\.setState\(\{hovered:!1\}\)\};/,
+                replace: "handleMouseEnter=()=>{(this.props.connected||null!=this.props.subtitle)&&this.setState({hovered:!0})};handleMouseLeave=()=>{this.state.hovered&&this.setState({hovered:!1})};",
+            },
+        },
+    ],
+});

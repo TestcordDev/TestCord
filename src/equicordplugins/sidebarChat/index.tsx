@@ -6,6 +6,7 @@
 
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { HeaderBarButton } from "@api/HeaderBar";
+import { setStyleClassNames } from "@api/Styles";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Devs, EquicordDevs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
@@ -15,10 +16,13 @@ import { Channel, Guild, User } from "@vencord/discord-types";
 import { ChannelType } from "@vencord/discord-types/enums";
 import {
     extractAndLoadChunksLazy,
+    filters,
     findByPropsLazy,
     findComponentByCodeLazy,
+    findCssClasses,
     findCssClassesLazy,
     mapMangledModuleLazy,
+    waitFor,
 } from "@webpack";
 import {
     ChannelActionCreators,
@@ -384,6 +388,20 @@ export default definePlugin({
     },
 
     async start() {
+        const apply = () => {
+            const cls = findCssClasses("content", "page");
+            if (cls?.content && cls?.page) {
+                setStyleClassNames(style, {
+                    content: cls.content.split(" ")[0],
+                    page: cls.page.split(" ")[0],
+                });
+                return true;
+            }
+            return false;
+        };
+        if (!apply()) {
+            waitFor(filters.byClassNames("content", "page"), apply);
+        }
         restorePersistedPopouts();
     },
 

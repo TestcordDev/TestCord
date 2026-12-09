@@ -48,7 +48,7 @@
     gap: var(--space-8, 8px);
 }
 
-.vc-plugin-modal-confirm [class*="footer"] > button {
+.vc-plugin-modal-confirm button {
     flex: 1;
     margin: 0;
     width: 100%;
