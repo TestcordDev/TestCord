@@ -520,6 +520,27 @@ function addCustomNameResults(
     ].slice(0, maxResults);
 }
 
+const mergedAuthorCache = new WeakMap<object, WeakMap<object, { userDns: any; memberDns: any; merged: any; }>>();
+
+function mergeAuthor(user: any, member: any) {
+    if (!user) return member || null;
+    if (!member) return user;
+    let byMember = mergedAuthorCache.get(user);
+    if (!byMember) {
+        byMember = new WeakMap();
+        mergedAuthorCache.set(user, byMember);
+    }
+    const userDns = user.displayNameStyles;
+    const memberDns = member.displayNameStyles;
+    const hit = byMember.get(member);
+    if (hit && hit.userDns === userDns && hit.memberDns === memberDns) {
+        return hit.merged;
+    }
+    const merged = { ...user, ...member };
+    byMember.set(member, { userDns, memberDns, merged });
+    return merged;
+}
+
 function getTypingMemberListProfilesReactionsVoiceName(
     props: memberListProfileReactionProps,
     forceHookless = false,
@@ -529,8 +550,8 @@ function getTypingMemberListProfilesReactionsVoiceName(
     // for full guild profile and main profile, which is indicated by whether it is null or not.
     const guildId = props.guildId || props.tags?.props?.displayProfile?.guildId || null;
     const member = guildId && user ? GuildMemberStore.getMember(guildId, user.id) : null;
-    const author = user && member ? { ...user, ...member } : user || member || null;
-    const shouldHookless = forceHookless || ["typingIndicator", "reactionsTooltip", "profilesTooltip", "searchAutocompleteDropdown"].includes(type);
+    const author = mergeAuthor(user, member);
+    const shouldHookless = forceHookless || type === "typingIndicator" || type === "reactionsTooltip" || type === "profilesTooltip" || type === "searchAutocompleteDropdown";
     return renderUsername(author, null, null, type, "", shouldHookless, !!guildId, undefined, undefined, props.isHovered);
 }
 
@@ -569,18 +590,18 @@ function getActiveNowNameElement({ user, guildId, isHovered }: activeNowNameProp
 }
 
 function getMessageName(props: messageProps, hookless = false): [string | null, JSX.Element | null, string | null] {
-    const { hideDefaultAtSign, replies } = hookless
-        ? settings.plain
-        : settings.use(MESSAGE_NAME_SETTINGS_KEYS);
+    // renderUsername immediately subscribes to SETTINGS_KEYS (which includes hideDefaultAtSign and replies),
+    // so reading settings.plain here avoids a redundant second useSettings hook per message row.
+    const { hideDefaultAtSign, replies } = settings.plain;
     const { message, userOverride, isRepliedMessage, withMentionPrefix } = props;
     const isWebhook = !!message?.webhookId && !message?.interaction;
     const channel = message ? ChannelStore.getChannel(message.channel_id) || null : null;
     const target = userOverride || message?.author;
     const user = isWebhook ? target : target ? UserStore.getUser(target.id) : null;
     const member = isWebhook ? null : target && channel ? GuildMemberStore.getMember(channel.guild_id, target.id) : null;
-    const author = user && member ? { ...user, ...member } : user || member || null;
+    const author = mergeAuthor(user, member);
     const mentionSymbol = hideDefaultAtSign && (!isRepliedMessage || replies) ? "" : withMentionPrefix ? "@" : "";
-    return renderUsername(author, channel?.id || null, message?.id || null, isRepliedMessage ? "replies" : "messages", mentionSymbol, hookless, !!channel?.guild_id, props.colorString, props.colorStrings);
+    return renderUsername(author, channel?.id || null, message?.id || null, isRepliedMessage ? "replies" : "messages", mentionSymbol, hookless, !!channel?.guild_id, props.colorString, props.colorStrings, undefined, channel, message || null);
 }
 
 function getMessageNameElement(props: messageProps): JSX.Element | null {
@@ -592,12 +613,12 @@ function getMessageNameText(props: messageProps): string | null {
 }
 
 function getMentionNameElement(props: mentionProps): JSX.Element | null {
-    const { hideDefaultAtSign, mentions } = settings.use(MENTION_NAME_SETTINGS_KEYS);
+    const { hideDefaultAtSign, mentions } = settings.plain;
     const { channelId, userId, props: nestedProps } = props;
     const channel = channelId ? ChannelStore.getChannel(channelId) || null : null;
     const user = UserStore.getUser(userId);
     const member = channel ? GuildMemberStore.getMember(channel.guild_id, userId) : null;
-    const author = user && member ? { ...user, ...member } : user || member || null;
+    const author = mergeAuthor(user, member);
     const mentionSymbol = hideDefaultAtSign && mentions ? "" : "@";
 
     let colorString: string | undefined = undefined;
@@ -612,7 +633,7 @@ function getMentionNameElement(props: mentionProps): JSX.Element | null {
         }
     }
 
-    return renderUsername(author, channelId || null, nestedProps?.messageId || null, "mentions", mentionSymbol, false, !!channel?.guild_id, colorString, colorStrings)[1];
+    return renderUsername(author, channelId || null, nestedProps?.messageId || null, "mentions", mentionSymbol, false, !!channel?.guild_id, colorString, colorStrings, undefined, channel)[1];
 }
 
 function getDisplayNameStyles(styles: DisplayNameStyles, ignoreFont: boolean): DisplayNameStyles {
@@ -801,6 +822,8 @@ function renderUsername(
     colorString?: string,
     colorStrings?: { primaryColor: string | null, secondaryColor: string | null, tertiaryColor: string | null; } | null,
     isHoveredOverride?: boolean,
+    preloadedChannel?: any,
+    preloadedMessage?: any,
 ): [string | null, JSX.Element | null, string | null] {
     const isMessage = type === "messages";
     const isReply = type === "replies";
@@ -815,9 +838,11 @@ function renderUsername(
     const isVoice = type === "voiceChannel";
     const isHoverable = isMessage || isMention || isReply;
 
-    const config = hookless ? settings.plain : settings.use(SETTINGS_KEYS);
-    const { messages, replies, mentions, typingIndicator, memberList, searchAutocomplete, styleDirectMessagesMessages, profilePopout, reactions, voiceChannels, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages, discriminators, truncateAllNamesWithStreamerMode, removeDuplicates, ignoreEffects, ignoreFonts, animateEffects, includedNames, customNameColor, friendNameColor, nicknameColor, displayNameColor, usernameColor, nameSeparator } = config;
-    const message = isHoverable && channelId && messageId ? MessageStore.getMessage(channelId, messageId) : null;
+    if (!hookless) settings.use(SETTINGS_KEYS);
+    const { messages, replies, mentions, typingIndicator, memberList, searchAutocomplete, styleDirectMessagesMessages, profilePopout, reactions, voiceChannels, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages, discriminators, truncateAllNamesWithStreamerMode, removeDuplicates, ignoreEffects, ignoreFonts, animateEffects, includedNames, customNameColor, friendNameColor, nicknameColor, displayNameColor, usernameColor, nameSeparator } = settings.plain;
+    const message = isHoverable && channelId && messageId
+        ? (preloadedMessage !== undefined ? preloadedMessage : MessageStore.getMessage(channelId, messageId))
+        : null;
     const groupId = (message as any)?.showMeYourNameGroupId || null;
     if (!hookless) useNameRefreshSignal(isHoverable ? messageId : null, isHoverable ? groupId : null);
 
@@ -846,7 +871,7 @@ function renderUsername(
         return [null, null, null];
     }
 
-    const channel = channelId ? ChannelStore.getChannel(channelId) || null : null;
+    const channel = preloadedChannel !== undefined ? preloadedChannel : (channelId ? ChannelStore.getChannel(channelId) || null : null);
     const isDmChannel = Boolean(channel?.isDM() || channel?.isGroupDM());
     const showStaticDisplayNameEffect = !isMessage || !isDmChannel || styleDirectMessagesMessages;
 
@@ -1451,8 +1476,6 @@ migratePluginSetting("ShowMeYourName", "alwaysAnimateEffects", "alwaysShowEffect
 
 // renderUsername runs for every username in every message and every member list row,
 // so these arrays are hoisted to keep the settings subscription on a stable identity.
-const MESSAGE_NAME_SETTINGS_KEYS = ["hideDefaultAtSign", "replies"] as const;
-const MENTION_NAME_SETTINGS_KEYS = ["hideDefaultAtSign", "mentions"] as const;
 const SETTINGS_KEYS = [
     "messages", "replies", "mentions", "typingIndicator", "memberList", "searchAutocomplete",
     "styleDirectMessagesList", "styleDirectMessagesMessages", "styleFriendsList", "styleActiveNow",
