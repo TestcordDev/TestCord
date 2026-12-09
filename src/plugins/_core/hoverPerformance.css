@@ -41,3 +41,13 @@ ol[data-list-id="chat-messages"] > li[id^="chat-messages-"] {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 44px;
 }
+
+#channels li[class*="containerDefault_"] {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 34px;
+}
+
+[data-list-id="private-channels"] li[class*="channel_"] {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 44px;
+}
