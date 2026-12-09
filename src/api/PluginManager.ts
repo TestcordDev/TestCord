@@ -365,9 +365,10 @@ export function subscribePluginFluxEvents(p: Plugin, fluxDispatcher: typeof Flux
             originals[event] = original;
 
             const fluxCategory = `flux:${event}`;
-            const wrappedHandler = p.flux[event] = function () {
+            const profilerHandle = PluginProfiler.getSurfaceHandle(p.name, fluxCategory);
+            const wrappedHandler = p.flux[event] = function (payload: any) {
                 try {
-                    const res = PluginProfiler.profileApply(p.name, fluxCategory, original, p, arguments);
+                    const res = PluginProfiler.profileHandle1(profilerHandle, original, p, payload);
                     return res instanceof Promise
                         ? res.catch(e => {
                             logger.error(`${p.name}: Error while handling ${event}\n`, e);

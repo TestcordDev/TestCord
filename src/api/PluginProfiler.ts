@@ -80,6 +80,7 @@ interface SessionTotals {
 
 interface RawPluginMetrics {
     windowStartedAt: number;
+    windowGen: number;
     totalCpuTimeMs: number;
     callCount: number;
     maxCallMs: number;
@@ -100,6 +101,15 @@ interface RawPluginMetrics {
      * boot is still attributable long after its window rolled over.
      */
     session: SessionTotals;
+}
+
+export interface ProfilerSurfaceHandle {
+    pluginName: string;
+    category: string;
+    metrics: RawPluginMetrics;
+    windowGen: number;
+    surfaceStat: SurfaceStats;
+    sessionSurfaceStat: SurfaceStats;
 }
 
 const metricsRegistry = new Map<string, RawPluginMetrics>();
@@ -152,6 +162,7 @@ function ensureMetrics(pluginName: string): RawPluginMetrics {
         const now = performance.now();
         metrics = {
             windowStartedAt: now,
+            windowGen: 0,
             totalCpuTimeMs: 0,
             callCount: 0,
             maxCallMs: 0,
@@ -172,6 +183,7 @@ function ensureMetrics(pluginName: string): RawPluginMetrics {
 
 function resetPerformanceWindow(metrics: RawPluginMetrics, now: number, clearSession = false) {
     metrics.windowStartedAt = now;
+    metrics.windowGen++;
     metrics.totalCpuTimeMs = 0;
     metrics.callCount = 0;
     metrics.maxCallMs = 0;
@@ -326,14 +338,52 @@ function asRecord(value: unknown) {
     return value && typeof value === "object" ? value as Record<PropertyKey, unknown> : null;
 }
 
+function createSurfaceHandle(pluginName: string, category: string): ProfilerSurfaceHandle {
+    const metrics = ensureMetrics(pluginName);
+    return {
+        pluginName,
+        category,
+        metrics,
+        windowGen: metrics.windowGen,
+        surfaceStat: ensureSurface(metrics, category),
+        sessionSurfaceStat: metrics.session.surfaces[category] ??= {
+            calls: 0,
+            totalMs: 0,
+            maxMs: 0,
+            slowCalls: 0,
+            asyncMs: 0
+        }
+    };
+}
+
+function syncSurfaceHandle(handle: ProfilerSurfaceHandle, now: number): void {
+    const { metrics } = handle;
+    if (now - metrics.windowStartedAt >= PROFILE_WINDOW_MS) {
+        resetPerformanceWindow(metrics, now);
+    }
+    if (handle.windowGen !== metrics.windowGen) {
+        handle.windowGen = metrics.windowGen;
+        handle.surfaceStat = ensureSurface(metrics, handle.category);
+        handle.sessionSurfaceStat = metrics.session.surfaces[handle.category] ??= {
+            calls: 0,
+            totalMs: 0,
+            maxMs: 0,
+            slowCalls: 0,
+            asyncMs: 0
+        };
+    }
+}
+
 function wrapObjectMethod(owner: Record<PropertyKey, unknown>, key: string, pluginName: string, surface: string) {
     try {
         const original = owner[key];
         if (typeof original !== "function" || measuredFunctions.has(original)) return;
 
         rememberSourceSnippet(pluginName, surface, `${surface} callback`, original);
+        const handle = createSurfaceHandle(pluginName, surface);
+        const fn = original as (...args: any[]) => unknown;
         const wrapped = function (this: unknown) {
-            return PluginProfiler.profileApply(pluginName, surface, original as (...args: any[]) => unknown, this, arguments);
+            return PluginProfiler.profileHandleApply(handle, fn, this, arguments);
         };
         measuredFunctions.add(wrapped);
         owner[key] = wrapped;
@@ -656,6 +706,179 @@ export const PluginProfiler = {
     profileExecution<T>(pluginName: string, category: string, fn: () => T): T {
         if (!pluginName) return fn();
         return this.profileApply(pluginName, category, fn, undefined, undefined);
+    },
+
+    getSurfaceHandle(pluginName: string, category: string): ProfilerSurfaceHandle {
+        return createSurfaceHandle(pluginName, category);
+    },
+
+    profileHandle1<T>(
+        handle: ProfilerSurfaceHandle,
+        fn: (arg0: any) => T,
+        thisArg: unknown,
+        arg0: unknown
+    ): T {
+        const trackHeap = heapTrackingEnabled;
+        const beforeHeap = trackHeap ? (performance as any)?.memory?.usedJSHeapSize : undefined;
+        const start = performance.now();
+        const { metrics } = handle;
+        if (start - metrics.windowStartedAt >= PROFILE_WINDOW_MS || handle.windowGen !== metrics.windowGen) {
+            syncSurfaceHandle(handle, start);
+        }
+        activeStack.push(handle.pluginName);
+
+        try {
+            const result = fn.call(thisArg, arg0);
+
+            if (result != null && isPromiseLike(result)) {
+                const asyncStart = performance.now();
+                void Promise.resolve(result).finally(() => {
+                    const duration = performance.now() - asyncStart;
+                    syncSurfaceHandle(handle, asyncStart);
+                    metrics.asyncTimeMs += duration;
+                    metrics.session.asyncTimeMs += duration;
+                    handle.surfaceStat.asyncMs += duration;
+                    handle.sessionSurfaceStat.asyncMs += duration;
+                    if (listeners.size > 0) notifySubscribers();
+                });
+            }
+
+            return result;
+        } finally {
+            activeStack.pop();
+            const duration = performance.now() - start;
+            const s = metrics.session;
+            const surf = handle.surfaceStat;
+            const sSurf = handle.sessionSurfaceStat;
+
+            metrics.totalCpuTimeMs += duration;
+            metrics.callCount++;
+            if (duration > metrics.maxCallMs) metrics.maxCallMs = duration;
+
+            s.cpuTimeMs += duration;
+            s.callCount++;
+            if (duration > s.maxCallMs) s.maxCallMs = duration;
+
+            surf.calls++;
+            surf.totalMs += duration;
+            if (duration > surf.maxMs) surf.maxMs = duration;
+
+            sSurf.calls++;
+            sSurf.totalMs += duration;
+            if (duration > sSurf.maxMs) sSurf.maxMs = duration;
+
+            if (duration >= slowCallThresholdMs) {
+                metrics.slowSpikes++;
+                s.slowSpikes++;
+                surf.slowCalls++;
+                sSurf.slowCalls++;
+                if (metrics.warnedSlowCalls < SLOW_CALL_WARN_LIMIT) {
+                    const last = metrics.warnedSlowCalls === SLOW_CALL_WARN_LIMIT - 1;
+                    metrics.warnedSlowCalls++;
+                    logger.warn(last
+                        ? `[Slow Call Spike] ${handle.pluginName} (${handle.category}): further spikes this window suppressed (still counted).`
+                        : `[Slow Call Spike] ${handle.pluginName} (${handle.category}): ${duration.toFixed(2)}ms (threshold: ${slowCallThresholdMs}ms)`);
+                }
+            }
+
+            if (trackHeap) {
+                const afterHeap = (performance as any)?.memory?.usedJSHeapSize;
+                if (typeof beforeHeap === "number" && typeof afterHeap === "number") {
+                    const delta = afterHeap - beforeHeap;
+                    metrics.lastHeapBytes = afterHeap;
+                    metrics.lastHeapDeltaMB = Math.round((delta / (1024 * 1024)) * 100) / 100;
+                    if (delta > 0) metrics.allocatedHeapBytes = Math.max(metrics.allocatedHeapBytes, delta);
+                }
+            }
+
+            if (listeners.size > 0) notifySubscribers();
+        }
+    },
+
+    profileHandleApply<T>(
+        handle: ProfilerSurfaceHandle,
+        fn: (...args: any[]) => T,
+        thisArg: unknown,
+        args: ArrayLike<unknown> | undefined
+    ): T {
+        if (!args || args.length <= 1) {
+            return this.profileHandle1(handle, fn, thisArg, args ? args[0] : undefined);
+        }
+        const trackHeap = heapTrackingEnabled;
+        const beforeHeap = trackHeap ? (performance as any)?.memory?.usedJSHeapSize : undefined;
+        const start = performance.now();
+        const { metrics } = handle;
+        if (start - metrics.windowStartedAt >= PROFILE_WINDOW_MS || handle.windowGen !== metrics.windowGen) {
+            syncSurfaceHandle(handle, start);
+        }
+        activeStack.push(handle.pluginName);
+
+        try {
+            const result = fn.apply(thisArg, args as unknown[]);
+
+            if (result != null && isPromiseLike(result)) {
+                const asyncStart = performance.now();
+                void Promise.resolve(result).finally(() => {
+                    const duration = performance.now() - asyncStart;
+                    syncSurfaceHandle(handle, asyncStart);
+                    metrics.asyncTimeMs += duration;
+                    metrics.session.asyncTimeMs += duration;
+                    handle.surfaceStat.asyncMs += duration;
+                    handle.sessionSurfaceStat.asyncMs += duration;
+                    if (listeners.size > 0) notifySubscribers();
+                });
+            }
+
+            return result;
+        } finally {
+            activeStack.pop();
+            const duration = performance.now() - start;
+            const s = metrics.session;
+            const surf = handle.surfaceStat;
+            const sSurf = handle.sessionSurfaceStat;
+
+            metrics.totalCpuTimeMs += duration;
+            metrics.callCount++;
+            if (duration > metrics.maxCallMs) metrics.maxCallMs = duration;
+
+            s.cpuTimeMs += duration;
+            s.callCount++;
+            if (duration > s.maxCallMs) s.maxCallMs = duration;
+
+            surf.calls++;
+            surf.totalMs += duration;
+            if (duration > surf.maxMs) surf.maxMs = duration;
+
+            sSurf.calls++;
+            sSurf.totalMs += duration;
+            if (duration > sSurf.maxMs) sSurf.maxMs = duration;
+
+            if (duration >= slowCallThresholdMs) {
+                metrics.slowSpikes++;
+                s.slowSpikes++;
+                surf.slowCalls++;
+                sSurf.slowCalls++;
+                if (metrics.warnedSlowCalls < SLOW_CALL_WARN_LIMIT) {
+                    const last = metrics.warnedSlowCalls === SLOW_CALL_WARN_LIMIT - 1;
+                    metrics.warnedSlowCalls++;
+                    logger.warn(last
+                        ? `[Slow Call Spike] ${handle.pluginName} (${handle.category}): further spikes this window suppressed (still counted).`
+                        : `[Slow Call Spike] ${handle.pluginName} (${handle.category}): ${duration.toFixed(2)}ms (threshold: ${slowCallThresholdMs}ms)`);
+                }
+            }
+
+            if (trackHeap) {
+                const afterHeap = (performance as any)?.memory?.usedJSHeapSize;
+                if (typeof beforeHeap === "number" && typeof afterHeap === "number") {
+                    const delta = afterHeap - beforeHeap;
+                    metrics.lastHeapBytes = afterHeap;
+                    metrics.lastHeapDeltaMB = Math.round((delta / (1024 * 1024)) * 100) / 100;
+                    if (delta > 0) metrics.allocatedHeapBytes = Math.max(metrics.allocatedHeapBytes, delta);
+                }
+            }
+
+            if (listeners.size > 0) notifySubscribers();
+        }
     },
 
     /**
