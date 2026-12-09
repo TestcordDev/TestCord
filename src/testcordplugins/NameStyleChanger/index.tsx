@@ -1023,25 +1023,32 @@ export default definePlugin({
         } catch { }
 
         UserStore.getUser = function (userId: string) {
-            const user = originalGetUser!.apply(this, arguments as any);
+            const user = originalGetUser!.call(this, userId);
             if (!user || isStyling) return user;
-            isStyling = true;
-            try {
-                const selfId = getCurrentUserId();
-                if (user.id === selfId) {
+            const selfId = getCurrentUserId();
+            if (user.id === selfId) {
+                isStyling = true;
+                try {
                     applyDisplayNameStylesToUser(user, true);
-                } else {
-                    const otherStyle = resolveOtherUserNameStyle(user.id);
-                    if (otherStyle) applyDisplayNameStylesToUser(user, false, otherStyle);
+                } finally {
+                    isStyling = false;
                 }
-            } finally {
-                isStyling = false;
+                return user;
+            }
+            const otherStyle = resolveOtherUserNameStyle(user.id);
+            if (otherStyle) {
+                isStyling = true;
+                try {
+                    applyDisplayNameStylesToUser(user, false, otherStyle);
+                } finally {
+                    isStyling = false;
+                }
             }
             return user;
         };
 
         UserStore.getCurrentUser = function () {
-            const user = originalGetCurrentUser!.apply(this, arguments as any);
+            const user = originalGetCurrentUser!.call(this);
             if (user && !isStyling) {
                 isStyling = true;
                 try {
@@ -1057,19 +1064,26 @@ export default definePlugin({
         if (GuildMemberStore?.getMember) {
             if (!originalGetMember) originalGetMember = GuildMemberStore.getMember;
             GuildMemberStore.getMember = function (guildId: string, userId: string) {
-                const member = originalGetMember!.apply(this, arguments as any);
+                const member = originalGetMember!.call(this, guildId, userId);
                 if (!member || isStyling) return member;
-                isStyling = true;
-                try {
-                    const selfId = getCurrentUserId();
-                    if (userId === selfId) {
+                const selfId = getCurrentUserId();
+                if (userId === selfId) {
+                    isStyling = true;
+                    try {
                         applyDisplayNameStylesToUser(member, true);
-                    } else {
-                        const otherStyle = resolveOtherUserNameStyle(userId);
-                        if (otherStyle) applyDisplayNameStylesToUser(member, false, otherStyle);
+                    } finally {
+                        isStyling = false;
                     }
-                } finally {
-                    isStyling = false;
+                    return member;
+                }
+                const otherStyle = resolveOtherUserNameStyle(userId);
+                if (otherStyle) {
+                    isStyling = true;
+                    try {
+                        applyDisplayNameStylesToUser(member, false, otherStyle);
+                    } finally {
+                        isStyling = false;
+                    }
                 }
                 return member;
             };

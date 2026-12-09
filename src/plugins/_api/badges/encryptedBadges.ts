@@ -490,19 +490,59 @@ export function bindEncryptedBadgesState(
     updateListener = onBadgesDiscovered;
 }
 
+const RECENT_LOOKUP_WINDOW_MS = 15_000;
+const recentlyCheckedIds = new Set<string>();
+let recentLookupClearTimer: ReturnType<typeof setTimeout> | null = null;
+
+function markRecentlyChecked(cleanId: string): void {
+    recentlyCheckedIds.add(cleanId);
+    if (recentLookupClearTimer === null) {
+        recentLookupClearTimer = setTimeout(() => {
+            recentLookupClearTimer = null;
+            recentlyCheckedIds.clear();
+        }, RECENT_LOOKUP_WINDOW_MS);
+    }
+}
+
+function clearRecentlyChecked(): void {
+    recentlyCheckedIds.clear();
+    if (recentLookupClearTimer !== null) {
+        clearTimeout(recentLookupClearTimer);
+        recentLookupClearTimer = null;
+    }
+}
+
+export function isRecentlyCheckedBadgeId(id: string): boolean {
+    return recentlyCheckedIds.has(id);
+}
+
 export function enqueueNormalizedBadgeLookup(cleanId: string, force = false): void {
+    if (!force && recentlyCheckedIds.has(cleanId)) return;
     if (!isConfigured()) return;
     if (!force) {
         const cached = decryptedCache.get(cleanId);
-        if (cached && Date.now() < cached.expiresAt) return;
+        if (cached) {
+            const now = Date.now();
+            if (now < cached.expiresAt) {
+                if (cached.expiresAt - now > RECENT_LOOKUP_WINDOW_MS) {
+                    markRecentlyChecked(cleanId);
+                }
+                return;
+            }
+        }
     }
-    if (pendingQueue.has(cleanId) || inFlightIds.has(cleanId)) return;
+    if (pendingQueue.has(cleanId) || inFlightIds.has(cleanId)) {
+        markRecentlyChecked(cleanId);
+        return;
+    }
 
     pendingQueue.add(cleanId);
+    markRecentlyChecked(cleanId);
     scheduleFlush();
 }
 
 export function enqueueEncryptedBadgeLookup(userId: string, force = false): void {
+    if (!force && recentlyCheckedIds.has(userId)) return;
     if (!isConfigured()) return;
     const cleanId = normalizeSnowflake(userId);
     if (!cleanId) return;
@@ -510,7 +550,7 @@ export function enqueueEncryptedBadgeLookup(userId: string, force = false): void
 }
 
 export function getEncryptedCustomBadgesSync(userId: string): EncryptedBadgeRecord[] {
-    const cleanId = normalizeSnowflake(userId);
+    const cleanId = recentlyCheckedIds.has(userId) ? userId : normalizeSnowflake(userId);
     if (!cleanId) return [];
     const cached = decryptedCache.get(cleanId);
     if (cached && Date.now() < cached.expiresAt) {
@@ -538,6 +578,7 @@ export async function refetchEncryptedBadges(currentUserId?: string): Promise<vo
     badgeDataVersion++;
     inFlightIds.clear();
     decryptedCache.clear();
+    clearRecentlyChecked();
     for (const key of visibleUserIds) {
         delete badgesMirrorTarget[key];
     }
@@ -568,6 +609,7 @@ export function stopEncryptedBadges(): void {
     pendingQueue.clear();
     inFlightIds.clear();
     decryptedCache.clear();
+    clearRecentlyChecked();
     for (const userId of Object.keys(badgesMirrorTarget)) delete badgesMirrorTarget[userId];
     updateListener = null;
 }

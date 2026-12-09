@@ -22,6 +22,7 @@ import {
 import {
     enqueueNormalizedBadgeLookup,
     getBadgeSessionForLayouts,
+    isRecentlyCheckedBadgeId,
     refreshBadgeLayoutsForUser,
     TESTCORD_BADGE_API_BASE,
     TESTCORD_BADGE_SERVER_PUB_KEY
@@ -237,32 +238,40 @@ function isSelfAccount(userId: string): boolean {
     return Boolean(currentId && userId === currentId);
 }
 
-export function getVisibleSharedCosmetics(userId: string | null | undefined): PersonalProfileCosmetics | undefined {
-    if (PlainSettings.plugins.TestcordHelper?.showSharedProfileCosmetics === false || !userId) return undefined;
+function resolveLookupId(userId: string): string | null {
+    if (isRecentlyCheckedBadgeId(userId)) {
+        return isSelfAccount(userId) ? null : userId;
+    }
     const cleanId = normalizeSnowflake(userId);
-    if (!cleanId || isSelfAccount(cleanId)) return undefined;
+    if (!cleanId || isSelfAccount(cleanId)) return null;
     enqueueNormalizedBadgeLookup(cleanId);
+    return cleanId;
+}
+
+export function getVisibleSharedCosmetics(userId: string | null | undefined): PersonalProfileCosmetics | undefined {
+    if (!userId || PlainSettings.plugins.TestcordHelper?.showSharedProfileCosmetics === false) return undefined;
+    const cleanId = resolveLookupId(userId);
+    if (!cleanId || syncedCosmetics.size === 0) return undefined;
     return syncedCosmetics.get(cleanId)?.cosmetics;
 }
 
 export function getVisibleSharedNameStyle(userId: string | null | undefined): SharedNameStyle | undefined {
-    if (PlainSettings.plugins.TestcordHelper?.showSharedNameStyles === false || !userId) return undefined;
-    const cleanId = normalizeSnowflake(userId);
-    if (!cleanId || isSelfAccount(cleanId)) return undefined;
-    enqueueNormalizedBadgeLookup(cleanId);
+    if (!userId || PlainSettings.plugins.TestcordHelper?.showSharedNameStyles === false) return undefined;
+    const cleanId = resolveLookupId(userId);
+    if (!cleanId || syncedCosmetics.size === 0) return undefined;
     return syncedCosmetics.get(cleanId)?.cosmetics.nameStyle;
 }
 
 export function getVisibleSharedCosmeticsAndNameStyle(
     userId: string | null | undefined
 ): { cosmetics?: PersonalProfileCosmetics; nameStyle?: SharedNameStyle; } | undefined {
+    if (!userId) return undefined;
     const helperSettings = PlainSettings.plugins.TestcordHelper;
     const showCosmetics = helperSettings?.showSharedProfileCosmetics !== false;
     const showNameStyles = helperSettings?.showSharedNameStyles !== false;
-    if ((!showCosmetics && !showNameStyles) || !userId) return undefined;
-    const cleanId = normalizeSnowflake(userId);
-    if (!cleanId || isSelfAccount(cleanId)) return undefined;
-    enqueueNormalizedBadgeLookup(cleanId);
+    if (!showCosmetics && !showNameStyles) return undefined;
+    const cleanId = resolveLookupId(userId);
+    if (!cleanId || syncedCosmetics.size === 0) return undefined;
     const entry = syncedCosmetics.get(cleanId);
     if (!entry) return undefined;
     if (showCosmetics) {
