@@ -57,7 +57,11 @@ let _savedUsersRaw: string | null = null;
 // (every manual-field mutation in the modal calls notify()).
 let manualTargetEpoch = 0;
 let _manualTargetCache: { user: any; profile: any; isManual: boolean; manualData?: any; } | null = null;
-let _manualTargetKey: string | null = null;
+let _manualCacheMode: 0 | 1 | 2 = 0;
+let _manualCacheEpoch = -1;
+let _manualCacheMeId = "";
+let _manualCacheAvatar = "";
+let _manualCacheBanner = "";
 let savedManualTargets = new WeakMap<SavedUser, ReturnType<typeof buildManualActiveTarget>>();
 const cachedActiveTargets = new WeakMap<CachedTarget, { isManual: false; user: any; profile: any; }>();
 
@@ -81,7 +85,7 @@ export function notify() {
     notifying = true;
     manualTargetEpoch++;
     _manualTargetCache = null;
-    _manualTargetKey = null;
+    _manualCacheMode = 0;
     savedManualTargets = new WeakMap();
     try {
         for (const fn of subscribers) {
@@ -571,8 +575,17 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
         if (!me || !me.id) return null;
         // Keyed on epoch + real identity: manual-field edits bump the epoch, and
         // an account switch changes the stamped-in id/avatar/banner fields below.
-        const overlayKey = `overlay:${manualTargetEpoch}:${me.id}:${me.avatar ?? ""}:${(me as any).banner ?? ""}`;
-        if (_manualTargetKey === overlayKey) return _manualTargetCache;
+        const meAvatar = me.avatar ?? "";
+        const meBanner = (me as any).banner ?? "";
+        if (
+            _manualCacheMode === 1 &&
+            _manualCacheEpoch === manualTargetEpoch &&
+            _manualCacheMeId === me.id &&
+            _manualCacheAvatar === meAvatar &&
+            _manualCacheBanner === meBanner
+        ) {
+            return _manualTargetCache;
+        }
         const payload = buildManualActiveTarget(getManualSettings());
         // Flag overlay so buildOverrides / profileHook skip identity overrides.
         payload.manualData.overlaySelf = true;
@@ -611,17 +624,25 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
         payload.profile.clan = null;
         payload.profile.primaryGuild = null;
         payload.profile.primary_guild = null;
-        _manualTargetKey = overlayKey;
+        _manualCacheMode = 1;
+        _manualCacheEpoch = manualTargetEpoch;
+        _manualCacheMeId = me.id;
+        _manualCacheAvatar = meAvatar;
+        _manualCacheBanner = meBanner;
         _manualTargetCache = payload;
         return payload;
     }
     // Fallback to global
     if (plain.manualMode) {
-        const manualKey = `manual:${manualTargetEpoch}:${meId ?? ""}`;
-        if (_manualTargetKey === manualKey) return _manualTargetCache;
+        const keyMeId = meId ?? "";
+        if (_manualCacheMode === 2 && _manualCacheEpoch === manualTargetEpoch && _manualCacheMeId === keyMeId) {
+            return _manualTargetCache;
+        }
         const globalManual = buildManualActiveTarget(getManualSettings());
         const manualResult = isTargetSelf(meId, globalManual) ? null : globalManual;
-        _manualTargetKey = manualKey;
+        _manualCacheMode = 2;
+        _manualCacheEpoch = manualTargetEpoch;
+        _manualCacheMeId = keyMeId;
         _manualTargetCache = manualResult;
         return manualResult;
     }

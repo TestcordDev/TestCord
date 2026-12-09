@@ -545,11 +545,30 @@ interface CachedDynamicBadges {
 }
 
 let cachedDynamicBadges: CachedDynamicBadges | null = null;
+let cachedCurrentUserWrap: { base: any; active: any; nitroMonths: number; wrapped: any; } | null = null;
+let cachedMemberWraps = new WeakMap<object, { active: any; nick: string; wrapped: any; }>();
+let cachedProfileHookResult: {
+    userId: string;
+    original: any;
+    active: any;
+    realUser: any;
+    nitroMonths: number;
+    spoofMask: number;
+    fakeConnections: string | undefined;
+    manualCreatedAt: string | undefined;
+    manualClanGuildId: string | undefined;
+    manualClanBadge: string | undefined;
+    manualClanBadgeCustom: string | undefined;
+    merged: any;
+} | null = null;
 
 function clearWrapCache() {
     wrappedUsers = new WeakMap();
     cachedManualWrap = null;
     cachedDynamicBadges = null;
+    cachedCurrentUserWrap = null;
+    cachedMemberWraps = new WeakMap();
+    cachedProfileHookResult = null;
 }
 
 function hasGuildIdentityOverrides(plain: any): boolean {
@@ -607,7 +626,15 @@ function patchStore() {
             const active = getActiveTargetForGuild(undefined);
             if (active) {
                 const me = originalGetCurrentUser!.call(UserStore);
-                if (me) return wrapUser(me, active);
+                if (me) {
+                    const nitroMonths = plain.fakeNitroMonths ?? 0;
+                    if (cachedCurrentUserWrap && cachedCurrentUserWrap.base === me && cachedCurrentUserWrap.active === active && cachedCurrentUserWrap.nitroMonths === nitroMonths) {
+                        return cachedCurrentUserWrap.wrapped;
+                    }
+                    const wrapped = wrapUser(me, active);
+                    cachedCurrentUserWrap = { base: me, active, nitroMonths, wrapped };
+                    return wrapped;
+                }
             }
             const u = originalGetUser!.call(this, userId);
             return u ? wrapUser(u, active) : u;
@@ -629,17 +656,28 @@ function patchStore() {
         const u = originalGetCurrentUser!.call(this);
         if (!u) return u;
         const { plain } = settings;
+        const nitroMonths = plain.fakeNitroMonths ?? 0;
         if (!plain.spoofActive) {
-            if (!((plain.fakeNitroMonths ?? 0) > 0) && !(u as any).isUnclaimed?.()) {
+            if (!(nitroMonths > 0) && !(u as any).isUnclaimed?.()) {
                 return u;
             }
-            return wrapUser(u, null);
+            if (cachedCurrentUserWrap && cachedCurrentUserWrap.base === u && cachedCurrentUserWrap.active === null && cachedCurrentUserWrap.nitroMonths === nitroMonths) {
+                return cachedCurrentUserWrap.wrapped;
+            }
+            const wrapped = wrapUser(u, null);
+            cachedCurrentUserWrap = { base: u, active: null, nitroMonths, wrapped };
+            return wrapped;
         }
         const active = getActiveTargetForGuild(undefined);
-        if (!active && !((plain.fakeNitroMonths ?? 0) > 0) && !(u as any).isUnclaimed?.()) {
+        if (!active && !(nitroMonths > 0) && !(u as any).isUnclaimed?.()) {
             return u;
         }
-        return wrapUser(u, active);
+        if (cachedCurrentUserWrap && cachedCurrentUserWrap.base === u && cachedCurrentUserWrap.active === active && cachedCurrentUserWrap.nitroMonths === nitroMonths) {
+            return cachedCurrentUserWrap.wrapped;
+        }
+        const wrapped = wrapUser(u, active);
+        cachedCurrentUserWrap = { base: u, active, nitroMonths, wrapped };
+        return wrapped;
     };
 
     if (GuildMemberStore && !memberPatched) {
@@ -656,13 +694,17 @@ function patchStore() {
                 const nick = active.manualData?.manualUsername || active.manualData?.name || "FakeUser";
                 const manualClan = active.user.clan;
                 if (m) {
-                    return {
+                    const hit = cachedMemberWraps.get(m);
+                    if (hit && hit.active === active && hit.nick === nick) return hit.wrapped;
+                    const wrapped = {
                         ...m,
                         nick,
                         clan: manualClan,
                         primaryGuild: manualClan,
                         primary_guild: manualClan,
                     };
+                    cachedMemberWraps.set(m, { active, nick, wrapped });
+                    return wrapped;
                 }
                 return {
                     nick,
@@ -683,13 +725,17 @@ function patchStore() {
                 const primary_guild = targetProfile?.primary_guild ?? targetProfile?.primaryGuild ?? target?.primary_guild ?? target?.primaryGuild ?? null;
 
                 if (m) {
-                    return {
+                    const hit = cachedMemberWraps.get(m);
+                    if (hit && hit.active === active && hit.nick === nick) return hit.wrapped;
+                    const wrapped = {
                         ...m,
                         nick,
                         clan,
                         primaryGuild,
                         primary_guild,
                     };
+                    cachedMemberWraps.set(m, { active, nick, wrapped });
+                    return wrapped;
                 }
                 return {
                     nick,
@@ -2399,11 +2445,45 @@ const plugin = definePlugin({
 
     profileHook(userId: string, original: any) {
         if (!running || !userId || !isVisualUser(userId)) return original;
-        const active = getActiveTargetForGuild(undefined);
-        const activeSpoof = isActive() && active;
-        const selfNitroSince = getFakeNitroSince(settings.plain.fakeNitroMonths);
+        const { plain } = settings;
+        const active = plain.spoofActive ? getActiveTargetForGuild(undefined) : null;
+        const activeSpoof = active != null;
+        const nitroMonths = plain.fakeNitroMonths ?? 0;
+        const selfNitroSince = nitroMonths > 0 ? getFakeNitroSince(nitroMonths) : null;
         const selfNitro = selfNitroSince != null;
         if (!activeSpoof && !selfNitro) return original;
+
+        const realUser = getRealCurrentUser() ?? original?.user;
+        const spoofMask =
+            (plain.spoofAvatarDecoration ? 1 : 0) |
+            (plain.spoofProfileEffect ? 2 : 0) |
+            (plain.spoofProfileFrame ? 4 : 0) |
+            (plain.spoofBadges ? 8 : 0) |
+            (plain.spoofActivities ? 16 : 0) |
+            (plain.fakeConnectionsEnabled ? 32 : 0);
+        const fakeConnections = plain.fakeConnectionsEnabled ? plain.fakeConnections : undefined;
+        const manualCreatedAt = plain.manualCreatedAt;
+        const manualClanGuildId = plain.manualClanGuildId;
+        const manualClanBadge = plain.manualClanBadge;
+        const manualClanBadgeCustom = plain.manualClanBadgeCustom;
+
+        const hit = cachedProfileHookResult;
+        if (
+            hit &&
+            hit.userId === userId &&
+            hit.original === original &&
+            hit.active === active &&
+            hit.realUser === realUser &&
+            hit.nitroMonths === nitroMonths &&
+            hit.spoofMask === spoofMask &&
+            hit.fakeConnections === fakeConnections &&
+            hit.manualCreatedAt === manualCreatedAt &&
+            hit.manualClanGuildId === manualClanGuildId &&
+            hit.manualClanBadge === manualClanBadge &&
+            hit.manualClanBadgeCustom === manualClanBadgeCustom
+        ) {
+            return hit.merged;
+        }
 
         const overrides: any = {};
         let targetUser = original?.user;
@@ -2420,7 +2500,6 @@ const plugin = definePlugin({
             targetUser = original?.user ?? UserStore.getCurrentUser();
         }
 
-        const realUser = getRealCurrentUser() ?? original?.user;
         overrides.user = activeSpoof && isManual && !isCurrentUser(userId) ? wrapUserForManualId(realUser, userId, active) : wrapUser(realUser);
 
         if (activeSpoof && isManual) {
@@ -2674,6 +2753,20 @@ const plugin = definePlugin({
         }
 
         const merged = safeMergeUserProfile(original, overrides, userId);
+        cachedProfileHookResult = {
+            userId,
+            original,
+            active,
+            realUser,
+            nitroMonths,
+            spoofMask,
+            fakeConnections,
+            manualCreatedAt,
+            manualClanGuildId,
+            manualClanBadge,
+            manualClanBadgeCustom,
+            merged,
+        };
         return merged;
     },
 
