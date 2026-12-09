@@ -28,25 +28,25 @@ const enum ReferencedMessageState {
 
 type ReferencedMessage = { state: ReferencedMessageState.LOADED; message: Message; } | { state: ReferencedMessageState.NOT_LOADED | ReferencedMessageState.DELETED; };
 
-function ReplyTimestamp({
+function ReplyTimestampInner({
     referencedMessage,
     baseMessage,
 }: {
-    referencedMessage: ReferencedMessage,
+    referencedMessage: { state: ReferencedMessageState.LOADED; message: Message; };
     baseMessage: Message;
 }) {
-    if (referencedMessage.state !== ReferencedMessageState.LOADED) return null;
     const refTimestamp = referencedMessage.message.timestamp as any;
     const baseTimestamp = baseMessage.timestamp as any;
+    const sameDay = DateUtils.isSameDay(refTimestamp, baseTimestamp);
     return (
         <Timestamp
             className="vc-reply-timestamp"
-            compact={DateUtils.isSameDay(refTimestamp, baseTimestamp)}
+            compact={sameDay}
             timestamp={refTimestamp}
             isInline={false}
         >
             <Sep>[</Sep>
-            {DateUtils.isSameDay(refTimestamp, baseTimestamp)
+            {sameDay
                 ? DateUtils.dateFormat(refTimestamp, "LT")
                 : DateUtils.calendarFormat(refTimestamp)
             }
@@ -54,6 +54,8 @@ function ReplyTimestamp({
         </Timestamp>
     );
 }
+
+const WrappedReplyTimestamp = ErrorBoundary.wrap(ReplyTimestampInner, { noop: true });
 
 export default definePlugin({
     id: "ReplyTimestamp",
@@ -73,5 +75,8 @@ export default definePlugin({
         }
     ],
 
-    ReplyTimestamp: ErrorBoundary.wrap(ReplyTimestamp, { noop: true }),
+    ReplyTimestamp(props: { referencedMessage?: ReferencedMessage; baseMessage: Message; }) {
+        if (props?.referencedMessage?.state !== ReferencedMessageState.LOADED) return null;
+        return <WrappedReplyTimestamp referencedMessage={props.referencedMessage} baseMessage={props.baseMessage} />;
+    },
 });
