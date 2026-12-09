@@ -14,7 +14,7 @@ import { ChannelActionCreators, ChannelActions, ChannelStore, UserProfileStore, 
 
 import { openBlockedWarningModal } from "./BlockedWarningModal";
 import { DetectBlockBadge } from "./DetectBlockBadge";
-import { clearDetectionState, detectBlockedUsers, primeClear } from "./detection";
+import { clearDetectionState, detectBlockedUsers, getDetectionRecord, primeClear } from "./detection";
 
 interface VoiceState {
     userId: string;
@@ -391,14 +391,14 @@ export default definePlugin({
         return <DetectBlockBadge user={UserStore.getUser(userId)} isProfile />;
     },
     shouldRenderMemberListDecorator({ user }) {
-        return !!user && !user.bot && user.id !== UserStore.getCurrentUser()?.id;
+        return !!user && !user.bot && user.id !== UserStore.getCurrentUser()?.id && getDetectionRecord(user.id)?.state === "blockedYou";
     },
     renderMemberListDecorator({ user }) {
         return <DetectBlockBadge user={user} isMemberList />;
     },
     shouldRenderMessageDecoration({ message }) {
         const author = message?.author;
-        return !!author && !author.bot && author.id !== UserStore.getCurrentUser()?.id;
+        return !!author && !author.bot && author.id !== UserStore.getCurrentUser()?.id && getDetectionRecord(author.id)?.state === "blockedYou";
     },
     renderMessageDecoration({ message }) {
         return <DetectBlockBadge user={message?.author} isMessage />;

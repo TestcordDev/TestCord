@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Constants, RestAPI, UserProfileStore } from "@webpack/common";
+import { Constants, GuildMemberStore, RestAPI, UserProfileStore, UserStore } from "@webpack/common";
 
 export type BlockDetectionState = "unknown" | "blockedYou" | "clear";
 
@@ -60,11 +60,16 @@ function bumpRequestVersion(userId: string) {
 }
 
 function setRecord(userId: string, state: BlockDetectionState) {
+    const prev = cache.get(userId)?.state;
     cache.set(userId, {
         state,
         checkedAt: Date.now()
     });
     notify(userId);
+    if (prev !== state && (state === "blockedYou" || prev === "blockedYou")) {
+        UserStore.emitChange?.();
+        GuildMemberStore.emitChange?.();
+    }
     return state;
 }
 
