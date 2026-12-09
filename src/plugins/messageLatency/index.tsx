@@ -26,6 +26,29 @@ interface Diff {
 
 const DISCORD_KT_DELAY = 1471228928;
 
+interface LatencyData {
+    delta: string | null;
+    ahead: boolean;
+    fill: Fill;
+    isDiscordKotlin: boolean;
+}
+
+const LatencyTooltipInner = ErrorBoundary.wrap(({ data: d, Icon }: { data: LatencyData; Icon: any; }) => {
+    let text: string;
+    if (!d.delta) {
+        text = "User is suspected to be on an old Discord Android client";
+    } else {
+        text = (d.ahead ? `This user's clock is ${d.delta} ahead.` : `This message was sent with a delay of ${d.delta}.`) + (d.isDiscordKotlin ? " User is suspected to be on an old Discord Android client." : "");
+    }
+
+    return <Tooltip
+        text={text}
+        position="top"
+    >
+        {props => <Icon delta={d.delta} fill={d.fill} props={props} />}
+    </Tooltip>;
+}, { noop: true });
+
 export default definePlugin({
     id: "MessageLatency",
     name: "MessageLatency",
@@ -62,7 +85,7 @@ export default definePlugin({
             find: "showCommunicationDisabledStyles",
             replacement: {
                 match: /(message:(\i),avatar:\i,username:\(0,\i.jsxs\)\(\i.Fragment,\{children:\[)(\i&&)/,
-                replace: "$1$self.Tooltip()({ message: $2 }),$3"
+                replace: "$1$self.renderTooltip($2),$3"
             }
         }
     ],
@@ -146,26 +169,19 @@ export default definePlugin({
         return (abs >= latencyMillis || isDiscordKotlin) ? { delta: stringDelta, ahead, fill, isDiscordKotlin } : null;
     },
 
-    Tooltip() {
-        return ErrorBoundary.wrap(({ message }: { message: Message; }) => {
+    renderTooltip(message: Message) {
+        if (!message?.nonce || message.author?.bot) return null;
+        try {
             const d = this.latencyTooltipData(message);
-
             if (!isNonNullish(d)) return null;
+            return <LatencyTooltipInner data={d} Icon={this.Icon} />;
+        } catch {
+            return null;
+        }
+    },
 
-            let text: string;
-            if (!d.delta) {
-                text = "User is suspected to be on an old Discord Android client";
-            } else {
-                text = (d.ahead ? `This user's clock is ${d.delta} ahead.` : `This message was sent with a delay of ${d.delta}.`) + (d.isDiscordKotlin ? " User is suspected to be on an old Discord Android client." : "");
-            }
-
-            return <Tooltip
-                text={text}
-                position="top"
-            >
-                {props => <this.Icon delta={d.delta} fill={d.fill} props={props} />}
-            </Tooltip>;
-        }, { noop: true });
+    Tooltip() {
+        return ({ message }: { message: Message; }) => this.renderTooltip(message);
     },
 
     Icon({ delta, fill, props }: {
