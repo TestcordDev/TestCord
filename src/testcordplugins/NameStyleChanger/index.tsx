@@ -520,6 +520,21 @@ let fontLink: HTMLLinkElement | null = null;
 let cachedSelfId: string | null = null;
 let isStyling = false;
 let unsubscribeCosmetics: (() => void) | null = null;
+let lastStyledSelfUser: any = null;
+let lastStyledSelfDns: any = null;
+let lastStyledSelfMember: any = null;
+let lastStyledSelfMemberDns: any = null;
+let cachedSelfPaintGlobalName: string | undefined;
+let cachedSelfTrimmedName = "";
+let cachedSelfPaintProps: { "data-ns-paint": true; style: { "--ns-name-duration": string; }; } | undefined;
+const fontStyleCache = new Map<string, React.CSSProperties>();
+
+function resetSelfStyleFastPath() {
+    lastStyledSelfUser = null;
+    lastStyledSelfDns = null;
+    lastStyledSelfMember = null;
+    lastStyledSelfMemberDns = null;
+}
 
 function resolveOtherUserNameStyle(userId: string | null | undefined): CachedUserStyle | null {
     if (!userId) return null;
@@ -715,6 +730,7 @@ function restoreAllMutatedTargets() {
         }
     }
     mutatedTargets.clear();
+    resetSelfStyleFastPath();
 }
 
 function syncRootVariables() {
@@ -750,12 +766,15 @@ function reapplySelfStyles() {
     isStyling = true;
     try {
         applyDisplayNameStylesToUser(me, true);
+        lastStyledSelfUser = me;
+        lastStyledSelfDns = me.displayNameStyles;
     } finally {
         isStyling = false;
     }
 }
 
 function notifyUpdate() {
+    resetSelfStyleFastPath();
     syncRootVariables();
     const me = originalGetCurrentUser ? originalGetCurrentUser.call(UserStore) : UserStore.getCurrentUser();
     if (me) {
@@ -1025,11 +1044,16 @@ export default definePlugin({
         UserStore.getUser = function (userId: string) {
             const user = originalGetUser!.call(this, userId);
             if (!user || isStyling) return user;
-            const selfId = getCurrentUserId();
+            const selfId = cachedSelfId || getCurrentUserId();
             if (user.id === selfId) {
+                if (user === lastStyledSelfUser && user.displayNameStyles === lastStyledSelfDns) {
+                    return user;
+                }
                 isStyling = true;
                 try {
                     applyDisplayNameStylesToUser(user, true);
+                    lastStyledSelfUser = user;
+                    lastStyledSelfDns = user.displayNameStyles;
                 } finally {
                     isStyling = false;
                 }
@@ -1049,14 +1073,18 @@ export default definePlugin({
 
         UserStore.getCurrentUser = function () {
             const user = originalGetCurrentUser!.call(this);
-            if (user && !isStyling) {
-                isStyling = true;
-                try {
-                    if (!cachedSelfId && user.id) cachedSelfId = user.id;
-                    applyDisplayNameStylesToUser(user, true);
-                } finally {
-                    isStyling = false;
-                }
+            if (!user || isStyling) return user;
+            if (user === lastStyledSelfUser && user.displayNameStyles === lastStyledSelfDns) {
+                return user;
+            }
+            isStyling = true;
+            try {
+                if (!cachedSelfId && user.id) cachedSelfId = user.id;
+                applyDisplayNameStylesToUser(user, true);
+                lastStyledSelfUser = user;
+                lastStyledSelfDns = user.displayNameStyles;
+            } finally {
+                isStyling = false;
             }
             return user;
         };
@@ -1066,11 +1094,16 @@ export default definePlugin({
             GuildMemberStore.getMember = function (guildId: string, userId: string) {
                 const member = originalGetMember!.call(this, guildId, userId);
                 if (!member || isStyling) return member;
-                const selfId = getCurrentUserId();
+                const selfId = cachedSelfId || getCurrentUserId();
                 if (userId === selfId) {
+                    if (member === lastStyledSelfMember && member.displayNameStyles === lastStyledSelfMemberDns) {
+                        return member;
+                    }
                     isStyling = true;
                     try {
                         applyDisplayNameStylesToUser(member, true);
+                        lastStyledSelfMember = member;
+                        lastStyledSelfMemberDns = member.displayNameStyles;
                     } finally {
                         isStyling = false;
                     }
@@ -1146,6 +1179,10 @@ export default definePlugin({
         originalGetMember = null;
         cachedSelfId = null;
         isStyling = false;
+        resetSelfStyleFastPath();
+        cachedSelfPaintGlobalName = undefined;
+        cachedSelfTrimmedName = "";
+        cachedSelfPaintProps = undefined;
 
         if (showMeYourName) {
             if (originalSmynGetMessageNameElement) {
@@ -1252,14 +1289,28 @@ export default definePlugin({
         if (!this.started || typeof text !== "string" || className?.includes("smyn-")) return;
 
         const me = originalGetCurrentUser ? originalGetCurrentUser.call(UserStore) : UserStore.getCurrentUser();
-        const name = (me?.globalName || "").trim();
+        const rawName = me?.globalName || "";
+        if (rawName !== cachedSelfPaintGlobalName) {
+            cachedSelfPaintGlobalName = rawName;
+            cachedSelfTrimmedName = rawName.trim();
+            cachedSelfPaintProps = cachedSelfTrimmedName
+                ? {
+                    "data-ns-paint": true,
+                    style: { "--ns-name-duration": `${Math.max(1, 1.5 * (cachedSelfTrimmedName.length / 12)).toFixed(2)}s` }
+                }
+                : undefined;
+        }
+        const name = cachedSelfTrimmedName;
+        if (!name || !cachedSelfPaintProps) return;
+        if (text === name) return cachedSelfPaintProps;
+        const len = text.length;
+        if (len > 0 && text.charCodeAt(0) > 32 && text.charCodeAt(len - 1) > 32) {
+            if (len > name.length + 8 || !text.startsWith(name)) return;
+            return cachedSelfPaintProps;
+        }
         const value = text.trim();
-        if (!name || !value.startsWith(name) || value.length > name.length + 8) return;
-
-        return {
-            "data-ns-paint": true,
-            style: { "--ns-name-duration": `${Math.max(1, 1.5 * (name.length / 12)).toFixed(2)}s` }
-        };
+        if (!value.startsWith(name) || value.length > name.length + 8) return;
+        return cachedSelfPaintProps;
     },
 
     getTextPaintProps(props: NameTextProps, style: React.CSSProperties) {
@@ -1271,23 +1322,23 @@ export default definePlugin({
     wrapChildren(children: any, context: any) {
         if (!children) return children;
         const authorId = context?.message?.author?.id ?? context?.author?.id ?? context?.user?.id ?? context?.userId;
-        const currentUserId = getCurrentUserId();
-
         if (!authorId) return children;
 
+        const currentUserId = cachedSelfId || getCurrentUserId();
         const isMe = authorId === currentUserId;
+        const { plain } = settings;
 
         let font = "gg-sans";
 
         if (isMe) {
-            font = settings.store.font || "gg-sans";
+            font = plain.font || "gg-sans";
         } else {
             if (isStyleMuted(authorId, context?.message?.guild_id ?? context?.guildId)) return children;
             const shared = getVisibleSharedNameStyle(authorId);
             if (shared?.font && shared.font !== "gg-sans") {
                 font = shared.font;
             } else {
-                if (!settings.store.decodeOtherUsers) return children;
+                if (!plain.decodeOtherUsers) return children;
                 let cached = userStyleCache.get(authorId);
                 if (cached === undefined) {
                     const bio = UserProfileStore.getUserProfile(authorId)?.bio;
@@ -1324,8 +1375,14 @@ export default definePlugin({
         const fontFamily = fontMap[font];
         if (!fontFamily) return children;
 
+        let spanStyle = fontStyleCache.get(fontFamily);
+        if (!spanStyle) {
+            spanStyle = { fontFamily };
+            fontStyleCache.set(fontFamily, spanStyle);
+        }
+
         return (
-            <span style={{ fontFamily }} data-namestyle="true">
+            <span style={spanStyle} data-namestyle="true">
                 {children}
             </span>
         );
