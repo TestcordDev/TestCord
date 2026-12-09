@@ -5,7 +5,7 @@
  */
 
 import { _getBadges, BadgePosition, BadgeRarity, BadgeUserArgs, DirectoryBadge, normalizeBadges,ProfileBadge } from "@api/Badges";
-import { Settings } from "@api/Settings";
+import { PlainSettings, Settings } from "@api/Settings";
 import { disableStyle, enableStyle, setStyleClassNames } from "@api/Styles";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { CopyIcon, LinkIcon } from "@components/Icons";
@@ -194,16 +194,18 @@ function updateBadgeLayoutViews() {
     nativeDirectoryStore?.emitChange();
 }
 
+const EMPTY_BADGES: ProfileBadge[] = [];
+
 // Other users' shared badge cosmetics and encrypted custom badges are opt-in.
 // Verified Testcord badges use the same lookup, but don't depend on this setting.
 function globalSpoofsVisible(userId: string): boolean {
     if (userId === UserStore.getCurrentUser()?.id) return true;
     if (userId === getLayoutOwnerId()) return true;
-    return (Settings as any).plugins?.TestcordHelper?.showGlobalSpoofedBadges === true;
+    return (PlainSettings as any).plugins?.TestcordHelper?.showGlobalSpoofedBadges === true;
 }
 
 function sharedCosmeticsFor(userId: string) {
-    return globalSpoofsVisible(userId) ? getSharedCosmeticBadges(userId) : [];
+    return globalSpoofsVisible(userId) ? getSharedCosmeticBadges(userId) : EMPTY_BADGES;
 }
 
 function getCurrentBadgeCandidates(): BadgeLayoutCandidate[] {
@@ -650,14 +652,22 @@ export default definePlugin({
     },
 
     applyProfileLayout(badges: ProfileBadge[], userId: string) {
+        const sharedList = sharedCosmeticsFor(userId);
+        const order = getPersonalBadgeLayout(userId)?.order;
+        if (sharedList.length === 0) {
+            return order && order.length > 0 ? applyBadgeOrder(badges, order) : badges;
+        }
+
         const result = [...badges];
-        const exactKeys = new Set(result.map(badgeLayoutKey));
+        const exactKeys = new Set<string>();
         const baseToIndex = new Map<string, number>();
         for (let i = 0; i < result.length; i++) {
-            const base = baseLayoutKey(badgeLayoutKey(result[i]));
+            const key = badgeLayoutKey(result[i]);
+            exactKeys.add(key);
+            const base = baseLayoutKey(key);
             if (!baseToIndex.has(base)) baseToIndex.set(base, i);
         }
-        for (const shared of sharedCosmeticsFor(userId)) {
+        for (const shared of sharedList) {
             const key = badgeLayoutKey(shared);
             if (exactKeys.has(key)) continue;
             const base = baseLayoutKey(key);
@@ -673,7 +683,7 @@ export default definePlugin({
             exactKeys.add(key);
             result.push(shared);
         }
-        return applyBadgeOrder(result, getPersonalBadgeLayout(userId)?.order ?? []);
+        return order && order.length > 0 ? applyBadgeOrder(result, order) : result;
     },
 
     getCombinedDirectoryBadges(nativeBadges: LayoutDirectoryBadge[], userId: string) {
