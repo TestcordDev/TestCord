@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { FluxDispatcher, SelectedChannelStore } from "@webpack/common";
+
 import { findTileVideo, getMediaTile, tileKind, tileSelector } from "./videoTiles";
 
 type CameraControlsOptions = {
@@ -216,6 +218,7 @@ function scheduleScan() {
 }
 
 function onWheel(event: WheelEvent) {
+    if (!cameraFullscreen && (!liveVideos || liveVideos.length === 0)) return;
     if (!readOptions?.().wheelZoom || event.defaultPrevented || event.ctrlKey) return;
     const video = getVideo(event.target);
     if (!video) return;
@@ -240,6 +243,7 @@ function onWheel(event: WheelEvent) {
 }
 
 function onPointerDown(event: PointerEvent) {
+    if (!cameraFullscreen && (!liveVideos || liveVideos.length === 0)) return;
     if (!readOptions?.().dragPan || event.button !== 0 || event.defaultPrevented) return;
     const video = getVideo(event.target);
     if (!video || viewFor(video).zoom <= 1) return;
@@ -267,15 +271,16 @@ function onPointerUp() {
 }
 
 function onDoubleClick(event: MouseEvent) {
+    if (cameraFullscreen || !liveVideos || liveVideos.length === 0) return;
     const video = getVideo(event.target);
-    if (!video || cameraFullscreen) return;
+    if (!video) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     openCameraFullscreen(video);
 }
 
 function onAuxClick(event: MouseEvent) {
-    if (event.button !== 1) return;
+    if (event.button !== 1 || (!cameraFullscreen && (!liveVideos || liveVideos.length === 0))) return;
     const video = getVideo(event.target);
     if (!video) return;
     resetView(video);
@@ -291,6 +296,24 @@ function onFullscreenChange() {
     if (cameraFullscreen && !cameraFullscreen.overlay.ownerDocument.fullscreenElement) closeCameraFullscreen();
 }
 
+function syncVoiceObserver() {
+    const inVoice = Boolean(SelectedChannelStore?.getVoiceChannelId?.());
+    if (inVoice) {
+        if (!observer && document.body) {
+            observer = new MutationObserver(scheduleScan);
+            observer.observe(document.body, { childList: true, subtree: true });
+        }
+        scan();
+    } else if (observer) {
+        observer.disconnect();
+        observer = null;
+        if (scanTimer !== null) {
+            clearTimeout(scanTimer);
+            scanTimer = null;
+        }
+    }
+}
+
 export function startCameraControls(options: () => CameraControlsOptions) {
     readOptions = options;
     document.addEventListener("wheel", onWheel, true);
@@ -298,10 +321,10 @@ export function startCameraControls(options: () => CameraControlsOptions) {
     document.addEventListener("dblclick", onDoubleClick, true);
     document.addEventListener("auxclick", onAuxClick, true);
     document.addEventListener("fullscreenchange", onFullscreenChange);
+    FluxDispatcher.subscribe("VOICE_CHANNEL_SELECT", syncVoiceObserver);
+    FluxDispatcher.subscribe("RTC_CONNECTION_STATE", syncVoiceObserver);
     syncFullscreenClass();
-    scan();
-    observer = new MutationObserver(scheduleScan);
-    observer.observe(document.body, { childList: true, subtree: true });
+    syncVoiceObserver();
 }
 
 export function stopCameraControls() {
@@ -312,6 +335,8 @@ export function stopCameraControls() {
     document.removeEventListener("pointermove", onPointerMove, true);
     document.removeEventListener("pointerup", onPointerUp, true);
     document.removeEventListener("fullscreenchange", onFullscreenChange);
+    FluxDispatcher.unsubscribe("VOICE_CHANNEL_SELECT", syncVoiceObserver);
+    FluxDispatcher.unsubscribe("RTC_CONNECTION_STATE", syncVoiceObserver);
     document.documentElement.classList.remove("vc-stream-enhancer-fullscreen");
     observer?.disconnect();
     observer = null;
