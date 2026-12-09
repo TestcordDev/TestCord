@@ -20,43 +20,35 @@ const settings = definePluginSettings({
             { label: "15:34:21  (24h)", value: "HH:mm:ss", default: true },
             { label: "3:34:21 PM  (12h)", value: "h:mm:ss A" },
         ],
+        onChange: () => notifyTickListeners(),
     },
     showInTooltip: {
         type: OptionType.BOOLEAN,
         description: "Show seconds in the hover tooltip",
         default: true,
+        onChange: () => notifyTickListeners(),
     },
     showInCompact: {
         type: OptionType.BOOLEAN,
         description: "Show seconds in compact mode",
         default: true,
+        onChange: () => notifyTickListeners(),
     },
 });
 
-// ─── Shared global tick — one interval for all timestamps ────────────────────
+// ─── Settings-change subscription (timestamps are fixed dates, no 1s polling needed) ───
 
-let tickInterval: ReturnType<typeof setInterval> | null = null;
-let tickVersion = 0;
 const tickListeners = new Set<() => void>();
 
 function notifyTickListeners() {
-    tickVersion++;
+    formatCache.clear();
     for (const listener of tickListeners) listener();
 }
 
-function startTick() {
-    if (tickInterval !== null) return;
-    tickVersion = 0;
-    tickInterval = setInterval(notifyTickListeners, 1000);
-}
-
 function stopTick() {
-    if (tickInterval !== null) {
-        clearInterval(tickInterval);
-        tickInterval = null;
-    }
-    tickVersion = 0;
     tickListeners.clear();
+    formatCache.clear();
+    dayPrefixCache.clear();
 }
 
 function subscribeTick(callback: () => void): () => void {
@@ -64,33 +56,55 @@ function subscribeTick(callback: () => void): () => void {
     return () => { tickListeners.delete(callback); };
 }
 
-function getTickVersion() {
-    return tickVersion;
-}
-
-// ─── Hook that re-renders on the global tick ─────────────────────────────────
+// ─── Hook that re-renders when display settings change ───────────────────────
 
 function useGlobalTick() {
     const [, forceUpdate] = useReducer((n: number) => n + 1, 0);
-    useEffect(() => { return subscribeTick(forceUpdate); }, []);
+    useEffect(() => subscribeTick(forceUpdate), []);
 }
 
 // ─── Renderers called by the patches ─────────────────────────────────────────
 
-// Formatted output is identical for every timestamp that lands in the same
-// second with the same settings, so cache by second + the settings that affect
-// the string. On a busy guild this turns N moment().format() calls per tick
-// into one per unique second, while keeping the same string return type the
-// patch sites depend on. Bounded so it can't grow without limit.
 const formatCache = new Map<string, string>();
 const FORMAT_CACHE_MAX = 512;
+const dayPrefixCache = new Map<number, string>();
+const DAY_PREFIX_CACHE_MAX = 64;
+
+function pad2(n: number): string {
+    return n < 10 ? "0" + n : String(n);
+}
+
+function formatTimeFast(date: Date, fmt: string): string | null {
+    if (fmt === "HH:mm:ss") {
+        return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+    }
+    if (fmt === "h:mm:ss A") {
+        const h24 = date.getHours();
+        const h12 = h24 % 12 || 12;
+        return `${h12}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())} ${h24 >= 12 ? "PM" : "AM"}`;
+    }
+    return null;
+}
+
+function getDayPrefix(date: Date): string {
+    const dayKey = date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate();
+    let prefix = dayPrefixCache.get(dayKey);
+    if (prefix !== undefined) return prefix;
+    prefix = moment(date).format("dddd, MMMM D, YYYY [at] ");
+    if (dayPrefixCache.size >= DAY_PREFIX_CACHE_MAX) {
+        const oldest = dayPrefixCache.keys().next().value;
+        if (oldest !== undefined) dayPrefixCache.delete(oldest);
+    }
+    dayPrefixCache.set(dayKey, prefix);
+    return prefix;
+}
 
 function formatCached(date: Date, type: "cozy" | "compact" | "tooltip", fmt: string): string {
-    const { showInCompact, showInTooltip } = settings.store;
+    const { showInCompact, showInTooltip } = settings.plain;
     const time = date.getTime();
     if (Number.isNaN(time)) return "";
     const second = Math.floor(time / 1000);
-    const key = `${type}|${second}|${fmt}|${showInCompact ? 1 : 0}|${showInTooltip ? 1 : 0}`;
+    const key = `${type[0]}|${second}|${fmt}|${showInCompact ? 1 : 0}|${showInTooltip ? 1 : 0}`;
 
     const cached = formatCache.get(key);
     if (cached !== undefined) return cached;
@@ -98,15 +112,22 @@ function formatCached(date: Date, type: "cozy" | "compact" | "tooltip", fmt: str
     let out: string;
     switch (type) {
         case "cozy":
-            out = moment(date).format(fmt);
+            out = formatTimeFast(date, fmt) ?? moment(date).format(fmt);
             break;
         case "compact":
-            out = showInCompact ? moment(date).format(fmt) : moment(date).format("LT");
+            out = showInCompact
+                ? (formatTimeFast(date, fmt) ?? moment(date).format(fmt))
+                : moment(date).format("LT");
             break;
         case "tooltip":
-            out = showInTooltip
-                ? moment(date).format(`dddd, MMMM D, YYYY [at] ${fmt}`)
-                : moment(date).format("LLLL");
+            if (showInTooltip) {
+                const fastTime = formatTimeFast(date, fmt);
+                out = fastTime !== null
+                    ? getDayPrefix(date) + fastTime
+                    : moment(date).format(`dddd, MMMM D, YYYY [at] ${fmt}`);
+            } else {
+                out = moment(date).format("LLLL");
+            }
             break;
     }
 
@@ -120,6 +141,12 @@ function formatCached(date: Date, type: "cozy" | "compact" | "tooltip", fmt: str
 
 function toDate(input: unknown): Date | null {
     if (input instanceof Date) return Number.isNaN(input.getTime()) ? null : input;
+    if (typeof input === "object" && input !== null) {
+        const internalDate = (input as { _d?: unknown; })._d;
+        if (internalDate instanceof Date) {
+            return Number.isNaN(internalDate.getTime()) ? null : internalDate;
+        }
+    }
     if (typeof input === "number" && Number.isFinite(input)) {
         const ms = input > 1e9 && input < 1e11 ? input * 1000 : input;
         const d = new Date(ms);
@@ -151,7 +178,7 @@ function renderTimestamp(input: unknown, type: "cozy" | "compact" | "tooltip"): 
     const date = toDate(input);
     if (!date) return "";
 
-    const fmt = settings.store.format ?? "HH:mm:ss";
+    const fmt = settings.plain.format ?? "HH:mm:ss";
     return formatCached(date, type, fmt);
 }
 
@@ -175,7 +202,7 @@ export default definePlugin({
             predicate: () => !isPluginEnabled("CustomTimestamps"),
             replacement: [
                 {
-                    // Subscribe component to the 1s tick
+                    // Subscribe component to settings changes
                     match: /(?<=\.memo\(function\(\i\)\{)/,
                     replace: "$self.useGlobalTick();",
                 },
@@ -210,7 +237,8 @@ export default definePlugin({
     ],
 
     start() {
-        startTick();
+        formatCache.clear();
+        dayPrefixCache.clear();
     },
 
     stop() {
