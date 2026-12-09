@@ -6,6 +6,7 @@
 
 import "./hoverPerformance.css";
 
+import { RuntimeInteractions } from "@api/RuntimeInterposition";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { React } from "@webpack/common";
@@ -19,6 +20,22 @@ interface NameplateCanvasProps {
     containerClassName?: string;
     style?: React.CSSProperties;
 }
+
+const INPUT_QUIET_WINDOW_MS = 140;
+let lastUserInputTs = 0;
+
+function markUserInput() {
+    lastUserInputTs = performance.now();
+}
+
+function isUserInteracting(): boolean {
+    return RuntimeInteractions.isActive() || (lastUserInputTs !== 0 && performance.now() - lastUserInputTs < INPUT_QUIET_WINDOW_MS);
+}
+
+const CANVAS_BASE_STYLE: React.CSSProperties = {
+    contain: "paint",
+    transform: "translateZ(0)",
+};
 
 function NameplateCanvasVideo({
     staticAsset,
@@ -38,6 +55,10 @@ function NameplateCanvasVideo({
 
         let alive = true;
         let drawnFirstFrame = false;
+        let sized = false;
+        let targetW = 0;
+        let targetH = 0;
+        let lastMediaTime = -1;
         let vfcHandle = 0;
         let playTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -49,37 +70,69 @@ function NameplateCanvasVideo({
         video.src = animatedAsset;
 
         const ctx = canvas.getContext("2d");
-        const drawFrame = () => {
+        const drawFrame = (_now?: DOMHighResTimeStamp, meta?: { mediaTime?: number; }) => {
             if (!alive || !ctx) return;
-            const vw = video.videoWidth;
-            const vh = video.videoHeight;
-            if (vw > 0 && vh > 0) {
-                if (canvas.width !== vw || canvas.height !== vh) {
-                    canvas.width = vw;
-                    canvas.height = vh;
+
+            // Never contend with active user interactions or hidden documents once the first frame is drawn
+            if (!document.hidden && (!drawnFirstFrame || !isUserInteracting())) {
+                const mediaTime = meta?.mediaTime;
+                if (!drawnFirstFrame || mediaTime === undefined || mediaTime !== lastMediaTime) {
+                    const vw = video.videoWidth;
+                    const vh = video.videoHeight;
+                    if (vw > 0 && vh > 0) {
+                        if (!sized) {
+                            sized = true;
+                            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                            const displayH = canvas.clientHeight || vh;
+                            targetH = Math.min(vh, Math.max(1, Math.round(displayH * dpr)));
+                            targetW = Math.min(vw, Math.max(1, Math.round(targetH * (vw / vh))));
+                        }
+                        if (canvas.width !== targetW || canvas.height !== targetH) {
+                            canvas.width = targetW;
+                            canvas.height = targetH;
+                        }
+                        if (!drawnFirstFrame) {
+                            drawnFirstFrame = true;
+                            canvas.style.backgroundImage = "";
+                        }
+                        if (mediaTime !== undefined) lastMediaTime = mediaTime;
+                        ctx.clearRect(0, 0, targetW, targetH);
+                        ctx.drawImage(video, 0, 0, targetW, targetH);
+                    }
                 }
-                if (!drawnFirstFrame) {
-                    drawnFirstFrame = true;
-                    canvas.style.backgroundImage = "";
-                }
-                ctx.clearRect(0, 0, vw, vh);
-                ctx.drawImage(video, 0, 0, vw, vh);
             }
+
             if (typeof video.requestVideoFrameCallback === "function") {
                 vfcHandle = video.requestVideoFrameCallback(drawFrame);
             }
         };
+
+        const playVideo = () => {
+            if (!alive || document.hidden || !canvas.isConnected) return;
+            video.play().catch(err => {
+                if (!(err instanceof DOMException && err.name === "AbortError")) {
+                    // Ignore autoplay policy or transient detach errors
+                }
+            });
+        };
+
+        const onVisibilityChange = () => {
+            if (!alive) return;
+            if (document.hidden) {
+                video.pause();
+            } else {
+                playVideo();
+            }
+        };
+
+        document.addEventListener("visibilitychange", onVisibilityChange);
 
         const startPlayback = () => {
             if (!alive || !canvas.isConnected) return;
             if (typeof video.requestVideoFrameCallback === "function") {
                 vfcHandle = video.requestVideoFrameCallback(drawFrame);
             }
-            video.play().catch(err => {
-                if (!(err instanceof DOMException && err.name === "AbortError")) {
-                    // Ignore autoplay policy or transient detach errors
-                }
-            });
+            playVideo();
         };
 
         // Keep 60ms debounce for hover-triggered nameplates; start immediately if already looping/account
@@ -91,6 +144,7 @@ function NameplateCanvasVideo({
 
         return () => {
             alive = false;
+            document.removeEventListener("visibilitychange", onVisibilityChange);
             if (playTimer !== null) clearTimeout(playTimer);
             if (vfcHandle && typeof video.cancelVideoFrameCallback === "function") {
                 video.cancelVideoFrameCallback(vfcHandle);
@@ -101,20 +155,26 @@ function NameplateCanvasVideo({
         };
     }, [animatedAsset, shouldPlay, loop]);
 
+    const canvasStyle = React.useMemo<React.CSSProperties>(
+        () => staticAsset
+            ? {
+                ...CANVAS_BASE_STYLE,
+                backgroundImage: `url(${staticAsset})`,
+                backgroundSize: "contain",
+                backgroundRepeat: "no-repeat",
+                backgroundPosition: "center",
+            }
+            : CANVAS_BASE_STYLE,
+        [staticAsset]
+    );
+
     return React.createElement(
         "div",
         { className: containerClassName, style },
         React.createElement("canvas", {
             ref: canvasRef,
             className,
-            style: staticAsset
-                ? {
-                    backgroundImage: `url(${staticAsset})`,
-                    backgroundSize: "contain",
-                    backgroundRepeat: "no-repeat",
-                    backgroundPosition: "center",
-                }
-                : undefined,
+            style: canvasStyle,
         })
     );
 }
@@ -318,9 +378,15 @@ export default definePlugin({
 
     start() {
         startStylesheetConsolidation();
+        window.addEventListener("pointerdown", markUserInput, { capture: true, passive: true });
+        window.addEventListener("keydown", markUserInput, { capture: true, passive: true });
+        window.addEventListener("wheel", markUserInput, { capture: true, passive: true });
     },
 
     stop() {
+        window.removeEventListener("pointerdown", markUserInput, { capture: true });
+        window.removeEventListener("keydown", markUserInput, { capture: true });
+        window.removeEventListener("wheel", markUserInput, { capture: true });
         stopStylesheetConsolidation();
     },
 
