@@ -959,6 +959,25 @@ function tick() {
     }
 }
 
+function syncPollingInterval() {
+    const active = Boolean(SelectedChannelStore?.getVoiceChannelId?.() || getConnection());
+    if (active) {
+        if (intervalId === undefined) {
+            intervalId = setInterval(tick, POLL_MS);
+        }
+        tick();
+    } else {
+        if (intervalId !== undefined) {
+            clearInterval(intervalId);
+            intervalId = undefined;
+        }
+        if (connection !== null || meters.size > 0) {
+            tick();
+            parkFrameLoop();
+        }
+    }
+}
+
 // The fill translates inside its clipped box. No will-change: a layer per
 // fill made Chromium re-layerize the whole call view every frame.
 const BAR_STYLE: React.CSSProperties = {
@@ -1260,6 +1279,15 @@ export default definePlugin({
         }
     ],
 
+    flux: {
+        VOICE_CHANNEL_SELECT() {
+            syncPollingInterval();
+        },
+        RTC_CONNECTION_STATE() {
+            syncPollingInterval();
+        }
+    },
+
     renderMeter(userId: string) {
         return <VoiceMeter userId={userId} style={{ flexShrink: 0 }} />;
     },
@@ -1274,7 +1302,7 @@ export default definePlugin({
             settings.store.peakHoldEnabled = true;
         }
         document.addEventListener("visibilitychange", onVisibilityChange);
-        intervalId = setInterval(tick, POLL_MS);
+        syncPollingInterval();
     },
 
     stop() {
