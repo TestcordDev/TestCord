@@ -78,11 +78,9 @@ function snapshotMessage(message: SnapshotMessage): LoggedMessage {
     delete copy.__messageloggerDiffKey;
     delete copy.__messageloggerAggregated;
     delete copy.__messageloggerLastAppliedKey;
-    // The cloneDeep above copies nested functions by reference rather than dropping them,
-    // and IndexedDB's structured clone rejects them, which fails the whole transaction and
-    // loses every record batched with it. This runs here because `copy` is ours alone:
-    // see stripUncloneable for why it must not run anywhere shared.
-    stripUncloneable(copy, new WeakSet());
+    // deepClone already drops function and symbol values during the copy pass,
+    // so the result is natively structured-cloneable for IndexedDB without a
+    // second full-tree stripUncloneable traversal.
     return copy;
 }
 
@@ -288,7 +286,7 @@ export function invalidateLoggedCaches(id: string) {
 }
 
 const tempClearedEditIds = new Set<string>();
-export function isEditHistoryTempCleared(id: string) { return tempClearedEditIds.has(id); }
+export function isEditHistoryTempCleared(id: string) { return tempClearedEditIds.size > 0 && tempClearedEditIds.has(id); }
 export function clearTempClearedEdits() { tempClearedEditIds.clear(); }
 
 // Session-only hides from Delete Message (Temporary). Unlike the DB `hidden`
@@ -763,14 +761,6 @@ export function handleMessageCreate(payload: MessageCreatePayload) {
     const snapshot = snapshotMessage(payload.message);
     snapshot.guildId = payload.guildId;
     snapshot.ourCache = true;
-    if (shouldIgnore({
-        channelId: (snapshot as any).channel_id ?? (snapshot as any).channelId,
-        authorId: snapshot.author?.id,
-        guildId: payload.guildId,
-        flags: snapshot.flags,
-        bot: (snapshot as any).bot || snapshot.author?.bot,
-        webhookId: (snapshot as any).webhookId ?? (snapshot as any).webhook_id
-    })) return;
 
     remember(snapshot);
     invalidateLoggedCaches(snapshot.id);

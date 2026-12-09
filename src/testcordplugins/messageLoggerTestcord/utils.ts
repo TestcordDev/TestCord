@@ -11,12 +11,16 @@ export const cl = classNameFactory("vc-testcord-ml-");
 export function deepClone<T>(value: T): T {
     if (value == null || typeof value !== "object") return value;
     if (value instanceof Date) return new Date(value.getTime()) as never;
+    if (value instanceof RegExp || value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return value;
+    if (typeof Blob !== "undefined" && value instanceof Blob) return value;
     if (Array.isArray(value)) {
         const len = value.length;
-        const out = new Array(len);
+        const out: unknown[] = [];
         for (let i = 0; i < len; i++) {
             const item = value[i];
-            out[i] = item != null && typeof item === "object" ? deepClone(item) : item;
+            const t = typeof item;
+            if (t === "function" || t === "symbol") continue;
+            out.push(item !== null && t === "object" ? deepClone(item) : item);
         }
         return out as never;
     }
@@ -25,7 +29,7 @@ export function deepClone<T>(value: T): T {
         if (!Object.hasOwn(value, key)) continue;
         const v = (value as Record<string, unknown>)[key];
         const t = typeof v;
-        if (t === "function") continue;
+        if (t === "function" || t === "symbol") continue;
         out[key] = v !== null && t === "object" ? deepClone(v) : v;
     }
     return out as never;
