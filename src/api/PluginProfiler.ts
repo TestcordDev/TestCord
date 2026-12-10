@@ -134,6 +134,8 @@ let disposeRemoveEventListener: (() => void) | null = null;
 
 const intervalOwners = new Map<number, string>();
 const listenerOwners = new WeakMap<EventTarget, Map<string, Map<EventListenerOrEventListenerObject, string>>>();
+const trackedListenerFns = new WeakSet<EventListenerOrEventListenerObject>();
+let totalTrackedListeners = 0;
 const listenerCountByPlugin = new Map<string, number>();
 const sourceSnippets = new Map<string, SourceSnippet[]>();
 const measuredFunctions = new WeakSet<object>();
@@ -148,10 +150,6 @@ const measuredFunctions = new WeakSet<object>();
  * `new Error().stack` and ran four regexes over it on *every* `addEventListener` and
  * `setInterval` call in the whole client, and could only ever return null.
  */
-function currentPlugin(): string | undefined {
-    return activeStack.length > 0 ? activeStack[activeStack.length - 1] : undefined;
-}
-
 function emptySession(startedAt: number): SessionTotals {
     return { startedAt, cpuTimeMs: 0, callCount: 0, maxCallMs: 0, slowSpikes: 0, asyncTimeMs: 0, surfaces: {} };
 }
@@ -454,6 +452,8 @@ function rememberListener(target: EventTarget, type: string, listener: EventList
     if (listenersForType.has(listener)) return;
 
     listenersForType.set(listener, pluginName);
+    trackedListenerFns.add(listener);
+    totalTrackedListeners++;
     rememberSourceSnippet(pluginName, `event listener ${type}`, `event listener ${type}`, getListenerSource(listener));
     changeListenerCount(pluginName, 1);
     notifySubscribers();
@@ -477,7 +477,11 @@ function forgetListener(target: EventTarget, type: string, listener: EventListen
     if (!pluginName) return;
 
     listenersForType.delete(listener);
-    if (listenersForType.size === 0) targetListeners.delete(key);
+    if (listenersForType.size === 0) {
+        targetListeners.delete(key);
+        if (targetListeners.size === 0) listenerOwners.delete(target);
+    }
+    if (totalTrackedListeners > 0) totalTrackedListeners--;
     changeListenerCount(pluginName, -1);
 
     if (metricsRegistry.has(pluginName)) notifySubscribers();
@@ -545,10 +549,10 @@ export const PluginProfiler = {
         const clearIntervalOrig = originalClearInterval;
 
         window.setInterval = ((handler: string | ((...args: unknown[]) => void), timeout?: number, ...args: unknown[]) => {
-            const pluginName = currentPlugin();
-            if (!pluginName || typeof handler !== "function") {
+            if (activeStack.length === 0 || typeof handler !== "function") {
                 return setIntervalOrig(handler as any, timeout, ...args);
             }
+            const pluginName = activeStack[activeStack.length - 1];
 
             let id = 0;
             const wrapped = (...callbackArgs: unknown[]) =>
@@ -564,7 +568,7 @@ export const PluginProfiler = {
         }) as typeof window.setInterval;
 
         window.clearInterval = ((id?: number) => {
-            if (id !== undefined) {
+            if (id !== undefined && intervalOwners.size !== 0) {
                 const pluginName = intervalOwners.get(id);
                 if (pluginName) {
                     intervalOwners.delete(id);
@@ -588,9 +592,8 @@ export const PluginProfiler = {
                 listener: EventListenerOrEventListenerObject | null,
                 options?: boolean | AddEventListenerOptions
             ) {
-                const pluginName = currentPlugin();
-                if (pluginName && listener) {
-                    rememberListener(this, type, listener, pluginName, options);
+                if (activeStack.length !== 0 && listener) {
+                    rememberListener(this, type, listener, activeStack[activeStack.length - 1], options);
                 }
                 return next.call(this, type, listener, options);
             }
@@ -606,7 +609,7 @@ export const PluginProfiler = {
                 listener: EventListenerOrEventListenerObject | null,
                 options?: boolean | EventListenerOptions
             ) {
-                if (listener) {
+                if (totalTrackedListeners !== 0 && listener && trackedListenerFns.has(listener)) {
                     forgetListener(this, type, listener, options);
                 }
                 return next.call(this, type, listener, options);
