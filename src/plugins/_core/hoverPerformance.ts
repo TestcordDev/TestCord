@@ -703,5 +703,24 @@ export default definePlugin({
                 },
             ],
         },
+
+        // topOffsetsBySurface (335144): ResizeObserver.observe(el) already fires an initial measurement
+        // after Chromium's single layout pass before paint on the same frame. Calling getBoundingClientRect()
+        // synchronously inside useLayoutEffect right before observe() forced a redundant ~14ms full-page
+        // UpdateLayoutTree + Layout on every channel/DM/guild switch. Also guard Zustand setState against
+        // identical offset values to avoid redundant subscriber notifications.
+        {
+            find: "topOffsetsBySurface:new Map",
+            replacement: [
+                {
+                    match: /function (\i)\((\i),(\i),(\i)\)\{(\i)\.setState\((\i)=>\{let (\i)=new Map\(\6\.topOffsetsBySurface\.get\(\2\)\);null==\4\?\7\.delete\(\3\):\7\.set\(\3,\4\);let (\i)=new Map\(\6\.topOffsetsBySurface\);return \8\.set\(\2,\7\),\{topOffsetsBySurface:\8\}\}\)\}/,
+                    replace: "function $1($2,$3,$4){$5.setState($6=>{let _vcP=$6.topOffsetsBySurface.get($2);if(null==$4){if(null==_vcP||!_vcP.has($3))return $6}else if(null!=_vcP&&_vcP.get($3)===$4)return $6;let $7=new Map(_vcP);null==$4?$7.delete($3):$7.set($3,$4);let $8=new Map($6.topOffsetsBySurface);return $8.set($2,$7),{topOffsetsBySurface:$8}})}",
+                },
+                {
+                    match: /(function (\i)\(\)\{null!=(\i)&&\i\(\i,\i,\3\.getBoundingClientRect\(\)\.bottom\)\})\2\(\);(let \i=new ResizeObserver\(\2\);)/,
+                    replace: "$1$4",
+                },
+            ],
+        },
     ],
 });
