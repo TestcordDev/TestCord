@@ -23,9 +23,18 @@ interface NameplateCanvasProps {
 
 const INPUT_QUIET_WINDOW_MS = 320;
 let lastUserInputTs = 0;
+let lastPointerMoveMarkTs = 0;
 
 function markUserInput() {
     lastUserInputTs = performance.now();
+}
+
+function markPointerMove() {
+    const now = performance.now();
+    if (now - lastPointerMoveMarkTs >= 80) {
+        lastPointerMoveMarkTs = now;
+        lastUserInputTs = now;
+    }
 }
 
 function isUserInteracting(): boolean {
@@ -421,12 +430,14 @@ export default definePlugin({
     start() {
         startStylesheetConsolidation();
         window.addEventListener("pointerdown", markUserInput, { capture: true, passive: true });
+        window.addEventListener("pointermove", markPointerMove, { capture: true, passive: true });
         window.addEventListener("keydown", markUserInput, { capture: true, passive: true });
         window.addEventListener("wheel", markUserInput, { capture: true, passive: true });
     },
 
     stop() {
         window.removeEventListener("pointerdown", markUserInput, { capture: true });
+        window.removeEventListener("pointermove", markPointerMove, { capture: true });
         window.removeEventListener("keydown", markUserInput, { capture: true });
         window.removeEventListener("wheel", markUserInput, { capture: true });
         stopStylesheetConsolidation();
@@ -867,6 +878,19 @@ export default definePlugin({
                     replace: "$1.onload=()=>{let _img=$1;$1.onerror=$1.onload=null;$1=null;let _run=()=>{try{$2($3(_img,5,10))}finally{_img=null}};requestAnimationFrame(()=>setTimeout(_run,0))}",
                 },
             ],
+        },
+
+        // OverflowTooltip (3026):
+        // Calling e.offsetWidth >= e.scrollWidth synchronously in onMouseEnter forces a full style+layout flush
+        // on every single hovered member, channel, and DM row during cursor sweeps — even though the tooltip
+        // has a 500ms delay. Defer the overflow measurement by 80ms (cancelled on mouseleave/unmount) and reduce
+        // the downstream tooltip delay by 80ms so genuine hovers still open at the exact same 500ms.
+        {
+            find: "offsetHeight+1>=",
+            replacement: {
+                match: /((\i)=(\i)\.useRef\(null\),\i=\i\?\?\("string"==typeof \i&&\i\),)(\i)=\{\};return null!=(\i)&&\5>1&&\(\4=\{lineClamp:\5,WebkitLineClamp:\5\}\),(\(0,\i\.jsx\)\(\i\.ST,\{\.\.\.\i,position:\i\?\?"top",delay:)(\i\?\?500)(,text:\i,"aria-label":\i,children:\i=>\{let\{onMouseEnter:(\i),onMouseLeave:(\i)\}=\i;return\(0,\i\.jsx\)\("div",\{className:\i\(\)\(\i,\{\[\i\.\i\]:1===\5,\[\i\.\i\]:\5>1\}\),ref:\2,"aria-hidden":\i\["aria-hidden"\],)onMouseEnter:\(\)=>\{let\{current:(\i)\}=\2;null==\11\|\|\5>1&&\11\.offsetHeight\+1>=\11\.scrollHeight\|\|1===\5&&\11\.offsetWidth>=\11\.scrollWidth\|\|\9\?\.\(\)\},onMouseLeave:\10,/,
+                replace: "$1_vcT=$3.useRef(0),_vcCl=$3.useEffect(()=>()=>clearTimeout(_vcT.current),[]),$4=null!=$5&&$5>1?{lineClamp:$5,WebkitLineClamp:$5}:void 0;return$6Math.max(0,($7)-80)$8onMouseEnter:()=>{if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}_vcT.current=setTimeout(()=>{_vcT.current=0;let $11=$2.current;null==$11||$5>1&&$11.offsetHeight+1>=$11.scrollHeight||1===$5&&$11.offsetWidth>=$11.scrollWidth||$9?.()},80)},onMouseLeave:()=>{if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}$10?.()},",
+            },
         },
     ],
 });
