@@ -849,5 +849,24 @@ export default definePlugin({
                 },
             ],
         },
+
+        // ImageUtils dominant-color extractor (515718):
+        // 1. Reuse a single offscreen software canvas with { willReadFrequently: true } to eliminate
+        //    Chromium's synchronous ~7ms GPU->CPU readback stall on getImageData()
+        // 2. Defer MMCQ quantization in i.onload past the active paint frame (rAF -> setTimeout(0)) so
+        //    dominant-color extraction never blocks DM channel switches or user profile popout opens
+        {
+            find: "Input data is not a valid image.",
+            replacement: [
+                {
+                    match: /function (\i)\((\i),(\i),(\i)\)\{let (\i)=document\.createElement\("canvas"\),(\i)=\5\.getContext\("2d"\);if\(null==\6\)return (\i);let (\i)=\5\.width=0===\2\.width\?128:\2\.width,(\i)=\5\.height=0===\2\.height\?128:\2\.height;\6\.drawImage\(\2,0,0,\8,\9\);/,
+                    replace: 'let _vcC,_vcX;function $1($2,$3,$4){let $5=_vcC??=(_vcC=document.createElement("canvas")),$6=_vcX??=(_vcX=$5.getContext("2d",{willReadFrequently:!0}));if(null==$6)return $7;let $8=0===$2.width?128:$2.width,$9=0===$2.height?128:$2.height;if($5.width!==$8)$5.width=$8;if($5.height!==$9)$5.height=$9;$6.clearRect(0,0,$8,$9);$6.drawImage($2,0,0,$8,$9);',
+                },
+                {
+                    match: /(\i)\.onload=\(\)=>\{(\i)\((\i)\(\1,5,10\)\),\1\.onerror=\1\.onload=null,\1=null\}/,
+                    replace: "$1.onload=()=>{let _img=$1;$1.onerror=$1.onload=null;$1=null;let _run=()=>{try{$2($3(_img,5,10))}finally{_img=null}};requestAnimationFrame(()=>setTimeout(_run,0))}",
+                },
+            ],
+        },
     ],
 });
