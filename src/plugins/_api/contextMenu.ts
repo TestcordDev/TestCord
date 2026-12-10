@@ -318,10 +318,11 @@ export default definePlugin({
             }
         },
 
-        // Legacy VoidTooltip:
-        // 1. Resolve domElementRef before setState and drop flushSync so hover open/close runs in 1 batched commit
-        // 2. Coalesce rapid sweeps (32ms when leaving another tooltip within 80ms) while keeping isolated hovers synchronous
-        // 3. Skip 100ms spring exit animation when closing within 80ms of opening during a rapid sweep
+        // Legacy VoidTooltip (664343):
+        // 1. Lazily mount react-spring useTransition child (y) and Timeout (A.Ep) only once shown
+        // 2. Resolve domElementRef before setState and drop flushSync so hover open/close runs in 1 batched commit
+        // 3. Coalesce rapid sweeps (32ms when leaving another tooltip within 80ms) while keeping isolated hovers synchronous
+        // 4. Skip 100ms spring exit animation when closing within 80ms of opening during a rapid sweep
         {
             find: "VoidTooltip cannot find DOM node",
             replacement: [
@@ -330,12 +331,24 @@ export default definePlugin({
                     replace: "$1let _vcO=$3.useRef(0),_vcP=$3.useRef(!1);$2&&!_vcP.current&&(_vcO.current=performance.now()),_vcP.current=$2;$4immediate:!$2&&_vcO.current>0&&performance.now()-_vcO.current<80,",
                 },
                 {
+                    match: /showTimeout=new (\i)\.Ep;/,
+                    replace: "showTimeout=null;_vcST(){return this.showTimeout??=new $1.Ep}",
+                },
+                {
+                    match: /this\.showTimeout\.stop\(\)/g,
+                    replace: "this.showTimeout?.stop()",
+                },
+                {
                     match: /componentDidUpdate\((\i),(\i)\)\{let (\i)=this\.shouldShowTooltip\(this\.props,this\.state\);\3!==this\.shouldShowTooltip\(\1,\2\)&&\(\3\?this\.setDomElement\(\):this\.hasDomElement=!1\)\}/,
                     replace: "componentDidUpdate($1,$2){this._vcPending=void 0;let $3=this.shouldShowTooltip(this.props,this.state);$3!==this.shouldShowTooltip($1,$2)&&($3?!this.hasDomElement&&this.setDomElement():this.hasDomElement=!1)}",
                 },
                 {
+                    match: /((\i)=this\.shouldShowTooltip\(this\.props,this\.state\)&&this\.hasDomElement,(\i)=null;)/,
+                    replace: "$1if($2)this._vcSh=!0;else if(!this._vcSh)return null;",
+                },
+                {
                     match: /null!=(\i)\?this\.showTimeout\.start\(\1,\(\)=>this\.toggleShow\(!0\),!1\):this\.toggleShow\(!0\)/,
-                    replace: "let _vcD=Vencord.Api.ContextMenu._getTooltipSweepDelay($1);null!=$1||_vcD>0?this.showTimeout.start(_vcD,()=>this.toggleShow(!0),!1):this.toggleShow(!0)",
+                    replace: "let _vcD=Vencord.Api.ContextMenu._getTooltipSweepDelay($1);null!=$1||_vcD>0?this._vcST().start(_vcD,()=>this.toggleShow(!0),!1):this.toggleShow(!0)",
                 },
                 {
                     match: /toggleShow\((\i)\)\{this\.state\.shouldShowTooltip!==\1&&\(\1\?this\.props\.onTooltipShow\?\.\(\):this\.props\.onTooltipHide\?\.\(\),\i\.flushSync\(\(\)=>\{this\.setState\(\{shouldShowTooltip:\1\}\)\}\)\)\}/,
