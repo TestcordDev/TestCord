@@ -239,9 +239,13 @@ function syncVisibleTestcordSidebarTabs(tabs: TestcordTabDescriptor[], visibleKe
     let attempts = 0;
 
     function sync() {
-        const sidebarRoot =
-            document.querySelector<HTMLElement>('[class*="standardSidebarView"] [role="tablist"], [class*="sidebarRegion"] nav, [class*="standardSidebarView"]')
-            ?? document;
+        const sidebarRoot = document.querySelector<HTMLElement>(
+            '[class*="standardSidebarView"] [role="tablist"], [class*="sidebarRegion"] nav, [class*="standardSidebarView"], [role="dialog"] [role="tablist"], [role="dialog"] nav'
+        );
+        if (!sidebarRoot) {
+            if (attempts++ < 10) requestAnimationFrame(sync);
+            return;
+        }
         const candidates = sidebarRoot.querySelectorAll<HTMLElement>('[role="tab"], [role="button"], [class*="item"]');
         let matched = 0;
 
@@ -260,7 +264,7 @@ function syncVisibleTestcordSidebarTabs(tabs: TestcordTabDescriptor[], visibleKe
             candidate.style.order = String(orderIndex.get(tab.key) ?? 0);
         }
 
-        if (matched < tabs.length && (sidebarRoot === document || matched === 0) && attempts++ < 10) requestAnimationFrame(sync);
+        if (matched < tabs.length && matched === 0 && attempts++ < 10) requestAnimationFrame(sync);
     }
 
     requestAnimationFrame(sync);
