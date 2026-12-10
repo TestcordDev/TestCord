@@ -21,7 +21,7 @@ interface NameplateCanvasProps {
     style?: React.CSSProperties;
 }
 
-const INPUT_QUIET_WINDOW_MS = 140;
+const INPUT_QUIET_WINDOW_MS = 320;
 let lastUserInputTs = 0;
 
 function markUserInput() {
@@ -147,7 +147,7 @@ function NameplateCanvasVideo({
 
         // Static poster renders immediately; defer off-DOM video decoder startup past the
         // interaction frame so hover sweeps and channel switches pay zero media-pipeline cost.
-        playTimer = setTimeout(startPlayback, 60);
+        playTimer = setTimeout(startPlayback, 220);
 
         return () => {
             alive = false;
