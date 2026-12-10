@@ -404,6 +404,11 @@ function stopStylesheetConsolidation() {
     lazyMergedStyle = null;
 }
 
+let cachedUseSyncExternalStore: typeof React.useSyncExternalStore | null = null;
+function useSyncExternalStoreFast<T>(subscribe: (cb: () => void) => () => void, getSnapshot: () => T): T {
+    return (cachedUseSyncExternalStore ??= React.useSyncExternalStore)(subscribe, getSnapshot);
+}
+
 export default definePlugin({
     id: "HoverPerformance",
     name: "HoverPerformance",
@@ -411,6 +416,7 @@ export default definePlugin({
     authors: [Devs.Ven],
     required: true,
     NameplateCanvasVideo,
+    _useSyncExternalStore: useSyncExternalStoreFast,
 
     start() {
         startStylesheetConsolidation();
@@ -800,6 +806,19 @@ export default definePlugin({
                     replace: '((_c)=>{let _h=_vcHC.get(_c);if(void 0!==_h)return _h;let{main:$2,light1:$3,light2:$4,dark1:$5,dark2:$6,toonStroke:$7,neonStroke:$8}=(0,$9.$0)(_c),_v={[$10]:$2,"--custom-display-name-styles-light-1-color":$3,"--custom-display-name-styles-light-2-color":$4,"--custom-display-name-styles-dark-1-color":$5,"--custom-display-name-styles-dark-2-color":$6,"--custom-display-name-styles-toon-stroke-color":$7,"--custom-display-name-styles-neon-stroke-color":$8};return _vcHC.size>=512&&_vcHC.clear(),_vcHC.set(_c,_v),_v})($11[0])',
                 },
             ],
+        },
+
+        // UserSettingsProto setting factories (646769):
+        // Every call to *.useSetting() across Discord (10+ per message in MessageAccessories alone, plus channels,
+        // popouts, and inbox) allocated fresh [store] arrays and registered separate Flux subscriptions (2 per
+        // selectively synced Mt setting!). Replace with a single shared listener per store, epoch-memoized
+        // per-setting snapshots, and React.useSyncExternalStore (8 hooks -> 1 hook on Mt, 4 -> 1 on c$, 0 allocs).
+        {
+            find: "useIsEligible:",
+            replacement: {
+                match: /(var \i=\i\(\d+\),(\i)=\i\(\d+\),(\i)=\i\(\d+\),(\i)=\i\(\d+\),(\i)=\i\(\d+\),(\i)=\i\(\d+\);function (\i)\(\i,\i\)\{return function\(\i\)\{return"function"==typeof \i\?\i\(\i\(\i\(\)\)\):\i\(\i\)\}\})(\i\.d\(\i,\{\},\{)(\i):function\(\i,\i,\i\)\{let \i=\(\)=>\{let \i=\3\.A\.getState\(\)\[\i\];return \i\?\.settings\[\i\]\?\?\i\.getSetting\(\)\};return\{getSetting:\i,useSetting:\(\)=>\{let \i=\i\.useSetting\(\);return\(0,\i\.bG\)\(\[\3\.A\],\(\)=>\{let \i=\3\.A\.getState\(\)\[\i\];return \i\?\.settings\[\i\]\}\)\?\?\i\},updateSetting:\7\(\i,function\(\i\)\{return \3\.A\.shouldSync\(\i\)\?\i\.updateSetting\(\i\):\(\2\.h\.dispatch\(\{type:"SELECTIVELY_SYNCED_USER_SETTINGS_UPDATE",changes:\{\[\i\]:\{settings:\{\[\i\]:\i\}\}\}\}\),Promise\.resolve\(\)\)\}\)\}\},(\i:function\(\i,\i,\i,\i\)\{function \i\(\)\{return \i\(\)\?\?\i\.getSetting\(\)\}return\{getSetting:\i,useSetting:\(\)=>\{let \i=\i\.useSetting\(\);return \i\(\)\?\?\i\},updateSetting:\7\(\i,\i=>\(\2\.h\.dispatch\(\{type:"USER_SETTINGS_OVERRIDE_CLEAR",settings:\[\i\]\}\),\i\.updateSetting\(\i\)\)\)\}\},)(\i):function\(\i,\i,\i,\i\)\{let\{delay:\i=\6\.Sb\.INFREQUENT_USER_ACTION,comparator:\i=\(\i,\i\)=>\i===\i\}=arguments\.length>4&&void 0!==arguments\[4\]\?arguments\[4\]:\{\},\i=\(\)=>\i\(\5\.A\.settings\[\i\]\?\.\[\i\]\);return\{getSetting:\i,updateSetting:\7\(\i,\i=>\4\.wc\.updateAsync\(\i,\i=>\{\i\[\i\]=\i\(\i,\i\[\i\]\)\},\i\)\),useSetting:\(\)=>\(0,\i\.bG\)\(\[\5\.A\],\i,void 0,\i\)\}\},/,
+                replace: '$1let _vcVL=0,_vcVA=0,_vcVLA=0,_vcInL=!1,_vcInA=!1,_vcSL=new Set,_vcSA=new Set,_vcSLA=new Set;function _vcEL(){if(!_vcInL){_vcInL=!0;_vcVL++;_vcVLA++;$5.A.addReactChangeListener(()=>{_vcVL++;_vcVLA++;_vcSL.forEach(_f=>_f());_vcSLA.forEach(_f=>_f())})}}function _vcEA(){if(!_vcInA){_vcInA=!0;_vcVA++;_vcVLA++;$3.A.addReactChangeListener(()=>{_vcVA++;_vcVLA++;_vcSA.forEach(_f=>_f());_vcSLA.forEach(_f=>_f())})}}function _vcSubL(_cb){_vcEL();_vcSL.add(_cb);return()=>_vcSL.delete(_cb)}function _vcSubA(_cb){_vcEA();_vcSA.add(_cb);return()=>_vcSA.delete(_cb)}function _vcSubLA(_cb){_vcEL();_vcEA();_vcSLA.add(_cb);return()=>_vcSLA.delete(_cb)}$8$9:function(_e,_t,_n){let _s=()=>{let _i=$3.A.getState()[_t];return _i?.settings[_n]??_e.getSetting()},_v,_ver=-1,_c=_e._vcL,_snap=_c?()=>{_vcInL||_vcEL();_vcInA||_vcEA();if(_ver!==_vcVLA){let _nv=_s();if(_ver===-1||!_c(_v,_nv))_v=_nv;_ver=_vcVLA}return _v}:null,_gA=_c?null:()=>{_vcInA||_vcEA();if(_ver!==_vcVA){let _nv=$3.A.getState()[_t]?.settings[_n];if(_ver===-1||_v!==_nv)_v=_nv;_ver=_vcVA}return _v};return{getSetting:_s,useSetting:_c?()=>$self._useSyncExternalStore(_vcSubLA,_snap):()=>{let _r=_e.useSetting();return $self._useSyncExternalStore(_vcSubA,_gA)??_r},updateSetting:$7(_s,function(_i){return $3.A.shouldSync(_t)?_e.updateSetting(_i):($2.h.dispatch({type:"SELECTIVELY_SYNCED_USER_SETTINGS_UPDATE",changes:{[_t]:{settings:{[_n]:_i}}}}),Promise.resolve())}),_vcSubLA:_c?_vcSubLA:void 0}},$10$11:function(_e,_t,_n,_r){let{delay:_a=$6.Sb.INFREQUENT_USER_ACTION,comparator:_c=(_x,_y)=>_x===_y}=arguments.length>4&&void 0!==arguments[4]?arguments[4]:{},_u=()=>_n($5.A.settings[_e]?.[_t]),_v,_ver=-1,_snap=()=>{_vcInL||_vcEL();if(_ver!==_vcVL){let _nv=_u();if(_ver===-1||!_c(_v,_nv))_v=_nv;_ver=_vcVL}return _v};return{getSetting:_u,updateSetting:$7(_u,_x=>$4.wc.updateAsync(_e,_o=>{_o[_t]=_r(_x,_o[_t])},_a)),useSetting:()=>$self._useSyncExternalStore(_vcSubL,_snap),_vcL:_c}},',
+            },
         },
     ],
 });
