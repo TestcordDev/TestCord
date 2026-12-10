@@ -353,6 +353,7 @@ function BadgeLayoutEditor({ modalProps, userId, getCandidates }: { modalProps: 
                         await refreshBadgeLayoutsForUser(userId);
                         const synced = getSyncedBadgeLayout(userId);
                         setBadges(applyBadgeOrder(getCandidates(), synced?.layout.order ?? []));
+                        setShareCosmetics((synced?.layout.cosmetics.length ?? 0) > 0);
                         setRevision(synced?.revision ?? 0);
                     }, "Loaded the current synced layout, or the default order if none is shared.")}
                 >

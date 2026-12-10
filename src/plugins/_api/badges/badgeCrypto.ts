@@ -494,6 +494,19 @@ export async function computeClientBlindToken(discordId: string, clientBlindSalt
     return bytesToBase64Url(mac);
 }
 
+export async function computeBadgeSlotHash(
+    discordId: string,
+    badgeIdentifier: string,
+    badgeClientKey: Uint8Array,
+    signal?: AbortSignal
+): Promise<Uint8Array> {
+    signal?.throwIfAborted();
+    const cleanId = discordId.trim();
+    const mac = await hmacSha256(badgeClientKey, utf8ToBytes(`testcord:slot:v1:${cleanId}:${badgeIdentifier}`));
+    signal?.throwIfAborted();
+    return mac;
+}
+
 export async function decryptUserBadgeBlob(
     discordId: string,
     blob: Uint8Array,

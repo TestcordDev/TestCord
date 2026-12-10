@@ -560,6 +560,26 @@ export function getEncryptedCustomBadgesSync(userId: string): EncryptedBadgeReco
     return cached?.badges ?? [];
 }
 
+export function getCachedEncryptedCustomBadges(userId: string): EncryptedBadgeRecord[] {
+    const cleanId = normalizeSnowflake(userId);
+    if (!cleanId) return [];
+    const cached = decryptedCache.get(cleanId)?.badges ?? badgesMirrorTarget[cleanId];
+    return Array.isArray(cached) ? cached.map(badge => ({ ...badge })) : [];
+}
+
+export function syncCachedCustomBadgeOrder(userId: string, orderedBadges: EncryptedBadgeRecord[]): void {
+    const cleanId = normalizeSnowflake(userId);
+    if (!cleanId) return;
+    const cached = decryptedCache.get(cleanId);
+    const copies = orderedBadges.map(badge => ({ ...badge }));
+    if (cached) {
+        decryptedCache.set(cleanId, { badges: copies, expiresAt: cached.expiresAt });
+    }
+    if (copies.length > 0) {
+        badgesMirrorTarget[cleanId] = copies.map(badge => ({ ...badge }));
+    }
+}
+
 export async function warmUpEncryptedBadges(initialUserId?: string): Promise<void> {
     if (!isConfigured()) return;
     const { signal } = lifecycleController;
