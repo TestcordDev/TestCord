@@ -61,97 +61,119 @@ function NameplateCanvasVideo({
         let lastMediaTime = -1;
         let vfcHandle = 0;
         let playTimer: ReturnType<typeof setTimeout> | null = null;
-
-        const video = document.createElement("video");
-        video.muted = true;
-        video.playsInline = true;
-        video.loop = !!loop;
-        video.preload = "auto";
-        video.src = animatedAsset;
-
-        const ctx = canvas.getContext("2d");
-        const drawFrame = (_now?: DOMHighResTimeStamp, meta?: { mediaTime?: number; }) => {
-            if (!alive || !ctx) return;
-
-            // Never contend with active user interactions or hidden documents once the first frame is drawn
-            if (!document.hidden && (!drawnFirstFrame || !isUserInteracting())) {
-                const mediaTime = meta?.mediaTime;
-                if (!drawnFirstFrame || mediaTime === undefined || mediaTime !== lastMediaTime) {
-                    const vw = video.videoWidth;
-                    const vh = video.videoHeight;
-                    if (vw > 0 && vh > 0) {
-                        if (!sized) {
-                            sized = true;
-                            const dpr = Math.min(window.devicePixelRatio || 1, 2);
-                            const displayH = canvas.clientHeight || vh;
-                            targetH = Math.min(vh, Math.max(1, Math.round(displayH * dpr)));
-                            targetW = Math.min(vw, Math.max(1, Math.round(targetH * (vw / vh))));
-                        }
-                        if (canvas.width !== targetW || canvas.height !== targetH) {
-                            canvas.width = targetW;
-                            canvas.height = targetH;
-                        }
-                        if (!drawnFirstFrame) {
-                            drawnFirstFrame = true;
-                            canvas.style.backgroundImage = "";
-                        }
-                        if (mediaTime !== undefined) lastMediaTime = mediaTime;
-                        ctx.clearRect(0, 0, targetW, targetH);
-                        ctx.drawImage(video, 0, 0, targetW, targetH);
-                    }
-                }
-            }
-
-            if (typeof video.requestVideoFrameCallback === "function") {
-                vfcHandle = video.requestVideoFrameCallback(drawFrame);
-            }
-        };
-
-        const playVideo = () => {
-            if (!alive || document.hidden || !canvas.isConnected) return;
-            video.play().catch(err => {
-                if (!(err instanceof DOMException && err.name === "AbortError")) {
-                    // Ignore autoplay policy or transient detach errors
-                }
-            });
-        };
+        let video: HTMLVideoElement | null = null;
 
         const onVisibilityChange = () => {
-            if (!alive) return;
+            if (!alive || !video) return;
             if (document.hidden) {
                 video.pause();
-            } else {
-                playVideo();
+            } else if (canvas.isConnected) {
+                video.play().catch(err => {
+                    if (!(err instanceof DOMException && err.name === "AbortError")) {
+                        // Ignore autoplay policy or transient detach errors
+                    }
+                });
             }
         };
-
-        document.addEventListener("visibilitychange", onVisibilityChange);
 
         const startPlayback = () => {
+            playTimer = null;
             if (!alive || !canvas.isConnected) return;
-            if (typeof video.requestVideoFrameCallback === "function") {
-                vfcHandle = video.requestVideoFrameCallback(drawFrame);
+            if (isUserInteracting()) {
+                playTimer = setTimeout(startPlayback, 60);
+                return;
             }
-            playVideo();
+
+            const ctx = canvas.getContext("2d");
+            if (!ctx) return;
+
+            const v = document.createElement("video");
+            v.muted = true;
+            v.playsInline = true;
+            v.loop = !!loop;
+            v.preload = "auto";
+            v.src = animatedAsset;
+            video = v;
+
+            const drawFrame = (_now?: DOMHighResTimeStamp, meta?: { mediaTime?: number; }) => {
+                if (!alive) return;
+
+                // Never contend with active user interactions or hidden documents once the first frame is drawn
+                if (!document.hidden && (!drawnFirstFrame || !isUserInteracting())) {
+                    const mediaTime = meta?.mediaTime;
+                    if (!drawnFirstFrame || mediaTime === undefined || mediaTime !== lastMediaTime) {
+                        const vw = v.videoWidth;
+                        const vh = v.videoHeight;
+                        if (vw > 0 && vh > 0) {
+                            if (!sized) {
+                                sized = true;
+                                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                                const displayH = canvas.clientHeight || vh;
+                                targetH = Math.min(vh, Math.max(1, Math.round(displayH * dpr)));
+                                targetW = Math.min(vw, Math.max(1, Math.round(targetH * (vw / vh))));
+                            }
+                            if (canvas.width !== targetW || canvas.height !== targetH) {
+                                canvas.width = targetW;
+                                canvas.height = targetH;
+                            }
+                            if (!drawnFirstFrame) {
+                                drawnFirstFrame = true;
+                                canvas.style.backgroundImage = "";
+                            }
+                            if (mediaTime !== undefined) lastMediaTime = mediaTime;
+                            ctx.clearRect(0, 0, targetW, targetH);
+                            ctx.drawImage(v, 0, 0, targetW, targetH);
+                        }
+                    }
+                }
+
+                if (typeof v.requestVideoFrameCallback === "function") {
+                    vfcHandle = v.requestVideoFrameCallback(drawFrame);
+                }
+            };
+
+            document.addEventListener("visibilitychange", onVisibilityChange);
+            if (typeof v.requestVideoFrameCallback === "function") {
+                vfcHandle = v.requestVideoFrameCallback(drawFrame);
+            }
+            if (!document.hidden) {
+                v.play().catch(err => {
+                    if (!(err instanceof DOMException && err.name === "AbortError")) {
+                        // Ignore autoplay policy or transient detach errors
+                    }
+                });
+            }
         };
 
-        // Keep 60ms debounce for hover-triggered nameplates; start immediately if already looping/account
-        if (loop && !animate) {
-            startPlayback();
-        } else {
-            playTimer = setTimeout(startPlayback, 60);
-        }
+        // Static poster renders immediately; defer off-DOM video decoder startup past the
+        // interaction frame so hover sweeps and channel switches pay zero media-pipeline cost.
+        playTimer = setTimeout(startPlayback, 60);
 
         return () => {
             alive = false;
-            document.removeEventListener("visibilitychange", onVisibilityChange);
-            if (playTimer !== null) clearTimeout(playTimer);
-            if (vfcHandle && typeof video.cancelVideoFrameCallback === "function") {
-                video.cancelVideoFrameCallback(vfcHandle);
+            if (playTimer !== null) {
+                clearTimeout(playTimer);
+                playTimer = null;
             }
-            video.pause();
-            video.removeAttribute("src");
-            video.load();
+            if (!video) return;
+            const v = video;
+            video = null;
+            document.removeEventListener("visibilitychange", onVisibilityChange);
+            if (vfcHandle && typeof v.cancelVideoFrameCallback === "function") {
+                v.cancelVideoFrameCallback(vfcHandle);
+            }
+            v.pause();
+            // Defer synchronous media pipeline teardown (v.load()) off the React unmount commit
+            // so channel switches never stall waiting on Chromium's decoder reset.
+            const releaseMedia = () => {
+                v.removeAttribute("src");
+                v.load();
+            };
+            if (typeof requestIdleCallback === "function") {
+                requestIdleCallback(releaseMedia, { timeout: 300 });
+            } else {
+                setTimeout(releaseMedia, 0);
+            }
         };
     }, [animatedAsset, shouldPlay, loop]);
 
@@ -167,6 +189,20 @@ function NameplateCanvasVideo({
             : CANVAS_BASE_STYLE,
         [staticAsset]
     );
+
+    if (!shouldPlay) {
+        return React.createElement(
+            "div",
+            { className: containerClassName, style },
+            staticAsset
+                ? React.createElement("img", {
+                    src: staticAsset,
+                    alt: "",
+                    className,
+                })
+                : null
+        );
+    }
 
     return React.createElement(
         "div",
