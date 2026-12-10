@@ -19,12 +19,13 @@
 import "./style.css";
 
 import { definePluginSettings, migratePluginSetting } from "@api/Settings";
+import { LazyTooltip } from "@components/LazyTooltip";
 import { Devs, EquicordDevs } from "@utils/constants";
 import { classes } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { DiscordPlatform, User } from "@vencord/discord-types";
 import { filters, mapMangledModuleLazy } from "@webpack";
-import { AuthenticationStore, PresenceStore, SessionsStore, Tooltip, UserStore, useStateFromStores } from "@webpack/common";
+import { AuthenticationStore, PresenceStore, React, SessionsStore, UserStore, useStateFromStores } from "@webpack/common";
 
 const { useStatusFillColor } = mapMangledModuleLazy([".5625*", "translate"], {
     useStatusFillColor: filters.byCode(".hex")
@@ -36,21 +37,24 @@ const platformMap = {
 };
 
 function Icon(path: string, opts?: { viewBox?: string; width?: number; height?: number; }) {
+    const baseHeight = opts?.height ?? 20;
+    const baseWidth = opts?.width ?? 20;
+    const viewBox = opts?.viewBox ?? "0 0 24 24";
     return ({ color, tooltip, small, style }: { color: string; tooltip: string; small: boolean; style?: React.CSSProperties; }) => (
-        <Tooltip text={tooltip}>
+        <LazyTooltip text={tooltip}>
             {tooltipProps => (
                 <svg
                     {...tooltipProps}
                     style={style}
-                    height={(opts?.height ?? 20) - (small ? 3 : 0)}
-                    width={(opts?.width ?? 20) - (small ? 3 : 0)}
-                    viewBox={opts?.viewBox ?? "0 0 24 24"}
+                    height={small ? baseHeight - 3 : baseHeight}
+                    width={small ? baseWidth - 3 : baseWidth}
+                    viewBox={viewBox}
                     fill={color}
                 >
                     <path d={path} />
                 </svg>
             )}
-        </Tooltip>
+        </LazyTooltip>
     );
 }
 
@@ -66,43 +70,39 @@ const Icons = {
 
 const PlatformIcon = ({ platform, status, small, style }: { platform: any; status: any; small: any; style?: any; }) => {
     const tooltip = platformMap[platform] ?? platform.charAt(0).toUpperCase() + platform.slice(1);
-    let Icon = Icons[platform] ?? Icons.desktop;
-    const { ConsoleIcon } = settings.store;
+    let IconComp = Icons[platform] ?? Icons.desktop;
     if (platform === "embedded") {
+        const { ConsoleIcon } = settings.store;
         switch (ConsoleIcon) {
-            case "equicord":
-                Icon = Icons.embedded;
-                break;
             case "suncord":
-                Icon = Icons.suncord;
+                IconComp = Icons.suncord;
                 break;
             case "vencord":
-                Icon = Icons.vencord;
+                IconComp = Icons.vencord;
                 break;
             default:
-                Icon = Icons.embedded;
+                IconComp = Icons.embedded;
                 break;
         }
     }
 
-    return <Icon color={useStatusFillColor(status)} tooltip={tooltip} small={small} style={style} />;
+    return <IconComp color={useStatusFillColor(status)} tooltip={tooltip} small={small} style={style} />;
 };
 
 let lastSessionsRef: object | null = null;
 let lastOwnStatus: Record<string, string> | null = null;
-// Only sync own status when sessions actually change — not per-message.
-// Called from OwnStatusSync which only mounts for own-user rows (1-2 instances vs 50).
-function useEnsureOwnStatus(user: User) {
-    const isOwnUser = user?.id === AuthenticationStore.getId();
-    const sessions = useStateFromStores([SessionsStore], () => SessionsStore.getSessions());
 
-    if (!isOwnUser || typeof sessions !== "object") return;
-    // sessions object identity changes on every SessionStore update, but contents often same —
-    // reuse last computed ownStatus to avoid sort+reduce+mutation churn
+function syncOwnStatus() {
+    const sessions = SessionsStore?.getSessions?.();
+    if (typeof sessions !== "object" || sessions === null) return;
+    const currentId = UserStore?.getCurrentUser?.()?.id ?? AuthenticationStore?.getId?.();
+    if (!currentId) return;
+
     if (sessions === lastSessionsRef && lastOwnStatus) {
         const { clientStatuses } = PresenceStore.getState();
-        if (clientStatuses[UserStore.getCurrentUser()?.id] !== lastOwnStatus)
-            clientStatuses[UserStore.getCurrentUser().id] = lastOwnStatus;
+        if (clientStatuses[currentId] !== lastOwnStatus) {
+            clientStatuses[currentId] = lastOwnStatus;
+        }
         return;
     }
 
@@ -123,9 +123,11 @@ function useEnsureOwnStatus(user: User) {
 
     lastSessionsRef = sessions;
     lastOwnStatus = ownStatus;
-    const currentId = UserStore.getCurrentUser()?.id;
-    if (currentId) PresenceStore.getState().clientStatuses[currentId] = ownStatus;
+    PresenceStore.getState().clientStatuses[currentId] = ownStatus;
+    (PresenceStore as any).emitChange?.();
 }
+
+const MEMBER_LIST_SINGLE_STYLE: React.CSSProperties = { marginLeft: "4px" };
 
 interface PlatformIndicatorProps {
     user: User;
@@ -134,45 +136,43 @@ interface PlatformIndicatorProps {
     isMemberList?: boolean;
 }
 
-const PlatformIndicator = ({ user, isProfile, isMessage, isMemberList }: PlatformIndicatorProps) => {
-    useEnsureOwnStatus(user);
-
+const PlatformIndicator = React.memo(function PlatformIndicator({ user, isProfile, isMessage, isMemberList }: PlatformIndicatorProps) {
+    const userId = user?.id;
     const status = useStateFromStores(
         [PresenceStore],
-        () => user == null ? null : PresenceStore.getClientStatus(user.id),
-        [user?.id]
+        () => userId == null ? null : PresenceStore.getClientStatus(userId),
+        [userId]
     );
 
-    if (user == null || (user.bot && !settings.store.showBots)) return null;
-    if (!status) return null;
+    if (user == null || (user.bot && !settings.store.showBots) || !status) return null;
 
-    const icons = Array.from(Object.entries(status), ([platform, status]) => (
+    const entries = Object.entries(status);
+    if (entries.length === 0) return null;
+
+    const small = !!(isProfile || isMemberList);
+    if (isMemberList && entries.length === 1) {
+        const [platform, platformStatus] = entries[0];
+        return <PlatformIcon platform={platform as DiscordPlatform} status={platformStatus} small={small} style={MEMBER_LIST_SINGLE_STYLE} />;
+    }
+
+    const icons = entries.map(([platform, platformStatus]) => (
         <PlatformIcon
             key={platform}
             platform={platform as DiscordPlatform}
-            status={status}
-            small={isProfile || isMemberList}
+            status={platformStatus}
+            small={small}
         />
     ));
-
-if (!icons.length) {
-        return null;
-    }
-
-    if (isMemberList && icons.length === 1) {
-        const [[platform, platformStatus]] = Object.entries(status);
-        return <PlatformIcon platform={platform as DiscordPlatform} status={platformStatus} small={isProfile || isMemberList} style={{ marginLeft: "4px" }} />;
-    }
 
     return (
         <div
             className={classes("vc-platform-indicator", isProfile && "vc-platform-indicator-profile", isMessage && "vc-platform-indicator-message")}
-            style={{ marginLeft: isMemberList ? "4px" : undefined }}
+            style={isMemberList ? MEMBER_LIST_SINGLE_STYLE : undefined}
         >
             {icons}
         </div>
     );
-};
+});
 
 migratePluginSetting("PlatformIndicators", "profiles", "badges");
 const settings = definePluginSettings({
@@ -234,6 +234,15 @@ export default definePlugin({
     authors: [Devs.kemo, Devs.TheSun, Devs.Nuckyz, Devs.Ven, EquicordDevs.neoarz],
     isModified: true,
     settings,
+    start() {
+        syncOwnStatus();
+        SessionsStore?.addChangeListener?.(syncOwnStatus);
+    },
+    stop() {
+        SessionsStore?.removeChangeListener?.(syncOwnStatus);
+        lastSessionsRef = null;
+        lastOwnStatus = null;
+    },
     renderNicknameIcon(props) {
         if (!settings.store.profiles) return null;
         return (

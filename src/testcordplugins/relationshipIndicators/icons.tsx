@@ -4,8 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-// uhh... can i put this in Icons.tsx?
-import { Tooltip } from "@webpack/common";
+import { LazyTooltip } from "@components/LazyTooltip";
 
 type IconProps = {
     tooltip?: string,
@@ -15,18 +14,17 @@ type IconProps = {
 
 function Icon(iconProps: IconProps) {
     return (
-        <Tooltip text={iconProps.tooltip??""}>
+        <LazyTooltip text={iconProps.tooltip ?? ""}>
             {props => (
                 <svg aria-hidden="true" role="img" width="1em" height="1em"
                     {...props}
-                    fill="none" viewBox={iconProps.viewBox??"0 0 24 24"}>
+                    fill="none" viewBox={iconProps.viewBox ?? "0 0 24 24"}>
                     {iconProps.paths.map(path => (
                         <path key={path.path} fill={path.fill} d={path.path} />
                     ))}
                 </svg>
             )}
-        </Tooltip>
-
+        </LazyTooltip>
     );
 }
 
