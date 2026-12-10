@@ -25,7 +25,7 @@ import { classes } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { DiscordPlatform, User } from "@vencord/discord-types";
 import { filters, mapMangledModuleLazy } from "@webpack";
-import { AuthenticationStore, PresenceStore, React, SessionsStore, UserStore, useStateFromStores } from "@webpack/common";
+import { AuthenticationStore, PresenceStore, React, SessionsStore, UserStore } from "@webpack/common";
 
 const { useStatusFillColor } = mapMangledModuleLazy([".5625*", "translate"], {
     useStatusFillColor: filters.byCode(".hex")
@@ -129,6 +129,28 @@ function syncOwnStatus() {
 
 const MEMBER_LIST_SINGLE_STYLE: React.CSSProperties = { marginLeft: "4px" };
 
+const sharedPresenceListeners = new Set<() => void>();
+let presenceListenerAttached = false;
+
+function onPresenceStoreChange() {
+    for (const cb of sharedPresenceListeners) cb();
+}
+
+function subscribePresence(cb: () => void) {
+    sharedPresenceListeners.add(cb);
+    if (!presenceListenerAttached) {
+        presenceListenerAttached = true;
+        PresenceStore.addReactChangeListener(onPresenceStoreChange);
+    }
+    return () => {
+        sharedPresenceListeners.delete(cb);
+        if (sharedPresenceListeners.size === 0 && presenceListenerAttached) {
+            presenceListenerAttached = false;
+            PresenceStore.removeReactChangeListener(onPresenceStoreChange);
+        }
+    };
+}
+
 interface PlatformIndicatorProps {
     user: User;
     isProfile?: boolean;
@@ -138,31 +160,52 @@ interface PlatformIndicatorProps {
 
 function PlatformIndicatorBase({ user, isProfile, isMessage, isMemberList }: PlatformIndicatorProps) {
     const userId = user?.id;
-    const status = useStateFromStores(
-        [PresenceStore],
-        () => userId == null ? null : PresenceStore.getClientStatus(userId),
-        [userId]
+    const status = React.useSyncExternalStore(
+        subscribePresence,
+        () => userId == null ? null : PresenceStore.getClientStatus(userId)
     );
 
     if (user == null || (user.bot && !settings.store.showBots) || !status) return null;
 
-    const entries = Object.entries(status);
-    if (entries.length === 0) return null;
-
-    const small = !!(isProfile || isMemberList);
-    if (isMemberList && entries.length === 1) {
-        const [platform, platformStatus] = entries[0];
-        return <PlatformIcon platform={platform as DiscordPlatform} status={platformStatus} small={small} style={MEMBER_LIST_SINGLE_STYLE} />;
+    let firstPlatform: string | null = null;
+    let firstStatus: string | null = null;
+    let count = 0;
+    for (const key in status) {
+        if (!Object.prototype.hasOwnProperty.call(status, key)) continue;
+        if (count === 0) {
+            firstPlatform = key;
+            firstStatus = status[key];
+        }
+        count++;
+        if (count > 1) break;
     }
 
-    const icons = entries.map(([platform, platformStatus]) => (
-        <PlatformIcon
-            key={platform}
-            platform={platform as DiscordPlatform}
-            status={platformStatus}
-            small={small}
-        />
-    ));
+    if (count === 0) return null;
+
+    const small = !!(isProfile || isMemberList);
+    if (count === 1) {
+        if (isMemberList) {
+            return <PlatformIcon platform={firstPlatform as DiscordPlatform} status={firstStatus} small={small} style={MEMBER_LIST_SINGLE_STYLE} />;
+        }
+        return (
+            <div className={classes("vc-platform-indicator", isProfile && "vc-platform-indicator-profile", isMessage && "vc-platform-indicator-message")}>
+                <PlatformIcon platform={firstPlatform as DiscordPlatform} status={firstStatus} small={small} />
+            </div>
+        );
+    }
+
+    const icons: React.ReactNode[] = [];
+    for (const key in status) {
+        if (!Object.prototype.hasOwnProperty.call(status, key)) continue;
+        icons.push(
+            <PlatformIcon
+                key={key}
+                platform={key as DiscordPlatform}
+                status={status[key]}
+                small={small}
+            />
+        );
+    }
 
     return (
         <div
