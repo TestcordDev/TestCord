@@ -899,7 +899,7 @@ export default definePlugin({
         //    with a single shared AccessibilityStore listener via useSyncExternalStore and bounded color cache
         // 2. Memoize the 5 constant status rawColor.resolve({saturation:1}).hex() strings per status key
         {
-            find: '.set("hsl.s",',
+            find: /"currentColor"===\i\|\|\i\.startsWith\("var\("\)/,
             replacement: [
                 {
                     match: /(var \i=\i\(\d+\),\i=\i\(\d+\),(\i)=\i\.n\(\i\),\i=\i\(\d+\),\i=\i\(\d+\),(\i)=\i\(\d+\);)/,
