@@ -9,7 +9,7 @@ import "./style.css";
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { DataStore } from "@api/index";
 import { isPluginEnabled } from "@api/PluginManager";
-import { definePluginSettings, migratePluginSetting } from "@api/Settings";
+import { definePluginSettings, migratePluginSetting, SettingsStore } from "@api/Settings";
 import { TextButton } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Heading } from "@components/Heading";
@@ -21,7 +21,7 @@ import { getCurrentChannel, getCurrentGuild } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import { GuildMember, Message, RenderModalProps, User } from "@vencord/discord-types";
 import { findByCodeLazy, findByPropsLazy, findComponentByCodeLazy } from "@webpack";
-import { AccessibilityStore, ChannelStore, GuildMemberStore, GuildStore, Menu, MessageStore, Modal, openModal, RelationshipStore, StreamerModeStore, TextInput, useEffect, UsernameUtils, UserStore, useState } from "@webpack/common";
+import { AccessibilityStore, ChannelStore, GuildMemberStore, GuildStore, Menu, MessageStore, Modal, openModal, RelationshipStore, StreamerModeStore, TextInput, useEffect, UsernameUtils, useReducer, UserStore, useState } from "@webpack/common";
 import { JSX } from "react";
 
 const SMYNC = classNameFactory();
@@ -31,6 +31,19 @@ const wrapEmojis = findByCodeLazy("lastIndex;return");
 // rather than calling it inside renderUsername where early bailouts run.
 function WrappedEmojiText({ text }: { text: string; }) {
     return <>{wrapEmojis(text)}</>;
+}
+
+function hasNonAscii(text: string): boolean {
+    for (let i = 0; i < text.length; i++) {
+        if (text.charCodeAt(i) > 127) return true;
+    }
+    return false;
+}
+
+function wrapNameText(text: string | null | undefined, hookless: boolean): string | JSX.Element {
+    if (!text) return "";
+    if (hookless || !hasNonAscii(text)) return text;
+    return <WrappedEmojiText text={text} />;
 }
 
 interface SearchUserResult {
@@ -644,14 +657,25 @@ function getDisplayNameStyles(styles: DisplayNameStyles, ignoreFont: boolean): D
 
 let cachedTextMuted: string | null = null;
 let cachedTextMutedAt = 0;
+let cachedAffixStyle: React.CSSProperties | null = null;
 
-function getCachedTextMuted(): string {
+function getCachedAffixStyle(): React.CSSProperties {
     const now = Date.now();
     if (cachedTextMuted === null || now - cachedTextMutedAt > 5000) {
-        cachedTextMuted = getComputedStyle(document.documentElement)?.getPropertyValue("--text-muted")?.trim() || "#72767d";
+        const next = getComputedStyle(document.documentElement)?.getPropertyValue("--text-muted")?.trim() || "#72767d";
+        if (next !== cachedTextMuted || cachedAffixStyle === null) {
+            cachedTextMuted = next;
+            cachedAffixStyle = {
+                color: next,
+                "-webkit-text-fill-color": next,
+                "white-space": "pre",
+                "font-family": "var(--font-primary)",
+                "letter-spacing": "normal"
+            } as React.CSSProperties;
+        }
         cachedTextMutedAt = now;
     }
-    return cachedTextMuted;
+    return cachedAffixStyle!;
 }
 
 const guildGradientCache = new Map<string, { value: boolean; at: number; }>();
@@ -838,7 +862,9 @@ function renderUsername(
     const isVoice = type === "voiceChannel";
     const isHoverable = isMessage || isMention || isReply;
 
-    if (!hookless) settings.use(SETTINGS_KEYS);
+    // Settings changes are broadcast via a single plugin-level SettingsStore
+    // prefix listener in start() that drives useNameRefreshSignal below,
+    // avoiding a second useEffect + SettingsStore subscription per message/member row.
     const { messages, replies, mentions, typingIndicator, memberList, searchAutocomplete, styleDirectMessagesMessages, profilePopout, reactions, voiceChannels, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages, discriminators, truncateAllNamesWithStreamerMode, removeDuplicates, ignoreEffects, ignoreFonts, animateEffects, includedNames, customNameColor, friendNameColor, nicknameColor, displayNameColor, usernameColor, nameSeparator } = settings.plain;
     const message = isHoverable && channelId && messageId
         ? (preloadedMessage !== undefined ? preloadedMessage : MessageStore.getMessage(channelId, messageId))
@@ -1003,22 +1029,22 @@ function renderUsername(
         fifth = remainingNames[4];
     }
 
-    first.wrapped = hookless ? (first.name || "") : <WrappedEmojiText text={first.name || ""} />;
+    first.wrapped = wrapNameText(first.name, hookless);
     if (second) {
         if (second.style === null && second.type) second.style = resolveNamedColor(nameColors[second.type]);
-        second.wrapped = hookless ? (second.name || "") : <WrappedEmojiText text={second.name || ""} />;
+        second.wrapped = wrapNameText(second.name, hookless);
     }
     if (third) {
         if (third.style === null && third.type) third.style = resolveNamedColor(nameColors[third.type]);
-        third.wrapped = hookless ? (third.name || "") : <WrappedEmojiText text={third.name || ""} />;
+        third.wrapped = wrapNameText(third.name, hookless);
     }
     if (fourth) {
         if (fourth.style === null && fourth.type) fourth.style = resolveNamedColor(nameColors[fourth.type]);
-        fourth.wrapped = hookless ? (fourth.name || "") : <WrappedEmojiText text={fourth.name || ""} />;
+        fourth.wrapped = wrapNameText(fourth.name, hookless);
     }
     if (fifth) {
         if (fifth.style === null && fifth.type) fifth.style = resolveNamedColor(nameColors[fifth.type]);
-        fifth.wrapped = hookless ? (fifth.name || "") : <WrappedEmojiText text={fifth.name || ""} />;
+        fifth.wrapped = wrapNameText(fifth.name, hookless);
     }
 
     const shouldShowGradientGlow = shouldShowHoverEffects
@@ -1047,22 +1073,19 @@ function renderUsername(
     const firstGroupClasses = "smyn-name-group smyn-first-name-group";
     const firstNameClasses = "smyn-name smyn-first-name";
 
-    const animationDuration = Math.max(1, 1.5 * (first.name.length / 12));
-
     const topLevelStyle = {
         // Allows names to wrap in reaction popouts.
         ...(isReactionsPopout
             ? { display: "flex", flexWrap: "wrap", lineHeight: "1.1em", fontSize: "0.9em" }
-            : {}),
-        "--smyn-gradient-duration": `${animationDuration}s`,
+            : undefined),
+        ...(hasGradient ? { "--smyn-gradient-duration": `${Math.max(1, 1.5 * (first.name.length / 12))}s` } : undefined),
         "--smyn-underline-color": topRoleStyle?.normal.original?.["text-decoration-color"],
-        ...(shouldShowDisplayNameEffect ? {} : topRoleStyle?.normal.original || {})
+        ...(shouldShowDisplayNameEffect ? undefined : topRoleStyle?.normal.original)
     } as React.CSSProperties;
 
     let secondaryNodes: JSX.Element[] | null = null;
     if (second) {
-        const textMutedValue = getCachedTextMuted();
-        const affixColor = { color: textMutedValue, "-webkit-text-fill-color": textMutedValue, "white-space": "pre", "font-family": "var(--font-primary)", "letter-spacing": "normal" } as React.CSSProperties;
+        const affixColor = getCachedAffixStyle();
         const secondaryEntries = [
             { name: second, dataText: secondDataText, groupClass: "smyn-name-group smyn-second-name-group", nameClass: "smyn-name smyn-second-name", position: "second" },
             third && { name: third, dataText: thirdDataText, groupClass: "smyn-name-group smyn-third-name-group", nameClass: "smyn-name smyn-third-name", position: "third" },
@@ -1247,17 +1270,18 @@ function removeHoverIdListener(id: string, listener: () => void) {
     if (set.size === 0) hoverIdListeners.delete(id);
 }
 
+const incrementRefreshTick = (tick: number) => tick + 1;
+
 function useNameRefreshSignal(hoverId1?: string | null, hoverId2?: string | null) {
-    const [, setTick] = useState(0);
+    const [, forceUpdate] = useReducer(incrementRefreshTick, 0);
     useEffect(() => {
-        const listener = () => setTick(tick => tick + 1);
-        nameRefreshListeners.add(listener);
-        if (hoverId1) addHoverIdListener(hoverId1, listener);
-        if (hoverId2 && hoverId2 !== hoverId1) addHoverIdListener(hoverId2, listener);
+        nameRefreshListeners.add(forceUpdate);
+        if (hoverId1) addHoverIdListener(hoverId1, forceUpdate);
+        if (hoverId2 && hoverId2 !== hoverId1) addHoverIdListener(hoverId2, forceUpdate);
         return () => {
-            nameRefreshListeners.delete(listener);
-            if (hoverId1) removeHoverIdListener(hoverId1, listener);
-            if (hoverId2 && hoverId2 !== hoverId1) removeHoverIdListener(hoverId2, listener);
+            nameRefreshListeners.delete(forceUpdate);
+            if (hoverId1) removeHoverIdListener(hoverId1, forceUpdate);
+            if (hoverId2 && hoverId2 !== hoverId1) removeHoverIdListener(hoverId2, forceUpdate);
         };
     }, [hoverId1, hoverId2]);
 }
@@ -1360,6 +1384,14 @@ function queueHoverNameRerender(id?: string) {
         }
         pendingHoverIds.clear();
     });
+}
+
+function onPluginSettingsChange() {
+    triggerNameRerender();
+}
+
+function onGlobalSettingsReset(_data: unknown, path: string) {
+    if (path === "") triggerNameRerender();
 }
 
 function triggerNameRerender() {
@@ -1473,18 +1505,6 @@ const userContextPatch: NavContextMenuPatchCallback = (children, { user }) => {
 migratePluginSetting("ShowMeYourName", "ignoreEffects", "ignoreGradients");
 migratePluginSetting("ShowMeYourName", "animateEffects", "animateGradients");
 migratePluginSetting("ShowMeYourName", "alwaysAnimateEffects", "alwaysShowEffects");
-
-// renderUsername runs for every username in every message and every member list row,
-// so these arrays are hoisted to keep the settings subscription on a stable identity.
-const SETTINGS_KEYS = [
-    "messages", "replies", "mentions", "typingIndicator", "memberList", "searchAutocomplete",
-    "styleDirectMessagesList", "styleDirectMessagesMessages", "styleFriendsList", "styleActiveNow",
-    "profilePopout", "reactions", "voiceChannels", "friendNameOnlyInDirectMessages", "customNameOnlyInDirectMessages",
-    "discriminators", "hideDefaultAtSign", "truncateAllNamesWithStreamerMode", "removeDuplicates",
-    "ignoreEffects", "ignoreFonts", "animateEffects", "alwaysAnimateEffects", "gradientGlow",
-    "includedNames", "customNameColor", "friendNameColor", "nicknameColor", "displayNameColor",
-    "usernameColor", "nameSeparator", "triggerNameRerender"
-] as const;
 
 const settings = definePluginSettings({
     messages: {
@@ -1983,12 +2003,16 @@ export default definePlugin({
         convertToRGBCtx = convertToRGBCanvas.getContext("2d", { willReadFrequently: true });
         convertToRGBCache = new Map();
         startGradientVisibilityTracking();
+        SettingsStore.addPrefixChangeListener("plugins.ShowMeYourName", onPluginSettingsChange);
+        SettingsStore.addGlobalChangeListener(onGlobalSettingsReset);
 
         const data = await DataStore.get<CustomNicknameData>("SMYNCustomNicknames");
         customNicknames = data ?? {};
     },
 
     stop() {
+        SettingsStore.removePrefixChangeListener("plugins.ShowMeYourName", onPluginSettingsChange);
+        SettingsStore.removeGlobalChangeListener(onGlobalSettingsReset);
         stopGradientVisibilityTracking();
         toCSSCache?.clear();
         toCSSCache = null;
@@ -2004,6 +2028,8 @@ export default definePlugin({
         cachedTemplate = "";
         cachedSplitResult = [];
         cachedDefaultColor = null;
+        cachedTextMuted = null;
+        cachedAffixStyle = null;
     },
 
     contextMenus: {
