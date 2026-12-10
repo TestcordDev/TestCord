@@ -31,19 +31,58 @@ const BigIntFns = [
     "getChannelPermissions"
 ];
 
+const BigIntFnSet = new Set(BigIntFns);
 const NeedsToBePatchedFns = [...BooleanFns, ...BigIntFns];
 
 let OriginalFns: Record<string, any> = {};
+let isPatched = false;
 const godModeEnabledGuilds = new Set<string>();
 
-function getGuildIdFromArgs(args: any[]): string | null {
-    for (const arg of args) {
-        if (typeof arg === "string" && GuildStore.getGuild(arg)) return arg;
-        if (arg?.guild_id && GuildStore.getGuild(arg.guild_id)) return arg.guild_id;
-        if (arg?.guildId && GuildStore.getGuild(arg.guildId)) return arg.guildId;
-        if (arg?.id && GuildStore.getGuild(arg.id)) return arg.id;
+function getGuildIdFromArgs(args: IArguments): string | null {
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (typeof arg === "string") {
+            if (godModeEnabledGuilds.has(arg) && GuildStore.getGuild(arg)) return arg;
+            continue;
+        }
+        const g1 = arg.guild_id;
+        if (g1 && godModeEnabledGuilds.has(g1) && GuildStore.getGuild(g1)) return g1;
+        const g2 = arg.guildId;
+        if (g2 && godModeEnabledGuilds.has(g2) && GuildStore.getGuild(g2)) return g2;
+        const g3 = arg.id;
+        if (g3 && godModeEnabledGuilds.has(g3) && GuildStore.getGuild(g3)) return g3;
     }
     return null;
+}
+
+function patchPermissionStore() {
+    if (isPatched) return;
+    isPatched = true;
+    for (let i = 0; i < NeedsToBePatchedFns.length; i++) {
+        const fnName = NeedsToBePatchedFns[i];
+        const orig = PermissionStore[fnName];
+        if (typeof orig !== "function") continue;
+
+        OriginalFns[fnName] = orig;
+        const isBigInt = BigIntFnSet.has(fnName);
+
+        PermissionStore[fnName] = function () {
+            if (godModeEnabledGuilds.size > 0 && getGuildIdFromArgs(arguments) !== null) {
+                return isBigInt ? ADMINISTRATOR_PERMISSION : true;
+            }
+            return orig.apply(this, arguments);
+        };
+    }
+}
+
+function unpatchPermissionStore() {
+    if (!isPatched) return;
+    isPatched = false;
+    for (const fnName in OriginalFns) {
+        PermissionStore[fnName] = OriginalFns[fnName];
+    }
+    OriginalFns = {};
 }
 
 const ContextMenuPatch: NavContextMenuPatchCallback = (children, { guild }: { guild: Guild; }) => {
@@ -54,8 +93,14 @@ const ContextMenuPatch: NavContextMenuPatchCallback = (children, { guild }: { gu
             label="God Mode"
             checked={godModeEnabledGuilds.has(guild.id)}
             action={() => {
-                if (godModeEnabledGuilds.has(guild.id)) godModeEnabledGuilds.delete(guild.id);
-                else godModeEnabledGuilds.add(guild.id);
+                if (godModeEnabledGuilds.has(guild.id)) {
+                    godModeEnabledGuilds.delete(guild.id);
+                    if (godModeEnabledGuilds.size === 0) unpatchPermissionStore();
+                } else {
+                    godModeEnabledGuilds.add(guild.id);
+                    patchPermissionStore();
+                }
+                (PermissionStore as any).emitChange?.();
             }}
         />
     );
@@ -74,33 +119,12 @@ export default definePlugin({
     ),
 
     start: () => {
-        NeedsToBePatchedFns.forEach(fnName => {
-            if (typeof PermissionStore[fnName] !== "function") return;
-
-            OriginalFns[fnName] = PermissionStore[fnName];
-
-            PermissionStore[fnName] = function (...args: any[]) {
-                const guildId = getGuildIdFromArgs(args);
-
-                if (guildId && godModeEnabledGuilds.has(guildId)) {
-                    // Return the correct data type based on the function name
-                    if (BigIntFns.includes(fnName)) {
-                        return ADMINISTRATOR_PERMISSION;
-                    }
-                    return true;
-                }
-
-                return OriginalFns[fnName].apply(this, args);
-            };
-        });
+        if (godModeEnabledGuilds.size > 0) patchPermissionStore();
     },
 
     stop: () => {
         godModeEnabledGuilds.clear();
-        for (const fnName in OriginalFns) {
-            PermissionStore[fnName] = OriginalFns[fnName];
-        }
-        OriginalFns = {};
+        unpatchPermissionStore();
     },
 
     contextMenus: {
