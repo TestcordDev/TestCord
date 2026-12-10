@@ -1006,5 +1006,49 @@ export default definePlugin({
                 replace: "let _vcStC=Object.create(null);function $1($2,$3){let $4=null!=$3?$3:(_vcStC[$2]??=(_vcStC[$2]=$5));return$6}",
             },
         },
+
+        // Chat ScrollManager (730276):
+        // Discord's handleScroll freezes automaticAnchor.offsetFromTop (keepOldOffset = true) during active
+        // scrolling until 35ms after stopping, and fixAnchorScrollPosition clears automaticAnchor to null
+        // when scrollCounter >= 5. When offscreen content-visibility: auto backlog messages (or lazy embeds)
+        // expand above the viewport while scrolling up, ResizeObserver fires handleResize and restores the
+        // stale pre-scroll offsetFromTop, yanking the user back down by every wheel tick.
+        // 1. Refresh automaticAnchor.offsetFromTop on every user scroll (and re-anchor if it leaves viewport)
+        //    without touching betterBackreading's match anchors
+        // 2. Preserve simultaneous user scroll deltas & unpinning in Branch 1 and handleResize
+        // 3. Keep automaticAnchor populated in fixAnchorScrollPosition so back-to-back resizes stay anchored
+        // 4. Toggle vc-chat-scrolled-up on <ol data-list-id="chat-messages"> once the user scrolls up past
+        //    320px from bottom (or grabs the scrollbar / views jumped history), lifting content-visibility
+        //    once while offscreen so history pagination, fast scrolling, and scrollbar dragging have zero
+        //    pop-in or ResizeObserver storms, then re-enabling content-visibility: auto once pinned at bottom
+        {
+            find: "updateAutomaticAnchor(",
+            replacement: [
+                {
+                    match: /handleScroll=(\i)=>\{if\(!this\.isInitialized\(\)\)return;let (\i)=this\.getScrollerState\(\),(\i)=this\.isScrolledToBottom\(\2\);(if\(\3!==this\.isAtBottom&&\(.+?\),\2\.offsetHeight!==this\.offsetHeightCache\|\|\2\.scrollHeight!==this\.scrollHeightCache\))this\.scrollCounter=0,clearTimeout\(this\.anchorTimeout\),this\.isPinned\(\)\|\|\(null==this\.automaticAnchor\?this\.setAutomaticAnchor\(this\.findAnchor\(\)\):this\.updateAutomaticAnchor\(\2\.scrollTop,!0\)\),clearTimeout\(this\.anchorTimeout\),this\.fixScrollPosition\(\2\.offsetHeight,\2\.scrollHeight\),this\.scrollTopCache=\2\.scrollTop;/,
+                    replace: '_vcSyncCv(_on,_ns){let _b=!!_on,_sc=this.ref.current?.getScrollerNode(),_ol=this._vcOl;if(!_ol||!_ol.isConnected){_ol=this._vcOl=_sc?.querySelector(\'ol[data-list-id="chat-messages"]\')??null;this._vcSU=_ol?_ol.classList.contains("vc-chat-scrolled-up"):null}if(_b===this._vcSU||!_ol)return!1;this._vcSU=_b;if(!_sc||_ns){_ol.classList.toggle("vc-chat-scrolled-up",_b);return!1}if(this.isPinned()){_ol.classList.toggle("vc-chat-scrolled-up",_b);_sc.scrollTop=_sc.scrollHeight;let _st=this.getScrollerState();this.scrollTopCache=_st.scrollTop;this.scrollHeightCache=_st.scrollHeight;return!0}let _a=this.automaticAnchor??this.findAnchor(),_el=_a?this.getElementFromMessageId(_a.id):null,_bt=_el?_el.getBoundingClientRect().top:0;_ol.classList.toggle("vc-chat-scrolled-up",_b);if(_el&&_el.isConnected){let _d=_el.getBoundingClientRect().top-_bt;if(0!==_d)_sc.scrollTop+=_d}let _st=this.getScrollerState();this.scrollTopCache=_st.scrollTop;this.scrollHeightCache=_st.scrollHeight;this.setAutomaticAnchor(this.findAnchor());return!0}handleScroll=$1=>{if(!this.isInitialized())return;let $2=this.getScrollerState(),$3=this.isScrolledToBottom($2);$4{this.scrollCounter=0;clearTimeout(this.anchorTimeout);let _vcU=null!=$1&&this.scrollTopCache>=0&&$2.scrollTop!==this.scrollTopCache&&!($2.scrollTop<this.scrollTopCache&&$2.scrollTop>=$2.scrollHeight-$2.offsetHeight-2);if(_vcU&&this.pinned&&!$3&&$2.scrollTop<this.scrollTopCache)this.pinned=!1;if(!this.isPinned()){if(null==this.automaticAnchor)this.setAutomaticAnchor(this.findAnchor());else{if(_vcU)this.automaticAnchor.offsetFromTop-=$2.scrollTop-this.scrollTopCache;this.updateAutomaticAnchor($2.scrollTop,!0)}}this.fixScrollPosition($2.offsetHeight,$2.scrollHeight);$2=this.getScrollerState();this.scrollTopCache=$2.scrollTop;(this.isPinned()?this._vcSyncCv(!1):(this.props.messages.hasMoreAfter||$2.scrollHeight-$2.scrollTop-$2.offsetHeight>320)&&this._vcSyncCv(!0))&&($2=this.getScrollerState())}',
+                },
+                {
+                    match: /(this\.scrollTopCache=(\i)\.scrollTop,)(clearTimeout\(this\.anchorTimeout\),this\.anchorTimeout=setTimeout\()/,
+                    replace: "$1!this.pinned&&null!=this.automaticAnchor&&((_vcO=>_vcO>$2.offsetHeight||_vcO+this.automaticAnchor.offsetHeight<0?this.setAutomaticAnchor(this.findAnchor()):this.automaticAnchor.offsetFromTop=_vcO)(this.automaticAnchor.offsetTop-$2.scrollTop)),(this.isPinned()?this._vcSyncCv(!1):(this.props.messages.hasMoreAfter||$2.scrollHeight-$2.scrollTop-$2.offsetHeight>320)&&this._vcSyncCv(!0))&&($2=this.getScrollerState()),$3",
+                },
+                {
+                    match: /this\.isActivelyScrolling\(\)\?this\.setAutomaticAnchor\(null\):this\.setAutomaticAnchor\(this\.findAnchor\(\)\)/,
+                    replace: "this.setAutomaticAnchor(this.findAnchor())",
+                },
+                {
+                    match: /handleResize=\((\i),(\i)\)=>\{let\{offsetHeightCache:(\i),scrollHeightCache:(\i)\}=this;"container"===\2\?\3=\1\.contentRect\.height:"content"===\2&&\(\4=\1\.contentRect\.height\),this\.isHeightChange\(\3,\4\)&&this\.fixScrollPosition\(\3,\4\)\};/,
+                    replace: 'handleResize=($1,$2)=>{let{offsetHeightCache:$3,scrollHeightCache:$4}=this;"container"===$2?$3=$1.contentRect.height:"content"===$2&&($4=$1.contentRect.height);if(this.isHeightChange($3,$4)){if(!this.isJumping()&&this.scrollTopCache>=0){let _vcS=this.getScrollerState();if(_vcS.scrollTop!==this.scrollTopCache&&!(_vcS.scrollTop<this.scrollTopCache&&_vcS.scrollTop>=_vcS.scrollHeight-_vcS.offsetHeight-2)){if(this.pinned&&!this.isScrolledToBottom(_vcS)&&_vcS.scrollTop<this.scrollTopCache)this.pinned=!1;if(!this.isPinned()&&null!=this.automaticAnchor)this.automaticAnchor.offsetFromTop-=_vcS.scrollTop-this.scrollTopCache;this.scrollTopCache=_vcS.scrollTop}}this.fixScrollPosition($3,$4);this.scrollTopCache=this.getScrollerState().scrollTop}};',
+                },
+                {
+                    match: /handleMouseDown=(\i)=>\{([^}]*?\1\.target===\1\.currentTarget&&\(this\.dragging=!0)\)\};/,
+                    replace: "handleMouseDown=$1=>{$2,this._vcSyncCv(!0))};",
+                },
+                {
+                    match: /(mergePropsAndUpdate_\((\i)\)\{let (\i)=this\.props\.messages,\i=this\.props\.focusId;this\.props=\{\.\.\.\2\};)/,
+                    replace: "$1$3.channelId!==$2.messages.channelId?this._vcSyncCv(!!$2.messages.hasMoreAfter,!0):this.isPinned()?this._vcSyncCv(!1):$2.messages.hasMoreAfter&&this._vcSyncCv(!0);",
+                },
+            ],
+        },
     ],
 });
