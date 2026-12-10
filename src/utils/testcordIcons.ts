@@ -89,41 +89,50 @@ function getPluginFolderKey(folderName: string): { category: string; dir: string
     return null;
 }
 
+const isModifiedCache = new WeakMap<Plugin, { folderName: string; result: boolean; }>();
+const modifiedDetailsCache = new WeakMap<Plugin, { folderName: string; result: { src: string; alt: string; title: string; }; }>();
+
 export function isTestcordModified(plugin: Plugin | null | undefined, folderName = ""): boolean {
     if (!plugin) return false;
-    if (plugin.testcordModified) return true;
-    if (plugin.tags?.some(t => {
+    const cached = isModifiedCache.get(plugin);
+    if (cached && cached.folderName === folderName) return cached.result;
+
+    let result = false;
+    if (plugin.testcordModified) {
+        result = true;
+    } else if (plugin.tags?.some(t => {
         const norm = t.toLowerCase();
         return norm === "testcord modified" || norm === "testcord-modified";
-    })) return true;
+    })) {
+        result = true;
+    } else {
+        const folderKey = getPluginFolderKey(folderName);
+        const dir = folderKey?.dir ?? "";
+        const category = folderKey?.category ?? "";
 
-    const folderKey = getPluginFolderKey(folderName);
-    const dir = folderKey?.dir ?? "";
-    const category = folderKey?.category ?? "";
-
-    if (category === "equicordplugins" || category === "plugins") {
-        if (TESTCORD_MODIFIED_EQUICORD_FOLDERS.has(dir) || TESTCORD_MODIFIED_VENCORD_FOLDERS.has(dir)) {
-            return true;
+        if ((category === "equicordplugins" || category === "plugins") &&
+            (TESTCORD_MODIFIED_EQUICORD_FOLDERS.has(dir) || TESTCORD_MODIFIED_VENCORD_FOLDERS.has(dir))) {
+            result = true;
+        } else if (TESTCORD_MODIFIED_EQUICORD_NAMES.has(plugin.name) || TESTCORD_MODIFIED_VENCORD_NAMES.has(plugin.name)) {
+            result = true;
+        } else {
+            const isExternal = folderName.startsWith("src/plugins/") || folderName.startsWith("src/equicordplugins/");
+            if (isExternal && plugin.authors?.some(a => a && isTestcordPluginDev(String(a.id)))) {
+                result = true;
+            } else if (folderName.startsWith("src/testcordplugins/") && plugin.isModified) {
+                result = true;
+            }
         }
     }
 
-    if (TESTCORD_MODIFIED_EQUICORD_NAMES.has(plugin.name) || TESTCORD_MODIFIED_VENCORD_NAMES.has(plugin.name)) {
-        return true;
-    }
-
-    const isExternal = folderName.startsWith("src/plugins/") || folderName.startsWith("src/equicordplugins/");
-    if (isExternal && plugin.authors?.some(a => a && isTestcordPluginDev(String(a.id)))) {
-        return true;
-    }
-
-    if (folderName.startsWith("src/testcordplugins/") && plugin.isModified) {
-        return true;
-    }
-
-    return false;
+    isModifiedCache.set(plugin, { folderName, result });
+    return result;
 }
 
 export function getTestcordModifiedDetails(plugin: Plugin, folderName = "") {
+    const cached = modifiedDetailsCache.get(plugin);
+    if (cached && cached.folderName === folderName) return cached.result;
+
     const folderKey = getPluginFolderKey(folderName);
     const category = folderKey?.category ?? "";
     const dir = folderKey?.dir ?? "";
@@ -131,46 +140,46 @@ export function getTestcordModifiedDetails(plugin: Plugin, folderName = "") {
     const isEquicordFolder = category === "equicordplugins" || folderName.startsWith("src/equicordplugins/");
     const isEquicord = isEquicordFolder || TESTCORD_MODIFIED_EQUICORD_FOLDERS.has(dir) || TESTCORD_MODIFIED_EQUICORD_NAMES.has(plugin.name);
 
+    let result: { src: string; alt: string; title: string; };
     if (isEquicord) {
-        return {
+        result = {
             src: EquicordTestcordModifiedIconUrl,
             alt: "Modified",
             title: "Modified Equicord Plugin"
         };
-    }
+    } else {
+        const isVencordFolder = category === "plugins" || folderName.startsWith("src/plugins/");
+        const isVencord = isVencordFolder || TESTCORD_MODIFIED_VENCORD_FOLDERS.has(dir) || TESTCORD_MODIFIED_VENCORD_NAMES.has(plugin.name);
 
-    const isVencordFolder = category === "plugins" || folderName.startsWith("src/plugins/");
-    const isVencord = isVencordFolder || TESTCORD_MODIFIED_VENCORD_FOLDERS.has(dir) || TESTCORD_MODIFIED_VENCORD_NAMES.has(plugin.name);
-
-    if (isVencord) {
-        const hasEquicordAuthor = plugin.authors?.some(a => a && isEquicordPluginDev(String(a.id)));
-        if (plugin.isModified || hasEquicordAuthor) {
-            return {
-                src: EquicordVencordTestcordModifiedIconUrl,
-                alt: "Modified",
-                title: "Modified Plugin (Equicord & Vencord)"
-            };
+        if (isVencord) {
+            const hasEquicordAuthor = plugin.authors?.some(a => a && isEquicordPluginDev(String(a.id)));
+            result = (plugin.isModified || hasEquicordAuthor)
+                ? {
+                    src: EquicordVencordTestcordModifiedIconUrl,
+                    alt: "Modified",
+                    title: "Modified Plugin (Equicord & Vencord)"
+                }
+                : {
+                    src: VencordTestcordModifiedIconUrl,
+                    alt: "Modified",
+                    title: "Modified Vencord Plugin"
+                };
+        } else {
+            const hasEquicordAuthor = plugin.authors?.some(a => a && isEquicordPluginDev(String(a.id)));
+            result = hasEquicordAuthor
+                ? {
+                    src: EquicordTestcordModifiedIconUrl,
+                    alt: "Modified",
+                    title: "Modified Equicord Plugin"
+                }
+                : {
+                    src: VencordTestcordModifiedIconUrl,
+                    alt: "Modified",
+                    title: "Modified Vencord Plugin"
+                };
         }
-
-        return {
-            src: VencordTestcordModifiedIconUrl,
-            alt: "Modified",
-            title: "Modified Vencord Plugin"
-        };
     }
 
-    const hasEquicordAuthor = plugin.authors?.some(a => a && isEquicordPluginDev(String(a.id)));
-    if (hasEquicordAuthor) {
-        return {
-            src: EquicordTestcordModifiedIconUrl,
-            alt: "Modified",
-            title: "Modified Equicord Plugin"
-        };
-    }
-
-    return {
-        src: VencordTestcordModifiedIconUrl,
-        alt: "Modified",
-        title: "Modified Vencord Plugin"
-    };
+    modifiedDetailsCache.set(plugin, { folderName, result });
+    return result;
 }

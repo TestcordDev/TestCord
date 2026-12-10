@@ -1137,13 +1137,9 @@ async function sendDebugReport() {
     showToast("Debug report sent!", Toasts.Type.SUCCESS);
 }
 
-function ChatPluginCard({ pluginName, description }: { pluginName: string; description?: string; }) {
-    // Memoize the key array: a fresh literal resubscribes to the settings store
-    // on every render, churning subscriptions for every card in chat.
-    const settingsKey = `plugins.${pluginName ?? ""}.enabled` as `plugins.${string}.enabled`;
-    const settingsKeys = useMemo(() => [settingsKey], [settingsKey]);
-    useSettings(settingsKeys);
+const showPluginRestartToast = () => showToast("A restart is required for the change to take effect!");
 
+const ChatPluginCard = React.memo(function ChatPluginCard({ pluginName, description }: { pluginName: string; description?: string; }) {
     if (!pluginName) return null;
 
     const p = plugins[pluginName];
@@ -1170,8 +1166,6 @@ function ChatPluginCard({ pluginName, description }: { pluginName: string; descr
             : card;
     }
 
-    const onRestartNeeded = () => showToast("A restart is required for the change to take effect!");
-
     const depMap = getDepMap();
 
     const required = isPluginRequired(pluginName);
@@ -1189,7 +1183,7 @@ function ChatPluginCard({ pluginName, description }: { pluginName: string; descr
                         key={p.name}
                         onMouseLeave={onMouseLeave}
                         onMouseEnter={onMouseEnter}
-                        onRestartNeeded={onRestartNeeded}
+                        onRestartNeeded={showPluginRestartToast}
                         plugin={p}
                         disabled
                     />
@@ -1201,11 +1195,11 @@ function ChatPluginCard({ pluginName, description }: { pluginName: string; descr
     return (
         <PluginCard
             key={p.name}
-            onRestartNeeded={onRestartNeeded}
+            onRestartNeeded={showPluginRestartToast}
             plugin={p}
         />
     );
-}
+});
 
 function getCategoryFolders(prefix?: string): string[] | undefined {
     if (!prefix) return undefined;
