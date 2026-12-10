@@ -1073,7 +1073,7 @@ export function _initDevtoolsCommitDefer() {
         if (typeof hook.getFiberRoots !== "function" || !root) return;
         const mountedRoots: Set<any> | undefined = hook.getFiberRoots(rendererID);
         if (!mountedRoots) return;
-        const current = root.current;
+        const { current } = root;
         const isKnownRoot = mountedRoots.has(root);
         const isUnmounting = current == null || current.memoizedState == null || current.memoizedState.element == null;
         if (!isKnownRoot && !isUnmounting) {

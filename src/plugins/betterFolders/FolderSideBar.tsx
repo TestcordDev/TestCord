@@ -52,7 +52,7 @@ export default ErrorBoundary.wrap(guildsBarProps => {
     const visible = !!expandedFolderIds.size;
     const prevVisibleRef = React.useRef(false);
     const widthRef = React.useRef(0);
-    const sidebarAnim = settings.plain.sidebarAnim;
+    const { sidebarAnim } = settings.plain;
 
     // Only measure the guilds rail width on the transition into visible; querying DOM
     // and calling getBoundingClientRect on every render forced a synchronous full-tree

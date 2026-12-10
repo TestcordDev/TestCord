@@ -265,10 +265,10 @@ let headObserver: MutationObserver | null = null;
 let mergeTimers: ReturnType<typeof setTimeout>[] = [];
 let lazyChunks: string[] = [];
 let lazyTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingLinks = new Set<HTMLLinkElement>();
+const pendingLinks = new Set<HTMLLinkElement>();
 
 function ensureMergedContainers(): boolean {
-    const head = document.head;
+    const { head } = document;
     if (!head) return false;
     if (!primaryMergedStyle || !primaryMergedStyle.isConnected) {
         primaryMergedStyle = document.createElement("style");
@@ -286,7 +286,7 @@ function ensureMergedContainers(): boolean {
 }
 
 function consolidatePrimaryLinks(minLinks = 30) {
-    const head = document.head;
+    const { head } = document;
     if (!head) return;
     const links = head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"])');
     if (links.length < minLinks) return;
@@ -852,7 +852,7 @@ export default definePlugin({
             replacement: [
                 {
                     match: /(function \i\((\i)\)\{let \i,\{channel:(\i),message:\i,renderSuppressEmbeds:\i,isMessageSnapshot:\i,hideInviteEmbedBanner:\i,hideActivityInvite:\i\}=\2,)(\i)=\(0,(\i)\.bG\)\(\[(\i\.default)\],\(\)=>\6\.getId\(\)\),(\i)=(\i)\.X6\.useSetting\(\),(\i)=\8\.hD\.useSetting\(\),(\i)=\8\.rs\.useSetting\(\)&&!\(0,(\i\.A)\)\(\2\.message\),(\i)=\8\.jW\.useSetting\(\)&&!1!==\2\.renderReactions,(\i)=\8\.kt\.useSetting\(\),(\i)=\(0,\5\.bG\)\(\[(\i\.A)\],\(\)=>null==\3\.guild_id\|\|\15\.canChatInGuild\(\3\.guild_id\),\[\3\]\),(\i)=\(0,\5\.bG\)\(\[(\i\.A)\],\(\)=>null!=\3\.guild_id&&\17\.isLurking\(\3\.guild_id\),\[\3\]\),(\i)=\(0,\5\.bG\)\(\[(\i\.Ay),(\i\.default)\],\(\)=>\{let \i=\20\.getCurrentUser\(\);return\(null!=\3\.guild_id&&null!=\i\?\19\.getMember\(\3\.guild_id,\i\.id\)\?\.isPending:null\)\?\?!1\}\),\{canAddNewReactions:(\i),canManageMessages:(\i)\}=\(0,\5\.cf\)\(\[(\i\.A)\],\(\)=>\(\{canAddNewReactions:\14&&\23\.can\((\i\.xBc\.ADD_REACTIONS),\3\),canManageMessages:\23\.can\((\i\.xBc\.MANAGE_MESSAGES),\3\)\}\),\[\14,\3\]\),(\i)=\(0,(\i)\.ix\)\(\3\.guild_id\),\[,(\i)\]=\(0,(\i)\.c\)\(\3\.guild_id\),/,
-                    replace: 'let _vcMAS;function _vcMAG(_it){return(_it.X6.getSetting()?1:0)|(_it.hD.getSetting()?2:0)|(_it.rs.getSetting()?4:0)|(_it.jW.getSetting()?8:0)}$1_vcS=(0,$5.yK)(null==$3.guild_id?[$6,$23]:[$6,$15,$17,$19,$20,$23],()=>{let _g=$3.guild_id,_id=$6.getId(),_x=null==_g||$15.canChatInGuild(_g),_f=null!=_g&&$17.isLurking(_g),_I=!1,_C=!1,_D=!1;if(null!=_g){let _me=$20.getCurrentUser();if(null!=_me){_I=$19.getMember(_g,_me.id)?.isPending??!1;_D=$29.U0(_me.id,_g)[1]}_C=$27.TR($19.getSelfMember(_g))}let _E=_x&&$23.can($24,$3),_v=$23.can($25,$3);return[_id,(_x?1:0)|(_f?2:0)|(_I?4:0)|(_E?8:0)|(_v?16:0)|(_C?32:0)|(_D?64:0)]},[$3]),$4=_vcS[0],_vcM=_vcS[1],$14=!!(_vcM&1),$16=!!(_vcM&2),$18=!!(_vcM&4),$21=!!(_vcM&8),$22=!!(_vcM&16),$26=!!(_vcM&32),$28=!!(_vcM&64),_vcIT=$8,_vcV=$22,_vcSB=$8.X6._vcSubLA,_vcU=_vcSB?$self._useSyncExternalStore(_vcSB,_vcMAS??=(()=>_vcMAG($8))):((($8.X6.useSetting()?1:0)|($8.hD.useSetting()?2:0)|($8.rs.useSetting()?4:0)|($8.jW.useSetting()?8:0))),$7=!!(_vcU&1),$9=!!(_vcU&2),$10=!!(_vcU&4)&&!(0,$11)($2.message),$12=!!(_vcU&8)&&!1!==$2.renderReactions,$13=$8.kt.useSetting(),',
+                    replace: "let _vcMAS;function _vcMAG(_it){return(_it.X6.getSetting()?1:0)|(_it.hD.getSetting()?2:0)|(_it.rs.getSetting()?4:0)|(_it.jW.getSetting()?8:0)}$1_vcS=(0,$5.yK)(null==$3.guild_id?[$6,$23]:[$6,$15,$17,$19,$20,$23],()=>{let _g=$3.guild_id,_id=$6.getId(),_x=null==_g||$15.canChatInGuild(_g),_f=null!=_g&&$17.isLurking(_g),_I=!1,_C=!1,_D=!1;if(null!=_g){let _me=$20.getCurrentUser();if(null!=_me){_I=$19.getMember(_g,_me.id)?.isPending??!1;_D=$29.U0(_me.id,_g)[1]}_C=$27.TR($19.getSelfMember(_g))}let _E=_x&&$23.can($24,$3),_v=$23.can($25,$3);return[_id,(_x?1:0)|(_f?2:0)|(_I?4:0)|(_E?8:0)|(_v?16:0)|(_C?32:0)|(_D?64:0)]},[$3]),$4=_vcS[0],_vcM=_vcS[1],$14=!!(_vcM&1),$16=!!(_vcM&2),$18=!!(_vcM&4),$21=!!(_vcM&8),$22=!!(_vcM&16),$26=!!(_vcM&32),$28=!!(_vcM&64),_vcIT=$8,_vcV=$22,_vcSB=$8.X6._vcSubLA,_vcU=_vcSB?$self._useSyncExternalStore(_vcSB,_vcMAS??=(()=>_vcMAG($8))):((($8.X6.useSetting()?1:0)|($8.hD.useSetting()?2:0)|($8.rs.useSetting()?4:0)|($8.jW.useSetting()?8:0))),$7=!!(_vcU&1),$9=!!(_vcU&2),$10=!!(_vcU&4)&&!(0,$11)($2.message),$12=!!(_vcU&8)&&!1!==$2.renderReactions,$13=$8.kt.useSetting(),",
                 },
                 {
                     match: /(,)(\i)=\(0,(\i)\.z\)\(\i\)(,\i=\(0,\i\._f\)\()/,

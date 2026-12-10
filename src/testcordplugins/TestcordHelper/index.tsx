@@ -11,7 +11,7 @@ import { addMessageDecoration, decorationsFactories, MessageDecorationFactory, r
 import { PluginHealth } from "@api/PluginHealth";
 import { isPluginEnabled, isPluginRequired, plugins as Plugins, pluginStartTimings, startPlugin, stopPlugin } from "@api/PluginManager";
 import { RuntimeInterposition, RuntimeInterpositionPriority } from "@api/RuntimeInterposition";
-import { definePluginSettings, Settings, useSettings } from "@api/Settings";
+import { definePluginSettings, Settings } from "@api/Settings";
 import { getUserSettingLazy } from "@api/UserSettings";
 import { BaseText } from "@components/BaseText";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -32,7 +32,7 @@ import { makeCodeblock } from "@utils/text";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { Message, User } from "@vencord/discord-types";
 import { wreq } from "@webpack";
-import { Avatar, Button, ChannelStore, ColorPicker, FluxDispatcher, MessageActions, React, SelectedChannelStore, showToast, TextInput, Toasts, Tooltip, useEffect, useMemo, UserProfileStore, UserStore, useStateFromStores } from "@webpack/common";
+import { Avatar, Button, ChannelStore, ColorPicker, FluxDispatcher, MessageActions, React, SelectedChannelStore, showToast, TextInput, Toasts, Tooltip, useEffect, UserProfileStore, UserStore, useStateFromStores } from "@webpack/common";
 import { patches as allPatches, patchTimings } from "@webpack/patcher";
 import { JSX } from "react";
 

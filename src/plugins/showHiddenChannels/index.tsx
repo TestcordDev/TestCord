@@ -568,7 +568,7 @@ export default definePlugin({
 
             if (permListenerAttached) {
                 const ver = permVersion;
-                let cached = hiddenChannelCache.get(channel);
+                const cached = hiddenChannelCache.get(channel);
                 if (cached && cached.ver === ver) {
                     if (!checkConnect) return cached.hidden;
                     if (cached.hidden) return true;

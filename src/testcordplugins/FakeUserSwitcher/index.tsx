@@ -2535,10 +2535,7 @@ const plugin = definePlugin({
             (plain.spoofActivities ? 16 : 0) |
             (plain.fakeConnectionsEnabled ? 32 : 0);
         const fakeConnections = plain.fakeConnectionsEnabled ? plain.fakeConnectionsList : undefined;
-        const manualCreatedAt = plain.manualCreatedAt;
-        const manualClanGuildId = plain.manualClanGuildId;
-        const manualClanBadge = plain.manualClanBadge;
-        const manualClanBadgeCustom = plain.manualClanBadgeCustom;
+        const { manualCreatedAt, manualClanGuildId, manualClanBadge, manualClanBadgeCustom } = plain;
 
         const hit = cachedProfileHookResult;
         if (
