@@ -136,7 +136,7 @@ interface PlatformIndicatorProps {
     isMemberList?: boolean;
 }
 
-const PlatformIndicator = React.memo(function PlatformIndicator({ user, isProfile, isMessage, isMemberList }: PlatformIndicatorProps) {
+function PlatformIndicatorBase({ user, isProfile, isMessage, isMemberList }: PlatformIndicatorProps) {
     const userId = user?.id;
     const status = useStateFromStores(
         [PresenceStore],
@@ -172,7 +172,12 @@ const PlatformIndicator = React.memo(function PlatformIndicator({ user, isProfil
             {icons}
         </div>
     );
-});
+}
+
+let MemoizedPlatformIndicator: React.NamedExoticComponent<PlatformIndicatorProps> | null = null;
+function getPlatformIndicator() {
+    return (MemoizedPlatformIndicator ??= React.memo(PlatformIndicatorBase));
+}
 
 migratePluginSetting("PlatformIndicators", "profiles", "badges");
 const settings = definePluginSettings({
@@ -245,8 +250,9 @@ export default definePlugin({
     },
     renderNicknameIcon(props) {
         if (!settings.store.profiles) return null;
+        const Comp = getPlatformIndicator();
         return (
-            <PlatformIndicator user={UserStore.getUser(props.userId)} isProfile />
+            <Comp user={UserStore.getUser(props.userId)} isProfile />
         );
     },
     shouldRenderMemberListDecorator(props) {
@@ -254,7 +260,8 @@ export default definePlugin({
     },
     renderMemberListDecorator(props) {
         if (!settings.store.list) return null;
-        return <PlatformIndicator user={props.user} isMemberList />;
+        const Comp = getPlatformIndicator();
+        return <Comp user={props.user} isMemberList />;
 
     },
     shouldRenderMessageDecoration(props) {
@@ -262,7 +269,8 @@ export default definePlugin({
     },
     renderMessageDecoration(props) {
         if (!settings.store.messages) return null;
-        return <PlatformIndicator user={props.message?.author} isMessage />;
+        const Comp = getPlatformIndicator();
+        return <Comp user={props.message?.author} isMessage />;
     },
 
     patches: [

@@ -32,7 +32,7 @@ import { makeCodeblock } from "@utils/text";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { Message, User } from "@vencord/discord-types";
 import { wreq } from "@webpack";
-import { Avatar, Button, ChannelStore, ColorPicker, FluxDispatcher, MessageActions, SelectedChannelStore, showToast, TextInput, Toasts, Tooltip, useEffect, useMemo, UserProfileStore, UserStore, useStateFromStores } from "@webpack/common";
+import { Avatar, Button, ChannelStore, ColorPicker, FluxDispatcher, MessageActions, React, SelectedChannelStore, showToast, TextInput, Toasts, Tooltip, useEffect, useMemo, UserProfileStore, UserStore, useStateFromStores } from "@webpack/common";
 import { patches as allPatches, patchTimings } from "@webpack/patcher";
 import { JSX } from "react";
 
@@ -1139,7 +1139,7 @@ async function sendDebugReport() {
 
 const showPluginRestartToast = () => showToast("A restart is required for the change to take effect!");
 
-const ChatPluginCard = React.memo(function ChatPluginCard({ pluginName, description }: { pluginName: string; description?: string; }) {
+function ChatPluginCardBase({ pluginName, description }: { pluginName: string; description?: string; }) {
     if (!pluginName) return null;
 
     const p = plugins[pluginName];
@@ -1199,7 +1199,12 @@ const ChatPluginCard = React.memo(function ChatPluginCard({ pluginName, descript
             plugin={p}
         />
     );
-});
+}
+
+let MemoizedChatPluginCard: React.NamedExoticComponent<{ pluginName: string; description?: string; }> | null = null;
+function getChatPluginCard() {
+    return (MemoizedChatPluginCard ??= React.memo(ChatPluginCardBase));
+}
 
 function getCategoryFolders(prefix?: string): string[] | undefined {
     if (!prefix) return undefined;
@@ -1483,6 +1488,7 @@ const PluginCards = ErrorBoundary.wrap(function PluginCards({ message }: { messa
 
     PLUGIN_PATTERN.lastIndex = 0;
 
+    const ChatPluginCard = getChatPluginCard();
     let match;
     while ((match = PLUGIN_PATTERN.exec(message.content)) !== null) {
         const [, prefix, pluginNameFromMessage] = PLUGIN_MATCH_PATTERN.exec(match[0]) ?? [];
