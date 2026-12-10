@@ -12,7 +12,7 @@ import { AuthenticationStore, UserProfileStore, UserStore } from "@webpack/commo
 
 import { base64UrlToBytes, bytesToBase64Url, computeClientBlindToken, decryptBadgeLayoutBlob, encryptBadgeLayoutBlob, randomNonceHex, sealClientEnvelope, toBufferSource } from "./badgeCrypto";
 import { getBadgeSessionForLayouts, TESTCORD_BADGE_API_BASE, TESTCORD_BADGE_SERVER_PUB_KEY } from "./encryptedBadges";
-import { parsePersonalBadgeLayout, type PersonalBadgeLayout } from "./layoutModel";
+import { parsePersonalBadgeLayout, type PersonalBadgeLayout, type SharedCosmeticBadge } from "./layoutModel";
 import { forgetOwnerSession, getOwnerToken, rememberOwnerSession } from "./ownerSessions";
 
 const logger = new Logger("BadgeAPI#PersonalLayouts");
@@ -154,14 +154,22 @@ export async function deleteSharedBadgeLayout(userId: string, expectedRevision: 
     emitBadgeLayoutChange();
 }
 
+const EMPTY_SHARED_COSMETICS: SharedCosmeticBadge[] = [];
+const EMPTY_SHARED_BADGES: ProfileBadge[] = [];
+const sharedCosmeticBadgesCache = new WeakMap<object, ProfileBadge[]>();
+
 export function getVisibleBadgeLayoutCosmetics(userId: string) {
     if (PlainSettings.plugins.TestcordHelper?.showSharedCosmeticBadges === false
-        && userId !== getLayoutOwnerId() && userId !== UserStore.getCurrentUser()?.id) return [];
-    return getPersonalBadgeLayout(userId)?.cosmetics ?? [];
+        && userId !== getLayoutOwnerId() && userId !== UserStore.getCurrentUser()?.id) return EMPTY_SHARED_COSMETICS;
+    return getPersonalBadgeLayout(userId)?.cosmetics ?? EMPTY_SHARED_COSMETICS;
 }
 
 export function getSharedCosmeticBadges(userId: string): ProfileBadge[] {
-    return getVisibleBadgeLayoutCosmetics(userId).map(badge => ({
+    const cosmetics = getVisibleBadgeLayoutCosmetics(userId);
+    if (cosmetics.length === 0) return EMPTY_SHARED_BADGES;
+    let cached = sharedCosmeticBadgesCache.get(cosmetics);
+    if (cached) return cached;
+    cached = cosmetics.map(badge => ({
         id: `tc-shared-cosmetic-${encodeURIComponent(badge.key)}`,
         layoutKey: badge.key,
         cosmetic: true,
@@ -174,6 +182,8 @@ export function getSharedCosmeticBadges(userId: string): ProfileBadge[] {
         largeIconSrc: badge.largeIconSrc,
         obtainedAt: badge.obtainedAt,
     }));
+    sharedCosmeticBadgesCache.set(cosmetics, cached);
+    return cached;
 }
 
 export function startPersonalBadgeLayouts(onChange: () => void) {

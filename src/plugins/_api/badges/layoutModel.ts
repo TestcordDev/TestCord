@@ -66,8 +66,10 @@ export interface HydratableDirectoryBadge extends LayoutBadge {
 
 const KEY_PATTERN = /^(?:discord:\d+|profile:.+|cosmetic:(?:discord:\d+|profile:.+))$/;
 
+const VC_BADGE_ID_PREFIX_RE = /^vc-\d{15,22}-/;
+
 export function baseLayoutKey(key: string): string {
-    return key.replace(/^cosmetic:/, "");
+    return key.startsWith("cosmetic:") ? key.slice(9) : key;
 }
 
 export function parseCosmeticDirectoryId(key: string): number | undefined {
@@ -81,34 +83,47 @@ export function parseCosmeticDirectoryId(key: string): number | undefined {
 export function badgeLayoutKey(badge: LayoutBadge): string {
     if (badge.layoutKey) return badge.layoutKey;
     const id = badge.id ?? String(badge.badge_id ?? "");
-    const profileId = id.replace(/^vc-\d{15,22}-/, "");
+    const profileId = id.startsWith("vc-") ? id.replace(VC_BADGE_ID_PREFIX_RE, "") : id;
     const nativeId = typeof badge.badge_id === "number" ? badge.badge_id : getDirectoryId(profileId);
     const key = nativeId !== undefined ? `discord:${nativeId}` : `profile:${profileId}`;
     return badge.cosmetic ? `cosmetic:${key}` : key;
 }
 
 export function applyBadgeOrder<T extends LayoutBadge>(badges: T[], order: string[]): T[] {
+    if (badges.length <= 1 || order.length === 0) return badges.slice();
     const exactRanks = new Map<string, number>();
     const baseRanks = new Map<string, number>();
-    order.forEach((key, index) => {
-        exactRanks.set(key, index);
+    for (let i = 0; i < order.length; i++) {
+        const key = order[i];
+        exactRanks.set(key, i);
         const base = baseLayoutKey(key);
-        if (!baseRanks.has(base)) baseRanks.set(base, index);
-    });
-    const presentExact = new Set(badges.map(badgeLayoutKey));
-    const rankOf = (badge: T) => {
-        const key = badgeLayoutKey(badge);
-        const exact = exactRanks.get(key);
-        if (exact !== undefined) return exact;
-        const base = baseLayoutKey(key);
-        const other = key.startsWith("cosmetic:") ? base : `cosmetic:${base}`;
-        if (!presentExact.has(other)) {
-            const baseRank = baseRanks.get(base);
-            if (baseRank !== undefined) return baseRank;
+        if (!baseRanks.has(base)) baseRanks.set(base, i);
+    }
+    const keys = new Array<string>(badges.length);
+    const presentExact = new Set<string>();
+    for (let i = 0; i < badges.length; i++) {
+        const k = badgeLayoutKey(badges[i]);
+        keys[i] = k;
+        presentExact.add(k);
+    }
+    const defaultRank = order.length;
+    const ranked = new Array<{ badge: T; rank: number; index: number }>(badges.length);
+    for (let i = 0; i < badges.length; i++) {
+        const key = keys[i];
+        let rank = exactRanks.get(key);
+        if (rank === undefined) {
+            const base = baseLayoutKey(key);
+            const other = key.startsWith("cosmetic:") ? base : `cosmetic:${base}`;
+            if (!presentExact.has(other)) {
+                rank = baseRanks.get(base);
+            }
         }
-        return order.length;
-    };
-    return [...badges].sort((a, b) => rankOf(a) - rankOf(b));
+        ranked[i] = { badge: badges[i], rank: rank ?? defaultRank, index: i };
+    }
+    ranked.sort((a, b) => (a.rank - b.rank) || (a.index - b.index));
+    const result = new Array<T>(badges.length);
+    for (let i = 0; i < ranked.length; i++) result[i] = ranked[i].badge;
+    return result;
 }
 
 export function moveLayoutBadge<T>(badges: T[], from: number, to: number): T[] {
