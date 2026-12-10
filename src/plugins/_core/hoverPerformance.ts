@@ -892,5 +892,31 @@ export default definePlugin({
                 replace: "$1_vcT=$3.useRef(0),_vcCl=$3.useEffect(()=>()=>clearTimeout(_vcT.current),[]),$4=null!=$5&&$5>1?{lineClamp:$5,WebkitLineClamp:$5}:void 0;return$6Math.max(0,($7)-80)$8onMouseEnter:()=>{if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}_vcT.current=setTimeout(()=>{_vcT.current=0;let $11=$2.current;null==$11||$5>1&&$11.offsetHeight+1>=$11.scrollHeight||1===$5&&$11.offsetWidth>=$11.scrollWidth||$9?.()},80)},onMouseLeave:()=>{if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}$10?.()},",
             },
         },
+
+        // useSaturatedColor (749401) & useStatusFillColor (935154):
+        // Called on every avatar status dot, member row, DM item, message, profile popout, and platform indicator.
+        // 1. Replace per-component useStateFromStores([AccessibilityStore]) + useMemo + chroma() HSL round-trip
+        //    with a single shared AccessibilityStore listener via useSyncExternalStore and bounded color cache
+        // 2. Memoize the 5 constant status rawColor.resolve({saturation:1}).hex() strings per status key
+        {
+            find: '.set("hsl.s",',
+            replacement: [
+                {
+                    match: /(var \i=\i\(\d+\),\i=\i\(\d+\),(\i)=\i\.n\(\i\),\i=\i\(\d+\),\i=\i\(\d+\),(\i)=\i\(\d+\);)/,
+                    replace: "$1let _vcSS=new Set,_vcSA=!1,_vcSC=new Map;function _vcSub(_cb){if(!_vcSA){_vcSA=!0;$3.Ay.addReactChangeListener(()=>_vcSS.forEach(_f=>_f()))}_vcSS.add(_cb);return()=>_vcSS.delete(_cb)}function _vcGet(){return $3.Ay.saturation}",
+                },
+                {
+                    match: /(\i):function\((\i)\)\{let (\i)=\(0,\i\.bG\)\(\[\i\.Ay\],\(\)=>\i\.Ay\.saturation\);return \i\.useMemo\(\(\)=>\{if\(null==\2\)return null;if\("currentColor"===\2\|\|\2\.startsWith\("var\("\)\)return \2;let (\i)=(\i)\(\)\(\2\);return \4\.set\("hsl\.s",\4\.get\("hsl\.s"\)\*\3\)\.hex\(\)\},\[\2,\3\]\)\}/,
+                    replace: '$1:function($2){let $3=$self._useSyncExternalStore(_vcSub,_vcGet);if(null==$2)return null;if("currentColor"===$2||$2.startsWith("var("))return $2;let _k=`${$2}|${$3}`,_h=_vcSC.get(_k);if(void 0!==_h)return _h;let $4=$5()($2),_r=$4.set("hsl.s",$4.get("hsl.s")*$3).hex();return _vcSC.size>=256&&_vcSC.clear(),_vcSC.set(_k,_r),_r}',
+                },
+            ],
+        },
+        {
+            find: ".resolve({saturation:1}).hex();",
+            replacement: {
+                match: /function (\i)\((\i),(\i)\)\{let (\i)=(\(function\(\i\)\{switch\(\i\)\{case \i\.clD\.ONLINE:return \i\.A\.unsafe_rawColors\.GREEN_NEW_38;.+?NEUTRAL_34\}\}\)\(\2\)\.resolve\(\{saturation:1\}\)\.hex\(\));return(\(0,\i\.a\)\(\3\?\?\4\)\?\?void 0)\}/,
+                replace: "let _vcStC=Object.create(null);function $1($2,$3){let $4=null!=$3?$3:(_vcStC[$2]??=(_vcStC[$2]=$5));return$6}",
+            },
+        },
     ],
 });
