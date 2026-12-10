@@ -744,5 +744,47 @@ export default definePlugin({
                 replace: 'function _vcRT(_p){let _G=(0,$48.j)({shouldShow:_p.q,onExitComplete:_p.k});return _G((_e,_l)=>_l?(0,$33.jsx)($50.Bc,{isRichTooltip:!0,richTooltipPadding:_p.b,children:(0,$33.jsx)($51.R,{isVisible:_p.q,isRendered:!0,targetElementRef:_p.A,targetElement:_p.S?_p.S.current:_p.A.current,anchorRef:_p.S,id:_p.id,content:_p.M,position:_p.R,align:_p.al,spacing:_p.C,caretConfig:_p.w,animationStyle:_e,positionKey:_p.z})}):null)}$1.d($2,{},{$3:function($4){let{children:$5,title:$6,titleLineClamp:$7,body:$8,asset:$9,assetSize:$10=48,padding:$11="default",asContainer:$12=!1,element:$13="span",position:$14="top",align:$15="center",spacing:$16,caretConfig:$17,targetElementRef:$18,anchorRef:$19,positionKey:$20,ariaHidden:$21=!1,lineClamp:$22,...$23}=$4,{tooltipId:$24,isVisible:$25,targetElementRef:$26,trigger:$27}=(0,$28.D)({children:$5,targetElementRef:$18,asContainer:$12,containerTag:$13,ariaHidden:$21,...$23}),[_vcM,_vcU]=$31.useState(!1),[,_vcF]=$31.useState(0),$29=null!=$6&&("string"!=typeof $6||""!==$6),$30=null!=$9&&!$31.isValidElement($9),$32=$31.useMemo(()=>(0,$33.jsxs)("div",{className:$34()($35.$36,{[$35.$37]:null==$9,[$35.$38]:"lg"===$11}),children:[null!=$9&&(0,$33.jsx)("div",{className:$35.$39,style:{width:$10},children:$30?(0,$33.jsx)($40.$41,{...$9}):$9}),(0,$33.jsxs)("div",{className:$35.$42,children:[$29&&(0,$33.jsx)($43.$44,{variant:"body-sm/medium",lineClamp:$7,children:$6}),(0,$33.jsx)($43.$44,{variant:"body-sm/normal",color:$29?"text-subtle":"text-default",lineClamp:$22,children:$8})]})]}),[$9,$10,$11,$6,$7,$8,$29,$30,$22]);$31.useLayoutEffect(()=>{$23.forceOpen&&_vcF(1)},[$23.forceOpen]);$31.useEffect(()=>{$25&&_vcU(!0)},[$25]);let _vcK=$31.useCallback(()=>_vcU(!1),[]);if(!$12&&!$31.isValidElement($5))return null;let $49=$25||_vcM?(0,$33.jsx)(_vcRT,{q:$25,k:_vcK,b:$11,A:$26,S:$19,id:$24,M:$32,R:$14,al:$15,C:$16,w:$17,z:$20??`${(0,$46.Xj)($6??"")}|${(0,$46.Xj)($8)}`}):null;return(0,$33.jsxs)($33.Fragment,{children:[$27,$21||null==$32?null:(0,$33.jsx)($52.A,{id:$24,children:$32}),$49]})}})',
             },
         },
+
+        // useToken (602853 + 756790):
+        // Collapse 2 AccessibilityStore subscriptions + 2 identical experiment useConfig subscriptions into
+        // 1 useStateFromStores + 1 useConfig, and WeakMap-memoize token.resolve() results per theme/saturation/density.
+        {
+            find: '"2025-04-desktop-refresh-fast-follows"',
+            replacement: {
+                match: /(k5:function\((\i)\)\{return (\i)\.useConfig\(\{location:\2\}\)\.darkerGuildListBackground\},)/,
+                replace: "_vcCfg:function($2){return $3.useConfig({location:$2})},$1",
+            },
+        },
+        {
+            find: "Unknown theme ",
+            replacement: {
+                match: /(\i)\.d\((\i),\{\},\{(\i):function\((\i),(\i)\)\{let\{theme:(\i),density:(\i)\}=\(0,(\i)\.wR\)\(\),(\i)=\(0,(\i)\.bG\)\(\[(\i)\.Ay\],\(\)=>\11\.Ay\.saturation\),(\i)=\(0,\10\.bG\)\(\[\11\.Ay\],\(\)=>\11\.Ay\.isHighContrastModeEnabled\),(\i)=\(0,(\i)\.qK\)\("useToken"\),(\i)=\(0,\14\.k5\)\("useToken"\),(\i)=\(0,\14\.lV\)\("useToken"\),(\i)=\[\];\13&&\17\.push\("refresh-fast-follow-avatars"\),\15&&\17\.push\("refresh-fast-follow-guild-bg"\),\16&&\17\.push\("refresh-fast-follow-distinct-borders"\);let (\i)=\5\?\?\6;return\(0,(\i)\.Q\)\(\18\)\|\|(\i)\.has\(\18\)\|\|\(\20\.add\(\18\),(\i)\.warn\(`Unknown theme \$\{JSON\.stringify\(\18\)\}, using the default dark theme`\)\),\4\.resolve\(\{theme:\18,saturation:\9,enabledExperiments:\17,density:\7,highContrastModeEnabled:\12\}\)\}\}\)/,
+                replace: 'let _vcTC=new WeakMap;$1.d($2,{},{$3:function($4,$5){let{theme:$6,density:$7}=(0,$8.wR)(),[$9,$12]=(0,$10.yK)([$11.Ay],()=>[$11.Ay.saturation,$11.Ay.isHighContrastModeEnabled]),$13=(0,$14.qK)("useToken"),_vcC=$14._vcCfg?$14._vcCfg("useToken"):null,$15=_vcC?_vcC.darkerGuildListBackground:(0,$14.k5)("useToken"),$16=_vcC?_vcC.distinctBorders:(0,$14.lV)("useToken"),$18=$5??$6,_vcM=_vcTC.get($4),_vcK=`${$18}|${$9}|${$7}|${$12?1:0}|${$13?1:0}|${$15?1:0}|${$16?1:0}`;if(null!=_vcM){let _vcH=_vcM.get(_vcK);if(void 0!==_vcH)return _vcH}else{_vcM=new Map;_vcTC.set($4,_vcM)}let $17=[];$13&&$17.push("refresh-fast-follow-avatars"),$15&&$17.push("refresh-fast-follow-guild-bg"),$16&&$17.push("refresh-fast-follow-distinct-borders");(0,$19.Q)($18)||$20.has($18)||($20.add($18),$21.warn(`Unknown theme ${JSON.stringify($18)}, using the default dark theme`));let _vcR=$4.resolve({theme:$18,saturation:$9,enabledExperiments:$17,density:$7,highContrastModeEnabled:$12});return _vcM.size>=64&&_vcM.clear(),_vcM.set(_vcK,_vcR),_vcR}})',
+            },
+        },
+
+        // UserNameWithEffects (16371 + 73392):
+        // Consolidate 6 redundant AccessibilityStore subscriptions into 2 (plus useToken's 1) and cache
+        // chroma-js contrast adjustment & HSL derivation results in bounded module-level Maps.
+        {
+            find: 'location:"useDisplayNameStylesFont"',
+            replacement: {
+                match: /(a:function\((\i)\)\{let\{displayNameStyles:(\i),compensateForSafari:(\i)=!0\}=\2;if\(!\(0,\i\.W\)\(\{location:"useDisplayNameStylesFont"\}\)\|\|null==\3\)return"";let (\i)=(\i)\(\3\.fontId\);return""===\5\.className\?"":(\i)\(\)\((\i)\.(\i),\5\.className,\{\[\8\.(\i)\]:\4&&\(0,(\i)\.(\i)\)\(\)\}\)\},)/,
+                replace: '_vcCls:function($3,$4=!0){if(null==$3)return"";let $5=$6($3.fontId);return""===$5.className?"":$7()($8.$9,$5.className,{[$8.$10]:$4&&(0,$11.$12)()})},$1',
+            },
+        },
+        {
+            find: "--custom-display-name-styles-prism-cycle",
+            replacement: [
+                {
+                    match: /(let (\i)=\[\i\.x\.CHERRY_BOMB,\i\.x\.CHICLE\],(\i)=(\i)\.memo\(function\((\i)\)\{let\{userName:(\i),displayNameStyles:(\i),effectDisplayType:(\i)=(\i)\.G\.STATIC,inProfile:(\i)=!1,textClassName:(\i),loop:(\i)=!1,shouldWrap:(\i)=!1,boldFontOpacity:(\i)=1,shouldUnderlineOnHover:(\i)=!1,appendedInlineContent:(\i),textVariant:(\i)\}=\5,)(\i)=\(0,(\i)\.a\)\(\{displayNameStyles:\7\}\),\{useReducedMotion:(\i)\}=\(0,(\i)\.cf\)\(\[(\i)\.Ay\],\(\)=>\(\{useReducedMotion:\22\.Ay\.useReducedMotion\}\)\),(\i)=\(0,(\i)\.W\)\(\{location:"UserNameWithEffects"\}\),(\i)=\(0,(\i)\.r\)\((\i)\.A\.colors\.BACKGROUND_BASE_LOW\)\.hex\(\),(\i)=\7\?\.effectId\?\?(\i)\.z\.SOLID,(\i)=\(0,(\i)\.O\)\(\6\),(\i)=\(0,(\i)\.CR\)\(\30,\28===\29\.z\.TOON\?(\i)\.Zg:void 0\),(\i)=function\((\i)\)\{let\{displayNameStyles:(\i),backgroundColor:(\i)\}=\36,(\i)=\(0,\21\.bG\)\(\[\22\.Ay\],\(\)=>\22\.Ay\.desaturateUserColors\?\22\.Ay\.saturation:1\),(\i)=\37\?\.effectId\?\?\29\.z\.SOLID,(\i)=\(0,(\i)\._\)\(\40\);return \4\.useMemo\(\(\)=>null==\37\?\[\]:\37\.colors\.filter\((\i)\.fF\)\.map\((\i)=>\(0,(\i)\.lZ\)\(\{foreground:(\i)\(\)\(\44\),background:\40===\29\.z\.TOON\?\46\(\)\("#333"\):\46\(\)\(\38\),ratio:\41\.minContrastRatio,saturationFactor:\39\}\)\.hex\(\)\),\[\37,\40,\41\.minContrastRatio,\39,\38\]\)\}\(\{displayNameStyles:\23\?\7:null,backgroundColor:\25\}\);/,
+                    replace: 'let _vcCC=new Map,_vcHC=new Map;function _vcAdj(_c,_bg,_rat,_sat,_y,_O){let _k=`${_c}|${_bg}|${_rat}|${_sat}`,_h=_vcCC.get(_k);if(void 0!==_h)return _h;let _v=(0,_y.lZ)({foreground:_O()(_c),background:_O()(_bg),ratio:_rat,saturationFactor:_sat}).hex();return _vcCC.size>=512&&_vcCC.clear(),_vcCC.set(_k,_v),_v}$1$23=(0,$24.W)({location:"UserNameWithEffects"}),$18=$19._vcCls?($23?$19._vcCls($7):""):(0,$19.a)({displayNameStyles:$7}),[$20,_vcDS]=(0,$21.yK)([$22.Ay],()=>[$22.Ay.useReducedMotion,$22.Ay.desaturateUserColors?$22.Ay.saturation:1]),$25=(0,$26.r)($27.A.colors.BACKGROUND_BASE_LOW).hex(),$28=$7?.effectId??$29.z.SOLID,$30=(0,$31.O)($6),$32=(0,$33.CR)($30,$28===$29.z.TOON?$34.Zg:void 0),$35=$4.useMemo(()=>{if(!$23||null==$7)return[];let _r=(0,$42._)($28),_bg=$28===$29.z.TOON?"#333":$25;return $7.colors.filter($43.fF).map(_c=>_vcAdj(_c,_bg,_r.minContrastRatio,_vcDS,$45,$46))},[$23,$7,$28,$25,_vcDS]);',
+                },
+                {
+                    match: /function\((\i)\)\{let\{main:(\i),light1:(\i),light2:(\i),dark1:(\i),dark2:(\i),toonStroke:(\i),neonStroke:(\i)\}=\(0,(\i)\.\$0\)\(\1\);return\{\[(\i)\]:\2,"--custom-display-name-styles-light-1-color":\3,"--custom-display-name-styles-light-2-color":\4,"--custom-display-name-styles-dark-1-color":\5,"--custom-display-name-styles-dark-2-color":\6,"--custom-display-name-styles-toon-stroke-color":\7,"--custom-display-name-styles-neon-stroke-color":\8\}\}\((\i)\[0\]\)/,
+                    replace: '((_c)=>{let _h=_vcHC.get(_c);if(void 0!==_h)return _h;let{main:$2,light1:$3,light2:$4,dark1:$5,dark2:$6,toonStroke:$7,neonStroke:$8}=(0,$9.$0)(_c),_v={[$10]:$2,"--custom-display-name-styles-light-1-color":$3,"--custom-display-name-styles-light-2-color":$4,"--custom-display-name-styles-dark-1-color":$5,"--custom-display-name-styles-dark-2-color":$6,"--custom-display-name-styles-toon-stroke-color":$7,"--custom-display-name-styles-neon-stroke-color":$8};return _vcHC.size>=512&&_vcHC.clear(),_vcHC.set(_c,_v),_v})($11[0])',
+                },
+            ],
+        },
     ],
 });
