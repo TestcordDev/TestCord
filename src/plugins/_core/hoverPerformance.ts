@@ -723,6 +723,18 @@ export default definePlugin({
             ],
         },
 
+        // useResizeObserver (535185): ResizeObserver.observe(el) (via 238040.wB) already delivers an
+        // initial ResizeObserverEntry after Chromium's single layout pass before paint. Calling t(l(n))
+        // synchronously inside useLayoutEffect (fireOnMount) forced getBoundingClientRect + getComputedStyle
+        // (~12.6ms forced synchronous layout on video/media embeds during every DM/channel switch).
+        {
+            find: /fireOnMount:\i=!1,fireOnDepsChange:\i=!1/,
+            replacement: {
+                match: /(\(0,\i\.u5\)\(\(\)=>\{let (\i)=\i\.current;\i&&\i&&null!=\2&&)\(\i\(\i\(\2\)\),(setImmediate\(\(\)=>\{\i\.current=!0\}\))\)\}\)/,
+                replace: "$1$3})",
+            },
+        },
+
         // useToken (602853 + 756790):
         // Collapse 2 AccessibilityStore subscriptions + 2 identical experiment useConfig subscriptions into
         // 1 useStateFromStores + 1 useConfig, and WeakMap-memoize token.resolve() results per theme/saturation/density.
