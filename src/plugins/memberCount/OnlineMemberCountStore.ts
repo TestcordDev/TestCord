@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { RuntimeInteractions } from "@api/RuntimeInterposition";
 import { proxyLazy } from "@utils/lazy";
 import { sleep } from "@utils/misc";
 import { Queue } from "@utils/Queue";
@@ -22,6 +23,11 @@ export const OnlineMemberCountStore = proxyLazy(() => {
 
         async _ensureCount(guildId: string) {
             if (onlineMemberMap.has(guildId)) return;
+
+            while (RuntimeInteractions.isActive()) {
+                await sleep(250);
+                if (onlineMemberMap.has(guildId)) return;
+            }
 
             const defaultChannel = GuildChannelStore.getDefaultChannel(guildId);
             if (!defaultChannel) return;
