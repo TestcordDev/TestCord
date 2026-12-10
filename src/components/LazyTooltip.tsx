@@ -33,13 +33,13 @@ export function LazyTooltip({ text, children }: LazyTooltipProps) {
         <Tooltip text={text} forceOpen={phase || undefined}>
             {tooltipProps => children({
                 ...tooltipProps,
-                onMouseLeave: (e: any) => {
+                onMouseLeave: () => {
                     if (phase) setPhase(false);
-                    tooltipProps.onMouseLeave?.(e);
+                    tooltipProps.onMouseLeave?.();
                 },
-                onBlur: (e: any) => {
+                onBlur: () => {
                     if (phase) setPhase(false);
-                    tooltipProps.onBlur?.(e);
+                    tooltipProps.onBlur?.();
                 },
             })}
         </Tooltip>
