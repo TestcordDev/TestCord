@@ -750,6 +750,16 @@ export default definePlugin({
             },
         },
 
+        // shallowEqual helpers (52133): replace Object.keys() allocations and Array.every() closures
+        // with zero-allocation loops (hot path in useStateFromStoresObject / useStateFromStoresArray)
+        {
+            find: "shouldWarnLargeObjects",
+            replacement: {
+                match: /A:function\((\i),(\i),(\i)\)\{let\{shouldWarnLargeObjects:\i,logCallback:\i\}=arguments\.length>3&&void 0!==arguments\[3\]\?arguments\[3\]:\i;if\(\1===\2\)return!0;if\(void 0===\1\|\|void 0===\2\)return \1===\2;let \i=Object\.keys\(\1\),\i=Object\.keys\(\2\);if\(\i\.length!==\i\.length\)return!1;for\(let \i=0;\i<\i\.length;\i\+\+\)\{let \i=\i\[\i\];if\(\1\[\i\]!==\2\[\i\]&&\(null==\3\|\|!\3\.includes\(\i\)\)\)return!1\}return!0\},v:function\((\i),(\i)\)\{let\{logCallback:\i,shouldWarnLargeObjects:\i\}=arguments\.length>2&&void 0!==arguments\[2\]\?arguments\[2\]:\i;return null!=\5&&\4\.length===\5\.length&&\4\.every\(\(\i,\i\)=>\5\[\i\]===\i\)\}/,
+                replace: "A:function($1,$2,$3){if($1===$2)return!0;if(null==$1||null==$2)return $1===$2;let _c1=0,_c2=0;for(let _k in $1){if(Object.prototype.hasOwnProperty.call($1,_k)){_c1++;if(!Object.prototype.hasOwnProperty.call($2,_k))return!1;if($1[_k]!==$2[_k]&&(null==$3||!$3.includes(_k)))return!1}}for(let _k in $2){if(Object.prototype.hasOwnProperty.call($2,_k))_c2++}return _c1===_c2},v:function($4,$5){if($4===$5)return!0;if(null==$5||$4.length!==$5.length)return!1;for(let _k=0;_k<$4.length;_k++)if($4[_k]!==$5[_k])return!1;return!0}",
+            },
+        },
+
         // useToken (602853 + 756790):
         // Collapse 2 AccessibilityStore subscriptions + 2 identical experiment useConfig subscriptions into
         // 1 useStateFromStores + 1 useConfig, and WeakMap-memoize token.resolve() results per theme/saturation/density.
