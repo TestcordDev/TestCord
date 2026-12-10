@@ -158,11 +158,37 @@ interface PlatformIndicatorProps {
     isMemberList?: boolean;
 }
 
+function clientStatusesEqual(
+    a: Record<string, string> | null | undefined,
+    b: Record<string, string> | null | undefined
+): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    let countA = 0;
+    for (const key in a) {
+        if (!Object.prototype.hasOwnProperty.call(a, key)) continue;
+        if (a[key] !== b[key]) return false;
+        countA++;
+    }
+    let countB = 0;
+    for (const key in b) {
+        if (Object.prototype.hasOwnProperty.call(b, key)) countB++;
+    }
+    return countA === countB;
+}
+
 function PlatformIndicatorBase({ user, isProfile, isMessage, isMemberList }: PlatformIndicatorProps) {
     const userId = user?.id;
+    const lastStatusRef = React.useRef<Record<string, string> | null | undefined>(null);
     const status = React.useSyncExternalStore(
         subscribePresence,
-        () => userId == null ? null : PresenceStore.getClientStatus(userId)
+        () => {
+            const next = userId == null ? null : PresenceStore.getClientStatus(userId);
+            if (next === lastStatusRef.current) return next;
+            if (clientStatusesEqual(lastStatusRef.current, next)) return lastStatusRef.current;
+            lastStatusRef.current = next;
+            return next;
+        }
     );
 
     if (user == null || (user.bot && !settings.store.showBots) || !status) return null;

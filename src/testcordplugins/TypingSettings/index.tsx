@@ -377,8 +377,8 @@ ${blur > 0 ? `#${SMOOTH_CARET_ID}.is-moving {
     transition: transform ${ms}ms ${easing}, height ${ms}ms ${easing}, filter 40ms linear;
 }
 ` : ""}
-/* Inner Slate nodes are covered explicitly instead of `[data-slate-editor] *`,
-   which otherwise lands in Blink's universal `*` rule bucket and gets retested
+/* Inner Slate nodes are covered explicitly instead of '[data-slate-editor] *',
+   which otherwise lands in Blink's universal '*' rule bucket and gets retested
    against every element on every style recalc across the entire app. */
 [data-slate-editor],
 [data-slate-node],

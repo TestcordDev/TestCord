@@ -1205,21 +1205,30 @@ function patchPresence() {
         return originalGetStatus!.call(this, userId, guildId, defaultStatus);
     };
 
+    const spoofedClientStatusCache = new Map<string, { desktop: string; web: string; mobile: string; }>();
+    function getSpoofedClientStatus(status: string) {
+        let cached = spoofedClientStatusCache.get(status);
+        if (!cached) {
+            cached = { desktop: status, web: status, mobile: status };
+            spoofedClientStatusCache.set(status, cached);
+        }
+        return cached;
+    }
+
     PresenceStore.getClientStatus = function (userId: string): any {
         const { plain } = settings;
         const hasStatusOverride = !!(plain.spoofedStatus && plain.spoofedStatus !== "none");
         if (plain.spoofActive || hasStatusOverride) {
-            const id = userId ?? UserStore.getCurrentUser()?.id;
+            const id = userId ?? getCachedOriginalMeId() ?? UserStore.getCurrentUser()?.id;
             if (id && isVisualUserFast(id, plain)) {
                 if (hasStatusOverride) {
-                    const status = plain.spoofedStatus;
-                    return { desktop: status, web: status, mobile: status } as any;
+                    return getSpoofedClientStatus(plain.spoofedStatus);
                 }
                 const active = getActiveTargetForGuild(undefined, plain);
                 if (active) {
                     if (active.isManual) {
                         const status = active.manualData?.manualStatus || active.manualData?.status || "online";
-                        return { desktop: status, web: status, mobile: status } as any;
+                        return getSpoofedClientStatus(status);
                     }
                     const target = active.user;
                     if (target && target.id !== "0") {
@@ -2525,7 +2534,7 @@ const plugin = definePlugin({
             (plain.spoofBadges ? 8 : 0) |
             (plain.spoofActivities ? 16 : 0) |
             (plain.fakeConnectionsEnabled ? 32 : 0);
-        const fakeConnections = plain.fakeConnectionsEnabled ? plain.fakeConnections : undefined;
+        const fakeConnections = plain.fakeConnectionsEnabled ? plain.fakeConnectionsList : undefined;
         const manualCreatedAt = plain.manualCreatedAt;
         const manualClanGuildId = plain.manualClanGuildId;
         const manualClanBadge = plain.manualClanBadge;
