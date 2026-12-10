@@ -79,6 +79,15 @@ function isUncategorized(objChannel: { channel: Channel; comparator: number; }) 
     return objChannel.channel.id === "null" && objChannel.channel.name === "Uncategorized" && objChannel.comparator === -1;
 }
 
+let permVersion = 0;
+let permListenerAttached = false;
+const hiddenChannelCache = new WeakMap<object, { ver: number; hidden: boolean; hiddenConnect?: boolean; }>();
+const resolvedGuildChannelsCache = new WeakMap<object, { ver: number; res: any; }>();
+
+function onPermissionStoreChange() {
+    permVersion++;
+}
+
 export default definePlugin({
     id: "ShowHiddenChannels",
     name: "ShowHiddenChannels",
@@ -519,6 +528,22 @@ export default definePlugin({
         }
     ],
 
+    start() {
+        permVersion++;
+        if (!permListenerAttached) {
+            PermissionStore.addChangeListener(onPermissionStoreChange);
+            permListenerAttached = true;
+        }
+    },
+
+    stop() {
+        if (permListenerAttached) {
+            PermissionStore.removeChangeListener(onPermissionStoreChange);
+            permListenerAttached = false;
+        }
+        permVersion++;
+    },
+
     set ChannelBeginHeader(value: any) {
         setChannelBeginHeader(value);
     },
@@ -538,7 +563,29 @@ export default definePlugin({
 
             if (channel.channelId != null) channel = ChannelStore.getChannel(channel.channelId);
             if (channel == null || channel.isDM() || channel.isGroupDM() || channel.isMultiUserDM()) return false;
-            if (["browse", "customize", "guide"].includes(channel.id)) return false;
+            const chId = channel.id;
+            if (chId === "browse" || chId === "customize" || chId === "guide") return false;
+
+            if (permListenerAttached) {
+                const ver = permVersion;
+                let cached = hiddenChannelCache.get(channel);
+                if (cached && cached.ver === ver) {
+                    if (!checkConnect) return cached.hidden;
+                    if (cached.hidden) return true;
+                    if (cached.hiddenConnect !== undefined) return cached.hiddenConnect;
+                    const hc = !PermissionStore.can(PermissionsBits.CONNECT, channel);
+                    cached.hiddenConnect = hc;
+                    return hc;
+                }
+                const hidden = !PermissionStore.can(PermissionsBits.VIEW_CHANNEL, channel);
+                if (checkConnect) {
+                    const hiddenConnect = hidden ? true : !PermissionStore.can(PermissionsBits.CONNECT, channel);
+                    hiddenChannelCache.set(channel, { ver, hidden, hiddenConnect });
+                    return hiddenConnect;
+                }
+                hiddenChannelCache.set(channel, { ver, hidden });
+                return hidden;
+            }
 
             return !PermissionStore.can(PermissionsBits.VIEW_CHANNEL, channel) || checkConnect && !PermissionStore.can(PermissionsBits.CONNECT, channel);
         } catch (e) {
@@ -548,23 +595,54 @@ export default definePlugin({
     },
 
     resolveGuildChannels(channels: Record<string | number, Array<{ channel: Channel; comparator: number; }> | string | number>, shouldIncludeHidden: boolean) {
-        if (shouldIncludeHidden) return channels;
+        if (shouldIncludeHidden || channels == null || typeof channels !== "object") return channels;
 
-        const res = {};
-        for (const [key, maybeObjChannels] of Object.entries(channels)) {
+        const useCache = permListenerAttached;
+        const ver = permVersion;
+        if (useCache) {
+            const cached = resolvedGuildChannelsCache.get(channels);
+            if (cached && cached.ver === ver) return cached.res;
+        }
+
+        let res: Record<string | number, any> | null = null;
+        for (const key in channels) {
+            if (!Object.hasOwn(channels, key)) continue;
+            const maybeObjChannels = channels[key];
             if (!Array.isArray(maybeObjChannels)) {
-                res[key] = maybeObjChannels;
+                if (res !== null) res[key] = maybeObjChannels;
                 continue;
             }
 
-            res[key] ??= [];
+            let filtered: Array<{ channel: Channel; comparator: number; }> | null = null;
+            for (let i = 0; i < maybeObjChannels.length; i++) {
+                const objChannel = maybeObjChannels[i];
+                const keep = isUncategorized(objChannel) || objChannel.channel.id === null || !this.isHiddenChannel(objChannel.channel);
+                if (!keep) {
+                    if (filtered === null) {
+                        filtered = maybeObjChannels.slice(0, i);
+                    }
+                } else if (filtered !== null) {
+                    filtered.push(objChannel);
+                }
+            }
 
-            for (const objChannel of maybeObjChannels) {
-                if (isUncategorized(objChannel) || objChannel.channel.id === null || !this.isHiddenChannel(objChannel.channel)) res[key].push(objChannel);
+            if (filtered !== null) {
+                if (res === null) {
+                    res = {};
+                    for (const prevKey in channels) {
+                        if (prevKey === key) break;
+                        if (Object.hasOwn(channels, prevKey)) res[prevKey] = channels[prevKey];
+                    }
+                }
+                res[key] = filtered;
+            } else if (res !== null) {
+                res[key] = maybeObjChannels;
             }
         }
 
-        return res;
+        const out = res ?? channels;
+        if (useCache) resolvedGuildChannelsCache.set(channels, { ver, res: out });
+        return out;
     },
 
     makeAllowedRolesReduce(guildId: string) {
