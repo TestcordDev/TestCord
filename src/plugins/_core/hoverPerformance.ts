@@ -225,47 +225,118 @@ function NameplateCanvasVideo({
 }
 
 const RELATIVE_URL_RE = /url\(\s*(["']?)(?!data:|https?:|\/|#)([^"')]+)\1\s*\)/g;
+const CHARSET_RE = /^\s*@charset\s+[^;]+;\s*/i;
+const SOURCE_MAP_RE = /\/\*#\s*sourceMappingURL=[^*]*\*\//g;
+const UNSAFE_AT_RULE_RE = /@(?:import|layer)\b/i;
+const CSS_FETCH_CONCURRENCY = 24;
 
-function extractLinkCss(link: HTMLLinkElement): string | null {
-    if (link.rel !== "stylesheet" || link.disabled || link.dataset.vcMerged === "1") return null;
-    if (!link.href || !link.href.startsWith(location.origin)) return null;
+export function normalizeRawLinkCss(rawCss: string, linkHref: string): string | null {
+    if (!rawCss) return null;
+    // Skip sheets containing @import or @layer to preserve exact cascade semantics
+    if (UNSAFE_AT_RULE_RE.test(rawCss)) return null;
 
-    let rules: CSSRuleList | undefined;
+    let text = rawCss;
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    if (CHARSET_RE.test(text)) text = text.replace(CHARSET_RE, "");
+    if (text.includes("sourceMappingURL=")) text = text.replace(SOURCE_MAP_RE, "");
+    if (text.includes("url(")) {
+        text = text.replace(RELATIVE_URL_RE, (_m, q, rel) => {
+            try {
+                return `url(${q}${new URL(rel, linkHref).href}${q})`;
+            } catch {
+                return _m;
+            }
+        });
+    }
+    return text.trim().length > 0 ? text : null;
+}
+
+function isEligibleStylesheetLink(link: HTMLLinkElement): boolean {
+    if (!link.isConnected || link.rel !== "stylesheet" || link.disabled || link.dataset.vcMerged === "1") return false;
+    if (link.media && link.media !== "all" && link.media !== "screen") return false;
+    if (!link.href || !link.href.startsWith(location.origin)) return false;
+    if (!link.sheet) return false;
+    return true;
+}
+
+async function fetchRawLinkCss(link: HTMLLinkElement): Promise<string | null> {
+    if (!isEligibleStylesheetLink(link)) return null;
     try {
-        rules = link.sheet?.cssRules;
+        // Read the already-loaded same-origin stylesheet verbatim from Chromium's HTTP cache.
+        // Avoids Chromium's CSSRule.cssText serialization bug where shorthand properties
+        // containing var(...) followed by a longhand override (e.g. Discord's gradient display
+        // name `background: linear-gradient(..., var(--...)); background-clip: text;`) serialize
+        // their un-overridden pending-substitution longhands as empty declarations
+        // (`background-image: ;`), wiping out the gradient and leaving transparent text invisible.
+        const resp = await fetch(link.href, { cache: "force-cache", credentials: "same-origin" });
+        if (!resp.ok) return null;
+        return normalizeRawLinkCss(await resp.text(), link.href);
     } catch {
         return null;
     }
-    if (!rules || rules.length === 0) return null;
-
-    const parts: string[] = [];
-    for (let i = 0; i < rules.length; i++) {
-        const rule = rules[i];
-        // Skip sheets containing @import or @layer to preserve exact cascade semantics
-        if (rule.type === 3) return null;
-        let text = rule.cssText;
-        if (text.startsWith("@layer")) return null;
-        if (text.includes("url(")) {
-            text = text.replace(RELATIVE_URL_RE, (_m, q, rel) => {
-                try {
-                    return `url(${q}${new URL(rel, link.href).href}${q})`;
-                } catch {
-                    return _m;
-                }
-            });
-        }
-        parts.push(text);
-    }
-    return parts.join("\n");
 }
 
 let primaryMergedStyle: HTMLStyleElement | null = null;
 let lazyMergedStyle: HTMLStyleElement | null = null;
 let headObserver: MutationObserver | null = null;
 let mergeTimers: ReturnType<typeof setTimeout>[] = [];
-let lazyChunks: string[] = [];
 let lazyTimer: ReturnType<typeof setTimeout> | null = null;
+let consolidationGen = 0;
+let primarySweepInFlight = false;
+let lazyFlushInFlight = false;
 const pendingLinks = new Set<HTMLLinkElement>();
+const inFlightLinks = new Set<HTMLLinkElement>();
+
+async function fetchLinksCssOrdered(
+    links: HTMLLinkElement[],
+    gen: number
+): Promise<Array<{ link: HTMLLinkElement; css: string; }>> {
+    const eligible: HTMLLinkElement[] = [];
+    for (let i = 0; i < links.length; i++) {
+        const link = links[i];
+        if (!inFlightLinks.has(link) && isEligibleStylesheetLink(link)) {
+            inFlightLinks.add(link);
+            eligible.push(link);
+        }
+    }
+    if (eligible.length === 0) return [];
+
+    const results = new Array<string | null>(eligible.length).fill(null);
+    let cursor = 0;
+    const workerCount = Math.min(CSS_FETCH_CONCURRENCY, eligible.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+        while (gen === consolidationGen) {
+            const idx = cursor++;
+            if (idx >= eligible.length) return;
+            const link = eligible[idx];
+            try {
+                results[idx] = await fetchRawLinkCss(link);
+            } finally {
+                inFlightLinks.delete(link);
+            }
+        }
+    });
+
+    try {
+        await Promise.all(workers);
+    } finally {
+        for (let i = 0; i < eligible.length; i++) {
+            inFlightLinks.delete(eligible[i]);
+        }
+    }
+
+    if (gen !== consolidationGen) return [];
+
+    const ready: Array<{ link: HTMLLinkElement; css: string; }> = [];
+    for (let i = 0; i < eligible.length; i++) {
+        const link = eligible[i];
+        const css = results[i];
+        if (css !== null && isEligibleStylesheetLink(link)) {
+            ready.push({ link, css });
+        }
+    }
+    return ready;
+}
 
 function ensureMergedContainers(): boolean {
     const { head } = document;
@@ -285,69 +356,69 @@ function ensureMergedContainers(): boolean {
     return true;
 }
 
-function consolidatePrimaryLinks(minLinks = 30) {
+async function consolidatePrimaryLinks(minLinks = 30) {
+    if (primarySweepInFlight) return;
     const { head } = document;
     if (!head) return;
-    const links = head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"])');
+    const links = Array.from(head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"])'));
     if (links.length < minLinks) return;
 
-    const parts: string[] = [];
-    const merged: HTMLLinkElement[] = [];
-    for (let i = 0; i < links.length; i++) {
-        const link = links[i];
-        const css = extractLinkCss(link);
-        if (css !== null) {
-            parts.push(css);
-            merged.push(link);
-        }
-    }
-    if (merged.length === 0 || !ensureMergedContainers()) return;
+    const gen = consolidationGen;
+    primarySweepInFlight = true;
+    try {
+        const ready = await fetchLinksCssOrdered(links, gen);
+        if (gen !== consolidationGen || ready.length === 0 || !ensureMergedContainers()) return;
 
-    const existing = primaryMergedStyle!.textContent;
-    primaryMergedStyle!.textContent = existing ? `${existing}\n${parts.join("\n")}` : parts.join("\n");
-    for (let i = 0; i < merged.length; i++) {
-        merged[i].disabled = true;
-        merged[i].dataset.vcMerged = "1";
+        const parts = ready.map(r => r.css);
+        const existing = primaryMergedStyle!.textContent;
+        primaryMergedStyle!.textContent = existing ? `${existing}\n${parts.join("\n")}` : parts.join("\n");
+        for (let i = 0; i < ready.length; i++) {
+            ready[i].link.disabled = true;
+            ready[i].link.dataset.vcMerged = "1";
+        }
+    } finally {
+        primarySweepInFlight = false;
     }
 }
 
-function flushLazyLinks() {
+async function flushLazyLinks() {
     lazyTimer = null;
-    if (pendingLinks.size === 0) return;
+    if (lazyFlushInFlight || pendingLinks.size === 0) return;
 
+    const gen = consolidationGen;
     const batch = Array.from(pendingLinks);
     pendingLinks.clear();
 
-    const parts: string[] = [];
-    const merged: HTMLLinkElement[] = [];
-    for (let i = 0; i < batch.length; i++) {
-        const link = batch[i];
-        if (!link.isConnected) continue;
-        const css = extractLinkCss(link);
-        if (css !== null) {
-            parts.push(css);
-            merged.push(link);
-        }
-    }
-    if (merged.length === 0 || !ensureMergedContainers()) return;
+    lazyFlushInFlight = true;
+    try {
+        const ready = await fetchLinksCssOrdered(batch, gen);
+        if (gen !== consolidationGen || ready.length === 0 || !ensureMergedContainers()) return;
 
-    lazyChunks.push(parts.join("\n"));
-    lazyMergedStyle!.textContent = lazyChunks.join("\n");
-    for (let i = 0; i < merged.length; i++) {
-        merged[i].disabled = true;
-        merged[i].dataset.vcMerged = "1";
+        const parts = ready.map(r => r.css);
+        const existing = lazyMergedStyle!.textContent;
+        lazyMergedStyle!.textContent = existing ? `${existing}\n${parts.join("\n")}` : parts.join("\n");
+        for (let i = 0; i < ready.length; i++) {
+            ready[i].link.disabled = true;
+            ready[i].link.dataset.vcMerged = "1";
+        }
+    } finally {
+        lazyFlushInFlight = false;
+        if (gen === consolidationGen && pendingLinks.size > 0 && lazyTimer === null) {
+            lazyTimer = setTimeout(() => { void flushLazyLinks(); }, 500);
+        }
     }
 }
 
 function scheduleLazyLink(link: HTMLLinkElement) {
     if (link.rel !== "stylesheet" || link.disabled || link.dataset.vcMerged === "1") return;
+    if (link.media && link.media !== "all" && link.media !== "screen") return;
     if (!link.href || !link.href.startsWith(location.origin)) return;
 
     const enqueue = () => {
         if (!link.isConnected || link.dataset.vcMerged === "1") return;
         pendingLinks.add(link);
         if (lazyTimer === null) {
-            lazyTimer = setTimeout(flushLazyLinks, 500);
+            lazyTimer = setTimeout(() => { void flushLazyLinks(); }, 500);
         }
     };
 
@@ -360,7 +431,7 @@ function scheduleLazyLink(link: HTMLLinkElement) {
 
 function startStylesheetConsolidation() {
     const runSweep = (minLinks: number) => {
-        const run = () => consolidatePrimaryLinks(minLinks);
+        const run = () => { void consolidatePrimaryLinks(minLinks); };
         if (typeof requestIdleCallback === "function") {
             requestIdleCallback(run, { timeout: 1500 });
         } else {
@@ -372,7 +443,7 @@ function startStylesheetConsolidation() {
     // plus a second pass for late-arriving boot chunks, then fold any future lazy chunks
     mergeTimers.push(setTimeout(() => runSweep(30), 2500));
     mergeTimers.push(setTimeout(() => {
-        runSweep(20);
+        const gen = consolidationGen;
         if (!headObserver && document.head) {
             headObserver = new MutationObserver(mutations => {
                 for (let i = 0; i < mutations.length; i++) {
@@ -387,10 +458,25 @@ function startStylesheetConsolidation() {
             });
             headObserver.observe(document.head, { childList: true });
         }
+        const runSecondPass = () => {
+            void consolidatePrimaryLinks(primaryMergedStyle ? 1 : 20).then(() => {
+                if (gen !== consolidationGen || !document.head) return;
+                const remaining = document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"])');
+                for (let i = 0; i < remaining.length; i++) {
+                    scheduleLazyLink(remaining[i]);
+                }
+            });
+        };
+        if (typeof requestIdleCallback === "function") {
+            requestIdleCallback(runSecondPass, { timeout: 1500 });
+        } else {
+            runSecondPass();
+        }
     }, 6000));
 }
 
 function stopStylesheetConsolidation() {
+    consolidationGen++;
     for (const t of mergeTimers) clearTimeout(t);
     mergeTimers = [];
     if (lazyTimer !== null) {
@@ -400,7 +486,9 @@ function stopStylesheetConsolidation() {
     headObserver?.disconnect();
     headObserver = null;
     pendingLinks.clear();
-    lazyChunks = [];
+    inFlightLinks.clear();
+    primarySweepInFlight = false;
+    lazyFlushInFlight = false;
 
     const mergedLinks = document.querySelectorAll<HTMLLinkElement>('link[data-vc-merged="1"]');
     for (let i = 0; i < mergedLinks.length; i++) {
