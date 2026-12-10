@@ -655,29 +655,6 @@ function getDisplayNameStyles(styles: DisplayNameStyles, ignoreFont: boolean): D
         : styles;
 }
 
-let cachedTextMuted: string | null = null;
-let cachedTextMutedAt = 0;
-let cachedAffixStyle: React.CSSProperties | null = null;
-
-function getCachedAffixStyle(): React.CSSProperties {
-    const now = Date.now();
-    if (cachedTextMuted === null || now - cachedTextMutedAt > 5000) {
-        const next = getComputedStyle(document.documentElement)?.getPropertyValue("--text-muted")?.trim() || "#72767d";
-        if (next !== cachedTextMuted || cachedAffixStyle === null) {
-            cachedTextMuted = next;
-            cachedAffixStyle = {
-                color: next,
-                "-webkit-text-fill-color": next,
-                "white-space": "pre",
-                "font-family": "var(--font-primary)",
-                "letter-spacing": "normal"
-            } as React.CSSProperties;
-        }
-        cachedTextMutedAt = now;
-    }
-    return cachedAffixStyle!;
-}
-
 const guildGradientCache = new Map<string, { value: boolean; at: number; }>();
 
 function canUseGuildGradient(guildId: string | null | undefined, inGuild: boolean): boolean {
@@ -821,11 +798,11 @@ function getSecondaryNameStyle(
     ignoreEffects: boolean,
     animateGradient: boolean,
     showGradientGlow: boolean,
-): Record<string, any> {
-    if (!style) return {};
+): Record<string, any> | undefined {
+    if (!style) return undefined;
 
     if (useNativeEffect) {
-        if (!showGradientGlow || !style.gradient) return {};
+        if (!showGradientGlow || !style.gradient) return undefined;
         return animateGradient ? style.gradient.animated : style.gradient.static.original;
     }
 
@@ -1085,7 +1062,6 @@ function renderUsername(
 
     let secondaryNodes: JSX.Element[] | null = null;
     if (second) {
-        const affixColor = getCachedAffixStyle();
         const secondaryEntries = [
             { name: second, dataText: secondDataText, groupClass: "smyn-name-group smyn-second-name-group", nameClass: "smyn-name smyn-second-name", position: "second" },
             third && { name: third, dataText: thirdDataText, groupClass: "smyn-name-group smyn-third-name-group", nameClass: "smyn-name smyn-third-name", position: "third" },
@@ -1099,27 +1075,23 @@ function renderUsername(
             secondaryNodes.push(
                 <span
                     key={position}
-                    className={SMYNC(groupClass)}
+                    className={groupClass}
                 >
-                    <span style={affixColor} className="smyn-affix smyn-prefix">
-                        <span>{nameSeparator}</span>
-                        {name.prefix}</span>
+                    <span className="smyn-affix smyn-prefix">{nameSeparator}{name.prefix}</span>
                     <span
                         // On non-primary names, allow disabling the effects completely, or just their animation & glow.
                         className={SMYNC(nameClass, {
                             [gradientClasses]: shouldShowGradientGlow && shouldAnimateSecondaryEffects,
+                            "smyn-ignore-font": ignoreFonts,
                         })}
                         data-text={shouldShowGradientGlow && dataText ? dataText : undefined}
-                        style={{
-                            ...(ignoreFonts ? { fontFamily: "var(--font-primary)", letterSpacing: "normal" } : {}),
-                            ...getSecondaryNameStyle(
-                                shouldShowDisplayNameStyle ? name.style : null,
-                                shouldShowSecondaryDisplayNameEffect,
-                                ignoreEffects,
-                                shouldAnimatePrimaryGradient && shouldAnimateSecondaryEffects,
-                                shouldShowGradientGlow && shouldAnimateSecondaryEffects,
-                            )
-                        }}>
+                        style={getSecondaryNameStyle(
+                            shouldShowDisplayNameStyle ? name.style : null,
+                            shouldShowSecondaryDisplayNameEffect,
+                            ignoreEffects,
+                            shouldAnimatePrimaryGradient && shouldAnimateSecondaryEffects,
+                            shouldShowGradientGlow && shouldAnimateSecondaryEffects,
+                        )}>
                         {shouldShowSecondaryDisplayNameEffect && authorDisplayNameStyles
                             ? <DisplayNameEffectName
                                 name={name.name}
@@ -1131,8 +1103,7 @@ function renderUsername(
                             />
                             : name.wrapped}
                     </span>
-                    <span style={affixColor} className="smyn-affix smyn-suffix">
-                        {name.suffix}</span>
+                    <span className="smyn-affix smyn-suffix">{name.suffix}</span>
                 </span>
             );
         }
@@ -1156,16 +1127,12 @@ function renderUsername(
                         : undefined) as React.CSSProperties}
                 >
                     <span
-                        className={SMYNC(firstNameClasses)}
-                        style={shouldShowDisplayNameEffect
+                        className={firstNameClasses}
+                        style={shouldShowDisplayNameEffect || !topRoleStyle?.gradient
                             ? undefined
-                            : topRoleStyle ?
-                                shouldAnimatePrimaryGradient && topRoleStyle.gradient
-                                    ? topRoleStyle.gradient.animated
-                                    : topRoleStyle.gradient
-                                        ? topRoleStyle.gradient.static.original
-                                        : topRoleStyle.normal.original
-                                : undefined
+                            : shouldAnimatePrimaryGradient
+                                ? topRoleStyle.gradient.animated
+                                : topRoleStyle.gradient.static.original
                         }>
                         {shouldShowDisplayNameEffect && authorDisplayNameStyles
                             ? <DisplayNameEffectName
@@ -2028,8 +1995,6 @@ export default definePlugin({
         cachedTemplate = "";
         cachedSplitResult = [];
         cachedDefaultColor = null;
-        cachedTextMuted = null;
-        cachedAffixStyle = null;
     },
 
     contextMenus: {
