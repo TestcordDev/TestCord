@@ -6,6 +6,8 @@
 
 const CODE_PATTERN = /^[A-Za-z0-9]{16,32}$/;
 const GIFT_LINK = /(?:https?:\/\/)?(?:discord\.gift|discord\.com|app\.com)\/[^\s<>"'`\\*_~]*/gi;
+export const GIFT_FAST_CHECK = /gift/i;
+export const MIN_GIFT_URL_LENGTH = 29;
 const URL_LEAD = /[\s"'`~*([<_]/;
 const TRAILING_PUNCTUATION = /[.,;:!?)\]}]+$/;
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
@@ -35,6 +37,7 @@ export interface MessageCodeState {
     /** Returns the codes the message stopped advertising, then tombstones them. */
     remove(messageId: string): string[];
     codesForMessage(messageId: string): string[];
+    hasCodeForMessage(messageId: string, code: string): boolean;
     isCurrentCode(code: string): boolean;
     reset(): void;
 }
@@ -72,7 +75,7 @@ function codeFromUrl(url: URL): string | null {
 // schemeless paste is upgraded to https before parsing. Everything else in a
 // message (embeds, component labels, titles) is never read.
 export function parseGiftCodesFromContent(content: unknown): string[] {
-    if (typeof content !== "string" || content === "") return [];
+    if (typeof content !== "string" || content.length < MIN_GIFT_URL_LENGTH || !GIFT_FAST_CHECK.test(content)) return [];
     const codes: string[] = [];
     for (const match of content.matchAll(GIFT_LINK)) {
         const start = match.index ?? 0;
@@ -160,7 +163,11 @@ export function createMessageCodeState(): MessageCodeState {
                 while (records.size > MAX_RECORDS) {
                     const oldest = records.keys().next();
                     if (oldest.done || oldest.value === message.id) break;
+                    const evicted = records.get(oldest.value);
                     records.delete(oldest.value);
+                    if (evicted) {
+                        for (const stale of evicted.codes) unindexCode(oldest.value, stale);
+                    }
                 }
             }
             return fresh;
@@ -200,6 +207,16 @@ export function createMessageCodeState(): MessageCodeState {
         codesForMessage(messageId) {
             const record = records.get(messageId);
             return record ? [...record.codes] : [];
+        },
+
+        hasCodeForMessage(messageId, code) {
+            const record = records.get(messageId);
+            if (!record || record.codes.length === 0) return false;
+            const target = canonical(code);
+            for (let i = 0; i < record.codes.length; i++) {
+                if (canonical(record.codes[i]) === target) return true;
+            }
+            return false;
         },
 
         isCurrentCode(code) {
