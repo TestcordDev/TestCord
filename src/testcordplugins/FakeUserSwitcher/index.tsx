@@ -19,7 +19,7 @@ import { ApplicationAssetUtils, ChannelStore, FluxDispatcher, GuildMemberStore, 
 
 import { buildDirectoryBadge, getAchievementBadges, getDirectoryId, inferNitroLevel, isProfileBadge, type NativeBadge, NITRO_LEVELS } from "./badges";
 import { normalizeAvatarDecoration } from "./cosmetics";
-import { _setOriginalGetCurrentUser, applySavedManualIdentity, cancelTargetLoads, clearTarget, getActiveTargetForGuild, getCachedTarget, getFakeNitroSince, getOriginalMeId, getRealCurrentUser, getSavedIdentityForSwitcherId, getSavedUsers, getSwitcherAccounts, isActive, isCurrentUser, isManualSavedIdentity, loadCacheFromSettings, loadTarget, logger, makeDateInRange, parseAccentColor, parseHexColor, preLoadGuildTargets, resolveBadge, setEnabled, setSavedUsers, setTarget, settings, subscribe, targetsCache } from "./data";
+import { _setOriginalGetCurrentUser, _syncOriginalMeId, applySavedManualIdentity, cancelTargetLoads, clearTarget, getActiveTargetForGuild, getCachedOriginalMeId, getCachedTarget, getFakeNitroSince, getOriginalMeId, getRealCurrentUser, getSavedIdentityForSwitcherId, getSavedUsers, getSwitcherAccounts, isActive, isCurrentUser, isManualSavedIdentity, loadCacheFromSettings, loadTarget, logger, makeDateInRange, parseAccentColor, parseHexColor, preLoadGuildTargets, resolveBadge, setEnabled, setSavedUsers, setTarget, settings, subscribe, targetsCache } from "./data";
 import { FakeUserProfileModal } from "./legacyModal";
 import { FakeUserSwitcherModal } from "./modal";
 import { type CustomStatus, getManualCustomStatus, injectManualStatus } from "./status";
@@ -105,9 +105,11 @@ const BOOST_MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug
  * manual mode, or carried from a cloned target).
  */
 function useUserAvatarDecoration(user: User): { asset: string; skuId: string; animated: boolean; } | undefined {
-    if (!running || !isActive() || !settings.store.spoofAvatarDecoration) return undefined;
-    if (!isVisualUser(user?.id)) return undefined;
-    return normalizeAvatarDecoration(getTargetUser()?.avatarDecorationData);
+    const uid = user?.id;
+    if (!running || !uid) return undefined;
+    const { plain } = settings;
+    if (!plain.spoofActive || !plain.spoofAvatarDecoration || !isVisualUserFast(uid, plain)) return undefined;
+    return normalizeAvatarDecoration(getActiveTargetForGuild(undefined, plain)?.user?.avatarDecorationData);
 }
 
 const SNOWFLAKE_EPOCH = 1420070400000n;
@@ -136,15 +138,24 @@ function getTargetProfile(): any {
     return getActiveTargetForGuild(undefined)?.profile ?? null;
 }
 
+function isVisualUserFast(userId: string | null | undefined, plain: any): boolean {
+    if (!userId) return false;
+    if (userId === getCachedOriginalMeId()) return true;
+    if (!plain.spoofActive || ((!plain.manualMode || plain.overlaySelf) && !hasGuildIdentityOverrides(plain))) return false;
+    const active = getActiveTargetForGuild(undefined, plain);
+    return !!active?.isManual && userId === active.user.id;
+}
+
 function isVisualUser(userId: string | null | undefined, target?: NonNullable<ReturnType<typeof getActiveTargetForGuild>>): boolean {
     if (!userId) return false;
-    if (isCurrentUser(userId)) return true;
+    if (userId === getCachedOriginalMeId()) return true;
     if (!target) {
         const { plain } = settings;
         if (!plain.spoofActive || ((!plain.manualMode || plain.overlaySelf) && !hasGuildIdentityOverrides(plain))) return false;
+        const active = getActiveTargetForGuild(undefined, plain);
+        return !!active?.isManual && userId === active.user.id;
     }
-    const active = target ?? getActiveTargetForGuild(undefined);
-    return !!active?.isManual && userId === active.user.id;
+    return !!target.isManual && userId === target.user.id;
 }
 
 function buildOverrides(active: any): Record<string, unknown> {
@@ -613,48 +624,50 @@ function patchStore() {
     try { _setOriginalGetCurrentUser(originalGetCurrentUser); } catch { /* ignore */ }
 
     UserStore.getUser = function (userId: string) {
+        const originalMeId = getCachedOriginalMeId();
+        if (userId !== originalMeId) {
+            // 99%+ of getUser calls are for other users. Only manual-ID mode or per-guild
+            // manual identities can ever map a non-self userId to the spoofed user.
+            const { plain } = settings;
+            if (!plain.spoofActive || ((!plain.manualMode || plain.overlaySelf) && !hasGuildIdentityOverrides(plain))) {
+                return originalGetUser!.call(this, userId);
+            }
+            const active = getActiveTargetForGuild(undefined, plain);
+            if (active && active.isManual && userId === active.user.id) {
+                const me = originalGetCurrentUser!.call(UserStore);
+                if (me) return wrapUserForManualId(me, active.user.id, active);
+            }
+            return originalGetUser!.call(this, userId);
+        }
         const { plain } = settings;
-        const originalMeId = getOriginalMeId();
         if (!plain.spoofActive) {
             const u = originalGetUser!.call(this, userId);
-            if (!u || userId !== originalMeId || (!((plain.fakeNitroMonths ?? 0) > 0) && !(u as any).isUnclaimed?.())) {
+            if (!u || (!((plain.fakeNitroMonths ?? 0) > 0) && !(u as any).isUnclaimed?.())) {
                 return u;
             }
             return wrapUser(u, null);
         }
-        if (userId === originalMeId) {
-            const active = getActiveTargetForGuild(undefined);
+        const me = originalGetCurrentUser!.call(UserStore);
+        if (me) {
+            const active = getActiveTargetForGuild(undefined, plain, me);
             if (active) {
-                const me = originalGetCurrentUser!.call(UserStore);
-                if (me) {
-                    const nitroMonths = plain.fakeNitroMonths ?? 0;
-                    if (cachedCurrentUserWrap && cachedCurrentUserWrap.base === me && cachedCurrentUserWrap.active === active && cachedCurrentUserWrap.nitroMonths === nitroMonths) {
-                        return cachedCurrentUserWrap.wrapped;
-                    }
-                    const wrapped = wrapUser(me, active);
-                    cachedCurrentUserWrap = { base: me, active, nitroMonths, wrapped };
-                    return wrapped;
+                const nitroMonths = plain.fakeNitroMonths ?? 0;
+                if (cachedCurrentUserWrap && cachedCurrentUserWrap.base === me && cachedCurrentUserWrap.active === active && cachedCurrentUserWrap.nitroMonths === nitroMonths) {
+                    return cachedCurrentUserWrap.wrapped;
                 }
+                const wrapped = wrapUser(me, active);
+                cachedCurrentUserWrap = { base: me, active, nitroMonths, wrapped };
+                return wrapped;
             }
-            const u = originalGetUser!.call(this, userId);
-            return u ? wrapUser(u, active) : u;
         }
-        // 99%+ of getUser calls are for other users. Only manual-ID mode or per-guild
-        // manual identities can ever map a non-self userId to the spoofed user.
-        if ((!plain.manualMode || plain.overlaySelf) && !hasGuildIdentityOverrides(plain)) {
-            return originalGetUser!.call(this, userId);
-        }
-        const active = getActiveTargetForGuild(undefined);
-        if (active && active.isManual && userId === active.user.id) {
-            const me = originalGetCurrentUser!.call(UserStore);
-            if (me) return wrapUserForManualId(me, active.user.id, active);
-        }
-        return originalGetUser!.call(this, userId);
+        const u = originalGetUser!.call(this, userId);
+        return u ? wrapUser(u, null) : u;
     };
 
     UserStore.getCurrentUser = function () {
         const u = originalGetCurrentUser!.call(this);
         if (!u) return u;
+        if (u.id) _syncOriginalMeId(u.id);
         const { plain } = settings;
         const nitroMonths = plain.fakeNitroMonths ?? 0;
         if (!plain.spoofActive) {
@@ -668,7 +681,7 @@ function patchStore() {
             cachedCurrentUserWrap = { base: u, active: null, nitroMonths, wrapped };
             return wrapped;
         }
-        const active = getActiveTargetForGuild(undefined);
+        const active = getActiveTargetForGuild(undefined, plain, u);
         if (!active && !(nitroMonths > 0) && !(u as any).isUnclaimed?.()) {
             return u;
         }
@@ -684,8 +697,10 @@ function patchStore() {
         originalGetMember = GuildMemberStore.getMember;
         GuildMemberStore.getMember = function (guildId: string, userId: string) {
             const m = originalGetMember!.call(this, guildId, userId);
-            if (!settings.plain.spoofActive || !isCurrentUser(userId)) return m;
-            const active = getActiveTargetForGuild(guildId);
+            if (!userId || userId !== getCachedOriginalMeId()) return m;
+            const { plain } = settings;
+            if (!plain.spoofActive || (plain.overlaySelf && !hasGuildIdentityOverrides(plain))) return m;
+            const active = getActiveTargetForGuild(guildId, plain);
             // Overlay mode keeps your REAL identity — return your genuine member
             // (real nick/name) so sent messages and the member list show you, not
             // "FakeUser". Cosmetics are applied elsewhere, not via the member nick.
@@ -751,16 +766,19 @@ function patchStore() {
 
         originalGetNick = GuildMemberStore.getNick;
         GuildMemberStore.getNick = function (guildId: string, userId: string) {
-            if (settings.plain.spoofActive && isCurrentUser(userId)) {
-                const active = getActiveTargetForGuild(guildId);
-                // Overlay mode keeps your REAL nick — fall through to the original.
-                if (active && !active.manualData?.overlaySelf) {
-                    if (active.isManual) {
-                        return active.manualData?.manualUsername || active.manualData?.name || "FakeUser";
-                    } else {
-                        const target = active.user;
-                        const targetMember = originalGetMember!.call(this, guildId, target.id);
-                        return targetMember?.nick || target.globalName || target.global_name || target.username;
+            if (userId && userId === getCachedOriginalMeId()) {
+                const { plain } = settings;
+                if (plain.spoofActive && !(plain.overlaySelf && !hasGuildIdentityOverrides(plain))) {
+                    const active = getActiveTargetForGuild(guildId, plain);
+                    // Overlay mode keeps your REAL nick — fall through to the original.
+                    if (active && !active.manualData?.overlaySelf) {
+                        if (active.isManual) {
+                            return active.manualData?.manualUsername || active.manualData?.name || "FakeUser";
+                        } else {
+                            const target = active.user;
+                            const targetMember = originalGetMember!.call(this, guildId, target.id);
+                            return targetMember?.nick || target.globalName || target.global_name || target.username;
+                        }
                     }
                 }
             }
@@ -850,53 +868,59 @@ function patchUtils() {
     originalGetUserTag = UsernameUtils.getUserTag;
 
     IconUtils.getUserAvatarURL = function (user: any, animated?: any, size?: any, format?: any) {
-        if (settings.plain.spoofActive && user && isVisualUser(user.id)) {
-            const active = getActiveTargetForGuild(undefined);
-            if (active) {
-                // Overlay mode keeps the REAL account's avatar — only cosmetics are
-                // applied on top, identity (incl. pfp) stays the logged-in user.
-                if (active.manualData?.overlaySelf) {
-                    return originalGetUserAvatarURL!.call(this, user, animated, size, format);
+        if (user) {
+            const { plain } = settings;
+            if (plain.spoofActive && !(plain.overlaySelf && !hasGuildIdentityOverrides(plain)) && isVisualUserFast(user.id, plain)) {
+                const active = getActiveTargetForGuild(undefined, plain);
+                if (active) {
+                    // Overlay mode keeps the REAL account's avatar — only cosmetics are
+                    // applied on top, identity (incl. pfp) stays the logged-in user.
+                    if (active.manualData?.overlaySelf) {
+                        return originalGetUserAvatarURL!.call(this, user, animated, size, format);
+                    }
+                    if (active.isManual) {
+                        return active.manualData?.manualAvatarDataUrl || active.manualData?.manualAvatar || active.manualData?.avatar || IconUtils.getDefaultAvatarURL(getCachedOriginalMeId());
+                    }
+                    const t = active.user;
+                    if (t) return originalGetUserAvatarURL!.call(this, t, animated, size, format);
                 }
-                if (active.isManual) {
-                    return active.manualData?.manualAvatarDataUrl || active.manualData?.manualAvatar || active.manualData?.avatar || IconUtils.getDefaultAvatarURL(getOriginalMeId());
-                }
-                const t = active.user;
-                if (t) return originalGetUserAvatarURL!.call(this, t, animated, size, format);
             }
         }
         return originalGetUserAvatarURL!.call(this, user, animated, size, format);
     };
 
     IconUtils.getUserBannerURL = function (params: any) {
-        if (settings.plain.spoofActive && params && isVisualUser(params.id)) {
-            const active = getActiveTargetForGuild(params.guildId ?? params.guild_id);
-            if (active) {
-                // Overlay mode: use the overlay banner if the user set one, otherwise
-                // fall through to the REAL account's banner (the default).
-                if (active.manualData?.overlaySelf) {
-                    const ovDataUrl = active.manualData?.manualOverlayBannerDataUrl?.trim();
-                    if (ovDataUrl) return ovDataUrl;
-                    const ovBanner = active.manualData?.manualOverlayBanner?.trim();
-                    if (ovBanner) {
-                        if (parseHexColor(ovBanner) != null) return undefined;
-                        if (!ovBanner.startsWith("#")) return ovBanner;
+        if (params) {
+            const { plain } = settings;
+            if (plain.spoofActive && isVisualUserFast(params.id, plain)) {
+                const active = getActiveTargetForGuild(params.guildId ?? params.guild_id, plain);
+                if (active) {
+                    // Overlay mode: use the overlay banner if the user set one, otherwise
+                    // fall through to the REAL account's banner (the default).
+                    if (active.manualData?.overlaySelf) {
+                        const ovDataUrl = active.manualData?.manualOverlayBannerDataUrl?.trim();
+                        if (ovDataUrl) return ovDataUrl;
+                        const ovBanner = active.manualData?.manualOverlayBanner?.trim();
+                        if (ovBanner) {
+                            if (parseHexColor(ovBanner) != null) return undefined;
+                            if (!ovBanner.startsWith("#")) return ovBanner;
+                        }
+                        return originalGetUserBannerURL!.call(this, params);
                     }
-                    return originalGetUserBannerURL!.call(this, params);
-                }
-                if (active.isManual) {
-                    const dataUrl = active.manualData?.manualBannerDataUrl;
-                    if (dataUrl) return dataUrl;
-                    const banner = active.manualData?.manualBanner || active.manualData?.banner;
-                    if (banner && !banner.startsWith("#")) {
-                        return banner;
+                    if (active.isManual) {
+                        const dataUrl = active.manualData?.manualBannerDataUrl;
+                        if (dataUrl) return dataUrl;
+                        const banner = active.manualData?.manualBanner || active.manualData?.banner;
+                        if (banner && !banner.startsWith("#")) {
+                            return banner;
+                        }
+                        return originalGetUserBannerURL!.call(this, params);
                     }
-                    return originalGetUserBannerURL!.call(this, params);
-                }
-                const t = active.user;
-                const targetBanner = active.profile?.banner ?? t?.banner;
-                if (t && targetBanner) {
-                    return originalGetUserBannerURL!.call(this, { ...params, id: t.id, banner: targetBanner });
+                    const t = active.user;
+                    const targetBanner = active.profile?.banner ?? t?.banner;
+                    if (t && targetBanner) {
+                        return originalGetUserBannerURL!.call(this, { ...params, id: t.id, banner: targetBanner });
+                    }
                 }
             }
         }
@@ -910,8 +934,7 @@ function patchUtils() {
     // up returning the raw real user, breaking the displayed name in the user-area
     // popout and the full profile popup. Instead, short-circuit and return the spoofed
     // display name directly.
-    function getManualDisplayName(): string | undefined {
-        const active = getActiveTargetForGuild(undefined);
+    function getManualDisplayName(active: ReturnType<typeof getActiveTargetForGuild>): string | undefined {
         if (!active?.isManual) return undefined;
         // Overlay mode keeps your REAL name — return undefined so name resolvers fall
         // through to the genuine account instead of the spoofed "FakeUser".
@@ -928,73 +951,87 @@ function patchUtils() {
         );
     }
 
-    function getManualUsername(): string | undefined {
-        const active = getActiveTargetForGuild(undefined);
+    function getManualUsername(active: ReturnType<typeof getActiveTargetForGuild>): string | undefined {
         if (!active?.isManual) return undefined;
         if (active.manualData?.overlaySelf) return undefined;
         const md = active.manualData;
         return md?.manualUsername || md?.name || (active.user as any)?.username || "FakeUser";
     }
 
-    // Overlay mode keeps your real identity — never override your name in any name
-    // resolver, so messages, the member list, etc. all show your genuine account.
-    const isOverlayActive = () => !!getActiveTargetForGuild(undefined)?.manualData?.overlaySelf;
-
     UsernameUtils.getName = function (user: User) {
-        if (settings.plain.spoofActive && !isOverlayActive() && user && isCurrentUser(user.id)) {
-            const manualName = getManualDisplayName();
-            if (manualName != null) return manualName;
-            const t = getTargetUser();
-            if (t) return originalGetName!.call(this, t);
+        if (user && user.id === getCachedOriginalMeId()) {
+            const { plain } = settings;
+            if (plain.spoofActive && !(plain.overlaySelf && !hasGuildIdentityOverrides(plain))) {
+                const active = getActiveTargetForGuild(undefined, plain);
+                if (active && !active.manualData?.overlaySelf) {
+                    const manualName = getManualDisplayName(active);
+                    if (manualName != null) return manualName;
+                    if (active.user) return originalGetName!.call(this, active.user);
+                }
+            }
         }
         return originalGetName!.call(this, user);
     };
 
     UsernameUtils.getGlobalName = function (user: User) {
-        if (settings.plain.spoofActive && !isOverlayActive() && user && isCurrentUser(user.id)) {
-            const manualName = getManualDisplayName();
-            if (manualName != null) return manualName;
-            const t = getTargetUser();
-            if (t) return originalGetGlobalName!.call(this, t);
+        if (user && user.id === getCachedOriginalMeId()) {
+            const { plain } = settings;
+            if (plain.spoofActive && !(plain.overlaySelf && !hasGuildIdentityOverrides(plain))) {
+                const active = getActiveTargetForGuild(undefined, plain);
+                if (active && !active.manualData?.overlaySelf) {
+                    const manualName = getManualDisplayName(active);
+                    if (manualName != null) return manualName;
+                    if (active.user) return originalGetGlobalName!.call(this, active.user);
+                }
+            }
         }
         return originalGetGlobalName!.call(this, user);
     };
 
     UsernameUtils.getFormattedName = function (user: User, useTag?: boolean) {
-        if (settings.plain.spoofActive && !isOverlayActive() && user && isCurrentUser(user.id)) {
-            const manualName = getManualDisplayName();
-            if (manualName != null) {
-                if (useTag) {
-                    const uname = getManualUsername();
-                    return uname ? `${manualName} (${uname})` : manualName;
+        if (user && user.id === getCachedOriginalMeId()) {
+            const { plain } = settings;
+            if (plain.spoofActive && !(plain.overlaySelf && !hasGuildIdentityOverrides(plain))) {
+                const active = getActiveTargetForGuild(undefined, plain);
+                if (active && !active.manualData?.overlaySelf) {
+                    const manualName = getManualDisplayName(active);
+                    if (manualName != null) {
+                        if (useTag) {
+                            const uname = getManualUsername(active);
+                            return uname ? `${manualName} (${uname})` : manualName;
+                        }
+                        return manualName;
+                    }
+                    if (active.user) return originalGetFormattedName!.call(this, active.user, useTag);
                 }
-                return manualName;
             }
-            const t = getTargetUser();
-            if (t) return originalGetFormattedName!.call(this, t, useTag);
         }
         return originalGetFormattedName!.call(this, user, useTag);
     };
 
     UsernameUtils.getUserTag = function (user: User, options?: any) {
-        if (settings.plain.spoofActive && !isOverlayActive() && user && isCurrentUser(user.id)) {
-            const t = getTargetUser();
-            if (t) {
-                // Build a synthetic user that carries the spoofed manual names so
-                // Discord's own getUserTag formats them correctly per `options`,
-                // without us guessing the format string.
-                const manualName = getManualDisplayName();
-                const manualUname = getManualUsername();
-                if (manualName != null || manualUname != null) {
-                    const synth = {
-                        ...t,
-                        username: manualUname ?? (t as any).username,
-                        globalName: manualName ?? (t as any).globalName,
-                        global_name: manualName ?? (t as any).global_name,
-                    };
-                    return originalGetUserTag!.call(this, synth as any, options);
+        if (user && user.id === getCachedOriginalMeId()) {
+            const { plain } = settings;
+            if (plain.spoofActive && !(plain.overlaySelf && !hasGuildIdentityOverrides(plain))) {
+                const active = getActiveTargetForGuild(undefined, plain);
+                if (active && !active.manualData?.overlaySelf && active.user) {
+                    const t = active.user;
+                    // Build a synthetic user that carries the spoofed manual names so
+                    // Discord's own getUserTag formats them correctly per `options`,
+                    // without us guessing the format string.
+                    const manualName = getManualDisplayName(active);
+                    const manualUname = getManualUsername(active);
+                    if (manualName != null || manualUname != null) {
+                        const synth = {
+                            ...t,
+                            username: manualUname ?? (t as any).username,
+                            globalName: manualName ?? (t as any).globalName,
+                            global_name: manualName ?? (t as any).global_name,
+                        };
+                        return originalGetUserTag!.call(this, synth as any, options);
+                    }
+                    return originalGetUserTag!.call(this, t, options);
                 }
-                return originalGetUserTag!.call(this, t, options);
             }
         }
         return originalGetUserTag!.call(this, user, options);
@@ -1110,12 +1147,12 @@ function patchSnowflake() {
         _origExtractTimestamp = su.extractTimestamp.bind(su);
         const orig = _origExtractTimestamp!;
         const wrapped = function (id: string) {
-            try {
-                if (id && typeof id === "string" && id === getOriginalMeId()) {
+            if (typeof id === "string" && id === getCachedOriginalMeId()) {
+                try {
                     const spoofed = plugin.spoofMemberSinceTimestamp(id);
                     if (spoofed != null) return spoofed;
-                }
-            } catch { /* ignore */ }
+                } catch { /* ignore */ }
+            }
             return orig(id);
         };
         try { su.extractTimestamp = wrapped; } catch { /* ignore */ }
@@ -1145,19 +1182,23 @@ function patchPresence() {
     originalGetApplicationActivity = getApplicationActivity;
 
     PresenceStore.getStatus = function (userId: string, guildId?: string | null, defaultStatus?: any): any {
-        const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isVisualUser(id)) {
-            if (settings.store.spoofedStatus && settings.store.spoofedStatus !== "none") {
-                return settings.store.spoofedStatus;
-            }
-            const active = getActiveTargetForGuild(guildId);
-            if (active) {
-                if (active.isManual) {
-                    return active.manualData?.manualStatus || active.manualData?.status || "online";
+        const { plain } = settings;
+        const hasStatusOverride = !!(plain.spoofedStatus && plain.spoofedStatus !== "none");
+        if (plain.spoofActive || hasStatusOverride) {
+            const id = userId ?? UserStore.getCurrentUser()?.id;
+            if (id && isVisualUserFast(id, plain)) {
+                if (hasStatusOverride) {
+                    return plain.spoofedStatus;
                 }
-                const target = active.user;
-                if (target && target.id !== "0") {
-                    return originalGetStatus!.call(this, target.id, guildId, defaultStatus);
+                const active = getActiveTargetForGuild(guildId, plain);
+                if (active) {
+                    if (active.isManual) {
+                        return active.manualData?.manualStatus || active.manualData?.status || "online";
+                    }
+                    const target = active.user;
+                    if (target && target.id !== "0") {
+                        return originalGetStatus!.call(this, target.id, guildId, defaultStatus);
+                    }
                 }
             }
         }
@@ -1165,21 +1206,25 @@ function patchPresence() {
     };
 
     PresenceStore.getClientStatus = function (userId: string): any {
-        const id = userId ?? UserStore.getCurrentUser()?.id;
-        if (isActive() && id && isVisualUser(id)) {
-            if (settings.store.spoofedStatus && settings.store.spoofedStatus !== "none") {
-                const status = settings.store.spoofedStatus;
-                return { desktop: status, web: status, mobile: status } as any;
-            }
-            const active = getActiveTargetForGuild(undefined);
-            if (active) {
-                if (active.isManual) {
-                    const status = active.manualData?.manualStatus || active.manualData?.status || "online";
+        const { plain } = settings;
+        const hasStatusOverride = !!(plain.spoofedStatus && plain.spoofedStatus !== "none");
+        if (plain.spoofActive || hasStatusOverride) {
+            const id = userId ?? UserStore.getCurrentUser()?.id;
+            if (id && isVisualUserFast(id, plain)) {
+                if (hasStatusOverride) {
+                    const status = plain.spoofedStatus;
                     return { desktop: status, web: status, mobile: status } as any;
                 }
-                const target = active.user;
-                if (target && target.id !== "0") {
-                    return originalGetClientStatus!.call(this, target.id);
+                const active = getActiveTargetForGuild(undefined, plain);
+                if (active) {
+                    if (active.isManual) {
+                        const status = active.manualData?.manualStatus || active.manualData?.status || "online";
+                        return { desktop: status, web: status, mobile: status } as any;
+                    }
+                    const target = active.user;
+                    if (target && target.id !== "0") {
+                        return originalGetClientStatus!.call(this, target.id);
+                    }
                 }
             }
         }
@@ -1187,18 +1232,24 @@ function patchPresence() {
     };
 
     function getCurrentActivityList(this: typeof PresenceStore, userId: string, guildId?: string, readActivities = getActivities) {
-        const active = getActiveTargetForGuild(guildId);
-        if (!active || !isVisualUser(userId ?? getOriginalMeId(), active)) return;
+        const { plain } = settings;
+        if (!plain.spoofActive) return;
+        const meId = getCachedOriginalMeId();
+        const resolvedId = userId ?? meId;
+        if (!resolvedId) return;
+        if (resolvedId !== meId && ((!plain.manualMode || plain.overlaySelf) && !hasGuildIdentityOverrides(plain))) return;
+        const active = getActiveTargetForGuild(guildId, plain);
+        if (!active || (resolvedId !== meId && !(active.isManual && resolvedId === active.user.id))) return;
 
-        const realActivities = readActivities.call(this, getOriginalMeId(), guildId) ?? [];
+        const realActivities = readActivities.call(this, meId, guildId) ?? [];
         let activities = realActivities;
-        if (settings.store.customRpcEnabled) {
-            const rpc = getManualActivityListFor(active.manualData ?? settings.plain);
+        if (plain.customRpcEnabled) {
+            const rpc = getManualActivityListFor(active.manualData ?? plain);
             if (rpc.length) activities = rpc;
-        } else if (settings.store.spoofActivities && !active.isManual) {
+        } else if (plain.spoofActivities && !active.isManual) {
             activities = readActivities.call(this, active.user.id, guildId) ?? [];
         }
-        return injectManualStatus(activities, settings.store.spoofStatus ? active.manualData : undefined, realActivities);
+        return injectManualStatus(activities, plain.spoofStatus ? active.manualData : undefined, realActivities);
     }
 
     PresenceStore.getActivities = function (userId: string, guildId?: string) {
@@ -2201,9 +2252,13 @@ const plugin = definePlugin({
 
     flux: {
         CONNECTION_OPEN() {
+            _syncOriginalMeId("");
             if (settings.store.spoofActive && (settings.store.manualMode || getCachedTarget())) {
                 queueMicrotask(() => syncSpoofState());
             }
+        },
+        LOGOUT() {
+            _syncOriginalMeId("");
         },
         MULTI_ACCOUNT_SWITCH_ATTEMPT(action: any) {
             void activateSwitcherIdentity(action);
@@ -2354,20 +2409,21 @@ const plugin = definePlugin({
     },
 
     getUsername(user: User) {
-        if (!running || !isActive() || !isVisualUser(user?.id)) return undefined;
-        const t = getTargetUser();
-        if (!t) return undefined;
-        if (getActiveTargetForGuild(undefined)?.manualData?.overlaySelf) return undefined;
-        return t.globalName || t.username;
+        const uid = user?.id;
+        if (!running || !uid) return undefined;
+        const { plain } = settings;
+        if (!plain.spoofActive || (plain.overlaySelf && !hasGuildIdentityOverrides(plain)) || !isVisualUserFast(uid, plain)) return undefined;
+        const active = getActiveTargetForGuild(undefined, plain);
+        if (!active || active.manualData?.overlaySelf) return undefined;
+        const t = active.user;
+        return t ? (t.globalName || t.username) : undefined;
     },
 
     spoofMemberSinceTimestamp(userId: string) {
+        if (!running || !userId || typeof userId !== "string" || userId !== getCachedOriginalMeId()) return undefined;
         try {
-            if (!running || !isActive() || !userId || typeof userId !== "string") return undefined;
-            // Only spoof the member-since date when resolving our own account ID.
-            // Target IDs and manual synthetic IDs already encode their correct dates,
-            // and checking isCurrentUser on every snowflake creates high CPU overhead.
-            if (userId !== getOriginalMeId()) return undefined;
+            const { plain } = settings;
+            if (!plain.spoofActive && !(plain.spoofedStatus && plain.spoofedStatus !== "none")) return undefined;
             const ms = getSpoofedCreatedAtMs();
             return (ms != null && Number.isFinite(ms) && !isNaN(ms)) ? ms : undefined;
         } catch {
@@ -2377,17 +2433,21 @@ const plugin = definePlugin({
 
     wrapAvatar(original: any) {
         return (user: User, animated: boolean, size: number) => {
-            if (running && isActive() && isVisualUser(user?.id)) {
-                const active = getActiveTargetForGuild(undefined);
-                if (active) {
-                    if (active.manualData?.overlaySelf) {
-                        return original(getRealCurrentUser() ?? user, animated, size);
+            const uid = user?.id;
+            if (running && uid) {
+                const { plain } = settings;
+                if (plain.spoofActive && !(plain.overlaySelf && !hasGuildIdentityOverrides(plain)) && isVisualUserFast(uid, plain)) {
+                    const active = getActiveTargetForGuild(undefined, plain);
+                    if (active) {
+                        if (active.manualData?.overlaySelf) {
+                            return original(getRealCurrentUser() ?? user, animated, size);
+                        }
+                        if (active.isManual) {
+                            return active.manualData?.manualAvatarDataUrl || active.manualData?.manualAvatar || active.manualData?.avatar || "https://cdn.discordapp.com/embed/avatars/0.png";
+                        }
+                        const t = active.user;
+                        if (t) return original(t, animated, size);
                     }
-                    if (active.isManual) {
-                        return active.manualData?.manualAvatarDataUrl || active.manualData?.manualAvatar || active.manualData?.avatar || "https://cdn.discordapp.com/embed/avatars/0.png";
-                    }
-                    const t = active.user;
-                    if (t) return original(t, animated, size);
                 }
             }
             return original(user, animated, size);
@@ -2406,10 +2466,11 @@ const plugin = definePlugin({
     useUserAvatarDecoration,
 
     getAvatarDecorationURL({ user, canAnimate }: { user?: User; avatarDecoration?: any; canAnimate?: boolean; }) {
-        if (!running || !isActive() || !settings.plain.spoofAvatarDecoration) return undefined;
         const targetUserId = user?.id;
-        if (!isVisualUser(targetUserId)) return undefined;
-        const deco = normalizeAvatarDecoration(getTargetUser()?.avatarDecorationData);
+        if (!running || !targetUserId) return undefined;
+        const { plain } = settings;
+        if (!plain.spoofActive || !plain.spoofAvatarDecoration || !isVisualUserFast(targetUserId, plain)) return undefined;
+        const deco = normalizeAvatarDecoration(getActiveTargetForGuild(undefined, plain)?.user?.avatarDecorationData);
         if (!deco) return undefined;
         // Mirror Discord's own preset URL exactly (same as the modal grid preview,
         // which renders correctly). For a static render of an animated asset, strip
@@ -2436,17 +2497,20 @@ const plugin = definePlugin({
     },
 
     getProfileEffectById(skuId: string, effects: Record<string, any>) {
-        if (!running || !isActive() || !settings.plain.spoofProfileEffect) return null;
-        const targetProfile = getTargetProfile();
+        if (!running) return null;
+        const { plain } = settings;
+        if (!plain.spoofActive || !plain.spoofProfileEffect) return null;
+        const targetProfile = getActiveTargetForGuild(undefined, plain)?.profile;
         const eff = targetProfile?.profileEffect;
         if (eff && (eff.skuId === skuId || (eff as any).id === skuId)) return eff;
         return (effects && effects[skuId]) || null;
     },
 
     profileHook(userId: string, original: any) {
-        if (!running || !userId || !isVisualUser(userId)) return original;
+        if (!running || !userId) return original;
         const { plain } = settings;
-        const active = plain.spoofActive ? getActiveTargetForGuild(undefined) : null;
+        if (!isVisualUserFast(userId, plain)) return original;
+        const active = plain.spoofActive ? getActiveTargetForGuild(undefined, plain) : null;
         const activeSpoof = active != null;
         const nitroMonths = plain.fakeNitroMonths ?? 0;
         const selfNitroSince = nitroMonths > 0 ? getFakeNitroSince(nitroMonths) : null;

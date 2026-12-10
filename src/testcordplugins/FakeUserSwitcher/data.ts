@@ -260,6 +260,12 @@ export function _setOriginalGetCurrentUser(fn: (() => any) | null) {
         } catch { /* ignore */ }
     }
 }
+export function _syncOriginalMeId(id: string) {
+    originalMeId = id;
+}
+export function getCachedOriginalMeId(): string {
+    return originalMeId || getOriginalMeId();
+}
 export function getOriginalMeId(): string {
     try {
         const me = originalGetCurrentUserRef ? originalGetCurrentUserRef.call(UserStore) : UserStore.getCurrentUser();
@@ -350,7 +356,7 @@ export function getFakeIdFromDate(dateStr: string | null | undefined): string {
 
 export function isCurrentUser(userId: string | null | undefined): boolean {
     if (!userId) return false;
-    const originalId = getOriginalMeId();
+    const originalId = getCachedOriginalMeId();
     return originalId ? userId === originalId : false;
 }
 
@@ -513,8 +519,12 @@ export function buildManualActiveTarget(md: any): { user: any; profile: any; isM
     };
 }
 
-export function getActiveTargetForGuild(guildId: string | null | undefined): { user: any; profile: any; isManual: boolean; manualData?: any; } | null {
-    const { plain } = settings;
+export function getActiveTargetForGuild(
+    guildId: string | null | undefined,
+    plainOverride?: any,
+    realMeOverride?: any
+): { user: any; profile: any; isManual: boolean; manualData?: any; } | null {
+    const plain = plainOverride ?? settings.plain;
     if (!plain.spoofActive) return null;
 
     // Self-spoof guard: if the resolved target is our own account, return null so
@@ -522,10 +532,13 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
     // patched getCurrentUser -> buildOverrides -> getActiveTargetForGuild chain and
     // triggers a Flux render loop that freezes Discord. Overlay mode (below) is the
     // only sanctioned way to apply cosmetics onto the real account.
-    const meId = getOriginalMeId();
-
-    const map = getGuildIdentities();
+    const rawGi = plain.guildIdentities || "{}";
+    if (rawGi !== _guildIdentitiesRaw || !_guildIdentitiesCache) {
+        getGuildIdentities();
+    }
+    let meId: string | undefined = realMeOverride?.id;
     if (_guildIdentitiesHasEntries) {
+        const map = _guildIdentitiesCache!;
         const gId = guildId ?? SelectedGuildStore?.getGuildId?.();
         if (gId) {
             try {
@@ -533,6 +546,7 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
                 if (savedId) {
                     const found = getSavedUserById(savedId);
                     if (found) {
+                        if (meId === undefined) meId = getCachedOriginalMeId();
                         if (isManualSavedIdentity(found)) {
                             let t = savedManualTargets.get(found);
                             if (!t) {
@@ -571,7 +585,7 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
     // getCurrentUser returns a same-id user and never re-enters into a second target,
     // which is what crashes when you try to "spoof as yourself").
     if (plain.overlaySelf) {
-        const me = getRealCurrentUser();
+        const me = realMeOverride ?? getRealCurrentUser();
         if (!me || !me.id) return null;
         // Keyed on epoch + real identity: manual-field edits bump the epoch, and
         // an account switch changes the stamped-in id/avatar/banner fields below.
@@ -633,6 +647,7 @@ export function getActiveTargetForGuild(guildId: string | null | undefined): { u
         return payload;
     }
     // Fallback to global
+    if (meId === undefined) meId = getCachedOriginalMeId();
     if (plain.manualMode) {
         const keyMeId = meId ?? "";
         if (_manualCacheMode === 2 && _manualCacheEpoch === manualTargetEpoch && _manualCacheMeId === keyMeId) {
