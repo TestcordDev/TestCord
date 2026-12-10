@@ -7,7 +7,7 @@
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
-import { moment, useEffect, useReducer } from "@webpack/common";
+import { moment, React } from "@webpack/common";
 
 // ─── Settings ────────────────────────────────────────────────────────────────
 
@@ -38,9 +38,11 @@ const settings = definePluginSettings({
 
 // ─── Settings-change subscription (timestamps are fixed dates, no 1s polling needed) ───
 
+let tickVersion = 0;
 const tickListeners = new Set<() => void>();
 
 function notifyTickListeners() {
+    tickVersion++;
     formatCache.clear();
     for (const listener of tickListeners) listener();
 }
@@ -56,11 +58,14 @@ function subscribeTick(callback: () => void): () => void {
     return () => { tickListeners.delete(callback); };
 }
 
+function getTickVersion(): number {
+    return tickVersion;
+}
+
 // ─── Hook that re-renders when display settings change ───────────────────────
 
 function useGlobalTick() {
-    const [, forceUpdate] = useReducer((n: number) => n + 1, 0);
-    useEffect(() => subscribeTick(forceUpdate), []);
+    React.useSyncExternalStore(subscribeTick, getTickVersion);
 }
 
 // ─── Renderers called by the patches ─────────────────────────────────────────
