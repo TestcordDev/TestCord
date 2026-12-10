@@ -9,7 +9,6 @@ import "./style.css";
 import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
-import { useForceUpdater } from "@utils/react";
 import definePlugin, { OptionType } from "@utils/types";
 import { User } from "@vencord/discord-types";
 import { FluxDispatcher, React, SelectedChannelStore, Tooltip, UserStore, VoiceStateStore } from "@webpack/common";
@@ -21,10 +20,32 @@ interface FakeState {
 }
 
 const caught = new Map<string, FakeState>();
-const updaters = new Set<() => void>();
+const updatersByUser = new Map<string, Set<() => void>>();
+
+function subscribeUser(userId: string, cb: () => void) {
+    let set = updatersByUser.get(userId);
+    if (!set) {
+        set = new Set();
+        updatersByUser.set(userId, set);
+    }
+    set.add(cb);
+    return () => {
+        set!.delete(cb);
+        if (set!.size === 0) updatersByUser.delete(userId);
+    };
+}
+
+function notifyUser(userId: string) {
+    const set = updatersByUser.get(userId);
+    if (set) {
+        for (const update of set) update();
+    }
+}
 
 function rerender() {
-    updaters.forEach(update => update());
+    for (const set of updatersByUser.values()) {
+        for (const update of set) update();
+    }
 }
 
 function label({ mute, deaf, video }: FakeState) {
@@ -51,11 +72,11 @@ function mark(userId: string, state: FakeState) {
     if (prev && prev.mute === state.mute && prev.deaf === state.deaf && prev.video === state.video) return;
     caught.set(userId, state);
     if (!prev) announce(userId, state);
-    rerender();
+    notifyUser(userId);
 }
 
 function clear(userId: string) {
-    if (caught.delete(userId)) rerender();
+    if (caught.delete(userId)) notifyUser(userId);
 }
 
 const SPEAKING_VOICE = 1 << 0;
@@ -122,14 +143,10 @@ function onVoiceStateUpdates({ voiceStates }: { voiceStates: Array<{ userId: str
 }
 
 function FakeIndicator({ userId, small }: { userId: string; small?: boolean; }) {
-    const update = useForceUpdater();
-
-    React.useEffect(() => {
-        updaters.add(update);
-        return () => void updaters.delete(update);
-    }, [update]);
-
-    const state = caught.get(userId);
+    const state = React.useSyncExternalStore(
+        React.useCallback(cb => subscribeUser(userId, cb), [userId]),
+        () => caught.get(userId)
+    );
     if (!state) return null;
 
     const size = small ? 16 : 18;
