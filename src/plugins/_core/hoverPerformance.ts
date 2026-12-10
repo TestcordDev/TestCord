@@ -735,6 +735,21 @@ export default definePlugin({
             },
         },
 
+        // useStateFromStores (164636):
+        // Called thousands of times per channel/DM/guild switch across Discord and all plugins.
+        // 1. Update ref fields synchronously in render instead of scheduling an extra no-deps useInsertionEffect
+        //    on every mount & re-render (eliminates ~50% of all Flux hook effects app-wide)
+        // 2. Replace useState(null)+c({}) with zero-allocation useReducer(_vcInc, 0)
+        // 3. Fast-path single-store subscriptions (90%+ of calls) directly via addReactChangeListener without
+        //    allocating StoreListener (a.r), forEach callbacks, or redundant changeSentinel checks
+        {
+            find: "Consumers of `useStateFromStores`",
+            replacement: {
+                match: /function (\i)\((\i),(\i),(\i)\)\{let (\i)=arguments\.length>3&&void 0!==arguments\[3\]\?arguments\[3\]:(\i),(\i)=\(0,(\i)\.useRef\)\(null\);null==\7\.current&&\(\7\.current=\{stores:\2,areStatesEqual:\5,getStateFromStores:\3,prevDeps:void 0,state:void 0\}\);let (\i)=\7\.current,(\i)=\9\.state;if\(null==\4\|\|!\(0,(\i)\.v\)\(\4,\9\.prevDeps\)\)\{let \i;\i=\3\(\),null!=\10&&\5\(\10,\i\)\|\|\(\10=\i\)\}\(0,\8\.useInsertionEffect\)\(\(\)=>\{\9\.getStateFromStores=\3,\9\.prevDeps=\4,\9\.state=\10\}\);let\[,(\i)\]=\(0,\8\.useState\)\(null\);return\(0,\8\.useInsertionEffect\)\(\(\)=>\{let \i=new (\i)\.r\(\2,function\(\)\{let \i;\i=\9\.getStateFromStores\(\),\5\(\9\.state,\i\)\|\|\(\9\.state=\i,\12\(\{\}\)\)\}\);return \i\.attach\("useStateFromStores"\),\(\)=>\i\.detach\(\)\},\[\]\),\10\}/,
+                replace: 'function _vcInc(n){return n+1}function _vcEqA(a,b){if(a===b)return!0;if(null==b||a.length!==b.length)return!1;for(let k=0;k<a.length;k++)if(a[k]!==b[k])return!1;return!0}function $1($2,$3,$4){let $5=arguments.length>3&&void 0!==arguments[3]?arguments[3]:$6,$7=(0,$8.useRef)(null),[,$12]=(0,$8.useReducer)(_vcInc,0),$9=$7.current;if(null===$9){$9={stores:$2,areStatesEqual:$5,getStateFromStores:$3,prevDeps:$4,state:$3(),c:$12};$7.current=$9}else{$9.getStateFromStores=$3;if(null==$4||!_vcEqA($4,$9.prevDeps)){let _v=$3();null!=$9.state&&$5($9.state,_v)||($9.state=_v);$9.prevDeps=$4}}return(0,$8.useInsertionEffect)(()=>{let _st=$9.stores,_len=_st.length;if(1===_len){let _s0=_st[0];if(null==_s0)throw Error("useStateFromStores tried to load a non-existent store. Either it isn\'t defined or there is a circular dependency. Loaded 0 stores before error.");let _cb=()=>{let _v=$9.getStateFromStores();$9.areStatesEqual($9.state,_v)||($9.state=_v,$9.c())};return _s0.addReactChangeListener(_cb),()=>_s0.removeReactChangeListener(_cb)}let _t=new $13.r(_st,function(){let _v=$9.getStateFromStores();$9.areStatesEqual($9.state,_v)||($9.state=_v,$9.c())});return _t.attach("useStateFromStores"),()=>_t.detach()},[]),$9.state}',
+            },
+        },
+
         // useToken (602853 + 756790):
         // Collapse 2 AccessibilityStore subscriptions + 2 identical experiment useConfig subscriptions into
         // 1 useStateFromStores + 1 useConfig, and WeakMap-memoize token.resolve() results per theme/saturation/density.
