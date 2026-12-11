@@ -225,47 +225,118 @@ function NameplateCanvasVideo({
 }
 
 const RELATIVE_URL_RE = /url\(\s*(["']?)(?!data:|https?:|\/|#)([^"')]+)\1\s*\)/g;
+const CHARSET_RE = /^\s*@charset\s+[^;]+;\s*/i;
+const SOURCE_MAP_RE = /\/\*#\s*sourceMappingURL=[^*]*\*\//g;
+const UNSAFE_AT_RULE_RE = /@(?:import|layer)\b/i;
+const CSS_FETCH_CONCURRENCY = 24;
 
-function extractLinkCss(link: HTMLLinkElement): string | null {
-    if (link.rel !== "stylesheet" || link.disabled || link.dataset.vcMerged === "1") return null;
-    if (!link.href || !link.href.startsWith(location.origin)) return null;
+export function normalizeRawLinkCss(rawCss: string, linkHref: string): string | null {
+    if (!rawCss) return null;
+    // Skip sheets containing @import or @layer to preserve exact cascade semantics
+    if (UNSAFE_AT_RULE_RE.test(rawCss)) return null;
 
-    let rules: CSSRuleList | undefined;
+    let text = rawCss;
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    if (CHARSET_RE.test(text)) text = text.replace(CHARSET_RE, "");
+    if (text.includes("sourceMappingURL=")) text = text.replace(SOURCE_MAP_RE, "");
+    if (text.includes("url(")) {
+        text = text.replace(RELATIVE_URL_RE, (_m, q, rel) => {
+            try {
+                return `url(${q}${new URL(rel, linkHref).href}${q})`;
+            } catch {
+                return _m;
+            }
+        });
+    }
+    return text.trim().length > 0 ? text : null;
+}
+
+function isEligibleStylesheetLink(link: HTMLLinkElement): boolean {
+    if (!link.isConnected || link.rel !== "stylesheet" || link.disabled || link.dataset.vcMerged === "1") return false;
+    if (link.media && link.media !== "all" && link.media !== "screen") return false;
+    if (!link.href || !link.href.startsWith(location.origin)) return false;
+    if (!link.sheet) return false;
+    return true;
+}
+
+async function fetchRawLinkCss(link: HTMLLinkElement): Promise<string | null> {
+    if (!isEligibleStylesheetLink(link)) return null;
     try {
-        rules = link.sheet?.cssRules;
+        // Read the already-loaded same-origin stylesheet verbatim from Chromium's HTTP cache.
+        // Avoids Chromium's CSSRule.cssText serialization bug where shorthand properties
+        // containing var(...) followed by a longhand override (e.g. Discord's gradient display
+        // name `background: linear-gradient(..., var(--...)); background-clip: text;`) serialize
+        // their un-overridden pending-substitution longhands as empty declarations
+        // (`background-image: ;`), wiping out the gradient and leaving transparent text invisible.
+        const resp = await fetch(link.href, { cache: "force-cache", credentials: "same-origin" });
+        if (!resp.ok) return null;
+        return normalizeRawLinkCss(await resp.text(), link.href);
     } catch {
         return null;
     }
-    if (!rules || rules.length === 0) return null;
-
-    const parts: string[] = [];
-    for (let i = 0; i < rules.length; i++) {
-        const rule = rules[i];
-        // Skip sheets containing @import or @layer to preserve exact cascade semantics
-        if (rule.type === 3) return null;
-        let text = rule.cssText;
-        if (text.startsWith("@layer")) return null;
-        if (text.includes("url(")) {
-            text = text.replace(RELATIVE_URL_RE, (_m, q, rel) => {
-                try {
-                    return `url(${q}${new URL(rel, link.href).href}${q})`;
-                } catch {
-                    return _m;
-                }
-            });
-        }
-        parts.push(text);
-    }
-    return parts.join("\n");
 }
 
 let primaryMergedStyle: HTMLStyleElement | null = null;
 let lazyMergedStyle: HTMLStyleElement | null = null;
 let headObserver: MutationObserver | null = null;
 let mergeTimers: ReturnType<typeof setTimeout>[] = [];
-let lazyChunks: string[] = [];
 let lazyTimer: ReturnType<typeof setTimeout> | null = null;
+let consolidationGen = 0;
+let primarySweepInFlight = false;
+let lazyFlushInFlight = false;
 const pendingLinks = new Set<HTMLLinkElement>();
+const inFlightLinks = new Set<HTMLLinkElement>();
+
+async function fetchLinksCssOrdered(
+    links: HTMLLinkElement[],
+    gen: number
+): Promise<Array<{ link: HTMLLinkElement; css: string; }>> {
+    const eligible: HTMLLinkElement[] = [];
+    for (let i = 0; i < links.length; i++) {
+        const link = links[i];
+        if (!inFlightLinks.has(link) && isEligibleStylesheetLink(link)) {
+            inFlightLinks.add(link);
+            eligible.push(link);
+        }
+    }
+    if (eligible.length === 0) return [];
+
+    const results = new Array<string | null>(eligible.length).fill(null);
+    let cursor = 0;
+    const workerCount = Math.min(CSS_FETCH_CONCURRENCY, eligible.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+        while (gen === consolidationGen) {
+            const idx = cursor++;
+            if (idx >= eligible.length) return;
+            const link = eligible[idx];
+            try {
+                results[idx] = await fetchRawLinkCss(link);
+            } finally {
+                inFlightLinks.delete(link);
+            }
+        }
+    });
+
+    try {
+        await Promise.all(workers);
+    } finally {
+        for (let i = 0; i < eligible.length; i++) {
+            inFlightLinks.delete(eligible[i]);
+        }
+    }
+
+    if (gen !== consolidationGen) return [];
+
+    const ready: Array<{ link: HTMLLinkElement; css: string; }> = [];
+    for (let i = 0; i < eligible.length; i++) {
+        const link = eligible[i];
+        const css = results[i];
+        if (css !== null && isEligibleStylesheetLink(link)) {
+            ready.push({ link, css });
+        }
+    }
+    return ready;
+}
 
 function ensureMergedContainers(): boolean {
     const { head } = document;
@@ -285,69 +356,69 @@ function ensureMergedContainers(): boolean {
     return true;
 }
 
-function consolidatePrimaryLinks(minLinks = 30) {
+async function consolidatePrimaryLinks(minLinks = 30) {
+    if (primarySweepInFlight) return;
     const { head } = document;
     if (!head) return;
-    const links = head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"])');
+    const links = Array.from(head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"])'));
     if (links.length < minLinks) return;
 
-    const parts: string[] = [];
-    const merged: HTMLLinkElement[] = [];
-    for (let i = 0; i < links.length; i++) {
-        const link = links[i];
-        const css = extractLinkCss(link);
-        if (css !== null) {
-            parts.push(css);
-            merged.push(link);
-        }
-    }
-    if (merged.length === 0 || !ensureMergedContainers()) return;
+    const gen = consolidationGen;
+    primarySweepInFlight = true;
+    try {
+        const ready = await fetchLinksCssOrdered(links, gen);
+        if (gen !== consolidationGen || ready.length === 0 || !ensureMergedContainers()) return;
 
-    const existing = primaryMergedStyle!.textContent;
-    primaryMergedStyle!.textContent = existing ? `${existing}\n${parts.join("\n")}` : parts.join("\n");
-    for (let i = 0; i < merged.length; i++) {
-        merged[i].disabled = true;
-        merged[i].dataset.vcMerged = "1";
+        const parts = ready.map(r => r.css);
+        const existing = primaryMergedStyle!.textContent;
+        primaryMergedStyle!.textContent = existing ? `${existing}\n${parts.join("\n")}` : parts.join("\n");
+        for (let i = 0; i < ready.length; i++) {
+            ready[i].link.disabled = true;
+            ready[i].link.dataset.vcMerged = "1";
+        }
+    } finally {
+        primarySweepInFlight = false;
     }
 }
 
-function flushLazyLinks() {
+async function flushLazyLinks() {
     lazyTimer = null;
-    if (pendingLinks.size === 0) return;
+    if (lazyFlushInFlight || pendingLinks.size === 0) return;
 
+    const gen = consolidationGen;
     const batch = Array.from(pendingLinks);
     pendingLinks.clear();
 
-    const parts: string[] = [];
-    const merged: HTMLLinkElement[] = [];
-    for (let i = 0; i < batch.length; i++) {
-        const link = batch[i];
-        if (!link.isConnected) continue;
-        const css = extractLinkCss(link);
-        if (css !== null) {
-            parts.push(css);
-            merged.push(link);
-        }
-    }
-    if (merged.length === 0 || !ensureMergedContainers()) return;
+    lazyFlushInFlight = true;
+    try {
+        const ready = await fetchLinksCssOrdered(batch, gen);
+        if (gen !== consolidationGen || ready.length === 0 || !ensureMergedContainers()) return;
 
-    lazyChunks.push(parts.join("\n"));
-    lazyMergedStyle!.textContent = lazyChunks.join("\n");
-    for (let i = 0; i < merged.length; i++) {
-        merged[i].disabled = true;
-        merged[i].dataset.vcMerged = "1";
+        const parts = ready.map(r => r.css);
+        const existing = lazyMergedStyle!.textContent;
+        lazyMergedStyle!.textContent = existing ? `${existing}\n${parts.join("\n")}` : parts.join("\n");
+        for (let i = 0; i < ready.length; i++) {
+            ready[i].link.disabled = true;
+            ready[i].link.dataset.vcMerged = "1";
+        }
+    } finally {
+        lazyFlushInFlight = false;
+        if (gen === consolidationGen && pendingLinks.size > 0 && lazyTimer === null) {
+            lazyTimer = setTimeout(() => { void flushLazyLinks(); }, 500);
+        }
     }
 }
 
 function scheduleLazyLink(link: HTMLLinkElement) {
     if (link.rel !== "stylesheet" || link.disabled || link.dataset.vcMerged === "1") return;
+    if (link.media && link.media !== "all" && link.media !== "screen") return;
     if (!link.href || !link.href.startsWith(location.origin)) return;
 
     const enqueue = () => {
         if (!link.isConnected || link.dataset.vcMerged === "1") return;
         pendingLinks.add(link);
         if (lazyTimer === null) {
-            lazyTimer = setTimeout(flushLazyLinks, 500);
+            lazyTimer = setTimeout(() => { void flushLazyLinks(); }, 500);
         }
     };
 
@@ -360,7 +431,7 @@ function scheduleLazyLink(link: HTMLLinkElement) {
 
 function startStylesheetConsolidation() {
     const runSweep = (minLinks: number) => {
-        const run = () => consolidatePrimaryLinks(minLinks);
+        const run = () => { void consolidatePrimaryLinks(minLinks); };
         if (typeof requestIdleCallback === "function") {
             requestIdleCallback(run, { timeout: 1500 });
         } else {
@@ -372,7 +443,7 @@ function startStylesheetConsolidation() {
     // plus a second pass for late-arriving boot chunks, then fold any future lazy chunks
     mergeTimers.push(setTimeout(() => runSweep(30), 2500));
     mergeTimers.push(setTimeout(() => {
-        runSweep(20);
+        const gen = consolidationGen;
         if (!headObserver && document.head) {
             headObserver = new MutationObserver(mutations => {
                 for (let i = 0; i < mutations.length; i++) {
@@ -387,10 +458,25 @@ function startStylesheetConsolidation() {
             });
             headObserver.observe(document.head, { childList: true });
         }
+        const runSecondPass = () => {
+            void consolidatePrimaryLinks(primaryMergedStyle ? 1 : 20).then(() => {
+                if (gen !== consolidationGen || !document.head) return;
+                const remaining = document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"])');
+                for (let i = 0; i < remaining.length; i++) {
+                    scheduleLazyLink(remaining[i]);
+                }
+            });
+        };
+        if (typeof requestIdleCallback === "function") {
+            requestIdleCallback(runSecondPass, { timeout: 1500 });
+        } else {
+            runSecondPass();
+        }
     }, 6000));
 }
 
 function stopStylesheetConsolidation() {
+    consolidationGen++;
     for (const t of mergeTimers) clearTimeout(t);
     mergeTimers = [];
     if (lazyTimer !== null) {
@@ -400,7 +486,9 @@ function stopStylesheetConsolidation() {
     headObserver?.disconnect();
     headObserver = null;
     pendingLinks.clear();
-    lazyChunks = [];
+    inFlightLinks.clear();
+    primarySweepInFlight = false;
+    lazyFlushInFlight = false;
 
     const mergedLinks = document.querySelectorAll<HTMLLinkElement>('link[data-vc-merged="1"]');
     for (let i = 0; i < mergedLinks.length; i++) {
@@ -917,6 +1005,50 @@ export default definePlugin({
                 match: /function (\i)\((\i),(\i)\)\{let (\i)=(\(function\(\i\)\{switch\(\i\)\{case \i\.clD\.ONLINE:return \i\.A\.unsafe_rawColors\.GREEN_NEW_38;.+?NEUTRAL_34\}\}\)\(\2\)\.resolve\(\{saturation:1\}\)\.hex\(\));return(\(0,\i\.a\)\(\3\?\?\4\)\?\?void 0)\}/,
                 replace: "let _vcStC=Object.create(null);function $1($2,$3){let $4=null!=$3?$3:(_vcStC[$2]??=(_vcStC[$2]=$5));return$6}",
             },
+        },
+
+        // Chat ScrollManager (730276):
+        // Discord's handleScroll freezes automaticAnchor.offsetFromTop (keepOldOffset = true) during active
+        // scrolling until 35ms after stopping, and fixAnchorScrollPosition clears automaticAnchor to null
+        // when scrollCounter >= 5. When offscreen content-visibility: auto backlog messages (or lazy embeds)
+        // expand above the viewport while scrolling up, ResizeObserver fires handleResize and restores the
+        // stale pre-scroll offsetFromTop, yanking the user back down by every wheel tick.
+        // 1. Refresh automaticAnchor.offsetFromTop on every user scroll (and re-anchor if it leaves viewport)
+        //    without touching betterBackreading's match anchors
+        // 2. Preserve simultaneous user scroll deltas & unpinning in Branch 1 and handleResize
+        // 3. Keep automaticAnchor populated in fixAnchorScrollPosition so back-to-back resizes stay anchored
+        // 4. Toggle vc-chat-scrolled-up on <ol data-list-id="chat-messages"> once the user scrolls up past
+        //    320px from bottom (or grabs the scrollbar / views jumped history), lifting content-visibility
+        //    once while offscreen so history pagination, fast scrolling, and scrollbar dragging have zero
+        //    pop-in or ResizeObserver storms, then re-enabling content-visibility: auto once pinned at bottom
+        {
+            find: "updateAutomaticAnchor(",
+            replacement: [
+                {
+                    match: /handleScroll=(\i)=>\{if\(!this\.isInitialized\(\)\)return;let (\i)=this\.getScrollerState\(\),(\i)=this\.isScrolledToBottom\(\2\);(if\(\3!==this\.isAtBottom&&\(.+?\),\2\.offsetHeight!==this\.offsetHeightCache\|\|\2\.scrollHeight!==this\.scrollHeightCache\))this\.scrollCounter=0,clearTimeout\(this\.anchorTimeout\),this\.isPinned\(\)\|\|\(null==this\.automaticAnchor\?this\.setAutomaticAnchor\(this\.findAnchor\(\)\):this\.updateAutomaticAnchor\(\2\.scrollTop,!0\)\),clearTimeout\(this\.anchorTimeout\),this\.fixScrollPosition\(\2\.offsetHeight,\2\.scrollHeight\),this\.scrollTopCache=\2\.scrollTop;/,
+                    replace: '_vcSyncCv(_on,_ns){let _b=!!_on,_sc=this.ref.current?.getScrollerNode(),_ol=this._vcOl;if(!_ol||!_ol.isConnected){_ol=this._vcOl=_sc?.querySelector(\'ol[data-list-id="chat-messages"]\')??null;this._vcSU=_ol?_ol.classList.contains("vc-chat-scrolled-up"):null}if(_b===this._vcSU||!_ol)return!1;this._vcSU=_b;if(!_sc||_ns){_ol.classList.toggle("vc-chat-scrolled-up",_b);return!1}if(this.isPinned()){_ol.classList.toggle("vc-chat-scrolled-up",_b);_sc.scrollTop=_sc.scrollHeight;let _st=this.getScrollerState();this.scrollTopCache=_st.scrollTop;this.scrollHeightCache=_st.scrollHeight;return!0}let _a=this.automaticAnchor??this.findAnchor(),_el=_a?this.getElementFromMessageId(_a.id):null,_bt=_el?_el.getBoundingClientRect().top:0;_ol.classList.toggle("vc-chat-scrolled-up",_b);if(_el&&_el.isConnected){let _d=_el.getBoundingClientRect().top-_bt;if(0!==_d)_sc.scrollTop+=_d}let _st=this.getScrollerState();this.scrollTopCache=_st.scrollTop;this.scrollHeightCache=_st.scrollHeight;this.setAutomaticAnchor(this.findAnchor());return!0}handleScroll=$1=>{if(!this.isInitialized())return;let $2=this.getScrollerState(),$3=this.isScrolledToBottom($2);$4{this.scrollCounter=0;clearTimeout(this.anchorTimeout);let _vcU=null!=$1&&this.scrollTopCache>=0&&$2.scrollTop!==this.scrollTopCache&&!($2.scrollTop<this.scrollTopCache&&$2.scrollTop>=$2.scrollHeight-$2.offsetHeight-2);if(_vcU&&this.pinned&&!$3&&$2.scrollTop<this.scrollTopCache)this.pinned=!1;if(!this.isPinned()){if(null==this.automaticAnchor)this.setAutomaticAnchor(this.findAnchor());else{if(_vcU)this.automaticAnchor.offsetFromTop-=$2.scrollTop-this.scrollTopCache;this.updateAutomaticAnchor($2.scrollTop,!0)}}this.fixScrollPosition($2.offsetHeight,$2.scrollHeight);$2=this.getScrollerState();this.scrollTopCache=$2.scrollTop;(this.isPinned()?this._vcSyncCv(!1):(this.props.messages.hasMoreAfter||$2.scrollHeight-$2.scrollTop-$2.offsetHeight>320)&&this._vcSyncCv(!0))&&($2=this.getScrollerState())}',
+                },
+                {
+                    match: /(this\.scrollTopCache=(\i)\.scrollTop,)(clearTimeout\(this\.anchorTimeout\),this\.anchorTimeout=setTimeout\()/,
+                    replace: "$1!this.pinned&&null!=this.automaticAnchor&&((_vcO=>_vcO>$2.offsetHeight||_vcO+this.automaticAnchor.offsetHeight<0?this.setAutomaticAnchor(this.findAnchor()):this.automaticAnchor.offsetFromTop=_vcO)(this.automaticAnchor.offsetTop-$2.scrollTop)),(this.isPinned()?this._vcSyncCv(!1):(this.props.messages.hasMoreAfter||$2.scrollHeight-$2.scrollTop-$2.offsetHeight>320)&&this._vcSyncCv(!0))&&($2=this.getScrollerState()),$3",
+                },
+                {
+                    match: /this\.isActivelyScrolling\(\)\?this\.setAutomaticAnchor\(null\):this\.setAutomaticAnchor\(this\.findAnchor\(\)\)/,
+                    replace: "this.setAutomaticAnchor(this.findAnchor())",
+                },
+                {
+                    match: /handleResize=\((\i),(\i)\)=>\{let\{offsetHeightCache:(\i),scrollHeightCache:(\i)\}=this;"container"===\2\?\3=\1\.contentRect\.height:"content"===\2&&\(\4=\1\.contentRect\.height\),this\.isHeightChange\(\3,\4\)&&this\.fixScrollPosition\(\3,\4\)\};/,
+                    replace: 'handleResize=($1,$2)=>{let{offsetHeightCache:$3,scrollHeightCache:$4}=this;"container"===$2?$3=$1.contentRect.height:"content"===$2&&($4=$1.contentRect.height);if(this.isHeightChange($3,$4)){if(!this.isJumping()&&this.scrollTopCache>=0){let _vcS=this.getScrollerState();if(_vcS.scrollTop!==this.scrollTopCache&&!(_vcS.scrollTop<this.scrollTopCache&&_vcS.scrollTop>=_vcS.scrollHeight-_vcS.offsetHeight-2)){if(this.pinned&&!this.isScrolledToBottom(_vcS)&&_vcS.scrollTop<this.scrollTopCache)this.pinned=!1;if(!this.isPinned()&&null!=this.automaticAnchor)this.automaticAnchor.offsetFromTop-=_vcS.scrollTop-this.scrollTopCache;this.scrollTopCache=_vcS.scrollTop}}this.fixScrollPosition($3,$4);this.scrollTopCache=this.getScrollerState().scrollTop}};',
+                },
+                {
+                    match: /handleMouseDown=(\i)=>\{([^}]*?\1\.target===\1\.currentTarget&&\(this\.dragging=!0)\)\};/,
+                    replace: "handleMouseDown=$1=>{$2,this._vcSyncCv(!0))};",
+                },
+                {
+                    match: /(mergePropsAndUpdate_\((\i)\)\{let (\i)=this\.props\.messages,\i=this\.props\.focusId;this\.props=\{\.\.\.\2\};)/,
+                    replace: "$1$3.channelId!==$2.messages.channelId?this._vcSyncCv(!!$2.messages.hasMoreAfter,!0):this.isPinned()?this._vcSyncCv(!1):$2.messages.hasMoreAfter&&this._vcSyncCv(!0);",
+                },
+            ],
         },
     ],
 });

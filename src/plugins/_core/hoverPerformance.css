@@ -34,26 +34,41 @@ div:hover > .vc-pill-hover.vc-pill-sm > .vc-pill-item {
     contain-intrinsic-block-size: auto 40px;
 }
 
-ol[data-list-id="chat-messages"] > li[id^="chat-messages-"]:nth-last-child(n+22) {
+ol[data-list-id="chat-messages"]:not(.vc-chat-scrolled-up) > li[id^="chat-messages-"]:nth-last-child(n+22) {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 60px;
+    /* Keep a BFC when :hover/:focus-within/selection lifts content-visibility to visible so
+       child groupStart margin-top never collapses/uncollapses by +-8px..17px and triggers ResizeObserver loops */
+    display: flow-root;
 }
 
-ol[data-list-id="chat-messages"] > li[id^="chat-messages-"]:nth-last-child(n+22):is(:hover, :focus-within, :has(> [class*="selected_"])) {
+ol[data-list-id="chat-messages"]:not(.vc-chat-scrolled-up) > li[id^="chat-messages-"]:nth-last-child(n+22):is(:hover, :focus-within, :has(> [class*="selected_"])) {
     content-visibility: visible;
+}
+
+[data-list-id^="members-"] {
+    overflow-anchor: none;
 }
 
 [data-list-id^="members-"] [class*="member_"] {
     content-visibility: auto;
-    contain-intrinsic-block-size: auto 44px;
+    contain-intrinsic-block-size: auto 40px;
+}
+
+#channels {
+    overflow-anchor: none;
 }
 
 #channels li[class*="containerDefault_"] {
     content-visibility: auto;
-    contain-intrinsic-block-size: auto 34px;
+    contain-intrinsic-block-size: auto 30px;
+}
+
+[data-list-id="private-channels"] {
+    overflow-anchor: none;
 }
 
 [data-list-id="private-channels"] li[class*="channel_"] {
     content-visibility: auto;
-    contain-intrinsic-block-size: auto 44px;
+    contain-intrinsic-block-size: auto 42px;
 }
