@@ -72,7 +72,7 @@ test("TypingTweaks keeps the render props in scope for the nested typing formatt
         `let D=function(e,t){return e.length>3?${format(several)}:""}(n,null);`,
         `let D="";n.length>3&&(D=${format(several)});`
     ]) {
-        const source = `(function(p){function eS(e){let{activityInviteEducationActivity:t,typingUsers:n}=e;${body}let M=n.length<=3?${format(multiple)}:D;return {"stop-animation":!0,ref:n,children:[{"aria-hidden":!0,children:M}]}}function ex(e){let{channel:g,isThreadCreation:A=!1,...p}=e,h=p.names;return eS({...p,channel:g,typingUsers:A?[]:h,})}return ex(p)})`;
+        const source = `(function(p){function eS(e){let{activityInviteEducationActivity:t,isFocused:s,typingUsers:n,customTypingIndicator:r,className:u,channel:o,isThreadCreation:d}=e;${body}let M=n.length<=3?${format(multiple)}:D;return {"stop-animation":!0,ref:n,children:[{"aria-hidden":!0,children:M}]}}function ex(e){let{channel:g,isThreadCreation:A=!1,...p}=e,h=p.names;return eS({...p,channel:g,typingUsers:A?[]:h,})}return ex(p)})`;
         for (const alternative of [true, false]) {
             const patch = getPatch("typingTweaks/index.tsx", several, alternative);
             for (const fixture of [source, applyPatch(silentTyping, source)]) {
