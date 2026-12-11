@@ -216,7 +216,7 @@ function getShieldForCategory(category: string): string {
     }
 }
 
-function getCategoryExplanation(category: string): string {
+function getEventExplanation({ category, outcome }: BlockedLog): string {
     switch (category) {
         case "tokens": return "An Authorization header was about to be sent to a non-Discord host. The guard stripped the credential before the request left; the request itself still went out without it.";
         case "tracking": return "A Discord analytics/science telemetry request was matched and cancelled before it was sent.";
@@ -226,7 +226,9 @@ function getCategoryExplanation(category: string): string {
         case "rtcDiagnostics": return "A Discord call-quality diagnostic report (/rtc/... or /voice/...) was matched and cancelled without affecting voice or video.";
         case "remoteLogging": return "A Discord remote debug-log collection upload was intercepted and blocked. Local logs remain unaffected.";
         case "webhooks": return "A Discord webhook request was observed and logged for monitoring.";
-        case "remoteCode": return "A request that could fetch and execute remote code was blocked.";
+        case "remoteCode": return outcome === "monitored"
+            ? "The Remote Code Guard logged this request without blocking it."
+            : "The Remote Code Guard blocked a request that could load remote code.";
         case "linkTracker": return "An outbound request carried known tracking/attribution parameters (utm_*, fbclid, etc.). The guard removed them and redirected to the cleaned URL. Only allowlisted tracking params are stripped; load-bearing params are preserved. This reduces referral-chain leakage but does not stop tracking by the destination site itself.";
         default: return "This request matched a custom filtering rule and was acted on by the traffic guard.";
     }
@@ -267,7 +269,6 @@ export function PrivacySecurityPanel() {
     const [loading, setLoading] = useState(true);
     const [currentPage, setCurrentPage] = useState(1);
     const [searchQuery, setSearchQuery] = useState("");
-    const [selectedBlock, setSelectedBlock] = useState<BlockedLog | null>(null);
     const [copiedField, setCopiedField] = useState<string | null>(null);
     const LOGS_PER_PAGE = 4;
 
@@ -311,7 +312,6 @@ export function PrivacySecurityPanel() {
     useEffect(() => {
         const handleEscape = (e: KeyboardEvent) => {
             if (e.key !== "Escape") return;
-            setSelectedBlock(null);
             setIsDnsOpen(false);
             setIsLimitOpen(false);
             setIsAllowedRouteOpen(false);
@@ -319,10 +319,6 @@ export function PrivacySecurityPanel() {
         document.addEventListener("keydown", handleEscape);
         return () => document.removeEventListener("keydown", handleEscape);
     }, []);
-
-    useEffect(() => {
-        setCopiedField(null);
-    }, [selectedBlock]);
 
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
@@ -1032,9 +1028,10 @@ export function PrivacySecurityPanel() {
         ));
     }
 
-    function selectedBlockModal() {
-        if (selectedBlock) {
-            openModal(modalProps => (
+    function openGuardEventDetails(selectedBlock: BlockedLog) {
+        const copyField = `event-${selectedBlock.id}`;
+        openModal(modalProps => {
+            return (
                 <Modal
                     role="dialog"
                     aria-modal="true"
@@ -1050,7 +1047,7 @@ export function PrivacySecurityPanel() {
                     {...modalProps}
                 >
                     <div className="ps-block-modal-body">
-                        <p className="ps-block-modal-explain">{getCategoryExplanation(selectedBlock.category)}</p>
+                        <p className="ps-block-modal-explain">{getEventExplanation(selectedBlock)}</p>
 
                         <div className="ps-block-detail-grid">
                             <div className="ps-block-detail-row">
@@ -1080,7 +1077,7 @@ export function PrivacySecurityPanel() {
                                 <span className="ps-block-detail-key">Host rule</span>
                                 <span className="ps-block-detail-val">
                                     {hostRules[selectedBlock.domain]
-                                        ? (hostRules[selectedBlock.domain] === "allow" ? "Allowed to receive your token" : "Always blocked")
+                                        ? (hostRules[selectedBlock.domain] === "allow" ? "Token forwarding allowed" : "Always blocked")
                                         : "None (default handling)"}
                                 </span>
                             </div>
@@ -1153,7 +1150,7 @@ export function PrivacySecurityPanel() {
                                                 className="ps-host-action-btn ps-host-action-allow"
                                                 onClick={() => setHostRule(selectedBlock.domain, "allow")}
                                             >
-                                                Allow this host
+                                                Allow token forwarding
                                             </button>
                                             <button
                                                 type="button"
@@ -1169,14 +1166,14 @@ export function PrivacySecurityPanel() {
                         <button
                             type="button"
                             className="ps-block-copy-btn"
-                            onClick={() => copyToClipboard(buildBlockReport(selectedBlock), "all")}
+                            onClick={() => copyToClipboard(buildBlockReport(selectedBlock), copyField)}
                         >
-                            {copiedField === "all" ? "Copied" : "Copy details"}
+                            {copiedField === copyField ? "Copied" : "Copy details"}
                         </button>
                     </div>
                 </Modal>
-            ));
-        }
+            );
+        });
     }
 
     return (
@@ -1591,13 +1588,13 @@ export function PrivacySecurityPanel() {
 
                                 <div className="ps-sub-section">
                                     <div className="ps-sub-header">
-                                        <h4 className="ps-sub-title">RECENT BLOCKS</h4>
+                                        <h4 className="ps-sub-title">RECENT GUARD EVENTS</h4>
                                         <div className="ps-recent-blocks-actions">
                                             <div className="ps-search-wrapper">
                                                 <input
                                                     type="text"
                                                     className="ps-search-input"
-                                                    placeholder="Search blocks..."
+                                                    placeholder="Search guard events..."
                                                     value={searchQuery}
                                                     onChange={e => handleSearchChange(e.target.value)}
                                                 />
@@ -1626,14 +1623,11 @@ export function PrivacySecurityPanel() {
                                                         className="ps-block-card-amber"
                                                         role="button"
                                                         tabIndex={0}
-                                                        onClick={() => {
-                                                            setSelectedBlock(log);
-                                                            selectedBlockModal();
-                                                        }}
+                                                        onClick={() => openGuardEventDetails(log)}
                                                         onKeyDown={e => {
                                                             if (e.key === "Enter" || e.key === " ") {
                                                                 e.preventDefault();
-                                                                setSelectedBlock(log);
+                                                                openGuardEventDetails(log);
                                                             }
                                                         }}
                                                     >
@@ -1648,7 +1642,7 @@ export function PrivacySecurityPanel() {
                                                                 {log.domain}
                                                                 <span className={`ps-rep-tag ps-rep-${repTagClass(log.domain)}`}>{repLabel}</span>
                                                                 {rule && (
-                                                                    <span className={`ps-rule-tag ps-rule-${rule}`}>{rule === "allow" ? "Allowed" : "Always blocked"}</span>
+                                                                    <span className={`ps-rule-tag ps-rule-${rule}`}>{rule === "allow" ? "Token forwarding allowed" : "Always blocked"}</span>
                                                                 )}
                                                             </div>
                                                             <div className="ps-block-event-url" title={log.url}>{log.url}</div>
@@ -1661,7 +1655,7 @@ export function PrivacySecurityPanel() {
                                                 );
                                             })
                                         ) : (
-                                            <div className="ps-no-results">No blocks matching "{searchQuery}"</div>
+                                            <div className="ps-no-results">{searchQuery ? "No matching guard events." : "No guard events recorded."}</div>
                                         )}
                                     </div>
 

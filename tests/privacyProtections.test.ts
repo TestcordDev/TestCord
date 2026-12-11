@@ -5,7 +5,14 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { runInNewContext } from "node:vm";
+
+import { transformSync } from "esbuild";
+
+import type { BlockedLog } from "../src/components/settings/PrivacySecurityPanel";
 
 const FIRST_PARTY_HOSTS = [
     "discord.com",
@@ -206,3 +213,83 @@ test("renderer-patch events are classified as first-party internal Discord telem
     assert.equal(classifyHost("random-tracker.com"), "third-party");
 });
 
+interface ElementProps {
+    className?: string;
+    children: unknown[];
+    onClick?(): void;
+    onKeyDown?(event: { key: string; preventDefault(): void; }): void;
+}
+
+function* findProps(node: unknown, className: string): Generator<ElementProps, void> {
+    if (Array.isArray(node)) {
+        for (const child of node) yield* findProps(child, className);
+    } else if (node && typeof node === "object" && "props" in node) {
+        const props = node.props as ElementProps;
+        if (props.className === className) yield props;
+        yield* findProps(props.children, className);
+    }
+}
+
+test("guard event details open the selected row and distinguish observation from blocking", async () => {
+    const logs: BlockedLog[] = [
+        {
+            id: "observed", timestamp: 2, url: "https://newassets.hcaptcha.com/c/example/hsw.js",
+            action: "Remote Code Observed", category: "remoteCode", domain: "newassets.hcaptcha.com", outcome: "monitored"
+        },
+        {
+            id: "blocked", timestamp: 1, url: "https://cdn.example.com/script.js",
+            action: "Malicious Remote Code Blocked", category: "remoteCode", domain: "cdn.example.com", outcome: "alert"
+        }
+    ];
+    const module = { exports: {} as { PrivacySecurityPanel(): unknown; } };
+    const state: unknown[] = [];
+    const effects: Array<() => void> = [];
+    let stateIndex = 0;
+    let modal: unknown;
+    const mocks: Record<string, unknown> = {
+        "./PrivacySecurityPanel.css": {},
+        "@api/Settings": { useSettings: () => ({ plugins: {} }) },
+        "@components/Card": { Card: "card" },
+        "@components/settings/tabs/BaseTab": { SettingsTab: "tab" },
+        "@webpack/common": {
+            Modal: "modal",
+            openModal: (render: (props: object) => unknown) => { modal = render({}); },
+            React: { createElement: (_type: unknown, props: object | null, ...children: unknown[]) => ({ props: { ...props, children } }) },
+            useState(initial: unknown) {
+                const i = stateIndex++;
+                if (!(i in state)) state[i] = initial;
+                return [state[i], (next: unknown) => { state[i] = typeof next === "function" ? next(state[i]) : next; }];
+            },
+            useEffect: (effect: () => void) => { effects.push(effect); },
+            useRef: (current: unknown) => ({ current })
+        }
+    };
+    const source = readFileSync(new URL("../src/components/settings/PrivacySecurityPanel.tsx", import.meta.url), "utf8");
+    runInNewContext(transformSync(source, { loader: "tsx", format: "cjs" }).code, {
+        module,
+        require(id: string) {
+            assert.ok(id in mocks, `Unexpected import ${id}`);
+            return mocks[id];
+        },
+        document: { addEventListener: () => undefined },
+        setInterval: () => undefined,
+        URL,
+        VencordNative: { privacy: { getData: () => ({ logs }) } }
+    });
+
+    module.exports.PrivacySecurityPanel();
+    for (const effect of effects) effect();
+    await setImmediate();
+    stateIndex = 0;
+    const [observed, blocked] = findProps(module.exports.PrivacySecurityPanel(), "ps-block-card-amber");
+    const explanation = () => findProps(modal, "ps-block-modal-explain").next().value?.children[0];
+
+    assert.ok(observed?.onClick && blocked?.onKeyDown);
+    observed.onClick();
+    assert.equal(explanation(), "The Remote Code Guard logged this request without blocking it.");
+
+    const preventDefault = test.mock.fn();
+    blocked.onKeyDown({ key: "Enter", preventDefault });
+    assert.equal(preventDefault.mock.callCount(), 1);
+    assert.equal(explanation(), "The Remote Code Guard blocked a request that could load remote code.");
+});
