@@ -21,9 +21,9 @@ import type { ProfileBadge } from "@api/Badges";
 import type { ChatBarButtonData, ChatBarButtonWrapperData } from "@api/ChatButtons";
 import type { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { HeaderBarButtonData } from "@api/HeaderBar";
-import type { MemberListDecoratorFactory } from "@api/MemberListDecorators";
+import type { MemberListDecoratorFactory, MemberListDecoratorPredicate } from "@api/MemberListDecorators";
 import type { MessageAccessoryFactory, MessageAccessoryPredicate } from "@api/MessageAccessories";
-import type { MessageDecorationFactory } from "@api/MessageDecorations";
+import type { MessageDecorationFactory, MessageDecorationPredicate } from "@api/MessageDecorations";
 import type { MessageClickListener, MessageEditListener, MessageSendListener } from "@api/MessageEvents";
 import type { MessagePopoverButtonData } from "@api/MessagePopover";
 import type { NicknameIconFactory } from "@api/NicknameIcons";
@@ -252,8 +252,10 @@ export interface PluginDef {
     renderMessageAccessory?: MessageAccessoryFactory;
     shouldRenderMessageAccessory?: MessageAccessoryPredicate;
     renderMessageDecoration?: MessageDecorationFactory;
+    shouldRenderMessageDecoration?: MessageDecorationPredicate;
 
     renderMemberListDecorator?: MemberListDecoratorFactory;
+    shouldRenderMemberListDecorator?: MemberListDecoratorPredicate;
     renderChatBarButton?: ChatBarButtonWrapperData;
 
     /*

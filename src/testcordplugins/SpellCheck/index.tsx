@@ -176,11 +176,28 @@ function getHighlight() {
     return highlight;
 }
 
+const HIGHLIGHT_CSS = `[data-slate-string]::highlight(${HIGHLIGHT_NAME}) { text-decoration: underline wavy var(--status-danger); text-underline-offset: 2px; }`;
+
+function syncHighlightStyle(active: boolean) {
+    if (!supported) return;
+    if (active) {
+        if (!style) {
+            style = document.createElement("style");
+            style.id = "vc-spellcheck-style";
+            style.textContent = HIGHLIGHT_CSS;
+        }
+        if (!style.isConnected) document.head.appendChild(style);
+    } else if (style?.isConnected) {
+        style.remove();
+    }
+}
+
 function refresh() {
     refreshTimer = null;
     if (!supported) return;
     if (!dictionary) {
         highlight?.clear();
+        syncHighlightStyle(false);
         return;
     }
 
@@ -204,6 +221,7 @@ function refresh() {
             }
         }
     }
+    syncHighlightStyle(count > 0);
 }
 
 function scheduleRefresh() {
@@ -219,6 +237,7 @@ function clearHighlight() {
     highlight?.clear();
     if (supported) CSS.highlights.delete(HIGHLIGHT_NAME);
     highlight = null;
+    syncHighlightStyle(false);
 }
 
 function wordAtPoint(x: number, y: number) {
@@ -382,13 +401,6 @@ export default definePlugin({
     },
 
     async start() {
-        style = document.createElement("style");
-        style.id = "vc-spellcheck-style";
-        style.textContent = supported
-            ? `::highlight(${HIGHLIGHT_NAME}) { text-decoration: underline wavy var(--status-danger); text-underline-offset: 2px; }`
-            : "";
-        document.head.appendChild(style);
-
         document.addEventListener("input", onInput, true);
         document.addEventListener("contextmenu", onContextMenu, true);
 

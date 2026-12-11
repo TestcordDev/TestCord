@@ -117,6 +117,7 @@ function layoutClientHarness(
         } } },
     }, { "@utils/Logger": logger, "@webpack/common": stores });
 
+    const cachedCustomBadges = new Map<string, cryptoModule.EncryptedBadgeRecord[]>();
     const mocks: Record<string, unknown> = {
         "@api/DataStore": { get: async (key: string) => storage.get(key), set: async (key: string, value: unknown) => { storage.set(key, value); }, del: async (key: string) => storage.delete(key) },
         "@api/Settings": { PlainSettings: { plugins: { TestcordHelper: helperSettings } } },
@@ -124,7 +125,13 @@ function layoutClientHarness(
         "@webpack/common": stores,
         "./ownerSessions": ownerSessions,
         "./layoutModel": layoutModule,
-        "./encryptedBadges": { getBadgeSessionForLayouts: async () => session, TESTCORD_BADGE_API_BASE: "https://api.testcord.dev", TESTCORD_BADGE_SERVER_PUB_KEY: cryptoModule.bytesToBase64Url(randomBytes(32)) },
+        "./encryptedBadges": {
+            getBadgeSessionForLayouts: async () => session,
+            getCachedEncryptedCustomBadges: (id: string) => (cachedCustomBadges.get(id) ?? []).map(b => ({ ...b })),
+            syncCachedCustomBadgeOrder: (id: string, next: cryptoModule.EncryptedBadgeRecord[]) => { cachedCustomBadges.set(id, next.map(b => ({ ...b }))); },
+            TESTCORD_BADGE_API_BASE: "https://api.testcord.dev",
+            TESTCORD_BADGE_SERVER_PUB_KEY: cryptoModule.bytesToBase64Url(randomBytes(32)),
+        },
         "./badgeCrypto": { ...cryptoModule, sealClientEnvelope: async (_key: Uint8Array, _path: string, payload: object) => ({ wireBytes: new TextEncoder().encode(JSON.stringify(payload)), openResponse: async (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes)) }) },
     };
     let responseStatus = 200;
@@ -134,8 +141,37 @@ function layoutClientHarness(
             return new Response(JSON.stringify(response), { status: responseStatus });
         },
     }, mocks);
-    return { client, ownerSessions, owner, visual, session, storage, requests, helperSettings, secureStorage, setAccount: (id: string) => { actual = id; }, setResponse: (value: object, status = 200) => { response = value; responseStatus = status; } };
+    return { client, ownerSessions, owner, visual, session, storage, requests, helperSettings, secureStorage, cachedCustomBadges, setAccount: (id: string) => { actual = id; }, setResponse: (value: object, status = 200) => { response = value; responseStatus = status; } };
 }
+
+test("publishBadgeLayout syncs customBadgeSlotHashes in shared order without leaking Discord IDs", async () => {
+    const harness = layoutClientHarness();
+    const { owner, session, cachedCustomBadges, ownerSessions } = harness;
+    const badges = [
+        { tooltip: "Owner", badge: "owner.png" },
+        { tooltip: "Cat", badge: "cat.png" },
+        { tooltip: "OG", badge: "ogbadge.png" },
+    ];
+    cachedCustomBadges.set(owner, badges);
+    await ownerSessions.rememberOwnerSession("layout-owner", owner, "layout-owner-token", Date.now() + 3_600_000);
+    harness.setResponse({ revision: 777 });
+
+    const keyOf = (b: { tooltip: string; badge: string }) => `profile:external_badge_${encodeURIComponent(JSON.stringify([b.tooltip, b.badge]))}`;
+    await harness.client.publishBadgeLayout(owner, {
+        version: 1,
+        order: ["discord:1", keyOf(badges[2]), keyOf(badges[0])],
+        cosmetics: [],
+    }, 0);
+
+    const write = harness.requests.at(-1);
+    assert.ok(write);
+    const expectedSlots = await Promise.all([badges[2], badges[0], badges[1]].map(async b =>
+        cryptoModule.bytesToBase64Url(await cryptoModule.computeBadgeSlotHash(owner, `${b.tooltip}:${b.badge}`, session.badgeClientKey))
+    ));
+    assert.deepEqual(write.payload.customBadgeSlotHashes, expectedSlots);
+    assert.equal(JSON.stringify(harness.requests).includes(owner), false);
+    assert.deepEqual(cachedCustomBadges.get(owner), [badges[2], badges[0], badges[1]]);
+});
 
 test("local layouts stay on the real account even while FakeUserSwitcher changes the displayed identity", async () => {
     const harness = layoutClientHarness();

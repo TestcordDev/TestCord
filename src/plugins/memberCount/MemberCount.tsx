@@ -13,14 +13,53 @@ import { CircleIcon } from "./CircleIcon";
 import { OnlineMemberCountStore } from "./OnlineMemberCountStore";
 import { VoiceIcon } from "./VoiceIcon";
 
-export function MemberCount({ isTooltip, tooltipGuildId }: { isTooltip?: true; tooltipGuildId?: string; }) {
+function TooltipMemberCount({ guildId }: { guildId?: string; }) {
+    const totalCount = useStateFromStores(
+        [GuildMemberCountStore],
+        () => guildId ? GuildMemberCountStore.getMemberCount(guildId) : null,
+        [guildId]
+    );
+
+    const onlineCount = useStateFromStores(
+        [OnlineMemberCountStore],
+        () => guildId ? OnlineMemberCountStore.getCount(guildId) : null,
+        [guildId]
+    );
+
+    useEffect(() => {
+        if (guildId) {
+            OnlineMemberCountStore.ensureCount(guildId);
+        }
+    }, [guildId]);
+
+    if (totalCount == null)
+        return null;
+
+    const formattedOnlineCount = onlineCount != null ? numberFormat(onlineCount) : "?";
+    const formattedTotalCount = numberFormat(totalCount);
+
+    return (
+        <div className={cl("widget", { tooltip: true, "member-list": false })}>
+            <div className={cl("container")} aria-label={`${formattedOnlineCount} online in this channel`}>
+                <CircleIcon className={cl("online-count")} />
+                <span className={cl("online")}>{formattedOnlineCount}</span>
+            </div>
+
+            <div className={cl("container")} aria-label={`${formattedTotalCount} total server members`}>
+                <CircleIcon className={cl("total-count")} />
+                <span className={cl("total")}>{formattedTotalCount}</span>
+            </div>
+        </div>
+    );
+}
+
+function MemberListMemberCount({ tooltipGuildId }: { tooltipGuildId?: string; }) {
     const { voiceActivity } = settings.use(["voiceActivity"]);
-    const includeVoice = voiceActivity && !isTooltip;
 
     const currentChannel = useStateFromStores(
         [SelectedChannelStore, ChannelStore],
-        () => isTooltip ? undefined : getCurrentChannel(),
-        [isTooltip],
+        () => getCurrentChannel(),
+        [],
         (a, b) => a?.id === b?.id
     );
 
@@ -30,7 +69,7 @@ export function MemberCount({ isTooltip, tooltipGuildId }: { isTooltip?: true; t
     const voiceActivityCount = useStateFromStores(
         [VoiceStateStore, ChannelStore, PermissionStore],
         () => {
-            if (!includeVoice || !guildId) return 0;
+            if (!voiceActivity || !guildId) return 0;
 
             const voiceStates = VoiceStateStore.getVoiceStates(guildId);
             if (!voiceStates) return 0;
@@ -44,7 +83,7 @@ export function MemberCount({ isTooltip, tooltipGuildId }: { isTooltip?: true; t
                 })
                 .length;
         },
-        [includeVoice, guildId]
+        [voiceActivity, guildId]
     );
 
     const totalCount = useStateFromStores(
@@ -62,7 +101,7 @@ export function MemberCount({ isTooltip, tooltipGuildId }: { isTooltip?: true; t
     const memberListOnlineCount = useStateFromStores(
         [ChannelMemberStore],
         () => {
-            if (isTooltip || !guildId) return null;
+            if (!guildId) return null;
 
             const { groups } = ChannelMemberStore.getProps(guildId, channelId);
 
@@ -75,14 +114,12 @@ export function MemberCount({ isTooltip, tooltipGuildId }: { isTooltip?: true; t
 
             return null;
         },
-        [isTooltip, guildId, channelId]
+        [guildId, channelId]
     );
 
     const threadListOnlineCount = useStateFromStores(
         [ThreadMemberListStore],
         () => {
-            if (isTooltip) return null;
-
             const threadGroups = ThreadMemberListStore.getMemberListSections(channelId);
 
             if (threadGroups && !isObjectEmpty(threadGroups)) {
@@ -94,7 +131,7 @@ export function MemberCount({ isTooltip, tooltipGuildId }: { isTooltip?: true; t
 
             return null;
         },
-        [isTooltip, channelId]
+        [channelId]
     );
 
     if (memberListOnlineCount != null) onlineCount = memberListOnlineCount;
@@ -111,9 +148,10 @@ export function MemberCount({ isTooltip, tooltipGuildId }: { isTooltip?: true; t
 
     const formattedVoiceCount = numberFormat(voiceActivityCount ?? 0);
     const formattedOnlineCount = onlineCount != null ? numberFormat(onlineCount) : "?";
+    const formattedTotalCount = numberFormat(totalCount);
 
     return (
-        <div className={cl("widget", { tooltip: isTooltip, "member-list": !isTooltip })}>
+        <div className={cl("widget", { tooltip: false, "member-list": true })}>
             <Tooltip text={`${formattedOnlineCount} online in this channel`} position="bottom">
                 {props => (
                     <div {...props} className={cl("container")}>
@@ -123,16 +161,16 @@ export function MemberCount({ isTooltip, tooltipGuildId }: { isTooltip?: true; t
                 )}
             </Tooltip>
 
-            <Tooltip text={`${numberFormat(totalCount)} total server members`} position="bottom">
+            <Tooltip text={`${formattedTotalCount} total server members`} position="bottom">
                 {props => (
                     <div {...props} className={cl("container")}>
                         <CircleIcon className={cl("total-count")} />
-                        <span className={cl("total")}>{numberFormat(totalCount)}</span>
+                        <span className={cl("total")}>{formattedTotalCount}</span>
                     </div>
                 )}
             </Tooltip>
 
-            {includeVoice && voiceActivityCount > 0 &&
+            {voiceActivity && voiceActivityCount > 0 &&
                 <Tooltip text={`${formattedVoiceCount} members in voice`} position="bottom">
                     {props => (
                         <div {...props} className={cl("container")}>
@@ -144,4 +182,10 @@ export function MemberCount({ isTooltip, tooltipGuildId }: { isTooltip?: true; t
             }
         </div>
     );
+}
+
+export function MemberCount({ isTooltip, tooltipGuildId }: { isTooltip?: true; tooltipGuildId?: string; }) {
+    return isTooltip
+        ? <TooltipMemberCount guildId={tooltipGuildId} />
+        : <MemberListMemberCount tooltipGuildId={tooltipGuildId} />;
 }

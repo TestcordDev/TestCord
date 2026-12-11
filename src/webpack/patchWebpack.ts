@@ -571,6 +571,65 @@ function dropSyntaxOffenders(
     return offenders.length > 0 ? { code: good, offenders } : null;
 }
 
+const regexPrefixCache = new WeakMap<RegExp, string>();
+
+/**
+ * Extracts a sound leading literal prefix from a RegExp `find` pattern so non-matching
+ * factories can be rejected with `String.prototype.includes` before invoking V8's RegExp engine.
+ * Returns `""` if the regex is case-insensitive, contains top-level alternation, or lacks a
+ * leading literal prefix of at least 3 characters.
+ */
+function getRegexLiteralPrefix(re: RegExp): string {
+    let cached = regexPrefixCache.get(re);
+    if (cached !== undefined) return cached;
+
+    if (re.ignoreCase) {
+        regexPrefixCache.set(re, "");
+        return "";
+    }
+
+    const src = re.source;
+    let depth = 0;
+    let inClass = false;
+    for (let i = 0; i < src.length; i++) {
+        const ch = src[i];
+        if (ch === "\\") { i++; continue; }
+        if (inClass) { if (ch === "]") inClass = false; continue; }
+        if (ch === "[") { inClass = true; continue; }
+        if (ch === "(") depth++;
+        else if (ch === ")") depth--;
+        else if (ch === "|" && depth === 0) {
+            regexPrefixCache.set(re, "");
+            return "";
+        }
+    }
+
+    let prefix = "";
+    for (let i = 0; i < src.length; i++) {
+        const ch = src[i];
+        if (ch === "\\") {
+            if (i + 1 >= src.length) break;
+            const next = src[i + 1];
+            if (/[.*+?^${}()|[\]\\/]/.test(next)) {
+                const after = src[i + 2];
+                if (after === "?" || after === "*" || after === "{") break;
+                prefix += next;
+                i++;
+                continue;
+            }
+            break;
+        }
+        if (/[.*+?^${}()|[\]]/.test(ch)) break;
+        const next = src[i + 1];
+        if (next === "?" || next === "*" || next === "{") break;
+        prefix += ch;
+    }
+
+    cached = prefix.length >= 3 ? prefix : "";
+    regexPrefixCache.set(re, cached);
+    return cached;
+}
+
 /**
  * Patches a module factory.
  *
@@ -579,15 +638,19 @@ function dropSyntaxOffenders(
  * @returns The patched module factory
  */
 function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory): PatchedModuleFactory {
-    const originalFactoryCode = String(originalFactory);
-    let patchedCode = wrapFactorySource(originalFactoryCode);
-    const originalPatchedCode = patchedCode;
-    let patchedSource = patchedCode;
-    let patchedFactory = originalFactory;
-    const moduleIdStr = String(moduleId);
-    let applied: AppliedReplacement[] | null = null;
+    if (patches.length === 0) {
+        originalFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
+        return originalFactory as PatchedModuleFactory;
+    }
 
-    const patchedBy = new Set<string>();
+    const originalFactoryCode = String(originalFactory);
+    let originalPatchedCode = "";
+    let patchedCode = "";
+    let patchedSource = "";
+    let patchedFactory = originalFactory;
+    let moduleIdStr = "";
+    let applied: AppliedReplacement[] | null = null;
+    let patchedBy: Set<string> | null = null;
 
     const buildNumber = getBuildNumber();
     const shouldCheckBuildNumber = buildNumber !== -1;
@@ -603,12 +666,29 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
             continue;
         }
 
-        const moduleMatches = typeof patch.find === "string"
-            ? originalFactoryCode.includes(patch.find)
-            : (patch.find.global && (patch.find.lastIndex = 0), patch.find.test(originalFactoryCode));
+        let moduleMatches: boolean;
+        if (typeof patch.find === "string") {
+            moduleMatches = originalFactoryCode.includes(patch.find);
+        } else {
+            const prefix = getRegexLiteralPrefix(patch.find);
+            if (prefix && !originalFactoryCode.includes(prefix)) {
+                moduleMatches = false;
+            } else {
+                if (patch.find.global) patch.find.lastIndex = 0;
+                moduleMatches = patch.find.test(originalFactoryCode);
+            }
+        }
 
         if (!moduleMatches) {
             continue;
+        }
+
+        if (originalPatchedCode === "") {
+            originalPatchedCode = wrapFactorySource(originalFactoryCode);
+            patchedCode = originalPatchedCode;
+            patchedSource = originalPatchedCode;
+            moduleIdStr = String(moduleId);
+            patchedBy = new Set<string>();
         }
 
         // Save the result from the previous patch so we can restore it in case a patch group fails.
@@ -670,7 +750,7 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
                         logger.warn(`Undoing patch group ${patch.find} by ${patch.plugin} because replacement ${replacement.match} had no effect`);
 
                         if (markedAsPatched) {
-                            patchedBy.delete(patch.plugin);
+                            patchedBy!.delete(patch.plugin);
                         }
 
                         if (IS_COMPANION_TEST)
@@ -692,16 +772,16 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
                     continue;
                 }
 
-                if (!patchedBy.has(patch.plugin)) {
+                if (!patchedBy!.has(patch.plugin)) {
                     // Conflict detection: if another plugin already patched this
                     // module, log for dev awareness. This doesn't mean the patches are
                     // incompatible — many plugins intentionally patch the same module.
-                    const otherPlugins = [...patchedBy].filter(p => p !== patch.plugin);
+                    const otherPlugins = [...patchedBy!].filter(p => p !== patch.plugin);
                     if (otherPlugins.length > 0 && IS_DEV) {
                         logger.info(`Module ${String(moduleId)} (${String(patch.find)}) patched by ${patch.plugin} was also patched by: ${otherPlugins.sort().join(", ")}`);
                     }
 
-                    patchedBy.add(patch.plugin);
+                    patchedBy!.add(patch.plugin);
                     markedAsPatched = true;
                 }
 
@@ -769,7 +849,7 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
             }
 
             if (markedAsPatched) {
-                patchedBy.delete(patch.plugin);
+                patchedBy!.delete(patch.plugin);
             }
         }
 
@@ -779,7 +859,7 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
 
         // Patch versioning: if this patch was successfully applied, check
         // whether the underlying Discord code changed since last session.
-        if (patchedBy.has(patch.plugin)) {
+        if (patchedBy!.has(patch.plugin)) {
             PluginHealth.clearPatchFailures(patch.plugin, failure => failure.kind === "noModule" && failure.find === String(patch.find));
             PatchVersioning.checkAndStore(
                 patch.plugin,
@@ -802,7 +882,7 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
     if (patchedCode !== originalPatchedCode) {
         const fixedCode = patchedCode.replace(/\breturn(false|true|null|undefined)\b/g, "return $1");
         if (IS_DEV) {
-            patchedSource = `// Webpack Module ${moduleIdStr} - Patched by ${[...patchedBy].join(", ")}\n${fixedCode}\n//# sourceURL=file:///WebpackModule${moduleIdStr}`;
+            patchedSource = `// Webpack Module ${moduleIdStr} - Patched by ${[...patchedBy!].join(", ")}\n${fixedCode}\n//# sourceURL=file:///WebpackModule${moduleIdStr}`;
         } else {
             patchedSource = `${fixedCode}\n//# sourceURL=file:///WebpackModule${moduleIdStr}`;
         }
@@ -843,7 +923,7 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
             if (!recovered) {
                 logger.error(
                     `Patched code for module ${moduleIdStr} did not parse and no subset could be `
-                    + `recovered, reverting every patch on it (applied by: ${[...patchedBy].join(", ") || "unknown"}). `
+                    + `recovered, reverting every patch on it (applied by: ${[...patchedBy!].join(", ") || "unknown"}). `
                     + error,
                     IS_DEV ? patchedSource : undefined
                 );
@@ -851,7 +931,7 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
                 patchedSource = patchedCode;
             } else {
                 patchedSource = IS_DEV
-                    ? `// Webpack Module ${moduleIdStr} - Patched by ${[...patchedBy].join(", ")}, `
+                    ? `// Webpack Module ${moduleIdStr} - Patched by ${[...patchedBy!].join(", ")}, `
                         + `minus ${recovered.offenders.map(o => o.plugin).join(", ")}\n${recovered.code}`
                         + `\n//# sourceURL=file:///WebpackModule${moduleIdStr}`
                     : `${recovered.code}\n//# sourceURL=file:///WebpackModule${moduleIdStr}`;
@@ -868,7 +948,7 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
 
     if (IS_DEV && patchedFactory !== originalFactory) {
         originalFactory[SYM_PATCHED_SOURCE] = patchedSource;
-        originalFactory[SYM_PATCHED_BY] = patchedBy;
+        originalFactory[SYM_PATCHED_BY] = patchedBy!;
     }
 
     return patchedFactory as PatchedModuleFactory;

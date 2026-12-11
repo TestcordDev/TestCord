@@ -9,7 +9,7 @@ import "./style.css";
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { DataStore } from "@api/index";
 import { isPluginEnabled } from "@api/PluginManager";
-import { definePluginSettings, migratePluginSetting } from "@api/Settings";
+import { definePluginSettings, migratePluginSetting, SettingsStore } from "@api/Settings";
 import { TextButton } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Heading } from "@components/Heading";
@@ -21,7 +21,7 @@ import { getCurrentChannel, getCurrentGuild } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import { GuildMember, Message, RenderModalProps, User } from "@vencord/discord-types";
 import { findByCodeLazy, findByPropsLazy, findComponentByCodeLazy } from "@webpack";
-import { AccessibilityStore, ChannelStore, GuildMemberStore, GuildStore, Menu, MessageStore, Modal, openModal, RelationshipStore, StreamerModeStore, TextInput, useEffect, UsernameUtils, UserStore, useState } from "@webpack/common";
+import { AccessibilityStore, ChannelStore, GuildMemberStore, GuildStore, Menu, MessageStore, Modal, openModal, RelationshipStore, StreamerModeStore, TextInput, useEffect, useReducer, UsernameUtils, UserStore, useState } from "@webpack/common";
 import { JSX } from "react";
 
 const SMYNC = classNameFactory();
@@ -31,6 +31,19 @@ const wrapEmojis = findByCodeLazy("lastIndex;return");
 // rather than calling it inside renderUsername where early bailouts run.
 function WrappedEmojiText({ text }: { text: string; }) {
     return <>{wrapEmojis(text)}</>;
+}
+
+function hasNonAscii(text: string): boolean {
+    for (let i = 0; i < text.length; i++) {
+        if (text.charCodeAt(i) > 127) return true;
+    }
+    return false;
+}
+
+function wrapNameText(text: string | null | undefined, hookless: boolean): string | JSX.Element {
+    if (!text) return "";
+    if (hookless || !hasNonAscii(text)) return text;
+    return <WrappedEmojiText text={text} />;
 }
 
 interface SearchUserResult {
@@ -176,6 +189,8 @@ const baseGradientStyle = {
 };
 
 let cachedDefaultColor: string | null = null;
+const resolveColorCache = new Map<string, Record<string, any> | null>();
+const RESOLVE_COLOR_CACHE_LIMIT = 256;
 
 function resolveColor(
     colorStrings: colorStringsType,
@@ -193,6 +208,18 @@ function resolveColor(
     }
     if (!defaultColor) return null;
 
+    const customStylesWin = isDisplayNameStylesOverride(displayNameStyles);
+    const hasCustomGradient = customStylesWin && Array.isArray(displayNameStyles?.colors) && displayNameStyles.colors.length >= 2;
+    const cc0 = customStylesWin ? (displayNameStyles?.colors?.[0] ?? "") : "";
+    const cc1 = customStylesWin ? (displayNameStyles?.colors?.[1] ?? "") : "";
+    const cc2 = customStylesWin ? (displayNameStyles?.colors?.[2] ?? "") : "";
+    const pc0 = colorStrings?.primaryColor ?? "";
+    const pc1 = colorStrings?.secondaryColor ?? "";
+    const pc2 = colorStrings?.tertiaryColor ?? "";
+    const cacheKey = `${defaultColor}|${savedColor}|${canUseGradient ? 1 : 0}${inGuild ? 1 : 0}${ircColorsEnabled ? 1 : 0}${shouldShowEffects ? 1 : 0}${displayNameStyles ? 1 : 0}${customStylesWin ? 1 : 0}${hasCustomGradient ? 1 : 0}|${pc0}|${pc1}|${pc2}|${cc0}|${cc1}|${cc2}`;
+    const cachedResult = resolveColorCache.get(cacheKey);
+    if (cachedResult !== undefined) return cachedResult;
+
     savedColor = savedColor.trim() || defaultColor;
     const isRoleColor = savedColor.toLowerCase().includes("role");
     const forceDefault = !inGuild
@@ -209,11 +236,12 @@ function resolveColor(
     let secondaryAdjusted: any = null;
     let tertiaryAdjusted: any = null;
 
-    const customStylesWin = isDisplayNameStylesOverride(displayNameStyles);
-
     if (isRoleColor) {
         const percentage = roleColorPattern.exec(savedColor)?.[1] || "";
-        if (percentage && isNaN(parseInt(percentage))) return null;
+        if (percentage && isNaN(parseInt(percentage))) {
+            resolveColorCache.set(cacheKey, null);
+            return null;
+        }
 
         // Discord's own styles never override a role colour; only injected ones do.
         const customColor1 = customStylesWin ? toCSS(displayNameStyles?.colors?.[0]) : null;
@@ -238,14 +266,13 @@ function resolveColor(
         primaryAdjusted = primaryColor;
     }
 
-    const hasCustomGradient = customStylesWin && Array.isArray(displayNameStyles?.colors) && displayNameStyles.colors.length >= 2;
     gradient = (!canUseGradient && !hasCustomGradient) || !secondaryColor || forceDefault
         ? null
         : tertiaryColor
             ? "linear-gradient(to right,var(--custom-gradient-color-1),var(--custom-gradient-color-2),var(--custom-gradient-color-3),var(--custom-gradient-color-1))"
             : "linear-gradient(to right,var(--custom-gradient-color-1),var(--custom-gradient-color-2),var(--custom-gradient-color-1))";
 
-    return {
+    const resolved = {
         normal: {
             original: { ...baseNormalStyle, "color": primaryColor, "text-decoration-color": primaryColor, "-webkit-text-fill-color": primaryColor },
             adjusted: { ...baseNormalStyle, "color": primaryAdjusted, "text-decoration-color": primaryAdjusted, "-webkit-text-fill-color": primaryAdjusted },
@@ -283,6 +310,13 @@ function resolveColor(
             }
         } : null,
     };
+
+    if (resolveColorCache.size >= RESOLVE_COLOR_CACHE_LIMIT) {
+        const oldest = resolveColorCache.keys().next().value;
+        if (oldest !== undefined) resolveColorCache.delete(oldest);
+    }
+    resolveColorCache.set(cacheKey, resolved);
+    return resolved;
 }
 
 let cachedTemplate = "";
@@ -499,6 +533,27 @@ function addCustomNameResults(
     ].slice(0, maxResults);
 }
 
+const mergedAuthorCache = new WeakMap<object, WeakMap<object, { userDns: any; memberDns: any; merged: any; }>>();
+
+function mergeAuthor(user: any, member: any) {
+    if (!user) return member || null;
+    if (!member) return user;
+    let byMember = mergedAuthorCache.get(user);
+    if (!byMember) {
+        byMember = new WeakMap();
+        mergedAuthorCache.set(user, byMember);
+    }
+    const userDns = user.displayNameStyles;
+    const memberDns = member.displayNameStyles;
+    const hit = byMember.get(member);
+    if (hit && hit.userDns === userDns && hit.memberDns === memberDns) {
+        return hit.merged;
+    }
+    const merged = { ...user, ...member };
+    byMember.set(member, { userDns, memberDns, merged });
+    return merged;
+}
+
 function getTypingMemberListProfilesReactionsVoiceName(
     props: memberListProfileReactionProps,
     forceHookless = false,
@@ -508,8 +563,8 @@ function getTypingMemberListProfilesReactionsVoiceName(
     // for full guild profile and main profile, which is indicated by whether it is null or not.
     const guildId = props.guildId || props.tags?.props?.displayProfile?.guildId || null;
     const member = guildId && user ? GuildMemberStore.getMember(guildId, user.id) : null;
-    const author = user && member ? { ...user, ...member } : user || member || null;
-    const shouldHookless = forceHookless || ["typingIndicator", "reactionsTooltip", "profilesTooltip", "searchAutocompleteDropdown"].includes(type);
+    const author = mergeAuthor(user, member);
+    const shouldHookless = forceHookless || type === "typingIndicator" || type === "reactionsTooltip" || type === "profilesTooltip" || type === "searchAutocompleteDropdown";
     return renderUsername(author, null, null, type, "", shouldHookless, !!guildId, undefined, undefined, props.isHovered);
 }
 
@@ -523,7 +578,7 @@ function getTypingMemberListProfilesReactionsVoiceNameElement(props: memberListP
 
 function matchableCustomName(userId: string) {
     const custom = customNicknames[userId];
-    if (!custom || (settings.store.customNameOnlyInDirectMessages && getCurrentChannel()?.guild_id)) return "";
+    if (!custom || (settings.plain.customNameOnlyInDirectMessages && getCurrentChannel()?.guild_id)) return "";
     return custom.toLocaleLowerCase();
 }
 
@@ -541,25 +596,25 @@ function getActiveNowNameElement({ user, guildId, isHovered }: activeNowNameProp
         ? <DisplayNameEffectName
             name={name}
             styles={displayNameStyles}
-            animate={shouldAnimateNameEffects(isHovered, settings.store.styleActiveNow)}
-            showStaticEffect={settings.store.styleActiveNow}
+            animate={shouldAnimateNameEffects(isHovered, settings.plain.styleActiveNow)}
+            showStaticEffect={settings.plain.styleActiveNow}
         />
         : name;
 }
 
 function getMessageName(props: messageProps, hookless = false): [string | null, JSX.Element | null, string | null] {
-    const { hideDefaultAtSign, replies } = hookless
-        ? settings.store
-        : settings.use(MESSAGE_NAME_SETTINGS_KEYS);
+    // renderUsername immediately subscribes to SETTINGS_KEYS (which includes hideDefaultAtSign and replies),
+    // so reading settings.plain here avoids a redundant second useSettings hook per message row.
+    const { hideDefaultAtSign, replies } = settings.plain;
     const { message, userOverride, isRepliedMessage, withMentionPrefix } = props;
     const isWebhook = !!message?.webhookId && !message?.interaction;
     const channel = message ? ChannelStore.getChannel(message.channel_id) || null : null;
     const target = userOverride || message?.author;
     const user = isWebhook ? target : target ? UserStore.getUser(target.id) : null;
     const member = isWebhook ? null : target && channel ? GuildMemberStore.getMember(channel.guild_id, target.id) : null;
-    const author = user && member ? { ...user, ...member } : user || member || null;
+    const author = mergeAuthor(user, member);
     const mentionSymbol = hideDefaultAtSign && (!isRepliedMessage || replies) ? "" : withMentionPrefix ? "@" : "";
-    return renderUsername(author, channel?.id || null, message?.id || null, isRepliedMessage ? "replies" : "messages", mentionSymbol, hookless, !!channel?.guild_id, props.colorString, props.colorStrings);
+    return renderUsername(author, channel?.id || null, message?.id || null, isRepliedMessage ? "replies" : "messages", mentionSymbol, hookless, !!channel?.guild_id, props.colorString, props.colorStrings, undefined, channel, message || null);
 }
 
 function getMessageNameElement(props: messageProps): JSX.Element | null {
@@ -571,12 +626,12 @@ function getMessageNameText(props: messageProps): string | null {
 }
 
 function getMentionNameElement(props: mentionProps): JSX.Element | null {
-    const { hideDefaultAtSign, mentions } = settings.use(MENTION_NAME_SETTINGS_KEYS);
+    const { hideDefaultAtSign, mentions } = settings.plain;
     const { channelId, userId, props: nestedProps } = props;
     const channel = channelId ? ChannelStore.getChannel(channelId) || null : null;
     const user = UserStore.getUser(userId);
     const member = channel ? GuildMemberStore.getMember(channel.guild_id, userId) : null;
-    const author = user && member ? { ...user, ...member } : user || member || null;
+    const author = mergeAuthor(user, member);
     const mentionSymbol = hideDefaultAtSign && mentions ? "" : "@";
 
     let colorString: string | undefined = undefined;
@@ -591,25 +646,13 @@ function getMentionNameElement(props: mentionProps): JSX.Element | null {
         }
     }
 
-    return renderUsername(author, channelId || null, nestedProps?.messageId || null, "mentions", mentionSymbol, false, !!channel?.guild_id, colorString, colorStrings)[1];
+    return renderUsername(author, channelId || null, nestedProps?.messageId || null, "mentions", mentionSymbol, false, !!channel?.guild_id, colorString, colorStrings, undefined, channel)[1];
 }
 
 function getDisplayNameStyles(styles: DisplayNameStyles, ignoreFont: boolean): DisplayNameStyles {
     return ignoreFont
         ? { ...styles, fontId: DisplayNameFonts.DEFAULT }
         : styles;
-}
-
-let cachedTextMuted: string | null = null;
-let cachedTextMutedAt = 0;
-
-function getCachedTextMuted(): string {
-    const now = Date.now();
-    if (cachedTextMuted === null || now - cachedTextMutedAt > 5000) {
-        cachedTextMuted = getComputedStyle(document.documentElement)?.getPropertyValue("--text-muted")?.trim() || "#72767d";
-        cachedTextMutedAt = now;
-    }
-    return cachedTextMuted;
 }
 
 const guildGradientCache = new Map<string, { value: boolean; at: number; }>();
@@ -637,7 +680,7 @@ function getDisplayNameEffectDisplayType(isHovered: boolean, showStaticEffect = 
 }
 
 function shouldAnimateNameEffects(isHovered: boolean, isEffectVisible = true): boolean {
-    return isHovered || (isEffectVisible && settings.store.alwaysAnimateEffects);
+    return isHovered || (isEffectVisible && settings.plain.alwaysAnimateEffects);
 }
 
 function isNativeGradientGlowActive(
@@ -647,7 +690,7 @@ function isNativeGradientGlowActive(
     return AccessibilityStore.displayNameStylesEnabled
         && animate
         && styles?.effectId === DisplayNameEffects.GRADIENT
-        && settings.store.gradientGlow
+        && settings.plain.gradientGlow
         && !AccessibilityStore.useReducedMotion;
 }
 
@@ -681,7 +724,7 @@ function getDisplayNameEffectClassName(
         "smyn-native-effect",
         isGradient && "smyn-native-gradient",
         useGradientAnimationOverride && "smyn-native-gradient-animated",
-        isGradient && settings.store.gradientGlow && "smyn-native-gradient-glow",
+        isGradient && settings.plain.gradientGlow && "smyn-native-gradient-glow",
         nativeGradientGlowActive && "smyn-native-gradient-glow-active",
         styles?.effectId === DisplayNameEffects.POP && "smyn-native-pop",
         styles?.effectId === DisplayNameEffects.GUMMY && "smyn-native-gummy",
@@ -755,11 +798,11 @@ function getSecondaryNameStyle(
     ignoreEffects: boolean,
     animateGradient: boolean,
     showGradientGlow: boolean,
-): Record<string, any> {
-    if (!style) return {};
+): Record<string, any> | undefined {
+    if (!style) return undefined;
 
     if (useNativeEffect) {
-        if (!showGradientGlow || !style.gradient) return {};
+        if (!showGradientGlow || !style.gradient) return undefined;
         return animateGradient ? style.gradient.animated : style.gradient.static.original;
     }
 
@@ -780,29 +823,60 @@ function renderUsername(
     colorString?: string,
     colorStrings?: { primaryColor: string | null, secondaryColor: string | null, tertiaryColor: string | null; } | null,
     isHoveredOverride?: boolean,
+    preloadedChannel?: any,
+    preloadedMessage?: any,
 ): [string | null, JSX.Element | null, string | null] {
     const isMessage = type === "messages";
     const isReply = type === "replies";
     const isMention = type === "mentions";
     const isTyping = type === "typingIndicator";
     const isMember = type === "membersList";
-    const isAutocomplete = ["searchAutocomplete", "searchAutocompleteDropdown"].includes(type);
+    const isAutocomplete = type === "searchAutocomplete" || type === "searchAutocompleteDropdown";
     const isProfile = type === "profilesPopout";
     const isReactionsPopout = type === "reactionsPopout";
     const isReactionsTooltip = type === "reactionsTooltip";
     const isReaction = isReactionsTooltip || isReactionsPopout;
     const isVoice = type === "voiceChannel";
+    const isHoverable = isMessage || isMention || isReply;
 
-    const config = hookless ? settings.store : settings.use(SETTINGS_KEYS);
-    const { messages, replies, mentions, typingIndicator, memberList, searchAutocomplete, styleDirectMessagesMessages, profilePopout, reactions, voiceChannels, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages, discriminators, truncateAllNamesWithStreamerMode, removeDuplicates, ignoreEffects, ignoreFonts, animateEffects, includedNames, customNameColor, friendNameColor, nicknameColor, displayNameColor, usernameColor, nameSeparator, triggerNameRerender } = config;
-    if (!hookless) useNameRefreshSignal();
-
-    const channel = channelId ? ChannelStore.getChannel(channelId) || null : null;
-    const message = channelId && messageId ? MessageStore.getMessage(channelId, messageId) : null;
+    // Settings changes are broadcast via a single plugin-level SettingsStore
+    // prefix listener in start() that drives useNameRefreshSignal below,
+    // avoiding a second useEffect + SettingsStore subscription per message/member row.
+    const { messages, replies, mentions, typingIndicator, memberList, searchAutocomplete, styleDirectMessagesMessages, profilePopout, reactions, voiceChannels, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages, discriminators, truncateAllNamesWithStreamerMode, removeDuplicates, ignoreEffects, ignoreFonts, animateEffects, includedNames, customNameColor, friendNameColor, nicknameColor, displayNameColor, usernameColor, nameSeparator } = settings.plain;
+    const message = isHoverable && channelId && messageId
+        ? (preloadedMessage !== undefined ? preloadedMessage : MessageStore.getMessage(channelId, messageId))
+        : null;
     const groupId = (message as any)?.showMeYourNameGroupId || null;
-    const showStaticDisplayNameEffect = !isMessage
-        || !(channel?.isDM() || channel?.isGroupDM())
-        || styleDirectMessagesMessages;
+    if (!hookless) useNameRefreshSignal(isHoverable ? messageId : null, isHoverable ? groupId : null);
+
+    // Fast path: this surface is disabled. Bail before store lookups, color
+    // resolution and template parsing — the dominant per-row cost in the
+    // member list. Placed after the hooks above so subscribed renders keep a
+    // stable hook count when a setting is toggled.
+    if (
+        !author ||
+        (isMessage && !messages) ||
+        (isReply && !replies) ||
+        (isMention && !mentions) ||
+        (isTyping && !typingIndicator) ||
+        (isMember && !memberList) ||
+        (isAutocomplete && !searchAutocomplete) ||
+        (isProfile && !profilePopout) ||
+        (isReaction && !reactions) ||
+        (isVoice && !voiceChannels)
+    ) {
+        return [null, null, null];
+    }
+
+    const { username, display, nick, friend, custom } = getProcessedNames(author, truncateAllNamesWithStreamerMode, discriminators, inGuild, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages);
+
+    if (!username) {
+        return [null, null, null];
+    }
+
+    const channel = preloadedChannel !== undefined ? preloadedChannel : (channelId ? ChannelStore.getChannel(channelId) || null : null);
+    const isDmChannel = Boolean(channel?.isDM() || channel?.isGroupDM());
+    const showStaticDisplayNameEffect = !isMessage || !isDmChannel || styleDirectMessagesMessages;
 
     const isHovered = isHoveredOverride ?? ((isMessage || isMention)
         ? Boolean((messageId && hoveringMessageMap.has(messageId)) || (groupId && hoveringMessageMap.has(groupId)))
@@ -835,60 +909,26 @@ function renderUsername(
     const usesGradientAnimationOverride = needsGradientAnimationOverride(authorDisplayNameStyles);
 
     const canUseGradient = canUseGuildGradient((author as GuildMember)?.guildId, inGuild);
-    const useTopRoleStyle = isMention || isReactionsPopout || channel?.isDM() || channel?.isGroupDM();
-    const topRoleStyle = author ? resolveColor(authorColorStrings, authorDisplayNameStyles, "Role", canUseGradient, inGuild, ircColorsEnabled, shouldShowHoverEffects) : null;
-    const hasGradient = !!topRoleStyle?.gradient && Object.keys(topRoleStyle.gradient).length > 0;
+    const useTopRoleStyle = isMention || isReactionsPopout || isDmChannel;
+    const topRoleStyle = resolveColor(authorColorStrings, authorDisplayNameStyles, "Role", canUseGradient, inGuild, ircColorsEnabled, shouldShowHoverEffects);
+    const hasGradient = Boolean(topRoleStyle?.gradient);
 
-    const textMutedValue = getCachedTextMuted();
-
-    // Fast path: this surface is disabled. Bail before store lookups, color
-    // resolution and template parsing — the dominant per-row cost in the
-    // member list. Placed after the hooks above so subscribed renders keep a
-    // stable hook count when a setting is toggled.
-    if (isMessage && !messages) {
-        return [null, null, null];
-    } else if (isReply && !replies) {
-        return [null, null, null];
-    } else if (isMention && !mentions) {
-        return [null, null, null];
-    } else if (isTyping && !typingIndicator) {
-        return [null, null, null];
-    } else if (isMember && !memberList) {
-        return [null, null, null];
-    } else if (isAutocomplete && !searchAutocomplete) {
-        return [null, null, null];
-    } else if (isProfile && !profilePopout) {
-        return [null, null, null];
-    } else if (isReaction && !reactions) {
-        return [null, null, null];
-    } else if (isVoice && !voiceChannels) {
-        return [null, null, null];
-    } else if (!author) {
-        return [null, null, null];
-    }
     const options = splitTemplate(includedNames);
-    // Deduplicate resolveColor calls: if multiple colors have the same value, call once
-    const _r = (c: string) => author ? resolveColor(authorColorStrings, authorDisplayNameStyles, c.trim(), canUseGradient, inGuild, ircColorsEnabled, shouldShowHoverEffects) : null;
-    const _colorCache = new Map<string, ReturnType<typeof _r>>();
-    const _rc = (c: string) => { const k = c.trim(); if (!_colorCache.has(k)) _colorCache.set(k, _r(k)); return _colorCache.get(k)!; };
-    const resolvedUsernameColor = _rc(usernameColor);
-    const resolvedDisplayNameColor = _rc(displayNameColor);
-    const resolvedNicknameColor = _rc(nicknameColor);
-    const resolvedFriendNameColor = _rc(friendNameColor);
-    const resolvedCustomNameColor = _rc(customNameColor);
-    const affixColor = { color: textMutedValue, "-webkit-text-fill-color": textMutedValue, "white-space": "pre", "font-family": "var(--font-primary)", "letter-spacing": "normal" };
-    const { username, display, nick, friend, custom } = getProcessedNames(author, truncateAllNamesWithStreamerMode, discriminators, inGuild, friendNameOnlyInDirectMessages, customNameOnlyInDirectMessages);
+    const resolveNamedColor = (c: string) => resolveColor(authorColorStrings, authorDisplayNameStyles, c, canUseGradient, inGuild, ircColorsEnabled, shouldShowHoverEffects);
 
-    if (!username) {
-        return [null, null, null];
-    }
-
-    const names: Record<string, [string | null, object | null]> = {
-        user: [username, resolvedUsernameColor],
-        display: [display, resolvedDisplayNameColor],
-        nick: [nick, resolvedNicknameColor],
-        friend: [friend, resolvedFriendNameColor],
-        custom: [custom, resolvedCustomNameColor]
+    const nameValues: Record<string, string | null> = {
+        user: username,
+        display,
+        nick,
+        friend,
+        custom,
+    };
+    const nameColors: Record<string, string> = {
+        user: usernameColor,
+        display: displayNameColor,
+        nick: nicknameColor,
+        friend: friendNameColor,
+        custom: customNameColor,
     };
 
     const outputs: any[] = [];
@@ -896,16 +936,14 @@ function renderUsername(
     for (const option of options) {
         const { prefix, suffix, targetProcessedNames } = parseTemplateItem(option);
         let chosenName: string | null = null;
-        let chosenStyle: object | null = null;
         let chosenType = "";
 
         for (const name of targetProcessedNames) {
-            if (!names[name]) {
+            if (!(name in nameValues)) {
                 continue;
             }
 
-            chosenName = names[name][0];
-            chosenStyle = names[name][1];
+            chosenName = nameValues[name];
             chosenType = name;
 
             if (chosenName) {
@@ -923,7 +961,7 @@ function renderUsername(
             wrapped: chosenName,
             type: chosenType,
             suffix: suffix || "",
-            style: chosenStyle
+            style: outputs.length === 0 ? null : resolveNamedColor(nameColors[chosenType])
         });
     }
 
@@ -932,26 +970,22 @@ function renderUsername(
             prefix: "",
             name: username || "Unknown",
             wrapped: username || "Unknown",
+            type: "user",
             suffix: "",
-            style: resolvedUsernameColor
+            style: null
         });
     }
 
-    let first = outputs.shift();
-    let second = outputs.shift();
-    let third = outputs.shift();
-    let fourth = outputs.shift();
-    let fifth = outputs.shift();
+    let first = outputs[0];
+    let second = outputs[1];
+    let third = outputs[2];
+    let fourth = outputs[3];
+    let fifth = outputs[4];
 
-    first.wrapped = hookless ? (first.name || "") : <WrappedEmojiText text={first.name || ""} />;
-    second && (second.wrapped = hookless ? (second.name || "") : <WrappedEmojiText text={second.name || ""} />);
-    third && (third.wrapped = hookless ? (third.name || "") : <WrappedEmojiText text={third.name || ""} />);
-    fourth && (fourth.wrapped = hookless ? (fourth.name || "") : <WrappedEmojiText text={fourth.name || ""} />);
-    fifth && (fifth.wrapped = hookless ? (fifth.name || "") : <WrappedEmojiText text={fifth.name || ""} />);
-
-    const prioritizeUsername = (new Set([first, second, third, fourth, fifth].filter(Boolean).map(pos => pos.name.toLowerCase())).size > 1);
-
-    if (removeDuplicates) {
+    if (removeDuplicates && outputs.length > 1) {
+        const uniqueLower = new Set<string>();
+        for (let i = 0; i < outputs.length; i++) uniqueLower.add(outputs[i].name.toLowerCase());
+        const prioritizeUsername = uniqueLower.size > 1;
         // Remove duplicates from back to front. Prioritize the earlier name, unless it's the username and there's more than one unique option, then prioritize it.
         fifth && fourth && fifth.name.toLowerCase() === fourth.name.toLowerCase() ? fifth.type === "user" && prioritizeUsername ? fourth = null : fifth = null : null;
         fifth && third && fifth.name.toLowerCase() === third.name.toLowerCase() ? fifth.type === "user" && prioritizeUsername ? third = null : fifth = null : null;
@@ -963,15 +997,32 @@ function renderUsername(
         third && second && third.name.toLowerCase() === second.name.toLowerCase() ? third.type === "user" && prioritizeUsername ? second = null : third = null : null;
         third && first && third.name.toLowerCase() === first.name.toLowerCase() ? third.type === "user" && prioritizeUsername ? first = null : third = null : null;
         second && first && second.name.toLowerCase() === first.name.toLowerCase() ? second.type === "user" && prioritizeUsername ? first = null : second = null : null;
+
+        const remainingNames = [first, second, third, fourth, fifth].filter(Boolean);
+        first = remainingNames[0];
+        second = remainingNames[1];
+        third = remainingNames[2];
+        fourth = remainingNames[3];
+        fifth = remainingNames[4];
     }
 
-    const remainingNames = [first, second, third, fourth, fifth].filter(Boolean);
-
-    first = remainingNames.shift();
-    second = remainingNames.shift();
-    third = remainingNames.shift();
-    fourth = remainingNames.shift();
-    fifth = remainingNames.shift();
+    first.wrapped = wrapNameText(first.name, hookless);
+    if (second) {
+        if (second.style === null && second.type) second.style = resolveNamedColor(nameColors[second.type]);
+        second.wrapped = wrapNameText(second.name, hookless);
+    }
+    if (third) {
+        if (third.style === null && third.type) third.style = resolveNamedColor(nameColors[third.type]);
+        third.wrapped = wrapNameText(third.name, hookless);
+    }
+    if (fourth) {
+        if (fourth.style === null && fourth.type) fourth.style = resolveNamedColor(nameColors[fourth.type]);
+        fourth.wrapped = wrapNameText(fourth.name, hookless);
+    }
+    if (fifth) {
+        if (fifth.style === null && fifth.type) fifth.style = resolveNamedColor(nameColors[fifth.type]);
+        fifth.wrapped = wrapNameText(fifth.name, hookless);
+    }
 
     const shouldShowGradientGlow = shouldShowHoverEffects
         && hasGradient
@@ -986,7 +1037,9 @@ function renderUsername(
     const thirdDataText = third && shouldAnimateSecondaryEffects ? third.name : "";
     const fourthDataText = fourth && shouldAnimateSecondaryEffects ? fourth.name : "";
     const fifthDataText = fifth && shouldAnimateSecondaryEffects ? fifth.name : "";
-    const allDataText = [firstDataText, secondDataText, thirdDataText, fourthDataText, fifthDataText].filter(Boolean).join(nameSeparator).trim();
+    const allDataText = second
+        ? [firstDataText, secondDataText, thirdDataText, fourthDataText, fifthDataText].filter(Boolean).join(nameSeparator).trim()
+        : firstDataText.trim();
 
     // Only mentions and reactions popouts should patch in the gradient glow or else a double glow will appear on messages.
     const hoveringClass = (shouldShowHoverEffects ? " smyn-gradient-hovered" : "");
@@ -995,35 +1048,71 @@ function renderUsername(
         : "smyn-gradient smyn-gradient-unset-bg" + hoveringClass;
 
     const firstGroupClasses = "smyn-name-group smyn-first-name-group";
-    const secondGroupClasses = "smyn-name-group smyn-second-name-group";
-    const thirdGroupClasses = "smyn-name-group smyn-third-name-group";
-    const fourthGroupClasses = "smyn-name-group smyn-fourth-name-group";
-    const fifthGroupClasses = "smyn-name-group smyn-fifth-name-group";
     const firstNameClasses = "smyn-name smyn-first-name";
-    const secondNameClasses = "smyn-name smyn-second-name";
-    const thirdNameClasses = "smyn-name smyn-third-name";
-    const fourthNameClasses = "smyn-name smyn-fourth-name";
-    const fifthNameClasses = "smyn-name smyn-fifth-name";
-    const prefixClasses = "smyn-affix smyn-prefix";
-    const suffixClasses = "smyn-affix smyn-suffix";
-
-    const animationDuration = Math.max(1, 1.5 * (first.name.length / 12));
 
     const topLevelStyle = {
         // Allows names to wrap in reaction popouts.
         ...(isReactionsPopout
             ? { display: "flex", flexWrap: "wrap", lineHeight: "1.1em", fontSize: "0.9em" }
-            : {}),
-        "--smyn-gradient-duration": `${animationDuration}s`,
+            : undefined),
+        ...(hasGradient ? { "--smyn-gradient-duration": `${Math.max(1, 1.5 * (first.name.length / 12))}s` } : undefined),
         "--smyn-underline-color": topRoleStyle?.normal.original?.["text-decoration-color"],
+        ...(shouldShowDisplayNameEffect ? undefined : topRoleStyle?.normal.original)
     } as React.CSSProperties;
+
+    let secondaryNodes: JSX.Element[] | null = null;
+    if (second) {
+        const secondaryEntries = [
+            { name: second, dataText: secondDataText, groupClass: "smyn-name-group smyn-second-name-group", nameClass: "smyn-name smyn-second-name", position: "second" },
+            third && { name: third, dataText: thirdDataText, groupClass: "smyn-name-group smyn-third-name-group", nameClass: "smyn-name smyn-third-name", position: "third" },
+            fourth && { name: fourth, dataText: fourthDataText, groupClass: "smyn-name-group smyn-fourth-name-group", nameClass: "smyn-name smyn-fourth-name", position: "fourth" },
+            fifth && { name: fifth, dataText: fifthDataText, groupClass: "smyn-name-group smyn-fifth-name-group", nameClass: "smyn-name smyn-fifth-name", position: "fifth" }
+        ];
+        secondaryNodes = [];
+        for (const item of secondaryEntries) {
+            if (!item) continue;
+            const { name, dataText, groupClass, nameClass, position } = item;
+            secondaryNodes.push(
+                <span
+                    key={position}
+                    className={groupClass}
+                >
+                    <span className="smyn-affix smyn-prefix">{nameSeparator}{name.prefix}</span>
+                    <span
+                        // On non-primary names, allow disabling the effects completely, or just their animation & glow.
+                        className={SMYNC(nameClass, {
+                            [gradientClasses]: shouldShowGradientGlow && shouldAnimateSecondaryEffects,
+                            "smyn-ignore-font": ignoreFonts,
+                        })}
+                        data-text={shouldShowGradientGlow && dataText ? dataText : undefined}
+                        style={getSecondaryNameStyle(
+                            shouldShowDisplayNameStyle ? name.style : null,
+                            shouldShowSecondaryDisplayNameEffect,
+                            ignoreEffects,
+                            shouldAnimatePrimaryGradient && shouldAnimateSecondaryEffects,
+                            shouldShowGradientGlow && shouldAnimateSecondaryEffects,
+                        )}>
+                        {shouldShowSecondaryDisplayNameEffect && authorDisplayNameStyles
+                            ? <DisplayNameEffectName
+                                name={name.name}
+                                styles={authorDisplayNameStyles}
+                                animate={shouldAnimateSecondaryEffects}
+                                ignoreFont={ignoreFonts}
+                                showStaticEffect={showStaticDisplayNameEffect}
+                                useMessageLayout={isMessage}
+                            />
+                            : name.wrapped}
+                    </span>
+                    <span className="smyn-affix smyn-suffix">{name.suffix}</span>
+                </span>
+            );
+        }
+    }
 
     const nameElement = (
         <span
-            style={{
-                ...topLevelStyle,
-                ...(shouldShowDisplayNameEffect ? {} : topRoleStyle?.normal.original || {})
-            }}
+            ref={(hasGradient || shouldShowDisplayNameEffect) ? observeGradientContainer : undefined}
+            style={topLevelStyle}
             className={SMYNC("smyn-container", { "smyn-native-gradient-glow-overflow": nativeGradientGlowActive })}
         >
             {mentionSymbol && <span>{mentionSymbol}</span>}
@@ -1038,16 +1127,12 @@ function renderUsername(
                         : undefined) as React.CSSProperties}
                 >
                     <span
-                        className={SMYNC(firstNameClasses)}
-                        style={shouldShowDisplayNameEffect
+                        className={firstNameClasses}
+                        style={shouldShowDisplayNameEffect || !topRoleStyle?.gradient
                             ? undefined
-                            : topRoleStyle ?
-                                shouldAnimatePrimaryGradient && topRoleStyle.gradient
-                                    ? topRoleStyle.gradient.animated
-                                    : topRoleStyle.gradient
-                                        ? topRoleStyle.gradient.static.original
-                                        : topRoleStyle.normal.original
-                                : undefined
+                            : shouldAnimatePrimaryGradient
+                                ? topRoleStyle.gradient.animated
+                                : topRoleStyle.gradient.static.original
                         }>
                         {shouldShowDisplayNameEffect && authorDisplayNameStyles
                             ? <DisplayNameEffectName
@@ -1061,50 +1146,7 @@ function renderUsername(
                     </span>
                 </span>
             )}
-            {[
-                { name: second, dataText: secondDataText, groupClass: secondGroupClasses, nameClass: secondNameClasses, position: "second" },
-                { name: third, dataText: thirdDataText, groupClass: thirdGroupClasses, nameClass: thirdNameClasses, position: "third" },
-                { name: fourth, dataText: fourthDataText, groupClass: fourthGroupClasses, nameClass: fourthNameClasses, position: "fourth" },
-                { name: fifth, dataText: fifthDataText, groupClass: fifthGroupClasses, nameClass: fifthNameClasses, position: "fifth" }
-            ].map(({ name, dataText, groupClass, nameClass, position }) => name && (
-                <span
-                    key={position}
-                    className={SMYNC(groupClass)}
-                >
-                    <span style={affixColor as React.CSSProperties} className={prefixClasses}>
-                        <span>{nameSeparator}</span>
-                        {name.prefix}</span>
-                    <span
-                        // On non-primary names, allow disabling the effects completely, or just their animation & glow.
-                        className={SMYNC(nameClass, {
-                            [gradientClasses]: shouldShowGradientGlow && shouldAnimateSecondaryEffects,
-                        })}
-                        data-text={shouldShowGradientGlow && dataText ? dataText : undefined}
-                        style={{
-                            ...(ignoreFonts ? { fontFamily: "var(--font-primary)", letterSpacing: "normal" } : {}),
-                            ...getSecondaryNameStyle(
-                                shouldShowDisplayNameStyle ? name.style : null,
-                                shouldShowSecondaryDisplayNameEffect,
-                                ignoreEffects,
-                                shouldAnimatePrimaryGradient && shouldAnimateSecondaryEffects,
-                                shouldShowGradientGlow && shouldAnimateSecondaryEffects,
-                            )
-                        }}>
-                        {shouldShowSecondaryDisplayNameEffect && authorDisplayNameStyles
-                            ? <DisplayNameEffectName
-                                name={name.name}
-                                styles={authorDisplayNameStyles}
-                                animate={shouldAnimateSecondaryEffects}
-                                ignoreFont={ignoreFonts}
-                                showStaticEffect={showStaticDisplayNameEffect}
-                                useMessageLayout={isMessage}
-                            />
-                            : name.wrapped}
-                    </span>
-                    <span style={affixColor as React.CSSProperties} className={suffixClasses}>
-                        {name.suffix}</span>
-                </span>
-            ))}
+            {secondaryNodes}
         </span>
     );
 
@@ -1123,11 +1165,10 @@ let hoverNameRerenderQueued = false;
 // so freezing mid-cycle and resuming shows no jump — on-screen visuals are
 // identical, offscreen names simply stop repainting.
 //
-// Deliberately hook-free (a MutationObserver picks up mounted names instead
-// of per-component refs): name rendering must stay hook-count stable across
-// every call site, including ones running outside React render.
+// Hook-free module-level ref callback so every call site stays hook-count stable
+// while avoiding a document.body MutationObserver scanning every DOM mutation in Discord.
 let gradientObserver: IntersectionObserver | null = null;
-let gradientMountObserver: MutationObserver | null = null;
+let gradientTrackingActive = false;
 
 function getGradientObserver(): Pick<IntersectionObserver, "observe" | "unobserve"> {
     if (!gradientObserver) {
@@ -1136,6 +1177,10 @@ function getGradientObserver(): Pick<IntersectionObserver, "observe" | "unobserv
         }
         gradientObserver = new IntersectionObserver(entries => {
             for (const entry of entries) {
+                if (!entry.target.isConnected) {
+                    gradientObserver?.unobserve(entry.target);
+                    continue;
+                }
                 (entry.target as HTMLElement).classList.toggle("smyn-offscreen", !entry.isIntersecting);
             }
         }, { rootMargin: "200px" });
@@ -1143,60 +1188,22 @@ function getGradientObserver(): Pick<IntersectionObserver, "observe" | "unobserv
     return gradientObserver;
 }
 
-function untrackGradientNode(el: Element) {
-    const io = gradientObserver;
-    if (!io) return;
-    if (el.classList.contains("smyn-container")) io.unobserve(el);
-    if (el.childElementCount > 0) {
-        const nested = el.querySelectorAll(":scope .smyn-container");
-        for (const n of nested) io.unobserve(n);
+function observeGradientContainer(el: HTMLSpanElement | null) {
+    if (el && gradientTrackingActive) {
+        getGradientObserver().observe(el);
     }
 }
 
 function startGradientVisibilityTracking() {
-    if (gradientMountObserver || typeof MutationObserver === "undefined") return;
+    if (gradientTrackingActive) return;
+    gradientTrackingActive = true;
     const io = getGradientObserver();
-    let pending: Element[] = [];
-    let queued = false;
-    const flush = () => {
-        queued = false;
-        for (const el of pending) {
-            if (el.isConnected) io.observe(el);
-        }
-        pending = [];
-    };
     // Initial sweep for names already mounted before start ran.
     for (const el of document.querySelectorAll(".smyn-container")) io.observe(el);
-    gradientMountObserver = new MutationObserver(records => {
-        for (const record of records) {
-            const added = record.addedNodes;
-            for (let i = 0; i < added.length; i++) {
-                const node = added[i];
-                if (!(node instanceof Element)) continue;
-                if (node.classList.contains("smyn-container")) {
-                    pending.push(node);
-                } else if (node.childElementCount > 0) {
-                    const found = node.querySelectorAll(":scope .smyn-container");
-                    for (const f of found) pending.push(f);
-                }
-            }
-            const removed = record.removedNodes;
-            for (let i = 0; i < removed.length; i++) {
-                const node = removed[i];
-                if (node instanceof Element) untrackGradientNode(node);
-            }
-        }
-        if (pending.length > 0 && !queued) {
-            queued = true;
-            requestAnimationFrame(flush);
-        }
-    });
-    gradientMountObserver.observe(document.body, { childList: true, subtree: true });
 }
 
 function stopGradientVisibilityTracking() {
-    gradientMountObserver?.disconnect();
-    gradientMountObserver = null;
+    gradientTrackingActive = false;
     gradientObserver?.disconnect();
     gradientObserver = null;
     for (const el of document.querySelectorAll(".smyn-offscreen")) {
@@ -1209,18 +1216,41 @@ function stopGradientVisibilityTracking() {
 // which woke every settings subscriber in the client — hundreds of components
 // across all plugins — on each single message hover transition.
 const nameRefreshListeners = new Set<() => void>();
+const hoverIdListeners = new Map<string, Set<() => void>>();
+const pendingHoverIds = new Set<string>();
 let refreshScheduled = false;
 let refreshBackup: ReturnType<typeof setTimeout> | null = null;
 
-function useNameRefreshSignal() {
-    const [, setTick] = useState(0);
+function addHoverIdListener(id: string, listener: () => void) {
+    let set = hoverIdListeners.get(id);
+    if (!set) {
+        set = new Set();
+        hoverIdListeners.set(id, set);
+    }
+    set.add(listener);
+}
+
+function removeHoverIdListener(id: string, listener: () => void) {
+    const set = hoverIdListeners.get(id);
+    if (!set) return;
+    set.delete(listener);
+    if (set.size === 0) hoverIdListeners.delete(id);
+}
+
+const incrementRefreshTick = (tick: number) => tick + 1;
+
+function useNameRefreshSignal(hoverId1?: string | null, hoverId2?: string | null) {
+    const [, forceUpdate] = useReducer(incrementRefreshTick, 0);
     useEffect(() => {
-        const listener = () => setTick(tick => tick + 1);
-        nameRefreshListeners.add(listener);
+        nameRefreshListeners.add(forceUpdate);
+        if (hoverId1) addHoverIdListener(hoverId1, forceUpdate);
+        if (hoverId2 && hoverId2 !== hoverId1) addHoverIdListener(hoverId2, forceUpdate);
         return () => {
-            nameRefreshListeners.delete(listener);
+            nameRefreshListeners.delete(forceUpdate);
+            if (hoverId1) removeHoverIdListener(hoverId1, forceUpdate);
+            if (hoverId2 && hoverId2 !== hoverId1) removeHoverIdListener(hoverId2, forceUpdate);
         };
-    }, []);
+    }, [hoverId1, hoverId2]);
 }
 
 function handleHoveringMessage(message: any, isHovered: boolean) {
@@ -1250,7 +1280,7 @@ function addHoveringMessage(id: string) {
     hoveringMessageMap.set(id, currentCount + 1);
 
     if (currentCount === 0) {
-        queueHoverNameRerender();
+        queueHoverNameRerender(id);
     }
 }
 
@@ -1261,7 +1291,7 @@ function removeHoveringMessage(id: string) {
 
     if (currentCount <= 1) {
         hoveringMessageMap.delete(id);
-        queueHoverNameRerender();
+        queueHoverNameRerender(id);
     } else {
         hoveringMessageMap.set(id, currentCount - 1);
     }
@@ -1274,7 +1304,7 @@ function addHoveringReply(id: string) {
     hoveringRepliesMap.set(id, currentCount + 1);
 
     if (currentCount === 0) {
-        queueHoverNameRerender();
+        queueHoverNameRerender(id);
     }
 }
 
@@ -1285,7 +1315,7 @@ function removeHoveringReply(id: string) {
 
     if (currentCount <= 1) {
         hoveringRepliesMap.delete(id);
-        queueHoverNameRerender();
+        queueHoverNameRerender(id);
     } else {
         hoveringRepliesMap.set(id, currentCount - 1);
     }
@@ -1295,15 +1325,40 @@ function useNameHoverState() {
     return useState(false);
 }
 
-function queueHoverNameRerender() {
+function queueHoverNameRerender(id?: string) {
+    if (id) {
+        if (!hoverIdListeners.has(id)) return;
+        pendingHoverIds.add(id);
+    }
     if (hoverNameRerenderQueued) return;
     hoverNameRerenderQueued = true;
 
     // Wait for name components to restore their settings subscriptions after effect cleanup.
     queueMicrotask(() => {
         hoverNameRerenderQueued = false;
-        triggerNameRerender();
+        if (pendingHoverIds.size === 0) return;
+        const notified = new Set<() => void>();
+        for (const hoveredId of pendingHoverIds) {
+            const set = hoverIdListeners.get(hoveredId);
+            if (!set) continue;
+            for (const listener of set) {
+                if (notified.has(listener)) continue;
+                notified.add(listener);
+                try {
+                    listener();
+                } catch { /* a dead listener must not break the rest */ }
+            }
+        }
+        pendingHoverIds.clear();
     });
+}
+
+function onPluginSettingsChange() {
+    triggerNameRerender();
+}
+
+function onGlobalSettingsReset(_data: unknown, path: string) {
+    if (path === "") triggerNameRerender();
 }
 
 function triggerNameRerender() {
@@ -1417,20 +1472,6 @@ const userContextPatch: NavContextMenuPatchCallback = (children, { user }) => {
 migratePluginSetting("ShowMeYourName", "ignoreEffects", "ignoreGradients");
 migratePluginSetting("ShowMeYourName", "animateEffects", "animateGradients");
 migratePluginSetting("ShowMeYourName", "alwaysAnimateEffects", "alwaysShowEffects");
-
-// renderUsername runs for every username in every message and every member list row,
-// so these arrays are hoisted to keep the settings subscription on a stable identity.
-const MESSAGE_NAME_SETTINGS_KEYS = ["hideDefaultAtSign", "replies"] as const;
-const MENTION_NAME_SETTINGS_KEYS = ["hideDefaultAtSign", "mentions"] as const;
-const SETTINGS_KEYS = [
-    "messages", "replies", "mentions", "typingIndicator", "memberList", "searchAutocomplete",
-    "styleDirectMessagesList", "styleDirectMessagesMessages", "styleFriendsList", "styleActiveNow",
-    "profilePopout", "reactions", "voiceChannels", "friendNameOnlyInDirectMessages", "customNameOnlyInDirectMessages",
-    "discriminators", "hideDefaultAtSign", "truncateAllNamesWithStreamerMode", "removeDuplicates",
-    "ignoreEffects", "ignoreFonts", "animateEffects", "alwaysAnimateEffects", "gradientGlow",
-    "includedNames", "customNameColor", "friendNameColor", "nicknameColor", "displayNameColor",
-    "usernameColor", "nameSeparator", "triggerNameRerender"
-] as const;
 
 const settings = definePluginSettings({
     messages: {
@@ -1929,12 +1970,16 @@ export default definePlugin({
         convertToRGBCtx = convertToRGBCanvas.getContext("2d", { willReadFrequently: true });
         convertToRGBCache = new Map();
         startGradientVisibilityTracking();
+        SettingsStore.addPrefixChangeListener("plugins.ShowMeYourName", onPluginSettingsChange);
+        SettingsStore.addGlobalChangeListener(onGlobalSettingsReset);
 
         const data = await DataStore.get<CustomNicknameData>("SMYNCustomNicknames");
         customNicknames = data ?? {};
     },
 
     stop() {
+        SettingsStore.removePrefixChangeListener("plugins.ShowMeYourName", onPluginSettingsChange);
+        SettingsStore.removeGlobalChangeListener(onGlobalSettingsReset);
         stopGradientVisibilityTracking();
         toCSSCache?.clear();
         toCSSCache = null;
@@ -1944,6 +1989,9 @@ export default definePlugin({
         convertToRGBCanvas = null;
         convertToRGBCtx = null;
         parseTemplateCache.clear();
+        resolveColorCache.clear();
+        hoverIdListeners.clear();
+        pendingHoverIds.clear();
         cachedTemplate = "";
         cachedSplitResult = [];
         cachedDefaultColor = null;

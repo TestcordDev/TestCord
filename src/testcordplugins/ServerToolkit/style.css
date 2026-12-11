@@ -801,7 +801,7 @@
    ============================================================ */
 /* Neutralize the mana wrapper so it draws no box and lets the input
    fill its full width. */
-.guild-toolkit-modal *:has(> input.gt-input) {
+.guild-toolkit-modal div:has(> input.gt-input) {
     display: block !important;
     width: 100% !important;
     max-width: 100% !important;

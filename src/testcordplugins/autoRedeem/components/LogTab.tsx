@@ -108,6 +108,18 @@ function AutoRedeemTab() {
                                 }}
                             >{log.code}</code>
                             {log.error && <span style={{ color: "var(--text-danger)", fontSize: "12px" }}>{log.error}</span>}
+                            {(log.latencyMs !== undefined || log.path) && (
+                                <span style={{
+                                    padding: "2px 6px",
+                                    borderRadius: "4px",
+                                    fontSize: "11px",
+                                    background: "var(--background-tertiary)",
+                                    color: "var(--text-muted)",
+                                    whiteSpace: "nowrap",
+                                }}>
+                                    {[log.latencyMs !== undefined ? `${log.latencyMs}ms` : null, log.path ?? null].filter(Boolean).join(" · ")}
+                                </span>
+                            )}
                             <span style={{ color: "var(--text-muted)", fontSize: "12px" }}>
                                 {new Date(log.timestamp).toLocaleString()}
                             </span>

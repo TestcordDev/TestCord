@@ -11,19 +11,18 @@ import {
 } from "@api/Badges";
 import { addMessageDecoration, removeMessageDecoration } from "@api/MessageDecorations";
 import { definePluginSettings } from "@api/Settings";
-import ErrorBoundary from "@components/ErrorBoundary";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 
-import { getBadges, RelationshipIndicator } from "./utils";
+import { getBadges, RelationshipIndicator, shouldShowIndicator } from "./utils";
 
 const indicatorLocations = {
     list: {
         description: "In the member list",
-        onEnable: () => addMessageDecoration("friend-indicator-list", props =>
-            <ErrorBoundary noop>
-                <RelationshipIndicator user={props.user} />
-            </ErrorBoundary>
+        onEnable: () => addMessageDecoration(
+            "friend-indicator-list",
+            props => <RelationshipIndicator user={props.user} />,
+            props => shouldShowIndicator(props.user)
         ),
         onDisable: () => removeMessageDecoration("friend-indicator-list")
     },
@@ -34,10 +33,10 @@ const indicatorLocations = {
     },
     messages: {
         description: "Inside messages",
-        onEnable: () => addMessageDecoration("friend-indicator-messages", props =>
-            <ErrorBoundary noop>
-                <RelationshipIndicator user={props.message?.author} wantTopMargin={true} />
-            </ErrorBoundary>
+        onEnable: () => addMessageDecoration(
+            "friend-indicator-messages",
+            props => <RelationshipIndicator user={props.message?.author} wantTopMargin={true} />,
+            props => shouldShowIndicator(props.message?.author)
         ),
         onDisable: () => removeMessageDecoration("friend-indicator-messages")
     }

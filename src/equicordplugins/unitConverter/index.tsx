@@ -18,14 +18,14 @@
 
 import "./style.css";
 
-import { addMessageAccessory } from "@api/MessageAccessories";
+import { addMessageAccessory, removeMessageAccessory } from "@api/MessageAccessories";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore } from "@webpack/common";
 
 import { convert } from "./converter";
-import { conversions, ConverterAccessory, ConvertIcon } from "./ConverterAccessory";
+import { ConverterAccessory, ConvertIcon, hasConversion, setConversion } from "./ConverterAccessory";
 
 export const settings = definePluginSettings({
     myUnits: {
@@ -62,15 +62,21 @@ export default definePlugin({
                 message,
                 channel: ChannelStore.getChannel(message.channel_id),
                 onClick: async () => {
-                    const setConversion = conversions.get(message.id);
-                    if (!setConversion) return;
-                    setConversion(convert(message.content));
+                    setConversion(message.id, convert(message.content));
                 }
             };
         }
     },
     start() {
-        addMessageAccessory("vc-converter", props => <ConverterAccessory message={props.message} />);
+        addMessageAccessory(
+            "vc-converter",
+            props => <ConverterAccessory message={props.message} />,
+            undefined,
+            props => hasConversion(props?.message?.id)
+        );
+    },
+    stop() {
+        removeMessageAccessory("vc-converter");
     },
     settings,
 });

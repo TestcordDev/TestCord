@@ -5,7 +5,7 @@
  */
 
 import { _getBadges, BadgePosition, BadgeRarity, BadgeUserArgs, DirectoryBadge, normalizeBadges, ProfileBadge } from "@api/Badges";
-import { Settings } from "@api/Settings";
+import { PlainSettings, Settings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { CopyIcon, LinkIcon } from "@components/Icons";
 import { openContributorModal } from "@components/settings/tabs";
@@ -192,16 +192,18 @@ function updateBadgeLayoutViews() {
     nativeDirectoryStore?.emitChange();
 }
 
+const EMPTY_BADGES: ProfileBadge[] = [];
+
 // Other users' shared badge cosmetics and encrypted custom badges are opt-in.
 // Verified Testcord badges use the same lookup, but don't depend on this setting.
 function globalSpoofsVisible(userId: string): boolean {
     if (userId === UserStore.getCurrentUser()?.id) return true;
     if (userId === getLayoutOwnerId()) return true;
-    return (Settings as any).plugins?.TestcordHelper?.showGlobalSpoofedBadges === true;
+    return (PlainSettings as any).plugins?.TestcordHelper?.showGlobalSpoofedBadges === true;
 }
 
 function sharedCosmeticsFor(userId: string) {
-    return globalSpoofsVisible(userId) ? getSharedCosmeticBadges(userId) : [];
+    return globalSpoofsVisible(userId) ? getSharedCosmeticBadges(userId) : EMPTY_BADGES;
 }
 
 function getCurrentBadgeCandidates(): BadgeLayoutCandidate[] {
@@ -315,6 +317,20 @@ async function loadAllBadges(noCache = false) {
 }
 
 let intervalId: any;
+
+const tickBadgesCache = new Map<string, ProfileBadge[]>();
+const tickDirectoryIdCache = new Map<string, Map<string, string | number>>();
+let tickBadgeCacheScheduled = false;
+
+function scheduleTickBadgeCacheClear() {
+    if (tickBadgeCacheScheduled) return;
+    tickBadgeCacheScheduled = true;
+    queueMicrotask(() => {
+        tickBadgeCacheScheduled = false;
+        tickBadgesCache.clear();
+        tickDirectoryIdCache.clear();
+    });
+}
 
 function toDirectoryBadge(b: ProfileBadge, userId: string): DirectoryBadge {
     const id = `vc-${userId}-${b.id}`;
@@ -541,6 +557,9 @@ export default definePlugin({
 
     getBadges(profile: { userId: string; guildId: string; }) {
         if (!profile) return [];
+        const cacheKey = `${profile.userId}:${profile.guildId ?? ""}`;
+        const cached = tickBadgesCache.get(cacheKey);
+        if (cached !== undefined) return [...cached];
         try {
             const apiBadges = _getBadges(profile);
             // Include hardcoded Testcord badges (Admin, Owner, Dev, Artist, OG)
@@ -562,7 +581,10 @@ export default definePlugin({
                 profile,
                 apiBadges.length
             );
-            return [...apiBadges, ...ownBadges];
+            const result = [...apiBadges, ...ownBadges];
+            tickBadgesCache.set(cacheKey, result);
+            scheduleTickBadgeCacheClear();
+            return [...result];
         } catch (e) {
             new Logger("BadgeAPI#getBadges").error(e);
             return [];
@@ -614,14 +636,22 @@ export default definePlugin({
     },
 
     applyProfileLayout(badges: ProfileBadge[], userId: string) {
+        const sharedList = sharedCosmeticsFor(userId);
+        const order = getPersonalBadgeLayout(userId)?.order;
+        if (sharedList.length === 0) {
+            return order && order.length > 0 ? applyBadgeOrder(badges, order) : badges;
+        }
+
         const result = [...badges];
-        const exactKeys = new Set(result.map(badgeLayoutKey));
+        const exactKeys = new Set<string>();
         const baseToIndex = new Map<string, number>();
         for (let i = 0; i < result.length; i++) {
-            const base = baseLayoutKey(badgeLayoutKey(result[i]));
+            const key = badgeLayoutKey(result[i]);
+            exactKeys.add(key);
+            const base = baseLayoutKey(key);
             if (!baseToIndex.has(base)) baseToIndex.set(base, i);
         }
-        for (const shared of sharedCosmeticsFor(userId)) {
+        for (const shared of sharedList) {
             const key = badgeLayoutKey(shared);
             if (exactKeys.has(key)) continue;
             const base = baseLayoutKey(key);
@@ -637,7 +667,7 @@ export default definePlugin({
             exactKeys.add(key);
             result.push(shared);
         }
-        return applyBadgeOrder(result, getPersonalBadgeLayout(userId)?.order ?? []);
+        return order && order.length > 0 ? applyBadgeOrder(result, order) : result;
     },
 
     getCombinedDirectoryBadges(nativeBadges: LayoutDirectoryBadge[], userId: string) {
@@ -732,17 +762,29 @@ export default definePlugin({
     getDirectoryBadgeId(badgeId: string, userId?: string) {
         if (!userId) return;
 
-        const badge = this.getBadges({ userId, guildId: "" })
-            .find(b => b.id === badgeId && b.iconSrc);
-        if (badge) return toDirectoryBadge(badge, userId).badge_id;
+        let map = tickDirectoryIdCache.get(userId);
+        if (!map) {
+            map = new Map<string, string | number>();
+            const own = this.getBadges({ userId, guildId: "" });
+            for (let i = 0; i < own.length; i++) {
+                const b = own[i];
+                if (b.id && b.iconSrc && !map.has(b.id)) {
+                    map.set(b.id, toDirectoryBadge(b, userId).badge_id);
+                }
+            }
+            const shared = sharedCosmeticsFor(userId);
+            for (let i = 0; i < shared.length; i++) {
+                const s = shared[i];
+                if (s.id && s.iconSrc && !map.has(s.id)) {
+                    const nativeId = parseCosmeticDirectoryId(badgeLayoutKey(s));
+                    map.set(s.id, nativeId !== undefined ? nativeId : toDirectoryBadge(s, userId).badge_id);
+                }
+            }
+            tickDirectoryIdCache.set(userId, map);
+            scheduleTickBadgeCacheClear();
+        }
 
-        const shared = sharedCosmeticsFor(userId)
-            .find(b => b.id === badgeId && b.iconSrc);
-        if (!shared) return;
-
-        const nativeId = parseCosmeticDirectoryId(badgeLayoutKey(shared));
-        if (nativeId !== undefined) return nativeId;
-        return toDirectoryBadge(shared, userId).badge_id;
+        return map.get(badgeId);
     },
 
     renderBadgeComponent: ErrorBoundary.wrap((badge: ProfileBadge & BadgeUserArgs) => {

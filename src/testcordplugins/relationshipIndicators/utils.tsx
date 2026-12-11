@@ -10,8 +10,8 @@ import { RelationshipStore, UserStore } from "@webpack/common";
 
 import { BlockedIcon, FriendIcon } from "./icons";
 
-const shouldShowIndicator = (user?: User|null) => {
-    return user && !user.bot && (RelationshipStore.isFriend(user.id) || RelationshipStore.isBlocked(user.id));
+export const shouldShowIndicator = (user?: User|null) => {
+    return !!(user && !user.bot && (RelationshipStore.isFriend(user.id) || RelationshipStore.isBlocked(user.id)));
 };
 
 export const RelationshipIndicator = ({ user, wantMargin = true, wantTopMargin = false }: { user: User; wantMargin?: boolean; wantTopMargin?: boolean; }) => {

@@ -406,14 +406,20 @@ let pluginRunning = false;
 const PRESENCE_COALESCE_VISIBLE_MS = 250;
 const PRESENCE_COALESCE_HIDDEN_MS = 1000;
 const PRESENCE_COALESCE_MAX_PENDING = 250;
+const PRESENCE_INPUT_QUIET_MS = 220;
+const PRESENCE_INPUT_DEFER_MS = 150;
+const PRESENCE_MAX_WAIT_MS = 1500;
 
 const pendingPresenceByKey = new Map<string, any>();
 const pendingPresenceUnkeyed: any[] = [];
 let pendingPresenceTemplate: Record<string, any> | null = null;
+let presenceFirstQueuedAt = 0;
+let lastUserInputAt = 0;
 let presenceFlushTimer: ReturnType<typeof setTimeout> | null = null;
 let disposePresenceDispatchHook: (() => void) | null = null;
 let presenceNextDispatch: typeof FluxDispatcher.dispatch | null = null;
 let presenceVisibilityListener: (() => void) | null = null;
+let presenceInputListener: (() => void) | null = null;
 
 function flushPendingPresenceUpdates() {
     if (presenceFlushTimer !== null) {
@@ -422,6 +428,7 @@ function flushPendingPresenceUpdates() {
     }
     if (pendingPresenceByKey.size === 0 && pendingPresenceUnkeyed.length === 0) {
         pendingPresenceTemplate = null;
+        presenceFirstQueuedAt = 0;
         return;
     }
 
@@ -433,6 +440,7 @@ function flushPendingPresenceUpdates() {
     pendingPresenceByKey.clear();
     pendingPresenceUnkeyed.length = 0;
     pendingPresenceTemplate = null;
+    presenceFirstQueuedAt = 0;
 
     const merged = template
         ? { ...template, type: "PRESENCE_UPDATES", updates }
@@ -446,19 +454,47 @@ function flushPendingPresenceUpdates() {
     }
 }
 
+function onPresenceFlushTimer() {
+    presenceFlushTimer = null;
+    if (pendingPresenceByKey.size === 0 && pendingPresenceUnkeyed.length === 0) {
+        pendingPresenceTemplate = null;
+        presenceFirstQueuedAt = 0;
+        return;
+    }
+    if (typeof document !== "undefined" && !document.hidden) {
+        const now = performance.now();
+        const waited = presenceFirstQueuedAt > 0 ? now - presenceFirstQueuedAt : 0;
+        const inputActive = (now - lastUserInputAt) < PRESENCE_INPUT_QUIET_MS
+            || Boolean((navigator as any)?.scheduling?.isInputPending?.());
+        if (inputActive && waited < PRESENCE_MAX_WAIT_MS) {
+            presenceFlushTimer = setTimeout(onPresenceFlushTimer, PRESENCE_INPUT_DEFER_MS);
+            return;
+        }
+    }
+    flushPendingPresenceUpdates();
+}
+
 function schedulePresenceFlush() {
     if (presenceFlushTimer !== null) return;
     const delay = (typeof document !== "undefined" && document.hidden)
         ? PRESENCE_COALESCE_HIDDEN_MS
         : PRESENCE_COALESCE_VISIBLE_MS;
-    presenceFlushTimer = setTimeout(flushPendingPresenceUpdates, delay);
+    presenceFlushTimer = setTimeout(onPresenceFlushTimer, delay);
 }
 
 function queuePresenceUpdates(event: any): boolean {
-    if (!event || event.type !== "PRESENCE_UPDATES") return false;
+    if (!event) return false;
+    const { type } = event;
+    if (type !== "PRESENCE_UPDATES") {
+        if (type === "CHANNEL_SELECT" || type === "GUILD_SELECT") {
+            lastUserInputAt = performance.now();
+        }
+        return false;
+    }
     const { updates } = event;
     if (!Array.isArray(updates) || updates.length === 0) return false;
 
+    if (presenceFirstQueuedAt === 0) presenceFirstQueuedAt = performance.now();
     pendingPresenceTemplate = event;
     for (let i = 0; i < updates.length; i++) {
         const update = updates[i];
@@ -503,20 +539,41 @@ function startPresenceCoalesce() {
         },
     });
 
-    if (typeof document !== "undefined" && !presenceVisibilityListener) {
-        presenceVisibilityListener = () => {
-            if (!document.hidden && (pendingPresenceByKey.size > 0 || pendingPresenceUnkeyed.length > 0)) {
-                flushPendingPresenceUpdates();
-            }
-        };
-        document.addEventListener("visibilitychange", presenceVisibilityListener);
+    if (typeof document !== "undefined") {
+        if (!presenceVisibilityListener) {
+            presenceVisibilityListener = () => {
+                if (!document.hidden && (pendingPresenceByKey.size > 0 || pendingPresenceUnkeyed.length > 0)) {
+                    flushPendingPresenceUpdates();
+                }
+            };
+            document.addEventListener("visibilitychange", presenceVisibilityListener);
+        }
+        if (!presenceInputListener) {
+            presenceInputListener = () => {
+                lastUserInputAt = performance.now();
+            };
+            const opts: AddEventListenerOptions = { capture: true, passive: true };
+            document.addEventListener("pointerdown", presenceInputListener, opts);
+            document.addEventListener("pointermove", presenceInputListener, opts);
+            document.addEventListener("keydown", presenceInputListener, opts);
+            document.addEventListener("wheel", presenceInputListener, opts);
+        }
     }
 }
 
 function stopPresenceCoalesce() {
-    if (presenceVisibilityListener && typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", presenceVisibilityListener);
-        presenceVisibilityListener = null;
+    if (typeof document !== "undefined") {
+        if (presenceVisibilityListener) {
+            document.removeEventListener("visibilitychange", presenceVisibilityListener);
+            presenceVisibilityListener = null;
+        }
+        if (presenceInputListener) {
+            document.removeEventListener("pointerdown", presenceInputListener, true);
+            document.removeEventListener("pointermove", presenceInputListener, true);
+            document.removeEventListener("keydown", presenceInputListener, true);
+            document.removeEventListener("wheel", presenceInputListener, true);
+            presenceInputListener = null;
+        }
     }
     flushPendingPresenceUpdates();
     disposePresenceDispatchHook?.();

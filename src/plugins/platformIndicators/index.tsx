@@ -19,12 +19,13 @@
 import "./style.css";
 
 import { definePluginSettings, migratePluginSetting } from "@api/Settings";
+import { LazyTooltip } from "@components/LazyTooltip";
 import { Devs, EquicordDevs } from "@utils/constants";
 import { classes } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { DiscordPlatform, User } from "@vencord/discord-types";
 import { filters, mapMangledModuleLazy } from "@webpack";
-import { AuthenticationStore, PresenceStore, SessionsStore, Tooltip, UserStore, useStateFromStores } from "@webpack/common";
+import { AuthenticationStore, PresenceStore, React, SessionsStore, UserStore } from "@webpack/common";
 
 const { useStatusFillColor } = mapMangledModuleLazy([".5625*", "translate"], {
     useStatusFillColor: filters.byCode(".hex")
@@ -36,21 +37,24 @@ const platformMap = {
 };
 
 function Icon(path: string, opts?: { viewBox?: string; width?: number; height?: number; }) {
+    const baseHeight = opts?.height ?? 20;
+    const baseWidth = opts?.width ?? 20;
+    const viewBox = opts?.viewBox ?? "0 0 24 24";
     return ({ color, tooltip, small, style }: { color: string; tooltip: string; small: boolean; style?: React.CSSProperties; }) => (
-        <Tooltip text={tooltip}>
+        <LazyTooltip text={tooltip}>
             {tooltipProps => (
                 <svg
                     {...tooltipProps}
                     style={style}
-                    height={(opts?.height ?? 20) - (small ? 3 : 0)}
-                    width={(opts?.width ?? 20) - (small ? 3 : 0)}
-                    viewBox={opts?.viewBox ?? "0 0 24 24"}
+                    height={small ? baseHeight - 3 : baseHeight}
+                    width={small ? baseWidth - 3 : baseWidth}
+                    viewBox={viewBox}
                     fill={color}
                 >
                     <path d={path} />
                 </svg>
             )}
-        </Tooltip>
+        </LazyTooltip>
     );
 }
 
@@ -66,43 +70,39 @@ const Icons = {
 
 const PlatformIcon = ({ platform, status, small, style }: { platform: any; status: any; small: any; style?: any; }) => {
     const tooltip = platformMap[platform] ?? platform.charAt(0).toUpperCase() + platform.slice(1);
-    let Icon = Icons[platform] ?? Icons.desktop;
-    const { ConsoleIcon } = settings.store;
+    let IconComp = Icons[platform] ?? Icons.desktop;
     if (platform === "embedded") {
+        const { ConsoleIcon } = settings.store;
         switch (ConsoleIcon) {
-            case "equicord":
-                Icon = Icons.embedded;
-                break;
             case "suncord":
-                Icon = Icons.suncord;
+                IconComp = Icons.suncord;
                 break;
             case "vencord":
-                Icon = Icons.vencord;
+                IconComp = Icons.vencord;
                 break;
             default:
-                Icon = Icons.embedded;
+                IconComp = Icons.embedded;
                 break;
         }
     }
 
-    return <Icon color={useStatusFillColor(status)} tooltip={tooltip} small={small} style={style} />;
+    return <IconComp color={useStatusFillColor(status)} tooltip={tooltip} small={small} style={style} />;
 };
 
 let lastSessionsRef: object | null = null;
 let lastOwnStatus: Record<string, string> | null = null;
-// Only sync own status when sessions actually change — not per-message.
-// Called from OwnStatusSync which only mounts for own-user rows (1-2 instances vs 50).
-function useEnsureOwnStatus(user: User) {
-    const isOwnUser = user?.id === AuthenticationStore.getId();
-    const sessions = useStateFromStores([SessionsStore], () => SessionsStore.getSessions());
 
-    if (!isOwnUser || typeof sessions !== "object") return;
-    // sessions object identity changes on every SessionStore update, but contents often same —
-    // reuse last computed ownStatus to avoid sort+reduce+mutation churn
+function syncOwnStatus() {
+    const sessions = SessionsStore?.getSessions?.();
+    if (typeof sessions !== "object" || sessions === null) return;
+    const currentId = UserStore?.getCurrentUser?.()?.id ?? AuthenticationStore?.getId?.();
+    if (!currentId) return;
+
     if (sessions === lastSessionsRef && lastOwnStatus) {
         const { clientStatuses } = PresenceStore.getState();
-        if (clientStatuses[UserStore.getCurrentUser()?.id] !== lastOwnStatus)
-            clientStatuses[UserStore.getCurrentUser().id] = lastOwnStatus;
+        if (clientStatuses[currentId] !== lastOwnStatus) {
+            clientStatuses[currentId] = lastOwnStatus;
+        }
         return;
     }
 
@@ -123,8 +123,32 @@ function useEnsureOwnStatus(user: User) {
 
     lastSessionsRef = sessions;
     lastOwnStatus = ownStatus;
-    const currentId = UserStore.getCurrentUser()?.id;
-    if (currentId) PresenceStore.getState().clientStatuses[currentId] = ownStatus;
+    PresenceStore.getState().clientStatuses[currentId] = ownStatus;
+    (PresenceStore as any).emitChange?.();
+}
+
+const MEMBER_LIST_SINGLE_STYLE: React.CSSProperties = { marginLeft: "4px" };
+
+const sharedPresenceListeners = new Set<() => void>();
+let presenceListenerAttached = false;
+
+function onPresenceStoreChange() {
+    for (const cb of sharedPresenceListeners) cb();
+}
+
+function subscribePresence(cb: () => void) {
+    sharedPresenceListeners.add(cb);
+    if (!presenceListenerAttached) {
+        presenceListenerAttached = true;
+        PresenceStore.addReactChangeListener(onPresenceStoreChange);
+    }
+    return () => {
+        sharedPresenceListeners.delete(cb);
+        if (sharedPresenceListeners.size === 0 && presenceListenerAttached) {
+            presenceListenerAttached = false;
+            PresenceStore.removeReactChangeListener(onPresenceStoreChange);
+        }
+    };
 }
 
 interface PlatformIndicatorProps {
@@ -134,45 +158,95 @@ interface PlatformIndicatorProps {
     isMemberList?: boolean;
 }
 
-const PlatformIndicator = ({ user, isProfile, isMessage, isMemberList }: PlatformIndicatorProps) => {
-    useEnsureOwnStatus(user);
+function clientStatusesEqual(
+    a: Record<string, string> | null | undefined,
+    b: Record<string, string> | null | undefined
+): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    let countA = 0;
+    for (const key in a) {
+        if (!Object.prototype.hasOwnProperty.call(a, key)) continue;
+        if (a[key] !== b[key]) return false;
+        countA++;
+    }
+    let countB = 0;
+    for (const key in b) {
+        if (Object.prototype.hasOwnProperty.call(b, key)) countB++;
+    }
+    return countA === countB;
+}
 
-    const status = useStateFromStores(
-        [PresenceStore],
-        () => user == null ? null : PresenceStore.getClientStatus(user.id),
-        [user?.id]
+function PlatformIndicatorBase({ user, isProfile, isMessage, isMemberList }: PlatformIndicatorProps) {
+    const userId = user?.id;
+    const lastStatusRef = React.useRef<Record<string, string> | null | undefined>(null);
+    const status = React.useSyncExternalStore(
+        subscribePresence,
+        () => {
+            const next = userId == null ? null : PresenceStore.getClientStatus(userId);
+            if (next === lastStatusRef.current) return next;
+            if (clientStatusesEqual(lastStatusRef.current, next)) return lastStatusRef.current;
+            lastStatusRef.current = next;
+            return next;
+        }
     );
 
-    if (user == null || (user.bot && !settings.store.showBots)) return null;
-    if (!status) return null;
+    if (user == null || (user.bot && !settings.store.showBots) || !status) return null;
 
-    const icons = Array.from(Object.entries(status), ([platform, status]) => (
-        <PlatformIcon
-            key={platform}
-            platform={platform as DiscordPlatform}
-            status={status}
-            small={isProfile || isMemberList}
-        />
-    ));
-
-if (!icons.length) {
-        return null;
+    let firstPlatform: string | null = null;
+    let firstStatus: string | null = null;
+    let count = 0;
+    for (const key in status) {
+        if (!Object.prototype.hasOwnProperty.call(status, key)) continue;
+        if (count === 0) {
+            firstPlatform = key;
+            firstStatus = status[key];
+        }
+        count++;
+        if (count > 1) break;
     }
 
-    if (isMemberList && icons.length === 1) {
-        const [[platform, platformStatus]] = Object.entries(status);
-        return <PlatformIcon platform={platform as DiscordPlatform} status={platformStatus} small={isProfile || isMemberList} style={{ marginLeft: "4px" }} />;
+    if (count === 0) return null;
+
+    const small = !!(isProfile || isMemberList);
+    if (count === 1) {
+        if (isMemberList) {
+            return <PlatformIcon platform={firstPlatform as DiscordPlatform} status={firstStatus} small={small} style={MEMBER_LIST_SINGLE_STYLE} />;
+        }
+        return (
+            <div className={classes("vc-platform-indicator", isProfile && "vc-platform-indicator-profile", isMessage && "vc-platform-indicator-message")}>
+                <PlatformIcon platform={firstPlatform as DiscordPlatform} status={firstStatus} small={small} />
+            </div>
+        );
+    }
+
+    const icons: React.ReactNode[] = [];
+    for (const key in status) {
+        if (!Object.prototype.hasOwnProperty.call(status, key)) continue;
+        icons.push(
+            <PlatformIcon
+                key={key}
+                platform={key as DiscordPlatform}
+                status={status[key]}
+                small={small}
+            />
+        );
     }
 
     return (
         <div
             className={classes("vc-platform-indicator", isProfile && "vc-platform-indicator-profile", isMessage && "vc-platform-indicator-message")}
-            style={{ marginLeft: isMemberList ? "4px" : undefined }}
+            style={isMemberList ? MEMBER_LIST_SINGLE_STYLE : undefined}
         >
             {icons}
         </div>
     );
-};
+}
+
+let MemoizedPlatformIndicator: React.NamedExoticComponent<PlatformIndicatorProps> | null = null;
+function getPlatformIndicator() {
+    return (MemoizedPlatformIndicator ??= React.memo(PlatformIndicatorBase));
+}
 
 migratePluginSetting("PlatformIndicators", "profiles", "badges");
 const settings = definePluginSettings({
@@ -234,20 +308,38 @@ export default definePlugin({
     authors: [Devs.kemo, Devs.TheSun, Devs.Nuckyz, Devs.Ven, EquicordDevs.neoarz],
     isModified: true,
     settings,
+    start() {
+        syncOwnStatus();
+        SessionsStore?.addChangeListener?.(syncOwnStatus);
+    },
+    stop() {
+        SessionsStore?.removeChangeListener?.(syncOwnStatus);
+        lastSessionsRef = null;
+        lastOwnStatus = null;
+    },
     renderNicknameIcon(props) {
         if (!settings.store.profiles) return null;
+        const Comp = getPlatformIndicator();
         return (
-            <PlatformIndicator user={UserStore.getUser(props.userId)} isProfile />
+            <Comp user={UserStore.getUser(props.userId)} isProfile />
         );
+    },
+    shouldRenderMemberListDecorator(props) {
+        return !!settings.store.list && !!props.user && (!props.user.bot || !!settings.store.showBots);
     },
     renderMemberListDecorator(props) {
         if (!settings.store.list) return null;
-        return <PlatformIndicator user={props.user} isMemberList />;
+        const Comp = getPlatformIndicator();
+        return <Comp user={props.user} isMemberList />;
 
+    },
+    shouldRenderMessageDecoration(props) {
+        return !!settings.store.messages && !!props.message?.author && (!props.message.author.bot || !!settings.store.showBots);
     },
     renderMessageDecoration(props) {
         if (!settings.store.messages) return null;
-        return <PlatformIndicator user={props.message?.author} isMessage />;
+        const Comp = getPlatformIndicator();
+        return <Comp user={props.message?.author} isMessage />;
     },
 
     patches: [

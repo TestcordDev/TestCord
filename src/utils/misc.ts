@@ -86,10 +86,28 @@ export function identity<T>(value: T): T {
 export const isPluginDev = (id: string) => Object.hasOwn(VencordDevsById, id);
 export const shouldShowContributorBadge = (id: string) => isPluginDev(id) && VencordDevsById[id].badge !== false;
 
-export const isEquicordPluginDev = (id: string) => Object.hasOwn(EquicordDevsById, id) || isPluginDev(id) && Object.values(Plugins).some(p =>
-    PluginMeta[p.name]?.folderName.startsWith("src/equicordplugins/")
-    && p.authors.some(a => a.id.toString() === id)
-);
+let equicordPluginDevIds: Set<string> | null = null;
+function getEquicordPluginDevIds(): Set<string> {
+    if (equicordPluginDevIds !== null) return equicordPluginDevIds;
+    const ids = new Set<string>();
+    const names = Object.keys(Plugins);
+    if (names.length === 0) return ids;
+    for (let i = 0; i < names.length; i++) {
+        const name = names[i];
+        if (!PluginMeta[name]?.folderName.startsWith("src/equicordplugins/")) continue;
+        const { authors } = Plugins[name];
+        if (!authors) continue;
+        for (let j = 0; j < authors.length; j++) {
+            const a = authors[j];
+            if (a != null) ids.add(String(a.id));
+        }
+    }
+    equicordPluginDevIds = ids;
+    return ids;
+}
+
+export const isEquicordPluginDev = (id: string) =>
+    Object.hasOwn(EquicordDevsById, id) || (isPluginDev(id) && getEquicordPluginDevIds().has(id));
 export const shouldShowEquicordContributorBadge = (id: string) => isEquicordPluginDev(id) && (EquicordDevsById[id] ?? VencordDevsById[id]).badge !== false;
 
 export const isTestcordPluginDev = (id: string) => Object.hasOwn(TestcordDevsById, id);

@@ -55,245 +55,6 @@ function updateMemberListFreeze(enabled: boolean) {
     if (memberFreezeEl.textContent !== css) memberFreezeEl.textContent = css;
 }
 
-const NAMEPLATE_SRC_RE = /collectibles-shop\/[^/]+\/video|nameplates?\//i;
-const NAMEPLATE_HOVER_HOST_SEL = '[class*="member_"], [class*="channel_"], [class*="panels_"], [role="listitem"]';
-
-interface TrackedNameplateVideo {
-    visible: boolean;
-    isAccount: boolean;
-    cleanup: () => void;
-}
-
-let nameplateGuardActive = false;
-let nameplateIntersectionObserver: IntersectionObserver | null = null;
-let nameplateMutationObserver: MutationObserver | null = null;
-let nameplateVisibilityHandler: (() => void) | null = null;
-const trackedNameplateVideos = new Map<HTMLVideoElement, TrackedNameplateVideo>();
-const pendingSourceVideos = new WeakSet<HTMLVideoElement>();
-let hoveredNameplateVideo: HTMLVideoElement | null = null;
-let activeNameplateVideo: HTMLVideoElement | null = null;
-
-function getVideoSourceUrl(video: HTMLVideoElement): string {
-    if (video.currentSrc) return video.currentSrc;
-    if (video.src) return video.src;
-    const source = video.querySelector("source");
-    return source?.getAttribute("src") ?? "";
-}
-
-function isNameplateVideo(video: HTMLVideoElement): boolean {
-    const src = getVideoSourceUrl(video);
-    return src.length > 0 && NAMEPLATE_SRC_RE.test(src);
-}
-
-function pauseNameplateVideo(video: HTMLVideoElement) {
-    if (video.paused) return;
-    if (video.readyState >= 2) {
-        video.pause();
-        return;
-    }
-    // Wait for first decoded frame before pausing so paused nameplates never render blank.
-    const onFirstFrame = () => {
-        if (nameplateGuardActive && video !== activeNameplateVideo && !video.paused) {
-            video.pause();
-        }
-    };
-    video.addEventListener("loadeddata", onFirstFrame, { once: true });
-}
-
-function pickActiveNameplateVideo(): HTMLVideoElement | null {
-    if (typeof document !== "undefined" && document.hidden) return null;
-
-    if (hoveredNameplateVideo && trackedNameplateVideos.get(hoveredNameplateVideo)?.visible) {
-        return hoveredNameplateVideo;
-    }
-
-    let firstVisible: HTMLVideoElement | null = null;
-    for (const [video, info] of trackedNameplateVideos) {
-        if (!info.visible || !video.isConnected) continue;
-        if (info.isAccount) return video;
-        if (!firstVisible) firstVisible = video;
-    }
-    return firstVisible;
-}
-
-function reconcileNameplateVideos() {
-    if (!nameplateGuardActive) return;
-
-    const nextActive = pickActiveNameplateVideo();
-    activeNameplateVideo = nextActive;
-
-    for (const [video] of trackedNameplateVideos) {
-        if (!video.isConnected) {
-            untrackNameplateVideo(video);
-            continue;
-        }
-        if (video === nextActive) {
-            if (video.paused) video.play().catch(() => { /* autoplay/detach */ });
-        } else {
-            pauseNameplateVideo(video);
-        }
-    }
-}
-
-function untrackNameplateVideo(video: HTMLVideoElement) {
-    const info = trackedNameplateVideos.get(video);
-    if (!info) return;
-    trackedNameplateVideos.delete(video);
-    nameplateIntersectionObserver?.unobserve(video);
-    info.cleanup();
-    if (hoveredNameplateVideo === video) hoveredNameplateVideo = null;
-    if (activeNameplateVideo === video) activeNameplateVideo = null;
-}
-
-function trackNameplateVideo(video: HTMLVideoElement) {
-    if (!nameplateGuardActive || trackedNameplateVideos.has(video)) return;
-
-    const src = getVideoSourceUrl(video);
-    if (!src) {
-        if (!pendingSourceVideos.has(video)) {
-            pendingSourceVideos.add(video);
-            video.addEventListener("loadeddata", () => {
-                if (nameplateGuardActive && video.isConnected && isNameplateVideo(video)) {
-                    trackNameplateVideo(video);
-                    reconcileNameplateVideos();
-                }
-            }, { once: true });
-        }
-        return;
-    }
-
-    if (!NAMEPLATE_SRC_RE.test(src)) return;
-
-    const cls = typeof video.className === "string" ? video.className : "";
-    const isAccount = cls.includes("account_") || video.closest('[class*="panels_"]') !== null;
-    const hoverHost = video.closest<HTMLElement>(NAMEPLATE_HOVER_HOST_SEL) ?? video.parentElement?.parentElement ?? video.parentElement;
-
-    const onEnter = () => {
-        const info = trackedNameplateVideos.get(video);
-        if (info) info.visible = true;
-        hoveredNameplateVideo = video;
-        reconcileNameplateVideos();
-    };
-    const onLeave = () => {
-        if (hoveredNameplateVideo === video) {
-            hoveredNameplateVideo = null;
-            reconcileNameplateVideos();
-        }
-    };
-    const onPlay = () => {
-        if (nameplateGuardActive && video !== activeNameplateVideo) {
-            pauseNameplateVideo(video);
-        }
-    };
-
-    hoverHost?.addEventListener("mouseenter", onEnter);
-    hoverHost?.addEventListener("mouseleave", onLeave);
-    video.addEventListener("play", onPlay);
-
-    const initiallyVisible = nameplateIntersectionObserver ? isAccount : true;
-
-    trackedNameplateVideos.set(video, {
-        visible: initiallyVisible,
-        isAccount,
-        cleanup: () => {
-            hoverHost?.removeEventListener("mouseenter", onEnter);
-            hoverHost?.removeEventListener("mouseleave", onLeave);
-            video.removeEventListener("play", onPlay);
-        }
-    });
-
-    nameplateIntersectionObserver?.observe(video);
-}
-
-function updateNameplateVideoGuard(enabled: boolean) {
-    if (!enabled) {
-        if (!nameplateGuardActive) return;
-        nameplateGuardActive = false;
-        nameplateMutationObserver?.disconnect();
-        nameplateMutationObserver = null;
-        nameplateIntersectionObserver?.disconnect();
-        nameplateIntersectionObserver = null;
-        if (nameplateVisibilityHandler) {
-            document.removeEventListener("visibilitychange", nameplateVisibilityHandler);
-            nameplateVisibilityHandler = null;
-        }
-        const videosToResume = Array.from(trackedNameplateVideos.keys());
-        for (const video of videosToResume) untrackNameplateVideo(video);
-        hoveredNameplateVideo = null;
-        activeNameplateVideo = null;
-        for (const video of videosToResume) {
-            if (video.isConnected && video.paused) video.play().catch(() => { /* ignore */ });
-        }
-        return;
-    }
-
-    if (nameplateGuardActive || typeof document === "undefined" || !document.body) return;
-    nameplateGuardActive = true;
-
-    if (typeof IntersectionObserver !== "undefined") {
-        nameplateIntersectionObserver = new IntersectionObserver(entries => {
-            let changed = false;
-            for (const entry of entries) {
-                const video = entry.target as HTMLVideoElement;
-                const info = trackedNameplateVideos.get(video);
-                if (!info) continue;
-                if (info.visible !== entry.isIntersecting) {
-                    info.visible = entry.isIntersecting;
-                    changed = true;
-                }
-            }
-            if (changed) reconcileNameplateVideos();
-        }, { threshold: 0 });
-    }
-
-    const existingVideos = document.getElementsByTagName("video");
-    for (let i = 0; i < existingVideos.length; i++) {
-        trackNameplateVideo(existingVideos[i]);
-    }
-    reconcileNameplateVideos();
-
-    if (typeof MutationObserver !== "undefined") {
-        nameplateMutationObserver = new MutationObserver(records => {
-            let changed = false;
-            for (const record of records) {
-                for (const node of record.addedNodes) {
-                    if (node instanceof HTMLVideoElement) {
-                        trackNameplateVideo(node);
-                        changed = true;
-                    } else if (node instanceof Element && node.childElementCount > 0) {
-                        const vids = node.getElementsByTagName("video");
-                        for (let i = 0; i < vids.length; i++) {
-                            trackNameplateVideo(vids[i]);
-                            changed = true;
-                        }
-                    }
-                }
-                for (const node of record.removedNodes) {
-                    if (node instanceof HTMLVideoElement) {
-                        if (trackedNameplateVideos.has(node)) {
-                            untrackNameplateVideo(node);
-                            changed = true;
-                        }
-                    } else if (node instanceof Element && node.childElementCount > 0 && trackedNameplateVideos.size > 0) {
-                        const vids = node.getElementsByTagName("video");
-                        for (let i = 0; i < vids.length; i++) {
-                            if (trackedNameplateVideos.has(vids[i])) {
-                                untrackNameplateVideo(vids[i]);
-                                changed = true;
-                            }
-                        }
-                    }
-                }
-            }
-            if (changed) reconcileNameplateVideos();
-        });
-        nameplateMutationObserver.observe(document.body, { childList: true, subtree: true });
-    }
-
-    nameplateVisibilityHandler = () => reconcileNameplateVideos();
-    document.addEventListener("visibilitychange", nameplateVisibilityHandler);
-}
-
 const settings = definePluginSettings({
     icons: {
         type: OptionType.BOOLEAN,
@@ -314,13 +75,11 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Always animate nameplates",
         default: true,
-        onChange: value => updateNameplateVideoGuard(value && settings.store.limitNameplateVideos)
     },
     limitNameplateVideos: {
         type: OptionType.BOOLEAN,
-        description: "Play only one nameplate video at a time (hovered nameplate, or your own account nameplate) and pause offscreen ones. Prevents GPU compositor frame drops when many members have animated nameplates.",
+        description: "Only mount animated nameplate videos for hovered/selected nameplates, previews, and your own account nameplate; render idle list nameplates as static art to prevent GPU compositor layer stalls.",
         default: true,
-        onChange: value => updateNameplateVideoGuard(value && settings.store.nameplates)
     },
     roleGradients: {
         type: OptionType.BOOLEAN,
@@ -344,6 +103,17 @@ export default definePlugin({
     authors: [Devs.FieryFlames],
     isModified: true,
     settings,
+
+    shouldAnimateNameplate(
+        placement: unknown,
+        placements: { ACCOUNT: unknown; PREVIEW: unknown; MINI_PREVIEW: unknown; },
+        hoveredOrSelected: boolean
+    ) {
+        if (!settings.store.nameplates) return hoveredOrSelected;
+        if (!settings.store.limitNameplateVideos) return true;
+        return hoveredOrSelected || placement === placements.ACCOUNT || placement === placements.PREVIEW || placement === placements.MINI_PREVIEW;
+    },
+
     patches: [
         {
             find: /canAnimate:(?!\s*(?:!0|true|["']))[^,{}]+?(?=[,}](?!\s*=)(?![^;{}]*\}\s*=))/,
@@ -394,8 +164,8 @@ export default definePlugin({
             find: ".MINI_PREVIEW,[",
             predicate: () => settings.store.nameplates,
             replacement: {
-                match: /animate:\i,loop:!0===\i&&!0===\i/,
-                replace: "animate:!0,loop:!0"
+                match: /(\[\i\.\i\]:(\i)===(\i\.\i)\.ACCOUNT,\[\i\.\i\]:\2===\3\.PREVIEW,\[\i\.\i\]:\2===\3\.MINI_PREVIEW,.{0,100}?style:\{maskImage:\i\.maskImage\},)animate:(\i),loop:!0===\4&&!0===\i/,
+                replace: "$1animate:$self.shouldAnimateNameplate($2,$3,$4),loop:$self.shouldAnimateNameplate($2,$3,$4)"
             },
         },
         {
@@ -410,10 +180,8 @@ export default definePlugin({
     ],
     start() {
         if (settings.store.excludeMemberList) updateMemberListFreeze(true);
-        if (settings.store.nameplates && settings.store.limitNameplateVideos) updateNameplateVideoGuard(true);
     },
     stop() {
-        updateNameplateVideoGuard(false);
         updateMemberListFreeze(false);
     }
 });

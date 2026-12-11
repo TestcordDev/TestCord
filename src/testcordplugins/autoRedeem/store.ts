@@ -8,6 +8,7 @@ import * as DataStore from "@api/DataStore";
 
 export type RedeemStatus = "success" | "failed";
 export type RedeemType = "nitro" | "decoration" | "other";
+export type RedeemPath = "direct" | "precheck" | "local-cache";
 
 export interface RedeemLog {
     id: string;
@@ -18,6 +19,8 @@ export interface RedeemLog {
     channelId?: string;
     messageId?: string;
     timestamp: number;
+    latencyMs?: number;
+    path?: RedeemPath;
 }
 
 const STORE_KEY = "AutoRedeem_logs";

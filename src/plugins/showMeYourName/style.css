@@ -187,3 +187,16 @@
     text-decoration-thickness: initial;
     white-space: var(--custom-display-name-styles-wrap);
 }
+
+.smyn-affix {
+    color: var(--text-muted, #72767d);
+    -webkit-text-fill-color: var(--text-muted, #72767d);
+    white-space: pre;
+    font-family: var(--font-primary);
+    letter-spacing: normal;
+}
+
+.smyn-ignore-font {
+    font-family: var(--font-primary);
+    letter-spacing: normal;
+}

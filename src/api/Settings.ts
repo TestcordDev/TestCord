@@ -332,8 +332,54 @@ export const Settings = SettingsStore.store;
 // TODO: Representing paths as essentially "string[].join('.')" wont allow dots in paths, change to "paths?: string[][]" later
 const useSettingsPathKeyCache = new WeakMap<readonly unknown[], string>();
 
+interface PathGroupSub {
+    paths: readonly UseSettings<Settings>[];
+    subscribers: Set<() => void>;
+    notify: () => void;
+}
+
+const pathGroupSubs = new Map<string, PathGroupSub>();
+const incrementCounter = (n: number) => n + 1;
+
+function subscribePathGroup(pathKey: string, paths: readonly UseSettings<Settings>[], listener: () => void): () => void {
+    let group = pathGroupSubs.get(pathKey);
+    if (!group) {
+        const subscribers = new Set<() => void>();
+        const notify = () => {
+            for (const sub of subscribers) sub();
+        };
+        group = { paths, subscribers, notify };
+        pathGroupSubs.set(pathKey, group);
+        for (let i = 0; i < paths.length; i++) {
+            const p = paths[i];
+            if (!p) continue;
+            if (p.endsWith(".*")) {
+                SettingsStore.addPrefixChangeListener(p.slice(0, -2), notify);
+            } else {
+                SettingsStore.addChangeListener(p as any, notify);
+            }
+        }
+    }
+    group.subscribers.add(listener);
+    return () => {
+        group!.subscribers.delete(listener);
+        if (group!.subscribers.size === 0) {
+            pathGroupSubs.delete(pathKey);
+            for (let i = 0; i < group!.paths.length; i++) {
+                const p = group!.paths[i];
+                if (!p) continue;
+                if (p.endsWith(".*")) {
+                    SettingsStore.removePrefixChangeListener(p.slice(0, -2), group!.notify);
+                } else {
+                    SettingsStore.removeChangeListener(p as any, group!.notify);
+                }
+            }
+        }
+    };
+}
+
 export function useSettings(paths?: readonly UseSettings<Settings>[]) {
-    const [, forceUpdate] = useReducer(() => ({}), {});
+    const [, forceUpdate] = useReducer(incrementCounter, 0);
 
     // Almost every call site passes a fresh array literal, so keying the effect on the
     // array identity tore down and rebuilt every listener on every single render. Key on
@@ -344,7 +390,7 @@ export function useSettings(paths?: readonly UseSettings<Settings>[]) {
     if (paths) {
         let cachedKey = useSettingsPathKeyCache.get(paths);
         if (cachedKey === undefined) {
-            cachedKey = paths.join("\0");
+            cachedKey = paths.length === 1 ? (paths[0] ?? "") : paths.join("\0");
             useSettingsPathKeyCache.set(paths, cachedKey);
         }
         pathKey = cachedKey;
@@ -354,23 +400,20 @@ export function useSettings(paths?: readonly UseSettings<Settings>[]) {
         const currentPaths = pathsRef.current;
 
         if (currentPaths) {
-            currentPaths.forEach(p => {
+            const len = currentPaths.length;
+            if (len === 0) return;
+            if (len === 1) {
+                const p = currentPaths[0];
                 if (!p) return;
                 if (p.endsWith(".*")) {
-                    SettingsStore.addPrefixChangeListener(p.slice(0, -2), forceUpdate);
-                } else {
-                    SettingsStore.addChangeListener(p as any, forceUpdate);
+                    const prefix = p.slice(0, -2);
+                    SettingsStore.addPrefixChangeListener(prefix, forceUpdate);
+                    return () => SettingsStore.removePrefixChangeListener(prefix, forceUpdate);
                 }
-            });
-
-            return () => currentPaths.forEach(p => {
-                if (!p) return;
-                if (p.endsWith(".*")) {
-                    SettingsStore.removePrefixChangeListener(p.slice(0, -2), forceUpdate);
-                } else {
-                    SettingsStore.removeChangeListener(p as any, forceUpdate);
-                }
-            });
+                SettingsStore.addChangeListener(p as any, forceUpdate);
+                return () => SettingsStore.removeChangeListener(p as any, forceUpdate);
+            }
+            return subscribePathGroup(pathKey!, currentPaths, forceUpdate);
         } else {
             SettingsStore.addGlobalChangeListener(forceUpdate);
             return () => SettingsStore.removeGlobalChangeListener(forceUpdate);

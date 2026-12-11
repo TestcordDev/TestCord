@@ -365,9 +365,10 @@ export function subscribePluginFluxEvents(p: Plugin, fluxDispatcher: typeof Flux
             originals[event] = original;
 
             const fluxCategory = `flux:${event}`;
-            const wrappedHandler = p.flux[event] = function () {
+            const profilerHandle = PluginProfiler.getSurfaceHandle(p.name, fluxCategory);
+            const wrappedHandler = p.flux[event] = function (payload: any) {
                 try {
-                    const res = PluginProfiler.profileApply(p.name, fluxCategory, original, p, arguments);
+                    const res = PluginProfiler.profileHandle1(profilerHandle, original, p, payload);
                     return res instanceof Promise
                         ? res.catch(e => {
                             logger.error(`${p.name}: Error while handling ${event}\n`, e);
@@ -415,7 +416,7 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
     const {
         name, commands, contextMenus, managedStyle, userProfileBadges,
         onBeforeMessageEdit, onBeforeMessageSend, onMessageClick,
-        chatBarButton, renderMemberListDecorator, renderMessageAccessory, shouldRenderMessageAccessory, renderMessageDecoration, messagePopoverButton,
+        chatBarButton, renderMemberListDecorator, shouldRenderMemberListDecorator, renderMessageAccessory, shouldRenderMessageAccessory, renderMessageDecoration, shouldRenderMessageDecoration, messagePopoverButton,
         renderChatBarButton,
         // Custom
         renderNicknameIcon, headerBarButton, audioProcessor, userAreaButton, renderProfileCollection, chatBarButtonWrapper,
@@ -481,8 +482,8 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
 
     if (chatBarButton) addChatBarButton(name, chatBarButton.render, chatBarButton.icon);
     if (renderChatBarButton) addChatBarButton(name, renderChatBarButton as any, () => null);
-    if (renderMemberListDecorator) addMemberListDecorator(name, renderMemberListDecorator);
-    if (renderMessageDecoration) addMessageDecoration(name, renderMessageDecoration);
+    if (renderMemberListDecorator) addMemberListDecorator(name, renderMemberListDecorator, undefined, shouldRenderMemberListDecorator);
+    if (renderMessageDecoration) addMessageDecoration(name, renderMessageDecoration, shouldRenderMessageDecoration);
     if (renderMessageAccessory) addMessageAccessory(name, renderMessageAccessory, undefined, shouldRenderMessageAccessory);
     if (messagePopoverButton) addMessagePopoverButton(name, messagePopoverButton.render, messagePopoverButton.icon);
 
@@ -643,7 +644,7 @@ export const initPluginManager = onlyOnce(function init() {
 
     const pluginKeysToBind: Array<keyof PluginDef & `${"on" | "render" | "shouldRender"}${string}`> = [
         "onBeforeMessageEdit", "onBeforeMessageSend", "onMessageClick",
-        "renderMemberListDecorator", "renderMessageAccessory", "shouldRenderMessageAccessory", "renderMessageDecoration",
+        "renderMemberListDecorator", "shouldRenderMemberListDecorator", "renderMessageAccessory", "shouldRenderMessageAccessory", "renderMessageDecoration", "shouldRenderMessageDecoration",
         "renderChatBarButton",
         // Custom
         "renderNicknameIcon"

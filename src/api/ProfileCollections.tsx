@@ -21,6 +21,12 @@ export interface ProfileCollectionData {
 
 const profileCollections = new Map<string, ProfileCollectionData>();
 const profileCollectionListeners = new Set<() => void>();
+let sortedProfileCollections: Array<[string, ProfileCollectionData]> = [];
+
+function rebuildSortedCollections() {
+    sortedProfileCollections = Array.from(profileCollections)
+        .sort(([, a], [, b]) => b.priority - a.priority);
+}
 
 /**
  * Adds a collection to the user profile panel.
@@ -36,6 +42,7 @@ const profileCollectionListeners = new Set<() => void>();
  */
 export function addProfileCollection(id: string, render: ProfileCollectionFactory, priority = 0) {
     profileCollections.set(id, { render, priority });
+    rebuildSortedCollections();
     profileCollectionListeners.forEach(listener => listener());
 }
 
@@ -46,11 +53,15 @@ export function addProfileCollection(id: string, render: ProfileCollectionFactor
  */
 export function removeProfileCollection(id: string) {
     profileCollections.delete(id);
+    rebuildSortedCollections();
     profileCollectionListeners.forEach(listener => listener());
 }
 
 function ProfileCollections({ props }: { props: any; }) {
     const [, forceUpdate] = useState(0);
+    const targetUser = props.user ?? props.currentUser;
+    const targetUserId: string | null = targetUser?.id ?? null;
+    const [readyUserId, setReadyUserId] = useState<string | null>(null);
 
     useEffect(() => {
         const listener = () => forceUpdate(n => n + 1);
@@ -58,13 +69,32 @@ function ProfileCollections({ props }: { props: any; }) {
         return () => { profileCollectionListeners.delete(listener); };
     }, []);
 
-    return Array.from(profileCollections)
-        .sort(([, a], [, b]) => b.priority - a.priority)
-        .map(([id, { render: Collection }]) => (
-            <ErrorBoundary noop key={id} onError={e => logger.error(`Failed to render profile collection: ${id}`, e.error)}>
-                <Collection {...props} user={props.user ?? props.currentUser} />
-            </ErrorBoundary>
-        ));
+    useEffect(() => {
+        if (!targetUserId || sortedProfileCollections.length === 0) return;
+        let rafId = 0;
+        let timerId: ReturnType<typeof setTimeout> | null = null;
+        rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            timerId = setTimeout(() => {
+                timerId = null;
+                setReadyUserId(targetUserId);
+            }, 0);
+        });
+        return () => {
+            if (rafId) cancelAnimationFrame(rafId);
+            if (timerId !== null) clearTimeout(timerId);
+        };
+    }, [targetUserId]);
+
+    if (!targetUserId || readyUserId !== targetUserId || sortedProfileCollections.length === 0) {
+        return null;
+    }
+
+    return sortedProfileCollections.map(([id, { render: Collection }]) => (
+        <ErrorBoundary noop key={id} onError={e => logger.error(`Failed to render profile collection: ${id}`, e.error)}>
+            <Collection {...props} user={targetUser} />
+        </ErrorBoundary>
+    ));
 }
 
 /** @internal Injected by ProfileCollectionAPI patch (do NOT call directly) */

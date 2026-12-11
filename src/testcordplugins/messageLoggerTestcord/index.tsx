@@ -666,6 +666,9 @@ function scheduleChannelUnload(channelId: string) {
     channelCacheTimeout.set(channelId, timeout);
 }
 
+let pendingChannelSelectRaf = 0;
+let pendingChannelSelectTimer: ReturnType<typeof setTimeout> | null = null;
+
 function handleChannelSelect(payload: { channelId?: string; }) {
     const channelId = payload?.channelId;
     if (channelId == null) return;
@@ -682,10 +685,27 @@ function handleChannelSelect(payload: { channelId?: string; }) {
         channelCacheTimeout.delete(channelId);
     }
 
-    // The store injection below constructs message classes and commits cache
-    // updates, which can take tens of ms on log-heavy channels. Run it after
-    // the dispatch returns so channel switches stay responsive.
-    setTimeout(() => runChannelSelectWork(channelId), 0);
+    if (pendingChannelSelectRaf) {
+        cancelAnimationFrame(pendingChannelSelectRaf);
+        pendingChannelSelectRaf = 0;
+    }
+    if (pendingChannelSelectTimer !== null) {
+        clearTimeout(pendingChannelSelectTimer);
+        pendingChannelSelectTimer = null;
+    }
+
+    // The store injection and live-message snapshotting below can take several ms.
+    // Defer past the first painted frame so channel switches stay responsive and
+    // rapid switches cancel stale work before it executes.
+    pendingChannelSelectRaf = requestAnimationFrame(() => {
+        pendingChannelSelectRaf = 0;
+        pendingChannelSelectTimer = setTimeout(() => {
+            pendingChannelSelectTimer = null;
+            if (lastSelectedChannelId === channelId) {
+                runChannelSelectWork(channelId);
+            }
+        }, 16);
+    });
 }
 
 function runChannelSelectWork(channelId: string) {
@@ -1505,6 +1525,14 @@ export default definePlugin({
         removeChannelToolbarButton("testcord-ml-load-more");
         removeChannelToolbarButton("testcord-ml-reload");
         stopEngine();
+        if (pendingChannelSelectRaf) {
+            cancelAnimationFrame(pendingChannelSelectRaf);
+            pendingChannelSelectRaf = 0;
+        }
+        if (pendingChannelSelectTimer !== null) {
+            clearTimeout(pendingChannelSelectTimer);
+            pendingChannelSelectTimer = null;
+        }
         if (oldGetMessage) {
             MessageStore.getMessage = oldGetMessage;
             oldGetMessage = null;

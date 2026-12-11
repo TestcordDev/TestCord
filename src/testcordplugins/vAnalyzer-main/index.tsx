@@ -7,6 +7,7 @@
 import "./style/styles.css";
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
+import { RuntimeInteractions } from "@api/RuntimeInterposition";
 import { Button, TextButton } from "@components/Button";
 import { LinkIcon, OpenExternalIcon, SafetyIcon } from "@components/Icons";
 import { closeModal, ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
@@ -14,7 +15,7 @@ import definePlugin from "@utils/types";
 import { Message } from "@vencord/discord-types";
 import { ConfirmModal, Menu, React, TextInput, useState } from "@webpack/common";
 
-import { AnalysisAccessory, handleAnalysis } from "./AnalysisAccesory";
+import { AnalysisAccessory, handleAnalysis, hasAnalysisResult } from "./AnalysisAccesory";
 import { analyzeWithCertPL } from "./analyzers/CertPL";
 import { analyzeUserWithCordCat } from "./analyzers/CordCat";
 import { analyzeWithCrtSh } from "./analyzers/CrtSh";
@@ -454,6 +455,39 @@ const guildContextPatch: NavContextMenuPatchCallback = (children, { guild }: { g
 };
 
 const linkWarnings = new Map<string, () => void>();
+const scheduledScrollbackIds = new Set<string>();
+const MAX_SCHEDULED_SCROLLBACK = 2000;
+let scrollbackQueue: Message[] = [];
+let scrollbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushScrollbackQueue() {
+    scrollbackTimer = null;
+    if (!isLinkProtectionActive() || scrollbackQueue.length === 0) {
+        scrollbackQueue = [];
+        return;
+    }
+    if (RuntimeInteractions.isActive()) {
+        scrollbackTimer = setTimeout(flushScrollbackQueue, 200);
+        return;
+    }
+    const batch = scrollbackQueue;
+    scrollbackQueue = [];
+    for (let i = 0; i < batch.length; i++) {
+        void autoAnalyzeMessage(batch[i]);
+    }
+}
+
+function enqueueScrollbackAnalysis(message: Message) {
+    if (!isLinkProtectionActive() || scheduledScrollbackIds.has(message.id)) return;
+    if (scheduledScrollbackIds.size >= MAX_SCHEDULED_SCROLLBACK) {
+        scheduledScrollbackIds.clear();
+    }
+    scheduledScrollbackIds.add(message.id);
+    scrollbackQueue.push(message);
+    if (scrollbackTimer === null) {
+        scrollbackTimer = setTimeout(flushScrollbackQueue, 150);
+    }
+}
 
 function cleanupProtection() {
     stopLinkProtection();
@@ -463,6 +497,12 @@ function cleanupProtection() {
     clearAutoAnalyzeState();
     for (const timer of pendingAnalysis) clearTimeout(timer);
     pendingAnalysis.clear();
+    if (scrollbackTimer !== null) {
+        clearTimeout(scrollbackTimer);
+        scrollbackTimer = null;
+    }
+    scrollbackQueue = [];
+    scheduledScrollbackIds.clear();
 }
 
 function handleLinkClick(data: { href: string; }) {
@@ -504,6 +544,8 @@ function handleLinkClick(data: { href: string; }) {
         }
     });
 }
+
+const SCANNABLE_URL_HINT_RE = /[a-z0-9]\.[a-z]{2}/i;
 
 export default definePlugin({
     id: "vAnalyzer",
@@ -566,6 +608,18 @@ export default definePlugin({
         "dev-context": devContextPatch,
         "guild-context": guildContextPatch,
         "guild-header-popout": guildContextPatch
+    },
+
+    shouldRenderMessageAccessory({ message }) {
+        if (!message) return false;
+        if (hasAnalysisResult(message.id)) return true;
+
+        if (isLinkProtectionActive() && !scheduledScrollbackIds.has(message.id)) {
+            const hasScanTarget = !!(message.attachments?.length || message.embeds?.length || message.components?.length)
+                || (typeof message.content === "string" && message.content.length >= 4 && SCANNABLE_URL_HINT_RE.test(message.content));
+            if (hasScanTarget) enqueueScrollbackAnalysis(message);
+        }
+        return false;
     },
 
     renderMessageAccessory: props => <AnalysisAccessory message={props.message} />,

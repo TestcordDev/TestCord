@@ -4,11 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { rerenderMessageAccessories } from "@api/MessageAccessories";
 import { SafetyIcon } from "@components/Icons";
 import { Message } from "@vencord/discord-types";
 import { useEffect, useMemo, useState } from "@webpack/common";
 
-import { autoAnalyzeMessage } from "./autoAnalyze";
 import { extractDomain, flagDomain } from "./threatStore";
 import { AnalysisValue, cl, pruneMap } from "./utils";
 
@@ -25,6 +25,10 @@ interface PendingResultEntry {
 }
 
 const pendingResults = new Map<string, PendingResultEntry>();
+
+export function hasAnalysisResult(messageId: string): boolean {
+    return pendingResults.has(messageId) || AnalysisSetters.has(messageId);
+}
 
 function prunePendingResults(now: number) {
     pruneMap(pendingResults, entry => now - entry.createdAt > PENDING_RESULT_TTL_MS, MAX_PENDING_RESULTS);
@@ -59,7 +63,7 @@ export function handleAnalysis(messageId: string, data: AnalysisValue, sourceUrl
     if (setter) {
         setter(prev => mergeAnalysis(prev, data));
     } else {
-        // component not ready yet, so we buffer it
+        // component not mounted yet — buffer result and ask MessageAccessories to mount it
         const now = Date.now();
         prunePendingResults(now);
 
@@ -68,6 +72,7 @@ export function handleAnalysis(messageId: string, data: AnalysisValue, sourceUrl
             analysis: mergeAnalysis(existing?.analysis ?? null, data),
             createdAt: now
         });
+        rerenderMessageAccessories(messageId);
     }
 }
 
@@ -158,13 +163,9 @@ export function AnalysisAccessory({ message }: { message: Message; }) {
 
     useEffect(() => {
         AnalysisSetters.set(message.id, setAnalysis);
-        // clear any results that showed up too early
+        // clear any results that showed up before mount
         flushPending(message.id, setAnalysis);
-        // Trigger analysis for scrollback messages that never fired MESSAGE_CREATE.
-        // autoAnalyzeMessage dedupes via its own TTL map, so repeat mounts are cheap.
-        const timer = setTimeout(() => autoAnalyzeMessage(message), 0);
         return () => {
-            clearTimeout(timer);
             void AnalysisSetters.delete(message.id);
         };
     }, [message.id]);

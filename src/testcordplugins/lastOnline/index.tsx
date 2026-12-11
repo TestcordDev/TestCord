@@ -220,26 +220,20 @@ export default definePlugin({
             const { addMemberListDecorator } = require("@api/MemberListDecorators");
 
             // DM member list is the default surface
-            addMemberListDecorator("last-online-indicator", props => {
-                if (!props.user) {
-                    return null;
-                }
-                if (this.shouldShowRecentlyOffline(props.user)) {
-                    return this.buildRecentlyOffline(props.user);
-                }
-                return null;
-            }, "dms");
+            addMemberListDecorator(
+                "last-online-indicator",
+                props => this.buildRecentlyOffline(props.user),
+                "dms",
+                props => !!props.user && this.shouldShowRecentlyOffline(props.user)
+            );
 
             if (settings.store.showInServers) {
-                addMemberListDecorator("last-online-indicator-servers", props => {
-                    if (!props.user) {
-                        return null;
-                    }
-                    if (this.shouldShowRecentlyOffline(props.user)) {
-                        return this.buildRecentlyOffline(props.user);
-                    }
-                    return null;
-                }, "guilds");
+                addMemberListDecorator(
+                    "last-online-indicator-servers",
+                    props => this.buildRecentlyOffline(props.user),
+                    "guilds",
+                    props => !!props.user && this.shouldShowRecentlyOffline(props.user)
+                );
             }
 
             log.info("LastOnline decorators added");

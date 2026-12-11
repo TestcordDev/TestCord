@@ -18,7 +18,7 @@
 
 import ErrorBoundary from "@components/ErrorBoundary";
 import { findComponentByCodeLazy } from "@webpack";
-import { Animations, ChannelRTCStore, ExpandedGuildFolderStore, SortedGuildStore, useStateFromStores } from "@webpack/common";
+import { Animations, ChannelRTCStore, ExpandedGuildFolderStore, React, SortedGuildStore, useStateFromStores } from "@webpack/common";
 import type { CSSProperties } from "react";
 
 import { settings } from ".";
@@ -49,16 +49,22 @@ export default ErrorBoundary.wrap(guildsBarProps => {
     );
     const isFullscreen = useStateFromStores([ChannelRTCStore], () => ChannelRTCStore.isFullscreenInContext());
 
-    const Sidebar = (
-        <GuildsBar
-            {...guildsBarProps}
-            isBetterFolders={true}
-            betterFoldersExpandedIds={expandedFolderIds}
-        />
-    );
-
     const visible = !!expandedFolderIds.size;
-    const guilds = document.querySelector(guildsBarProps.className.split(" ").map(c => `.${c}`).join(""));
+    const prevVisibleRef = React.useRef(false);
+    const widthRef = React.useRef(0);
+    const { sidebarAnim } = settings.plain;
+
+    // Only measure the guilds rail width on the transition into visible; querying DOM
+    // and calling getBoundingClientRect on every render forced a synchronous full-tree
+    // layout during every channel, DM, and guild switch even when no folder was open.
+    if (visible && sidebarAnim && (!prevVisibleRef.current || widthRef.current === 0)) {
+        const selector = guildsBarProps.className
+            ? guildsBarProps.className.split(" ").filter(Boolean).map(c => `.${c}`).join("")
+            : "";
+        const guilds = selector ? document.querySelector(selector) : null;
+        if (guilds) widthRef.current = guilds.getBoundingClientRect().width;
+    }
+    prevVisibleRef.current = visible;
 
     // We need to display none if we are in fullscreen. Yes this seems horrible doing with css, but it's literally how Discord does it.
     // Also display flex otherwise to fix scrolling.
@@ -66,24 +72,36 @@ export default ErrorBoundary.wrap(guildsBarProps => {
         display: isFullscreen ? "none" : "flex"
     } satisfies CSSProperties;
 
-    if (!guilds || !settings.store.sidebarAnim) {
+    const renderSidebar = () => (
+        <GuildsBar
+            {...guildsBarProps}
+            isBetterFolders={true}
+            betterFoldersExpandedIds={expandedFolderIds}
+        />
+    );
+
+    if (!sidebarAnim || (visible && widthRef.current === 0)) {
         return visible
-            ? <div className="vc-betterFolders-sidebar" style={sidebarStyle}>{Sidebar}</div>
+            ? <div className="vc-betterFolders-sidebar" style={sidebarStyle}>{renderSidebar()}</div>
             : null;
+    }
+
+    if (!visible && widthRef.current === 0) {
+        return null;
     }
 
     return (
         <Animations.Transition
             items={visible}
             from={{ width: 0 }}
-            enter={{ width: guilds.getBoundingClientRect().width }}
+            enter={{ width: widthRef.current }}
             leave={{ width: 0 }}
             config={{ duration: 200 }}
         >
             {(animationStyle: any, show: any) =>
                 show && (
                     <Animations.animated.div className="vc-betterFolders-sidebar" style={{ ...animationStyle, ...sidebarStyle }}>
-                        {Sidebar}
+                        {renderSidebar()}
                     </Animations.animated.div>
                 )
             }

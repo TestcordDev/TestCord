@@ -77,11 +77,72 @@ export function removeMessageAccessory(identifier: string) {
     }
 }
 
+interface MessageAccessoryHost {
+    forceUpdate?(): void;
+    props?: Record<string, any>;
+}
+
+const accessoryHosts = new Map<string, WeakRef<MessageAccessoryHost>>();
+let hostPruneCounter = 0;
+
+function pruneDeadAccessoryHosts() {
+    for (const [id, ref] of accessoryHosts) {
+        if (ref.deref() === undefined) accessoryHosts.delete(id);
+    }
+}
+
+export function rerenderMessageAccessories(messageId: string | undefined) {
+    if (!messageId) return;
+    const ref = accessoryHosts.get(messageId);
+    if (!ref) return;
+    const host = ref.deref();
+    if (!host) {
+        accessoryHosts.delete(messageId);
+        return;
+    }
+    try {
+        host.forceUpdate?.();
+    } catch {
+        // Ignore unmounted host
+    }
+}
+
+export function rerenderUserMessageAccessories(userId: string | undefined) {
+    if (!userId) return;
+    for (const [id, ref] of accessoryHosts) {
+        const host = ref.deref();
+        if (!host) {
+            accessoryHosts.delete(id);
+            continue;
+        }
+        if (host.props?.message?.author?.id === userId) {
+            try {
+                host.forceUpdate?.();
+            } catch {
+                // Ignore unmounted host
+            }
+        }
+    }
+}
+
 export function _modifyAccessories(
     elements: JSX.Element[],
-    props: Record<string, any>
+    props: Record<string, any>,
+    host?: MessageAccessoryHost
 ) {
     try {
+        const messageId = props?.message?.id;
+        if (host && typeof messageId === "string" && typeof host.forceUpdate === "function") {
+            const existing = accessoryHosts.get(messageId);
+            if (!existing || existing.deref() !== host) {
+                accessoryHosts.set(messageId, new WeakRef(host));
+                if (++hostPruneCounter >= 256) {
+                    hostPruneCounter = 0;
+                    if (accessoryHosts.size > 300) pruneDeadAccessoryHosts();
+                }
+            }
+        }
+
         const len = accessoryEntries.length;
         if (len === 0) return elements;
 

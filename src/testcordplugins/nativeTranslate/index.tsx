@@ -14,7 +14,7 @@ import { ChannelStore, Menu } from "@webpack/common";
 
 import { settings } from "./settings";
 import { setShouldShowTranslateEnabledTooltip, TranslateChatBarIcon, TranslateIcon } from "./TranslateIcon";
-import { handleTranslate, TranslationAccessory } from "./TranslationAccessory";
+import { handleTranslate, hasTranslation, TranslationAccessory } from "./TranslationAccessory";
 import { translate } from "./utils";
 
 function normalizeText(text: string): string {
@@ -65,6 +65,7 @@ export default definePlugin({
     },
     translate,
 
+    shouldRenderMessageAccessory: props => hasTranslation(props?.message?.id),
     renderMessageAccessory: props => <TranslationAccessory message={props.message} />,
 
     chatBarButton: {

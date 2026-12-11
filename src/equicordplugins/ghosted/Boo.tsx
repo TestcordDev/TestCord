@@ -6,19 +6,34 @@
 
 import type { Channel, Message } from "@vencord/discord-types";
 import { findCssClassesLazy } from "@webpack";
-import { MessageStore, useEffect, UserStore, useState, useStateFromStores } from "@webpack/common";
+import { AuthenticationStore, MessageStore, React, useEffect, UserStore, useStateFromStores } from "@webpack/common";
 
 import { cl, settings } from ".";
 import { IconGhost } from "./IconGhost";
 
-function isChannelExempted(channel: Channel): boolean {
-    const exemptList = settings.store.exemptedChannels
-        .split(",")
-        .map(id => id.trim())
-        .filter(id => id.length > 0);
-    const isGroupDmsExempted = settings.store.ignoreGroupDms && channel.isGroupDM();
+let cachedExemptRaw: string | null = null;
+let cachedExemptSet = new Set<string>();
 
-    return exemptList.includes(channel.id) || isGroupDmsExempted;
+function getExemptSet(): Set<string> {
+    const raw = settings.store.exemptedChannels ?? "";
+    if (raw !== cachedExemptRaw) {
+        cachedExemptRaw = raw;
+        const next = new Set<string>();
+        if (raw.length > 0) {
+            for (const part of raw.split(",")) {
+                const trimmed = part.trim();
+                if (trimmed.length > 0) next.add(trimmed);
+            }
+        }
+        cachedExemptSet = next;
+    }
+    return cachedExemptSet;
+}
+
+function isChannelExempted(channel: Channel): boolean {
+    if (settings.store.ignoreGroupDms && channel.isGroupDM()) return true;
+    const set = getExemptSet();
+    return set.size > 0 && set.has(channel.id);
 }
 
 const countedChannels = new Set<string>();
@@ -26,8 +41,10 @@ const countedChannels = new Set<string>();
 const clearedChannels = new Map<string, string>();
 // listeners for when a channel is cleared or un-cleared (thororen is this allowed lolz)
 const clearedChannelListeners = new Set<(channelId: string) => void>();
+const clearedByChannel = new Map<string, Set<() => void>>();
 
 let _booCount = 0;
+let booNotifyQueued = false;
 const listeners = new Set<(n: number) => void>();
 
 export function getBooCount() {
@@ -35,8 +52,15 @@ export function getBooCount() {
 }
 
 export function setBooCount(n: number) {
+    if (_booCount === n) return;
     _booCount = n;
-    for (const l of listeners) l(_booCount);
+    if (!booNotifyQueued && listeners.size > 0) {
+        booNotifyQueued = true;
+        queueMicrotask(() => {
+            booNotifyQueued = false;
+            for (const l of listeners) l(_booCount);
+        });
+    }
 }
 
 export function onBooCountChange(cb: (n: number) => void) {
@@ -50,6 +74,29 @@ export function onClearedChannelChange(cb: (channelId: string) => void) {
     clearedChannelListeners.add(cb);
     return () => {
         clearedChannelListeners.delete(cb);
+    };
+}
+
+function notifyClearedChannel(channelId: string) {
+    const perCh = clearedByChannel.get(channelId);
+    if (perCh) {
+        for (const cb of perCh) cb();
+    }
+    for (const listener of clearedChannelListeners) {
+        listener(channelId);
+    }
+}
+
+function subscribeClearedChannel(channelId: string, cb: () => void) {
+    let set = clearedByChannel.get(channelId);
+    if (!set) {
+        set = new Set();
+        clearedByChannel.set(channelId, set);
+    }
+    set.add(cb);
+    return () => {
+        set!.delete(cb);
+        if (set!.size === 0) clearedByChannel.delete(channelId);
     };
 }
 
@@ -71,10 +118,7 @@ export function clearChannelFromGhost(channelId: string): void {
     }
 
     // notify all listeners that this channel was cleared
-    for (const listener of clearedChannelListeners) {
-        listener(channelId);
-    }
-
+    notifyClearedChannel(channelId);
 }
 
 export function isChannelCleared(channelId: string): boolean {
@@ -83,60 +127,47 @@ export function isChannelCleared(channelId: string): boolean {
 
 const ChannelWrapperStyles = findCssClassesLazy("muted", "wrapper");
 
+function getTimestampMs(ts: Message["timestamp"] | undefined): number {
+    if (ts == null) return 0;
+    if (typeof ts === "number") return ts;
+    if (typeof (ts as any).valueOf === "function") {
+        const val = (ts as any).valueOf();
+        if (typeof val === "number") return val;
+    }
+    return new Date(ts as any).getTime();
+}
+
 export function Boo({ channel }: { channel: Channel; }) {
     const { id } = channel;
 
-    const currentUserId = useStateFromStores([UserStore], () => UserStore.getCurrentUser()?.id);
-const lastMessage: Message | undefined = useStateFromStores([MessageStore], () =>
-        MessageStore.getMessages(id)?.last()
+    const currentUserId = AuthenticationStore.getId() ?? UserStore.getCurrentUser()?.id;
+    const lastMessage: Message | undefined = useStateFromStores(
+        [MessageStore],
+        () => MessageStore.getMessages(id)?.last(),
+        [id]
     );
 
-    const [state, setState] = useState({
-        isCurrentUser: null as boolean | null,
-        containsQuestionMark: false,
-        isDataProcessed: false,
-    });
-    const [isCleared, setIsCleared] = useState(false);
+    const isCleared = React.useSyncExternalStore(
+        React.useCallback(cb => subscribeClearedChannel(id, cb), [id]),
+        () => clearedChannels.has(id)
+    );
 
-    const lastMessageTimestampMs = lastMessage ? new Date(lastMessage.timestamp).getTime() : 0;
-    const isInactive = !!lastMessage && settings.store.maxInactiveTimeMs > 0 && Number.isFinite(lastMessageTimestampMs) && Date.now() - lastMessageTimestampMs > settings.store.maxInactiveTimeMs;
+    const isDataProcessed = !!lastMessage && !!currentUserId;
+    const isCurrentUser = isDataProcessed ? lastMessage.author.id === currentUserId : null;
+    const containsQuestionMark = isDataProcessed && !isCurrentUser && lastMessage.content.includes("?");
 
-    useEffect(() => {
-        if (!lastMessage || !currentUserId) return;
-
-        const lastIsCurrentUser = lastMessage.author.id === currentUserId;
-        const containsQuestionMark = !lastIsCurrentUser && lastMessage.content.includes("?");
-
-        setState({
-            isCurrentUser: lastIsCurrentUser,
-            containsQuestionMark,
-            isDataProcessed: true,
-        });
-    }, [lastMessage, currentUserId]);
-
-    // track if this channel was manually cleared
-    useEffect(() => {
-        setIsCleared(clearedChannels.has(id));
-
-        // subscribe to cleared channel changes for instant visual updates
-        const unsubscribe = onClearedChannelChange(clearedChannelId => {
-            if (clearedChannelId === id) {
-                // check current state: if it's still in clearedChannels, it was cleared; otherwise un-cleared
-                setIsCleared(clearedChannels.has(id));
-            }
-        });
-
-        return unsubscribe;
-    }, [id, lastMessage?.id]);
+    const maxInactiveMs = settings.store.maxInactiveTimeMs;
+    const lastMessageTimestampMs = isDataProcessed && maxInactiveMs > 0 ? getTimestampMs(lastMessage.timestamp) : 0;
+    const isInactive = isDataProcessed && maxInactiveMs > 0 && Number.isFinite(lastMessageTimestampMs) && Date.now() - lastMessageTimestampMs > maxInactiveMs;
+    const isExempted = isDataProcessed && isChannelExempted(channel);
 
     useEffect(() => {
-        if (!state.isDataProcessed) return;
+        if (!isDataProcessed) return;
 
-        const isExempted = isChannelExempted(channel);
         let wasManuallyCleared = clearedChannels.has(id);
 
         // if manually cleared, check if there's a NEW message from the other person
-        if (wasManuallyCleared && !state.isCurrentUser) {
+        if (wasManuallyCleared && !isCurrentUser) {
             const clearedAtMessageId = clearedChannels.get(id);
             const currentLastMessageId = lastMessage?.id;
 
@@ -149,16 +180,13 @@ const lastMessage: Message | undefined = useStateFromStores([MessageStore], () =
             // so it can be re-ghosted
             if (currentLastMessageId !== clearedAtMessageId) {
                 clearedChannels.delete(id);
-                wasManuallyCleared = false; // update the flag since we deleted it
-                // notify listeners that this channel is no longer cleared (new message)
-                for (const listener of clearedChannelListeners) {
-                    listener(id);
-                }
+                wasManuallyCleared = false;
+                notifyClearedChannel(id);
             }
         }
 
         // if the current user responded, clear all tracking
-        if (state.isCurrentUser) {
+        if (isCurrentUser) {
             if (countedChannels.has(id)) {
                 countedChannels.delete(id);
                 setBooCount(getBooCount() - 1);
@@ -184,22 +212,20 @@ const lastMessage: Message | undefined = useStateFromStores([MessageStore], () =
         }
 
         // normal ghosting logic: last message is from other person
-        if (!state.isCurrentUser) {
-            if (!countedChannels.has(id)) {
-                countedChannels.add(id);
-                setBooCount(getBooCount() + 1);
-            }
+        if (!countedChannels.has(id)) {
+            countedChannels.add(id);
+            setBooCount(getBooCount() + 1);
         }
-    }, [state.isCurrentUser, state.isDataProcessed, id, lastMessage?.id, isInactive]);
+    }, [isCurrentUser, isDataProcessed, isExempted, id, lastMessage?.id, isInactive]);
 
-    if (!state.isDataProcessed || !currentUserId || !lastMessage || state.isCurrentUser || isChannelExempted(channel) || isCleared || (settings.store.ignoreBots && lastMessage.author.bot) || isInactive)
+    if (!isDataProcessed || isCurrentUser || isExempted || isCleared || (settings.store.ignoreBots && lastMessage.author.bot) || isInactive)
         return null;
 
     if (!settings.store.showDmIcons) return null;
 
     return (
         <div className={cl("icon", ChannelWrapperStyles.wrapper)}>
-            <IconGhost fill={state.containsQuestionMark ? "#ff8000" : "currentColor"} />
+            <IconGhost fill={containsQuestionMark ? "#ff8000" : "currentColor"} />
         </div>
     );
 }

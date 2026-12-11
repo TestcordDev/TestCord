@@ -1005,24 +1005,33 @@ export default definePlugin({
         };
 
         const scheduleInject = () => {
-            // Fast path: if our button is already in place, do nothing. This
-            // turns ~99% of MutationObserver callbacks into a single DOM lookup.
+            // Shop nav item only exists on the @me (Home/DM) sidebar; skip all DOM queries in guilds
+            if (!location.pathname.startsWith("/channels/@me")) return;
             if (isAlreadyInjected()) return;
             if (debounceTimer) return; // already pending
             debounceTimer = setTimeout(() => {
                 debounceTimer = null;
                 this._debounceTimer = null;
-                inject();
+                if (location.pathname.startsWith("/channels/@me")) inject();
             }, 250);
             this._debounceTimer = debounceTimer;
         };
 
+        const onChannelSelect = (ev: { guildId?: string | null; }) => {
+            if (ev?.guildId == null) scheduleInject();
+        };
+        this._onChannelSelect = onChannelSelect;
+        FluxDispatcher.subscribe("CHANNEL_SELECT", onChannelSelect);
         this._observer = setInterval(scheduleInject, 2000);
         const ric = (cb: () => void) => (typeof requestIdleCallback === "function" ? requestIdleCallback(cb, { timeout: 2000 }) : setTimeout(cb, 100));
-        ric(inject);
+        if (location.pathname.startsWith("/channels/@me")) ric(inject);
     },
 
     stop() {
+        if (this._onChannelSelect) {
+            FluxDispatcher.unsubscribe("CHANNEL_SELECT", this._onChannelSelect);
+            this._onChannelSelect = null;
+        }
         if (this._observer) { clearInterval(this._observer); this._observer = null; }
         if (this._debounceTimer) {
             clearTimeout(this._debounceTimer);

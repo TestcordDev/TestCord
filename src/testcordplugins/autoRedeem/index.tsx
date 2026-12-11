@@ -14,25 +14,37 @@ import { Logger } from "@utils/Logger";
 import { removeFromArray } from "@utils/misc";
 import definePlugin, { OptionType, type PluginNative } from "@utils/types";
 import { Message } from "@vencord/discord-types";
-import { Button, ChannelStore, GuildStore, IconUtils, MessageActions, MessageStore, NavigationRouter, PermissionsBits, PermissionStore, React, RestAPI, SelectedChannelStore, showToast, Toasts, UserStore } from "@webpack/common";
+import { findStoreLazy } from "@webpack";
+import { Button, ChannelStore, FluxDispatcher, GuildStore, IconUtils, MessageActions, MessageStore, NavigationRouter, PermissionsBits, PermissionStore, React, RestAPI, SelectedChannelStore, showToast, Toasts, UserStore } from "@webpack/common";
 
 import { buildCaptchaHeaders, extractRestError, parseCaptchaChallenge } from "./captcha";
 import { AutoRedeemLegalWarning } from "./captchaWarning";
 import { DEFAULT_CHANNEL_WARMUP_CONCURRENCY, warmupChannels } from "./channelWarmup";
 import { isExternalClaimed, onExternalClaimRelease } from "./claimFence";
-import { createMessageCodeState, type GiftCodeMessage } from "./giftCodes";
-import { addLog, loadLogs, type RedeemType } from "./store";
+import { createMessageCodeState, GIFT_FAST_CHECK, type GiftCodeMessage, MIN_GIFT_URL_LENGTH } from "./giftCodes";
+import {
+    createCaptchaShield,
+    decideRedeemRoute,
+    getMessageFreshnessMs,
+    inspectLocalGiftRecord,
+    type LocalGiftStatus,
+} from "./redeemStrategy";
+import { addLog, loadLogs, type RedeemPath, type RedeemType } from "./store";
 import type { CaptchaProvider, ClaimInfo, NightyGiftDetection, VoidSolverTaskResult } from "./types";
 import { sendClaimWebhook, sendTestWebhook } from "./webhook";
 
 const Native = VencordNative?.pluginHelpers?.AutoRedeem as PluginNative<typeof import("./native")> | undefined;
+const GiftCodeStore = findStoreLazy("GiftCodeStore") as { get?(code: string): unknown; } | undefined;
 
 const logger = new Logger("AutoRedeem");
 
 const messageCodeState = createMessageCodeState();
+const captchaShield = createCaptchaShield();
 const SETTINGS_KEY = "autoredeem_logs";
 let altListenerId = 0;
 let voidSolverTask: VoidSolverTaskResult | undefined;
+let logsHydrationPromise: Promise<void> = Promise.resolve();
+let interceptorInstalled = false;
 
 interface IMessageCreate {
     type: "MESSAGE_CREATE";
@@ -141,9 +153,29 @@ function TestWebhookButton() {
 }
 
 const settings = definePluginSettings({
+    fastFreshRedeem: {
+        type: OptionType.BOOLEAN,
+        description: "Smart Fast-Path (Recommended): skip the extra GET precheck on fresh, plausible live drops (<15s old) to claim in 1 round-trip instead of 2, while prevalidating stale/warmup/suspicious links.",
+        default: true,
+    },
+    captchaShield: {
+        type: OptionType.BOOLEAN,
+        description: "Adaptive CAPTCHA Shield: automatically falls back to safe prevalidation for suspicious/fake codes, multi-code messages, repeat invalid-code authors/channels, or after recent invalid/CAPTCHA hits.",
+        default: true,
+    },
+    keepConnectionWarm: {
+        type: OptionType.BOOLEAN,
+        description: "Keep Discord's API TLS/HTTP2 connection warm in the background so live drops don't pay a cold handshake.",
+        default: true,
+        onChange(value) {
+            if (!started) return;
+            if (value) startConnectionKeepalive();
+            else stopConnectionKeepalive();
+        },
+    },
     speedMode: {
         type: OptionType.BOOLEAN,
-        description: "Blazing fast mode: parallel redemption with no prevalidation and no inter-request delay. Raises captcha and rate-limit risk.",
+        description: "Blazing fast mode: parallel redemption with higher concurrency and no inter-request delay. Disable prevalidate too to skip all safety checks (raises captcha risk).",
         default: false,
     },
     maxConcurrency: {
@@ -155,7 +187,7 @@ const settings = definePluginSettings({
     },
     instantMode: {
         type: OptionType.BOOLEAN,
-        description: "Instant Internet Mode: load one newest page from every readable channel, skip prevalidation, and redeem gifts with a rolling worker pool. May increase captcha, rate-limit, or stale-code risk.",
+        description: "Instant Internet Mode: load one newest page from every readable channel and redeem with a rolling worker pool (still prevalidates cold warmup history when prevalidate is enabled).",
         default: false,
         onChange(value) {
             if (value) requestWarmup();
@@ -173,7 +205,7 @@ const settings = definePluginSettings({
     },
     prevalidate: {
         type: OptionType.BOOLEAN,
-        description: "Pre-check gift codes before redeeming. Skips already-claimed/invalid codes and dramatically reduces captchas.",
+        description: "Pre-check cold, stale, warmup, and suspicious gift codes before redeeming (and all codes when Smart Fast-Path is off or CAPTCHA Shield triggers).",
         default: true,
     },
     notifyOnRedeem: {
@@ -385,8 +417,16 @@ interface QueueItem {
     submitted?: boolean;
     uncertain?: boolean;
     immediate?: boolean;
+    messageAgeMs?: number | null;
+    codesInMessage?: number;
+    detectedAt?: number;
+    localGiftStatus?: LocalGiftStatus;
+    prechecked?: boolean;
+    path?: RedeemPath;
     nighty?: NightyGiftDetection;
 }
+
+const LIVE_FAST_LANE_CONCURRENCY = 3;
 
 function isPaused() {
     return captchaPaused || blockedUntil > Date.now();
@@ -411,22 +451,34 @@ function getConcurrency() {
     return Math.max(1, Math.min(20, Math.round(settings.store.maxConcurrency)));
 }
 
+function getEffectiveConcurrency(hasReadyImmediate: boolean) {
+    const base = getConcurrency();
+    return hasReadyImmediate ? Math.max(base, LIVE_FAST_LANE_CONCURRENCY) : base;
+}
+
 function pumpQueue() {
     if (!started || isPaused()) return;
-    drainDeferredMessages();
 
-    while (running < getConcurrency() && queue.length > 0) {
+    while (queue.length > 0) {
         const now = Date.now();
         const isReady = (item: QueueItem) => !item.readyAt || item.readyAt <= now;
-        // A gift that just landed in chat must not queue behind a channel warmup sweep.
+        // A gift that just landed in chat must not queue behind a channel warmup sweep or deferred drain.
         let index = queue.findIndex(item => item.immediate && isReady(item));
-        if (index < 0) index = queue.findIndex(isReady);
+        const hasReadyImmediate = index >= 0;
+        if (running >= getEffectiveConcurrency(hasReadyImmediate)) break;
+
+        if (!hasReadyImmediate) {
+            if (running >= getConcurrency()) break;
+            index = queue.findIndex(isReady);
+        }
         if (index < 0) {
-            let nextReady = now;
+            let nextReady = Infinity;
             for (const candidate of queue) {
-                if (candidate.readyAt != null && candidate.readyAt > nextReady) nextReady = candidate.readyAt;
+                if (candidate.readyAt != null && candidate.readyAt > now && candidate.readyAt < nextReady) {
+                    nextReady = candidate.readyAt;
+                }
             }
-            schedulePump(nextReady - now);
+            if (Number.isFinite(nextReady)) schedulePump(nextReady - now);
             return;
         }
 
@@ -465,7 +517,12 @@ function pumpQueue() {
                 }
             });
     }
-    if (queue.length === 0) queueFullWarningShown = false;
+    if (queue.length === 0) {
+        queueFullWarningShown = false;
+        if (!drainingDeferred && (deferredMessages.size > 0 || pendingObservations.size > 0)) {
+            drainDeferredMessages();
+        }
+    }
 }
 
 function requeueItem(item: QueueItem, readyAt: number) {
@@ -487,23 +544,88 @@ function jitter(minMs: number, maxMs: number) {
     return minMs + Math.floor(Math.random() * Math.max(1, maxMs - minMs));
 }
 
-// Fire a lightweight request on start to warm up DNS + TLS session for discord.com.
-// Subsequent requests reuse the cached connection, cutting first-request latency. Idle
-// sockets get reaped, so a refocus re-warms rather than paying TLS on the next gift.
-const CONNECTION_WARMUP_STALE_MS = 60_000;
+// Keep the same-origin credentialed TLS 1.3 / HTTP/2 socket to Discord's API warm so
+// live gift drops never pay a cold TCP+TLS handshake (50-150ms+). Uses the unauthenticated
+// /api/v9/gateway endpoint with same-origin credentials mode so Chromium reuses the exact
+// socket pool as RestAPI without touching user-scoped rate-limit buckets.
+const CONNECTION_WARMUP_STALE_MS = 35_000;
+const CONNECTION_KEEPALIVE_INTERVAL_MS = 45_000;
 let lastConnectionWarmupAt = 0;
+let lastApiActivityAt = 0;
+let connectionKeepaliveTimer: ReturnType<typeof setInterval> | undefined;
+
+function markApiActivity() {
+    lastApiActivityAt = Date.now();
+}
+
+function resolveDiscordApiGatewayUrl(): string | null {
+    try {
+        const apiEndpoint = (window as unknown as { GLOBAL_ENV?: { API_ENDPOINT?: string; }; }).GLOBAL_ENV?.API_ENDPOINT;
+        if (typeof apiEndpoint === "string" && apiEndpoint.length > 0) {
+            const base = apiEndpoint.startsWith("//")
+                ? `${location.protocol}${apiEndpoint}`
+                : apiEndpoint.startsWith("/")
+                    ? `${location.origin}${apiEndpoint}`
+                    : apiEndpoint;
+            return `${base.replace(/\/+$/, "")}/v9/gateway`;
+        }
+        if (location.protocol === "https:") {
+            return `${location.origin}/api/v9/gateway`;
+        }
+    } catch {
+        // Fall through to RestAPI fallback.
+    }
+    return null;
+}
+
 function warmupConnection(force = false) {
-    if (!force && Date.now() - lastConnectionWarmupAt < CONNECTION_WARMUP_STALE_MS) return;
-    lastConnectionWarmupAt = Date.now();
+    if (!force && !settings.store.keepConnectionWarm) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    if (!force && isPaused()) return;
+    const now = Date.now();
+    if (!force && now - Math.max(lastConnectionWarmupAt, lastApiActivityAt) < CONNECTION_WARMUP_STALE_MS) return;
+    lastConnectionWarmupAt = now;
+
+    const gatewayUrl = resolveDiscordApiGatewayUrl();
+    if (gatewayUrl && typeof fetch === "function") {
+        void fetch(gatewayUrl, {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+        }).catch(error => logger.debug("AutoRedeem connection keepalive failed:", error));
+        return;
+    }
+
     TestcordRequestCoordinator.request({
-        key: "discord:warmup:users-me",
+        key: "discord:warmup:gateway",
         ttlMs: 10_000,
-        run: () => RestAPI.get({ url: "/users/@me" }),
+        run: () => RestAPI.get({ url: "/gateway", retries: 0 }),
     }).catch(error => logger.debug("AutoRedeem connection warmup failed:", error));
+}
+
+function startConnectionKeepalive() {
+    stopConnectionKeepalive();
+    if (!settings.store.keepConnectionWarm) return;
+    warmupConnection(true);
+    connectionKeepaliveTimer = setInterval(() => {
+        if (!started || !settings.store.keepConnectionWarm) return;
+        warmupConnection(false);
+    }, CONNECTION_KEEPALIVE_INTERVAL_MS);
+}
+
+function stopConnectionKeepalive() {
+    if (connectionKeepaliveTimer !== undefined) {
+        clearInterval(connectionKeepaliveTimer);
+        connectionKeepaliveTimer = undefined;
+    }
 }
 
 function handleWindowFocus() {
     warmupConnection();
+}
+
+function handleWindowOnline() {
+    warmupConnection(true);
 }
 
 function getRetryAt(error: unknown): number {
@@ -647,13 +769,27 @@ function notifyClaimWebhook(result: "claimed" | "failed", item: QueueItem, giftT
         .catch(webhookError => logger.debug("AutoRedeem webhook failed:", webhookError));
 }
 
+function checkLocalGiftStore(code: string): LocalGiftStatus {
+    try {
+        return inspectLocalGiftRecord(GiftCodeStore?.get?.(code));
+    } catch {
+        return "unknown";
+    }
+}
+
+function getItemLatencyMs(item: QueueItem): number | undefined {
+    if (item.detectedAt === undefined) return undefined;
+    return Math.max(0, Math.round(performance.now() - item.detectedAt));
+}
+
 async function precheckGift(code: string): Promise<{ ok: boolean; data?: GiftPrecheckBody; reason?: string; retryAt?: number; captcha?: boolean; }> {
+    markApiActivity();
     try {
         const { body } = await TestcordRequestCoordinator.request<{ body?: GiftPrecheckBody; }>({
             key: `discord:gift-precheck:${code}`,
             ttlMs: 60_000,
             run: () => RestAPI.get({
-                url: `/entitlements/gift-codes/${code}?with_application=false&with_subscription_plan=true`,
+                url: `/entitlements/gift-codes/${code}?with_application=false&with_subscription_plan=false`,
                 retries: 0,
                 rejectWithError: true,
             }) as Promise<{ body?: GiftPrecheckBody; }>,
@@ -704,12 +840,14 @@ async function completeRedeem(item: QueueItem, body: unknown, jobGeneration: num
     }
     const { code, channelId, messageId } = item;
     const giftType = classifyGift(body);
+    const latencyMs = getItemLatencyMs(item);
+    captchaShield.recordSuccess();
     finishItem(item);
     const fast = settings.store.speedMode || settings.store.instantMode;
     try {
-        addLog({ code, status: "success", type: giftType, channelId, messageId });
+        addLog({ code, status: "success", type: giftType, channelId, messageId, latencyMs, path: item.path });
         if (!fast) showToast(`Redeemed gift: ${code}`, Toasts.Type.SUCCESS);
-        logger.info(`Redeemed gift code: ${code}`);
+        logger.info(`Redeemed gift code: ${code}${latencyMs !== undefined ? ` (${latencyMs}ms via ${item.path ?? "direct"})` : ""}`);
         if (!fast && settings.store.notifyOnRedeem) {
             const user = UserStore.getCurrentUser();
             showNotification({
@@ -729,14 +867,15 @@ async function completeRedeem(item: QueueItem, body: unknown, jobGeneration: num
 async function failItem(item: QueueItem, reason: string, jobGeneration: number) {
     if (!isCurrentJob(item, jobGeneration)) return;
     const { code, channelId, messageId } = item;
+    const latencyMs = getItemLatencyMs(item);
     finishItem(item);
     const fast = settings.store.speedMode || settings.store.instantMode;
     try {
-        addLog({ code, status: "failed", type: "other", error: reason, channelId, messageId });
+        addLog({ code, status: "failed", type: "other", error: reason, channelId, messageId, latencyMs, path: item.path });
         if (!fast && settings.store.notifyOnFail) {
             showToast(`Failed to redeem ${code}: ${reason}`, Toasts.Type.FAILURE);
         }
-        logger.warn(`Failed to redeem ${code}: ${reason}`);
+        logger.warn(`Failed to redeem ${code}: ${reason}${latencyMs !== undefined ? ` (${latencyMs}ms via ${item.path ?? "direct"})` : ""}`);
         if (!fast && settings.store.notifyOnFail) {
             const user = UserStore.getCurrentUser();
             showNotification({
@@ -765,6 +904,8 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
     }
 
     const { code } = item;
+    if (challenge) captchaShield.recordCaptcha();
+
     if (challenge && !captchaAttempted) {
         if (captchaPaused || captchaSolvePromise) {
             requeueItem(item, Date.now() + 1000);
@@ -775,29 +916,40 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
         const providerLabel = getCaptchaProviderLabel(provider);
         const apiKey = getCaptchaApiKey();
 
+        // Without a usable solver, retrying the same code every 2s only escalates CAPTCHA
+        // penalties on the account while the gift is already gone. Fail cleanly and engage
+        // the CAPTCHA Shield cooldown instead of hammering Discord's endpoint.
         if (provider === "nocaptchaai") {
-            pauseForCaptcha("NoCaptchaAI does not support hCaptcha token tasks. Switch to NoneCap or VoidSolver.", true);
-            requeueItem(item, Date.now() + 1000);
+            const reason = "NoCaptchaAI does not support hCaptcha token tasks. Switch to NoneCap or VoidSolver.";
+            pauseForCaptcha(reason, true);
+            item.submitted = false;
+            await failItem(item, reason, jobGeneration);
             return;
         }
 
         if (!apiKey) {
-            pauseForCaptcha("captcha required (no solver API key configured)", true);
-            requeueItem(item, Date.now() + 1000);
+            const reason = "captcha required (no solver API key configured)";
+            pauseForCaptcha(reason, true);
+            item.submitted = false;
+            await failItem(item, reason, jobGeneration);
             return;
         }
 
         if (challenge.service !== "hcaptcha") {
+            const reason = `unsupported CAPTCHA service (${challenge.service})`;
             logger.warn(`Cannot auto-solve ${challenge.service} challenge for ${code}.`);
-            pauseForCaptcha(`unsupported CAPTCHA service (${challenge.service})`, true);
-            requeueItem(item, Date.now() + 1000);
+            pauseForCaptcha(reason, true);
+            item.submitted = false;
+            await failItem(item, reason, jobGeneration);
             return;
         }
 
         if (!challenge.sitekey) {
+            const reason = "CAPTCHA challenge did not include a sitekey";
             logger.warn(`Discord CAPTCHA challenge for ${code} was missing captcha_sitekey.`);
-            pauseForCaptcha("CAPTCHA challenge did not include a sitekey", true);
-            requeueItem(item, Date.now() + 1000);
+            pauseForCaptcha(reason, true);
+            item.submitted = false;
+            await failItem(item, reason, jobGeneration);
             return;
         }
 
@@ -814,7 +966,8 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
             logger.warn(`${providerLabel} solve threw for ${code}:`, solveError);
             pauseToastShown = false;
             pauseForCaptcha(`${providerLabel} error: ${detail}`, true);
-            requeueItem(item, Date.now() + 1000);
+            item.submitted = false;
+            await failItem(item, `${providerLabel} error: ${detail}`, jobGeneration);
             return;
         } finally {
             if (captchaSolvePromise === solvePromise) captchaSolvePromise = null;
@@ -837,11 +990,13 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
                 logger.warn(`${providerLabel} returned an invalid CAPTCHA token for ${code}:`, headerError);
                 pauseToastShown = false;
                 pauseForCaptcha(`${providerLabel} returned invalid token: ${detail}`, true);
-                requeueItem(item, Date.now() + 1000);
+                item.submitted = false;
+                await failItem(item, `${providerLabel} returned invalid token: ${detail}`, jobGeneration);
                 return;
             }
 
             try {
+                markApiActivity();
                 const result = await RestAPI.post({
                     url: `/entitlements/gift-codes/${code}/redeem`,
                     retries: 0,
@@ -874,7 +1029,8 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
         logger.warn(`${providerLabel} solve failed for ${code}: ${solveResult.error || "no token returned"}`);
         pauseToastShown = false;
         pauseForCaptcha(reason, true);
-        requeueItem(item, Date.now() + 1000);
+        item.submitted = false;
+        await failItem(item, reason, jobGeneration);
         return;
     }
 
@@ -887,14 +1043,16 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
     }
 
     if (challenge) {
+        const providerLabel = getCaptchaProviderLabel(getCaptchaProvider());
+        const reason = captchaAttempted
+            ? `Discord rejected ${providerLabel}'s CAPTCHA token`
+            : "captcha required";
         if (captchaAttempted) {
-            const providerLabel = getCaptchaProviderLabel(getCaptchaProvider());
             logger.warn(`${providerLabel} CAPTCHA token was rejected by Discord; retry was challenged again.`);
-            pauseForCaptcha(`Discord rejected ${providerLabel}'s CAPTCHA token`, true);
-        } else {
-            pauseForCaptcha("captcha required", true);
         }
-        requeueItem(item, Date.now() + 1000);
+        pauseForCaptcha(reason, true);
+        item.submitted = false;
+        await failItem(item, reason, jobGeneration);
         return;
     }
 
@@ -904,8 +1062,19 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
         return;
     }
 
+    const errorMessage = getErrorMessage(error);
+    if (status === 404 || /unknown|invalid/i.test(errorMessage)) {
+        captchaShield.recordInvalid({
+            channelId: item.channelId,
+            authorId: item.authorId,
+            wasDirect: !item.prechecked,
+        });
+    } else if (!item.prechecked) {
+        captchaShield.recordDirectFailure();
+    }
+
     item.submitted = false;
-    await failItem(item, getErrorMessage(error), jobGeneration);
+    await failItem(item, errorMessage, jobGeneration);
 }
 
 async function handleRedeem(item: QueueItem, jobGeneration: number) {
@@ -915,34 +1084,72 @@ async function handleRedeem(item: QueueItem, jobGeneration: number) {
         return;
     }
     const { code, channelId } = item;
-    const fast = settings.store.speedMode || settings.store.instantMode;
-    const skipPrecheck = fast;
 
-    if (!skipPrecheck && (fast || settings.store.prevalidate)) {
+    // 0ms local GiftCodeStore check: skip already-claimed or expired codes with zero network calls.
+    const localGiftStatus = item.localGiftStatus && item.localGiftStatus !== "unknown"
+        ? item.localGiftStatus
+        : checkLocalGiftStore(code);
+    if (localGiftStatus === "claimed" || localGiftStatus === "expired") {
+        item.path = "local-cache";
+        await failItem(item, localGiftStatus === "claimed" ? "already claimed" : "expired", jobGeneration);
+        return;
+    }
+
+    const shieldReason = settings.store.captchaShield
+        ? captchaShield.getShieldReason({ channelId: item.channelId, authorId: item.authorId })
+        : null;
+    const route = decideRedeemRoute({
+        code,
+        immediate: item.immediate === true,
+        messageAgeMs: item.messageAgeMs ?? null,
+        codesInMessage: item.codesInMessage ?? 1,
+        localGiftStatus,
+        prevalidate: settings.store.prevalidate,
+        fastFreshRedeem: settings.store.fastFreshRedeem,
+        speedMode: settings.store.speedMode,
+        captchaShieldEnabled: settings.store.captchaShield,
+        shieldReason,
+    });
+
+    if (route.mode === "precheck") {
+        item.prechecked = true;
+        item.path = "precheck";
         const pre = await precheckGift(code);
         if (!isCurrentJob(item, jobGeneration)) return;
-        if (!pre.captcha && !pre.ok) {
+        if (pre.captcha) {
+            captchaShield.recordCaptcha();
+            if (!getCaptchaApiKey() || getCaptchaProvider() === "nocaptchaai") {
+                const reason = "captcha required (no solver API key configured)";
+                pauseForCaptcha(reason, true);
+                await failItem(item, reason, jobGeneration);
+                return;
+            }
+        } else if (!pre.ok) {
             if (pre.retryAt) {
                 notifyPaused("precheck rate limited", pre.retryAt);
                 requeueItem(item, pre.retryAt);
                 return;
             }
             const reason = pre.reason ?? "unredeemable";
-            if (reason === "captcha required") {
-                pauseForCaptcha("captcha required", true);
-                requeueItem(item, Date.now() + 1000);
-                return;
+            if (reason === "invalid code") {
+                captchaShield.recordInvalid({
+                    channelId: item.channelId,
+                    authorId: item.authorId,
+                    wasDirect: false,
+                });
             }
             await failItem(item, reason, jobGeneration);
             return;
         }
+        if (!isMessageCodeCurrent(item) || !isItemAllowed(item)) {
+            cancelItem(item);
+            return;
+        }
+    } else {
+        item.prechecked = false;
+        item.path = "direct";
     }
 
-    if (!isCurrentJob(item, jobGeneration)) return;
-    if (!isMessageCodeCurrent(item) || !isItemAllowed(item)) {
-        cancelItem(item);
-        return;
-    }
     if (isPaused()) {
         requeueItem(item, Math.max(Date.now() + 1000, blockedUntil));
         return;
@@ -954,6 +1161,7 @@ async function handleRedeem(item: QueueItem, jobGeneration: number) {
 
     item.submitted = true;
     voidSolverTask = undefined;
+    markApiActivity();
     try {
         const result = await RestAPI.post({
             url: `/entitlements/gift-codes/${code}/redeem`,
@@ -975,7 +1183,7 @@ async function handleRedeem(item: QueueItem, jobGeneration: number) {
 
 function isMessageCodeCurrent(item: QueueItem) {
     if (!item.messageId) return item.source === "nighty";
-    return messageCodeState.codesForMessage(item.messageId).some(code => code.toUpperCase() === item.code.toUpperCase());
+    return messageCodeState.hasCodeForMessage(item.messageId, item.code);
 }
 
 function cancelItem(item: QueueItem) {
@@ -1034,7 +1242,7 @@ function drainPendingObservations() {
     }
 }
 
-function enqueueGifts(message: any, guildId?: string, immediate = false) {
+function enqueueGifts(message: any, guildId?: string, immediate = false, isUpdate = false, detectedAt?: number) {
     if (!started || !message || message.deleted || message.state === "SENDING") return;
     if (!message.channel_id || !message.id) return;
     if (!Array.isArray(message.giftCodes) && typeof message.content !== "string") return;
@@ -1083,9 +1291,19 @@ function enqueueGifts(message: any, guildId?: string, immediate = false) {
     }
     if (accepted.length === 0) return;
     if (accepted.length === candidates.length) deferredMessages.delete(message.id);
+
+    const messageAgeMs = getMessageFreshnessMs(message, isUpdate);
+    const codesInMessage = observedCodes.size;
+    const timestamp = detectedAt ?? (immediate ? performance.now() : undefined);
+
     for (const code of accepted) {
         messageCodeState.claim(message.id, code);
         if (isKnownCode(code)) continue;
+        const localGiftStatus = checkLocalGiftStore(code);
+        if (localGiftStatus === "claimed" || localGiftStatus === "expired") {
+            rememberTerminal(code, false, message.id);
+            continue;
+        }
         const jobId = nextJobId++;
         activeJobs.set(codeKey(code), { jobId, generation });
         queue.push({
@@ -1099,6 +1317,10 @@ function enqueueGifts(message: any, guildId?: string, immediate = false) {
             authorId: author?.id,
             authorBot: author?.bot === true,
             immediate,
+            messageAgeMs,
+            codesInMessage,
+            detectedAt: timestamp,
+            localGiftStatus,
         });
     }
     pumpQueue();
@@ -1227,6 +1449,7 @@ async function warmChannels(jobGeneration = generation) {
     let unique = 0;
     let completed = false;
     try {
+        await logsHydrationPromise;
         if (typeof ChannelStore.loadAllGuildAndPrivateChannelsFromDisk === "function") {
             await ChannelStore.loadAllGuildAndPrivateChannelsFromDisk();
         }
@@ -1323,6 +1546,11 @@ function enqueueNightyGift(detection: NightyGiftDetection) {
         return;
     }
     if (isKnownCode(detection.code)) return;
+    const localGiftStatus = checkLocalGiftStore(detection.code);
+    if (localGiftStatus === "claimed" || localGiftStatus === "expired") {
+        rememberTerminal(detection.code);
+        return;
+    }
 
     const jobId = nextJobId++;
     activeJobs.set(codeKey(detection.code), { jobId, generation });
@@ -1333,6 +1561,10 @@ function enqueueNightyGift(detection: NightyGiftDetection) {
         source: "nighty",
         nighty: detection,
         immediate: true,
+        messageAgeMs: 0,
+        codesInMessage: 1,
+        detectedAt: performance.now(),
+        localGiftStatus,
     });
     pumpQueue();
 }
@@ -1358,6 +1590,67 @@ async function listenForNightyAlts() {
     }
 }
 
+function fluxInterceptor(event: any): false {
+    if (!started || !event) return false;
+    const { type } = event;
+    if (type !== "MESSAGE_CREATE" && type !== "MESSAGE_UPDATE") return false;
+    if (event.optimistic) return false;
+    const { message } = event;
+    if (!message) return false;
+    if (
+        !Array.isArray(message.giftCodes) &&
+        (typeof message.content !== "string" || message.content.length < MIN_GIFT_URL_LENGTH || !GIFT_FAST_CHECK.test(message.content))
+    ) {
+        return false;
+    }
+    try {
+        enqueueGifts(message, event.guildId, true, type === "MESSAGE_UPDATE", performance.now());
+    } catch (error) {
+        logger.debug("AutoRedeem Flux interceptor failed:", error);
+    }
+    return false;
+}
+
+function installFluxInterceptor() {
+    uninstallFluxInterceptor();
+    if (typeof FluxDispatcher.addInterceptor !== "function") return;
+    FluxDispatcher.addInterceptor(fluxInterceptor);
+    const list = FluxDispatcher._interceptors;
+    if (Array.isArray(list)) {
+        const idx = list.indexOf(fluxInterceptor);
+        if (idx > 0) {
+            list.splice(idx, 1);
+            list.unshift(fluxInterceptor);
+        }
+    }
+    interceptorInstalled = true;
+}
+
+function uninstallFluxInterceptor() {
+    const list = FluxDispatcher._interceptors;
+    if (Array.isArray(list)) {
+        const idx = list.indexOf(fluxInterceptor);
+        if (idx !== -1) list.splice(idx, 1);
+    }
+    interceptorInstalled = false;
+}
+
+function hydrateTerminalCodesFromLogs(startGen: number): Promise<void> {
+    return loadLogs()
+        .then(savedLogs => {
+            if (!started || startGen !== generation) return;
+            // Iterate oldest-to-newest so newer codes are retained if TERMINAL_CAP is reached.
+            for (let i = savedLogs.length - 1; i >= 0; i--) {
+                const entry = savedLogs[i];
+                if (!entry?.code) continue;
+                if (entry.status === "success" || !entry.error?.startsWith("uncertain:")) {
+                    rememberTerminal(entry.code);
+                }
+            }
+        })
+        .catch(error => logger.debug("AutoRedeem failed to hydrate terminal codes from logs:", error));
+}
+
 onExternalClaimRelease(() => {
     if (!started) return;
     drainDeferredMessages();
@@ -1380,6 +1673,7 @@ export default definePlugin({
     start() {
         started = true;
         generation++;
+        const startGen = generation;
         running = 0;
         nextSerialStart = 0;
         queue.length = 0;
@@ -1397,11 +1691,14 @@ export default definePlugin({
         pumpTimerAt = 0;
         resumeTimer = undefined;
         messageCodeState.reset();
+        captchaShield.reset();
+        installFluxInterceptor();
         drainDeferredMessages();
         pumpQueue();
-        void loadLogs();
-        warmupConnection(true);
+        logsHydrationPromise = hydrateTerminalCodesFromLogs(startGen);
+        startConnectionKeepalive();
         window.addEventListener("focus", handleWindowFocus);
+        window.addEventListener("online", handleWindowOnline);
         void listenForNightyAlts();
         if (settings.store.instantMode) requestWarmup();
         if (!SettingsPlugin.customEntries.some(e => e.key === SETTINGS_KEY)) {
@@ -1417,6 +1714,8 @@ export default definePlugin({
     stop() {
         started = false;
         generation++;
+        uninstallFluxInterceptor();
+        stopConnectionKeepalive();
         clearPendingQueue();
         if (deferredMessages.size > 0) logger.debug(`AutoRedeem discarded ${deferredMessages.size} deferred message(s) while stopping.`);
         deferredMessages.clear();
@@ -1428,6 +1727,7 @@ export default definePlugin({
         blockedUntil = 0;
         pauseToastShown = false;
         captchaSolvePromise = null;
+        captchaShield.reset();
         warmupPending = false;
         lastWarmedAt.clear();
         warmupCursor = 0;
@@ -1448,6 +1748,7 @@ export default definePlugin({
         resumeTimer = undefined;
         removeFromArray(SettingsPlugin.customEntries, e => e.key === SETTINGS_KEY);
         window.removeEventListener("focus", handleWindowFocus);
+        window.removeEventListener("online", handleWindowOnline);
         altListenerId++;
         void Native?.stopNightyAltDetection();
         void Native?.cancelAll();
@@ -1455,11 +1756,12 @@ export default definePlugin({
 
     flux: {
         MESSAGE_CREATE({ optimistic, type, message, guildId }: IMessageCreate) {
-            if (optimistic || type !== "MESSAGE_CREATE") return;
-            enqueueGifts(message, guildId, true);
+            if (interceptorInstalled || optimistic || type !== "MESSAGE_CREATE") return;
+            enqueueGifts(message, guildId, true, false, performance.now());
         },
         MESSAGE_UPDATE({ message, guildId }: { message: any; guildId?: string; }) {
-            enqueueGifts(message, guildId, true);
+            if (interceptorInstalled) return;
+            enqueueGifts(message, guildId, true, true, performance.now());
         },
         MESSAGE_DELETE({ id }: { id: string; }) {
             deferredMessages.delete(id);

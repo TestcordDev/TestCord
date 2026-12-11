@@ -11,7 +11,7 @@ import { addMessageDecoration, decorationsFactories, MessageDecorationFactory, r
 import { PluginHealth } from "@api/PluginHealth";
 import { isPluginEnabled, isPluginRequired, plugins as Plugins, pluginStartTimings, startPlugin, stopPlugin } from "@api/PluginManager";
 import { RuntimeInterposition, RuntimeInterpositionPriority } from "@api/RuntimeInterposition";
-import { definePluginSettings, Settings, useSettings } from "@api/Settings";
+import { definePluginSettings, Settings } from "@api/Settings";
 import { getUserSettingLazy } from "@api/UserSettings";
 import { BaseText } from "@components/BaseText";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -32,7 +32,7 @@ import { makeCodeblock } from "@utils/text";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { Message, User } from "@vencord/discord-types";
 import { wreq } from "@webpack";
-import { Avatar, Button, ChannelStore, ColorPicker, FluxDispatcher, MessageActions, SelectedChannelStore, showToast, TextInput, Toasts, Tooltip, useEffect, useMemo, UserProfileStore, UserStore, useStateFromStores } from "@webpack/common";
+import { Avatar, Button, ChannelStore, ColorPicker, FluxDispatcher, MessageActions, React, SelectedChannelStore, showToast, TextInput, Toasts, Tooltip, useEffect, UserProfileStore, UserStore, useStateFromStores } from "@webpack/common";
 import { patches as allPatches, patchTimings } from "@webpack/patcher";
 import { JSX } from "react";
 
@@ -1137,13 +1137,9 @@ async function sendDebugReport() {
     showToast("Debug report sent!", Toasts.Type.SUCCESS);
 }
 
-function ChatPluginCard({ pluginName, description }: { pluginName: string; description?: string; }) {
-    // Memoize the key array: a fresh literal resubscribes to the settings store
-    // on every render, churning subscriptions for every card in chat.
-    const settingsKey = `plugins.${pluginName ?? ""}.enabled` as `plugins.${string}.enabled`;
-    const settingsKeys = useMemo(() => [settingsKey], [settingsKey]);
-    useSettings(settingsKeys);
+const showPluginRestartToast = () => showToast("A restart is required for the change to take effect!");
 
+function ChatPluginCardBase({ pluginName, description }: { pluginName: string; description?: string; }) {
     if (!pluginName) return null;
 
     const p = plugins[pluginName];
@@ -1170,8 +1166,6 @@ function ChatPluginCard({ pluginName, description }: { pluginName: string; descr
             : card;
     }
 
-    const onRestartNeeded = () => showToast("A restart is required for the change to take effect!");
-
     const depMap = getDepMap();
 
     const required = isPluginRequired(pluginName);
@@ -1189,7 +1183,7 @@ function ChatPluginCard({ pluginName, description }: { pluginName: string; descr
                         key={p.name}
                         onMouseLeave={onMouseLeave}
                         onMouseEnter={onMouseEnter}
-                        onRestartNeeded={onRestartNeeded}
+                        onRestartNeeded={showPluginRestartToast}
                         plugin={p}
                         disabled
                     />
@@ -1201,10 +1195,15 @@ function ChatPluginCard({ pluginName, description }: { pluginName: string; descr
     return (
         <PluginCard
             key={p.name}
-            onRestartNeeded={onRestartNeeded}
+            onRestartNeeded={showPluginRestartToast}
             plugin={p}
         />
     );
+}
+
+let MemoizedChatPluginCard: React.NamedExoticComponent<{ pluginName: string; description?: string; }> | null = null;
+function getChatPluginCard() {
+    return (MemoizedChatPluginCard ??= React.memo(ChatPluginCardBase));
 }
 
 function getCategoryFolders(prefix?: string): string[] | undefined {
@@ -1489,6 +1488,7 @@ const PluginCards = ErrorBoundary.wrap(function PluginCards({ message }: { messa
 
     PLUGIN_PATTERN.lastIndex = 0;
 
+    const ChatPluginCard = getChatPluginCard();
     let match;
     while ((match = PLUGIN_PATTERN.exec(message.content)) !== null) {
         const [, prefix, pluginNameFromMessage] = PLUGIN_MATCH_PATTERN.exec(match[0]) ?? [];

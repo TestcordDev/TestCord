@@ -10,9 +10,9 @@ import { PlainSettings } from "@api/Settings";
 import { Logger } from "@utils/Logger";
 import { AuthenticationStore, UserProfileStore, UserStore } from "@webpack/common";
 
-import { base64UrlToBytes, bytesToBase64Url, computeClientBlindToken, decryptBadgeLayoutBlob, encryptBadgeLayoutBlob, randomNonceHex, sealClientEnvelope, toBufferSource } from "./badgeCrypto";
-import { getBadgeSessionForLayouts, TESTCORD_BADGE_API_BASE, TESTCORD_BADGE_SERVER_PUB_KEY } from "./encryptedBadges";
-import { parsePersonalBadgeLayout, type PersonalBadgeLayout } from "./layoutModel";
+import { base64UrlToBytes, bytesToBase64Url, computeBadgeSlotHash, computeClientBlindToken, decryptBadgeLayoutBlob, encryptBadgeLayoutBlob, randomNonceHex, sealClientEnvelope, toBufferSource } from "./badgeCrypto";
+import { getBadgeSessionForLayouts, getCachedEncryptedCustomBadges, syncCachedCustomBadgeOrder, TESTCORD_BADGE_API_BASE, TESTCORD_BADGE_SERVER_PUB_KEY } from "./encryptedBadges";
+import { parsePersonalBadgeLayout, type PersonalBadgeLayout, type SharedCosmeticBadge } from "./layoutModel";
 import { forgetOwnerSession, getOwnerToken, rememberOwnerSession } from "./ownerSessions";
 
 const logger = new Logger("BadgeAPI#PersonalLayouts");
@@ -132,6 +132,10 @@ export async function finishLayoutAuthorization(userId: string, start: LayoutOAu
     await rememberOwnerSession("layout-owner", userId, result.ownerToken, result.expiresAt);
 }
 
+function customBadgeLayoutKey(tooltip: string, badge: string): string {
+    return `profile:external_badge_${encodeURIComponent(JSON.stringify([tooltip, badge]))}`;
+}
+
 export async function publishBadgeLayout(userId: string, layout: PersonalBadgeLayout, expectedRevision: number) {
     const ownerToken = getLayoutOwnerToken(userId);
     if (!ownerToken) throw new Error("Authorize your real Discord account before sharing badges.");
@@ -139,8 +143,43 @@ export async function publishBadgeLayout(userId: string, layout: PersonalBadgeLa
     if (!parsed) throw new Error("Some cosmetic badges cannot be shared. Their images must use a supported HTTPS badge host.");
     const session = await getBadgeSessionForLayouts();
     const payload = await encryptBadgeLayoutBlob(userId, parsed, session.badgeClientKey);
-    const result = await sendPersonalLayoutRequest<{ revision: number }>("/v1/badges/layouts/save", { ownerToken, encryptedPayload: bytesToBase64Url(payload), expectedRevision }, true, userId);
+    const cachedCustomBadges = typeof getCachedEncryptedCustomBadges === "function" ? getCachedEncryptedCustomBadges(userId) : [];
+    const rankByKey = new Map<string, number>();
+    parsed.order.forEach((key, index) => {
+        if (!rankByKey.has(key)) rankByKey.set(key, index);
+    });
+    const orderedCustomBadges = cachedCustomBadges
+        .map((badge, index) => ({
+            badge,
+            rank: rankByKey.get(customBadgeLayoutKey(badge.tooltip, badge.badge)) ?? parsed.order.length,
+            index,
+        }))
+        .sort((a, b) => (a.rank - b.rank) || (a.index - b.index))
+        .map(entry => entry.badge);
+    const seenSlots = new Set<string>();
+    const customBadgeSlotHashes: string[] = [];
+    for (const badge of orderedCustomBadges) {
+        const slotHash = bytesToBase64Url(await computeBadgeSlotHash(userId, `${badge.tooltip}:${badge.badge}`, session.badgeClientKey));
+        if (!seenSlots.has(slotHash)) {
+            seenSlots.add(slotHash);
+            customBadgeSlotHashes.push(slotHash);
+        }
+    }
+    const result = await sendPersonalLayoutRequest<{ revision: number }>(
+        "/v1/badges/layouts/save",
+        {
+            ownerToken,
+            encryptedPayload: bytesToBase64Url(payload),
+            expectedRevision,
+            ...(customBadgeSlotHashes.length > 0 ? { customBadgeSlotHashes } : {}),
+        },
+        true,
+        userId
+    );
     syncedLayouts.set(userId, { layout: parsed, revision: result.revision });
+    if (orderedCustomBadges.length > 0 && typeof syncCachedCustomBadgeOrder === "function") {
+        syncCachedCustomBadgeOrder(userId, orderedCustomBadges);
+    }
     await resetLocalBadgeLayout(userId);
     emitBadgeLayoutChange();
     return result.revision;
@@ -154,14 +193,22 @@ export async function deleteSharedBadgeLayout(userId: string, expectedRevision: 
     emitBadgeLayoutChange();
 }
 
+const EMPTY_SHARED_COSMETICS: SharedCosmeticBadge[] = [];
+const EMPTY_SHARED_BADGES: ProfileBadge[] = [];
+const sharedCosmeticBadgesCache = new WeakMap<object, ProfileBadge[]>();
+
 export function getVisibleBadgeLayoutCosmetics(userId: string) {
     if (PlainSettings.plugins.TestcordHelper?.showSharedCosmeticBadges === false
-        && userId !== getLayoutOwnerId() && userId !== UserStore.getCurrentUser()?.id) return [];
-    return getPersonalBadgeLayout(userId)?.cosmetics ?? [];
+        && userId !== getLayoutOwnerId() && userId !== UserStore.getCurrentUser()?.id) return EMPTY_SHARED_COSMETICS;
+    return getPersonalBadgeLayout(userId)?.cosmetics ?? EMPTY_SHARED_COSMETICS;
 }
 
 export function getSharedCosmeticBadges(userId: string): ProfileBadge[] {
-    return getVisibleBadgeLayoutCosmetics(userId).map(badge => ({
+    const cosmetics = getVisibleBadgeLayoutCosmetics(userId);
+    if (cosmetics.length === 0) return EMPTY_SHARED_BADGES;
+    let cached = sharedCosmeticBadgesCache.get(cosmetics);
+    if (cached) return cached;
+    cached = cosmetics.map(badge => ({
         id: `tc-shared-cosmetic-${encodeURIComponent(badge.key)}`,
         layoutKey: badge.key,
         cosmetic: true,
@@ -174,6 +221,8 @@ export function getSharedCosmeticBadges(userId: string): ProfileBadge[] {
         largeIconSrc: badge.largeIconSrc,
         obtainedAt: badge.obtainedAt,
     }));
+    sharedCosmeticBadgesCache.set(cosmetics, cached);
+    return cached;
 }
 
 export function startPersonalBadgeLayouts(onChange: () => void) {

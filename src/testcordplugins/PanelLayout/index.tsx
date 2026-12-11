@@ -286,30 +286,33 @@ function cssVal(val: string): string {
     return JSON.stringify(val);
 }
 
-// Class-indexed CSS selectors stamped onto live panel elements by updateDomAttributes().
+// Attribute-indexed CSS selectors stamped onto live panel elements by updateDomAttributes().
 // Replaces ~540 [class*=] substring wildcards in deracul-panel-layout / deracul-panel-custom
 // while keeping S's [class*=] selectors for one-time DOM discovery.
+// Uses custom data-* attributes instead of classes so React className reconciliation
+// (e.g. toggling disablePointersWhileSorting on <section> while reordering servers)
+// never strips the markers without needing to observe class mutations.
 const CS = {
-    panels: "section.vc-pl-panels",
-    panelContainer: "section.vc-pl-panels > .vc-pl-panel-container",
-    panelButtons: "section.vc-pl-panels > .vc-pl-panel-container > .vc-pl-panel-buttons",
-    panelButton: ".vc-pl-btn",
-    audioParent: ".vc-pl-audio-parent",
-    chevron: ".vc-pl-chevron",
-    callControls: ".vc-pl-call-controls",
-    callButton: ".vc-pl-btn",
-    accountWrapper: ".vc-pl-account-wrapper",
+    panels: "section[data-vc-pl-panels]",
+    panelContainer: "section[data-vc-pl-panels] > [data-vc-pl-panel-container]",
+    panelButtons: "section[data-vc-pl-panels] > [data-vc-pl-panel-container] > [data-vc-pl-panel-buttons]",
+    panelButton: "[data-vc-pl-btn]",
+    audioParent: "[data-vc-pl-audio-parent]",
+    chevron: "[data-vc-pl-chevron]",
+    callControls: "[data-vc-pl-call-controls]",
+    callButton: "[data-vc-pl-btn]",
+    accountWrapper: "[data-vc-pl-account-wrapper]",
 } as const;
 
-const STAMPED_CLASSES = [
-    "vc-pl-panels",
-    "vc-pl-panel-container",
-    "vc-pl-panel-buttons",
-    "vc-pl-call-controls",
-    "vc-pl-audio-parent",
-    "vc-pl-chevron",
-    "vc-pl-btn",
-    "vc-pl-account-wrapper",
+const STAMPED_ATTRS = [
+    "data-vc-pl-panels",
+    "data-vc-pl-panel-container",
+    "data-vc-pl-panel-buttons",
+    "data-vc-pl-call-controls",
+    "data-vc-pl-audio-parent",
+    "data-vc-pl-chevron",
+    "data-vc-pl-btn",
+    "data-vc-pl-account-wrapper",
 ] as const;
 
 function getBtnSelector(canonical: string): string {
@@ -519,55 +522,49 @@ function unpatchAudioParentRects() {
     patchedAudioParents.clear();
 }
 
-function clearStampedClasses() {
-    for (const cls of STAMPED_CLASSES) {
-        document.querySelectorAll(`.${cls}`).forEach(el => el.classList.remove(cls));
+function clearStampedAttributes() {
+    for (const attr of STAMPED_ATTRS) {
+        document.querySelectorAll(`[${attr}]`).forEach(el => el.removeAttribute(attr));
     }
+}
+
+function stampAttr(el: HTMLElement, attr: string) {
+    if (!el.hasAttribute(attr)) el.setAttribute(attr, "");
 }
 
 function updateDomAttributes() {
     const root = observedPanelsRoot?.isConnected
         ? observedPanelsRoot
         : document.querySelector<HTMLElement>(S.panelsContainer);
-    if (root && !root.classList.contains("vc-pl-panels")) {
-        root.classList.add("vc-pl-panels");
-    }
+    if (root) stampAttr(root, "data-vc-pl-panels");
 
     const panelButtonsEl = root
         ? root.querySelector<HTMLElement>(SCOPED_PANEL_BUTTONS_SELECTOR)
         : document.querySelector<HTMLElement>(S.panelButtons);
     if (panelButtonsEl) {
-        if (!panelButtonsEl.classList.contains("vc-pl-panel-buttons")) {
-            panelButtonsEl.classList.add("vc-pl-panel-buttons");
-        }
+        stampAttr(panelButtonsEl, "data-vc-pl-panel-buttons");
         const panelContainerEl = panelButtonsEl.parentElement;
-        if (panelContainerEl && !panelContainerEl.classList.contains("vc-pl-panel-container")) {
-            panelContainerEl.classList.add("vc-pl-panel-container");
-        }
+        if (panelContainerEl) stampAttr(panelContainerEl, "data-vc-pl-panel-container");
         for (const btn of Array.from(panelButtonsEl.querySelectorAll<HTMLElement>(S.panelButton))) {
-            if (!btn.classList.contains("vc-pl-btn")) btn.classList.add("vc-pl-btn");
+            stampAttr(btn, "data-vc-pl-btn");
         }
         for (const chev of Array.from(panelButtonsEl.querySelectorAll<HTMLElement>(S.chevron))) {
-            if (!chev.classList.contains("vc-pl-chevron")) chev.classList.add("vc-pl-chevron");
+            stampAttr(chev, "data-vc-pl-chevron");
         }
     }
 
     const accountWrapperEl = root
         ? root.querySelector<HTMLElement>(S.accountWrapper)
         : document.querySelector<HTMLElement>(S.accountWrapper);
-    if (accountWrapperEl && !accountWrapperEl.classList.contains("vc-pl-account-wrapper")) {
-        accountWrapperEl.classList.add("vc-pl-account-wrapper");
-    }
+    if (accountWrapperEl) stampAttr(accountWrapperEl, "data-vc-pl-account-wrapper");
 
     const callControlsEl = root
         ? root.querySelector<HTMLElement>(S.callControls)
         : document.querySelector<HTMLElement>(S.callControls);
     if (callControlsEl) {
-        if (!callControlsEl.classList.contains("vc-pl-call-controls")) {
-            callControlsEl.classList.add("vc-pl-call-controls");
-        }
+        stampAttr(callControlsEl, "data-vc-pl-call-controls");
         for (const btn of Array.from(callControlsEl.querySelectorAll<HTMLElement>(S.callButton))) {
-            if (!btn.classList.contains("vc-pl-btn")) btn.classList.add("vc-pl-btn");
+            stampAttr(btn, "data-vc-pl-btn");
         }
     }
 
@@ -583,9 +580,7 @@ function updateDomAttributes() {
 
     if (panelButtonsEl) {
         for (const parent of Array.from(panelButtonsEl.querySelectorAll<HTMLElement>(`:scope > ${S.audioParent}`))) {
-            if (!parent.classList.contains("vc-pl-audio-parent")) {
-                parent.classList.add("vc-pl-audio-parent");
-            }
+            stampAttr(parent, "data-vc-pl-audio-parent");
             const owner = AUDIO_BUTTON_PAIRS.find(([primary, options]) =>
                 parent.querySelector(`[data-deracul-label=${cssVal(primary)}], [data-deracul-label=${cssVal(options)}]`)
             );
@@ -1192,7 +1187,7 @@ function buildCustomCSS(): string {
            flow trick) MUST stay position:static — forcing it absolute breaks its
            containing block and makes the banner overlap the panel module.
            Avoid ancestor [class*="mask_"] to prevent Blink WholeSubtreeInvalidation (~82ms). */
-        ${CS.panels} > div:not(.vc-pl-panel-container):not(.vc-panel-layout-modules-container) [class*="wrapper_"] {
+        ${CS.panels} > div:not([data-vc-pl-panel-container]):not(.vc-panel-layout-modules-container) [class*="wrapper_"] {
             z-index: 2 !important;
         }
         ${CS.panels} .vc-whos-watching-screenshare-panel,
@@ -4208,7 +4203,7 @@ export default definePlugin({
         stopModuleManager();
         stopObserver();
         unpatchAudioParentRects();
-        clearStampedClasses();
+        clearStampedAttributes();
         SettingsStore.removeChangeListener("plugins.TestcordHelper.userAreaButtonIconColor", apply);
         document.getElementById(STYLE_ID)?.remove();
         document.getElementById(CUSTOM_STYLE_ID)?.remove();
