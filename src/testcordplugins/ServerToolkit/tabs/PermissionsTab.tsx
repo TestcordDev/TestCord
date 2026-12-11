@@ -4,82 +4,38 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Guild } from "@vencord/discord-types";
-import { Forms, GuildMemberStore, GuildRoleStore, PermissionsBits, React, useMemo, UserStore } from "@webpack/common";
+import { CheckmarkLargeBoldIcon, XSmallIcon } from "@components/Icons";
+import { getPermissionTitle } from "@plugins/permissionsViewer/utils";
+import { makeLazy } from "@utils/lazy";
+import type { Guild } from "@vencord/discord-types";
+import { PermissionsBits, PermissionStore, UserStore, useStateFromStores } from "@webpack/common";
 
-export const PERM_LABELS: Record<string, string> = {
-    ADMINISTRATOR: "Administrator",
-    MANAGE_GUILD: "Manage Server",
-    MANAGE_ROLES: "Manage Roles",
-    MANAGE_CHANNELS: "Manage Channels",
-    MANAGE_WEBHOOKS: "Manage Webhooks",
-    MANAGE_GUILD_EXPRESSIONS: "Manage Expressions",
-    MANAGE_NICKNAMES: "Manage Nicknames",
-    KICK_MEMBERS: "Kick Members",
-    BAN_MEMBERS: "Ban Members",
-    VIEW_AUDIT_LOG: "View Audit Log",
-    CREATE_INSTANT_INVITE: "Create Invite",
-    CHANGE_NICKNAME: "Change Nickname",
-    MENTION_EVERYONE: "Mention @everyone",
-    MANAGE_MESSAGES: "Manage Messages",
-    MUTE_MEMBERS: "Mute Members",
-    DEAFEN_MEMBERS: "Deafen Members",
-    MOVE_MEMBERS: "Move Members",
-};
+import { Section } from "../components";
+
+export const permissionEntries = makeLazy(() => Array.from(
+    new Set(Object.values(PermissionsBits).filter(bit => typeof bit === "bigint" && bit > 0n && (bit & (bit - 1n)) === 0n)),
+    bit => ({ bit, label: getPermissionTitle(bit) })
+));
 
 export function PermissionsTab({ guild }: { guild: Guild; }) {
-    const me = UserStore.getCurrentUser();
-
-    const myPerms: bigint = useMemo(() => {
-        const member = (GuildMemberStore as any).getMember?.(guild.id, me.id);
-        if (!member) return 0n;
-        if ((guild as any).ownerId === me.id) {
-            // Owner has all perms
-            return BigInt("0xFFFFFFFFFFFFFFFF");
-        }
-        const rolesObj = GuildRoleStore.getRolesSnapshot(guild.id) ?? {};
-        let total = 0n;
-        const everyone = rolesObj[guild.id];
-        if (everyone) total |= BigInt(everyone.permissions ?? 0);
-        for (const rid of member.roles ?? []) {
-            const r = rolesObj[rid];
-            if (r) total |= BigInt(r.permissions ?? 0);
-        }
-        return total;
-    }, [guild.id, me.id]);
-
-    const isOwner = (guild as any).ownerId === me.id;
-    const isAdmin = (myPerms & BigInt(PermissionsBits?.ADMINISTRATOR ?? 0x8n)) !== 0n;
-
-    const has = (bit: bigint | number | undefined) => {
-        if (bit == null) return false;
-        return (myPerms & BigInt(bit)) !== 0n || isAdmin || isOwner;
-    };
+    const owner = useStateFromStores([UserStore], () => UserStore.getCurrentUser().id === guild.ownerId, [guild.ownerId]);
+    const perms = useStateFromStores([PermissionStore], () => PermissionStore.getGuildPermissions(guild), [guild]);
+    const admin = (perms & PermissionsBits.ADMINISTRATOR) !== 0n;
 
     return (
-        <div className="gt-perms">
-            <Forms.FormSection title={`Your role in ${guild.name}`}>
-                <div className="gt-perm-summary">
-                    {isOwner && <span className="gt-pill gt-pill-good">Owner</span>}
-                    {isAdmin && !isOwner && <span className="gt-pill gt-pill-good">Administrator</span>}
-                    {!isOwner && !isAdmin && <span className="gt-pill">Regular member</span>}
-                </div>
-            </Forms.FormSection>
-
-            <Forms.FormSection title="Permission breakdown">
-                <div className="gt-perm-grid">
-                    {Object.entries(PERM_LABELS).map(([key, label]) => {
-                        const bit = (PermissionsBits as any)?.[key];
-                        const ok = has(bit);
-                        return (
-                            <div key={key} className={`gt-perm-row ${ok ? "gt-perm-yes" : "gt-perm-no"}`}>
-                                <span className="gt-perm-icon">{ok ? "✓" : "✗"}</span>
-                                <span className="gt-perm-label">{label}</span>
-                            </div>
-                        );
-                    })}
-                </div>
-            </Forms.FormSection>
-        </div>
+        <Section title="Server permissions">
+            <p className="vc-st-muted">{owner ? "Server owner" : admin ? "Administrator" : "Member"}. Channel overrides aren't included.</p>
+            <ul className="vc-st-permissions">
+                {permissionEntries().map(({ bit, label }) => {
+                    const allowed = owner || admin || (perms & bit) === bit;
+                    const Icon = allowed ? CheckmarkLargeBoldIcon : XSmallIcon;
+                    return (
+                        <li key={String(bit)} data-allowed={allowed}>
+                            <Icon width={16} height={16} aria-label={allowed ? "Granted" : "Not granted"} /> {label}
+                        </li>
+                    );
+                })}
+            </ul>
+        </Section>
     );
 }

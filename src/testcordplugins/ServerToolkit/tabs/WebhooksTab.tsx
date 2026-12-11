@@ -4,74 +4,69 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { copyWithToast } from "@utils/discord";
-import { Guild } from "@vencord/discord-types";
-import { Forms, React, RestAPI, Text, useEffect, useState } from "@webpack/common";
+import { Button } from "@components/Button";
+import { TextIcon } from "@components/Icons";
+import type { Guild } from "@vencord/discord-types";
+import { ChannelStore, Constants, useEffect, useState, useStateFromStores } from "@webpack/common";
 
-import { logger } from "../settings";
+import { CopyText, Section } from "../components";
+import { discordRest } from "../requests";
+
+interface Webhook {
+    id: string;
+    name: string | null;
+    channel_id: string | null;
+}
+
+function WebhookRow({ hook }: { hook: Webhook; }) {
+    const id = hook.channel_id;
+    const channel = useStateFromStores([ChannelStore], () => id ? ChannelStore.getChannel(id) : null, [id]);
+    return (
+        <li className="vc-st-record">
+            <div className="vc-st-record-main">
+                <span>{hook.name ?? "Unnamed webhook"}</span>
+                {id ? (
+                    <CopyText className="vc-st-icon-label vc-st-muted" value={id} label="webhook channel ID">
+                        <TextIcon width={14} height={14} aria-hidden="true" />{channel?.name ?? "Unknown channel"}
+                    </CopyText>
+                ) : <span className="vc-st-muted">No channel</span>}
+            </div>
+            <CopyText className="vc-st-id" value={hook.id} label="webhook ID" />
+        </li>
+    );
+}
 
 export function WebhooksTab({ guild }: { guild: Guild; }) {
-    const [state, setState] = useState<"idle" | "loading" | "denied" | "error" | "done">("idle");
-    const [hooks, setHooks] = useState<any[]>([]);
-    const [err, setErr] = useState<string>("");
+    const [attempt, setAttempt] = useState(0);
+    const [result, setResult] = useState<Webhook[] | "loading" | "denied" | "error">("loading");
 
     useEffect(() => {
-        let cancelled = false;
-        (async () => {
-            setState("loading");
-            try {
-                const res = await RestAPI.get({ url: `/guilds/${guild.id}/webhooks` });
-                if (cancelled) return;
-                setHooks(res.body ?? []);
-                setState("done");
-            } catch (e: any) {
-                if (cancelled) return;
-                logger.warn("Webhook fetch failed", e);
-                if (e?.status === 403) setState("denied");
-                else {
-                    setErr(e?.message ?? String(e));
-                    setState("error");
-                }
-            }
-        })();
-        return () => { cancelled = true; };
-    }, [guild.id]);
+        let current = true;
+        setResult("loading");
+        discordRest.get({ url: Constants.Endpoints.GUILD_WEBHOOKS(guild.id) }).then(({ body }: { body: Webhook[]; }) => {
+            if (current) setResult(body.map(({ id, name, channel_id }) => ({ id, name, channel_id })));
+        }).catch((error: unknown) => {
+            if (!current) return;
+            const denied = typeof error === "object" && error !== null && "status" in error && error.status === 403;
+            setResult(denied ? "denied" : "error");
+        });
+        return () => { current = false; };
+    }, [guild.id, attempt]);
 
     return (
-        <div className="gt-webhooks">
-            <Forms.FormSection title="Webhooks">
-                {state === "loading" && <Text variant="text-sm/normal">Loading…</Text>}
-                {state === "denied" && (
-                    <Text variant="text-sm/normal" style={{ color: "var(--text-muted)" }}>
-                        You don't have Manage Webhooks permission in this server.
-                    </Text>
-                )}
-                {state === "error" && (
-                    <Text variant="text-sm/normal" style={{ color: "var(--text-danger)" }}>
-                        Failed: {err}
-                    </Text>
-                )}
-                {state === "done" && hooks.length === 0 && (
-                    <Text variant="text-sm/normal" style={{ color: "var(--text-muted)" }}>No webhooks.</Text>
-                )}
-                {state === "done" && hooks.length > 0 && (
-                    <div className="gt-webhook-list">
-                        {hooks.map(h => (
-                            <div key={h.id} className="gt-webhook-row">
-                                <span className="gt-webhook-name">{h.name}</span>
-                                <span className="gt-webhook-channel">→ #{h.channel_id}</span>
-                                <span
-                                    className="gt-webhook-id"
-                                    onClick={() => copyWithToast(h.id)}
-                                    style={{ cursor: "pointer", textDecoration: "underline" }}
-                                >
-                                    {h.id}
-                                </span>
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </Forms.FormSection>
-        </div>
+        <Section title={Array.isArray(result) ? `Webhooks (${result.length})` : "Webhooks"}>
+            {result === "loading" ? <p className="vc-st-muted" role="status">Loading webhooks…</p> : result === "denied" ? (
+                <p className="vc-st-muted">You need Manage Webhooks permission to view this list.</p>
+            ) : result === "error" ? (
+                <div className="vc-st-toolbar">
+                    <p className="vc-st-danger" role="status">Couldn't load webhooks.</p>
+                    <Button size="small" variant="secondary" onClick={() => setAttempt(n => n + 1)}>Retry</Button>
+                </div>
+            ) : result.length ? (
+                <ul className="vc-st-list">
+                    {result.map(hook => <WebhookRow key={hook.id} hook={hook} />)}
+                </ul>
+            ) : <p className="vc-st-muted">No webhooks.</p>}
+        </Section>
     );
 }

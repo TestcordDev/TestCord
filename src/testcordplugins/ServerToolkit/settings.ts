@@ -168,17 +168,35 @@ export const settings = definePluginSettings({
 
 export interface MirrorPair { src: string; tgt: string; }
 
+function createsCycle(pairs: ReadonlyMap<string, string>, src: string, tgt: string) {
+    for (let next: string | undefined = tgt; next; next = pairs.get(next)) {
+        if (next === src) return true;
+    }
+    return false;
+}
+
 export function getMirrorPairs(): MirrorPair[] {
     try {
-        const v = JSON.parse(settings.store.mirrorPairs || "[]");
-        return Array.isArray(v) ? v.filter(p => p && typeof p.src === "string" && typeof p.tgt === "string") : [];
+        const values: unknown = JSON.parse(settings.store.mirrorPairs || "[]");
+        const pairs = new Map<string, string>();
+        if (Array.isArray(values)) for (const value of values) {
+            if (!value || typeof value.src !== "string" || typeof value.tgt !== "string" || !value.src || !value.tgt) continue;
+            if (!createsCycle(pairs, value.src, value.tgt)) pairs.set(value.src, value.tgt);
+        }
+        return Array.from(pairs, ([src, tgt]) => ({ src, tgt }));
     } catch {
         return [];
     }
 }
 
 export function setMirrorPair(src: string, tgt: string, on: boolean) {
-    const rest = getMirrorPairs().filter(p => p.src !== src);
-    if (on) rest.push({ src, tgt });
-    settings.store.mirrorPairs = JSON.stringify(rest);
+    const pairs = new Map(getMirrorPairs().map(p => [p.src, p.tgt]));
+    if (on) {
+        if (!src || !tgt || createsCycle(pairs, src, tgt)) return false;
+        pairs.set(src, tgt);
+    } else if (pairs.get(src) === tgt) {
+        pairs.delete(src);
+    }
+    settings.store.mirrorPairs = JSON.stringify(Array.from(pairs, ([src, tgt]) => ({ src, tgt })));
+    return true;
 }

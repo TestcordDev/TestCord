@@ -4,276 +4,173 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { Button } from "@components/Button";
 import { FormSwitch } from "@components/FormSwitch";
-import {
-    ModalContent,
-    ModalFooter,
-    ModalProps,
-    openModal,
-} from "@utils/modal";
-import {
-    Button,
-    Forms,
-    GuildStore,
-    Modal,
-    React,
-    Select,
-    Text,
-    TextInput,
-    useEffect,
-    useMemo,
-    useRef,
-    UserStore,
-    useState,
-} from "@webpack/common";
+import type { Guild, RenderModalProps } from "@vencord/discord-types";
+import { GuildStore, Modal, openModal, Select, useEffect, useRef, UserStore, useState, useStateFromStores } from "@webpack/common";
 
-import { type CopyOptions,runCopy } from "./copy/engine";
+import { type LogEntry, ProgressLog, Section, ToolkitInput } from "./components";
+import { type CopyOptions, runCopy } from "./copy/engine";
 import { settings } from "./settings";
 
-type AnyGuild = {
-    id: string;
-    name: string;
-    ownerId?: string;
-    [k: string]: any;
-};
+let activeCopy: AbortController | null = null;
 
-export function openCopyModal(guild: AnyGuild) {
-    openModal(props => <CopyModal modalProps={{ ...props, title: `Duplicate Server: ${guild.name}` }} guild={guild} />);
+export function stopCopy() {
+    activeCopy?.abort();
 }
 
-function CopyModal({ modalProps, guild }: { modalProps: ModalProps; guild: AnyGuild; }) {
-    const me = UserStore.getCurrentUser();
+export function openCopyModal(guild: Guild) {
+    openModal(props => <CopyModal modalProps={props} guild={guild} />, { modalKey: "vc-st-duplicate" });
+}
 
-    const ownedGuilds = useMemo(() => {
-        const all: Record<string, AnyGuild> = (GuildStore as any).getGuilds?.() ?? {};
-        return Object.values(all).filter(g => g.ownerId === me.id && g.id !== guild.id);
-    }, [guild.id, me.id]);
+function CopyModal({ modalProps, guild }: { modalProps: RenderModalProps; guild: Guild; }) {
+    const ownedGuilds = useStateFromStores([GuildStore, UserStore], () => {
+        const me = UserStore.getCurrentUser().id;
+        return Object.values(GuildStore.getGuilds()).filter(g => g.ownerId === me && g.id !== guild.id).sort((a, b) => a.name.localeCompare(b.name));
+    }, [guild.id], (before, after) => before.length === after.length && before.every((server, i) => server === after[i]));
 
-    const [targetMode, setTargetMode] = useState<"new" | "existing">("new");
-    const [newName, setNewName] = useState<string>(guild.name);
-    const [existingId, setExistingId] = useState<string>(ownedGuilds[0]?.id ?? "");
-
-    const s = settings.use([
-        "defaultIncludeRoles",
-        "defaultIncludeChannels",
-        "defaultIncludeEmojis",
-        "defaultIncludeStickers",
-        "defaultIncludeWebhooks",
-        "defaultIncludeServerSettings",
-        "defaultIncludeOwnNickname",
-        "defaultIncludeBots",
-        "emojiCount",
-        "stickerCount",
-    ]);
-
-    const [incRoles, setIncRoles] = useState(s.defaultIncludeRoles);
-    const [incChannels, setIncChannels] = useState(s.defaultIncludeChannels);
-    const [incEmojis, setIncEmojis] = useState(s.defaultIncludeEmojis);
-    const [incStickers, setIncStickers] = useState(s.defaultIncludeStickers);
-    const [incWebhooks, setIncWebhooks] = useState(s.defaultIncludeWebhooks);
-    const [incServerSettings, setIncServerSettings] = useState(s.defaultIncludeServerSettings);
-    const [incOwnNick, setIncOwnNick] = useState(s.defaultIncludeOwnNickname);
-    const [incOtherNicks, setIncOtherNicks] = useState(false);
-    const [incBots, setIncBots] = useState(s.defaultIncludeBots);
-
-    const [wipeRoles, setWipeRoles] = useState(false);
-    const [wipeChannels, setWipeChannels] = useState(false);
-    const [wipeEmojis, setWipeEmojis] = useState(false);
-    const [wipeStickers, setWipeStickers] = useState(false);
-    const [confirmText, setConfirmText] = useState("");
-
+    const [mode, setMode] = useState<"new" | "existing">("new");
+    const [newName, setNewName] = useState(guild.name);
+    const [existingName, setExistingName] = useState("");
+    const [existingId, setExistingId] = useState(ownedGuilds[0]?.id ?? "");
+    const [include, setInclude] = useState<CopyOptions["include"]>(() => {
+        const s = settings.store;
+        return {
+            roles: s.defaultIncludeRoles,
+            channels: s.defaultIncludeChannels,
+            emojis: s.defaultIncludeEmojis,
+            stickers: s.defaultIncludeStickers,
+            webhooks: s.defaultIncludeWebhooks,
+            serverSettings: s.defaultIncludeServerSettings,
+            ownNickname: s.defaultIncludeOwnNickname,
+            otherNicknames: false,
+            bots: s.defaultIncludeBots,
+        };
+    });
+    const [wipe, setWipe] = useState<CopyOptions["wipe"]>({ roles: false, channels: false, emojis: false, stickers: false });
+    const [confirmation, setConfirmation] = useState("");
     const [running, setRunning] = useState(false);
-    const [log, setLog] = useState<string[]>([]);
-    const abortRef = useRef<AbortController | null>(null);
+    const [log, setLog] = useState<LogEntry[]>([]);
+    const current = useRef<AbortController | null>(null);
 
-    useEffect(() => () => abortRef.current?.abort(), []);
+    useEffect(() => () => {
+        current.current?.abort();
+        current.current = null;
+    }, []);
 
-    function closeModal() {
-        abortRef.current?.abort();
-        modalProps.onClose();
-    }
+    const existing = mode === "existing";
+    const destination = ownedGuilds.find(g => g.id === existingId);
+    const destructive = existing && Object.values(wipe).some(Boolean);
+    const name = (existing ? existingName : newName).trim();
+    const effectiveInclude = { ...include, webhooks: include.channels && include.webhooks, otherNicknames: existing && include.otherNicknames };
+    const canRun = !running && (existing ? !!destination && (name.length === 0 || name.length >= 2) : name.length >= 2)
+        && (!destructive || confirmation === "OVERWRITE") && (Object.values(effectiveInclude).some(Boolean) || (existing && !!name));
 
-    const anyWipe = wipeRoles || wipeChannels || wipeEmojis || wipeStickers;
-    const needsConfirm = targetMode === "existing" && anyWipe;
-    const confirmOk = !needsConfirm || confirmText === "OVERWRITE";
-
-    const canRun =
-        !running &&
-        confirmOk &&
-        newName.trim().length >= 2 &&
-        (targetMode === "new" ? true : !!existingId) &&
-        (incRoles || incChannels || incEmojis || incStickers || incWebhooks || incServerSettings || incOwnNick || incBots);
-
-    const append = (line: string) => setLog(prev => [...prev, line]);
-
-    async function handleRun() {
-        abortRef.current?.abort();
+    async function start() {
+        if (!canRun) return;
+        if (activeCopy) {
+            setLog([{ id: 0, text: "Another duplication is still running or stopping.", level: "warning" }]);
+            return;
+        }
         const controller = new AbortController();
-        abortRef.current = controller;
-        setRunning(true);
+        current.current = activeCopy = controller;
         setLog([]);
-        const opts: CopyOptions = {
-            source: guild,
-            target: targetMode === "new"
-                ? { kind: "new", name: newName.trim() }
-                : { kind: "existing", guildId: existingId, name: newName.trim() },
-            include: {
-                roles: incRoles,
-                channels: incChannels,
-                emojis: incEmojis,
-                stickers: incStickers,
-                webhooks: incWebhooks,
-                serverSettings: incServerSettings,
-                ownNickname: incOwnNick,
-                otherNicknames: incOtherNicks,
-                bots: incBots,
-            },
-            wipe: {
-                roles: wipeRoles,
-                channels: wipeChannels,
-                emojis: wipeEmojis,
-                stickers: wipeStickers,
-            },
-            limits: {
-                emojis: s.emojiCount,
-                stickers: s.stickerCount,
-            },
-            signal: controller.signal,
-            onLog: append,
+        setRunning(true);
+        const s = settings.store;
+        const append = (text: string, level: LogEntry["level"] = "info") => {
+            if (current.current === controller) setLog(prev => [...prev, { id: prev.length, text, level }]);
         };
         try {
-            await runCopy(opts);
-            if (!controller.signal.aborted) append("✓ Done.");
-        } catch (e: any) {
-            if (!controller.signal.aborted) append(`✗ Failed: ${e?.message ?? String(e)}`);
+            await runCopy({
+                source: guild,
+                target: existing ? { kind: "existing", guildId: existingId, name: name || undefined } : { kind: "new", name },
+                include: effectiveInclude,
+                wipe,
+                limits: { emojis: s.emojiCount, stickers: s.stickerCount, nicknames: s.nicknameBudgetThreshold },
+                signal: controller.signal,
+                onLog: append,
+            });
+        } catch (error) {
+            if (controller.signal.aborted) append("Stopped. Changes already made were not undone.", "warning");
+            else append(error instanceof Error ? error.message : "Could not duplicate the server.", "error");
         } finally {
-            if (!controller.signal.aborted) setRunning(false);
+            activeCopy = null;
+            if (current.current === controller) {
+                current.current = null;
+                setRunning(false);
+                setConfirmation("");
+            }
         }
     }
 
+    function chooseMode(next: typeof mode) {
+        setMode(next);
+        setConfirmation("");
+    }
+
+    const copySwitch = (key: keyof typeof include, title: string, description?: string, unavailable = false) => (
+        <FormSwitch title={title} description={description} value={!unavailable && include[key]} disabled={running || unavailable}
+            onChange={value => setInclude(prev => ({ ...prev, [key]: value }))} />
+    );
+
     return (
-        <Modal
-            {...modalProps}
-            onClose={closeModal}
-            size="lg"
-            className="guild-toolkit-modal"
-            title={`Duplicate Server: ${guild.name}`}
-        >
-            <ModalContent className="guild-toolkit-content">
-                <Forms.FormSection title="Target">
-                    <div className="gt-target-toggle">
-                        <Button
-                            size={Button.Sizes.SMALL}
-                            color={targetMode === "new" ? Button.Colors.BRAND : Button.Colors.PRIMARY}
-                            className={targetMode === "new" ? "gt-mode-btn gt-selected" : "gt-mode-btn"}
-                            onClick={() => setTargetMode("new")}
-                        >
-                            Create new server
-                        </Button>
-                        <Button
-                            size={Button.Sizes.SMALL}
-                            color={targetMode === "existing" ? Button.Colors.BRAND : Button.Colors.PRIMARY}
-                            className={targetMode === "existing" ? "gt-mode-btn gt-selected" : "gt-mode-btn"}
-                            onClick={() => setTargetMode("existing")}
-                            disabled={ownedGuilds.length === 0}
-                        >
-                            Use existing server I own
-                        </Button>
+        <Modal {...modalProps} size="lg" title={`Duplicate Server: ${guild.name}`} actions={[
+            { text: "Close", variant: "secondary", onClick: () => { current.current?.abort(); modalProps.onClose(); }, disabled: running },
+            running ? { text: "Stop", variant: "critical-primary", onClick: stopCopy }
+                : { text: "Start duplication", variant: destructive ? "critical-primary" : "primary", onClick: start, disabled: !canRun },
+        ]}>
+            <div className="vc-st-content">
+                <Section title="Destination">
+                    <div className="vc-st-toolbar">
+                        <Button size="small" variant={existing ? "secondary" : "primary"} aria-pressed={!existing} disabled={running} onClick={() => chooseMode("new")}>Create a new server</Button>
+                        <Button size="small" variant={existing ? "primary" : "secondary"} aria-pressed={existing} disabled={running || !ownedGuilds.length} onClick={() => chooseMode("existing")}>Use a server I own</Button>
                     </div>
-
-                    {targetMode === "new" ? (
-                        <TextInput
-                            placeholder="New server name"
-                            value={newName}
-                            onChange={setNewName}
-                            maxLength={100}
-                            className="gt-input"
-                        />
+                    {existing ? (
+                        <>
+                            <Select options={ownedGuilds.map(g => ({ value: g.id, label: g.name }))} placeholder="Choose a destination server"
+                                isSelected={(value: string) => value === destination?.id} isDisabled={running} serialize={(value: string) => value}
+                                select={(value: string) => { setExistingId(value); setExistingName(""); setConfirmation(""); }} />
+                            <ToolkitInput fullWidth aria-label="New name for the destination server" placeholder="New name (optional)" maxLength={100} disabled={running} value={existingName} onChange={setExistingName} />
+                        </>
                     ) : (
-                        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                            <Select
-                                options={ownedGuilds.map(g => ({ label: g.name, value: g.id }))}
-                                isSelected={(v: string) => v === existingId}
-                                select={(v: string) => setExistingId(v)}
-                                serialize={(v: string) => v}
-                            />
-                            <TextInput
-                                placeholder="Overwrite server name to..."
-                                value={newName}
-                                onChange={setNewName}
-                                maxLength={100}
-                                className="gt-input"
-                            />
-                        </div>
+                        <ToolkitInput fullWidth aria-label="New server name" placeholder="New server name" maxLength={100} disabled={running} value={newName} onChange={setNewName} />
                     )}
-                </Forms.FormSection>
+                </Section>
 
-                <Forms.FormSection title="What to copy">
-                    <FormSwitch value={incRoles} onChange={setIncRoles} title="Roles" />
-                    <FormSwitch value={incChannels} onChange={setIncChannels} title="Channels" />
-                    <FormSwitch value={incEmojis} onChange={setIncEmojis} title="Emojis" />
-                    <FormSwitch value={incStickers} onChange={setIncStickers} title="Stickers" />
-                    <FormSwitch value={incWebhooks} onChange={setIncWebhooks} title="Webhooks" />
-                    <FormSwitch value={incServerSettings} onChange={setIncServerSettings} title="Server settings" description="Icon, banner, splash, AFK config, verification level, etc." />
-                    <FormSwitch value={incOwnNick} onChange={setIncOwnNick} title="Your own nickname" description="Your nickname in the source server" />
-                    <FormSwitch value={incOtherNicks} onChange={setIncOtherNicks} title="Other members' nicknames" description="Requires Manage Nicknames on the target. Members must already be in the target server." />
-                    <FormSwitch value={incBots} onChange={setIncBots} title="Bot list" description="Create a #bots-list channel with invite links for all bots" />
-                </Forms.FormSection>
+                <Section title="What to copy">
+                    <div>
+                        {copySwitch("roles", "Roles", "Copy role settings and permissions. Member assignments aren't copied.")}
+                        {copySwitch("channels", "Channels and categories", "Channels with role overrides require those roles to be copied too.")}
+                        {copySwitch("emojis", "Emojis")}
+                        {copySwitch("stickers", "Stickers")}
+                        {copySwitch("webhooks", "Webhooks", "Recreate incoming webhooks in copied channels. Their URLs will change.", !include.channels)}
+                        {copySwitch("serverSettings", "Server settings", "Copy the icon, configuration, and supported banner or splash. Channel assignments require copied channels.")}
+                        {copySwitch("ownNickname", "Your nickname")}
+                        {existing ? copySwitch("otherNicknames", "Other members’ nicknames", "Only members loaded in both servers can be updated.") : null}
+                        {copySwitch("bots", "Bot list", "Create a channel with invite links for bots loaded by your client.")}
+                    </div>
+                </Section>
 
-                {targetMode === "existing" && (
-                    <Forms.FormSection title="Wipe target before copying">
-                        <Text style={{ color: "var(--text-danger)", marginBottom: 8 }}>
-                            Destructive. Deleted items cannot be recovered.
-                        </Text>
-                        <FormSwitch value={wipeRoles} onChange={setWipeRoles} title="Wipe roles" description="Delete all non-managed roles below your highest role" />
-                        <FormSwitch value={wipeChannels} onChange={setWipeChannels} title="Wipe channels" description="Delete all channels and categories" />
-                        <FormSwitch value={wipeEmojis} onChange={setWipeEmojis} title="Wipe emojis" description="Delete all custom emojis" />
-                        <FormSwitch value={wipeStickers} onChange={setWipeStickers} title="Wipe stickers" description="Delete all custom stickers" />
-
-                        {anyWipe && (
-                            <>
-                                <Forms.FormText>Type <strong>OVERWRITE</strong> to confirm:</Forms.FormText>
-                                <TextInput
-                                    placeholder="OVERWRITE"
-                                    value={confirmText}
-                                    onChange={setConfirmText}
-                                    className="gt-input"
-                                />
-                            </>
-                        )}
-                    </Forms.FormSection>
-                )}
-
-                {log.length > 0 && (
-                    <Forms.FormSection title="Progress">
-                        <div className="gt-log">
-                            {log.map((line, i) => (
-                                <div key={i} className="gt-log-line">{line}</div>
+                {existing ? (
+                    <Section title="Delete items before copying">
+                        <p className="vc-st-danger">These changes cannot be undone.</p>
+                        <div>
+                            {(["roles", "channels", "emojis", "stickers"] as const).map(key => (
+                                <FormSwitch key={key} title={`Delete existing ${key}`} value={wipe[key]} disabled={running}
+                                    onChange={value => { setWipe(prev => ({ ...prev, [key]: value })); setConfirmation(""); }} />
                             ))}
                         </div>
-                    </Forms.FormSection>
-                )}
-            </ModalContent>
+                        {destructive ? (
+                            <>
+                                <p>Type <strong>OVERWRITE</strong> to confirm deletion in <strong>{destination?.name ?? "the destination"}</strong>.</p>
+                                <ToolkitInput fullWidth aria-label="Type OVERWRITE to confirm deletion" placeholder="OVERWRITE" disabled={running} value={confirmation} onChange={setConfirmation} />
+                            </>
+                        ) : null}
+                    </Section>
+                ) : null}
 
-            <ModalFooter>
-                <div style={{ display: "flex", gap: "12px", marginLeft: "auto" }}>
-                    <Button
-                        color={Button.Colors.PRIMARY}
-                        look={Button.Looks.LINK}
-                        onClick={closeModal}
-                        disabled={running}
-                    >
-                        {running ? "Running…" : "Close"}
-                    </Button>
-                    <Button
-                        color={Button.Colors.BRAND}
-                        onClick={handleRun}
-                        disabled={!canRun}
-                    >
-                        {running ? "Duplicating…" : "Start duplication"}
-                    </Button>
-                </div>
-            </ModalFooter>
+                {log.length ? <ProgressLog entries={log} /> : null}
+            </div>
         </Modal>
     );
 }

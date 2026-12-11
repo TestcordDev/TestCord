@@ -4,120 +4,74 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { copyWithToast } from "@utils/discord";
-import { Guild } from "@vencord/discord-types";
-import { Forms, GuildRoleStore, PermissionsBits, React, TextInput, useMemo, useState } from "@webpack/common";
+import { TextButton } from "@components/Button";
+import { ChevronSmallDownIcon, ChevronSmallRightIcon, CopyIcon } from "@components/Icons";
+import type { Guild, Role } from "@vencord/discord-types";
+import { GuildRoleStore, PermissionsBits, useMemo, useState, useStateFromStores } from "@webpack/common";
 
-import { PERM_LABELS } from "./PermissionsTab";
+import { CopyText, Section, ToolkitInput } from "../components";
+import { permissionEntries } from "./PermissionsTab";
+
+function RolePermissions({ role }: { role: Role; }) {
+    const admin = (role.permissions & PermissionsBits.ADMINISTRATOR) !== 0n;
+    const enabled = admin ? [] : permissionEntries().filter(({ bit }) => (role.permissions & bit) === bit);
+    return (
+        <div className="vc-st-role-permissions">
+            {admin ? <p>Administrator grants all permissions.</p> : !enabled.length ? (
+                <p className="vc-st-muted">No permissions granted by this role.</p>
+            ) : (
+                <div className="vc-st-pills">
+                    {enabled.map(({ bit, label }) => <span key={String(bit)} className="vc-st-pill">{label}</span>)}
+                </div>
+            )}
+        </div>
+    );
+}
 
 export function RolesTab({ guild }: { guild: Guild; }) {
     const [filter, setFilter] = useState("");
-    const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
-
-    const roles = useMemo(() => {
-        const rolesObj = GuildRoleStore.getRolesSnapshot(guild.id) ?? {};
-        return Object.values(rolesObj) as any[];
-    }, [guild.id]);
-
-    const sorted = useMemo(() => {
-        return [...roles].sort((a, b) => (b.position ?? 0) - (a.position ?? 0));
-    }, [roles]);
-
-    const filtered = sorted.filter(r =>
-        !filter || r.name?.toLowerCase().includes(filter.toLowerCase()) || r.id?.includes(filter)
-    );
+    const [selected, setSelected] = useState<string | null>(null);
+    const snapshot = useStateFromStores([GuildRoleStore], () => GuildRoleStore.getRolesSnapshot(guild.id), [guild.id]);
+    const roles = useMemo(() => Object.values(snapshot ?? {}).sort((a, b) => b.position - a.position), [snapshot]);
+    const query = filter.trim().toLowerCase();
+    const filtered = roles.filter(r => r.name.toLowerCase().includes(query) || r.id.includes(query));
 
     return (
-        <div className="gt-roles">
-            <Forms.FormSection title={`Roles (${roles.length})`}>
-                <TextInput
-                    placeholder="Filter roles by name or ID…"
-                    value={filter}
-                    onChange={setFilter}
-                    className="gt-input gt-search"
-                />
-                <div className="gt-role-list">
-                    {filtered.map(r => {
-                        const colorHex = r.colorString || (r.color ? `#${r.color.toString(16).padStart(6, "0")}` : "#949ba4");
-                        const isSelected = selectedRoleId === r.id;
-
-                        // Calculate enabled permissions
-                        const rolePerms = BigInt(r.permissions ?? 0);
-                        const isAdmin = (rolePerms & BigInt(PermissionsBits?.ADMINISTRATOR ?? 0x8n)) !== 0n;
-                        const enabledPerms = Object.entries(PERM_LABELS).filter(([key]) => {
-                            const bit = (PermissionsBits as any)?.[key];
-                            return bit != null && (rolePerms & BigInt(bit)) !== 0n;
-                        });
-
+        <Section title={`Roles (${roles.length})`}>
+            <ToolkitInput fullWidth aria-label="Filter roles" placeholder="Filter by role name or ID…" value={filter} onChange={setFilter} />
+            {filtered.length ? (
+                <ul className="vc-st-list">
+                    {filtered.map(role => {
+                        const color = role.colorStrings?.primaryColor || role.colorString || (role.color ? `#${role.color.toString(16).padStart(6, "0")}` : null);
+                        const expanded = selected === role.id;
+                        const Chevron = expanded ? ChevronSmallDownIcon : ChevronSmallRightIcon;
                         return (
-                            <div key={r.id} className={`gt-role-item-wrap ${isSelected ? "active" : ""}`}>
-                                <div
-                                    className="gt-role-row"
-                                    onClick={() => setSelectedRoleId(isSelected ? null : r.id)}
-                                    style={{ cursor: "pointer" }}
-                                >
-                                    <span
-                                        className="gt-role-dot clickable"
-                                        style={{ background: colorHex }}
-                                        onClick={e => {
-                                            e.stopPropagation();
-                                            copyWithToast(colorHex);
-                                        }}
-                                        title={`Click to copy: ${colorHex}`}
-                                    />
-                                    <span
-                                        className="gt-role-name"
-                                        style={{ color: colorHex ?? undefined }}
-                                    >
-                                         {r.name}
-                                    </span>
-                                    <span
-                                        className="gt-role-copy-btn"
-                                        onClick={e => {
-                                            e.stopPropagation();
-                                            copyWithToast(r.name);
-                                        }}
-                                        title={`Copy name: ${r.name}`}
-                                        style={{ cursor: "pointer", opacity: 0.6, fontSize: 11 }}
-                                    >
-                                        📋
-                                    </span>
-                                    <span className="gt-role-meta" onClick={e => e.stopPropagation()}>
-                                        {r.hoist && <span className="gt-pill">hoist</span>}
-                                        {r.mentionable && <span className="gt-pill">mention</span>}
-                                        {r.managed && <span className="gt-pill">managed</span>}
-                                        {r.tags?.bot_id && <span className="gt-pill">bot</span>}
-                                        {r.tags?.premium_subscriber !== undefined && <span className="gt-pill">booster</span>}
-                                        <span
-                                            className="gt-role-id"
-                                            onClick={() => copyWithToast(r.id)}
-                                            style={{ cursor: "pointer", textDecoration: "underline" }}
-                                        >
-                                            {r.id}
-                                        </span>
-                                    </span>
+                            <li key={role.id} className="vc-st-role" data-expanded={expanded}>
+                                {color ? (
+                                    <CopyText className="vc-st-swatch-button" value={color} label="role color">
+                                        <span className="vc-st-swatch" style={{ backgroundColor: color }} />
+                                    </CopyText>
+                                ) : <span className="vc-st-swatch" title="Default role color" />}
+                                <TextButton type="button" variant="secondary" className="vc-st-disclosure" aria-expanded={expanded} onClick={() => setSelected(expanded ? null : role.id)}>
+                                    <span>{role.name}</span><Chevron width={16} height={16} aria-hidden="true" />
+                                </TextButton>
+                                <CopyText value={role.name} label="role name" className="vc-st-icon-button">
+                                    <CopyIcon width={16} height={16} aria-hidden="true" />
+                                </CopyText>
+                                <div className="vc-st-role-meta vc-st-pills">
+                                    {role.hoist ? <span className="vc-st-pill">Hoisted</span> : null}
+                                    {role.mentionable ? <span className="vc-st-pill">Mentionable</span> : null}
+                                    {role.managed ? <span className="vc-st-pill">Managed</span> : null}
+                                    {role.tags?.bot_id ? <span className="vc-st-pill">Bot</span> : null}
+                                    {role.tags && "premium_subscriber" in role.tags ? <span className="vc-st-pill">Booster</span> : null}
+                                    <CopyText className="vc-st-id" value={role.id} label="role ID" />
                                 </div>
-                                <div className={`gt-role-perms-box gt-collapsible-content ${isSelected ? "" : "gt-collapsed"}`}>
-                                    <div className="gt-role-perms-title">
-                                        {isAdmin ? "Administrator (All Permissions Granted)" : "Enabled Permissions:"}
-                                    </div>
-                                    {!isAdmin && enabledPerms.length === 0 ? (
-                                        <div className="gt-role-perm-none">None</div>
-                                    ) : !isAdmin ? (
-                                        <div className="gt-role-perms-grid">
-                                            {enabledPerms.map(([key, label]) => (
-                                                <span key={key} className="gt-pill gt-pill-good">
-                                                    {label}
-                                                </span>
-                                            ))}
-                                        </div>
-                                    ) : null}
-                                </div>
-                            </div>
+                                {expanded ? <RolePermissions role={role} /> : null}
+                            </li>
                         );
                     })}
-                </div>
-            </Forms.FormSection>
-        </div>
+                </ul>
+            ) : <p className="vc-st-muted">{query ? "No roles match this filter." : "No roles are loaded."}</p>}
+        </Section>
     );
 }

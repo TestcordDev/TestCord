@@ -5,87 +5,85 @@
  */
 
 import { sleep } from "@utils/misc";
-import { GuildStore, Toasts } from "@webpack/common";
+import { closeModal, GuildStore, showToast, Toasts } from "@webpack/common";
 
 import { getMirrorPairs, logger, settings } from "../settings";
-import { countPending, runner, syncPairs } from "./engine";
+import { countPending, nativeAvailable, runner } from "./engine";
 import { openStartupPrompt } from "./StartupPrompt";
 
-let started = false;
-let generation = 0;
+let controller: AbortController | undefined;
+let prompt: string | undefined;
 
 export function resetStartup() {
-    started = false;
-    generation++;
+    controller?.abort();
+    controller = undefined;
+    if (prompt) closeModal(prompt);
+    prompt = undefined;
 }
 
-async function waitForGuilds(active: () => boolean): Promise<boolean> {
-    for (let i = 0; i < 30; i++) {
-        if (!active()) return false;
-        if (((GuildStore as any).getGuildCount?.() ?? 0) > 0) return true;
-        await sleep(2000);
-    }
-    return false;
-}
-
-const guildName = (id: string) => (GuildStore as any).getGuild?.(id)?.name ?? id;
-
-/** Runs once per client start: decides whether live clone may start here (asks the user when needed). */
-export async function startupLiveCheck() {
-    if (started) return;
-    started = true;
-    const owner = generation;
-    const active = () => started && owner === generation && settings.store.liveMirror;
-    try {
-        if (!settings.store.liveMirror) return;
-        if (!(await waitForGuilds(active))) return;
-        await sleep(4000); // let channel / last-message state settle after READY
-        if (!active()) return;
-
-        const pairs = getMirrorPairs().filter(p => (GuildStore as any).getGuild?.(p.src) && (GuildStore as any).getGuild?.(p.tgt));
-        if (!pairs.length) return;
-
-        let pendingTotal = 0;
-        const lines: Array<{ title: string; detail: string; }> = [];
-        for (const p of pairs) {
-            const pending = await countPending(p);
-            if (!active()) return;
-            pendingTotal += pending.channels;
-            const shown = pending.names.slice(0, 6).map(n => `#${n}`).join(", ");
-            lines.push({
-                title: `${guildName(p.src)} ➜ ${guildName(p.tgt)}`,
-                detail: pending.channels
-                    ? `${pending.channels} channel(s) with new messages: ${shown}${pending.names.length > 6 ? "…" : ""}`
-                    : "nothing new to clone",
-            });
+function waitForGuilds(signal: AbortSignal) {
+    if (GuildStore.getGuildCount()) return Promise.resolve();
+    return new Promise<void>(resolve => {
+        function cleanup() {
+            GuildStore.removeChangeListener(onChange);
+            signal.removeEventListener("abort", cleanup);
+            resolve();
         }
+        function onChange() {
+            if (GuildStore.getGuildCount()) cleanup();
+        }
+        GuildStore.addChangeListener(onChange);
+        signal.addEventListener("abort", cleanup, { once: true });
+    });
+}
 
-        const mode = settings.store.startupConfirm ?? "pending";
+export async function startupLiveCheck() {
+    if (controller || !settings.store.liveMirror || !getMirrorPairs().length) return;
+    if (!nativeAvailable && settings.store.sendMode !== "plain") return;
+    controller = new AbortController();
+    const { signal } = controller;
+    const active = () => !signal.aborted && settings.store.liveMirror;
+    try {
+        await waitForGuilds(signal);
+        if (!active()) return;
+        await sleep(2000);
+        if (!active() || runner.liveActive) return;
+
+        const pairs = getMirrorPairs().filter(pair => GuildStore.getGuild(pair.src) && GuildStore.getGuild(pair.tgt));
+        if (!pairs.length) return;
+        const pending = await Promise.all(pairs.map(countPending));
+        if (!active() || runner.liveActive) return;
+
+        const mode = settings.store.startupConfirm;
+        const hasPending = pending.some(result => result.channels > 0);
         const begin = () => {
             if (!active()) return;
+            if (hasPending && runner.busy) {
+                showToast("Live Clone is paused. Finish the current job, then resume from Clone Messages.", Toasts.Type.MESSAGE);
+                return;
+            }
             runner.setLive(true);
-            if (pendingTotal > 0) void syncPairs(pairs);
+            if (hasPending) void runner.sync(pairs);
         };
-
-        if (mode === "never" || (mode === "pending" && pendingTotal === 0)) {
+        if (mode === "never" || (mode !== "always" && !hasPending)) {
             begin();
             return;
         }
 
-        openStartupPrompt({
-            lines,
-            onStart: begin,
-            onLater: () => {
-                if (!active()) return;
-                runner.setLive(false);
-                Toasts.show({
-                    message: "Live clone is paused in this client (enable it in Clone Messages…)",
-                    type: Toasts.Type.MESSAGE,
-                    id: Toasts.genId(),
-                });
+        prompt = openStartupPrompt({
+            lines: pairs.map((pair, index) => ({
+                pairId: `${pair.src}:${pair.tgt}`,
+                src: GuildStore.getGuild(pair.src)?.name ?? pair.src,
+                tgt: GuildStore.getGuild(pair.tgt)?.name ?? pair.tgt,
+                detail: pending[index].channels ? `${pending[index].channels} with new messages: ${pending[index].names.slice(0, 6).join(", ")}${pending[index].names.length > 6 ? "…" : ""}` : "Nothing new to copy.",
+            })),
+            onStart() { prompt = undefined; begin(); },
+            onLater() {
+                prompt = undefined;
+                if (active() && !runner.liveActive) showToast("Live Clone is paused in this client.", Toasts.Type.MESSAGE);
             },
         });
-    } catch (e) {
-        logger.error("Live clone startup check failed", e);
+    } catch (error) {
+        logger.error("Live Clone startup check failed", error);
     }
 }
