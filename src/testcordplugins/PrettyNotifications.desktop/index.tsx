@@ -38,10 +38,10 @@ const settings = definePluginSettings({
         get displayName() { return t("settings.corner"); },
         get description() { return t("settings.corner.description"); },
         options: [
-            { label: t("corner.bottomRight"), value: "bottom-right" as Corner, default: true },
-            { label: t("corner.bottomLeft"), value: "bottom-left" as Corner },
-            { label: t("corner.topRight"), value: "top-right" as Corner },
-            { label: t("corner.topLeft"), value: "top-left" as Corner }
+            { get label() { return t("corner.bottomRight"); }, value: "bottom-right" as Corner, default: true },
+            { get label() { return t("corner.bottomLeft"); }, value: "bottom-left" as Corner },
+            { get label() { return t("corner.topRight"); }, value: "top-right" as Corner },
+            { get label() { return t("corner.topLeft"); }, value: "top-left" as Corner }
         ]
     },
     screen: {
@@ -49,9 +49,9 @@ const settings = definePluginSettings({
         get displayName() { return t("settings.screen"); },
         get description() { return t("settings.screen.description"); },
         options: [
-            { label: t("screen.discord"), value: "discord" as Screen, default: true },
-            { label: t("screen.primary"), value: "primary" as Screen },
-            { label: t("screen.cursor"), value: "cursor" as Screen }
+            { get label() { return t("screen.discord"); }, value: "discord" as Screen, default: true },
+            { get label() { return t("screen.primary"); }, value: "primary" as Screen },
+            { get label() { return t("screen.cursor"); }, value: "cursor" as Screen }
         ]
     },
     duration: {
