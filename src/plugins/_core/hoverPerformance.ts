@@ -532,6 +532,21 @@ export default definePlugin({
     },
 
     patches: [
+        {
+            find: 'parentComponent:"UserProfileModalV2"',
+            group: true,
+            replacement: [
+                {
+                    match: /className:\i\(\)\((?=\i\.\i,\{\[\i\.\i\]:\i\?\.private===!0\}\),.{0,110}?parentComponent:"UserProfileModalV2")/,
+                    replace: '$&"vc-hover-performance-profile-modal",',
+                },
+                {
+                    match: /"UserProfileModalV2Tabs"\}\),\(0,\i\.jsx\)\(\i\.\i,\{(?=orientation:"horizontal")/,
+                    replace: '$&"data-vc-hover-performance-profile-tabs":"",',
+                },
+            ],
+        },
+
         // Message outer (n$):
         // 1. Gate animated-emoji context (tr.x) to messages whose content can contain animated emoji
         // 2. Gate MessageAccessories isInteracting to messages with stickers (only consumer of isInteracting)

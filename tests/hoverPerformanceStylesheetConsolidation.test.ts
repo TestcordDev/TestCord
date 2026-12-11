@@ -11,6 +11,8 @@ import vm from "node:vm";
 
 import esbuild from "esbuild";
 
+import { canonicalizeMatch } from "../src/utils/patches";
+
 const root = new URL("../", import.meta.url);
 const hoverPerformanceSource = readFileSync(new URL("src/plugins/_core/hoverPerformance.ts", root), "utf8");
 
@@ -78,4 +80,30 @@ test("hoverPerformance stylesheet consolidation avoids CSSRule.cssText and uses 
     const codeOnly = hoverPerformanceSource.replace(/\/\/[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
     assert.ok(!codeOnly.includes(".cssText"), "hoverPerformance.ts must not serialize stylesheets via CSSRule.cssText");
     assert.ok(codeOnly.includes('cache: "force-cache"'), "hoverPerformance.ts must read cached raw CSS via force-cache");
+});
+
+test("profile layout corrections mark the modal and tab strip, not the Board scroller", () => {
+    const definition = /find: 'parentComponent:"UserProfileModalV2"',\s*group: true,\s*replacement: (\[[\s\S]*?\n\s*\]),/.exec(hoverPerformanceSource);
+    assert.ok(definition);
+    const replacements = vm.runInNewContext(definition[1]) as Array<{ match: RegExp; replace: string; }>;
+    let source = 'function render(e){return(0,j.jsxs)("dialog",{hideShadow:!0,className:c()(k.root,{[k.privateBanner]:e?.private===!0}),transitionState:1,"aria-labelledby":"profile",parentComponent:"UserProfileModalV2",children:[(0,j.jsx)("span",{location:"UserProfileModalV2Tabs"}),(0,j.jsx)(x.Thin,{orientation:"horizontal",className:k.tabs}),(0,j.jsx)(x.Thin,{className:k.board})]})}';
+    for (const { match, replace } of replacements) {
+        const pattern = canonicalizeMatch(match);
+        assert.equal([...source.matchAll(new RegExp(pattern.source, "g"))].length, 1, String(match));
+        source = source.replace(pattern, replace);
+    }
+
+    const jsx = (_: string, props: unknown) => props;
+    const render = vm.runInNewContext(`${source};render`, {
+        j: { jsx, jsxs: jsx },
+        c: () => (marker: string, native: string, flags: Record<string, boolean>) => [marker, native, ...Object.keys(flags).filter(key => flags[key])].join(" "),
+        k: { root: "native-dialog", privateBanner: "private-banner", tabs: "native-tabs", board: "native-board" },
+        x: { Thin: "scroller" }
+    }) as (props: { private: boolean; }) => { className: string; children: Array<Record<string, string>>; };
+    const modal = render({ private: true });
+    assert.equal(modal.className, "vc-hover-performance-profile-modal native-dialog private-banner");
+    assert.equal(modal.children[1].className, "native-tabs");
+    assert.equal(modal.children[1]["data-vc-hover-performance-profile-tabs"], "");
+    assert.equal(modal.children[2].className, "native-board");
+    assert.ok(!Object.hasOwn(modal.children[2], "data-vc-hover-performance-profile-tabs"));
 });
