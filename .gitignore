@@ -66,6 +66,7 @@ tests/*
 !tests/customIdle.test.ts
 !tests/streamEnhancerPatches.test.ts
 !tests/shikiCodeblocksPatch.test.ts
+!tests/discord693686Patches.test.ts
 !tests/testcordPluginEmbeds.test.ts
 !tests/debugReportGitlab.test.ts
 !tests/fakeVoiceLocalState.test.ts

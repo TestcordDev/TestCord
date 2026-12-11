@@ -61,7 +61,7 @@ const settings = definePluginSettings({
 export const buildSeveralUsers = ErrorBoundary.wrap(function buildSeveralUsers({ users, count, guildId }: { users: User[], count: number; guildId: string; }) {
     return (
         <>
-            {users.slice(0, count).map(user => (
+            {users.slice(0, 2).map(user => (
                 <React.Fragment key={user.id}>
                     <TypingUser user={user} guildId={guildId} />
                     {", "}
@@ -152,9 +152,13 @@ export default definePlugin({
                 },
                 {
                     // Adds the alternative formatting for several users typing
-                    // users.length > 3 && (component = intl(key))
-                    match: /(&&\(\i=)\i\.\i\.format\(\i\.\i#{intl::SEVERAL_USERS_TYPING_STRONG},\{\}\)/,
-                    replace: "$1$self.buildSeveralUsers({ users: arguments[0]?.typingUserObjects, count: arguments[0]?.typingUserObjects?.length - 2, guildId: arguments[0]?.channel?.guild_id })",
+                    match: /(?=\blet(?: (?:\i,){1,8})?\{[^{}]{0,120}?\btypingUsers:\i)/,
+                    replace: "const _vcTypingProps=arguments[0];",
+                    predicate: () => settings.store.alternativeFormatting
+                },
+                {
+                    match: /\i\.intl\.format\(\i\.\i#{intl::SEVERAL_USERS_TYPING_STRONG},\{\}\)/,
+                    replace: "(_vcTypingProps.typingUserObjects?.length>3?$self.buildSeveralUsers({users:_vcTypingProps.typingUserObjects,count:_vcTypingProps.typingUserObjects.length-2,guildId:_vcTypingProps.channel.guild_id}):$&)",
                     predicate: () => settings.store.alternativeFormatting
                 }
             ]
