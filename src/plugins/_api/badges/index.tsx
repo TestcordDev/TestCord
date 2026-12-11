@@ -186,6 +186,8 @@ let nativeDirectoryStore: {
 let layoutGeneration = 0;
 
 function updateBadgeLayoutViews() {
+    tickBadgesCache.clear();
+    tickDirectoryIdCache.clear();
     DirectoryBadges = {};
     HydratedNativeDirectoryBadges.clear();
     UserProfileStore.emitChange();

@@ -202,6 +202,8 @@ test("plugin stop failures still run managed cleanup", () => {
         unsubscribePluginFluxEvents: () => { calls.push("flux"); },
         removePatchesByPlugin: () => { calls.push("patches"); },
         unregisterCommand: (name: string) => { calls.push(`command:${name}`); },
+        PluginMeta: { Broken: { folderName: "src/testcordplugins/Broken" } },
+        disablePluginAutoStyles: (folder: string) => { calls.push(`autoStyles:${folder}`); },
         removeMessagePreSendListener: () => { calls.push("preSend"); },
         result: undefined as unknown
     };
@@ -216,5 +218,5 @@ test("plugin stop failures still run managed cleanup", () => {
     };
     assert.equal(stopPlugin(plugin), false);
     assert.equal(plugin.started, false);
-    assert.deepEqual(calls, ["patches", "command:broken", "flux", "preSend"]);
+    assert.deepEqual(calls, ["patches", "command:broken", "flux", "autoStyles:src/testcordplugins/Broken", "preSend"]);
 });

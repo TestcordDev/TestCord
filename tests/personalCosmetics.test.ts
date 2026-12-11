@@ -71,8 +71,7 @@ it("keeps Discord's non-enumerable flag method on users with shared cosmetics", 
         "@webpack/common": { UserStore },
         "../badges/encryptedBadges": {},
         "./personalCosmetics": {
-            getVisibleSharedCosmetics: () => ({ version: 1, banner }),
-            getVisibleSharedNameStyle: () => undefined,
+            getVisibleSharedCosmeticsAndNameStyle: () => ({ cosmetics: { version: 1, banner } }),
             startPersonalCosmetics() {},
         },
     };

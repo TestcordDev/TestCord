@@ -28,7 +28,7 @@ function loadEncrypted(badgeCrypto: Record<string, unknown>, fetch: unknown) {
                 acceptSyncedProfileCosmetics: async () => undefined,
                 clearSyncedProfileCosmetics: () => undefined
             },
-            "./badgeCrypto": badgeCrypto,
+            "./badgeCrypto": { normalizeSnowflake: loadCrypto().normalizeSnowflake, ...badgeCrypto },
             "./personalLayouts": { acceptSyncedBadgeLayout: async () => undefined, getSyncedBadgeLayout: () => undefined },
             "./userBadgeAuth": {
                 acceptSyncedUserBadgeAuth: async () => undefined,

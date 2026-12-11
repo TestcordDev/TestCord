@@ -476,6 +476,13 @@ test("shared native cosmetics hydrate full Discord catalog tiers, rarity and lab
     assert.equal(hydrated.rarity, 5);
 });
 
+function directoryIdCacheSource(source: string) {
+    const start = source.indexOf("const tickBadgesCache =");
+    const end = source.indexOf("\nfunction toDirectoryBadge(", start);
+    assert.ok(start >= 0 && end > start, "directory ID cache helpers not found");
+    return source.slice(start, end);
+}
+
 test("profiles and directories show shared cosmetics once and can hide them for other users without hiding earned badges", async () => {
     const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
     const extractMethod = (name: string, nextName: string) => {
@@ -503,8 +510,11 @@ test("profiles and directories show shared cosmetics once and can hide them for 
     const ctx = {
         ...layoutModule,
         ...client,
-        Settings: { plugins: { TestcordHelper: helperSettings } },
+        PlainSettings: { plugins: { TestcordHelper: helperSettings } },
+        queueMicrotask,
         UserStore: { getCurrentUser: () => ({ id: visual }) },
+        UserProfileStore: { emitChange() {} },
+        nativeDirectoryStore: undefined,
         DirectoryBadges: {},
         directoryOwners,
         HydratedNativeDirectoryBadges,
@@ -512,7 +522,7 @@ test("profiles and directories show shared cosmetics once and can hide them for 
             badge_id: `vc-${uid}-${b.id}`, layoutKey: b.layoutKey ?? layoutModule.badgeLayoutKey(b), cosmetic: b.cosmetic, name: b.name, owned: true, simple_icon_url: b.iconSrc,
         }),
     };
-    const helpers = source.slice(source.indexOf("function globalSpoofsVisible("), source.indexOf("\nfunction getCurrentBadgeCandidates("));
+    const helpers = source.slice(source.indexOf("function updateBadgeLayoutViews("), source.indexOf("\nfunction getCurrentBadgeCandidates("));
     const methods = [
         extractMethod("getDirectoryBadge", "getDirectoryBadges"),
         extractMethod("getDirectoryBadges", "openBadgeLayoutEditor"),
@@ -520,10 +530,11 @@ test("profiles and directories show shared cosmetics once and can hide them for 
         extractMethod("getCombinedDirectoryBadges", "applyDirectoryGroups"),
         extractMethod("getDirectoryBadgeId", "renderBadgeComponent"),
     ];
-    const { getDirectoryBadge, getDirectoryBadges, applyProfileLayout, getCombinedDirectoryBadges, getDirectoryBadgeId } = runInNewContext(
-        ts.transpileModule([helpers, ...methods].join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText
-        + "\n({ getDirectoryBadge, getDirectoryBadges, applyProfileLayout, getCombinedDirectoryBadges, getDirectoryBadgeId });", ctx
+    const { getDirectoryBadge, getDirectoryBadges, applyProfileLayout, getCombinedDirectoryBadges, getDirectoryBadgeId, updateBadgeLayoutViews } = runInNewContext(
+        ts.transpileModule([helpers, directoryIdCacheSource(source), ...methods].join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText
+        + "\n({ getDirectoryBadge, getDirectoryBadges, applyProfileLayout, getCombinedDirectoryBadges, getDirectoryBadgeId, updateBadgeLayoutViews });", ctx
     );
+    client.startPersonalBadgeLayouts(updateBadgeLayoutViews);
 
     // Other viewer sees user's real Testcord Owner + real Account Age (tier 1) + shared layout
     const viewerPlugin = {
@@ -554,6 +565,7 @@ test("profiles and directories show shared cosmetics once and can hide them for 
     assert.equal(hydratedAge.info_label, "10 years old");
 
     helperSettings.showSharedCosmeticBadges = false;
+    client.emitBadgeLayoutChange();
     assert.deepEqual(applyProfileLayout(earnedProfile, otherUser), earnedProfile.toReversed());
     const filteredDir = getCombinedDirectoryBadges.call(viewerPlugin, [earnedNative], otherUser);
     assert.equal(filteredDir.length, 2);
@@ -599,6 +611,7 @@ test("getDirectoryBadge and getDirectoryBadgeId never re-enter nativeDirectorySt
     const directoryOwners = new WeakMap<object, string>();
     const ctx = {
         ...layoutModule,
+        queueMicrotask,
         DirectoryBadges: { "vc-custom": { badge_id: "vc-custom", name: "Custom" } },
         HydratedNativeDirectoryBadges,
         directoryOwners,
@@ -619,7 +632,7 @@ test("getDirectoryBadge and getDirectoryBadgeId never re-enter nativeDirectorySt
     const getDirectoryBadge = runInNewContext(ts.transpileModule(extractMethod("getDirectoryBadge", "getDirectoryBadges"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetDirectoryBadge;", ctx);
     const getDirectoryBadges = runInNewContext(ts.transpileModule(extractMethod("getDirectoryBadges", "openBadgeLayoutEditor"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetDirectoryBadges;", ctx);
     const getCombinedDirectoryBadges = runInNewContext(ts.transpileModule(extractMethod("getCombinedDirectoryBadges", "applyDirectoryGroups"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetCombinedDirectoryBadges;", ctx);
-    const getDirectoryBadgeId = runInNewContext(ts.transpileModule(extractMethod("getDirectoryBadgeId", "renderBadgeComponent"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetDirectoryBadgeId;", ctx);
+    const getDirectoryBadgeId = runInNewContext(ts.transpileModule(directoryIdCacheSource(source) + "\n" + extractMethod("getDirectoryBadgeId", "renderBadgeComponent"), { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText + "\ngetDirectoryBadgeId;", ctx);
 
     // Calling getDirectoryBadge before hydration returns undefined without calling nativeDirectoryStore.getBadges
     assert.equal(getDirectoryBadge(18, "user-1"), undefined);

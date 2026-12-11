@@ -35,6 +35,7 @@ test("message tag checkmarks and chips update while saves are pending", async ()
     };
     const save = Promise.withResolvers<void>();
     const updates: string[][] = [];
+    const rerenders: string[] = [];
     let savedTags: string[] | undefined;
     let children: TagMenu[] = [];
     function renderMenu() {
@@ -51,6 +52,7 @@ test("message tag checkmarks and chips update while saves are pending", async ()
                 savedTags = tags;
             }
         },
+        "@api/MessageAccessories": { rerenderMessageAccessories: (id: string) => rerenders.push(id) },
         "@api/MessageUpdater": { updateMessage: (...ids: string[]) => updates.push(ids) },
         "@components/ErrorBoundary": { wrap: (component: unknown) => component },
         "@components/Flex": {},
@@ -91,6 +93,7 @@ test("message tag checkmarks and chips update while saves are pending", async ()
     assert.equal(checkbox("Important").checked, true);
     assert.equal(stopPropagation.mock.callCount(), 3);
     assert.deepEqual(updates, Array.from({ length: 3 }, () => [message.channel_id, message.id]));
+    assert.deepEqual(rerenders, [message.id, message.id, message.id]);
     assert.equal(savedTags, undefined);
 
     save.resolve();
