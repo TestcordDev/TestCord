@@ -254,7 +254,12 @@ test("guard event details open the selected row and distinguish observation from
         "@webpack/common": {
             Modal: "modal",
             openModal: (render: (props: object) => unknown) => { modal = render({}); },
-            React: { createElement: (_type: unknown, props: object | null, ...children: unknown[]) => ({ props: { ...props, children } }) },
+            React: {
+                createElement: (type: unknown, props: object | null, ...children: unknown[]) =>
+                    typeof type === "function"
+                        ? (type as (p: object) => unknown)({ ...props, children })
+                        : { props: { ...props, children } }
+            },
             useState(initial: unknown) {
                 const i = stateIndex++;
                 if (!(i in state)) state[i] = initial;
