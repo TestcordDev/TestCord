@@ -65,6 +65,7 @@ tests/*
 !tests/streamingStatus.test.ts
 !tests/customIdle.test.ts
 !tests/streamEnhancerPatches.test.ts
+!tests/shikiCodeblocksPatch.test.ts
 !tests/testcordPluginEmbeds.test.ts
 !tests/debugReportGitlab.test.ts
 !tests/fakeVoiceLocalState.test.ts
