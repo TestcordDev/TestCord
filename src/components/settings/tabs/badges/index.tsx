@@ -87,7 +87,7 @@ function TestcordBadgesTab() {
 
             <FormSwitch
                 title="Custom Testcord Badges"
-                description="Show custom Testcord badges on user profiles."
+                description="Show custom badges assigned by Testcord on user profiles."
                 value={helperSettings.enableCustomBadges ?? true}
                 hideBorder
                 onChange={v => {

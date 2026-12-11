@@ -1,3 +1,36 @@
+.vc-badge-directory-refresh.vc-btn-base {
+    --vc-badge-refresh-fill: transparent;
+    --vc-badge-refresh-color: var(--control-icon-only-icon-default);
+
+    transition: background-color 0.15s, color 0.15s;
+
+    &,
+    &:hover,
+    &:active {
+        background: var(--vc-badge-refresh-fill) !important; /* Overrides the theme settings stylesheet's global button fill. */
+        color: var(--vc-badge-refresh-color) !important; /* Overrides the theme settings stylesheet's global button color. */
+    }
+
+    &:hover {
+        --vc-badge-refresh-fill: var(--control-icon-only-background-hover);
+        --vc-badge-refresh-color: var(--control-icon-only-icon-hover);
+
+        border-color: var(--control-icon-only-border-hover);
+    }
+
+    &:active {
+        --vc-badge-refresh-fill: var(--control-icon-only-background-active);
+        --vc-badge-refresh-color: var(--control-icon-only-icon-active);
+
+        border-color: var(--control-icon-only-border-active);
+    }
+
+    svg {
+        width: 16px;
+        height: 16px;
+    }
+}
+
 .vc-badge-directory-section {
     margin-top: 16px;
     margin-bottom: 16px;

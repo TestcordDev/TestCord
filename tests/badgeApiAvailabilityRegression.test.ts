@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import test from "node:test";
 
+import { normalizeSnowflake } from "../src/plugins/_api/badges/badgeCrypto.ts";
 import { loadModule } from "./updaterHarness.ts";
 
 function loadCrypto(globals: Record<string, unknown> = {}) {
@@ -28,7 +29,7 @@ function loadEncrypted(badgeCrypto: Record<string, unknown>, fetch: unknown) {
                 acceptSyncedProfileCosmetics: async () => undefined,
                 clearSyncedProfileCosmetics: () => undefined
             },
-            "./badgeCrypto": badgeCrypto,
+            "./badgeCrypto": { normalizeSnowflake, ...badgeCrypto },
             "./personalLayouts": { acceptSyncedBadgeLayout: async () => undefined, getSyncedBadgeLayout: () => undefined },
             "./userBadgeAuth": {
                 acceptSyncedUserBadgeAuth: async () => undefined,
@@ -392,6 +393,44 @@ test("stop aborts an in-flight handshake request", async () => {
 
     assert.equal(outcome, "stopped");
     assert.equal(requestSignal?.aborted, true);
+});
+
+test("automatic badge lookups leave room to refresh a viewed user without exceeding the total rate limit", { timeout: 5000 }, async t => {
+    const userId = "223456789012345";
+    const batches: string[][] = [];
+    const backgroundSaturated = Promise.withResolvers<void>();
+    const encrypted = loadEncrypted({
+        MAX_BATCH_HASHES: 20,
+        base64UrlToBytes: () => new Uint8Array(32),
+        computeClientAttestation: async () => "attestation",
+        computeClientBlindToken: async (id: string) => `token-${id}`,
+        decryptUserBadgeBlob: async () => ({ tooltip: "Testcord Artist", badge: "artist.png" }),
+        isValidSnowflake: () => true,
+        randomNonceHex: () => "nonce",
+        sealClientEnvelope: async (_key: unknown, _path: unknown, payload: { type?: string; hashes?: string[]; }) => ({
+            wireBytes: new Uint8Array(),
+            openResponse: async () => {
+                if (payload.type === "init") return { type: "challenge", difficulty: 0 };
+                if (payload.type === "verify") return { type: "session", sessionToken: "session", expiresAt: Date.now() + 600_000 };
+                const hashes = payload.hashes ?? [];
+                batches.push(hashes);
+                if (batches.length === 2) backgroundSaturated.resolve();
+                const viewed = `token-${userId}`;
+                return { badges: hashes.includes(viewed) ? { [viewed]: ["blob"] } : {} };
+            }
+        }),
+        solvePowChallenge: async () => "0",
+        toBufferSource: (bytes: Uint8Array) => bytes.buffer
+    }, async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) }));
+    t.after(() => encrypted.stopEncryptedBadges());
+    for (let i = 0; i < 30; i++) encrypted.enqueueEncryptedBadgeLookup(String(323456789012300 + i));
+    await backgroundSaturated.promise;
+
+    assert.equal(await encrypted.lookupUserBadgesNow(userId, true), true);
+    assert.equal(encrypted.getCachedEncryptedCustomBadges(userId)[0]?.tooltip, "Testcord Artist");
+    assert.equal(await encrypted.lookupUserBadgesNow(userId, true), true);
+    assert.equal(await encrypted.lookupUserBadgesNow(userId, true), false);
+    assert.deepEqual(batches.map(batch => batch.length), [20, 2, 1, 1]);
 });
 
 test("identical badge batches do not invalidate visible profile data", async t => {

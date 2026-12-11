@@ -5,10 +5,12 @@
  */
 
 import { _getBadges, BadgePosition, BadgeRarity, BadgeUserArgs, DirectoryBadge, normalizeBadges,ProfileBadge } from "@api/Badges";
-import { PlainSettings, Settings } from "@api/Settings";
+import { PlainSettings } from "@api/Settings";
 import { disableStyle, enableStyle, setStyleClassNames } from "@api/Styles";
+import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
-import { CopyIcon, LinkIcon } from "@components/Icons";
+import { Flex } from "@components/Flex";
+import { CopyIcon, LinkIcon, RestartIcon } from "@components/Icons";
 import { openContributorModal } from "@components/settings/tabs";
 import { getRawAssetUrls, getTbadgesAssetUrls, getTbadgesRawUrls, TESTCORD_TBADGES_GITLAB_RAW_BASE } from "@shared/repo";
 import { Devs } from "@utils/constants";
@@ -17,7 +19,7 @@ import { Logger } from "@utils/Logger";
 import { shouldShowContributorBadge, shouldShowEquicordContributorBadge } from "@utils/misc";
 import definePlugin from "@utils/types";
 import { filters, findCssClasses, waitFor } from "@webpack";
-import { ContextMenuApi, DisplayProfileUtils, Menu, showToast, UserProfileStore, UserStore } from "@webpack/common";
+import { ContextMenuApi, DisplayProfileUtils, Menu, showToast, Toasts, Tooltip, UserProfileStore, UserStore, useState } from "@webpack/common";
 import testcordArtistIconBase64 from "file://../../../../browser/TestcordArtist.png?base64";
 
 import Plugins, { PluginMeta } from "~plugins";
@@ -29,6 +31,7 @@ import {
     bindEncryptedBadgesState,
     enqueueEncryptedBadgeLookup,
     getEncryptedCustomBadgesSync,
+    lookupUserBadgesNow,
     refetchEncryptedBadges,
     stopEncryptedBadges,
     warmUpEncryptedBadges
@@ -190,18 +193,19 @@ let layoutGeneration = 0;
 function updateBadgeLayoutViews() {
     DirectoryBadges = {};
     HydratedNativeDirectoryBadges.clear();
+    tickBadgesCache.clear();
+    tickDirectoryIdCache.clear();
     UserProfileStore.emitChange();
     nativeDirectoryStore?.emitChange();
 }
 
 const EMPTY_BADGES: ProfileBadge[] = [];
 
-// Other users' shared badge cosmetics and encrypted custom badges are opt-in.
-// Verified Testcord badges use the same lookup, but don't depend on this setting.
+// Other users' shared badge cosmetics are opt-in.
 function globalSpoofsVisible(userId: string): boolean {
     if (userId === UserStore.getCurrentUser()?.id) return true;
     if (userId === getLayoutOwnerId()) return true;
-    return (PlainSettings as any).plugins?.TestcordHelper?.showGlobalSpoofedBadges === true;
+    return PlainSettings.plugins.TestcordHelper?.showGlobalSpoofedBadges === true;
 }
 
 function sharedCosmeticsFor(userId: string) {
@@ -385,6 +389,52 @@ export function BadgeContextMenu({ badge }: { badge: Omit<ProfileBadge, "id"> & 
     );
 }
 
+interface BadgeDirectoryRefreshButtonProps {
+    userId: string;
+}
+
+const BadgeDirectoryRefreshButton = ErrorBoundary.wrap(function BadgeDirectoryRefreshButton({ userId }: BadgeDirectoryRefreshButtonProps) {
+    const [refreshing, setRefreshing] = useState(false);
+
+    async function refresh() {
+        setRefreshing(true);
+        const refreshed = await lookupUserBadgesNow(userId, true).catch(() => false);
+        setRefreshing(false);
+        if (refreshed) updateBadgeLayoutViews();
+        showToast(
+            refreshed ? "Testcord badges refreshed." : "Couldn't refresh Testcord badges. Try again shortly.",
+            refreshed ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE
+        );
+    }
+
+    const label = "Refresh Testcord Badges";
+    return (
+        <Tooltip text={label}>
+            {tooltipProps => (
+                <Button
+                    {...tooltipProps}
+                    className="vc-badge-directory-refresh"
+                    type="button"
+                    variant="none"
+                    size="iconOnly"
+                    aria-label={label}
+                    aria-busy={refreshing}
+                    disabled={refreshing}
+                    onClick={refresh}
+                >
+                    <RestartIcon width={18} height={18} aria-hidden />
+                </Button>
+            )}
+        </Tooltip>
+    );
+}, { noop: true });
+
+interface BadgeDirectoryViewer {
+    displayedUserId?: string;
+    targetUserId?: string;
+    viewingCurrentUserBadges?: boolean;
+}
+
 export default definePlugin({
     id: "BadgeAPI",
     name: "BadgeAPI",
@@ -450,6 +500,10 @@ export default definePlugin({
                 {
                     match: /(?<=!\i&&\i)(?=\]\}\))/,
                     replace: ",$self.renderDirectoryBadgeContent()"
+                },
+                {
+                    match: /(?<=(?:role:"tabpanel".{0,150}?children:\[|children:\[\(\i\|\|\i\|\|null==\i\)&&)\(0,\i\.jsx\)\("div",\{className:\i\.\i,children:)\(0,\i\.jsx\)\(\i\.\i,\{(?=[^{}]{0,60}?onClick:)(?=[^{}]{0,60}?size:"sm")[^{}]{0,60}\}\)/g,
+                    replace: "$self.renderDirectoryCloseControls($&,arguments[0])"
                 }
             ]
         },
@@ -514,12 +568,12 @@ export default definePlugin({
             }
         },
         USER_PROFILE_FETCH_START({ userId }: { userId?: string; }) {
-            if (userId && Settings.plugins.TestcordHelper?.enableCustomBadges !== false && globalSpoofsVisible(userId)) {
+            if (userId && PlainSettings.plugins.TestcordHelper?.enableCustomBadges !== false) {
                 enqueueEncryptedBadgeLookup(userId);
             }
         },
         USER_PROFILE_MODAL_OPEN({ userId }: { userId?: string; }) {
-            if (userId && Settings.plugins.TestcordHelper?.enableCustomBadges !== false && globalSpoofsVisible(userId)) {
+            if (userId && PlainSettings.plugins.TestcordHelper?.enableCustomBadges !== false) {
                 enqueueEncryptedBadgeLookup(userId, true);
             }
         }
@@ -831,6 +885,17 @@ export default definePlugin({
         );
     },
 
+    renderDirectoryCloseControls(closeButton: React.ReactNode, { displayedUserId, targetUserId, viewingCurrentUserBadges }: BadgeDirectoryViewer) {
+        const userId = displayedUserId ?? (viewingCurrentUserBadges ? undefined : targetUserId) ?? UserStore.getCurrentUser()?.id;
+        if (!userId) return closeButton;
+        return (
+            <Flex alignItems="center" gap={4}>
+                <BadgeDirectoryRefreshButton key={userId} userId={userId} />
+                {closeButton}
+            </Flex>
+        );
+    },
+
     getBadgeMouseEventHandlers(badge: ProfileBadge & BadgeUserArgs) {
         const handlers = {} as Record<string, (e: React.MouseEvent) => void>;
 
@@ -903,10 +968,7 @@ export default definePlugin({
 
     // Get Zero-Snitch encrypted custom Testcord badges from api.testcord.dev
     getTestCordCustomBadges(userId: string) {
-        if ((Settings as any).plugins?.TestcordHelper?.enableCustomBadges === false) return [];
-        // Encrypted custom badges are someone else's global spoof: honour the opt-in for
-        // everyone but yourself (own badges always render).
-        if (!globalSpoofsVisible(userId)) return [];
+        if (PlainSettings.plugins.TestcordHelper?.enableCustomBadges === false) return [];
 
         const encryptedBadges = getEncryptedCustomBadgesSync(userId);
         let badgesArray: EncryptedBadgeRecord[];
