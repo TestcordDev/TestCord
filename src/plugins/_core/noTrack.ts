@@ -177,6 +177,8 @@ export default definePlugin({
 
         // To circuvent this and disable Sentry we are gonna hook when wreq.d of its WebpackInstance is set.
         // When that happens we are gonna forcefully throw an error and abort everything.
+        const checkedAssetPaths = new Set<string>();
+
         Object.defineProperty(Function.prototype, "d", {
             configurable: true,
 
@@ -196,7 +198,13 @@ export default definePlugin({
                 }
 
                 const assetPath = stack.match(/http.+?(?=:\d+?:\d+?$)/m)?.[0];
-                if (!assetPath) {
+                if (!assetPath || checkedAssetPaths.has(assetPath)) {
+                    return;
+                }
+                checkedAssetPaths.add(assetPath);
+
+                // Skip known non-Sentry webpack bundles before issuing a blocking sync XHR.
+                if (/(?:libdiscore|fast-connect)/i.test(assetPath)) {
                     return;
                 }
 

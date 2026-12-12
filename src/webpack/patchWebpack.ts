@@ -17,7 +17,7 @@ import { Patch, PatchReplacement } from "@utils/types";
 import { WebpackRequire } from "@vencord/discord-types/webpack";
 
 import { AnyModuleFactory, AnyWebpackRequire, MaybePatchedModuleFactory, PatchedModuleFactory } from "./types";
-import { _blacklistBadModules, _bumpWebpackCacheVersion, _initWebpack, factoryListeners, moduleListeners, waitForSubscriptions, wreq } from "./webpack";
+import { _blacklistBadModules, _bumpWebpackCacheVersion, _initWebpack, factoryListeners, moduleListeners, waitForStoreSubscriptions, waitForSubscriptions, wreq } from "./webpack";
 
 export const patches = [] as Patch[];
 
@@ -459,51 +459,92 @@ function runFactoryWithWrap(patchedFactory: PatchedModuleFactory, moduleId: Prop
         }
     }
 
-    if (waitForSubscriptions.size === 0) {
+    if (waitForStoreSubscriptions.size === 0 && waitForSubscriptions.size === 0) {
         return factoryReturn;
     }
 
-    for (const [filter, callback] of waitForSubscriptions) {
-        try {
-            if (filter(exports)) {
-                waitForSubscriptions.delete(filter);
-                callback(exports, moduleId);
-                continue;
-            }
-        } catch (err) {
-            logger.error(
-                "Error while filtering or firing callback for Webpack waitFor subscription:\n", err,
-                "\n\nModule exports:", exports,
-                "\n\nFilter:", filter,
-                "\n\nCallback:", callback
-            );
-        }
-
-        if (typeof exports !== "object") {
-            continue;
-        }
-
+    // Collect top-level exports and enumerable export values once per loaded module
+    // instead of repeating `for..in` and getter evaluation once per waitFor subscription.
+    const candidates: any[] = [exports];
+    if (typeof exports === "object") {
         for (const exportKey in exports) {
             try {
                 // Some exports might have not been initialized yet due to circular imports, so try catch it.
-                try {
-                    var exportValue = exports[exportKey];
-                } catch {
-                    continue;
+                const exportValue = exports[exportKey];
+                if (exportValue != null) {
+                    candidates.push(exportValue);
                 }
+            } catch {
+                continue;
+            }
+        }
+    }
 
-                if (exportValue != null && filter(exportValue)) {
-                    waitForSubscriptions.delete(filter);
-                    callback(exportValue, moduleId);
-                    break;
+    if (waitForStoreSubscriptions.size > 0) {
+        for (let i = 0; i < candidates.length; i++) {
+            const candidate = candidates[i];
+            if (typeof candidate !== "object" && typeof candidate !== "function") {
+                continue;
+            }
+
+            let storeName: string | undefined;
+            try {
+                if (typeof candidate.getName === "function") {
+                    const name = candidate.getName();
+                    if (typeof name === "string") storeName = name;
                 }
-            } catch (err) {
-                logger.error(
-                    "Error while filtering or firing callback for Webpack waitFor subscription:\n", err,
-                    "\n\nExport value:", exports,
-                    "\n\nFilter:", filter,
-                    "\n\nCallback:", callback
-                );
+                if (storeName == null || !waitForStoreSubscriptions.has(storeName)) {
+                    const displayName = candidate.constructor?.displayName;
+                    if (typeof displayName === "string" && waitForStoreSubscriptions.has(displayName)) {
+                        storeName = displayName;
+                    }
+                }
+            } catch {
+                continue;
+            }
+
+            if (storeName != null) {
+                const callbacks = waitForStoreSubscriptions.get(storeName);
+                if (callbacks != null) {
+                    waitForStoreSubscriptions.delete(storeName);
+                    for (const callback of callbacks) {
+                        try {
+                            callback(candidate, moduleId);
+                        } catch (err) {
+                            logger.error(
+                                "Error while firing callback for Webpack waitForStore subscription:\n", err,
+                                "\n\nStore name:", storeName,
+                                "\n\nExport value:", candidate,
+                                "\n\nCallback:", callback
+                            );
+                        }
+                    }
+                    if (waitForStoreSubscriptions.size === 0) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if (waitForSubscriptions.size > 0) {
+        for (const [filter, callback] of waitForSubscriptions) {
+            for (let i = 0; i < candidates.length; i++) {
+                const candidate = candidates[i];
+                try {
+                    if (filter(candidate)) {
+                        waitForSubscriptions.delete(filter);
+                        callback(candidate, moduleId);
+                        break;
+                    }
+                } catch (err) {
+                    logger.error(
+                        "Error while filtering or firing callback for Webpack waitFor subscription:\n", err,
+                        i === 0 ? "\n\nModule exports:" : "\n\nExport value:", exports,
+                        "\n\nFilter:", filter,
+                        "\n\nCallback:", callback
+                    );
+                }
             }
         }
     }
@@ -571,7 +612,7 @@ function dropSyntaxOffenders(
     return offenders.length > 0 ? { code: good, offenders } : null;
 }
 
-const regexPrefixCache = new WeakMap<RegExp, string>();
+const SYM_REGEX_PREFIX = Symbol("WebpackPatcher.regexPrefix");
 
 /**
  * Extracts a sound leading literal prefix from a RegExp `find` pattern so non-matching
@@ -580,11 +621,11 @@ const regexPrefixCache = new WeakMap<RegExp, string>();
  * leading literal prefix of at least 3 characters.
  */
 function getRegexLiteralPrefix(re: RegExp): string {
-    let cached = regexPrefixCache.get(re);
+    let cached = (re as any)[SYM_REGEX_PREFIX] as string | undefined;
     if (cached !== undefined) return cached;
 
     if (re.ignoreCase) {
-        regexPrefixCache.set(re, "");
+        (re as any)[SYM_REGEX_PREFIX] = "";
         return "";
     }
 
@@ -599,7 +640,7 @@ function getRegexLiteralPrefix(re: RegExp): string {
         if (ch === "(") depth++;
         else if (ch === ")") depth--;
         else if (ch === "|" && depth === 0) {
-            regexPrefixCache.set(re, "");
+            (re as any)[SYM_REGEX_PREFIX] = "";
             return "";
         }
     }
@@ -626,7 +667,7 @@ function getRegexLiteralPrefix(re: RegExp): string {
     }
 
     cached = prefix.length >= 3 ? prefix : "";
-    regexPrefixCache.set(re, cached);
+    (re as any)[SYM_REGEX_PREFIX] = cached;
     return cached;
 }
 
@@ -776,9 +817,11 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
                     // Conflict detection: if another plugin already patched this
                     // module, log for dev awareness. This doesn't mean the patches are
                     // incompatible — many plugins intentionally patch the same module.
-                    const otherPlugins = [...patchedBy!].filter(p => p !== patch.plugin);
-                    if (otherPlugins.length > 0 && IS_DEV) {
-                        logger.info(`Module ${String(moduleId)} (${String(patch.find)}) patched by ${patch.plugin} was also patched by: ${otherPlugins.sort().join(", ")}`);
+                    if (IS_DEV && patchedBy!.size > 0) {
+                        const otherPlugins = [...patchedBy!].filter(p => p !== patch.plugin);
+                        if (otherPlugins.length > 0) {
+                            logger.info(`Module ${String(moduleId)} (${String(patch.find)}) patched by ${patch.plugin} was also patched by: ${otherPlugins.sort().join(", ")}`);
+                        }
                     }
 
                     patchedBy!.add(patch.plugin);

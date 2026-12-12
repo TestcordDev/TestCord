@@ -221,6 +221,7 @@ export type CallbackFn = (module: ModuleExports, id: PropertyKey) => void;
 export type FactoryListernFn = (factory: AnyModuleFactory, moduleId: PropertyKey) => void;
 
 export const waitForSubscriptions = new Map<FilterFn, CallbackFn>();
+export const waitForStoreSubscriptions = new Map<string, CallbackFn[]>();
 export const moduleListeners = new Set<CallbackFn>();
 export const factoryListeners = new Set<FactoryListernFn>();
 
@@ -263,6 +264,8 @@ const TypedArray = Object.getPrototypeOf(Int8Array);
 const PROXY_CHECK = "is this a proxy that returns values for any key?";
 function shouldIgnoreValue(value: any) {
     if (value == null) return true;
+    // Primitives (CSS class strings, numbers, booleans, symbols) cannot be window, document, proxies, or TypedArrays.
+    if (typeof value !== "object" && typeof value !== "function") return false;
     if (value === window) return true;
     if (value === document || value === document.documentElement) return true;
     if (value[Symbol.toStringTag] === "DOMTokenList" || value[Symbol.toStringTag] === "IntlMessagesProxy") return true;
@@ -941,6 +944,26 @@ export function waitFor(filter: string | PropsFilter | FilterFn, callback: Callb
     }
 
     waitForSubscriptions.set(filter, callback);
+}
+
+/**
+ * Wait for a Flux store by name using O(1) Map lookup in patchWebpack instead of scanning
+ * a closure filter against every export of every webpack module.
+ */
+export function waitForStoreByName(name: string, callback: CallbackFn) {
+    if (IS_ANTI_CRASH_TEST) return;
+
+    if (cache != null) {
+        const [existing, id] = find(filters.byStoreName(name), { isIndirect: true, isWaitFor: true });
+        if (existing) return void callback(existing, id);
+    }
+
+    let list = waitForStoreSubscriptions.get(name);
+    if (!list) {
+        list = [];
+        waitForStoreSubscriptions.set(name, list);
+    }
+    list.push(callback);
 }
 
 /**
