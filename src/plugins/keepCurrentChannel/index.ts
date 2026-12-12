@@ -46,11 +46,22 @@ function save(data: PreviousChannel) {
     DataStore.set("KeepCurrentChannel_previousData", data);
 }
 
+function normalizeGuildId(guildId: string | null | undefined) {
+    return !guildId || guildId === "@me" ? null : guildId;
+}
+
 function restore({ channelId, guildId }: PreviousChannel) {
     if (!channelId || !ChannelStore.hasChannel(channelId)) {
-        if (guildId === "@favorites") {
+        if (guildId === "@favorites" && SelectedGuildStore.getGuildId() !== "@favorites") {
             NavigationRouter.transitionToGuild("@favorites");
         }
+        return;
+    }
+
+    if (
+        (SelectedChannelStore.getChannelId() ?? null) === channelId
+        && normalizeGuildId(SelectedGuildStore.getGuildId()) === normalizeGuildId(guildId)
+    ) {
         return;
     }
 

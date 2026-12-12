@@ -31,6 +31,7 @@ interface CachedDomainList {
 
 let domains = new Set<string>();
 let controller: AbortController | undefined;
+let deferredLoadTimer: ReturnType<typeof setTimeout> | undefined;
 let checkLink: ((data: { href: string; }) => boolean | Promise<boolean>) | undefined;
 
 function normalizeDomains(values: unknown): string[] {
@@ -161,16 +162,47 @@ export function isLinkProtectionActive() {
     return !!checkLink;
 }
 
+function scheduleDomainLoad(request: AbortController) {
+    if ((globalThis as { __TTI_COMPLETED?: boolean; }).__TTI_COMPLETED) {
+        void loadDomains(request);
+        return;
+    }
+
+    const startedAt = Date.now();
+    const waitForPostTTI = () => {
+        deferredLoadTimer = undefined;
+        if (request.signal.aborted || controller !== request) return;
+        if ((globalThis as { __TTI_COMPLETED?: boolean; }).__TTI_COMPLETED) {
+            deferredLoadTimer = setTimeout(() => {
+                deferredLoadTimer = undefined;
+                if (!request.signal.aborted && controller === request) void loadDomains(request);
+            }, 300);
+            return;
+        }
+        if (Date.now() - startedAt >= 4000) {
+            void loadDomains(request);
+            return;
+        }
+        deferredLoadTimer = setTimeout(waitForPostTTI, 150);
+    };
+
+    deferredLoadTimer = setTimeout(waitForPostTTI, 250);
+}
+
 export function startLinkProtection(check: NonNullable<typeof checkLink>) {
     stopLinkProtection();
     checkLink = check;
     controller = new AbortController();
     document.addEventListener("click", interceptLink, true);
     document.addEventListener("auxclick", interceptLink, true);
-    void loadDomains(controller);
+    scheduleDomainLoad(controller);
 }
 
 export function stopLinkProtection() {
+    if (deferredLoadTimer !== undefined) {
+        clearTimeout(deferredLoadTimer);
+        deferredLoadTimer = undefined;
+    }
     checkLink = undefined;
     controller?.abort();
     controller = undefined;
