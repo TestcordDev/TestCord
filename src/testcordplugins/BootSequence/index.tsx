@@ -4,12 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { plugins } from "@api/PluginManager";
+import { isPluginEnabled, plugins } from "@api/PluginManager";
 import { definePluginSettings, Settings } from "@api/Settings";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { useEffect, useState } from "@webpack/common";
 
-import { ACCENTS, type BootConfig,EN_STRINGS } from "./boot";
+import { ACCENTS, type BootConfig, EN_STRINGS } from "./boot";
 
 const Native = VencordNative.pluginHelpers.BootSequence as PluginNative<typeof import("./native")>;
 
@@ -43,12 +43,17 @@ function configOf(): BootConfig {
 }
 
 function reportStartup() {
-    const list = Object.values(plugins as Record<string, PluginLike>)
-        .filter(plugin => plugin && typeof plugin.name === "string")
-        .map(plugin => ({ id: String(plugin.id ?? plugin.name), name: plugin.name! }));
+    const { showPlugins } = settings.store;
+    const list = showPlugins
+        ? Object.values(plugins as Record<string, PluginLike>)
+            .filter(plugin => plugin && typeof plugin.name === "string" && isPluginEnabled(plugin.name))
+            .map(plugin => ({ id: String(plugin.id ?? plugin.name), name: plugin.name! }))
+        : [];
     const themes = Settings.enabledThemes.filter(theme => typeof theme === "string").slice(0, 3);
-    void Native.report({ t: "hello", evi: "TestCord", themes, safe: false, plugins: settings.store.showPlugins ? list : [] });
-    for (const plugin of list) void Native.report({ t: "plugin", id: plugin.id, ok: true });
+    void Native.report({ t: "hello", evi: "TestCord", themes, safe: false, plugins: list });
+    if (list.length > 0) {
+        void Native.report({ t: "plugins", results: list.map(plugin => ({ id: plugin.id, ok: true })) });
+    }
 }
 
 function PreviewButton() {

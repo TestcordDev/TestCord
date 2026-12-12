@@ -182,14 +182,22 @@ if (isEnabled()) {
     app.on("browser-window-created", onWindow);
 }
 
+let lastSavedJson: string | null = null;
+
 export function save(_: unknown, raw: unknown) {
     const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
     const data = { config: sanitizeConfig(r.config), strings: sanitizeStrings(r.strings) };
+    const json = JSON.stringify(data);
     try {
+        if (lastSavedJson === null) {
+            try { lastSavedJson = readFileSync(savedFile(), "utf8"); } catch { lastSavedJson = ""; }
+        }
+        if (lastSavedJson === json) return true;
         mkdirSync(CONFIG_DIR, { recursive: true });
         const tmp = `${savedFile()}.tmp`;
-        writeFileSync(tmp, JSON.stringify(data));
+        writeFileSync(tmp, json);
         renameSync(tmp, savedFile());
+        lastSavedJson = json;
         return true;
     } catch {
         return false;
@@ -212,6 +220,16 @@ export function report(_: IpcMainInvokeEvent, raw: unknown) {
     }
     if (value.t === "plugin" && typeof value.id === "string") {
         feed({ t: "plugin", id: value.id.slice(0, 64), ok: value.ok !== false });
+        return true;
+    }
+    if (value.t === "plugins" && Array.isArray(value.results)) {
+        const results: { id: string; ok: boolean; }[] = [];
+        for (const entry of value.results) {
+            if (typeof entry?.id === "string") {
+                results.push({ id: entry.id.slice(0, 64), ok: entry.ok !== false });
+            }
+        }
+        if (results.length > 0) feed({ t: "plugins", results });
         return true;
     }
     return false;

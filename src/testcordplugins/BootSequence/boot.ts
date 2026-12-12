@@ -102,7 +102,8 @@ export interface PluginInfo { id: string; name: string; }
 export type BootEvent =
     | { t: "discord"; state: DiscordUpdateState; }
     | { t: "hello"; evi: string; themes: string[]; safe: boolean; plugins: PluginInfo[]; }
-    | { t: "plugin"; id: string; ok: boolean; };
+    | { t: "plugin"; id: string; ok: boolean; }
+    | { t: "plugins"; results: { id: string; ok: boolean; }[]; };
 
 export interface BootState {
     discord: { status: string; current: number; total: number; progress: number | null; seconds: number | null; updates: number; launched: boolean; };
@@ -192,6 +193,18 @@ export function reduce(state: BootState, event: BootEvent): BootState {
             evi: { version: event.evi, themes: event.themes, safe: event.safe },
             plugins: event.safe ? [] : event.plugins,
         };
+    }
+    if (event.t === "plugins") {
+        const seen = new Set(state.results.map(r => r.id));
+        const allowed = state.plugins ? new Set(state.plugins.map(p => p.id)) : null;
+        const added: { id: string; ok: boolean; }[] = [];
+        for (const r of event.results) {
+            if (seen.has(r.id)) continue;
+            if (allowed && !allowed.has(r.id)) continue;
+            seen.add(r.id);
+            added.push({ id: r.id, ok: r.ok });
+        }
+        return added.length > 0 ? { ...state, results: [...state.results, ...added] } : state;
     }
     if (state.results.some(r => r.id === event.id)) return state;
     if (state.plugins && !state.plugins.some(p => p.id === event.id)) return state;
