@@ -43,17 +43,63 @@ const SKIPPABLE_RULE_TYPES = new Set([
     11, // COUNTER_STYLE_RULE
 ]);
 
+function isDiscordMergedStyle(styleEl: HTMLStyleElement): boolean {
+    return styleEl.id === "vc-merged-discord-css" || styleEl.id === "vc-merged-discord-css-lazy";
+}
+
+function walkGroupingRule(
+    owner: CSSGroupingRule,
+    rules: CSSRuleList,
+    stripAllHas: boolean
+): number {
+    let removed = 0;
+    for (let i = rules.length - 1; i >= 0; i--) {
+        const rule = rules[i];
+        if (SKIPPABLE_RULE_TYPES.has(rule.type)) continue;
+
+        const selector = (rule as CSSStyleRule).selectorText;
+        if (typeof selector === "string" && selector.includes(":has(")) {
+            if (stripAllHas || DESCENDANT_HAS_RE.test(selector)) {
+                try {
+                    const { cssText } = rule;
+                    if (cssText && cssText.includes("app-region")) {
+                        continue;
+                    }
+                    owner.deleteRule(i);
+                    if (IS_DEV) logger.debug("Removed :has() CSS rule", cssText);
+                    removed++;
+                    continue;
+                } catch {
+                    /* not deletable at this level, leave it */
+                }
+            }
+        }
+
+        const nested = (rule as CSSGroupingRule).cssRules;
+        if (nested && nested.length > 0) {
+            removed += walkGroupingRule(rule as CSSGroupingRule, nested, stripAllHas);
+        }
+    }
+    return removed;
+}
+
+const SLICE_BUDGET_MS = 6;
+const LARGE_SHEET_RULE_THRESHOLD = 512;
+const activeSliceTimers = new Set<ReturnType<typeof setTimeout>>();
+const nowMs = () => typeof performance !== "undefined" ? performance.now() : Date.now();
+
 /* Recursively walk a sheet's rules and delete expensive :has() rules.
-   For Discord <link> sheets, strip all :has() rules.
-   For <style> sheets (including vencord-css-core), strip unconfined descendant
-   :has(.foo) rules while keeping cheap direct-child/sibling :has(> ...)/:has(+ ...) rules. */
-function stripSheet(sheet: CSSStyleSheet): number {
+   For Discord <link> sheets (and HoverPerformance's consolidated Discord <style> sheets),
+   strip all :has() rules. For other <style> sheets (including vencord-css-core), strip
+   unconfined descendant :has(.foo) rules while keeping cheap direct-child/sibling rules. */
+function stripSheet(sheet: CSSStyleSheet, allowAsyncSlice = false): number {
     const ownerNode = sheet.ownerNode as HTMLElement | null;
     const ownerTag = ownerNode?.tagName;
     const isStyleTag = ownerTag === "STYLE";
 
     if (ownerTag === "LINK") {
-        if (strippedLinkSheets.has(sheet)) return 0;
+        const linkEl = ownerNode as HTMLLinkElement;
+        if (linkEl.disabled || linkEl.dataset?.vcMerged === "1" || strippedLinkSheets.has(sheet)) return 0;
     } else if (isStyleTag) {
         const styleEl = ownerNode as HTMLStyleElement;
         const text = styleEl.textContent;
@@ -66,50 +112,96 @@ function stripSheet(sheet: CSSStyleSheet): number {
         }
     }
 
-    let removed = 0;
+    const stripAllHas = !isStyleTag || isDiscordMergedStyle(ownerNode as HTMLStyleElement);
+    const snapshotText = isStyleTag ? (ownerNode as HTMLStyleElement).textContent : null;
 
-    const walk = (owner: CSSStyleSheet | CSSGroupingRule, rules: CSSRuleList) => {
-        for (let i = rules.length - 1; i >= 0; i--) {
-            const rule = rules[i];
-            const ruleType = rule.type;
-            if (SKIPPABLE_RULE_TYPES.has(ruleType)) continue;
+    let rules: CSSRuleList;
+    try {
+        rules = sheet.cssRules;
+    } catch {
+        /* inaccessible or detached sheet */
+        return 0;
+    }
 
-            const selector = (rule as CSSStyleRule).selectorText;
-            if (typeof selector === "string" && selector.includes(":has(")) {
-                const shouldStrip = !isStyleTag || DESCENDANT_HAS_RE.test(selector);
-                if (shouldStrip) {
-                    /* Never strip rules that control window dragging — these are
-                       needed for the titlebar to remain draggable when no overlay
-                       (menu/dialog/popout) is open. Stripping them breaks dragging. */
-                    try {
-                        const { cssText } = rule;
-                        if (cssText && cssText.includes("app-region")) {
-                            continue;
-                        }
-                        owner.deleteRule(i);
-                        if (IS_DEV) logger.debug("Removed :has() CSS rule", cssText);
-                        removed++;
-                        continue;
-                    } catch {
-                        /* not deletable at this level, leave it */
-                    }
-                }
+    const finish = (removed: number) => {
+        if (ownerTag === "LINK") {
+            strippedLinkSheets.add(sheet);
+        } else if (isStyleTag && snapshotText && snapshotText.length > 0) {
+            const styleEl = ownerNode as HTMLStyleElement;
+            if (styleEl.textContent === snapshotText) {
+                strippedStyleText.set(styleEl, snapshotText);
             }
-
-            const nested = (rule as CSSGroupingRule).cssRules;
-            if (nested && nested.length > 0) walk(rule as CSSGroupingRule, nested);
+        }
+        if (removed > 0) {
+            logger.debug(`FixDiscordCss: removed ${removed} :has() rule(s) from a stylesheet`);
         }
     };
 
-    try {
-        walk(sheet, sheet.cssRules);
-        if (ownerTag === "LINK") {
-            strippedLinkSheets.add(sheet);
-        } else if (isStyleTag) {
-            const styleEl = ownerNode as HTMLStyleElement;
-            const text = styleEl.textContent;
-            if (text && text.length > 0) strippedStyleText.set(styleEl, text);
+    const processRuleAt = (i: number): number => {
+        const rule = rules[i];
+        if (!rule || SKIPPABLE_RULE_TYPES.has(rule.type)) return 0;
+
+        const selector = (rule as CSSStyleRule).selectorText;
+        if (typeof selector === "string" && selector.includes(":has(")) {
+            if (stripAllHas || DESCENDANT_HAS_RE.test(selector)) {
+                /* Never strip rules that control window dragging — these are
+                   needed for the titlebar to remain draggable when no overlay
+                   (menu/dialog/popout) is open. Stripping them breaks dragging. */
+                try {
+                    const { cssText } = rule;
+                    if (cssText && cssText.includes("app-region")) {
+                        return 0;
+                    }
+                    sheet.deleteRule(i);
+                    if (IS_DEV) logger.debug("Removed :has() CSS rule", cssText);
+                    return 1;
+                } catch {
+                    /* not deletable at this level, leave it */
+                }
+            }
         }
+
+        const nested = (rule as CSSGroupingRule).cssRules;
+        if (nested && nested.length > 0) {
+            return walkGroupingRule(rule as CSSGroupingRule, nested, stripAllHas);
+        }
+        return 0;
+    };
+
+    if (allowAsyncSlice && rules.length > LARGE_SHEET_RULE_THRESHOLD) {
+        let idx = rules.length - 1;
+        let removed = 0;
+        const step = () => {
+            if (!observer || !ownerNode?.isConnected) return;
+            if (isStyleTag && (ownerNode as HTMLStyleElement).textContent !== snapshotText) return;
+            const sliceStart = nowMs();
+            try {
+                while (idx >= 0) {
+                    removed += processRuleAt(idx--);
+                    if (idx >= 0 && (idx & 63) === 0 && nowMs() - sliceStart >= SLICE_BUDGET_MS) {
+                        const t = setTimeout(() => {
+                            activeSliceTimers.delete(t);
+                            step();
+                        }, 0);
+                        activeSliceTimers.add(t);
+                        return;
+                    }
+                }
+                finish(removed);
+            } catch {
+                /* inaccessible or detached sheet */
+            }
+        };
+        step();
+        return 0;
+    }
+
+    let removed = 0;
+    try {
+        for (let i = rules.length - 1; i >= 0; i--) {
+            removed += processRuleAt(i);
+        }
+        finish(removed);
     } catch {
         /* inaccessible or detached sheet */
     }
@@ -120,17 +212,20 @@ function cleanSheet(sheet: CSSStyleSheet) {
     pendingSheets.add(sheet);
     if (cleanTimer !== null) return;
 
-    cleanTimer = setTimeout(() => {
+    const flush = () => {
         cleanTimer = null;
-        const sheets = Array.from(pendingSheets);
-        pendingSheets.clear();
-        for (const sheet of sheets) {
-            const removed = stripSheet(sheet);
-            if (removed > 0) {
-                logger.debug(`FixDiscordCss: removed ${removed} :has() rule(s) from a stylesheet`);
+        const sliceStart = nowMs();
+        for (const nextSheet of pendingSheets) {
+            pendingSheets.delete(nextSheet);
+            stripSheet(nextSheet, true);
+            if (pendingSheets.size > 0 && nowMs() - sliceStart >= SLICE_BUDGET_MS) {
+                cleanTimer = setTimeout(flush, 0);
+                return;
             }
         }
-    }, 0);
+    };
+
+    cleanTimer = setTimeout(flush, 0);
 }
 
 function handleNode(node: Node) {
@@ -141,13 +236,14 @@ function handleNode(node: Node) {
 
     if (tag === "LINK" && (element as HTMLLinkElement).rel === "stylesheet") {
         const link = element as HTMLLinkElement;
+        if (link.disabled || link.dataset?.vcMerged === "1") return;
         if (link.sheet) {
             cleanSheet(link.sheet);
         } else {
             link.addEventListener(
                 "load",
                 () => {
-                    if (link.sheet) cleanSheet(link.sheet);
+                    if (link.sheet && !link.disabled && link.dataset?.vcMerged !== "1") cleanSheet(link.sheet);
                 },
                 { once: true }
             );
@@ -168,32 +264,6 @@ export default definePlugin({
     startAt: StartAt.DOMContentLoaded,
 
     start() {
-        /* Rescan every existing stylesheet once at start, time-sliced to avoid blocking the main thread */
-        const sheets = Array.from(document.styleSheets);
-        let totalRemoved = 0;
-        let next = 0;
-        const scanNext = () => {
-            const sliceStart = performance.now();
-            while (next < sheets.length) {
-                const sheet = sheets[next++];
-                try {
-                    totalRemoved += stripSheet(sheet);
-                } catch {
-                    /* sheet may be inaccessible (cross-origin) — skip */
-                }
-                if (next < sheets.length && performance.now() - sliceStart >= 4) {
-                    setTimeout(scanNext, 0);
-                    return;
-                }
-            }
-            if (totalRemoved > 0) {
-                logger.info(
-                    `FixDiscordCss: removed ${totalRemoved} :has() rule(s) from ${sheets.length} stylesheet(s)`
-                );
-            }
-        };
-        scanNext();
-
         observer = new MutationObserver(mutations => {
             for (const m of mutations) {
                 if (m.type === "childList") {
@@ -208,12 +278,45 @@ export default definePlugin({
         observer.observe(document.head, { childList: true, subtree: true });
         const vcRoot = document.querySelector("vencord-root");
         if (vcRoot) observer.observe(vcRoot, { childList: true, subtree: true });
+
+        /* Rescan every existing stylesheet once at start, time-sliced to avoid blocking the main thread */
+        const sheets = Array.from(document.styleSheets);
+        let totalRemoved = 0;
+        let next = 0;
+        const scanNext = () => {
+            if (!observer) return;
+            const sliceStart = nowMs();
+            while (next < sheets.length) {
+                const sheet = sheets[next++];
+                try {
+                    totalRemoved += stripSheet(sheet, true);
+                } catch {
+                    /* sheet may be inaccessible (cross-origin) — skip */
+                }
+                if (next < sheets.length && nowMs() - sliceStart >= 4) {
+                    const t = setTimeout(() => {
+                        activeSliceTimers.delete(t);
+                        scanNext();
+                    }, 0);
+                    activeSliceTimers.add(t);
+                    return;
+                }
+            }
+            if (totalRemoved > 0) {
+                logger.info(
+                    `FixDiscordCss: removed ${totalRemoved} :has() rule(s) from ${sheets.length} stylesheet(s)`
+                );
+            }
+        };
+        scanNext();
     },
     stop() {
         observer?.disconnect();
         observer = null;
         if (cleanTimer !== null) clearTimeout(cleanTimer);
         cleanTimer = null;
+        for (const t of activeSliceTimers) clearTimeout(t);
+        activeSliceTimers.clear();
         pendingSheets.clear();
     }
 });
