@@ -1355,10 +1355,15 @@ async function repairEditedRecordsOnce(): Promise<number> {
     return repaired;
 }
 
+let startEngineTimer: ReturnType<typeof setTimeout> | undefined;
+
 export function startEngine() {
     active = true;
-    // Defer DB/prime work so Discord can paint first; chunking inside primeLoggedCache keeps it off the main thread.
+    // Defer DB repair/maintenance/prime work until after Discord's first render
+    // (TTI) so IndexedDB readwrite transactions never contend with initial channel
+    // message fetches during startup. Live logging still works immediately.
     const scheduleStart = () => {
+        if (!active) return;
         void getDatabase()
             .then(repairEditedRecordsOnce)
             .then(repaired => {
@@ -1368,9 +1373,27 @@ export function startEngine() {
             .then(primeLoggedCache)
             .catch(error => log.error("Failed to initialize the log database.", error));
     };
-    const ric = (window as any).requestIdleCallback as any;
-    if (ric) (ric as any)(scheduleStart, { timeout: 1500 });
-    else setTimeout(scheduleStart, 800);
+    const runWhenIdle = () => {
+        if (!active) return;
+        const ric = (window as any).requestIdleCallback as any;
+        if (ric) ric(scheduleStart, { timeout: 2000 });
+        else startEngineTimer = setTimeout(scheduleStart, 400);
+    };
+    const startedAt = performance.now();
+    const waitForPostTTI = () => {
+        startEngineTimer = undefined;
+        if (!active) return;
+        if ((window as { __TTI_COMPLETED?: boolean; }).__TTI_COMPLETED) {
+            startEngineTimer = setTimeout(runWhenIdle, 500);
+            return;
+        }
+        if (performance.now() - startedAt >= 6000) {
+            runWhenIdle();
+            return;
+        }
+        startEngineTimer = setTimeout(waitForPostTTI, 200);
+    };
+    startEngineTimer = setTimeout(waitForPostTTI, 500);
     maintenanceInterval = setInterval(() => {
         if (Date.now() - lastMaintenance >= settings.store.maintenanceIntervalMinutes * 60_000) {
             void performMaintenance().catch(error => log.error("Failed to run log maintenance.", error));
@@ -1380,6 +1403,10 @@ export function startEngine() {
 
 export function stopEngine() {
     active = false;
+    if (startEngineTimer !== undefined) {
+        clearTimeout(startEngineTimer);
+        startEngineTimer = undefined;
+    }
     if (maintenanceInterval !== undefined) {
         clearInterval(maintenanceInterval);
         maintenanceInterval = undefined;

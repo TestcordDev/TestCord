@@ -18,7 +18,7 @@ import { findByProps } from "@webpack";
 import { Alerts, MessageActions, MessageStore, SelectedChannelStore, showToast, Toasts, UserStore } from "@webpack/common";
 
 import { removeLoggerContextMenus, setupLoggerContextMenus } from "./contextMenu";
-import { getAllHistoryForChannel, getChannelLogsAfter, getChannelLogsLimit, getDatabase } from "./db";
+import { getAllHistoryForChannel, getChannelLogsAfter, getDatabase } from "./db";
 import {
     cacheChannelMessages,
     channelAllDeleted,
@@ -174,20 +174,36 @@ async function processMessageFetch(response: FetchMessagesResponse) {
         if (!oldestMessage?.channel_id || oldestMessage?.timestamp == null) return;
         const channelId = oldestMessage.channel_id;
         const version = snapshotVersion(channelId);
-        // Ensure all deleted for this channel are cached (load all on first fetch)
+        // Load deleted logs and edit history in parallel on cold channel fetch
+        // instead of awaiting three sequential IndexedDB transactions.
         let allDeleted = channelAllDeleted.get(channelId);
-        if (!allDeleted) {
-            allDeleted = await getChannelLogsAfter(channelId, new Date(0).toISOString());
+        let history = channelAllEdited.get(channelId);
+        if (!allDeleted || !history) {
+            const [loadedDeleted, loadedHistory] = await Promise.all([
+                allDeleted ? Promise.resolve(allDeleted) : getChannelLogsAfter(channelId, new Date(0).toISOString()),
+                history ? Promise.resolve(history) : getAllHistoryForChannel(channelId)
+            ]);
             if (!isCurrentSnapshot(channelId, version)) return;
+            allDeleted = loadedDeleted;
+            history = loadedHistory;
             channelAllDeleted.set(channelId, allDeleted);
+            channelAllEdited.set(channelId, history);
         }
         const newestMessage = response.body[0];
         const newestTs = typeof newestMessage.timestamp === "string" ? newestMessage.timestamp : new Date(String(newestMessage.timestamp)).toISOString();
-        let rangeRecords: LogRecord[] = [];
-        try {
-            rangeRecords = await getChannelLogsLimit(channelId, FETCH_RANGE_WINDOW, newestTs);
-        } catch { }
-        if (!isCurrentSnapshot(channelId, version)) return;
+        let normalizedNewestTs: string;
+        try { normalizedNewestTs = new Date(String(newestTs)).toISOString(); } catch { normalizedNewestTs = String(newestTs); }
+        // `allDeleted` already contains every non-EDITED record for this channel sorted
+        // ascending by `message.timestamp`, so the window of up to FETCH_RANGE_WINDOW
+        // records strictly older than `newestTs` can be sliced directly in memory.
+        const rangeRecords: LogRecord[] = [];
+        for (let i = allDeleted.length - 1; i >= 0 && rangeRecords.length < FETCH_RANGE_WINDOW; i--) {
+            const rec = allDeleted[i];
+            const ts = rec?.message?.timestamp;
+            if (typeof ts === "string" && ts < normalizedNewestTs) {
+                rangeRecords.push(rec);
+            }
+        }
         const seenExtra = new Set<string>();
         const combined: LogRecord[] = [];
         for (const rec of [...visibleDeletedRecords(channelId), ...rangeRecords]) {
@@ -201,9 +217,6 @@ async function processMessageFetch(response: FetchMessagesResponse) {
             restoreLoggedAttachments(combined);
             response.body.extra = combined.map(record => record.message).filter(isValidMessage);
         }
-        const history = channelAllEdited.get(channelId) ?? await getAllHistoryForChannel(channelId);
-        if (!isCurrentSnapshot(channelId, version)) return;
-        channelAllEdited.set(channelId, history);
         cacheHistoryRecords(channelId, history);
 
         // A MESSAGE_DELETE only reaches us for channels this client is subscribed to, so a
