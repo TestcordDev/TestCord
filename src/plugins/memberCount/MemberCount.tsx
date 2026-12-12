@@ -6,7 +6,7 @@
 
 import { getCurrentChannel } from "@utils/discord";
 import { isObjectEmpty } from "@utils/misc";
-import { ChannelMemberStore, ChannelStore, GuildMemberCountStore, PermissionsBits, PermissionStore, SelectedChannelStore, ThreadMemberListStore, Tooltip, useEffect, useStateFromStores, VoiceStateStore } from "@webpack/common";
+import { ChannelMemberStore, ChannelStore, GuildMemberCountStore, PermissionsBits, PermissionStore, SelectedChannelStore, ThreadMemberListStore, Tooltip, useEffect, useRef, useStateFromStores, VoiceStateStore } from "@webpack/common";
 
 import { cl, numberFormat, settings } from ".";
 import { CircleIcon } from "./CircleIcon";
@@ -14,6 +14,8 @@ import { OnlineMemberCountStore } from "./OnlineMemberCountStore";
 import { VoiceIcon } from "./VoiceIcon";
 
 function TooltipMemberCount({ guildId }: { guildId?: string; }) {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+
     const totalCount = useStateFromStores(
         [GuildMemberCountStore],
         () => guildId ? GuildMemberCountStore.getMemberCount(guildId) : null,
@@ -26,20 +28,26 @@ function TooltipMemberCount({ guildId }: { guildId?: string; }) {
         [guildId]
     );
 
-    useEffect(() => {
-        if (guildId) {
-            OnlineMemberCountStore.ensureCount(guildId);
-        }
-    }, [guildId]);
+    const hasTotalCount = totalCount != null;
 
-    if (totalCount == null)
+    useEffect(() => {
+        if (!guildId || !hasTotalCount) return;
+        const el = containerRef.current;
+        // Discord's VoidTooltip eagerly renders rich tooltip nodes into a
+        // hiddenVisually aria-describedby span for every guild icon at startup.
+        // Only trigger channel preloading when rendered in an actually shown tooltip.
+        if (!el || el.closest('[class*="hiddenVisually"]')) return;
+        OnlineMemberCountStore.ensureCount(guildId);
+    }, [guildId, hasTotalCount]);
+
+    if (!hasTotalCount)
         return null;
 
     const formattedOnlineCount = onlineCount != null ? numberFormat(onlineCount) : "?";
     const formattedTotalCount = numberFormat(totalCount);
 
     return (
-        <div className={cl("widget", { tooltip: true, "member-list": false })}>
+        <div ref={containerRef} className={cl("widget", { tooltip: true, "member-list": false })}>
             <div className={cl("container")} aria-label={`${formattedOnlineCount} online in this channel`}>
                 <CircleIcon className={cl("online-count")} />
                 <span className={cl("online")}>{formattedOnlineCount}</span>
