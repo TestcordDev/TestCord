@@ -46,12 +46,65 @@ export type UseStore = <T>(
 ) => Promise<T>;
 
 let defaultGetStoreFunc: UseStore | undefined;
+let defaultDbReady = false;
+
+interface PendingDefaultGet {
+    key: IDBValidKey;
+    resolve: (value: any) => void;
+    reject: (reason?: any) => void;
+}
+
+const pendingDefaultGets: PendingDefaultGet[] = [];
+let defaultGetFlushScheduled = false;
 
 function defaultGetStore() {
     if (!defaultGetStoreFunc) {
-        defaultGetStoreFunc = createStore(!IS_REPORTER ? "VencordData" : "VencordDataReporter", "VencordStore");
+        const dbName = !IS_REPORTER ? "VencordData" : "VencordDataReporter";
+        const storeName = "VencordStore";
+        const request = indexedDB.open(dbName);
+        request.onupgradeneeded = () => request.result.createObjectStore(storeName);
+        const dbp = promisifyRequest(request).then(
+            db => {
+                defaultDbReady = true;
+                flushPendingDefaultGets();
+                return db;
+            },
+            err => {
+                defaultDbReady = true;
+                flushPendingDefaultGets();
+                throw err;
+            }
+        );
+
+        defaultGetStoreFunc = (txMode, callback) =>
+            dbp.then(db =>
+                callback(db.transaction(storeName, txMode).objectStore(storeName)),
+            );
     }
     return defaultGetStoreFunc;
+}
+
+function flushPendingDefaultGets() {
+    defaultGetFlushScheduled = false;
+    if (pendingDefaultGets.length === 0) return;
+
+    const batch = pendingDefaultGets.splice(0, pendingDefaultGets.length);
+    defaultGetStore()("readonly", store => {
+        for (let i = 0; i < batch.length; i++) {
+            const item = batch[i];
+            try {
+                const req = store.get(item.key);
+                req.onsuccess = () => item.resolve(req.result);
+                req.onerror = () => item.reject(req.error);
+            } catch (err) {
+                item.reject(err);
+            }
+        }
+    }).catch(err => {
+        for (let i = 0; i < batch.length; i++) {
+            batch[i].reject(err);
+        }
+    });
 }
 
 /**
@@ -62,9 +115,20 @@ function defaultGetStore() {
  */
 export function get<T = any>(
     key: IDBValidKey,
-    customStore = defaultGetStore(),
+    customStore?: UseStore,
 ): Promise<T | undefined> {
-    return customStore("readonly", store => promisifyRequest(store.get(key)));
+    const store = customStore ?? defaultGetStore();
+    if (store !== defaultGetStoreFunc) {
+        return store("readonly", objectStore => promisifyRequest(objectStore.get(key)));
+    }
+
+    return new Promise<T | undefined>((resolve, reject) => {
+        pendingDefaultGets.push({ key, resolve, reject });
+        if (defaultDbReady && !defaultGetFlushScheduled) {
+            defaultGetFlushScheduled = true;
+            Promise.resolve().then(flushPendingDefaultGets);
+        }
+    });
 }
 
 /**
@@ -79,6 +143,7 @@ export function set(
     value: any,
     customStore = defaultGetStore(),
 ): Promise<void> {
+    if (customStore === defaultGetStoreFunc) flushPendingDefaultGets();
     return customStore("readwrite", store => {
         store.put(value, key);
         return promisifyRequest(store.transaction);
@@ -96,6 +161,7 @@ export function setMany(
     entries: [IDBValidKey, any][],
     customStore = defaultGetStore(),
 ): Promise<void> {
+    if (customStore === defaultGetStoreFunc) flushPendingDefaultGets();
     return customStore("readwrite", store => {
         entries.forEach(entry => store.put(entry[1], entry[0]));
         return promisifyRequest(store.transaction);
@@ -129,6 +195,7 @@ export function update<T = any>(
     updater: (oldValue: T | undefined) => T,
     customStore = defaultGetStore(),
 ): Promise<void> {
+    if (customStore === defaultGetStoreFunc) flushPendingDefaultGets();
     return customStore(
         "readwrite",
         store =>
@@ -158,6 +225,7 @@ export function del(
     key: IDBValidKey,
     customStore = defaultGetStore(),
 ): Promise<void> {
+    if (customStore === defaultGetStoreFunc) flushPendingDefaultGets();
     return customStore("readwrite", store => {
         store.delete(key);
         return promisifyRequest(store.transaction);
@@ -174,6 +242,7 @@ export function delMany(
     keys: IDBValidKey[],
     customStore = defaultGetStore(),
 ): Promise<void> {
+    if (customStore === defaultGetStoreFunc) flushPendingDefaultGets();
     return customStore("readwrite", (store: IDBObjectStore) => {
         keys.forEach((key: IDBValidKey) => store.delete(key));
         return promisifyRequest(store.transaction);
@@ -186,6 +255,7 @@ export function delMany(
  * @param customStore Method to get a custom store. Use with caution (see the docs).
  */
 export function clear(customStore = defaultGetStore()): Promise<void> {
+    if (customStore === defaultGetStoreFunc) flushPendingDefaultGets();
     return customStore("readwrite", store => {
         store.clear();
         return promisifyRequest(store.transaction);
