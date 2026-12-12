@@ -134,6 +134,16 @@ function ReloadLogsButton() {
     return <ChannelToolbarButton tooltip="Reload logs for this channel" icon={RestartIcon} onClick={() => { void reloadCurrentChannelLogs(); }} />;
 }
 
+const pendingStartupFetchTimers = new Set<ReturnType<typeof setTimeout>>();
+
+function scheduleStartupFetchTask(fn: () => void, delayMs: number) {
+    const timer = setTimeout(() => {
+        pendingStartupFetchTimers.delete(timer);
+        fn();
+    }, delayMs);
+    pendingStartupFetchTimers.add(timer);
+}
+
 async function processMessageFetch(response: FetchMessagesResponse) {
     if (!response.ok || !Array.isArray(response.body)) return;
 
@@ -141,10 +151,21 @@ async function processMessageFetch(response: FetchMessagesResponse) {
     // seen via MESSAGE_CREATE this session (e.g. older DM photos).
     try { rememberLiveMessages(response.body); } catch { }
 
+    const isPreTTI = !(globalThis as any).__TTI_COMPLETED;
+
     try {
         if (response.body.length === 0) {
             const channelId = SelectedChannelStore.getChannelId();
             if (!channelId) return;
+            if (isPreTTI && (!channelAllDeleted.has(channelId) || !channelAllEdited.has(channelId))) {
+                // Don't block Discord's initial fetchMessages / First Render on cold
+                // IndexedDB reads; hydrateChannel injects deleted logs and edit history
+                // into MessageStore right after the initial paint.
+                scheduleStartupFetchTask(() => {
+                    void hydrateChannel(channelId).catch(() => { });
+                }, 50);
+                return;
+            }
             const version = snapshotVersion(channelId);
             let records = channelAllDeleted.get(channelId);
             let history = channelAllEdited.get(channelId);
@@ -173,6 +194,36 @@ async function processMessageFetch(response: FetchMessagesResponse) {
         const oldestMessage = response.body[response.body.length - 1];
         if (!oldestMessage?.channel_id || oldestMessage?.timestamp == null) return;
         const channelId = oldestMessage.channel_id;
+        const newestMessage = response.body[0];
+        const newestTs = typeof newestMessage.timestamp === "string" ? newestMessage.timestamp : new Date(String(newestMessage.timestamp)).toISOString();
+
+        if (isPreTTI && (!channelAllDeleted.has(channelId) || !channelAllEdited.has(channelId))) {
+            // During initial boot, awaiting IndexedDB inside MessageActions.fetchMessages
+            // delays LOAD_MESSAGES_SUCCESS, fetchMessages.recordEnd(), and First Render
+            // by seconds while IDB is contended. Return immediately so Discord paints the
+            // live channel right away, then hydrate deleted/edited logs right after paint.
+            const presentIds = new Set<string>();
+            for (const message of response.body) {
+                if (message && typeof message.id === "string") presentIds.add(message.id);
+            }
+            const oldestMs = Date.parse(String(oldestMessage.timestamp));
+            const newestMs = Date.parse(String(newestTs));
+            scheduleStartupFetchTask(() => {
+                void hydrateChannel(channelId).catch(() => { });
+            }, 50);
+            scheduleStartupFetchTask(() => {
+                void reconcileDeletedInWindow(
+                    channelId,
+                    presentIds,
+                    oldestMs,
+                    newestMs
+                ).then(marked => {
+                    if (marked.length) log.info(`Reconciled ${marked.length} deleted message(s) missing from ${channelId}`);
+                }).catch(error => log.error("Failed to reconcile deleted messages", error));
+            }, 1500);
+            return;
+        }
+
         const version = snapshotVersion(channelId);
         // Load deleted logs and edit history in parallel on cold channel fetch
         // instead of awaiting three sequential IndexedDB transactions.
@@ -189,8 +240,6 @@ async function processMessageFetch(response: FetchMessagesResponse) {
             channelAllDeleted.set(channelId, allDeleted);
             channelAllEdited.set(channelId, history);
         }
-        const newestMessage = response.body[0];
-        const newestTs = typeof newestMessage.timestamp === "string" ? newestMessage.timestamp : new Date(String(newestMessage.timestamp)).toISOString();
         let normalizedNewestTs: string;
         try { normalizedNewestTs = new Date(String(newestTs)).toISOString(); } catch { normalizedNewestTs = String(newestTs); }
         // `allDeleted` already contains every non-EDITED record for this channel sorted
@@ -1546,6 +1595,8 @@ export default definePlugin({
             clearTimeout(pendingChannelSelectTimer);
             pendingChannelSelectTimer = null;
         }
+        for (const timer of pendingStartupFetchTimers) clearTimeout(timer);
+        pendingStartupFetchTimers.clear();
         if (oldGetMessage) {
             MessageStore.getMessage = oldGetMessage;
             oldGetMessage = null;
