@@ -130,7 +130,7 @@ function stripSheet(sheet: CSSStyleSheet, allowAsyncSlice = false): number {
     if (ownerTag === "LINK") {
         const linkEl = ownerNode as HTMLLinkElement;
         if (linkEl.disabled || linkEl.dataset?.vcMerged === "1" || strippedLinkSheets.has(sheet)) return 0;
-        if (isManagedDiscordLink(linkEl)) return 0;
+        if (!forceManagedLinks.has(sheet) && isManagedDiscordLink(linkEl)) return 0;
     } else if (isStyleTag) {
         const styleEl = ownerNode as HTMLStyleElement;
         if (styleEl.dataset?.vcHasStripped === "1" && isDiscordMergedStyle(styleEl)) return 0;
@@ -292,8 +292,9 @@ function handleNode(node: Node) {
 }
 
 let skippedLinkHandler: ((e: Event) => void) | null = null;
-let consolidationDoneHandler: (() => void) | null = null;
+let consolidationDoneHandler: ((e: Event) => void) | null = null;
 let linkFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+const forceManagedLinks = new WeakSet<CSSStyleSheet>();
 
 function scanUnmergedLinks() {
     if (!observer || !document.head || typeof document.head.querySelectorAll !== "function") return;
@@ -301,8 +302,9 @@ function scanUnmergedLinks() {
     for (let i = 0; i < remaining.length; i++) {
         const link = remaining[i];
         if (link.disabled || !link.sheet) continue;
-        // Mark skip so stripSheet scans any link that HoverPerformance left attached
-        link.dataset.vcConsolidateSkip = "1";
+        // Allow stripSheet to scan this attached link without setting vcConsolidateSkip,
+        // which belongs to HoverPerformance and would permanently block consolidation.
+        forceManagedLinks.add(link.sheet);
         cleanSheet(link.sheet);
     }
 }
@@ -349,10 +351,12 @@ export default definePlugin({
             };
             window.addEventListener("vc-css-link-skipped", skippedLinkHandler);
             window.addEventListener("vc-css-consolidation-done", consolidationDoneHandler);
+            // Wait beyond HoverPerformance's worst-case consolidation window (12s fallback + 3.5s Pass 2 + idle/fetch)
+            // before falling back to scanning attached links directly.
             linkFallbackTimer = setTimeout(() => {
                 linkFallbackTimer = null;
                 scanUnmergedLinks();
-            }, 15_000);
+            }, 30_000);
         }
 
         /* Rescan every existing stylesheet once at start, time-sliced to avoid blocking the main thread */

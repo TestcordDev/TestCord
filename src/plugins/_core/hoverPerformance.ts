@@ -361,6 +361,7 @@ export function normalizeRawLinkCss(rawCss: string, linkHref: string): string | 
 
 function isEligibleStylesheetLink(link: HTMLLinkElement): boolean {
     if (!link.isConnected || link.rel !== "stylesheet" || link.disabled || link.dataset.vcMerged === "1" || link.dataset.vcConsolidateSkip === "1") return false;
+    if (link.hasAttribute("data-rspack-loading")) return false;
     if (link.media && link.media !== "all" && link.media !== "screen") return false;
     if (!link.href || !link.href.startsWith(location.origin)) return false;
     if (!link.sheet) return false;
@@ -408,6 +409,23 @@ const inFlightLinks = new Set<HTMLLinkElement>();
 const mergedHrefs = new Set<string>();
 const detachedLinks: DetachedLinkMeta[] = [];
 
+function resolveAndDetachDuplicateLink(link: HTMLLinkElement) {
+    link.disabled = true;
+    link.dataset.vcMerged = "1";
+    // When Rspack/Webpack appends a duplicate <link> for a boot CSS chunk whose
+    // original <link> was already consolidated and detached, resolve its load handler
+    // before removing the element so wreq.e(chunkId) completes immediately instead of
+    // hanging until Rspack's 120s ChunkLoadError timeout.
+    if (link.isConnected && (link.hasAttribute("data-rspack-loading") || typeof link.onload === "function")) {
+        try {
+            link.dispatchEvent(new Event("load"));
+        } catch {
+            // Ignore errors from synthetic load notification while detaching duplicate link
+        }
+    }
+    link.remove();
+}
+
 function detachMergedLink(link: HTMLLinkElement) {
     const { href } = link;
     if (href && !mergedHrefs.has(href)) {
@@ -419,9 +437,7 @@ function detachMergedLink(link: HTMLLinkElement) {
             integrity: link.integrity,
         });
     }
-    link.disabled = true;
-    link.dataset.vcMerged = "1";
-    link.remove();
+    resolveAndDetachDuplicateLink(link);
 }
 
 async function fetchLinksCssOrdered(
@@ -431,13 +447,20 @@ async function fetchLinksCssOrdered(
     const eligible: HTMLLinkElement[] = [];
     for (let i = 0; i < links.length; i++) {
         const link = links[i];
-        if (!inFlightLinks.has(link) && isEligibleStylesheetLink(link)) {
-            if (mergedHrefs.has(link.href)) {
-                link.disabled = true;
-                link.dataset.vcMerged = "1";
-                link.remove();
-                continue;
-            }
+        if (inFlightLinks.has(link)) continue;
+        if (
+            link.isConnected &&
+            link.rel === "stylesheet" &&
+            !link.disabled &&
+            link.dataset.vcMerged !== "1" &&
+            link.dataset.vcConsolidateSkip !== "1" &&
+            link.href &&
+            mergedHrefs.has(link.href)
+        ) {
+            resolveAndDetachDuplicateLink(link);
+            continue;
+        }
+        if (isEligibleStylesheetLink(link)) {
             inFlightLinks.add(link);
             eligible.push(link);
         }
@@ -484,6 +507,16 @@ async function fetchLinksCssOrdered(
     return ready;
 }
 
+function findLastDiscordStylesheetLink(head: HTMLHeadElement): HTMLLinkElement | null {
+    const { origin } = location;
+    const links = head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]');
+    for (let i = links.length - 1; i >= 0; i--) {
+        const link = links[i];
+        if (link.href && link.href.startsWith(origin)) return link;
+    }
+    return null;
+}
+
 function ensureMergedContainers(): boolean {
     const { head } = document;
     if (!head) return false;
@@ -495,11 +528,22 @@ function ensureMergedContainers(): boolean {
         if (firstLink) head.insertBefore(primaryMergedStyle, firstLink);
         else head.prepend(primaryMergedStyle);
     }
+    // Always place lazyMergedStyle AFTER any remaining/skipped Discord <link> elements so
+    // lazy CSS chunks preserve stock cascade order and never lose specificity ties to boot CSS
+    // (e.g. .inviteRowStatusIcon_COIWNl overridden by .icon_HigqCD in 908907.css).
+    const lastDiscordLink = findLastDiscordStylesheetLink(head);
+    const lazyAnchor: ChildNode = lastDiscordLink ?? primaryMergedStyle;
     if (!lazyMergedStyle || !lazyMergedStyle.isConnected) {
         lazyMergedStyle = document.createElement("style");
         lazyMergedStyle.id = "vc-merged-discord-css-lazy";
         lazyMergedStyle.dataset.vcHasStripped = "1";
-        primaryMergedStyle.after(lazyMergedStyle);
+        lazyAnchor.after(lazyMergedStyle);
+    } else if (
+        lastDiscordLink &&
+        typeof lazyMergedStyle.compareDocumentPosition === "function" &&
+        (lazyMergedStyle.compareDocumentPosition(lastDiscordLink) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ) {
+        lastDiscordLink.after(lazyMergedStyle);
     }
     return true;
 }
@@ -524,9 +568,26 @@ async function consolidatePrimaryLinks(minLinks = 30) {
         for (let i = 0; i < ready.length; i++) {
             detachMergedLink(ready[i].link);
         }
+        ensureHeadObserver();
     } finally {
         primarySweepInFlight = false;
     }
+}
+
+function ensureHeadObserver() {
+    if (headObserver || !document.head) return;
+    headObserver = new MutationObserver(mutations => {
+        for (let i = 0; i < mutations.length; i++) {
+            const added = mutations[i].addedNodes;
+            for (let j = 0; j < added.length; j++) {
+                const node = added[j];
+                if (node.nodeType === 1 && (node as Element).tagName === "LINK") {
+                    scheduleLazyLink(node as HTMLLinkElement);
+                }
+            }
+        }
+    });
+    headObserver.observe(document.head, { childList: true });
 }
 
 async function flushLazyLinks() {
@@ -563,18 +624,14 @@ function scheduleLazyLink(link: HTMLLinkElement) {
     if (!link.href || !link.href.startsWith(location.origin)) return;
 
     if (mergedHrefs.has(link.href)) {
-        link.disabled = true;
-        link.dataset.vcMerged = "1";
-        link.remove();
+        resolveAndDetachDuplicateLink(link);
         return;
     }
 
     const enqueue = () => {
         if (!link.isConnected || link.dataset.vcMerged === "1" || link.dataset.vcConsolidateSkip === "1") return;
         if (mergedHrefs.has(link.href)) {
-            link.disabled = true;
-            link.dataset.vcMerged = "1";
-            link.remove();
+            resolveAndDetachDuplicateLink(link);
             return;
         }
         pendingLinks.add(link);
@@ -583,7 +640,7 @@ function scheduleLazyLink(link: HTMLLinkElement) {
         }
     };
 
-    if (link.sheet) {
+    if (link.sheet && !link.hasAttribute("data-rspack-loading")) {
         enqueue();
     } else {
         link.addEventListener("load", enqueue, { once: true });
@@ -615,20 +672,7 @@ function startStylesheetConsolidation() {
         // Pass 2: fold late-arriving boot chunks and observe future lazy CSS links
         mergeTimers.push(setTimeout(() => {
             if (gen !== consolidationGen) return;
-            if (!headObserver && document.head) {
-                headObserver = new MutationObserver(mutations => {
-                    for (let i = 0; i < mutations.length; i++) {
-                        const added = mutations[i].addedNodes;
-                        for (let j = 0; j < added.length; j++) {
-                            const node = added[j];
-                            if (node.nodeType === 1 && (node as Element).tagName === "LINK") {
-                                scheduleLazyLink(node as HTMLLinkElement);
-                            }
-                        }
-                    }
-                });
-                headObserver.observe(document.head, { childList: true });
-            }
+            ensureHeadObserver();
             scheduleIdle(() => {
                 void consolidatePrimaryLinks(primaryMergedStyle ? 1 : 20).then(() => {
                     if (gen !== consolidationGen || !document.head) return;
