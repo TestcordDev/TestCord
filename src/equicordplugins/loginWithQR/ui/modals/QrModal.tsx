@@ -9,17 +9,54 @@ import { QrCodeIcon } from "@components/Icons";
 import { wrapTab } from "@components/settings";
 import loginWithQR from "@equicordplugins/loginWithQR";
 import { images } from "@equicordplugins/loginWithQR/images";
+import type { PluginNative } from "@utils/types";
 import {
     RestAPI,
     useEffect,
     useRef,
     useState,
 } from "@webpack/common";
-import jsQR, { QRCode } from "jsqr";
+import type { default as JsQrFn, QRCode } from "jsqr";
 import type { ReactElement, RefObject } from "react";
 
 import { cl, Spinner, SpinnerTypes } from "..";
 import openVerifyModal from "./VerifyModal";
+
+const Native = IS_WEB || IS_EXTENSION || IS_USERSCRIPT
+    ? null
+    : VencordNative.pluginHelpers.LoginWithQR as PluginNative<typeof import("../../native")>;
+
+let cachedJsQR: typeof JsQrFn | null = null;
+let jsQRLoadPromise: Promise<typeof JsQrFn> | null = null;
+
+async function loadJsQR(): Promise<typeof JsQrFn> {
+    if (cachedJsQR) return cachedJsQR;
+    if (IS_WEB || IS_EXTENSION || IS_USERSCRIPT) {
+        const mod: unknown = require("jsqr");
+        const fn = (typeof mod === "function" ? mod : (mod as { default?: unknown; })?.default) as typeof JsQrFn | undefined;
+        if (!fn) throw new Error("Failed to load jsQR");
+        cachedJsQR = fn;
+        return fn;
+    }
+    if (!jsQRLoadPromise) {
+        jsQRLoadPromise = (async () => {
+            const script = await Native?.getJsQrScript();
+            if (!script) throw new Error("Failed to load jsQR script");
+            const mod: { exports: unknown; } = { exports: {} };
+            new Function("module", "exports", script)(mod, mod.exports);
+            const fn = (typeof mod.exports === "function"
+                ? mod.exports
+                : (globalThis as { jsQR?: unknown; }).jsQR) as typeof JsQrFn | undefined;
+            if (!fn) throw new Error("Failed to initialize jsQR");
+            cachedJsQR = fn;
+            return fn;
+        })().catch(err => {
+            jsQRLoadPromise = null;
+            throw err;
+        });
+    }
+    return jsQRLoadPromise;
+}
 
 enum LoginStateType {
     Idle,
@@ -89,7 +126,7 @@ const handleProcessImage = (file: File, modalPropsRef: QrModalPropsRef) => {
         if (!reader.result) return;
 
         const img = new Image();
-        img.addEventListener("load", () => {
+        img.addEventListener("load", async () => {
             modalProps.setPreview(img);
             const { w, h } = limitSize(img.width, img.height);
             img.width = w;
@@ -99,29 +136,34 @@ const handleProcessImage = (file: File, modalPropsRef: QrModalPropsRef) => {
             canvas.width = img.width;
             canvas.height = img.height;
 
-            const ctx = canvas.getContext("2d")!;
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            try {
+                const ctx = canvas.getContext("2d")!;
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-            const { data, width, height } = ctx.getImageData(
-                0,
-                0,
-                canvas.width,
-                canvas.height
-            );
-            const code = jsQR(data, width, height);
+                const { data, width, height } = ctx.getImageData(
+                    0,
+                    0,
+                    canvas.width,
+                    canvas.height
+                );
+                const jsQR = await loadJsQR();
+                const code = jsQR(data, width, height);
 
-            const token = code?.data.match(tokenRegex)?.[1];
-            if (token)
-                modalProps
-                    .setPreview(img, code.location)
-                    .then(() =>
-                        verifyUrl(token, modalPropsRef).catch(e =>
-                            modalProps.exit(e?.message)
-                        )
-                    );
-            else modalProps.exit(null);
-
-            canvas.remove();
+                const token = code?.data.match(tokenRegex)?.[1];
+                if (token)
+                    modalProps
+                        .setPreview(img, code.location)
+                        .then(() =>
+                            verifyUrl(token, modalPropsRef).catch(e =>
+                                modalProps.exit(e?.message)
+                            )
+                        );
+                else modalProps.exit(null);
+            } catch (e: any) {
+                modalProps.exit(e?.message ?? "Failed to scan QR code");
+            } finally {
+                canvas.remove();
+            }
         });
         img.src = reader.result as string;
     });
@@ -234,6 +276,7 @@ function QrModal() {
 
     useEffect(() => {
         loginWithQR.qrModalOpen = true;
+        void loadJsQR().catch(() => { });
         return () => void (loginWithQR.qrModalOpen = false);
     }, []);
 

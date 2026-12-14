@@ -429,6 +429,16 @@ if (await exists(aceAssetDir)) {
     );
 }
 
+const jsqrScriptPath = "node_modules/jsqr/dist/jsQR.js";
+if (await exists(jsqrScriptPath)) {
+    await Promise.all(
+        ["dist/desktop/assets/jsqr", "dist/equibop/assets/jsqr"].map(async destDir => {
+            await mkdir(destDir, { recursive: true });
+            await copyFile(jsqrScriptPath, join(destDir, "jsQR.js"));
+        })
+    );
+}
+
 const goLiveAssetDir = "src/testcordplugins/GoLiveBypass/assets";
 const includeGoLiveLinuxAssets = IS_STANDALONE || process.platform === "linux";
 if (includeGoLiveLinuxAssets && (await exists(goLiveAssetDir))) {
