@@ -372,6 +372,8 @@ if (omitSourceMaps) {
 const desktopStaticAssets = [
     "browser/TestCordLogo.png",
     "browser/icon.png",
+    "browser/donate.webp",
+    "browser/TestcordArtist.png",
     "browser/Modified_Vencord_PluginIcon.png",
     "browser/Equicord_Testcord_Modified_PluginIcon.png",
     "browser/Vencord_Testcord_Modified_PluginIcon.png",
@@ -390,6 +392,29 @@ await Promise.all(
         );
     })
 );
+
+const songLinkAssetDir = "src/equicordplugins/songLink.desktop/assets";
+if (await exists(songLinkAssetDir)) {
+    const songLinkFiles = (await readdir(songLinkAssetDir)).filter(f => f.endsWith(".png"));
+    await Promise.all(
+        ["dist/desktop/assets/songlink", "dist/equibop/assets/songlink"].map(async destDir => {
+            await mkdir(destDir, { recursive: true });
+            await Promise.all(
+                songLinkFiles.map(f => copyFile(join(songLinkAssetDir, f), join(destDir, f)))
+            );
+        })
+    );
+}
+
+const pinterestToolIcon = "src/testcordplugins/PinterestTool/assets/icon.png";
+if (await exists(pinterestToolIcon)) {
+    await Promise.all(
+        ["dist/desktop/assets/pinterest-tool", "dist/equibop/assets/pinterest-tool"].map(async destDir => {
+            await mkdir(destDir, { recursive: true });
+            await copyFile(pinterestToolIcon, join(destDir, "icon.png"));
+        })
+    );
+}
 
 const aceAssetDir = "src/testcordplugins/jstextreplace/ace";
 if (await exists(aceAssetDir)) {
