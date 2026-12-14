@@ -126,7 +126,7 @@ function resumeAutoCompletesIfReady(): void {
 
 const Button = findComponentByCodeLazy("BUTTON_LOADING_STARTED_LABEL)),");
 
-function enrolledIncompleteButton(args: { quest: Quest, size: string; }): JSX.Element | null {
+function renderEnrolledIncompleteButton(args: { quest: Quest, size: string; }): JSX.Element | null {
     const props = getQuestButtonProps({ quest: args.quest });
 
     if (!props) {
@@ -146,7 +146,7 @@ function enrolledIncompleteButton(args: { quest: Quest, size: string; }): JSX.El
     );
 }
 
-function wrapOrbsBalance(balance: String): JSX.Element {
+function renderOrbsBalance(balance: String): JSX.Element {
     return (<span style={{ fontSize: "90%" }}>{balance}</span>);
 }
 
@@ -166,7 +166,7 @@ export default definePlugin({
     canAutoCompleteQuest,
     createQuestEnrollmentGuard,
     disguiseHomeButton,
-    enrolledIncompleteButton,
+    renderEnrolledIncompleteButton,
     getActiveAutoCompletes,
     getQuestProcessingBatches,
     getLastSortChoice,
@@ -199,7 +199,7 @@ export default definePlugin({
     stopQuestAutoComplete,
     useQuestHomeVisibility,
     useQuestRerender,
-    wrapOrbsBalance,
+    renderOrbsBalance,
 
     patches: [
         {
@@ -330,7 +330,7 @@ export default definePlugin({
             replacement: [
                 {
                     match: /(?<=children:)(\i\?\?0)/,
-                    replace: "$self.wrapOrbsBalance(($1).toLocaleString(undefined,{maximumFractionDigits:0}))"
+                    replace: "$self.renderOrbsBalance(($1).toLocaleString(undefined,{maximumFractionDigits:0}))"
                 }
             ]
         },
@@ -394,7 +394,7 @@ export default definePlugin({
                 },
                 {
                     // Share the temporary checkbox with the All Quests list.
-                    match: /(?<=\{ref:\i,GridComponent:\i\?\i:\i)(?=\}\),!\i&&)/,
+                    match: /(?=,GridComponent:\i\?)/,
                     replace: ",questifyVisibility"
                 },
                 {
@@ -446,7 +446,7 @@ export default definePlugin({
                 {
                     // Overwrite button props for ENROLLED/INCOMPLETE Quests.
                     match: /(case \i\.\i\.(?:ENROLLED|INCOMPLETE):return)(?=\(0,\i\.jsx\)\(\i,\{quest:(\i),taskType:\i(?:\.type)?,size:(\i),)/g,
-                    replace: "$1 $self.enrolledIncompleteButton({quest:$2,size:$3})||"
+                    replace: "$1 $self.renderEnrolledIncompleteButton({quest:$2,size:$3})||"
                 }
             ]
         },
@@ -456,7 +456,7 @@ export default definePlugin({
             predicate: () => !getQuestifySettings().disableQuestsEverything && hasEnabledAutoCompleteQuestTypes(),
             replacement: {
                 match: /(?<=SELECT&&!\i&&!\i,(\i)=null;)(return )(\i\?\i=\(0,\i.\i\)\(\i,{quest:(\i))/,
-                replace: "const questifyButton=$self.enrolledIncompleteButton({quest:$4,size:\"sm\"});$2questifyButton?$1=questifyButton:$3"
+                replace: "const questifyButton=$self.renderEnrolledIncompleteButton({quest:$4,size:\"sm\"});$2questifyButton?$1=questifyButton:$3"
             }
         },
         {

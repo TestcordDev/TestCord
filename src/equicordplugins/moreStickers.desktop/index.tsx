@@ -7,6 +7,7 @@
 import "./style.css";
 
 import { definePluginSettings } from "@api/Settings";
+import ErrorBoundary from "@components/ErrorBoundary";
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { Devs, EquicordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
@@ -80,11 +81,11 @@ export default definePlugin({
             ]
         },
     ],
-    stickerButton({
+    stickerButton: ErrorBoundary.wrap(({
         innerClassName,
         isActive,
         onClick
-    }) {
+    }) => {
         return (
             <button
                 className={innerClassName}
@@ -105,14 +106,14 @@ export default definePlugin({
                 </svg >
             </button >
         );
-    },
-    moreStickersComponent({
+    }, { noop: true }),
+    moreStickersComponent: ErrorBoundary.wrap(({
         channel,
         closePopout
     }: {
         channel: Channel,
         closePopout: () => void;
-    }) {
+    }) => {
         if (FFmpegStateContext === undefined) {
             return <div>FFmpegStateContext is undefined</div>;
         }
@@ -192,5 +193,5 @@ export default definePlugin({
                 ></PickerSidebar>
             </Wrapper>
         );
-    }
+    }, { noop: true })
 });

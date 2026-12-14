@@ -7,6 +7,7 @@
 import "./styles.css";
 
 import { migratePluginSettings } from "@api/Settings";
+import ErrorBoundary from "@components/ErrorBoundary";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
@@ -23,6 +24,7 @@ export default definePlugin({
     tags: ["Activity", "Appearance"],
     settings,
     patchActivityList,
+    renderActivityList: ErrorBoundary.wrap(patchActivityList, { noop: true }),
     patches: [
         {
             // Patch activity icons
@@ -40,7 +42,7 @@ export default definePlugin({
                 },
                 {
                     match: /(?<=hideTooltip:.{0,4}}=(\i).*?{}\))\]/g,
-                    replace: ",$self.patchActivityList($1)]",
+                    replace: ",$self.renderActivityList($1)]",
                     predicate: () => settings.store.memberList,
                 }
             ],

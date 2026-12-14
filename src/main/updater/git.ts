@@ -92,7 +92,7 @@ function extractBranch(branchOrEvent?: unknown, maybeBranch?: string) {
  */
 const FIELD_SEP = "\x1f";
 
-const COMMIT_FORMAT = `--pretty=format:%an${FIELD_SEP}%h${FIELD_SEP}%s`;
+const COMMIT_FORMAT = `--pretty=format:%an${FIELD_SEP}%H${FIELD_SEP}%s`;
 
 function parseCommits(stdout: string, decorate?: (message: string, i: number) => string) {
     const trimmed = stdout.trim();

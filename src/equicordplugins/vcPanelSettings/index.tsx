@@ -8,6 +8,7 @@ import "./style.css";
 
 import { definePluginSettings } from "@api/Settings";
 import { BaseText } from "@components/BaseText";
+import ErrorBoundary from "@components/ErrorBoundary";
 import { Heading } from "@components/Heading";
 import { Link } from "@components/Link";
 import { Devs } from "@utils/constants";
@@ -270,7 +271,7 @@ export default definePlugin({
     tags: ["Utility", "Voice"],
     authors: [Devs.nin0dev],
     settings,
-    renderVoiceSettings() { return <VoiceSettings />; },
+    renderVoiceSettings() { return <ErrorBoundary noop><VoiceSettings /></ErrorBoundary>; },
     patches: [
         {
             find: "}getAccessibilityLabel(){",

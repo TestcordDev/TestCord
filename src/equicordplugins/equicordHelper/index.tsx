@@ -4,16 +4,48 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Settings } from "@api/Settings";
+import { definePluginSettings, Settings } from "@api/Settings";
+import { ConfirmModal } from "@components/ConfirmModal";
 import { Devs, EquicordDevs, GUILD_ID, SUPPORT_CHANNEL_ID, SUPPORT_CHANNEL_IDS, VC_SUPPORT_CHANNEL_IDS } from "@utils/constants";
 import { isAnyPluginDev, isEquicordGuild } from "@utils/misc";
 import definePlugin from "@utils/types";
-import { Alerts, NavigationRouter, UserStore } from "@webpack/common";
+import { RenderModalProps } from "@vencord/discord-types";
+import { findByPropsLazy } from "@webpack";
+import { Alerts, GuildStore, NavigationRouter, openModal, UserStore } from "@webpack/common";
 
 import { PluginButtons } from "./pluginButtons";
 import { PluginCards } from "./pluginCards";
 
+const GuildManagementActions = findByPropsLazy("leaveGuild", "deleteGuild");
+// owns the vanity url
+const UNOFFICIAL_GUILD_ID = "1547592274576285768";
+
+const settings = definePluginSettings({}).withPrivateSettings<{
+    dismissedUnofficialGuildWarning?: boolean;
+}>();
+
+function UnofficialGuildModal(props: RenderModalProps) {
+    const { dismissedUnofficialGuildWarning } = settings.use(["dismissedUnofficialGuildWarning"]);
+
+    return (
+        <ConfirmModal
+            {...props}
+            title="Unofficial Equicord Server"
+            subtitle="The discord.gg/equicord invite and the server behind it do not belong to us. To avoid impersonators, please join our only official server at discord.gg/wKgT9j2xfN."
+            confirmText="Leave Server"
+            cancelText="Dismiss"
+            checkboxProps={{
+                label: "Don't show this again",
+                checked: dismissedUnofficialGuildWarning ?? false,
+                onChange: checked => settings.store.dismissedUnofficialGuildWarning = checked,
+            }}
+            onConfirm={() => GuildManagementActions.leaveGuild(UNOFFICIAL_GUILD_ID)}
+        />
+    );
+}
+
 let clicked = false;
+let warnedUnofficial = false;
 
 export default definePlugin({
     id: "EquicordHelper",
@@ -27,6 +59,7 @@ export default definePlugin({
         EquicordDevs.Naibuu,
     ],
     required: true,
+    settings,
     patches: [
         // Fixes Unknown Resolution/FPS Crashing
         {
@@ -115,6 +148,12 @@ export default definePlugin({
         );
     },
     flux: {
+        POST_CONNECTION_OPEN() {
+            if (warnedUnofficial || settings.store.dismissedUnofficialGuildWarning || !GuildStore.getGuild(UNOFFICIAL_GUILD_ID)) return;
+            warnedUnofficial = true;
+
+            openModal(props => <UnofficialGuildModal {...props} />);
+        },
         async CHANNEL_SELECT({ channelId }) {
             const isSupportChannel = SUPPORT_CHANNEL_IDS.includes(channelId);
             if (!isSupportChannel) return;

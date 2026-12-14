@@ -334,5 +334,5 @@ export function _wrapButtons(buttons: ReactNode) {
     for (let i = 0; i < sorted.length; i++) {
         wrapped = sorted[i].wrapper(wrapped);
     }
-    return wrapped;
+    return <ErrorBoundary fallback={() => <>{buttons}</>}>{wrapped}</ErrorBoundary>;
 }

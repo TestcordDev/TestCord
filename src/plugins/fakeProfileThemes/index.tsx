@@ -22,6 +22,7 @@ import "./styles.css";
 import { definePluginSettings, Settings, useSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Divider } from "@components/Divider";
+import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
@@ -36,12 +37,15 @@ import { classes } from "@utils/misc";
 import { useAwaiter } from "@utils/react";
 import definePlugin, { OptionType } from "@utils/types";
 import { User } from "@vencord/discord-types";
-import { findComponentByCodeLazy } from "@webpack";
+import { findByPropsLazy, findComponentByCodeLazy, findStoreLazy } from "@webpack";
 import { AuthenticationStore, ColorPicker, React, UserProfileStore, UserStore, useState, useStateFromStores } from "@webpack/common";
+import type { ComponentType, PropsWithChildren } from "react";
+
+type ThemeColors = [primary: number, accent: number];
 
 interface CachedDecodedThemeColors {
     decodedBio: string;
-    themeColors: [number, number] | undefined;
+    themeColors: ThemeColors | null;
 }
 
 const decodedThemeColorsCache = new Map<string, CachedDecodedThemeColors>();
@@ -63,11 +67,10 @@ function appendNameStyleTag(message: string): string {
     }
 }
 
-function encode(primary: number, accent: number): string {
+function encode([primary, accent]: ThemeColors): string {
     const message = appendNameStyleTag(
         `[#${(primary & 0xffffff).toString(16).padStart(6, "0")},#${(accent & 0xffffff).toString(16).padStart(6, "0")}]`
     );
-
     const padding = "";
     const encoded = Array.from(message)
         .map(x => x.codePointAt(0))
@@ -87,7 +90,7 @@ const settings = definePluginSettings({
             { label: "Fake colors", value: false },
         ]
     }
-}).withPrivateSettings<{ testcordThemeColors?: Record<string, [number, number]>; }>();
+}).withPrivateSettings<{ testcordThemeColors?: Record<string, ThemeColors>; }>();
 
 const PALETTE_SETTINGS = ["testcordThemeColors"] as const;
 
@@ -97,7 +100,7 @@ const PALETTE_SETTINGS = ["testcordThemeColors"] as const;
 // code, you'll have to do the research yourself.
 interface ProfileModalProps {
     user: User;
-    pendingThemeColors: [number, number];
+    pendingThemeColors: ThemeColors;
     onAvatarChange: () => void;
     onBannerChange: () => void;
     canUsePremiumCustomization: boolean;
@@ -106,7 +109,77 @@ interface ProfileModalProps {
     isTryItOut: boolean;
 }
 
+const UserProfileSettingsStore = findStoreLazy("UserProfileSettingsStore");
+const PremiumUtils = findByPropsLazy("canUsePremiumProfileCustomization");
 const ProfileModal = findComponentByCodeLazy<ProfileModalProps>("isTryItOut:", "pendingThemeColors:", "pendingAvatarDecoration:", "EDIT_PROFILE_BANNER");
+
+function getDecodedThemeColors(profile: any): ThemeColors | null {
+    if (profile?.bio == null) {
+        return null;
+    }
+
+    const cached = decodedThemeColorsCache.get(profile.userId);
+    if (cached != null && cached.decodedBio === profile.bio) {
+        return cached.themeColors;
+    }
+
+    const themeColors = decode3y3ThemeColors(profile.bio) ?? null;
+    decodedThemeColorsCache.set(profile.userId, { decodedBio: profile.bio, themeColors });
+
+    return themeColors;
+}
+
+interface ThemeColorTileProps {
+    primaryColor: number;
+    secondaryColor: number;
+}
+
+// Wraps Discord's two-color tile to add a copy button that uses the exact colors it displays
+function ThemeColorPickerWithCopyButton({ Picker, ...tileProps }: { Picker: ComponentType<ThemeColorTileProps>; } & ThemeColorTileProps) {
+    return (
+        <>
+            <Picker {...tileProps} />
+            {/* Only the button is guarded, so an error in it never removes Discord's own picker */}
+            <ErrorBoundary noop>
+                {/* The section is a grid, so order places the button after all other children */}
+                <div style={{ gridColumn: "1 / -1", order: 1 }}>
+                    <Button
+                        variant="secondary"
+                        size="small"
+                        onClick={() => copyWithToast(encode([tileProps.primaryColor, tileProps.secondaryColor]), "Copied 3y3 to clipboard!")}
+                    >
+                        Copy 3y3
+                    </Button>
+                </div>
+            </ErrorBoundary>
+        </>
+    );
+}
+
+let ProfileEditorSection: ComponentType<PropsWithChildren<{ heading: string; disabled?: boolean; }>> = () => null;
+let ThemeColorPicker: ComponentType<{ user: User; guildId?: string; disabled?: boolean; }> = () => null;
+
+interface EditingPanelProps {
+    user?: User;
+    selectedGuildId?: string | null;
+    isLoading?: boolean;
+    isEditingDisabled?: boolean;
+}
+
+function FakeProfileThemeSection(props?: EditingPanelProps) {
+    const user = props?.user;
+    if (user == null || props?.selectedGuildId != null || PremiumUtils.canUsePremiumProfileCustomization(user)) {
+        return null;
+    }
+
+    const disabled = props?.isLoading || props?.isEditingDisabled;
+
+    return (
+        <ProfileEditorSection heading="Fake Profile Theme" disabled={disabled}>
+            <ThemeColorPicker user={user} disabled={disabled} />
+        </ProfileEditorSection>
+    );
+}
 
 function SettingsAboutComponentWrapper() {
     const ownerId = useStateFromStores([AuthenticationStore, UserStore], getRealAccountId);
@@ -122,9 +195,9 @@ function SettingsAboutComponent({ ownerId }: { ownerId: string; }) {
     const { enableExperimentalTestcordApi } = useSettings(["enableExperimentalTestcordApi"]);
     const { testcordThemeColors } = settings.use(PALETTE_SETTINGS);
     const savedColors = parseLocalThemeColors(testcordThemeColors?.[ownerId]);
-    const existingColors = savedColors ?? decode3y3ThemeColors(UserProfileStore.getUserProfile(ownerId)?.bio) ?? [0, 0];
-    const [color1, setColor1] = useState(existingColors[0]);
-    const [color2, setColor2] = useState(existingColors[1]);
+    const [existingPrimary, existingAccent] = savedColors ?? decode3y3ThemeColors(UserProfileStore.getUserProfile(ownerId)?.bio) ?? [0, 0];
+    const [color1, setColor1] = useState(existingPrimary);
+    const [color2, setColor2] = useState(existingAccent);
     const isCurrentPalette = savedColors?.[0] === color1 && savedColors[1] === color2;
 
     return (
@@ -137,9 +210,9 @@ function SettingsAboutComponent({ ownerId }: { ownerId: string; }) {
             <Text size="sm" className={Margins.top8}>
                 <strong>To set your own profile theme colors:</strong>
                 <ul>
-                    <li>&mdash; use the color pickers below to choose your colors</li>
-                    <li>&mdash; click the "Copy 3y3" button</li>
-                    <li>&mdash; paste the invisible text anywhere in your bio</li>
+                    <li>&mdash; Use the color pickers below to choose your colors</li>
+                    <li>&mdash; Click the "Copy 3y3" button</li>
+                    <li>&mdash; Paste the invisible text anywhere in your bio</li>
                 </ul>
                 <Divider
                     className={classes(Margins.top8, Margins.bottom8)}
@@ -176,7 +249,7 @@ function SettingsAboutComponent({ ownerId }: { ownerId: string; }) {
                     />
                     <Button
                         onClick={() => {
-                            const colorString = encode(color1, color2);
+                            const colorString = encode([color1, color2]);
                             copyWithToast(colorString);
                         }}
                         variant="secondary"
@@ -249,6 +322,32 @@ export default definePlugin({
     settingsAboutComponent: SettingsAboutComponentWrapper,
 
     patches: [
+        // Profile editor: Add button to copy fake profile theme colors
+        {
+            find: "UserProfileModalV2EditingPanel",
+            replacement: [
+                // Get the section wrapper
+                {
+                    match: /function (\i)\(\i\){let{heading:\i,description:\i,children:\i,/,
+                    replace: "$self.ProfileEditorSection=$1;$&"
+                },
+                // Get Discord's theme color picker, which edits the pending theme colors the preview uses
+                {
+                    match: /function (\i)\(\i\){let{user:\i,guildId:\i,disabled:\i=!1}=\i,.{0,40}?{currentProfileThemeColors:/,
+                    replace: "$self.ThemeColorPicker=$1;$&"
+                },
+                // Add a Fake Profile Theme section after Banner Color, which replaces Theme & Banner without Nitro
+                {
+                    match: /bannerErrorMessage:\i}\)\]}\):.{0,40}?\),/,
+                    replace: "$&$self.FakeProfileThemeSection(arguments[0]),"
+                },
+                // Add a copy button to Discord's theme color tile, wherever it is rendered
+                {
+                    match: /(?<=\(0,\i\.jsx\)\()(\i),{(?=fieldA11yLabel:.{0,30}?#{intl::USER_SETTINGS_PROFILE_THEME})/,
+                    replace: "$self.ThemeColorPickerWithCopyButton,{Picker:$1,"
+                }
+            ]
+        },
         {
             find: "}getPreviewThemeColors(",
             replacement: [
@@ -256,33 +355,91 @@ export default definePlugin({
                     match: /(}getPreviewThemeColors\(.+?)this\.themeColors/,
                     replace: "$1$self.colorDecodeHook(this)"
                 },
+                // Only treat profiles with fake colors as themeable, otherwise Discord generates default colors for everyone
                 {
-                    match: /canEditThemes\(\){/,
-                    replace: "$&return true;"
+                    match: /(?<=canEditThemes\(\){return )/,
+                    replace: "$self.hasFakeThemeColors(this)||"
                 }
             ],
+        },
+        // Picking fake colors without Nitro sets pending theme colors, which must not be sent when saving the profile
+        {
+            find: ".theme_colors=",
+            replacement: {
+                match: /void 0!==\i\.pendingThemeColors&&/,
+                replace: "$&$self.shouldSaveThemeColors()&&"
+            }
+        },
+        // Fake theme colors are never saved, so they shouldn't count as unsaved changes
+        {
+            find: "hasTryItOutChanges(){",
+            replacement: [
+                {
+                    match: /(hasUnsavedChanges\(\){return Object\.values\(\i\)\.some\(\i=>)Object\.values\((\i)\)/,
+                    replace: "$1Object.values($self.withoutFakeThemeColors($2))"
+                },
+                {
+                    match: /Object\.values\((this\.getPendingChanges\(\i(?:\.\i)?\))\)/g,
+                    replace: "Object.values($self.withoutFakeThemeColors($1))"
+                }
+            ]
         }
     ],
 
+    set ProfileEditorSection(component: typeof ProfileEditorSection) {
+        ProfileEditorSection = component;
+    },
+
+    set ThemeColorPicker(component: typeof ThemeColorPicker) {
+        ThemeColorPicker = component;
+    },
+
+    ThemeColorPickerWithCopyButton,
+    FakeProfileThemeSection: ErrorBoundary.wrap(FakeProfileThemeSection, { noop: true }),
+
+    withoutFakeThemeColors(pendingChanges: Record<string, unknown>) {
+        try {
+            if (this.shouldSaveThemeColors()) {
+                return pendingChanges;
+            }
+
+            return { ...pendingChanges, pendingThemeColors: undefined };
+        } catch (e) {
+            return pendingChanges;
+        }
+    },
+
+    shouldSaveThemeColors() {
+        try {
+            return PremiumUtils.canUsePremiumProfileCustomization(UserStore.getCurrentUser());
+        } catch (e) {
+            return true;
+        }
+    },
+
     colorDecodeHook(profile: any) {
-        if (settings.store.nitroFirst && profile?.themeColors != null) {
+        try {
+            if (settings.store.nitroFirst && profile?.themeColors != null) {
+                return profile?.themeColors;
+            }
+
+            return getDecodedThemeColors(profile) ?? profile?.themeColors;
+        } catch (e) {
             return profile?.themeColors;
         }
+    },
 
-        if (profile?.bio != null) {
-            const cached = decodedThemeColorsCache.get(profile.userId);
-            if (cached != null && cached.decodedBio === profile.bio) {
-                return cached.themeColors ?? profile?.themeColors;
+    hasFakeThemeColors(profile: any) {
+        try {
+            if (getDecodedThemeColors(profile) != null) {
+                return true;
             }
 
-            const decodedThemeColors = decode3y3ThemeColors(profile.bio);
-            decodedThemeColorsCache.set(profile.userId, { decodedBio: profile.bio, themeColors: decodedThemeColors });
-
-            if (decodedThemeColors != null) {
-                return decodedThemeColors;
-            }
+            // Let the profile editor preview the pending colors on our own profile.
+            const isOwnProfile = profile?.userId === getRealAccountId();
+            return isOwnProfile && UserProfileSettingsStore.getFormState() !== "CLOSED";
+        } catch (e) {
+            return false;
         }
-
-        return profile?.themeColors;
     }
 });

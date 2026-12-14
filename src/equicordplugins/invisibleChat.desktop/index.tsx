@@ -167,7 +167,7 @@ export default definePlugin({
             find: ".SEND_FAILED,",
             replacement: {
                 match: /let\{className:\i,message:\i[^}]*\}=(\i)/,
-                replace: "try {$1 && $self.INV_REGEX.test($1.message.content) ? $1.content.push($self.indicator()) : null } catch {};$&"
+                replace: "try {$1 && $self.INV_REGEX.test($1.message.content) ? $1.content.push($self.renderIndicator()) : null } catch {};$&"
             }
         },
     ],
@@ -199,7 +199,7 @@ export default definePlugin({
         }
     },
 
-    indicator: ErrorBoundary.wrap(Indicator, { noop: true })
+    renderIndicator: ErrorBoundary.wrap(Indicator, { noop: true })
 });
 
 export function encrypt(secret: string, password: string, cover: string): string {

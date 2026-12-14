@@ -735,7 +735,7 @@ function getDisplayNameEffectClassName(
     ].filter(Boolean).join(" ");
 }
 
-function DisplayNameEffectName({ name, styles, animate, ignoreFont = false, showStaticEffect = true, useMessageLayout = false }: {
+const DisplayNameEffectName = ErrorBoundary.wrap(function DisplayNameEffectName({ name, styles, animate, ignoreFont = false, showStaticEffect = true, useMessageLayout = false }: {
     name: string;
     styles: DisplayNameStyles;
     animate: boolean;
@@ -785,7 +785,7 @@ function DisplayNameEffectName({ name, styles, animate, ignoreFont = false, show
             />
         </span>
     );
-}
+}, { noop: true });
 
 function needsGradientAnimationOverride(styles: DisplayNameStyles | null | undefined): boolean {
     return styles?.effectId === DisplayNameEffects.GRADIENT

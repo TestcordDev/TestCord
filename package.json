@@ -100,8 +100,7 @@
         "type-fest": "catalog:",
         "typescript": "catalog:",
         "typescript-eslint": "catalog:",
-        "typescript-transform-paths": "catalog:",
-        "zip-local": "catalog:"
+        "typescript-transform-paths": "catalog:"
     },
     "packageManager": "pnpm@12.16.1",
     "engines": {

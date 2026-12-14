@@ -74,7 +74,7 @@ export default definePlugin({
             replacement: {
                 predicate: () => settings.store.showDates,
                 match: /(?<=children:.*user:(\i),.*subText:).+?(?=,hovered:\i,showAccountIdentifier)/,
-                replace: "$self.makeSubtext($1, $&)"
+                replace: "$self.makeSubtext({user:$1,origSubtext:$&})"
             }
         },
         {
@@ -93,7 +93,7 @@ export default definePlugin({
             : comparator(row);
     },
 
-    makeSubtext(user: User, origSubtext: any) {
+    makeSubtext: ErrorBoundary.wrap(({ user, origSubtext }: { user: User; origSubtext: any; }) => {
         const since = getSince(user);
         if (isNaN(since.getTime())) {
             return null;
@@ -129,7 +129,7 @@ export default definePlugin({
                 </span>
             </Flex>
         );
-    },
+    }, { noop: true }),
 
     WrapperDateComponent: ErrorBoundary.wrap(({ user, children }: PropsWithChildren<{ user: User; }>) => {
         const since = getSince(user);

@@ -5,6 +5,7 @@
  */
 
 import { definePluginSettings, migratePluginSettings } from "@api/Settings";
+import ErrorBoundary from "@components/ErrorBoundary";
 import { Devs } from "@utils/constants";
 import { getIntlMessage } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
@@ -181,7 +182,7 @@ export default definePlugin({
     ],
     renderTabs(Tab: ComponentType<ExpressionPickerTabProps>, activeView: ExpressionPickerView) {
         return (
-            <>
+            <ErrorBoundary noop>
                 <Tab
                     id="gif-picker-tab"
                     key="gif-picker-tab"
@@ -202,19 +203,19 @@ export default definePlugin({
                 >
                     {getIntlMessage("QUICKSEARCH_FILES")}
                 </Tab>
-            </>
+            </ErrorBoundary>
         );
     },
     renderFilePicker(activeView: ExpressionPickerView, onSelectGIF: (item: { url: string; }) => void) {
-        return activeView === ExpressionPickerView.FILES ? <FilePicker onSelectItem={onSelectGIF} /> : null;
+        return activeView === ExpressionPickerView.FILES ? <ErrorBoundary noop><FilePicker onSelectItem={onSelectGIF} /></ErrorBoundary> : null;
     },
-    renderAttachment(children: ReactNode, { item }: { item: AttachmentContextProviderProps["attachment"] }) {
+    renderAttachment(children: ReactNode, { item }: { item: AttachmentContextProviderProps["attachment"]; }) {
         if (!hasFavourites()) return children;
-        return <AttachmentContextProvider attachment={item}>{children}</AttachmentContextProvider>;
+        return <ErrorBoundary noop><AttachmentContextProvider attachment={item}>{children}</AttachmentContextProvider></ErrorBoundary>;
     },
     renderCV2File(children: ReactNode, key: React.Key, component: AttachmentContextProviderProps["component"]) {
         if (!hasFavourites()) return children;
-        return <AttachmentContextProvider component={component} key={key}>{children}</AttachmentContextProvider>;
+        return <ErrorBoundary noop key={key}><AttachmentContextProvider component={component}>{children}</AttachmentContextProvider></ErrorBoundary>;
     },
     renderEmbed(comp: EmbedComponent) {
         if (!hasFavourites()) return comp.__render();
@@ -224,10 +225,10 @@ export default definePlugin({
         return (props: T) => <EmbedMosaicContext.Provider value={index}>{render(props)}</EmbedMosaicContext.Provider>;
     },
     renderAttachmentAccessory() {
-        return hasFavourites() ? <AttachmentAccessory /> : null;
+        return hasFavourites() ? <ErrorBoundary noop><AttachmentAccessory /></ErrorBoundary> : null;
     },
     renderEmbedAccessory() {
-        return hasFavourites() ? <EmbedAccessory /> : null;
+        return hasFavourites() ? <ErrorBoundary noop><EmbedAccessory /></ErrorBoundary> : null;
     },
     EmbedMosaicContext,
     filterGifs: (item: FavoriteItem) => item.format !== FavoriteItemFormat.NONE,

@@ -300,13 +300,19 @@ function buildViewSegments(diffParts: DiffPart[], view: "original" | "updated"):
     return segments;
 }
 
+const DIFF_BREAKING_MARKDOWN_RE = /`|~~|\|\||\*|_|\[[^\]]*\]\([^)]*\)|^\s*(?:#{1,3} |-# |>>> |> |[-*] |\d+\. )/m;
+
+function diffWouldBreakMarkdown(previous: string, current: string): boolean {
+    return DIFF_BREAKING_MARKDOWN_RE.test(previous) || DIFF_BREAKING_MARKDOWN_RE.test(current);
+}
+
 export function parseEditContent(content: string, message: Message, previousContent?: string) {
     const perMessageDiffEnabled = !disabledDiffMessages.has(message.id);
     const aggregatedState = (message as any).__messageloggerAggregated as undefined | {
         key: string;
         aggregatedNodes: React.ReactNode;
     };
-    if (previousContent && content !== previousContent && settings.store.showEditDiffs && perMessageDiffEnabled) {
+    if (previousContent && content !== previousContent && settings.store.showEditDiffs && perMessageDiffEnabled && !diffWouldBreakMarkdown(previousContent, content)) {
         const diffParts = precomputeDiff(content, previousContent);
         scheduleMicrotask(() => { computeDiffAsync(content, previousContent); });
         const originalSegments = buildViewSegments(diffParts, "original");
@@ -546,7 +552,8 @@ export default definePlugin({
             // (reading 'editHistory')").
             if (!message) return null;
             const history = message.editHistory ?? [];
-            const useAggregatedDiff = inlineEdits && showEditDiffs && separatedDiffs && history.length > 0;
+            const useAggregatedDiff = inlineEdits && showEditDiffs && separatedDiffs && history.length > 0
+                && !diffWouldBreakMarkdown(history[0].content, message.content);
 
             if (useAggregatedDiff) {
                 const original = history[0];
@@ -749,7 +756,7 @@ export default definePlugin({
         }
     },
 
-    EditMarker({ message, className, children, ...props }: any) {
+    EditMarker: ErrorBoundary.wrap(({ message, className, children, ...props }: any) => {
         return (
             <span
                 {...props}
@@ -760,7 +767,7 @@ export default definePlugin({
                 {children}
             </span>
         );
-    },
+    }, { noop: true }),
 
     // DELETED_MESSAGE_COUNT: getMessage("{count, plural, =0 {No deleted messages} one {{count} deleted message} other {{count} deleted messages}}")
     // TODO: Find a better way to generate intl messages

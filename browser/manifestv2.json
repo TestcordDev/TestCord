@@ -6,7 +6,11 @@
     "author": "TestCord",
     "homepage_url": "https://git.testcord.dev/testcord-devs/testcord",
     "icons": {
-        "128": "icon.png"
+        "16": "icons/icon-16.png",
+        "32": "icons/icon-32.png",
+        "48": "icons/icon-48.png",
+        "128": "icons/icon-128.png",
+        "256": "icons/icon-256.png"
     },
     "permissions": [
         "webRequest",
@@ -56,7 +60,7 @@
     "browser_specific_settings": {
         "gecko": {
             "id": "firefox@equicord.org",
-            "strict_min_version": "128.0",
+            "strict_min_version": "142.0",
             "data_collection_permissions": {
                 "required": [
                     "none"
@@ -66,6 +70,9 @@
                     "locationInfo"
                 ]
             }
+        },
+        "gecko_android": {
+            "strict_min_version": "142.0"
         }
     }
 }

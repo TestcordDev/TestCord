@@ -202,7 +202,7 @@ export default definePlugin({
             // Avatar decoration
             find: "isAvatarDecorationAnimating:",
             replacement: {
-                match: /(?<=\{avatarDecoration:.{0,40}?)(void 0!==\i\?\i:)\i(?=\)?,canAnimate:)/,
+                match: /(?<=\{avatarDecoration:.{0,40}?)(void 0!==\i\?\i:)\i/,
                 replace: "$1null",
             },
             predicate: () => settings.store.removeAvatarDecoration && !isPluginEnabled(decor.name),
@@ -242,9 +242,9 @@ export default definePlugin({
             // Nameplate
             find: ".MINI_PREVIEW,[",
             replacement: {
-                match: /function \i\((\i)\)\{(?=let.{0,5}\{nameplate:\i,)/,
+                match: /(?<=useReducedMotion\),.{0,50})useRef\(null==\i\);/,
                 replace:
-                    '$&if($1.placement!=="preview"&&$1.placement!=="mini_preview")return null;',
+                    '$&if(arguments[0].placement!=="preview"&&arguments[0].placement!=="mini_preview")return null;',
             },
             predicate: () => settings.store.removeNameplate,
         },
@@ -447,7 +447,7 @@ export default definePlugin({
         },
         {
             // Gift button
-            find: '"sticker")',
+            find: '"sticker"))',
             replacement: {
                 match: /&&\i\.push\(\([^&]*?,"gift"\)\)/,
                 replace: "",
@@ -458,7 +458,7 @@ export default definePlugin({
             // Emoji list
             find: "#{intl::EMOJI_PICKER_EXPAND_EMOJI_SECTION}),size:",
             replacement: {
-                match: /(\i)=\i\|\|!\i&&\i.\i.isEmojiCategoryNitroLocked\(\{[^}]*\}\);/,
+                match: /(\i)=!\i&&\(\i\|\|!\i&&\i\.\i\.isEmojiCategoryNitroLocked\(\{[^}]*\}\)\);/,
                 replace: "$&$1||",
             },
             predicate: () => settings.store.removeUnavailableEmojiPicker,

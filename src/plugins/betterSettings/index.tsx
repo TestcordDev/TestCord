@@ -18,8 +18,8 @@ import { getIntlMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { Icon } from "@vencord/discord-types";
-import { findCssClassesLazy } from "@webpack";
-import { closeModal, ComponentDispatch, FocusLock, Menu, openModal, React, useRef } from "@webpack/common";
+import { DefaultExtractAndLoadChunksRegex, extractAndLoadChunksLazy, findCssClassesLazy } from "@webpack";
+import { closeModal, ComponentDispatch, FocusLock, loadUserSettingsModal, Menu, openModal, React, useRef } from "@webpack/common";
 import type { HTMLAttributes, ReactElement, ReactNode } from "react";
 
 import Plugins from "~plugins";
@@ -72,6 +72,24 @@ function registerConsumers() {
 
 const cl = classNameFactory("");
 const Classes = findCssClassesLazy("animating", "baseLayer", "bg", "layer", "layers");
+const logger = new Logger("BetterSettings");
+
+function createSettingsLayerLoader(name: string) {
+    const marker = `name:"${name}"`;
+    return extractAndLoadChunksLazy(
+        [marker],
+        new RegExp(String.raw`createPromise:\(\)=>${DefaultExtractAndLoadChunksRegex.source},webpackId:[^,]+,${marker}`)
+    );
+}
+
+const loadChannelSettingsLayer = createSettingsLayerLoader("ChannelSettings");
+const loadGuildSettingsLayer = createSettingsLayerLoader("GuildSettings");
+const loadGuildSettings = extractAndLoadChunksLazy(['type:"GUILD_SETTINGS_INIT"']);
+
+const loadSettingsContextMenu = extractAndLoadChunksLazy(
+    ["handleOpenSettingsContextMenu="],
+    new RegExp(`handleOpenSettingsContextMenu=.{0,200}?await ${DefaultExtractAndLoadChunksRegex.source}`)
+);
 
 const SECTION_ICONS: Record<string, Icon> = {
     profile_section: PencilSparkleIcon,
@@ -99,9 +117,10 @@ const settings = definePluginSettings({
         restartNeeded: true
     },
     eagerLoad: {
-        description: "Removes the loading delay when opening the menu for the first time",
+        // Keep Testcord's lazy startup unless the user opts into preloading.
+        description: "Preload the settings menu and user, channel and server settings at startup",
         type: OptionType.BOOLEAN,
-        default: true,
+        default: false,
         restartNeeded: true
     }
 });
@@ -147,6 +166,16 @@ export default definePlugin({
         registerConsumers();
         if (!CoreSettings.customEntries.includes(hubEntry)) CoreSettings.customEntries.push(hubEntry);
         if (settings.store.organizeMenu) enableStyle(fullHeightStyle);
+
+        if (!settings.store.eagerLoad) return;
+
+        Promise.all([
+            loadUserSettingsModal(),
+            loadSettingsContextMenu(),
+            loadChannelSettingsLayer(),
+            loadGuildSettingsLayer(),
+            loadGuildSettings()
+        ]).catch(error => logger.error("Failed to preload settings", error));
     },
 
     stop() {
@@ -161,18 +190,11 @@ export default definePlugin({
     patches: [
         {
             find: "this.renderArtisanalHack()",
-            replacement: [
-                {
-                    match: /class (\i)( extends \i\.PureComponent.+?jsx\)\(\1,\{mode:)/,
-                    replace: "var $1=$self.Layer;class VencordPatchedOldFadeLayer$2",
-                    predicate: () => settings.store.disableFade
-                },
-                { // Lazy-load contents
-                    match: /createPromise:\(\)=>([^:}]*?),webpackId:"?\d+"?,name:(?!="CollectiblesShop")"[^"]+"/g,
-                    replace: "$&,_:$1",
-                    predicate: () => settings.store.eagerLoad && false // disabled: eagerly loading all settings chunks causes modal lag with many plugins
-                }
-            ]
+            replacement: {
+                match: /class (\i)( extends \i\.PureComponent.+?jsx\)\(\1,\{mode:)/,
+                replace: "var $1=$self.Layer;class VencordPatchedOldFadeLayer$2"
+            },
+            predicate: () => settings.store.disableFade
         },
         { // For some reason standardSidebarView also has a small fade-in
             find: 'minimal:"contentColumnMinimal"',
@@ -202,14 +224,6 @@ export default definePlugin({
             ],
             predicate: () => settings.store.disableFade
         },
-        { // Load menu TOC eagerly
-            find: "handleOpenSettingsContextMenu=",
-            replacement: {
-                match: /(?=handleOpenSettingsContextMenu=.{0,100}?null!=\i&&.{0,100}?(await [^};]*?\)\)))/,
-                replace: "_vencordBetterSettingsEagerLoad=(async ()=>$1)();"
-            },
-            predicate: () => settings.store.eagerLoad && false // disabled: eager TOC load fights with lazy panels on big setups
-        },
         { // Settings cog context menu
             find: "#{intl::USER_SETTINGS_ACTIONS_MENU_LABEL}",
             predicate: () => settings.store.organizeMenu,
@@ -230,7 +244,7 @@ export default definePlugin({
         try {
             [FocusLock.$$vencordGetWrappedComponent(), ComponentDispatch, Classes.layer].forEach(e => e.test);
         } catch {
-            new Logger("BetterSettings").error("Failed to find some components");
+            logger.error("Failed to find some components");
             return props.children;
         }
 

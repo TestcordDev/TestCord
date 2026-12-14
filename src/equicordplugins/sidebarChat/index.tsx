@@ -415,7 +415,7 @@ export default definePlugin({
         return views > 1;
     },
 
-    renderSidebar() {
+    renderSidebar: ErrorBoundary.wrap(() => {
         const { guild, channel /* width*/ } = useStateFromStores(
             [SidebarStore, GuildStore, ChannelStore], () => {
                 const { channelId, guildId } = SidebarStore.getState();
@@ -499,7 +499,7 @@ export default definePlugin({
                 </SidebarComponents.Resize>
             </ErrorBoundary>
         );
-    },
+    }, { noop: true }),
 });
 
 const Header = ({ guild, channel }: { guild: Guild; channel: Channel; }) => {

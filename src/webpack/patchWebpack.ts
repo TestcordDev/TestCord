@@ -16,7 +16,7 @@ import { wrapFactorySource } from "@utils/patches";
 import { Patch, PatchReplacement } from "@utils/types";
 import { WebpackRequire } from "@vencord/discord-types/webpack";
 
-import { AnyModuleFactory, AnyWebpackRequire, MaybePatchedModuleFactory, PatchedModuleFactory } from "./types";
+import { AnyModuleFactory, AnyWebpackRequire, MaybePatchedModuleFactory } from "./types";
 import { _blacklistBadModules, _bumpWebpackCacheVersion, _initWebpack, factoryListeners, moduleListeners, waitForSubscriptions, wreq } from "./webpack";
 
 export const patches = [] as Patch[];
@@ -256,7 +256,7 @@ const moduleFactoryHandler: ProxyHandler<MaybePatchedModuleFactory> = {
         // If SYM_ORIGINAL_FACTORY exists in the proxy target, it means the proxy target is already a patched factory.
         // In that case, just run it.
         if (target[SYM_ORIGINAL_FACTORY] != null) {
-            return runFactoryWithWrap(target as PatchedModuleFactory, moduleId, thisArg, argArray);
+            return runFactoryWithWrap(target, moduleId, thisArg, argArray);
         }
 
         // Patch the proxy target, which is the original factory.
@@ -285,7 +285,7 @@ const moduleFactoryHandler: ProxyHandler<MaybePatchedModuleFactory> = {
 function proxyFactoryAndUpdateExisting(moduleFactories: AnyWebpackRequire["m"], moduleId: PropertyKey, newFactory: AnyModuleFactory, receiver: any, ignoreExistingInTarget = false) {
     _bumpWebpackCacheVersion();
     notifyFactoryListeners(moduleId, newFactory);
-    const factory = Settings.eagerPatches ? patchFactory(moduleId, newFactory) : newFactory;
+    const factory = Settings.eagerPatches ? patchFactory(moduleId, newFactory, true) : newFactory;
     if (factory !== newFactory) patchedModuleIds.add(moduleId);
     const proxiedFactory = new Proxy(factory, moduleFactoryHandler);
 
@@ -382,11 +382,10 @@ const patchedModuleIds = new Set<PropertyKey>();
  * @param thisArg The `value` of the call to the factory
  * @param argArray The arguments of the call to the factory
  */
-function runFactoryWithWrap(patchedFactory: PatchedModuleFactory, moduleId: PropertyKey, thisArg: unknown, argArray: Parameters<MaybePatchedModuleFactory>) {
-    const originalFactory = patchedFactory[SYM_ORIGINAL_FACTORY];
+function runFactoryWithWrap(patchedFactory: MaybePatchedModuleFactory, moduleId: PropertyKey, thisArg: unknown, argArray: Parameters<MaybePatchedModuleFactory>) {
+    const originalFactory = patchedFactory[SYM_ORIGINAL_FACTORY] ?? patchedFactory;
 
-    if (patchedFactory === originalFactory) {
-        // @ts-expect-error Clear up ORIGINAL_FACTORY if the factory did not have any patch applied
+    if (patchedFactory === patchedFactory[SYM_ORIGINAL_FACTORY]) {
         delete patchedFactory[SYM_ORIGINAL_FACTORY];
     }
 
@@ -637,13 +636,16 @@ function getRegexLiteralPrefix(re: RegExp): string {
  * @param originalFactory The original module factory
  * @returns The patched module factory
  */
-function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory): PatchedModuleFactory {
+function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, eager = false): MaybePatchedModuleFactory {
     if (patches.length === 0) {
         originalFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
-        return originalFactory as PatchedModuleFactory;
+        return originalFactory;
     }
 
-    const originalFactoryCode = String(originalFactory);
+    const buildNumber = getBuildNumber();
+    const shouldCheckBuildNumber = buildNumber !== -1;
+
+    let originalFactoryCode: string | undefined;
     let originalPatchedCode = "";
     let patchedCode = "";
     let patchedSource = "";
@@ -651,9 +653,6 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
     let moduleIdStr = "";
     let applied: AppliedReplacement[] | null = null;
     let patchedBy: Set<string> | null = null;
-
-    const buildNumber = getBuildNumber();
-    const shouldCheckBuildNumber = buildNumber !== -1;
 
     for (let i = 0; i < patches.length; i++) {
         const patch = patches[i];
@@ -665,6 +664,8 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
             patches.splice(i--, 1);
             continue;
         }
+
+        originalFactoryCode ??= String(originalFactory);
 
         let moduleMatches: boolean;
         if (typeof patch.find === "string") {
@@ -944,14 +945,16 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
         patchedModuleIds.add(moduleId);
     }
 
-    patchedFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
+    if (eager || patchedFactory !== originalFactory) {
+        patchedFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
+    }
 
     if (IS_DEV && patchedFactory !== originalFactory) {
         originalFactory[SYM_PATCHED_SOURCE] = patchedSource;
         originalFactory[SYM_PATCHED_BY] = patchedBy!;
     }
 
-    return patchedFactory as PatchedModuleFactory;
+    return patchedFactory;
 }
 
 function diffErroredPatch(code: string, lastCode: string, match: RegExpMatchArray) {

@@ -24,9 +24,9 @@ import { Devs } from "@utils/constants";
 import { sleep } from "@utils/misc";
 import { Queue } from "@utils/Queue";
 import { useForceUpdater } from "@utils/react";
-import definePlugin, { OptionType } from "@utils/types";
+import definePlugin, { makeRange, OptionType } from "@utils/types";
 import { CustomEmoji, Message, ReactionEmoji, User } from "@vencord/discord-types";
-import { ChannelStore, Constants, FluxDispatcher, React, RestAPI, useEffect, useLayoutEffect, UserStore, UserSummaryItem } from "@webpack/common";
+import { ChannelStore, Constants, FluxDispatcher, PermissionsBits, PermissionStore, React, RestAPI, useEffect, useLayoutEffect, UserStore, UserSummaryItem } from "@webpack/common";
 
 interface ReactionCacheEntry {
     fetched: boolean;
@@ -132,6 +132,13 @@ function subscribeToReactionUsers(messageId: string, listener: () => void) {
     };
 }
 
+function isChannelReadOnly(channelId: string): boolean {
+    const channel = ChannelStore.getChannel(channelId);
+    if (channel == null || channel.isPrivate()) return false;
+
+    return !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel);
+}
+
 function handleClickAvatar(event: React.UIEvent<HTMLElement, Event>) {
     event.stopPropagation();
 }
@@ -171,15 +178,33 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         default: true,
         restartNeeded: true
-    }
+    },
+    reactionLimit: {
+        description: "Only show for messages with at most this many reactions",
+        type: OptionType.SLIDER,
+        markers: makeRange(1, 10),
+        default: 8
+    },
+    reactorLimit: {
+        description: "Only show for reactions with at most this many users who reacted (0 to always show)",
+        type: OptionType.NUMBER,
+        default: 0
+    },
+    disableReadOnlyChannels: {
+        description: "Disable showing for messages sent in channels that you cannot send messages, such as announcement channels",
+        type: OptionType.BOOLEAN,
+        default: false
+    },
 });
+
+const reactionSettings = ["reactionLimit", "reactorLimit", "disableReadOnlyChannels"] as const;
 
 export default definePlugin({
     id: "WhoReacted",
     name: "WhoReacted",
     description: "Renders the avatars of users who reacted to a message",
     tags: ["Reactions", "Chat", "Appearance"],
-    authors: [Devs.Ven, Devs.KannaDev, Devs.newwares, Devs.paige],
+    authors: [Devs.Ven, Devs.KannaDev, Devs.newwares, Devs.paige, Devs.BioTomateDE],
     settings,
     patches: [
         {
@@ -208,29 +233,31 @@ export default definePlugin({
 
     renderUsers: ErrorBoundary.wrap(({ message, emoji, type }: ReactionProps) => {
         const forceUpdate = useForceUpdater();
-        // Checked before subscribing but after the hooks, so the hook order stays stable
-        // when a message crosses the threshold while mounted.
-        const tooManyReactions = message.reactions.length > 10;
+        const { reactionLimit, reactorLimit, disableReadOnlyChannels } = settings.use(reactionSettings);
+        const hidden = message.reactions.length > reactionLimit || (disableReadOnlyChannels && isChannelReadOnly(message.channel_id));
 
+        // Keep hook order stable when a mounted message crosses the limit.
         useEffect(() => {
-            if (tooManyReactions) return;
+            if (hidden) return;
             return subscribeToReactionUsers(message.id, forceUpdate);
-        }, [message.id, forceUpdate, tooManyReactions]);
+        }, [message.id, forceUpdate, hidden]);
 
-        if (tooManyReactions) return null;
+        if (hidden) return null;
 
         const reactionMap = getReactionsWithQueue(message, emoji, type);
         let users = Array.from(reactionMap, ([id]) => UserStore.getUser(id)).filter(Boolean);
 
-        if (isPluginEnabled(NoBlockedMessagesPlugin.name))
+        if (isPluginEnabled(NoBlockedMessagesPlugin.name)) {
             users = users.filter(user => {
                 const { blocked, ignored } = NoBlockedMessagesPlugin.getRelationshipStatus(user);
                 return !(blocked || (ignored && NoBlockedMessagesPlugin.settings.store.alsoHideIgnoredUsers));
             });
+        }
 
-        return users.length === 0
-            ? null
-            : <ReactionUsers message={message} users={users} />;
+        if (users.length === 0) return null;
+        if (reactorLimit !== 0 && users.length > reactorLimit) return null;
+
+        return <ReactionUsers message={message} users={users} />;
     }, { noop: true }),
 
     setScrollObj(scroll: any) {

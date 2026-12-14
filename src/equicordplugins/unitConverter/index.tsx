@@ -48,7 +48,7 @@ export const settings = definePluginSettings({
 export default definePlugin({
     id: "UnitConverter",
     name: "UnitConverter",
-    description: "Converts metric units to Imperal units and vice versa",
+    description: "Converts metric units to Imperial units and vice versa",
     dependencies: ["MessagePopoverAPI"],
     tags: ["Utility"],
     authors: [Devs.sadan],

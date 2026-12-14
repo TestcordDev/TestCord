@@ -81,7 +81,7 @@ export default definePlugin({
             find: "formatToPlainString(v.t.Ce2iXp",
             replacement: {
                 match: /children:\i[}][)][}][)]/,
-                replace: "$&,React.createElement($self.MemberDetails, arguments[0])"
+                replace: "$&,React.createElement($self.renderMemberDetails, arguments[0])"
             }
         }
     ],
@@ -92,5 +92,5 @@ export default definePlugin({
         }
     },
 
-    MemberDetails: ErrorBoundary.wrap(MemberDetails, { noop: true })
+    renderMemberDetails: ErrorBoundary.wrap(MemberDetails, { noop: true })
 });

@@ -68,6 +68,22 @@ test("TypingTweaks keeps the render props in scope for the nested typing formatt
     const silentTyping = getPatch("silentTyping/index.tsx", "$self.shouldHideChatBarTypingIndicators()");
     const format = (key: string) => `J.intl.format(J.t${canonicalizeMatch(`#{intl::${key}}`)},{})`;
     const users = ["a", "b", "c", "d", "e"];
+    const file = "typingTweaks/index.tsx";
+    const text = readFileSync(new URL(`../src/plugins/${file}`, import.meta.url), "utf8");
+    const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+    const exported = sourceFile.statements.find(ts.isExportAssignment)?.expression;
+    if (!exported || !ts.isCallExpression(exported)) throw new Error("Missing exported plugin");
+    const [plugin] = exported.arguments;
+    if (!ts.isObjectLiteralExpression(plugin)) throw new Error("Missing plugin definition");
+    const exposed = new Set(plugin.properties.map(p => p.name?.getText(sourceFile)));
+    for (const [, name] of text.matchAll(/\$self\.(\w+)/g)) {
+        assert.ok(exposed.has(name), `Missing TypingTweaks patch method: ${name}`);
+    }
+    const component = sourceFile.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText(sourceFile) === "TypingUsers");
+    if (!component) throw new Error("Missing TypingUsers component");
+    const { outputText } = ts.transpileModule(component.getText(sourceFile), {
+        compilerOptions: { target: ts.ScriptTarget.ES2023, jsx: ts.JsxEmit.React }
+    });
     for (const body of [
         `let D=function(e,t){return e.length>3?${format(several)}:""}(n,null);`,
         `let D="";n.length>3&&(D=${format(several)});`
@@ -80,9 +96,12 @@ test("TypingTweaks keeps the render props in scope for the nested typing formatt
                 const render = vm.runInNewContext(applyPatch(patch, fixture), {
                     J: { intl: { format: (text: string) => text }, t: { [runtimeHashMessageKey(several)]: "several", [runtimeHashMessageKey(multiple)]: "multiple" } },
                     plugin: {
-                        useTypingUsers: () => users,
-                        renderTypingUsers: ({ children }: { children: string; }) => children,
-                        buildSeveralUsers: ({ users, count, guildId }: { users: string[]; count: number; guildId: string; }) => `${users[0]} + ${count} in ${guildId}`,
+                        renderTypingUsers: vm.runInNewContext(`${outputText}\nTypingUsers`, {
+                            ErrorBoundary: { wrap: (fn: unknown) => fn },
+                            settings: { store: { alternativeFormatting: alternative } },
+                            useTypingUsers: () => users,
+                            buildSeveralUsers: ({ users, count, guildId }: { users: string[]; count: number; guildId: string; }) => `${users[0]} + ${count} in ${guildId}`,
+                        }),
                         shouldHideChatBarTypingIndicators: () => hide,
                     },
                 });

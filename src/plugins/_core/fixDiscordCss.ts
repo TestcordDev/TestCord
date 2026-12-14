@@ -4,23 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/*   FixDiscordCss — strip *all* :has() rules from Discord's stylesheets.
-
-   Discord ships many :has() selectors on high-level containers
-   (body, #app-mount, message input, chat area, etc.). Those force a full
-   document-tree style recalculation on every DOM mutation — including every
-   keystroke while typing. This plugin removes every rule whose selector
-   contains :has() so the browser never pays that cost.
-
-   Modeled on HasStrip but scoped to Discord-owned sheets only, so it runs
-   as a required core plugin that's always active.
-*/
-
+import { coreStyleRootNode } from "@api/Styles";
 import { Devs } from "@utils/constants";
+import { createAndAppendStyle } from "@utils/css";
 import { Logger } from "@utils/Logger";
 import definePlugin, { StartAt } from "@utils/types";
 
 let observer: MutationObserver | null;
+let scrollbarStyle: HTMLStyleElement | undefined;
 const pendingSheets = new Set<CSSStyleSheet>();
 const strippedLinkSheets = new WeakSet<CSSStyleSheet>();
 const strippedStyleText = new WeakMap<HTMLStyleElement, string>();
@@ -43,10 +34,33 @@ const SKIPPABLE_RULE_TYPES = new Set([
     11, // COUNTER_STYLE_RULE
 ]);
 
-/* Recursively walk a sheet's rules and delete expensive :has() rules.
-   For Discord <link> sheets, strip all :has() rules.
-   For <style> sheets (including vencord-css-core), strip unconfined descendant
-   :has(.foo) rules while keeping cheap direct-child/sibling :has(> ...)/:has(+ ...) rules. */
+// Preserve Discord's tab, quest and loading indicators only when the entire
+// selector can be expressed without :has(). Otherwise use the normal strip path.
+function rewriteDiscordSelector(rule: CSSStyleRule, selector: string): boolean {
+    let replacement: string;
+    if (selector.includes(" > :not(.trailButton_")) {
+        replacement = selector.replace(/:has\(\.trailButton_[\w-]+\)/g, "");
+    } else if (selector.includes(".withQuestHomeHeroContent_")) {
+        replacement = selector
+            .replaceAll(":has(:focus-visible) a", " a:focus-visible")
+            .replaceAll(":has(:focus-visible) svg", " a:focus-visible svg");
+    } else if (selector.startsWith(".skeletonCell_")) {
+        replacement = selector.replace(/:has\(\[data-expression-loading\]\) img$/, " img[data-expression-loading]");
+    } else {
+        return false;
+    }
+
+    if (HAS_PSEUDO_RE.test(replacement)) return false;
+    try {
+        rule.selectorText = replacement;
+        return !HAS_PSEUDO_RE.test(rule.selectorText);
+    } catch {
+        return false;
+    }
+}
+
+/* Strip remaining :has() rules from linked sheets. For inline styles, keep
+   direct-child and sibling selectors. Preserve titlebar dragging in both. */
 function stripSheet(sheet: CSSStyleSheet): number {
     const ownerNode = sheet.ownerNode as HTMLElement | null;
     const ownerTag = ownerNode?.tagName;
@@ -74,25 +88,21 @@ function stripSheet(sheet: CSSStyleSheet): number {
             const ruleType = rule.type;
             if (SKIPPABLE_RULE_TYPES.has(ruleType)) continue;
 
-            const selector = (rule as CSSStyleRule).selectorText;
-            if (typeof selector === "string" && selector.includes(":has(")) {
-                const shouldStrip = !isStyleTag || DESCENDANT_HAS_RE.test(selector);
-                if (shouldStrip) {
-                    /* Never strip rules that control window dragging — these are
-                       needed for the titlebar to remain draggable when no overlay
-                       (menu/dialog/popout) is open. Stripping them breaks dragging. */
-                    try {
-                        const { cssText } = rule;
-                        if (cssText && cssText.includes("app-region")) {
-                            continue;
-                        }
+            const styleRule = rule as CSSStyleRule;
+            const selector = styleRule.selectorText;
+            if (typeof selector === "string" && selector.includes(":has(") && (!isStyleTag || DESCENDANT_HAS_RE.test(selector))) {
+                try {
+                    const { cssText } = rule;
+                    // Removing these rules breaks titlebar dragging when overlays close.
+                    if (cssText?.includes("app-region")) continue;
+                    if (ownerTag !== "LINK" || !rewriteDiscordSelector(styleRule, selector)) {
                         owner.deleteRule(i);
                         if (IS_DEV) logger.debug("Removed :has() CSS rule", cssText);
                         removed++;
                         continue;
-                    } catch {
-                        /* not deletable at this level, leave it */
                     }
+                } catch {
+                    /* not deletable at this level, leave it */
                 }
             }
 
@@ -207,11 +217,18 @@ export default definePlugin({
         });
         observer.observe(document.head, { childList: true, subtree: true });
         const vcRoot = document.querySelector("vencord-root");
-        if (vcRoot) observer.observe(vcRoot, { childList: true, subtree: true });
+        if (vcRoot) {
+            // Match Floating UI's zero-width default without overriding its inline value while a menu is open.
+            scrollbarStyle = createAndAppendStyle("vc-fix-discord-css", coreStyleRootNode);
+            scrollbarStyle.textContent = "body { --floating-ui-scrollbar-width: 0px; }";
+            observer.observe(vcRoot, { childList: true, subtree: true });
+        }
     },
     stop() {
         observer?.disconnect();
         observer = null;
+        scrollbarStyle?.remove();
+        scrollbarStyle = undefined;
         if (cleanTimer !== null) clearTimeout(cleanTimer);
         cleanTimer = null;
         pendingSheets.clear();
