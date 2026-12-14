@@ -366,7 +366,7 @@ await Promise.all(
             desktopStaticAssets.map(async srcPath => {
                 if (await exists(srcPath)) {
                     const name = srcPath.split("/").pop();
-                    await copyFile(srcPath, join(destDir, name));
+                    if (name) await copyFile(srcPath, join(destDir, name));
                 }
             })
         );
