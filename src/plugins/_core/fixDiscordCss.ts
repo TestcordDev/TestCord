@@ -88,6 +88,28 @@ const LARGE_SHEET_RULE_THRESHOLD = 512;
 const activeSliceTimers = new Set<ReturnType<typeof setTimeout>>();
 const nowMs = () => typeof performance !== "undefined" ? performance.now() : Date.now();
 
+function fingerprintStyleText(text: string): string {
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
+    const len = text.length;
+    // Sample densely for small/medium strings, stride for multi-MB merged sheets while
+    // hashing head, tail, and uniform checkpoints so edits anywhere flip the fingerprint.
+    const step = len > 65_536 ? Math.max(1, len >> 12) : 1;
+    for (let i = 0; i < len; i += step) {
+        const c = text.charCodeAt(i);
+        h1 = Math.imul(h1 ^ c, 0x01000193);
+        h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+    }
+    if (step > 1) {
+        for (let i = Math.max(0, len - 256); i < len; i++) {
+            const c = text.charCodeAt(i);
+            h1 = Math.imul(h1 ^ c, 0x01000193);
+            h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+        }
+    }
+    return `${len}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
+
 /* Recursively walk a sheet's rules and delete expensive :has() rules.
    For Discord <link> sheets (and HoverPerformance's consolidated Discord <style> sheets),
    strip all :has() rules. For other <style> sheets (including vencord-css-core), strip
@@ -96,6 +118,7 @@ function stripSheet(sheet: CSSStyleSheet, allowAsyncSlice = false): number {
     const ownerNode = sheet.ownerNode as HTMLElement | null;
     const ownerTag = ownerNode?.tagName;
     const isStyleTag = ownerTag === "STYLE";
+    let snapshotFp: string | null = null;
 
     if (ownerTag === "LINK") {
         const linkEl = ownerNode as HTMLLinkElement;
@@ -104,16 +127,16 @@ function stripSheet(sheet: CSSStyleSheet, allowAsyncSlice = false): number {
         const styleEl = ownerNode as HTMLStyleElement;
         const text = styleEl.textContent;
         if (text && text.length > 0) {
-            if (strippedStyleText.get(styleEl) === text) return 0;
+            snapshotFp = fingerprintStyleText(text);
+            if (strippedStyleText.get(styleEl) === snapshotFp) return 0;
             if (!HAS_PSEUDO_RE.test(text)) {
-                strippedStyleText.set(styleEl, text);
+                strippedStyleText.set(styleEl, snapshotFp);
                 return 0;
             }
         }
     }
 
     const stripAllHas = !isStyleTag || isDiscordMergedStyle(ownerNode as HTMLStyleElement);
-    const snapshotText = isStyleTag ? (ownerNode as HTMLStyleElement).textContent : null;
 
     let rules: CSSRuleList;
     try {
@@ -126,10 +149,11 @@ function stripSheet(sheet: CSSStyleSheet, allowAsyncSlice = false): number {
     const finish = (removed: number) => {
         if (ownerTag === "LINK") {
             strippedLinkSheets.add(sheet);
-        } else if (isStyleTag && snapshotText && snapshotText.length > 0) {
+        } else if (isStyleTag && snapshotFp !== null) {
             const styleEl = ownerNode as HTMLStyleElement;
-            if (styleEl.textContent === snapshotText) {
-                strippedStyleText.set(styleEl, snapshotText);
+            const cur = styleEl.textContent;
+            if (cur && fingerprintStyleText(cur) === snapshotFp) {
+                strippedStyleText.set(styleEl, snapshotFp);
             }
         }
         if (removed > 0) {
@@ -173,7 +197,10 @@ function stripSheet(sheet: CSSStyleSheet, allowAsyncSlice = false): number {
         let removed = 0;
         const step = () => {
             if (!observer || !ownerNode?.isConnected) return;
-            if (isStyleTag && (ownerNode as HTMLStyleElement).textContent !== snapshotText) return;
+            if (isStyleTag && snapshotFp !== null) {
+                const cur = (ownerNode as HTMLStyleElement).textContent;
+                if (!cur || fingerprintStyleText(cur) !== snapshotFp) return;
+            }
             const sliceStart = nowMs();
             try {
                 while (idx >= 0) {
