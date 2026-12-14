@@ -6,14 +6,17 @@
 
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { TestcordDevs } from "@utils/constants";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { Toasts } from "@webpack/common";
 
 import { openBadgeSpooferModal } from "./components/BadgeSpooferModal";
 import { badgeSpooferEngine } from "./engine";
-import { applyHouse, type HouseId,HOUSES } from "./hypesquad";
+import { applyHouse, type HouseId, HOUSES } from "./hypesquad";
 import { settings } from "./settings";
 import managedStyle from "./styles.css?managed";
+
+let cancelDeferredInit: (() => void) | null = null;
 
 export default definePlugin({
     managedStyle,
@@ -29,21 +32,27 @@ export default definePlugin({
         "Open Badge Spoofer": () => openBadgeSpooferModal()
     },
 
-    async start() {
-        if (!await badgeSpooferEngine.init()) return;
-
-        const job = badgeSpooferEngine.getPendingJob();
-        if (job) {
-            Toasts.show({
-                id: Toasts.genId(),
-                message: `Badge Spoofer restoring saved run (${job.nextIndex}/${job.games.length} games)...`,
-                type: Toasts.Type.MESSAGE
+    start() {
+        cancelDeferredInit = runAfterFirstRender(() => {
+            cancelDeferredInit = null;
+            void badgeSpooferEngine.init().then(ok => {
+                if (!ok) return;
+                const job = badgeSpooferEngine.getPendingJob();
+                if (job) {
+                    Toasts.show({
+                        id: Toasts.genId(),
+                        message: `Badge Spoofer restoring saved run (${job.nextIndex}/${job.games.length} games)...`,
+                        type: Toasts.Type.MESSAGE
+                    });
+                    badgeSpooferEngine.scheduleResume();
+                }
             });
-            badgeSpooferEngine.scheduleResume();
-        }
+        }, { delayMs: 300 });
     },
 
     stop() {
+        cancelDeferredInit?.();
+        cancelDeferredInit = null;
         badgeSpooferEngine.stopSpoofing();
     },
 

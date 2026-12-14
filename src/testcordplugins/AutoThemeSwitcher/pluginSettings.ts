@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { definePluginSettings } from "@api/Settings";
+import { definePluginSettings, Settings } from "@api/Settings";
+import { runAfterFirstRender } from "@utils/startup";
 import { OptionType, PluginSettingSelectOption, SettingsDefinition } from "@utils/types";
 import { onceReady } from "@webpack";
 
@@ -17,6 +18,18 @@ const themeLists: Record<ToggledTheme, PluginSettingSelectOption[]> = {
     [ToggledTheme.Light]: [],
     [ToggledTheme.Dark]: [],
 };
+
+let themeListsInitialized = false;
+
+function populateThemeLists() {
+    if (themeListsInitialized) return;
+    themeListsInitialized = true;
+    Object.entries(themeLists).forEach(([theme, list]) => {
+        // we're guaranteed that theme is ToggledTheme because of themeLists's type, silly TypeScript
+        const themes = themeLister.getSelectOptions(theme as unknown as ToggledTheme);
+        themes.forEach(t => list.push(t));
+    });
+}
 
 /**
  * @param theme The ToggledTheme enum that represents changing to a light theme or dark theme
@@ -31,12 +44,15 @@ function getToggledThemeSettings(theme: ToggledTheme, onChange: () => void): Set
             default: defaultStartTime,
             onChange,
             // TimeComponent is necessary, see TimeComponent.tsx
-            component: props => timeComponent(
-                props,
-                theme === ToggledTheme.Light ? "lightThemeStartTime" : "darkThemeStartTime",
-                defaultStartTime,
-                `In HH:MM format. For example: ${defaultStartTime}`,
-            )
+            component: props => {
+                populateThemeLists();
+                return timeComponent(
+                    props,
+                    theme === ToggledTheme.Light ? "lightThemeStartTime" : "darkThemeStartTime",
+                    defaultStartTime,
+                    `In HH:MM format. For example: ${defaultStartTime}`,
+                );
+            }
         },
         theme: {
             description: "",
@@ -47,23 +63,22 @@ function getToggledThemeSettings(theme: ToggledTheme, onChange: () => void): Set
         themeURLs: {
             type: OptionType.COMPONENT,
             onChange,
-            component: props => ThemeLinksComponent(
-                props,
-                theme === ToggledTheme.Light ? "lightThemeURLS" : "darkThemeURLS",
-                "One per line, HTTP or HTTPS only"
-            ),
+            component: props => {
+                populateThemeLists();
+                return ThemeLinksComponent(
+                    props,
+                    theme === ToggledTheme.Light ? "lightThemeURLS" : "darkThemeURLS",
+                    "One per line, HTTP or HTTPS only"
+                );
+            },
         },
     };
 }
 
 async function initializeListsInThemeSettingsWhenReady() {
     await onceReady;
-
-    Object.entries(themeLists).forEach(([theme, list]) => {
-        // we're guaranteed that theme is ToggledTheme because of themeLists's type, silly TypeScript
-        const themes = themeLister.getSelectOptions(theme as unknown as ToggledTheme);
-        themes.forEach(t => list.push(t));
-    });
+    if (!Settings.plugins.AutoThemeSwitcher?.enabled) return;
+    runAfterFirstRender(populateThemeLists, { delayMs: 200 });
 }
 
 /**

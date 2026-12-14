@@ -8,6 +8,7 @@ import "./style.css";
 
 import { findOption, RequiredMessageOption, sendBotMessage } from "@api/Commands";
 import { EquicordDevs } from "@utils/constants";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 
 import { clearRegistry, getCommandById } from "./api/registry";
@@ -31,6 +32,7 @@ const headlessCtx: PaletteContext = {
 
 const MODIFIER_KEYS = ["meta", "ctrl", "shift", "alt"];
 let startGeneration = 0;
+let cancelDeferredStart: (() => void) | null = null;
 
 function hasModifier(combo: string[]) {
     return combo.some(key => MODIFIER_KEYS.includes(key) && key !== "shift");
@@ -95,18 +97,25 @@ export default definePlugin({
         }
     }],
 
-    async start() {
+    start() {
         const generation = ++startGeneration;
         installKeyboardListeners();
         setGlobalKeyHandler(handleGlobalKey);
 
-        await Promise.all([loadFrecency(), loadPins(), loadAliases(), loadHotkeys()]);
-        if (generation !== startGeneration) return;
-        await registerBuiltinCommands(() => generation === startGeneration);
+        cancelDeferredStart = runAfterFirstRender(() => {
+            cancelDeferredStart = null;
+            if (generation !== startGeneration) return;
+            void Promise.all([loadFrecency(), loadPins(), loadAliases(), loadHotkeys()]).then(() => {
+                if (generation !== startGeneration) return;
+                return registerBuiltinCommands(() => generation === startGeneration);
+            });
+        }, { delayMs: 250 });
     },
 
     stop() {
         startGeneration++;
+        cancelDeferredStart?.();
+        cancelDeferredStart = null;
         closePalette();
         removeKeyboardListeners();
         clearRegistry();

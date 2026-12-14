@@ -17,6 +17,7 @@ import { Devs } from "@utils/constants";
 import { copyWithToast } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { shouldShowContributorBadge, shouldShowEquicordContributorBadge } from "@utils/misc";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { filters, findCssClasses, waitFor } from "@webpack";
 import { ContextMenuApi, DisplayProfileUtils, Menu, showToast, Toasts, Tooltip, UserProfileStore, UserStore, useState } from "@webpack/common";
@@ -189,6 +190,7 @@ let nativeDirectoryStore: {
     emitChange(): void;
 } | undefined;
 let layoutGeneration = 0;
+let cancelBadgeStartupLoad: (() => void) | null = null;
 
 function updateBadgeLayoutViews() {
     DirectoryBadges = {};
@@ -602,16 +604,26 @@ export default definePlugin({
         startPersonalBadgeLayouts(updateBadgeLayoutViews);
         startUserBadgeAuth(updateBadgeLayoutViews);
         bindEncryptedBadgesState(TestcordCustomBadges, emitUserBadgeAuthChange);
-        const ownerId = getLayoutOwnerId();
-        if (ownerId) await Promise.all([loadLocalBadgeLayout(ownerId), restoreOwnerSessions(ownerId)]);
-        await loadAllBadges();
-        if (generation !== layoutGeneration) return;
-        clearInterval(intervalId);
-        intervalId = setInterval(loadAllBadges, 1000 * 60 * 30); // 30 minutes
+        cancelBadgeStartupLoad?.();
+        cancelBadgeStartupLoad = runAfterFirstRender(() => {
+            cancelBadgeStartupLoad = null;
+            if (generation !== layoutGeneration) return;
+            void (async () => {
+                const ownerId = getLayoutOwnerId();
+                if (ownerId) await Promise.all([loadLocalBadgeLayout(ownerId), restoreOwnerSessions(ownerId)]);
+                if (generation !== layoutGeneration) return;
+                await loadAllBadges();
+                if (generation !== layoutGeneration) return;
+                clearInterval(intervalId);
+                intervalId = setInterval(loadAllBadges, 1000 * 60 * 30); // 30 minutes
+            })();
+        }, { delayMs: 500, fallbackMs: 12_000 });
     },
 
     async stop() {
         layoutGeneration++;
+        cancelBadgeStartupLoad?.();
+        cancelBadgeStartupLoad = null;
         disableStyle(fixDiscordBadgePadding);
         nativeDirectoryStore = undefined;
         clearInterval(intervalId);

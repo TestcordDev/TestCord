@@ -21,6 +21,7 @@ import "./shiki.css";
 import { migratePluginSetting } from "@api/Settings";
 import { enableStyle } from "@api/Styles";
 import { Devs } from "@utils/constants";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { ReporterTestable } from "@utils/types";
 import previewExampleText from "file://previewExample.tsx";
 
@@ -30,6 +31,9 @@ import deviconStyle from "./devicon.css?managed";
 import { settings } from "./settings";
 import { DeviconSetting } from "./types";
 import { clearStyles } from "./utils/createStyle";
+
+let cancelShikiStartup: (() => void) | null = null;
+let shikiActive = false;
 
 migratePluginSetting("ShikiCodeblocks", "tryHljs", "tryDiscordHighlighter");
 export default definePlugin({
@@ -65,13 +69,21 @@ export default definePlugin({
         }
     ],
 
-    start: async () => {
-        if (settings.store.useDevIcon !== DeviconSetting.Disabled)
-            enableStyle(deviconStyle);
-
-        await shiki.init(settings.store.customTheme || settings.store.theme);
+    start: () => {
+        shikiActive = true;
+        cancelShikiStartup?.();
+        cancelShikiStartup = runAfterFirstRender(() => {
+            cancelShikiStartup = null;
+            if (!shikiActive) return;
+            if (settings.store.useDevIcon !== DeviconSetting.Disabled)
+                enableStyle(deviconStyle);
+            void shiki.init(settings.store.customTheme || settings.store.theme).catch(() => { });
+        }, { delayMs: 500, fallbackMs: 12_000 });
     },
     stop: () => {
+        shikiActive = false;
+        cancelShikiStartup?.();
+        cancelShikiStartup = null;
         shiki.destroy();
         clearStyles();
     },

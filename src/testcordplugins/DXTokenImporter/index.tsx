@@ -18,6 +18,7 @@ import { copyWithToast } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { identity, sleep } from "@utils/misc";
 import { ModalContent, ModalFooter, openModal, type RenderModalProps } from "@utils/modal";
+import { runAfterFirstRender } from "@utils/startup";
 import { formatDurationMs } from "@utils/text";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { chooseFile, saveFile } from "@utils/web";
@@ -63,6 +64,7 @@ const SNOWFLAKE_REGEX = /^\d{17,20}$/;
 
 let tokenCopyActive = false;
 let tokenCopySession = 0;
+let cancelStartupScan: (() => void) | null = null;
 
 async function copyMyToken(): Promise<void> {
     if (!tokenCopyActive) return;
@@ -2301,45 +2303,53 @@ export default definePlugin({
         event.preventDefault();
         requestSurface(openQuickSwitcher);
     },
-    async start() {
+    start() {
         tokenCopyActive = true;
         tokenCopySession++;
+        const session = tokenCopySession;
         this._started = true;
         if (settings.store.enableQuickSwitch) {
             document.addEventListener("keydown", this.handleQuickSwitch);
         }
-        try {
-            const existing = [...await getAccounts()];
-            if (!this._started) return;
-            // Auto-scan requires BOTH the local-scan capability and the auto-on-startup toggle.
-            if (
-                settings.store.enableLocalScan
-                && settings.store.autoScanOnStartup
-                && (window.DiscordNative?.process?.platform === "win32"
-                    || window.DiscordNative?.process?.platform === "darwin"
-                    || window.DiscordNative?.process?.platform === "linux")
-            ) {
-                const result = await importLocalTokens(existing, () => !this._started);
-                if (result === null || !this._started) return;
-                if (result.added > 0 || result.updated > 0) {
-                    await saveAccounts(existing);
-                    if (!this._started) return;
-                    await patchTokenStore();
+        cancelStartupScan?.();
+        cancelStartupScan = runAfterFirstRender(() => {
+            cancelStartupScan = null;
+            if (!this._started || session !== tokenCopySession) return;
+            void (async () => {
+                try {
+                    const existing = [...await getAccounts()];
+                    if (!this._started || session !== tokenCopySession) return;
+                    // Auto-scan requires BOTH the local-scan capability and the auto-on-startup toggle.
+                    if (
+                        settings.store.enableLocalScan
+                        && settings.store.autoScanOnStartup
+                        && (window.DiscordNative?.process?.platform === "win32"
+                            || window.DiscordNative?.process?.platform === "darwin"
+                            || window.DiscordNative?.process?.platform === "linux")
+                    ) {
+                        const result = await importLocalTokens(existing, () => !this._started || session !== tokenCopySession);
+                        if (result === null || !this._started || session !== tokenCopySession) return;
+                        if (result.added > 0 || result.updated > 0) {
+                            await saveAccounts(existing);
+                            if (!this._started || session !== tokenCopySession) return;
+                            await patchTokenStore();
+                        }
+                    }
+                    if (settings.store.injectIntoMultiAccountStore) {
+                        this._injectTimer = setTimeout(() => {
+                            this._injectTimer = null;
+                            this._injectAccounts();
+                        }, 5000);
+                    }
+                } catch (e) {
+                    logger.error("Startup failed:", e);
                 }
-            }
-            if (settings.store.injectIntoMultiAccountStore) {
-                this._injectTimer = setTimeout(() => {
-                    this._injectTimer = null;
-                    this._injectAccounts();
-                }, 5000);
-            }
-        } catch (e) {
-            logger.error("Startup failed:", e);
-        }
-        if (settings.store.patchTokenStore) {
-            // Eagerly patch so future native saves include our accounts.
-            patchTokenStore();
-        }
+                if (this._started && session === tokenCopySession && settings.store.patchTokenStore) {
+                    // Eagerly patch so future native saves include our accounts.
+                    patchTokenStore();
+                }
+            })();
+        }, { delayMs: 800, fallbackMs: 12_000 });
         // Background auto-verify scheduler
         const intervalHours = settings.store.autoVerifyInterval as number;
         if (intervalHours > 0) {
@@ -2388,6 +2398,8 @@ export default definePlugin({
         tokenCopyActive = false;
         tokenCopySession++;
         this._started = false;
+        cancelStartupScan?.();
+        cancelStartupScan = null;
         if (this._injectTimer) {
             clearTimeout(this._injectTimer);
             this._injectTimer = null;

@@ -20,6 +20,7 @@ import { LazyComponent } from "@utils/lazyReact";
 import { Logger } from "@utils/Logger";
 import { classes, parseUrl, removeFromArray, sleep } from "@utils/misc";
 import { ModalContent, ModalFooter, openModal } from "@utils/modal";
+import { runAfterFirstRender } from "@utils/startup";
 import { formatDurationVerbose, makeCodeblock } from "@utils/text";
 import definePlugin, { OptionType, type PluginNative } from "@utils/types";
 import type { CommandArgument, CommandContext, Message, User } from "@vencord/discord-types";
@@ -1754,6 +1755,9 @@ const imageContextMenuPatch: NavContextMenuPatchCallback = (children, { src }: I
     );
 };
 
+let cancelOsintStartupTask: (() => void) | null = null;
+let cancelOsintMigrationTask: (() => void) | null = null;
+
 export default definePlugin({
     id: "TestcordOSINTToolkit",
     name: "TestcordOSINTToolkit",
@@ -1793,15 +1797,37 @@ export default definePlugin({
         priority: 100,
     },
 
-    async start() {
+    start() {
         pluginActive = true;
         activeRequests.clear();
-        recentInvestigationsReady = settings.store.clearRecentInvestigationsOnRestart ? DataStore.del(OSINT_HISTORY_KEY).then(() => DataStore.del("OSINTToolkit_recentInvestigations" as any)).catch(() => {}) : Promise.resolve();
-        try {
-            const legacy = await DataStore.get("testcord-osint-history" as any) as unknown;
-            const current = await DataStore.get(SCAN_HISTORY_KEY) as unknown;
-            if (legacy && !current) await DataStore.set(SCAN_HISTORY_KEY, legacy as any);
-        } catch {}
+        cancelOsintStartupTask?.();
+        if (settings.store.clearRecentInvestigationsOnRestart) {
+            let resolveReady!: () => void;
+            recentInvestigationsReady = new Promise<void>(resolve => { resolveReady = resolve; });
+            cancelOsintStartupTask = runAfterFirstRender(() => {
+                cancelOsintStartupTask = null;
+                if (!pluginActive) { resolveReady(); return; }
+                void DataStore.delMany([OSINT_HISTORY_KEY, "OSINTToolkit_recentInvestigations" as any])
+                    .catch(() => {})
+                    .finally(resolveReady);
+            }, { delayMs: 600, fallbackMs: 12_000 });
+        } else {
+            recentInvestigationsReady = Promise.resolve();
+        }
+        cancelOsintMigrationTask?.();
+        cancelOsintMigrationTask = runAfterFirstRender(() => {
+            cancelOsintMigrationTask = null;
+            if (!pluginActive) return;
+            void (async () => {
+                try {
+                    const [legacy, current] = await Promise.all([
+                        DataStore.get("testcord-osint-history" as any) as Promise<unknown>,
+                        DataStore.get(SCAN_HISTORY_KEY) as Promise<unknown>
+                    ]);
+                    if (legacy && !current) await DataStore.set(SCAN_HISTORY_KEY, legacy as any);
+                } catch {}
+            })();
+        }, { delayMs: 800, fallbackMs: 12_000 });
         if (!SettingsPlugin.customEntries.some(entry => entry.key === SETTINGS_ENTRY_KEY)) {
             SettingsPlugin.customEntries.push({
                 key: SETTINGS_ENTRY_KEY,
@@ -1819,6 +1845,10 @@ export default definePlugin({
     stop() {
         pluginActive = false;
         raiding = false;
+        cancelOsintStartupTask?.();
+        cancelOsintStartupTask = null;
+        cancelOsintMigrationTask?.();
+        cancelOsintMigrationTask = null;
         FluxDispatcher.unsubscribe("CONNECTION_OPEN", resumeRaid);
         abortActiveRequests();
         removeFromArray(SettingsPlugin.customEntries, entry => entry.key === SETTINGS_ENTRY_KEY);

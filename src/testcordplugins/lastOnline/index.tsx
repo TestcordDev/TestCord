@@ -8,6 +8,7 @@ import * as DataStore from "@api/DataStore";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { OptionType } from "@utils/types";
 import type { User } from "@vencord/discord-types";
 import { React } from "@webpack/common";
@@ -57,46 +58,23 @@ const recentlyOnlineList: Map<string, PresenceStatus> = new Map();
 const dirtyEntries = new Map<string, PresenceStatus>();
 const pendingDeletes = new Set<string>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
-let deferredLoadTimer: ReturnType<typeof setTimeout> | null = null;
+let cancelScheduledLoad: (() => void) | null = null;
 let loadGen = 0;
 
 function cancelDeferredLoad() {
     loadGen++;
-    if (deferredLoadTimer !== null) {
-        clearTimeout(deferredLoadTimer);
-        deferredLoadTimer = null;
-    }
+    cancelScheduledLoad?.();
+    cancelScheduledLoad = null;
 }
 
 function scheduleOnlineListLoad() {
     cancelDeferredLoad();
     if (!settings.store.persistAcrossRestarts) return;
     const gen = loadGen;
-
-    if ((globalThis as { __TTI_COMPLETED?: boolean; }).__TTI_COMPLETED) {
-        void loadOnlineList();
-        return;
-    }
-
-    const startedAt = Date.now();
-    const waitForPostTTI = () => {
-        deferredLoadTimer = null;
-        if (gen !== loadGen) return;
-        if ((globalThis as { __TTI_COMPLETED?: boolean; }).__TTI_COMPLETED) {
-            deferredLoadTimer = setTimeout(() => {
-                deferredLoadTimer = null;
-                if (gen === loadGen) void loadOnlineList();
-            }, 400);
-            return;
-        }
-        if (Date.now() - startedAt >= 5000) {
-            void loadOnlineList();
-            return;
-        }
-        deferredLoadTimer = setTimeout(waitForPostTTI, 150);
-    };
-
-    deferredLoadTimer = setTimeout(waitForPostTTI, 300);
+    cancelScheduledLoad = runAfterFirstRender(() => {
+        cancelScheduledLoad = null;
+        if (gen === loadGen) void loadOnlineList();
+    }, { delayMs: 400, fallbackMs: 12_000 });
 }
 
 function pruneOnlineList() {

@@ -8,6 +8,7 @@ import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/Co
 import * as DataStore from "@api/DataStore";
 import { definePluginSettings } from "@api/Settings";
 import { Logger } from "@utils/Logger";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { OptionType } from "@utils/types";
 import { Menu, showToast } from "@webpack/common";
 
@@ -387,6 +388,8 @@ function onInput(event: Event) {
     scheduleRefresh();
 }
 
+let cancelDictionaryLoad: (() => void) | null = null;
+
 export default definePlugin({
     id: "SpellCheck",
     name: "SpellCheck",
@@ -400,16 +403,27 @@ export default definePlugin({
         "textarea-context": SpellCheckMenu,
     },
 
-    async start() {
+    start() {
         document.addEventListener("input", onInput, true);
         document.addEventListener("contextmenu", onContextMenu, true);
 
-        ownWords = await DataStore.get<Record<string, string[]>>(OWN_WORDS_KEY).catch(() => undefined) ?? {};
-        await loadDictionary();
-        scheduleRefresh();
+        const startGen = generation;
+        cancelDictionaryLoad?.();
+        cancelDictionaryLoad = runAfterFirstRender(() => {
+            cancelDictionaryLoad = null;
+            if (startGen !== generation) return;
+            void (async () => {
+                ownWords = await DataStore.get<Record<string, string[]>>(OWN_WORDS_KEY).catch(() => undefined) ?? {};
+                if (startGen !== generation) return;
+                await loadDictionary();
+                if (startGen === generation) scheduleRefresh();
+            })();
+        }, { delayMs: 800, fallbackMs: 12_000 });
     },
 
     stop() {
+        cancelDictionaryLoad?.();
+        cancelDictionaryLoad = null;
         document.removeEventListener("input", onInput, true);
         document.removeEventListener("contextmenu", onContextMenu, true);
         generation++;

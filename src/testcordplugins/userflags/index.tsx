@@ -8,6 +8,7 @@ import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, 
 import { DataStore } from "@api/index";
 import { addMessageAccessory, removeMessageAccessory, rerenderUserMessageAccessories } from "@api/MessageAccessories";
 import { TestcordDevs } from "@utils/constants";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { Parser, React, Text } from "@webpack/common";
 
@@ -52,6 +53,8 @@ interface Flag {
 let flags = new Map<string, Flag>();
 let flushTimer: number | undefined;
 let flushing: Promise<unknown> | null = null;
+let cancelDeferredLoad: (() => void) | null = null;
+let loadGeneration = 0;
 
 const subscribers = new Set<() => void>();
 const subscribe = (callback: () => void) => {
@@ -106,18 +109,29 @@ export default definePlugin({
     authors: [TestcordDevs.x2b],
     dependencies: ["MessageAccessoriesAPI"],
 
-    async start() {
-        flags = await load();
+    start() {
+        const generation = ++loadGeneration;
         addMessageAccessory(
             "UserFlags",
             props => <FlagBadge userId={props.message.author.id} />,
             4,
             props => flags.size > 0 && flags.has(props?.message?.author?.id)
         );
-        for (const userId of flags.keys()) rerenderUserMessageAccessories(userId);
+        cancelDeferredLoad = runAfterFirstRender(() => {
+            cancelDeferredLoad = null;
+            void load().then(loaded => {
+                if (generation !== loadGeneration) return;
+                flags = loaded;
+                notifyChanged();
+                for (const userId of flags.keys()) rerenderUserMessageAccessories(userId);
+            });
+        }, { delayMs: 150 });
     },
 
     stop() {
+        loadGeneration++;
+        cancelDeferredLoad?.();
+        cancelDeferredLoad = null;
         if (flushTimer !== undefined) {
             clearTimeout(flushTimer);
             flushTimer = undefined;

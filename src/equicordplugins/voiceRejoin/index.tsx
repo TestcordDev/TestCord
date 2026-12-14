@@ -8,6 +8,7 @@ import * as DataStore from "@api/DataStore";
 import { definePluginSettings } from "@api/Settings";
 import { EquicordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 import { VoiceState } from "@vencord/discord-types";
 import { ChannelStore, FluxDispatcher, UserStore, VoiceStateStore } from "@webpack/common";
@@ -81,14 +82,16 @@ export default definePlugin({
             }
         },
 
-        async CONNECTION_OPEN() {
-            const wasInVC = await DataStore.get(DATASTORE_SESSION_KEY);
-            if (wasInVC === false) {
-                await DataStore.del(DATASTORE_KEY);
-                return;
-            }
+        CONNECTION_OPEN() {
+            runAfterFirstRender(() => {
+                void (async () => {
+                    const wasInVC = await DataStore.get(DATASTORE_SESSION_KEY);
+                    if (wasInVC === false) {
+                        await DataStore.del(DATASTORE_KEY);
+                        return;
+                    }
 
-            setTimeout(async () => {
+                    setTimeout(async () => {
                 try {
                     const saved = await DataStore.get(DATASTORE_KEY);
                     if (!saved?.channelId) return;
@@ -158,6 +161,8 @@ export default definePlugin({
                     logger.error("Failed to run voice rejoin", err);
                 }
             }, settings.store.rejoinDelay * 1000);
+                })().catch(err => logger.error("Failed to check voice rejoin session", err));
+            }, { delayMs: 250 });
         },
     },
 });

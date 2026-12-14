@@ -6,6 +6,7 @@
 
 import * as DataStore from "@api/DataStore";
 import { Logger } from "@utils/Logger";
+import { runAfterFirstRender } from "@utils/startup";
 
 import { settings } from "./settings";
 import { getThreat } from "./threatStore";
@@ -31,7 +32,7 @@ interface CachedDomainList {
 
 let domains = new Set<string>();
 let controller: AbortController | undefined;
-let deferredLoadTimer: ReturnType<typeof setTimeout> | undefined;
+let cancelDomainLoad: (() => void) | undefined;
 let checkLink: ((data: { href: string; }) => boolean | Promise<boolean>) | undefined;
 
 function normalizeDomains(values: unknown): string[] {
@@ -163,30 +164,11 @@ export function isLinkProtectionActive() {
 }
 
 function scheduleDomainLoad(request: AbortController) {
-    if ((globalThis as { __TTI_COMPLETED?: boolean; }).__TTI_COMPLETED) {
-        void loadDomains(request);
-        return;
-    }
-
-    const startedAt = Date.now();
-    const waitForPostTTI = () => {
-        deferredLoadTimer = undefined;
-        if (request.signal.aborted || controller !== request) return;
-        if ((globalThis as { __TTI_COMPLETED?: boolean; }).__TTI_COMPLETED) {
-            deferredLoadTimer = setTimeout(() => {
-                deferredLoadTimer = undefined;
-                if (!request.signal.aborted && controller === request) void loadDomains(request);
-            }, 300);
-            return;
-        }
-        if (Date.now() - startedAt >= 4000) {
-            void loadDomains(request);
-            return;
-        }
-        deferredLoadTimer = setTimeout(waitForPostTTI, 150);
-    };
-
-    deferredLoadTimer = setTimeout(waitForPostTTI, 250);
+    cancelDomainLoad?.();
+    cancelDomainLoad = runAfterFirstRender(() => {
+        cancelDomainLoad = undefined;
+        if (!request.signal.aborted && controller === request) void loadDomains(request);
+    }, { delayMs: 300, fallbackMs: 12_000 });
 }
 
 export function startLinkProtection(check: NonNullable<typeof checkLink>) {
@@ -199,10 +181,8 @@ export function startLinkProtection(check: NonNullable<typeof checkLink>) {
 }
 
 export function stopLinkProtection() {
-    if (deferredLoadTimer !== undefined) {
-        clearTimeout(deferredLoadTimer);
-        deferredLoadTimer = undefined;
-    }
+    cancelDomainLoad?.();
+    cancelDomainLoad = undefined;
     checkLink = undefined;
     controller?.abort();
     controller = undefined;

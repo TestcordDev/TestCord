@@ -17,11 +17,27 @@
 */
 
 import { Devs } from "@utils/constants";
+import { isStartupFirstRenderComplete, runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 
 import { onChannelDelete, onGuildDelete, onRelationshipRemove, removeFriend, removeGroup, removeGuild } from "./functions";
 import settings from "./settings";
 import { syncAndRunChecks, syncFriends, syncGroups, syncGuilds } from "./utils";
+
+let cancelDeferredSync: (() => void) | null = null;
+let startSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleSyncAndRunChecks(delayMs: number) {
+    if (!isStartupFirstRenderComplete()) {
+        cancelDeferredSync?.();
+        cancelDeferredSync = runAfterFirstRender(() => {
+            cancelDeferredSync = null;
+            void syncAndRunChecks();
+        }, { delayMs, fallbackMs: 12_000 });
+        return;
+    }
+    void syncAndRunChecks();
+}
 
 export default definePlugin({
     id: "RelationshipNotifier",
@@ -67,13 +83,29 @@ export default definePlugin({
             syncFriends();
             return pending;
         },
-        CONNECTION_OPEN: syncAndRunChecks
+        CONNECTION_OPEN() {
+            scheduleSyncAndRunChecks(2500);
+        }
     },
 
     async start() {
-        setTimeout(() => {
-            syncAndRunChecks();
+        if (!isStartupFirstRenderComplete()) {
+            scheduleSyncAndRunChecks(3000);
+            return;
+        }
+        startSyncTimer = setTimeout(() => {
+            startSyncTimer = null;
+            void syncAndRunChecks();
         }, 5000);
+    },
+
+    stop() {
+        cancelDeferredSync?.();
+        cancelDeferredSync = null;
+        if (startSyncTimer !== null) {
+            clearTimeout(startSyncTimer);
+            startSyncTimer = null;
+        }
     },
 
     removeFriend,

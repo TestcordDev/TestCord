@@ -11,6 +11,7 @@ import { Button } from "@components/Button";
 import { BadgeContextMenu } from "@plugins/_api/badges";
 import { Devs, EquicordDevs } from "@utils/constants";
 import { openInviteModal } from "@utils/discord";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { ContextMenuApi, React, showToast } from "@webpack/common";
 
@@ -18,6 +19,7 @@ import { settings } from "./settings";
 import { cl, GlobalBadges, globalBadgesVersion, INVITE_LINK, loadBadges } from "./utils";
 
 let intervalId: ReturnType<typeof setInterval> | undefined;
+let cancelInitialLoad: (() => void) | null = null;
 
 const MAX_USER_BADGE_CACHE = 4000;
 const BADGE_PROPS: ProfileBadge["props"] = {
@@ -53,11 +55,17 @@ export default definePlugin({
         </>
     ),
     start() {
-        void loadBadges();
+        cancelInitialLoad?.();
+        cancelInitialLoad = runAfterFirstRender(() => {
+            cancelInitialLoad = null;
+            void loadBadges();
+        }, { delayMs: 400, fallbackMs: 12_000 });
         clearInterval(intervalId);
         intervalId = setInterval(loadBadges, 1000 * 60 * 30);
     },
     stop() {
+        cancelInitialLoad?.();
+        cancelInitialLoad = null;
         clearInterval(intervalId);
         intervalId = undefined;
         userBadgeCache.clear();

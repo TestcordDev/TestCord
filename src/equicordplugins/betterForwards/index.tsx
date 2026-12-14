@@ -14,9 +14,10 @@ import { Margins } from "@components/margins";
 import { Devs, EquicordDevs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
 import { sendMessage } from "@utils/discord";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { OptionType } from "@utils/types";
 import { Message } from "@vencord/discord-types";
-import { filters, findCssClasses, proxyLazyWebpack, waitFor } from "@webpack";
+import { filters, findCssClasses, mapMangledCssClasses, proxyLazyWebpack, waitFor } from "@webpack";
 import { ChannelActionCreators, ChannelStore, Checkbox, React, Tooltip, useMemo, useState } from "@webpack/common";
 import { Dispatch, MouseEvent, ReactNode, SetStateAction } from "react";
 
@@ -89,6 +90,7 @@ const settings = definePluginSettings({
 });
 
 migratePluginSettings("BetterForwards", "ForwardAnywhere");
+let cancelDeferredStyleInit: (() => void) | null = null;
 export default definePlugin({
     id: "BetterForwards",
     name: "BetterForwards",
@@ -99,20 +101,33 @@ export default definePlugin({
     settings,
     managedStyle,
     start() {
-        const apply = () => {
-            const cls = findCssClasses("forwardPreview", "contentWrapper");
-            if (cls?.forwardPreview && cls?.contentWrapper) {
-                setStyleClassNames(managedStyle, {
-                    forwardPreview: cls.forwardPreview,
-                    contentWrapper: cls.contentWrapper,
-                });
-                return true;
+        const apply = (mod?: object) => {
+            try {
+                const cls = mod
+                    ? mapMangledCssClasses(mod, ["forwardPreview", "contentWrapper"])
+                    : findCssClasses("forwardPreview", "contentWrapper");
+                if (cls?.forwardPreview && cls?.contentWrapper) {
+                    setStyleClassNames(managedStyle, {
+                        forwardPreview: cls.forwardPreview,
+                        contentWrapper: cls.contentWrapper,
+                    });
+                    return true;
+                }
+            } catch {
+                return false;
             }
             return false;
         };
-        if (!apply()) {
-            waitFor(filters.byClassNames("forwardPreview", "contentWrapper"), apply);
-        }
+        cancelDeferredStyleInit = runAfterFirstRender(() => {
+            cancelDeferredStyleInit = null;
+            if (!apply()) {
+                waitFor(filters.byClassNames("forwardPreview", "contentWrapper"), mod => apply(mod));
+            }
+        }, { delayMs: 200 });
+    },
+    stop() {
+        cancelDeferredStyleInit?.();
+        cancelDeferredStyleInit = null;
     },
     patches: [
         {

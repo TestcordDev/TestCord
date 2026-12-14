@@ -6,6 +6,7 @@
 
 import { gitHashShort } from "@shared/vencordUserAgent";
 import { Logger } from "@utils/Logger";
+import { isStartupFirstRenderComplete, runAfterFirstRender } from "@utils/startup";
 
 import { acceptSyncedProfileCosmetics, clearSyncedProfileCosmetics } from "../cosmetics/personalCosmetics";
 import {
@@ -274,8 +275,21 @@ function availableRateBudget(): number {
     return Math.max(0, CLIENT_RATE_BUDGET_PER_MIN - recentLookupTimestamps.length);
 }
 
+let startupFlushCancel: (() => void) | null = null;
+
 function scheduleFlush(delayMs = BATCH_DEBOUNCE_MS): void {
-    if (lifecycleController.signal.aborted || flushTimer !== null || pendingQueue.size === 0) return;
+    if (lifecycleController.signal.aborted || flushTimer !== null || startupFlushCancel !== null || pendingQueue.size === 0) return;
+    if (!isStartupFirstRenderComplete()) {
+        // Defer X25519 envelope sealing, CPU PoW, and badge API handshake until after
+        // Discord records app_first_render_after_ready_payload so startup is never stalled.
+        startupFlushCancel = runAfterFirstRender(() => {
+            startupFlushCancel = null;
+            if (!lifecycleController.signal.aborted && pendingQueue.size > 0) {
+                void flushBadgeQueue();
+            }
+        }, { delayMs: Math.max(delayMs, 250), fallbackMs: 12_000 });
+        return;
+    }
     flushTimer = setTimeout(() => {
         flushTimer = null;
         void flushBadgeQueue();
@@ -613,6 +627,8 @@ export async function refetchEncryptedBadges(currentUserId?: string): Promise<vo
 
 export function stopEncryptedBadges(): void {
     lifecycleController.abort();
+    startupFlushCancel?.();
+    startupFlushCancel = null;
     activeSession?.blindTokenCache.clear();
     activeSession = null;
     sessionPromise = null;
