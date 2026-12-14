@@ -47,6 +47,34 @@ export function pruneMap<V>(map: Map<string, V>, isExpired: (value: V) => boolea
     }
 }
 
+const MEDIA_EXTENSIONS = new Set([
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "tif", "tiff", "avif", "apng", "heic", "heif",
+    "mp4", "webm", "mov", "m4v", "avi", "mkv", "wmv",
+    "mp3", "wav", "ogg", "flac", "aac", "m4a"
+]);
+
+export function isMediaFileName(name: string): boolean {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 && !/[/\\\x00-\x1f\x7f]/.test(name) && MEDIA_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+}
+
+export function isMediaUrl(url: string): boolean {
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === "https:" && !parsed.username && !parsed.password && !parsed.port
+            && isMediaFileName(decodeURIComponent(parsed.pathname.split("/").pop() ?? ""));
+    } catch {
+        return false;
+    }
+}
+
+export function isDiscordMediaUrl(url: string): boolean {
+    if (!isMediaUrl(url)) return false;
+    const parsed = new URL(url);
+    return (parsed.hostname === "cdn.discordapp.com" || parsed.hostname === "media.discordapp.net")
+        && /^\/(?:ephemeral-)?attachments\/\d+\/\d+\/[^/]+$/.test(parsed.pathname);
+}
+
 const DISCORD_CDN_FILE_REGEX = /^https?:\/\/(?:cdn|media)\.discord(?:app)?\.(?:com|net)\/attachments\//i;
 
 export interface CdnFileInfo {

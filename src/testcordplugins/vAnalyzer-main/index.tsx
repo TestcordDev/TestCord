@@ -26,7 +26,7 @@ import { runModularScan } from "./analyzers/ModularScan";
 import { analyzeWithSucuri } from "./analyzers/Sucuri";
 import { analyzeWithVirusTotal } from "./analyzers/VirusTotal";
 import { analyzeWithWhereGoes } from "./analyzers/WhereGoes";
-import { autoAnalyzeMessage, clearAutoAnalyzeState, extractUrlsFromMessage, manualAnalyzeUrls } from "./autoAnalyze";
+import { autoAnalyzeMessage, clearAutoAnalyzeState, extractUrlsFromMessage, isScannableAttachment, manualAnalyzeUrls } from "./autoAnalyze";
 import { getLinkThreat, isLinkProtectionActive, startLinkProtection, stopLinkProtection } from "./linkProtection";
 import { getModulesSync } from "./modularScanStore";
 import { settings } from "./settings";
@@ -137,7 +137,8 @@ const fileAnalyzers = [
 ];
 
 const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { message: Message; }) => {
-    const hasAttachments = !!message.attachments?.length;
+    const attachments = (message.attachments ?? []).filter(isScannableAttachment);
+    const hasAttachments = attachments.length > 0;
     const urls = extractUrlsFromMessage(message);
     const inviteUrls = urls.filter(isDiscordInvite);
     const normalUrls = urls.filter(u => !isDiscordInvite(u));
@@ -177,13 +178,13 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
 
     if (hasAttachments) {
         for (const analyzer of fileAnalyzers) {
-            if (message.attachments.length === 1) {
+            if (attachments.length === 1) {
                 group.push(
                     <Menu.MenuItem
                         id={`vc-analyze-${analyzer.id}`}
                         label={analyzer.label}
                         icon={SafetyIcon}
-                        action={() => analyzer.fn(message.id, message.attachments[0].url, message.attachments[0].filename)}
+                        action={() => analyzer.fn(message.id, attachments[0].url, attachments[0].filename)}
                     />
                 );
             } else {
@@ -193,7 +194,7 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
                         label={analyzer.label}
                         icon={SafetyIcon}
                     >
-                        {message.attachments.map((attachment, i) => (
+                        {attachments.map((attachment, i) => (
                             <Menu.MenuItem
                                 id={`vc-analyze-${analyzer.id}-${i}`}
                                 key={attachment.id}
@@ -340,7 +341,7 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
                                 if (isUrlMatch) {
                                     analyzeModular(module, urls[0], "");
                                 } else {
-                                    analyzeModular(module, message.attachments[0].url, message.attachments[0].filename);
+                                    analyzeModular(module, attachments[0].url, attachments[0].filename);
                                 }
                             }}
                         >
@@ -352,7 +353,7 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
                                     action={() => analyzeModular(module, url, "")}
                                 />
                             ))}
-                            {isFileMatch && message.attachments.length > 1 && message.attachments.map((attachment, i) => (
+                            {isFileMatch && attachments.length > 1 && attachments.map((attachment, i) => (
                                 <Menu.MenuItem
                                     id={`vc-analyze-modular-${module.id}-${i}`}
                                     key={attachment.id}

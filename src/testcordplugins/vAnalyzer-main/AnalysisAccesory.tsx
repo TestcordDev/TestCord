@@ -9,8 +9,9 @@ import { SafetyIcon } from "@components/Icons";
 import { Message } from "@vencord/discord-types";
 import { useEffect, useMemo, useState } from "@webpack/common";
 
+import { settings } from "./settings";
 import { extractDomain, flagDomain } from "./threatStore";
-import { AnalysisValue, cl, pruneMap } from "./utils";
+import { AnalysisValue, cl, isDiscordMediaUrl, pruneMap } from "./utils";
 
 type AnalysisSetter = (v: AnalysisValue | null | ((prev: AnalysisValue | null) => AnalysisValue | null)) => void;
 const AnalysisSetters = new Map<string, AnalysisSetter>();
@@ -48,6 +49,7 @@ function mergeAnalysis(prev: AnalysisValue | null, data: AnalysisValue): Analysi
 }
 
 export function handleAnalysis(messageId: string, data: AnalysisValue, sourceUrl?: string) {
+    if (sourceUrl && settings.store.ignoreMediaFiles && isDiscordMediaUrl(sourceUrl)) return;
     if (sourceUrl) {
         const domain = extractDomain(sourceUrl);
         if (domain) {

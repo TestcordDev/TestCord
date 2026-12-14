@@ -10,7 +10,7 @@ import { Logger } from "@utils/Logger";
 import { settings } from "./settings";
 import { getThreat } from "./threatStore";
 import { getBlocklistReason, isBlocklisted } from "./urlFilter";
-import { extractDomain, isDiscordChannelUrl } from "./utils";
+import { extractDomain, isDiscordChannelUrl, isDiscordMediaUrl } from "./utils";
 
 const logger = new Logger("VAnalyzer");
 const STORE_KEY = "vAnalyzer_antiScamDomains";
@@ -129,7 +129,7 @@ async function loadDomains(request: AbortController) {
 }
 
 export function getLinkThreat(href: string) {
-    if (isDiscordChannelUrl(href)) return null;
+    if (isDiscordChannelUrl(href) || (settings.store.ignoreMediaFiles && isDiscordMediaUrl(href))) return null;
     const previous = getThreat(href);
     if (previous) return previous;
     const host = extractDomain(href);

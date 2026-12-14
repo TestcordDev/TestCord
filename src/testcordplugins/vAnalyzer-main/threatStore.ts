@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { extractDomain } from "./utils";
+import { settings } from "./settings";
+import { extractDomain, isDiscordMediaUrl } from "./utils";
 
 export { extractDomain };
 
@@ -77,6 +78,8 @@ export function flagDomain(domain: string, level: ThreatLevel, reason: string) {
 }
 
 export function getThreat(url: string): ThreatEntry | null {
+    // A shared CDN host verdict is not evidence against an ordinary media attachment.
+    if (settings.store.ignoreMediaFiles && isDiscordMediaUrl(url)) return null;
     const domain = extractDomain(url);
 
     // exact match

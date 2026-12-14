@@ -64,11 +64,16 @@ function load(path) {
             openModal: (render, options) => { modals.push({ node: render({ onClose() {} }), options }); return String(modals.length); },
             closeModal: key => modals[Number(key) - 1].options.onCloseCallback()
         };
-        if (spec === "@webpack/common") return { React: { createElement: jsx }, ConfirmModal: "ConfirmModal" };
+        if (spec === "@webpack/common") return { React: { createElement: jsx }, ConfirmModal: "ConfirmModal", Menu: { MenuItem: "MenuItem" } };
         if (spec === "./settings") return { settings: { store: config } };
-        if (spec === "./autoAnalyze") return { clearAutoAnalyzeState() {} };
-        if (spec === "./AnalysisAccesory") return { handleAnalysis: (id, result, url) => analyzed.push({ id, result, url }) };
-        if (spec === "./modularScanStore") return { getModulesSync: () => [{ id: "fixture", type: "url", autoScan: true }] };
+        if (spec === "@api/ContextMenu") return { findGroupChildrenByChildId: () => undefined };
+        if (spec === "./autoAnalyze") return load(resolve(root, "autoAnalyze.ts"));
+        if (spec === "@api/MessageAccessories") return { rerenderMessageAccessories() {} };
+        if (spec === "./AnalysisAccesory") {
+            const actual = load(resolve(root, "AnalysisAccesory.tsx"));
+            return { ...actual, handleAnalysis: (id, result, url) => { analyzed.push({ id, result, url }); actual.handleAnalysis(id, result, url); } };
+        }
+        if (spec === "./modularScanStore") return { getModulesSync: () => [{ id: "fixture", type: "url", autoScan: true }, { id: "file-fixture", type: "file", autoScan: true }] };
         if (spec === "./analyzers/ModularScan") return { runModularScan: async (_module, url) => ({ details: [{ message: url, type: "safe" }], timestamp: Date.now() }) };
         if (spec === "./analyzers/HybridAnalysis") return {
             analyzeFileWithHybridAnalysis: async url => ({ details: [{ message: url, type: "safe" }], timestamp: Date.now() }),
@@ -171,6 +176,59 @@ for (const href of [
     modals.at(-1).node.props.onCancel();
     await tick();
 }
+// A file verdict currently poisons the shared CDN host, even though this image was never scanned.
+const accessory = load(resolve(root, "AnalysisAccesory.tsx"));
+const ordinaryImage = "https://cdn.discordapp.com/attachments/123/456/image.png?ex=123&hm=signed";
+const executable = "https://cdn.discordapp.com/attachments/123/456/image.png.exe";
+threats.clearThreats();
+config.ignoreMediaFiles = true;
+config.warnOnFileDownload = true;
+accessory.handleAnalysis("dangerous-file", { details: [{ message: "fixture file verdict", type: "malicious" }], timestamp: Date.now() }, executable);
+assert.equal(protection.getLinkThreat(ordinaryImage), null, "an unrelated file verdict must not warn on ordinary CDN images");
+assert.equal(await plugin.handleLinkClick({ href: ordinaryImage }), false);
+assert.equal(plugin.handleFileDownload(ordinaryImage), false);
+assert.ok(protection.getLinkThreat(executable), "executables must keep their warning");
+assert.equal(plugin.handleFileDownload(executable), true);
+for (const href of [
+    "https://media.discordapp.net/attachments/123/456/PHOTO%2EJPG?format=webp",
+    "https://cdn.discordapp.com/ephemeral-attachments/123/456/clip.webm"
+]) {
+    threats.flagDomain(href, "suspicious", "fixture shared CDN verdict");
+    assert.equal(protection.getLinkThreat(href), null, href);
+    assert.equal(click(href).prevented, false, href);
+    assert.equal(click(href, "auxclick", 1).prevented, false, href);
+}
+for (const href of [
+    executable,
+    "https://cdn.discordapp.com/attachments/123/456/archive.zip",
+    "https://cdn.discordapp.com/attachments/123/456/download",
+    "https://cdn.discordapp.com/attachments/123/456/png",
+    "https://cdn.discordapp.com/attachments/123/456/image.png.exe?preview=image.png",
+    "https://cdn.discordapp.com/attachments/123/456/image.exe%00.png",
+    "https://cdn.discordapp.com/attachments/123/456/folder%2Fimage.png",
+    "https://cdn.discordapp.com/attachments/123/456/%ZZ.png",
+    "https://cdn.discordapp.com/not-attachments/image.png",
+    "https://cdn.discordapp.com/attachments/not-an-id/456/image.png",
+    "https://cdn.discordapp.com.evil.example/attachments/123/456/image.png",
+    "https://cdn.discordapp.com@evil.example/attachments/123/456/image.png",
+    "https://user:pass@cdn.discordapp.com/attachments/123/456/image.png",
+    "https://cdn.discordapp.com:8443/attachments/123/456/image.png",
+    "http://cdn.discordapp.com/attachments/123/456/image.png"
+]) {
+    threats.flagDomain(href, "malicious", "fixture not ordinary media");
+    assert.ok(protection.getLinkThreat(href), href);
+    assert.equal(plugin.handleFileDownload(href), true, href);
+    assert.ok(click(href).prevented, href);
+    modals.at(-1).node.props.onCancel();
+    await tick();
+}
+config.ignoreMediaFiles = false;
+assert.ok(protection.getLinkThreat(ordinaryImage), "disabling the media filter restores warnings");
+config.ignoreMediaFiles = true;
+threats.clearThreats();
+accessory.handleAnalysis("late-media-result", { details: [{ message: "fixture late image verdict", type: "suspicious" }], timestamp: Date.now() }, ordinaryImage);
+assert.equal(accessory.hasAnalysisResult("late-media-result"), false, "an ignored image result must not produce an accessory warning");
+assert.equal(threats.getThreat(executable), null, "an ignored image verdict must not poison the CDN domain");
 await filters.setCustomBlocklist(["Blocked.Example."]);
 assert.ok(click("https://child.blocked.example").prevented);
 modals.at(-1).node.props.onCancel();
@@ -230,12 +288,52 @@ auto.autoAnalyzeMessage(mediaMessage);
 auto.manualAnalyzeUrls({ ...mediaMessage, id: "manual-media" }, mediaUrls);
 await tick();
 assert.equal(analyzed.length, 0, "media must not reach URL, file, or modular analyzers");
+const mediaMenu = [];
+plugin.contextMenus.message(mediaMenu, { message: mediaMessage });
+assert.equal(mediaMenu.length, 0, "ignored media attachments must not bypass filtering through direct context-menu file scanners");
+const unsafeMediaUrls = [
+    "https://user:pass@cdn.discordapp.com/attachments/123/456/image.png",
+    "https://cdn.discordapp.com:8443/attachments/123/456/image.png",
+    "http://cdn.discordapp.com/attachments/123/456/image.png",
+    "ftp://cdn.discordapp.com/attachments/123/456/image.png",
+    "https://cdn.discordapp.com/attachments/123/456/folder%2Fimage.png",
+    "https://cdn.discordapp.com/attachments/123/456/image.exe%00.png"
+];
+analyzed.length = 0;
+auto.manualAnalyzeUrls({ ...message, id: "unsafe-media-urls" }, unsafeMediaUrls);
+await tick();
+for (const url of unsafeMediaUrls) assert.ok(analyzed.some(result => result.url === url), `${url} must not be exempted by a media suffix`);
+const mismatchedAttachment = { filename: "image.png.exe", content_type: "image/png", url: fileUrl };
+assert.equal(auto.isScannableAttachment(mismatchedAttachment), true, "image MIME metadata must not hide a double-extension executable");
+assert.equal(auto.isScannableAttachment({ ...mismatchedAttachment, filename: "image.png" }), true, "media filename metadata must not hide an executable URL");
+analyzed.length = 0;
 const mixedMessage = { ...mediaMessage, id: "mixed-links", content: [...mediaUrls, fileUrl, pageUrl].join(" ") };
 assert.deepEqual(Array.from(auto.extractUrlsFromMessage(mixedMessage)), [fileUrl, pageUrl], "non-media links and double-extension executables remain scannable");
 auto.autoAnalyzeMessage(mixedMessage);
 await tick();
 assert.equal(analyzed.length, 6, "both URL analyzers and both CDN file analyzers still run for non-media targets");
 assert.ok(analyzed.every(result => result.url === fileUrl || result.url === pageUrl));
+const archiveUrl = "https://cdn.discordapp.com/attachments/123/456/archive.zip";
+const attachmentMessage = {
+    ...message, id: "attachment-menu", content: "", embeds: [], components: [],
+    attachments: [...mediaMessage.attachments, mismatchedAttachment, { filename: "archive.zip", content_type: "application/zip", url: archiveUrl }]
+};
+analyzed.length = 0;
+auto.autoAnalyzeMessage(attachmentMessage);
+await tick();
+assert.equal(analyzed.length, 6, "two non-media attachments reach VT, Hybrid Analysis and file modules");
+assert.ok(analyzed.every(result => result.url === fileUrl || result.url === archiveUrl));
+function menuItems(nodes) {
+    return nodes.flatMap(node => Array.isArray(node) ? menuItems(node) : node?.props ? [node, ...menuItems(node.props.children ?? [])] : []);
+}
+const attachmentMenu = [];
+plugin.contextMenus.message(attachmentMenu, { message: attachmentMessage });
+const actions = menuItems(attachmentMenu).filter(item => typeof item.props.action === "function");
+analyzed.length = 0;
+for (const item of actions) await item.props.action();
+await tick();
+assert.equal(analyzed.length, 7, "manual file and modular menu actions still scan executables and archives");
+assert.ok(analyzed.every(result => result.url === fileUrl || result.url === archiveUrl), "manual actions cannot send the adjacent image attachment to scanners");
 config.ignoreMediaFiles = false;
 assert.ok(auto.extractUrlsFromMessage(mediaMessage).includes(mediaUrls[0]), "cached extraction respects disabling the media filter");
 analyzed.length = 0;

@@ -20,7 +20,7 @@ import { analyzeWithWhereGoes } from "./analyzers/WhereGoes";
 import { getModulesSync, ModularScanModule } from "./modularScanStore";
 import { settings } from "./settings";
 import { getBlocklistReason, isBlocklisted, isWhitelisted } from "./urlFilter";
-import { type AnalysisValue, analyzerLimiter, extractCdnFileUrls, isDiscordChannelUrl, pruneMap } from "./utils";
+import { type AnalysisValue, analyzerLimiter, extractCdnFileUrls, isDiscordChannelUrl, isMediaFileName, isMediaUrl, pruneMap } from "./utils";
 
 const URL_REGEX = /\b(?:https?:\/\/|www\.)[^\s<>"')\]]+|\b[a-z0-9][a-z0-9-]*\.[a-z]{2,}(?:\/[^\s<>"')\]]*)?\b/gi;
 const MARKDOWN_LINK_REGEX = /\[[^\]]+\]\((?:<)?([^\s)<>]+)(?:>)?\)/gi;
@@ -30,11 +30,6 @@ const MAX_ANALYZED_MESSAGES = 1000;
 const MAX_URLS_PER_MESSAGE = 25;
 const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 const AUTO_ANALYZED_MESSAGE_IDS = new Map<string, number>();
-const NON_SCANNABLE_ATTACHMENT_EXTENSIONS = new Set([
-    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "tif", "tiff", "avif", "apng", "heic", "heif",
-    "mp4", "webm", "mov", "m4v", "avi", "mkv", "wmv",
-    "mp3", "wav", "ogg", "flac", "aac", "m4a"
-]);
 
 let lastPrune = 0;
 function pruneAnalyzedMessages(now: number) {
@@ -327,31 +322,12 @@ function isDM(channelId: string): boolean {
 }
 
 function isScannableUrl(url: string): boolean {
-    if (isDiscordChannelUrl(url)) return false;
-    if (!settings.store.ignoreMediaFiles) return true;
-    try {
-        const fileName = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
-        return isScannableFileName(fileName);
-    } catch {
-        return true;
-    }
+    return !isDiscordChannelUrl(url) && (!settings.store.ignoreMediaFiles || !isMediaUrl(url));
 }
 
-function isScannableFileName(name: string): boolean {
-    const lower = name.toLowerCase();
-    const ext = lower.includes(".") ? lower.slice(lower.lastIndexOf(".") + 1) : "";
-    return !NON_SCANNABLE_ATTACHMENT_EXTENSIONS.has(ext);
-}
-
-function isScannableAttachment(attachment: Message["attachments"][number]): boolean {
-    if (!settings.store.ignoreMediaFiles) return true;
-
-    const contentType = attachment.content_type?.toLowerCase() ?? "";
-    if (contentType.startsWith("image/") || contentType.startsWith("video/") || contentType.startsWith("audio/")) {
-        return false;
-    }
-
-    return isScannableFileName(attachment.filename ?? "");
+export function isScannableAttachment(attachment: Message["attachments"][number]): boolean {
+    // MIME metadata alone must not hide executable/unknown filenames or URLs.
+    return !settings.store.ignoreMediaFiles || !isMediaFileName(attachment.filename ?? "") || !isMediaUrl(attachment.url);
 }
 
 function matchesFilter(module: ModularScanModule, target: string): boolean {
@@ -458,8 +434,7 @@ export function autoAnalyzeMessage(message: Message) {
     if (s.autoScanFiles) {
         const skipFiles = s.autoScanFilesDirectMessageOnly && !isDM(message.channel_id);
         if (!skipFiles) {
-            const cdnFiles = extractCdnFileUrls(urls)
-                .filter(f => !settings.store.ignoreMediaFiles || isScannableFileName(f.fileName));
+            const cdnFiles = extractCdnFileUrls(urls);
 
             if (cdnFiles.length > 0) {
                 if (s.autoScanFilesVirusTotal) {
