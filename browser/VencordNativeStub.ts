@@ -70,6 +70,7 @@ window.VencordNative = {
             return fetch(RENDERER_CSS_URL)
                 .then(res => res.text());
         },
+        clearResourceCache: NOOP,
         onRendererCssUpdate: NOOP,
     },
 
