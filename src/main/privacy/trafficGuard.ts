@@ -5,7 +5,7 @@
  */
 
 import { app, BrowserWindow, net, session } from "electron";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, promises as fsPromises, readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from "zlib";
 
@@ -318,6 +318,8 @@ const TRACKING_PARAMS = [
     "mkt_tok", "vero_id", "vero_conv", "pk_campaign", "pk_kwd", "pk_source", "pk_medium"
 ];
 
+const TRACKING_PARAMS_SET = new Set(TRACKING_PARAMS);
+
 // Params that look like tracking but are load-bearing on specific hosts and
 // must never be stripped there. Keyed by hostname suffix. "si" carries session
 // state on YouTube/Spotify; "ref" routes content on some platforms.
@@ -329,17 +331,35 @@ const PARAM_STRIP_EXCEPTIONS: Record<string, string[]> = {
 };
 
 function isFirstParty(host: string): boolean {
-    return FIRST_PARTY_HOSTS.some(h => host === h || host.endsWith("." + h));
+    for (let i = 0; i < FIRST_PARTY_HOSTS.length; i++) {
+        const h = FIRST_PARTY_HOSTS[i];
+        if (host === h || host.endsWith("." + h)) return true;
+    }
+    return false;
+}
+
+function isStaticDiscordCdnHost(host: string): boolean {
+    return host === "cdn.discordapp.com"
+        || host === "media.discordapp.net"
+        || (host.startsWith("images-ext-") && host.endsWith(".discordapp.net"));
 }
 
 function isTestcordHost(host: string): boolean {
     const h = host.toLowerCase();
-    return TESTCORD_HOSTS.some(t => h === t || h.endsWith("." + t));
+    for (let i = 0; i < TESTCORD_HOSTS.length; i++) {
+        const t = TESTCORD_HOSTS[i];
+        if (h === t || h.endsWith("." + t)) return true;
+    }
+    return false;
 }
 
 class TrafficGuardEngine {
     private isInitialized = false;
     private badgeSpooferBypass = false;
+    private nextEventId = 1;
+    private saveHostRulesTimer: ReturnType<typeof setTimeout> | null = null;
+    private saveHostRulesDirty = false;
+    private saveHostRulesQueue: Promise<void> = Promise.resolve();
     private shields: CoveredSurfacesState = { ...DEFAULT_SURFACES };
     private counters = {
         totalBlocked: 0,
@@ -444,6 +464,9 @@ class TrafficGuardEngine {
 
         this.loadHostRules();
         this.setupWebRequestInterceptors();
+        if (typeof app.on === "function") {
+            app.on("before-quit", () => this.flushHostRulesSync());
+        }
     }
 
     // ---- Host rule persistence -------------------------------------------
@@ -494,21 +517,56 @@ class TrafficGuardEngine {
         }
     }
 
+    private serializeHostRules(): string {
+        const rules: Record<string, HostRule> = {};
+        for (const [host, rule] of this.hostRules) rules[host] = rule;
+        return JSON.stringify({
+            maxLogs: this.maxLogs,
+            shields: { ...this.shields },
+            rules
+        }, null, 2);
+    }
+
     private saveHostRules() {
+        this.saveHostRulesDirty = true;
+        if (this.saveHostRulesTimer) clearTimeout(this.saveHostRulesTimer);
+        this.saveHostRulesTimer = setTimeout(() => {
+            this.saveHostRulesTimer = null;
+            if (!this.saveHostRulesDirty) return;
+            this.saveHostRulesDirty = false;
+            const path = this.resolveHostRulesPath();
+            const dir = dirname(path);
+            const payload = this.serializeHostRules();
+            this.saveHostRulesQueue = this.saveHostRulesQueue
+                .then(async () => {
+                    if (fsPromises?.mkdir && fsPromises?.writeFile) {
+                        await fsPromises.mkdir(dir, { recursive: true });
+                        await fsPromises.writeFile(path, payload, "utf8");
+                    } else {
+                        if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+                        writeFileSync(path, payload, "utf8");
+                    }
+                })
+                .catch(() => {
+                    // Best-effort persistence; an I/O failure must not break traffic handling.
+                });
+        }, 100);
+    }
+
+    private flushHostRulesSync() {
+        if (this.saveHostRulesTimer) {
+            clearTimeout(this.saveHostRulesTimer);
+            this.saveHostRulesTimer = null;
+        }
+        if (!this.saveHostRulesDirty) return;
+        this.saveHostRulesDirty = false;
         try {
             const path = this.resolveHostRulesPath();
             const dir = dirname(path);
             if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-            const rules: Record<string, HostRule> = {};
-            for (const [host, rule] of this.hostRules) rules[host] = rule;
-            const obj = {
-                maxLogs: this.maxLogs,
-                shields: { ...this.shields },
-                rules
-            };
-            writeFileSync(path, JSON.stringify(obj, null, 2), "utf8");
+            writeFileSync(path, this.serializeHostRules(), "utf8");
         } catch {
-            // Best-effort persistence; an I/O failure must not break traffic handling.
+            // Best-effort persistence on shutdown.
         }
     }
 
@@ -527,7 +585,9 @@ class TrafficGuardEngine {
     }
 
     private ruleForHost(host: string): HostRule | undefined {
-        if (this.hostRules.has(host)) return this.hostRules.get(host);
+        if (this.hostRules.size === 0) return undefined;
+        const exact = this.hostRules.get(host);
+        if (exact !== undefined) return exact;
         // Match subdomains against a rule set on the parent host.
         for (const [ruleHost, rule] of this.hostRules) {
             if (host === ruleHost || host.endsWith("." + ruleHost)) return rule;
@@ -567,16 +627,30 @@ class TrafficGuardEngine {
     // Returns a cleaned URL if any allowlisted tracking params were present, or
     // null if nothing needed stripping. Only removes params on the explicit
     // allowlist, and honours per-host exceptions for load-bearing params.
-    private stripTrackingParams(url: string): string | null {
+    private stripTrackingParams(url: string, existingUrl?: URL | null): string | null {
         let parsed: URL;
-        try {
-            parsed = new URL(url);
-        } catch {
-            return null;
+        if (existingUrl) {
+            parsed = existingUrl;
+        } else {
+            try {
+                parsed = new URL(url);
+            } catch {
+                return null;
+            }
         }
 
         // No query string means nothing to strip.
         if (!parsed.search) return null;
+
+        // Fast check before allocating exception sets or key snapshots.
+        let hasTrackingParam = false;
+        for (const key of parsed.searchParams.keys()) {
+            if (TRACKING_PARAMS_SET.has(key.toLowerCase())) {
+                hasTrackingParam = true;
+                break;
+            }
+        }
+        if (!hasTrackingParam) return null;
 
         const host = parsed.hostname.toLowerCase();
         const exceptions = new Set<string>();
@@ -588,24 +662,24 @@ class TrafficGuardEngine {
 
         // Build a case-insensitive lookup of the params actually present, so we
         // can delete the real key regardless of its casing.
-        const removed: string[] = [];
+        let removedCount = 0;
         const keys = [...parsed.searchParams.keys()];
         for (const key of keys) {
             const lower = key.toLowerCase();
             if (exceptions.has(lower)) continue;
-            if (TRACKING_PARAMS.includes(lower)) {
+            if (TRACKING_PARAMS_SET.has(lower)) {
                 parsed.searchParams.delete(key);
-                removed.push(key);
+                removedCount++;
             }
         }
 
-        if (removed.length === 0) return null;
+        if (removedCount === 0) return null;
         return parsed.toString();
     }
 
     private raiseAlert(url: string, domain: string, keyword: string) {
         const alert: SecurityAlert = {
-            id: Math.random().toString(36).substring(2, 9),
+            id: String(this.nextEventId++),
             timestamp: Date.now(),
             url,
             domain,
@@ -649,11 +723,11 @@ class TrafficGuardEngine {
             }
 
             // One parse per request; everything below reuses these parts.
-            let parsedUrl: URL;
+            let parsedUrl: URL | null;
             try {
                 parsedUrl = new URL(url);
             } catch {
-                parsedUrl = null as unknown as URL;
+                parsedUrl = null;
             }
             const host = parsedUrl?.hostname ?? url;
             const loweredPath = parsedUrl ? parsedUrl.pathname.toLowerCase() : "";
@@ -661,7 +735,7 @@ class TrafficGuardEngine {
             // Explicit per-host block rule — cancel outright.
             if (this.ruleForHost(host) === "block") {
                 this.counters.totalBlocked++;
-                this.trackOutboundRoute(url, true);
+                this.trackOutboundRoute(url, true, host);
                 this.logBlockedEvent(url, "Blocked by Host Rule", "hostRule", "blocked", host);
                 return callback({ cancel: true });
             }
@@ -669,19 +743,30 @@ class TrafficGuardEngine {
             // Always permit official Testcord hosts (testcord.dev and subdomains)
             // unless the user explicitly added a per-host block rule above.
             if (isTestcordHost(host)) {
-                const routeGroup = this.trackOutboundRoute(url, false);
+                const routeGroup = this.trackOutboundRoute(url, false, host);
                 this.logAllowedEvent(url, details.method, details.resourceType, host, routeGroup);
                 return callback({ cancel: false });
             }
 
+            // Static Discord CDN fast-path: avatars, attachments, and media proxies
+            // are first-party and never carry Discord API/telemetry/webhook payloads
+            // unless an unusual path matches. Keep allowed logs and route counts intact.
+            if (isStaticDiscordCdnHost(host) && !loweredPath.includes("/api/") && !url.includes("sentry.io")) {
+                const routeGroup = this.trackOutboundRoute(url, false, host);
+                this.logAllowedEvent(url, details.method, details.resourceType, host, routeGroup);
+                return callback({ cancel: false });
+            }
+
+            const firstParty = isFirstParty(host);
+
             // Remote-code guard: inspect fetchable code from non-first-party hosts.
-            if (this.shields.remoteCodeGuard && !isFirstParty(host) && CODE_EXTENSION_REGEX.test(loweredPath)) {
+            if (this.shields.remoteCodeGuard && !firstParty && CODE_EXTENSION_REGEX.test(loweredPath)) {
                 const keyword = this.scanPathForThreat(loweredPath);
                 if (keyword) {
                     // Malicious signature — hard block + immediate alert.
                     this.counters.totalBlocked++;
                     this.counters.remoteCode++;
-                    this.trackOutboundRoute(url, true);
+                    this.trackOutboundRoute(url, true, host);
                     this.logBlockedEvent(url, `Malicious Remote Code Blocked ("${keyword}")`, "remoteCode", "alert", host);
                     this.raiseAlert(url, host, keyword);
                     return callback({ cancel: true });
@@ -690,7 +775,7 @@ class TrafficGuardEngine {
                 // and logged only here so the request isn't double-bookkept in
                 // the allowed list as well.
                 this.logBlockedEvent(url, "Remote Code Observed", "remoteCode", "monitored", host);
-                this.trackOutboundRoute(url, false);
+                this.trackOutboundRoute(url, false, host);
                 return callback({ cancel: false });
             }
 
@@ -700,11 +785,11 @@ class TrafficGuardEngine {
             // applies to telemetry-shaped patterns none of the specific
             // shields already claimed.
             const path = loweredPath;
-            const isDiscordApi = isFirstParty(host) && path.includes("/api/");
+            const isDiscordApi = firstParty && path.includes("/api/");
 
             // Badge Spoofer: Explicitly permit game/stream badge telemetry payloads (and any Discord science/track
             // requests while BadgeSpoofer's guard bypass is active) without telemetry shield blocking.
-            if (this.shouldAllowBadgeScienceRequest(details)) {
+            if (isDiscordApi && this.shouldAllowBadgeScienceRequest(details)) {
                 this.trackOutboundRoute("badge_spoofer", false);
                 this.logAllowedEvent(url, details.method, details.resourceType, host, "Badge Spoofer (/api/v9/science)");
                 return callback({ cancel: false });
@@ -718,7 +803,7 @@ class TrafficGuardEngine {
             const isRemoteLogging = isDiscordApi && /\/debug-logs?(?:\/|$)/.test(path);
             const isResidualPattern = !isSentry && !isMetrics && !isScienceTrack && (
                 BLOCKED_PATTERN_SUBSTRINGS.some(p => url.includes(p))
-                || BLOCKED_PATTERN_REGEXES.some(re => re.test(url))
+                || (url.includes("/api/v") && BLOCKED_PATTERN_REGEXES.some(re => re.test(url)))
             );
 
             const shouldBlockTelemetry =
@@ -737,7 +822,7 @@ class TrafficGuardEngine {
                 else if (isMetrics) this.counters.metrics++;
                 else this.counters.tracking++;
 
-                this.trackOutboundRoute(url, true);
+                this.trackOutboundRoute(url, true, host);
 
                 let category = "tracking";
                 if (isSentry) category = "sentry";
@@ -755,7 +840,7 @@ class TrafficGuardEngine {
             if (url.includes("/api/webhooks/") && this.shields.webhookGuard) {
                 this.counters.webhooks++;
                 this.logBlockedEvent(url, "Webhook Payload Monitored", "webhooks", "monitored", host);
-                this.trackOutboundRoute(url, false);
+                this.trackOutboundRoute(url, false, host);
                 return callback({ cancel: false });
             }
 
@@ -765,19 +850,19 @@ class TrafficGuardEngine {
             // traffic is never rewritten mid-flight — a functional query param on
             // some third-party API call must not be stripped. First-party hosts
             // are skipped entirely, so Discord's own params are left untouched.
-            if (this.shields.linkTrackerGuard && !isFirstParty(host) && details.resourceType === "mainFrame") {
-                const cleaned = this.stripTrackingParams(url);
+            if (this.shields.linkTrackerGuard && !firstParty && details.resourceType === "mainFrame") {
+                const cleaned = this.stripTrackingParams(url, parsedUrl);
                 if (cleaned && cleaned !== url) {
                     this.counters.totalStripped++;
                     this.counters.linkTracker++;
-                    this.logBlockedEvent(url, `Tracking Params Stripped \u2192 ${cleaned}`, "linkTracker", "stripped", host);
+                    this.logBlockedEvent(url, `Tracking Params Stripped → ${cleaned}`, "linkTracker", "stripped", host);
                     // The redirected request re-enters this interceptor and is
                     // counted as allowed there; don't count it here as well.
                     return callback({ redirectURL: cleaned });
                 }
             }
 
-            const routeGroup = this.trackOutboundRoute(url, false);
+            const routeGroup = this.trackOutboundRoute(url, false, host);
             this.logAllowedEvent(url, details.method, details.resourceType, host, routeGroup);
             callback({ cancel: false });
         });
@@ -830,7 +915,14 @@ class TrafficGuardEngine {
                 return callback({ requestHeaders: headers });
             }
 
-            const isExempt = TOKEN_GUARD_EXEMPT_HOSTS.some(h => host === h || host.endsWith("." + h));
+            let isExempt = false;
+            for (let i = 0; i < TOKEN_GUARD_EXEMPT_HOSTS.length; i++) {
+                const h = TOKEN_GUARD_EXEMPT_HOSTS[i];
+                if (host === h || host.endsWith("." + h)) {
+                    isExempt = true;
+                    break;
+                }
+            }
 
             const shouldStrip = (!isDiscordDomain || rule === "block")
                 && (rule === "block" || (this.shields.tokenGuard && !isExempt));
@@ -846,12 +938,24 @@ class TrafficGuardEngine {
         });
     }
 
-    private trackOutboundRoute(url: string, blocked: boolean): string {
-        for (const route of this.outboundRoutes) {
-            if (route.endpoints.some(ep => url.includes(ep))) {
-                if (blocked) route.blockedCount++;
-                else route.count++;
-                return route.title;
+    private trackOutboundRoute(url: string, blocked: boolean, host?: string): string {
+        if (host === "cdn.discordapp.com" || host === "media.discordapp.net") {
+            const mediaRoute = this.outboundRoutes[1];
+            if (mediaRoute?.id === "discord_media") {
+                if (blocked) mediaRoute.blockedCount++;
+                else mediaRoute.count++;
+                return mediaRoute.title;
+            }
+        }
+        for (let i = 0; i < this.outboundRoutes.length; i++) {
+            const route = this.outboundRoutes[i];
+            const { endpoints } = route;
+            for (let j = 0; j < endpoints.length; j++) {
+                if (url.includes(endpoints[j])) {
+                    if (blocked) route.blockedCount++;
+                    else route.count++;
+                    return route.title;
+                }
             }
         }
         return "Outbound";
@@ -868,7 +972,7 @@ class TrafficGuardEngine {
         }
 
         const log: BlockedEventLog = {
-            id: Math.random().toString(36).substring(2, 9),
+            id: String(this.nextEventId++),
             timestamp: Date.now(),
             url,
             action,
@@ -892,16 +996,20 @@ class TrafficGuardEngine {
 
         let routeGroup = routeGroupOverride || "Outbound";
         if (!routeGroupOverride) {
-            for (const route of this.outboundRoutes) {
-                if (route.endpoints.some(ep => url.includes(ep))) {
-                    routeGroup = route.title;
-                    break;
+            outer: for (let i = 0; i < this.outboundRoutes.length; i++) {
+                const route = this.outboundRoutes[i];
+                const { endpoints } = route;
+                for (let j = 0; j < endpoints.length; j++) {
+                    if (url.includes(endpoints[j])) {
+                        routeGroup = route.title;
+                        break outer;
+                    }
                 }
             }
         }
 
         const log: AllowedEventLog = {
-            id: Math.random().toString(36).substring(2, 9),
+            id: String(this.nextEventId++),
             timestamp: Date.now(),
             url,
             domain,
