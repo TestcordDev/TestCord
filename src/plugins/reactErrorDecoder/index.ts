@@ -17,10 +17,13 @@
 */
 
 import { Devs } from "@utils/constants";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { React } from "@webpack/common";
 
 let ERROR_CODES: Record<string, string> | undefined;
+let cancelCodesLoad: (() => void) | null = null;
+let decoderActive = false;
 
 export default definePlugin({
     id: "ReactErrorDecoder",
@@ -38,15 +41,26 @@ export default definePlugin({
         }
     ],
 
-    async start() {
-        const CODES_URL = `https://raw.githubusercontent.com/facebook/react/v${React.version}/scripts/error-codes/codes.json`;
-
-        ERROR_CODES = await fetch(CODES_URL)
-            .then(res => res.json())
-            .catch(e => console.error("[ReactErrorDecoder] Failed to fetch React error codes\n", e));
+    start() {
+        decoderActive = true;
+        cancelCodesLoad?.();
+        cancelCodesLoad = runAfterFirstRender(() => {
+            cancelCodesLoad = null;
+            if (!decoderActive) return;
+            const CODES_URL = `https://raw.githubusercontent.com/facebook/react/v${React.version}/scripts/error-codes/codes.json`;
+            void fetch(CODES_URL)
+                .then(res => res.json())
+                .then(codes => {
+                    if (decoderActive) ERROR_CODES = codes;
+                })
+                .catch(e => console.error("[ReactErrorDecoder] Failed to fetch React error codes\n", e));
+        }, { delayMs: 1200, fallbackMs: 12_000 });
     },
 
     stop() {
+        decoderActive = false;
+        cancelCodesLoad?.();
+        cancelCodesLoad = null;
         ERROR_CODES = undefined;
     },
 

@@ -13,12 +13,13 @@ import { Settings } from "@api/Settings";
 import { LogsIcon, RestartIcon } from "@components/Icons";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
+import { isStartupFirstRenderComplete, runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { findByProps } from "@webpack";
 import { Alerts, MessageActions, MessageStore, SelectedChannelStore, showToast, Toasts, UserStore } from "@webpack/common";
 
 import { removeLoggerContextMenus, setupLoggerContextMenus } from "./contextMenu";
-import { getAllHistoryForChannel, getChannelLogsAfter, getChannelLogsLimit, getDatabase } from "./db";
+import { getAllHistoryForChannel, getChannelLogsAfter, getDatabase } from "./db";
 import {
     cacheChannelMessages,
     channelAllDeleted,
@@ -134,6 +135,22 @@ function ReloadLogsButton() {
     return <ChannelToolbarButton tooltip="Reload logs for this channel" icon={RestartIcon} onClick={() => { void reloadCurrentChannelLogs(); }} />;
 }
 
+const pendingStartupFetchCancels = new Set<() => void>();
+
+function scheduleStartupFetchTask(fn: () => void, delayMs: number) {
+    let settled = false;
+    let cancelFn: (() => void) | null = null;
+    const cancel = runAfterFirstRender(() => {
+        settled = true;
+        if (cancelFn) pendingStartupFetchCancels.delete(cancelFn);
+        fn();
+    }, { delayMs, fallbackMs: 12_000 });
+    if (!settled) {
+        cancelFn = cancel;
+        pendingStartupFetchCancels.add(cancel);
+    }
+}
+
 async function processMessageFetch(response: FetchMessagesResponse) {
     if (!response.ok || !Array.isArray(response.body)) return;
 
@@ -141,10 +158,21 @@ async function processMessageFetch(response: FetchMessagesResponse) {
     // seen via MESSAGE_CREATE this session (e.g. older DM photos).
     try { rememberLiveMessages(response.body); } catch { }
 
+    const isPreFirstRender = !isStartupFirstRenderComplete();
+
     try {
         if (response.body.length === 0) {
             const channelId = SelectedChannelStore.getChannelId();
             if (!channelId) return;
+            if (isPreFirstRender && (!channelAllDeleted.has(channelId) || !channelAllEdited.has(channelId))) {
+                // Don't block Discord's initial fetchMessages / First Render on cold
+                // IndexedDB reads; hydrateChannel injects deleted logs and edit history
+                // into MessageStore right after app_first_render_after_ready_payload.
+                scheduleStartupFetchTask(() => {
+                    void hydrateChannel(channelId).catch(() => { });
+                }, 100);
+                return;
+            }
             const version = snapshotVersion(channelId);
             let records = channelAllDeleted.get(channelId);
             let history = channelAllEdited.get(channelId);
@@ -173,21 +201,65 @@ async function processMessageFetch(response: FetchMessagesResponse) {
         const oldestMessage = response.body[response.body.length - 1];
         if (!oldestMessage?.channel_id || oldestMessage?.timestamp == null) return;
         const channelId = oldestMessage.channel_id;
-        const version = snapshotVersion(channelId);
-        // Ensure all deleted for this channel are cached (load all on first fetch)
-        let allDeleted = channelAllDeleted.get(channelId);
-        if (!allDeleted) {
-            allDeleted = await getChannelLogsAfter(channelId, new Date(0).toISOString());
-            if (!isCurrentSnapshot(channelId, version)) return;
-            channelAllDeleted.set(channelId, allDeleted);
-        }
         const newestMessage = response.body[0];
         const newestTs = typeof newestMessage.timestamp === "string" ? newestMessage.timestamp : new Date(String(newestMessage.timestamp)).toISOString();
-        let rangeRecords: LogRecord[] = [];
-        try {
-            rangeRecords = await getChannelLogsLimit(channelId, FETCH_RANGE_WINDOW, newestTs);
-        } catch { }
-        if (!isCurrentSnapshot(channelId, version)) return;
+
+        if (isPreFirstRender && (!channelAllDeleted.has(channelId) || !channelAllEdited.has(channelId))) {
+            // During initial boot, awaiting IndexedDB inside MessageActions.fetchMessages
+            // delays LOAD_MESSAGES_SUCCESS, fetchMessages.recordEnd(), and First Render
+            // by seconds while IDB is contended. Return immediately so Discord paints the
+            // live channel right away, then hydrate deleted/edited logs after First Render.
+            const presentIds = new Set<string>();
+            for (const message of response.body) {
+                if (message && typeof message.id === "string") presentIds.add(message.id);
+            }
+            const oldestMs = Date.parse(String(oldestMessage.timestamp));
+            const newestMs = Date.parse(String(newestTs));
+            scheduleStartupFetchTask(() => {
+                void hydrateChannel(channelId).catch(() => { });
+            }, 100);
+            scheduleStartupFetchTask(() => {
+                void reconcileDeletedInWindow(
+                    channelId,
+                    presentIds,
+                    oldestMs,
+                    newestMs
+                ).then(marked => {
+                    if (marked.length) log.info(`Reconciled ${marked.length} deleted message(s) missing from ${channelId}`);
+                }).catch(error => log.error("Failed to reconcile deleted messages", error));
+            }, 1500);
+            return;
+        }
+
+        const version = snapshotVersion(channelId);
+        // Load deleted logs and edit history in parallel on cold channel fetch
+        // instead of awaiting three sequential IndexedDB transactions.
+        let allDeleted = channelAllDeleted.get(channelId);
+        let history = channelAllEdited.get(channelId);
+        if (!allDeleted || !history) {
+            const [loadedDeleted, loadedHistory] = await Promise.all([
+                allDeleted ? Promise.resolve(allDeleted) : getChannelLogsAfter(channelId, new Date(0).toISOString()),
+                history ? Promise.resolve(history) : getAllHistoryForChannel(channelId)
+            ]);
+            if (!isCurrentSnapshot(channelId, version)) return;
+            allDeleted = loadedDeleted;
+            history = loadedHistory;
+            channelAllDeleted.set(channelId, allDeleted);
+            channelAllEdited.set(channelId, history);
+        }
+        let normalizedNewestTs: string;
+        try { normalizedNewestTs = new Date(String(newestTs)).toISOString(); } catch { normalizedNewestTs = String(newestTs); }
+        // `allDeleted` already contains every non-EDITED record for this channel sorted
+        // ascending by `message.timestamp`, so the window of up to FETCH_RANGE_WINDOW
+        // records strictly older than `newestTs` can be sliced directly in memory.
+        const rangeRecords: LogRecord[] = [];
+        for (let i = allDeleted.length - 1; i >= 0 && rangeRecords.length < FETCH_RANGE_WINDOW; i--) {
+            const rec = allDeleted[i];
+            const ts = rec?.message?.timestamp;
+            if (typeof ts === "string" && ts < normalizedNewestTs) {
+                rangeRecords.push(rec);
+            }
+        }
         const seenExtra = new Set<string>();
         const combined: LogRecord[] = [];
         for (const rec of [...visibleDeletedRecords(channelId), ...rangeRecords]) {
@@ -201,9 +273,6 @@ async function processMessageFetch(response: FetchMessagesResponse) {
             restoreLoggedAttachments(combined);
             response.body.extra = combined.map(record => record.message).filter(isValidMessage);
         }
-        const history = channelAllEdited.get(channelId) ?? await getAllHistoryForChannel(channelId);
-        if (!isCurrentSnapshot(channelId, version)) return;
-        channelAllEdited.set(channelId, history);
         cacheHistoryRecords(channelId, history);
 
         // A MESSAGE_DELETE only reaches us for channels this client is subscribed to, so a
@@ -364,7 +433,6 @@ function mergeLoadedMessages(messages: LoggedMessage[] & { extra?: LoggedMessage
     return messages;
 }
 
-const lastChannelFetch = new Map<string, number>();
 const channelFetchInFlight = new Map<string, Promise<unknown>>();
 const channelReloadInFlight = new Map<string, Promise<void>>();
 const channelCacheTimeout = new Map<string, ReturnType<typeof setTimeout>>();
@@ -378,7 +446,6 @@ function invalidateChannelSnapshots(channelId: string, resetLimits = false, canc
     if (resetLimits) {
         channelDeleteLimit.delete(channelId);
         channelWebhookLimit.delete(channelId);
-        lastChannelFetch.delete(channelId);
     }
     if (cancelUnload) {
         const pendingTimeout = channelCacheTimeout.get(channelId);
@@ -709,7 +776,13 @@ function handleChannelSelect(payload: { channelId?: string; }) {
 }
 
 function runChannelSelectWork(channelId: string) {
-    const version = snapshotVersion(channelId);
+    if (!isStartupFirstRenderComplete()) {
+        scheduleStartupFetchTask(() => {
+            if (lastSelectedChannelId === channelId) runChannelSelectWork(channelId);
+        }, 120);
+        return;
+    }
+
     if (!channelAllDeleted.has(channelId) || !channelAllEdited.has(channelId)) {
         void hydrateChannel(channelId).catch(() => { });
     } else {
@@ -733,22 +806,6 @@ function runChannelSelectWork(channelId: string) {
             if (arr.length) rememberLiveMessages(arr);
         }
     } catch { }
-
-    // Only refetch if we have fetched this channel before and have logged messages for it.
-    const collection = (MessageStore as any).getMessages?.(channelId);
-    if (!collection?.hasFetched) return;
-    const now = Date.now();
-    const last = lastChannelFetch.get(channelId) ?? 0;
-    if (now - last < 30_000) return;
-    void Promise.all([
-        getChannelLogsAfter(channelId, new Date(0).toISOString()),
-        getAllHistoryForChannel(channelId)
-    ]).then(([deleted, history]) => {
-        if (!isCurrentSnapshot(channelId, version)) return;
-        if (deleted.length === 0 && history.length === 0) return;
-        lastChannelFetch.set(channelId, now);
-        return fetchChannel(channelId);
-    }).catch(() => { });
 }
 
 /**
@@ -1533,6 +1590,8 @@ export default definePlugin({
             clearTimeout(pendingChannelSelectTimer);
             pendingChannelSelectTimer = null;
         }
+        for (const cancel of pendingStartupFetchCancels) cancel();
+        pendingStartupFetchCancels.clear();
         if (oldGetMessage) {
             MessageStore.getMessage = oldGetMessage;
             oldGetMessage = null;
@@ -1549,7 +1608,6 @@ export default definePlugin({
         channelWebhookLimit.clear();
         for (const t of channelCacheTimeout.values()) clearTimeout(t);
         channelCacheTimeout.clear();
-        lastChannelFetch.clear();
         try { clearTempClearedEdits(); } catch { }
     },
 });

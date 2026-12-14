@@ -13,6 +13,7 @@ import { classNameFactory } from "@utils/css";
 import { getCurrentChannel } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { Margins } from "@utils/margins";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { OptionType } from "@utils/types";
 import { saveFile } from "@utils/web";
 import type { RenderModalProps } from "@vencord/discord-types";
@@ -492,6 +493,8 @@ function openGifMakerFromItem(item) {
     ));
 }
 
+let cancelFontsLoad: (() => void) | null = null;
+
 migratePluginSettings("GifMaker", "gifMaker");
 export default definePlugin({
     id: "GifMaker",
@@ -508,6 +511,15 @@ export default definePlugin({
     },
 
     start() {
-        void fetchAllGoogleFonts();
+        cancelFontsLoad?.();
+        cancelFontsLoad = runAfterFirstRender(() => {
+            cancelFontsLoad = null;
+            void fetchAllGoogleFonts().catch(() => {});
+        }, { delayMs: 2500, fallbackMs: 12_000 });
+    },
+
+    stop() {
+        cancelFontsLoad?.();
+        cancelFontsLoad = null;
     },
 });

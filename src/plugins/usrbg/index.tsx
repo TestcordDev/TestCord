@@ -22,11 +22,14 @@ import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Devs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { OptionType } from "@utils/types";
 
 const cl = classNameFactory("vc-usrbg-");
 const API_URL = "https://usrbg.is-hardly.online/users";
 let requestController: AbortController | undefined;
+let cancelUsrbgLoad: (() => void) | null = null;
+let usrbgActive = false;
 const backgroundListeners = new Set<() => void>();
 
 export function subscribeBackgrounds(listener: () => void) {
@@ -147,10 +150,31 @@ export default definePlugin({
         return `${endpoint}/${bucket}/${prefix}${userId}?${etag}`;
     },
 
-    async start() {
-        const res = await fetch(API_URL);
-        if (res.ok) {
-            this.data = await res.json();
-        }
+    start() {
+        usrbgActive = true;
+        cancelUsrbgLoad?.();
+        cancelUsrbgLoad = runAfterFirstRender(() => {
+            cancelUsrbgLoad = null;
+            if (!usrbgActive) return;
+            requestController?.abort();
+            const controller = new AbortController();
+            requestController = controller;
+            void fetch(API_URL, { signal: controller.signal })
+                .then(res => res.ok ? res.json() : null)
+                .then(data => {
+                    if (!usrbgActive || controller.signal.aborted || !data) return;
+                    this.data = data;
+                    emitBackgrounds();
+                })
+                .catch(() => null);
+        }, { delayMs: 600, fallbackMs: 12_000 });
+    },
+
+    stop() {
+        usrbgActive = false;
+        cancelUsrbgLoad?.();
+        cancelUsrbgLoad = null;
+        requestController?.abort();
+        requestController = undefined;
     }
 });

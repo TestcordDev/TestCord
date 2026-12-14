@@ -12,6 +12,7 @@ import SettingsPlugin from "@plugins/_core/settings";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import { removeFromArray } from "@utils/misc";
+import { isStartupFirstRenderComplete, runAfterFirstRender } from "@utils/startup";
 import definePlugin, { OptionType, type PluginNative } from "@utils/types";
 import { Message } from "@vencord/discord-types";
 import { findStoreLazy } from "@webpack";
@@ -603,9 +604,21 @@ function warmupConnection(force = false) {
     }).catch(error => logger.debug("AutoRedeem connection warmup failed:", error));
 }
 
+let cancelDeferredKeepalive: (() => void) | undefined;
+
 function startConnectionKeepalive() {
     stopConnectionKeepalive();
     if (!settings.store.keepConnectionWarm) return;
+    if (!isStartupFirstRenderComplete()) {
+        const jobGeneration = generation;
+        cancelDeferredKeepalive = runAfterFirstRender(() => {
+            cancelDeferredKeepalive = undefined;
+            if (started && jobGeneration === generation && settings.store.keepConnectionWarm) {
+                startConnectionKeepalive();
+            }
+        }, { delayMs: 1000, fallbackMs: 12_000 });
+        return;
+    }
     warmupConnection(true);
     connectionKeepaliveTimer = setInterval(() => {
         if (!started || !settings.store.keepConnectionWarm) return;
@@ -614,6 +627,8 @@ function startConnectionKeepalive() {
 }
 
 function stopConnectionKeepalive() {
+    cancelDeferredKeepalive?.();
+    cancelDeferredKeepalive = undefined;
     if (connectionKeepaliveTimer !== undefined) {
         clearInterval(connectionKeepaliveTimer);
         connectionKeepaliveTimer = undefined;
@@ -1380,6 +1395,7 @@ let activeWarmupRun = 0;
 let warmupBlockedUntil = 0;
 let warmupRetryTimer: ReturnType<typeof setTimeout> | undefined;
 let warmupBatchTimer: ReturnType<typeof setTimeout> | undefined;
+let cancelDeferredWarmup: (() => void) | undefined;
 const lastWarmedAt = new Map<string, number>();
 const warmupWaitTimers = new Set<ReturnType<typeof setTimeout>>();
 const warmupWaitResolvers = new Set<() => void>();
@@ -1421,6 +1437,16 @@ function scheduleNextWarmup() {
 
 function requestWarmup() {
     if (!started || captchaPaused || !settings.store.instantMode || warmupBlockedUntil > Date.now() || blockedUntil > Date.now()) return;
+    if (!isStartupFirstRenderComplete()) {
+        if (!cancelDeferredWarmup) {
+            const jobGeneration = generation;
+            cancelDeferredWarmup = runAfterFirstRender(() => {
+                cancelDeferredWarmup = undefined;
+                if (started && jobGeneration === generation) requestWarmup();
+            }, { delayMs: 600, fallbackMs: 12_000 });
+        }
+        return;
+    }
     try {
         if (warmupCursor >= ChannelStore.getChannelIds().length) warmupCursor = 0;
     } catch (error) {
@@ -1741,6 +1767,8 @@ export default definePlugin({
         warmupWaitTimers.clear();
         if (warmupBatchTimer !== undefined) clearTimeout(warmupBatchTimer);
         warmupBatchTimer = undefined;
+        cancelDeferredWarmup?.();
+        cancelDeferredWarmup = undefined;
         if (pumpTimer !== undefined) clearTimeout(pumpTimer);
         if (resumeTimer !== undefined) clearTimeout(resumeTimer);
         pumpTimer = undefined;

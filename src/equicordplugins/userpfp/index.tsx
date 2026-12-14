@@ -17,6 +17,7 @@ import { Notice } from "@components/Notice";
 import { Devs, EquicordDevs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
 import { openInviteModal } from "@utils/discord";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { OptionType } from "@utils/types";
 import { User } from "@vencord/discord-types";
 import { extractAndLoadChunksLazy } from "@webpack";
@@ -28,6 +29,8 @@ const cl = classNameFactory("vc-userpfp-");
 const DONO_URL = "https://ko-fi.com/coolesding";
 const INVITE_LINK = "userpfp-1129784704267210844";
 const USERPFP_IMG_URL = "https://raw.githubusercontent.com/UserPFP/img";
+let cancelUserPfpLoad: (() => void) | null = null;
+let userPfpActive = false;
 
 export const requireSettingsModal = extractAndLoadChunksLazy(['type:"USER_SETTINGS_MODAL_OPEN"']);
 export const KEY_DATASTORE = "vencord-custom-avatars";
@@ -177,12 +180,30 @@ export default definePlugin({
 
         return original(config);
     },
-    async start() {
-        data.avatars = await get<Record<string, string>>(KEY_DATASTORE) || {};
+    start() {
+        userPfpActive = true;
+        cancelUserPfpLoad?.();
+        cancelUserPfpLoad = runAfterFirstRender(() => {
+            cancelUserPfpLoad = null;
+            if (!userPfpActive) return;
+            void (async () => {
+                const localAvatars = await get<Record<string, string>>(KEY_DATASTORE) || {};
+                if (!userPfpActive) return;
+                data.avatars = localAvatars;
 
-        await fetch(settings.store.databaseSource)
-            .then(res => res.ok && res.json())
-            .then(remote => remote?.avatars && Object.assign(data.avatars, remote.avatars))
-            .catch(() => null);
+                await fetch(settings.store.databaseSource)
+                    .then(res => res.ok && res.json())
+                    .then(remote => {
+                        if (userPfpActive && remote?.avatars) Object.assign(data.avatars, remote.avatars);
+                    })
+                    .catch(() => null);
+            })();
+        }, { delayMs: 600, fallbackMs: 12_000 });
+    },
+
+    stop() {
+        userPfpActive = false;
+        cancelUserPfpLoad?.();
+        cancelUserPfpLoad = null;
     }
 });

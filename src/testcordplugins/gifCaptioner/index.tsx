@@ -9,6 +9,7 @@ import { EquicordDevs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
 import { classes } from "@utils/misc";
 import { openModal } from "@utils/modal";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { ExpressionPickerStore,React, Select } from "@webpack/common";
 
@@ -395,6 +396,8 @@ function showCaptioner(media: CaptionMedia, onConfirm: (transform: GifTransform)
     ));
 }
 
+let cancelFontsLoad: (() => void) | null = null;
+
 export default definePlugin({
     id: "GifCaptioner",
     name: "GifCaptioner",
@@ -413,10 +416,17 @@ export default definePlugin({
     ],
 
     start() {
-        void fetchAllGoogleFonts().catch(() => {});
+        cancelFontsLoad?.();
+        cancelFontsLoad = runAfterFirstRender(() => {
+            cancelFontsLoad = null;
+            void fetchAllGoogleFonts().catch(() => {});
+        }, { delayMs: 2500, fallbackMs: 12_000 });
     },
 
-    stop() {},
+    stop() {
+        cancelFontsLoad?.();
+        cancelFontsLoad = null;
+    },
 
     renderCaptionButton(instance: GifPickerItemInstance) {
         const props = instance?.props;

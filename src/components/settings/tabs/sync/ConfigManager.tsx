@@ -14,8 +14,11 @@ import { Flex } from "@components/Flex";
 import { Heading } from "@components/Heading";
 import { Notice } from "@components/Notice";
 import { Paragraph } from "@components/Paragraph";
+import { classes } from "@utils/misc";
 import { chooseFile, saveFile } from "@utils/web";
 import { Alerts, React, TextArea, TextInput, useEffect, useRef, useState } from "@webpack/common";
+
+import { scrollbarClassName } from "../../../../avivFixes";
 
 export default function ConfigManager() {
     const [draft, setDraft] = useState(() => ({ text: configText(), base: configSnapshot(), dirty: false }));
@@ -92,7 +95,7 @@ export default function ConfigManager() {
         <Paragraph>Config folder preferences must stay unchanged here. Plugin activation and startup options require a manual restart; this editor does not start or stop plugins.</Paragraph>
         {conflict ? <Notice.Warning>Settings changed elsewhere. Your draft has been kept, but Apply is blocked. Copy any edits you need before reloading the current configuration.</Notice.Warning> : null}
         <TextArea
-            className="vc-settings-config-input"
+            className={classes("vc-settings-config-input", scrollbarClassName)}
             value={draft.text}
             onChange={text => setDraft({ ...draft, text, dirty: true })}
             spellCheck={false}

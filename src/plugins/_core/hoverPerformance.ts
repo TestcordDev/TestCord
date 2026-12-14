@@ -8,6 +8,7 @@ import "./hoverPerformance.css";
 
 import { RuntimeInteractions } from "@api/RuntimeInterposition";
 import { Devs } from "@utils/constants";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { React } from "@webpack/common";
 
@@ -259,6 +260,10 @@ function isEligibleStylesheetLink(link: HTMLLinkElement): boolean {
     return true;
 }
 
+const nativeFetch: typeof fetch | null = typeof window !== "undefined" && typeof window.fetch === "function"
+    ? window.fetch.bind(window)
+    : null;
+
 async function fetchRawLinkCss(link: HTMLLinkElement): Promise<string | null> {
     if (!isEligibleStylesheetLink(link)) return null;
     try {
@@ -268,7 +273,7 @@ async function fetchRawLinkCss(link: HTMLLinkElement): Promise<string | null> {
         // name `background: linear-gradient(..., var(--...)); background-clip: text;`) serialize
         // their un-overridden pending-substitution longhands as empty declarations
         // (`background-image: ;`), wiping out the gradient and leaving transparent text invisible.
-        const resp = await fetch(link.href, { cache: "force-cache", credentials: "same-origin" });
+        const resp = await (nativeFetch ?? fetch)(link.href, { cache: "force-cache", credentials: "same-origin" });
         if (!resp.ok) return null;
         return normalizeRawLinkCss(await resp.text(), link.href);
     } catch {
@@ -430,53 +435,69 @@ function scheduleLazyLink(link: HTMLLinkElement) {
 }
 
 function startStylesheetConsolidation() {
-    const runSweep = (minLinks: number) => {
-        const run = () => { void consolidatePrimaryLinks(minLinks); };
+    const gen = consolidationGen;
+
+    const scheduleIdle = (fn: () => void, timeout = 2000) => {
         if (typeof requestIdleCallback === "function") {
-            requestIdleCallback(run, { timeout: 1500 });
+            requestIdleCallback(() => {
+                if (gen === consolidationGen) fn();
+            }, { timeout });
         } else {
-            run();
+            fn();
         }
     };
 
-    // Consolidate initial Webpack CSS chunks once Discord finishes initial mount,
-    // plus a second pass for late-arriving boot chunks, then fold any future lazy chunks
-    mergeTimers.push(setTimeout(() => runSweep(30), 2500));
-    mergeTimers.push(setTimeout(() => {
-        const gen = consolidationGen;
-        if (!headObserver && document.head) {
-            headObserver = new MutationObserver(mutations => {
-                for (let i = 0; i < mutations.length; i++) {
-                    const added = mutations[i].addedNodes;
-                    for (let j = 0; j < added.length; j++) {
-                        const node = added[j];
-                        if (node.nodeType === 1 && (node as Element).tagName === "LINK") {
-                            scheduleLazyLink(node as HTMLLinkElement);
+    const launchConsolidation = () => {
+        if (gen !== consolidationGen) return;
+
+        // Pass 1: consolidate initial Webpack CSS chunks once Discord finishes First Render
+        scheduleIdle(() => { void consolidatePrimaryLinks(30); }, 2000);
+
+        // Pass 2: fold late-arriving boot chunks and observe future lazy CSS links
+        mergeTimers.push(setTimeout(() => {
+            if (gen !== consolidationGen) return;
+            if (!headObserver && document.head) {
+                headObserver = new MutationObserver(mutations => {
+                    for (let i = 0; i < mutations.length; i++) {
+                        const added = mutations[i].addedNodes;
+                        for (let j = 0; j < added.length; j++) {
+                            const node = added[j];
+                            if (node.nodeType === 1 && (node as Element).tagName === "LINK") {
+                                scheduleLazyLink(node as HTMLLinkElement);
+                            }
                         }
                     }
-                }
-            });
-            headObserver.observe(document.head, { childList: true });
-        }
-        const runSecondPass = () => {
-            void consolidatePrimaryLinks(primaryMergedStyle ? 1 : 20).then(() => {
-                if (gen !== consolidationGen || !document.head) return;
-                const remaining = document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"])');
-                for (let i = 0; i < remaining.length; i++) {
-                    scheduleLazyLink(remaining[i]);
-                }
-            });
-        };
-        if (typeof requestIdleCallback === "function") {
-            requestIdleCallback(runSecondPass, { timeout: 1500 });
-        } else {
-            runSecondPass();
-        }
-    }, 6000));
+                });
+                headObserver.observe(document.head, { childList: true });
+            }
+            scheduleIdle(() => {
+                void consolidatePrimaryLinks(primaryMergedStyle ? 1 : 20).then(() => {
+                    if (gen !== consolidationGen || !document.head) return;
+                    const remaining = document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"])');
+                    for (let i = 0; i < remaining.length; i++) {
+                        scheduleLazyLink(remaining[i]);
+                    }
+                });
+            }, 2000);
+        }, 3500));
+    };
+
+    // Wait until Discord actually records app_first_render_after_ready_payload inside
+    // trackTTI()'s requestIdleCallback (window.__TTI_COMPLETED flips true beforehand),
+    // then yield briefly before merging ~800 CSS links so consolidation never starves TTI.
+    cancelConsolidationWait?.();
+    cancelConsolidationWait = runAfterFirstRender(() => {
+        cancelConsolidationWait = null;
+        if (gen === consolidationGen) launchConsolidation();
+    }, { delayMs: 250, fallbackMs: 12_000 });
 }
+
+let cancelConsolidationWait: (() => void) | null = null;
 
 function stopStylesheetConsolidation() {
     consolidationGen++;
+    cancelConsolidationWait?.();
+    cancelConsolidationWait = null;
     for (const t of mergeTimers) clearTimeout(t);
     mergeTimers = [];
     if (lazyTimer !== null) {

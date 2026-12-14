@@ -20,6 +20,7 @@ import * as layoutModule from "../src/plugins/_api/badges/layoutModel";
 import { applyBadgeOrder, badgeLayoutKey, moveLayoutBadge, parsePersonalBadgeLayout, safeCosmeticIcon } from "../src/plugins/_api/badges/layoutModel";
 import type { OwnerScope, OwnerSession } from "../src/plugins/_api/badges/native";
 import { canonicalizeMatch } from "../src/utils/patches";
+import * as startup from "../src/utils/startup";
 
 function badgePatches(find: string) {
     const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
@@ -851,6 +852,7 @@ function encryptedBadgeClientHarness() {
     let sessionCount = 0;
     const mocks: Record<string, unknown> = {
         "@shared/vencordUserAgent": { gitHashShort: "test" },
+        "@utils/startup": startup,
         "@utils/Logger": { Logger: class { debug() {} } },
         "./badgeCrypto": {
             ...cryptoModule,

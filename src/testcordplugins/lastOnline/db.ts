@@ -37,6 +37,18 @@ export async function getAllPresence(): Promise<Record<string, PresenceStatus>> 
     return Object.fromEntries(records.map(r => [r.userId, { hasBeenOnline: r.hasBeenOnline, lastOffline: r.lastOffline }]));
 }
 
+export async function loadPresenceIntoMap(target: Map<string, PresenceStatus>): Promise<void> {
+    const db = await getDb();
+    const records = await db.getAll("presence");
+    for (let i = 0; i < records.length; i++) {
+        const r = records[i];
+        // Preserve newer live presence sightings received before IDB hydration completed.
+        if (!target.has(r.userId)) {
+            target.set(r.userId, { hasBeenOnline: r.hasBeenOnline, lastOffline: r.lastOffline });
+        }
+    }
+}
+
 export async function putPresenceBatch(entries: Array<[string, PresenceStatus]>) {
     if (!entries.length) return;
     const db = await getDb();

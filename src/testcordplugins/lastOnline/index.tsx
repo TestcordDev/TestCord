@@ -8,11 +8,12 @@ import * as DataStore from "@api/DataStore";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { OptionType } from "@utils/types";
 import type { User } from "@vencord/discord-types";
 import { React } from "@webpack/common";
 
-import { delPresenceBatch, getAllPresence, putPresenceBatch } from "./db";
+import { delPresenceBatch, loadPresenceIntoMap, putPresenceBatch } from "./db";
 
 const log = new Logger("LastOnline");
 const LEGACY_DATASTORE_KEY = "LastOnline_onlineList";
@@ -33,12 +34,16 @@ const settings = definePluginSettings({
         default: true,
         onChange(newValue: boolean) {
             if (newValue) {
+                cancelDeferredLoad();
                 void loadOnlineList();
-            } else if (saveTimer !== null) {
-                clearTimeout(saveTimer);
-                saveTimer = null;
-                dirtyEntries.clear();
-                pendingDeletes.clear();
+            } else {
+                cancelDeferredLoad();
+                if (saveTimer !== null) {
+                    clearTimeout(saveTimer);
+                    saveTimer = null;
+                    dirtyEntries.clear();
+                    pendingDeletes.clear();
+                }
             }
         }
     }
@@ -53,6 +58,24 @@ const recentlyOnlineList: Map<string, PresenceStatus> = new Map();
 const dirtyEntries = new Map<string, PresenceStatus>();
 const pendingDeletes = new Set<string>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let cancelScheduledLoad: (() => void) | null = null;
+let loadGen = 0;
+
+function cancelDeferredLoad() {
+    loadGen++;
+    cancelScheduledLoad?.();
+    cancelScheduledLoad = null;
+}
+
+function scheduleOnlineListLoad() {
+    cancelDeferredLoad();
+    if (!settings.store.persistAcrossRestarts) return;
+    const gen = loadGen;
+    cancelScheduledLoad = runAfterFirstRender(() => {
+        cancelScheduledLoad = null;
+        if (gen === loadGen) void loadOnlineList();
+    }, { delayMs: 400, fallbackMs: 12_000 });
+}
 
 function pruneOnlineList() {
     // Time-based pruning doesn't need per-flush precision. The map can hold
@@ -102,10 +125,7 @@ function flushWrites() {
 async function loadOnlineList() {
     if (!settings.store.persistAcrossRestarts) return;
     try {
-        const storedData = await getAllPresence();
-        for (const [userId, status] of Object.entries(storedData)) {
-            recentlyOnlineList.set(userId, status);
-        }
+        await loadPresenceIntoMap(recentlyOnlineList);
     } catch (e) {
         log.error("Failed to load presence from idb:", e);
     }
@@ -213,7 +233,7 @@ export default definePlugin({
     start() {
         log.info("LastOnline plugin started");
 
-        void loadOnlineList();
+        scheduleOnlineListLoad();
 
         try {
             // Lazy import to avoid early execution
@@ -242,6 +262,7 @@ export default definePlugin({
         }
     },
     stop() {
+        cancelDeferredLoad();
         try {
             const { removeMemberListDecorator } = require("@api/MemberListDecorators");
             removeMemberListDecorator("last-online-indicator");

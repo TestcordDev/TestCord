@@ -25,6 +25,7 @@
 
 import * as DataStore from "@api/DataStore";
 import { PluginHealth } from "@api/PluginHealth";
+import { isStartupFirstRenderComplete } from "@utils/startup";
 
 const DB_KEY = "PatchVersioning_v1";
 
@@ -36,8 +37,21 @@ interface StoredEntry {
 
 let stored: Record<string, StoredEntry> = {};
 let loaded = false;
+let loadPromise: Promise<void> | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let drainTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingUpdates: Record<string, StoredEntry> = {};
+
+interface PendingCheck {
+    plugin: string;
+    find: string;
+    originalSource: string;
+    buildNumber: number;
+    moduleId?: string;
+}
+
+const pendingChecks: PendingCheck[] = [];
+const DRAIN_SLICE_BUDGET_MS = 4;
 
 /** Synchronous djb2 hash — fast, good enough for change detection. */
 function djb2(str: string): number {
@@ -67,17 +81,96 @@ function hashSource(source: string): number {
     return hash;
 }
 
-async function load() {
-    if (loaded) return;
-    loaded = true;
-    try {
-        const data = await DataStore.get<Record<string, StoredEntry>>(DB_KEY);
-        if (data && typeof data === "object") {
-            stored = data;
+function load(): Promise<void> {
+    if (loadPromise) return loadPromise;
+    loadPromise = (async () => {
+        try {
+            const data = await DataStore.get<Record<string, StoredEntry>>(DB_KEY);
+            if (data && typeof data === "object") {
+                stored = data;
+            }
+        } catch (err) {
+            console.warn("[PatchVersioning] Failed to load:", err);
+        } finally {
+            loaded = true;
+            if (pendingChecks.length > 0) {
+                scheduleDrain();
+            }
         }
-    } catch (err) {
-        console.warn("[PatchVersioning] Failed to load:", err);
+    })();
+    return loadPromise;
+}
+
+function processCheck(entry: PendingCheck) {
+    const { plugin, find, originalSource, buildNumber, moduleId } = entry;
+    const key = moduleId ? `${plugin}:${find}:${moduleId}` : `${plugin}:${find}`;
+    const currentHash = hashSource(originalSource);
+
+    if (loaded) {
+        const prev = stored[key];
+        if (prev && prev.hash !== currentHash) {
+            // The Discord code underlying this patch changed between
+            // sessions. Record a health entry — this is an early
+            // warning even if the patch still works.
+            PluginHealth.recordPatchFailure(plugin, {
+                kind: "codeChanged",
+                find,
+                moduleId: undefined,
+                error: `Source hash changed from ${prev.hash} to ${currentHash} (build ${prev.buildNumber} → ${buildNumber})`
+            });
+        }
     }
+
+    pendingUpdates[key] = { hash: currentHash, buildNumber, at: Date.now() };
+    scheduleFlush();
+}
+
+function drainPendingChecks() {
+    drainTimer = null;
+
+    if (pendingChecks.length === 0) {
+        lastHashedSource = undefined;
+        return;
+    }
+
+    const start = performance.now();
+    let idx = 0;
+    while (idx < pendingChecks.length) {
+        processCheck(pendingChecks[idx++]);
+        if (idx < pendingChecks.length && performance.now() - start >= DRAIN_SLICE_BUDGET_MS) {
+            break;
+        }
+    }
+
+    if (idx > 0) {
+        pendingChecks.splice(0, idx);
+    }
+
+    if (pendingChecks.length > 0) {
+        drainTimer = setTimeout(drainPendingChecks, 16);
+    } else {
+        lastHashedSource = undefined;
+    }
+}
+
+let drainWaitStartedAt = 0;
+
+function scheduleDrain() {
+    if (drainTimer != null) return;
+    if (drainWaitStartedAt === 0) drainWaitStartedAt = performance.now();
+
+    const firstRenderDone = isStartupFirstRenderComplete();
+    const timedOut = performance.now() - drainWaitStartedAt >= 10_000;
+
+    if (!firstRenderDone && !timedOut) {
+        drainTimer = setTimeout(() => {
+            drainTimer = null;
+            scheduleDrain();
+        }, 250);
+        return;
+    }
+
+    drainTimer = setTimeout(drainPendingChecks, 200);
 }
 
 function scheduleFlush() {
@@ -110,42 +203,26 @@ export const PatchVersioning = {
      * PluginHealth. Then store the new hash.
      *
      * Called from `patchFactory` after a patch is successfully applied.
+     * Queued and hashed lazily in small slices so boot module patching stays fast.
      */
     checkAndStore(plugin: string, find: string, originalSource: string, buildNumber: number, moduleId?: string) {
-        const key = moduleId ? `${plugin}:${find}:${moduleId}` : `${plugin}:${find}`;
-        const currentHash = hashSource(originalSource);
-
-        // Load lazily if not yet loaded — the check will just skip
-        // gracefully if data isn't available yet on the very first run.
-        if (!loaded) {
-            // Store anyway so future sessions can compare.
-            pendingUpdates[key] = { hash: currentHash, buildNumber, at: Date.now() };
-            scheduleFlush();
-            return;
+        pendingChecks.push({ plugin, find, originalSource, buildNumber, moduleId });
+        if (!loadPromise) {
+            void load();
+        } else if (loaded) {
+            scheduleDrain();
         }
-
-        const prev = stored[key];
-        if (prev) {
-            if (prev.hash !== currentHash) {
-                // The Discord code underlying this patch changed between
-                // sessions. Record a health entry — this is an early
-                // warning even if the patch still works.
-                PluginHealth.recordPatchFailure(plugin, {
-                    kind: "codeChanged",
-                    find,
-                    moduleId: undefined,
-                    error: `Source hash changed from ${prev.hash} to ${currentHash} (build ${prev.buildNumber} → ${buildNumber})`
-                });
-            }
-        }
-
-        pendingUpdates[key] = { hash: currentHash, buildNumber, at: Date.now() };
-        scheduleFlush();
     },
 
     /** Clear all stored hashes. */
     async clear() {
         stored = {};
+        pendingChecks.length = 0;
+        lastHashedSource = undefined;
+        if (drainTimer != null) {
+            clearTimeout(drainTimer);
+            drainTimer = null;
+        }
         for (const key of Object.keys(pendingUpdates)) {
             delete pendingUpdates[key];
         }

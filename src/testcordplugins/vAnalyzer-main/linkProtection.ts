@@ -6,6 +6,7 @@
 
 import * as DataStore from "@api/DataStore";
 import { Logger } from "@utils/Logger";
+import { runAfterFirstRender } from "@utils/startup";
 
 import { settings } from "./settings";
 import { getThreat } from "./threatStore";
@@ -31,6 +32,7 @@ interface CachedDomainList {
 
 let domains = new Set<string>();
 let controller: AbortController | undefined;
+let cancelDomainLoad: (() => void) | undefined;
 let checkLink: ((data: { href: string; }) => boolean | Promise<boolean>) | undefined;
 
 function normalizeDomains(values: unknown): string[] {
@@ -163,16 +165,26 @@ export function isLinkProtectionActive() {
     return !!checkLink;
 }
 
+function scheduleDomainLoad(request: AbortController) {
+    cancelDomainLoad?.();
+    cancelDomainLoad = runAfterFirstRender(() => {
+        cancelDomainLoad = undefined;
+        if (!request.signal.aborted && controller === request) void loadDomains(request);
+    }, { delayMs: 300, fallbackMs: 12_000 });
+}
+
 export function startLinkProtection(check: NonNullable<typeof checkLink>) {
     stopLinkProtection();
     checkLink = check;
     controller = new AbortController();
     document.addEventListener("click", interceptLink, true);
     document.addEventListener("auxclick", interceptLink, true);
-    void loadDomains(controller);
+    scheduleDomainLoad(controller);
 }
 
 export function stopLinkProtection() {
+    cancelDomainLoad?.();
+    cancelDomainLoad = undefined;
     checkLink = undefined;
     controller?.abort();
     controller = undefined;

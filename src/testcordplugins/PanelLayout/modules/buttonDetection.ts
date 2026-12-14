@@ -48,7 +48,7 @@ export const TOGGLE_LABELS: Record<string, string[]> = {
     "Deafen": ["Deafen", "Undeafen"],
     "Camera": ["Turn On Camera", "Turn Off Camera"],
     "Screen Share": ["Share Your Screen", "Stop Sharing", "Stop Screen Sharing"],
-    "Activity": ["Start An Activity", "End Activity", "Stop Activity"],
+    "Activity": ["Start an Activity", "End Activity", "Stop Activity"],
     "Game Activity": ["Enable Game Activity", "Disable Game Activity", "Game Activity"],
     "Spotify Activity": ["Turn on Spotify activity", "Turn off Spotify activity"],
     "Soundboard": ["Soundboard disabled when deafened", "Open Soundboard"],

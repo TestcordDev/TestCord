@@ -20,9 +20,13 @@ import {
     MessageObject
 } from "@api/MessageEvents";
 import { Devs } from "@utils/constants";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 
 const CLEAR_URLS_JSON_URL = "https://raw.githubusercontent.com/ClearURLs/Rules/master/data.min.json";
+
+let cancelStartupRulesLoad: (() => void) | null = null;
+let rulesActive = false;
 
 interface Provider {
     urlPattern: string;
@@ -60,11 +64,19 @@ export default definePlugin({
 
     rules: [] as RuleSet[],
 
-    async start() {
-        await this.createRules();
+    start() {
+        rulesActive = true;
+        cancelStartupRulesLoad?.();
+        cancelStartupRulesLoad = runAfterFirstRender(() => {
+            cancelStartupRulesLoad = null;
+            if (rulesActive) void this.createRules().catch(() => { });
+        }, { delayMs: 600, fallbackMs: 12_000 });
     },
 
     stop() {
+        rulesActive = false;
+        cancelStartupRulesLoad?.();
+        cancelStartupRulesLoad = null;
         this.rules = [];
     },
 

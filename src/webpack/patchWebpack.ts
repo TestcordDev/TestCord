@@ -10,22 +10,193 @@ import { Settings } from "@api/Settings";
 import { reporterData } from "@debug/reporterData";
 import { traceFunctionWithResults } from "@debug/Tracer";
 import { makeLazy } from "@utils/lazy";
+import { localStorage } from "@utils/localStorage";
 import { Logger } from "@utils/Logger";
 import { interpolateIfDefined } from "@utils/misc";
 import { wrapFactorySource } from "@utils/patches";
+import { runAfterFirstRender } from "@utils/startup";
 import { Patch, PatchReplacement } from "@utils/types";
 import { WebpackRequire } from "@vencord/discord-types/webpack";
 
 import { AnyModuleFactory, AnyWebpackRequire, MaybePatchedModuleFactory } from "./types";
-import { _blacklistBadModules, _bumpWebpackCacheVersion, _initWebpack, factoryListeners, moduleListeners, waitForSubscriptions, wreq } from "./webpack";
+import { _blacklistBadModules, _bumpWebpackCacheVersion, _initWebpack, _notifyModuleLoaded, factoryListeners, moduleListeners, waitForStoreSubscriptions, waitForSubscriptions, wreq } from "./webpack";
 
 export const patches = [] as Patch[];
 
+let prefilterEnabled = false;
+let prefilterRe: RegExp | null = null;
+let literalBuckets = new Map<string, Patch[]>();
+let patchOrder = new Map<Patch, number>();
+const consumedPatches = new Set<Patch>();
+let unindexedPatches: Patch[] = [];
+let indexedPatchCount = -1;
+let indexedLastPatch: Patch | undefined;
+let indexedBuildNumber = -2;
+let splicesSinceRebuild = 0;
+
+const PATCH_INDEX_STORAGE_KEY = "Testcord_patchModuleIndex_v1";
+let persistentIndexKey = "";
+let persistentIndexActive = false;
+let persistentIndexLoaded = false;
+let persistentInitialPatches: Patch[] = [];
+let persistentPatchToIdx = new Map<Patch, number>();
+let persistentNoMatch = new Set<string>();
+let persistentMatches = new Map<string, number[]>();
+let persistentDirty = false;
+let persistentSaveScheduled = false;
+
+function hashStrPair(h: [number, number], str: string) {
+    let h1 = h[0];
+    let h2 = h[1];
+    for (let i = 0; i < str.length; i++) {
+        const c = str.charCodeAt(i);
+        h1 = Math.imul(h1 ^ c, 0x01000193);
+        h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+    }
+    h[0] = h1;
+    h[1] = h2;
+}
+
+function computePatchSetKey(buildNumber: number, list: Patch[]): string {
+    const h: [number, number] = [0x811c9dc5 ^ buildNumber, 0x9e3779b9 ^ list.length];
+    for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        hashStrPair(h, p.plugin);
+        hashStrPair(h, typeof p.find === "string" ? `S:${p.find}` : `R:${p.find.source}/${p.find.flags}`);
+        hashStrPair(h, `${p.all ? 1 : 0}:${p.group ? 1 : 0}:${p.fromBuild ?? ""}:${p.toBuild ?? ""}`);
+        const reps = Array.isArray(p.replacement) ? p.replacement : [p.replacement];
+        for (let j = 0; j < reps.length; j++) {
+            const r = reps[j];
+            hashStrPair(h, typeof r.match === "string" ? `s:${r.match}` : `r:${r.match.source}/${r.match.flags}`);
+            hashStrPair(h, typeof r.replace === "string" ? r.replace : String(r.replace));
+        }
+    }
+    return `${buildNumber}:${(h[0] >>> 0).toString(36)}_${(h[1] >>> 0).toString(36)}`;
+}
+
+function disablePersistentPatchIndex() {
+    persistentIndexActive = false;
+    persistentNoMatch.clear();
+    persistentMatches.clear();
+    persistentDirty = false;
+}
+
+let buildPatchesPrunedFor = -2;
+
+function pruneBuildPatches(buildNumber: number) {
+    if (buildNumber === -1 || buildPatchesPrunedFor === buildNumber) return;
+    buildPatchesPrunedFor = buildNumber;
+    for (let i = patches.length - 1; i >= 0; i--) {
+        const p = patches[i];
+        if ((p.fromBuild != null && buildNumber < p.fromBuild) || (p.toBuild != null && buildNumber > p.toBuild)) {
+            patches.splice(i, 1);
+        }
+    }
+}
+
+function initPersistentPatchIndex(buildNumber: number) {
+    if (persistentIndexLoaded || buildNumber === -1 || IS_REPORTER || IS_COMPANION_TEST) return;
+    persistentIndexLoaded = true;
+    pruneBuildPatches(buildNumber);
+
+    persistentInitialPatches = patches.slice();
+    persistentPatchToIdx = new Map<Patch, number>();
+    for (let i = 0; i < persistentInitialPatches.length; i++) {
+        persistentPatchToIdx.set(persistentInitialPatches[i], i);
+    }
+
+    persistentIndexKey = computePatchSetKey(buildNumber, persistentInitialPatches);
+    persistentNoMatch = new Set<string>();
+    persistentMatches = new Map<string, number[]>();
+
+    try {
+        const raw = localStorage?.getItem(PATCH_INDEX_STORAGE_KEY);
+        if (raw) {
+            const nl1 = raw.indexOf("\n");
+            if (nl1 !== -1 && raw.slice(0, nl1) === persistentIndexKey) {
+                const nl2 = raw.indexOf("\n", nl1 + 1);
+                const noMatchLine = nl2 === -1 ? raw.slice(nl1 + 1) : raw.slice(nl1 + 1, nl2);
+                const matchLine = nl2 === -1 ? "" : raw.slice(nl2 + 1);
+
+                if (noMatchLine.length > 0) {
+                    const parts = noMatchLine.split(",");
+                    for (let i = 0; i < parts.length; i++) {
+                        if (parts[i].length > 0) persistentNoMatch.add(parts[i]);
+                    }
+                }
+                if (matchLine.length > 0) {
+                    const entries = matchLine.split(",");
+                    const maxIdx = persistentInitialPatches.length;
+                    for (let i = 0; i < entries.length; i++) {
+                        const entry = entries[i];
+                        const colon = entry.indexOf(":");
+                        if (colon <= 0) continue;
+                        const id = entry.slice(0, colon);
+                        const idxParts = entry.slice(colon + 1).split(".");
+                        const idxs: number[] = [];
+                        for (let j = 0; j < idxParts.length; j++) {
+                            const idx = Number(idxParts[j]);
+                            if (Number.isInteger(idx) && idx >= 0 && idx < maxIdx) {
+                                idxs.push(idx);
+                            }
+                        }
+                        if (idxs.length > 0) persistentMatches.set(id, idxs);
+                    }
+                }
+            }
+        }
+    } catch {
+        persistentNoMatch.clear();
+        persistentMatches.clear();
+    }
+
+    persistentIndexActive = true;
+}
+
+function flushPersistentPatchIndex() {
+    persistentSaveScheduled = false;
+    if (!persistentIndexActive || !persistentDirty) return;
+    persistentDirty = false;
+    try {
+        const noMatchLine = [...persistentNoMatch].join(",");
+        const matchEntries: string[] = [];
+        for (const [id, idxs] of persistentMatches) {
+            matchEntries.push(`${id}:${idxs.join(".")}`);
+        }
+        localStorage?.setItem(
+            PATCH_INDEX_STORAGE_KEY,
+            `${persistentIndexKey}\n${noMatchLine}\n${matchEntries.join(",")}`
+        );
+    } catch {
+        // Ignore quota / storage errors
+    }
+}
+
+function schedulePersistentPatchIndexSave() {
+    if (!persistentIndexActive || !persistentDirty || persistentSaveScheduled) return;
+    persistentSaveScheduled = true;
+    runAfterFirstRender(() => {
+        setTimeout(flushPersistentPatchIndex, 1500);
+    }, { delayMs: 500, fallbackMs: 12_000 });
+}
+
+function invalidatePatchPrefilter() {
+    indexedPatchCount = -1;
+    indexedLastPatch = undefined;
+    splicesSinceRebuild = 0;
+}
+
 export function removePatchesByPlugin(pluginName: string) {
+    let removed = false;
     for (let i = patches.length - 1; i >= 0; i--) {
         if (patches[i].plugin === pluginName) {
             patches.splice(i, 1);
+            removed = true;
         }
+    }
+    if (removed) {
+        invalidatePatchPrefilter();
+        disablePersistentPatchIndex();
     }
 }
 
@@ -289,11 +460,9 @@ function proxyFactoryAndUpdateExisting(moduleFactories: AnyWebpackRequire["m"], 
     if (factory !== newFactory) patchedModuleIds.add(moduleId);
     const proxiedFactory = new Proxy(factory, moduleFactoryHandler);
 
-    if (updateExistingFactory(moduleFactories, moduleId, newFactory, proxiedFactory, ignoreExistingInTarget)) {
-        return true;
-    }
-
-    return Reflect.set(moduleFactories, moduleId, proxiedFactory, receiver);
+    return updateExistingFactory(moduleFactories, moduleId, newFactory, proxiedFactory, ignoreExistingInTarget)
+        ? true
+        : Reflect.set(moduleFactories, moduleId, proxiedFactory, receiver);
 }
 
 /**
@@ -323,6 +492,12 @@ function updateExistingFactory(moduleFactories: AnyWebpackRequire["m"], moduleId
     }
 
     if (existingFactory != null) {
+        if (persistentIndexActive) {
+            const key = String(moduleId);
+            persistentNoMatch.delete(key);
+            persistentMatches.delete(key);
+        }
+
         // SYM_ORIGINAL_FACTORY means the factory has already been patched. In this case, only update existingFactory original factory to the new one.
         if (existingFactory[SYM_ORIGINAL_FACTORY] != null) {
             existingFactory[SYM_ORIGINAL_FACTORY] = newFactory;
@@ -350,7 +525,12 @@ function updateExistingFactory(moduleFactories: AnyWebpackRequire["m"], moduleId
  */
 function defineInWebpackInstances(moduleId: PropertyKey, factory: AnyModuleFactory) {
     for (const wreq of allWebpackInstances) {
-        define(wreq.m, moduleId, { value: factory });
+        const factories = wreq.m[SYM_ORIGINAL_MODULE_FACTORIES] ?? wreq.m;
+        if (moduleId === "__proto__") {
+            define(factories, moduleId, { value: factory });
+        } else {
+            factories[moduleId] = factory;
+        }
     }
 }
 
@@ -446,6 +626,7 @@ function runFactoryWithWrap(patchedFactory: MaybePatchedModuleFactory, moduleId:
     }
 
     _bumpWebpackCacheVersion();
+    _notifyModuleLoaded(moduleId);
 
     if (moduleListeners.size > 0) {
         for (const callback of moduleListeners) {
@@ -458,51 +639,115 @@ function runFactoryWithWrap(patchedFactory: MaybePatchedModuleFactory, moduleId:
         }
     }
 
-    if (waitForSubscriptions.size === 0) {
+    if (waitForStoreSubscriptions.size === 0 && waitForSubscriptions.size === 0) {
         return factoryReturn;
     }
 
-    for (const [filter, callback] of waitForSubscriptions) {
-        try {
-            if (filter(exports)) {
-                waitForSubscriptions.delete(filter);
-                callback(exports, moduleId);
-                continue;
-            }
-        } catch (err) {
-            logger.error(
-                "Error while filtering or firing callback for Webpack waitFor subscription:\n", err,
-                "\n\nModule exports:", exports,
-                "\n\nFilter:", filter,
-                "\n\nCallback:", callback
-            );
-        }
-
-        if (typeof exports !== "object") {
-            continue;
-        }
-
+    // Collect top-level exports and enumerable export values once per loaded module
+    // instead of repeating `for..in` and getter evaluation once per waitFor subscription.
+    const candidates: any[] = [exports];
+    let hasStringExport = false;
+    if (typeof exports === "object") {
         for (const exportKey in exports) {
             try {
                 // Some exports might have not been initialized yet due to circular imports, so try catch it.
-                try {
-                    var exportValue = exports[exportKey];
-                } catch {
-                    continue;
+                const exportValue = exports[exportKey];
+                if (exportValue != null) {
+                    candidates.push(exportValue);
+                    if (!hasStringExport && typeof exportValue === "string") {
+                        hasStringExport = true;
+                    }
                 }
+            } catch {
+                continue;
+            }
+        }
+    }
 
-                if (exportValue != null && filter(exportValue)) {
-                    waitForSubscriptions.delete(filter);
-                    callback(exportValue, moduleId);
-                    break;
+    if (waitForStoreSubscriptions.size > 0) {
+        for (let i = 0; i < candidates.length; i++) {
+            const candidate = candidates[i];
+            if (typeof candidate !== "object" && typeof candidate !== "function") {
+                continue;
+            }
+
+            let storeName: string | undefined;
+            try {
+                if (typeof candidate.getName === "function") {
+                    const name = candidate.getName();
+                    if (typeof name === "string") storeName = name;
                 }
-            } catch (err) {
-                logger.error(
-                    "Error while filtering or firing callback for Webpack waitFor subscription:\n", err,
-                    "\n\nExport value:", exports,
-                    "\n\nFilter:", filter,
-                    "\n\nCallback:", callback
-                );
+                if (storeName == null || !waitForStoreSubscriptions.has(storeName)) {
+                    const displayName = candidate.constructor?.displayName;
+                    if (typeof displayName === "string" && waitForStoreSubscriptions.has(displayName)) {
+                        storeName = displayName;
+                    }
+                }
+            } catch {
+                continue;
+            }
+
+            if (storeName != null) {
+                const callbacks = waitForStoreSubscriptions.get(storeName);
+                if (callbacks != null) {
+                    waitForStoreSubscriptions.delete(storeName);
+                    for (const callback of callbacks) {
+                        try {
+                            callback(candidate, moduleId);
+                        } catch (err) {
+                            logger.error(
+                                "Error while firing callback for Webpack waitForStore subscription:\n", err,
+                                "\n\nStore name:", storeName,
+                                "\n\nExport value:", candidate,
+                                "\n\nCallback:", callback
+                            );
+                        }
+                    }
+                    if (waitForStoreSubscriptions.size === 0) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if (waitForSubscriptions.size > 0) {
+        const isCssExports = hasStringExport && typeof exports === "object" && !Array.isArray(exports) && exports.$$typeof == null && typeof exports.getName !== "function";
+        for (const [filter, callback] of waitForSubscriptions) {
+            if ((filter as any).$$vencordFilter === "byClassNames") {
+                if (!isCssExports) continue;
+                try {
+                    if (filter(exports)) {
+                        waitForSubscriptions.delete(filter);
+                        callback(exports, moduleId);
+                    }
+                } catch (err) {
+                    logger.error(
+                        "Error while filtering or firing callback for Webpack waitFor subscription:\n", err,
+                        "\n\nModule exports:", exports,
+                        "\n\nFilter:", filter,
+                        "\n\nCallback:", callback
+                    );
+                }
+                continue;
+            }
+
+            for (let i = 0; i < candidates.length; i++) {
+                const candidate = candidates[i];
+                try {
+                    if (filter(candidate)) {
+                        waitForSubscriptions.delete(filter);
+                        callback(candidate, moduleId);
+                        break;
+                    }
+                } catch (err) {
+                    logger.error(
+                        "Error while filtering or firing callback for Webpack waitFor subscription:\n", err,
+                        i === 0 ? "\n\nModule exports:" : "\n\nExport value:", exports,
+                        "\n\nFilter:", filter,
+                        "\n\nCallback:", callback
+                    );
+                }
             }
         }
     }
@@ -570,63 +815,229 @@ function dropSyntaxOffenders(
     return offenders.length > 0 ? { code: good, offenders } : null;
 }
 
-const regexPrefixCache = new WeakMap<RegExp, string>();
+const SYM_REGEX_ANCHOR = Symbol("WebpackPatcher.regexAnchor");
 
 /**
- * Extracts a sound leading literal prefix from a RegExp `find` pattern so non-matching
- * factories can be rejected with `String.prototype.includes` before invoking V8's RegExp engine.
+ * Extracts the longest sound top-level literal substring from a RegExp `find` pattern so
+ * non-matching factories can be rejected by the prefilter before invoking V8's RegExp engine.
  * Returns `""` if the regex is case-insensitive, contains top-level alternation, or lacks a
- * leading literal prefix of at least 3 characters.
+ * mandatory top-level literal run of at least 3 characters.
  */
-function getRegexLiteralPrefix(re: RegExp): string {
-    let cached = regexPrefixCache.get(re);
+function getRegexLiteralAnchor(re: RegExp): string {
+    let cached = (re as any)[SYM_REGEX_ANCHOR] as string | undefined;
     if (cached !== undefined) return cached;
 
     if (re.ignoreCase) {
-        regexPrefixCache.set(re, "");
+        (re as any)[SYM_REGEX_ANCHOR] = "";
         return "";
     }
 
     const src = re.source;
     let depth = 0;
     let inClass = false;
-    for (let i = 0; i < src.length; i++) {
-        const ch = src[i];
-        if (ch === "\\") { i++; continue; }
-        if (inClass) { if (ch === "]") inClass = false; continue; }
-        if (ch === "[") { inClass = true; continue; }
-        if (ch === "(") depth++;
-        else if (ch === ")") depth--;
-        else if (ch === "|" && depth === 0) {
-            regexPrefixCache.set(re, "");
-            return "";
-        }
-    }
+    let best = "";
+    let cur = "";
 
-    let prefix = "";
     for (let i = 0; i < src.length; i++) {
         const ch = src[i];
         if (ch === "\\") {
-            if (i + 1 >= src.length) break;
-            const next = src[i + 1];
-            if (/[.*+?^${}()|[\]\\/]/.test(next)) {
-                const after = src[i + 2];
-                if (after === "?" || after === "*" || after === "{") break;
-                prefix += next;
-                i++;
-                continue;
+            if (i + 1 >= src.length) {
+                if (cur.length > best.length) best = cur;
+                cur = "";
+                break;
             }
-            break;
+            const next = src[i + 1];
+            if (!inClass && depth === 0 && /[.*+?^${}()|[\]\\/]/.test(next)) {
+                const after = src[i + 2];
+                if (after === "?" || after === "*" || after === "{") {
+                    if (cur.length > best.length) best = cur;
+                    cur = "";
+                } else {
+                    cur += next;
+                }
+            } else {
+                if (cur.length > best.length) best = cur;
+                cur = "";
+            }
+            i++;
+            continue;
         }
-        if (/[.*+?^${}()|[\]]/.test(ch)) break;
+        if (inClass) {
+            if (ch === "]") inClass = false;
+            continue;
+        }
+        if (ch === "[") {
+            if (cur.length > best.length) best = cur;
+            cur = "";
+            inClass = true;
+            continue;
+        }
+        if (ch === "(") {
+            if (cur.length > best.length) best = cur;
+            cur = "";
+            depth++;
+            continue;
+        }
+        if (ch === ")") {
+            if (cur.length > best.length) best = cur;
+            cur = "";
+            depth--;
+            continue;
+        }
+        if (ch === "|" && depth === 0) {
+            (re as any)[SYM_REGEX_ANCHOR] = "";
+            return "";
+        }
+        if (depth > 0) continue;
+
+        if (/[.*+?^${}()|[\]]/.test(ch)) {
+            if (cur.length > best.length) best = cur;
+            cur = "";
+            continue;
+        }
         const next = src[i + 1];
-        if (next === "?" || next === "*" || next === "{") break;
-        prefix += ch;
+        if (next === "?" || next === "*" || next === "{") {
+            if (cur.length > best.length) best = cur;
+            cur = "";
+            continue;
+        }
+        cur += ch;
     }
 
-    cached = prefix.length >= 3 ? prefix : "";
-    regexPrefixCache.set(re, cached);
+    if (cur.length > best.length) best = cur;
+    cached = best.length >= 3 ? best : "";
+    (re as any)[SYM_REGEX_ANCHOR] = cached;
     return cached;
+}
+
+const REGEX_ESCAPE_RE = /[.*+?^${}()|[\]\\]/g;
+const PREFILTER_REBUILD_SPLICE_THRESHOLD = 48;
+
+function escapeRegexLiteral(str: string): string {
+    return str.replace(REGEX_ESCAPE_RE, "\\$&");
+}
+
+function rebuildPatchPrefilter(buildNumber: number) {
+    pruneBuildPatches(buildNumber);
+
+    const buckets = new Map<string, Patch[]>();
+    const order = new Map<Patch, number>();
+    const unindexed: Patch[] = [];
+    let canPrefilter = true;
+
+    for (let i = 0; i < patches.length; i++) {
+        const patch = patches[i];
+        order.set(patch, i);
+        const { find } = patch;
+        if (typeof find === "string") {
+            if (find.length === 0) {
+                canPrefilter = false;
+                break;
+            }
+            let bucket = buckets.get(find);
+            if (!bucket) {
+                bucket = [];
+                buckets.set(find, bucket);
+            }
+            bucket.push(patch);
+        } else {
+            const anchor = getRegexLiteralAnchor(find);
+            if (anchor) {
+                let bucket = buckets.get(anchor);
+                if (!bucket) {
+                    bucket = [];
+                    buckets.set(anchor, bucket);
+                }
+                bucket.push(patch);
+            } else {
+                unindexed.push(patch);
+            }
+        }
+    }
+
+    if (!canPrefilter) {
+        prefilterEnabled = false;
+        prefilterRe = null;
+        literalBuckets = new Map();
+        patchOrder = new Map();
+        unindexedPatches = [];
+    } else if (buckets.size > 0) {
+        try {
+            // Sort longest-first so when two literals share a start offset, V8 matches the
+            // longer literal; attach shorter prefix buckets to longer literals so zero
+            // same-offset matches are missed.
+            const sortedLiterals = [...buckets.keys()].sort((a, b) => b.length - a.length);
+            const byFirstChar = new Map<number, string[]>();
+            for (let i = 0; i < sortedLiterals.length; i++) {
+                const lit = sortedLiterals[i];
+                const code = lit.charCodeAt(0);
+                let group = byFirstChar.get(code);
+                if (!group) {
+                    group = [];
+                    byFirstChar.set(code, group);
+                }
+                group.push(lit);
+            }
+            for (const group of byFirstChar.values()) {
+                for (let i = 0; i < group.length; i++) {
+                    const longLit = group[i];
+                    let longBucket = buckets.get(longLit)!;
+                    let copied = false;
+                    for (let j = i + 1; j < group.length; j++) {
+                        const shortLit = group[j];
+                        if (longLit.startsWith(shortLit)) {
+                            const shortBucket = buckets.get(shortLit)!;
+                            for (let k = 0; k < shortBucket.length; k++) {
+                                const p = shortBucket[k];
+                                if (!longBucket.includes(p)) {
+                                    if (!copied) {
+                                        longBucket = [...longBucket];
+                                        buckets.set(longLit, longBucket);
+                                        copied = true;
+                                    }
+                                    longBucket.push(p);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            prefilterRe = new RegExp(sortedLiterals.map(escapeRegexLiteral).join("|"), "g");
+            literalBuckets = buckets;
+            patchOrder = order;
+            unindexedPatches = unindexed;
+            prefilterEnabled = true;
+        } catch {
+            prefilterEnabled = false;
+            prefilterRe = null;
+            literalBuckets = new Map();
+            patchOrder = new Map();
+            unindexedPatches = [];
+        }
+    } else {
+        prefilterRe = null;
+        literalBuckets = new Map();
+        patchOrder = order;
+        unindexedPatches = unindexed;
+        prefilterEnabled = true;
+    }
+
+    indexedPatchCount = patches.length;
+    indexedLastPatch = patches[patches.length - 1];
+    indexedBuildNumber = buildNumber;
+    splicesSinceRebuild = 0;
+}
+
+function ensurePatchPrefilter(buildNumber: number) {
+    if (
+        indexedPatchCount !== patches.length ||
+        indexedLastPatch !== patches[patches.length - 1] ||
+        indexedBuildNumber !== buildNumber ||
+        splicesSinceRebuild >= PREFILTER_REBUILD_SPLICE_THRESHOLD
+    ) {
+        rebuildPatchPrefilter(buildNumber);
+    }
 }
 
 /**
@@ -638,14 +1049,144 @@ function getRegexLiteralPrefix(re: RegExp): string {
  */
 function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, eager = false): MaybePatchedModuleFactory {
     if (patches.length === 0) {
-        originalFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
+        if (eager) originalFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
         return originalFactory;
     }
 
     const buildNumber = getBuildNumber();
-    const shouldCheckBuildNumber = buildNumber !== -1;
+    if (buildNumber !== -1) {
+        initPersistentPatchIndex(buildNumber);
+    }
 
-    let originalFactoryCode: string | undefined;
+    if (patches.length === 0) {
+        if (eager) originalFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
+        return originalFactory;
+    }
+
+    const usePersistent = persistentIndexActive && allWebpackInstances.size === 1;
+    const moduleIdKey = usePersistent ? String(moduleId) : "";
+
+    // Persistent build-keyed fast-reject: skip String(originalFactory) and prefilterRe
+    // completely for modules proven to match zero patches in this exact build + patch set.
+    if (usePersistent && persistentNoMatch.has(moduleIdKey)) {
+        if (eager) originalFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
+        return originalFactory;
+    }
+
+    let candidatePatches: Patch[] | null = null;
+    let fromPersistentCache = false;
+    let shouldRecordPersistent = false;
+    let hadConsumedPrefilterHit = false;
+
+    const cachedPatchIdxs = usePersistent ? persistentMatches.get(moduleIdKey) : undefined;
+    if (cachedPatchIdxs !== undefined) {
+        candidatePatches = [];
+        for (let i = 0; i < cachedPatchIdxs.length; i++) {
+            const p = persistentInitialPatches[cachedPatchIdxs[i]];
+            if (p != null && !consumedPatches.has(p)) {
+                candidatePatches.push(p);
+            }
+        }
+        if (candidatePatches.length === 0) {
+            if (eager) originalFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
+            return originalFactory;
+        }
+        fromPersistentCache = true;
+    } else {
+        // Only compile/refresh the combined literal RegExp prefilter when an uncached
+        // module actually misses the persistent build index.
+        ensurePatchPrefilter(buildNumber);
+    }
+
+    const originalFactoryCode = String(originalFactory);
+
+    if (fromPersistentCache && candidatePatches !== null) {
+        // Verify every cached patch's `find` against the live factory code.
+        // If anything drifted, invalidate the persistent cache and fall back to full prefiltering.
+        for (let i = 0; i < candidatePatches.length; i++) {
+            const { find } = candidatePatches[i];
+            let ok: boolean;
+            if (typeof find === "string") {
+                ok = originalFactoryCode.includes(find);
+            } else {
+                if (find.global) find.lastIndex = 0;
+                ok = find.test(originalFactoryCode);
+            }
+            if (!ok) {
+                disablePersistentPatchIndex();
+                return patchFactory(moduleId, originalFactory, eager);
+            }
+        }
+    } else if (prefilterEnabled) {
+        shouldRecordPersistent = usePersistent;
+        // Single-pass literal dispatch: run the combined global RegExp once to both
+        // reject the ~96% of modules matching zero patches and collect only the exact
+        // candidate patches for matched modules (avoiding scanning ~600 patches linearly
+        // across multi-hundred-KB factories).
+        let seenPatches: Set<Patch> | null = null;
+        if (prefilterRe !== null) {
+            prefilterRe.lastIndex = 0;
+            let match = prefilterRe.exec(originalFactoryCode);
+            if (match !== null) {
+                const seenLiterals = new Set<string>();
+                candidatePatches = [];
+                seenPatches = new Set<Patch>();
+                while (match !== null) {
+                    const lit = match[0];
+                    if (!seenLiterals.has(lit)) {
+                        seenLiterals.add(lit);
+                        const bucket = literalBuckets.get(lit);
+                        if (bucket) {
+                            for (let b = 0; b < bucket.length; b++) {
+                                const p = bucket[b];
+                                if (consumedPatches.has(p)) {
+                                    hadConsumedPrefilterHit = true;
+                                } else if (!seenPatches.has(p)) {
+                                    seenPatches.add(p);
+                                    candidatePatches.push(p);
+                                }
+                            }
+                        }
+                    }
+                    // Advance by 1 char so any partially overlapping literal starting
+                    // inside `lit` is still visited and never missed.
+                    prefilterRe.lastIndex = match.index + 1;
+                    match = prefilterRe.exec(originalFactoryCode);
+                }
+            }
+        }
+        if (unindexedPatches.length > 0) {
+            for (let u = 0; u < unindexedPatches.length; u++) {
+                const p = unindexedPatches[u];
+                if (consumedPatches.has(p)) continue;
+                const re = p.find as RegExp;
+                if (re.global) re.lastIndex = 0;
+                if (re.test(originalFactoryCode)) {
+                    if (!candidatePatches) {
+                        candidatePatches = [];
+                        seenPatches = new Set<Patch>();
+                    }
+                    if (!seenPatches!.has(p)) {
+                        seenPatches!.add(p);
+                        candidatePatches.push(p);
+                    }
+                }
+            }
+        }
+        if (!candidatePatches || candidatePatches.length === 0) {
+            if (shouldRecordPersistent && !hadConsumedPrefilterHit) {
+                persistentNoMatch.add(moduleIdKey);
+                persistentDirty = true;
+                schedulePersistentPatchIndexSave();
+            }
+            if (eager) originalFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
+            return originalFactory;
+        }
+        if (candidatePatches.length > 1) {
+            candidatePatches.sort((a, b) => (patchOrder.get(a) ?? 0) - (patchOrder.get(b) ?? 0));
+        }
+    }
+
     let originalPatchedCode = "";
     let patchedCode = "";
     let patchedSource = "";
@@ -653,26 +1194,35 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, 
     let moduleIdStr = "";
     let applied: AppliedReplacement[] | null = null;
     let patchedBy: Set<string> | null = null;
+    const matchedPatchIndices: number[] | null = shouldRecordPersistent ? [] : null;
 
-    for (let i = 0; i < patches.length; i++) {
-        const patch = patches[i];
+    const shouldCheckBuildNumber = buildNumber !== -1;
+    const usingCandidates = candidatePatches !== null;
+    const targetPatches = candidatePatches ?? patches;
+
+    for (let i = 0; i < targetPatches.length; i++) {
+        const patch = targetPatches[i];
 
         if (
+            !usingCandidates &&
             shouldCheckBuildNumber &&
             ((patch.fromBuild != null && buildNumber < patch.fromBuild) || (patch.toBuild != null && buildNumber > patch.toBuild))
         ) {
             patches.splice(i--, 1);
+            indexedPatchCount--;
+            indexedLastPatch = patches[patches.length - 1];
+            splicesSinceRebuild++;
             continue;
         }
 
-        originalFactoryCode ??= String(originalFactory);
-
         let moduleMatches: boolean;
-        if (typeof patch.find === "string") {
-            moduleMatches = originalFactoryCode.includes(patch.find);
+        if (fromPersistentCache) {
+            moduleMatches = true;
+        } else if (typeof patch.find === "string") {
+            moduleMatches = usingCandidates ? true : originalFactoryCode.includes(patch.find);
         } else {
-            const prefix = getRegexLiteralPrefix(patch.find);
-            if (prefix && !originalFactoryCode.includes(prefix)) {
+            const anchor = usingCandidates ? "" : getRegexLiteralAnchor(patch.find);
+            if (anchor && !originalFactoryCode.includes(anchor)) {
                 moduleMatches = false;
             } else {
                 if (patch.find.global) patch.find.lastIndex = 0;
@@ -682,6 +1232,11 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, 
 
         if (!moduleMatches) {
             continue;
+        }
+
+        if (matchedPatchIndices !== null) {
+            const initIdx = persistentPatchToIdx.get(patch);
+            if (initIdx !== undefined) matchedPatchIndices.push(initIdx);
         }
 
         if (originalPatchedCode === "") {
@@ -777,9 +1332,11 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, 
                     // Conflict detection: if another plugin already patched this
                     // module, log for dev awareness. This doesn't mean the patches are
                     // incompatible — many plugins intentionally patch the same module.
-                    const otherPlugins = [...patchedBy!].filter(p => p !== patch.plugin);
-                    if (otherPlugins.length > 0 && IS_DEV) {
-                        logger.info(`Module ${String(moduleId)} (${String(patch.find)}) patched by ${patch.plugin} was also patched by: ${otherPlugins.sort().join(", ")}`);
+                    if (IS_DEV && patchedBy!.size > 0) {
+                        const otherPlugins = [...patchedBy!].filter(p => p !== patch.plugin);
+                        if (otherPlugins.length > 0) {
+                            logger.info(`Module ${String(moduleId)} (${String(patch.find)}) patched by ${patch.plugin} was also patched by: ${otherPlugins.sort().join(", ")}`);
+                        }
                     }
 
                     patchedBy!.add(patch.plugin);
@@ -855,7 +1412,21 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, 
         }
 
         if (!patch.all) {
-            patches.splice(i--, 1);
+            if (usingCandidates) {
+                consumedPatches.add(patch);
+                const idx = patches.indexOf(patch);
+                if (idx !== -1) {
+                    patches.splice(idx, 1);
+                    indexedPatchCount--;
+                    indexedLastPatch = patches[patches.length - 1];
+                    splicesSinceRebuild++;
+                }
+            } else {
+                patches.splice(i--, 1);
+                indexedPatchCount--;
+                indexedLastPatch = patches[patches.length - 1];
+                splicesSinceRebuild++;
+            }
         }
 
         // Patch versioning: if this patch was successfully applied, check
@@ -869,6 +1440,18 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, 
                 shouldCheckBuildNumber ? buildNumber : -1,
                 String(moduleId)
             );
+        }
+    }
+
+    if (matchedPatchIndices !== null) {
+        if (matchedPatchIndices.length > 0) {
+            persistentMatches.set(moduleIdKey, matchedPatchIndices);
+            persistentDirty = true;
+            schedulePersistentPatchIndexSave();
+        } else if (!hadConsumedPrefilterHit) {
+            persistentNoMatch.add(moduleIdKey);
+            persistentDirty = true;
+            schedulePersistentPatchIndexSave();
         }
     }
 

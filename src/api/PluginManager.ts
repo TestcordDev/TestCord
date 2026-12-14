@@ -247,8 +247,10 @@ export const startAllPlugins = traceFunction("startAllPlugins", async function s
     // loaded before any isPluginEnabled() call decides whether a plugin may
     // start — otherwise the boot pass would see stale defaults and start
     // plugins the user meant to keep disabled. Both loads are memoized.
-    await PluginHealth.loadSafeMode();
-    await PluginHealth.loadQuarantine();
+    await Promise.all([
+        PluginHealth.loadSafeMode(),
+        PluginHealth.loadQuarantine()
+    ]);
 
     // Activate profiler auto-instrumentation before any plugin runs so timers
     // and listeners created during start() are attributed. Idempotent, so

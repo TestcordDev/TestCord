@@ -13,6 +13,7 @@ import { definePluginSettings, migratePluginSetting } from "@api/Settings";
 import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Devs } from "@utils/constants";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { OptionType } from "@utils/types";
 import { Message, User } from "@vencord/discord-types";
 import { findByPropsLazy, findCssClassesLazy } from "@webpack";
@@ -23,6 +24,8 @@ import { SetTimezoneModal } from "./TimezoneModal";
 
 export let timezones: Record<string, string | null> = {};
 export const DATASTORE_KEY = "vencord-timezones";
+let cancelTimezoneLoad: (() => void) | null = null;
+let timezonesActive = false;
 
 export function resolveUserTimezone(userId: string): string | null {
     const localTimezone = timezones[userId];
@@ -372,21 +375,38 @@ export default definePlugin({
         }
     },
 
-    async start() {
-        timezones = await DataStore.get<Record<string, string>>(DATASTORE_KEY) || {};
+    start() {
+        timezonesActive = true;
+        cancelTimezoneLoad?.();
+        cancelTimezoneLoad = runAfterFirstRender(() => {
+            cancelTimezoneLoad = null;
+            if (!timezonesActive) return;
+            void (async () => {
+                const stored = await DataStore.get<Record<string, string>>(DATASTORE_KEY) || {};
+                if (!timezonesActive) return;
+                timezones = stored;
 
-        if (settings.store.useDatabase) {
-            await loadDatabaseTimezones();
+                if (settings.store.useDatabase) {
+                    await loadDatabaseTimezones();
+                    if (!timezonesActive) return;
 
-            if (!settings.store.askedTimezone) {
-                showNotification({
-                    title: "Timezones",
-                    body: "Want to save your timezone to the database? Click here to set it.",
-                    onClick: () => openModal(modalProps => <SetTimezoneModal userId={UserStore.getCurrentUser().id} modalProps={modalProps} database={true} />)
-                });
-                settings.store.askedTimezone = true;
-            }
-        }
+                    if (!settings.store.askedTimezone) {
+                        showNotification({
+                            title: "Timezones",
+                            body: "Want to save your timezone to the database? Click here to set it.",
+                            onClick: () => openModal(modalProps => <SetTimezoneModal userId={UserStore.getCurrentUser().id} modalProps={modalProps} database={true} />)
+                        });
+                        settings.store.askedTimezone = true;
+                    }
+                }
+            })();
+        }, { delayMs: 700, fallbackMs: 12_000 });
+    },
+
+    stop() {
+        timezonesActive = false;
+        cancelTimezoneLoad?.();
+        cancelTimezoneLoad = null;
     },
 
     settings,
