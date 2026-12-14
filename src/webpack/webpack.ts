@@ -86,15 +86,53 @@ export const stringMatches = (s: string, filter: CodeFilter) => {
  * builds per find, which is where the ~14ms per lookup went, and why it was worst on a
  * fresh build when nothing had been asked yet.
  *
- * The result only depends on the function object, so memoise it. One WeakMap lookup
- * replaces the serialisation, and every later byCode filter over the same module is free.
+ * The result only depends on the function object, so memoise it during active lookup
+ * bursts (such as boot). Because wreq.c retains module exports for the whole session,
+ * an eternal WeakMap pins tens of megabytes of serialised function bodies forever, so
+ * drop the cache after 30s of lookup inactivity and allow explicit idle eviction.
  */
-const fnSourceCache = new WeakMap<Function, string>();
+const FN_SOURCE_CACHE_IDLE_TTL_MS = 30_000;
+let fnSourceCache = new WeakMap<Function, string>();
+let fnSourceCacheDirty = false;
+let fnSourceCacheLastUse = 0;
+let fnSourceCacheEvictTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function clearFnSourceCache() {
+    if (fnSourceCacheEvictTimer !== null) {
+        clearTimeout(fnSourceCacheEvictTimer);
+        fnSourceCacheEvictTimer = null;
+    }
+    if (fnSourceCacheDirty) {
+        fnSourceCache = new WeakMap<Function, string>();
+        fnSourceCacheDirty = false;
+    }
+}
+
+function scheduleFnSourceCacheEviction(delayMs = FN_SOURCE_CACHE_IDLE_TTL_MS) {
+    if (fnSourceCacheEvictTimer !== null) return;
+    fnSourceCacheEvictTimer = setTimeout(() => {
+        fnSourceCacheEvictTimer = null;
+        if (!fnSourceCacheDirty) return;
+        const remaining = FN_SOURCE_CACHE_IDLE_TTL_MS - (Date.now() - fnSourceCacheLastUse);
+        if (remaining > 500) {
+            scheduleFnSourceCacheEviction(remaining);
+            return;
+        }
+        fnSourceCache = new WeakMap<Function, string>();
+        fnSourceCacheDirty = false;
+    }, delayMs);
+}
+
 function fnSource(fn: Function) {
     let source = fnSourceCache.get(fn);
     if (source === undefined) {
         source = fnToString.call(fn);
         fnSourceCache.set(fn, source);
+        fnSourceCacheDirty = true;
+    }
+    fnSourceCacheLastUse = Date.now();
+    if (fnSourceCacheEvictTimer === null) {
+        scheduleFnSourceCacheEviction();
     }
     return source;
 }

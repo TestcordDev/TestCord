@@ -6,17 +6,27 @@
 
 import { isEquicordPluginDev, isTestcordPluginDev } from "@utils/misc";
 import type { Plugin } from "@utils/types";
-import equicordTestcordModifiedIconBase64 from "file://../../browser/Equicord_Testcord_Modified_PluginIcon.png?base64";
-import equicordVencordTestcordModifiedIconBase64 from "file://../../browser/Equicord_Vencord_Testcord_Modified_PluginIcon.png?base64";
-import testcordPluginIconBase64 from "file://../../browser/icon.png?base64";
-import modifiedVencordPluginIconBase64 from "file://../../browser/Modified_Vencord_PluginIcon.png?base64";
-import vencordTestcordModifiedIconBase64 from "file://../../browser/Vencord_Testcord_Modified_PluginIcon.png?base64";
 
-export const TestcordPluginIconUrl = `data:image/png;base64,${testcordPluginIconBase64}`;
-export const ModifiedVencordPluginIconUrl = `data:image/png;base64,${modifiedVencordPluginIconBase64}`;
-export const EquicordTestcordModifiedIconUrl = `data:image/png;base64,${equicordTestcordModifiedIconBase64}`;
-export const VencordTestcordModifiedIconUrl = `data:image/png;base64,${vencordTestcordModifiedIconBase64}`;
-export const EquicordVencordTestcordModifiedIconUrl = `data:image/png;base64,${equicordVencordTestcordModifiedIconBase64}`;
+function toPngDataUrl(mod: unknown): string {
+    const b64 = typeof mod === "string" ? mod : (mod as { default: string; }).default;
+    return `data:image/png;base64,${b64}`;
+}
+
+export const TestcordPluginIconUrl = (IS_WEB || IS_EXTENSION || IS_USERSCRIPT)
+    ? toPngDataUrl(require("file://../../browser/icon.png?base64"))
+    : "vencord:///assets/icon.png";
+export const ModifiedVencordPluginIconUrl = (IS_WEB || IS_EXTENSION || IS_USERSCRIPT)
+    ? toPngDataUrl(require("file://../../browser/Modified_Vencord_PluginIcon.png?base64"))
+    : "vencord:///assets/Modified_Vencord_PluginIcon.png";
+export const EquicordTestcordModifiedIconUrl = (IS_WEB || IS_EXTENSION || IS_USERSCRIPT)
+    ? toPngDataUrl(require("file://../../browser/Equicord_Testcord_Modified_PluginIcon.png?base64"))
+    : "vencord:///assets/Equicord_Testcord_Modified_PluginIcon.png";
+export const VencordTestcordModifiedIconUrl = (IS_WEB || IS_EXTENSION || IS_USERSCRIPT)
+    ? toPngDataUrl(require("file://../../browser/Vencord_Testcord_Modified_PluginIcon.png?base64"))
+    : "vencord:///assets/Vencord_Testcord_Modified_PluginIcon.png";
+export const EquicordVencordTestcordModifiedIconUrl = (IS_WEB || IS_EXTENSION || IS_USERSCRIPT)
+    ? toPngDataUrl(require("file://../../browser/Equicord_Vencord_Testcord_Modified_PluginIcon.png?base64"))
+    : "vencord:///assets/Equicord_Vencord_Testcord_Modified_PluginIcon.png";
 
 const TESTCORD_MODIFIED_EQUICORD_FOLDERS = new Set([
     "altKrispSwitch", "autoZipper", "bannersEverywhere", "baseDecoder", "betterActivities",

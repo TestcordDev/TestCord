@@ -11,6 +11,24 @@ export function createAndAppendStyle(id: string, target: HTMLElement) {
     return style;
 }
 
+// Preserve Discord's tab, quest and loading indicators only when the entire
+// selector can be expressed without :has(). Otherwise use the normal strip path.
+export function rewriteDiscordSelector(selector: string): string | null {
+    let replacement: string;
+    if (/>\s*:not\(\.trailButton_/.test(selector)) {
+        replacement = selector.replace(/:has\(\.trailButton_[\w-]+\)/g, "");
+    } else if (selector.includes(".withQuestHomeHeroContent_")) {
+        replacement = selector
+            .replaceAll(":has(:focus-visible) a", " a:focus-visible")
+            .replaceAll(":has(:focus-visible) svg", " a:focus-visible svg");
+    } else if (selector.trimStart().startsWith(".skeletonCell_")) {
+        replacement = selector.replace(/:has\(\[data-expression-loading\]\)\s+img\s*$/, " img[data-expression-loading]");
+    } else {
+        return null;
+    }
+    return /:has\(/i.test(replacement) ? null : replacement;
+}
+
 export const classNameToSelector = (name: string, prefix = "") => name.split(" ").map(n => `.${prefix}${n}`).join("");
 
 export type ClassNameFactoryArg = string | string[] | Record<string, unknown> | false | null | undefined | 0 | "";

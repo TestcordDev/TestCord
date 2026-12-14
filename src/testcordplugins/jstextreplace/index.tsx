@@ -11,13 +11,42 @@ import { Button } from "@components/Button";
 import { ErrorCard } from "@components/ErrorCard";
 import { Paragraph } from "@components/Paragraph";
 import { TestcordDevs } from "@utils/constants";
-import definePlugin, { OptionType } from "@utils/types";
-import ace from "file://ace/ace.js?minify";
-import highlighter from "file://ace/highlighter.js?minify";
-import theme from "file://ace/theme.js?minify";
+import definePlugin, { OptionType, PluginNative } from "@utils/types";
 
 import { RuleRow } from "./components/RuleRow";
 import { applyRules, makeEmptyRule, type Rule } from "./rules";
+
+const Native = IS_WEB || IS_EXTENSION || IS_USERSCRIPT
+    ? null
+    : VencordNative.pluginHelpers.JSTextReplace as PluginNative<typeof import("./native")>;
+
+function unwrapText(mod: unknown): string {
+    return typeof mod === "string" ? mod : (mod as { default: string; }).default;
+}
+
+let aceLoaded = false;
+async function ensureAceLoaded() {
+    if (aceLoaded) return;
+    aceLoaded = true;
+    if (IS_WEB || IS_EXTENSION || IS_USERSCRIPT) {
+        (0, eval)(unwrapText(require("file://ace/ace.js?minify")));
+        (0, eval)(unwrapText(require("file://ace/theme.js?minify")));
+        (0, eval)(unwrapText(require("file://ace/highlighter.js?minify")));
+        return;
+    }
+    try {
+        const scripts = await Native?.getAceScripts();
+        if (!scripts) {
+            aceLoaded = false;
+            return;
+        }
+        (0, eval)(scripts.ace);
+        (0, eval)(scripts.theme);
+        (0, eval)(scripts.highlighter);
+    } catch {
+        aceLoaded = false;
+    }
+}
 
 const settings = definePluginSettings({
     addRule: {
@@ -80,9 +109,7 @@ export default definePlugin({
     ),
 
     start() {
-        (0, eval)(ace);
-        (0, eval)(theme);
-        (0, eval)(highlighter);
+        void ensureAceLoaded();
     },
 
     async onBeforeMessageSend(channelId, message) {

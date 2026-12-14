@@ -138,6 +138,7 @@ const trackedListenerFns = new WeakSet<EventListenerOrEventListenerObject>();
 let totalTrackedListeners = 0;
 const listenerCountByPlugin = new Map<string, number>();
 const sourceSnippets = new Map<string, SourceSnippet[]>();
+const pendingPatchSnippetPlugins = new Map<string, Plugin>();
 const measuredFunctions = new WeakSet<object>();
 
 /**
@@ -330,6 +331,13 @@ function rememberPatchSnippets(plugin: Plugin) {
             );
         }
     }
+}
+
+function ensurePatchSnippets(pluginName: string) {
+    const plugin = pendingPatchSnippetPlugins.get(pluginName);
+    if (!plugin) return;
+    pendingPatchSnippetPlugins.delete(pluginName);
+    rememberPatchSnippets(plugin);
 }
 
 function asRecord(value: unknown) {
@@ -649,7 +657,9 @@ export const PluginProfiler = {
             const pluginRecord = asRecord(plugin);
             if (!pluginRecord) return;
 
-            rememberPatchSnippets(plugin);
+            if (plugin.patches?.length) {
+                pendingPatchSnippetPlugins.set(plugin.name, plugin);
+            }
 
             wrapObjectMethod(pluginRecord, "onBeforeMessageSend", plugin.name, "message send");
             wrapObjectMethod(pluginRecord, "onBeforeMessageEdit", plugin.name, "message edit");
@@ -1031,6 +1041,7 @@ export const PluginProfiler = {
     },
 
     getSourceSnippets(pluginName: string): SourceSnippet[] {
+        ensurePatchSnippets(pluginName);
         return sourceSnippets.get(pluginName) ?? [];
     },
 
@@ -1102,7 +1113,7 @@ export const PluginProfiler = {
             advisory,
             surfaces,
             hotSurface: hotSurface ?? "No samples",
-            snippets: sourceSnippets.get(pluginName) ?? [],
+            snippets: this.getSourceSnippets(pluginName),
             scope,
             sessionTotalCpuTimeMs: Math.round((session?.cpuTimeMs ?? 0) * 10) / 10,
             sessionCallCount: session?.callCount ?? 0,

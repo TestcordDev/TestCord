@@ -7,7 +7,6 @@
 import { THEMES_DIR } from "@main/utils/constants";
 import { ensureSafePath } from "@main/utils/ensureSafePath";
 import { app, BrowserWindow, nativeImage, net, session, shell } from "electron";
-import iconData from "file://../../../browser/icon.png?base64";
 import { join } from "path";
 import { pathToFileURL } from "url";
 
@@ -37,7 +36,13 @@ const DISCORD_ATTACHMENT_HOSTS = new Set(["cdn.discordapp.com", "media.discordap
 const EXTERNAL_HOSTS = new Set(["discord.com", "ptb.discord.com", "canary.discord.com", "support.discord.com", "discord.gg"]);
 const PROFILE_ID_RE = /^[a-z0-9_-]{1,32}$/i;
 const DISCORD_USER_ID_RE = /^\d{17,20}$/;
-const ICON = nativeImage.createFromDataURL(`data:image/png;base64,${iconData}`);
+let cachedIcon: Electron.NativeImage | undefined;
+function getMultiInstanceIcon(): Electron.NativeImage {
+    if (!cachedIcon) {
+        cachedIcon = nativeImage.createFromPath(join(__dirname, "assets", "icon.png"));
+    }
+    return cachedIcon;
+}
 const openWindows = new Map<string, {
     ses: Electron.Session;
     win: BrowserWindow;
@@ -383,7 +388,7 @@ export async function openInstance(
             autoHideMenuBar: true,
             backgroundColor: "#313338",
             darkTheme: true,
-            icon: mode === "detached" ? ICON : undefined,
+            icon: mode === "detached" ? getMultiInstanceIcon() : undefined,
             show: false,
             webPreferences: {
                 preload: join(__dirname, "preload.js"),

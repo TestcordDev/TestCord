@@ -20,7 +20,6 @@ import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { waitFor } from "@webpack";
 import { ContextMenuApi, DisplayProfileUtils, Menu, showToast, Toasts, Tooltip, UserProfileStore, UserStore, useState } from "@webpack/common";
-import testcordArtistIconBase64 from "file://../../../../browser/TestcordArtist.png?base64";
 
 import Plugins, { PluginMeta } from "~plugins";
 
@@ -50,7 +49,16 @@ const TESTCORD_CONTRIBUTOR_BADGE = TESTCORD_CONTRIBUTOR_BADGE_URLS[0];
 const USERPLUGIN_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/icons/misc/userplugin.png";
 const TESTCORD_ARTIST_BADGE_URLS = getRawAssetUrls("browser/TestcordArtist.png");
 
-const TESTCORD_ARTIST_BADGE = `data:image/png;base64,${testcordArtistIconBase64}`;
+function getTestcordArtistBadgeUrl(): string {
+    if (IS_WEB || IS_EXTENSION || IS_USERSCRIPT) {
+        const mod: unknown = require("file://../../../../browser/TestcordArtist.png?base64");
+        const b64 = typeof mod === "string" ? mod : (mod as { default: string; }).default;
+        return `data:image/png;base64,${b64}`;
+    }
+    return "vencord:///assets/TestcordArtist.png";
+}
+
+const TESTCORD_ARTIST_BADGE = getTestcordArtistBadgeUrl();
 
 const activeTbadgesRawBase = TESTCORD_TBADGES_GITLAB_RAW_BASE;
 

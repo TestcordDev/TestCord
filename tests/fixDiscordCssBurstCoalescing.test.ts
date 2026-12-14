@@ -11,6 +11,8 @@ import vm from "node:vm";
 
 import esbuild from "esbuild";
 
+import { rewriteDiscordSelector } from "../src/utils/css";
+
 type FakeRule = { selectorText: string; cssText: string; cssRules?: FakeRule[]; };
 
 function rule(selectorText: string, body = ""): FakeRule {
@@ -51,6 +53,7 @@ test("style reload bursts scan each sheet once without caching away later rules"
     }
 
     const sandbox = {
+        rewriteDiscordSelector,
         document: { styleSheets: [], head: {}, querySelector: () => null },
         Devs: { Ven: {} },
         StartAt: { DOMContentLoaded: 0 },

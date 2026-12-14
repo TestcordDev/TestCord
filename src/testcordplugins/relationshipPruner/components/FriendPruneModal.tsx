@@ -6,13 +6,12 @@
 
 import { ModalCloseButton, ModalContent, ModalHeader, ModalRoot, ModalSize } from "@utils/modal";
 import { findByCodeLazy,findByPropsLazy } from "@webpack";
-import { Button, ChannelStore, MessageStore, RelationshipStore, Text, UserStore, useState } from "@webpack/common";
+import { Button, ChannelStore, MessageStore, moment, RelationshipStore, Text, UserStore, useState } from "@webpack/common";
 
 import { cl } from "../index";
 import { InfoWithIcon } from "./InfoWithIcon";
 const getCreatedAtDate = findByCodeLazy('month:"short",day:"numeric"');
 const locale = findByPropsLazy("getLocale");
-import moment from "moment";
 
 import constants from "../constants";
 

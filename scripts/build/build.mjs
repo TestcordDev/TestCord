@@ -20,10 +20,11 @@
 // @ts-check
 
 import { createPackage } from "@electron/asar";
-import { readdir, rm, writeFile } from "fs/promises";
+import { copyFile, mkdir, readdir, rm, writeFile } from "fs/promises";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 
+import { getPluginTarget } from "../utils.mjs";
 import {
     BUILD_TIMESTAMP,
     commonOpts,
@@ -90,9 +91,9 @@ const sourceMapFooter = (s) =>
 const sourcemap = watch ? "inline" : omitSourceMaps ? false : "external";
 
 /**
- * @type {import("esbuild").Plugin}
+ * @type {(kind: "discordDesktop" | "equibop") => import("esbuild").Plugin}
  */
-const globNativesPlugin = {
+const globNativesPlugin = (kind) => ({
     name: "glob-natives-plugin",
     setup: (build) => {
         const filter = /^~pluginNatives$/;
@@ -124,7 +125,20 @@ const globNativesPlugin = {
                 if (!(await exists(dirPath))) continue;
                 const plugins = await readdir(dirPath, { withFileTypes: true });
                 for (const file of plugins) {
+                    if (!file.isDirectory()) continue;
                     const fileName = file.name;
+                    const target = getPluginTarget(fileName);
+                    if (target && !IS_REPORTER) {
+                        const excluded =
+                            (target === "dev" && !IS_DEV) ||
+                            (target === "web" && kind === "discordDesktop") ||
+                            (target === "browser") ||
+                            (target === "discordDesktop" && kind !== "discordDesktop") ||
+                            (target === "vesktop" && kind !== "equibop") ||
+                            (target === "equibop" && kind !== "equibop");
+                        if (excluded) continue;
+                    }
+
                     const nativePath = join(dirPath, fileName, "native.ts");
                     const indexNativePath = join(
                         dirPath,
@@ -164,7 +178,7 @@ const globNativesPlugin = {
             };
         });
     },
-};
+});
 
 /** @type {import("esbuild").BuildOptions[]} */
 const buildConfigs = [
@@ -187,7 +201,7 @@ const buildConfigs = [
         plugins: [
             // @ts-ignore this is never undefined
             ...nodeCommonOpts.plugins,
-            globNativesPlugin,
+            globNativesPlugin("discordDesktop"),
         ],
         define: {
             ...defines,
@@ -261,7 +275,11 @@ const buildConfigs = [
                 sourceMapFooter("main"),
         },
         sourcemap,
-        plugins: [...nodeCommonOpts.plugins, globNativesPlugin],
+        plugins: [
+            // @ts-ignore this is never undefined
+            ...nodeCommonOpts.plugins,
+            globNativesPlugin("equibop"),
+        ],
         define: {
             ...defines,
             IS_DISCORD_DESKTOP: "false",
@@ -348,6 +366,96 @@ if (omitSourceMaps) {
                     .map((name) => rm(join(dir, name), { force: true })),
             );
         }),
+    );
+}
+
+const desktopStaticAssets = [
+    "browser/TestCordLogo.png",
+    "browser/icon.png",
+    "browser/donate.webp",
+    "browser/TestcordArtist.png",
+    "browser/Modified_Vencord_PluginIcon.png",
+    "browser/Equicord_Testcord_Modified_PluginIcon.png",
+    "browser/Vencord_Testcord_Modified_PluginIcon.png",
+    "browser/Equicord_Vencord_Testcord_Modified_PluginIcon.png",
+];
+await Promise.all(
+    ["dist/desktop/assets", "dist/equibop/assets"].map(async destDir => {
+        await mkdir(destDir, { recursive: true });
+        await Promise.all(
+            desktopStaticAssets.map(async srcPath => {
+                if (await exists(srcPath)) {
+                    const name = srcPath.split("/").pop();
+                    if (name) await copyFile(srcPath, join(destDir, name));
+                }
+            })
+        );
+    })
+);
+
+const songLinkAssetDir = "src/equicordplugins/songLink.desktop/assets";
+if (await exists(songLinkAssetDir)) {
+    const songLinkFiles = (await readdir(songLinkAssetDir)).filter(f => f.endsWith(".png"));
+    await Promise.all(
+        ["dist/desktop/assets/songlink", "dist/equibop/assets/songlink"].map(async destDir => {
+            await mkdir(destDir, { recursive: true });
+            await Promise.all(
+                songLinkFiles.map(f => copyFile(join(songLinkAssetDir, f), join(destDir, f)))
+            );
+        })
+    );
+}
+
+const pinterestToolIcon = "src/testcordplugins/PinterestTool/assets/icon.png";
+if (await exists(pinterestToolIcon)) {
+    await Promise.all(
+        ["dist/desktop/assets/pinterest-tool", "dist/equibop/assets/pinterest-tool"].map(async destDir => {
+            await mkdir(destDir, { recursive: true });
+            await copyFile(pinterestToolIcon, join(destDir, "icon.png"));
+        })
+    );
+}
+
+const aceAssetDir = "src/testcordplugins/jstextreplace/ace";
+if (await exists(aceAssetDir)) {
+    const aceFiles = (await readdir(aceAssetDir)).filter(f => f.endsWith(".js"));
+    await Promise.all(
+        ["dist/desktop/assets/ace", "dist/equibop/assets/ace"].map(async destDir => {
+            await mkdir(destDir, { recursive: true });
+            await Promise.all(
+                aceFiles.map(f => copyFile(join(aceAssetDir, f), join(destDir, f)))
+            );
+        })
+    );
+}
+
+const jsqrScriptPath = "node_modules/jsqr/dist/jsQR.js";
+if (await exists(jsqrScriptPath)) {
+    await Promise.all(
+        ["dist/desktop/assets/jsqr", "dist/equibop/assets/jsqr"].map(async destDir => {
+            await mkdir(destDir, { recursive: true });
+            await copyFile(jsqrScriptPath, join(destDir, "jsQR.js"));
+        })
+    );
+}
+
+const goLiveAssetDir = "src/testcordplugins/GoLiveBypass/assets";
+const includeGoLiveLinuxAssets = IS_STANDALONE || process.platform === "linux";
+if (includeGoLiveLinuxAssets && (await exists(goLiveAssetDir))) {
+    const assetFiles = (await readdir(goLiveAssetDir)).filter(f => f.endsWith(".gz"));
+    await Promise.all(
+        ["dist/desktop/assets/golive", "dist/equibop/assets/golive"].map(async destDir => {
+            await mkdir(destDir, { recursive: true });
+            await Promise.all(
+                assetFiles.map(f => copyFile(join(goLiveAssetDir, f), join(destDir, f)))
+            );
+        })
+    );
+} else {
+    await Promise.all(
+        ["dist/desktop/assets/golive", "dist/equibop/assets/golive"].map(destDir =>
+            rm(destDir, { recursive: true, force: true })
+        )
     );
 }
 

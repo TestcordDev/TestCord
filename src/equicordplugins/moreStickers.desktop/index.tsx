@@ -17,7 +17,7 @@ import { React } from "@webpack/common";
 import { Packs, PickerContent, PickerHeader, PickerSidebar, Wrapper } from "./components";
 import { getStickerPack, getStickerPackMetas } from "./stickers";
 import { StickerPack, StickerPackMeta } from "./types";
-import { cl, FFmpegStateContext, loadFFmpeg } from "./utils";
+import { cl, getFFmpegStateContext, loadFFmpeg } from "./utils";
 
 export const settings = definePluginSettings({
     promptToUpload: {
@@ -114,6 +114,7 @@ export default definePlugin({
         channel: Channel,
         closePopout: () => void;
     }) => {
+        const FFmpegStateContext = getFFmpegStateContext();
         if (FFmpegStateContext === undefined) {
             return <div>FFmpegStateContext is undefined</div>;
         }

@@ -69,6 +69,7 @@ class DnsResolverEngine {
     private isDiagnosticRunning = false;
     private abortDiagnosticController: AbortController | null = null;
     private isInitialized = false;
+    private settingsLoaded = false;
     private dnsEnabled = true;
     private appliedDns = false;
     private appliedDohUrl: string | null = null;
@@ -83,7 +84,7 @@ class DnsResolverEngine {
     public init() {
         if (this.isInitialized) return;
         this.isInitialized = true;
-        this.loadSettings();
+        if (!this.settingsLoaded) this.loadSettings();
 
         if (app.isReady()) {
             this.applyStartupConfig();
@@ -226,6 +227,7 @@ class DnsResolverEngine {
     }
 
     private loadSettings() {
+        this.settingsLoaded = true;
         try {
             if (existsSync(PRIVACY_SETTINGS_FILE)) {
                 const data = JSON.parse(readFileSync(PRIVACY_SETTINGS_FILE, "utf-8"));
