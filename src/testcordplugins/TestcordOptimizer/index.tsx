@@ -1843,18 +1843,27 @@ export default definePlugin({
 
     installMemoryManager() {
         const intervalMs = settings.store.memoryCheckSeconds * 1000;
-        const perf = performance as Performance & { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number; }; };
-        if (!perf.memory) {
-            if (settings.store.verboseLogging) logger.info("performance.memory unavailable; memory manager idle");
+        const perf = performance as Performance & { memory?: { usedJSHeapSize: number; totalJSHeapSize?: number; jsHeapSizeLimit: number; }; };
+        const pu = (window as any).DiscordNative?.processUtils;
+        if (!perf.memory && !pu?.getHeapStats) {
+            if (settings.store.verboseLogging) logger.info("Heap metrics unavailable; memory manager idle");
             return;
         }
 
         this.memoryTimer = setInterval(() => {
             try {
-                const m = perf.memory;
-                if (!m) return;
-                const ratio = m.usedJSHeapSize / m.jsHeapSizeLimit;
-                if (ratio > 0.75) {
+                if (RuntimeInteractions.isActive()) return;
+                let usedMB = 0;
+                let totalMB = 0;
+                const hs = pu?.getHeapStats?.();
+                if (hs && typeof hs.usedHeapSize === "number") {
+                    usedMB = hs.usedHeapSize / 1024;
+                    totalMB = (hs.totalPhysicalSize ?? hs.usedHeapSize) / 1024;
+                } else if (perf.memory) {
+                    usedMB = perf.memory.usedJSHeapSize / 1048576;
+                    totalMB = (perf.memory.totalJSHeapSize ?? perf.memory.usedJSHeapSize) / 1048576;
+                }
+                if (usedMB > 240 || totalMB - usedMB > 60) {
                     if (this.networkCache.size > 50) {
                         const half = Math.floor(this.networkCacheOrder.length / 2);
                         for (let i = 0; i < half; i++) {
@@ -1862,8 +1871,12 @@ export default definePlugin({
                             if (k) this.networkCache.delete(k);
                         }
                     }
+                    if (!IS_WEB && !IS_EXTENSION && !IS_USERSCRIPT) {
+                        VencordNative?.native?.clearResourceCache?.();
+                    }
+                    pu?.purgeMemory?.();
                     if (settings.store.verboseLogging) {
-                        logger.info(`Heap ratio ${(ratio * 100).toFixed(1)}% — trimmed caches`);
+                        logger.info(`Heap ${usedMB.toFixed(1)}/${totalMB.toFixed(1)} MB — trimmed caches`);
                     }
                 }
             } catch (err) {
@@ -2874,31 +2887,36 @@ export default definePlugin({
 
         this.cacheTrimTimer = setInterval(() => {
             try {
+                if (RuntimeInteractions.isActive()) return;
                 const cutoff = Date.now() - minutes * 60_000;
-                const channels = MessageStore?.getMessages;
-                if (!channels || typeof channels !== "function") return;
-                const store = (MessageStore as any);
-                const allChannels = store._messagesByChannel || (store as any).getMutableAllMessages?.() || {};
-                const keys = Object.keys(allChannels);
+                const activeChannelId = SelectedChannelStore?.getChannelId();
+                const cacheMod = find(
+                    m => m && typeof m.getOrCreate === "function" && typeof m.commit === "function" && typeof m.clearCache === "function" && typeof m.forEach === "function"
+                ) as { forEach(cb: (cm: unknown, cid: string) => void): void; clearCache(cid: string): void; } | undefined;
+                if (!cacheMod) return;
+
+                const cachedIds: string[] = [];
+                cacheMod.forEach((_cm, cid) => {
+                    if (cid) cachedIds.push(cid);
+                });
+                const cachedSet = new Set(cachedIds);
+
                 let trimmed = 0;
-                for (const chId of keys) {
+                for (let i = 0; i < cachedIds.length; i++) {
+                    const chId = cachedIds[i];
+                    if (chId === activeChannelId) continue;
                     const last = lastActivity.get(chId);
                     if (last && last > cutoff) continue;
-                    const msgs = allChannels[chId];
-                    if (!msgs || typeof msgs.size !== "number" || msgs.size <= 50) continue;
-                    // ponytail: pokes MessageStore internals (_messagesByChannel/.slice); will no-op if Discord renames them
-                    if (typeof msgs.slice !== "function") continue;
-                    const targetSize = Math.max(50, Math.floor(msgs.size * 0.5));
-                    if (store._messagesByChannel) {
-                        store._messagesByChannel[chId] = msgs.slice(0, targetSize);
-                    }
-                    trimmed++;
+                    try {
+                        cacheMod.clearCache(chId);
+                        trimmed++;
+                    } catch { }
                 }
                 for (const [chId, last] of lastActivity) {
-                    if (last <= cutoff && !allChannels[chId]) lastActivity.delete(chId);
+                    if (last <= cutoff && !cachedSet.has(chId)) lastActivity.delete(chId);
                 }
                 if (trimmed && settings.store.verboseLogging) {
-                    logger.info(`Trimmed ${trimmed} channel message caches`);
+                    logger.info(`Trimmed ${trimmed} stale channel message caches`);
                 }
             } catch (err) {
                 if (settings.store.verboseLogging) logger.warn("Message cache trim failed", err);
