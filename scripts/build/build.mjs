@@ -373,6 +373,19 @@ await Promise.all(
     })
 );
 
+const aceAssetDir = "src/testcordplugins/jstextreplace/ace";
+if (await exists(aceAssetDir)) {
+    const aceFiles = (await readdir(aceAssetDir)).filter(f => f.endsWith(".js"));
+    await Promise.all(
+        ["dist/desktop/assets/ace", "dist/equibop/assets/ace"].map(async destDir => {
+            await mkdir(destDir, { recursive: true });
+            await Promise.all(
+                aceFiles.map(f => copyFile(join(aceAssetDir, f), join(destDir, f)))
+            );
+        })
+    );
+}
+
 const goLiveAssetDir = "src/testcordplugins/GoLiveBypass/assets";
 if (await exists(goLiveAssetDir)) {
     const assetFiles = (await readdir(goLiveAssetDir)).filter(f => f.endsWith(".gz"));

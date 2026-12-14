@@ -12,12 +12,37 @@ import { ErrorCard } from "@components/ErrorCard";
 import { Paragraph } from "@components/Paragraph";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import ace from "file://ace/ace.js?minify";
-import highlighter from "file://ace/highlighter.js?minify";
-import theme from "file://ace/theme.js?minify";
 
 import { RuleRow } from "./components/RuleRow";
 import { applyRules, makeEmptyRule, type Rule } from "./rules";
+
+function unwrapText(mod: unknown): string {
+    return typeof mod === "string" ? mod : (mod as { default: string; }).default;
+}
+
+let aceLoaded = false;
+async function ensureAceLoaded() {
+    if (aceLoaded) return;
+    aceLoaded = true;
+    if (IS_WEB || IS_EXTENSION || IS_USERSCRIPT) {
+        (0, eval)(unwrapText(require("file://ace/ace.js?minify")));
+        (0, eval)(unwrapText(require("file://ace/theme.js?minify")));
+        (0, eval)(unwrapText(require("file://ace/highlighter.js?minify")));
+        return;
+    }
+    try {
+        const [ace, theme, highlighter] = await Promise.all([
+            fetch("vencord:///assets/ace/ace.js").then(r => r.text()),
+            fetch("vencord:///assets/ace/theme.js").then(r => r.text()),
+            fetch("vencord:///assets/ace/highlighter.js").then(r => r.text()),
+        ]);
+        (0, eval)(ace);
+        (0, eval)(theme);
+        (0, eval)(highlighter);
+    } catch {
+        aceLoaded = false;
+    }
+}
 
 const settings = definePluginSettings({
     addRule: {
@@ -80,9 +105,7 @@ export default definePlugin({
     ),
 
     start() {
-        (0, eval)(ace);
-        (0, eval)(theme);
-        (0, eval)(highlighter);
+        void ensureAceLoaded();
     },
 
     async onBeforeMessageSend(channelId, message) {
