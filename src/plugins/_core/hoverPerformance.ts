@@ -8,11 +8,10 @@ import "./hoverPerformance.css";
 
 import { RuntimeInteractions } from "@api/RuntimeInterposition";
 import { Devs } from "@utils/constants";
+import { startMemoryHygiene, stopMemoryHygiene } from "@utils/memoryHygiene";
 import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { React } from "@webpack/common";
-
-import { startMemoryHygiene, stopMemoryHygiene } from "./memoryHygiene";
 
 interface NameplateCanvasProps {
     staticAsset: string;
