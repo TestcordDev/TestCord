@@ -12,6 +12,8 @@ import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { React } from "@webpack/common";
 
+import { startMemoryHygiene, stopMemoryHygiene } from "./memoryHygiene";
+
 interface NameplateCanvasProps {
     staticAsset: string;
     animatedAsset: string;
@@ -716,6 +718,10 @@ export default definePlugin({
 
     start() {
         startStylesheetConsolidation();
+        startMemoryHygiene({
+            getLastUserInputTs: () => lastUserInputTs,
+            isUserInteracting,
+        });
         window.addEventListener("pointerdown", markUserInput, { capture: true, passive: true });
         window.addEventListener("pointermove", markPointerMove, { capture: true, passive: true });
         window.addEventListener("keydown", markUserInput, { capture: true, passive: true });
@@ -723,6 +729,7 @@ export default definePlugin({
     },
 
     stop() {
+        stopMemoryHygiene();
         window.removeEventListener("pointerdown", markUserInput, { capture: true });
         window.removeEventListener("pointermove", markPointerMove, { capture: true });
         window.removeEventListener("keydown", markUserInput, { capture: true });
