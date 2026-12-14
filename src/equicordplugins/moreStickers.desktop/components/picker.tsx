@@ -6,7 +6,7 @@
 
 import { PickerContent, PickerContentHeader, PickerContentRow, PickerContentRowGrid, PickerHeaderProps, SidebarProps, Sticker, StickerCategoryType, StickerPack } from "@equicordplugins/moreStickers.desktop/types";
 import { sendSticker } from "@equicordplugins/moreStickers.desktop/upload";
-import { clPicker, FFmpegStateContext } from "@equicordplugins/moreStickers.desktop/utils";
+import { clPicker, getFFmpegStateContext } from "@equicordplugins/moreStickers.desktop/utils";
 import { debounce } from "@shared/debounce";
 import { Modal,openModal, React, TextInput } from "@webpack/common";
 import { JSX } from "react";
@@ -95,6 +95,7 @@ function PickerContentRowGrid({
     onSend = () => { },
     isHovered = false
 }: PickerContentRowGrid) {
+    const FFmpegStateContext = getFFmpegStateContext();
     if (FFmpegStateContext === undefined) {
         return <div>FFmpegStateContext is undefined</div>;
     }

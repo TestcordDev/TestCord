@@ -7,7 +7,7 @@
 import { definePluginSettings } from "@api/Settings";
 import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal, RenderModalProps } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
-import { findByPropsLazy, waitFor } from "@webpack";
+import { find, findByPropsLazy } from "@webpack";
 import { Button, Forms, React, RestAPI, TextInput, Toasts } from "@webpack/common";
 
 const UserStore = findByPropsLazy("getCurrentUser", "getUser");
@@ -19,6 +19,12 @@ const AuthStore = findByPropsLazy("getId", "getToken");
 const TabBar = findByPropsLazy("Header", "Item", "Separator", "Panel");
 
 let UserClass: any = null;
+function getUserClass() {
+    if (!UserClass) {
+        UserClass = find((m: any) => m?.prototype?.getAvatarURL && m?.prototype?.hasAvatarForGuild) ?? null;
+    }
+    return UserClass;
+}
 
 let _GuildsTreeClass: any = null;
 function getGuildsTreeClass() {
@@ -31,11 +37,6 @@ function getGuildsTreeClass() {
     }
     return _GuildsTreeClass;
 }
-
-waitFor(
-    (m: any) => m?.prototype?.getAvatarURL && m?.prototype?.hasAvatarForGuild,
-    (m: any) => { UserClass = m; }
-);
 
 const settings = definePluginSettings({
     fakeAccounts: {
@@ -75,11 +76,12 @@ let _fakeSessionActive = false;
 let _fakeSessionUser: FakeAccount | null = null;
 
 function buildUserObject(acc: FakeAccount): any {
-    if (!UserClass) {
+    const UserCtor = getUserClass();
+    if (!UserCtor) {
         console.warn("[FakeAccount] UserClass not available");
         return null;
     }
-    return new UserClass({
+    return new UserCtor({
         id: acc.id,
         username: acc.username,
         discriminator: acc.discriminator ?? "0",
@@ -493,7 +495,7 @@ export default definePlugin({
 
     injectFakes(realUsers: any[]): any[] {
         const fakes = parseFakeAccounts();
-        if (!fakes.length || !UserClass) return realUsers ?? [];
+        if (!fakes.length || !getUserClass()) return realUsers ?? [];
         return [...(realUsers ?? []), ...fakes.map(f => {
             const u = buildUserObject(f);
             if (!u) return null;

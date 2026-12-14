@@ -16,10 +16,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { filters, waitFor } from "@webpack";
+import { findByPropsLazy } from "@webpack";
 
 import * as types from "../../philsPluginLibrary/types";
 
-export let utils: types.Utils;
-
-waitFor(filters.byProps("getPidFromDesktopSource"), result => utils = result);
+export const utils: types.Utils = findByPropsLazy("getPidFromDesktopSource");
