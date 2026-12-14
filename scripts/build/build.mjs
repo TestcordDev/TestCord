@@ -24,6 +24,7 @@ import { copyFile, mkdir, readdir, rm, writeFile } from "fs/promises";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 
+import { getPluginTarget } from "../utils.mjs";
 import {
     BUILD_TIMESTAMP,
     commonOpts,
@@ -90,9 +91,9 @@ const sourceMapFooter = (s) =>
 const sourcemap = watch ? "inline" : omitSourceMaps ? false : "external";
 
 /**
- * @type {import("esbuild").Plugin}
+ * @type {(kind: "discordDesktop" | "equibop") => import("esbuild").Plugin}
  */
-const globNativesPlugin = {
+const globNativesPlugin = (kind) => ({
     name: "glob-natives-plugin",
     setup: (build) => {
         const filter = /^~pluginNatives$/;
@@ -124,7 +125,20 @@ const globNativesPlugin = {
                 if (!(await exists(dirPath))) continue;
                 const plugins = await readdir(dirPath, { withFileTypes: true });
                 for (const file of plugins) {
+                    if (!file.isDirectory()) continue;
                     const fileName = file.name;
+                    const target = getPluginTarget(fileName);
+                    if (target && !IS_REPORTER) {
+                        const excluded =
+                            (target === "dev" && !IS_DEV) ||
+                            (target === "web" && kind === "discordDesktop") ||
+                            (target === "browser") ||
+                            (target === "discordDesktop" && kind !== "discordDesktop") ||
+                            (target === "vesktop" && kind !== "equibop") ||
+                            (target === "equibop" && kind !== "equibop");
+                        if (excluded) continue;
+                    }
+
                     const nativePath = join(dirPath, fileName, "native.ts");
                     const indexNativePath = join(
                         dirPath,
@@ -164,7 +178,7 @@ const globNativesPlugin = {
             };
         });
     },
-};
+});
 
 /** @type {import("esbuild").BuildOptions[]} */
 const buildConfigs = [
@@ -187,7 +201,7 @@ const buildConfigs = [
         plugins: [
             // @ts-ignore this is never undefined
             ...nodeCommonOpts.plugins,
-            globNativesPlugin,
+            globNativesPlugin("discordDesktop"),
         ],
         define: {
             ...defines,
@@ -261,7 +275,11 @@ const buildConfigs = [
                 sourceMapFooter("main"),
         },
         sourcemap,
-        plugins: [...nodeCommonOpts.plugins, globNativesPlugin],
+        plugins: [
+            // @ts-ignore this is never undefined
+            ...nodeCommonOpts.plugins,
+            globNativesPlugin("equibop"),
+        ],
         define: {
             ...defines,
             IS_DISCORD_DESKTOP: "false",
@@ -387,7 +405,8 @@ if (await exists(aceAssetDir)) {
 }
 
 const goLiveAssetDir = "src/testcordplugins/GoLiveBypass/assets";
-if (await exists(goLiveAssetDir)) {
+const includeGoLiveLinuxAssets = IS_STANDALONE || process.platform === "linux";
+if (includeGoLiveLinuxAssets && (await exists(goLiveAssetDir))) {
     const assetFiles = (await readdir(goLiveAssetDir)).filter(f => f.endsWith(".gz"));
     await Promise.all(
         ["dist/desktop/assets/golive", "dist/equibop/assets/golive"].map(async destDir => {
@@ -396,6 +415,12 @@ if (await exists(goLiveAssetDir)) {
                 assetFiles.map(f => copyFile(join(goLiveAssetDir, f), join(destDir, f)))
             );
         })
+    );
+} else {
+    await Promise.all(
+        ["dist/desktop/assets/golive", "dist/equibop/assets/golive"].map(destDir =>
+            rm(destDir, { recursive: true, force: true })
+        )
     );
 }
 
