@@ -11,10 +11,14 @@ import { Button } from "@components/Button";
 import { ErrorCard } from "@components/ErrorCard";
 import { Paragraph } from "@components/Paragraph";
 import { TestcordDevs } from "@utils/constants";
-import definePlugin, { OptionType } from "@utils/types";
+import definePlugin, { OptionType, PluginNative } from "@utils/types";
 
 import { RuleRow } from "./components/RuleRow";
 import { applyRules, makeEmptyRule, type Rule } from "./rules";
+
+const Native = IS_WEB || IS_EXTENSION || IS_USERSCRIPT
+    ? null
+    : VencordNative.pluginHelpers.JSTextReplace as PluginNative<typeof import("./native")>;
 
 function unwrapText(mod: unknown): string {
     return typeof mod === "string" ? mod : (mod as { default: string; }).default;
@@ -31,14 +35,14 @@ async function ensureAceLoaded() {
         return;
     }
     try {
-        const [ace, theme, highlighter] = await Promise.all([
-            fetch("vencord:///assets/ace/ace.js").then(r => r.text()),
-            fetch("vencord:///assets/ace/theme.js").then(r => r.text()),
-            fetch("vencord:///assets/ace/highlighter.js").then(r => r.text()),
-        ]);
-        (0, eval)(ace);
-        (0, eval)(theme);
-        (0, eval)(highlighter);
+        const scripts = await Native?.getAceScripts();
+        if (!scripts) {
+            aceLoaded = false;
+            return;
+        }
+        (0, eval)(scripts.ace);
+        (0, eval)(scripts.theme);
+        (0, eval)(scripts.highlighter);
     } catch {
         aceLoaded = false;
     }
