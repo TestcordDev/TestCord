@@ -30,8 +30,9 @@ import { installExt } from "./utils/extensions";
 
 if (!IS_VANILLA && !IS_EXTENSION) {
     app.whenReady().then(() => {
-        protocol.handle("vencord", ({ url: unsafeUrl }) => {
-            let url = decodeURI(unsafeUrl).slice("vencord://".length).replace(/\?v=\d+$/, "");
+        const ASSETS_DIR = join(__dirname, "assets");
+        const handleProtocolRequest = ({ url: unsafeUrl }: { url: string; }, schemePrefix: string) => {
+            let url = decodeURI(unsafeUrl).slice(schemePrefix.length).replace(/\?v=\d+$/, "");
 
             if (url.endsWith("/")) url = url.slice(0, -1);
 
@@ -48,38 +49,15 @@ if (!IS_VANILLA && !IS_EXTENSION) {
                 return net.fetch(pathToFileURL(safeUrl).toString());
             }
 
-            // Source Maps! Maybe there's a better way but since the renderer is executed
-            // from a string I don't think any other form of sourcemaps would work
-
-            switch (url) {
-                case "renderer.js.map":
-                case "preload.js.map":
-                case "patcher.js.map":
-                case "main.js.map":
-                    return net.fetch(pathToFileURL(join(__dirname, url)).toString());
-                default:
-                    return new Response(null, {
-                        status: 404
-                    });
-            }
-        });
-
-        protocol.handle("equicord", ({ url: unsafeUrl }) => {
-            let url = decodeURI(unsafeUrl).slice("equicord://".length).replace(/\?v=\d+$/, "");
-
-            if (url.endsWith("/")) url = url.slice(0, -1);
-
-            if (url.startsWith("/themes/")) {
-                const theme = url.slice("/themes/".length);
-
-                const safeUrl = ensureSafePath(THEMES_DIR, theme);
-                if (!safeUrl) {
+            if (url.startsWith("/assets/")) {
+                const asset = url.slice("/assets/".length);
+                const safeAsset = ensureSafePath(ASSETS_DIR, asset);
+                if (!safeAsset) {
                     return new Response(null, {
                         status: 404
                     });
                 }
-
-                return net.fetch(pathToFileURL(safeUrl).toString());
+                return net.fetch(pathToFileURL(safeAsset).toString());
             }
 
             // Source Maps! Maybe there's a better way but since the renderer is executed
@@ -96,7 +74,10 @@ if (!IS_VANILLA && !IS_EXTENSION) {
                         status: 404
                     });
             }
-        });
+        };
+
+        protocol.handle("vencord", req => handleProtocolRequest(req, "vencord://"));
+        protocol.handle("equicord", req => handleProtocolRequest(req, "equicord://"));
 
         try {
             if (RendererSettings.store.enableReactDevtools)

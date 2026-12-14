@@ -351,6 +351,28 @@ if (omitSourceMaps) {
     );
 }
 
+const desktopStaticAssets = [
+    "browser/TestCordLogo.png",
+    "browser/icon.png",
+    "browser/Modified_Vencord_PluginIcon.png",
+    "browser/Equicord_Testcord_Modified_PluginIcon.png",
+    "browser/Vencord_Testcord_Modified_PluginIcon.png",
+    "browser/Equicord_Vencord_Testcord_Modified_PluginIcon.png",
+];
+await Promise.all(
+    ["dist/desktop/assets", "dist/equibop/assets"].map(async destDir => {
+        await mkdir(destDir, { recursive: true });
+        await Promise.all(
+            desktopStaticAssets.map(async srcPath => {
+                if (await exists(srcPath)) {
+                    const name = srcPath.split("/").pop();
+                    await copyFile(srcPath, join(destDir, name));
+                }
+            })
+        );
+    })
+);
+
 const goLiveAssetDir = "src/testcordplugins/GoLiveBypass/assets";
 if (await exists(goLiveAssetDir)) {
     const assetFiles = (await readdir(goLiveAssetDir)).filter(f => f.endsWith(".gz"));
