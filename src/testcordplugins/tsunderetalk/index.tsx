@@ -76,7 +76,6 @@ async function rewriteMessage(systemPrompt: string, text: string) {
         ],
         temperature: 0.85,
         maxTokens: 300,
-        forceModel: "llama-3.1-8b-instant",
     });
 }
 
