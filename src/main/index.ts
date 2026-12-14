@@ -29,9 +29,16 @@ import { ensureSafePath } from "./utils/ensureSafePath";
 import { installExt } from "./utils/extensions";
 
 if (!IS_VANILLA && !IS_EXTENSION) {
+    if (!app.isReady()) {
+        protocol.registerSchemesAsPrivileged([
+            { scheme: "vencord", privileges: { secure: true, supportFetchAPI: true, corsEnabled: true } },
+            { scheme: "equicord", privileges: { secure: true, supportFetchAPI: true, corsEnabled: true } }
+        ]);
+    }
+
     app.whenReady().then(() => {
         const ASSETS_DIR = join(__dirname, "assets");
-        const handleProtocolRequest = ({ url: unsafeUrl }: { url: string; }, schemePrefix: string) => {
+        const handleProtocolRequest = async ({ url: unsafeUrl }: { url: string; }, schemePrefix: string) => {
             let url = decodeURI(unsafeUrl).slice(schemePrefix.length).replace(/\?v=\d+$/, "");
 
             if (url.endsWith("/")) url = url.slice(0, -1);
@@ -57,7 +64,11 @@ if (!IS_VANILLA && !IS_EXTENSION) {
                         status: 404
                     });
                 }
-                return net.fetch(pathToFileURL(safeAsset).toString());
+                const res = await net.fetch(pathToFileURL(safeAsset).toString());
+                const headers = new Headers(res.headers);
+                headers.set("Access-Control-Allow-Origin", "*");
+                headers.set("Cache-Control", "public, max-age=31536000, immutable");
+                return new Response(res.body, { status: res.status, headers });
             }
 
             // Source Maps! Maybe there's a better way but since the renderer is executed
