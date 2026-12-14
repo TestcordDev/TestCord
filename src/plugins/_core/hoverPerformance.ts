@@ -532,6 +532,21 @@ export default definePlugin({
     },
 
     patches: [
+        {
+            find: 'parentComponent:"UserProfileModalV2"',
+            group: true,
+            replacement: [
+                {
+                    match: /className:\i\(\)\((?=\i\.\i,\{\[\i\.\i\]:\i\?\.private===!0\}\),.{0,110}?parentComponent:"UserProfileModalV2")/,
+                    replace: '$&"vc-hover-performance-profile-modal",',
+                },
+                {
+                    match: /"UserProfileModalV2Tabs"\}\),\(0,\i\.jsx\)\(\i\.\i,\{(?=orientation:"horizontal")/,
+                    replace: '$&"data-vc-hover-performance-profile-tabs":"",',
+                },
+            ],
+        },
+
         // Message outer (n$):
         // 1. Gate animated-emoji context (tr.x) to messages whose content can contain animated emoji
         // 2. Gate MessageAccessories isInteracting to messages with stickers (only consumer of isInteracting)
@@ -564,9 +579,9 @@ export default definePlugin({
         // 2. Coalesce rapid cursor sweeps across messages (28ms when leaving another message within 80ms) while
         //    keeping isolated single hovers synchronous on Frame 1
         {
-            find: "MESSAGE_POPOUT_MENU_OPENED_DESKTOP,{message_id:",
+            find: /\.dispatchKeyed\(\i\.\i\.ANIMATE_CHAT_AVATAR,/,
             replacement: {
-                match: /function (\i)\((\i)\)\{let\{groupId:(\i),message:(\i),defaultValue:(\i)\}=\2,(\i)=\4\.author\.id,(\i)=`\$\{\3\}:\$\{\6\}`,(\i)=(\i)\.useRef\(\5\),\[(\i),(\i)\]=\9\.useState\(\5\);\8\.current=\10\|\|\8\.current;let (\i)=\9\.useCallback\(\(\)=>\{\(0,\i\.\i\)\(\),\10\|\|\((\i\._\.dispatchKeyed\(\i\.zOV\.ANIMATE_CHAT_AVATAR,\7),!0\),\11\(!0\)\)\},\[\10,\7\]\),(\i)=\9\.useCallback\(\(\)=>\{\13,!1\),\11\(!1\)\},\[\7\]\);return\{hasHovered:\8\.current,isHovered:\10,handleMouseEnter:\12,handleMouseLeave:\14\}\}/,
+                match: /function (\i)\((\i)\)\{let\{groupId:(\i),message:(\i),defaultValue:(\i)\}=\2,(\i)=\4\.author\.id,(\i)=`\$\{\3\}:\$\{\6\}`,(\i)=(\i)\.useRef\(\5\),\[(\i),(\i)\]=\9\.useState\(\5\);\8\.current=\10\|\|\8\.current;let (\i)=\9\.useCallback\(\(\)=>\{\(0,\i\.\i\)\(\),\10\|\|\((\i\.\i\.dispatchKeyed\(\i\.\i\.ANIMATE_CHAT_AVATAR,\7),!0\),\11\(!0\)\)\},\[\10,\7\]\),(\i)=\9\.useCallback\(\(\)=>\{\13,!1\),\11\(!1\)\},\[\7\]\);return\{hasHovered:\8\.current,isHovered:\10,handleMouseEnter:\12,handleMouseLeave:\14\}\}/,
                 replace: 'let _vcLML=0;function $1($2){let{groupId:$3,message:$4,defaultValue:$5}=$2,$6=$4.author.id,$7=`${$3}:${$6}`,$8=$9.useRef($5),[$10,$11]=$9.useState($5),[,_vcTick]=$9.useState(0),_vcHov=$9.useRef(!1),_vcNeed=$9.useRef(!1),_vcT=$9.useRef(0);_vcNeed.current=$4.stickerItems?.length>0||$4.stickers?.length>0||!!($4.content&&($4.content.includes("<a:")||$4.content.includes(".gif")||$4.content.includes("animated=true")));$9.useEffect(()=>()=>clearTimeout(_vcT.current),[]);$8.current=$10||$8.current;let $12=$9.useCallback(()=>{let _vcRun=()=>{if(!_vcHov.current){_vcHov.current=!0;$13,!0)}if(_vcNeed.current){$10||$11(!0)}else if(!$8.current){$8.current=!0;_vcTick(1)}};if(_vcLML>0&&performance.now()-_vcLML<=80){if(!_vcT.current)_vcT.current=setTimeout(()=>{_vcT.current=0;_vcRun()},28)}else{if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}_vcRun()}},[$10,$7]),$14=$9.useCallback(()=>{if(_vcT.current){clearTimeout(_vcT.current);_vcT.current=0}_vcLML=performance.now();if(_vcHov.current){_vcHov.current=!1;$13,!1)}$10&&$11(!1)},[$10,$7]);return{hasHovered:$8.current,isHovered:$10,handleMouseEnter:$12,handleMouseLeave:$14}}',
             },
         },

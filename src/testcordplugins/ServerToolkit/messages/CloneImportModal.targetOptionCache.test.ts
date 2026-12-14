@@ -11,7 +11,8 @@ import { runInNewContext } from "node:vm";
 
 import { transformSync } from "esbuild";
 
-type Element = { type: unknown; props: { children?: unknown; className?: string; value?: string; }; };
+type Option = { value: string; label: string; };
+type Element = { type: unknown; props: { children?: unknown; className?: string; options?: Option[]; "aria-label"?: string; entries?: unknown; }; };
 type Component = (props: unknown) => Element;
 
 const Button = Object.assign(() => null, {
@@ -91,6 +92,8 @@ function createRenderer() {
         useState,
         useMemo,
         useEffect,
+        useRef: (value: unknown) => useState(() => ({ current: value }))[0],
+        useStateFromStores: (_stores: unknown, selector: () => unknown, deps: unknown[]) => useMemo(selector, deps),
         render,
     };
 }
@@ -107,12 +110,12 @@ function elements(node: unknown, type: string, out: Element[] = []): Element[] {
 }
 
 function targetOptions(tree: Element) {
-    return elements(tree, "select").filter(select => select.props.className === "mc-select")
-        .map(select => elements(select.props.children, "option"));
+    return elements(tree, "ToolkitSelect").filter(select => /^(?:Destination for|Parent channel for) /.test(select.props["aria-label"] ?? ""))
+        .map(select => select.props.options ?? []);
 }
 
 function optionSignatures(tree: Element) {
-    return targetOptions(tree).map(options => options.map(option => [option.props.value, option.props.children]));
+    return targetOptions(tree).map(options => Array.from(options, option => [option.value, option.label]));
 }
 
 function loadModal(file: string, name: string, dependencies: Record<string, unknown>): Component {
@@ -123,6 +126,7 @@ function loadModal(file: string, name: string, dependencies: Record<string, unkn
     runInNewContext(code, {
         module,
         exports: module.exports,
+        React: (dependencies["@webpack/common"] as { React: unknown; }).React,
         require(id: string) {
             if (id in dependencies) return dependencies[id];
             throw new Error(`Unexpected import ${id}`);
@@ -131,22 +135,34 @@ function loadModal(file: string, name: string, dependencies: Record<string, unkn
     return module.exports.TestModal;
 }
 
-function baseDependencies(renderer: ReturnType<typeof createRenderer>) {
-    const store = { sendMode: "plain", delayMs: 250 };
+function baseDependencies(renderer: ReturnType<typeof createRenderer>, runner: { subscribe(fn: () => void): () => void; status: unknown; log: unknown; }) {
+    const store = { sendMode: "plain", delayMs: 250, copyThreads: true };
     return {
+        "@components/Button": { Button },
         "@components/FormSwitch": { FormSwitch: "FormSwitch" },
-        "@utils/modal": { ModalContent: "ModalContent", ModalFooter: "ModalFooter", openModal() {} },
+        "@components/Icons": { OwnerCrownIcon: "OwnerCrownIcon", InfoIcon: "InfoIcon" },
+        "@utils/misc": { sleep() {} },
         "@webpack/common": {
-            Button,
-            Forms: { FormSection: "FormSection", FormText: "FormText" },
+            Checkbox: "Checkbox",
+            lodash: {},
             Modal: "Modal",
+            openModal() {},
             React: renderer.React,
-            Select: "Select",
-            Text: "Text",
-            TextInput: "TextInput",
             useEffect: renderer.useEffect,
             useMemo: renderer.useMemo,
+            useRef: renderer.useRef,
             useState: renderer.useState,
+            useStateFromStores: renderer.useStateFromStores,
+        },
+        "../components": { Section: "Section", ToolkitInput: "ToolkitInput", ToolkitSelect: "ToolkitSelect", ProgressLog: "ProgressLog" },
+        "./components": {
+            SendMode: "SendMode",
+            copyProgressLog() {},
+            useCopyProgress() {
+                const [, tick] = renderer.useState(0) as [number, (update: (value: number) => number) => void];
+                renderer.useEffect(() => runner.subscribe(() => tick(n => n + 1)), []);
+                return { ready: true, running: true, saved: {}, status: runner.status, log: runner.log };
+            },
         },
         "../settings": {
             getMirrorPairs: () => [],
@@ -162,7 +178,7 @@ test("CloneModal reuses target option trees across live progress notifications",
     const runner = {
         running: false,
         liveActive: false,
-        log: [] as string[],
+        log: [] as Array<{ text: string; level: string; }>,
         status: {} as Record<string, string>,
         subscribe(listener: () => void) {
             listeners.add(listener);
@@ -184,7 +200,7 @@ test("CloneModal reuses target option trees across live progress notifications",
         { id: "target-category", label: "Category", type: 4 },
     ];
     const CloneModal = loadModal("CloneModal.tsx", "CloneModal", {
-        ...baseDependencies(renderer),
+        ...baseDependencies(renderer, runner),
         "./engine": {
             buildRows: () => rows,
             channelsCompatible: (a: number, b: number) => (a === 5 ? 0 : a) === (b === 5 ? 0 : b),
@@ -195,7 +211,7 @@ test("CloneModal reuses target option trees across live progress notifications",
             resetProgress: async () => {},
             runner,
             targetChoices: () => choices,
-            TYPE_LABEL: {},
+            TYPE_LABEL: { 0: "text", 2: "voice", 5: "announcement" },
         },
     });
     const props = { modalProps: { onClose() {} }, guild: { id: "source", name: "Source" } };
@@ -203,19 +219,19 @@ test("CloneModal reuses target option trees across live progress notifications",
     const initialOptions = optionSignatures(tree);
     const initialOptionNodes = new Set(targetOptions(tree).flat());
     assert.deepEqual(initialOptions, [
-        [["", "- no match -"], ["target-text", "General"], ["target-news", "News"]],
-        [["", "- no match -"], ["target-text", "General"], ["target-news", "News"]],
-        [["", "- no match -"], ["target-voice", "Voice"]],
+        [["", "No match"], ["target-text", "General"], ["target-news", "News"]],
+        [["", "No match"], ["target-text", "General"], ["target-news", "News"]],
+        [["", "No match"], ["target-voice", "Voice"]],
     ]);
 
     runner.status["source-text-a"] = "20 msg";
-    runner.log.push("copied 20");
+    runner.log.push({ text: "copied 20", level: "info" });
     for (const listener of listeners) listener();
     tree = renderer.render(CloneModal, props);
 
     assert.deepEqual(optionSignatures(tree), initialOptions, "progress must preserve every target option");
-    assert.ok(elements(tree, "span").some(e => e.props.className === "mc-status" && e.props.children === "20 msg"));
-    assert.ok(elements(tree, "div").some(e => e.props.className === "mc-log-line" && e.props.children === "copied 20"));
+    assert.ok(elements(tree, "span").some(e => e.props.className?.includes("vc-st-status") && e.props.children === "20 msg"));
+    assert.equal(elements(tree, "ProgressLog").length, 1);
     const rebuiltOptions = targetOptions(tree).flat().filter(option => !initialOptionNodes.has(option)).length;
     assert.equal(rebuiltOptions, 0, "a progress notification must not rebuild target option trees");
 });
@@ -225,7 +241,7 @@ test("ImportModal reuses target option trees across live progress notifications"
     const listeners = new Set<() => void>();
     const runner = {
         running: false,
-        log: [] as string[],
+        log: [] as Array<{ text: string; level: string; }>,
         status: {} as Record<string, string>,
         subscribe(listener: () => void) {
             listeners.add(listener);
@@ -264,9 +280,11 @@ test("ImportModal reuses target option trees across live progress notifications"
         { id: "target-category", label: "Category", type: 4 },
     ];
     const ImportModal = loadModal("ImportModal.tsx", "ImportModal", {
-        ...baseDependencies(renderer),
+        ...baseDependencies(renderer, runner),
         "./engine": {
             guildChans: () => choices.map(c => ({ ...c, name: c.label.toLowerCase(), parentId: null })),
+            IMPORT_TEXT_TYPES: new Set([0, 2, 5, 13]),
+            IMPORT_PARENT_TYPES: new Set([0, 5, 15, 16]),
             loadSummary: () => new Promise(() => {}),
             nativeAvailable: true,
             resetImportProgress: async () => {},
@@ -287,23 +305,23 @@ test("ImportModal reuses target option trees across live progress notifications"
     const initialOptions = optionSignatures(tree);
     const initialOptionNodes = new Set(targetOptions(tree).flat());
     const channelOptions = [
-        ["", "- no match -"], ["target-text", "General"], ["target-news", "News"],
+        ["", "No match"], ["target-text", "General"], ["target-news", "News"],
         ["target-voice", "Voice"], ["target-stage", "Stage"],
     ];
     const threadOptions = [
-        ["", "- no match -"], ["target-text", "General"], ["target-news", "News"],
+        ["", "No match"], ["target-text", "General"], ["target-news", "News"],
         ["target-forum", "Forum"], ["target-media", "Media"],
     ];
     assert.deepEqual(initialOptions, [channelOptions, channelOptions, threadOptions]);
 
     runner.status["import-a"] = "20 msg";
-    runner.log.push("imported 20");
+    runner.log.push({ text: "imported 20", level: "info" });
     for (const listener of listeners) listener();
     tree = renderer.render(ImportModal, props);
 
     assert.deepEqual(optionSignatures(tree), initialOptions, "progress must preserve every target option");
-    assert.ok(elements(tree, "span").some(e => e.props.className === "mc-status" && e.props.children === "20 msg"));
-    assert.ok(elements(tree, "div").some(e => e.props.className === "mc-log-line" && e.props.children === "imported 20"));
+    assert.ok(elements(tree, "span").some(e => e.props.className?.includes("vc-st-status") && e.props.children === "20 msg"));
+    assert.equal(elements(tree, "ProgressLog").length, 1);
     const rebuiltOptions = targetOptions(tree).flat().filter(option => !initialOptionNodes.has(option)).length;
     assert.equal(rebuiltOptions, 0, "a progress notification must not rebuild target option trees");
 });

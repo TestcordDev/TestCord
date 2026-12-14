@@ -7,14 +7,15 @@
 import "./style.css";
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
+import { CopyIcon, EyeIcon, ServerIcon, TextIcon, UploadIcon } from "@components/Icons";
 import { TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { Guild } from "@vencord/discord-types";
 import { Menu, React } from "@webpack/common";
 
-import { openCopyModal } from "./CopyModal";
+import { openCopyModal, stopCopy } from "./CopyModal";
 import { openCloneModal } from "./messages/CloneModal";
-import { queueMirrorEvent, runner } from "./messages/engine";
+import { type MirrorPayload, queueMirrorEvent, runner } from "./messages/engine";
 import { openImportModal } from "./messages/ImportModal";
 import { resetStartup, startupLiveCheck } from "./messages/live";
 import { settings } from "./settings";
@@ -30,25 +31,29 @@ const guildContextPatch: NavContextMenuPatchCallback = (children, props: { guild
         children;
 
     group.push(
-        <Menu.MenuItem id="server-toolkit" label="Server Toolkit">
+        <Menu.MenuItem id="server-toolkit" label="Server Toolkit" leadingAccessory={{ type: "icon", icon: ServerIcon }}>
             <Menu.MenuItem
                 id="server-toolkit-xray"
                 label="Server X-Ray"
+                leadingAccessory={{ type: "icon", icon: EyeIcon }}
                 action={() => openXRayModal(guild)}
             />
             <Menu.MenuItem
                 id="server-toolkit-duplicate"
                 label="Duplicate Server"
+                leadingAccessory={{ type: "icon", icon: CopyIcon }}
                 action={() => openCopyModal(guild)}
             />
             <Menu.MenuItem
                 id="server-toolkit-clone-messages"
                 label="Clone Messages…"
+                leadingAccessory={{ type: "icon", icon: TextIcon }}
                 action={() => openCloneModal(guild)}
             />
             <Menu.MenuItem
                 id="server-toolkit-import-messages"
                 label="Import Messages from Export…"
+                leadingAccessory={{ type: "icon", icon: UploadIcon }}
                 action={() => openImportModal(guild)}
             />
         </Menu.MenuItem>,
@@ -70,13 +75,13 @@ export default definePlugin({
     },
 
     flux: {
-        MESSAGE_CREATE(payload: any) {
+        MESSAGE_CREATE(payload: MirrorPayload) {
             queueMirrorEvent("create", payload);
         },
-        MESSAGE_UPDATE(payload: any) {
+        MESSAGE_UPDATE(payload: MirrorPayload) {
             queueMirrorEvent("update", payload);
         },
-        MESSAGE_DELETE(payload: any) {
+        MESSAGE_DELETE(payload: MirrorPayload) {
             queueMirrorEvent("delete", payload);
         },
     },
@@ -86,6 +91,7 @@ export default definePlugin({
     },
 
     stop() {
+        stopCopy();
         runner.stop();
         runner.setLive(false);
         resetStartup();

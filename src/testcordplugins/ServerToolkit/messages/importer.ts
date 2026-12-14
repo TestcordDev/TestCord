@@ -42,12 +42,22 @@ export function putImported(ch: ImportedChannel) {
     }
     // partitioned export (--partition): merge parts of the same channel
     const seen = new Set(prev.messages.map(m => m.id));
-    for (const m of ch.messages) if (!seen.has(m.id)) prev.messages.push(m);
+    for (const m of ch.messages) if (!seen.has(m.id)) {
+        seen.add(m.id);
+        prev.messages.push(m);
+    }
     prev.messages.sort((a, b) => cmpId(a.id, b.id));
+    const byId = new Map(prev.messages.map(message => [message.id, message]));
+    for (const message of prev.messages) {
+        if (message.message_reference && !message.referenced_message) {
+            message.referenced_message = byId.get(message.message_reference.message_id);
+        }
+    }
     prev.pinnedIds = [...new Set([...prev.pinnedIds, ...ch.pinnedIds])];
     prev.fileNames.push(...ch.fileNames);
     prev.warnings.push(...ch.warnings);
     if (!prev.channelName && ch.channelName) prev.channelName = ch.channelName;
+    if (prev.guildId === "0") prev.guildId = ch.guildId;
 }
 
 /* ------------------------------------------------------------------ */
@@ -55,33 +65,42 @@ export function putImported(ch: ImportedChannel) {
 /* ------------------------------------------------------------------ */
 
 export class FileResolver {
-    private byTail2 = new Map<string, File>();
-    private byName = new Map<string, File>();
+    private byTail2 = new Map<string, File | null>();
+    private byName = new Map<string, File | null>();
 
     constructor(files: File[]) {
         for (const f of files) {
-            const path = ((f as any).webkitRelativePath || f.name).replace(/\\/g, "/").toLowerCase();
+            const path = (f.webkitRelativePath || f.name).replace(/\\/g, "/").toLowerCase();
             const parts = path.split("/");
             const base = parts[parts.length - 1];
-            if (!this.byName.has(base)) this.byName.set(base, f);
-            if (parts.length >= 2) this.byTail2.set(`${parts[parts.length - 2]}/${base}`, f);
+            this.byName.set(base, this.byName.has(base) ? null : f);
+            if (parts.length >= 2) {
+                const tail = `${parts[parts.length - 2]}/${base}`;
+                this.byTail2.set(tail, this.byTail2.has(tail) ? null : f);
+            }
         }
     }
 
     resolve(url: string | undefined | null): File | null {
-        if (!url || /^[a-z][a-z0-9+.-]*:\/\//i.test(url) || url.startsWith("data:")) return null;
-        let p = url;
-        try { p = decodeURIComponent(url); } catch { /* keep */ }
-        p = p.replace(/\\/g, "/").replace(/[?#].*$/, "").toLowerCase();
+        if (!url || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return null;
+        const p = decodePath(url.replace(/[?#].*$/, "")).replace(/\\/g, "/").toLowerCase();
         const parts = p.split("/").filter(Boolean);
         if (!parts.length) return null;
         const base = parts[parts.length - 1];
         if (parts.length >= 2) {
             const hit = this.byTail2.get(`${parts[parts.length - 2]}/${base}`);
-            if (hit) return hit;
+            if (hit !== undefined) return hit;
         }
         return this.byName.get(base) ?? null;
     }
+}
+
+function decodePath(path: string) {
+    try { return decodeURIComponent(path); } catch { return path; }
+}
+
+function filenameFromLink(link: string) {
+    return decodePath(link.replace(/[?#].*$/, "").split(/[\\/]/).pop() || "file");
 }
 
 /* ------------------------------------------------------------------ */
@@ -153,8 +172,9 @@ export function parseLooseDate(s: string): number | null {
 }
 
 const TYPE_MAP: Record<string, number> = {
-    Default: 0, Reply: 19, ApplicationCommand: 20, ContextMenuCommand: 23,
-    GuildMemberJoin: 7, GuildBoost: 8, GuildBoostTier1: 9, GuildBoostTier2: 10, GuildBoostTier3: 11,
+    Default: 0, Reply: 19, ApplicationCommand: 20, ChatInputCommand: 20, ContextMenuCommand: 23,
+    GuildMemberJoin: 7, GuildBoost: 8, ThreadBoost: 8, GuildBoostTier1: 9, GuildBoostTier2: 10, GuildBoostTier3: 11,
+    BoostTier1: 9, BoostTier2: 10, BoostTier3: 11,
     ThreadCreated: 18, ChannelPinnedMessage: 6,
 };
 
@@ -165,7 +185,8 @@ function hexToInt(c: any): number | undefined {
     return m ? parseInt(m[1], 16) : undefined;
 }
 
-function stickerFormat(f: any): number {
+function stickerFormat(f: unknown): number {
+    if (typeof f === "number" && f >= 1 && f <= 4) return f;
     switch (String(f).toLowerCase()) {
         case "png": return 1;
         case "apng": return 2;
@@ -178,13 +199,12 @@ function stickerFormat(f: any): number {
 /** DCE writes custom emoji as :name: in text; inlineEmojis (when present) lets us turn them back into real emoji */
 function restoreEmoji(content: string, inline: any[] | undefined): string {
     if (!content || !Array.isArray(inline) || !inline.length) return content;
-    let out = content;
+    const codes = new Map<string, string>();
     for (const e of inline) {
-        if (!e?.id || !e?.name) continue;
-        const code = `:${e.name}:`;
-        if (out.includes(code)) out = out.split(code).join(`<${e.isAnimated ? "a" : ""}:${e.name}:${e.id}>`);
+        if (typeof e?.name !== "string" || !/^\d+$/.test(e.id)) continue;
+        codes.set(e.name, `<${e.isAnimated ? "a" : ""}:${e.name}:${e.id}>`);
     }
-    return out;
+    return content.replace(/<a?:\w+:\d+>|:(\w+):/g, (match, name: string | undefined) => name ? codes.get(name) ?? match : match);
 }
 
 function withLocalFile(att: any, resolver: FileResolver) {
@@ -207,9 +227,9 @@ function mapJsonEmbed(e: any, content: string) {
     if (color !== undefined) o.color = color;
     if (e.author?.name) o.author = { name: e.author.name, url: e.author.url, icon_url: e.author.iconUrl };
     if (e.thumbnail?.url) o.thumbnail = { url: e.thumbnail.url };
-    const images: any[] = Array.isArray(e.images) ? e.images : [];
-    if (images[0]?.url) o.image = { url: images[0].url };
-    if (Array.isArray(e.fields) && e.fields.length) o.fields = e.fields.map((f: any) => ({ name: f.name, value: f.value, inline: !!f.isInline }));
+    const image = e.image ?? e.images?.[0];
+    if (image?.url) o.image = { url: image.url };
+    if (Array.isArray(e.fields) && e.fields.length) o.fields = e.fields.map((f: any) => ({ name: f.name, value: f.value, inline: !!(f.isInline ?? f.inline) }));
     if (e.footer?.text) o.footer = { text: e.footer.text, icon_url: e.footer.iconUrl };
 
     // link previews (YouTube, Twitter, ...) are regenerated by Discord from the URL in the text
@@ -219,55 +239,56 @@ function mapJsonEmbed(e: any, content: string) {
 
 function parseJson(text: string, fileName: string, resolver: FileResolver): ImportedChannel {
     const data = JSON.parse(text);
-    if (!data || !Array.isArray(data.messages)) throw new Error("not a DiscordChatExporter JSON file (no messages array)");
+    if (!data || !Array.isArray(data.messages)) throw new Error("Expected a DiscordChatExporter JSON file with a messages array.");
     const ch = data.channel ?? {};
     const guild = data.guild ?? {};
     const warnings: string[] = [];
-    const isThread = /thread/i.test(String(ch.type ?? ""));
+    const isThread = /thread/i.test(String(ch.type ?? "")) || [10, 11, 12].includes(Number(ch.type));
 
     const byId = new Map<string, any>();
-    const messages: any[] = data.messages.map((m: any) => {
+    const messages: any[] = data.messages.flatMap((m: any) => {
+        if (!m || !/^\d+$/.test(String(m.id)) || byId.has(String(m.id))) return [];
         const a = m.author ?? {};
         const nick = a.nickname && a.nickname !== a.name ? a.nickname : undefined;
         const msg: any = {
             id: String(m.id),
-            type: TYPE_MAP[m.type] ?? 999,
+            type: typeof m.type === "number" ? m.type : TYPE_MAP[m.type] ?? 999,
             timestamp: m.timestamp,
             edited_timestamp: m.timestampEdited ?? null,
-            content: restoreEmoji(m.content ?? "", m.inlineEmojis),
-            author: { id: a.id, username: a.name, global_name: a.nickname ?? a.name, avatarUrl: a.avatarUrl, bot: !!a.isBot },
+            content: restoreEmoji(typeof m.content === "string" ? m.content : "", m.inlineEmojis),
+            author: { id: a.id, username: a.name, global_name: a.nickname ?? a.name, avatarUrl: a.avatarUrl, discriminator: a.discriminator, bot: !!a.isBot },
             member: nick ? { nick } : undefined,
             attachments: (m.attachments ?? []).map((x: any) => withLocalFile({
-                id: x.id, url: x.url, filename: x.fileName ?? "file", size: x.fileSizeBytes ?? 0,
+                id: x.id, url: x.url, filename: x.fileName ?? "file", size: x.fileSizeBytes ?? x.sizeBytes ?? 0, description: x.description,
             }, resolver)),
             embeds: (m.embeds ?? []).map((e: any) => mapJsonEmbed(e, m.content ?? "")).filter(Boolean),
-            sticker_items: (m.stickers ?? []).map((s: any) => ({ id: s.id, name: s.name, format_type: stickerFormat(s.format) })),
+            sticker_items: (m.stickers ?? []).map((s: any) => ({ id: s.id, name: s.name, format_type: stickerFormat(s.format ?? s.formatType) })),
             reactions: (m.reactions ?? []).map((r: any) => ({
                 emoji: { id: r.emoji?.id ?? null, name: r.emoji?.name ?? r.emoji?.code ?? "?", animated: !!r.emoji?.isAnimated },
                 count: r.count ?? 1,
             })),
             mentions: (m.mentions ?? []).map((u: any) => ({ id: u.id, username: u.name, global_name: u.nickname })),
-            message_reference: m.reference?.messageId ? { message_id: String(m.reference.messageId) } : undefined,
+            message_reference: m.reference?.messageId ? { message_id: String(m.reference.messageId), channel_id: m.reference.channelId } : undefined,
             pinned: !!m.isPinned,
         };
         byId.set(msg.id, msg);
-        return msg;
+        return [msg];
     });
     for (const m of messages) {
         if (m.message_reference) m.referenced_message = byId.get(m.message_reference.message_id);
     }
     messages.sort((a, b) => cmpId(a.id, b.id));
 
-    const channelId = String(ch.id ?? `file:${fileName}`);
+    const channelId = /^\d+$/.test(String(ch.id)) ? String(ch.id) : `file:json:${fileName}`;
     return {
         key: channelId,
         fileNames: [fileName],
         format: "json",
-        guildId: String(guild.id ?? "0"),
+        guildId: /^\d+$/.test(String(guild.id)) ? String(guild.id) : "0",
         guildName: guild.name ?? "",
         channelId,
         channelName: ch.name ?? "",
-        categoryName: ch.category ?? "",
+        categoryName: (isThread ? ch.parentName : undefined) ?? ch.category ?? "",
         isThread,
         messages,
         pinnedIds: messages.filter(m => m.pinned).map(m => m.id),
@@ -328,7 +349,7 @@ function parseCsv(text: string, fileName: string, resolver: FileResolver, hint: 
             content: content ?? "",
             author: { id: authorId, username: author, global_name: author },
             attachments: splitAttachmentCell(attachments ?? "").map((u, n) => withLocalFile({
-                id: `${i}-${n}`, url: u, filename: decodeURIComponent(u.replace(/[?#].*$/, "").split(/[\\/]/).pop() || "file"), size: 0,
+                id: `${i}-${n}`, url: u, filename: filenameFromLink(u), size: 0,
             }, resolver)),
             embeds: [],
             reactions: (reactions ?? "").split(/,\s*(?=\S+ \(\d+\))/).map(x => {
@@ -434,7 +455,7 @@ function parseTxt(text: string, fileName: string, resolver: FileResolver): Impor
             content: contentText,
             author: { id: `name:${author}`, username: author, global_name: author },
             attachments: attachments.map((u, n) => withLocalFile({
-                id: `${idx}-${n}`, url: u, filename: decodeURIComponent(u.replace(/[?#].*$/, "").split(/[\\/]/).pop() || "file"), size: 0,
+                id: `${idx}-${n}`, url: u, filename: filenameFromLink(u), size: 0,
             }, resolver)),
             embeds: [],
             reactions,
@@ -509,7 +530,9 @@ function htmlToMarkdown(node: Node): string {
 }
 
 function parseHtml(text: string, fileName: string, resolver: FileResolver): ImportedChannel {
-    const doc = new DOMParser().parseFromString(text, "text/html");
+    const template = document.createElement("template");
+    template.innerHTML = text;
+    const doc = template.content;
     const warnings: string[] = [];
 
     // <title>Guild - Category - channel [channelId]</title>
@@ -561,7 +584,7 @@ function parseHtml(text: string, fileName: string, resolver: FileResolver): Impo
                 const href = link?.getAttribute("href") ?? a.querySelector("img,video,audio,source")?.getAttribute("src") ?? "";
                 if (!href) return;
                 const nameEl = a.querySelector(".chatlog__attachment-generic-name");
-                const base = decodeURIComponent(href.replace(/[?#].*$/, "").split(/[\\/]/).pop() || "file");
+                const base = filenameFromLink(href);
                 attachments.push(withLocalFile({ id: `${id}-${n}`, url: href, filename: (nameEl?.textContent ?? "").trim() || base, size: 0 }, resolver));
             });
 
@@ -671,10 +694,15 @@ export async function parseExportFile(file: File, resolver: FileResolver): Promi
     const lower = file.name.toLowerCase();
     const head = text.slice(0, 2000).trimStart();
 
-    if (lower.endsWith(".json") || head.startsWith("{")) return parseJson(text, file.name, resolver);
-    if (lower.endsWith(".html") || lower.endsWith(".htm") || /^<!doctype html|^<html/i.test(head)) return parseHtml(text, file.name, resolver);
-    if (lower.endsWith(".csv") || /^AuthorID,/i.test(head.replace(/^\uFEFF/, ""))) return parseCsv(text, file.name, resolver, { channelName: "" });
-    return parseTxt(text, file.name, resolver);
+    const fileId = file.webkitRelativePath || file.name;
+    const result = lower.endsWith(".json") ? parseJson(text, file.name, resolver)
+        : /\.html?$/.test(lower) || /^<!doctype html|^<html/i.test(head) ? parseHtml(text, file.name, resolver)
+        : lower.endsWith(".csv") || /^AuthorID,/i.test(head) ? parseCsv(text, file.name, resolver, { channelName: "" })
+        : parseTxt(text, file.name, resolver);
+    if (result.key.startsWith("file:") && fileId !== file.name) {
+        result.key = result.channelId = `file:${result.format}:${fileId}`;
+    }
+    return result;
 }
 
 export const IMPORT_EXTENSIONS = [".json", ".html", ".htm", ".txt", ".csv"];

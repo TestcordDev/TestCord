@@ -41,7 +41,7 @@ test("encrypted badge cache and compatibility mirror preserve the server order a
     assert.equal(mirror["123"], undefined);
 });
 
-test("profile badges follow saved order with stable ids, including badges sharing an image and the mirror fallback", () => {
+test("assigned profile badges show with global spoofs off and keep their saved order and stable ids", () => {
     const start = pluginSource.indexOf("    getTestCordCustomBadges(userId: string) {");
     const end = pluginSource.indexOf("\n    },", start);
     const source = "function " + pluginSource.slice(start, end).trimStart() + "\n}";
@@ -51,11 +51,12 @@ test("profile badges follow saved order with stable ids, including badges sharin
         { tooltip: "Rare cat", badge: "cat.png", rarity: 2 }
     ];
     const mirror: Record<string, EncryptedBadgeRecord[]> = {};
+    const helperSettings = { enableCustomBadges: true, showGlobalSpoofedBadges: false };
     const render: (userId: string) => Array<{ id: string; description: string; rarity?: number; }> = runInNewContext(`${compile(source)}\ngetTestCordCustomBadges;`, {
-        // Viewing another user's custom badges is the opt-in global-spoof feature.
-        Settings: { plugins: { TestcordHelper: { showGlobalSpoofedBadges: true } } }, getEncryptedCustomBadgesSync: () => records,
-        // Helpers the real module provides; this test extracts a single method.
-        globalSpoofsVisible: () => true,
+        Settings: { plugins: { TestcordHelper: helperSettings } },
+        PlainSettings: { plugins: { TestcordHelper: helperSettings } },
+        globalSpoofsVisible: () => helperSettings.showGlobalSpoofedBadges,
+        getEncryptedCustomBadgesSync: () => records,
         TestcordCustomBadges: mirror, getTbadgesAssetUrls: (badge: string) => [badge],
         activeTbadgesRawBase: "https://example.com", BadgePosition: { START: 0 },
         safeCosmeticIcon: () => false,
@@ -71,6 +72,33 @@ test("profile badges follow saved order with stable ids, including badges sharin
     mirror["123"] = records;
     records = [];
     assert.equal(JSON.stringify(render("123")), JSON.stringify(after));
+    helperSettings.enableCustomBadges = false;
+    assert.equal(render("123").length, 0);
+});
+
+test("opening another profile refreshes assigned badges with global spoofs off", () => {
+    const start = pluginSource.indexOf("        USER_PROFILE_FETCH_START(");
+    const end = pluginSource.indexOf("\n    },", start);
+    const helperSettings = { enableCustomBadges: true, showGlobalSpoofedBadges: false };
+    const lookups: [string, boolean][] = [];
+    const { USER_PROFILE_FETCH_START, USER_PROFILE_MODAL_OPEN } = runInNewContext(
+        `${compile(`const flux = {${pluginSource.slice(start, end)}};`)}\nflux;`,
+        {
+            Settings: { plugins: { TestcordHelper: helperSettings } },
+            PlainSettings: { plugins: { TestcordHelper: helperSettings } },
+            globalSpoofsVisible: () => helperSettings.showGlobalSpoofedBadges,
+            enqueueEncryptedBadgeLookup: (id: string, force = false) => lookups.push([id, force]),
+        }
+    );
+    const profile = { userId: "123" };
+    USER_PROFILE_FETCH_START(profile);
+    USER_PROFILE_MODAL_OPEN(profile);
+    assert.deepEqual(lookups, [["123", false], ["123", true]]);
+
+    helperSettings.enableCustomBadges = false;
+    USER_PROFILE_FETCH_START(profile);
+    USER_PROFILE_MODAL_OPEN(profile);
+    assert.equal(lookups.length, 2);
 });
 
 test("profile and badge directory paths do not sort the server ordered custom badges", () => {

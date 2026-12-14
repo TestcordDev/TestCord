@@ -19,6 +19,7 @@ import { decryptBadgeLayoutBlob, encryptBadgeLayoutBlob, randomBytes } from "../
 import * as layoutModule from "../src/plugins/_api/badges/layoutModel";
 import { applyBadgeOrder, badgeLayoutKey, moveLayoutBadge, parsePersonalBadgeLayout, safeCosmeticIcon } from "../src/plugins/_api/badges/layoutModel";
 import type { OwnerScope, OwnerSession } from "../src/plugins/_api/badges/native";
+import { canonicalizeMatch } from "../src/utils/patches";
 
 function badgePatches(find: string) {
     const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
@@ -29,7 +30,7 @@ function badgePatches(find: string) {
     return [...section.matchAll(/match: (\/[^\n]+\/g?),\s*\n\s*replace: ("[^\n]+")/g)].map(match => {
         const literal = match[1];
         const end = literal.lastIndexOf("/");
-        return { pattern: new RegExp(literal.slice(1, end).replaceAll("\\i", "[$A-Za-z_][$\\w]*"), literal.slice(end + 1)), replacement: JSON.parse(match[2]) as string };
+        return { pattern: canonicalizeMatch(new RegExp(literal.slice(1, end), literal.slice(end + 1))), replacement: JSON.parse(match[2]) as string };
     });
 }
 
@@ -345,6 +346,94 @@ test("the live profile and directory patches wrap full badge arrays and intercep
     assert.match(changed, /setState\(\{isOpen:!0\}\)/);
 });
 
+test("badge refresh sits next to Close and uses the displayed user even when no badge is selected", () => {
+    const patch = badgePatches("badge_directory_closed").find(p => p.replacement.includes("renderDirectoryCloseControls"));
+    assert.ok(patch);
+    const dialog = 'function detail(e){return(0,l.jsxs)("div",{role:"tabpanel",children:[(0,l.jsx)("div",{className:s.detail,children:(0,l.jsx)(o.J,{onClick:e.onClose,size:"sm"})})]})}'
+        + 'function shell(e){let q=!1,Q=!1,J=null;return(0,l.jsxs)("div",{children:[(q||Q||null==J)&&(0,l.jsx)("div",{className:s.close,children:(0,l.jsx)(o.J,{size:"sm",onClick:e.onClose})})]})}';
+    assert.equal([...dialog.matchAll(patch.pattern)].length, 2);
+    const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
+    const start = source.indexOf("    renderDirectoryCloseControls(");
+    const method = "function " + source.slice(start, source.indexOf("\n    },", start)).trimStart() + "\n}";
+    const { outputText } = ts.transpileModule(method, { compilerOptions: { target: ts.ScriptTarget.ES2023, jsx: ts.JsxEmit.React } });
+    const jsx = (_: unknown, props: unknown) => props;
+    const { detail, shell } = runInNewContext(
+        outputText + "\nconst $self = { renderDirectoryCloseControls };\n" + dialog.replace(patch.pattern, patch.replacement) + ";({ detail, shell });",
+        {
+            l: { jsx, jsxs: jsx }, s: { detail: "detail", close: "close" }, o: { J: "CloseButton" },
+            React: { createElement: (type: string, props: unknown, ...children: unknown[]) => ({ type, props, children }) },
+            Flex: "Flex", BadgeDirectoryRefreshButton: "RefreshButton", UserStore: { getCurrentUser: () => ({ id: "self" }) },
+        }
+    );
+
+    const onClose = () => "close";
+    for (const [render, props, userId] of [
+        [detail, { displayedUserId: "other-user" }, "other-user"],
+        [shell, { targetUserId: "other-user" }, "other-user"],
+        [shell, { targetUserId: "other-user", viewingCurrentUserBadges: true }, "self"],
+        [shell, {}, "self"],
+    ] as const) {
+        const { children: [{ children: { children: [refresh, close] } }] } = render({ ...props, onClose });
+        assert.equal(refresh.type, "RefreshButton");
+        assert.equal(refresh.props.userId, userId);
+        assert.equal(close.onClick, onClose);
+    }
+});
+
+test("refresh waits for a forced lookup of the displayed user's badges and updates open views on success", async () => {
+    const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
+    const refresh = source.slice(source.indexOf("interface BadgeDirectoryRefreshButtonProps"), source.indexOf("export default definePlugin("));
+    const invalidate = source.slice(source.indexOf("function updateBadgeLayoutViews()"), source.indexOf("const EMPTY_BADGES"));
+    const { outputText } = ts.transpileModule(invalidate + refresh, { compilerOptions: { target: ts.ScriptTarget.ES2023, jsx: ts.JsxEmit.React } });
+    const calls: [string, boolean][] = [];
+    const changes: string[] = [];
+    const toasts: string[] = [];
+    let refreshing = false;
+    let pending = Promise.withResolvers<boolean>();
+    const tickBadgesCache = new Map([["other-user", "stale"]]);
+    const tickDirectoryIdCache = new Map([["other-user", "stale"]]);
+    const render: () => {
+        props: { text: string; };
+        child(props: object): { props: { disabled: boolean; "aria-label": string; onClick(): Promise<void>; }; child: { type: string; }; };
+    } = runInNewContext(
+        outputText + '\n() => BadgeDirectoryRefreshButton({ userId: "other-user" });',
+        {
+            ErrorBoundary: { wrap: (component: unknown) => component }, Button: "Button", Tooltip: "Tooltip", RestartIcon: "RestartIcon",
+            React: { createElement: (type: string, props: unknown, child: unknown) => ({ type, props, child }) },
+            useState: () => [refreshing, (value: boolean) => { refreshing = value; }],
+            lookupUserBadgesNow: (id: string, force: boolean) => { calls.push([id, force]); return pending.promise; },
+            DirectoryBadges: {}, HydratedNativeDirectoryBadges: new Map(), tickBadgesCache, tickDirectoryIdCache,
+            UserProfileStore: { emitChange: () => changes.push("profile") }, nativeDirectoryStore: { emitChange: () => changes.push("directory") },
+            showToast: (_: string, type: string) => toasts.push(type), Toasts: { Type: { SUCCESS: "success", FAILURE: "failure" } },
+        }
+    );
+
+    const button = () => render().child({});
+    assert.equal(render().props.text, "Refresh Testcord Badges");
+    assert.equal(button().props["aria-label"], "Refresh Testcord Badges");
+    assert.equal(button().child.type, "RestartIcon");
+    const success = button().props.onClick();
+    assert.equal(button().props.disabled, true);
+    assert.deepEqual(calls, [["other-user", true]]);
+    assert.deepEqual(changes, []);
+    pending.resolve(true);
+    await success;
+    assert.equal(button().props.disabled, false);
+    assert.deepEqual(changes, ["profile", "directory"]);
+    assert.equal(tickBadgesCache.size + tickDirectoryIdCache.size, 0);
+
+    for (const unavailable of [false, new Error("offline")]) {
+        pending = Promise.withResolvers<boolean>();
+        const failure = button().props.onClick();
+        if (unavailable === false) pending.resolve(false);
+        else pending.reject(unavailable);
+        await failure;
+        assert.equal(button().props.disabled, false);
+    }
+    assert.deepEqual(changes, ["profile", "directory"]);
+    assert.deepEqual(toasts, ["success", "failure", "failure"]);
+});
+
 test("customization prompts defer Discord's native editor and preserve its already-open profile check", () => {
     const patch = badgePatches("badge_directory_closed")[2];
     for (const alreadyOpen of [false, true]) {
@@ -615,6 +704,8 @@ test("getDirectoryBadge and getDirectoryBadgeId never re-enter nativeDirectorySt
         DirectoryBadges: { "vc-custom": { badge_id: "vc-custom", name: "Custom" } },
         HydratedNativeDirectoryBadges,
         directoryOwners,
+        tickDirectoryIdCache: new Map(),
+        scheduleTickBadgeCacheClear: () => undefined,
         nativeDirectoryStore: {
             getBadges() {
                 throw new Error("Re-entrant nativeDirectoryStore.getBadges call would recurse with FakeUserSwitcher");

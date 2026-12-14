@@ -43,6 +43,7 @@ const EMPTY_CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 2000;
 const BATCH_DEBOUNCE_MS = 80;
 const CLIENT_RATE_BUDGET_PER_MIN = 24;
+const INTERACTIVE_LOOKUP_RESERVE = 2;
 const SESSION_RENEW_MARGIN_MS = 120 * 1000;
 
 interface ActiveBadgeSession {
@@ -430,35 +431,28 @@ async function flushBadgeQueue(): Promise<void> {
         return;
     }
 
-    const budget = availableRateBudget();
-    if (budget <= 0) {
+    if (availableRateBudget() <= INTERACTIVE_LOOKUP_RESERVE) {
         scheduleFlush(2500);
         return;
     }
 
     flushInProgress = true;
-    const batchSize = Math.min(MAX_BATCH_HASHES, budget, pendingQueue.size);
     const batch: string[] = [];
-
-    for (const id of pendingQueue) {
-        if (batch.length >= batchSize) break;
-        pendingQueue.delete(id);
-        inFlightIds.add(id);
-        batch.push(id);
-    }
-
     const { signal } = lifecycleController;
     try {
         const session = await ensureBadgeSession();
         signal.throwIfAborted();
-        if (!session) {
-            for (const id of batch) pendingQueue.add(id);
-            return;
-        }
+        if (!session) return;
 
+        const batchSize = Math.min(MAX_BATCH_HASHES, availableRateBudget() - INTERACTIVE_LOOKUP_RESERVE);
+        if (batchSize <= 0) return;
         const now = Date.now();
-        for (let i = 0; i < batch.length; i++) {
+        for (const id of pendingQueue) {
+            pendingQueue.delete(id);
+            inFlightIds.add(id);
+            batch.push(id);
             recentLookupTimestamps.push(now);
+            if (batch.length === batchSize) break;
         }
 
         await executeQueryBatch(batch, session, true, signal);

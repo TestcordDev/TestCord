@@ -4,6 +4,25 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+.vc-hover-performance-profile-modal.vc-hover-performance-profile-modal {
+    position: relative;
+    width: 100%;
+    max-height: 100vh;
+    margin-block: calc(var(--space-24) * -1);
+    background: none;
+    border: none;
+}
+
+@media (height >= 785px) {
+    .vc-hover-performance-profile-modal.vc-hover-performance-profile-modal {
+        margin-block: 0;
+    }
+}
+
+.vc-hover-performance-profile-modal [data-vc-hover-performance-profile-tabs] {
+    flex: 0 1 auto;
+}
+
 /* Replace Discord's translateZ(0) on guild pills with 2D translateX to prevent 68+ GPU compositor layers
    and an Overlap cascade across the guild sidebar on every PaintArtifactCompositor::Update */
 span.vc-pill-2d {
@@ -37,6 +56,7 @@ div:hover > .vc-pill-hover.vc-pill-sm > .vc-pill-item {
 ol[data-list-id="chat-messages"]:not(.vc-chat-scrolled-up) > li[id^="chat-messages-"]:nth-last-child(n+22) {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 60px;
+
     /* Keep a BFC when :hover/:focus-within/selection lifts content-visibility to visible so
        child groupStart margin-top never collapses/uncollapses by +-8px..17px and triggers ResizeObserver loops */
     display: flow-root;

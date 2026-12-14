@@ -65,6 +65,8 @@ tests/*
 !tests/streamingStatus.test.ts
 !tests/customIdle.test.ts
 !tests/streamEnhancerPatches.test.ts
+!tests/shikiCodeblocksPatch.test.ts
+!tests/discord693686Patches.test.ts
 !tests/testcordPluginEmbeds.test.ts
 !tests/debugReportGitlab.test.ts
 !tests/fakeVoiceLocalState.test.ts
@@ -78,6 +80,7 @@ tests/*
 !tests/loggerCloneRetry.test.ts
 !tests/toastModuleResolution.test.ts
 !tests/serverDiffPermissions.test.ts
+!tests/serverToolkit.test.ts
 !tests/sideBrowserChromeTabs.test.ts
 !tests/profileAndMosaicPatches.test.ts
 !tests/nameStyleChanger.test.ts

@@ -202,9 +202,9 @@ export default definePlugin({
         // avoids 80 Promise.all chunk lookups, uses queueMicrotask (DefaultLane) to prevent synchronous passive-effect flush,
         // and defers analytics track + message highlight setState until after Commit #0 paints
         {
-            find: "MESSAGE_POPOUT_MENU_OPENED_DESKTOP,{message_id:",
+            find: /MESSAGE_POPOUT_MENU_OPENED_DESKTOP,\{[^{}]{0,100}?\blocation:"right_click"/,
             replacement: {
-                match: /(\i\.default\.track\(\i\.HAw\.MESSAGE_POPOUT_MENU_OPENED_DESKTOP,\{message_id:\i,channel:\i,location:"right_click"\}\)),(\i)\(\{contextMenu:!0\}\),(\(0,\i\.\i\)\((\i),async\(\)=>\{let\{default:(\i)\}=await Promise\.all\(\[[^\]]+\]\)\.then\((\i)\.bind\(\6,(\d+)\)\);return (\i)=>(.+?)\},\{onClose:\(\)=>\2\(\{contextMenu:!1\}\),context:(\i)\}\))/,
+                match: /(\i\.\i\.track\(\i\.\i\.MESSAGE_POPOUT_MENU_OPENED_DESKTOP,\{[^{}]{0,100}?\blocation:"right_click"[^{}]{0,100}\}\)),(\i)\(\{contextMenu:!0\}\),(\(0,\i\.\i\)\((\i),async\(\)=>\{let\{default:(\i)\}=await Promise\.all\(\[\i\.e\(\d+\)(?:,\i\.e\(\d+\))*\]\)\.then\((\i)\.bind\(\6,(\d+)\)\);return (\i)=>(.{1,180}?)\},\{onClose:\(\)=>\2\(\{contextMenu:!1\}\),context:(\i)\}\))/,
                 replace: "(()=>{let _vcLoaded=$6.c[$7]?.exports?.default;if(_vcLoaded){$4.preventDefault();$4.stopPropagation();let _vcEv={preventDefault(){},stopPropagation(){},currentTarget:$4.currentTarget,target:$4.target,pageX:$4.pageX,pageY:$4.pageY,nativeEvent:$4.nativeEvent};let _vcClosed=!1;queueMicrotask(()=>{Vencord.Webpack.Common.ContextMenuApi.openContextMenu(_vcEv,$8=>{let $5=_vcLoaded;return $9},{onClose:()=>{_vcClosed=!0,$2({contextMenu:!1})},context:$10});setTimeout(()=>{$1;_vcClosed||$2({contextMenu:!0})},16)})}else{$1;$2({contextMenu:!0});$3}})()",
             }
         },
