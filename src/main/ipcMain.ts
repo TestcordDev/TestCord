@@ -23,8 +23,8 @@ import "./settings";
 import { debounce } from "@shared/debounce";
 import { IpcEvents } from "@shared/IpcEvents";
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, systemPreferences } from "electron";
-import { FSWatcher, mkdirSync, readFileSync, watch, writeFileSync } from "fs";
-import { open, readdir, readFile, unlink } from "fs/promises";
+import { FSWatcher, mkdirSync, readFileSync, watch } from "fs";
+import { open, readdir, readFile, unlink, writeFile } from "fs/promises";
 import { release } from "os";
 import { join } from "path";
 
@@ -36,6 +36,7 @@ import { ensureSafePath } from "./utils/ensureSafePath";
 import { makeLinksOpenExternally } from "./utils/externalLinks";
 
 const RENDERER_CSS_PATH = join(__dirname, "renderer.css");
+const THEME_HEADER_CHUNK_BYTES = 8192;
 
 mkdirSync(THEMES_DIR, { recursive: true });
 
@@ -46,21 +47,39 @@ function readCss() {
     return readFile(QUICK_CSS_PATH, "utf-8").catch(() => "");
 }
 
-async function listThemes(): Promise<UserThemeHeader[]> {
-    const files = await readdir(THEMES_DIR).catch(() => []);
+async function readThemeHeaderData(fileName: string): Promise<string | null> {
+    const safePath = ensureSafePath(THEMES_DIR, fileName);
+    if (!safePath) return null;
 
-    const themeInfo: UserThemeHeader[] = [];
-
-    for (const fileName of files) {
-        if (!fileName.endsWith(".css")) continue;
-
-        const data = await getThemeData(fileName).then(stripBOM).catch(() => null);
-        if (data == null) continue;
-
-        themeInfo.push(getThemeInfo(data, fileName));
+    let handle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+        handle = await open(safePath, "r");
+        const buf = Buffer.allocUnsafe(THEME_HEADER_CHUNK_BYTES);
+        const { bytesRead } = await handle.read(buf, 0, THEME_HEADER_CHUNK_BYTES, 0);
+        const chunk = stripBOM(buf.toString("utf-8", 0, bytesRead));
+        if (bytesRead < THEME_HEADER_CHUNK_BYTES) return chunk;
+        const start = chunk.indexOf("/**");
+        if (start !== -1 && chunk.indexOf("*/", start + 3) !== -1) {
+            return chunk;
+        }
+    } finally {
+        await handle?.close().catch(() => { });
     }
 
-    return themeInfo;
+    return readFile(safePath, "utf-8").then(stripBOM);
+}
+
+async function listThemes(): Promise<UserThemeHeader[]> {
+    const files = await readdir(THEMES_DIR).catch(() => []);
+    const cssFiles = files.filter(fileName => fileName.endsWith(".css"));
+
+    const results = await Promise.all(cssFiles.map(async fileName => {
+        const data = await readThemeHeaderData(fileName).catch(() => null);
+        if (data == null) return null;
+        return getThemeInfo(data, fileName);
+    }));
+
+    return results.filter((info): info is UserThemeHeader => info !== null);
 }
 
 function getThemeData(fileName: string) {
@@ -87,7 +106,7 @@ ipcMain.handle(IpcEvents.OPEN_EXTERNAL, (_, url) => {
 
 ipcMain.handle(IpcEvents.GET_QUICK_CSS, () => readCss());
 ipcMain.handle(IpcEvents.SET_QUICK_CSS, (_, css) =>
-    writeFileSync(QUICK_CSS_PATH, css)
+    writeFile(QUICK_CSS_PATH, css)
 );
 
 ipcMain.handle(IpcEvents.GET_THEMES_LIST, () => listThemes());
@@ -95,7 +114,7 @@ ipcMain.handle(IpcEvents.GET_THEME_DATA, (_, fileName) => getThemeData(fileName)
 ipcMain.handle(IpcEvents.UPLOAD_THEME, (_, fileName, fileData) => {
     const safePath = ensureSafePath(THEMES_DIR, fileName);
     if (!safePath) return Promise.reject(`Unsafe path ${fileName}`);
-    writeFileSync(safePath, fileData);
+    return writeFile(safePath, fileData);
 });
 ipcMain.handle(IpcEvents.DELETE_THEME, (_, fileName) => {
     const safePath = ensureSafePath(THEMES_DIR, fileName);
@@ -118,37 +137,55 @@ ipcMain.handle(IpcEvents.OPEN_THEMES_FOLDER, () => shell.openPath(THEMES_DIR));
 ipcMain.handle(IpcEvents.OPEN_SETTINGS_FOLDER, () => shell.openPath(SETTINGS_DIR));
 
 let fsWatchers = [] as FSWatcher[];
+let watcherGeneration = 0;
 
 ipcMain.handle(IpcEvents.INIT_FILE_WATCHERS, ({ sender }) => {
+    const generation = ++watcherGeneration;
+    let disposed = false;
+
     fsWatchers.forEach(w => w.close());
+    fsWatchers = [];
 
     let quickCssWatcher: FSWatcher | undefined;
     let rendererCssWatcher: FSWatcher | undefined;
 
     open(QUICK_CSS_PATH, "a+").then(fd => {
-        fd.close();
+        fd.close().catch(() => { });
+        if (disposed || generation !== watcherGeneration || sender.isDestroyed()) return;
+
         quickCssWatcher = watch(QUICK_CSS_PATH, { persistent: false }, debounce(async () => {
-            sender.postMessage(IpcEvents.QUICK_CSS_UPDATE, await readCss());
+            if (disposed || sender.isDestroyed()) return;
+            const css = await readCss();
+            if (disposed || sender.isDestroyed()) return;
+            sender.postMessage(IpcEvents.QUICK_CSS_UPDATE, css);
         }, 50));
+        fsWatchers.push(quickCssWatcher);
     }).catch(() => { });
 
     const themesWatcher = watch(THEMES_DIR, { persistent: false }, debounce(() => {
+        if (disposed || sender.isDestroyed()) return;
         sender.postMessage(IpcEvents.THEME_UPDATE, void 0);
     }));
 
     if (IS_DEV) {
         rendererCssWatcher = watch(RENDERER_CSS_PATH, { persistent: false }, async () => {
-            sender.postMessage(IpcEvents.RENDERER_CSS_UPDATE, await readFile(RENDERER_CSS_PATH, "utf-8"));
+            if (disposed || sender.isDestroyed()) return;
+            const css = await readFile(RENDERER_CSS_PATH, "utf-8");
+            if (disposed || sender.isDestroyed()) return;
+            sender.postMessage(IpcEvents.RENDERER_CSS_UPDATE, css);
         });
     }
 
-    fsWatchers = [quickCssWatcher, themesWatcher, rendererCssWatcher].filter(Boolean) as FSWatcher[];
+    fsWatchers = [themesWatcher, rendererCssWatcher].filter(Boolean) as FSWatcher[];
 
     sender.once("destroyed", () => {
+        disposed = true;
         quickCssWatcher?.close();
         themesWatcher.close();
         rendererCssWatcher?.close();
-        fsWatchers = [];
+        if (generation === watcherGeneration) {
+            fsWatchers = [];
+        }
     });
 });
 
