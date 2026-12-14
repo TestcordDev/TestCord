@@ -281,6 +281,13 @@ async function fetchRawLinkCss(link: HTMLLinkElement): Promise<string | null> {
     }
 }
 
+interface DetachedLinkMeta {
+    href: string;
+    media: string;
+    crossOrigin: string | null;
+    integrity: string;
+}
+
 let primaryMergedStyle: HTMLStyleElement | null = null;
 let lazyMergedStyle: HTMLStyleElement | null = null;
 let headObserver: MutationObserver | null = null;
@@ -291,6 +298,24 @@ let primarySweepInFlight = false;
 let lazyFlushInFlight = false;
 const pendingLinks = new Set<HTMLLinkElement>();
 const inFlightLinks = new Set<HTMLLinkElement>();
+const mergedHrefs = new Set<string>();
+const detachedLinks: DetachedLinkMeta[] = [];
+
+function detachMergedLink(link: HTMLLinkElement) {
+    const { href } = link;
+    if (href && !mergedHrefs.has(href)) {
+        mergedHrefs.add(href);
+        detachedLinks.push({
+            href,
+            media: link.media,
+            crossOrigin: link.getAttribute("crossorigin"),
+            integrity: link.integrity,
+        });
+    }
+    link.disabled = true;
+    link.dataset.vcMerged = "1";
+    link.remove();
+}
 
 async function fetchLinksCssOrdered(
     links: HTMLLinkElement[],
@@ -300,6 +325,12 @@ async function fetchLinksCssOrdered(
     for (let i = 0; i < links.length; i++) {
         const link = links[i];
         if (!inFlightLinks.has(link) && isEligibleStylesheetLink(link)) {
+            if (mergedHrefs.has(link.href)) {
+                link.disabled = true;
+                link.dataset.vcMerged = "1";
+                link.remove();
+                continue;
+            }
             inFlightLinks.add(link);
             eligible.push(link);
         }
@@ -378,8 +409,7 @@ async function consolidatePrimaryLinks(minLinks = 30) {
         const existing = primaryMergedStyle!.textContent;
         primaryMergedStyle!.textContent = existing ? `${existing}\n${parts.join("\n")}` : parts.join("\n");
         for (let i = 0; i < ready.length; i++) {
-            ready[i].link.disabled = true;
-            ready[i].link.dataset.vcMerged = "1";
+            detachMergedLink(ready[i].link);
         }
     } finally {
         primarySweepInFlight = false;
@@ -403,8 +433,7 @@ async function flushLazyLinks() {
         const existing = lazyMergedStyle!.textContent;
         lazyMergedStyle!.textContent = existing ? `${existing}\n${parts.join("\n")}` : parts.join("\n");
         for (let i = 0; i < ready.length; i++) {
-            ready[i].link.disabled = true;
-            ready[i].link.dataset.vcMerged = "1";
+            detachMergedLink(ready[i].link);
         }
     } finally {
         lazyFlushInFlight = false;
@@ -419,8 +448,21 @@ function scheduleLazyLink(link: HTMLLinkElement) {
     if (link.media && link.media !== "all" && link.media !== "screen") return;
     if (!link.href || !link.href.startsWith(location.origin)) return;
 
+    if (mergedHrefs.has(link.href)) {
+        link.disabled = true;
+        link.dataset.vcMerged = "1";
+        link.remove();
+        return;
+    }
+
     const enqueue = () => {
         if (!link.isConnected || link.dataset.vcMerged === "1") return;
+        if (mergedHrefs.has(link.href)) {
+            link.disabled = true;
+            link.dataset.vcMerged = "1";
+            link.remove();
+            return;
+        }
         pendingLinks.add(link);
         if (lazyTimer === null) {
             lazyTimer = setTimeout(() => { void flushLazyLinks(); }, 500);
@@ -516,6 +558,22 @@ function stopStylesheetConsolidation() {
         mergedLinks[i].disabled = false;
         delete mergedLinks[i].dataset.vcMerged;
     }
+    if (document.head && detachedLinks.length > 0) {
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < detachedLinks.length; i++) {
+            const meta = detachedLinks[i];
+            const link = document.createElement("link");
+            link.rel = "stylesheet";
+            link.href = meta.href;
+            if (meta.media) link.media = meta.media;
+            if (meta.crossOrigin !== null) link.setAttribute("crossorigin", meta.crossOrigin);
+            if (meta.integrity) link.integrity = meta.integrity;
+            frag.appendChild(link);
+        }
+        document.head.appendChild(frag);
+    }
+    detachedLinks.length = 0;
+    mergedHrefs.clear();
     primaryMergedStyle?.remove();
     primaryMergedStyle = null;
     lazyMergedStyle?.remove();
