@@ -24,16 +24,17 @@ interface HygieneCallbacks {
     isUserInteracting: () => boolean;
 }
 
-const HYGIENE_CHECK_INTERVAL_MS = 30_000;
-const VISIBLE_IDLE_THRESHOLD_MS = 30_000;
-const HIDDEN_IDLE_THRESHOLD_MS = 10_000;
-const HYGIENE_COOLDOWN_MS = 75_000;
+const HYGIENE_CHECK_INTERVAL_MS = 15_000;
+const VISIBLE_IDLE_THRESHOLD_MS = 15_000;
+const HIDDEN_IDLE_THRESHOLD_MS = 8_000;
+const HYGIENE_COOLDOWN_MS = 60_000;
 const MAX_RECENT_CHANNELS_KEPT = 4;
 const MIN_CHANNELS_TO_TRIM = 8;
 
 let active = false;
 let checkTimer: ReturnType<typeof setInterval> | null = null;
 let postBootTimer: ReturnType<typeof setTimeout> | null = null;
+let purgeFollowupTimer: ReturnType<typeof setTimeout> | null = null;
 let consolidationDoneListener: (() => void) | null = null;
 let channelSelectHandler: (() => void) | null = null;
 let lastHygieneTs = 0;
@@ -136,7 +137,7 @@ function shouldRunHygienePass(): boolean {
     return false;
 }
 
-function runHygienePass(trimChannels: boolean) {
+function runHygienePass(trimChannels: boolean, isUserInteracting: () => boolean) {
     lastHygieneTs = performance.now();
 
     try { clearFnSourceCache(); } catch { }
@@ -160,9 +161,14 @@ function runHygienePass(trimChannels: boolean) {
         }
     } catch { }
 
-    try {
-        getProcessUtils()?.purgeMemory?.();
-    } catch { }
+    if (purgeFollowupTimer !== null) clearTimeout(purgeFollowupTimer);
+    purgeFollowupTimer = setTimeout(() => {
+        purgeFollowupTimer = null;
+        if (!active || isUserInteracting()) return;
+        try {
+            getProcessUtils()?.purgeMemory?.();
+        } catch { }
+    }, 150);
 }
 
 export function startMemoryHygiene({ getLastUserInputTs, isUserInteracting }: HygieneCallbacks) {
@@ -189,7 +195,7 @@ export function startMemoryHygiene({ getLastUserInputTs, isUserInteracting }: Hy
                 schedulePostBootClean(5_000);
                 return;
             }
-            runHygienePass(false);
+            runHygienePass(false, isUserInteracting);
         }, delayMs);
     };
 
@@ -211,7 +217,7 @@ export function startMemoryHygiene({ getLastUserInputTs, isUserInteracting }: Hy
         if (lastInput > 0 && now - lastInput < requiredIdle) return;
 
         if (!shouldRunHygienePass()) return;
-        runHygienePass(true);
+        runHygienePass(true, isUserInteracting);
     }, HYGIENE_CHECK_INTERVAL_MS);
 }
 
@@ -224,6 +230,10 @@ export function stopMemoryHygiene() {
     if (postBootTimer !== null) {
         clearTimeout(postBootTimer);
         postBootTimer = null;
+    }
+    if (purgeFollowupTimer !== null) {
+        clearTimeout(purgeFollowupTimer);
+        purgeFollowupTimer = null;
     }
     if (consolidationDoneListener) {
         window.removeEventListener("vc-css-consolidation-done", consolidationDoneListener);
