@@ -20,7 +20,7 @@
 // @ts-check
 
 import { createPackage } from "@electron/asar";
-import { readdir, rm, writeFile } from "fs/promises";
+import { copyFile, mkdir, readdir, rm, writeFile } from "fs/promises";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 
@@ -348,6 +348,19 @@ if (omitSourceMaps) {
                     .map((name) => rm(join(dir, name), { force: true })),
             );
         }),
+    );
+}
+
+const goLiveAssetDir = "src/testcordplugins/GoLiveBypass/assets";
+if (await exists(goLiveAssetDir)) {
+    const assetFiles = (await readdir(goLiveAssetDir)).filter(f => f.endsWith(".gz"));
+    await Promise.all(
+        ["dist/desktop/assets/golive", "dist/equibop/assets/golive"].map(async destDir => {
+            await mkdir(destDir, { recursive: true });
+            await Promise.all(
+                assetFiles.map(f => copyFile(join(goLiveAssetDir, f), join(destDir, f)))
+            );
+        })
     );
 }
 
