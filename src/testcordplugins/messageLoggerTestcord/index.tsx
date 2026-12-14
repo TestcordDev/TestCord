@@ -52,7 +52,8 @@ import {
     snapshotVersion,
     startEngine,
     stopEngine,
-    touchChannelSnapshot
+    touchChannelSnapshot,
+    trimMessageLoggerMemory
 } from "./engine";
 import { importMleLogs, importMleSettings } from "./io";
 import { openLogs } from "./LogsModal";
@@ -1575,9 +1576,20 @@ export default definePlugin({
         };
 
         startEngine();
+        const onMemoryHygiene = (e: Event) => {
+            const activeId = (e as CustomEvent<{ activeChannelId?: string | null; }>).detail?.activeChannelId;
+            trimMessageLoggerMemory(activeId);
+        };
+        (this as any)._memoryHygieneHandler = onMemoryHygiene;
+        window.addEventListener("vc-memory-hygiene", onMemoryHygiene);
     },
 
     stop() {
+        const onMemoryHygiene = (this as any)._memoryHygieneHandler as ((e: Event) => void) | undefined;
+        if (onMemoryHygiene) {
+            window.removeEventListener("vc-memory-hygiene", onMemoryHygiene);
+            (this as any)._memoryHygieneHandler = undefined;
+        }
         removeLoggerContextMenus();
         removeChannelToolbarButton("testcord-ml-load-more");
         removeChannelToolbarButton("testcord-ml-reload");
