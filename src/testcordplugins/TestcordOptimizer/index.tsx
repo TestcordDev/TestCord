@@ -16,7 +16,7 @@ import { removeFromArray } from "@utils/misc";
 import { escapeRegExp } from "@utils/text";
 import definePlugin, { OptionType } from "@utils/types";
 import { filters, find, findAll, findByPropsLazy, proxyLazyWebpack } from "@webpack";
-import { FluxDispatcher, MessageStore, SelectedChannelStore, showToast, Toasts, useEffect, useRef, useState } from "@webpack/common";
+import { FluxDispatcher, SelectedChannelStore, showToast, Toasts, useEffect, useRef, useState } from "@webpack/common";
 
 import { migrateOptimizerSettings } from "./migration";
 
