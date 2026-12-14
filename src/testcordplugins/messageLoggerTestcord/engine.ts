@@ -7,6 +7,7 @@
 import * as DataStore from "@api/DataStore";
 import { showNotification } from "@api/Notifications";
 import { Logger } from "@utils/Logger";
+import { runAfterFirstRender } from "@utils/startup";
 import type { Channel, Message, MessageJSON } from "@vencord/discord-types";
 import { ChannelStore, FluxDispatcher, MessageStore, SelectedChannelStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
@@ -1317,11 +1318,6 @@ async function primeLoggedCache() {
                 const records = await getChannelLogsLimit(currentId, 30);
                 if (records.length) {
                     cacheChannelMessages(records);
-                    const store = (MessageStore as any).getMessages?.(currentId);
-                    if (store?.hasFetched) {
-                        const { MessageActions } = await import("@webpack/common");
-                        (MessageActions as any).fetchMessages?.({ channelId: currentId, limit: 50 });
-                    }
                 }
             } catch { }
         };
@@ -1355,13 +1351,14 @@ async function repairEditedRecordsOnce(): Promise<number> {
     return repaired;
 }
 
-let startEngineTimer: ReturnType<typeof setTimeout> | undefined;
+let cancelStartEngine: (() => void) | undefined;
 
 export function startEngine() {
     active = true;
-    // Defer DB repair/maintenance/prime work until after Discord's first render
-    // (TTI) so IndexedDB readwrite transactions never contend with initial channel
-    // message fetches during startup. Live logging still works immediately.
+    // Defer DB repair/maintenance/prime work until after Discord records
+    // app_first_render_after_ready_payload so IndexedDB readwrite transactions
+    // and follow-up channel fetches never contend with startup or starve TTI's
+    // requestIdleCallback. Live logging still works immediately.
     const scheduleStart = () => {
         if (!active) return;
         void getDatabase()
@@ -1377,23 +1374,13 @@ export function startEngine() {
         if (!active) return;
         const ric = (window as any).requestIdleCallback as any;
         if (ric) ric(scheduleStart, { timeout: 2000 });
-        else startEngineTimer = setTimeout(scheduleStart, 400);
+        else setTimeout(scheduleStart, 400);
     };
-    const startedAt = performance.now();
-    const waitForPostTTI = () => {
-        startEngineTimer = undefined;
-        if (!active) return;
-        if ((window as { __TTI_COMPLETED?: boolean; }).__TTI_COMPLETED) {
-            startEngineTimer = setTimeout(runWhenIdle, 500);
-            return;
-        }
-        if (performance.now() - startedAt >= 6000) {
-            runWhenIdle();
-            return;
-        }
-        startEngineTimer = setTimeout(waitForPostTTI, 200);
-    };
-    startEngineTimer = setTimeout(waitForPostTTI, 500);
+    cancelStartEngine?.();
+    cancelStartEngine = runAfterFirstRender(() => {
+        cancelStartEngine = undefined;
+        runWhenIdle();
+    }, { delayMs: 500, fallbackMs: 12_000 });
     maintenanceInterval = setInterval(() => {
         if (Date.now() - lastMaintenance >= settings.store.maintenanceIntervalMinutes * 60_000) {
             void performMaintenance().catch(error => log.error("Failed to run log maintenance.", error));
@@ -1403,10 +1390,8 @@ export function startEngine() {
 
 export function stopEngine() {
     active = false;
-    if (startEngineTimer !== undefined) {
-        clearTimeout(startEngineTimer);
-        startEngineTimer = undefined;
-    }
+    cancelStartEngine?.();
+    cancelStartEngine = undefined;
     if (maintenanceInterval !== undefined) {
         clearInterval(maintenanceInterval);
         maintenanceInterval = undefined;

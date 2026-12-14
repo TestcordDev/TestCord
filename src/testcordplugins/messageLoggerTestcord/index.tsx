@@ -13,6 +13,7 @@ import { Settings } from "@api/Settings";
 import { LogsIcon, RestartIcon } from "@components/Icons";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
+import { isStartupFirstRenderComplete, runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { findByProps } from "@webpack";
 import { Alerts, MessageActions, MessageStore, SelectedChannelStore, showToast, Toasts, UserStore } from "@webpack/common";
@@ -134,14 +135,20 @@ function ReloadLogsButton() {
     return <ChannelToolbarButton tooltip="Reload logs for this channel" icon={RestartIcon} onClick={() => { void reloadCurrentChannelLogs(); }} />;
 }
 
-const pendingStartupFetchTimers = new Set<ReturnType<typeof setTimeout>>();
+const pendingStartupFetchCancels = new Set<() => void>();
 
 function scheduleStartupFetchTask(fn: () => void, delayMs: number) {
-    const timer = setTimeout(() => {
-        pendingStartupFetchTimers.delete(timer);
+    let settled = false;
+    let cancelFn: (() => void) | null = null;
+    const cancel = runAfterFirstRender(() => {
+        settled = true;
+        if (cancelFn) pendingStartupFetchCancels.delete(cancelFn);
         fn();
-    }, delayMs);
-    pendingStartupFetchTimers.add(timer);
+    }, { delayMs, fallbackMs: 12_000 });
+    if (!settled) {
+        cancelFn = cancel;
+        pendingStartupFetchCancels.add(cancel);
+    }
 }
 
 async function processMessageFetch(response: FetchMessagesResponse) {
@@ -151,19 +158,19 @@ async function processMessageFetch(response: FetchMessagesResponse) {
     // seen via MESSAGE_CREATE this session (e.g. older DM photos).
     try { rememberLiveMessages(response.body); } catch { }
 
-    const isPreTTI = !(globalThis as any).__TTI_COMPLETED;
+    const isPreFirstRender = !isStartupFirstRenderComplete();
 
     try {
         if (response.body.length === 0) {
             const channelId = SelectedChannelStore.getChannelId();
             if (!channelId) return;
-            if (isPreTTI && (!channelAllDeleted.has(channelId) || !channelAllEdited.has(channelId))) {
+            if (isPreFirstRender && (!channelAllDeleted.has(channelId) || !channelAllEdited.has(channelId))) {
                 // Don't block Discord's initial fetchMessages / First Render on cold
                 // IndexedDB reads; hydrateChannel injects deleted logs and edit history
-                // into MessageStore right after the initial paint.
+                // into MessageStore right after app_first_render_after_ready_payload.
                 scheduleStartupFetchTask(() => {
                     void hydrateChannel(channelId).catch(() => { });
-                }, 50);
+                }, 100);
                 return;
             }
             const version = snapshotVersion(channelId);
@@ -197,11 +204,11 @@ async function processMessageFetch(response: FetchMessagesResponse) {
         const newestMessage = response.body[0];
         const newestTs = typeof newestMessage.timestamp === "string" ? newestMessage.timestamp : new Date(String(newestMessage.timestamp)).toISOString();
 
-        if (isPreTTI && (!channelAllDeleted.has(channelId) || !channelAllEdited.has(channelId))) {
+        if (isPreFirstRender && (!channelAllDeleted.has(channelId) || !channelAllEdited.has(channelId))) {
             // During initial boot, awaiting IndexedDB inside MessageActions.fetchMessages
             // delays LOAD_MESSAGES_SUCCESS, fetchMessages.recordEnd(), and First Render
             // by seconds while IDB is contended. Return immediately so Discord paints the
-            // live channel right away, then hydrate deleted/edited logs right after paint.
+            // live channel right away, then hydrate deleted/edited logs after First Render.
             const presentIds = new Set<string>();
             for (const message of response.body) {
                 if (message && typeof message.id === "string") presentIds.add(message.id);
@@ -210,7 +217,7 @@ async function processMessageFetch(response: FetchMessagesResponse) {
             const newestMs = Date.parse(String(newestTs));
             scheduleStartupFetchTask(() => {
                 void hydrateChannel(channelId).catch(() => { });
-            }, 50);
+            }, 100);
             scheduleStartupFetchTask(() => {
                 void reconcileDeletedInWindow(
                     channelId,
@@ -426,7 +433,6 @@ function mergeLoadedMessages(messages: LoggedMessage[] & { extra?: LoggedMessage
     return messages;
 }
 
-const lastChannelFetch = new Map<string, number>();
 const channelFetchInFlight = new Map<string, Promise<unknown>>();
 const channelReloadInFlight = new Map<string, Promise<void>>();
 const channelCacheTimeout = new Map<string, ReturnType<typeof setTimeout>>();
@@ -440,7 +446,6 @@ function invalidateChannelSnapshots(channelId: string, resetLimits = false, canc
     if (resetLimits) {
         channelDeleteLimit.delete(channelId);
         channelWebhookLimit.delete(channelId);
-        lastChannelFetch.delete(channelId);
     }
     if (cancelUnload) {
         const pendingTimeout = channelCacheTimeout.get(channelId);
@@ -771,7 +776,13 @@ function handleChannelSelect(payload: { channelId?: string; }) {
 }
 
 function runChannelSelectWork(channelId: string) {
-    const version = snapshotVersion(channelId);
+    if (!isStartupFirstRenderComplete()) {
+        scheduleStartupFetchTask(() => {
+            if (lastSelectedChannelId === channelId) runChannelSelectWork(channelId);
+        }, 120);
+        return;
+    }
+
     if (!channelAllDeleted.has(channelId) || !channelAllEdited.has(channelId)) {
         void hydrateChannel(channelId).catch(() => { });
     } else {
@@ -795,22 +806,6 @@ function runChannelSelectWork(channelId: string) {
             if (arr.length) rememberLiveMessages(arr);
         }
     } catch { }
-
-    // Only refetch if we have fetched this channel before and have logged messages for it.
-    const collection = (MessageStore as any).getMessages?.(channelId);
-    if (!collection?.hasFetched) return;
-    const now = Date.now();
-    const last = lastChannelFetch.get(channelId) ?? 0;
-    if (now - last < 30_000) return;
-    void Promise.all([
-        getChannelLogsAfter(channelId, new Date(0).toISOString()),
-        getAllHistoryForChannel(channelId)
-    ]).then(([deleted, history]) => {
-        if (!isCurrentSnapshot(channelId, version)) return;
-        if (deleted.length === 0 && history.length === 0) return;
-        lastChannelFetch.set(channelId, now);
-        return fetchChannel(channelId);
-    }).catch(() => { });
 }
 
 /**
@@ -1595,8 +1590,8 @@ export default definePlugin({
             clearTimeout(pendingChannelSelectTimer);
             pendingChannelSelectTimer = null;
         }
-        for (const timer of pendingStartupFetchTimers) clearTimeout(timer);
-        pendingStartupFetchTimers.clear();
+        for (const cancel of pendingStartupFetchCancels) cancel();
+        pendingStartupFetchCancels.clear();
         if (oldGetMessage) {
             MessageStore.getMessage = oldGetMessage;
             oldGetMessage = null;
@@ -1613,7 +1608,6 @@ export default definePlugin({
         channelWebhookLimit.clear();
         for (const t of channelCacheTimeout.values()) clearTimeout(t);
         channelCacheTimeout.clear();
-        lastChannelFetch.clear();
         try { clearTempClearedEdits(); } catch { }
     },
 });
