@@ -108,6 +108,9 @@ function processCheck(entry: PendingCheck) {
 
     if (loaded) {
         const prev = stored[key];
+        if (prev && prev.hash === currentHash && prev.buildNumber === buildNumber) {
+            return;
+        }
         if (prev && prev.hash !== currentHash) {
             // The Discord code underlying this patch changed between
             // sessions. Record a health entry — this is an early
