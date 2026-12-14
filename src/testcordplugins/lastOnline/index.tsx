@@ -11,7 +11,7 @@ import { Logger } from "@utils/Logger";
 import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { OptionType } from "@utils/types";
 import type { User } from "@vencord/discord-types";
-import { React } from "@webpack/common";
+import { ChannelStore, React, RelationshipStore } from "@webpack/common";
 
 import { delPresenceBatch, loadPresenceIntoMap, putPresenceBatch } from "./db";
 
@@ -19,7 +19,30 @@ const log = new Logger("LastOnline");
 const LEGACY_DATASTORE_KEY = "LastOnline_onlineList";
 const MAX_DISPLAY_AGE = 604800000; // 7 days, matches the display window
 const PRUNE_INTERVAL = 60000; // re-check expirations at most once a minute
+const MAX_IN_MEMORY_ENTRIES = 2500;
 let lastPrune = 0;
+
+function collectDmAndFriendIds(): Set<string> | null {
+    try {
+        const ids = new Set<string>();
+        const dms = ChannelStore?.getMutablePrivateChannels?.();
+        if (dms) {
+            for (const ch of Object.values(dms)) {
+                const recipients = (ch as any)?.recipients;
+                if (Array.isArray(recipients)) {
+                    for (let i = 0; i < recipients.length; i++) ids.add(recipients[i]);
+                }
+            }
+        }
+        const rels = RelationshipStore?.getFriendIDs?.();
+        if (Array.isArray(rels)) {
+            for (let i = 0; i < rels.length; i++) ids.add(rels[i]);
+        }
+        return ids.size > 0 ? ids : null;
+    } catch {
+        return null;
+    }
+}
 
 const settings = definePluginSettings({
     showInServers: {
@@ -91,6 +114,11 @@ function pruneOnlineList() {
             pendingDeletes.add(userId);
         }
     }
+    while (recentlyOnlineList.size > MAX_IN_MEMORY_ENTRIES) {
+        const oldestKey = recentlyOnlineList.keys().next().value;
+        if (oldestKey === undefined) break;
+        recentlyOnlineList.delete(oldestKey);
+    }
 }
 
 // Batch presence writes into a single idb transaction so bursts of updates cost one write
@@ -125,7 +153,12 @@ function flushWrites() {
 async function loadOnlineList() {
     if (!settings.store.persistAcrossRestarts) return;
     try {
-        await loadPresenceIntoMap(recentlyOnlineList);
+        const onlyUserIds = settings.store.showInServers ? null : collectDmAndFriendIds();
+        await loadPresenceIntoMap(recentlyOnlineList, {
+            maxAgeMs: MAX_DISPLAY_AGE,
+            maxEntries: MAX_IN_MEMORY_ENTRIES,
+            onlyUserIds,
+        });
     } catch (e) {
         log.error("Failed to load presence from idb:", e);
     }
@@ -135,9 +168,13 @@ async function loadOnlineList() {
         const legacy = await DataStore.get<Record<string, PresenceStatus>>(LEGACY_DATASTORE_KEY);
         if (legacy && typeof legacy === "object") {
             let migrated = 0;
+            const now = Date.now();
             for (const [userId, status] of Object.entries(legacy)) {
+                if (status.lastOffline !== null && now - status.lastOffline > MAX_DISPLAY_AGE) continue;
                 if (!recentlyOnlineList.has(userId)) {
-                    recentlyOnlineList.set(userId, status);
+                    if (recentlyOnlineList.size < MAX_IN_MEMORY_ENTRIES) {
+                        recentlyOnlineList.set(userId, status);
+                    }
                     dirtyEntries.set(userId, status);
                     migrated++;
                 }
@@ -157,6 +194,9 @@ function handlePresenceUpdate(status: string, userId: string) {
     let changed = false;
     if (recentlyOnlineList.has(userId)) {
         const presenceStatus = recentlyOnlineList.get(userId)!;
+        // Refresh LRU recency
+        recentlyOnlineList.delete(userId);
+        recentlyOnlineList.set(userId, presenceStatus);
         if (status !== "offline") {
             if (!presenceStatus.hasBeenOnline || presenceStatus.lastOffline !== null) {
                 presenceStatus.hasBeenOnline = true;
@@ -171,6 +211,10 @@ function handlePresenceUpdate(status: string, userId: string) {
         // Never seen before. If first sighting is offline we don't know when
         // they went offline, so don't record a bogus "just now" timestamp.
         if (status === "offline") return;
+        if (recentlyOnlineList.size >= MAX_IN_MEMORY_ENTRIES) {
+            const oldestKey = recentlyOnlineList.keys().next().value;
+            if (oldestKey !== undefined) recentlyOnlineList.delete(oldestKey);
+        }
         recentlyOnlineList.set(userId, {
             hasBeenOnline: true,
             lastOffline: null
