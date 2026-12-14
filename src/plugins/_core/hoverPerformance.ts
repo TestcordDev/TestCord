@@ -8,6 +8,7 @@ import "./hoverPerformance.css";
 
 import { RuntimeInteractions } from "@api/RuntimeInterposition";
 import { Devs } from "@utils/constants";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { React } from "@webpack/common";
 
@@ -481,29 +482,22 @@ function startStylesheetConsolidation() {
         }, 3500));
     };
 
-    // Wait until Discord completes First Render after Ready Payload (trackTTI sets
-    // window.__TTI_COMPLETED right before scheduling its own requestIdleCallback),
-    // then yield briefly so TTI records first before merging ~800 CSS links.
-    // Fallback after 6500ms ensures consolidation always runs even if Discord renames the flag.
-    const startedAt = performance.now();
-    const waitForPostTTI = () => {
-        if (gen !== consolidationGen) return;
-        if ((window as { __TTI_COMPLETED?: boolean; }).__TTI_COMPLETED) {
-            mergeTimers.push(setTimeout(launchConsolidation, 250));
-            return;
-        }
-        if (performance.now() - startedAt >= 6500) {
-            launchConsolidation();
-            return;
-        }
-        mergeTimers.push(setTimeout(waitForPostTTI, 150));
-    };
-
-    mergeTimers.push(setTimeout(waitForPostTTI, 500));
+    // Wait until Discord actually records app_first_render_after_ready_payload inside
+    // trackTTI()'s requestIdleCallback (window.__TTI_COMPLETED flips true beforehand),
+    // then yield briefly before merging ~800 CSS links so consolidation never starves TTI.
+    cancelConsolidationWait?.();
+    cancelConsolidationWait = runAfterFirstRender(() => {
+        cancelConsolidationWait = null;
+        if (gen === consolidationGen) launchConsolidation();
+    }, { delayMs: 250, fallbackMs: 12_000 });
 }
+
+let cancelConsolidationWait: (() => void) | null = null;
 
 function stopStylesheetConsolidation() {
     consolidationGen++;
+    cancelConsolidationWait?.();
+    cancelConsolidationWait = null;
     for (const t of mergeTimers) clearTimeout(t);
     mergeTimers = [];
     if (lazyTimer !== null) {

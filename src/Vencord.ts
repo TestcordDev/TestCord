@@ -49,8 +49,9 @@ import { initPluginManager, PMLogger, startAllPlugins } from "./api/PluginManage
 import { PlainSettings, Settings, SettingsStore } from "./api/Settings";
 import { areLocalSettingsDirty, getCloudSettings, getCloudSyncDirection, markLocalSettingsDirty, putCloudSettings, shouldCloudSync } from "./api/SettingsSync/cloudSync";
 import { relaunch } from "./utils/native";
+import { runAfterFirstRender } from "./utils/startup";
 import { changes, checkForUpdates, forceUpdate, hasDiverged, isOutdated as getIsOutdated, update, UpdateLogger } from "./utils/updater";
-import { filters, findCssClasses, onceReady, waitFor } from "./webpack";
+import { filters, mapMangledCssClasses, onceReady, waitFor } from "./webpack";
 import { patches } from "./webpack/patchWebpack";
 
 if (typeof __DEV__ === "undefined") {
@@ -278,10 +279,14 @@ async function init() {
     await onceReady;
     startAllPlugins(StartAt.WebpackReady);
 
-    syncSettings();
+    runAfterFirstRender(() => {
+        void syncSettings();
+    }, { delayMs: 800, fallbackMs: 12_000 });
 
     if (!IS_DEV && !IS_WEB && !IS_UPDATER_DISABLED) {
-        runUpdateCheck();
+        runAfterFirstRender(() => {
+            void runUpdateCheck();
+        }, { delayMs: 2000, fallbackMs: 15_000 });
 
         // Poll every 30 minutes and check Settings.autoUpdate dynamically so
         // enabling auto-update in settings takes effect without a restart.
@@ -405,29 +410,45 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     enableStyle(fixWeirdAppRegionBugStyles);
-    waitFor(filters.byClassNames("statusEmoji"), () => {
-        const cls = findCssClasses("statusEmoji");
-        if (cls?.statusEmoji) setStyleClassNames(fixWeirdAppRegionBugStyles, { statusEmoji: cls.statusEmoji.split(" ")[0] });
-    });
     enableStyle(scrollerCompositingStyles);
-    {
+    runAfterFirstRender(() => {
+        waitFor(filters.byClassNames("statusEmoji"), mod => {
+            try {
+                const cls = mapMangledCssClasses(mod, ["statusEmoji"]);
+                if (cls.statusEmoji) setStyleClassNames(fixWeirdAppRegionBugStyles, { statusEmoji: cls.statusEmoji.split(" ")[0] });
+            } catch {}
+        });
+
         const scrollerClasses: Record<string, string> = {};
+        let flushQueued = false;
         const updateScrollers = (token: string, raw?: string) => {
             const first = raw?.split(" ")[0];
             if (!first || scrollerClasses[token] === first) return;
             scrollerClasses[token] = first;
-            setStyleClassNames(scrollerCompositingStyles, { ...scrollerClasses });
+            if (!flushQueued) {
+                flushQueued = true;
+                queueMicrotask(() => {
+                    flushQueued = false;
+                    setStyleClassNames(scrollerCompositingStyles, { ...scrollerClasses });
+                });
+            }
         };
-        waitFor(filters.byClassNames("scroller", "scrollerInner", "scrollerContent", "messagesWrapper"), () => {
-            updateScrollers("chatScroller", findCssClasses("scroller", "scrollerInner", "scrollerContent", "messagesWrapper")?.scroller);
+        waitFor(filters.byClassNames("scroller", "scrollerInner", "scrollerContent", "messagesWrapper"), mod => {
+            try {
+                updateScrollers("chatScroller", mapMangledCssClasses(mod, ["scroller"]).scroller);
+            } catch {}
         });
-        waitFor(filters.byClassNames("members", "membersWrap"), () => {
-            updateScrollers("memberScroller", findCssClasses("members", "membersWrap")?.members);
+        waitFor(filters.byClassNames("members", "membersWrap"), mod => {
+            try {
+                updateScrollers("memberScroller", mapMangledCssClasses(mod, ["members"]).members);
+            } catch {}
         });
-        waitFor(filters.byClassNames("scroller", "unreadTop", "unreadBottom"), () => {
-            updateScrollers("channelScroller", findCssClasses("scroller", "unreadTop", "unreadBottom")?.scroller);
+        waitFor(filters.byClassNames("scroller", "unreadTop", "unreadBottom"), mod => {
+            try {
+                updateScrollers("channelScroller", mapMangledCssClasses(mod, ["scroller"]).scroller);
+            } catch {}
         });
-    }
+    }, { delayMs: 0 });
     enableStyle(avivFixesStyles);
     if (!(IS_DISCORD_DESKTOP && Settings.nativeTitleBar)) {
         // Mark the titlebar so CSS can make it draggable without expensive :has().

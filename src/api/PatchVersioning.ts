@@ -25,6 +25,7 @@
 
 import * as DataStore from "@api/DataStore";
 import { PluginHealth } from "@api/PluginHealth";
+import { isStartupFirstRenderComplete } from "@utils/startup";
 
 const DB_KEY = "PatchVersioning_v1";
 
@@ -158,10 +159,10 @@ function scheduleDrain() {
     if (drainTimer != null) return;
     if (drainWaitStartedAt === 0) drainWaitStartedAt = performance.now();
 
-    const ttiDone = Boolean((globalThis as any).__TTI_COMPLETED);
-    const timedOut = performance.now() - drainWaitStartedAt >= 4000;
+    const firstRenderDone = isStartupFirstRenderComplete();
+    const timedOut = performance.now() - drainWaitStartedAt >= 10_000;
 
-    if (!ttiDone && !timedOut) {
+    if (!firstRenderDone && !timedOut) {
         drainTimer = setTimeout(() => {
             drainTimer = null;
             scheduleDrain();
@@ -169,7 +170,7 @@ function scheduleDrain() {
         return;
     }
 
-    drainTimer = setTimeout(drainPendingChecks, 50);
+    drainTimer = setTimeout(drainPendingChecks, 200);
 }
 
 function scheduleFlush() {
