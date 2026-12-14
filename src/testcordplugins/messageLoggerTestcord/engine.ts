@@ -123,6 +123,11 @@ function toPlainMedia<T>(value: T, seen = new WeakSet<object>()): T {
     }
 }
 
+function getChannelCacheLimit(): number {
+    const base = Number(settings.store.memoryCacheLimit) || 500;
+    return Math.min(1500, Math.max(250, base * 2));
+}
+
 function remember(message: LoggedMessage) {
     while (!recentMessages.has(message.id) && recentMessages.size >= settings.store.memoryCacheLimit) {
         const oldestId = recentMessages.keys().next().value;
@@ -134,8 +139,10 @@ function remember(message: LoggedMessage) {
     recentMessages.set(message.id, message);
     // Keep channel cache in sync for per-channel DB fallback (supports reduced global cache)
     if (message.channel_id) {
+        const limit = getChannelCacheLimit();
+        channelMessageCache.delete(message.id);
         channelMessageCache.set(message.id, message);
-        while (channelMessageCache.size > 5000) {
+        while (channelMessageCache.size > limit) {
             const first = channelMessageCache.keys().next().value;
             if (!first) break;
             channelMessageCache.delete(first);
@@ -211,16 +218,32 @@ export function cacheChannelMessages(records: LogRecord[]) {
     for (const rec of records) {
         if (isTempHiddenMessage(rec.message?.id)) continue;
         const id = rec.message?.id;
-        if (id) channelMessageCache.set(id, rec.message);
         if (id) {
+            channelMessageCache.delete(id);
+            channelMessageCache.set(id, rec.message);
             const known = recentMessages.get(id);
             if (known) mergeMessageHistory(known, rec.message);
         }
     }
-    while (channelMessageCache.size > 5000) {
+    const limit = getChannelCacheLimit();
+    while (channelMessageCache.size > limit) {
         const first = channelMessageCache.keys().next().value;
         if (!first) break;
         channelMessageCache.delete(first);
+    }
+}
+
+const MAX_CACHED_CHANNEL_MIRRORS = 24;
+class BoundedChannelMirrorMap extends Map<string, LogRecord[]> {
+    override set(key: string, value: LogRecord[]): this {
+        if (this.has(key)) this.delete(key);
+        super.set(key, value);
+        while (this.size > MAX_CACHED_CHANNEL_MIRRORS) {
+            const oldest = this.keys().next().value;
+            if (oldest === undefined) break;
+            this.delete(oldest);
+        }
+        return this;
     }
 }
 
@@ -231,8 +254,23 @@ export function cacheChannelMessages(records: LogRecord[]) {
 // edit, a delete. They live here rather than in index.tsx so the functions that
 // mutate the DB can invalidate them too; a stale copy is not a stale cache, it
 // re-injects rows that no longer exist.
-export const channelAllDeleted = new Map<string, LogRecord[]>();
-export const channelAllEdited = new Map<string, LogRecord[]>();
+export const channelAllDeleted: Map<string, LogRecord[]> = new BoundedChannelMirrorMap();
+export const channelAllEdited: Map<string, LogRecord[]> = new BoundedChannelMirrorMap();
+
+export function trimMessageLoggerMemory(activeChannelId?: string | null) {
+    for (const chId of [...channelAllDeleted.keys()]) {
+        if (chId !== activeChannelId) channelAllDeleted.delete(chId);
+    }
+    for (const chId of [...channelAllEdited.keys()]) {
+        if (chId !== activeChannelId) channelAllEdited.delete(chId);
+    }
+    const idleLimit = Math.max(200, Math.min(500, Number(settings.store.memoryCacheLimit) || 500));
+    while (channelMessageCache.size > idleLimit) {
+        const oldest = channelMessageCache.keys().next().value;
+        if (oldest === undefined) break;
+        channelMessageCache.delete(oldest);
+    }
+}
 export const channelSnapshotVersions = new Map<string, number>();
 const mirrorIndexes = new WeakMap<LogRecord[], Map<string, number>>();
 
