@@ -103,17 +103,43 @@ export function makeClassNameRegex(className: string) {
     return new RegExp(`(?<=^|\\s)${escapeRegExp(className)}(?:_\\S*)?(?=$|\\s)`);
 }
 
-const CSS_TOKEN_FALLBACK = Symbol("cssTokenFallback");
-const cssClassTokenCache = new WeakMap<object, Set<string> | null | typeof CSS_TOKEN_FALLBACK>();
 const WHITESPACE_RE = /\s/;
-const WHITESPACE_SPLIT_RE = /\s+/;
-const MAX_CACHED_CSS_VALUE_LEN = 512;
 
-function getCssClassTokens(m: Record<string, unknown>): Set<string> | null | typeof CSS_TOKEN_FALLBACK {
-    const cached = cssClassTokenCache.get(m);
-    if (cached !== undefined) return cached;
+function isWhitespaceCharCode(code: number): boolean {
+    return code === 32 || (code >= 9 && code <= 13) || code === 160 || code === 0xfeff || (code >= 0x2000 && code <= 0x200a) || code === 0x2028 || code === 0x2029 || code === 0x202f || code === 0x205f || code === 0x3000;
+}
 
-    let tokens: Set<string> | null = null;
+/**
+ * Zero-allocation equivalent of `makeClassNameRegex(cls).test(val)` for non-empty
+ * single-token `cls` without whitespace.
+ */
+function hasClassToken(val: string, cls: string): boolean {
+    const clsLen = cls.length;
+    const valLen = val.length;
+    if (valLen < clsLen) return false;
+
+    let idx = val.indexOf(cls);
+    while (idx !== -1) {
+        if (idx === 0 || isWhitespaceCharCode(val.charCodeAt(idx - 1))) {
+            const afterIdx = idx + clsLen;
+            if (afterIdx === valLen) return true;
+            const afterCode = val.charCodeAt(afterIdx);
+            if (afterCode === 95 /* '_' */ || isWhitespaceCharCode(afterCode)) return true;
+        }
+        idx = val.indexOf(cls, idx + 1);
+    }
+    return false;
+}
+
+function objectHasClassToken(m: Record<string, unknown>, cls: string): boolean {
+    let direct: unknown;
+    try {
+        direct = m[cls];
+    } catch {
+        direct = undefined;
+    }
+    if (typeof direct === "string" && hasClassToken(direct, cls)) return true;
+
     for (const k in m) {
         if (!Object.prototype.hasOwnProperty.call(m, k)) continue;
         let v: unknown;
@@ -122,28 +148,9 @@ function getCssClassTokens(m: Record<string, unknown>): Set<string> | null | typ
         } catch {
             continue;
         }
-        if (typeof v !== "string" || v.length === 0) continue;
-        if (v.length > MAX_CACHED_CSS_VALUE_LEN) {
-            cssClassTokenCache.set(m, CSS_TOKEN_FALLBACK);
-            return CSS_TOKEN_FALLBACK;
-        }
-
-        if (tokens === null) tokens = new Set();
-        const parts = WHITESPACE_RE.test(v) ? v.split(WHITESPACE_SPLIT_RE) : [v];
-        for (let i = 0; i < parts.length; i++) {
-            const tok = parts[i];
-            if (!tok) continue;
-            tokens.add(tok);
-            let u = tok.indexOf("_");
-            while (u !== -1) {
-                if (u > 0) tokens.add(tok.slice(0, u));
-                u = tok.indexOf("_", u + 1);
-            }
-        }
+        if (typeof v === "string" && hasClassToken(v, cls)) return true;
     }
-
-    cssClassTokenCache.set(m, tokens);
-    return tokens;
+    return false;
 }
 
 export const filters = {
@@ -193,27 +200,27 @@ export const filters = {
     },
 
     byClassNames: (...classes: string[]): FilterFn => {
-        const canUseTokenCache = classes.length > 0 && classes.every(c => c.length > 0 && !WHITESPACE_RE.test(c));
-        let regexes: RegExp[] | null = canUseTokenCache ? null : classes.map(makeClassNameRegex);
+        const canUseFastToken = classes.length > 0 && classes.every(c => c.length > 0 && !WHITESPACE_RE.test(c));
+        const regexes: RegExp[] | null = canUseFastToken ? null : classes.map(makeClassNameRegex);
 
-        return (m: any) => {
+        const filter: FilterFn = (m: any) => {
             if (typeof m !== "object" || m === null) return false;
+            if (Array.isArray(m) || m.$$typeof != null || typeof m.getName === "function") return false;
 
-            if (canUseTokenCache) {
-                const tokens = getCssClassTokens(m);
-                if (tokens === null) return false;
-                if (tokens !== CSS_TOKEN_FALLBACK) {
-                    for (let i = 0; i < classes.length; i++) {
-                        if (!tokens.has(classes[i])) return false;
-                    }
-                    return true;
+            if (canUseFastToken) {
+                for (let i = 0; i < classes.length; i++) {
+                    if (!objectHasClassToken(m, classes[i])) return false;
                 }
+                return true;
             }
 
-            if (regexes === null) regexes = classes.map(makeClassNameRegex);
             const values = Object.values(m);
-            return regexes.every(cls => values.some(v => typeof v === "string" && cls.test(v)));
+            return regexes!.every(cls => values.some(v => typeof v === "string" && cls.test(v)));
         };
+
+        (filter as any).$$vencordProps = [...classes];
+        (filter as any).$$vencordFilter = "byClassNames";
+        return filter;
     }
 };
 
@@ -237,8 +244,117 @@ export function addFactoryListener(cb: FactoryListernFn) {
 
 let webpackCacheVersion = 0;
 
+const indexedModuleIds = new Set<string>();
+const pendingModuleIds: string[] = [];
+const topVals: any[] = [];
+const topKeys: string[] = [];
+const allVals: any[] = [];
+const allKeys: string[] = [];
+const cssVals: any[] = [];
+const cssKeys: string[] = [];
+const deferredGetterMods: Array<{ key: string; exp: Record<string, any>; }> = [];
+let deferredRetryVersion = -1;
+let needsFullCacheSync = false;
+
+let byPropsCacheVersion = -1;
+const byPropsCache = new Map<string, any>();
+
 export function _bumpWebpackCacheVersion() {
     webpackCacheVersion++;
+}
+
+export function _notifyModuleLoaded(moduleId: PropertyKey) {
+    if (typeof moduleId === "string" || typeof moduleId === "number") {
+        pendingModuleIds.push(String(moduleId));
+    }
+}
+
+function indexModuleKey(key: string): boolean {
+    if (indexedModuleIds.has(key)) return true;
+    const mod = cache[key];
+    if (mod == null || mod.loaded === false || mod.exports == null) return false;
+
+    indexedModuleIds.add(key);
+    const exp = mod.exports;
+    topVals.push(exp);
+    topKeys.push(key);
+    allVals.push(exp);
+    allKeys.push(key);
+
+    if (typeof exp === "object") {
+        const isCssCandidate = !Array.isArray(exp) && exp.$$typeof == null && typeof exp.getName !== "function";
+        let hasString = false;
+        let hadMissing = false;
+        for (const nestedKey in exp) {
+            let nested: any;
+            try {
+                nested = exp[nestedKey];
+            } catch {
+                hadMissing = true;
+                continue;
+            }
+            if (nested) {
+                allVals.push(nested);
+                allKeys.push(key);
+                if (isCssCandidate && !hasString && typeof nested === "string") {
+                    hasString = true;
+                }
+            } else if (nested === undefined) {
+                hadMissing = true;
+            }
+        }
+        if (isCssCandidate && hasString) {
+            cssVals.push(exp);
+            cssKeys.push(key);
+        }
+        if (hadMissing) {
+            deferredGetterMods.push({ key, exp });
+            deferredRetryVersion = webpackCacheVersion;
+        }
+    }
+
+    return true;
+}
+
+function syncLoadedIndex() {
+    if (cache == null) return;
+
+    if (needsFullCacheSync) {
+        needsFullCacheSync = false;
+        for (const key in cache) {
+            indexModuleKey(key);
+        }
+    }
+
+    if (pendingModuleIds.length > 0) {
+        let writeIdx = 0;
+        for (let i = 0; i < pendingModuleIds.length; i++) {
+            const key = pendingModuleIds[i];
+            if (!indexModuleKey(key)) {
+                pendingModuleIds[writeIdx++] = key;
+            }
+        }
+        pendingModuleIds.length = writeIdx;
+    }
+
+    if (deferredGetterMods.length > 0 && deferredRetryVersion !== webpackCacheVersion) {
+        const toRetry = deferredGetterMods.splice(0);
+        for (let i = 0; i < toRetry.length; i++) {
+            const { key, exp } = toRetry[i];
+            for (const nestedKey in exp) {
+                let nested: any;
+                try {
+                    nested = exp[nestedKey];
+                } catch {
+                    continue;
+                }
+                if (nested) {
+                    allVals.push(nested);
+                    allKeys.push(key);
+                }
+            }
+        }
+    }
 }
 
 function getWebpackCacheVersion() {
@@ -248,6 +364,18 @@ function getWebpackCacheVersion() {
 export function _initWebpack(webpackRequire: WebpackRequire) {
     wreq = webpackRequire;
     cache = webpackRequire.c;
+    indexedModuleIds.clear();
+    pendingModuleIds.length = 0;
+    topVals.length = 0;
+    topKeys.length = 0;
+    allVals.length = 0;
+    allKeys.length = 0;
+    cssVals.length = 0;
+    cssKeys.length = 0;
+    deferredGetterMods.length = 0;
+    byPropsCache.clear();
+    byPropsCacheVersion = -1;
+    needsFullCacheSync = true;
     _bumpWebpackCacheVersion();
 
     Reflect.defineProperty(webpackRequire.c, Symbol.toStringTag, {
@@ -371,22 +499,16 @@ export const find = traceFunction("find", function find(filter: FilterFn, { isIn
     if (typeof filter !== "function")
         throw new Error("Invalid filter. Expected a function got " + typeof filter);
 
-    for (const key in cache) {
-        const mod = cache[key];
+    syncLoadedIndex();
 
-        if (mod == null || mod.loaded === false || mod.exports == null) continue;
+    const isByClassNames = (filter as any).$$vencordFilter === "byClassNames";
+    const vals = isByClassNames ? cssVals : topLevelOnly ? topVals : allVals;
+    const keys = isByClassNames ? cssKeys : topLevelOnly ? topKeys : allKeys;
 
-        if (filter(mod.exports)) {
-            return isWaitFor ? [mod.exports, key] : mod.exports;
-        }
-
-        if (typeof mod.exports !== "object" || topLevelOnly) continue;
-
-        for (const nestedMod in mod.exports) {
-            const nested = mod.exports[nestedMod];
-            if (nested && filter(nested)) {
-                return isWaitFor ? [nested, key] : nested;
-            }
+    for (let i = 0, len = vals.length; i < len; i++) {
+        const val = vals[i];
+        if (filter(val)) {
+            return isWaitFor ? [val, keys[i]] : val;
         }
     }
 
@@ -401,22 +523,15 @@ export function findAll(filter: FilterFn, { topLevelOnly = false }: { topLevelOn
     if (typeof filter !== "function")
         throw new Error("Invalid filter. Expected a function got " + typeof filter);
 
+    syncLoadedIndex();
+
+    const isByClassNames = (filter as any).$$vencordFilter === "byClassNames";
+    const vals = isByClassNames ? cssVals : topLevelOnly ? topVals : allVals;
     const ret = [] as any[];
-    for (const key in cache) {
-        const mod = cache[key];
 
-        if (mod == null || mod.loaded === false || mod.exports == null) continue;
-
-        if (filter(mod.exports))
-            ret.push(mod.exports);
-
-        if (typeof mod.exports !== "object" || topLevelOnly)
-            continue;
-
-        for (const nestedMod in mod.exports) {
-            const nested = mod.exports[nestedMod];
-            if (nested && filter(nested)) ret.push(nested);
-        }
+    for (let i = 0, len = vals.length; i < len; i++) {
+        const val = vals[i];
+        if (filter(val)) ret.push(val);
     }
 
     return ret;
@@ -446,41 +561,31 @@ export const findBulk = traceFunction("findBulk", function findBulk(...filterFns
         return find(filterFns[0]);
     }
 
+    syncLoadedIndex();
+
     const filters = filterFns as Array<FilterFn | undefined>;
 
     let found = 0;
     const results = Array(length);
+    let skipKey: string | null = null;
 
     outer:
-    for (const key in cache) {
-        const mod = cache[key];
+    for (let i = 0, len = allVals.length; i < len; i++) {
+        const key = allKeys[i];
+        if (key === skipKey) continue;
 
-        if (mod == null || mod.loaded === false || mod.exports == null) continue;
-        const { exports } = mod;
-
+        const val = allVals[i];
         for (let j = 0; j < length; j++) {
             const filter = filters[j];
             // Already done
             if (filter === undefined) continue;
 
-            if (filter(exports)) {
-                results[j] = exports;
+            if (filter(val)) {
+                results[j] = val;
                 filters[j] = undefined;
                 if (++found === length) break outer;
+                skipKey = key;
                 break;
-            }
-
-            if (typeof exports !== "object")
-                continue;
-
-            for (const nestedMod in exports) {
-                const nested = exports[nestedMod];
-                if (nested && filter(nested)) {
-                    results[j] = nested;
-                    filters[j] = undefined;
-                    if (++found === length) break outer;
-                    continue outer;
-                }
             }
         }
     }
@@ -595,7 +700,20 @@ export function findLazy(filter: FilterFn, warning: boolean = true) {
  * Find the first module that has the specified properties
  */
 export function findByProps(...props: PropsFilter) {
-    const res = find(filters.byProps(...props), { isIndirect: true });
+    if (byPropsCacheVersion !== webpackCacheVersion) {
+        byPropsCache.clear();
+        byPropsCacheVersion = webpackCacheVersion;
+    }
+
+    const cacheKey = props.length === 1 ? props[0] : props.join("\0");
+    let res: any;
+    if (byPropsCache.has(cacheKey)) {
+        res = byPropsCache.get(cacheKey);
+    } else {
+        res = find(filters.byProps(...props), { isIndirect: true });
+        byPropsCache.set(cacheKey, res);
+    }
+
     if (!res)
         handleModuleNotFound("findByProps", ...props);
     return res;
