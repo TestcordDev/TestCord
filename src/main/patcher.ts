@@ -204,14 +204,14 @@ if (!IS_VANILLA) {
     }
 
     if (!app.commandLine.hasSwitch("disable-gpu")) {
-        if (!app.commandLine.hasSwitch("enable-gpu-rasterization")) {
-            app.commandLine.appendSwitch("enable-gpu-rasterization");
+        if (!app.commandLine.hasSwitch("enable-gpu-rasterization") && !app.commandLine.hasSwitch("disable-gpu-rasterization")) {
+            app.commandLine.appendSwitch("disable-gpu-rasterization");
         }
         if (!app.commandLine.hasSwitch("disable-gpu-vsync")) {
             app.commandLine.appendSwitch("disable-gpu-vsync");
         }
         if (!app.commandLine.hasSwitch("force-gpu-mem-available-mb")) {
-            app.commandLine.appendSwitch("force-gpu-mem-available-mb", "96");
+            app.commandLine.appendSwitch("force-gpu-mem-available-mb", "64");
         }
     }
 } else {
