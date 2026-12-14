@@ -217,18 +217,42 @@ app.on("before-quit", async event => {
     }
 });
 
+const RENDERER_CACHE_TTL_MS = 15_000;
+
 let rendererCssCache: string | undefined;
+let rendererCssEvictTimer: ReturnType<typeof setTimeout> | null = null;
 ipcMain.handle(IpcEvents.GET_RENDERER_CSS, async () => {
     if (IS_DEV) return readFile(RENDERER_CSS_PATH, "utf-8");
     rendererCssCache ??= await readFile(RENDERER_CSS_PATH, "utf-8");
+    if (rendererCssEvictTimer) clearTimeout(rendererCssEvictTimer);
+    rendererCssEvictTimer = setTimeout(() => {
+        rendererCssCache = undefined;
+        rendererCssEvictTimer = null;
+    }, RENDERER_CACHE_TTL_MS);
+    rendererCssEvictTimer.unref?.();
     return rendererCssCache;
 });
 
 if (IS_DISCORD_DESKTOP) {
     let rendererJsCache: string | undefined;
+    let rendererJsEvictTimer: ReturnType<typeof setTimeout> | null = null;
     ipcMain.on(IpcEvents.PRELOAD_GET_RENDERER_JS, e => {
         rendererJsCache ??= readFileSync(join(__dirname, "renderer.js"), "utf-8");
         e.returnValue = rendererJsCache;
+        if (rendererJsEvictTimer) clearTimeout(rendererJsEvictTimer);
+        rendererJsEvictTimer = setTimeout(() => {
+            rendererJsCache = undefined;
+            rendererJsEvictTimer = null;
+            try {
+                // Reclaim the ~11 MB renderer.js string and startup parsing garbage in main once idle
+                const v8 = require("v8") as typeof import("v8");
+                const vm = require("vm") as typeof import("vm");
+                v8.setFlagsFromString("--expose_gc");
+                const gc = vm.runInNewContext("gc");
+                if (typeof gc === "function") gc();
+            } catch { }
+        }, RENDERER_CACHE_TTL_MS);
+        rendererJsEvictTimer.unref?.();
     });
 }
 
