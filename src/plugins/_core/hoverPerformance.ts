@@ -229,7 +229,112 @@ const RELATIVE_URL_RE = /url\(\s*(["']?)(?!data:|https?:|\/|#)([^"')]+)\1\s*\)/g
 const CHARSET_RE = /^\s*@charset\s+[^;]+;\s*/i;
 const SOURCE_MAP_RE = /\/\*#\s*sourceMappingURL=[^*]*\*\//g;
 const UNSAFE_AT_RULE_RE = /@(?:import|layer)\b/i;
-const CSS_FETCH_CONCURRENCY = 24;
+const HAS_PSEUDO_TEXT_RE = /:has\(/i;
+const GROUPING_AT_RULE_RE = /^(?:\s|\/\*[\s\S]*?\*\/)*@(?:media|supports|container|document|scope|layer|starting-style)\b/i;
+const ANY_AT_RULE_RE = /^(?:\s|\/\*[\s\S]*?\*\/)*@/;
+const CSS_FETCH_CONCURRENCY = 8;
+
+export function stripHasRulesFromCssText(css: string): string {
+    if (!HAS_PSEUDO_TEXT_RE.test(css)) return css;
+
+    const len = css.length;
+    const out: string[] = [];
+    let stmtStart = 0;
+    let i = 0;
+    let parenDepth = 0;
+
+    while (i < len) {
+        const ch = css.charCodeAt(i);
+        // Comment /* ... */
+        if (ch === 47 /* / */ && i + 1 < len && css.charCodeAt(i + 1) === 42 /* * */) {
+            const end = css.indexOf("*/", i + 2);
+            i = end === -1 ? len : end + 2;
+            continue;
+        }
+        // Quoted string '...' or "..."
+        if (ch === 34 /* " */ || ch === 39 /* ' */) {
+            const quote = ch;
+            i++;
+            while (i < len) {
+                const c = css.charCodeAt(i);
+                if (c === 92 /* \ */) { i += 2; continue; }
+                if (c === quote) { i++; break; }
+                i++;
+            }
+            continue;
+        }
+        if (ch === 40 /* ( */) { parenDepth++; i++; continue; }
+        if (ch === 41 /* ) */) { if (parenDepth > 0) parenDepth--; i++; continue; }
+
+        if (ch === 59 /* ; */ && parenDepth === 0) {
+            out.push(css.slice(stmtStart, i + 1));
+            i++;
+            stmtStart = i;
+            continue;
+        }
+
+        if (ch === 123 /* { */ && parenDepth === 0) {
+            const prelude = css.slice(stmtStart, i);
+            const bodyStart = i + 1;
+            let depth = 1;
+            let j = bodyStart;
+            while (j < len && depth > 0) {
+                const c = css.charCodeAt(j);
+                if (c === 47 /* / */ && j + 1 < len && css.charCodeAt(j + 1) === 42 /* * */) {
+                    const end = css.indexOf("*/", j + 2);
+                    j = end === -1 ? len : end + 2;
+                    continue;
+                }
+                if (c === 34 /* " */ || c === 39 /* ' */) {
+                    const quote = c;
+                    j++;
+                    while (j < len) {
+                        const sc = css.charCodeAt(j);
+                        if (sc === 92 /* \ */) { j += 2; continue; }
+                        if (sc === quote) { j++; break; }
+                        j++;
+                    }
+                    continue;
+                }
+                if (c === 123 /* { */) depth++;
+                else if (c === 125 /* } */) depth--;
+                j++;
+            }
+            const bodyEnd = depth === 0 ? j - 1 : len;
+            const body = css.slice(bodyStart, bodyEnd);
+
+            if (GROUPING_AT_RULE_RE.test(prelude)) {
+                if (HAS_PSEUDO_TEXT_RE.test(body)) {
+                    out.push(prelude, "{", stripHasRulesFromCssText(body), "}");
+                } else {
+                    out.push(css.slice(stmtStart, j));
+                }
+            } else if (ANY_AT_RULE_RE.test(prelude)) {
+                out.push(css.slice(stmtStart, j));
+            } else if (HAS_PSEUDO_TEXT_RE.test(prelude)) {
+                // Preserve window-dragging app-region rules (same contract as FixDiscordCss)
+                if (body.includes("app-region")) {
+                    out.push(css.slice(stmtStart, j));
+                }
+            } else if (HAS_PSEUDO_TEXT_RE.test(body) && body.includes("{")) {
+                out.push(prelude, "{", stripHasRulesFromCssText(body), "}");
+            } else {
+                out.push(css.slice(stmtStart, j));
+            }
+
+            i = j;
+            stmtStart = j;
+            continue;
+        }
+
+        i++;
+    }
+
+    if (stmtStart < len) {
+        out.push(css.slice(stmtStart));
+    }
+    return out.join("");
+}
 
 export function normalizeRawLinkCss(rawCss: string, linkHref: string): string | null {
     if (!rawCss) return null;
@@ -249,11 +354,12 @@ export function normalizeRawLinkCss(rawCss: string, linkHref: string): string | 
             }
         });
     }
+    text = stripHasRulesFromCssText(text);
     return text.trim().length > 0 ? text : null;
 }
 
 function isEligibleStylesheetLink(link: HTMLLinkElement): boolean {
-    if (!link.isConnected || link.rel !== "stylesheet" || link.disabled || link.dataset.vcMerged === "1") return false;
+    if (!link.isConnected || link.rel !== "stylesheet" || link.disabled || link.dataset.vcMerged === "1" || link.dataset.vcConsolidateSkip === "1") return false;
     if (link.media && link.media !== "all" && link.media !== "screen") return false;
     if (!link.href || !link.href.startsWith(location.origin)) return false;
     if (!link.sheet) return false;
@@ -369,6 +475,9 @@ async function fetchLinksCssOrdered(
         const css = results[i];
         if (css !== null && isEligibleStylesheetLink(link)) {
             ready.push({ link, css });
+        } else if (css === null && link.isConnected && link.dataset.vcMerged !== "1") {
+            link.dataset.vcConsolidateSkip = "1";
+            window.dispatchEvent(new CustomEvent("vc-css-link-skipped", { detail: link }));
         }
     }
     return ready;
@@ -380,6 +489,7 @@ function ensureMergedContainers(): boolean {
     if (!primaryMergedStyle || !primaryMergedStyle.isConnected) {
         primaryMergedStyle = document.createElement("style");
         primaryMergedStyle.id = "vc-merged-discord-css";
+        primaryMergedStyle.dataset.vcHasStripped = "1";
         const firstLink = head.querySelector('link[rel="stylesheet"]');
         if (firstLink) head.insertBefore(primaryMergedStyle, firstLink);
         else head.prepend(primaryMergedStyle);
@@ -387,6 +497,7 @@ function ensureMergedContainers(): boolean {
     if (!lazyMergedStyle || !lazyMergedStyle.isConnected) {
         lazyMergedStyle = document.createElement("style");
         lazyMergedStyle.id = "vc-merged-discord-css-lazy";
+        lazyMergedStyle.dataset.vcHasStripped = "1";
         primaryMergedStyle.after(lazyMergedStyle);
     }
     return true;
@@ -396,7 +507,7 @@ async function consolidatePrimaryLinks(minLinks = 30) {
     if (primarySweepInFlight) return;
     const { head } = document;
     if (!head) return;
-    const links = Array.from(head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"])'));
+    const links = Array.from(head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"]):not([data-vc-consolidate-skip="1"])'));
     if (links.length < minLinks) return;
 
     const gen = consolidationGen;
@@ -407,6 +518,7 @@ async function consolidatePrimaryLinks(minLinks = 30) {
 
         const parts = ready.map(r => r.css);
         const existing = primaryMergedStyle!.textContent;
+        primaryMergedStyle!.dataset.vcHasStripped = "1";
         primaryMergedStyle!.textContent = existing ? `${existing}\n${parts.join("\n")}` : parts.join("\n");
         for (let i = 0; i < ready.length; i++) {
             detachMergedLink(ready[i].link);
@@ -431,6 +543,7 @@ async function flushLazyLinks() {
 
         const parts = ready.map(r => r.css);
         const existing = lazyMergedStyle!.textContent;
+        lazyMergedStyle!.dataset.vcHasStripped = "1";
         lazyMergedStyle!.textContent = existing ? `${existing}\n${parts.join("\n")}` : parts.join("\n");
         for (let i = 0; i < ready.length; i++) {
             detachMergedLink(ready[i].link);
@@ -444,7 +557,7 @@ async function flushLazyLinks() {
 }
 
 function scheduleLazyLink(link: HTMLLinkElement) {
-    if (link.rel !== "stylesheet" || link.disabled || link.dataset.vcMerged === "1") return;
+    if (link.rel !== "stylesheet" || link.disabled || link.dataset.vcMerged === "1" || link.dataset.vcConsolidateSkip === "1") return;
     if (link.media && link.media !== "all" && link.media !== "screen") return;
     if (!link.href || !link.href.startsWith(location.origin)) return;
 
@@ -456,7 +569,7 @@ function scheduleLazyLink(link: HTMLLinkElement) {
     }
 
     const enqueue = () => {
-        if (!link.isConnected || link.dataset.vcMerged === "1") return;
+        if (!link.isConnected || link.dataset.vcMerged === "1" || link.dataset.vcConsolidateSkip === "1") return;
         if (mergedHrefs.has(link.href)) {
             link.disabled = true;
             link.dataset.vcMerged = "1";
@@ -478,6 +591,9 @@ function scheduleLazyLink(link: HTMLLinkElement) {
 
 function startStylesheetConsolidation() {
     const gen = consolidationGen;
+    if (document.documentElement) {
+        document.documentElement.dataset.vcCssConsolidator = "1";
+    }
 
     const scheduleIdle = (fn: () => void, timeout = 2000) => {
         if (typeof requestIdleCallback === "function") {
@@ -515,10 +631,11 @@ function startStylesheetConsolidation() {
             scheduleIdle(() => {
                 void consolidatePrimaryLinks(primaryMergedStyle ? 1 : 20).then(() => {
                     if (gen !== consolidationGen || !document.head) return;
-                    const remaining = document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"])');
+                    const remaining = document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"]):not([data-vc-consolidate-skip="1"])');
                     for (let i = 0; i < remaining.length; i++) {
                         scheduleLazyLink(remaining[i]);
                     }
+                    window.dispatchEvent(new Event("vc-css-consolidation-done"));
                 });
             }, 2000);
         }, 3500));
@@ -538,6 +655,9 @@ let cancelConsolidationWait: (() => void) | null = null;
 
 function stopStylesheetConsolidation() {
     consolidationGen++;
+    if (document.documentElement) {
+        delete document.documentElement.dataset.vcCssConsolidator;
+    }
     cancelConsolidationWait?.();
     cancelConsolidationWait = null;
     for (const t of mergeTimers) clearTimeout(t);

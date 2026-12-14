@@ -76,6 +76,27 @@ test("normalizeRawLinkCss skips @import, @layer, and empty sheets", () => {
     assert.equal(normalizeRawLinkCss("/*# sourceMappingURL=a.css.map*/", "https://discord.com/assets/a.css"), null);
 });
 
+test("normalizeRawLinkCss strips :has() rules in raw CSS text while preserving app-region, strings, and nested rules", () => {
+    const normalizeRawLinkCss = loadNormalizeRawLinkCss();
+    const raw =
+        ".keep{content:\":has(.fake) { }\";color:red}" +
+        ".chat:has(.typing){contain:layout}" +
+        ".titlebar:has(.overlay){-webkit-app-region:drag}" +
+        "@media (min-width:600px){.ok{display:flex}.drop:has(.x){opacity:0}.drag:has(.y){app-region:no-drag}}" +
+        ".nested{color:blue;&:has(.z){display:none}padding:4px}";
+
+    const normalized = normalizeRawLinkCss(raw, "https://discord.com/assets/chunk.css");
+    assert.ok(normalized);
+    assert.ok(normalized.includes('.keep{content:":has(.fake) { }";color:red}'));
+    assert.ok(!normalized.includes(".chat:has(.typing)"));
+    assert.ok(normalized.includes(".titlebar:has(.overlay){-webkit-app-region:drag}"));
+    assert.ok(normalized.includes(".ok{display:flex}"));
+    assert.ok(!normalized.includes(".drop:has(.x)"));
+    assert.ok(normalized.includes(".drag:has(.y){app-region:no-drag}"));
+    assert.ok(normalized.includes(".nested{color:blue;padding:4px}"));
+    assert.ok(!normalized.includes("&:has(.z)"));
+});
+
 test("hoverPerformance stylesheet consolidation avoids CSSRule.cssText and uses force-cache raw fetches", () => {
     const codeOnly = hoverPerformanceSource.replace(/\/\/[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
     assert.ok(!codeOnly.includes(".cssText"), "hoverPerformance.ts must not serialize stylesheets via CSSRule.cssText");

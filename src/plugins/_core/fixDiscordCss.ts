@@ -110,6 +110,13 @@ function fingerprintStyleText(text: string): string {
     return `${len}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
 }
 
+function isManagedDiscordLink(link: HTMLLinkElement): boolean {
+    if (link.dataset?.vcConsolidateSkip === "1") return false;
+    if (link.media && link.media !== "all" && link.media !== "screen") return false;
+    const origin = typeof location !== "undefined" ? location.origin : "";
+    return !!origin && !!link.href && link.href.startsWith(origin);
+}
+
 /* Recursively walk a sheet's rules and delete expensive :has() rules.
    For Discord <link> sheets (and HoverPerformance's consolidated Discord <style> sheets),
    strip all :has() rules. For other <style> sheets (including vencord-css-core), strip
@@ -123,8 +130,10 @@ function stripSheet(sheet: CSSStyleSheet, allowAsyncSlice = false): number {
     if (ownerTag === "LINK") {
         const linkEl = ownerNode as HTMLLinkElement;
         if (linkEl.disabled || linkEl.dataset?.vcMerged === "1" || strippedLinkSheets.has(sheet)) return 0;
+        if (isManagedDiscordLink(linkEl)) return 0;
     } else if (isStyleTag) {
         const styleEl = ownerNode as HTMLStyleElement;
+        if (styleEl.dataset?.vcHasStripped === "1" && isDiscordMergedStyle(styleEl)) return 0;
         const text = styleEl.textContent;
         if (text && text.length > 0) {
             snapshotFp = fingerprintStyleText(text);
@@ -263,21 +272,38 @@ function handleNode(node: Node) {
 
     if (tag === "LINK" && (element as HTMLLinkElement).rel === "stylesheet") {
         const link = element as HTMLLinkElement;
-        if (link.disabled || link.dataset?.vcMerged === "1") return;
+        if (link.disabled || link.dataset?.vcMerged === "1" || isManagedDiscordLink(link)) return;
         if (link.sheet) {
             cleanSheet(link.sheet);
         } else {
             link.addEventListener(
                 "load",
                 () => {
-                    if (link.sheet && !link.disabled && link.dataset?.vcMerged !== "1") cleanSheet(link.sheet);
+                    if (link.sheet && !link.disabled && link.dataset?.vcMerged !== "1" && !isManagedDiscordLink(link)) cleanSheet(link.sheet);
                 },
                 { once: true }
             );
         }
     } else if (tag === "STYLE") {
         const style = element as HTMLStyleElement;
+        if (style.dataset?.vcHasStripped === "1" && isDiscordMergedStyle(style)) return;
         if (style.sheet) cleanSheet(style.sheet);
+    }
+}
+
+let skippedLinkHandler: ((e: Event) => void) | null = null;
+let consolidationDoneHandler: (() => void) | null = null;
+let linkFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scanUnmergedLinks() {
+    if (!observer || !document.head || typeof document.head.querySelectorAll !== "function") return;
+    const remaining = document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]:not([data-vc-merged="1"])');
+    for (let i = 0; i < remaining.length; i++) {
+        const link = remaining[i];
+        if (link.disabled || !link.sheet) continue;
+        // Mark skip so stripSheet scans any link that HoverPerformance left attached
+        link.dataset.vcConsolidateSkip = "1";
+        cleanSheet(link.sheet);
     }
 }
 
@@ -295,6 +321,7 @@ export default definePlugin({
             for (const m of mutations) {
                 if (m.type === "childList") {
                     if (m.target instanceof HTMLStyleElement && m.target.sheet) {
+                        if (m.target.dataset?.vcHasStripped === "1" && isDiscordMergedStyle(m.target)) continue;
                         cleanSheet(m.target.sheet);
                     } else {
                         m.addedNodes.forEach(handleNode);
@@ -305,6 +332,28 @@ export default definePlugin({
         observer.observe(document.head, { childList: true, subtree: true });
         const vcRoot = document.querySelector("vencord-root");
         if (vcRoot) observer.observe(vcRoot, { childList: true, subtree: true });
+
+        if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+            skippedLinkHandler = (e: Event) => {
+                const link = (e as CustomEvent<HTMLLinkElement>).detail;
+                if (link?.sheet && !link.disabled && link.dataset?.vcMerged !== "1") {
+                    cleanSheet(link.sheet);
+                }
+            };
+            consolidationDoneHandler = () => {
+                if (linkFallbackTimer !== null) {
+                    clearTimeout(linkFallbackTimer);
+                    linkFallbackTimer = null;
+                }
+                scanUnmergedLinks();
+            };
+            window.addEventListener("vc-css-link-skipped", skippedLinkHandler);
+            window.addEventListener("vc-css-consolidation-done", consolidationDoneHandler);
+            linkFallbackTimer = setTimeout(() => {
+                linkFallbackTimer = null;
+                scanUnmergedLinks();
+            }, 15_000);
+        }
 
         /* Rescan every existing stylesheet once at start, time-sliced to avoid blocking the main thread */
         const sheets = Array.from(document.styleSheets);
@@ -340,6 +389,16 @@ export default definePlugin({
     stop() {
         observer?.disconnect();
         observer = null;
+        if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+            if (skippedLinkHandler) window.removeEventListener("vc-css-link-skipped", skippedLinkHandler);
+            if (consolidationDoneHandler) window.removeEventListener("vc-css-consolidation-done", consolidationDoneHandler);
+        }
+        skippedLinkHandler = null;
+        consolidationDoneHandler = null;
+        if (linkFallbackTimer !== null) {
+            clearTimeout(linkFallbackTimer);
+            linkFallbackTimer = null;
+        }
         if (cleanTimer !== null) clearTimeout(cleanTimer);
         cleanTimer = null;
         for (const t of activeSliceTimers) clearTimeout(t);
