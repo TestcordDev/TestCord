@@ -18,7 +18,7 @@
 
 import { createWriteStream } from "original-fs";
 import { Readable } from "stream";
-import { finished } from "stream/promises";
+import { pipeline } from "stream/promises";
 
 type Url = string | URL;
 
@@ -66,5 +66,5 @@ export async function downloadToFile(url: Url, path: string, options?: RequestIn
 
     // @ts-expect-error weird type conflict
     const body = Readable.fromWeb(res.body);
-    await finished(body.pipe(createWriteStream(path)));
+    await pipeline(body, createWriteStream(path));
 }
