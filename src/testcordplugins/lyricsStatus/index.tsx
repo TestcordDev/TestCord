@@ -213,6 +213,12 @@ async function fetchLyrics(track: string, artist: string, id: string, signal?: A
         const lines = data?.syncedLyrics ? parseLrc(data.syncedLyrics) : null;
         if (res.ok || res.status === 404) {
             lyricsFailedAt.delete(id);
+            if (lyricsCache.has(id)) {
+                lyricsCache.delete(id);
+            } else if (lyricsCache.size >= 50) {
+                const oldest = lyricsCache.keys().next().value;
+                if (oldest !== undefined) lyricsCache.delete(oldest);
+            }
             lyricsCache.set(id, lines);
         }
         return lines;
@@ -220,6 +226,10 @@ async function fetchLyrics(track: string, artist: string, id: string, signal?: A
         if (signal?.aborted) return null;
         // Never cache a network failure as "this track has no lyrics".
         logger.warn("LrcLib fetch failed (will retry):", e);
+        if (lyricsFailedAt.size >= 100 && !lyricsFailedAt.has(id)) {
+            const oldest = lyricsFailedAt.keys().next().value;
+            if (oldest !== undefined) lyricsFailedAt.delete(oldest);
+        }
         lyricsFailedAt.set(id, Date.now());
         return null;
     }
