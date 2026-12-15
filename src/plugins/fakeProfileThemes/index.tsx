@@ -276,6 +276,12 @@ export default definePlugin({
             }
 
             const decodedThemeColors = decode3y3ThemeColors(profile.bio);
+            if (decodedThemeColorsCache.has(profile.userId)) {
+                decodedThemeColorsCache.delete(profile.userId);
+            } else if (decodedThemeColorsCache.size >= 500) {
+                const oldest = decodedThemeColorsCache.keys().next().value;
+                if (oldest !== undefined) decodedThemeColorsCache.delete(oldest);
+            }
             decodedThemeColorsCache.set(profile.userId, { decodedBio: profile.bio, themeColors: decodedThemeColors });
 
             if (decodedThemeColors != null) {
@@ -284,5 +290,9 @@ export default definePlugin({
         }
 
         return profile?.themeColors;
+    },
+
+    stop() {
+        decodedThemeColorsCache.clear();
     }
 });
