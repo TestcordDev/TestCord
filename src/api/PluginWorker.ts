@@ -52,8 +52,7 @@ export class WorkerHandle {
 
     init(fn: Function): void {
         if (this.worker) {
-            this.worker.terminate();
-            this.tasks.clear();
+            this.terminate();
         }
 
         this.worker = createInlineWorker(fn);
@@ -76,6 +75,14 @@ export class WorkerHandle {
 
         this.worker.onerror = (e: ErrorEvent) => {
             logger.error("Worker error:", e.message);
+            const err = new Error(e.message || "Worker error");
+            this._terminated = true;
+            this.worker?.terminate();
+            this.worker = null;
+            for (const task of this.tasks.values()) {
+                task.reject(err);
+            }
+            this.tasks.clear();
         };
     }
 
@@ -140,28 +147,31 @@ export async function execBatch<T>(fn: (...args: any[]) => T, items: any[][]): P
     const workers: WorkerHandle[] = [];
     const results: T[] = new Array(items.length);
 
-    for (let i = 0; i < Math.min(items.length, POOL_SIZE); i++) {
-        const w = WorkerHandle.create();
-        w.init(fn);
-        workers.push(w);
+    try {
+        for (let i = 0; i < Math.min(items.length, POOL_SIZE); i++) {
+            const w = WorkerHandle.create();
+            w.init(fn);
+            workers.push(w);
+        }
+
+        if (workers.length === 0) return results;
+
+        let nextIndex = 0;
+        const runNext = (workerIndex: number): Promise<void> => {
+            if (nextIndex >= items.length) return Promise.resolve();
+            const idx = nextIndex++;
+            const worker = workers[workerIndex];
+            return worker.post(...items[idx])
+                .then(result => { results[idx] = result as T; })
+                .catch(err => { results[idx] = err as T; })
+                .then(() => runNext(workerIndex));
+        };
+
+        await Promise.all(workers.map((_, i) => runNext(i)));
+        return results;
+    } finally {
+        for (const w of workers) w.terminate();
     }
-
-    if (workers.length === 0) return results;
-
-    let nextIndex = 0;
-    const runNext = (workerIndex: number): Promise<void> => {
-        if (nextIndex >= items.length) return Promise.resolve();
-        const idx = nextIndex++;
-        const worker = workers[workerIndex];
-        return worker.post(...items[idx])
-            .then(result => { results[idx] = result as T; })
-            .catch(err => { results[idx] = err as T; })
-            .then(() => runNext(workerIndex));
-    };
-
-    await Promise.all(workers.map((_, i) => runNext(i)));
-    for (const w of workers) w.terminate();
-    return results;
 }
 
 export type { WorkerHandle as PluginWorkerInstance };
