@@ -40,6 +40,8 @@ let loaded = false;
 let loadPromise: Promise<void> | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let drainTimer: ReturnType<typeof setTimeout> | null = null;
+let latestBuildNumber = 0;
+let prunedStaleBuilds = false;
 const pendingUpdates: Record<string, StoredEntry> = {};
 
 interface PendingCheck {
@@ -103,6 +105,7 @@ function load(): Promise<void> {
 
 function processCheck(entry: PendingCheck) {
     const { plugin, find, originalSource, buildNumber, moduleId } = entry;
+    if (buildNumber > latestBuildNumber) latestBuildNumber = buildNumber;
     const key = moduleId ? `${plugin}:${find}:${moduleId}` : `${plugin}:${find}`;
     const currentHash = hashSource(originalSource);
 
@@ -126,6 +129,19 @@ function processCheck(entry: PendingCheck) {
 
     pendingUpdates[key] = { hash: currentHash, buildNumber, at: Date.now() };
     scheduleFlush();
+}
+
+function pruneStaleStoredEntries(): boolean {
+    if (latestBuildNumber <= 0) return false;
+    let removed = false;
+    for (const key of Object.keys(stored)) {
+        const entry = stored[key];
+        if (!entry || (entry.buildNumber > 0 && entry.buildNumber !== latestBuildNumber)) {
+            delete stored[key];
+            removed = true;
+        }
+    }
+    return removed;
 }
 
 function drainPendingChecks() {
@@ -153,6 +169,10 @@ function drainPendingChecks() {
         drainTimer = setTimeout(drainPendingChecks, 16);
     } else {
         lastHashedSource = undefined;
+        if (!prunedStaleBuilds && loaded && latestBuildNumber > 0) {
+            prunedStaleBuilds = true;
+            if (pruneStaleStoredEntries()) scheduleFlush();
+        }
     }
 }
 
@@ -181,8 +201,9 @@ function scheduleFlush() {
     flushTimer = setTimeout(async () => {
         flushTimer = null;
         try {
-            // Merge pending updates into stored
+            // Merge pending updates into stored and prune superseded builds
             Object.assign(stored, pendingUpdates);
+            pruneStaleStoredEntries();
             await DataStore.set(DB_KEY, stored);
             // Clear pending since they're now in `stored`
             for (const key of Object.keys(pendingUpdates)) {
