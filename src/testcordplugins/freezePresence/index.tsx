@@ -55,7 +55,13 @@ function applyFakeOnline() {
 
 function removeFakeOnline() {
     if (!_fakeOnlineActive) return;
-    (FluxDispatcher as any).removeInterceptor(fakeOnlineInterceptor);
+    const dispatcher = FluxDispatcher as any;
+    if (typeof dispatcher.removeInterceptor === "function") {
+        dispatcher.removeInterceptor(fakeOnlineInterceptor);
+    } else if (Array.isArray(dispatcher._interceptors)) {
+        const idx = dispatcher._interceptors.indexOf(fakeOnlineInterceptor);
+        if (idx !== -1) dispatcher._interceptors.splice(idx, 1);
+    }
     _fakeOnlineActive = false;
     FluxDispatcher.dispatch({ type: "PRESENCE_UPDATES", updates: [] });
 }
