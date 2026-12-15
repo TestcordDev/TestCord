@@ -119,6 +119,7 @@ export async function queryDoH(fetchFn: DohFetchLike, dohUrl: string, hostname: 
 
     // Fallback to RFC 8484 GET (?dns=<base64url>) for GET-only servers
     if (!res.ok && FALLBACK_STATUS_CODES.has(res.status) && remainingMs() > 50) {
+        await res.body?.cancel().catch(() => { });
         const dnsParam = wireQuery.toString("base64url");
         res = await fetchWithTimeout(fetchFn, `${dohUrl}${separator}dns=${dnsParam}`, {
             headers: { "Accept": "application/dns-message" }
@@ -127,11 +128,15 @@ export async function queryDoH(fetchFn: DohFetchLike, dohUrl: string, hostname: 
 
     // Fallback to JSON DoH (?name=...&type=A) for JSON-only custom endpoints
     if (!res.ok && FALLBACK_STATUS_CODES.has(res.status) && remainingMs() > 50) {
+        await res.body?.cancel().catch(() => { });
         res = await fetchWithTimeout(fetchFn, `${dohUrl}${separator}name=${encodeURIComponent(hostname)}&type=A`, {
             headers: { "Accept": "application/dns-json" }
         }, remainingMs());
     }
 
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+        await res.body?.cancel().catch(() => { });
+        throw new Error(`HTTP ${res.status}`);
+    }
     return await parseDoHResponse(res);
 }
