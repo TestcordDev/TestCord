@@ -1238,6 +1238,10 @@ export default definePlugin({
             if (userId === getCurrentUserId()) return;
 
             const decoded = bio ? decode3y3Bio(bio) : null;
+            if (!userStyleCache.has(userId) && userStyleCache.size >= 1000) {
+                const oldest = userStyleCache.keys().next().value;
+                if (oldest !== undefined) userStyleCache.delete(oldest);
+            }
             if (decoded) {
                 const font = decoded.font ?? "gg-sans";
                 const fontId = decoded.fontId ?? getFontId(font);
@@ -1356,6 +1360,10 @@ export default definePlugin({
                         }
                     } else {
                         cached = null;
+                    }
+                    if (userStyleCache.size >= 1000) {
+                        const oldest = userStyleCache.keys().next().value;
+                        if (oldest !== undefined) userStyleCache.delete(oldest);
                     }
                     userStyleCache.set(authorId, cached);
                 }
