@@ -12,7 +12,7 @@ import { EquicordDevs, TestcordDevs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
 import { installMediaEngine, uninstallMediaEngine } from "./media";
-import { handlePlaybackRateUpdate, stopPlayback, useBackgroundPlayback } from "./playback";
+import { handlePlaybackRateUpdate, startPlaybackTracking, stopPlayback, stopPlaybackTracking, useBackgroundPlayback } from "./playback";
 import { AudioHeaderIcon, AudioInBackgroundPlayer } from "./player";
 import { startMediaSession, stopMediaSession } from "./session";
 import { settings } from "./settings";
@@ -57,11 +57,13 @@ export default definePlugin({
     },
 
     start() {
+        startPlaybackTracking();
         installMediaEngine();
         startMediaSession();
     },
 
     stop() {
+        stopPlaybackTracking();
         uninstallMediaEngine();
         stopMediaSession();
         stopPlayback();

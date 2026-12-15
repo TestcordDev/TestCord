@@ -91,7 +91,17 @@ function updateSyncTimer() {
     }
 }
 
-document.addEventListener("visibilitychange", updateSyncTimer);
+export function startPlaybackTracking() {
+    document.addEventListener("visibilitychange", updateSyncTimer);
+}
+
+export function stopPlaybackTracking() {
+    document.removeEventListener("visibilitychange", updateSyncTimer);
+    if (syncTimer) {
+        clearInterval(syncTimer);
+        syncTimer = undefined;
+    }
+}
 
 export function stopPlayback() {
     const current = active;
