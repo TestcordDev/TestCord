@@ -118,16 +118,34 @@ function checkFakeVideo(userId: string) {
     mark(userId, { mute: !!prev?.mute, deaf: !!prev?.deaf, video: true });
 }
 
+const MAX_LAST_CHANGE = 500;
+
 function onVoiceStateUpdates({ voiceStates }: { voiceStates: Array<{ userId: string; channelId?: string | null; selfMute?: boolean; selfDeaf?: boolean; selfVideo?: boolean; }>; }) {
     const meId = UserStore.getCurrentUser()?.id;
     for (const voiceState of voiceStates) {
         const { userId } = voiceState;
         if (userId === meId) continue;
-        lastChange.set(userId, Date.now());
 
         clearTimeout(videoTimers.get(userId));
-        if (settings.store.fakeCamera && voiceState.channelId && voiceState.selfVideo)
-            videoTimers.set(userId, setTimeout(() => checkFakeVideo(userId), 10_000));
+        videoTimers.delete(userId);
+
+        if (!voiceState.channelId) {
+            lastChange.delete(userId);
+        } else {
+            if (lastChange.has(userId)) {
+                lastChange.delete(userId);
+            } else if (lastChange.size >= MAX_LAST_CHANGE) {
+                const oldest = lastChange.keys().next().value;
+                if (oldest !== undefined) lastChange.delete(oldest);
+            }
+            lastChange.set(userId, Date.now());
+            if (settings.store.fakeCamera && voiceState.selfVideo) {
+                videoTimers.set(userId, setTimeout(() => {
+                    videoTimers.delete(userId);
+                    checkFakeVideo(userId);
+                }, 10_000));
+            }
+        }
 
         const prev = caught.get(userId);
         if (!prev) continue;
