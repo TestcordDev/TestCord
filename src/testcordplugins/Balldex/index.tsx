@@ -475,19 +475,23 @@ async function fetchAndDecodeImage(imageUrl: string): Promise<ImageData | null> 
 
     if (!source) return null;
 
-    const width = source instanceof ImageBitmap ? source.width : source.naturalWidth;
-    const height = source instanceof ImageBitmap ? source.height : source.naturalHeight;
-    if (!width || !height) return null;
+    try {
+        const width = source instanceof ImageBitmap ? source.width : source.naturalWidth;
+        const height = source instanceof ImageBitmap ? source.height : source.naturalHeight;
+        if (!width || !height) return null;
 
-    // decode at natural size so the block means match the reference hashes
-    const scale = Math.min(1, 512 / Math.max(width, height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return null;
-    ctx.drawImage(source as CanvasImageSource, 0, 0, canvas.width, canvas.height);
-    return ctx.getImageData(0, 0, canvas.width, canvas.height);
+        // decode at natural size so the block means match the reference hashes
+        const scale = Math.min(1, 512 / Math.max(width, height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return null;
+        ctx.drawImage(source as CanvasImageSource, 0, 0, canvas.width, canvas.height);
+        return ctx.getImageData(0, 0, canvas.width, canvas.height);
+    } finally {
+        if (source instanceof ImageBitmap) source.close();
+    }
 }
 
 /** 128-bit block-mean hash; must stay in sync with ballsData.ts */
