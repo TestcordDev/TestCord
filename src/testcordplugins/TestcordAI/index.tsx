@@ -13,7 +13,7 @@ import { sleep } from "@utils/misc";
 import { ModalCloseButton, ModalRoot, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { ChannelStore, FluxDispatcher, Menu, React, RelationshipStore, RestAPI, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
+import { Button, ChannelStore, FluxDispatcher, Menu, React, RelationshipStore, RestAPI, useEffect, useMemo, useRef, UserStore, useState } from "@webpack/common";
 
 import { discoverModels, fetchCustomModels, GROQ_MODEL_OPTIONS, PROVIDER_OPTIONS, testcordChat } from "./aiProvider";
 
@@ -151,14 +151,13 @@ function ModelDiscoveryPanel() {
                 Discovers live models from subscription providers (Kilo Code, Cline).
                 Providers that are unreachable are skipped gracefully — the rest still work.
             </div>
-            <button
-                className="nai-send"
+            <Button
                 disabled={loading}
                 onClick={refresh}
                 style={{ alignSelf: "flex-start", padding: "6px 14px" }}
             >
                 {loading ? "Refreshing…" : "Refresh model list"}
-            </button>
+            </Button>
             {error && <div style={{ color: "#f04747", fontSize: "13px" }}>⚠ {error}</div>}
             <div style={{ fontSize: "13px" }}>
                 {models.length === 0 && !loading && !error && <em>No models discovered yet.</em>}
@@ -194,14 +193,13 @@ function CustomModelPicker() {
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <button
-                className="nai-send"
+            <Button
                 disabled={loading}
                 onClick={fetchModels}
                 style={{ alignSelf: "flex-start", padding: "6px 14px" }}
             >
                 {loading ? "Fetching…" : "Fetch available models"}
-            </button>
+            </Button>
             {error && <div style={{ color: "#f04747", fontSize: "13px" }}>⚠ {error}</div>}
             {selected && <div style={{ fontSize: "13px", opacity: 0.8 }}>Selected: <strong>{selected}</strong></div>}
             {models.map(m => (
@@ -843,8 +841,7 @@ Rules:
                         disabled={loading}
                         rows={1}
                     />
-                    <button
-                        className={`nai-send${(!input.trim() && attachments.length === 0) || loading ? " nai-send--off" : ""}`}
+                    <Button
                         onClick={send}
                         disabled={(!input.trim() && attachments.length === 0) || loading}
                     >
@@ -852,7 +849,7 @@ Rules:
                             ? <div className="nai-spin" />
                             : <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z" /></svg>
                         }
-                    </button>
+                    </Button>
                 </div>
                 <p className="nai-hint">Shift+Enter for new line · Local history (100 messages)</p>
             </div>
