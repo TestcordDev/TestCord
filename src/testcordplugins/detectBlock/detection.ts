@@ -55,12 +55,25 @@ function getRequestVersion(userId: string) {
     return requestVersions.get(userId) ?? 0;
 }
 
+const MAX_CACHE_ENTRIES = 500;
+const MAX_REQUEST_VERSIONS = 1000;
+
 function bumpRequestVersion(userId: string) {
+    if (!requestVersions.has(userId) && requestVersions.size >= MAX_REQUEST_VERSIONS) {
+        const oldest = requestVersions.keys().next().value;
+        if (oldest !== undefined) requestVersions.delete(oldest);
+    }
     requestVersions.set(userId, getRequestVersion(userId) + 1);
 }
 
 function setRecord(userId: string, state: BlockDetectionState) {
     const prev = cache.get(userId)?.state;
+    if (cache.has(userId)) {
+        cache.delete(userId);
+    } else if (cache.size >= MAX_CACHE_ENTRIES) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+    }
     cache.set(userId, {
         state,
         checkedAt: Date.now()
@@ -133,7 +146,11 @@ async function fetchState(userId: string): Promise<BlockDetectionState> {
 
 export function getDetectionRecord(userId: string) {
     const record = cache.get(userId);
-    if (!isFresh(record)) return void 0;
+    if (!record) return void 0;
+    if (!isFresh(record)) {
+        cache.delete(userId);
+        return void 0;
+    }
     return record;
 }
 
@@ -168,6 +185,7 @@ export function ensureDetection(userId: string) {
     if (record && isFresh(record)) {
         return Promise.resolve(record.state);
     }
+    if (record) cache.delete(userId);
 
     const pending = inflight.get(userId);
     if (pending) return pending;
@@ -185,6 +203,9 @@ export function ensureDetection(userId: string) {
         .finally(() => {
             if (inflight.get(userId) === request) {
                 inflight.delete(userId);
+            }
+            if (!inflight.has(userId) && requestVersions.get(userId) === requestVersion) {
+                requestVersions.delete(userId);
             }
         });
 
