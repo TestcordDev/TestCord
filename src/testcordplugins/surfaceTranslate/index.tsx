@@ -141,6 +141,26 @@ function getTranslatedText(kind: string, id: string, text: string, onTranslated:
     queueTranslation(key, trimmed, onTranslated);
 }
 
+const MAX_TRANSLATION_CACHE = 500;
+
+function addSkippedTranslation(key: string) {
+    if (skippedTranslations.size >= MAX_TRANSLATION_CACHE && !skippedTranslations.has(key)) {
+        const oldest = skippedTranslations.values().next().value;
+        if (oldest !== undefined) skippedTranslations.delete(oldest);
+    }
+    skippedTranslations.add(key);
+}
+
+function setTranslationCache(key: string, entry: CachedTranslation) {
+    if (translationCache.has(key)) {
+        translationCache.delete(key);
+    } else if (translationCache.size >= MAX_TRANSLATION_CACHE) {
+        const oldest = translationCache.keys().next().value;
+        if (oldest !== undefined) translationCache.delete(oldest);
+    }
+    translationCache.set(key, entry);
+}
+
 function drainTranslationQueue() {
     while (activeFetches < MAX_CONCURRENT_FETCHES && pendingQueue.length > 0) {
         if (Date.now() < rateLimitedUntil) {
@@ -164,16 +184,16 @@ function drainTranslationQueue() {
             if (generation !== item.generation) return;
             if (Date.now() < rateLimitedUntil) return;
             if (!translated || translated === item.text) {
-                skippedTranslations.add(item.key);
+                addSkippedTranslation(item.key);
                 return;
             }
 
-            translationCache.set(item.key, { original: item.text, translated });
+            setTranslationCache(item.key, { original: item.text, translated });
             item.onTranslated();
         }).catch(error => {
             if (error instanceof Error && error.name === "AbortError") return;
             if (Date.now() >= rateLimitedUntil) {
-                skippedTranslations.add(item.key);
+                addSkippedTranslation(item.key);
                 logger.warn("Surface translation failed", error);
             }
         }).finally(() => {
