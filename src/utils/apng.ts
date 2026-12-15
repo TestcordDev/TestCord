@@ -180,13 +180,16 @@ export function parseAPNG(buffer: ArrayBuffer): Promise<Animation> {
              */
             const img = frame.img = new Image();
             img.onload = function () {
-                URL.revokeObjectURL(img.src);
+                URL.revokeObjectURL(url);
+                img.onload = img.onerror = null;
                 createdImages++;
                 if (createdImages == anim.frames.length) {
                     resolve(anim);
                 }
             };
             img.onerror = function () {
+                URL.revokeObjectURL(url);
+                img.onload = img.onerror = null;
                 reject("Image creation error");
             };
             img.src = url;
