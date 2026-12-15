@@ -13,7 +13,34 @@ import { LoggedAttachment } from "./types";
 
 const log = new Logger("MessageLoggerTestcord");
 
+const MAX_BLOB_URL_CACHE = 128;
 const blobUrlCache = new Map<string, string>();
+
+export function clearBlobUrlCache(): void {
+    for (const url of blobUrlCache.values()) {
+        try { URL.revokeObjectURL(url); } catch { }
+    }
+    blobUrlCache.clear();
+}
+
+function setCachedBlobUrl(id: string, url: string): void {
+    const prev = blobUrlCache.get(id);
+    if (prev && prev !== url) {
+        try { URL.revokeObjectURL(prev); } catch { }
+    }
+    blobUrlCache.delete(id);
+    blobUrlCache.set(id, url);
+    if (blobUrlCache.size > MAX_BLOB_URL_CACHE) {
+        const oldestKey = blobUrlCache.keys().next().value;
+        if (oldestKey !== undefined) {
+            const oldestUrl = blobUrlCache.get(oldestKey);
+            blobUrlCache.delete(oldestKey);
+            if (oldestUrl) {
+                try { URL.revokeObjectURL(oldestUrl); } catch { }
+            }
+        }
+    }
+}
 
 export function getAttachmentExt(filename: string): string {
     const ext = filename.split(".").pop() ?? "";
@@ -75,7 +102,11 @@ export async function ensureAttachmentSaved(att: LoggedAttachment): Promise<void
 export async function getAttachmentBlobUrl(att: LoggedAttachment): Promise<string | undefined> {
     const id = att.id!;
     const cached = blobUrlCache.get(id);
-    if (cached) return cached;
+    if (cached) {
+        blobUrlCache.delete(id);
+        blobUrlCache.set(id, cached);
+        return cached;
+    }
 
     if (!att.path) await ensureAttachmentSaved(att);
     if (!att.path) return undefined;
@@ -99,7 +130,7 @@ export async function getAttachmentBlobUrl(att: LoggedAttachment): Promise<strin
 
     const contentType = att.content_type || "application/octet-stream";
     const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: contentType }));
-    blobUrlCache.set(id, url);
+    setCachedBlobUrl(id, url);
     att.blobUrl = url;
     // Point the CDN fields at the local copy so deleted attachments keep rendering
     if (att.deleted) {
