@@ -138,8 +138,12 @@ ipcMain.handle(IpcEvents.OPEN_SETTINGS_FOLDER, () => shell.openPath(SETTINGS_DIR
 
 let fsWatchers = [] as FSWatcher[];
 let watcherGeneration = 0;
+let disposeWatchers: (() => void) | null = null;
 
 ipcMain.handle(IpcEvents.INIT_FILE_WATCHERS, ({ sender }) => {
+    disposeWatchers?.();
+    disposeWatchers = null;
+
     const generation = ++watcherGeneration;
     let disposed = false;
 
@@ -154,39 +158,47 @@ ipcMain.handle(IpcEvents.INIT_FILE_WATCHERS, ({ sender }) => {
         if (disposed || generation !== watcherGeneration || sender.isDestroyed()) return;
 
         quickCssWatcher = watch(QUICK_CSS_PATH, { persistent: false }, debounce(async () => {
-            if (disposed || sender.isDestroyed()) return;
+            if (disposed || generation !== watcherGeneration || sender.isDestroyed()) return;
             const css = await readCss();
-            if (disposed || sender.isDestroyed()) return;
+            if (disposed || generation !== watcherGeneration || sender.isDestroyed()) return;
             sender.postMessage(IpcEvents.QUICK_CSS_UPDATE, css);
         }, 50));
         fsWatchers.push(quickCssWatcher);
     }).catch(() => { });
 
     const themesWatcher = watch(THEMES_DIR, { persistent: false }, debounce(() => {
-        if (disposed || sender.isDestroyed()) return;
+        if (disposed || generation !== watcherGeneration || sender.isDestroyed()) return;
         sender.postMessage(IpcEvents.THEME_UPDATE, void 0);
     }));
 
     if (IS_DEV) {
         rendererCssWatcher = watch(RENDERER_CSS_PATH, { persistent: false }, async () => {
-            if (disposed || sender.isDestroyed()) return;
+            if (disposed || generation !== watcherGeneration || sender.isDestroyed()) return;
             const css = await readFile(RENDERER_CSS_PATH, "utf-8");
-            if (disposed || sender.isDestroyed()) return;
+            if (disposed || generation !== watcherGeneration || sender.isDestroyed()) return;
             sender.postMessage(IpcEvents.RENDERER_CSS_UPDATE, css);
         });
     }
 
     fsWatchers = [themesWatcher, rendererCssWatcher].filter(Boolean) as FSWatcher[];
 
-    sender.once("destroyed", () => {
+    const cleanup = () => {
+        if (disposed) return;
         disposed = true;
+        if (!sender.isDestroyed()) {
+            sender.removeListener("destroyed", cleanup);
+        }
         quickCssWatcher?.close();
         themesWatcher.close();
         rendererCssWatcher?.close();
         if (generation === watcherGeneration) {
             fsWatchers = [];
+            disposeWatchers = null;
         }
-    });
+    };
+
+    disposeWatchers = cleanup;
+    sender.once("destroyed", cleanup);
 });
 
 ipcMain.on(IpcEvents.GET_MONACO_THEME, e => {
