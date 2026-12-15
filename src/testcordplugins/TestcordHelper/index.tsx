@@ -164,6 +164,7 @@ let origDispatch: ((payload: any) => void) | null = null;
 let origSubscribe: ((event: string, handler: (...args: any[]) => void) => void) | null = null;
 let disposeDispatch: (() => void) | null = null;
 let disposeSubscribe: (() => void) | null = null;
+let disposeUnsubscribe: (() => void) | null = null;
 const dispatchStats = new Map<string, { count: number; totalMs: number; maxMs: number; }>();
 const pluginDispatchStats = new Map<string, { count: number; totalMs: number; maxMs: number; }>();
 let channelSwitchStart = 0;
@@ -172,8 +173,8 @@ const SLOW_DISPATCH_MS = 16;
 const RECENT_EVENTS_LIMIT = 200;
 const recentSlowEvents: Array<{ at: number; type: string; ms: number; plugins: string[]; }> = [];
 let pluginFluxMap: Map<string, string[]> | undefined;
-const handlerPluginMap = new Map<(...args: any[]) => void, string>();
-const handlerWrappers = new Map<(...args: any[]) => void, (...args: any[]) => void>();
+let handlerPluginMap = new WeakMap<(...args: any[]) => void, string>();
+const handlerWrappers = new WeakMap<(...args: any[]) => void, (...args: any[]) => void>();
 /** Whether the wrappers installed by `installDebugInstrumentation` should do their timing work. */
 let debugInstrumentationActive = false;
 
@@ -197,7 +198,7 @@ function getPluginsForEvent(type: string): string[] {
 }
 
 function buildHandlerPluginMap() {
-    handlerPluginMap.clear();
+    handlerPluginMap = new WeakMap();
     for (const name in plugins) {
         const { flux } = plugins[name];
         if (!flux) continue;
@@ -452,15 +453,29 @@ function installDebugInstrumentation() {
                 origSubscribe = next as (event: string, handler: (...args: any[]) => void) => void;
                 return function (event: any, handler: (...args: any[]) => void) {
                     const name = handlerPluginMap.get(handler);
-                    if (name && !handlerWrappers.has(handler)) handler = wrapHandlerTiming(handler);
+                    if (name) handler = handlerWrappers.get(handler) ?? wrapHandlerTiming(handler);
                     return next.call(FluxDispatcher, event, handler);
                 };
             }
         });
+        disposeUnsubscribe = RuntimeInterposition.register({
+            owner: "TestcordHelper",
+            hook: "fluxUnsubscribe",
+            priority: RuntimeInterpositionPriority.DIAGNOSTICS,
+            wrap: next => function (event: any, handler: (...args: any[]) => void) {
+                const wrapped = handlerWrappers.get(handler);
+                return next.call(FluxDispatcher, event, wrapped ?? handler);
+            }
+        });
     } catch (error) {
+        disposeUnsubscribe?.();
+        disposeUnsubscribe = null;
+        disposeSubscribe?.();
+        disposeSubscribe = null;
         disposeDispatch();
         disposeDispatch = null;
         origDispatch = null;
+        origSubscribe = null;
         logger.error("Failed to install debug instrumentation:", error);
         return;
     }
@@ -487,8 +502,10 @@ function installDebugInstrumentation() {
 function uninstallDebugInstrumentation() {
     disposeDispatch?.();
     disposeSubscribe?.();
+    disposeUnsubscribe?.();
     disposeDispatch = null;
     disposeSubscribe = null;
+    disposeUnsubscribe = null;
     origDispatch = null;
     origSubscribe = null;
 
@@ -500,8 +517,7 @@ function uninstallDebugInstrumentation() {
     pluginDispatchStats.clear();
     recentSlowEvents.length = 0;
     currentDispatchCost.clear();
-    handlerPluginMap.clear();
-    handlerWrappers.clear();
+    handlerPluginMap = new WeakMap();
     channelSwitchStart = 0;
     logger.info("Debug instrumentation removed.");
 }
