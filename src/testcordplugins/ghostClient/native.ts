@@ -88,6 +88,7 @@ function findNode(): string {
 function ping(): Promise<boolean> {
     return new Promise(resolve => {
         const req = http.get(`http://127.0.0.1:${PORT}/status`, res => {
+            res.resume();
             resolve(res.statusCode === 200);
         });
         req.setTimeout(1500, () => { req.destroy(); resolve(false); });
@@ -119,7 +120,10 @@ async function killZombieServer(): Promise<void> {
                 // Try to stop it via the HTTP API
                 try {
                     await new Promise<void>(resolve => {
-                        const req = http.request({ hostname: "127.0.0.1", port: PORT, path: "/shutdown", method: "POST" }, () => resolve());
+                        const req = http.request({ hostname: "127.0.0.1", port: PORT, path: "/shutdown", method: "POST" }, res => {
+                            res.resume();
+                            resolve();
+                        });
                         req.setTimeout(1000, () => { req.destroy(); resolve(); });
                         req.on("error", () => resolve());
                         req.end();
