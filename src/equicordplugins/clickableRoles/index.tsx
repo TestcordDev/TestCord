@@ -25,18 +25,28 @@ const GuildActions = findByPropsLazy("requestMembersById", "banUser");
 
 const MAX_VISIBLE_MEMBERS = 20;
 const CACHE_TTL = 60_000;
+const MAX_MEMBER_CACHE = 30;
 
 const memberCache = new Map<string, { ids: string[]; timestamp: number; }>();
 
 function getCachedMemberIds(guildId: string, roleId: string) {
     const key = `${guildId}-${roleId}`;
     const cached = memberCache.get(key);
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.ids;
+    if (!cached) return null;
+    if (Date.now() - cached.timestamp < CACHE_TTL) return cached.ids;
+    memberCache.delete(key);
     return null;
 }
 
 function setCachedMemberIds(guildId: string, roleId: string, ids: string[]) {
-    memberCache.set(`${guildId}-${roleId}`, { ids, timestamp: Date.now() });
+    const key = `${guildId}-${roleId}`;
+    if (memberCache.has(key)) {
+        memberCache.delete(key);
+    } else if (memberCache.size >= MAX_MEMBER_CACHE) {
+        const oldest = memberCache.keys().next().value;
+        if (oldest !== undefined) memberCache.delete(oldest);
+    }
+    memberCache.set(key, { ids, timestamp: Date.now() });
 }
 
 function RoleMembersList({ roleId, guildId, closePopout, setPopoutRef }: { roleId: string; guildId: string; closePopout(): void; setPopoutRef(ref: HTMLDivElement | null): void; }) {
@@ -149,6 +159,10 @@ export default definePlugin({
     description: "Click on roles in user profiles and the member list to see which members have them.",
     tags: ["Roles", "Utility"],
     authors: [Devs.prism],
+
+    stop() {
+        memberCache.clear();
+    },
 
     patches: [
         {
