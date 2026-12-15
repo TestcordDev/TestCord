@@ -518,9 +518,11 @@ export default definePlugin({
     stop() {
         removeContextMenuBindings();
         clearMessageClassCache();
+        imageUtils.clearAttachmentBlobUrlCache();
         MessageStore.getMessage = this.oldGetMessage;
         mergedMessageCache.clear();
         mergedEditTimestamps.clear();
         mergedLiveMessageRefs.clear();
+        lastChannelFetch.clear();
     }
 });
