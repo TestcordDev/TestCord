@@ -40,7 +40,7 @@ const setCssDebounced = debounce((css: string) => VencordNative.quickCss.set(css
 
 const themeStore = DataStore.createStore("VencordThemes", "VencordThemeData");
 
-let win: Window;
+let win: Window | null = null;
 
 // probably should make this less cursed at some point
 window.VencordNative = {
@@ -104,20 +104,25 @@ window.VencordNative = {
 
             const features = `popup,width=${Math.min(window.innerWidth, 1000)},height=${Math.min(window.innerHeight, 1000)}`;
 
-            win?.close();
+            if (win && !win.closed) win.close();
+            win = null;
 
-            win = open("about:blank", "VencordQuickCss", features)!;
-            if (!win) {
+            const popup = open("about:blank", "VencordQuickCss", features);
+            if (!popup) {
                 alert("Failed to open QuickCSS popup. Make sure to allow popups!");
                 return;
             }
+            win = popup;
+            popup.addEventListener("pagehide", () => {
+                if (win === popup) win = null;
+            }, { once: true });
 
-            win.baseUrl = EXTENSION_BASE_URL;
-            win.setCss = setCssDebounced;
-            win.getCurrentCss = () => VencordNative.quickCss.get();
-            win.getTheme = this.getEditorTheme;
+            popup.baseUrl = EXTENSION_BASE_URL;
+            popup.setCss = setCssDebounced;
+            popup.getCurrentCss = () => VencordNative.quickCss.get();
+            popup.getTheme = this.getEditorTheme;
 
-            win.document.write(monacoHtmlLocal);
+            popup.document.write(monacoHtmlLocal);
         },
         getEditorTheme: () => {
             const { getTheme, Theme } = require("@utils/discord");
