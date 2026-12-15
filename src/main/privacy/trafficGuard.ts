@@ -1150,19 +1150,33 @@ class TrafficGuardEngine {
                 if (cookie) req.setHeader("cookie", cookie);
                 if (superProps) req.setHeader("x-super-properties", superProps);
 
+                let settled = false;
+                const finish = (result: { status: number; body?: any; error?: string; }) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timeout);
+                    resolve(result);
+                };
+
+                const timeout = setTimeout(() => {
+                    try { req.abort(); } catch { }
+                    finish({ status: 0, error: "Request timed out" });
+                }, 15_000);
+
                 req.on("response", res => {
                     let resData = "";
                     res.on("data", chunk => resData += chunk.toString());
                     res.on("end", () => {
                         this.trackOutboundRoute("badge_spoofer", false);
                         this.logAllowedEvent("https://discord.com/api/v9/science", "POST", "xhr", "discord.com", "Badge Spoofer (/api/v9/science)");
-                        resolve({ status: res.statusCode, body: resData });
+                        finish({ status: res.statusCode, body: resData });
                     });
+                    res.on("error", err => finish({ status: 0, error: err.message }));
+                    res.on("aborted", () => finish({ status: 0, error: "Response aborted" }));
                 });
 
-                req.on("error", err => {
-                    resolve({ status: 0, error: err.message });
-                });
+                req.on("error", err => finish({ status: 0, error: err.message }));
+                req.on("abort", () => finish({ status: 0, error: "Request aborted" }));
 
                 req.write(bodyStr);
                 req.end();
