@@ -43,6 +43,7 @@ import {
     addUserToStateChangeFilterList,
     clean,
     clearTtsCache,
+    closeTtsDb,
     formatText,
     getCachedVoiceFromDB,
     getPersistentTtsCacheStats,
@@ -53,6 +54,8 @@ import {
     removeUserFromList,
     removeUserFromStateChangeFilterList,
     removeUserVoiceFromMap,
+    revokeAllTtsUrls,
+    setCachedTtsUrl,
     setCachedVoiceInDB,
     ttsCache,
     upsertUserVoiceMap,
@@ -307,7 +310,7 @@ async function preCacheCommonActions() {
         try {
             const cachedBlob = await getCachedVoiceFromDB(cacheKey);
             if (cachedBlob) {
-                ttsCache.set(cacheKey, URL.createObjectURL(cachedBlob));
+                setCachedTtsUrl(cacheKey, URL.createObjectURL(cachedBlob));
                 continue;
             }
         } catch { }
@@ -327,7 +330,7 @@ async function preCacheCommonActions() {
                 }
                 const blob = new Blob([binaryData], { type: "audio/mpeg" });
 
-                ttsCache.set(cacheKey, URL.createObjectURL(blob));
+                setCachedTtsUrl(cacheKey, URL.createObjectURL(blob));
 
                 await setCachedVoiceInDB(cacheKey, blob);
             }
@@ -440,15 +443,18 @@ async function speak(text: string, userId?: string, interruptKey?: string, useDe
         const getTtsUrl = async (speechText: string, voice: string) => {
             const cacheKey = `${voice}_${speechText}`;
 
-            if (ttsCache.has(cacheKey)) {
-                return ttsCache.get(cacheKey)!;
+            const cachedUrl = ttsCache.get(cacheKey);
+            if (cachedUrl) {
+                ttsCache.delete(cacheKey);
+                ttsCache.set(cacheKey, cachedUrl);
+                return cachedUrl;
             }
 
             try {
                 const cachedBlob = await getCachedVoiceFromDB(cacheKey);
                 if (cachedBlob) {
                     const url = URL.createObjectURL(cachedBlob);
-                    ttsCache.set(cacheKey, url);
+                    setCachedTtsUrl(cacheKey, url);
                     return url;
                 }
             } catch (err) {
@@ -484,7 +490,7 @@ async function speak(text: string, userId?: string, interruptKey?: string, useDe
                 const blob = new Blob([binaryData], { type: "audio/mpeg" });
                 const url = URL.createObjectURL(blob);
 
-                ttsCache.set(cacheKey, url);
+                setCachedTtsUrl(cacheKey, url);
                 setCachedVoiceInDB(cacheKey, blob).catch(console.error);
 
                 return url;
@@ -542,6 +548,16 @@ type NormalizedVoiceState = {
     streaming: boolean;
 };
 
+const MAX_TIMESTAMP_CACHE = 500;
+function setBoundedTimestamp(map: Map<string, number>, key: string, value: number) {
+    if (map.has(key)) map.delete(key);
+    else if (map.size >= MAX_TIMESTAMP_CACHE) {
+        const oldest = map.keys().next().value;
+        if (oldest !== undefined) map.delete(oldest);
+    }
+    map.set(key, value);
+}
+
 const lastJoinLeaveTimestamp = new Map<string, number>();
 let trackedChannelId: string | null = null;
 let baselineReady = false;
@@ -565,7 +581,7 @@ function shouldAnnounce(key: string): boolean {
     const now = Date.now();
     const last = lastAnnounced.get(key) ?? 0;
     if (now - last < cd) return false;
-    lastAnnounced.set(key, now);
+    setBoundedTimestamp(lastAnnounced, key, now);
     return true;
 }
 
@@ -605,7 +621,7 @@ function queueStateSplitAnnouncement(
     const shouldQueueIntro = safeIntro && (Date.now() - (lastIntroSpokenAt.get(userId) ?? 0) > INTRO_REUSE_MS);
 
     if (shouldQueueIntro) {
-        lastIntroSpokenAt.set(userId, Date.now());
+        setBoundedTimestamp(lastIntroSpokenAt, userId, Date.now());
     }
 
     const interruptKey = `${userId}:state:action`;
@@ -884,13 +900,26 @@ function VoiceSelectModal({ modalProps, user }: { modalProps: RenderModalProps; 
                     binaryData[i] = audioData.charCodeAt(i);
                 }
                 const blob = new Blob([binaryData], { type: "audio/mpeg" });
-                const audio = new Audio(URL.createObjectURL(blob));
+                const previewUrl = URL.createObjectURL(blob);
+                const audio = new Audio(previewUrl);
+                let cleaned = false;
+                const cleanup = () => {
+                    if (cleaned) return;
+                    cleaned = true;
+                    try { URL.revokeObjectURL(previewUrl); } catch { }
+                    setBusy(false);
+                };
                 audio.volume = settings.store.volume ?? 1;
                 audio.playbackRate = settings.store.rate ?? 1;
-                audio.onended = () => setBusy(false);
-                audio.onerror = () => setBusy(false);
-                await audio.play();
-                return;
+                audio.onended = cleanup;
+                audio.onerror = cleanup;
+                try {
+                    await audio.play();
+                    return;
+                } catch (playErr) {
+                    cleanup();
+                    throw playErr;
+                }
             }
         } catch (e) {
             recordApiError(e);
@@ -1059,6 +1088,27 @@ export default definePlugin({
         preCacheCommonActions();
     },
 
+    stop() {
+        mainQueue.length = 0;
+        stateQueue.length = 0;
+        currentAudio?.pause();
+        currentStop?.();
+        currentAudio = null;
+        currentInterruptKey = undefined;
+        currentStop = null;
+        isSpeaking = false;
+        trackedChannelId = null;
+        baselineReady = false;
+        baselineUpdateInProgress = false;
+        preCacheInitialized = false;
+        voiceStateSnapshot.clear();
+        lastJoinLeaveTimestamp.clear();
+        lastAnnounced.clear();
+        lastIntroSpokenAt.clear();
+        revokeAllTtsUrls();
+        closeTtsDb();
+    },
+
     flux: {
         async VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
             const myId = UserStore.getCurrentUser().id;
@@ -1137,7 +1187,7 @@ export default definePlugin({
                             if (now - last < timeout * 1000) {
                                 throttled = true;
                             } else {
-                                lastJoinLeaveTimestamp.set(userId, now);
+                                setBoundedTimestamp(lastJoinLeaveTimestamp, userId, now);
                             }
                         }
 
