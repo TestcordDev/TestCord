@@ -59,16 +59,51 @@ export function aggressiveNetworkEnabled(): boolean {
     return settings?.performanceMode === true && settings.performanceAggressiveNetwork === true;
 }
 
+let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+let hygieneListenerBound = false;
+
+function scheduleExpiryPrune(now = Date.now()): void {
+    if (expiryTimer !== null) {
+        clearTimeout(expiryTimer);
+        expiryTimer = null;
+    }
+    if (cache.size === 0) return;
+
+    let nearest = Infinity;
+    for (const entry of cache.values()) {
+        if (entry.expiresAt < nearest) nearest = entry.expiresAt;
+    }
+    if (!Number.isFinite(nearest)) return;
+
+    const delay = Math.max(50, nearest - now);
+    expiryTimer = setTimeout(() => {
+        expiryTimer = null;
+        pruneCache(Date.now());
+    }, delay);
+    (expiryTimer as { unref?: () => void; } | null)?.unref?.();
+}
+
+function ensureHygieneListener(): void {
+    if (hygieneListenerBound || typeof window === "undefined") return;
+    hygieneListenerBound = true;
+    window.addEventListener("vc-memory-hygiene", () => {
+        if (cache.size > 0) pruneCache(Date.now());
+    });
+}
+
 function isBoundCacheEnabled(): boolean {
     const settings = helperSettings();
     return settings?.performanceMode === true && settings.performanceBoundRequestCache === true;
 }
 
 function getMaxCacheEntries(): number {
-    const value = helperSettings()?.performanceRequestCacheEntries;
-    return typeof value === "number" && Number.isFinite(value) && value > 0
-        ? value
-        : DEFAULT_MAX_CACHE_ENTRIES;
+    if (isBoundCacheEnabled()) {
+        const value = helperSettings()?.performanceRequestCacheEntries;
+        if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+            return value;
+        }
+    }
+    return DEFAULT_MAX_CACHE_ENTRIES;
 }
 
 function pruneCache(now = Date.now()): void {
@@ -76,14 +111,14 @@ function pruneCache(now = Date.now()): void {
         if (entry.expiresAt <= now) cache.delete(mapKey);
     }
 
-    if (!isBoundCacheEnabled()) return;
-
     const maxEntries = getMaxCacheEntries();
     while (cache.size > maxEntries) {
         const oldest = cache.keys().next().value;
         if (oldest === undefined) break;
         cache.delete(oldest);
     }
+
+    scheduleExpiryPrune(now);
 }
 
 async function waitForScope(scope: string, minDelayMs: number): Promise<void> {
@@ -110,13 +145,15 @@ function accountScopedKey(key: string): string {
 
 export async function request<T>({ key, run, ttlMs, scope, minDelayMs, cacheable }: CoordinatedRequestOptions<T>): Promise<T> {
     if (!isEnabled()) return await run();
+    ensureHygieneListener();
 
     const scopedKey = accountScopedKey(key);
     const now = Date.now();
-    pruneCache(now);
-
     const cached = cache.get(scopedKey);
-    if (cached && cached.expiresAt > now) return cached.value as T;
+    if (cached) {
+        if (cached.expiresAt > now) return cached.value as T;
+        cache.delete(scopedKey);
+    }
 
     const existing = inFlight.get(scopedKey);
     if (existing) return existing as Promise<T>;
@@ -191,6 +228,10 @@ export function invalidate(key: string): void {
     const scopedKey = accountScopedKey(key);
     cache.delete(scopedKey);
     inFlight.delete(scopedKey);
+    if (cache.size === 0 && expiryTimer !== null) {
+        clearTimeout(expiryTimer);
+        expiryTimer = null;
+    }
 }
 
 export function invalidatePrefix(prefix: string): void {
@@ -202,5 +243,10 @@ export function invalidatePrefix(prefix: string): void {
 
     for (const mapKey of inFlight.keys()) {
         if (mapKey.startsWith(scopedPrefix)) inFlight.delete(mapKey);
+    }
+
+    if (cache.size === 0 && expiryTimer !== null) {
+        clearTimeout(expiryTimer);
+        expiryTimer = null;
     }
 }
