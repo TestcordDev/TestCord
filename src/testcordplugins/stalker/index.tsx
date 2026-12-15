@@ -121,6 +121,10 @@ export function logStalkerEvent(entry: StalkerLogEntry) {
                     const logs = await getLogsFromFile(entry.userId, entry.username);
                     if (token !== accountGeneration) return;
                     cache = { logs, date: getTodayDate() };
+                    if (cachedLogsPerUser.size >= 20 && !cachedLogsPerUser.has(entry.userId)) {
+                        const oldest = cachedLogsPerUser.keys().next().value;
+                        if (oldest !== undefined) cachedLogsPerUser.delete(oldest);
+                    }
                     cachedLogsPerUser.set(entry.userId, cache);
                 }
                 if (token !== accountGeneration) return;
@@ -128,6 +132,10 @@ export function logStalkerEvent(entry: StalkerLogEntry) {
                 await Native.writeStalkerLog(JSON.stringify(cache.logs), entry.userId, entry.username, account);
             } catch (error) {
                 logger.error("Failed to write stalker log:", error);
+            }
+        }).finally(() => {
+            if (writeLocks.get(entry.userId) === newLock) {
+                writeLocks.delete(entry.userId);
             }
         });
         writeLocks.set(entry.userId, newLock);
