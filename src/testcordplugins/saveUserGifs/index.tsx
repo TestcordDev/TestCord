@@ -346,10 +346,12 @@ async function scanUserGifs(userId: string, username: string, guildId: string | 
 
     if (saveMode === "export" || saveMode === "both") {
         const blob = new Blob([JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), collectedFrom: { userId, username }, totalGifs: allGifs.length, gifs: allGifs }, null, 2)], { type: "application/json" });
+        const blobUrl = URL.createObjectURL(blob);
         const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
+        a.href = blobUrl;
         a.download = `gifs-from-${username}-${Date.now()}.json`;
         a.click();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
     }
 
     showToast(`✅ Found ${allGifs.length} GIFs from ${username}`, Toasts.Type.SUCCESS);
