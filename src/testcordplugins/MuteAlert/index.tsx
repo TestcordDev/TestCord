@@ -81,6 +81,13 @@ export default definePlugin({
         VOICE_CHANNEL_SELECT: onVoiceChannelSelect
     },
 
+    stop() {
+        if (audioContext) {
+            void audioContext.close().catch(() => { });
+            audioContext = null;
+        }
+    },
+
     patches: [{
         find: "MediaEngineStore",
         replacement: {
