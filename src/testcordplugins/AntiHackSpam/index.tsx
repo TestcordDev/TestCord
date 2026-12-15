@@ -211,9 +211,18 @@ function markGlobalHit(cid: string, now: number): number {
     return count;
 }
 
+const MAX_TRACKED_CHANNELS = 200;
+
 function bufferMsg(cid: string, id: string): void {
     let buf = channelBuf.get(cid);
-    if (!buf) { buf = []; channelBuf.set(cid, buf); }
+    if (!buf) {
+        if (channelBuf.size >= MAX_TRACKED_CHANNELS) {
+            const oldest = channelBuf.keys().next().value;
+            if (oldest !== undefined) channelBuf.delete(oldest);
+        }
+        buf = [];
+        channelBuf.set(cid, buf);
+    }
     buf.push(id);
     if (buf.length > CHAN_BUF_MAX) buf.shift();
 }
@@ -226,6 +235,14 @@ function flushBuf(cid: string): string[] {
 
 function pushTsChan(cid: string, now: number): void {
     if (!tsRings.has(cid)) {
+        if (tsRings.size >= MAX_TRACKED_CHANNELS) {
+            const oldest = tsRings.keys().next().value;
+            if (oldest !== undefined) {
+                tsRings.delete(oldest);
+                tsHeads.delete(oldest);
+                tsCounts.delete(oldest);
+            }
+        }
         tsRings.set(cid, new Float64Array(64));
         tsHeads.set(cid, 0);
         tsCounts.set(cid, 0);
