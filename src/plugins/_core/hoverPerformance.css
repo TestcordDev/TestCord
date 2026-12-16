@@ -92,3 +92,12 @@ ol[data-list-id="chat-messages"]:not(.vc-chat-scrolled-up) > li[id^="chat-messag
     content-visibility: auto;
     contain-intrinsic-block-size: auto 42px;
 }
+
+/* Promote mounted GIF picker tiles to individual compositor layers so software rasterization
+   (`--disable-gpu-rasterization`) does not split visible GIFs across 256x256 scroller tile seams
+   during wheel scrolling. Use `contain: layout style` (not `paint`) so hover box-shadows and
+   focus rings stay unclipped. */
+#gif-picker-tab-panel div[class*="result_"] {
+    transform: translateZ(0);
+    contain: layout style;
+}

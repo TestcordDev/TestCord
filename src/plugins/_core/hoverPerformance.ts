@@ -1411,5 +1411,17 @@ export default definePlugin({
                 },
             ],
         },
+
+        // GIF picker tiles (884037):
+        // GIF tile `constructor` initializes `loaded: false` and waits for async `Image.onload` even when the GIF
+        // is already in Blink's memory cache, flashing a solid purple/blue placeholder for 1 frame on remount.
+        // Promote cached hits (`complete && naturalWidth > 0`) synchronously to `loaded: true`.
+        {
+            find: '"GIFPickerContextMenu"',
+            replacement: {
+                match: /(this\.state=\{color:null==\i\?\i\(\)\.sample\(\i\):\i,loaded:!1\},\i\(\i\)\|\|\(this\._image=\i\.getElement\(\),this\._image\.onload=\(\)=>this\.setState\(\{loaded:!0\}\),this\._image\.src=\i\(\i\.src\))(\))/,
+                replace: "$1,this._image.complete&&this._image.naturalWidth>0&&(this._image.onload=null,this.state.loaded=!0)$2",
+            },
+        },
     ],
 });
