@@ -19,7 +19,7 @@
 import "./shiki.css";
 
 import { migratePluginSetting } from "@api/Settings";
-import { enableStyle } from "@api/Styles";
+import { disableStyle, enableStyle } from "@api/Styles";
 import { Devs } from "@utils/constants";
 import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { ReporterTestable } from "@utils/types";
@@ -84,6 +84,7 @@ export default definePlugin({
         shikiActive = false;
         cancelShikiStartup?.();
         cancelShikiStartup = null;
+        disableStyle(deviconStyle);
         shiki.destroy();
         clearStyles();
     },

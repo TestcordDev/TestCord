@@ -25,7 +25,8 @@ export interface SourceSnippet {
     surface: string;
     label: string;
     code: string;
-    fn?: (...args: never[]) => unknown;
+    readonly fn?: (...args: never[]) => unknown;
+    fnRef?: WeakRef<(...args: never[]) => unknown>;
 }
 
 export type ProfileScope = "window" | "session";
@@ -132,8 +133,10 @@ let originalClearInterval: typeof window.clearInterval | null = null;
 let disposeAddEventListener: (() => void) | null = null;
 let disposeRemoveEventListener: (() => void) | null = null;
 
+type ListenerOwnerEntry = string | { pluginName: string; cleanupAbort: () => void; };
+
 const intervalOwners = new Map<number, string>();
-const listenerOwners = new WeakMap<EventTarget, Map<string, Map<EventListenerOrEventListenerObject, string>>>();
+const listenerOwners = new WeakMap<EventTarget, Map<string, Map<EventListenerOrEventListenerObject, ListenerOwnerEntry>>>();
 const trackedListenerFns = new WeakSet<EventListenerOrEventListenerObject>();
 let totalTrackedListeners = 0;
 const listenerCountByPlugin = new Map<string, number>();
@@ -303,9 +306,18 @@ export function rememberSourceSnippet(pluginName: string, surface: string, label
     }
 
     const snippets = sourceSnippets.get(pluginName) ?? [];
-    if (snippets.some(s => s.surface === surface && s.fn === source)) return;
+    if (snippets.some(s => s.surface === surface && s.fnRef?.deref() === source)) return;
 
-    const snippet: SourceSnippet = { surface, label, code: "", fn: source as (...args: never[]) => unknown };
+    const fnRef = new WeakRef(source as (...args: never[]) => unknown);
+    const snippet: SourceSnippet = {
+        surface,
+        label,
+        code: "",
+        fnRef,
+        get fn() {
+            return fnRef.deref();
+        }
+    };
     snippets.push(snippet);
     if (snippets.length > 30) snippets.shift();
     sourceSnippets.set(pluginName, snippets);
@@ -459,18 +471,33 @@ function rememberListener(target: EventTarget, type: string, listener: EventList
 
     if (listenersForType.has(listener)) return;
 
-    listenersForType.set(listener, pluginName);
+    const signal = typeof options === "object" ? options?.signal : undefined;
+    if (signal) {
+        const targetRef = new WeakRef(target);
+        const listenerRef = new WeakRef(listener);
+        const onAbort = () => {
+            const liveTarget = targetRef.deref();
+            const liveListener = listenerRef.deref();
+            if (liveTarget && liveListener) {
+                forgetListener(liveTarget, type, liveListener, options);
+            } else {
+                if (totalTrackedListeners > 0) totalTrackedListeners--;
+                changeListenerCount(pluginName, -1);
+                if (metricsRegistry.has(pluginName)) notifySubscribers();
+            }
+        };
+        const cleanupAbort = () => signal.removeEventListener("abort", onAbort);
+        listenersForType.set(listener, { pluginName, cleanupAbort });
+        signal.addEventListener("abort", onAbort, { once: true });
+    } else {
+        listenersForType.set(listener, pluginName);
+    }
+
     trackedListenerFns.add(listener);
     totalTrackedListeners++;
     rememberSourceSnippet(pluginName, `event listener ${type}`, `event listener ${type}`, getListenerSource(listener));
     changeListenerCount(pluginName, 1);
     notifySubscribers();
-
-    if (typeof options === "object" && options?.signal) {
-        options.signal.addEventListener("abort", () => {
-            forgetListener(target, type, listener, options);
-        }, { once: true });
-    }
 }
 
 function forgetListener(target: EventTarget, type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) {
@@ -481,8 +508,16 @@ function forgetListener(target: EventTarget, type: string, listener: EventListen
     const listenersForType = targetListeners.get(key);
     if (!listenersForType) return;
 
-    const pluginName = listenersForType.get(listener);
-    if (!pluginName) return;
+    const ownerEntry = listenersForType.get(listener);
+    if (!ownerEntry) return;
+
+    let pluginName: string;
+    if (typeof ownerEntry === "string") {
+        pluginName = ownerEntry;
+    } else {
+        pluginName = ownerEntry.pluginName;
+        ownerEntry.cleanupAbort();
+    }
 
     listenersForType.delete(listener);
     if (listenersForType.size === 0) {
@@ -1042,7 +1077,14 @@ export const PluginProfiler = {
 
     getSourceSnippets(pluginName: string): SourceSnippet[] {
         ensurePatchSnippets(pluginName);
-        return sourceSnippets.get(pluginName) ?? [];
+        const snippets = sourceSnippets.get(pluginName);
+        if (!snippets) return [];
+        const live = snippets.filter(s => s.code || s.fnRef?.deref());
+        if (live.length !== snippets.length) {
+            if (live.length === 0) sourceSnippets.delete(pluginName);
+            else sourceSnippets.set(pluginName, live);
+        }
+        return live;
     },
 
     /**

@@ -47,7 +47,34 @@ export const VOICE_OPTIONS = [
     { label: "Latin American: Spanish MX Male (es_mx_002)", value: "es_mx_002" },
 ];
 
+const MAX_TTS_URL_CACHE = 64;
 export const ttsCache = new Map<string, string>();
+
+export function setCachedTtsUrl(cacheKey: string, url: string): void {
+    const prev = ttsCache.get(cacheKey);
+    if (prev && prev !== url) {
+        try { URL.revokeObjectURL(prev); } catch { }
+    }
+    ttsCache.delete(cacheKey);
+    ttsCache.set(cacheKey, url);
+    if (ttsCache.size > MAX_TTS_URL_CACHE) {
+        const oldestKey = ttsCache.keys().next().value;
+        if (oldestKey !== undefined) {
+            const oldestUrl = ttsCache.get(oldestKey);
+            ttsCache.delete(oldestKey);
+            if (oldestUrl) {
+                try { URL.revokeObjectURL(oldestUrl); } catch { }
+            }
+        }
+    }
+}
+
+export function revokeAllTtsUrls(): void {
+    for (const url of ttsCache.values()) {
+        try { URL.revokeObjectURL(url); } catch { }
+    }
+    ttsCache.clear();
+}
 
 export const PERSISTENT_TTS_CACHE_MAX_BYTES = 100 * 1024 * 1024;
 
@@ -204,8 +231,13 @@ type VoiceMeta = {
     lastAccess: number;
 };
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+let openDbInstance: IDBDatabase | null = null;
+
 function openDB(): Promise<IDBDatabase> {
-    return new Promise((resolve, reject) => {
+    if (dbPromise) return dbPromise;
+
+    dbPromise = new Promise((resolve, reject) => {
         const request = indexedDB.open(DB_NAME, DB_VERSION);
         request.onupgradeneeded = event => {
             const db = request.result;
@@ -239,9 +271,35 @@ function openDB(): Promise<IDBDatabase> {
                 };
             }
         };
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+            const db = request.result;
+            openDbInstance = db;
+            db.onclose = () => {
+                if (openDbInstance === db) openDbInstance = null;
+                dbPromise = null;
+            };
+            db.onversionchange = () => {
+                db.close();
+                if (openDbInstance === db) openDbInstance = null;
+                dbPromise = null;
+            };
+            resolve(db);
+        };
+        request.onerror = () => {
+            dbPromise = null;
+            reject(request.error);
+        };
     });
+
+    return dbPromise;
+}
+
+export function closeTtsDb(): void {
+    if (openDbInstance) {
+        try { openDbInstance.close(); } catch { }
+        openDbInstance = null;
+    }
+    dbPromise = null;
 }
 
 export async function getPersistentTtsCacheStats(): Promise<{ bytes: number; entries: number; }> {

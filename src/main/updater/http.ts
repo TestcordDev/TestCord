@@ -33,7 +33,7 @@ import gitBranch from "~git-branch";
 import gitHash from "~git-hash";
 import gitRemote from "~git-remote";
 
-import { ASAR_FILE, getBuildEnv, serializeErrors, UpdateCommit, UpdateOutcome, withUpdateLock } from "./common";
+import { ASAR_FILE, formatWindowsBuildError, getBuildEnv, getPnpmCommand, serializeErrors, UpdateCommit, UpdateOutcome, withUpdateLock } from "./common";
 
 interface GitCommit {
     id: string;
@@ -143,13 +143,13 @@ async function buildFromSource(branch: string, hash: string) {
         await run("git", ["init"]);
         await run("git", ["fetch", "--depth=1", "--no-tags", `${TESTCORD_REPO_URL}.git`, hash]);
         await run("git", ["checkout", "--detach", "FETCH_HEAD"]);
-        const pnpm = process.platform === "win32" ? "cmd.exe" : "pnpm";
-        const prefix = process.platform === "win32" ? ["/d", "/s", "/c", "pnpm"] : [];
+        const { file: pnpm, prefix } = getPnpmCommand(env);
         await run(pnpm, [...prefix, "install", "--frozen-lockfile"], 15 * 60_000);
         await run(pnpm, [...prefix, "buildStandalone", ...(IS_DEV ? ["--dev"] : [])], 15 * 60_000);
         return await fs.readFile(join(directory, "dist", ASAR_FILE));
     } catch (error) {
-        throw new Error(`Could not build the ${branch} update from its source commit. Make sure Git, Node.js 22 or newer, and pnpm are installed.\n${error instanceof Error ? error.message : String(error)}`);
+        const detail = formatWindowsBuildError(error, env) ?? error;
+        throw new Error(`No prebuilt ${branch} update was available for commit ${hash.slice(0, 9)}, and building from source failed. Wait for CI to finish publishing the build, or make sure Git, Node.js 22 or newer, and pnpm are installed.\n${detail instanceof Error ? detail.message : String(detail)}`);
     } finally {
         await fs.rm(directory, { recursive: true, force: true });
     }

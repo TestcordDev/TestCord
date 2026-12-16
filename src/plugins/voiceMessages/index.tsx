@@ -246,12 +246,16 @@ function VoiceMessageModal({ modalProps, channelId }: VoiceMessageModalProps) {
         if (!blob) return EMPTY_META;
 
         const audioContext = new AudioContext();
-        const audioBuffer = await audioContext.decodeAudioData(await blob.arrayBuffer());
+        try {
+            const audioBuffer = await audioContext.decodeAudioData(await blob.arrayBuffer());
 
-        return {
-            waveform: generateWaveform(audioBuffer),
-            duration: audioBuffer.duration,
-        };
+            return {
+                waveform: generateWaveform(audioBuffer),
+                duration: audioBuffer.duration,
+            };
+        } finally {
+            void audioContext.close().catch(() => { });
+        }
     }, {
         deps: [blob],
         fallbackValue: EMPTY_META,

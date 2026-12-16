@@ -654,3 +654,18 @@ test("Vesktop standalone builds fetch and replace equibop.asar instead of a miss
     assert.ok(!f.requests.some(url => url.includes("vesktop.asar")));
     assert.deepEqual(await fs.readFile(f.target), f.archive);
 });
+
+test("missing prebuilt updates explain the CI fallback and replace Windows cmd.exe mojibake", async t => {
+    const f = await fixture(t, undefined, "win32");
+    f.config.buildMissing = true;
+    const origRun = f.commands;
+    assert.equal(origRun.length, 0);
+    f.config.buildFails = true;
+    const result = await f.updater.update("dev2");
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+        assert.match(result.error.message, /No prebuilt dev2 update was available for commit/);
+        assert.match(result.error.message, /Wait for CI to finish publishing the build/);
+        assert.match(result.error.message, /Git, Node\.js 22 or newer, and pnpm/);
+    }
+});

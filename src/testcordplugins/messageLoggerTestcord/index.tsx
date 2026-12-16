@@ -58,7 +58,7 @@ import {
 import { importMleLogs, importMleSettings } from "./io";
 import { openLogs } from "./LogsModal";
 import { osintScanLoggedMessages } from "./osintBridge";
-import { ensureDefaultDir, restoreAttachmentBlobs } from "./saveImage";
+import { clearBlobUrlCache, ensureDefaultDir, restoreAttachmentBlobs } from "./saveImage";
 import { settings } from "./settings";
 import type { EditRecord, FetchMessagesResponse, LoadMessagesPayload, LoggedMessage, LogRecord, MessageCreatePayload, MessageDeleteBulkPayload, MessageDeletePayload, MessageUpdatePayload } from "./types";
 import { cl, embedFingerprint, embedHasBody, withValidEmbedTimestamps } from "./utils";
@@ -1620,6 +1620,7 @@ export default definePlugin({
         channelWebhookLimit.clear();
         for (const t of channelCacheTimeout.values()) clearTimeout(t);
         channelCacheTimeout.clear();
+        clearBlobUrlCache();
         try { clearTempClearedEdits(); } catch { }
     },
 });

@@ -743,10 +743,83 @@ function stopStylesheetConsolidation() {
     }
     detachedLinks.length = 0;
     mergedHrefs.clear();
+    popoutStyleStates = new WeakMap<Window, PopoutStyleState>();
     primaryMergedStyle?.remove();
     primaryMergedStyle = null;
     lazyMergedStyle?.remove();
     lazyMergedStyle = null;
+}
+
+interface PopoutStyleState {
+    hasMergedStyles: boolean;
+    seenHrefs: Set<string>;
+}
+
+let popoutStyleStates = new WeakMap<Window, PopoutStyleState>();
+
+function normalizeStylesheetHref(href: string): string {
+    if (!href) return href;
+    if (href.startsWith("http://") || href.startsWith("https://")) return href;
+    try {
+        return new URL(href, location.href).href;
+    } catch {
+        return href;
+    }
+}
+
+function getPopoutStyleState(popoutWin: Window): PopoutStyleState {
+    let state = popoutStyleStates.get(popoutWin);
+    if (!state) {
+        state = { hasMergedStyles: false, seenHrefs: new Set() };
+        popoutStyleStates.set(popoutWin, state);
+    }
+    return state;
+}
+
+function injectPopoutStyles(
+    popoutWin: Window,
+    addLink: (win: Window, href: string, integrity: string) => void
+) {
+    const doc = popoutWin?.document;
+    const head = doc?.head;
+    if (!doc || !head) return;
+
+    const state = getPopoutStyleState(popoutWin);
+    const nodes = document.querySelectorAll<HTMLLinkElement | HTMLStyleElement>(
+        'link[rel="stylesheet"], style#vc-merged-discord-css, style#vc-merged-discord-css-lazy'
+    );
+
+    for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
+        if (node.tagName === "STYLE") {
+            const css = node.textContent;
+            if (!css) continue;
+            let target = doc.getElementById(node.id) as HTMLStyleElement | null;
+            if (!target) {
+                target = doc.createElement("style");
+                target.id = node.id;
+                head.appendChild(target);
+            }
+            target.dataset.vcHasStripped = "1";
+            target.textContent = css;
+            state.hasMergedStyles = true;
+        } else {
+            const link = node as HTMLLinkElement;
+            if (link.disabled || link.dataset.vcMerged === "1" || !link.href) continue;
+            addLink(popoutWin, link.href, link.integrity);
+        }
+    }
+}
+
+function shouldSkipPopoutStylesheet(popoutWin: Window, href: string): boolean {
+    if (!popoutWin || !href) return false;
+    const state = popoutStyleStates.get(popoutWin);
+    if (!state) return false;
+    const normalized = normalizeStylesheetHref(href);
+    if (state.seenHrefs.has(normalized)) return true;
+    if (state.hasMergedStyles && mergedHrefs.has(normalized)) return true;
+    state.seenHrefs.add(normalized);
+    return false;
 }
 
 let cachedUseSyncExternalStore: typeof React.useSyncExternalStore | null = null;
@@ -762,6 +835,8 @@ export default definePlugin({
     required: true,
     NameplateCanvasVideo,
     _useSyncExternalStore: useSyncExternalStoreFast,
+    _injectPopoutStyles: injectPopoutStyles,
+    _shouldSkipPopoutStylesheet: shouldSkipPopoutStylesheet,
 
     start() {
         startStylesheetConsolidation();
@@ -1315,6 +1390,28 @@ export default definePlugin({
                 {
                     match: /(mergePropsAndUpdate_\((\i)\)\{let (\i)=this\.props\.messages,\i=this\.props\.focusId;this\.props=\{\.\.\.\2\};)/,
                     replace: "$1$3.channelId!==$2.messages.channelId?this._vcSyncCv(!!$2.messages.hasMoreAfter,!0):this.isPinned()?this._vcSyncCv(!1):$2.messages.hasMoreAfter&&this._vcSyncCv(!0);",
+                },
+            ],
+        },
+
+        // PopoutWindowStore (293432):
+        // HoverPerformance consolidates and detaches Discord's ~550-800 same-origin <link rel="stylesheet">
+        // elements into #vc-merged-discord-css and #vc-merged-discord-css-lazy in the main window.
+        // Stock PopoutWindowStore copies only document.querySelectorAll('link[rel="stylesheet"]') into newly
+        // opened popouts (including Out-of-Process Overlay V3, DISCORD_OutOfProcessOverlay), starving them of
+        // all boot CSS and design tokens. Sync consolidated <style> elements and remaining <link>s in exact
+        // DOM cascade order before React mounts, and skip duplicate POPOUT_WINDOW_ADD_STYLESHEET pushes for
+        // chunks already covered by the merged sheets.
+        {
+            find: 'displayName="PopoutWindowStore"',
+            replacement: [
+                {
+                    match: /function (\i)\((\i),(\i),(\i)\)\{(?=let \i=\2\.document,\i=new URL\(\3\)\.origin)/,
+                    replace: "function $1($2,$3,$4){if($self._shouldSkipPopoutStylesheet($2,$3))return;",
+                },
+                {
+                    match: /for\(let (\i) of document\.querySelectorAll\(['"]link\[rel=['"]stylesheet['"]\]['"]\)\)(\i)\((\i),\1\.href,\1\.integrity\);/,
+                    replace: "$self._injectPopoutStyles($3,$2);",
                 },
             ],
         },

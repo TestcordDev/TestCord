@@ -550,34 +550,6 @@
     cursor: not-allowed;
 }
 
-.nai-send {
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-    border: none;
-    background: linear-gradient(135deg, #5865F2, #4752c4);
-    color: white;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    transition: all 0.15s;
-    box-shadow: 0 2px 8px rgba(88, 101, 242, 0.35);
-}
-
-.nai-send:hover:not(.nai-send--off) {
-    transform: translateY(-1px);
-    box-shadow: 0 4px 14px rgba(88, 101, 242, 0.5);
-}
-
-.nai-send--off {
-    background: var(--background-modifier-accent);
-    box-shadow: none;
-    cursor: not-allowed;
-    opacity: 0.55;
-}
-
 .nai-spin {
     width: 15px;
     height: 15px;

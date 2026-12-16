@@ -54,11 +54,15 @@ build:
       cp dist/browser/browser.* dist/release/
       cp dist/Equicord.user.js dist/Equicord.user.js.LEGAL.txt dist/release/
       for f in dist/*.json dist/*.zip dist/*.asar; do
-        [ -e "$f" ] && cp "$f" dist/release/
+        [ -f "$f" ] || continue
+        cp "$f" dist/release/
       done
-      cp dist/desktop/* dist/release/
+      for file in dist/desktop/*; do
+        [ -f "$file" ] || continue
+        cp "$file" dist/release/
+      done
       for file in dist/equibop/*; do
-        [ -e "$file" ] || continue
+        [ -f "$file" ] || continue
         filename=$(basename "$file")
         first=$(printf '%s' "$filename" | cut -c1 | tr '[:lower:]' '[:upper:]')
         rest=$(printf '%s' "$filename" | cut -c2-)

@@ -116,13 +116,17 @@ class TidalSocket {
         });
 
         this.socket.addEventListener("error", e => {
-            if (!this.ready && !this.destroyed) this.reconnectTimeout = setTimeout(() => this.reconnect(), 5_000);
+            if (!this.ready && !this.destroyed) {
+                clearTimeout(this.reconnectTimeout);
+                this.reconnectTimeout = setTimeout(() => this.reconnect(), 5_000);
+            }
             this.onChange({ type: "update", all: true, fields: { playing: false, track: null, currentTime: 0, repeatMode: 0, shuffle: false, volume: 100 } });
         });
 
         this.socket.addEventListener("close", e => {
             this.ready = false;
             if (!this.destroyed) {
+                clearTimeout(this.reconnectTimeout);
                 this.reconnectTimeout = setTimeout(() => this.reconnect(), this.reconnectDelay);
                 this.reconnectDelay = Math.min(this.reconnectDelay * 2, 300_000);
             }

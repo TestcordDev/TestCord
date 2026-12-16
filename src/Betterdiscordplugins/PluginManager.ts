@@ -418,9 +418,13 @@ export class BDPluginManager {
                 plugin.unload();
             }
 
-            // Clean up patches and styles
+            // Clean up patches and styles (BD plugins register patches under @name, which may differ from sanitized pluginId)
             const bdApi = this.bdApis.get(pluginId);
             if (bdApi) {
+                if (plugin.meta.name && plugin.meta.name !== pluginId) {
+                    bdApi.Patcher.unpatchAll(plugin.meta.name);
+                    bdApi.DOM.removeStyle(plugin.meta.name);
+                }
                 bdApi.Patcher.unpatchAll(pluginId);
                 bdApi.DOM.removeStyle(pluginId);
             }

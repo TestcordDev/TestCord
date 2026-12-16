@@ -147,30 +147,47 @@ export async function safeFetch(rawUrl: string, options: SafeFetchOptions = {}):
     for (let hops = 0; hops < maxRedirects && response.status >= 300 && response.status < 400; hops++) {
         const location = response.headers.get("location");
         if (!location) return response;
+        await response.body?.cancel().catch(() => { });
         url = await assertSafeUrl(new URL(location, url).toString(), { allowedHosts, allowPrivateNetwork });
         response = await fetch(url, { ...init, redirect: "manual" });
     }
 
-    if (response.status >= 300 && response.status < 400) throw new Error("Too many redirects");
+    if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel().catch(() => { });
+        throw new Error("Too many redirects");
+    }
     return response;
 }
 
 /** response.text() with a size cap; content-length is checked first, then the streamed bytes. */
 export async function readCappedText(response: Response, maxBytes = 8 * 1024 * 1024): Promise<string> {
     const length = Number(response.headers.get("content-length"));
-    if (Number.isFinite(length) && length > maxBytes) throw new Error("Response was too large");
+    if (Number.isFinite(length) && length > maxBytes) {
+        await response.body?.cancel().catch(() => { });
+        throw new Error("Response was too large");
+    }
 
     const reader = response.body?.getReader();
     if (!reader) return response.text();
 
     const chunks: Uint8Array[] = [];
     let received = 0;
-    for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        received += value.byteLength;
-        if (received > maxBytes) throw new Error("Response was too large");
-        chunks.push(value);
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            received += value.byteLength;
+            if (received > maxBytes) {
+                await reader.cancel().catch(() => { });
+                throw new Error("Response was too large");
+            }
+            chunks.push(value);
+        }
+    } catch (err) {
+        await reader.cancel().catch(() => { });
+        throw err;
+    } finally {
+        reader.releaseLock();
     }
 
     return new TextDecoder().decode(concat(chunks, received));

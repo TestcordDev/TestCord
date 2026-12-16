@@ -63,6 +63,10 @@ function host(): HTMLElement {
 
 export function destroyBanners() {
     document.getElementById("vc-sd-banners")?.remove();
+    if (ctx) {
+        void ctx.close().catch(() => { });
+        ctx = null;
+    }
 }
 
 export function showBanner(o: BannerOpts): () => void {

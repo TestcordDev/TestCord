@@ -20,8 +20,19 @@ import { MessageAttachment } from "@vencord/discord-types";
 
 import { Flogger, settings } from "../..";
 import { LoggedAttachment, LoggedMessage, LoggedMessageJSON } from "../../types";
-import { memoize } from "../memoize";
 import { deleteImage, downloadAttachment, getImage, } from "./ImageManager";
+
+const MAX_BLOB_URL_CACHE = 128;
+const blobUrlCache = new Map<string, string>();
+const inFlightBlobUrls = new Map<string, Promise<string | null>>();
+
+export function clearAttachmentBlobUrlCache(): void {
+    for (const url of blobUrlCache.values()) {
+        try { URL.revokeObjectURL(url); } catch { }
+    }
+    blobUrlCache.clear();
+    inFlightBlobUrls.clear();
+}
 
 export function getFileExtension(str: string) {
     const matches = str.match(/(\.[a-zA-Z0-9]+)(?:\?.*)?$/);
@@ -99,12 +110,53 @@ export async function deleteMessageImages(message: LoggedMessage | LoggedMessage
     }
 }
 
-export const getAttachmentBlobUrl = memoize(async (attachment: LoggedAttachment) => {
-    const imageData = await getImage(attachment.id, attachment.fileExtension);
-    if (!imageData) return null;
+export async function getAttachmentBlobUrl(attachment: LoggedAttachment): Promise<string | null> {
+    const key = attachment.id;
+    if (key) {
+        const cached = blobUrlCache.get(key);
+        if (cached) {
+            blobUrlCache.delete(key);
+            blobUrlCache.set(key, cached);
+            return cached;
+        }
+        const pending = inFlightBlobUrls.get(key);
+        if (pending) return pending;
+    }
 
-    const blob = new Blob([imageData]);
-    const resUrl = URL.createObjectURL(blob);
+    const work = (async () => {
+        const imageData = await getImage(attachment.id, attachment.fileExtension);
+        if (!imageData) return null;
 
-    return resUrl;
-});
+        const blob = new Blob([imageData]);
+        const resUrl = URL.createObjectURL(blob);
+
+        if (key) {
+            const prev = blobUrlCache.get(key);
+            if (prev && prev !== resUrl) {
+                try { URL.revokeObjectURL(prev); } catch { }
+            }
+            blobUrlCache.delete(key);
+            blobUrlCache.set(key, resUrl);
+            if (blobUrlCache.size > MAX_BLOB_URL_CACHE) {
+                const oldestKey = blobUrlCache.keys().next().value;
+                if (oldestKey !== undefined) {
+                    const oldestUrl = blobUrlCache.get(oldestKey);
+                    blobUrlCache.delete(oldestKey);
+                    if (oldestUrl) {
+                        try { URL.revokeObjectURL(oldestUrl); } catch { }
+                    }
+                }
+            }
+        }
+        return resUrl;
+    })();
+
+    if (key) {
+        inFlightBlobUrls.set(key, work);
+        work.finally(() => {
+            if (inFlightBlobUrls.get(key) === work) inFlightBlobUrls.delete(key);
+        });
+    }
+
+    return work;
+}

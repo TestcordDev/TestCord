@@ -28,10 +28,21 @@ const settings = definePluginSettings({
 
 const INVITE_REGEX = /(?:discord(?:app)?\.(?:com|gg)|discord\.me|dsc\.gg)\/(?:invite\/)?([a-zA-Z0-9-_]{2,})/gi;
 
+const MAX_INVITE_COUNTS = 500;
 /** code -> member count (undefined while unknown, null when it could not be resolved) */
 const counts = new Map<string, number | null>();
 const pending = new Set<string>();
 const pendingMessages = new Map<string, Set<Message>>();
+
+function setInviteCount(code: string, count: number | null) {
+    if (counts.has(code)) {
+        counts.delete(code);
+    } else if (counts.size >= MAX_INVITE_COUNTS) {
+        const oldest = counts.keys().next().value;
+        if (oldest !== undefined) counts.delete(oldest);
+    }
+    counts.set(code, count);
+}
 
 function extractCodes(text: string | null | undefined, out: Set<string>) {
     if (!text) return;
@@ -62,11 +73,11 @@ function fetchCount(code: string, message: Message) {
     RestAPI.get({ url: `/invites/${code}?with_counts=true` })
         .then(({ body }) => {
             const count = body?.approximate_member_count ?? body?.approximate_presence_count ?? null;
-            counts.set(code, typeof count === "number" ? count : null);
+            setInviteCount(code, typeof count === "number" ? count : null);
             recheck(code);
         })
         .catch(() => {
-            counts.set(code, null);
+            setInviteCount(code, null);
             recheck(code);
         })
         .finally(() => {
@@ -120,6 +131,12 @@ export default definePlugin({
     tags: ["Chat", "Utility", "Privacy"],
     authors: [TestcordDevs.x2b],
     settings,
+
+    stop() {
+        counts.clear();
+        pending.clear();
+        pendingMessages.clear();
+    },
 
     shouldBlock,
 

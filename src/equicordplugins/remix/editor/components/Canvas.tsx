@@ -75,6 +75,25 @@ export const Canvas = ({ file }: { file: File; }) => {
     return (<canvas ref={canvasRef} className="vc-remix-canvas"></canvas>);
 };
 
+export function disposeCanvas() {
+    brushCanvas.canvas.width = 0;
+    brushCanvas.canvas.height = 0;
+    shapeCanvas.canvas.width = 0;
+    shapeCanvas.canvas.height = 0;
+    cropCanvas.canvas.width = 0;
+    cropCanvas.canvas.height = 0;
+    if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+    }
+    if (image) {
+        image.onload = null;
+        image.src = "";
+    }
+    canvas = null;
+    ctx = null;
+}
+
 export function render() {
     if (!ctx || !canvas) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);

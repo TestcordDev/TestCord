@@ -124,6 +124,12 @@ function getDecodedThemeColors(profile: any): ThemeColors | null {
     }
 
     const themeColors = decode3y3ThemeColors(profile.bio) ?? null;
+    if (decodedThemeColorsCache.has(profile.userId)) {
+        decodedThemeColorsCache.delete(profile.userId);
+    } else if (decodedThemeColorsCache.size >= 500) {
+        const oldest = decodedThemeColorsCache.keys().next().value;
+        if (oldest !== undefined) decodedThemeColorsCache.delete(oldest);
+    }
     decodedThemeColorsCache.set(profile.userId, { decodedBio: profile.bio, themeColors });
 
     return themeColors;
@@ -441,5 +447,9 @@ export default definePlugin({
         } catch (e) {
             return false;
         }
+    },
+
+    stop() {
+        decodedThemeColorsCache.clear();
     }
 });

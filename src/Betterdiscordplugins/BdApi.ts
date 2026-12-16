@@ -393,6 +393,7 @@ const BdWebpack = {
             }
 
             const timeoutId = setTimeout(() => {
+                clearInterval(checkInterval);
                 reject(new Error(`Module not found within ${timeout}ms`));
             }, timeout);
 
@@ -425,6 +426,7 @@ const BdWebpack = {
 
             const timeout = options.timeout ?? 5000;
             const timeoutId = setTimeout(() => {
+                clearInterval(checkInterval);
                 reject(new Error(`Module not found within ${timeout}ms`));
             }, timeout);
 

@@ -414,10 +414,12 @@ async function exportToGifTransfer(): Promise<void> {
     };
 
     var blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
+    var blobUrl = URL.createObjectURL(blob);
     var a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
+    a.href = blobUrl;
     a.download = "heartgifs-" + Date.now() + ".json";
     a.click();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
 
     notify("Exported " + gifs.length + " items!", "success");
 }

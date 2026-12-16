@@ -58,4 +58,10 @@ export function showBanner(title: string, text: string, actions: BannerAction[])
     root.append(t, b, row);
     host.appendChild(root);
 }
-export const destroyBanners = () => document.getElementById("vc-vs-banners")?.remove();
+export const destroyBanners = () => {
+    document.getElementById("vc-vs-banners")?.remove();
+    if (ctx) {
+        void ctx.close().catch(() => { });
+        ctx = null;
+    }
+};

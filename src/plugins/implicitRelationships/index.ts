@@ -137,14 +137,39 @@ export default definePlugin({
 
         const toRequest = nonFriendAffinities.filter(a => !UserStore.getUser(a.otherUserId));
         const allGuildIds = Object.keys(GuildStore.getGuilds());
-        const sentNonce = SnowflakeUtils.fromTimestamp(Date.now());
         let count = allGuildIds.length * Math.ceil(toRequest.length / 100);
+        if (count <= 0) return;
+
+        // Clean up any prior unfinished subscription before registering a new one
+        (this as any)._cleanupPendingChunkSub?.();
+
+        const sentNonce = SnowflakeUtils.fromTimestamp(Date.now());
 
         // OP 8 Request Guild Members allows 100 user IDs at a time
         // Note: As we are using OP 8 here, implicit relationships who we do not share a guild
         // with will not be fetched; so, if they're not otherwise cached, they will not be shown
         // This should not be a big deal as these should be rare
         let emitTimeout: any = null;
+        let fallbackTimeout: any = null;
+        let cleaned = false;
+
+        const cleanup = () => {
+            if (cleaned) return;
+            cleaned = true;
+            if (emitTimeout) {
+                clearTimeout(emitTimeout);
+                emitTimeout = null;
+            }
+            if (fallbackTimeout) {
+                clearTimeout(fallbackTimeout);
+                fallbackTimeout = null;
+            }
+            FluxDispatcher.unsubscribe("GUILD_MEMBERS_CHUNK_BATCH", callback);
+            if ((this as any)._cleanupPendingChunkSub === cleanup) {
+                (this as any)._cleanupPendingChunkSub = null;
+            }
+        };
+
         const debouncedEmit = () => {
             if (emitTimeout) clearTimeout(emitTimeout);
             emitTimeout = setTimeout(() => RelationshipStore.emitChange(), 50);
@@ -158,15 +183,16 @@ export default definePlugin({
                 count -= chunkCount;
                 debouncedEmit();
                 if (count <= 0) {
-                    if (emitTimeout) clearTimeout(emitTimeout);
+                    cleanup();
                     RelationshipStore.emitChange();
-                    FluxDispatcher.unsubscribe("GUILD_MEMBERS_CHUNK_BATCH", callback);
                 }
             } catch (e) {
                 new Logger("ImplicitRelationships").error("Error in GUILD_MEMBERS_CHUNK_BATCH handler", e);
             }
         };
 
+        (this as any)._cleanupPendingChunkSub = cleanup;
+        fallbackTimeout = setTimeout(cleanup, 30_000);
         FluxDispatcher.subscribe("GUILD_MEMBERS_CHUNK_BATCH", callback);
         for (let i = 0; i < toRequest.length; i += 100) {
             FluxDispatcher.dispatch({
@@ -181,5 +207,9 @@ export default definePlugin({
 
     start() {
         Constants.FriendsSections.IMPLICIT = "IMPLICIT";
+    },
+
+    stop() {
+        (this as any)._cleanupPendingChunkSub?.();
     }
 });

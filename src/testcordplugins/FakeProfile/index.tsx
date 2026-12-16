@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { enableStyle } from "@api/Styles";
+import { disableStyle, enableStyle } from "@api/Styles";
 import { getUserSettingLazy } from "@api/UserSettings";
 import { ErrorBoundary } from "@components/index";
 import { copyWithToast } from "@utils/discord";
@@ -82,6 +82,7 @@ export default definePlugin({
         }
     },
     stop() {
+        disableStyle(style);
         const CustomStatus = getUserSettingLazy("status", "customStatus");
         if (CustomStatus) {
             if (customStatusGetter) CustomStatus.getSetting = customStatusGetter;

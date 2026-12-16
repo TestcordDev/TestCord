@@ -73,6 +73,7 @@ export async function deleteFileNative(_event: IpcMainInvokeEvent, attachmentId:
     if (!imagePath) return;
 
     await unlink(imagePath);
+    nativeSavedImages.delete(attachmentId);
 }
 
 export async function getDefaultNativeImageDir(): Promise<string> {
@@ -124,6 +125,8 @@ export async function chooseFile(_event: IpcMainInvokeEvent, title: string, filt
     return await readFile(path, "utf-8");
 }
 
+const MAX_DEAD_IMAGES = 5000;
+
 export async function downloadAttachment(_event: IpcMainInvokeEvent, attachment: LoggedAttachment, attempts = 0, useOldUrl = false): Promise<{ error: string | null; path: string | null; }> {
     try {
         if (!attachment?.url || !attachment.oldUrl || !attachment?.id)
@@ -166,6 +169,10 @@ export async function downloadAttachment(_event: IpcMainInvokeEvent, attachment:
             if (res.status === 404 || res.status === 403 || res.status === 410 || res.status === 415) {
                 if (!useOldUrl && attachment.oldUrl && attachment.oldUrl !== attachment.url) {
                     return downloadAttachment(_event, attachment, attempts + 1, true);
+                }
+                if (nativeDeadImages.size >= MAX_DEAD_IMAGES) {
+                    const oldest = nativeDeadImages.values().next().value;
+                    if (oldest !== undefined) nativeDeadImages.delete(oldest);
                 }
                 nativeDeadImages.add(attachment.id);
                 return {

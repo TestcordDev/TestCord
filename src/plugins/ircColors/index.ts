@@ -23,10 +23,15 @@ import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { useMemo, UserStore } from "@webpack/common";
 
+const MAX_H64_CACHE = 2000;
 const h64Cache = new Map<string, bigint>();
 function cachedH64(id: string): bigint {
     let cached = h64Cache.get(id);
     if (cached === undefined) {
+        if (h64Cache.size >= MAX_H64_CACHE) {
+            const oldest = h64Cache.keys().next().value;
+            if (oldest !== undefined) h64Cache.delete(oldest);
+        }
         cached = h64(id);
         h64Cache.set(id, cached);
     }
