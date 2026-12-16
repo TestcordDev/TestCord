@@ -6,7 +6,6 @@
 
 import * as DataStore from "@api/DataStore";
 import { Logger } from "@utils/Logger";
-import { sleep } from "@utils/misc";
 import { findByPropsLazy } from "@webpack";
 import {
     ChannelActions, ChannelStore, FluxDispatcher, GuildChannelStore, GuildStore,
@@ -33,7 +32,7 @@ const SCIENCE_CHUNK_SIZE = 50;
 const ANALYTICS_TOKEN_TTL_MS = 15 * 60 * 1000;
 
 interface AnalyticsTrackingStoreModule {
-    submitEventsImmediately?: () => Promise<unknown>;
+    submitEventsImmediately?: (events: ScienceEvent[], trackingUrl?: string) => Promise<unknown>;
     requestDrain?: () => void;
 }
 
@@ -61,7 +60,6 @@ interface ScienceEvent {
     properties: Record<string, unknown>;
 }
 
-const Analytics = findByPropsLazy("addExtraAnalyticsDecorator") as Record<string, any>;
 const AnalyticsTrackingStore = findByPropsLazy("submitEventsImmediately", "requestDrain") as AnalyticsTrackingStoreModule;
 const StreamerMeta = findByPropsLazy("getStreamerActiveStreamMetadata") as StreamerMetaStore;
 const MediaEngineModule = findByPropsLazy("getMediaEngine") as MediaEngineModule;
@@ -71,44 +69,40 @@ const SuperProps = findByPropsLazy("getSuperPropertiesBase64") as SuperPropsModu
 function isNoTrackBlockingAnalytics(): boolean {
     try {
         const submit = AnalyticsTrackingStore?.submitEventsImmediately;
-        return typeof submit === "function" && String(submit).includes("NoTrack");
+        if (typeof submit !== "function") return false;
+        const src = String(submit);
+        // NoTrack's badge-allow mode injects `isBadgeEvent` into Discord's real
+        // submit function so game/stream badge telemetry still passes through.
+        if (src.includes("isBadgeEvent")) return false;
+        return src.includes("Analytics tracking is disabled by NoTrack") || src.includes("NoTrack");
     } catch {
         return false;
     }
 }
 
-function resolveTrackFn(): ((event: string, properties?: Record<string, unknown>) => Promise<unknown> | void) | null {
+function canSubmitViaAnalytics(): boolean {
     try {
-        if (!Analytics || typeof Analytics !== "object") return null;
-        if (typeof Analytics.default?.track === "function") {
-            return Analytics.default.track.bind(Analytics.default);
-        }
-        if (typeof Analytics.track === "function") {
-            return Analytics.track.bind(Analytics);
-        }
-        // Modern Discord Webpack/Rspack builds mangle the default export key (e.g. A, ZP).
-        for (const value of Object.values(Analytics)) {
-            if (value && typeof value === "object" && typeof (value as any).track === "function") {
-                return (value as any).track.bind(value);
-            }
-        }
-    } catch { /* webpack module not ready */ }
-    return null;
-}
-
-async function trackViaAnalytics(event: string, properties: Record<string, unknown>): Promise<boolean> {
-    try {
-        const trackFn = resolveTrackFn();
-        if (typeof trackFn !== "function") {
-            logger.error(`Analytics track function is unavailable for ${event}`);
-            return false;
-        }
-        await trackFn(event, properties);
-        return true;
-    } catch (e) {
-        logger.error(`Failed to track ${event}:`, e);
+        if (isNoTrackBlockingAnalytics()) return false;
+        const submit = AnalyticsTrackingStore?.submitEventsImmediately;
+        return typeof submit === "function" && submit.length >= 1;
+    } catch {
         return false;
     }
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.resolve();
+    return new Promise(resolve => {
+        const onAbort = () => {
+            clearTimeout(timer);
+            resolve();
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+        }, ms);
+        signal?.addEventListener("abort", onAbort, { once: true });
+    });
 }
 
 function windowState(): string {
@@ -498,25 +492,47 @@ export class BadgeSpooferEngine {
         return events;
     }
 
-    private async sendEventsViaAnalytics(events: ScienceEvent[]): Promise<boolean> {
-        if (isNoTrackBlockingAnalytics() || !resolveTrackFn()) return false;
+    private async sendEventsViaAnalytics(events: ScienceEvent[]): Promise<{ ok: boolean; sentCount: number }> {
+        if (!canSubmitViaAnalytics()) return { ok: false, sentCount: 0 };
 
-        for (const ev of events) {
-            if (!await trackViaAnalytics(ev.type, ev.properties)) {
-                return false;
-            }
+        if (!this.heartbeatSessionId) {
+            this.heartbeatSessionId = crypto.randomUUID();
         }
 
-        if (typeof AnalyticsTrackingStore?.submitEventsImmediately === "function") {
+        const submit = AnalyticsTrackingStore.submitEventsImmediately!;
+        let sentCount = 0;
+
+        for (let offset = 0; offset < events.length; offset += SCIENCE_CHUNK_SIZE) {
+            if (this.abortController?.signal.aborted || this.cancelRequested) {
+                return { ok: false, sentCount };
+            }
+
+            const slice = events.slice(offset, offset + SCIENCE_CHUNK_SIZE);
+            const decorated = slice.map(ev => ({
+                type: ev.type,
+                properties: {
+                    ...ev.properties,
+                    client_heartbeat_session_id: this.heartbeatSessionId,
+                    event_sequence_number: ++this.eventSequenceNumber
+                }
+            }));
+
             try {
-                await AnalyticsTrackingStore.submitEventsImmediately();
+                const res = await submit(decorated) as { ok?: boolean; status?: number } | undefined;
+                if (res && typeof res === "object") {
+                    if (res.ok === false || (typeof res.status === "number" && (res.status < 200 || res.status >= 300))) {
+                        logger.error(`AnalyticsTrackingStore.submitEventsImmediately returned HTTP ${res.status ?? "error"}`);
+                        return { ok: false, sentCount };
+                    }
+                }
+                sentCount += slice.length;
             } catch (e) {
                 logger.error("AnalyticsTrackingStore.submitEventsImmediately failed:", e);
-                return false;
+                return { ok: false, sentCount };
             }
         }
 
-        return true;
+        return { ok: true, sentCount };
     }
 
     private async sendEventsDirect(
@@ -587,7 +603,7 @@ export class BadgeSpooferEngine {
 
                 if (status === 429 || (status >= 500 && status < 600)) {
                     log("warn", `Discord /science returned HTTP ${status}; retrying (${attempt + 1}/3)...`);
-                    await sleep(2500 * (attempt + 1));
+                    await sleepAbortable(2500 * (attempt + 1), this.abortController?.signal);
                     continue;
                 }
 
@@ -602,7 +618,6 @@ export class BadgeSpooferEngine {
     }
 
     public async startSpoofing(options: SpoofOptions): Promise<void> {
-        const { generation } = this;
         if (this.isRunning) {
             options.onLog?.({
                 id: Math.random().toString(36).substring(2, 9),
@@ -612,6 +627,12 @@ export class BadgeSpooferEngine {
             });
             return;
         }
+
+        if (!this.enabled) {
+            const initialized = await this.init();
+            if (!initialized) return;
+        }
+        const { generation } = this;
 
         if (this.resumeTimeout) {
             clearTimeout(this.resumeTimeout);
@@ -745,7 +766,7 @@ export class BadgeSpooferEngine {
         this.syncGuardBypass();
         log("info", `Starting spoofing run: ${targetCount} games in ${totalBatches} waves (privacy/security shields temporarily bypassed for badge telemetry).`);
 
-        let useDirectDelivery = isNoTrackBlockingAnalytics() || !resolveTrackFn();
+        let useDirectDelivery = !canSubmitViaAnalytics();
         if (useDirectDelivery) {
             log("info", "Using direct privacy-bypassed /api/v9/science delivery (Discord Analytics pipeline is stubbed or unavailable).");
         }
@@ -769,16 +790,19 @@ export class BadgeSpooferEngine {
                 }
 
                 let ok = false;
+                let remainingEvents = waveEvents;
                 if (!useDirectDelivery) {
-                    ok = await this.sendEventsViaAnalytics(waveEvents);
+                    const analyticsResult = await this.sendEventsViaAnalytics(waveEvents);
+                    ok = analyticsResult.ok;
                     if (!ok && !this.abortController?.signal.aborted && !this.cancelRequested) {
+                        remainingEvents = waveEvents.slice(analyticsResult.sentCount);
                         log("warn", "Discord Analytics pipeline flush failed; switching to direct privacy-bypassed /api/v9/science delivery.");
                         useDirectDelivery = true;
                     }
                 }
 
-                if (useDirectDelivery && !ok) {
-                    ok = await this.sendEventsDirect(waveEvents, log);
+                if (useDirectDelivery && !ok && !this.abortController?.signal.aborted && !this.cancelRequested) {
+                    ok = await this.sendEventsDirect(remainingEvents, log);
                 }
 
                 if (!ok) {
@@ -812,7 +836,7 @@ export class BadgeSpooferEngine {
 
                 if (index < targetCount) {
                     const jitter = 0.8 + Math.random() * 0.4;
-                    await sleep(batchDelay * jitter);
+                    await sleepAbortable(batchDelay * jitter, this.abortController?.signal);
                 }
             }
         } catch (e) {
@@ -862,6 +886,7 @@ export class BadgeSpooferEngine {
         this.abortController?.abort();
         this.stopAutoStream("Spoofing stopped.");
         if (this.runPromise) await this.runPromise;
+        await this.clearJob();
         this.isRunning = false;
         this.stopAutoStream("Spoofing stopped.");
         this.syncGuardBypass();
@@ -949,7 +974,7 @@ export class BadgeSpooferEngine {
         this.syncGuardBypass();
         ChannelActions.selectVoiceChannel(channelId);
         for (let i = 0; i < 40 && !RTCConnectionStore.getMediaSessionId(); i++) {
-            await sleep(250);
+            await sleepAbortable(250, controller.signal);
             if (controller.signal.aborted) return;
         }
         if (!RTCConnectionStore.getMediaSessionId()) {
@@ -999,7 +1024,7 @@ export class BadgeSpooferEngine {
         });
 
         for (let i = 0; i < 40 && !StreamerMeta.getStreamerActiveStreamMetadata(); i++) {
-            await sleep(250);
+            await sleepAbortable(250, controller.signal);
             if (controller.signal.aborted) return;
         }
 
