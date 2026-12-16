@@ -323,3 +323,73 @@ test("Windows build environment preserves Git already on Path and falls back to 
     files.clear();
     assert.equal((await getBuildEnv()).Path, env.Path);
 });
+
+test("Windows build environment discovers Node.js and pnpm in standard locations and prefers pnpm.exe directly", async () => {
+    const env = {
+        Path: "C:\\Windows\\System32;D:\\Tools\\Git\\cmd",
+        ProgramFiles: "C:\\Program Files",
+        LOCALAPPDATA: "C:\\Users\\Example\\AppData\\Local",
+        APPDATA: "C:\\Users\\Example\\AppData\\Roaming"
+    };
+    const files = new Set([
+        "D:\\Tools\\Git\\cmd\\git.exe",
+        "C:\\Program Files\\nodejs\\node.exe",
+        "C:\\Users\\Example\\AppData\\Local\\pnpm\\pnpm.exe"
+    ]);
+    const { getBuildEnv, getPnpmCommand } = loadModule<typeof import("../src/main/updater/common.ts")>("main/updater/common.ts", {
+        fs: { existsSync: (file: string) => files.has(file) }
+    }, { process: { platform: "win32", env } });
+
+    const resolved = await getBuildEnv();
+    assert.equal(
+        resolved.Path,
+        `${env.Path};C:\\Program Files\\nodejs;C:\\Users\\Example\\AppData\\Local\\pnpm`
+    );
+    const exeCmd = getPnpmCommand(resolved);
+    assert.deepEqual({ file: exeCmd.file, prefix: Array.from(exeCmd.prefix) }, {
+        file: "C:\\Users\\Example\\AppData\\Local\\pnpm\\pnpm.exe",
+        prefix: []
+    });
+
+    files.delete("C:\\Users\\Example\\AppData\\Local\\pnpm\\pnpm.exe");
+    files.add("C:\\Users\\Example\\AppData\\Roaming\\npm\\pnpm.cmd");
+    const cmdResolved = await getBuildEnv();
+    assert.equal(
+        cmdResolved.Path,
+        `${env.Path};C:\\Program Files\\nodejs;C:\\Users\\Example\\AppData\\Roaming\\npm`
+    );
+    const batchCmd = getPnpmCommand(cmdResolved);
+    assert.deepEqual({ file: batchCmd.file, prefix: Array.from(batchCmd.prefix) }, {
+        file: "cmd.exe",
+        prefix: ["/d", "/s", "/c", "pnpm"]
+    });
+});
+
+test("Windows build error formatter replaces localized cmd.exe mojibake with actionable messages", () => {
+    const files = new Set<string>();
+    const env = { Path: "C:\\Windows\\System32;C:\\Program Files\\nodejs" };
+    const { formatWindowsBuildError } = loadModule<typeof import("../src/main/updater/common.ts")>("main/updater/common.ts", {
+        fs: { existsSync: (file: string) => files.has(file) }
+    }, { process: { platform: "win32", env } });
+
+    const mojibakeErr = Object.assign(
+        new Error("Command failed: cmd.exe /d /s /c pnpm install --frozen-lockfile\n'pnpm' \uFFFDAR\uFFFD}h..."),
+        { code: 1, cmd: "cmd.exe /d /s /c pnpm install --frozen-lockfile", stderr: "'pnpm' \uFFFDAR\uFFFD}h..." }
+    );
+
+    const missingPnpm = formatWindowsBuildError(mojibakeErr, env);
+    assert.ok(missingPnpm);
+    assert.match(missingPnpm.message, /pnpm was not found on PATH/);
+    assert.ok(!missingPnpm.message.includes("\uFFFD"));
+
+    files.add("C:\\Program Files\\nodejs\\pnpm.cmd");
+    const missingNode = formatWindowsBuildError(mojibakeErr, env);
+    assert.ok(missingNode);
+    assert.match(missingNode.message, /Node\.js was not found on PATH/);
+
+    files.add("C:\\Program Files\\nodejs\\node.exe");
+    const genericMojibake = formatWindowsBuildError(mojibakeErr, env);
+    assert.ok(genericMojibake);
+    assert.match(genericMojibake.message, /exit code 1/);
+    assert.ok(!genericMojibake.message.includes("\uFFFD"));
+});

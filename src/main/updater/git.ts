@@ -29,7 +29,7 @@ import { promisify } from "util";
 import gitBranch from "~git-branch";
 import gitHash from "~git-hash";
 
-import { getBuildEnv, serializeErrors, UpdateOutcome, withUpdateLock } from "./common";
+import { formatWindowsBuildError, getBuildEnv, getPnpmCommand, serializeErrors, UpdateOutcome, withUpdateLock } from "./common";
 
 const ROOT_DIR = existsSync(join(__dirname, "../../scripts/build/build.mjs"))
     ? join(__dirname, "../../")
@@ -252,11 +252,15 @@ async function build() {
     const head = (await git("rev-parse", "HEAD")).stdout.trim();
     await mkdir(join(ROOT_DIR, "dist"), { recursive: true });
     await writeFile(BUILD_PENDING_FILE, head, { flush: true });
-    const pnpm = isFlatpak ? "flatpak-spawn" : process.platform === "win32" ? "cmd.exe" : "pnpm";
-    const prefix = isFlatpak ? ["--host", "--env=CI=true", "pnpm"] : process.platform === "win32" ? ["/d", "/s", "/c", "pnpm"] : [];
-    const opts = { timeout: 15 * 60_000, maxBuffer: 64 * 1024 * 1024, env: { ...await getBuildEnv(), CI: "true" } };
-    await execFile(pnpm, [...prefix, "install", "--frozen-lockfile"], opts);
-    await execFile(pnpm, [...prefix, "build", ...(IS_DEV ? ["--dev"] : [])], opts);
+    const env = { ...await getBuildEnv(), CI: "true" };
+    const { file: pnpm, prefix } = getPnpmCommand(env, isFlatpak, ["--env=CI=true"]);
+    const opts = { timeout: 15 * 60_000, maxBuffer: 64 * 1024 * 1024, env };
+    try {
+        await execFile(pnpm, [...prefix, "install", "--frozen-lockfile"], opts);
+        await execFile(pnpm, [...prefix, "build", ...(IS_DEV ? ["--dev"] : [])], opts);
+    } catch (error) {
+        throw formatWindowsBuildError(error, env) ?? error;
+    }
 
     await rm(BUILD_PENDING_FILE, { force: true });
     builtCommit = head;

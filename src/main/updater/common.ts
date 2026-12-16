@@ -54,17 +54,131 @@ async function findWindowsGit(currentPath: string) {
     }
 }
 
+function getWindowsPathKey(env: NodeJS.ProcessEnv) {
+    return Object.keys(env).sort().find(key => key.toLowerCase() === "path") ?? "Path";
+}
+
+function splitWindowsPath(value: string) {
+    return value
+        .split(";")
+        .map(dir => dir.trim().replace(/^"|"$/g, ""))
+        .filter(Boolean);
+}
+
+function findWindowsBinaryInPath(pathValue: string, binaries: readonly string[]) {
+    for (const dir of splitWindowsPath(pathValue)) {
+        if (!win32.isAbsolute(dir)) continue;
+        for (const bin of binaries) {
+            const fullPath = win32.join(dir, bin);
+            if (existsSync(fullPath)) return fullPath;
+        }
+    }
+}
+
+function findWindowsToolDir(currentPath: string, binaries: readonly string[], candidates: readonly (string | undefined)[]) {
+    if (findWindowsBinaryInPath(currentPath, binaries)) return;
+    for (const dir of candidates) {
+        if (!dir || !win32.isAbsolute(dir)) continue;
+        if (binaries.some(bin => existsSync(win32.join(dir, bin)))) return dir;
+    }
+}
+
+function findWindowsNodeDir(currentPath: string, env: NodeJS.ProcessEnv) {
+    const { ProgramW6432, ProgramFiles, LOCALAPPDATA, APPDATA, USERPROFILE, NVM_SYMLINK, VOLTA_HOME, FNM_DIR } = env;
+    return findWindowsToolDir(currentPath, ["node.exe"], [
+        NVM_SYMLINK,
+        ProgramW6432 && win32.join(ProgramW6432, "nodejs"),
+        ProgramFiles && win32.join(ProgramFiles, "nodejs"),
+        env["ProgramFiles(x86)"] && win32.join(env["ProgramFiles(x86)"], "nodejs"),
+        LOCALAPPDATA && win32.join(LOCALAPPDATA, "Programs", "nodejs"),
+        VOLTA_HOME && win32.join(VOLTA_HOME, "bin"),
+        USERPROFILE && win32.join(USERPROFILE, ".volta", "bin"),
+        FNM_DIR && win32.join(FNM_DIR, "aliases", "default"),
+        APPDATA && win32.join(APPDATA, "fnm", "aliases", "default"),
+        LOCALAPPDATA && win32.join(LOCALAPPDATA, "mise", "shims"),
+        USERPROFILE && win32.join(USERPROFILE, "scoop", "shims")
+    ]);
+}
+
+function findWindowsPnpmDir(currentPath: string, env: NodeJS.ProcessEnv) {
+    const { PNPM_HOME, LOCALAPPDATA, APPDATA, USERPROFILE, NVM_SYMLINK, ProgramW6432, ProgramFiles, VOLTA_HOME, FNM_DIR } = env;
+    return findWindowsToolDir(currentPath, ["pnpm.exe", "pnpm.cmd"], [
+        PNPM_HOME,
+        LOCALAPPDATA && win32.join(LOCALAPPDATA, "pnpm"),
+        APPDATA && win32.join(APPDATA, "npm"),
+        VOLTA_HOME && win32.join(VOLTA_HOME, "bin"),
+        USERPROFILE && win32.join(USERPROFILE, ".volta", "bin"),
+        NVM_SYMLINK,
+        ProgramW6432 && win32.join(ProgramW6432, "nodejs"),
+        ProgramFiles && win32.join(ProgramFiles, "nodejs"),
+        env["ProgramFiles(x86)"] && win32.join(env["ProgramFiles(x86)"], "nodejs"),
+        LOCALAPPDATA && win32.join(LOCALAPPDATA, "Programs", "nodejs"),
+        FNM_DIR && win32.join(FNM_DIR, "aliases", "default"),
+        APPDATA && win32.join(APPDATA, "fnm", "aliases", "default"),
+        LOCALAPPDATA && win32.join(LOCALAPPDATA, "mise", "shims"),
+        USERPROFILE && win32.join(USERPROFILE, "scoop", "shims")
+    ]);
+}
+
 export async function getBuildEnv() {
     const env = { ...process.env };
     if (process.platform === "win32") {
-        const pathKey = Object.keys(env).sort().find(key => key.toLowerCase() === "path") ?? "Path";
+        const pathKey = getWindowsPathKey(env);
         const currentPath = env[pathKey] ?? "";
-        const gitDir = await findWindowsGit(currentPath);
-        if (gitDir) env[pathKey] = currentPath ? `${currentPath};${gitDir}` : gitDir;
+        let effectivePath = currentPath;
+        const seen = new Set(splitWindowsPath(currentPath).map(dir => dir.toLowerCase()));
+        const addDir = (dir?: string) => {
+            if (!dir) return;
+            const key = dir.toLowerCase();
+            if (seen.has(key)) return;
+            seen.add(key);
+            effectivePath = effectivePath ? `${effectivePath};${dir}` : dir;
+        };
+
+        addDir(await findWindowsGit(effectivePath));
+        addDir(findWindowsNodeDir(effectivePath, env));
+        addDir(findWindowsPnpmDir(effectivePath, env));
+
+        if (effectivePath !== currentPath) env[pathKey] = effectivePath;
     } else if (process.platform === "darwin") {
         env.PATH = await getMacBuildEnvPath(env);
     }
     return env;
+}
+
+export function getPnpmCommand(env: NodeJS.ProcessEnv, isFlatpak = false, flatpakEnvArgs: readonly string[] = []) {
+    if (isFlatpak) {
+        return { file: "flatpak-spawn", prefix: ["--host", ...flatpakEnvArgs, "pnpm"] };
+    }
+    if (process.platform === "win32") {
+        const pnpmBin = findWindowsBinaryInPath(env[getWindowsPathKey(env)] ?? "", ["pnpm.exe", "pnpm.cmd"]);
+        if (pnpmBin?.toLowerCase().endsWith(".exe")) return { file: pnpmBin, prefix: [] as string[] };
+        return { file: "cmd.exe", prefix: ["/d", "/s", "/c", "pnpm"] };
+    }
+    return { file: "pnpm", prefix: [] as string[] };
+}
+
+export function formatWindowsBuildError(error: unknown, env: NodeJS.ProcessEnv): Error | undefined {
+    if (process.platform !== "win32" || !(error instanceof Error)) return;
+    const err = error as Error & { code?: string | number; cmd?: string; stderr?: string; };
+    const text = `${err.stderr ?? ""}\n${err.message}`;
+    const fromCmd = (typeof err.cmd === "string" && /cmd\.exe/i.test(err.cmd)) || /cmd\.exe/i.test(err.message);
+    const hasMojibake = text.includes("\uFFFD");
+    if (!fromCmd && !hasMojibake) return;
+
+    const pathValue = env[getWindowsPathKey(env)] ?? "";
+    const missingTool = fromCmd && (err.code === 1 || err.code === 9009 || hasMojibake || /is not recognized/i.test(text));
+    if (missingTool) {
+        if (!findWindowsBinaryInPath(pathValue, ["pnpm.exe", "pnpm.cmd"])) {
+            return new Error("pnpm was not found on PATH. Install pnpm (or enable Corepack), then fully quit and reopen Discord.");
+        }
+        if (!findWindowsBinaryInPath(pathValue, ["node.exe"])) {
+            return new Error("Node.js was not found on PATH. Install Node.js 22 or newer, then fully quit and reopen Discord.");
+        }
+    }
+    if (hasMojibake) {
+        return new Error(`Command failed with exit code ${err.code ?? "unknown"} (output could not be decoded from the Windows console code page).`);
+    }
 }
 
 async function readMacShellPath(home: string, shell?: string) {
