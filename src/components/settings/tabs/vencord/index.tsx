@@ -36,7 +36,7 @@ import { WindowsMaterialSettings } from "./WindowsMaterialSettings";
 
 function getDonateImageUrl(): string {
     if (IS_WEB || IS_EXTENSION || IS_USERSCRIPT) {
-        const mod: unknown = require("file://../../../../browser/donate.webp?base64");
+        const mod: unknown = require("file://../../../../../browser/donate.webp?base64");
         const b64 = typeof mod === "string" ? mod : (mod as { default: string; }).default;
         return `data:image/webp;base64,${b64}`;
     }
