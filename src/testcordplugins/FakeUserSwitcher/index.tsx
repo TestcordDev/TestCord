@@ -1205,12 +1205,34 @@ function patchPresence() {
         return originalGetStatus!.call(this, userId, guildId, defaultStatus);
     };
 
-    const spoofedClientStatusCache = new Map<string, { desktop: string; web: string; mobile: string; }>();
-    function getSpoofedClientStatus(status: string) {
-        let cached = spoofedClientStatusCache.get(status);
+    const EMPTY_CLIENT_STATUS: Record<string, string> = Object.freeze({});
+    const spoofedClientStatusFallbackCache = new Map<string, Record<string, string>>();
+    const spoofedClientStatusByRealCache = new WeakMap<object, Map<string, Record<string, string>>>();
+    function getSpoofedClientStatus(status: string, realClientStatus?: Record<string, string> | null) {
+        if (status === "offline" || status === "invisible") return EMPTY_CLIENT_STATUS;
+
+        if (realClientStatus && typeof realClientStatus === "object") {
+            const keys = Object.keys(realClientStatus);
+            if (keys.length > 0) {
+                let byStatus = spoofedClientStatusByRealCache.get(realClientStatus);
+                if (!byStatus) {
+                    byStatus = new Map();
+                    spoofedClientStatusByRealCache.set(realClientStatus, byStatus);
+                }
+                let cached = byStatus.get(status);
+                if (!cached) {
+                    cached = {};
+                    for (const key of keys) cached[key] = status;
+                    byStatus.set(status, cached);
+                }
+                return cached;
+            }
+        }
+
+        let cached = spoofedClientStatusFallbackCache.get(status);
         if (!cached) {
-            cached = { desktop: status, web: status, mobile: status };
-            spoofedClientStatusCache.set(status, cached);
+            cached = { desktop: status };
+            spoofedClientStatusFallbackCache.set(status, cached);
         }
         return cached;
     }
@@ -1219,16 +1241,18 @@ function patchPresence() {
         const { plain } = settings;
         const hasStatusOverride = !!(plain.spoofedStatus && plain.spoofedStatus !== "none");
         if (plain.spoofActive || hasStatusOverride) {
-            const id = userId ?? getCachedOriginalMeId() ?? UserStore.getCurrentUser()?.id;
+            const meId = getCachedOriginalMeId() ?? UserStore.getCurrentUser()?.id;
+            const id = userId ?? meId;
             if (id && isVisualUserFast(id, plain)) {
+                const realStatus = meId ? originalGetClientStatus!.call(this, meId) : undefined;
                 if (hasStatusOverride) {
-                    return getSpoofedClientStatus(plain.spoofedStatus);
+                    return getSpoofedClientStatus(plain.spoofedStatus, realStatus);
                 }
                 const active = getActiveTargetForGuild(undefined, plain);
                 if (active) {
                     if (active.isManual) {
                         const status = active.manualData?.manualStatus || active.manualData?.status || "online";
-                        return getSpoofedClientStatus(status);
+                        return getSpoofedClientStatus(status, realStatus);
                     }
                     const target = active.user;
                     if (target && target.id !== "0") {
