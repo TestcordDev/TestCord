@@ -147,7 +147,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "onEnablePin:",
         replacement: [
             {
-                match: /\(0,\i\.jsx\)\("div",\{className:\i\.\i,children:\(0,\i\.jsx\)\(\i\.\i,\{noText:!0,className:\i\.\i,stream:(\i)\.stream\}\)\}\)/,
+                match: /\(0,\i\.jsx\)\("div",\{className:\i\.\i,children:\(0,\i\.jsx\)\(\i\.\i,\{variant:"cover",className:\i\.\i,stream:(\i)\.stream\}\)\}\)/,
                 replace: "$self.renderSpoofedStreamPanelPreview($1.stream)??$&"
             }
         ]
@@ -155,14 +155,14 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
     {
         find: "Stream Tile State - activeStream",
         replacement: {
-            match: /\(0,\i\.jsx\)\(\i\.\i,\{noImage:!0,noText:!0,className:\i\(\)\(\i\.\i,\{\[\i\.\i\]:null==\i\}\),stream:\i\.stream\}\)/,
+            match: /\(0,\i\.jsx\)\(\i\.\i,\{variant:"cover",noImage:\i<\d+,className:\i\.\i,imageClassName:null==\i\?\i\.\i:void 0,stream:\i\.stream\}\)/,
             replace: "$self.renderSpoofedStreamPanelPreview(arguments[0])??$&"
         }
     },
     {
-        find: "pgUTZC)}):(0,",
+        find: "data-stream-preview-fallback",
         replacement: {
-            match: /\(0,\i\.jsx\)\("img",\{src:\i,alt:""[^}]+/g,
+            match: /\(0,\i\.jsx\)\("img",\{src:\i,alt:"",className:\i\(\)\(\i\.\i,\i\),draggable:!1\}\)/,
             replace: "$self.renderSpoofedStreamPanelPreview(arguments[0])??$&"
         }
     },

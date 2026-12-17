@@ -108,10 +108,10 @@ const globNativesPlugin = (kind) => ({
             const pluginDirs = [
                 "plugins",
                 "plugins/_api",
-                "userplugins",
                 "equicordplugins",
                 "testcordplugins",
                 "Betterdiscordplugins",
+                "userplugins",
             ];
             let code = "";
             let i = 0;
@@ -121,6 +121,7 @@ const globNativesPlugin = (kind) => ({
              */
             const watchFiles = [];
             for (const dir of pluginDirs) {
+                const isUserPlugin = dir === "userplugins";
                 const dirPath = join("src", dir);
                 if (!(await exists(dirPath))) continue;
                 const plugins = await readdir(dirPath, { withFileTypes: true });
@@ -139,25 +140,24 @@ const globNativesPlugin = (kind) => ({
                         if (excluded) continue;
                     }
 
-                    const nativePath = join(dirPath, fileName, "native.ts");
-                    const indexNativePath = join(
-                        dirPath,
-                        fileName,
-                        "native/index.ts",
-                    );
+                    const nativeCandidates = isUserPlugin
+                        ? ["native.ts", "native/index.ts", "native.js", "native/index.js"]
+                        : ["native.ts", "native/index.ts"];
+                    const candidatePaths = nativeCandidates.map(c => join(dirPath, fileName, c));
 
-                    watchFiles.push(
-                        resolve(nativePath),
-                        resolve(indexNativePath),
-                    );
+                    watchFiles.push(...candidatePaths.map(p => resolve(p)));
 
-                    if (
-                        !(await exists(nativePath)) &&
-                        !(await exists(indexNativePath))
-                    )
-                        continue;
+                    let hasNative = false;
+                    for (const candidatePath of candidatePaths) {
+                        if (await exists(candidatePath)) {
+                            hasNative = true;
+                            break;
+                        }
+                    }
+                    if (!hasNative) continue;
 
                     const pluginName = await resolvePluginName(dirPath, file);
+                    if (!pluginName) continue;
 
                     const mod = `p${i}`;
                     code += `import * as ${mod} from "./${dir}/${fileName}/native";\n`;

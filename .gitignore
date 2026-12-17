@@ -78,6 +78,7 @@ tests/*
 !tests/updater*.test.ts
 !tests/updaterHarness.ts
 !tests/loggerCloneRetry.test.ts
+!tests/badgeSpooferEngine.test.ts
 !tests/toastModuleResolution.test.ts
 !tests/serverDiffPermissions.test.ts
 !tests/serverToolkit.test.ts

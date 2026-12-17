@@ -30,7 +30,7 @@ function VoiceUserButton({ user, tooltip, icon, onClick }: { user: User; tooltip
                 {({ onMouseEnter, onMouseLeave }) => (
                     <Button
                         size="min"
-                        variant="secondary"
+                        variant="none"
                         disabled={disabled}
                         onClick={e => {
                             e.preventDefault();

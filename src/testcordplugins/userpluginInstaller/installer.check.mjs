@@ -25,20 +25,32 @@ const requests = [], commands = [], dialogs = [], notifications = [];
 const responses = new Map();
 const modules = new Map();
 let dialogResponse = 0;
+let buildExitCode = 0;
+let buildError;
+let formatBuildError = false;
+const buildCommand = { file: "fixture-pnpm-runner", prefix: ["fixture-prefix"] };
 const jsx = (type, props, ...children) => ({ type, props: { ...props, children } });
 const settingsPlugin = { customEntries: [] };
 let native;
 const bridge = new Proxy({}, { get: (_, key) => (...args) => native[key](undefined, ...args) });
 
 function spawn(command, args, options) {
-    assert.notEqual(args[0], "build", "manual imports must not build");
     assert.ok(options.cwd === root || options.cwd.startsWith(root + "/"));
     assert.equal(options.shell, false);
+    assert.equal(options.env.INSTALLER_FIXTURE_ENV, "present");
     commands.push({ command, args, options });
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
     queueMicrotask(() => {
+        if (args.includes("build")) {
+            if (buildError) child.emit("error", buildError);
+            else {
+                if (buildExitCode) child.stderr.emit("data", "fixture build failure");
+                child.emit("close", buildExitCode);
+            }
+            return;
+        }
         if (args[0] === "clone") {
             const directory = new URL(args[1]).pathname.split("/").at(-1).replace(/\.git$/, "");
             mkdirSync(join(options.cwd, directory));
@@ -62,6 +74,18 @@ function load(file) {
             return load([path, path + ".ts", path + ".tsx"].find(existsSync));
         }
         if (name === "@main/settings") return { NativeSettings: nativeSettings };
+        if (name === "@main/updater/common") return {
+            getBuildEnv: async () => ({ ...process.env, INSTALLER_FIXTURE_ENV: "present" }),
+            getPnpmCommand: env => {
+                assert.equal(env.INSTALLER_FIXTURE_ENV, "present");
+                return buildCommand;
+            },
+            formatWindowsBuildError: (error, env) => {
+                assert.equal(env.INSTALLER_FIXTURE_ENV, "present");
+                assert.ok(error instanceof Error);
+                return formatBuildError ? new Error("formatted windows build error") : undefined;
+            }
+        };
         if (name === "child_process") return { spawn };
         if (name === "electron") return { dialog: { showMessageBox: async options => { dialogs.push(options); return { response: dialogResponse }; } } };
         if (name === "@main/utils/safeFetch") return { safeFetch: async (url, options) => {
@@ -96,7 +120,7 @@ function load(file) {
 try {
     mkdirSync(join(root, "src/userplugins/legacy/.git"), { recursive: true });
     writeFileSync(join(root, "package.json"), "{}");
-    writeFileSync(join(root, "src/userplugins/legacy/index.tsx"), 'export default definePlugin({ id: "StableId", name: "OriginalPlugin", description: "Id before name", onBeforeMessageSend() {} });');
+    writeFileSync(join(root, "src/userplugins/legacy/index.tsx"), '/* name: "Comment decoy" */ export default definePlugin({ id: "StableId", authors: [{ name: "Nested author", description: "Nested description" }], settings: { name: "Nested setting" }, name: "OriginalPlugin", description: "Id before name", onBeforeMessageSend() {} });');
     writeFileSync(join(root, "src/userplugins/legacy/native.ts"), "");
     writeFileSync(join(root, "src/userplugins/legacy/.git/config"), '[remote "origin"]\nurl = https://codeberg.org/fixture/legacy\n');
     native = load(join(here, "native.ts"));
@@ -110,6 +134,7 @@ try {
     assert.equal(meta.remote, "https://codeberg.org/fixture/legacy");
     assert.ok(meta.usesNative && meta.usesPreSend);
     console.log("PASS metadata accepts id before name");
+    console.log("PASS metadata ignores nested author/settings fields and comments");
 
     const message = channel_id => ({ message: { channel_id, content: "https://codeberg.org/fixture/plugin" } });
     const { settings } = plugin;
@@ -202,6 +227,21 @@ try {
     await assert.rejects(native.previewRepositoryImport(undefined, mismatch.token, "WrongHash"), /Review expired/);
     console.log("PASS hash mismatches and cancelled review tokens cannot import");
 
+    await native.build();
+    assert.equal(commands.at(-1).command, buildCommand.file);
+    assert.deepEqual(Array.from(commands.at(-1).args), ["fixture-prefix", "build", "--dev"]);
+    buildExitCode = 1;
+    await assert.rejects(native.build(), /fixture build failure/);
+    formatBuildError = true;
+    await assert.rejects(native.build(), /formatted windows build error/);
+    buildError = new Error("fixture spawn failure");
+    await assert.rejects(native.build(), /formatted windows build error/);
+    formatBuildError = false;
+    await assert.rejects(native.build(), /fixture spawn failure/);
+    buildError = undefined;
+    buildExitCode = 0;
+    console.log("PASS shared build environment, command prefix, --dev and spawn/exit error handling");
+
     const previousHash = process.env.TESTCORD_HASH;
     const previousBranch = process.env.TESTCORD_BRANCH;
     process.env.TESTCORD_HASH = "fixture";
@@ -230,7 +270,7 @@ try {
     assert.equal(existsSync(join(repo, "src/equicordplugins/userpluginInstaller.dev")), false);
     assert.equal(readdirSync(join(root, "src/userplugins")).some(name => name.startsWith(".reviewed-")), false);
     console.log("PASS real plugin discovery selects exactly one installer in dev and non-dev modes");
-    console.log("8 focused checks passed; all mutations used scratch fixtures, all fetch/spawn/dialog calls were stubbed.");
+    console.log("10 focused checks passed; all mutations used scratch fixtures, all fetch/spawn/dialog calls were stubbed.");
 } finally {
     rmSync(root, { recursive: true, force: true });
 }

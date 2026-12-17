@@ -5,16 +5,16 @@
  */
 
 import { NativeSettings } from "@main/settings";
+import { formatWindowsBuildError, getBuildEnv, getPnpmCommand } from "@main/updater/common";
 import { spawn } from "child_process";
 import { dialog } from "electron";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "fs";
 import { mkdir, readdir, rm } from "fs/promises";
 import { basename, join, sep } from "path";
+import ts from "typescript";
 
 import { type Commit, parseRepoLink, type PluginMeta } from "./repo";
 import { cancelRepositoryReview, finishRepositoryReview, loadRepository, previewRepositoryPlugin } from "./repositoryImports";
-
-const IS_WINDOWS = process.platform === "win32";
 
 function repoRoot() {
     const candidates = [join(__dirname, "../.."), join(__dirname, ".."), process.cwd()];
@@ -59,9 +59,10 @@ export async function setGitPath(_: unknown, path: string) {
 }
 
 /** argv arrays only, never a shell string, so a configured path cannot smuggle in commands */
-function run(command: string, args: string[], cwd: string) {
+async function run(command: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv) {
+    env ??= await getBuildEnv();
     return new Promise<{ code: number; out: string; err: string }>((resolve, reject) => {
-        const proc = spawn(command, args, { cwd, shell: false, windowsHide: true });
+        const proc = spawn(command, args, { cwd, env, shell: false, windowsHide: true });
 
         let out = "";
         let err = "";
@@ -82,6 +83,20 @@ function readMeta(directory: string, path: string): PluginMeta {
     if (!entry) throw new Error("No index file found");
 
     const source = readFileSync(join(path, entry), "utf8");
+    const parsed = ts.createSourceFile(entry, source, ts.ScriptTarget.Latest, true);
+    const exported = parsed.statements.find(ts.isExportAssignment)?.expression;
+    const definition = exported && ts.isCallExpression(exported) && ts.isIdentifier(exported.expression)
+        && exported.expression.text === "definePlugin" ? exported.arguments[0] : undefined;
+    const metadata: { name?: string; description?: string; } = {};
+    if (definition && ts.isObjectLiteralExpression(definition)) {
+        for (const property of definition.properties) {
+            if (!ts.isPropertyAssignment(property) || (!ts.isIdentifier(property.name) && !ts.isStringLiteral(property.name))) continue;
+            const key = property.name.text;
+            if ((key === "name" || key === "description") && ts.isStringLiteralLike(property.initializer)) {
+                metadata[key] = property.initializer.text.trim();
+            }
+        }
+    }
 
     let remote = "";
     const configPath = join(path, ".git", "config");
@@ -93,8 +108,8 @@ function readMeta(directory: string, path: string): PluginMeta {
 
     return {
         directory,
-        name: source.match(/name:\s*["'`]([^"'`]+)["'`]/)?.[1]?.trim() || directory,
-        description: source.match(/description:\s*["'`]([^"'`]+)["'`]/)?.[1]?.trim() || "No description",
+        name: metadata.name || directory,
+        description: metadata.description || "No description",
         remote,
         usesNative: files.some(file => /^native\.[jt]sx?$/.test(file)),
         usesPreSend: /onBeforeMessage|addPreSendListener/.test(source)
@@ -167,9 +182,17 @@ export async function removePlugin(_: unknown, directory: string) {
 }
 
 export async function build() {
-    const result = await run(IS_WINDOWS ? "pnpm.cmd" : "pnpm", ["build"], repoRoot());
-    if (result.code !== 0) {
-        throw new Error(result.err.trim().slice(-1500) || `Build exited with ${result.code}`);
+    const env = await getBuildEnv();
+    const { file, prefix } = getPnpmCommand(env);
+    try {
+        const result = await run(file, [...prefix, "build", "--dev"], repoRoot(), env);
+        if (result.code !== 0) {
+            throw Object.assign(new Error((result.err || result.out).trim().slice(-1500) || `Build exited with ${result.code}`), {
+                code: result.code, cmd: file, stderr: result.err
+            });
+        }
+    } catch (error) {
+        throw formatWindowsBuildError(error, env) ?? error;
     }
 }
 

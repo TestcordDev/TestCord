@@ -6,7 +6,6 @@
 
 import * as DataStore from "@api/DataStore";
 import { Logger } from "@utils/Logger";
-import { sleep } from "@utils/misc";
 import { findByPropsLazy } from "@webpack";
 import { ApplicationStreamingStore, RestAPI, RTCConnectionStore, SelectedChannelStore } from "@webpack/common";
 
@@ -85,6 +84,21 @@ interface MassState {
     creditedSeconds: number;
 }
 
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.resolve();
+    return new Promise(resolve => {
+        const onAbort = () => {
+            clearTimeout(timer);
+            resolve();
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+        }, ms);
+        signal?.addEventListener("abort", onAbort, { once: true });
+    });
+}
+
 function windowState(): string {
     if (typeof document === "undefined") return "focused";
     if (document.hasFocus()) return "focused";
@@ -109,6 +123,7 @@ export class BadgeSpooferEngine {
     private starting = false;
     private massRunning = false;
     private massCancelRequested = false;
+    private massController: AbortController | null = null;
     private massOnProgress: ((p: { done: number; total: number; phase: string; creditedGames: number; creditedHours: number }) => void) | null = null;
     private massOnLog: ((log: SpoofLog) => void) | null = null;
     private onProgress: SpoofOptions["onProgress"] | null = null;
@@ -873,6 +888,7 @@ export class BadgeSpooferEngine {
         this.generation++;
         this.cancelRequested = true;
         this.massCancelRequested = true;
+        this.massController?.abort();
         this.stopBeatTimer();
         if (this.streamTimer !== null) {
             clearInterval(this.streamTimer);
@@ -989,6 +1005,7 @@ export class BadgeSpooferEngine {
             return;
         }
 
+        this.massController = new AbortController();
         const { generation } = this;
         this.starting = true;
         this.massCancelRequested = false;
@@ -1065,7 +1082,7 @@ export class BadgeSpooferEngine {
             const waitStart = Date.now();
             while (Date.now() - waitStart < MASS_PHASE2_DELAY_MS) {
                 if (this.massCancelRequested || generation !== this.generation) return;
-                await sleep(5000);
+                await sleepAbortable(5000, this.massController?.signal);
             }
         }
 
@@ -1119,11 +1136,11 @@ export class BadgeSpooferEngine {
                 // Honor the server's own backoff instead of a guessed delay, and
                 // retry the same batch rather than advancing past it.
                 this.massLog("warn", `Rate limited, backing off ${Math.round(this.massRetryAfterMs / 1000)}s and retrying this batch.`);
-                await sleep(this.massRetryAfterMs);
+                await sleepAbortable(this.massRetryAfterMs, this.massController?.signal);
                 i -= MASS_BATCH_SIZE;
                 continue;
             }
-            await sleep(MASS_BATCH_DELAY_MS);
+            await sleepAbortable(MASS_BATCH_DELAY_MS, this.massController?.signal);
             if (this.massCancelRequested || generation !== this.generation) return;
 
             this.massEmit(state.index, games.length);
@@ -1138,6 +1155,7 @@ export class BadgeSpooferEngine {
 
     public cancelMassSpoof(): void {
         this.massCancelRequested = true;
+        this.massController?.abort();
         this.massLog("info", "Mass spoof cancelled. Resume the saved progress explicitly from the mass command.");
     }
 }

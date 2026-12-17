@@ -89,22 +89,33 @@ const PlatformIcon = ({ platform, status, small, style }: { platform: any; statu
     return <IconComp color={useStatusFillColor(status)} tooltip={tooltip} small={small} style={style} />;
 };
 
-let lastSessionsRef: object | null = null;
+let pluginStarted = false;
+let lastOwnUserId: string | null = null;
 let lastOwnStatus: Record<string, string> | null = null;
+let syncingOwnStatus = false;
+let deferredEmitScheduled = false;
 
-function syncOwnStatus() {
+function schedulePresenceEmit() {
+    if (deferredEmitScheduled) return;
+    deferredEmitScheduled = true;
+    queueMicrotask(() => {
+        deferredEmitScheduled = false;
+        if (!pluginStarted) return;
+        syncingOwnStatus = true;
+        try {
+            (PresenceStore as any).emitChange?.();
+        } finally {
+            syncingOwnStatus = false;
+        }
+    });
+}
+
+function syncOwnStatus(deferEmit = false) {
+    if (syncingOwnStatus) return;
     const sessions = SessionsStore?.getSessions?.();
     if (typeof sessions !== "object" || sessions === null) return;
     const currentId = UserStore?.getCurrentUser?.()?.id ?? AuthenticationStore?.getId?.();
     if (!currentId) return;
-
-    if (sessions === lastSessionsRef && lastOwnStatus) {
-        const { clientStatuses } = PresenceStore.getState();
-        if (clientStatuses[currentId] !== lastOwnStatus) {
-            clientStatuses[currentId] = lastOwnStatus;
-        }
-        return;
-    }
 
     const sortedSessions = Object.values(sessions).sort(({ status: a }, { status: b }) => {
         if (a === b) return 0;
@@ -117,14 +128,62 @@ function syncOwnStatus() {
 
     const ownStatus: Record<string, string> = {};
     for (const curr of sortedSessions) {
-        if (curr.clientInfo.client !== "unknown")
-            ownStatus[curr.clientInfo.client] = curr.status;
+        const client = curr?.clientInfo?.client;
+        if (client && client !== "unknown")
+            ownStatus[client] = curr.status;
     }
 
-    lastSessionsRef = sessions;
-    lastOwnStatus = ownStatus;
-    PresenceStore.getState().clientStatuses[currentId] = ownStatus;
-    (PresenceStore as any).emitChange?.();
+    const nextOwnStatus = (lastOwnUserId === currentId && lastOwnStatus && clientStatusesEqual(lastOwnStatus, ownStatus))
+        ? lastOwnStatus
+        : ownStatus;
+
+    lastOwnUserId = currentId;
+    lastOwnStatus = nextOwnStatus;
+
+    const { clientStatuses } = PresenceStore.getState();
+    if (!clientStatusesEqual(clientStatuses[currentId], nextOwnStatus)) {
+        clientStatuses[currentId] = nextOwnStatus;
+        if (deferEmit) {
+            schedulePresenceEmit();
+        } else {
+            syncingOwnStatus = true;
+            try {
+                (PresenceStore as any).emitChange?.();
+            } finally {
+                syncingOwnStatus = false;
+            }
+        }
+    } else if (clientStatuses[currentId] !== nextOwnStatus) {
+        clientStatuses[currentId] = nextOwnStatus;
+    }
+}
+
+function onSessionsStoreChange() {
+    syncOwnStatus(false);
+}
+
+function onPresenceStoreOwnStatusGuard() {
+    if (syncingOwnStatus || !pluginStarted) return;
+    const currentId = UserStore?.getCurrentUser?.()?.id ?? AuthenticationStore?.getId?.();
+    if (!currentId) return;
+    const { clientStatuses } = PresenceStore.getState();
+
+    // O(1) fast path when PresenceStore still points at our cached own-status object.
+    if (lastOwnUserId === currentId && lastOwnStatus && clientStatuses[currentId] === lastOwnStatus) {
+        return;
+    }
+
+    if (lastOwnUserId !== currentId || !lastOwnStatus) {
+        syncOwnStatus(true);
+        return;
+    }
+
+    if (!clientStatusesEqual(clientStatuses[currentId], lastOwnStatus)) {
+        clientStatuses[currentId] = lastOwnStatus;
+        schedulePresenceEmit();
+    } else {
+        clientStatuses[currentId] = lastOwnStatus;
+    }
 }
 
 const MEMBER_LIST_SINGLE_STYLE: React.CSSProperties = { marginLeft: "4px" };
@@ -309,13 +368,18 @@ export default definePlugin({
     isModified: true,
     settings,
     start() {
-        syncOwnStatus();
-        SessionsStore?.addChangeListener?.(syncOwnStatus);
+        pluginStarted = true;
+        syncOwnStatus(false);
+        SessionsStore?.addChangeListener?.(onSessionsStoreChange);
+        PresenceStore?.addChangeListener?.(onPresenceStoreOwnStatusGuard);
     },
     stop() {
-        SessionsStore?.removeChangeListener?.(syncOwnStatus);
-        lastSessionsRef = null;
+        pluginStarted = false;
+        SessionsStore?.removeChangeListener?.(onSessionsStoreChange);
+        PresenceStore?.removeChangeListener?.(onPresenceStoreOwnStatusGuard);
+        lastOwnUserId = null;
         lastOwnStatus = null;
+        deferredEmitScheduled = false;
     },
     renderNicknameIcon(props) {
         if (!settings.store.profiles) return null;

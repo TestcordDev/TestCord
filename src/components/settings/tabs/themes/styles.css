@@ -97,9 +97,9 @@
 }
 
 /* stylelint-disable selector-class-pattern */
-.vc-btn-base,
+.vc-btn-base:not(.vc-btn-none, .vc-btn-iconOnly, .vc-btn-dangerPrimary, .vc-btn-dangerSecondary, .vc-btn-positive),
 .vc-btn-primary,
-.vc-btn-small {
+.vc-btn-small:not(.vc-btn-none, .vc-btn-iconOnly, .vc-btn-dangerPrimary, .vc-btn-dangerSecondary, .vc-btn-positive) {
     background-color: rgb(10 115 185 / 50%) !important;
     color: whitesmoke !important;
 }
