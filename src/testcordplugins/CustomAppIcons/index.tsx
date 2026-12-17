@@ -1,67 +1,63 @@
 /*
- * Vencord, a modification for Discord's desktop app
+ * Vencord, a Discord client mod
  * Copyright (c) 2022 Vendicated and contributors
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <https://www.gnu.org/licenses/>.
-*/
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 
+import { Button } from "@components/Button";
+import { Heading } from "@components/Heading";
 import { Link } from "@components/Link";
+import { Paragraph } from "@components/Paragraph";
 import { TestcordDevs } from "@utils/constants";
-import { localStorage } from "@utils/localStorage";
 import { closeAllModals, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { Button, FluxDispatcher, Forms, React, showToast, Toasts } from "@webpack/common";
+import { SettingsRouter, showToast, Toasts, useStateFromStores } from "@webpack/common";
 
 import AppIconModal from "./AppIconModal";
-
-interface AppIcon {
-    id: string;
-    iconSource: string;
-    name: string;
-    isPremium: boolean;
-}
-
-interface AppIconData {
-    UZ: AppIcon[];
-    QA: Record<string, AppIcon>;
-}
-
-const AppIconData = findByPropsLazy("UZ", "QA") as AppIconData;
+import {
+    activateStore,
+    deactivateStore,
+    getCustomIcons,
+    isCustomIcon,
+    removeCustomIcon,
+    useCustomIconsVersion
+} from "./store";
 
 const AppIconStore = findByPropsLazy("getCurrentDesktopIcon");
-const EditorFooterClasses = findByPropsLazy("editorFooter");
 
-function removeAppIcon() {
-    const current_icon = AppIconStore.getCurrentDesktopIcon();
-    let icons = JSON.parse(localStorage.getItem("vc_app_icons") || "[]") as AppIcon[];
-    const index = icons.findIndex(icon => current_icon === icon.id);
-    if (index !== -1) {
-        icons = icons.filter(icon => icon.id !== current_icon);
-        delete AppIconData.QA[current_icon];
-        delete AppIconData.UZ[AppIconData.UZ.findIndex(icon => current_icon === icon?.id)];
-        localStorage.setItem("vc_app_icons", JSON.stringify(icons));
+function CustomAppIconControls() {
+    useCustomIconsVersion();
+    const currentIcon = useStateFromStores([AppIconStore], () => AppIconStore.getCurrentDesktopIcon());
+    const canRemove = isCustomIcon(currentIcon);
+
+    function handleRemove() {
+        if (!currentIcon || !removeCustomIcon(currentIcon)) {
+            showToast("Select a custom app icon first to remove it.", Toasts.Type.FAILURE);
+            return;
+        }
         showToast("Icon successfully deleted!", Toasts.Type.SUCCESS);
-        FluxDispatcher.dispatch({
-            type: "APP_ICON_UPDATED",
-            id: "AppIcon"
-        });
-    } else {
-        showToast("Cannot delete native App Icons!", Toasts.Type.FAILURE);
-        return;
     }
 
+    return (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "12px" }}>
+            <Button
+                variant="primary"
+                size="small"
+                onClick={() => openModal(props => <AppIconModal {...props} />)}
+            >
+                Add Custom App Icon
+            </Button>
+            <Button
+                variant="dangerPrimary"
+                size="small"
+                disabled={!canRemove}
+                onClick={handleRemove}
+            >
+                Remove Selected Custom Icon
+            </Button>
+        </div>
+    );
 }
 
 export default definePlugin({
@@ -72,59 +68,79 @@ export default definePlugin({
     authors: [TestcordDevs.x2b, TestcordDevs.nnenaza],
     patches: [
         {
-            find: /\i\.\i\.APP_ICON_UPSELL/,
+            // Inject custom icons into Discord's desktop icon catalog
+            find: "iconSource:",
+            replacement: {
+                match: /(function \i\(\)\{return\[\i\(\),)(?=\{id:\i\.\i\.BRAND_DARK)/,
+                replace: "$1...$self.getCustomIcons(),"
+            }
+        },
+        {
+            // Allow custom icons to persist and render without Nitro
+            find: "AppIconPersistedStoreState",
+            replacement: {
+                match: /(function \i\((\i)\)\{return)(?=\(0,\i\.\i\)\(\2\)&&!\(0,\i\.\i\)\(\i\.\i\.APP_ICON\)\})/,
+                replace: "$1 $self.isCustomIcon($2)||"
+            }
+        },
+        {
+            // Re-render icon grid when custom icons change and mount Add/Remove controls below it
+            find: /isEditor:\i,renderCTAButtons:\i,iconSize:\i/,
             replacement: [
                 {
-                    match: /\w+\.jsx\)\(\w+,{markAsDismissed:\w+,isCoachmark:\w+}\)/,
-                    replace(str) {
-                        return str + ",$self.addButtons()";
-                    }
+                    match: /(?<=;)(?=return\(0,\i\.jsx\)\(\i\.Fragment,\{children:\(0,\i\.\i\)\(\)\.filter)/,
+                    replace: "$self.useCustomIconsVersion();"
+                },
+                {
+                    match: /(\(0,\i\.jsx\)\(\i\.\i,\{direction:"horizontal",wrap:!0,gap:8,style:\{marginTop:16\},children:\(0,\i\.jsx\)\(\i,\{disabled:\i,size:\i\}\)\}\))/,
+                    replace: "$1,$self.renderButtons()"
                 }
             ]
         }
     ],
 
+    getCustomIcons,
+    isCustomIcon,
+    useCustomIconsVersion,
+
+    renderButtons() {
+        return <CustomAppIconControls />;
+    },
+
     start() {
-        console.log("Well hello there!, CustomAppIcons has started :)");
-        const appIcons = JSON.parse(localStorage.getItem("vc_app_icons") ?? "[]");
-        for (const icon of appIcons) {
-            AppIconData.UZ.push(icon);
-            AppIconData.QA[icon.id] = icon;
-        }
+        activateStore();
     },
+
     stop() {
-
-    },
-    addButtons() {
-
-        const { editorFooter } = EditorFooterClasses;
-        return (
-            <>
-                <Button color={Button.Colors.BRAND} size={Button.Sizes.MEDIUM} className={editorFooter} onClick={() => {
-                    openModal(props => <AppIconModal {...props as any} />);
-                }}>
-                    Add Custom App Icon
-                </Button>
-                <Button color={Button.Colors.RED} size={Button.Sizes.MEDIUM} className={editorFooter} onClick={removeAppIcon}>
-                    Remove Custom selected App Icon
-                </Button>
-            </>
-        );
+        let currentIcon: string | null | undefined;
+        try {
+            currentIcon = AppIconStore.getCurrentDesktopIcon?.();
+        } catch {
+            currentIcon = undefined;
+        }
+        deactivateStore(currentIcon);
     },
 
-    settingsAboutComponent: () => {
-        return (
-            <>
-                <Forms.FormTitle>
-                    <Forms.FormTitle>How to use?</Forms.FormTitle>
-                </Forms.FormTitle>
-                <Forms.FormText>
-                    <Forms.FormText>Go to <Link href="/settings/appearance" onClick={e => { e.preventDefault(); closeAllModals(); FluxDispatcher.dispatch({ type: "USER_SETTINGS_MODAL_SET_SECTION", section: "Appearance" }); }}>Appearance Settings</Link> tab.</Forms.FormText>
-                    <Forms.FormText>Scroll down to "In-app Icons" and click on "Preview App Icon".</Forms.FormText>
-                    <Forms.FormText>And upload your own custom icon!</Forms.FormText>
-                    <Forms.FormText>You can only use links when you are uploading your Custom Icon.</Forms.FormText>
-                </Forms.FormText>
-            </>
-        );
-    }
+    settingsAboutComponent: () => (
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            <Heading tag="h4">How to use</Heading>
+            <Paragraph>
+                Go to{" "}
+                <Link
+                    href="/settings/appearance"
+                    onClick={e => {
+                        e.preventDefault();
+                        closeAllModals();
+                        SettingsRouter.openUserSettings("appearance_panel");
+                    }}
+                >
+                    Appearance Settings
+                </Link>
+                {" "}and scroll down to the In-app Icons section.
+            </Paragraph>
+            <Paragraph>
+                Click &ldquo;Add Custom App Icon&rdquo; to add an icon via an image URL or data URL, then select it from the list.
+            </Paragraph>
+        </div>
+    )
 });
