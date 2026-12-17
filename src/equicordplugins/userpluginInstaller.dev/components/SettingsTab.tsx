@@ -199,15 +199,17 @@ function UserPluginsTab() {
                                 return bb - aa;
                             })
                             .map(plugin => {
-
-                                const pl = Vencord.Plugins.plugins[
-                                    plugin.name
-                                ];
+                                const pl = Vencord.Plugins.plugins[plugin.name];
+                                const isLoaded = Boolean(pl);
+                                const displayName = pl?.name ?? plugin.name;
+                                const displayDescription = pl?.description ?? plugin.description;
                                 return <AddonCard
-                                    key={pl.name}
-                                    name={pl.name}
-                                    description={pl.description}
-                                    enabled={rs.plugins[pl.name].enabled}
+                                    key={plugin.directory ?? displayName}
+                                    name={displayName}
+                                    description={isLoaded ? displayDescription : `${displayDescription} (Rebuild and restart Discord to load this userplugin)`}
+                                    enabled={isLoaded ? Boolean(rs.plugins[pl.name]?.enabled) : false}
+                                    disabled={!isLoaded}
+                                    tooltip={!isLoaded ? "Rebuild and restart Discord to load this userplugin" : undefined}
                                     infoButton={<button
                                         role="switch"
                                         onClick={async () => {
@@ -234,6 +236,7 @@ function UserPluginsTab() {
                                         <DeleteIcon />
                                     </button>}
                                     setEnabled={t => {
+                                        if (!pl) return;
                                         Vencord.Settings.plugins[pl.name] ??= {} as any;
                                         Vencord.Settings.plugins[pl.name].enabled = t;
                                         if (pluginRequiresRestart(pl)) {

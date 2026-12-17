@@ -162,7 +162,7 @@ export async function resolvePluginName(base, dirent) {
         if (dirent.isFile()) {
             content = await readFile(fullPath, "utf-8");
         } else {
-            for (const file of ["index.ts", "index.tsx"]) {
+            for (const file of ["index.ts", "index.tsx", "index.js", "index.jsx"]) {
                 try {
                     filePath = join(fullPath, file);
                     content = await readFile(filePath, "utf-8");
@@ -180,12 +180,19 @@ export async function resolvePluginName(base, dirent) {
         // `name` keys that a regex cannot distinguish from the plugin's own.
         // Use the real file path for the script kind, not the directory: `.tsx`
         // files parsed as `.ts` lose their AST shape around JSX.
+        const scriptKind = filePath.endsWith(".tsx")
+            ? ts.ScriptKind.TSX
+            : filePath.endsWith(".jsx")
+                ? ts.ScriptKind.JSX
+                : filePath.endsWith(".js")
+                    ? ts.ScriptKind.JS
+                    : ts.ScriptKind.TS;
         const sourceFile = ts.createSourceFile(
             filePath,
             content,
             ts.ScriptTarget.Latest,
             true,
-            filePath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+            scriptKind
         );
 
         let name = null;
@@ -260,12 +267,12 @@ export const globPlugins = (kind) => ({
                 "plugins/_api",
                 "plugins/_core",
                 "plugins",
-                "userplugins",
                 "equicordplugins",
                 "equicordplugins/_api",
                 "equicordplugins/_core",
                 "testcordplugins",
                 "Betterdiscordplugins/generated",
+                "userplugins",
             ];
             let code = "";
             let pluginsCode = "\n";
@@ -285,16 +292,25 @@ export const globPlugins = (kind) => ({
                         continue;
                     if (fileName === "index.ts") continue;
                     if (fileName === "index.tsx") continue;
+                    if (userPlugin && (fileName === "index.js" || fileName === "index.jsx")) continue;
                     // A loose non-source file next to the plugins (a stray .css, .md, .json)
                     // otherwise got imported as if it were a plugin, which both bundled it
                     // and put a junk entry keyed `undefined` into the plugin registry.
-                    if (!file.isDirectory() && !/\.tsx?$/.test(fileName)) continue;
-                    if (
-                        file.isDirectory() &&
-                        !(await exists(join(fullDir, fileName, "index.ts"))) &&
-                        !(await exists(join(fullDir, fileName, "index.tsx")))
-                    )
-                        continue;
+                    const allowedFileRegex = userPlugin ? /\.[jt]sx?$/ : /\.tsx?$/;
+                    if (!file.isDirectory() && !allowedFileRegex.test(fileName)) continue;
+                    if (file.isDirectory()) {
+                        const entryCandidates = userPlugin
+                            ? ["index.ts", "index.tsx", "index.js", "index.jsx"]
+                            : ["index.ts", "index.tsx"];
+                        let hasEntry = false;
+                        for (const entry of entryCandidates) {
+                            if (await exists(join(fullDir, fileName, entry))) {
+                                hasEntry = true;
+                                break;
+                            }
+                        }
+                        if (!hasEntry) continue;
+                    }
 
                     const target = getPluginTarget(fileName);
 
@@ -325,7 +341,7 @@ export const globPlugins = (kind) => ({
                     const folderName = `src/${dir}/${fileName}`;
                     const mod = `p${i}`;
                     code += `import ${mod} from "./${dir}/${fileName.replace(
-                        /\.tsx?$/,
+                        allowedFileRegex,
                         "",
                     )}";\n`;
                     pluginsCode += `[${mod}.name]:${mod},\n`;
