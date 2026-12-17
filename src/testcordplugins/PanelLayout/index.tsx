@@ -317,11 +317,25 @@ const STAMPED_ATTRS = [
 
 function getBtnSelector(canonical: string): string {
     const label = cssVal(canonical);
-    return [
+    const selectors = [
+        `html body ${CS.panelButtons} [data-deracul-label=${label}]`,
+        `html body ${CS.panels} ${CS.callControls} [data-deracul-label=${label}]`,
         `html body ${CS.panels} [data-deracul-label=${label}]`,
         `html body ${CS.panelButtons} [aria-label=${label}]`,
-        `html body ${CS.callControls} [aria-label=${label}]`,
-    ].join(", ");
+        `html body ${CS.panels} ${CS.callControls} [aria-label=${label}]`,
+    ];
+    const aliases = TOGGLE_LABELS[canonical];
+    if (aliases) {
+        for (const alias of aliases) {
+            if (alias === canonical) continue;
+            const aliasVal = cssVal(alias);
+            selectors.push(
+                `html body ${CS.panelButtons} [aria-label=${aliasVal}]`,
+                `html body ${CS.panels} ${CS.callControls} [aria-label=${aliasVal}]`,
+            );
+        }
+    }
+    return selectors.join(", ");
 }
 
 // ─── Global Keybind Logic ─────────────────────────────────────────────────────
@@ -1321,14 +1335,15 @@ function buildCustomCSS(): string {
     for (const cfg of Object.values(buttonConfigs)) {
         if (!cfg.label) continue;
 
-        const sel = getBtnSelector(cfg.label);
+        const canonical = getCanonicalLabel(cfg.label);
+        const sel = getBtnSelector(canonical);
 
         if (cfg.hidden) lines.push(`${sel} { display: none !important; }`);
 
         if (cfg.order != null) {
             let orderVal = cfg.order;
             if (isSplit) {
-                const isNative = NATIVE_BUTTON_LABELS.has(getCanonicalLabel(cfg.label));
+                const isNative = NATIVE_BUTTON_LABELS.has(canonical);
                 orderVal = isNative ? (40000 + cfg.order) : (10000 + cfg.order);
             }
             lines.push(`${sel} { order: ${orderVal} !important; }`);
