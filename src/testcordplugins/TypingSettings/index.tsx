@@ -415,6 +415,7 @@ let blinkTimer: ReturnType<typeof setTimeout> | null = null;
 let motionBlurTimer: ReturnType<typeof setTimeout> | null = null;
 
 function startBlink() {
+    if (lastCaretDisplay === "none") return;
     if (!caretBlinking) {
         getSmoothCaret().classList.add("is-blinking");
         caretBlinking = true;
@@ -448,12 +449,22 @@ let charFadeDirty = false;
 let observedEditor: Element | null = null;
 
 function hideSmoothCaret() {
+    if (blinkTimer) {
+        clearTimeout(blinkTimer);
+        blinkTimer = null;
+    }
     const el = smoothCaretEl && smoothCaretEl.isConnected
         ? smoothCaretEl
         : (document.getElementById(SMOOTH_CARET_ID) as HTMLDivElement | null);
-    if (el && lastCaretDisplay !== "none") {
-        el.style.display = "none";
-        lastCaretDisplay = "none";
+    if (el) {
+        if (caretBlinking || el.classList.contains("is-blinking")) {
+            el.classList.remove("is-blinking");
+            caretBlinking = false;
+        }
+        if (lastCaretDisplay !== "none") {
+            el.style.display = "none";
+            lastCaretDisplay = "none";
+        }
     }
 }
 

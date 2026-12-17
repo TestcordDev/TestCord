@@ -823,6 +823,143 @@ function useSyncExternalStoreFast<T>(subscribe: (cb: () => void) => () => void, 
     return (cachedUseSyncExternalStore ??= React.useSyncExternalStore)(subscribe, getSnapshot);
 }
 
+export interface ProfileEffectLayerConfig {
+    start?: number;
+    duration?: number;
+    loop?: boolean;
+    loopDelay?: number;
+}
+
+const PROFILE_EFFECT_TRANSITION_EPSILON_MS = 2;
+
+export function computeNextProfileEffectDelay(
+    time: number,
+    layers: readonly ProfileEffectLayerConfig[] | null | undefined,
+    isPersistent: boolean,
+    maxLoops: number | undefined,
+    loopEnd: number,
+    hasPlayedThrough: boolean,
+): number {
+    if (!layers || layers.length === 0) return Infinity;
+
+    let next = Infinity;
+
+    if (isPersistent && !hasPlayedThrough && maxLoops != null && Number.isFinite(loopEnd) && time < loopEnd) {
+        next = Math.min(next, loopEnd - time + PROFILE_EFFECT_TRANSITION_EPSILON_MS);
+    }
+
+    for (let i = 0; i < layers.length; i++) {
+        const layer = layers[i];
+        const start = layer.start ?? 0;
+        const duration = layer.duration ?? 0;
+
+        if (time < start) {
+            next = Math.min(next, start - time + PROFILE_EFFECT_TRANSITION_EPSILON_MS);
+            continue;
+        }
+
+        if (!layer.loop) {
+            const end = start + duration;
+            if (time <= end) {
+                next = Math.min(next, end - time + PROFILE_EFFECT_TRANSITION_EPSILON_MS);
+            }
+            continue;
+        }
+
+        const loopDelay = layer.loopDelay ?? 0;
+        if (loopDelay > 0 && duration >= 0) {
+            const period = duration + loopDelay;
+            if (period > 0) {
+                const elapsed = time - start;
+                const loopIndex = Math.floor(elapsed / period);
+                const inPeriod = elapsed - loopIndex * period;
+                if (inPeriod <= duration) {
+                    next = Math.min(next, duration - inPeriod + PROFILE_EFFECT_TRANSITION_EPSILON_MS);
+                } else {
+                    next = Math.min(next, period - inPeriod + PROFILE_EFFECT_TRANSITION_EPSILON_MS);
+                }
+            }
+        }
+    }
+
+    return next;
+}
+
+function useProfileEffectClock(
+    time: number,
+    setTime: React.Dispatch<React.SetStateAction<number>>,
+    layers: readonly ProfileEffectLayerConfig[],
+    isPersistent: boolean,
+    maxLoops: number | undefined,
+    loopEnd: number,
+    hasPlayedThrough: boolean,
+) {
+    const tickingRef = React.useRef(true);
+    const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const [resetToken, setResetToken] = React.useState(0);
+
+    const clearTimer = React.useCallback(() => {
+        if (timerRef.current !== null) {
+            clearTimeout(timerRef.current);
+            timerRef.current = null;
+        }
+    }, []);
+
+    const stop = React.useCallback(() => {
+        tickingRef.current = false;
+        clearTimer();
+    }, [clearTimer]);
+
+    const reset = React.useCallback(() => {
+        tickingRef.current = true;
+        clearTimer();
+        setResetToken(n => n + 1);
+    }, [clearTimer]);
+
+    React.useEffect(() => {
+        clearTimer();
+        if (!tickingRef.current) return;
+
+        const delay = computeNextProfileEffectDelay(time, layers, isPersistent, maxLoops, loopEnd, hasPlayedThrough);
+        if (!Number.isFinite(delay)) return;
+
+        let remainingMs = Math.max(16, Math.ceil(delay));
+        let startedAt = 0;
+
+        const schedule = () => {
+            clearTimer();
+            if (!tickingRef.current || document.hidden) return;
+            startedAt = performance.now();
+            timerRef.current = setTimeout(() => {
+                timerRef.current = null;
+                if (!tickingRef.current) return;
+                const step = Math.max(remainingMs, performance.now() - startedAt);
+                setTime(prev => prev + Math.max(delay, step));
+            }, remainingMs);
+        };
+
+        const onVisibilityChange = () => {
+            if (document.hidden) {
+                if (timerRef.current !== null) {
+                    remainingMs = Math.max(16, Math.ceil(remainingMs - (performance.now() - startedAt)));
+                    clearTimer();
+                }
+            } else {
+                schedule();
+            }
+        };
+
+        schedule();
+        document.addEventListener("visibilitychange", onVisibilityChange);
+        return () => {
+            document.removeEventListener("visibilitychange", onVisibilityChange);
+            clearTimer();
+        };
+    }, [time, setTime, layers, isPersistent, maxLoops, loopEnd, hasPlayedThrough, resetToken, clearTimer]);
+
+    return { stop, reset, ticking: tickingRef };
+}
+
 export default definePlugin({
     id: "HoverPerformance",
     name: "HoverPerformance",
@@ -831,6 +968,7 @@ export default definePlugin({
     required: true,
     NameplateCanvasVideo,
     _useSyncExternalStore: useSyncExternalStoreFast,
+    _useProfileEffectClock: useProfileEffectClock,
     _injectPopoutStyles: injectPopoutStyles,
     _shouldSkipPopoutStylesheet: shouldSkipPopoutStylesheet,
 
@@ -1421,6 +1559,19 @@ export default definePlugin({
             replacement: {
                 match: /(this\.state=\{color:null==\i\?\i\(\)\.sample\(\i\):\i,loaded:!1\},\i\(\i\)\|\|\(this\._image=\i\.getElement\(\),this\._image\.onload=\(\)=>this\.setState\(\{loaded:!0\}\),this\._image\.src=\i\(\i\.src\))(\))/,
                 replace: "$1,this._image.complete&&this._image.naturalWidth>0&&(this._image.onload=null,this.state.loaded=!0)$2",
+            },
+        },
+
+        // ProfileEffects (971217):
+        // Stock `useClock` spins `requestAnimationFrame` on every display VSync (60-165+ FPS) and triggers
+        // React `setTime` re-renders 24 times/sec forever — even during multi-second `loopDelay` gaps and
+        // after persistent looping layers reach steady state where Blink animates the <img> natively.
+        // Replace with an event-driven transition timer that wakes only at layer start/end/loopDelay boundaries.
+        {
+            find: "useClock - If you set a dropped frames threshold",
+            replacement: {
+                match: /(let\{bannerAdjustment:\i=0,maxLoops:(\i),resetOnHover:\i=!1,isHovering:\i=!1,useOpacityOnHover:\i=!0,autoPlay:\i=!0,restartMethod:\i,profileEffect:(\i),delayIntro:\i=!0,restartKey:\i,layerData:\i\}=\i,\i=\i\.useRef\(null\),(\i)=\i\.useMemo\(\(\)=>\3\.effects\.sort\(\(\i,\i\)=>\(\i\.zIndex\?\?0\)-\(\i\.zIndex\?\?0\)\),\[\3\]\),\{accessibilityLabel:\i\}=\3,\{firstLoop:\i,loopEnd:(\i)\}=\i\.useMemo\(\(\)=>\{.{0,180}?\},\[\4\]\),\i=\i\?500:\.1,\[(\i),(\i)\]=\i\.useState\(-\i\),)(\{stop:\i,reset:\i,ticking:\i\})=\i\(\i\.useCallback\(\i=>\{\7\(\i=>\i\+\i\)\},\[\]\)\),(\i=\i\.useRef\(\i\);\i\.useEffect\(\(\)=>\{\i\.current=\i\}\),\i\.useEffect\(\(\)=>\{\7\(-\i\.current\)\},\[\3\]\);let\[(\i),\i\]=\i\.useState\(!1\);)(?=return \i\.useEffect\(\(\)=>\{.{0,260}?\3\.animationType===(\i\.\i)\.ANIMATION_TYPE_PERSISTENT)/,
+                replace: "$1$9let $8=$self._useProfileEffectClock($6,$7,$4,$3.animationType===$11.ANIMATION_TYPE_PERSISTENT,$2,$5,$10);",
             },
         },
     ],
