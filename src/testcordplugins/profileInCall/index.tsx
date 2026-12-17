@@ -12,7 +12,7 @@ export default definePlugin({
     name: "ProfileInCall",
     description: "Keeps the DM profile sidebar usable during private calls and activities.",
     tags: ["Utility", "Voice"],
-    authors: [TestcordDevs.grandesorciere],
+    authors: [TestcordDevs.rainmuststay],
     patches: [
         {
             // The DM header profile button is disabled while the call/activity panel is shown.
