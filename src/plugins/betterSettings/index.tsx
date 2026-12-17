@@ -16,6 +16,7 @@ import { Devs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
 import { getIntlMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { OptionType } from "@utils/types";
 import { Icon } from "@vencord/discord-types";
 import { DefaultExtractAndLoadChunksRegex, extractAndLoadChunksLazy, findCssClassesLazy } from "@webpack";
@@ -29,6 +30,7 @@ import { HubModal, SettingsHub } from "./Hub";
 import { registerKeybind, registerSchema } from "./registry";
 
 const registrations: (() => void)[] = [];
+let cancelPreload: (() => void) | undefined;
 const hubModals = new Set<string>();
 const hubEntry = { key: "testcord_plugin_settings_hub", title: "Plugin settings and keybinds", Component: SettingsHub, Icon: MainSettingsIcon };
 
@@ -169,16 +171,21 @@ export default definePlugin({
 
         if (!settings.store.eagerLoad) return;
 
-        Promise.all([
-            loadUserSettingsModal(),
-            loadSettingsContextMenu(),
-            loadChannelSettingsLayer(),
-            loadGuildSettingsLayer(),
-            loadGuildSettings()
-        ]).catch(error => logger.error("Failed to preload settings", error));
+        cancelPreload = runAfterFirstRender(() => {
+            cancelPreload = undefined;
+            Promise.all([
+                loadUserSettingsModal(),
+                loadSettingsContextMenu(),
+                loadChannelSettingsLayer(),
+                loadGuildSettingsLayer(),
+                loadGuildSettings()
+            ]).catch(error => logger.error("Failed to preload settings", error));
+        });
     },
 
     stop() {
+        cancelPreload?.();
+        cancelPreload = undefined;
         registrations.splice(0).forEach(dispose => dispose());
         const index = CoreSettings.customEntries.indexOf(hubEntry);
         if (index !== -1) CoreSettings.customEntries.splice(index, 1);

@@ -143,68 +143,29 @@ test("profile layout corrections mark the modal and tab strip, not the Board scr
     assert.ok(!Object.hasOwn(modal.children[2], "data-vc-hover-performance-profile-tabs"));
 });
 
-test("resolveAndDetachDuplicateLink notifies Rspack load handler before removing duplicate <link>", () => {
-    const start = hoverPerformanceSource.indexOf("function resolveAndDetachDuplicateLink");
-    const end = hoverPerformanceSource.indexOf("function detachMergedLink", start);
-    assert.ok(start >= 0 && end > start, "resolveAndDetachDuplicateLink not found");
-
-    const compiled = esbuild.transformSync(
-        hoverPerformanceSource.slice(start, end) + "\nmodule.exports = { resolveAndDetachDuplicateLink };",
-        { loader: "ts", format: "cjs", target: "es2022" }
-    ).code;
-
-    const module = { exports: {} as { resolveAndDetachDuplicateLink?: (link: any) => void; } };
-    vm.runInNewContext(compiled, { module, exports: module.exports, Event });
-    const fn = module.exports.resolveAndDetachDuplicateLink!;
-
-    const events: string[] = [];
-    const fakeLink = {
-        isConnected: true,
-        disabled: false,
-        dataset: {} as Record<string, string>,
-        onload() { events.push("onload"); },
-        hasAttribute(name: string) { return name === "data-rspack-loading"; },
-        dispatchEvent(ev: Event) {
-            events.push(`dispatch:${ev.type}`);
-            if (ev.type === "load") this.onload();
-            return true;
-        },
-        remove() {
-            this.isConnected = false;
-            events.push("remove");
-        },
-    };
-
-    fn(fakeLink);
-    assert.equal(fakeLink.disabled, true);
-    assert.equal(fakeLink.dataset.vcMerged, "1");
-    assert.equal(fakeLink.isConnected, false);
-    assert.deepEqual(events, ["dispatch:load", "onload", "remove"]);
-});
-
-test("detaching an already loaded sheet does not replay its load handlers", () => {
-    const start = hoverPerformanceSource.indexOf("function resolveAndDetachDuplicateLink");
+test("retiring an already loaded sheet preserves native identity without replaying load handlers", () => {
+    const start = hoverPerformanceSource.indexOf("function retireMergedLink");
     const end = hoverPerformanceSource.indexOf("async function fetchLinksCssOrdered", start);
+    assert.ok(start >= 0 && end > start);
     const compiled = esbuild.transformSync(
-        hoverPerformanceSource.slice(start, end) + "\nmodule.exports = { detachMergedLink };",
+        hoverPerformanceSource.slice(start, end) + "\nmodule.exports = { retireMergedLink };",
         { loader: "ts", format: "cjs", target: "es2022" }
     ).code;
-    const module = { exports: {} as { detachMergedLink: (link: object, anchor: object) => void; } };
+    const module = { exports: {} as { retireMergedLink: (link: object) => void; } };
     const events: string[] = [];
-    vm.runInNewContext(compiled, { module, exports: module.exports, Event, mergedHrefs: new Set(), detachedLinks: [] });
+    const mergedHrefs = new Set();
+    vm.runInNewContext(compiled, { module, exports: module.exports, mergedHrefs });
     const link = {
-        href: "https://discord.com/assets/loaded.css",
-        sheet: {},
-        dataset: {},
-        isConnected: true,
-        getAttribute() { return null; },
-        hasAttribute() { return false; },
-        onload() { events.push("onload"); },
-        dispatchEvent() { this.onload(); },
-        remove() { events.push("remove"); }
+        href: "https://discord.com/assets/loaded.css", dataset: {} as Record<string, string>, disabled: false,
+        isConnected: true, onload() { events.push("onload"); },
+        dispatchEvent() { this.onload(); }, remove() { events.push("remove"); this.isConnected = false; }
     };
-    module.exports.detachMergedLink(link, {});
-    assert.deepEqual(events, ["remove"]);
+    module.exports.retireMergedLink(link);
+    assert.deepEqual(events, []);
+    assert.equal(link.disabled, true);
+    assert.equal(link.dataset.vcMerged, "1");
+    assert.equal(link.isConnected, true);
+    assert.equal(mergedHrefs.has(link.href), true);
 });
 
 test("consolidation keeps contiguous runs at their stock positions without rewriting earlier batches", () => {
@@ -219,6 +180,7 @@ test("consolidation keeps contiguous runs at their stock positions without rewri
     class FakeElement {
         id = "";
         media = "";
+        disabled = false;
         private css = "";
         writes = 0;
         get textContent() { return this.css; }
@@ -243,28 +205,31 @@ test("consolidation keeps contiguous runs at their stock positions without rewri
         primaryMergedStyle: null, lazyMergedStyle: null,
         extraLazyMergedStyles: new Set(), extraLazyMergedStyleSeq: 0,
         isEligibleStylesheetLink: () => true,
-        detachMergedLink: (link: FakeElement) => link.remove(),
+        retireMergedLink: (link: FakeElement) => { link.disabled = true; link.dataset.vcMerged = "1"; },
         document: { createElement: () => new FakeElement("merged") }
     });
     const ready = (link: FakeElement) => ({ link, css: `.${link.name}{color:red}` });
     module.exports.mergeReadyLinks([ready(a), ready(b), ready(c)], true);
-    assert.deepEqual(children.map(n => n.name), ["merged", "skipped-link", "merged", "theme", "lazy-d"]);
+    assert.deepEqual(children.map(n => n.name), ["merged", "boot-a", "boot-b", "skipped-link", "merged", "boot-c", "theme", "lazy-d"]);
     assert.equal(children[0].textContent, ".boot-a{color:red}\n.boot-b{color:red}");
+    assert.equal(a.disabled, true);
+    assert.equal(children.includes(a), true);
     const originalStyles = children.filter(n => n.name === "merged");
     const originalText = originalStyles.map(n => n.textContent);
     module.exports.mergeReadyLinks([ready(d)], false);
-    assert.deepEqual(children.map(n => n.name), ["merged", "skipped-link", "merged", "theme", "merged"]);
+    assert.deepEqual(children.map(n => n.name), ["merged", "boot-a", "boot-b", "skipped-link", "merged", "boot-c", "theme", "merged", "lazy-d"]);
     assert.deepEqual(originalStyles.map(n => n.textContent), originalText);
     assert.deepEqual(originalStyles.map(n => n.writes), [1, 1], "old CSS must never be reparsed for a new batch");
-    assert.equal(children.at(-1)?.id, "vc-merged-discord-css-lazy-1");
+    assert.equal(children.filter(n => n.name === "merged").at(-1)?.id, "vc-merged-discord-css-lazy-1");
     const screen = make("screen");
     screen.media = "screen";
     const all = make("all");
     module.exports.mergeReadyLinks([ready(screen), ready(all)], false);
-    assert.equal(children.at(-2)?.media, "screen");
-    assert.equal(children.at(-1)?.media, "");
-    assert.equal(children.at(-2)?.textContent, ".screen{color:red}");
-    assert.equal(children.at(-1)?.textContent, ".all{color:red}");
+    const screenStyle = children.find(n => n.name === "merged" && n.media === "screen");
+    const allStyle = children.filter(n => n.name === "merged" && n.media === "").at(-1);
+    assert.ok(screenStyle?.id.startsWith("vc-merged-discord-css-lazy-"));
+    assert.equal(screenStyle?.textContent, ".screen{color:red}");
+    assert.equal(allStyle?.textContent, ".all{color:red}");
 });
 
 test("lazy consolidation sorts by DOM cascade order rather than load event order", async () => {
@@ -289,7 +254,7 @@ test("lazy consolidation sorts by DOM cascade order rather than load event order
     assert.deepEqual(seen, [first, second]);
 });
 
-test("pending link loads and idle callbacks are cancelled on stop and restored links retain their anchors", () => {
+test("pending link loads and idle callbacks are cancelled on stop and retained links are re-enabled", () => {
     const scheduleStart = hoverPerformanceSource.indexOf("function scheduleLazyLink");
     const scheduleEnd = hoverPerformanceSource.indexOf("function startStylesheetConsolidation", scheduleStart);
     const stopStart = hoverPerformanceSource.indexOf("function stopStylesheetConsolidation");
@@ -302,10 +267,10 @@ test("pending link loads and idle callbacks are cancelled on stop and restored l
     const listeners = new Map<string, () => void>();
     const pendingLinkLoads = new Map();
     const cancelled: number[] = [];
-    const restored: string[] = [];
     const removed: string[] = [];
-    const head = { appendChild: (link: { href: string; }) => restored.push(link.href) };
-    const anchor = { parentNode: head, before: (link: { href: string; }) => restored.push(link.href), remove: () => removed.push("primary") };
+    const head = { appendChild: () => 0 };
+    const anchor = { parentNode: head, before: () => 0, remove: () => removed.push("primary") };
+    const mergedLink = { disabled: true, dataset: { vcMerged: "1" } as Record<string, string> };
     const module = { exports: {} as { scheduleLazyLink: (link: object) => void; stopStylesheetConsolidation: () => void; } };
     const link = {
         rel: "stylesheet", href: "https://discord.com/assets/loading.css", dataset: {}, disabled: false,
@@ -321,12 +286,9 @@ test("pending link loads and idle callbacks are cancelled on stop and restored l
         mergeIdleCallbacks: new Set([7]), cancelIdleCallback: (id: number) => cancelled.push(id),
         mergeTimers: [], lazyTimer: null, headObserver: null, cancelConsolidationWait: null, consolidationGen: 0,
         primarySweepInFlight: false, lazyFlushInFlight: false,
-        detachedLinks: [
-            { href: "a.css", media: "", crossOrigin: null, integrity: "", anchor },
-            { href: "b.css", media: "", crossOrigin: null, integrity: "", anchor: { parentNode: null } }
-        ],
+        popoutStyleStates: null,
         primaryMergedStyle: anchor, lazyMergedStyle: null, extraLazyMergedStyles: extraStyles, extraLazyMergedStyleSeq: 1,
-        document: { head, querySelectorAll: () => [], createElement: () => ({ href: "" }) },
+        document: { head, querySelectorAll: () => [mergedLink], createElement: () => ({ href: "" }) },
     });
     module.exports.scheduleLazyLink(link);
     module.exports.scheduleLazyLink(link);
@@ -336,7 +298,8 @@ test("pending link loads and idle callbacks are cancelled on stop and restored l
     assert.equal(listeners.size, 0);
     assert.equal(pendingLinkLoads.size, 0);
     assert.deepEqual(cancelled, [7]);
-    assert.deepEqual(restored, ["a.css", "b.css"]);
+    assert.equal(mergedLink.disabled, false);
+    assert.equal(mergedLink.dataset.vcMerged, undefined);
     assert.deepEqual(removed, ["primary", "extra"]);
     assert.equal(extraStyles.size, 0);
 });

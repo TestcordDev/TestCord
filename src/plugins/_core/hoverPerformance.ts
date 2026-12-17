@@ -393,14 +393,6 @@ async function fetchRawLinkCss(link: HTMLLinkElement): Promise<string | null> {
     }
 }
 
-interface DetachedLinkMeta {
-    href: string;
-    media: string;
-    crossOrigin: string | null;
-    integrity: string;
-    anchor: HTMLStyleElement;
-}
-
 let primaryMergedStyle: HTMLStyleElement | null = null;
 let lazyMergedStyle: HTMLStyleElement | null = null;
 const extraLazyMergedStyles = new Set<HTMLStyleElement>();
@@ -416,38 +408,12 @@ const pendingLinkLoads = new Map<HTMLLinkElement, () => void>();
 const mergeIdleCallbacks = new Set<number>();
 const inFlightLinks = new Set<HTMLLinkElement>();
 const mergedHrefs = new Set<string>();
-const detachedLinks: DetachedLinkMeta[] = [];
-
-function resolveAndDetachDuplicateLink(link: HTMLLinkElement, notifyLoad = true) {
+function retireMergedLink(link: HTMLLinkElement) {
+    mergedHrefs.add(link.href);
+    // Rspack only searches link nodes by href/data-rspack. Keep the loaded identity
+    // disabled at its original position; do not fake load events or refetch on stop.
     link.disabled = true;
     link.dataset.vcMerged = "1";
-    // When Rspack/Webpack appends a duplicate <link> for a boot CSS chunk whose
-    // original <link> was already consolidated and detached, resolve its load handler
-    // before removing the element so wreq.e(chunkId) completes immediately instead of
-    // hanging until Rspack's 120s ChunkLoadError timeout.
-    if (notifyLoad && link.isConnected && (link.hasAttribute("data-rspack-loading") || typeof link.onload === "function")) {
-        try {
-            link.dispatchEvent(new Event("load"));
-        } catch {
-            // Ignore errors from synthetic load notification while detaching duplicate link
-        }
-    }
-    link.remove();
-}
-
-function detachMergedLink(link: HTMLLinkElement, anchor: HTMLStyleElement) {
-    const { href } = link;
-    if (href && !mergedHrefs.has(href)) {
-        mergedHrefs.add(href);
-        detachedLinks.push({
-            href,
-            media: link.media,
-            crossOrigin: link.getAttribute("crossorigin"),
-            integrity: link.integrity,
-            anchor,
-        });
-    }
-    resolveAndDetachDuplicateLink(link, false);
 }
 
 async function fetchLinksCssOrdered(
@@ -458,18 +424,6 @@ async function fetchLinksCssOrdered(
     for (let i = 0; i < links.length; i++) {
         const link = links[i];
         if (inFlightLinks.has(link)) continue;
-        if (
-            link.isConnected &&
-            link.rel === "stylesheet" &&
-            !link.disabled &&
-            link.dataset.vcMerged !== "1" &&
-            link.dataset.vcConsolidateSkip !== "1" &&
-            link.href &&
-            mergedHrefs.has(link.href)
-        ) {
-            resolveAndDetachDuplicateLink(link);
-            continue;
-        }
         if (isEligibleStylesheetLink(link)) {
             inFlightLinks.add(link);
             eligible.push(link);
@@ -541,7 +495,7 @@ function mergeReadyLinks(ready: Array<{ link: HTMLLinkElement; css: string; }>, 
         style.media = first.link.media;
         style.textContent = parts.join("\n");
         first.link.before(style);
-        for (; i < end; i++) detachMergedLink(ready[i].link, style);
+        for (; i < end; i++) retireMergedLink(ready[i].link);
     }
 }
 
@@ -607,23 +561,15 @@ function scheduleLazyLink(link: HTMLLinkElement) {
     if (link.media && link.media !== "all" && link.media !== "screen") return;
     if (!link.href || !link.href.startsWith(location.origin)) return;
 
-    if (mergedHrefs.has(link.href)) {
-        resolveAndDetachDuplicateLink(link);
-        return;
-    }
-
-    const enqueue = () => {
+    const enqueue = (event?: Event) => {
         const listener = pendingLinkLoads.get(link);
         if (listener) {
             link.removeEventListener("load", listener);
             link.removeEventListener("error", listener);
         }
         pendingLinkLoads.delete(link);
+        if (event?.type === "error") return;
         if (!link.isConnected || link.dataset.vcMerged === "1" || link.dataset.vcConsolidateSkip === "1") return;
-        if (mergedHrefs.has(link.href)) {
-            resolveAndDetachDuplicateLink(link);
-            return;
-        }
         pendingLinks.add(link);
         if (lazyTimer === null) {
             lazyTimer = setTimeout(() => { void flushLazyLinks(); }, 500);
@@ -724,20 +670,6 @@ function stopStylesheetConsolidation() {
         mergedLinks[i].disabled = false;
         delete mergedLinks[i].dataset.vcMerged;
     }
-    if (document.head && detachedLinks.length > 0) {
-        for (let i = 0; i < detachedLinks.length; i++) {
-            const meta = detachedLinks[i];
-            const link = document.createElement("link");
-            link.rel = "stylesheet";
-            link.href = meta.href;
-            if (meta.media) link.media = meta.media;
-            if (meta.crossOrigin !== null) link.setAttribute("crossorigin", meta.crossOrigin);
-            if (meta.integrity) link.integrity = meta.integrity;
-            if (meta.anchor.parentNode === document.head) meta.anchor.before(link);
-            else document.head.appendChild(link);
-        }
-    }
-    detachedLinks.length = 0;
     mergedHrefs.clear();
     popoutStyleStates = new WeakMap<Window, PopoutStyleState>();
     primaryMergedStyle?.remove();

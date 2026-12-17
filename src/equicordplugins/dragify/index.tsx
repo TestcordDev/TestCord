@@ -18,7 +18,7 @@ import { ChannelStore, GuildStore, IconUtils, RelationshipStore, SelectedChannel
 import { beginDrag as beginSessionDrag, clearDragState, hasActiveDrag, isGuildDragActive, isInputDragSource, isUserDragActive, markInputDragSource, scheduleGuildCleanup, shouldIgnoreDrop, startDragWatchdog, stopDragState, touchDrag } from "./dragState";
 import { type GhostState, hideGhost as hideDragGhost, isGhostVisible, mountGhost as mountDragGhost, scheduleGhostPosition as scheduleDragGhostPosition, showGhost as showDragGhost, unmountGhost as unmountDragGhost } from "./ghost";
 import { clearInviteCache, createInvite, isGroupMessageChannel } from "./invite";
-import { type ChannelTarget, inspectDragEvent, type ResolvedDragTarget } from "./targets";
+import { type ChannelTarget, inspectDragEvent, isMessageInputEvent as isInputTargetEvent, type ResolvedDragTarget } from "./targets";
 import { collectPayloadStrings, type DropEntity, extractStrings, parseDragifyPayload, parseFromStrings, serializeDragEntity } from "./utils";
 
 const logger = new Logger("Dragify");
@@ -434,10 +434,10 @@ export default definePlugin({
 
     globalDragOver: (event: DragEvent) => {
         const inst = pluginInstance;
-        if (!inst || !inst.isMessageInputEvent(event)) return;
-        if (isInputDragSource()) return;
+        if (!inst || isInputDragSource()) return;
         const { dataTransfer } = event;
         if (!dataTransfer || dataTransfer.files?.length) return;
+        if (!inst.isMessageInputEvent(event)) return;
         if (!hasActiveDrag() && !hasDragifyTransfer(dataTransfer)) {
             const payloads = extractStrings(dataTransfer);
             if (!parseFromStrings(payloads, { ChannelStore, GuildStore, UserStore })) return;
@@ -548,8 +548,7 @@ export default definePlugin({
     },
 
     isMessageInputEvent(event: DragEvent): boolean {
-        const inspection = inspectDragTarget(event, this);
-        return inspection.hasMessageInput || (settings.store.allowChatBodyDrop && inspection.hasChatBody);
+        return isInputTargetEvent(event, settings.store.allowChatBodyDrop);
     },
 
     mountGhost() {

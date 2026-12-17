@@ -62,6 +62,7 @@ function ProfileCollections({ props }: { props: any; }) {
     const targetUser = props.user ?? props.currentUser;
     const targetUserId: string | null = targetUser?.id ?? null;
     const [readyUserId, setReadyUserId] = useState<string | null>(null);
+    const hasCollections = sortedProfileCollections.length > 0;
 
     useEffect(() => {
         const listener = () => forceUpdate(n => n + 1);
@@ -70,7 +71,7 @@ function ProfileCollections({ props }: { props: any; }) {
     }, []);
 
     useEffect(() => {
-        if (!targetUserId || sortedProfileCollections.length === 0) return;
+        if (!targetUserId || !hasCollections) return;
         let rafId = 0;
         let timerId: ReturnType<typeof setTimeout> | null = null;
         rafId = requestAnimationFrame(() => {
@@ -84,9 +85,9 @@ function ProfileCollections({ props }: { props: any; }) {
             if (rafId) cancelAnimationFrame(rafId);
             if (timerId !== null) clearTimeout(timerId);
         };
-    }, [targetUserId]);
+    }, [targetUserId, hasCollections]);
 
-    if (!targetUserId || readyUserId !== targetUserId || sortedProfileCollections.length === 0) {
+    if (!targetUserId || readyUserId !== targetUserId || !hasCollections) {
         return null;
     }
 

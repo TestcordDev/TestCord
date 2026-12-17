@@ -61,9 +61,9 @@ function getChannelMessagesMod(): ChannelMessagesCache | null {
 
 function recordActiveChannel() {
     try {
+        lastChannelSelectTs = performance.now();
         const id = SelectedChannelStore?.getChannelId?.();
         if (!id) return;
-        lastChannelSelectTs = performance.now();
         const idx = recentChannels.indexOf(id);
         if (idx !== -1) recentChannels.splice(idx, 1);
         recentChannels.push(id);

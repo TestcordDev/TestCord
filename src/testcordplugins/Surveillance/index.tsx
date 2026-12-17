@@ -17,7 +17,7 @@ import type { Activity, Channel, Guild, GuildMember, Message, OnlineStatus, Role
 import { ActivityType } from "@vencord/discord-types/enums";
 import { ChannelStore, GuildStore, IconUtils, Menu, PresenceStore, SettingsRouter, UserProfileStore, UserStore, VoiceStateStore } from "@webpack/common";
 
-import { addVoiceDuration, bindAccount, eventCategory, finishPresence, getAccountId, getProfileBaseline, getUserHistory, getUserPolicy, getWatchServers, getWatchTargets, isReady, loggingEnabled, notificationEnabled, observePresence, parseQuietTime, recordEvent, removeWatchTarget, saveProfileBaseline, saveWatchTargets, trimEvents } from "./store";
+import { addVoiceDuration, bindAccount, eventCategory, finishPresence, getAccountId, getEvents, getProfileBaseline, getUserHistory, getUserPolicy, getWatchServers, getWatchTargets, importLegacyEvents, isReady, loggingEnabled, notificationEnabled, observePresence, parseQuietTime, recordEvent, removeWatchTarget, saveProfileBaseline, saveWatchTargets, trimEvents } from "./store";
 import type { IdentityHistoryEntry, MessageAttachmentSnapshot, MessageSnapshot, SurveillanceEvent, SurveillanceEventType, SurveillanceScope, VoiceParticipantSnapshot, VoiceState, VoiceStateFlag } from "./types";
 
 const SETTINGS_ENTRY_KEY = "surveillance";
@@ -1423,6 +1423,24 @@ async function restoreAccount(account: string | null | undefined = UserStore.get
     serverTargetSet.clear();
     await bindAccount(account ?? undefined, settings.store.maxEvents);
     if (!active || token !== accountGeneration) return;
+    if (isReady()) {
+        if (getWatchTargets().length === 0) {
+            const legacy = (settings.store.targets ?? "").match(/\d+/g) ?? [];
+            if (legacy.length) setTargets(legacy);
+        }
+        if (getWatchServers().length === 0) {
+            const legacy = (settings.store.serverTargets ?? "").match(/\d+/g) ?? [];
+            if (legacy.length) setServerTargets(legacy);
+        }
+        if (getEvents().length === 0) {
+            try {
+                await importLegacyEvents();
+            } catch (error) {
+                console.error("Failed to import previous Surveillance events:", error);
+            }
+            if (!active || token !== accountGeneration) return;
+        }
+    }
     const users = [...getWatchTargets()];
     const servers = [...getWatchServers()];
     updateTargets(users.join(","));

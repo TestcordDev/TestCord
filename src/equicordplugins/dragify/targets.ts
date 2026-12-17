@@ -168,6 +168,12 @@ function resolveAvatarUserId(element: HTMLElement) {
     return extractUserFromAvatar(`${src} ${styleAttr} ${bgImage}`);
 }
 
+export function isMessageInputEvent(event: DragEvent, allowChatBodyDrop: boolean): boolean {
+    return collectAncestors(collectEventElements(event)).some(element =>
+        element.matches(messageInputSelector) || (allowChatBodyDrop && element.matches(chatBodySelector))
+    );
+}
+
 export function inspectDragEvent(event: DragEvent, context: InspectionContext): ResolvedDragTarget {
     return inspectElements(collectEventElements(event), context);
 }

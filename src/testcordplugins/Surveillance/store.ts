@@ -118,7 +118,7 @@ export async function loadEvents(limit = eventLimit): Promise<SurveillanceEvent[
     if (loading) return loading;
     const token = generation;
     const key = `Surveillance_account:${accountId}`;
-    loading = DataStore.get<AccountData>(key).then(saved => {
+    loading = writes.then(() => token === generation ? DataStore.get<AccountData>(key) : undefined).then(saved => {
         if (token !== generation) return [];
         if (saved && (!Array.isArray(saved.events) || !Array.isArray(saved.targets) || !Array.isArray(saved.serverTargets)
             || !saved.policies || !saved.history)) throw new Error("Invalid surveillance data. Stored data has not been overwritten.");

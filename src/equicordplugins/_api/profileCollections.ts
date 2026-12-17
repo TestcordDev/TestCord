@@ -35,9 +35,18 @@ export default definePlugin({
         {
             find: ".SIDEBAR,disableToolbar:",
             replacement: {
-                match: /(?<=\.SIDEBAR,disableToolbar:\i\.bot\}\)\]\}\),)\(0,\i\.jsx\)\(\i,\{user:(\i),currentUser:\i,displayProfile:(\i),channel:\i,[^}]{0,150}\}\)(?=\]}\))/,
+                match: /(?<=\.SIDEBAR,disableToolbar:\i\.bot\}\)\]\}\),)\(0,\i\.jsx\)\(\i,\{user:(\i),currentUser:\i,displayProfile:(\i),channel:\i,[^}]{0,150}\}\)(?=\]\}\))/,
                 replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:true})"
-            }
-        }
+            },
+        },
+        // full user profile modal v2: add collections after the profile details column's
+        // final note (sr) child. parentComponent:"UserProfileModalV2" is unique to module 191899.
+        {
+            find: 'parentComponent:"UserProfileModalV2"',
+            replacement: {
+                match: /!(\i)\.isNonUserBot\(\)&&\(0,\i\.jsx\)\(\i,\{userId:\1\.id\}\)(?=\]\}\))/,
+                replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,isSideBar:false})",
+            },
+        },
     ]
 });
