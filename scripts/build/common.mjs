@@ -267,12 +267,12 @@ export const globPlugins = (kind) => ({
                 "plugins/_api",
                 "plugins/_core",
                 "plugins",
+                "userplugins",
                 "equicordplugins",
                 "equicordplugins/_api",
                 "equicordplugins/_core",
                 "testcordplugins",
                 "Betterdiscordplugins/generated",
-                "userplugins",
             ];
             let code = "";
             let pluginsCode = "\n";

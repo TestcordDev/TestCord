@@ -108,10 +108,10 @@ const globNativesPlugin = (kind) => ({
             const pluginDirs = [
                 "plugins",
                 "plugins/_api",
+                "userplugins",
                 "equicordplugins",
                 "testcordplugins",
                 "Betterdiscordplugins",
-                "userplugins",
             ];
             let code = "";
             let i = 0;
