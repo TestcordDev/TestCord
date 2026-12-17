@@ -119,6 +119,36 @@ test("sidebar collections render once with the viewed user even without widgets"
     assert.equal(calls[0].isSideBar, true);
 });
 
+test("UserProfilePopout collections patch ignores widgets overlay helper and patches UserProfilePopout", () => {
+    const patch = collectionsPlugin.patches[0];
+    const find = canonicalizeMatch(patch.find);
+    assert.ok(find instanceof RegExp);
+
+    const overlayHelper = 'function A(e){let{user:n,onOpenProfile:r,includeWishlist:a=!0,exposureLocation:I="UserProfilePopout"}=e;return null}';
+    assert.equal(find.test(overlayHelper), false);
+
+    const popoutModule = 'function body(e){let{user:i,displayProfile:n,onOpenProfile:t}=e,j=n?.widgets!=null&&n.widgets.length>0;return(0,r.jsx)(Root,{children:[j&&(0,r.jsx)(Widgets,{user:i,widgets:n?.widgets,onOpenUserProfileModal:t})]})}function popout(){track("UserProfilePopout")}';
+    assert.equal(find.test(popoutModule), true);
+
+    const patched = applyPatch(popoutModule, patch, "collectionsPlugin");
+    const calls: Array<{ user: object; displayProfile: object; isSideBar: boolean; }> = [];
+    const body = vm.runInNewContext(`${patched};body`, {
+        Vencord: { Api: { ProfileCollections: { renderProfileCollections: (props: typeof calls[number]) => { calls.push(props); return "collection"; } } } },
+        r: { jsx: (type: string, props: unknown) => ({ type, props }) },
+        Root: "root",
+        Widgets: "widgets"
+    }) as (props: { user: object; displayProfile: object; onOpenProfile: () => void; }) => { props: { children: unknown[]; }; };
+
+    const user = { id: "1" };
+    const profile = { widgets: [] };
+    const rendered = body({ user, displayProfile: profile, onOpenProfile: () => {} });
+    assert.equal(rendered.props.children.filter(child => child === "collection").length, 1);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].user, user);
+    assert.equal(calls[0].displayProfile, profile);
+    assert.equal(calls[0].isSideBar, false);
+});
+
 for (const [id, plugin, patchIndex] of [
     [265705, favoritePlugin, 0],
     [903137, collectionsPlugin, 2]

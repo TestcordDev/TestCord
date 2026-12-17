@@ -14,10 +14,11 @@ export default definePlugin({
     authors: [Devs.thororen],
     patches: [
         // user profile popout (clicking someone's profile in chat) — inject after
-        // Discord's widgets component. Only matches the module that renders this
-        // popout variant; the other one ("ConjureBotProfileFooter") is patched below.
+        // Discord's widgets component. Require the widgets prop call alongside
+        // "UserProfilePopout" so we don't also match the widgets overlay helper
+        // (which uses exposureLocation="UserProfilePopout" without rendering widgets).
         {
-            find: '"UserProfilePopout"',
+            find: /user:\i,widgets:\i\??\.widgets,onOpenUserProfileModal:\i\}\).{0,2500}"UserProfilePopout"/s,
             replacement: {
                 match: /user:(\i),widgets:(\i)\??\.widgets,onOpenUserProfileModal:\i\}\)/,
                 replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:false})",
