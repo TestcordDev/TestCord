@@ -21,6 +21,8 @@ interface ReactionButton {
 }
 
 let reactionButtons: ReactionButton[] = [];
+const registeredButtonIds = new Set<string>();
+let startGeneration = 0;
 function generateId(): string {
     return Date.now().toString(36) + Math.random().toString(36).substring(2);
 }
@@ -176,6 +178,7 @@ export default definePlugin({
     settings,
 
     async start() {
+        const generation = ++startGeneration;
         try {
             const stored = await DataStore.get<ReactionButton[]>(BUTTONS_KEY) ?? [];
             reactionButtons = stored;
@@ -186,17 +189,18 @@ export default definePlugin({
         } catch {
             reactionButtons = [{ id: generateId(), emoji: "👍", label: "Like" }];
         }
+        if (generation !== startGeneration) return;
         this.registerButtons();
     },
 
     stop() {
+        startGeneration++;
         this.unregisterAllButtons();
     },
 
     unregisterAllButtons() {
-        for (const btn of reactionButtons) {
-            removeMessagePopoverButton(`vc-emoji-${btn.id}`);
-        }
+        for (const id of registeredButtonIds) removeMessagePopoverButton(id);
+        registeredButtonIds.clear();
     },
 
     registerButtons() {
@@ -204,6 +208,7 @@ export default definePlugin({
             const emojiParam = parseEmoji(btn.emoji);
             if (!emojiParam) continue;
 
+            registeredButtonIds.add(`vc-emoji-${btn.id}`);
             addMessagePopoverButton(`vc-emoji-${btn.id}`, message => {
                 const channel = ChannelStore.getChannel(message.channel_id);
                 if (!channel) return null;

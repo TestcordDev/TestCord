@@ -49,8 +49,17 @@ const settings = definePluginSettings({
 });
 
 // Regex to detect Discord IDs (usually 17-19 digit numbers)
+let cachedIdRegex: RegExp | undefined;
+let cachedIdRange = "";
+
 function createIdRegex(minLength: number, maxLength: number): RegExp {
-  return new RegExp(`\\b\\d{${minLength},${maxLength}}\\b`, "g");
+  const range = `${minLength},${maxLength}`;
+  if (!cachedIdRegex || cachedIdRange !== range) {
+    cachedIdRegex = new RegExp(`\\b\\d{${minLength},${maxLength}}\\b`, "g");
+    cachedIdRange = range;
+  }
+  cachedIdRegex.lastIndex = 0;
+  return cachedIdRegex;
 }
 
 // Check if an ID corresponds to a user
@@ -90,6 +99,8 @@ function isRoleId(id: string, channelId?: string): boolean {
   }
 }
 
+const URL_CHARACTER = /[:/.]/;
+
 // Check if an ID is already in a Discord mention or URL
 function isIdInContext(content: string, id: string, index: number): boolean {
   // Check context before the ID
@@ -110,7 +121,7 @@ function isIdInContext(content: string, id: string, index: number): boolean {
   }
 
   // Ignore if ID is part of a URL
-  if (before.match(/[:/.]/) || after.match(/[:/.]/)) {
+  if (URL_CHARACTER.test(before) || URL_CHARACTER.test(after)) {
     return true;
   }
 

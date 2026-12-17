@@ -51,6 +51,8 @@ const settings = definePluginSettings({
 });
 
 let running = false;
+let generation = 0;
+let inFlightGeneration: number | undefined;
 let clientId = "";
 let channel: BroadcastChannel | null = null;
 let intervalId: ReturnType<typeof setInterval> | undefined;
@@ -155,14 +157,15 @@ function applySingle(key: string, activity: Activity | null, ignored: string[], 
 
     const filtered = activity && shouldSync(activity, ignored) ? activity : null;
     const current = filtered ? stableStringify(filtered) : null;
-    if (mirrorApplied.has(key) && mirrorApplied.get(key) === current) return;
-    mirrorApplied.set(key, current);
+    if ((mirrorApplied.get(key) ?? null) === current) return;
 
     const socketId = `${MIRROR_PREFIX}${key}`;
     if (filtered) {
+        mirrorApplied.set(key, current);
         mirrored.add(socketId);
         FluxDispatcher.dispatch({ type: "LOCAL_ACTIVITY_UPDATE", activity: lodash.cloneDeep(filtered), socketId });
     } else {
+        mirrorApplied.delete(key);
         mirrored.delete(socketId);
         FluxDispatcher.dispatch({ type: "LOCAL_ACTIVITY_UPDATE", activity: null, socketId });
     }
@@ -176,7 +179,11 @@ function clearAllMirrored() {
     for (const key of mirrorApplied.keys()) mirrorApplied.delete(key);
 }
 
-async function publishOwn() {
+function isCurrentGeneration(currentGeneration: number): boolean {
+    return running && generation === currentGeneration;
+}
+
+async function publishOwn(currentGeneration: number) {
     const ignored = parseIgnored();
     if (!settings.store.shareMyActivity) {
         await unpublishAll();
@@ -205,6 +212,7 @@ async function publishOwn() {
             if (heartbeatDue(key, now)) {
                 lastHeartbeat.set(key, now);
                 await pushBridge(key, entry);
+                if (!isCurrentGeneration(currentGeneration)) return;
             }
             continue;
         }
@@ -221,6 +229,7 @@ async function publishOwn() {
         lastHeartbeat.set(key, now);
         kept.add(key);
         await pushBridge(key, payloads.get(key) ?? null);
+        if (!isCurrentGeneration(currentGeneration)) return;
     }
 
     for (const key of [...lastPushed.keys()]) {
@@ -230,6 +239,7 @@ async function publishOwn() {
         lastHeartbeat.delete(key);
         if (remoteSeen.has(key) && remoteSeen.get(key) !== published) continue;
         await pushBridge(key, null);
+        if (!isCurrentGeneration(currentGeneration)) return;
     }
 }
 
@@ -240,7 +250,7 @@ async function unpublishAll() {
     for (const key of keys) await pushBridge(key, null);
 }
 
-async function syncFromBridge() {
+async function syncFromBridge(currentGeneration: number) {
     if (!settings.store.mirrorActivities) {
         if (mirrored.size) clearAllMirrored();
         return;
@@ -254,6 +264,7 @@ async function syncFromBridge() {
         logger.debug("Bridge pull failed");
         return;
     }
+    if (!isCurrentGeneration(currentGeneration)) return;
     if (!entries || typeof entries !== "object") return;
 
     const now = Date.now();
@@ -263,6 +274,7 @@ async function syncFromBridge() {
         const { updatedAt } = value as { updatedAt?: unknown; };
         if (typeof updatedAt === "number" && now - updatedAt > tickMs() * STALE_TICKS) {
             await pushBridge(key, null);
+            if (!isCurrentGeneration(currentGeneration)) return;
             continue;
         }
         seen.add(key);
@@ -283,20 +295,26 @@ function handleBroadcastMessage(event: MessageEvent) {
 }
 
 async function tick() {
-    if (!running) return;
+    if (!running || inFlightGeneration === generation) return;
+    const currentGeneration = generation;
+    inFlightGeneration = currentGeneration;
     try {
-        await publishOwn();
-        await syncFromBridge();
+        await publishOwn(currentGeneration);
+        if (!isCurrentGeneration(currentGeneration)) return;
+        await syncFromBridge(currentGeneration);
+        if (!isCurrentGeneration(currentGeneration)) return;
         if (settings.store.mirrorActivities) {
             const now = Date.now();
             const ignored = parseIgnored();
-            for (const [key, applied] of mirrorApplied) {
-                if (applied == null || !isStale(key, now)) continue;
+            for (const key of mirrorApplied.keys()) {
+                if (!isStale(key, now)) continue;
                 applySingle(key, null, ignored, null);
             }
         }
     } catch (error) {
         logger.debug("Sync tick failed", error);
+    } finally {
+        if (inFlightGeneration === currentGeneration) inFlightGeneration = undefined;
     }
 }
 
@@ -317,6 +335,7 @@ export default definePlugin({
         </>
     ),
     start() {
+        generation++;
         running = true;
         clientId = Math.random().toString(36).slice(2, 10);
         if (typeof BroadcastChannel === "function") {
@@ -328,12 +347,15 @@ export default definePlugin({
     },
     stop() {
         running = false;
+        generation++;
         if (intervalId !== undefined) {
             clearInterval(intervalId);
             intervalId = undefined;
         }
         channel?.close();
         channel = null;
+        remoteSeen.clear();
+        remoteOwners.clear();
         remoteFreshAt.clear();
         lastHeartbeat.clear();
         clearAllMirrored();

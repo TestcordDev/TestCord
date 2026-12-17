@@ -271,6 +271,10 @@ function GifMakerModal({ url, isVideo, sourceWidth, sourceHeight, ...props }: Re
         }).catch(err => logger.error("auto-detect image failed", err));
     }, [sourceWidth, sourceHeight]);
 
+    useEffect(() => () => {
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+    }, [previewUrl]);
+
     useEffect(() => {
         const timer = setTimeout(() => {
             const gen = ++generationRef.current;
@@ -281,10 +285,7 @@ function GifMakerModal({ url, isVideo, sourceWidth, sourceHeight, ...props }: Re
                 if (gen !== generationRef.current) return;
                 setError(null);
                 setGifBlob(blob);
-                setPreviewUrl(prev => {
-                    if (prev) URL.revokeObjectURL(prev);
-                    return URL.createObjectURL(blob);
-                });
+                setPreviewUrl(URL.createObjectURL(blob));
                 setGenerating(false);
             }).catch((err: unknown) => {
                 if (gen !== generationRef.current) return;
@@ -294,7 +295,10 @@ function GifMakerModal({ url, isVideo, sourceWidth, sourceHeight, ...props }: Re
             });
         }, 300);
 
-        return () => clearTimeout(timer);
+        return () => {
+            clearTimeout(timer);
+            generationRef.current++;
+        };
     }, [options.captionMode, options.captionText, options.captionSize, options.fontFamily, options.bubbleTipX, options.bubbleTipY, options.bubbleTipBase, options.width, options.height]);
 
     const handlePreviewClick = (e: React.MouseEvent<HTMLImageElement>) => {

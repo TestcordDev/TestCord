@@ -166,31 +166,35 @@ async function readDirectoryEntry(entry: FileSystemDirectoryEntry): Promise<Reco
         const readBatch = async (): Promise<void> => {
             return new Promise((resolve, reject) => {
                 reader.readEntries(async entries => {
-                    if (entries.length === 0) {
-                        resolve();
-                        return;
-                    }
-
-                    for (const entry of entries) {
-                        const entryPath = path ? `${path}/${entry.name}` : entry.name;
-
-                        if (entry.isFile) {
-                            const file = await readFileEntry(entry as FileSystemFileEntry);
-                            totalBytes += file.size;
-                            totalFiles++;
-                            if (totalBytes > MAX_ZIP_SOURCE_BYTES || totalFiles > MAX_ZIP_SOURCE_FILES) {
-                                throw new Error("Folder is too large to zip.");
-                            }
-
-                            const arrayBuffer = await file.arrayBuffer();
-                            files[entryPath] = new Uint8Array(arrayBuffer);
-                        } else if (entry.isDirectory) {
-                            await readEntries(entry as FileSystemDirectoryEntry, entryPath);
+                    try {
+                        if (entries.length === 0) {
+                            resolve();
+                            return;
                         }
-                    }
 
-                    await readBatch();
-                    resolve();
+                        for (const entry of entries) {
+                            const entryPath = path ? `${path}/${entry.name}` : entry.name;
+
+                            if (entry.isFile) {
+                                const file = await readFileEntry(entry as FileSystemFileEntry);
+                                totalBytes += file.size;
+                                totalFiles++;
+                                if (totalBytes > MAX_ZIP_SOURCE_BYTES || totalFiles > MAX_ZIP_SOURCE_FILES) {
+                                    throw new Error("Folder is too large to zip.");
+                                }
+
+                                const arrayBuffer = await file.arrayBuffer();
+                                files[entryPath] = new Uint8Array(arrayBuffer);
+                            } else if (entry.isDirectory) {
+                                await readEntries(entry as FileSystemDirectoryEntry, entryPath);
+                            }
+                        }
+
+                        await readBatch();
+                        resolve();
+                    } catch (error) {
+                        reject(error);
+                    }
                 }, reject);
             });
         };

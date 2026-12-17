@@ -316,6 +316,21 @@ export const mergedEditTimestamps = new Map<string, number>();
 // cached merge must be rebuilt - editedTimestamp alone misses reaction-only
 // updates like poll votes.
 export const mergedLiveMessageRefs = new Map<string, unknown>();
+const MAX_MERGED_MESSAGES = 1000;
+
+export function cacheMergedMessage(id: string, merged: LoggedMessage, editTimestamp: number, liveMessage: unknown) {
+    mergedMessageCache.delete(id);
+    mergedEditTimestamps.delete(id);
+    mergedLiveMessageRefs.delete(id);
+    while (mergedMessageCache.size >= MAX_MERGED_MESSAGES) {
+        const oldest = mergedMessageCache.keys().next().value;
+        if (oldest === undefined) break;
+        invalidateLoggedCaches(oldest);
+    }
+    mergedMessageCache.set(id, merged);
+    mergedEditTimestamps.set(id, editTimestamp);
+    mergedLiveMessageRefs.set(id, liveMessage);
+}
 
 export function invalidateLoggedCaches(id: string) {
     invalidateMessageClassCache(id);

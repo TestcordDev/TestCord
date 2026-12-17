@@ -131,10 +131,8 @@ async function getActivity(signal: AbortSignal, updateGeneration: number): Promi
     }
 
     const artworkKey = track.artwork_url?.replace("-large", "-t500x500") ?? null;
-    const largeImage = artworkKey
-        ? await getAsset(appId, artworkKey)
-        : await getAsset(appId, "soundcloud");
     const smallImage = await getAsset(appId, "soundcloud");
+    const largeImage = artworkKey ? await getAsset(appId, artworkKey) : smallImage;
 
     if (!active || updateGeneration !== generation) return null;
 

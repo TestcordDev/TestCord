@@ -10,7 +10,7 @@ import { TestcordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, MessageStore, NavigationRouter, UserStore } from "@webpack/common";
 
-const reactions = new Map<string, string[]>();
+const reactions = new Map<string, { firstUserId: string; count: number; }>();
 let timeoutId: NodeJS.Timeout | null = null;
 
 const settings = definePluginSettings({
@@ -54,17 +54,19 @@ export default definePlugin({
 
             const name = emoji.name.toLowerCase();
 
-            reactions.set(name, (reactions.get(name) || []).concat(userId));
+            const reaction = reactions.get(name);
+            if (reaction) reaction.count++;
+            else reactions.set(name, { firstUserId: userId, count: 1 });
 
             if (timeoutId) {
                 clearTimeout(timeoutId);
             }
 
             timeoutId = setTimeout(() => {
-                reactions.forEach((userIds, emojiName) => {
-                    const user = UserStore.getUser(userIds[0]);
-                    const notificationBody = userIds.length > 1
-                        ? `You received ${userIds.length} reactions of ${emojiName}`
+                reactions.forEach(({ firstUserId, count }, emojiName) => {
+                    const user = UserStore.getUser(firstUserId);
+                    const notificationBody = count > 1
+                        ? `You received ${count} reactions of ${emojiName}`
                         : `${user?.username ?? "Someone"} reacted with ${emojiName} to your message`;
 
                     showNotification({

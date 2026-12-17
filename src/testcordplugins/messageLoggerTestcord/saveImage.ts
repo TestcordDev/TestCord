@@ -15,8 +15,10 @@ const log = new Logger("MessageLoggerTestcord");
 
 const MAX_BLOB_URL_CACHE = 128;
 const blobUrlCache = new Map<string, string>();
+let blobUrlGeneration = 0;
 
 export function clearBlobUrlCache(): void {
+    blobUrlGeneration++;
     for (const url of blobUrlCache.values()) {
         try { URL.revokeObjectURL(url); } catch { }
     }
@@ -107,6 +109,7 @@ export async function getAttachmentBlobUrl(att: LoggedAttachment): Promise<strin
         blobUrlCache.set(id, cached);
         return cached;
     }
+    const generation = blobUrlGeneration;
 
     if (!att.path) await ensureAttachmentSaved(att);
     if (!att.path) return undefined;
@@ -126,7 +129,7 @@ export async function getAttachmentBlobUrl(att: LoggedAttachment): Promise<strin
             if (bytes) dir = storedDir;
         }
     }
-    if (!bytes) return undefined;
+    if (!bytes || generation !== blobUrlGeneration) return undefined;
 
     const contentType = att.content_type || "application/octet-stream";
     const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: contentType }));
@@ -143,7 +146,9 @@ export async function getAttachmentBlobUrl(att: LoggedAttachment): Promise<strin
 }
 
 export async function restoreAttachmentBlobs(attachments: LoggedAttachment[]): Promise<void> {
+    const generation = blobUrlGeneration;
     for (const att of attachments) {
+        if (generation !== blobUrlGeneration) return;
         if (!att.id || !att.path || att.blobUrl) continue;
         try {
             await getAttachmentBlobUrl(att);

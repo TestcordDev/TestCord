@@ -1256,13 +1256,13 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, 
         let shouldRestorePrevious = false;
         let markedAsPatched = false;
 
-        const executePatch = traceFunctionWithResults(`patch by ${patch.plugin}`, (match: string | RegExp, replace: string) => {
+        const executePatch = IS_DEV || IS_REPORTER ? traceFunctionWithResults(`patch by ${patch.plugin}`, (match: string | RegExp, replace: string) => {
             if (typeof match !== "string" && match.global) {
                 match.lastIndex = 0;
             }
 
             return patchedCode.replace(match, replace);
-        });
+        }) : null;
 
         // We change all patch.replacement to array in PluginManager
         for (const replacement of patch.replacement as PatchReplacement[]) {
@@ -1275,8 +1275,17 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, 
 
             let newPatchedCode: string = "";
             try {
-                const [patchResult, totalTime] = executePatch(replacement.match, replacement.replace as string);
-                newPatchedCode = patchResult;
+                let totalTime = 0;
+                if (executePatch) {
+                    [newPatchedCode, totalTime] = executePatch(replacement.match, replacement.replace as string);
+                } else {
+                    const { match } = replacement;
+                    const replace = replacement.replace as string;
+                    if (typeof match !== "string" && match.global) {
+                        match.lastIndex = 0;
+                    }
+                    newPatchedCode = patchedCode.replace(match, replace);
+                }
 
                 if (IS_REPORTER) {
                     patchTimings.push([patch.plugin, moduleId, replacement.match, totalTime]);

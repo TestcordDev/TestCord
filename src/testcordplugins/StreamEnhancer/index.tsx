@@ -24,7 +24,7 @@ import { openSharePicker } from "./components/SharePicker";
 import { openStreamSettings } from "./components/StreamSettings";
 import { ViewerControls } from "./components/ViewerControls";
 import { mediaButtonMenuPatch, streamContextPatch, userContextPatch } from "./contextMenus";
-import { requestLocalPreview, setLocalPreviewChangeListener } from "./customPreviewImage";
+import { releaseLocalPreview, requestLocalPreview, setLocalPreviewChangeListener } from "./customPreviewImage";
 import { startImmersiveFullscreen, stopImmersiveFullscreen } from "./fullscreen";
 import { streamEnhancerPatches } from "./patches";
 import { startPreviewSender, stopPreviewSender } from "./previewSender";
@@ -109,7 +109,9 @@ const streamEnhancer = definePlugin({
     stop() {
         uninstallShareCapture();
         removeGlobalContextMenuPatch(mediaButtonMenuPatch);
+        releaseLocalPreview();
         stopCustomPreviewLoader();
+        streamEnhancerRuntime.setPreviewUploadTrigger(null);
         stopPreviewSender();
         stopImmersiveFullscreen();
         stopCameraControls();

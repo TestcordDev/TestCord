@@ -34,6 +34,7 @@ let current: Accent | null = null;
 let fadeTimer: ReturnType<typeof setInterval> | null = null;
 let pausedSince = 0;
 let lastImage: string | null = null;
+let imageController: AbortController | null = null;
 const cache = new Map<string, Accent>();
 
 function css(accent: Accent) {
@@ -91,9 +92,9 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     });
 }
 
-async function loadImageCors(url: string): Promise<HTMLImageElement | null> {
+async function loadImageCors(url: string, signal: AbortSignal): Promise<HTMLImageElement | null> {
     try {
-        const res = await fetch(url);
+        const res = await fetch(url, { signal });
         if (!res.ok) return null;
         const blob = await res.blob();
         const objectUrl = URL.createObjectURL(blob);
@@ -118,12 +119,12 @@ function samplePixels(image: HTMLImageElement) {
     return ctx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data;
 }
 
-async function accentFor(url: string): Promise<Accent | null> {
+async function accentFor(url: string, signal: AbortSignal): Promise<Accent | null> {
     const cached = cache.get(url);
     if (cached) return cached;
 
-    const image = await loadImageCors(url);
-    if (!image) return null;
+    const image = await loadImageCors(url, signal);
+    if (!image || signal.aborted) return null;
 
     let pixels: Uint8ClampedArray | null;
     try {
@@ -158,9 +159,12 @@ async function update() {
     const url = track.album?.image?.url;
     if (!url || url === lastImage) return;
     lastImage = url;
+    imageController?.abort();
+    const controller = new AbortController();
+    imageController = controller;
 
-    const accent = await accentFor(url);
-    if (accent && lastImage === url) fadeTo(accent);
+    const accent = await accentFor(url, controller.signal);
+    if (accent && !controller.signal.aborted && lastImage === url) fadeTo(accent);
 }
 
 export default definePlugin({
@@ -184,6 +188,8 @@ export default definePlugin({
 
     stop() {
         stopFade();
+        imageController?.abort();
+        imageController = null;
         styleNode?.remove();
         styleNode = null;
         current = null;

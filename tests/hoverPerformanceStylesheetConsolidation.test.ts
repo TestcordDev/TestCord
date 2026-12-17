@@ -182,101 +182,163 @@ test("resolveAndDetachDuplicateLink notifies Rspack load handler before removing
     assert.deepEqual(events, ["dispatch:load", "onload", "remove"]);
 });
 
-test("ensureMergedContainers places #vc-merged-discord-css-lazy after remaining Discord <link> stylesheets", () => {
-    const start = hoverPerformanceSource.indexOf("let primaryMergedStyle:");
+test("detaching an already loaded sheet does not replay its load handlers", () => {
+    const start = hoverPerformanceSource.indexOf("function resolveAndDetachDuplicateLink");
+    const end = hoverPerformanceSource.indexOf("async function fetchLinksCssOrdered", start);
+    const compiled = esbuild.transformSync(
+        hoverPerformanceSource.slice(start, end) + "\nmodule.exports = { detachMergedLink };",
+        { loader: "ts", format: "cjs", target: "es2022" }
+    ).code;
+    const module = { exports: {} as { detachMergedLink: (link: object, anchor: object) => void; } };
+    const events: string[] = [];
+    vm.runInNewContext(compiled, { module, exports: module.exports, Event, mergedHrefs: new Set(), detachedLinks: [] });
+    const link = {
+        href: "https://discord.com/assets/loaded.css",
+        sheet: {},
+        dataset: {},
+        isConnected: true,
+        getAttribute() { return null; },
+        hasAttribute() { return false; },
+        onload() { events.push("onload"); },
+        dispatchEvent() { this.onload(); },
+        remove() { events.push("remove"); }
+    };
+    module.exports.detachMergedLink(link, {});
+    assert.deepEqual(events, ["remove"]);
+});
+
+test("consolidation keeps contiguous runs at their stock positions without rewriting earlier batches", () => {
+    const start = hoverPerformanceSource.indexOf("function mergeReadyLinks");
     const end = hoverPerformanceSource.indexOf("async function consolidatePrimaryLinks", start);
-    assert.ok(start >= 0 && end > start, "container helpers not found");
+    assert.ok(start >= 0 && end > start);
+    const compiled = esbuild.transformSync(
+        hoverPerformanceSource.slice(start, end) + "\nmodule.exports = { mergeReadyLinks };",
+        { loader: "ts", format: "cjs", target: "es2022" }
+    ).code;
 
-    const helperSnippet =
-        hoverPerformanceSource.slice(start, hoverPerformanceSource.indexOf("function resolveAndDetachDuplicateLink", start)) +
-        hoverPerformanceSource.slice(hoverPerformanceSource.indexOf("function findLastDiscordStylesheetLink", start), end) +
-        "\nmodule.exports = { ensureMergedContainers };";
-
-    const compiled = esbuild.transformSync(helperSnippet, {
-        loader: "ts",
-        format: "cjs",
-        target: "es2022",
-    }).code;
-
-    type FakeNode = {
-        tagName: string;
-        id: string;
-        rel?: string;
-        href?: string;
-        dataset: Record<string, string>;
-        isConnected: boolean;
-        after: (node: FakeNode) => void;
-        compareDocumentPosition: (other: FakeNode) => number;
-    };
-    const headChildren: FakeNode[] = [];
-    const moveAfter = (anchor: FakeNode, node: FakeNode) => {
-        const cur = headChildren.indexOf(node);
-        if (cur !== -1) headChildren.splice(cur, 1);
-        const idx = headChildren.indexOf(anchor);
-        headChildren.splice(idx + 1, 0, node);
-        node.isConnected = true;
-    };
-    const makeNode = (tagName: string, extra: Partial<FakeNode> = {}): FakeNode => {
-        const node: FakeNode = {
-            tagName,
-            id: "",
-            dataset: {},
-            isConnected: false,
-            after(next: FakeNode) { moveAfter(node, next); },
-            compareDocumentPosition(other: FakeNode) {
-                const a = headChildren.indexOf(node);
-                const b = headChildren.indexOf(other);
-                return b > a ? 4 : 2;
-            },
-            ...extra,
-        };
-        return node;
-    };
-
-    const bootLink1 = makeNode("LINK", { rel: "stylesheet", href: "https://canary.discord.com/assets/100.css", isConnected: true });
-    const bootLink2 = makeNode("LINK", { rel: "stylesheet", href: "https://canary.discord.com/assets/908907.css", isConnected: true });
-    const extFont = makeNode("LINK", { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Foo", isConnected: true });
-    const userTheme = makeNode("STYLE", { id: "vencord-user-theme", isConnected: true });
-    headChildren.push(bootLink1, bootLink2, extFont, userTheme);
-
-    const head = {
-        querySelector(sel: string) {
-            if (sel === 'link[rel="stylesheet"]') return headChildren.find(n => n.tagName === "LINK" && n.rel === "stylesheet") ?? null;
-            return null;
-        },
-        querySelectorAll(sel: string) {
-            if (sel === 'link[rel="stylesheet"]') return headChildren.filter(n => n.tagName === "LINK" && n.rel === "stylesheet");
-            return [];
-        },
-        insertBefore(node: FakeNode, ref: FakeNode) {
-            const cur = headChildren.indexOf(node);
-            if (cur !== -1) headChildren.splice(cur, 1);
-            headChildren.splice(headChildren.indexOf(ref), 0, node);
-            node.isConnected = true;
-        },
-        prepend(node: FakeNode) {
-            headChildren.unshift(node);
-            node.isConnected = true;
-        },
-    };
-
-    const module = { exports: {} as { ensureMergedContainers?: () => boolean; } };
+    class FakeElement {
+        id = "";
+        media = "";
+        private css = "";
+        writes = 0;
+        get textContent() { return this.css; }
+        set textContent(value: string) { this.css = value; this.writes++; }
+        dataset: Record<string, string> = {};
+        constructor(readonly name: string) { }
+        get nextElementSibling() { return children[children.indexOf(this) + 1] ?? null; }
+        before(node: FakeElement) { children.splice(children.indexOf(this), 0, node); }
+        remove() { children.splice(children.indexOf(this), 1); }
+    }
+    const children: FakeElement[] = [];
+    const make = (name: string) => { const node = new FakeElement(name); children.push(node); return node; };
+    const a = make("boot-a");
+    const b = make("boot-b");
+    make("skipped-link");
+    const c = make("boot-c");
+    make("theme");
+    const d = make("lazy-d");
+    const module = { exports: {} as { mergeReadyLinks: (ready: Array<{ link: FakeElement; css: string; }>, primary: boolean) => void; } };
     vm.runInNewContext(compiled, {
-        module,
-        exports: module.exports,
-        location: { origin: "https://canary.discord.com" },
-        Node: { DOCUMENT_POSITION_FOLLOWING: 4 },
-        document: {
-            head,
-            createElement: (tag: string) => makeNode(tag.toUpperCase()),
-        },
+        module, exports: module.exports,
+        primaryMergedStyle: null, lazyMergedStyle: null,
+        extraLazyMergedStyles: new Set(), extraLazyMergedStyleSeq: 0,
+        isEligibleStylesheetLink: () => true,
+        detachMergedLink: (link: FakeElement) => link.remove(),
+        document: { createElement: () => new FakeElement("merged") }
     });
+    const ready = (link: FakeElement) => ({ link, css: `.${link.name}{color:red}` });
+    module.exports.mergeReadyLinks([ready(a), ready(b), ready(c)], true);
+    assert.deepEqual(children.map(n => n.name), ["merged", "skipped-link", "merged", "theme", "lazy-d"]);
+    assert.equal(children[0].textContent, ".boot-a{color:red}\n.boot-b{color:red}");
+    const originalStyles = children.filter(n => n.name === "merged");
+    const originalText = originalStyles.map(n => n.textContent);
+    module.exports.mergeReadyLinks([ready(d)], false);
+    assert.deepEqual(children.map(n => n.name), ["merged", "skipped-link", "merged", "theme", "merged"]);
+    assert.deepEqual(originalStyles.map(n => n.textContent), originalText);
+    assert.deepEqual(originalStyles.map(n => n.writes), [1, 1], "old CSS must never be reparsed for a new batch");
+    assert.equal(children.at(-1)?.id, "vc-merged-discord-css-lazy-1");
+    const screen = make("screen");
+    screen.media = "screen";
+    const all = make("all");
+    module.exports.mergeReadyLinks([ready(screen), ready(all)], false);
+    assert.equal(children.at(-2)?.media, "screen");
+    assert.equal(children.at(-1)?.media, "");
+    assert.equal(children.at(-2)?.textContent, ".screen{color:red}");
+    assert.equal(children.at(-1)?.textContent, ".all{color:red}");
+});
 
-    assert.equal(module.exports.ensureMergedContainers!(), true);
-    const ids = headChildren.map(n => n.id || n.href);
-    assert.ok(ids.indexOf("vc-merged-discord-css") < ids.indexOf(bootLink1.href!), "primary merged style stays at boot position");
-    assert.ok(ids.indexOf("vc-merged-discord-css-lazy") > ids.indexOf(bootLink2.href!), "lazy merged style must follow remaining Discord boot links");
-    assert.ok(ids.indexOf("vc-merged-discord-css-lazy") < ids.indexOf("vencord-user-theme"), "lazy merged style stays before user themes");
+test("lazy consolidation sorts by DOM cascade order rather than load event order", async () => {
+    const start = hoverPerformanceSource.indexOf("async function flushLazyLinks");
+    const end = hoverPerformanceSource.indexOf("function scheduleLazyLink", start);
+    const compiled = esbuild.transformSync(
+        hoverPerformanceSource.slice(start, end) + "\nmodule.exports = { flushLazyLinks };",
+        { loader: "ts", format: "cjs", target: "es2022" }
+    ).code;
+    const first = { compareDocumentPosition: () => 4 };
+    const second = { compareDocumentPosition: () => 2 };
+    const pendingLinks = new Set([second, first]);
+    const seen: object[] = [];
+    const module = { exports: {} as { flushLazyLinks: () => Promise<void>; } };
+    vm.runInNewContext(compiled, {
+        module, exports: module.exports, Node: { DOCUMENT_POSITION_FOLLOWING: 4 },
+        lazyTimer: null, lazyFlushInFlight: false, consolidationGen: 1, pendingLinks,
+        fetchLinksCssOrdered: async (batch: object[]) => batch.map(link => ({ link, css: "" })),
+        mergeReadyLinks: (ready: Array<{ link: object; }>) => seen.push(...ready.map(r => r.link)),
+    });
+    await module.exports.flushLazyLinks();
+    assert.deepEqual(seen, [first, second]);
+});
+
+test("pending link loads and idle callbacks are cancelled on stop and restored links retain their anchors", () => {
+    const scheduleStart = hoverPerformanceSource.indexOf("function scheduleLazyLink");
+    const scheduleEnd = hoverPerformanceSource.indexOf("function startStylesheetConsolidation", scheduleStart);
+    const stopStart = hoverPerformanceSource.indexOf("function stopStylesheetConsolidation");
+    const stopEnd = hoverPerformanceSource.indexOf("interface PopoutStyleState", stopStart);
+    const compiled = esbuild.transformSync(
+        hoverPerformanceSource.slice(scheduleStart, scheduleEnd) + hoverPerformanceSource.slice(stopStart, stopEnd)
+            + "\nmodule.exports = { scheduleLazyLink, stopStylesheetConsolidation };",
+        { loader: "ts", format: "cjs", target: "es2022" }
+    ).code;
+    const listeners = new Map<string, () => void>();
+    const pendingLinkLoads = new Map();
+    const cancelled: number[] = [];
+    const restored: string[] = [];
+    const removed: string[] = [];
+    const head = { appendChild: (link: { href: string; }) => restored.push(link.href) };
+    const anchor = { parentNode: head, before: (link: { href: string; }) => restored.push(link.href), remove: () => removed.push("primary") };
+    const module = { exports: {} as { scheduleLazyLink: (link: object) => void; stopStylesheetConsolidation: () => void; } };
+    const link = {
+        rel: "stylesheet", href: "https://discord.com/assets/loading.css", dataset: {}, disabled: false,
+        hasAttribute: () => true,
+        addEventListener: (type: string, listener: () => void) => listeners.set(type, listener),
+        removeEventListener: (type: string, listener: () => void) => { if (listeners.get(type) === listener) listeners.delete(type); }
+    };
+    const extraStyles = new Set([{ remove: () => removed.push("extra") }]);
+    vm.runInNewContext(compiled, {
+        module, exports: module.exports,
+        location: { origin: "https://discord.com" },
+        pendingLinkLoads, pendingLinks: new Set(), inFlightLinks: new Set(), mergedHrefs: new Set(),
+        mergeIdleCallbacks: new Set([7]), cancelIdleCallback: (id: number) => cancelled.push(id),
+        mergeTimers: [], lazyTimer: null, headObserver: null, cancelConsolidationWait: null, consolidationGen: 0,
+        primarySweepInFlight: false, lazyFlushInFlight: false,
+        detachedLinks: [
+            { href: "a.css", media: "", crossOrigin: null, integrity: "", anchor },
+            { href: "b.css", media: "", crossOrigin: null, integrity: "", anchor: { parentNode: null } }
+        ],
+        primaryMergedStyle: anchor, lazyMergedStyle: null, extraLazyMergedStyles: extraStyles, extraLazyMergedStyleSeq: 1,
+        document: { head, querySelectorAll: () => [], createElement: () => ({ href: "" }) },
+    });
+    module.exports.scheduleLazyLink(link);
+    module.exports.scheduleLazyLink(link);
+    assert.equal(listeners.size, 2);
+    assert.equal(pendingLinkLoads.size, 1);
+    module.exports.stopStylesheetConsolidation();
+    assert.equal(listeners.size, 0);
+    assert.equal(pendingLinkLoads.size, 0);
+    assert.deepEqual(cancelled, [7]);
+    assert.deepEqual(restored, ["a.css", "b.css"]);
+    assert.deepEqual(removed, ["primary", "extra"]);
+    assert.equal(extraStyles.size, 0);
 });
 
 test("FixDiscordCss scanUnmergedLinks does not stamp vcConsolidateSkip onto Discord links", () => {
@@ -320,6 +382,7 @@ test("injectPopoutStyles syncs merged Discord styles and links in DOM cascade or
         { tagName: "LINK", id: "", rel: "stylesheet", href: "https://discord.com/assets/already-merged.css", integrity: "", disabled: false, textContent: "", dataset: { vcMerged: "1" } },
         { tagName: "STYLE", id: "vc-merged-discord-css-lazy", textContent: ".overlay{position:fixed}", dataset: { vcHasStripped: "1" } },
         { tagName: "LINK", id: "", rel: "stylesheet", href: "https://discord.com/assets/fresh-lazy.css", integrity: "sha256-b", disabled: false, textContent: "", dataset: {} },
+        { tagName: "STYLE", id: "vc-merged-discord-css-lazy-1", textContent: ".gif{display:grid}", dataset: { vcHasStripped: "1" } },
     ];
 
     const popoutHeadChildren: FakeEl[] = [];
@@ -351,7 +414,10 @@ test("injectPopoutStyles syncs merged Discord styles and links in DOM cascade or
         URL,
         location: { href: "https://discord.com/channels/@me" },
         document: {
-            querySelectorAll() { return mainNodes; },
+            querySelectorAll(selector: string) {
+                assert.ok(selector.includes('style[id^="vc-merged-discord-css-lazy"]'));
+                return mainNodes;
+            },
         },
     });
 
@@ -373,6 +439,7 @@ test("injectPopoutStyles syncs merged Discord styles and links in DOM cascade or
             "LINK:https://discord.com/assets/skipped-boot.css",
             "STYLE#vc-merged-discord-css-lazy",
             "LINK:https://discord.com/assets/fresh-lazy.css",
+            "STYLE#vc-merged-discord-css-lazy-1",
         ]
     );
     assert.equal(popoutHeadChildren[0].textContent, ":root{--bg:#000}");

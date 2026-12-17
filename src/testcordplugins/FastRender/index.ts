@@ -6,12 +6,7 @@
 
 import definePlugin from "@utils/types";
 
-interface MergedRun {
-    style: HTMLStyleElement;
-    originals: Element[];
-}
-
-const mergedRuns: MergedRun[] = [];
+const mergedRuns = new Map<Element, Element[]>();
 
 function linkCss(el: Element): string | null {
     if (!(el instanceof HTMLLinkElement)) return null;
@@ -47,8 +42,18 @@ function merge(run: [Element, string][]) {
     style.dataset.fastRender = "1";
     style.textContent = run.map(([, text]) => text).join("");
     run[0][0].before(style);
-    for (const [el] of run) el.remove();
-    mergedRuns.push({ style, originals: run.map(([el]) => el) });
+    const originals: Element[] = [];
+    for (const [el] of run) {
+        const previous = mergedRuns.get(el);
+        if (previous) {
+            for (const original of previous) originals.push(original);
+            mergedRuns.delete(el);
+        } else {
+            originals.push(el);
+        }
+        el.remove();
+    }
+    mergedRuns.set(style, originals);
 }
 
 function compact() {
@@ -116,10 +121,10 @@ export default definePlugin({
         if (idleId !== undefined && typeof cancelIdleCallback === "function") cancelIdleCallback(idleId);
         idleId = undefined;
 
-        for (const { style, originals } of mergedRuns.reverse()) {
+        for (const [style, originals] of mergedRuns) {
             for (const original of originals) style.before(original);
             style.remove();
         }
-        mergedRuns.length = 0;
+        mergedRuns.clear();
     }
 });

@@ -121,7 +121,7 @@ export default definePlugin({
 
     async onBeforeMessageSend(_, message) {
         const { autoTranslate, targetLanguage } = settings.store;
-        if (!shouldTranslateOutgoingContent(message.content, targetLanguage, autoTranslate)) return;
+        if (!autoTranslate || !shouldTranslateOutgoingContent(message.content, targetLanguage)) return;
 
         let rateLimitMs = getTranslationRateLimitMs(targetLanguage);
         if (rateLimitMs > 0) {

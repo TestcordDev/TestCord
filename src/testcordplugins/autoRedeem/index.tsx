@@ -462,15 +462,24 @@ function pumpQueue() {
 
     while (queue.length > 0) {
         const now = Date.now();
-        const isReady = (item: QueueItem) => !item.readyAt || item.readyAt <= now;
-        // A gift that just landed in chat must not queue behind a channel warmup sweep or deferred drain.
-        let index = queue.findIndex(item => item.immediate && isReady(item));
-        const hasReadyImmediate = index >= 0;
+        let immediateIndex = -1;
+        let readyIndex = -1;
+        for (let i = 0; i < queue.length; i++) {
+            const item = queue[i];
+            if (item.readyAt && item.readyAt > now) continue;
+            if (readyIndex < 0) readyIndex = i;
+            if (item.immediate) {
+                immediateIndex = i;
+                break;
+            }
+        }
+        const hasReadyImmediate = immediateIndex >= 0;
         if (running >= getEffectiveConcurrency(hasReadyImmediate)) break;
 
+        let index = immediateIndex;
         if (!hasReadyImmediate) {
             if (running >= getConcurrency()) break;
-            index = queue.findIndex(isReady);
+            index = readyIndex;
         }
         if (index < 0) {
             let nextReady = Infinity;
@@ -554,6 +563,7 @@ const CONNECTION_KEEPALIVE_INTERVAL_MS = 45_000;
 let lastConnectionWarmupAt = 0;
 let lastApiActivityAt = 0;
 let connectionKeepaliveTimer: ReturnType<typeof setInterval> | undefined;
+let connectionWarmupController: AbortController | undefined;
 
 function markApiActivity() {
     lastApiActivityAt = Date.now();
@@ -589,11 +599,19 @@ function warmupConnection(force = false) {
 
     const gatewayUrl = resolveDiscordApiGatewayUrl();
     if (gatewayUrl && typeof fetch === "function") {
+        connectionWarmupController?.abort();
+        const controller = new AbortController();
+        connectionWarmupController = controller;
         void fetch(gatewayUrl, {
             method: "GET",
             credentials: "same-origin",
             cache: "no-store",
-        }).catch(error => logger.debug("AutoRedeem connection keepalive failed:", error));
+            signal: controller.signal,
+        }).catch(error => {
+            if (error?.name !== "AbortError") logger.debug("AutoRedeem connection keepalive failed:", error);
+        }).finally(() => {
+            if (connectionWarmupController === controller) connectionWarmupController = undefined;
+        });
         return;
     }
 
@@ -629,6 +647,8 @@ function startConnectionKeepalive() {
 function stopConnectionKeepalive() {
     cancelDeferredKeepalive?.();
     cancelDeferredKeepalive = undefined;
+    connectionWarmupController?.abort();
+    connectionWarmupController = undefined;
     if (connectionKeepaliveTimer !== undefined) {
         clearInterval(connectionKeepaliveTimer);
         connectionKeepaliveTimer = undefined;
@@ -1717,6 +1737,7 @@ export default definePlugin({
         pumpTimerAt = 0;
         resumeTimer = undefined;
         messageCodeState.reset();
+        pendingObservations.clear();
         captchaShield.reset();
         installFluxInterceptor();
         drainDeferredMessages();
@@ -1745,6 +1766,7 @@ export default definePlugin({
         clearPendingQueue();
         if (deferredMessages.size > 0) logger.debug(`AutoRedeem discarded ${deferredMessages.size} deferred message(s) while stopping.`);
         deferredMessages.clear();
+        pendingObservations.clear();
         drainingDeferred = false;
         running = 0;
         clearCaptchaRetry();

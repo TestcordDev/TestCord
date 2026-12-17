@@ -85,13 +85,11 @@ async function enforcePinnedSource() {
     enforcing = true;
 
     try {
-        if (pinnedSourceIndex === null || await resolveSourceIndex(pinnedSourceName) !== pinnedSourceIndex) {
-            pinnedSourceIndex = await resolveSourceIndex(pinnedSourceName);
-            if (pinnedSourceIndex === null) {
-                log(`pinned source ${pinnedSourceName} is gone, unpinning`);
-                await clearPin();
-                return;
-            }
+        pinnedSourceIndex = await resolveSourceIndex(pinnedSourceName);
+        if (pinnedSourceIndex === null) {
+            log(`pinned source ${pinnedSourceName} is gone, unpinning`);
+            await clearPin();
+            return;
         }
 
         const outputs = await pactlJson<PulseSourceOutput>(["list", "source-outputs"]);

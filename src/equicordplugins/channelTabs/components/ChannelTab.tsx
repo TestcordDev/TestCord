@@ -334,12 +334,15 @@ export default function ChannelTab(props: ChannelTabsProps & { index: number; })
     }, [isDropTarget, isDragging]);
 
     const ref = useRef<HTMLDivElement>(null);
+    const resizeCleanup = useRef<(() => void) | undefined>(undefined);
+    useEffect(() => () => resizeCleanup.current?.(), []);
     const lastSwapTimeRef = useRef(0);
     const SWAP_THROTTLE_MS = 100;
 
     const handleResizeStart = (e: React.MouseEvent) => {
         e.preventDefault();
         e.stopPropagation();
+        resizeCleanup.current?.();
 
         const startX = e.clientX;
         const startWidth = ref.current?.getBoundingClientRect().width || 0;
@@ -364,19 +367,21 @@ export default function ChannelTab(props: ChannelTabsProps & { index: number; })
             }
         };
 
-        const handleMouseUp = () => {
+        const cleanup = () => {
             document.removeEventListener("mousemove", handleMouseMove);
             document.removeEventListener("mouseup", handleMouseUp);
             document.body.style.cursor = "";
             document.body.style.userSelect = "";
-
-            settings.store.tabWidthScale = pendingScale;
-
-            if (ref.current) {
-                ref.current.style.removeProperty("--tab-width-scale");
-            }
+            ref.current?.style.removeProperty("--tab-width-scale");
+            resizeCleanup.current = undefined;
         };
 
+        const handleMouseUp = () => {
+            cleanup();
+            settings.store.tabWidthScale = pendingScale;
+        };
+
+        resizeCleanup.current = cleanup;
         document.addEventListener("mousemove", handleMouseMove);
         document.addEventListener("mouseup", handleMouseUp);
     };

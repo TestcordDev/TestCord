@@ -59,6 +59,8 @@ function collectAncestors(elements: HTMLElement[]): HTMLElement[] {
             if (!seen.has(current)) {
                 seen.add(current);
                 ancestors.push(current);
+            } else {
+                break;
             }
             current = current.parentElement;
         }

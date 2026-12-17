@@ -14,9 +14,15 @@ export interface DiffPart {
 import { DIFF_CACHE_MAX } from "@utils/cacheLimits";
 
 const diffCache = new Map<string, DiffPart[]>();
+let diffCacheGeneration = 0;
 
 function diffCacheKey(oldText: string, newText: string): string {
     return oldText + "\0" + newText;
+}
+
+export function clearDiffCache() {
+    diffCacheGeneration++;
+    diffCache.clear();
 }
 
 export function getCachedDiff(oldText: string, newText: string): DiffPart[] | undefined {
@@ -28,7 +34,9 @@ export function computeDiffAsync(oldText: string, newText: string): Promise<Diff
     const cached = diffCache.get(key);
     if (cached) return Promise.resolve(cached);
 
+    const generation = diffCacheGeneration;
     return exec(createWordDiff, oldText, newText).then(result => {
+        if (generation !== diffCacheGeneration) return result;
         diffCache.set(key, result);
         if (DIFF_CACHE_MAX < Infinity && diffCache.size > DIFF_CACHE_MAX) {
             const firstKey = diffCache.keys().next().value;

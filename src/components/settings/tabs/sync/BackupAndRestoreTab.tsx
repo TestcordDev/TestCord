@@ -33,7 +33,7 @@ import ConfigManager from "./ConfigManager";
 import SharedConfig from "./SharedConfig";
 
 function BackupAndRestoreTab() {
-    const settings = useSettings();
+    const settings = useSettings(["experimentalDataStoreExport"]);
 
     return (
         <SettingsTab>

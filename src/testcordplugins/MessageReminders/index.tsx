@@ -27,10 +27,7 @@ interface Reminder {
 
 let reminders: Reminder[] = [];
 let timer: ReturnType<typeof setInterval> | null = null;
-
-async function load() {
-    reminders = (await get<Reminder[]>(KEY)) ?? [];
-}
+let generation = 0;
 
 async function save() {
     await set(KEY, reminders);
@@ -153,12 +150,17 @@ export default definePlugin({
     },
 
     async start() {
-        await load();
+        const current = ++generation;
+        const saved = await get<Reminder[]>(KEY);
+        if (current !== generation) return;
+        reminders = saved ?? [];
         await checkDue();
+        if (current !== generation) return;
         timer = setInterval(checkDue, 30_000);
     },
 
     stop() {
+        generation++;
         if (timer) {
             clearInterval(timer);
             timer = null;

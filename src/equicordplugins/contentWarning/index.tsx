@@ -26,12 +26,7 @@ const WORDS_KEY = "ContentWarning_words";
 let triggerWords = [""];
 
 function safeMatchesRegex(s: string, r: string) {
-    if (r === "") return false;
-    try {
-        return s.match(new RegExp(r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    } catch {
-        return false;
-    }
+    return typeof s === "string" && typeof r === "string" && r !== "" && s.includes(r);
 }
 
 function TriggerContainer({ child }) {

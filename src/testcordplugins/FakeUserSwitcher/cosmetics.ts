@@ -53,15 +53,20 @@ export interface Cosmetics {
     frames: Array<{ skuId: string; name: string; config: CosmeticConfig; }>;
 }
 
+const normalizedDecorations = new WeakMap<object, { asset: string; skuId: string; animated: boolean; }>();
+
 export function normalizeAvatarDecoration(value: unknown): { asset: string; skuId: string; animated: boolean; } | undefined {
     if (!isObject(value)) return undefined;
     const decoration = value as Record<string, unknown>;
     if (typeof decoration.asset !== "string" || !decoration.asset) return undefined;
-    return {
-        asset: decoration.asset,
-        skuId: typeof decoration.skuId === "string" ? decoration.skuId : decoration.asset,
-        animated: typeof decoration.animated === "boolean" ? decoration.animated : decoration.asset.startsWith("a_"),
-    };
+    const { asset } = decoration;
+    const skuId = typeof decoration.skuId === "string" ? decoration.skuId : asset;
+    const animated = typeof decoration.animated === "boolean" ? decoration.animated : asset.startsWith("a_");
+    const cached = normalizedDecorations.get(value);
+    if (cached?.asset === asset && cached.skuId === skuId && cached.animated === animated) return cached;
+    const normalized = { asset, skuId, animated };
+    normalizedDecorations.set(value, normalized);
+    return normalized;
 }
 
 export async function loadCosmetics(): Promise<Cosmetics> {

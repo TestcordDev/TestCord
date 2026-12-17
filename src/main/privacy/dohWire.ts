@@ -73,19 +73,6 @@ export function parseDnsAnswer(msg: Buffer): string | null {
     return null;
 }
 
-async function fetchWithTimeout(fetchFn: DohFetchLike, url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
-    try {
-        return await fetchFn(url, {
-            ...init,
-            signal: controller.signal
-        });
-    } finally {
-        clearTimeout(timeoutId);
-    }
-}
-
 async function parseDoHResponse(res: Response): Promise<string | null> {
     const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
     if (contentType.includes("json")) {
@@ -106,37 +93,45 @@ export async function queryDoH(fetchFn: DohFetchLike, dohUrl: string, hostname: 
     const remainingMs = () => deadline - Date.now();
     const wireQuery = buildDnsQuery(hostname);
     const separator = dohUrl.includes("?") ? "&" : "?";
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
+    try {
+        // Standard RFC 8484 POST (application/dns-message)
+        let res = await fetchFn(dohUrl, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/dns-message",
+                "Accept": "application/dns-message"
+            },
+            body: new Uint8Array(wireQuery),
+            signal: controller.signal
+        });
 
-    // Standard RFC 8484 POST (application/dns-message)
-    let res = await fetchWithTimeout(fetchFn, dohUrl, {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/dns-message",
-            "Accept": "application/dns-message"
-        },
-        body: new Uint8Array(wireQuery)
-    }, Math.max(100, remainingMs()));
+        // Fallback to RFC 8484 GET (?dns=<base64url>) for GET-only servers
+        if (!res.ok && FALLBACK_STATUS_CODES.has(res.status) && remainingMs() > 50) {
+            await res.body?.cancel().catch(() => { });
+            const dnsParam = wireQuery.toString("base64url");
+            res = await fetchFn(`${dohUrl}${separator}dns=${dnsParam}`, {
+                headers: { "Accept": "application/dns-message" },
+                signal: controller.signal
+            });
+        }
 
-    // Fallback to RFC 8484 GET (?dns=<base64url>) for GET-only servers
-    if (!res.ok && FALLBACK_STATUS_CODES.has(res.status) && remainingMs() > 50) {
-        await res.body?.cancel().catch(() => { });
-        const dnsParam = wireQuery.toString("base64url");
-        res = await fetchWithTimeout(fetchFn, `${dohUrl}${separator}dns=${dnsParam}`, {
-            headers: { "Accept": "application/dns-message" }
-        }, remainingMs());
+        // Fallback to JSON DoH (?name=...&type=A) for JSON-only custom endpoints
+        if (!res.ok && FALLBACK_STATUS_CODES.has(res.status) && remainingMs() > 50) {
+            await res.body?.cancel().catch(() => { });
+            res = await fetchFn(`${dohUrl}${separator}name=${encodeURIComponent(hostname)}&type=A`, {
+                headers: { "Accept": "application/dns-json" },
+                signal: controller.signal
+            });
+        }
+
+        if (!res.ok) {
+            await res.body?.cancel().catch(() => { });
+            throw new Error(`HTTP ${res.status}`);
+        }
+        return await parseDoHResponse(res);
+    } finally {
+        clearTimeout(timeoutId);
     }
-
-    // Fallback to JSON DoH (?name=...&type=A) for JSON-only custom endpoints
-    if (!res.ok && FALLBACK_STATUS_CODES.has(res.status) && remainingMs() > 50) {
-        await res.body?.cancel().catch(() => { });
-        res = await fetchWithTimeout(fetchFn, `${dohUrl}${separator}name=${encodeURIComponent(hostname)}&type=A`, {
-            headers: { "Accept": "application/dns-json" }
-        }, remainingMs());
-    }
-
-    if (!res.ok) {
-        await res.body?.cancel().catch(() => { });
-        throw new Error(`HTTP ${res.status}`);
-    }
-    return await parseDoHResponse(res);
 }

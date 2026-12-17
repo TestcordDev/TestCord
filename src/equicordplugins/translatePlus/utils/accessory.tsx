@@ -12,7 +12,7 @@ import { Parser, useEffect, useState } from "@webpack/common";
 import { Icon } from "./icon";
 import { translate } from "./translator";
 
-const setters = new Map();
+const setters = new Map<string, Map<(translation: Translation) => void, string>>();
 
 export function Accessory({ message }: { message: Message; }) {
     const [translation, setTranslation] = useState<Translation | undefined>(undefined);
@@ -20,10 +20,15 @@ export function Accessory({ message }: { message: Message; }) {
     useEffect(() => {
         if ((message as any).vencordEmbeddedBy) return;
 
-        setters.set(message.id, setTranslation);
+        let messageSetters = setters.get(message.id);
+        if (!messageSetters) setters.set(message.id, messageSetters = new Map());
+        messageSetters.set(setTranslation, message.content);
 
-        return () => void setters.delete(message.id);
-    }, []);
+        return () => {
+            messageSetters.delete(setTranslation);
+            if (messageSetters.size === 0) setters.delete(message.id);
+        };
+    }, [message.id, message.content]);
 
     if (!translation) return null;
 
@@ -38,5 +43,9 @@ export function Accessory({ message }: { message: Message; }) {
 }
 
 export async function handleTranslate(message: Message) {
-    setters.get(message.id)!(await translate(message.content));
+    const { content } = message;
+    const translation = await translate(content);
+    setters.get(message.id)?.forEach((source, setter) => {
+        if (source === content) setter(translation);
+    });
 }

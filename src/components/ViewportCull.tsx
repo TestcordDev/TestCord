@@ -50,8 +50,9 @@ export function ViewportCull({
                     setIsVisible(true);
                 } else {
                     // Save last rendered height to prevent layout shift when unmounting
-                    if (element.clientHeight > 0) {
-                        setRecordedHeight(element.clientHeight);
+                    const height = element.clientHeight;
+                    if (height > 0) {
+                        setRecordedHeight(height);
                     }
                     setIsVisible(false);
                 }

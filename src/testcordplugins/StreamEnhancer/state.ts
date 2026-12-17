@@ -89,6 +89,9 @@ let autoWatchAllStreamsOnJoin = false;
 let autoWatchRetryTimeout: ReturnType<typeof setTimeout> | null = null;
 let autoWatchPollTimeout: ReturnType<typeof setTimeout> | null = null;
 let persistAutoWatchPreferencesTimeout: ReturnType<typeof setTimeout> | null = null;
+let autoWatchActive = false;
+let autoWatchGeneration = 0;
+let autoWatchPollGeneration = 0;
 // True from the first change until its save lands. A reload in that window would read the
 // stored value, which is older than memory, and wipe the change.
 let autoWatchPreferencesDirty = false;
@@ -455,11 +458,15 @@ const autoWatchConfiguredStreams = () => {
 };
 
 const scheduleAutoWatchConfiguredStreams = () => {
+    if (!autoWatchActive) return;
     if (autoWatchRetryTimeout != null) clearTimeout(autoWatchRetryTimeout);
+    const generation = autoWatchGeneration;
 
     autoWatchRetryTimeout = setTimeout(() => {
         autoWatchRetryTimeout = null;
-        void loadAutoWatchPreferences().then(autoWatchConfiguredStreams);
+        void loadAutoWatchPreferences().then(() => {
+            if (autoWatchActive && generation === autoWatchGeneration) autoWatchConfiguredStreams();
+        });
     }, autoWatchRetryDelayMs);
 };
 
@@ -482,9 +489,13 @@ const clearAutoWatchPoll = () => {
 };
 
 export const pollAutoWatchConfiguredStreams = (deadline = Date.now() + autoWatchPollDurationMs) => {
+    if (!autoWatchActive) return;
     clearAutoWatchPoll();
+    const generation = autoWatchGeneration;
+    const poll = ++autoWatchPollGeneration;
 
     void loadAutoWatchPreferences().then(() => {
+        if (!autoWatchActive || generation !== autoWatchGeneration || poll !== autoWatchPollGeneration) return;
         autoWatchConfiguredStreams();
 
         if (Date.now() >= deadline) return;
@@ -496,25 +507,32 @@ export const pollAutoWatchConfiguredStreams = (deadline = Date.now() + autoWatch
     });
 };
 
+const onAutoWatchVoiceSelect = () => pollAutoWatchConfiguredStreams();
+
 export const startAutoWatch = () => {
+    autoWatchActive = true;
+    autoWatchGeneration++;
     applicationStreamingStore?.addChangeListener?.(scheduleAutoWatchConfiguredStreams);
     channelRtcStore?.addChangeListener?.(scheduleAutoWatchConfiguredStreams);
     FluxDispatcher.subscribe("RTC_CONNECTION_VIDEO", handleRtcStreamConnection);
     FluxDispatcher.subscribe("RTC_CONNECTION_STATE", handleRtcStreamConnection);
     FluxDispatcher.subscribe("STREAM_CREATE", scheduleAutoWatchConfiguredStreams);
     FluxDispatcher.subscribe("VOICE_CHANNEL_SELECT", scheduleAutoWatchConfiguredStreams);
-    FluxDispatcher.subscribe("VOICE_CHANNEL_SELECT", pollAutoWatchConfiguredStreams);
+    FluxDispatcher.subscribe("VOICE_CHANNEL_SELECT", onAutoWatchVoiceSelect);
     pollAutoWatchConfiguredStreams();
 };
 
 export const stopAutoWatch = () => {
+    autoWatchActive = false;
+    autoWatchGeneration++;
+    autoWatchPollGeneration++;
     applicationStreamingStore?.removeChangeListener?.(scheduleAutoWatchConfiguredStreams);
     channelRtcStore?.removeChangeListener?.(scheduleAutoWatchConfiguredStreams);
     FluxDispatcher.unsubscribe("RTC_CONNECTION_VIDEO", handleRtcStreamConnection);
     FluxDispatcher.unsubscribe("RTC_CONNECTION_STATE", handleRtcStreamConnection);
     FluxDispatcher.unsubscribe("STREAM_CREATE", scheduleAutoWatchConfiguredStreams);
     FluxDispatcher.unsubscribe("VOICE_CHANNEL_SELECT", scheduleAutoWatchConfiguredStreams);
-    FluxDispatcher.unsubscribe("VOICE_CHANNEL_SELECT", pollAutoWatchConfiguredStreams);
+    FluxDispatcher.unsubscribe("VOICE_CHANNEL_SELECT", onAutoWatchVoiceSelect);
 
     if (autoWatchRetryTimeout != null) {
         clearTimeout(autoWatchRetryTimeout);

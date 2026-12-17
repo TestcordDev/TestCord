@@ -156,19 +156,23 @@ function MessagePreview({ channelId, messageId }) {
 function useMessage(channelId, messageId) {
     const cachedMessage = useStateFromStores(
         [MessageStore],
-        () => MessageStore.getMessage(channelId, messageId)
+        () => MessageStore.getMessage(channelId, messageId),
+        [channelId, messageId]
     );
-    const [message, setMessage] = useState<Message | undefined>(cachedMessage);
+    const [fetched, setFetched] = useState<{ channelId: string; messageId: string; value: Message | undefined; } | null>(null);
+    const message = cachedMessage ?? (fetched && fetched.channelId === channelId && fetched.messageId === messageId ? fetched.value : undefined);
     useEffect(() => {
-        if (message == null)
-            (async () => {
-                const rawMessage = await TestcordRequestCoordinator.fetchMessageAround(channelId, messageId);
-                if (rawMessage == null) return;
-                const message = MessageStore.getMessages(channelId)
-                    .receiveMessage(rawMessage)
-                    .get(messageId);
-                setMessage(message);
-            })();
-    });
+        if (message != null) return;
+        let cancelled = false;
+        (async () => {
+            const rawMessage = await TestcordRequestCoordinator.fetchMessageAround(channelId, messageId);
+            if (cancelled || rawMessage == null) return;
+            const next = MessageStore.getMessages(channelId)
+                .receiveMessage(rawMessage)
+                .get(messageId);
+            if (!cancelled) setFetched({ channelId, messageId, value: next });
+        })();
+        return () => { cancelled = true; };
+    }, [channelId, messageId, message]);
     return message;
 }

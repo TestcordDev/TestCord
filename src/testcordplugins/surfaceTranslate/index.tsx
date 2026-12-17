@@ -191,14 +191,16 @@ function drainTranslationQueue() {
             setTranslationCache(item.key, { original: item.text, translated });
             item.onTranslated();
         }).catch(error => {
+            if (generation !== item.generation) return;
             if (error instanceof Error && error.name === "AbortError") return;
             if (Date.now() >= rateLimitedUntil) {
                 addSkippedTranslation(item.key);
                 logger.warn("Surface translation failed", error);
             }
         }).finally(() => {
-            inProgress.delete(item.key);
             abortControllers.delete(controller);
+            if (generation !== item.generation) return;
+            inProgress.delete(item.key);
             activeFetches = Math.max(0, activeFetches - 1);
             drainTranslationQueue();
         });
@@ -225,6 +227,7 @@ async function fetchTranslation(text: string, signal: AbortSignal): Promise<stri
 
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(targetLanguage)}&dt=t&dj=1&q=${encodeURIComponent(text)}`;
     const response = await fetch(url, { signal });
+    if (signal.aborted) return null;
     if (response.status === 429) {
         rateLimitedUntil = Date.now() + 60_000;
         if (!hasLoggedRateLimit) {

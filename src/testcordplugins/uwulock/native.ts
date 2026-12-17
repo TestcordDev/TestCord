@@ -89,8 +89,16 @@ async function readStagedBytes(res: Response, maxBytes: number, signal: AbortSig
 async function waitAbortable(ms: number, signal: AbortSignal) {
     if (ms <= 0) return;
     await new Promise<void>((resolve, reject) => {
-        const t = setTimeout(resolve, ms);
-        signal.addEventListener("abort", () => { clearTimeout(t); reject(new Error("aborted")); }, { once: true });
+        const onAbort = () => {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", onAbort);
+            reject(new Error("aborted"));
+        };
+        const timer = setTimeout(() => {
+            signal.removeEventListener("abort", onAbort);
+            resolve();
+        }, ms);
+        signal.addEventListener("abort", onAbort, { once: true });
     });
 }
 

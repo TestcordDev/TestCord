@@ -248,6 +248,13 @@ function applyPhantomClassToMessage(channelId: string, messageId: string): void 
 function removePhantomMessage(msg: ScheduledMessage): void {
     const messageId = `scheduled-${msg.id}`;
     phantomMessageMap.delete(messageId);
+    pendingReactions.delete(msg.id);
+    const timeout = pendingRecreations.get(messageId);
+    if (timeout !== undefined) clearTimeout(timeout);
+    pendingRecreations.delete(messageId);
+    for (const key of recentReactionChanges.keys()) {
+        if (key.startsWith(`${messageId}:`)) recentReactionChanges.delete(key);
+    }
     FluxDispatcher.dispatch({ type: "MESSAGE_DELETE", channelId: msg.channelId, id: messageId, mlDeleted: true });
 }
 

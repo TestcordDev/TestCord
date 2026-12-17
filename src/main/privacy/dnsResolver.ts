@@ -559,8 +559,9 @@ class DnsResolverEngine {
         }
 
         this.isDiagnosticRunning = true;
-        this.abortDiagnosticController = new AbortController();
-        const { signal } = this.abortDiagnosticController;
+        const controller = new AbortController();
+        this.abortDiagnosticController = controller;
+        const { signal } = controller;
 
         this.addLog("info", `Starting Diagnostic Test [Mode: ${mode.toUpperCase()}]...`);
 
@@ -629,8 +630,10 @@ class DnsResolverEngine {
                 this.addLog("error", `Diagnostic failed: ${err?.message || err}`);
             }
         } finally {
-            this.isDiagnosticRunning = false;
-            this.abortDiagnosticController = null;
+            if (this.abortDiagnosticController === controller) {
+                this.isDiagnosticRunning = false;
+                this.abortDiagnosticController = null;
+            }
         }
     }
 }

@@ -106,16 +106,20 @@ export function getCachedZip(url: string): ZipPreviewCacheState {
 
     const promise = loadZip(url)
         .then(result => {
-            zipCache.set(url, { status: "resolved", result });
-            trimZipCache();
+            if (zipCache.get(url) === pending) {
+                zipCache.set(url, { status: "resolved", result });
+                trimZipCache();
+            }
             return result;
         })
         .catch(error => {
             const message = error instanceof Error ? error.message : "Failed to preview ZIP.";
-            if (message === CANCELLED_PREVIEW_MESSAGE || message === NATIVE_UNAVAILABLE_MESSAGE) zipCache.delete(url);
-            else {
-                zipCache.set(url, { status: "rejected", message });
-                trimZipCache();
+            if (zipCache.get(url) === pending) {
+                if (message === CANCELLED_PREVIEW_MESSAGE || message === NATIVE_UNAVAILABLE_MESSAGE) zipCache.delete(url);
+                else {
+                    zipCache.set(url, { status: "rejected", message });
+                    trimZipCache();
+                }
             }
             throw error;
         });

@@ -17,26 +17,31 @@
 */
 
 export function makeLazy<T>(factory: () => T, attempts = 5, getVersion?: () => number): () => T {
+    let pendingFactory: (() => T) | undefined = factory;
     let tries = 0;
     let cache: T;
     let resolved = false;
     let lastFailedVersion = -1;
     return () => {
-        if (!resolved && attempts > tries) {
+        if (!resolved && attempts > tries && pendingFactory) {
             const version = getVersion ? getVersion() : -1;
             if (version !== -1 && version === lastFailedVersion) {
                 return cache;
             }
             tries++;
-            cache = factory();
+            cache = pendingFactory();
             if (cache !== undefined) {
                 resolved = true;
             } else {
                 lastFailedVersion = version;
                 if (attempts === tries) {
                     resolved = true;
-                    console.error("Lazy factory failed:", factory);
+                    console.error("Lazy factory failed:", pendingFactory);
                 }
+            }
+            if (resolved) {
+                pendingFactory = undefined;
+                getVersion = undefined;
             }
         }
         return cache;
@@ -156,6 +161,7 @@ function scheduleLazyTickAdvance() {
  * @example const mod = proxyLazy(() => findByProps("blah")); console.log(mod.blah);
  */
 export function proxyLazy<T>(factory: () => T, attempts = 5, isChild = false, getVersion?: () => number): T {
+    let pendingFactory: (() => T) | undefined = factory;
     const createdTick = isChild ? -1 : lazyTickId;
     if (!isChild)
         scheduleLazyTickAdvance();
@@ -168,13 +174,13 @@ export function proxyLazy<T>(factory: () => T, attempts = 5, isChild = false, ge
     const proxyDummy = Object.assign(function () { }, {
         [SYM_LAZY_CACHED]: void 0 as T | undefined,
         [SYM_LAZY_GET]() {
-            if (!resolved && attempts > tries) {
+            if (!resolved && attempts > tries && pendingFactory) {
                 const version = getVersion ? getVersion() : -1;
                 if (version !== -1 && version === lastFailedVersion) {
                     return cached;
                 }
                 tries++;
-                cached = factory();
+                cached = pendingFactory();
                 proxyDummy[SYM_LAZY_CACHED] = cached;
                 if (cached != null) {
                     resolved = true;
@@ -183,8 +189,12 @@ export function proxyLazy<T>(factory: () => T, attempts = 5, isChild = false, ge
                     lastFailedVersion = version;
                     if (attempts === tries) {
                         resolved = true;
-                        console.error("Lazy factory failed:", factory);
+                        console.error("Lazy factory failed:", pendingFactory);
                     }
+                }
+                if (resolved) {
+                    pendingFactory = undefined;
+                    getVersion = undefined;
                 }
             }
             return cached;

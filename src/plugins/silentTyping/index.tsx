@@ -30,6 +30,15 @@ import { Channel } from "@vencord/discord-types";
 import { ChannelStore, FluxDispatcher, Menu, MessageStore, React, SelectedChannelStore, useEffect, UserStore } from "@webpack/common";
 
 const rerenderListeners = new Set<() => void>();
+const rerenderTimeouts = new Set<ReturnType<typeof setTimeout>>();
+const CHAT_TOGGLE_KEYS = [
+    "enabledGlobally", "chatIcon", "defaultHidden", "enabledLocations", "disabledLocations",
+    "alwaysEnableInActiveVoiceChat", "temporaryEnableThresholdServers", "temporaryEnableThresholdDirectMessages",
+    "chatIconLeftClickAction", "chatIconMiddleClickAction", "chatIconRightClickAction"
+] as const;
+const CHAT_INDICATOR_KEYS = ["hideChatBoxTypingIndicators"] as const;
+const MEMBER_INDICATOR_KEYS = ["hideMembersListTypingIndicators"] as const;
+const DM_INDICATOR_KEYS = ["hideDmListTypingIndicators"] as const;
 
 function triggerChatToggleRerender() {
     for (const listener of rerenderListeners) {
@@ -191,19 +200,7 @@ const SilentTypingChatToggle: ChatBarButtonFactory = ({ channel, type }) => {
         chatIconLeftClickAction,
         chatIconMiddleClickAction,
         chatIconRightClickAction,
-    } = settings.use([
-        "enabledGlobally",
-        "chatIcon",
-        "defaultHidden",
-        "enabledLocations",
-        "disabledLocations",
-        "alwaysEnableInActiveVoiceChat",
-        "temporaryEnableThresholdServers",
-        "temporaryEnableThresholdDirectMessages",
-        "chatIconLeftClickAction",
-        "chatIconMiddleClickAction",
-        "chatIconRightClickAction",
-    ]);
+    } = settings.use(CHAT_TOGGLE_KEYS);
 
     const forceUpdate = useForceUpdater();
 
@@ -403,15 +400,15 @@ const ChatBarContextCheckbox: NavContextMenuPatchCallback = children => {
 };
 
 function shouldHideChatBarTypingIndicators(): boolean {
-    return settings.use(["hideChatBoxTypingIndicators"]).hideChatBoxTypingIndicators;
+    return settings.use(CHAT_INDICATOR_KEYS).hideChatBoxTypingIndicators;
 }
 
 function shouldHideMembersListTypingIndicators(): boolean {
-    return settings.use(["hideMembersListTypingIndicators"]).hideMembersListTypingIndicators;
+    return settings.use(MEMBER_INDICATOR_KEYS).hideMembersListTypingIndicators;
 }
 
 function shouldHideDmListTypingIndicators(): boolean {
-    return settings.use(["hideDmListTypingIndicators"]).hideDmListTypingIndicators;
+    return settings.use(DM_INDICATOR_KEYS).hideDmListTypingIndicators;
 }
 
 export default definePlugin({
@@ -439,6 +436,7 @@ export default definePlugin({
 
     flux: {
         VOICE_STATE_UPDATES({ voiceStates }) {
+            if (!settings.store.alwaysEnableInActiveVoiceChat) return;
             const state = voiceStates?.[0];
 
             if (!state) {
@@ -453,25 +451,21 @@ export default definePlugin({
                 return;
             }
 
-            if (settings.store.alwaysEnableInActiveVoiceChat) {
-                triggerChatToggleRerender();
-            }
+            triggerChatToggleRerender();
         },
 
         MESSAGE_CREATE({ message }) {
-            if (message.author.id === UserStore.getCurrentUser().id) {
-                const threshold = message.guild_id
-                    ? settings.store.temporaryEnableThresholdServers
-                    : settings.store.temporaryEnableThresholdDirectMessages;
+            const threshold = message.guild_id
+                ? settings.store.temporaryEnableThresholdServers
+                : settings.store.temporaryEnableThresholdDirectMessages;
+            if (!(threshold > 0) || message.author.id !== UserStore.getCurrentUser().id) return;
 
-                if (threshold > 0) {
-                    triggerChatToggleRerender();
-
-                    setTimeout(() => {
-                        triggerChatToggleRerender();
-                    }, (threshold * 1000) + 25);
-                }
-            }
+            triggerChatToggleRerender();
+            const timeout = setTimeout(() => {
+                rerenderTimeouts.delete(timeout);
+                triggerChatToggleRerender();
+            }, (threshold * 1000) + 25);
+            rerenderTimeouts.add(timeout);
         }
     },
 
@@ -653,6 +647,8 @@ export default definePlugin({
     },
 
     stop() {
+        for (const timeout of rerenderTimeouts) clearTimeout(timeout);
+        rerenderTimeouts.clear();
         removeHeaderBarButton("SilentTyping");
         removeChannelToolbarButton("SilentTyping");
     },

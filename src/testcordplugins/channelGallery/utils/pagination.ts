@@ -30,9 +30,10 @@ export async function fetchMessagesPage(args: {
     const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
     const { signal } = args;
+    const onAbort = () => controller.abort();
     if (signal) {
         if (signal.aborted) controller.abort();
-        else signal.addEventListener("abort", () => controller.abort(), { once: true });
+        else signal.addEventListener("abort", onAbort, { once: true });
     }
 
     const safeLimit = Math.min(100, Math.max(1, Math.floor(args.limit)));
@@ -63,5 +64,6 @@ export async function fetchMessagesPage(args: {
         return [];
     } finally {
         clearTimeout(timeout);
+        signal?.removeEventListener("abort", onAbort);
     }
 }

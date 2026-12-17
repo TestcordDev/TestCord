@@ -94,6 +94,9 @@ const wordReplacements: Record<string, string> = {
     "gimme": "give me"
 };
 
+const autocorrectPatterns = Object.entries(wordReplacements)
+    .map(([wrong, right]) => [new RegExp(`\\b${wrong}\\b`, "gi"), right] as const);
+
 // Detect message tone based on keywords
 function detectTone(content: string): string {
     const lowerContent = content.toLowerCase();
@@ -136,10 +139,9 @@ function getRandomItem<T>(arr: T[]): T {
 function applyAutocorrect(content: string): string {
     let corrected = content;
 
-    Object.entries(wordReplacements).forEach(([wrong, right]) => {
-        const regex = new RegExp(`\\b${wrong}\\b`, "gi");
-        corrected = corrected.replace(regex, right);
-    });
+    for (const [pattern, right] of autocorrectPatterns) {
+        corrected = corrected.replace(pattern, right);
+    }
 
     if (corrected.length > 0 && /[a-z]/i.test(corrected[0])) {
         corrected = corrected[0].toUpperCase() + corrected.slice(1);

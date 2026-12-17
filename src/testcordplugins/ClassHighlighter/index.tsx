@@ -396,6 +396,7 @@ function enable() {
 
 function disable() {
     active = false;
+    cachedRules = [];
     lastTarget = null;
     pendingElement = null;
 

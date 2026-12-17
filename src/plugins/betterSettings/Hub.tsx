@@ -66,7 +66,7 @@ export const SettingsHub = ErrorBoundary.wrap(function SettingsHub({ initialQuer
     const [keybindView, setKeybindView] = useState(false);
     const [, update] = useReducer(n => n + 1, 0);
     useEffect(() => onRegistryChange(update), []);
-    const results = searchSettings(Plugins, query);
+    const results = keybindView ? [] : searchSettings(Plugins, query);
     const keybinds = getKeybinds().filter(definition => `${definition.plugin} ${definition.label}`.toLowerCase().includes(query.trim().toLowerCase()));
     return <div className="vc-better-settings-hub">
         <Heading tag="h2">Plugin settings and keybinds</Heading>

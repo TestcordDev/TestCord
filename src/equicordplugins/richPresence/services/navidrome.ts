@@ -276,6 +276,10 @@ async function getActivity(signal?: AbortSignal): Promise<Activity | null> {
                 lastFmCache.set(cacheKey, null);
             }
         }
+        while (lastFmCache.size > 256) {
+            const oldest = lastFmCache.keys().next().value;
+            if (oldest !== undefined) lastFmCache.delete(oldest);
+        }
     }
 
     let largeImagePromise: Promise<string>;
@@ -287,7 +291,9 @@ async function getActivity(signal?: AbortSignal): Promise<Activity | null> {
 
     let smallImagePromise: Promise<string> | undefined;
     if (nd_showSmallImage) {
-        smallImagePromise = getAsset(appId, "navidrome").catch(() => "navidrome");
+        smallImagePromise = resolvedCoverArtUrl
+            ? getAsset(appId, "navidrome").catch(() => "navidrome")
+            : largeImagePromise;
         assets.small_text = "Navidrome";
     }
 
@@ -335,8 +341,12 @@ async function getActivity(signal?: AbortSignal): Promise<Activity | null> {
 }
 
 async function updatePresence() {
+    const signal = abortController?.signal;
+    if (!signal) return;
+
     try {
-        const activity = await getActivity(abortController?.signal);
+        const activity = await getActivity(signal);
+        if (signal.aborted) return;
         setActivity(activity);
         if (!activity) {
             currentTrackId = undefined;
@@ -348,7 +358,7 @@ async function updatePresence() {
             cachedPauseTimestamp = undefined;
         }
     } catch (e: unknown) {
-        if (e instanceof Error && e.name === "AbortError") return;
+        if (signal.aborted || (e instanceof Error && e.name === "AbortError")) return;
         logger.error("Failed to update presence", e);
         setActivity(null);
         currentTrackId = undefined;
@@ -360,7 +370,7 @@ async function updatePresence() {
         cachedTrackState = undefined;
     }
 
-    if (abortController && !abortController.signal.aborted) {
+    if (!signal.aborted) {
         const interval = (settings.store.nd_refreshInterval as number) ?? 10;
         updateTimer = setTimeout(updatePresence, interval * 1000);
     }

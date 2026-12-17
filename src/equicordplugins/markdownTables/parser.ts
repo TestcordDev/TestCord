@@ -367,6 +367,7 @@ function rawTableBlock(lines: Array<{ raw: string; }>, nextLineIndex: number) {
 }
 
 export function parseMarkdownTableBlock(markdown: string): MarkdownTableBlock | null {
+    if (!markdown.includes("|")) return null;
     const lines = sourceLines(markdown);
     const parsed = parseTableAtLine(lines.map(line => line.text), 0);
 
@@ -379,6 +380,7 @@ export function parseMarkdownTableBlock(markdown: string): MarkdownTableBlock | 
 }
 
 export function parseMarkdownTableMatch(markdown: string): MarkdownTableMatch | null {
+    if (!markdown.includes("|")) return null;
     const lines = sourceLines(markdown);
     const textLines = lines.map(line => line.text);
     const fenced = getFenceMask(textLines);
@@ -405,6 +407,7 @@ export function parseMarkdownTableMatch(markdown: string): MarkdownTableMatch | 
 }
 
 export function parseMarkdownTables(markdown: string): MarkdownTable[] {
+    if (!markdown.includes("|")) return [];
     const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
     const fenced = getFenceMask(lines);
     const tables: MarkdownTable[] = [];

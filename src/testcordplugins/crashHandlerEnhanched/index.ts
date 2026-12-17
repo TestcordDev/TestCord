@@ -511,9 +511,9 @@ function startPerformanceMonitoring(): void {
         checkMemoryUsage();
 
         // Additional performance checks could go here
-        const memory = getMemoryUsage();
-        if (memory && settings.store.logToConsole) {
-            CrashHandlerLogger.debug(`Memory: ${memory.usedMB}/${memory.limitMB}MB`);
+        if (settings.store.logToConsole) {
+            const memory = getMemoryUsage();
+            if (memory) CrashHandlerLogger.debug(`Memory: ${memory.usedMB}/${memory.limitMB}MB`);
         }
     }, interval);
 

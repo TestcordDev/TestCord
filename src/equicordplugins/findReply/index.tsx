@@ -191,7 +191,12 @@ export default definePlugin({
     },
     stop() {
         root && root.unmount();
+        root = null;
         element?.remove();
+        element = null;
+        madeComponent = false;
+        replyCache.clear();
+        hasRepliesCache.clear();
         disableStyle(styles);
     },
 });

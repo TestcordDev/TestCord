@@ -29,7 +29,7 @@ import { addNicknameIcon, removeNicknameIcon } from "@api/NicknameIcons";
 import { PluginHealth } from "@api/PluginHealth";
 import { PluginProfiler } from "@api/PluginProfiler";
 import { PlainSettings, Settings, SettingsStore } from "@api/Settings";
-import { disablePluginAutoStyles, disableStyle, enablePluginAutoStyles, enableStyle, hasPluginAutoStyles, removeStyle } from "@api/Styles";
+import { disablePluginAutoStyles, disableStyle, enablePluginAutoStyles, enableStyle, hasPluginAutoStyles } from "@api/Styles";
 import { traceFunction } from "@debug/Tracer";
 import { Logger } from "@utils/Logger";
 import { onlyOnce } from "@utils/onlyOnce";
@@ -415,6 +415,9 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
         pluginStartTimings.set(p.name, { duration: performance.now() - startedAt, success });
         return success;
     };
+    PluginProfiler.instrumentPlugin(p);
+    PluginProfiler.registerPlugin(p.name);
+
     const {
         name, commands, contextMenus, managedStyle, userProfileBadges,
         onBeforeMessageEdit, onBeforeMessageSend, onMessageClick,
@@ -424,9 +427,6 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
         renderNicknameIcon, headerBarButton, audioProcessor, userAreaButton, renderProfileCollection, chatBarButtonWrapper,
         renderProfileSection
     } = p;
-
-    PluginProfiler.instrumentPlugin(p);
-    PluginProfiler.registerPlugin(name);
 
     if (p.start) {
         logger.info("Starting plugin", name);
@@ -560,10 +560,7 @@ export const stopPlugin = traceFunction("stopPlugin", function stopPlugin(p: Plu
         }
     }
 
-    if (managedStyle) {
-        disableStyle(managedStyle);
-        removeStyle(managedStyle);
-    }
+    if (managedStyle) disableStyle(managedStyle);
     disablePluginAutoStyles(PluginMeta[name]?.folderName);
 
     if (userProfileBadges) userProfileBadges.forEach(e => removeProfileBadge(e));

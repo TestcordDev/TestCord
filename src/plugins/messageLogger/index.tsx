@@ -25,7 +25,7 @@ import { ChannelStore, FluxDispatcher, Menu, MessageStore, Parser, SelectedChann
 
 import overlayStyle from "./deleteStyleOverlay.css?managed";
 import textStyle from "./deleteStyleText.css?managed";
-import { computeDiffAsync, DiffPart,precomputeDiff } from "./diffUtils";
+import { clearDiffCache, computeDiffAsync, DiffPart,precomputeDiff } from "./diffUtils";
 import { openHistoryModal } from "./HistoryModal";
 import messageLoggerStyle from "./messageLogger.css?managed";
 
@@ -505,6 +505,11 @@ export default definePlugin({
             waitFor(filters.byClassNames("buttonsInner"), apply);
         }
         addDeleteStyle();
+    },
+
+    stop() {
+        disabledDiffMessages.clear();
+        clearDiffCache();
     },
 
     messagePopoverButton: {

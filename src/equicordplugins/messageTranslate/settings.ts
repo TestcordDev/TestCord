@@ -80,22 +80,29 @@ export const settings = definePluginSettings({
     },
 });
 
-function parseList(value: string): Set<string> {
-    return new Set(value.split(",").map(s => s.trim().toLowerCase()).filter(Boolean));
+const parsedLists = new Map<string, { value: string; parsed: Set<string>; }>();
+
+function parseList(key: "excludedLanguages" | "ignoredGuilds" | "ignoredChannels" | "ignoredUsers"): Set<string> {
+    const value = settings.store[key];
+    const cached = parsedLists.get(key);
+    if (cached?.value === value) return cached.parsed;
+    const parsed = new Set(value.split(",").map(s => s.trim().toLowerCase()).filter(Boolean));
+    parsedLists.set(key, { value, parsed });
+    return parsed;
 }
 
 export function getExcludedLanguages(): Set<string> {
-    return parseList(settings.store.excludedLanguages);
+    return parseList("excludedLanguages");
 }
 
 export function getIgnoredGuilds(): Set<string> {
-    return parseList(settings.store.ignoredGuilds);
+    return parseList("ignoredGuilds");
 }
 
 export function getIgnoredChannels(): Set<string> {
-    return parseList(settings.store.ignoredChannels);
+    return parseList("ignoredChannels");
 }
 
 export function getIgnoredUsers(): Set<string> {
-    return parseList(settings.store.ignoredUsers);
+    return parseList("ignoredUsers");
 }

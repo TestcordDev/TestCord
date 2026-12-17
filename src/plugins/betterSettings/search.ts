@@ -37,6 +37,10 @@ export function searchSettings(plugins: Record<string, Plugin>, query: string) {
             results.push({ plugin, schema, key, label: "displayName" in setting ? setting.displayName ?? key : key, description: "description" in setting ? setting.description : "Custom setting", section });
         }
     }
-    return results.filter(result => terms.every(term => `${result.schema.plugin} ${result.key ?? ""} ${result.label} ${result.description} ${result.section}`.toLowerCase().includes(term)))
+    return results.filter(result => {
+        if (!terms.length) return true;
+        const text = `${result.schema.plugin} ${result.key ?? ""} ${result.label} ${result.description} ${result.section}`.toLowerCase();
+        return terms.every(term => text.includes(term));
+    })
         .sort((a, b) => a.schema.plugin.localeCompare(b.schema.plugin) || Number(Boolean(a.key)) - Number(Boolean(b.key)) || a.label.localeCompare(b.label));
 }

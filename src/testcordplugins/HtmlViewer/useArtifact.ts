@@ -25,7 +25,10 @@ export function useArtifactHtml(id: string, url: string, enabled: boolean): Arti
     const key = `${id}\0${url}`;
     const [state, setState] = useState<ArtifactFetch>({ loading: false });
     useEffect(() => {
-        if (!enabled) return;
+        if (!enabled) {
+            setState({ loading: false });
+            return;
+        }
         if (htmlCache.has(key)) {
             setState({ loading: false, html: htmlCache.get(key) });
             return;

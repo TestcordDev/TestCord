@@ -6,7 +6,7 @@
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { sendBotMessage } from "@api/Commands";
-import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton } from "@api/HeaderBar";
+import { addChannelToolbarButton, addHeaderBarButton, ChannelToolbarButton, HeaderBarButton, removeChannelToolbarButton, removeHeaderBarButton } from "@api/HeaderBar";
 import { addMessagePreSendListener, MessageSendListener,removeMessagePreSendListener } from "@api/MessageEvents";
 import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
@@ -500,6 +500,8 @@ export default definePlugin({
     },
 
     stop() {
+        removeHeaderBarButton("SecurecordOpossum");
+        removeChannelToolbarButton("SecurecordOpossum");
         // Remove listener when plugin is stopped
         if ((this as any)._listener) {
             removeMessagePreSendListener((this as any)._listener);

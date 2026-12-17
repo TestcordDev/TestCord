@@ -918,10 +918,13 @@ export function setSavedUsers(list: SavedUser[]) {
 export function preLoadGuildTargets() {
     try {
         const map = getGuildIdentities();
-        const saved = getSavedUsers();
-        for (const savedId of Object.values(map) as string[]) {
+        const saved = new Map<string, SavedUser>();
+        for (const user of getSavedUsers()) {
+            if (!saved.has(user.id)) saved.set(user.id, user);
+        }
+        for (const savedId of new Set(Object.values(map) as string[])) {
             if (savedId) {
-                const found = saved.find(s => s.id === savedId);
+                const found = saved.get(savedId);
                 if (found && !isManualSavedIdentity(found)) {
                     loadTarget(found.id, false).catch(e => {
                         logger.warn("Failed to pre-load guild target profile", found.id, e);

@@ -286,6 +286,10 @@ function normalizeCodeSnippet(code: string) {
     return code.trim().replace(/\n{3,}/g, "\n\n").slice(0, 6000);
 }
 
+function getSnippetFn(this: SourceSnippet) {
+    return this.fnRef?.deref();
+}
+
 function stringifyCodePart(value: unknown) {
     if (typeof value === "function") return normalizeCodeSnippet(value.toString());
     if (value instanceof RegExp) return value.toString();
@@ -313,11 +317,13 @@ export function rememberSourceSnippet(pluginName: string, surface: string, label
         surface,
         label,
         code: "",
-        fnRef,
-        get fn() {
-            return fnRef.deref();
-        }
+        fnRef
     };
+    Object.defineProperty(snippet, "fn", {
+        get: getSnippetFn,
+        enumerable: true,
+        configurable: true
+    });
     snippets.push(snippet);
     if (snippets.length > 30) snippets.shift();
     sourceSnippets.set(pluginName, snippets);

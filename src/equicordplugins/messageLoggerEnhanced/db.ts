@@ -63,15 +63,19 @@ async function cacheRecords(records: DBMessageRecord[]) {
     return records;
 }
 
-async function cacheRecord(record?: DBMessageRecord | null) {
-    if (!record) return record;
-
-    stripTransientRenderState(record.message);
-    cachedMessages.set(record.message_id, record.message);
+function setCachedMessage(id: string, message: LoggedMessageJSON) {
+    cachedMessages.set(id, message);
     if (CACHED_MESSAGES_MAX < Infinity && cachedMessages.size > CACHED_MESSAGES_MAX) {
         const first = cachedMessages.keys().next().value;
         if (first !== undefined) cachedMessages.delete(first);
     }
+}
+
+async function cacheRecord(record?: DBMessageRecord | null) {
+    if (!record) return record;
+
+    stripTransientRenderState(record.message);
+    setCachedMessage(record.message_id, record.message);
     return record;
 }
 
@@ -230,7 +234,7 @@ export async function addMessageIDB(message: LoggedMessageJSON, status: DBMessag
             message: sanitized,
         });
 
-        cachedMessages.set(sanitized.id, sanitized);
+        setCachedMessage(sanitized.id, sanitized);
     } catch (e) {
         console.error("[MessageLoggerEnhanced] Failed to save message to IDB:", e);
     }
@@ -260,7 +264,7 @@ export async function addMessagesBulkIDB(messages: LoggedMessageJSON[], status?:
             tx.done
         ]);
 
-        sanitizedMessages.forEach(message => cachedMessages.set(message.id, message));
+        sanitizedMessages.forEach(message => setCachedMessage(message.id, message));
     } catch (e) {
         console.error("[MessageLoggerEnhanced] Failed to bulk save messages to IDB:", e);
     }

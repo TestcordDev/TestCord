@@ -27,6 +27,8 @@ const NoopLogger = {
 };
 
 const logAllow = new Set();
+let originalMediaPlay: typeof HTMLMediaElement.prototype.play | undefined;
+let patchedMediaPlay: typeof HTMLMediaElement.prototype.play | undefined;
 
 interface AllowLevels {
     error: boolean;
@@ -118,12 +120,19 @@ export default definePlugin({
         logAllow.clear();
         this.settings.store.whitelistedLoggers?.split(";").map(x => x.trim()).forEach(logAllow.add.bind(logAllow));
 
-        const mediaPlay = HTMLMediaElement.prototype.play;
-        HTMLMediaElement.prototype.play = function (this: HTMLMediaElement, ...args: Parameters<typeof mediaPlay>) {
+        if (patchedMediaPlay) return;
+        const mediaPlay = originalMediaPlay = HTMLMediaElement.prototype.play;
+        patchedMediaPlay = HTMLMediaElement.prototype.play = function (this: HTMLMediaElement, ...args: Parameters<typeof mediaPlay>) {
             const result = mediaPlay.apply(this, args);
             result?.catch(() => { });
             return result;
         };
+    },
+    stop() {
+        if (originalMediaPlay && HTMLMediaElement.prototype.play === patchedMediaPlay) {
+            HTMLMediaElement.prototype.play = originalMediaPlay;
+        }
+        originalMediaPlay = patchedMediaPlay = undefined;
     },
 
     Noop,

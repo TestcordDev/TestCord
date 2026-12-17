@@ -48,6 +48,7 @@ const Native = VencordNative.pluginHelpers.BigFileUpload as any;
 
 // Store polling interval ID for cleanup
 let progressPollingInterval: ReturnType<typeof setInterval> | null = null;
+let pollingGeneration = 0;
 
 /**
  * Start polling for progress updates from the native layer
@@ -67,8 +68,10 @@ export function startProgressPolling(): () => void {
 
     // Poll for progress updates every 1000ms (1 second)
     // Avoids rate limits and reduces overhead
+    const gen = pollingGeneration;
     progressPollingInterval = setInterval(async () => {
         const progress = await Native.getLatestProgress();
+        if (gen !== pollingGeneration) return;
 
         if (progress) {
             const existing = activeUploads.get(progress.uploadId);
@@ -111,6 +114,7 @@ export function startProgressPolling(): () => void {
  * Stop progress polling (cleanup function)
  */
 export function stopProgressPolling(): void {
+    pollingGeneration++;
     if (progressPollingInterval !== null) {
         clearInterval(progressPollingInterval);
         progressPollingInterval = null;

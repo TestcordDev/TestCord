@@ -128,5 +128,11 @@ export async function fetchAttachment(_: unknown, url: string, maxBytes: number)
     } finally {
         await reader.cancel().catch(() => {});
     }
-    return new Uint8Array(Buffer.concat(chunks));
+    const data = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+        data.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return data;
 }

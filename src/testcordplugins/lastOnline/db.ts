@@ -62,6 +62,10 @@ export async function loadPresenceIntoMap(
                 expiredKeys.push(r.userId);
                 continue;
             }
+            if (target.size >= maxEntries) {
+                const oldestKey = target.keys().next().value;
+                if (oldestKey !== undefined) target.delete(oldestKey);
+            }
             target.set(r.userId, { hasBeenOnline: r.hasBeenOnline, lastOffline: r.lastOffline });
         }
         await tx.done;

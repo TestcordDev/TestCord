@@ -1219,6 +1219,7 @@ const nameRefreshListeners = new Set<() => void>();
 const hoverIdListeners = new Map<string, Set<() => void>>();
 const pendingHoverIds = new Set<string>();
 let refreshScheduled = false;
+let refreshFrame: number | null = null;
 let refreshBackup: ReturnType<typeof setTimeout> | null = null;
 
 function addHoverIdListener(id: string, listener: () => void) {
@@ -1370,6 +1371,10 @@ function triggerNameRerender() {
     refreshScheduled = true;
     const run = () => {
         refreshScheduled = false;
+        if (refreshFrame != null) {
+            cancelAnimationFrame(refreshFrame);
+            refreshFrame = null;
+        }
         if (refreshBackup != null) {
             clearTimeout(refreshBackup);
             refreshBackup = null;
@@ -1380,7 +1385,7 @@ function triggerNameRerender() {
             } catch { /* a dead listener must not break the rest */ }
         }
     };
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+    if (typeof requestAnimationFrame === "function") refreshFrame = requestAnimationFrame(run);
     refreshBackup = setTimeout(run, 100);
 }
 
@@ -1978,6 +1983,15 @@ export default definePlugin({
     },
 
     stop() {
+        if (refreshFrame != null) {
+            cancelAnimationFrame(refreshFrame);
+            refreshFrame = null;
+        }
+        if (refreshBackup != null) {
+            clearTimeout(refreshBackup);
+            refreshBackup = null;
+        }
+        refreshScheduled = false;
         SettingsStore.removePrefixChangeListener("plugins.ShowMeYourName", onPluginSettingsChange);
         SettingsStore.removeGlobalChangeListener(onGlobalSettingsReset);
         stopGradientVisibilityTracking();

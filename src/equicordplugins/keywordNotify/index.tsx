@@ -103,6 +103,10 @@ function getCachedRegex(regex: string, flags: string): RegExp | null {
     if (r) return r;
     try {
         r = new RegExp(regex, flags);
+        if (regexCache.size >= 512) {
+            const oldest = regexCache.keys().next().value;
+            if (oldest !== undefined) regexCache.delete(oldest);
+        }
         regexCache.set(key, r);
         return r;
     } catch {
@@ -249,6 +253,7 @@ export default definePlugin({
         FluxDispatcher.addInterceptor(interceptor);
     },
     stop() {
+        regexCache.clear();
         const index = FluxDispatcher._interceptors.indexOf(interceptor);
         if (index > -1) {
             FluxDispatcher._interceptors.splice(index, 1);

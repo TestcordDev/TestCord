@@ -240,13 +240,13 @@ export default definePlugin({
 
             // find all users that have the same guildId and if that user is not in the voiceStates, remove them from the map
             const { guildId } = passiveUpdate;
+            const voiceUserIds = new Set(voiceStates.map(state => state.userId));
 
             // check the guildId in the userJoinTimes map
             for (const [userId, data] of userJoinTimes) {
                 if (data.guildId === guildId) {
                     // check if the user is in the voiceStates
-                    const userInVoiceStates = voiceStates.find(state => state.userId === userId);
-                    if (!userInVoiceStates) {
+                    if (!voiceUserIds.has(userId)) {
                         // remove the user from the map
                         removeUserJoinTime(userId);
                     }
@@ -280,7 +280,7 @@ export default definePlugin({
     subscribeToAllGuilds() {
         // we need to subscribe to all guilds' events because otherwise we would miss updates on large guilds
         const guilds = Object.values(GuildStore.getGuilds()).map(guild => guild.id);
-        const subscriptions = guilds.reduce((acc, id) => ({ ...acc, [id]: { typing: true } }), {});
+        const subscriptions = Object.fromEntries(guilds.map(id => [id, { typing: true }]));
         FluxDispatcher.dispatch({ type: "GUILD_SUBSCRIPTIONS_FLUSH", subscriptions });
     },
 

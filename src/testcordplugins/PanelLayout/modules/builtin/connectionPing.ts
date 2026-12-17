@@ -27,12 +27,29 @@ export function formatPingValue(ping?: number) {
     return rounded > 0 ? `${rounded} ms` : "-- ms";
 }
 
+export const CONNECTION_PING_PANELS_SELECTOR = 'section[class*="panels_"]';
+const CONNECTION_TARGETS = '[class*="rtcConnectionStatus_"] [class*="default_"], [class*="clickablePing_"]';
+
+function nodeContainsConnectionTarget(node: Node) {
+    if (node.nodeType !== 1) return false;
+    const element = node as Element;
+    return element.matches(CONNECTION_TARGETS) || element.querySelector(CONNECTION_TARGETS) !== null;
+}
+
+export function shouldSyncConnectionPingPlacements(records: readonly MutationRecord[]) {
+    return records.some(record =>
+        [...record.addedNodes, ...record.removedNodes].some(nodeContainsConnectionTarget)
+    );
+}
+
 export function createConnectionPingPlacements(doc: Document) {
     const placements = PLACEMENTS.map(placement => ({
         ...placement,
         badge: Object.assign(doc.createElement("span"), { className: placement.className }),
         target: null as HTMLElement | null,
+        targetSelector: placement.selector.slice(PANEL.length + 1),
     }));
+    let panelsRoot: HTMLElement | null = null;
 
     function detach(placement: typeof placements[number]) {
         if (!placement.target) return;
@@ -42,10 +59,25 @@ export function createConnectionPingPlacements(doc: Document) {
     }
 
     return {
+        setPanelsRoot(root: HTMLElement | null) {
+            if (panelsRoot === root) return;
+            placements.forEach(detach);
+            panelsRoot = root;
+        },
         sync(settings: PingPlacementSettings, ping?: number) {
             const value = formatPingValue(ping);
             for (const placement of placements) {
-                const target = settings[placement.setting] ? doc.querySelector<HTMLElement>(placement.selector) : null;
+                let { target } = placement;
+                if (!settings[placement.setting]) {
+                    target = null;
+                } else if (panelsRoot) {
+                    if (!panelsRoot.isConnected) target = null;
+                    else if (!target?.isConnected || !panelsRoot.contains(target)) {
+                        target = panelsRoot.querySelector<HTMLElement>(placement.targetSelector);
+                    }
+                } else {
+                    target = doc.querySelector<HTMLElement>(placement.selector);
+                }
                 if (!target) {
                     detach(placement);
                     continue;

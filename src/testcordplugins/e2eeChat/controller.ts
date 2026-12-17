@@ -106,11 +106,15 @@ export async function closeAndForget(id: string) {
 export async function clearLocalHistory(id: string) { if (isAccountCurrent()) { await clearHistory(id); notifyUi(); } }
 export function purgeExpired() {
     if (!isAccountCurrent()) return;
+    let changed = false;
     for (const convo of allConversations()) {
         const cutoff = Math.max(convo.hiddenBefore ?? 0, convo.autoDeleteSeconds ? Date.now() - convo.autoDeleteSeconds * 1000 : 0);
-        replaceMessages(convo.channelId, messagesFor(convo.channelId).filter(m => m.timestamp > cutoff));
+        const messages = messagesFor(convo.channelId);
+        if (!messages.some(m => m.timestamp <= cutoff)) continue;
+        replaceMessages(convo.channelId, messages.filter(m => m.timestamp > cutoff));
+        changed = true;
     }
-    notifyUi();
+    if (changed) notifyUi();
 }
 export async function pump(): Promise<void> {
     if (!isAccountCurrent()) return;
@@ -120,20 +124,22 @@ export async function pump(): Promise<void> {
     const entries = result.messages as Record<string, { messages?: { conversationId: string; providerMessageId: string; text: string; timestamp: string; }[]; }> | undefined;
     if (!entries) return;
     const { handleControl } = await import("./invitations");
+    let received = false;
     for (const provider of PROVIDERS) {
         for (const item of entries[provider.id]?.messages ?? []) {
             if (ticket !== epoch || !isAccountCurrent()) return;
-            if (item.text.startsWith("e2e-control:")) { await handleControl(provider.code, item.conversationId, item.text); continue; }
+            if (item.text.startsWith("e2e-control:")) { await handleControl(provider.code, item.conversationId, item.text); received = true; continue; }
             const convo = conversationByProvider(provider.code, item.conversationId);
             if (!convo) continue;
             const timestamp = Date.parse(item.timestamp);
             if (!Number.isFinite(timestamp) || timestamp <= (convo.hiddenBefore ?? 0)) continue;
             if (convo.autoDeleteSeconds && Date.now() - timestamp >= convo.autoDeleteSeconds * 1000) continue;
             appendMessage(convo.channelId, { id: item.providerMessageId, content: item.text, timestamp, outgoing: false });
+            received = true;
             if (settings().notifications) showNotification({ title: `${provider.name}: private message`, body: "Open your private chat to read it.", onClick: () => { void showConversation(convo.channelId); } });
         }
     }
-    notifyUi();
+    if (received) notifyUi();
 }
 export function contactName(code: number, cid: string): string {
     const provider = providerByCode(code);

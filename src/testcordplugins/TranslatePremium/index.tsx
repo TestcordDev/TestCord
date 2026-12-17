@@ -77,16 +77,22 @@ const settings = definePluginSettings({
 
 const originalMessages = new Map<string, string>();
 const MAX_ORIGINAL_MESSAGES = 1000;
+let trackedUsersValue: string | undefined;
+let trackedUsers: string[] = [];
 
 function getTrackedIds(): string[] {
-    return settings.store.trackedUsers.split(",").map(s => s.trim()).filter(Boolean);
+    const value = settings.store.trackedUsers;
+    if (value !== trackedUsersValue) {
+        trackedUsersValue = value;
+        trackedUsers = value.split(",").map(s => s.trim()).filter(Boolean);
+    }
+    return trackedUsers;
 }
 
 function addTracked(id: string) {
     const ids = getTrackedIds();
     if (ids.includes(id)) return;
-    ids.push(id);
-    settings.store.trackedUsers = ids.join(",");
+    settings.store.trackedUsers = [...ids, id].join(",");
 }
 
 function removeTracked(id: string) {
@@ -214,28 +220,26 @@ const userContextPatch: NavContextMenuPatchCallback = (children, props: { user: 
 };
 
 const messageContextPatch: NavContextMenuPatchCallback = (children, props: { message: Message; }) => {
-    if (!props?.message) return;
+    if (!props?.message || !originalMessages.has(props.message.id)) return;
 
     const group = findGroupChildrenByChildId("copy-text", children);
     if (!group) return;
 
-    if (originalMessages.has(props.message.id)) {
-        group.splice(group.findIndex(c => c?.props?.id === "copy-text") + 1, 0, (
-            <Menu.MenuItem
-                key="tp-view-original"
-                id="translate-premium-original"
-                label="View Original Message"
-                action={() => {
-                    const original = originalMessages.get(props.message.id);
-                    if (original) {
-                        Toasts.show({
-                            message: `Original: ${original}`,
-                            id: Toasts.genId(),
-                            type: Toasts.Type.MESSAGE,
-                        });
-                    }
-                }}
-            />
-        ));
-    }
+    group.splice(group.findIndex(c => c?.props?.id === "copy-text") + 1, 0, (
+        <Menu.MenuItem
+            key="tp-view-original"
+            id="translate-premium-original"
+            label="View Original Message"
+            action={() => {
+                const original = originalMessages.get(props.message.id);
+                if (original) {
+                    Toasts.show({
+                        message: `Original: ${original}`,
+                        id: Toasts.genId(),
+                        type: Toasts.Type.MESSAGE,
+                    });
+                }
+            }}
+        />
+    ));
 };

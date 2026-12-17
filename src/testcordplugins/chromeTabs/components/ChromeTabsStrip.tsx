@@ -18,6 +18,7 @@ import { cancelChromeTabSwitcher, cycleChromeTabSwitcher, handleSwitcherKeyDown,
 import { StripContextMenu } from "./ContextMenus";
 
 const cl = classNameFactory("tc-chrometabs-");
+const STRIP_SETTINGS_KEYS = ["maxTabWidth", "enableKeybinds"] as const;
 
 const NEW_TAB_BUTTON_WIDTH = 34;
 export const NARROW_TAB_WIDTH = 88;
@@ -58,7 +59,7 @@ export function ChromeTabsStrip({
     const forceUpdate = useForceUpdater();
     const [userId, setUserId] = useState("");
 
-    const { maxTabWidth, enableKeybinds } = settings.use(["maxTabWidth", "enableKeybinds"]);
+    const { maxTabWidth, enableKeybinds } = settings.use(STRIP_SETTINGS_KEYS);
 
     const stripRef = useRef<HTMLDivElement>(null);
     const [tabWidth, setTabWidth] = useState(maxTabWidth);

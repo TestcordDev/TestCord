@@ -46,7 +46,7 @@ function applyDiscordSelector(rule: CSSStyleRule, selector: string): boolean {
 }
 
 function isDiscordMergedStyle(styleEl: HTMLStyleElement): boolean {
-    return styleEl.id === "vc-merged-discord-css" || styleEl.id === "vc-merged-discord-css-lazy";
+    return styleEl.id === "vc-merged-discord-css" || styleEl.id.startsWith("vc-merged-discord-css-lazy");
 }
 
 function processRule(owner: CSSStyleSheet | CSSGroupingRule, rules: CSSRuleList, i: number, stripAllHas: boolean): number {

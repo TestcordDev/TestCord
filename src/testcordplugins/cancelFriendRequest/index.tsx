@@ -69,6 +69,19 @@ function patchBtn(btn: HTMLElement, userId: string) {
     btn.style.opacity = "1";
 }
 
+function pruneDetachedButtons() {
+    for (const btn of patchedButtons) {
+        if (btn.isConnected) continue;
+        const handler = (btn as any)._cfpHandler;
+        if (handler) {
+            btn.removeEventListener("click", handler, true);
+            delete (btn as any)._cfpHandler;
+        }
+        delete btn.dataset.cfp;
+        patchedButtons.delete(btn);
+    }
+}
+
 function scan(root: Document | Element = document) {
     // Nothing to patch when there are no outgoing requests; skip the document sweeps.
     if (!hasOutgoingRequests()) return;
@@ -142,6 +155,7 @@ export default definePlugin({
             this.observer.observe(document.body, { childList: true, subtree: true });
         }
         observer = setInterval(() => {
+            pruneDetachedButtons();
             if (!hasOutgoingRequests()) return;
             scan(document);
         }, 5000);

@@ -155,6 +155,7 @@ let connectionHandler: ((...args: any[]) => void) | null = null;
 const patchedConnections = new Set<string>();
 const activeConnections = new Set<any>();
 const patchedConns = new Set<any>();
+const connectionCleanups = new Set<() => void>();
 
 function unpatchConn(conn: any) {
     try {
@@ -230,6 +231,7 @@ function onConnection(connection: any) {
     };
 
     const onDestroy = () => {
+        connectionCleanups.delete(onDestroy);
         patchedConnections.delete(connId);
         activeConnections.delete(connection);
         unpatchConn(connection.conn);
@@ -238,6 +240,7 @@ function onConnection(connection: any) {
             emitter.removeListener("destroy", onDestroy);
         } catch { }
     };
+    connectionCleanups.add(onDestroy);
 
     try {
         emitter.on("connected", onConnected);
@@ -501,6 +504,7 @@ export default definePlugin({
             }
             connectionHandler = null;
             mediaEngine = null;
+            for (const cleanup of connectionCleanups) cleanup();
             for (const conn of patchedConns) unpatchConn(conn);
             patchedConns.clear();
             patchedConnections.clear();

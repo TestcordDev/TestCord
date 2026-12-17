@@ -520,6 +520,8 @@ export default definePlugin({
         clearMessageClassCache();
         imageUtils.clearAttachmentBlobUrlCache();
         MessageStore.getMessage = this.oldGetMessage;
+        cacheSentMessages.clear();
+        idb.cachedMessages.clear();
         mergedMessageCache.clear();
         mergedEditTimestamps.clear();
         mergedLiveMessageRefs.clear();

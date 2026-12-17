@@ -21,6 +21,7 @@ let isCyclingSessionActive = false;
 let suppressRdmsWhileCycling = false;
 let cycleSnapshot: string[] = [];
 let cycleIndex = -1;
+let generation = 0;
 
 const cl = classNameFactory("vc-rdms-");
 
@@ -346,7 +347,9 @@ export default definePlugin({
     },
 
     async start() {
+        const currentGeneration = ++generation;
         const saved = await DataStore.get<string[]>(STORAGE_KEY);
+        if (currentGeneration !== generation) return;
         rmdsDmChannelIds = Array.isArray(saved) ? sanitizeHistory(saved) : [];
 
         const current = SelectedChannelStore.getChannelId();
@@ -357,6 +360,7 @@ export default definePlugin({
     },
 
     stop() {
+        generation++;
         document.removeEventListener("keydown", onKeyDown, true);
         document.removeEventListener("keyup", onKeyUp, true);
         isCyclingSessionActive = false;

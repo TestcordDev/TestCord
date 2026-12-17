@@ -58,6 +58,8 @@ function load(path) {
         if (spec.endsWith(".css")) return {};
         if (spec === "@utils/types") return { __esModule: true, default: value => value };
         if (spec === "@utils/Logger") return { Logger: class { warn() {} error() {} } };
+        if (spec === "@utils/startup") return { runAfterFirstRender: callback => { callback(); return () => {}; } };
+        if (spec === "@api/RuntimeInterposition") return { RuntimeInteractions: { isActive: () => false } };
         if (spec === "@utils/css") return { classNameFactory: () => () => "" };
         if (spec === "@api/DataStore") return { get: async key => stored.get(key), set: async (key, value) => stored.set(key, value) };
         if (spec === "@utils/modal") return {

@@ -150,6 +150,8 @@ function getBadgesToApply() {
     });
 }
 
+const badges = getBadgesToApply();
+
 function FriendDecoration({ userId }: { userId: string; }) {
     const isFriend = useStateFromStores([RelationshipStore], () => RelationshipStore.isFriend(userId), [userId]);
     if (!isFriend) return null;
@@ -183,10 +185,10 @@ export default definePlugin({
         return <FriendDecoration userId={message.author.id} />;
     },
     start() {
-        getBadgesToApply().forEach(b => Badges.addProfileBadge(b));
+        badges.forEach(b => Badges.addProfileBadge(b));
 
     },
     stop() {
-        getBadgesToApply().forEach(b => Badges.removeProfileBadge(b));
+        badges.forEach(b => Badges.removeProfileBadge(b));
     },
 });

@@ -531,7 +531,7 @@ function TestcordAIChat({ rootProps, panelMode, initialMessage }: { rootProps?: 
     }
 
     async function addFiles(files: FileList | File[]) {
-        const arr = Array.from(files);
+        const arr = Array.from(files).slice(0, 5);
         const results = await Promise.all(arr.map(readFile));
         setAttachments(prev => [...prev, ...results].slice(0, 5)); // max 5
     }
@@ -931,6 +931,9 @@ export default definePlugin({
 
     settingsAboutComponent: ModelDiscoveryPanel,
 
+    _idleInject: null as number | null,
+    _initialInjectTimer: null as ReturnType<typeof setTimeout> | null,
+
     start() {
         // DOM fallback system if the Webpack patch fails on this Discord version
         const findShopNavItem = (): HTMLElement | null => {
@@ -1020,11 +1023,30 @@ export default definePlugin({
         this._onChannelSelect = onChannelSelect;
         FluxDispatcher.subscribe("CHANNEL_SELECT", onChannelSelect);
         this._observer = setInterval(scheduleInject, 2000);
-        const ric = (cb: () => void) => (typeof requestIdleCallback === "function" ? requestIdleCallback(cb, { timeout: 2000 }) : setTimeout(cb, 100));
-        if (location.pathname.startsWith("/channels/@me")) ric(inject);
+        if (location.pathname.startsWith("/channels/@me")) {
+            if (typeof requestIdleCallback === "function") {
+                this._idleInject = requestIdleCallback(() => {
+                    this._idleInject = null;
+                    inject();
+                }, { timeout: 2000 });
+            } else {
+                this._initialInjectTimer = setTimeout(() => {
+                    this._initialInjectTimer = null;
+                    inject();
+                }, 100);
+            }
+        }
     },
 
     stop() {
+        if (this._idleInject !== null) {
+            cancelIdleCallback(this._idleInject);
+            this._idleInject = null;
+        }
+        if (this._initialInjectTimer !== null) {
+            clearTimeout(this._initialInjectTimer);
+            this._initialInjectTimer = null;
+        }
         if (this._onChannelSelect) {
             FluxDispatcher.unsubscribe("CHANNEL_SELECT", this._onChannelSelect);
             this._onChannelSelect = null;

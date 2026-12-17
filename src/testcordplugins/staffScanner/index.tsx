@@ -357,6 +357,10 @@ function parseIdSet(raw: string): Set<string> {
         ids.add(match[0]);
     }
 
+    if (idSetCache.size >= 16) {
+        const oldest = idSetCache.keys().next().value;
+        if (oldest !== undefined) idSetCache.delete(oldest);
+    }
     idSetCache.set(raw, ids);
     return ids;
 }

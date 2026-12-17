@@ -244,7 +244,8 @@ function PluginSettings() {
     const [, forceBulkUpdate] = React.useReducer(x => x + 1, 0);
 
     useEffect(() => {
-        return registerJumpListener(pluginName => {
+        let jumpTimer: ReturnType<typeof setTimeout> | undefined;
+        const unregister = registerJumpListener(pluginName => {
             setSearchValue({
                 value: pluginName,
                 tags: [],
@@ -252,7 +253,9 @@ function PluginSettings() {
                 author: "",
             });
 
-            setTimeout(() => {
+            if (jumpTimer !== undefined) clearTimeout(jumpTimer);
+            jumpTimer = setTimeout(() => {
+                jumpTimer = undefined;
                 const searchInput = document.querySelector<HTMLInputElement>(`.${cl("filter-control")} input, input.${cl("filter-control")}`);
                 if (searchInput) {
                     searchInput.focus();
@@ -262,6 +265,11 @@ function PluginSettings() {
                 section?.scrollIntoView({ behavior: "smooth", block: "start" });
             }, 80);
         });
+
+        return () => {
+            unregister();
+            if (jumpTimer !== undefined) clearTimeout(jumpTimer);
+        };
     }, []);
 
     const search = searchValue.value.toLowerCase();

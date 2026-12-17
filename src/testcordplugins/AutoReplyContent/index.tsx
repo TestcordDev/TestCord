@@ -433,7 +433,10 @@ export default definePlugin({
 
             const rule = rules.find(rule => matchesTrigger(message.content, rule.trigger.trim(), caseInsensitive));
             const responses = rule ? parseLines(rule.reply) : [];
-            if (responses.length === 0) return;
+            if (responses.length === 0) {
+                lastMessageIds.delete(message.channel_id);
+                return;
+            }
 
             const triggeredMessageId = message.id;
             const safeDelayMs = Math.max(0, Number(delayMs) || 0);
@@ -441,11 +444,11 @@ export default definePlugin({
             const timeoutId = setTimeout(async () => {
                 pendingTimeouts.delete(timeoutId);
                 if (!isPluginRunning) return;
-                const currentTargetAuthor = settings.store.targetUserId.trim();
-                if (currentTargetAuthor && message.author.id !== currentTargetAuthor) return;
-
                 const latestId = lastMessageIds.get(message.channel_id);
                 if (latestId !== triggeredMessageId) return;
+                lastMessageIds.delete(message.channel_id);
+                const currentTargetAuthor = settings.store.targetUserId.trim();
+                if (currentTargetAuthor && message.author.id !== currentTargetAuthor) return;
 
                 const now = Date.now();
                 const safePerUserCooldownMs = Math.max(0, Number(perUserCooldownMs) || 0);

@@ -457,7 +457,7 @@ document.addEventListener("DOMContentLoaded", () => {
         let markedTitlebar: Element | null = null;
         let searchRaf: number | null = null;
         let observingBody = false;
-        let searchDeadline = 0;
+        let searchTimeout: ReturnType<typeof setTimeout> | undefined;
 
         const markTitlebar = () => {
             if (markedTitlebar?.isConnected) return true;
@@ -481,9 +481,21 @@ document.addEventListener("DOMContentLoaded", () => {
             return false;
         };
 
-        const watchTitlebarParent = () => {
+        const stopTitlebarSearch = () => {
             titlebarObserver.disconnect();
             observingBody = false;
+            if (searchTimeout !== undefined) {
+                clearTimeout(searchTimeout);
+                searchTimeout = undefined;
+            }
+            if (searchRaf !== null) {
+                cancelAnimationFrame(searchRaf);
+                searchRaf = null;
+            }
+        };
+
+        const watchTitlebarParent = () => {
+            stopTitlebarSearch();
             const parent = markedTitlebar?.parentElement;
             if (parent) {
                 titlebarObserver.observe(parent, { childList: true });
@@ -494,7 +506,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (observingBody) return;
             titlebarObserver.disconnect();
             observingBody = true;
-            searchDeadline = Date.now() + 15_000;
+            searchTimeout = setTimeout(stopTitlebarSearch, 15_000);
             titlebarObserver.observe(document.body, { childList: true, subtree: true });
         };
 
@@ -506,10 +518,6 @@ document.addEventListener("DOMContentLoaded", () => {
                 searchRaf = null;
                 if (markTitlebar()) {
                     watchTitlebarParent();
-                } else if (observingBody && Date.now() > searchDeadline) {
-                    // Platform/theme without Discord's custom winButtons_: stop scanning body.
-                    titlebarObserver.disconnect();
-                    observingBody = false;
                 } else {
                     watchBodyForTitlebar();
                 }

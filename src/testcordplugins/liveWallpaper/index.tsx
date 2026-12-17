@@ -214,7 +214,13 @@ const settings = definePluginSettings({
 
 function removeWallpaperElements() {
     document.getElementById(STYLE_ID)?.remove();
-    document.getElementById(CONTAINER_ID)?.remove();
+    const container = document.getElementById(CONTAINER_ID);
+    for (const video of container?.querySelectorAll("video") ?? []) {
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+    }
+    container?.remove();
 }
 
 async function applyWallpaper() {

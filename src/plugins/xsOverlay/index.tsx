@@ -210,7 +210,7 @@ export default definePlugin({
         MESSAGE_CREATE({ message, optimistic }: { message: Message; optimistic: boolean; }) {
             if (optimistic) return;
             const channel = ChannelStore.getChannel(message.channel_id);
-            if (!shouldNotify(message, message.channel_id)) return;
+            if (!shouldNotify(message, message.channel_id) || shouldIgnoreForChannelType(channel)) return;
 
             const pingColor = settings.store.pingColor.replaceAll("#", "").trim();
             const channelPingColor = settings.store.channelPingColor.replaceAll("#", "").trim();
@@ -297,7 +297,6 @@ export default definePlugin({
                 }
             }
 
-            if (shouldIgnoreForChannelType(channel)) return;
             sendMsgNotif(titleString, finalMsg, message);
         }
     },

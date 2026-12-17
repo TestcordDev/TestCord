@@ -177,12 +177,14 @@ function diffRoles(a: Snapshot, b: Snapshot, out: Change[]) {
     const ord = (s: Snapshot) => [...common].sort((p, q) => s.roles[q].position - s.roles[p].position || (p < q ? -1 : 1));
     const oa = ord(a), ob = ord(b);
     if (oa.join() !== ob.join()) {
-        const moved = ob.filter((id, i) => oa.indexOf(id) !== i);
+        const oldPositions = new Map(oa.map((id, i) => [id, i]));
+        const newPositions = new Map(ob.map((id, i) => [id, i]));
+        const moved = ob.filter((id, i) => oldPositions.get(id) !== i);
         out.push(mk({
             kind: "role", action: "update", targetId: "order", targetName: "role order", severity: "warn",
             summary: `Role order changed (${moved.length} affected)`,
             fields: moved.slice(0, 12).map(id => ({
-                label: roleName(b.roles[id]), from: `#${oa.indexOf(id) + 1}`, to: `#${ob.indexOf(id) + 1}`
+                label: roleName(b.roles[id]), from: `#${(oldPositions.get(id) ?? 0) + 1}`, to: `#${(newPositions.get(id) ?? 0) + 1}`
             })),
             revert: [{ t: "rolePositions", items: common.map(id => ({ id, position: a.roles[id].position })) }]
         }));
@@ -307,13 +309,15 @@ function diffChannels(a: Snapshot, b: Snapshot, out: Change[]) {
         const ord = (s: Snapshot) => [...ids].sort((p, q) => s.channels[p].position - s.channels[q].position || (p < q ? -1 : 1));
         const oa = ord(a), ob = ord(b);
         if (oa.join() === ob.join()) continue;
-        const moved = ob.filter((id, i) => oa.indexOf(id) !== i);
+        const oldPositions = new Map(oa.map((id, i) => [id, i]));
+        const newPositions = new Map(ob.map((id, i) => [id, i]));
+        const moved = ob.filter((id, i) => oldPositions.get(id) !== i);
         const where = k === "root" ? "at top level" : `in "${nameOfChannel(a, b, k)}"`;
         out.push(mk({
             kind: "channel", action: "update", targetId: `order:${k}`, targetName: "channel order", severity: "info",
             summary: `Channel order changed ${where} (${moved.length} affected)`,
             fields: moved.slice(0, 12).map(id => ({
-                label: chTitle(b.channels[id]), from: `#${oa.indexOf(id) + 1}`, to: `#${ob.indexOf(id) + 1}`
+                label: chTitle(b.channels[id]), from: `#${(oldPositions.get(id) ?? 0) + 1}`, to: `#${(newPositions.get(id) ?? 0) + 1}`
             })),
             revert: [{
                 t: "channelPositions",

@@ -12,6 +12,7 @@ import { React } from "@webpack/common";
 type Cleanup = () => void | Promise<void>;
 let cleanup: Cleanup | undefined;
 let isScriptRunning = false;
+let runGeneration = 0;
 let lastError = "";
 
 // Listeners for UI state synchronization
@@ -23,6 +24,7 @@ function notifyStatusChange() {
 const AsyncFunction = Object.getPrototypeOf(async function () { }).constructor;
 
 async function stopScript() {
+    runGeneration++;
     if (!isScriptRunning && !cleanup) return;
     isScriptRunning = false;
     lastError = "";
@@ -42,7 +44,10 @@ async function stopScript() {
 }
 
 async function runScript(source = settings.store.script) {
-    await stopScript();
+    const stopping = stopScript();
+    const gen = runGeneration;
+    await stopping;
+    if (gen !== runGeneration) return;
     lastError = "";
 
     const code = source?.trim();
@@ -58,6 +63,10 @@ async function runScript(source = settings.store.script) {
         // Intentionally execute user-authored JavaScript in the Discord renderer.
         // Supports top-level await and returning a synchronous or async cleanup function.
         const result = await new AsyncFunction(code)();
+        if (gen !== runGeneration) {
+            if (typeof result === "function") await result();
+            return;
+        }
 
         if (typeof result === "function") {
             cleanup = result as Cleanup;
@@ -65,9 +74,11 @@ async function runScript(source = settings.store.script) {
 
         console.info("[CustomJS] Script executed successfully");
     } catch (error) {
-        isScriptRunning = false;
-        cleanup = undefined;
-        lastError = String(error);
+        if (gen === runGeneration) {
+            isScriptRunning = false;
+            cleanup = undefined;
+            lastError = String(error);
+        }
         console.error("[CustomJS] Script failed", error);
     } finally {
         notifyStatusChange();

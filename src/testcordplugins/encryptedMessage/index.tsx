@@ -78,6 +78,18 @@ function invertSBox(sbox: Uint8Array): Uint8Array {
     return inv;
 }
 
+const inverseSBoxes = new Map<number, Uint8Array>();
+
+function inverseSBox(technique: number): Uint8Array {
+    let inv = inverseSBoxes.get(technique);
+    if (!inv) {
+        const base = (technique + 1) * 7919 + 31337;
+        inv = invertSBox(makeSBox(seededRng(base + 65537)));
+        inverseSBoxes.set(technique, inv);
+    }
+    return inv;
+}
+
 function encrypt(plaintext: string, technique: number): string {
     const prefixed = "NC:" + plaintext;
     const raw = new TextEncoder().encode(prefixed);
@@ -102,24 +114,23 @@ function encrypt(plaintext: string, technique: number): string {
     return MARKER + hex;
 }
 
-function decrypt(ciphertext: string, technique: number): string | null {
+function encryptedBytes(ciphertext: string): Uint8Array | null {
     if (!ciphertext.startsWith(MARKER)) return null;
     const stripped = ciphertext.slice(3).replace(/[^0-9a-fA-F]/g, "");
     if (stripped.length < 2 || stripped.length % 2 !== 0) return null;
 
     const bytes = new Uint8Array(stripped.length / 2);
     for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(stripped.slice(i * 2, i * 2 + 2), 16);
+    return bytes;
+}
 
+function decrypt(bytes: Uint8Array, technique: number): string | null {
     const base = (technique + 1) * 7919 + 31337;
     const xorRng = seededRng(base);
-    const sbox = makeSBox(seededRng(base + 65537));
-    const inv = invertSBox(sbox);
-
-    const unsubstituted = new Uint8Array(bytes.length);
-    for (let i = 0; i < bytes.length; i++) unsubstituted[i] = inv[bytes[i]];
+    const inv = inverseSBox(technique);
 
     const plain = new Uint8Array(bytes.length);
-    for (let i = 0; i < bytes.length; i++) plain[i] = unsubstituted[i] ^ Math.floor(xorRng() * 256);
+    for (let i = 0; i < bytes.length; i++) plain[i] = inv[bytes[i]] ^ Math.floor(xorRng() * 256);
 
     let text: string;
     try {
@@ -135,9 +146,10 @@ function isEncrypted(text: string): boolean {
 }
 
 function autoDecrypt(ciphertext: string): { text: string; technique: number; } | null {
-    if (!ciphertext.startsWith(MARKER)) return null;
+    const bytes = encryptedBytes(ciphertext);
+    if (!bytes) return null;
     for (let t = 0; t < 400; t++) {
-        const result = decrypt(ciphertext, t);
+        const result = decrypt(bytes, t);
         if (result !== null) return { text: result, technique: t };
     }
     return null;
@@ -334,6 +346,7 @@ export default definePlugin({
         removeContextMenuPatch("message", messageContextPatch);
         removeHeaderBarButton("EncryptedMessage");
         removeChannelToolbarButton("EncryptedMessage");
+        inverseSBoxes.clear();
         setEncryptionEnabled(false);
     },
 

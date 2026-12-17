@@ -54,6 +54,7 @@ export function extractUrls(content: string): string[] {
 
 export function clearAutoAnalyzeState() {
     AUTO_ANALYZED_MESSAGE_IDS.clear();
+    clearUrlExtractCache();
     analyzerLimiter.clear();
 }
 

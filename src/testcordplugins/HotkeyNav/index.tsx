@@ -626,7 +626,7 @@ function scheduleChannelUpdate() {
 
 function startChannelObserver() {
     // Delay initial render to let Discord load the channel list
-    setTimeout(updateChannelHints, 500);
+    channelUpdateTimer = setTimeout(updateChannelHints, 500);
 
     // Watch for DOM changes — use content area since channel list is inside it
     const target = document.querySelector('[class*="content"]');

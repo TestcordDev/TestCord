@@ -135,6 +135,8 @@ const videoConstraints = (c: MediaStreamConstraints | undefined) =>
 
 let restore: (() => void) | null = null;
 let liveSound: Sound | null = null;
+let captureGeneration = 0;
+const releaseSounds = new Set<() => void>();
 
 // Switches the running stream's sound on or off. False when no share with sound is running.
 export const setLiveShareAudio = (on: boolean) => {
@@ -155,12 +157,14 @@ export const installShareCapture = () => {
     if (restore || !navigator.mediaDevices?.getDisplayMedia) return;
     const md = navigator.mediaDevices;
     const original = md.getDisplayMedia;
+    const generation = ++captureGeneration;
     md.getDisplayMedia = async function (constraints?: MediaStreamConstraints) {
         const choice = pending && Date.now() - pendingAt < 20000 ? pending : null;
         pending = null;
         const stream = choice?.kind === "device"
             ? await cleanMedia().getUserMedia({ video: { ...videoConstraints(constraints), deviceId: { exact: choice.id } }, audio: false })
             : await original.call(this, constraints);
+        if (generation !== captureGeneration) return stream;
         // Chromium's own loopback hears HaloCord too; the shell or the chosen device replaces it.
         for (const t of stream.getAudioTracks()) { stream.removeTrack(t); t.stop(); }
         // Without a hint Chromium encodes a screen as a slideshow: it keeps resolution and drops frames under load.
@@ -168,22 +172,48 @@ export const installShareCapture = () => {
         if (!constraints?.audio || choice?.audio === "none") return stream;
         const sound = await pickAudio(choice).catch(e => { console.error("[HaloCord] stream sound failed", e); return null; });
         if (!sound?.track) return stream;
+        if (generation !== captureGeneration || stream.getVideoTracks().every(t => t.readyState === "ended")) {
+            sound.stop();
+            sound.track.stop();
+            return stream;
+        }
         // The mic-processing hook in the userscript must never swap this track for the mic.
         (sound.track as MediaStreamTrack & { __haloStreamAudio?: boolean; }).__haloStreamAudio = true;
         sound.track.enabled = !choice?.muted;
         liveSound = sound;
         setLiveSharePan(choice?.pan ?? 0);
         stream.addTrack(sound.track);
-        const release = () => { if (liveSound === sound) liveSound = null; sound.stop(); sound.track.stop(); };
+        const tracks = stream.getVideoTracks().map(track => {
+            const original = track.stop;
+            const stop = function () { release(); return original.call(track); };
+            return { track, original, stop };
+        });
+        const release = () => {
+            if (!releaseSounds.delete(release)) return;
+            if (liveSound === sound) liveSound = null;
+            for (const { track, original, stop } of tracks) {
+                track.removeEventListener("ended", release);
+                if (track.stop === stop) track.stop = original;
+            }
+            sound.stop();
+            sound.track.stop();
+        };
+        releaseSounds.add(release);
         // Discord ends a share with track.stop(), which fires no 'ended' event, so watch both.
-        for (const t of stream.getVideoTracks()) {
-            const { stop } = t;
-            t.stop = function () { release(); return stop.call(t); };
-            t.addEventListener("ended", release);
+        for (const { track, stop } of tracks) {
+            track.stop = stop;
+            track.addEventListener("ended", release);
         }
         return stream;
     };
     restore = () => { md.getDisplayMedia = original; restore = null; };
 };
 
-export const uninstallShareCapture = () => restore?.();
+export const uninstallShareCapture = () => {
+    captureGeneration++;
+    pending = null;
+    restore?.();
+    for (const release of releaseSounds) release();
+    frame?.remove();
+    frame = null;
+};

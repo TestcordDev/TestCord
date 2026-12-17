@@ -54,6 +54,12 @@ const timerListeners = new Set<() => void>();
 let listenerInterval: ReturnType<typeof setInterval> | null = null;
 
 function notifyListeners() {
+    if (activeTimers.size === 0 && listenerInterval) {
+        clearInterval(listenerInterval);
+        listenerInterval = null;
+    } else if (activeTimers.size > 0 && timerListeners.size > 0 && !listenerInterval) {
+        listenerInterval = setInterval(notifyListeners, 1000);
+    }
     for (const fn of timerListeners) {
         try { fn(); } catch { }
     }
@@ -61,7 +67,7 @@ function notifyListeners() {
 
 function addTimerListener(listener: () => void) {
     timerListeners.add(listener);
-    if (!listenerInterval) listenerInterval = setInterval(notifyListeners, 1000);
+    if (activeTimers.size > 0 && !listenerInterval) listenerInterval = setInterval(notifyListeners, 1000);
 }
 
 function removeTimerListener(listener: () => void) {

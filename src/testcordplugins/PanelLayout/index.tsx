@@ -497,7 +497,7 @@ function patchAudioParentRect(el: HTMLElement) {
     };
 }
 
-function patchAudioParentRects(panelButtonsEl?: Element | null) {
+function patchAudioParentRects(parents: Iterable<HTMLElement>) {
     for (const el of patchedAudioParents) {
         if (!el.isConnected) {
             delete (el as Partial<HTMLElement>).getBoundingClientRect;
@@ -506,12 +506,7 @@ function patchAudioParentRects(panelButtonsEl?: Element | null) {
         }
     }
 
-    const panelButtons = panelButtonsEl !== undefined ? panelButtonsEl : document.querySelector(S.panelButtons);
-    if (!panelButtons) return;
-
-    for (const el of Array.from(panelButtons.querySelectorAll<HTMLElement>(`:scope > ${S.audioParent}`))) {
-        patchAudioParentRect(el);
-    }
+    for (const el of parents) patchAudioParentRect(el);
 }
 
 function unpatchAudioParentRects() {
@@ -578,8 +573,9 @@ function updateDomAttributes() {
         }
     }
 
+    const audioParents = panelButtonsEl?.querySelectorAll<HTMLElement>(`:scope > ${S.audioParent}`) ?? [];
     if (panelButtonsEl) {
-        for (const parent of Array.from(panelButtonsEl.querySelectorAll<HTMLElement>(`:scope > ${S.audioParent}`))) {
+        for (const parent of audioParents) {
             stampAttr(parent, "data-vc-pl-audio-parent");
             const owner = AUDIO_BUTTON_PAIRS.find(([primary, options]) =>
                 parent.querySelector(`[data-deracul-label=${cssVal(primary)}], [data-deracul-label=${cssVal(options)}]`)
@@ -593,7 +589,7 @@ function updateDomAttributes() {
         }
     }
 
-    patchAudioParentRects(panelButtonsEl);
+    patchAudioParentRects(audioParents);
 }
 
 function scheduleDomUpdate() {

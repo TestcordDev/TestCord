@@ -970,6 +970,7 @@ const getVoiceDuration = (userId: string, channelId: string | undefined) => {
 };
 
 const handleVoiceState = (state: VoiceState) => {
+    if (!targetSet.has(state.userId) && serverTargetSet.size === 0) return;
     if (!eventEnabled(state.userId, "voice_update", settings.store.logVoice)) return;
 
     const previousState = previousVoiceStates.get(state.userId);
@@ -1081,6 +1082,7 @@ const logMessage = (message: Message) => {
 };
 
 const logMessageUpdate = (message: Message) => {
+    if (!targetSet.has(message.author.id) && serverTargetSet.size === 0) return;
     if (!eventEnabled(message.author.id, "message_edit", settings.store.logMessageChanges)) return;
     if (shouldIgnoreUser(message.author.id, message.author)) return;
 

@@ -108,10 +108,6 @@ export default definePlugin({
                 if (!settings.store.showInActive && channel.id === SelectedChannelStore.getChannelId()) return;
                 if (PresenceStore.getStatus(currentUser.id) === "dnd") return;
 
-                const author = UserStore.getUser(message.author.id) || { username: "Unknown" };
-                const channelName = channel.name || (isDM ? "DM" : "Group");
-                const body = formatContent(message);
-
                 let shouldNotify = false;
 
                 if (settings.store.mentions && message.mentions?.some(u => u.id === currentUser.id)) {
@@ -123,6 +119,9 @@ export default definePlugin({
                 }
 
                 if (shouldNotify) {
+                    const author = UserStore.getUser(message.author.id) || { username: "Unknown" };
+                    const channelName = channel.name || (isDM ? "DM" : "Group");
+                    const body = formatContent(message);
                     showNotification({
                         title: `${author.username} in ${channelName}`,
                         body,

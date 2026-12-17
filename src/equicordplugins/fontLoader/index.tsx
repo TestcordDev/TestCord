@@ -14,7 +14,6 @@ import { Button } from "@components/Button";
 import { Card } from "@components/Card";
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
-import { debounce } from "@shared/debounce";
 import { EquicordDevs } from "@utils/constants";
 import { createAndAppendStyle } from "@utils/css";
 import { Margins } from "@utils/margins";
@@ -114,24 +113,31 @@ function GoogleFontSearch({ onSelect }: { onSelect: (font: GoogleFontMetadata) =
 
     React.useEffect(() => () => previewStyle.current?.remove(), []);
 
-    const debouncedSearch = debounce(async (value: string) => {
-        setLoading(true);
-        if (!value) {
-            setResults([]);
-            setLoading(false);
-            return;
-        }
+    React.useEffect(() => {
+        let active = true;
+        const timer = setTimeout(async () => {
+            setLoading(true);
+            if (!query) {
+                setResults([]);
+                setLoading(false);
+                return;
+            }
 
-        const fonts = await searchGoogleFonts(value);
-        previewStyle.current ??= createAndAppendStyle("vc-fontloader-previews", managedStyleRootNode);
-        previewStyle.current.textContent = fonts.map(f => fontImport(f.family, "400;700")).join("\n");
-        setResults(fonts);
-        setLoading(false);
-    }, 300);
+            const fonts = await searchGoogleFonts(query);
+            if (!active) return;
+            previewStyle.current ??= createAndAppendStyle("vc-fontloader-previews", managedStyleRootNode);
+            previewStyle.current.textContent = fonts.map(f => fontImport(f.family, "400;700")).join("\n");
+            setResults(fonts);
+            setLoading(false);
+        }, 300);
+        return () => {
+            active = false;
+            clearTimeout(timer);
+        };
+    }, [query]);
 
     const handleSearch = (e: string) => {
         setQuery(e);
-        debouncedSearch(e);
     };
 
     return (

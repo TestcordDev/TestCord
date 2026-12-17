@@ -23,6 +23,7 @@ const loadRoleMembers = findByCodeLazy(".GUILD_ROLE_MEMBER_IDS(", "requestMember
 
 const DeveloperMode = getUserSettingLazy("appearance", "developerMode")!;
 
+let cancelEnable: (() => void) | undefined;
 let permCache: { guildId: string; at: number; canManageRoles: boolean; } | null = null;
 
 function canManageRoles(guild: Guild): boolean {
@@ -301,14 +302,25 @@ export default definePlugin({
         // Deferred past startup: the settings write fans out to every settings
         // subscriber, which measured as a start-time spike. Dev menus only open
         // on user action, long after this has run.
+        cancelEnable?.();
         const enable = () => {
+            cancelEnable = undefined;
             try {
                 if (!DeveloperMode.getSetting()) DeveloperMode.updateSetting(true);
             } catch { /* settings not ready; role dev items simply stay hidden */ }
         };
-        const ric = (window as any).requestIdleCallback as ((cb: () => void, opts?: { timeout: number; }) => void) | undefined;
-        if (typeof ric === "function") ric(enable, { timeout: 2000 });
-        else setTimeout(enable, 500);
+        if (typeof window.requestIdleCallback === "function") {
+            const id = window.requestIdleCallback(enable, { timeout: 2000 });
+            cancelEnable = () => window.cancelIdleCallback(id);
+        } else {
+            const id = setTimeout(enable, 500);
+            cancelEnable = () => clearTimeout(id);
+        }
+    },
+
+    stop() {
+        cancelEnable?.();
+        cancelEnable = undefined;
     },
 
     contextMenus: {

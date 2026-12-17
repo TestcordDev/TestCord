@@ -198,6 +198,12 @@ export function LazyTooltip({ text, children }: LazyTooltipProps) {
     const [mounted, setMounted] = React.useState(false);
     const pendingRef = React.useRef<PendingTrigger | null>(null);
 
+    React.useEffect(() => () => {
+        const pending = pendingRef.current;
+        if (pending?.timer != null) clearTimeout(pending.timer);
+        pendingRef.current = null;
+    }, []);
+
     if (mounted) {
         return <MountedLazyTooltip text={text} pendingRef={pendingRef}>{children}</MountedLazyTooltip>;
     }

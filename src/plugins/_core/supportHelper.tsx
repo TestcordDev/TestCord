@@ -44,8 +44,8 @@ import definePlugin from "@utils/types";
 import { checkForUpdates, isOutdated, update } from "@utils/updater";
 import type { RenderModalProps } from "@vencord/discord-types";
 import { CloudUploadPlatform } from "@vencord/discord-types/enums";
-import type { JSX } from "react";
 import { ChannelStore, CloudUploader, Constants, GuildMemberStore, openModal, Parser, PermissionsBits, PermissionStore, RelationshipStore, RestAPI, SelectedChannelStore, showToast, SnowflakeUtils, Toasts, UserStore } from "@webpack/common";
+import type { JSX } from "react";
 
 import gitBranch from "~git-branch";
 import plugins, { PluginMeta } from "~plugins";
@@ -290,9 +290,7 @@ function getEnabledPlugins() {
     return { stock, user };
 }
 
-function generatePluginList() {
-    const { stock, user } = getEnabledPlugins();
-
+function generatePluginList({ stock, user }: ReturnType<typeof getEnabledPlugins>) {
     let content = `**Enabled Plugins (${stock.length}):\n${makeCodeblock(stock.join(", "))}`;
 
     if (user.length) {
@@ -319,7 +317,7 @@ async function sendPluginList(channelId: string): Promise<boolean> {
         return true;
     }
 
-    const pluginList = generatePluginList();
+    const pluginList = generatePluginList({ stock, user });
 
     // Split if too long
     if (pluginList.length <= 2000) {
@@ -624,8 +622,8 @@ export default definePlugin({
             );
         }
 
-        if (isSupportHelper && isSupportChannel(props.channel.id) && PermissionStore.can(PermissionsBits.SEND_MESSAGES, props.channel)) {
-            if (props.message.content.includes("/testcord-debug") || props.message.content.includes("/testcord-plugins") || props.message.content.includes("/equicord-debug") || props.message.content.includes("/equicord-plugins")) {
+        if (isSupportHelper && isSupportChannel(props.channel.id)) {
+            if ((props.message.content.includes("/testcord-debug") || props.message.content.includes("/testcord-plugins") || props.message.content.includes("/equicord-debug") || props.message.content.includes("/equicord-plugins")) && PermissionStore.can(PermissionsBits.SEND_MESSAGES, props.channel)) {
                 buttons.push(
                     <Button
                         key="vc-dbg"

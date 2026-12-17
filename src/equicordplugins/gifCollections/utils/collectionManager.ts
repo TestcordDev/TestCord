@@ -142,5 +142,8 @@ export function getItemCollectionNameFromId(id: string): string | undefined {
 }
 
 export function getGifById(id: string): Gif | undefined {
-    return cache_collections.flatMap(c => c.gifs).find(g => g.id === id);
+    for (const collection of cache_collections) {
+        const gif = collection.gifs.find(g => g.id === id);
+        if (gif) return gif;
+    }
 }

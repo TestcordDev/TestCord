@@ -37,9 +37,8 @@ export function getActivityApplication(activity: Activity | null) {
 
 export function getApplicationIcons(activities: Activity[], preferSmall = false): ApplicationIcon[] {
     const applicationIcons: ApplicationIcon[] = [];
-    const applications = activities.filter(activity => activity != null && (activity.application_id || activity.platform || activity.id?.startsWith("spotify:")));
-
-    for (const activity of applications) {
+    for (const activity of activities) {
+        if (!activity) continue;
         const { assets, application_id, platform, id } = activity;
         if (!application_id && !platform && !id?.startsWith("spotify:")) continue;
 

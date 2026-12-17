@@ -7,6 +7,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import vm from "node:vm";
+
+import { transformSync } from "esbuild";
 
 import { createMessageCodeState, parseGiftCodesFromContent } from "../src/testcordplugins/autoRedeem/giftCodes";
 
@@ -74,4 +77,46 @@ test("redeem requests match the client's shape and reject on failure", () => {
 
 test("a fresh code never waits behind the human-paced serial delay", () => {
     assert.match(pluginSource, /if \(!fast && !candidate\.immediate && running === 0\)/);
+});
+
+test("plugin stop releases retained observations and aborts keepalive fetches", () => {
+    const stop = pluginSource.slice(pluginSource.indexOf("    stop() {"));
+    assert.match(stop, /deferredMessages\.clear\(\);\s+pendingObservations\.clear\(\);/);
+    assert.match(pluginSource, /connectionWarmupController\?\.abort\(\);\s+connectionWarmupController = undefined;/);
+});
+
+test("queue dispatch finds ready work in one pass", () => {
+    assert.doesNotMatch(pluginSource, /queue\.findIndex\(/);
+    assert.match(pluginSource, /if \(item\.immediate\) \{\s+immediateIndex = i;\s+break;/);
+});
+
+test("queue selection preserves priority, readiness and configured concurrency", () => {
+    const start = pluginSource.indexOf("function pumpQueue()");
+    const end = pluginSource.indexOf("function requeueItem", start);
+    const code = transformSync(pluginSource.slice(start, end), { loader: "ts" }).code;
+    const cases = [
+        { running: 0, items: [{ code: "cold" }, { code: "fresh", immediate: true }], expected: ["fresh"] },
+        { running: 0, items: [{ code: "later", immediate: true, readyAt: 2000 }, { code: "ready" }], expected: ["ready"] },
+        { running: 0, items: [{ code: "later", readyAt: 2000 }], expected: [] },
+        { running: 1, items: [{ code: "cold" }], expected: [] },
+    ];
+    for (const scenario of cases) {
+        const submitted: string[] = [];
+        vm.runInNewContext(`${code}; pumpQueue();`, {
+            started: true, isPaused: () => false,
+            queue: scenario.items.map(item => ({ ...item, generation: 1 })),
+            running: scenario.running, Date: { now: () => 1000 },
+            getConcurrency: () => 1,
+            getEffectiveConcurrency: (fresh: boolean) => fresh ? 3 : 1,
+            settings: { store: { speedMode: true } },
+            schedulePump() {}, queueFullWarningShown: false,
+            drainingDeferred: true, deferredMessages: new Map(), pendingObservations: new Map(),
+            handleRedeem(item: { code: string; }) {
+                submitted.push(item.code);
+                return { catch() { return { finally() {} }; } };
+            },
+            logger: { error() {} },
+        });
+        assert.deepEqual(submitted, scenario.expected);
+    }
 });

@@ -88,6 +88,7 @@ let btnHandlers: { close?: EventListener; min?: EventListener; max?: EventListen
 
 function injectMacOsButtons() {
     if (document.getElementById("macos-window-controls")) return;
+    removeMacOsButtons();
 
     const style = document.createElement("style");
     style.id = "macos-buttons-style";

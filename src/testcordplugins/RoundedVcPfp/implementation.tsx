@@ -80,36 +80,54 @@ function glowFilter(color: string): string | undefined {
 const bannerFetchAttempts = new Map<string, number>();
 const bannerFetchQueue: string[] = [];
 let bannerFetchRunning = false;
+let bannerFetchGeneration = 0;
+let bannerFetchActive = false;
+let cancelBannerDelay: (() => void) | undefined;
 const bannerRetryTimers = new Set<ReturnType<typeof setTimeout>>();
 
 async function runBannerFetchQueue() {
-    if (bannerFetchRunning) return;
+    if (bannerFetchRunning || !bannerFetchActive) return;
     bannerFetchRunning = true;
-    while (bannerFetchQueue.length) {
+    const generation = bannerFetchGeneration;
+    while (bannerFetchQueue.length && bannerFetchActive && generation === bannerFetchGeneration) {
         const userId = bannerFetchQueue.shift()!;
         try {
             await fetchUserProfile(userId, undefined, false);
         } catch {
+            if (!bannerFetchActive || generation !== bannerFetchGeneration) break;
             const attempts = (bannerFetchAttempts.get(userId) ?? 0) + 1;
             bannerFetchAttempts.set(userId, attempts);
             if (attempts < 4) {
                 const retry = setTimeout(() => {
                     bannerRetryTimers.delete(retry);
+                    if (!bannerFetchActive || generation !== bannerFetchGeneration) return;
                     bannerFetchQueue.push(userId);
                     void runBannerFetchQueue();
                 }, 5000 * attempts);
                 bannerRetryTimers.add(retry);
             }
         }
-        await new Promise(resolve => setTimeout(resolve, 300));
+        if (!bannerFetchActive || generation !== bannerFetchGeneration) break;
+        await new Promise<void>(resolve => {
+            const timer = setTimeout(() => {
+                if (cancelBannerDelay) cancelBannerDelay = undefined;
+                resolve();
+            }, 300);
+            cancelBannerDelay = () => {
+                clearTimeout(timer);
+                cancelBannerDelay = undefined;
+                resolve();
+            };
+        });
     }
     bannerFetchRunning = false;
+    if (bannerFetchQueue.length && bannerFetchActive) void runBannerFetchQueue();
 }
 
 function getProfileBannerUrl(userId: string): string | undefined {
     const banner = UserProfileStore.getUserProfile(userId)?.banner ?? UserStore.getUser(userId)?.banner;
     if (!banner) {
-        if (!bannerFetchAttempts.has(userId)) {
+        if (bannerFetchActive && !bannerFetchAttempts.has(userId)) {
             bannerFetchAttempts.set(userId, 0);
             bannerFetchQueue.push(userId);
             void runBannerFetchQueue();
@@ -231,10 +249,15 @@ export default definePlugin({
     managedStyle: style,
 
     start() {
+        bannerFetchActive = true;
         window.addEventListener("testcord-vu-audio-change", onAudioActivityChange);
     },
 
     stop() {
+        bannerFetchActive = false;
+        bannerFetchGeneration++;
+        cancelBannerDelay?.();
+        cancelBannerDelay = undefined;
         window.removeEventListener("testcord-vu-audio-change", onAudioActivityChange);
         for (const timer of bannerRetryTimers) clearTimeout(timer);
         bannerRetryTimers.clear();

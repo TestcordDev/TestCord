@@ -22,6 +22,10 @@ import { Message } from "@vencord/discord-types";
 
 const activeConversions = new Map<string, string>();
 
+export function clearConversions() {
+    activeConversions.clear();
+}
+
 export function hasConversion(messageId: string | undefined): boolean {
     return !!messageId && activeConversions.size > 0 && activeConversions.has(messageId);
 }

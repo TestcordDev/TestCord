@@ -227,7 +227,8 @@ export function removeWebTabs(navigate = true) {
     if (!tabs.some(tab => tab.web)) return;
     const active = getActiveTab();
     tabs = tabs.filter(tab => !tab.web);
-    activationHistory = activationHistory.filter(id => tabs.some(tab => tab.id === id));
+    const tabIds = new Set(tabs.map(tab => tab.id));
+    activationHistory = activationHistory.filter(id => tabIds.has(id));
     if (active?.web) {
         const fallbackId = activationHistory.at(-1) ?? tabs[0]?.id ?? createTab(active, false).id;
         if (navigate) activateTab(fallbackId);

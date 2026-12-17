@@ -72,7 +72,7 @@ function getMessageContent(message: Message) {
         || message.embeds?.find(embed => embed.type === "auto_moderation_message")?.rawDescription || "";
 }
 
-let tooltipTimeout: any;
+let tooltipTimeout: ReturnType<typeof setTimeout> | undefined;
 
 export default definePlugin({
     id: "Translate",
@@ -113,6 +113,12 @@ export default definePlugin({
                 }
             };
         }
+    },
+
+    stop() {
+        clearTimeout(tooltipTimeout);
+        tooltipTimeout = undefined;
+        setShouldShowTranslateEnabledTooltip?.(false);
     },
 
     async onBeforeMessageSend(_, message) {

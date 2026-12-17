@@ -21,6 +21,8 @@ import { formatBadgeCount, getUnreadBadgeState } from "../util/unread";
 import { TabContextMenu } from "./ContextMenus";
 
 const cl = classNameFactory("tc-chrometabs-");
+const TAB_LABEL_SETTINGS_KEYS = ["useDisplayNames", "showDmStatus"] as const;
+const TAB_SETTINGS_KEYS = ["showUnreadBadges"] as const;
 
 function TabShape() {
     return (
@@ -117,7 +119,7 @@ function UnreadBadge({ channelId }: { channelId: string; }) {
 }
 
 function TabLabel({ tab }: { tab: Tab; }) {
-    const { useDisplayNames, showDmStatus } = settings.use(["useDisplayNames", "showDmStatus"]);
+    const { useDisplayNames, showDmStatus } = settings.use(TAB_LABEL_SETTINGS_KEYS);
 
     const guild = GuildStore.getGuild(tab.guildId);
     const channel = ChannelStore.getChannel(tab.channelId);
@@ -220,7 +222,7 @@ export function ChromeTab({
     onDragEnter,
     onDragEnd
 }: ChromeTabProps) {
-    const { showUnreadBadges } = settings.use(["showUnreadBadges"]);
+    const { showUnreadBadges } = settings.use(TAB_SETTINGS_KEYS);
 
     const tooltipText = (() => {
         if (tab.web) return getWebTabLabel(tab.web);

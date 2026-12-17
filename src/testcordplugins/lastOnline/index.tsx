@@ -222,7 +222,7 @@ function handlePresenceUpdate(status: string, userId: string) {
         changed = true;
     }
     // Only schedule a write when something actually changed
-    if (changed) {
+    if (changed && settings.store.persistAcrossRestarts) {
         dirtyEntries.set(userId, recentlyOnlineList.get(userId)!);
         saveOnlineList();
     }

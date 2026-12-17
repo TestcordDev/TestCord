@@ -38,6 +38,7 @@ let purgeFollowupTimer: ReturnType<typeof setTimeout> | null = null;
 let consolidationDoneListener: (() => void) | null = null;
 let channelSelectHandler: (() => void) | null = null;
 let lastHygieneTs = 0;
+let lastChannelSelectTs = 0;
 let cachedChannelMessagesMod: ChannelMessagesCache | null | undefined;
 const recentChannels: string[] = [];
 
@@ -62,6 +63,7 @@ function recordActiveChannel() {
     try {
         const id = SelectedChannelStore?.getChannelId?.();
         if (!id) return;
+        lastChannelSelectTs = performance.now();
         const idx = recentChannels.indexOf(id);
         if (idx !== -1) recentChannels.splice(idx, 1);
         recentChannels.push(id);
@@ -137,7 +139,7 @@ function shouldRunHygienePass(): boolean {
     return false;
 }
 
-function runHygienePass(trimChannels: boolean, isUserInteracting: () => boolean) {
+function runHygienePass(trimChannels: boolean, isQuiet: () => boolean) {
     lastHygieneTs = performance.now();
 
     try { clearFnSourceCache(); } catch { }
@@ -162,13 +164,18 @@ function runHygienePass(trimChannels: boolean, isUserInteracting: () => boolean)
     } catch { }
 
     if (purgeFollowupTimer !== null) clearTimeout(purgeFollowupTimer);
-    purgeFollowupTimer = setTimeout(() => {
+    const runPurge = () => {
         purgeFollowupTimer = null;
-        if (!active || isUserInteracting()) return;
+        if (!active) return;
+        if (!isQuiet()) {
+            purgeFollowupTimer = setTimeout(runPurge, 5_000);
+            return;
+        }
         try {
             getProcessUtils()?.purgeMemory?.();
         } catch { }
-    }, 150);
+    };
+    purgeFollowupTimer = setTimeout(runPurge, 150);
 }
 
 export function startMemoryHygiene({ getLastUserInputTs, isUserInteracting }: HygieneCallbacks) {
@@ -183,19 +190,21 @@ export function startMemoryHygiene({ getLastUserInputTs, isUserInteracting }: Hy
         FluxDispatcher?.subscribe?.("CHANNEL_SELECT", channelSelectHandler);
     } catch { }
 
+    const isQuiet = (requiredIdle: number) => {
+        const lastActivity = Math.max(getLastUserInputTs(), lastChannelSelectTs);
+        return !isUserInteracting() && (lastActivity === 0 || performance.now() - lastActivity >= requiredIdle);
+    };
     const schedulePostBootClean = (delayMs: number) => {
         if (!active) return;
         if (postBootTimer !== null) clearTimeout(postBootTimer);
         postBootTimer = setTimeout(() => {
             postBootTimer = null;
             if (!active) return;
-            const lastInput = getLastUserInputTs();
-            const quietEnough = !isUserInteracting() && (lastInput === 0 || performance.now() - lastInput >= 4_000);
-            if (!quietEnough) {
+            if (!isQuiet(4_000)) {
                 schedulePostBootClean(5_000);
                 return;
             }
-            runHygienePass(false, isUserInteracting);
+            runHygienePass(false, () => isQuiet(4_000));
         }, delayMs);
     };
 
@@ -212,12 +221,11 @@ export function startMemoryHygiene({ getLastUserInputTs, isUserInteracting }: Hy
         const now = performance.now();
         if (lastHygieneTs > 0 && now - lastHygieneTs < HYGIENE_COOLDOWN_MS) return;
 
-        const lastInput = getLastUserInputTs();
         const requiredIdle = document.hidden ? HIDDEN_IDLE_THRESHOLD_MS : VISIBLE_IDLE_THRESHOLD_MS;
-        if (lastInput > 0 && now - lastInput < requiredIdle) return;
+        if (!isQuiet(requiredIdle)) return;
 
         if (!shouldRunHygienePass()) return;
-        runHygienePass(true, isUserInteracting);
+        runHygienePass(true, () => isQuiet(document.hidden ? HIDDEN_IDLE_THRESHOLD_MS : VISIBLE_IDLE_THRESHOLD_MS));
     }, HYGIENE_CHECK_INTERVAL_MS);
 }
 
@@ -247,4 +255,5 @@ export function stopMemoryHygiene() {
     }
     cachedChannelMessagesMod = undefined;
     recentChannels.length = 0;
+    lastChannelSelectTs = 0;
 }

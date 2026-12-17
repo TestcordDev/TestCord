@@ -126,6 +126,15 @@ export default function AudioPlayer({ audioRef, list, playing, setPlaying, setLo
         }
     }, [playing, audios]);
 
+    useEffect(() => () => {
+        const node = audioRef.current;
+        audioRef.current = undefined;
+        if (node && globalPlaying === node) {
+            globalPlaying = undefined;
+            node.pause();
+        }
+    }, [audioRef]);
+
     return (
         <div style={{ display: "none" }} aria-hidden="true">
             {audios.map((audio, index) =>

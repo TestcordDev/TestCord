@@ -50,7 +50,7 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
     ));
 };
 
-let tooltipTimeout: any;
+let tooltipTimeout: ReturnType<typeof setTimeout> | undefined;
 
 export default definePlugin({
     id: "NativeTranslate",
@@ -91,6 +91,12 @@ export default definePlugin({
                 }
             };
         }
+    },
+
+    stop() {
+        clearTimeout(tooltipTimeout);
+        tooltipTimeout = undefined;
+        setShouldShowTranslateEnabledTooltip?.(false);
     },
 
     async onBeforeMessageSend(_, message) {

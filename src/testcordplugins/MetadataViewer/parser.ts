@@ -210,9 +210,13 @@ export function parseTiffAt(view: DataView, tiffOffset: number): Record<string, 
             10: 8, // SRATIONAL
         };
 
+        const ifds = new Map<number, Record<string, unknown>>();
         const parseIFD = (offset: number): Record<string, unknown> => {
+            const cached = ifds.get(offset);
+            if (cached) return cached;
             const currentTags: Record<string, unknown> = {};
-            if (offset <= 0 || offset + 2 > view.byteLength) return currentTags;
+            if (offset <= 0 || tiffOffset + offset + 2 > view.byteLength) return currentTags;
+            ifds.set(offset, currentTags);
 
             const numEntries = view.getUint16(tiffOffset + offset, isLittle);
             for (let i = 0; i < numEntries; i++) {

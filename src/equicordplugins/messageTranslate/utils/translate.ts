@@ -79,7 +79,7 @@ async function fetchTranslation(text: string, targetLang: string): Promise<Trans
     }
 
     loggedRateLimit = false;
-    return await response.clone().json();
+    return await response.json();
 }
 
 export async function translate(messageId: string, text: string): Promise<CachedTranslation | null> {
@@ -112,6 +112,10 @@ export async function translate(messageId: string, text: string): Promise<Cached
         const translatedText = response.sentences.map(s => s.trans).filter(Boolean).join("");
         if (!translatedText || translatedText === text) {
             failed.set(messageId, text);
+            if (TRANSLATION_CACHE_MAX < Infinity && failed.size > TRANSLATION_CACHE_MAX) {
+                const first = failed.keys().next().value;
+                if (first !== undefined) failed.delete(first);
+            }
             return null;
         }
 

@@ -150,6 +150,8 @@ function injectProgressBar() {
  * Clean up the progress bar when plugin is disabled
  */
 export function cleanupProgressBar() {
+    document.removeEventListener("DOMContentLoaded", injectProgressBar);
+
     if (progressBarRoot) {
         progressBarRoot.unmount();
         progressBarRoot = null;

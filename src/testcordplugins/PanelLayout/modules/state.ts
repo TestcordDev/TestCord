@@ -39,12 +39,14 @@ export function isModuleEnabled(id: string): boolean {
 }
 
 export function useModules(): UserAreaModule[] {
-    const [, setTick] = useState(0);
+    const [modules, setModules] = useState(getSortedModules);
 
     useEffect(() => {
-        const unsubscribe = subscribeModules(() => setTick(t => t + 1));
+        const update = () => setModules(getSortedModules());
+        const unsubscribe = subscribeModules(update);
+        update();
         return unsubscribe;
     }, []);
 
-    return getSortedModules();
+    return modules;
 }

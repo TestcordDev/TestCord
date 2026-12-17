@@ -72,6 +72,8 @@ function removeCss() {
 // ── Runtime Optimizations (One-shot per activation, no loops/timers) ──
 const PASSIVE_EVENTS = new Set(["wheel", "mousewheel", "touchstart", "touchmove", "touchend"]);
 let disposePassiveListeners: (() => void) | null = null;
+let gcIdleCallback: number | null = null;
+let gcTimer: ReturnType<typeof setTimeout> | null = null;
 let springs: { Globals?: { assign?: (o: Record<string, unknown>) => void; }; }[] = [];
 
 // Clear cache of heavy stores to free memory (optional — re-fetches lazily).
@@ -92,9 +94,13 @@ function clearStoreCaches() {
         } catch (e) { logger.warn(`clearCache ${name} failed`, e); }
     }
     if (typeof (window as any).gc === "function") {
-        const runGc = () => { try { (window as any).gc?.(); } catch { /* gc unavailable */ } };
-        if (typeof requestIdleCallback === "function") requestIdleCallback(runGc, { timeout: 2000 });
-        else setTimeout(runGc, 0);
+        const runGc = () => {
+            gcIdleCallback = null;
+            gcTimer = null;
+            try { (window as any).gc?.(); } catch { /* gc unavailable */ }
+        };
+        if (typeof requestIdleCallback === "function") gcIdleCallback = requestIdleCallback(runGc, { timeout: 2000 });
+        else gcTimer = setTimeout(runGc, 0);
     }
     logger.info(`Cleared ${n} store caches`);
 }
@@ -136,6 +142,8 @@ function applyRuntimeOpts() {
 
 // Revert runtime opts — prevents addEventListener patch leaks.
 function removeRuntimeOpts() {
+    if (gcIdleCallback !== null) { cancelIdleCallback(gcIdleCallback); gcIdleCallback = null; }
+    if (gcTimer !== null) { clearTimeout(gcTimer); gcTimer = null; }
     for (const s of springs) s.Globals?.assign?.({ skipAnimation: false });
     springs = [];
     disposePassiveListeners?.();

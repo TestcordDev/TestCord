@@ -39,6 +39,7 @@ let following: Following | null = null;
 let local: LocalState | null = null;
 let starting = false;
 let pollTimer: number | undefined;
+let pollGeneration = 0;
 let pollDelay = POLL_ACTIVE_MS;
 let heartbeat = 0;
 const onUnload = () => { if (hosting) endJam(); };
@@ -417,10 +418,11 @@ function onJamEvent(e: JamEvent) {
     }
 }
 
-async function poll() {
+async function poll(generation: number) {
     let latest: LocalState | null = null;
     try {
         const { frames, connected } = await Native.poll();
+        if (generation !== pollGeneration) return;
         for (const raw of frames) {
             try {
                 const m = JSON.parse(raw);
@@ -429,13 +431,16 @@ async function poll() {
                 else if (m.type === "action") onAction(m);
             } catch { }
         }
-        for (const raw of await Native.jamPoll()) {
+        const jamFrames = await Native.jamPoll();
+        if (generation !== pollGeneration) return;
+        for (const raw of jamFrames) {
             try { onJamEvent(JSON.parse(raw)); } catch { }
         }
         // Poll fast only while a Spicetify client is attached; nothing can
         // arrive while disconnected, so idle installs just watch for reconnects.
         pollDelay = connected ? POLL_ACTIVE_MS : POLL_IDLE_MS;
     } catch {
+        if (generation !== pollGeneration) return;
         pollDelay = POLL_IDLE_MS;
     }
     if (latest) onLocalState(latest);
@@ -444,7 +449,10 @@ async function poll() {
 function schedulePoll() {
     pollTimer = window.setTimeout(() => {
         pollTimer = undefined;
-        void poll().finally(schedulePoll);
+        const generation = pollGeneration;
+        void poll(generation).finally(() => {
+            if (generation === pollGeneration) schedulePoll();
+        });
     }, pollDelay);
 }
 
@@ -475,15 +483,16 @@ function findInvite(channelId: string): Msg | undefined {
     }
 }
 
-function useJamState() {
+function useJamState(active: boolean) {
     const [, force] = React.useReducer((x: number) => x + 1, 0);
     React.useEffect(() => {
+        if (!active) return;
         listeners.add(force);
         // Tick only to flip stale invite cards to "ended" (STALE_MS window); all
         // real state changes arrive through notify().
         const timer = setInterval(force, 10_000);
         return () => { listeners.delete(force); clearInterval(timer); };
-    }, []);
+    }, [active]);
 }
 
 const Stat = ({ on, children }: { on?: boolean; children: React.ReactNode; }) => (
@@ -494,11 +503,12 @@ const Stat = ({ on, children }: { on?: boolean; children: React.ReactNode; }) =>
 );
 
 function JamAccessory({ message }: { message: Msg; }) {
-    useJamState();
+    const invite = parse(message.content);
+    const eligible = !!invite && isPrivate(message.channel_id);
+    useJamState(eligible);
     const ref = React.useRef<HTMLDivElement>(null);
     React.useEffect(() => ref.current?.closest('[id^="chat-messages-"]')?.querySelector('[id^="message-content-"]')?.classList.add("vc-jam-hide"));
-    const invite = parse(message.content);
-    if (!invite || !isPrivate(message.channel_id)) return null;
+    if (!invite || !eligible) return null;
     const ended = isEnded(message, invite);
     const action = ended ? null : jamAction(message.channel_id, message);
     const playing = !ended && invite.p === 1;
@@ -564,6 +574,7 @@ export default definePlugin({
     contextMenus: { "channel-attach": attachMenu },
 
     async start() {
+        pollGeneration++;
         if (!/^[0-9a-f]{48}$/.test(settings.store.token)) settings.store.token = randomToken();
         const { port, token, autoUpdate } = settings.store;
 
@@ -597,6 +608,7 @@ export default definePlugin({
     },
 
     stop() {
+        pollGeneration++;
         if (pollTimer !== undefined) {
             clearTimeout(pollTimer);
             pollTimer = undefined;

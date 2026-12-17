@@ -28,6 +28,7 @@ const sessionStarts = new Map<string, number>();
 const totalsByUser = new Map<string, number>();
 let trackedChannelId: string | null = null;
 let saveIntervalId: ReturnType<typeof setInterval> | null = null;
+let generation = 0;
 
 function trimTotals() {
     if (totalsByUser.size <= TOTALS_MAX) return;
@@ -64,6 +65,8 @@ function flushActiveSessions() {
 }
 
 function startTrackingChannel(channelId: string, myId: string) {
+    if (trackedChannelId === channelId) return;
+    stopTrackingChannel();
     trackedChannelId = channelId;
     const states = VoiceStateStore.getVoiceStatesForChannel(channelId) ?? {};
     const now = Date.now();
@@ -197,7 +200,9 @@ export default definePlugin({
     },
 
     async start() {
+        const currentGeneration = ++generation;
         await loadStoredTotals();
+        if (currentGeneration !== generation) return;
         const myId = UserStore.getCurrentUser()?.id;
         if (!myId) return;
         const channelId = SelectedChannelStore.getVoiceChannelId?.();
@@ -205,6 +210,7 @@ export default definePlugin({
     },
 
     stop() {
+        generation++;
         stopTrackingChannel();
     }
 });

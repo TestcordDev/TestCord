@@ -19,7 +19,7 @@ import { Modal, openModalLazy, React, RTCConnectionStore, Select, Tooltip, useEf
 
 import { defineModuleSettings } from "../moduleSettings";
 import type { UserAreaModule } from "../types";
-import { createConnectionPingPlacements } from "./connectionPing";
+import { CONNECTION_PING_PANELS_SELECTOR, createConnectionPingPlacements, shouldSyncConnectionPingPlacements } from "./connectionPing";
 
 const GatewayConnectionStore = findStoreLazy("GatewayConnectionStore");
 
@@ -384,6 +384,7 @@ let connectionPingObserver: MutationObserver | undefined;
 let connectionPingTimer: number | undefined;
 let connectionPingEnabled = false;
 let connectionPingRafId: number | undefined;
+let connectionPingPanelsRoot: HTMLElement | null = null;
 
 function syncConnectionPingPlacements() {
     if (!connectionPingEnabled) return;
@@ -399,28 +400,33 @@ function syncConnectionPingPlacements() {
 
 function scheduleConnectionPingSync(records: MutationRecord[]) {
     if (!connectionPingEnabled || connectionPingRafId !== undefined) return;
-    // Ignore mutations confined inside popover/menu overlays
-    let relevant = false;
-    for (let i = 0; i < records.length; i++) {
-        const target = records[i].target as Element | null;
-        if (target && !target.closest?.("#popover-portal")) {
-            relevant = true;
-            break;
-        }
-    }
-    if (!relevant) return;
+    if (!shouldSyncConnectionPingPlacements(records)) return;
     connectionPingRafId = requestAnimationFrame(() => {
         connectionPingRafId = undefined;
         syncConnectionPingPlacements();
     });
 }
 
+function attachConnectionPingObserver() {
+    const panelsRoot = document.querySelector<HTMLElement>(CONNECTION_PING_PANELS_SELECTOR);
+    if (panelsRoot === connectionPingPanelsRoot) return;
+    connectionPingObserver?.disconnect();
+    connectionPingPanelsRoot = panelsRoot;
+    placementManager.setPanelsRoot(panelsRoot);
+    if (!panelsRoot) return;
+    connectionPingObserver ??= new MutationObserver(scheduleConnectionPingSync);
+    connectionPingObserver.observe(panelsRoot, { childList: true, subtree: true });
+}
+
 function startConnectionPingPlacements() {
+    if (connectionPingEnabled) return;
     connectionPingEnabled = true;
+    attachConnectionPingObserver();
     syncConnectionPingPlacements();
-    connectionPingTimer = window.setInterval(syncConnectionPingPlacements, 1000);
-    connectionPingObserver = new MutationObserver(scheduleConnectionPingSync);
-    connectionPingObserver.observe(document.body, { childList: true, subtree: true });
+    connectionPingTimer = window.setInterval(() => {
+        attachConnectionPingObserver();
+        syncConnectionPingPlacements();
+    }, 1000);
 }
 
 function stopConnectionPingPlacements() {
@@ -433,6 +439,8 @@ function stopConnectionPingPlacements() {
     connectionPingObserver = undefined;
     if (connectionPingTimer !== undefined) window.clearInterval(connectionPingTimer);
     connectionPingTimer = undefined;
+    connectionPingPanelsRoot = null;
+    placementManager.setPanelsRoot(null);
     placementManager.destroy();
 }
 

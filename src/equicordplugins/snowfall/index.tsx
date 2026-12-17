@@ -343,7 +343,12 @@ class CopleSnow {
     }
 
     updateOptions(newOptions: Partial<typeof CopleSnow.defaultOptions>) {
+        const intervalChanged = newOptions.interval !== undefined && newOptions.interval !== this.options.interval;
         Object.assign(this.options, newOptions);
+        if (intervalChanged && this.playing) {
+            this.stop();
+            this.play();
+        }
     }
 }
 
@@ -367,8 +372,6 @@ const SnowfallManager: React.FC = () => {
             maxSize: settings.store.maxSize,
             interval: 1000 / settings.store.flakesPerSecond
         };
-
-        snowOptions.interval = settings.store.speed;
 
         // Set content based on type
         if (snowType === "image") {

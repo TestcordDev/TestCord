@@ -1227,6 +1227,7 @@ const customPreviewCache: { url: string; key: string; canvas: HTMLCanvasElement 
 let warnedPreviewUrl = "";
 let customPreviewUploadTrigger: unknown = null;
 let customPreviewRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let customPreviewImage: HTMLImageElement | null = null;
 
 export const setPreviewUploadTrigger = (value: unknown) => {
     customPreviewUploadTrigger = typeof value === "function" ? value : null;
@@ -1251,9 +1252,12 @@ const previewCacheKey = (config: StreamEnhancerConfig) =>
 const loadCustomPreviewImage = (url: string, key: string, config: StreamEnhancerConfig) => {
     customPreviewCache.loading = true;
     const image = new Image();
+    customPreviewImage = image;
     image.crossOrigin = "anonymous";
     image.onload = () => {
-        if (customPreviewCache.url !== url || customPreviewCache.key !== key) return;
+        if (customPreviewImage !== image) return;
+        image.onload = image.onerror = null;
+        customPreviewImage = null;
         const canvas = document.createElement("canvas");
         canvas.width = getPreviewUploadWidth();
         canvas.height = getPreviewUploadHeight();
@@ -1274,7 +1278,9 @@ const loadCustomPreviewImage = (url: string, key: string, config: StreamEnhancer
         triggerPreviewUpload();
     };
     image.onerror = () => {
-        if (customPreviewCache.url !== url || customPreviewCache.key !== key) return;
+        if (customPreviewImage !== image) return;
+        image.onload = image.onerror = null;
+        customPreviewImage = null;
         logger.warn("Custom stream preview image failed to load:", url);
         customPreviewCache.canvas = null;
         customPreviewCache.coverUrl = null;
@@ -1300,21 +1306,32 @@ const loadCustomPreviewImage = (url: string, key: string, config: StreamEnhancer
 export const refreshCustomPreview = () => {
     const config = getConfig();
     const source = getCustomPreviewSource(config);
-    if (!config.previewTweaksEnabled || !source) return;
+    if (!config.previewTweaksEnabled || !source) {
+        stopCustomPreviewLoader();
+        return;
+    }
     const key = previewCacheKey(config);
-    if (customPreviewCache.url === source && customPreviewCache.key === key && (customPreviewCache.canvas || customPreviewCache.loading)) return;
+    if (customPreviewCache.url === source && customPreviewCache.key === key && (customPreviewCache.canvas || customPreviewCache.loading || customPreviewRetryTimer !== null)) return;
+    stopCustomPreviewLoader();
     customPreviewCache.url = source;
     customPreviewCache.key = key;
-    customPreviewCache.canvas = null;
-    customPreviewCache.coverUrl = null;
     loadCustomPreviewImage(source, key, config);
 };
 
 export const stopCustomPreviewLoader = () => {
-    if (customPreviewRetryTimer) {
+    if (customPreviewImage) {
+        customPreviewImage.onload = customPreviewImage.onerror = null;
+        customPreviewImage.removeAttribute("src");
+        customPreviewImage = null;
+    }
+    if (customPreviewRetryTimer !== null) {
         clearTimeout(customPreviewRetryTimer);
         customPreviewRetryTimer = null;
     }
+    customPreviewCache.url = "";
+    customPreviewCache.key = "";
+    customPreviewCache.canvas = null;
+    customPreviewCache.coverUrl = null;
     customPreviewCache.loading = false;
 };
 

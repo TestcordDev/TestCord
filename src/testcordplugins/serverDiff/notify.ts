@@ -11,6 +11,7 @@ import { Batch, Severity } from "./types";
 import { sevRankOf } from "./util";
 
 let ctx: AudioContext | null = null;
+const banners = new Set<() => void>();
 let opener: ((o?: { guildId?: string; tab?: string; }) => void) | null = null;
 export const setOpener = (fn: typeof opener) => { opener = fn; };
 export const openUI = (o?: { guildId?: string; tab?: string; }) => opener?.(o);
@@ -62,6 +63,7 @@ function host(): HTMLElement {
 }
 
 export function destroyBanners() {
+    banners.forEach(destroy => destroy());
     document.getElementById("vc-sd-banners")?.remove();
     if (ctx) {
         void ctx.close().catch(() => { });
@@ -98,9 +100,19 @@ export function showBanner(o: BannerOpts): () => void {
         root.appendChild(body);
     }
 
+    let dismissTimer: ReturnType<typeof setTimeout> | undefined;
+    let removeTimer: ReturnType<typeof setTimeout> | undefined;
+    const destroy = () => {
+        clearTimeout(dismissTimer);
+        clearTimeout(removeTimer);
+        banners.delete(destroy);
+        root.remove();
+    };
     const close = () => {
+        if (!banners.has(destroy) || removeTimer !== undefined) return;
+        clearTimeout(dismissTimer);
         root.classList.add("vc-sd-banner-out");
-        setTimeout(() => root.remove(), 180);
+        removeTimer = setTimeout(destroy, 180);
     };
 
     const row = document.createElement("div");
@@ -123,7 +135,8 @@ export function showBanner(o: BannerOpts): () => void {
     root.appendChild(row);
 
     host().appendChild(root);
-    if (!o.persistent) setTimeout(close, 15000);
+    banners.add(destroy);
+    if (!o.persistent) dismissTimer = setTimeout(close, 15000);
     return close;
 }
 

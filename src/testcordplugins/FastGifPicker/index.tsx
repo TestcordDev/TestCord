@@ -253,6 +253,11 @@ export default definePlugin({
         }
 
         loadQueue.length = 0;
+        for (const image of backgroundPreloadImages) {
+            image.onload = null;
+            image.onerror = null;
+            image.src = "";
+        }
         backgroundPreloadImages.clear();
     },
 
@@ -648,7 +653,9 @@ function preloadImage(src: string) {
 
     const image = new Image();
     const finish = (loaded: boolean) => {
-        backgroundPreloadImages.delete(image);
+        if (!backgroundPreloadImages.delete(image)) return;
+        image.onload = null;
+        image.onerror = null;
         activeBackgroundPreloads = Math.max(0, activeBackgroundPreloads - 1);
 
         if (loaded) {

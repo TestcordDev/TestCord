@@ -232,18 +232,29 @@ function getTestcordTabDescriptors(entries: SettingsLayoutNode[]): TestcordTabDe
     }));
 }
 
+let cancelSidebarSync: (() => void) | undefined;
+
 function syncVisibleTestcordSidebarTabs(tabs: TestcordTabDescriptor[], visibleKeys: string[], orderedKeys = readTestcordTabOrder(tabs.map(tab => tab.key)), pinnedKeys = readPinnedTestcordTabs(tabs.map(tab => tab.key))) {
+    cancelSidebarSync?.();
     const tabByTitle = new Map(tabs.map(tab => [tab.title, tab]));
     const visibleKeySet = new Set(visibleKeys);
     const orderIndex = new Map(orderTestcordTabs(tabs, orderedKeys, pinnedKeys).map((tab, index) => [tab.key, index]));
     let attempts = 0;
+    let frameId: number | undefined;
+    let cancelled = false;
+    const cancel = () => {
+        cancelled = true;
+        if (frameId !== undefined) cancelAnimationFrame(frameId);
+    };
+    cancelSidebarSync = cancel;
 
     function sync() {
+        if (cancelled) return;
         const sidebarRoot = document.querySelector<HTMLElement>(
             '[class*="standardSidebarView"] [role="tablist"], [class*="sidebarRegion"] nav, [class*="standardSidebarView"], [role="dialog"] [role="tablist"], [role="dialog"] nav'
         );
         if (!sidebarRoot) {
-            if (attempts++ < 10) requestAnimationFrame(sync);
+            if (attempts++ < 10) frameId = requestAnimationFrame(sync);
             return;
         }
         const candidates = sidebarRoot.querySelectorAll<HTMLElement>('[role="tab"], [role="button"], [class*="item"]');
@@ -264,10 +275,11 @@ function syncVisibleTestcordSidebarTabs(tabs: TestcordTabDescriptor[], visibleKe
             candidate.style.order = String(orderIndex.get(tab.key) ?? 0);
         }
 
-        if (matched < tabs.length && matched === 0 && attempts++ < 10) requestAnimationFrame(sync);
+        if (matched < tabs.length && matched === 0 && attempts++ < 10) frameId = requestAnimationFrame(sync);
     }
 
-    requestAnimationFrame(sync);
+    frameId = requestAnimationFrame(sync);
+    return cancel;
 }
 
 function TestcordTabsEditor({ tabs }: { tabs: TestcordTabDescriptor[]; }) {
@@ -291,8 +303,10 @@ function TestcordTabsEditor({ tabs }: { tabs: TestcordTabDescriptor[]; }) {
         setVisibleKeys(nextVisible);
         setOrderedKeys(nextOrdered);
         setPinnedKeys(nextPinned);
-        syncVisibleTestcordSidebarTabs(tabs, nextVisible, nextOrdered, nextPinned);
+        return syncVisibleTestcordSidebarTabs(tabs, nextVisible, nextOrdered, nextPinned);
     }, [enableExperimentalTestcordApi]);
+
+    useEffect(() => () => cancelSidebarSync?.(), []);
 
     const visibleKeySet = new Set(visibleKeys);
     const pinnedKeySet = new Set(pinnedKeys);
@@ -678,6 +692,11 @@ export default definePlugin({
 
     settings,
 
+    stop() {
+        cancelSidebarSync?.();
+        cancelSidebarSync = undefined;
+    },
+
     patches: [
         {
             find: "#{intl::COPY_VERSION}",
@@ -861,7 +880,7 @@ export default definePlugin({
                     useEffect(() => {
                         if (!inlineCategories) return;
                         const descriptors = getTestcordTabDescriptors(testcordEntries);
-                        syncVisibleTestcordSidebarTabs(
+                        return syncVisibleTestcordSidebarTabs(
                             descriptors,
                             readVisibleTestcordTabs(descriptors.map(d => d.key), enableExperimentalTestcordApi)
                         );

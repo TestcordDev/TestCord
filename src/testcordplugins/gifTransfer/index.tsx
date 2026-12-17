@@ -644,16 +644,15 @@ function tryInject(): void {
 
 let pollInterval: ReturnType<typeof setInterval> | null = null;
 let pickerObserver: MutationObserver | null = null;
-let injectQueued = false;
+let injectFrame: number | null = null;
 let observerActive = false;
 let pluginRunning = false;
 
 function scheduleTryInject(): void {
-    if (injectQueued) return;
-    injectQueued = true;
-    requestAnimationFrame(() => {
-        injectQueued = false;
-        tryInject();
+    if (injectFrame !== null) return;
+    injectFrame = requestAnimationFrame(() => {
+        injectFrame = null;
+        if (observerActive) tryInject();
     });
 }
 
@@ -676,7 +675,10 @@ function stopObserver(): void {
     document.removeEventListener("click", onDocumentClick, true);
     pickerObserver?.disconnect();
     pickerObserver = null;
-    injectQueued = false;
+    if (injectFrame !== null) {
+        cancelAnimationFrame(injectFrame);
+        injectFrame = null;
+    }
     if (pollInterval) {
         clearInterval(pollInterval);
         pollInterval = null;

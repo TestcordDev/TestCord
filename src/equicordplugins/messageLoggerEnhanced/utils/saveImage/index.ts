@@ -25,8 +25,10 @@ import { deleteImage, downloadAttachment, getImage, } from "./ImageManager";
 const MAX_BLOB_URL_CACHE = 128;
 const blobUrlCache = new Map<string, string>();
 const inFlightBlobUrls = new Map<string, Promise<string | null>>();
+let blobUrlGeneration = 0;
 
 export function clearAttachmentBlobUrlCache(): void {
+    blobUrlGeneration++;
     for (const url of blobUrlCache.values()) {
         try { URL.revokeObjectURL(url); } catch { }
     }
@@ -123,9 +125,10 @@ export async function getAttachmentBlobUrl(attachment: LoggedAttachment): Promis
         if (pending) return pending;
     }
 
+    const generation = blobUrlGeneration;
     const work = (async () => {
         const imageData = await getImage(attachment.id, attachment.fileExtension);
-        if (!imageData) return null;
+        if (!imageData || generation !== blobUrlGeneration) return null;
 
         const blob = new Blob([imageData]);
         const resUrl = URL.createObjectURL(blob);
@@ -151,12 +154,10 @@ export async function getAttachmentBlobUrl(attachment: LoggedAttachment): Promis
         return resUrl;
     })();
 
-    if (key) {
-        inFlightBlobUrls.set(key, work);
-        work.finally(() => {
-            if (inFlightBlobUrls.get(key) === work) inFlightBlobUrls.delete(key);
-        });
+    if (key) inFlightBlobUrls.set(key, work);
+    try {
+        return await work;
+    } finally {
+        if (key && inFlightBlobUrls.get(key) === work) inFlightBlobUrls.delete(key);
     }
-
-    return work;
 }

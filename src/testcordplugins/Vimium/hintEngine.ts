@@ -27,6 +27,7 @@ export function activateHints(options: { chars?: string; mode?: string }) {
     deactivateHints();
 
     chars = options.chars && options.chars.length > 0 ? options.chars : FALLBACK_CHARS;
+    if (new Set([...chars].filter(c => c.trim().length > 0)).size < 2) chars = FALLBACK_CHARS;
     mode = options.mode === "hover" ? "hover" : "click";
 
     const candidates = findCandidates().slice(0, MAX_HINTS);

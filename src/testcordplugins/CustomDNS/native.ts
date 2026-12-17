@@ -21,6 +21,7 @@ const DEFAULT_TIMEOUT_MS = 5000;
 const MAX_TIMEOUT_MS = 15000;
 const MAX_PRELOAD_HOSTNAMES = 100;
 const MAX_DNS_SERVERS = 5;
+const MAX_RESOLVERS = 16;
 
 const resolverCache = new Map<string, Resolver>();
 
@@ -46,6 +47,10 @@ function getResolver(servers: string[]) {
 
     const resolver = new Resolver();
     resolver.setServers(servers);
+    if (resolverCache.size >= MAX_RESOLVERS) {
+        const oldest = resolverCache.keys().next().value;
+        if (oldest !== undefined) resolverCache.delete(oldest);
+    }
     resolverCache.set(cacheKey, resolver);
     return resolver;
 }

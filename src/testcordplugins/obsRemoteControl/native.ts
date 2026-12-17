@@ -63,19 +63,20 @@ export async function startProcess(_: IpcMainInvokeEvent): Promise<undefined | a
                 cwd: dirname(path),
                 detached: true
             });
-
-            child.stderr?.on("data", data => {
-                resolve(new Error(data));
+            const finish = (result?: Error) => {
+                clearTimeout(timer);
+                child.stderr?.removeListener("data", onStderr);
+                child.stdout?.removeListener("data", onStdout);
+                child.removeListener("error", finish);
                 child.unref();
-            });
-            child.stdout?.on("data", () => {
-                resolve(undefined);
-                child.unref();
-            });
-
-            setTimeout(() => {
-                resolve(new Error("Process took too long to start"));
-            }, 10000);
+                resolve(result);
+            };
+            const onStderr = (data: Buffer) => finish(new Error(data.toString()));
+            const onStdout = () => finish();
+            const timer = setTimeout(() => finish(new Error("Process took too long to start")), 10000);
+            child.stderr?.on("data", onStderr);
+            child.stdout?.on("data", onStdout);
+            child.once("error", finish);
         } catch (e) {
             resolve(e);
         }

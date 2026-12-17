@@ -25,6 +25,13 @@ import { CloudUpload, MessageAttachment } from "@vencord/discord-types";
 import { DraftStore, DraftType, UploadAttachmentStore, UserStore, useStateFromStores } from "@webpack/common";
 
 const objectURLMap = new Map<string, string[]>();
+let previewGeneration = 0;
+
+function revokeObjectURLs() {
+    previewGeneration++;
+    for (const urls of objectURLMap.values()) urls.forEach(url => URL.revokeObjectURL(url));
+    objectURLMap.clear();
+}
 
 const getDraft = (channelId: string) => DraftStore.getDraft(channelId, DraftType.ChannelMessage);
 
@@ -96,7 +103,12 @@ const PreviewButton: ChatBarButtonFactory = ({ isAnyChat, isEmpty, type: { attac
         <ChatBarButton
             tooltip="Preview Message"
             onClick={async () => {
+                const generation = previewGeneration;
                 const attachments = hasAttachments ? await getAttachments(channelId) : undefined;
+                if (generation !== previewGeneration) {
+                    attachments?.forEach(a => URL.revokeObjectURL(a.objectURL));
+                    return;
+                }
                 const message = sendBotMessage(
                     channelId,
                     {
@@ -137,7 +149,10 @@ export default definePlugin({
         render: PreviewButton
     },
 
+    stop: revokeObjectURLs,
+
     flux: {
+        LOGOUT: revokeObjectURLs,
         MESSAGE_DELETE({ id: messageId }) {
             const objectURLs = objectURLMap.get(messageId);
             if (objectURLs) {

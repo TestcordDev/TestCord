@@ -13,6 +13,8 @@ const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 
 let localObjectUrl: string | null = null;
 let loadInFlight: Promise<string | null> | null = null;
+let loadGeneration = 0;
+let loaded = false;
 let onLocalPreviewChanged: (() => void) | null = null;
 
 const replaceObjectUrl = (next: string | null) => {
@@ -29,7 +31,10 @@ export const setLocalPreviewChangeListener = (listener: () => void) => {
 };
 
 export const loadLocalPreview = async () => {
+    const generation = ++loadGeneration;
     const blob = await DataStore.get<Blob>(DATASTORE_KEY);
+    if (generation !== loadGeneration) return localObjectUrl;
+    loaded = true;
     replaceObjectUrl(blob ? URL.createObjectURL(blob) : null);
     onLocalPreviewChanged?.();
     return localObjectUrl;
@@ -37,21 +42,35 @@ export const loadLocalPreview = async () => {
 
 // Single-flight load for callers that need the file now and do not have it yet.
 export const requestLocalPreview = () => {
-    if (loadInFlight) return;
-    loadInFlight = loadLocalPreview()
+    if (loadInFlight || loaded) return;
+    const pending = loadLocalPreview()
         .catch(() => null)
-        .finally(() => { loadInFlight = null; });
+        .finally(() => { if (loadInFlight === pending) loadInFlight = null; });
+    loadInFlight = pending;
 };
 
 export const saveLocalPreview = async (file: File) => {
     if (!file.type.startsWith("image/")) throw new Error("Choose an image file.");
     if (file.size > MAX_IMAGE_BYTES) throw new Error("Image is larger than 25 MB.");
 
+    const generation = ++loadGeneration;
     await DataStore.set(DATASTORE_KEY, file);
+    if (generation !== loadGeneration) return localObjectUrl;
     return loadLocalPreview();
 };
 
 export const clearLocalPreview = async () => {
+    const generation = ++loadGeneration;
     await DataStore.del(DATASTORE_KEY);
+    if (generation !== loadGeneration) return;
+    loaded = true;
+    replaceObjectUrl(null);
+};
+
+export const releaseLocalPreview = () => {
+    loadGeneration++;
+    loadInFlight = null;
+    loaded = false;
+    onLocalPreviewChanged = null;
     replaceObjectUrl(null);
 };

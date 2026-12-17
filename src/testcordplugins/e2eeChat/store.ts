@@ -95,7 +95,9 @@ export function replaceMessages(id: string, messages: StoredMessage[]): void {
 export function appendMessage(id: string, message: StoredMessage): void {
     const list = cache.get(id) ?? [];
     if (list.some(m => m.id === message.id)) return;
-    cache.set(id, [...list, message].slice(-1000));
+    const next = list.slice(-999);
+    next.push(message);
+    cache.set(id, next);
 }
 export async function clearHistory(id: string): Promise<void> {
     const conversation = conversationByChannel(id);

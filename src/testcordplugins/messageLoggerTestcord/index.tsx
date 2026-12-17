@@ -22,6 +22,7 @@ import { removeLoggerContextMenus, setupLoggerContextMenus } from "./contextMenu
 import { getAllHistoryForChannel, getChannelLogsAfter, getDatabase } from "./db";
 import {
     cacheChannelMessages,
+    cacheMergedMessage,
     channelAllDeleted,
     channelAllEdited,
     channelSnapshotVersions,
@@ -1568,9 +1569,7 @@ export default definePlugin({
                 }
             } catch { }
 
-            mergedMessageCache.set(messageId, merged);
-            mergedEditTimestamps.set(messageId, latestEditTS);
-            mergedLiveMessageRefs.set(messageId, latestMessage);
+            cacheMergedMessage(messageId, merged, latestEditTS, latestMessage);
             renderApi.invalidateMessageClassCache(messageId);
             return renderApi.messageJsonToMessageClass({ message: merged as LoggedMessage });
         };
@@ -1611,6 +1610,7 @@ export default definePlugin({
         mergedMessageCache.clear();
         mergedEditTimestamps.clear();
         mergedLiveMessageRefs.clear();
+        renderApi?.clearMessageClassCache();
         channelAllDeleted.clear();
         channelAllEdited.clear();
         channelSnapshotVersions.clear();

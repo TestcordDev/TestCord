@@ -169,6 +169,15 @@ export default definePlugin({
     },
 
     startAt: StartAt.Init,
+    stop() {
+        if (typeof window !== "undefined") {
+            window.removeEventListener("pagehide", flushTrackingCounter);
+            window.removeEventListener("beforeunload", flushTrackingCounter);
+        }
+        trackingUnloadHooked = false;
+        flushTrackingCounter();
+    },
+
     start() {
         // Sentry is initialized in its own WebpackInstance.
         // It has everything it needs preloaded, so, it doesn't include any chunk loading functionality.
@@ -191,8 +200,9 @@ export default definePlugin({
 
                 // Ensure this is most likely the Sentry WebpackInstance.
                 // Function.g is a very generic property and is not uncommon for another WebpackInstance (or even a React component: <g></g>) to include it
+                if (this.c != null) return;
                 const { stack } = new Error();
-                if (this.c != null || !stack?.includes("http") || !String(this).includes("exports:{}")) {
+                if (!stack?.includes("http") || !String(this).includes("exports:{}")) {
                     return;
                 }
 

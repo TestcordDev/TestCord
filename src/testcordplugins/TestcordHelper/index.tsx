@@ -103,7 +103,9 @@ function uninstallCrashGuards() {
 
 // Harmless Discord-internal errors that spam the console but don't affect functionality.
 // Install once on module load so they are suppressed even without preventCrashes enabled.
-(function installHarmlessErrorFilters() {
+let disposeHarmlessErrorFilters: (() => void) | null = null;
+function installHarmlessErrorFilters() {
+    if (disposeHarmlessErrorFilters) return;
     const isHarmless = (text: string) =>
         (text.includes("EADDRINUSE") && text.includes("6463")) ||
         text.includes("Sentry successfully disabled") ||
@@ -112,53 +114,62 @@ function uninstallCrashGuards() {
         text.includes("referrals/eligibility") ||
         text.includes("getCurrentUser does not have a value");
 
-    window.addEventListener("error", e => {
-        const text = `${e.message} ${String((e as any).error?.message ?? "")} ${String((e as any).error?.stack ?? "")}`;
+    const onError = (e: ErrorEvent) => {
+        const text = `${e.message} ${String(e.error?.message ?? "")} ${String(e.error?.stack ?? "")}`;
         if (isHarmless(text)) e.preventDefault();
-    }, true);
-
-    window.addEventListener("unhandledrejection", e => {
-        const text = String((e.reason as any)?.message ?? e.reason ?? "");
+    };
+    const onRejection = (e: PromiseRejectionEvent) => {
+        const text = String(e.reason?.message ?? e.reason ?? "");
         if (isHarmless(text)) e.preventDefault();
-    });
+    };
+    window.addEventListener("error", onError, true);
+    window.addEventListener("unhandledrejection", onRejection);
 
     // Intercept console methods for the same patterns so the Webpack "AVError" etc don't flood.
     // Hot path: every console call in the client runs through here, so never
     // serialize. Only string args and Error message/stack are inspected; objects
     // are skipped (the harmless patterns only ever appear in message text).
-    const origError = console.error.bind(console);
-    const origWarn = console.warn.bind(console);
-    const origLog = console.log.bind(console);
-    const wrapConsole = (orig: (...a: any[]) => void) => (...args: any[]) => {
+    const origError = console.error;
+    const origWarn = console.warn;
+    const origLog = console.log;
+    const wrapConsole = (orig: (...args: unknown[]) => void) => (...args: unknown[]) => {
         for (const a of args) {
             let text: string | undefined;
             if (typeof a === "string") text = a;
             else if (a && typeof a === "object") {
-                const { message, stack } = a as any;
+                const { message, stack } = a as { message?: unknown; stack?: unknown; };
                 if (typeof message === "string" && message) text = message;
                 else if (typeof stack === "string" && stack) text = stack;
                 else continue;
             } else continue;
             if (isHarmless(text)) return;
         }
-        return orig(...args);
+        return orig.apply(console, args);
     };
-    console.error = wrapConsole(origError);
-    console.warn = wrapConsole(origWarn);
-    console.log = wrapConsole(origLog);
-
-    try {
-        const proc = (globalThis as any).process;
-        if (proc?.on) {
-            const origOn = proc.on.bind(proc);
-            // Swallow EADDRINUSE 6463 at process level (Electron main/renderer)
-            proc.on("uncaughtException", (err: any) => {
-                if (isHarmless(String(err?.message ?? "") + String(err?.stack ?? ""))) return;
-                origError(err);
-            });
-        }
-    } catch { }
-})();
+    const errorFilter = console.error = wrapConsole(origError);
+    const warnFilter = console.warn = wrapConsole(origWarn);
+    const logFilter = console.log = wrapConsole(origLog);
+    const proc = (globalThis as typeof globalThis & {
+        process?: {
+            on(event: string, listener: (error: Error) => void): void;
+            removeListener(event: string, listener: (error: Error) => void): void;
+        };
+    }).process;
+    const onException = (error: Error) => {
+        if (!isHarmless(String(error.message ?? "") + String(error.stack ?? ""))) origError.call(console, error);
+    };
+    proc?.on("uncaughtException", onException);
+    disposeHarmlessErrorFilters = () => {
+        window.removeEventListener("error", onError, true);
+        window.removeEventListener("unhandledrejection", onRejection);
+        proc?.removeListener("uncaughtException", onException);
+        if (console.error === errorFilter) console.error = origError;
+        if (console.warn === warnFilter) console.warn = origWarn;
+        if (console.log === logFilter) console.log = origLog;
+        disposeHarmlessErrorFilters = null;
+    };
+}
+installHarmlessErrorFilters();
 
 let origDispatch: ((payload: any) => void) | null = null;
 let origSubscribe: ((event: string, handler: (...args: any[]) => void) => void) | null = null;
@@ -935,8 +946,11 @@ export const settings = definePluginSettings({
         default: false,
         onChange(value) {
             liveFixDesired = value;
-            if (value) void startLiveFixServer();
-            else {
+            if (value) {
+                installConsoleCapture();
+                void startLiveFixServer();
+            } else {
+                uninstallConsoleCapture();
                 void stopLiveFixServer();
                 uninstallLoafRecorder();
             }
@@ -1706,12 +1720,13 @@ function installConsoleCapture() {
 
     const levels = ["log", "warn", "error", "info", "debug"];
     for (const level of levels) {
-        origConsole[level] = (console as any)[level].bind(console);
+        origConsole[level] = (console as any)[level];
+        const original = origConsole[level];
         (console as any)[level] = function (...args: any[]) {
             const msg = args.map(describeConsoleArg).join(" ").slice(0, 2000);
             consoleBuf.push({ level, msg, time: Date.now() });
             if (consoleBuf.length > CONSOLE_BUF_MAX) consoleBuf.shift();
-            return origConsole[level](...args);
+            return original.apply(console, args);
         };
     }
 }
@@ -2115,6 +2130,7 @@ export default definePlugin({
     },
 
     start() {
+        installHarmlessErrorFilters();
         liveFixDesired = settings.store.liveFix;
         if (settings.store.fixDiscordCssExperimental) installFixDiscordCssExperimental();
         if (settings.store.preventCrashes) installCrashGuards();
@@ -2191,6 +2207,7 @@ export default definePlugin({
         uninstallCrashGuards();
         uninstallDebugInstrumentation();
         uninstallConsoleCapture();
+        disposeHarmlessErrorFilters?.();
         uninstallLoafRecorder();
         void stopLiveFixServer();
         cancelScheduledAutocomplete();

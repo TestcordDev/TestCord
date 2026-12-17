@@ -44,7 +44,8 @@ test("style reload bursts scan each sheet once without caching away later rules"
     class FakeHTMLStyleElement {
         readonly nodeType = 1;
         readonly tagName = "STYLE";
-        constructor(readonly sheet: any) {
+        dataset: Record<string, string> = {};
+        constructor(readonly sheet: any, readonly id = "") {
             sheet.ownerNode = this;
         }
         matches(selector: string) {
@@ -122,6 +123,14 @@ test("style reload bursts scan each sheet once without caching away later rules"
     assert.equal(second.scans(), 1, "duplicate node notifications should scan a new sheet once");
     assert.equal(second.rules.includes(secondExpensive), false);
     assert.equal(second.rules.includes(secondAppRegion), true);
+
+    const merged = sheetWith([rule(".already-rewritten")]);
+    const mergedStyle = new FakeHTMLStyleElement(merged.sheet, "vc-merged-discord-css-lazy-2");
+    mergedStyle.dataset.vcHasStripped = "1";
+    mutate(sandbox.document.head, [mergedStyle]);
+    mutate(mergedStyle);
+    flushTimers();
+    assert.equal(merged.scans(), 0, "raw-normalized batches must not allocate CSSOM rules again");
 
     sandbox.plugin.stop();
     assert.equal(disconnected, true);

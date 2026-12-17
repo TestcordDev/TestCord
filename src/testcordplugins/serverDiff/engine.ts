@@ -91,18 +91,23 @@ async function saveCfg() {
 }
 
 export async function getSnaps(gid: string): Promise<Snapshot[]> {
+    const owner = generation;
     let s = snapCache.get(gid);
     if (!s) {
         s = (await DataStore.get(K(`snaps:${gid}`))) ?? [];
-        snapCache.set(gid, s);
+        if (running && owner === generation) snapCache.set(gid, s);
     }
     return s;
 }
 const saveSnaps = (gid: string) => DataStore.set(K(`snaps:${gid}`), snapCache.get(gid) ?? []);
 
 export async function getMembers(gid: string): Promise<[number, number][]> {
+    const owner = generation;
     let m = memberCache.get(gid);
-    if (!m) { m = (await DataStore.get(K(`members:${gid}`))) ?? []; memberCache.set(gid, m); }
+    if (!m) {
+        m = (await DataStore.get(K(`members:${gid}`))) ?? [];
+        if (running && owner === generation) memberCache.set(gid, m);
+    }
     return m;
 }
 
@@ -452,6 +457,7 @@ export function stop() {
     for (const e of FLUX_EVENTS) FluxDispatcher.unsubscribe(e, onFlux);
     clearInterval(tickTimer);
     liveTimers.forEach(clearTimeout); liveTimers.clear(); liveFirst.clear();
+    snapCache.clear(); memberCache.clear(); selfUntil.clear();
     void flushLog();
     releaseLeader?.();
     releaseLeader = undefined;

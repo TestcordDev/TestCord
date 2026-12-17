@@ -29,7 +29,7 @@ export function NewPluginsSection({
     newPlugins,
     onPluginToggle,
 }: NewPluginsSectionProps) {
-    const settings = useSettings();
+    const settings = useSettings(["plugins.*"]);
     const changes = React.useMemo(() => new ChangeList<string>(), []);
     const forceUpdate = useForceUpdater();
 
@@ -235,7 +235,7 @@ export function NewPluginsCompact({
     newPlugins,
     maxDisplay = 20,
 }: NewPluginsCompactProps) {
-    const settings = useSettings();
+    const settings = useSettings(["plugins.*"]);
 
     const depMap = React.useMemo(() => {
         const o = {} as Record<string, string[]>;

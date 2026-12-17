@@ -25,7 +25,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore } from "@webpack/common";
 
 import { convert } from "./converter";
-import { ConverterAccessory, ConvertIcon, hasConversion, setConversion } from "./ConverterAccessory";
+import { clearConversions, ConverterAccessory, ConvertIcon, hasConversion, setConversion } from "./ConverterAccessory";
 
 export const settings = definePluginSettings({
     myUnits: {
@@ -77,6 +77,7 @@ export default definePlugin({
     },
     stop() {
         removeMessageAccessory("vc-converter");
+        clearConversions();
     },
     settings,
 });

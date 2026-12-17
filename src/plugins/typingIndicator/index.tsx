@@ -48,7 +48,7 @@ function TypingIndicator({ channelId, guildId }: { channelId: string; guildId: s
         [channelId],
         areArraysTheSame
     );
-    const currentChannelId = useStateFromStores([SelectedChannelStore], () => SelectedChannelStore.getChannelId());
+    const isCurrentChannel = useStateFromStores([SelectedChannelStore], () => SelectedChannelStore.getChannelId() === channelId, [channelId]);
 
     if (!settings.store.includeMutedChannels) {
         const isChannelMuted = UserGuildSettingsStore.isChannelMuted(guildId, channelId);
@@ -56,7 +56,7 @@ function TypingIndicator({ channelId, guildId }: { channelId: string; guildId: s
     }
 
     if (!settings.store.includeCurrentChannel) {
-        if (currentChannelId === channelId) return null;
+        if (isCurrentChannel) return null;
     }
 
     const myId = UserStore.getCurrentUser()?.id;

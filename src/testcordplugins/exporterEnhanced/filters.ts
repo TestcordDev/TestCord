@@ -79,8 +79,12 @@ export function compileFilter(o: ExportOptions): CompiledFilter {
 /** Removes the parts the user switched off. Returns new objects only where something changes. */
 export function applyContentToggles(m: ExMessage, o: ExportOptions): ExMessage {
     if (
-        o.includeAttachments && o.includeEmbeds && o.includeReactions && o.includeStickers
-        && o.includeReplies && o.includePolls
+        (o.includeAttachments || (!m.attachments.length && !m.forwarded?.attachments.length))
+        && (o.includeEmbeds || !m.embeds.length)
+        && (o.includeReactions || !m.reactions.length)
+        && (o.includeStickers || !m.stickers.length)
+        && (o.includeReplies || (!m.replyPreview && !m.replyMissing))
+        && (o.includePolls || !m.poll)
     ) return m;
 
     return {

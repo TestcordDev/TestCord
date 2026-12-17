@@ -193,9 +193,12 @@ function objectHasClassToken(m: Record<string, unknown>, cls: string): boolean {
 
 export const filters = {
     byProps: (...props: PropsFilter): FilterFn => {
-        const filter = m => props.length === 1
-            ? m[props[0]] !== void 0
-            : props.every(p => m[p] !== void 0);
+        const filter = m => {
+            for (let i = 0; i < props.length; i++) {
+                if (m[props[i]] === void 0) return false;
+            }
+            return true;
+        };
 
         filter.$$vencordProps = [...props];
         filter.$$vencordFilter = "byProps";

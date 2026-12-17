@@ -43,13 +43,6 @@ async function setAllowedList(newList: ContextMenuEmoji[]) {
     notifyCacheChange();
 }
 
-function isItemAllowed(item: (CustomEmoji | UnicodeEmoji)) {
-    if ("uniqueName" in item) {
-        return cache_allowedList.some(emoji => emoji.name === item.uniqueName);
-    }
-    return cache_allowedList.some(emoji => emoji.name === item.name);
-}
-
 function itemAlreadyInList(item: ContextMenuEmoji) {
     return cache_allowedList.some(emoji => emoji.name === item.name);
 }
@@ -421,13 +414,11 @@ export default definePlugin({
         removeContextMenuPatch("guild-context", guildContextPatch);
     },
     filterEmojis(emojis: (CustomEmoji | UnicodeEmoji)[]): (CustomEmoji | UnicodeEmoji)[] {
-        let result = emojis;
-        if (settings.store.defaultEmojis) {
-            result = result.filter(e => !("uniqueName" in e) || isItemAllowed(e));
-        }
-        if (settings.store.serverEmojis) {
-            result = result.filter(e => "uniqueName" in e || isItemAllowed(e));
-        }
-        return result;
+        const { defaultEmojis, serverEmojis } = settings.store;
+        if (!defaultEmojis && !serverEmojis) return emojis;
+        const allowedNames = new Set(cache_allowedList.map(emoji => emoji.name));
+        return emojis.filter(emoji => "uniqueName" in emoji
+            ? !defaultEmojis || allowedNames.has(emoji.uniqueName)
+            : !serverEmojis || allowedNames.has(emoji.name));
     }
 });

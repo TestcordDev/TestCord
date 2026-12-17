@@ -69,6 +69,7 @@ const sandbox = {
     },
     // the banner fetch queue paces itself and retries with timers
     setTimeout: (fn: () => void) => setImmediate(fn),
+    clearTimeout: (handle: ReturnType<typeof setImmediate>) => clearImmediate(handle),
     isPluginEnabled: () => usrbgState.enabled,
     usrbg: { name: "USRBG", userHasBackground: () => usrbgState.hasBackground },
     // Discord's Flux useStateFromStores subscribes through addReactChangeListener
@@ -211,15 +212,18 @@ test("A profile banner paints the tile unless USRBG already claims it", () => {
 });
 
 test("Users without a banner keep the default look and are fetched once", () => {
+    plugin.start();
     Object.assign(store, { showUserBanners: true });
     fetches = 0;
     assert.equal("backgroundImage" in styles({ participantUserId: "2" }), false);
     assert.equal("backgroundImage" in styles({ participantUserId: "2" }), false);
     assert.equal(fetches, 1);
+    plugin.stop();
     Object.assign(store, { showUserBanners: false });
 });
 
 test("A failed banner fetch retries uncached so rate-limited users still get their banner", async () => {
+    plugin.start();
     Object.assign(store, { showUserBanners: true });
     fetches = 0;
     fetchFails = 1;
@@ -229,6 +233,7 @@ test("A failed banner fetch retries uncached so rate-limited users still get the
     assert.equal(fetches, 2);
     // a cached stub profile from a failed fetch must not short-circuit the request
     assert.deepEqual(fetchCacheArgs, [false, false]);
+    plugin.stop();
     Object.assign(store, { showUserBanners: false });
 });
 

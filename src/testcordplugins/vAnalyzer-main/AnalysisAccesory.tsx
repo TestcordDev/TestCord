@@ -40,6 +40,7 @@ function mergeAnalysis(prev: AnalysisValue | null, data: AnalysisValue): Analysi
 
     const seenMessages = new Set(prev.details.map(d => d.message));
     const newDetails = data.details.filter(d => !seenMessages.has(d.message));
+    if (newDetails.length === 0) return prev;
 
     return {
         ...prev,

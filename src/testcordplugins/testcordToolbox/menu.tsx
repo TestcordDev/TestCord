@@ -233,6 +233,7 @@ export function buildThemeMenu(themes?: UserThemeHeader[]) {
 
 export function buildThemeMenuEntries(themesList?: UserThemeHeader[]) {
     const { useQuickCss, enabledThemes = [] } = Settings;
+    const enabledThemeIds = new Set(enabledThemes.map(theme => theme.toLowerCase()));
     const themes = themesList ?? getThemesListSync();
 
     return (
@@ -259,10 +260,7 @@ export function buildThemeMenuEntries(themesList?: UserThemeHeader[]) {
                 <Menu.MenuGroup>
                     {themes.map(theme => {
                         const id = (theme.id || themeFileToId(theme.fileName)).toLowerCase();
-                        const isChecked = enabledThemes.some(t => {
-                            const tl = t.toLowerCase();
-                            return tl === id || tl === theme.fileName.toLowerCase();
-                        });
+                        const isChecked = enabledThemeIds.has(id) || enabledThemeIds.has(theme.fileName.toLowerCase());
 
                         return (
                             <Menu.MenuCheckboxItem

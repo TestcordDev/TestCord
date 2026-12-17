@@ -417,7 +417,7 @@ function mergeUser(base: any, overrides: Record<string, unknown>): any {
     return wrap;
 }
 
-let wrappedUsers = new WeakMap<object, { active: unknown; wrapped: User; }>();
+let wrappedUsers = new WeakMap<object, { active: unknown; nitroMonths: number; wrapped: User; }>();
 
 // Own-property shadows of the User prototype methods. Without these, an
 // unclaimed account keeps reporting isUnclaimed() and Discord blocks chat
@@ -493,42 +493,42 @@ function wrapUser(base: any, resolvedActive?: ReturnType<typeof getActiveTargetF
     if (!base) return base;
     const active = resolvedActive !== undefined ? resolvedActive : getActiveTargetForGuild(undefined);
 
+    const fakeNitroMonths = settings.plain.fakeNitroMonths ?? 0;
     if (!active) {
         if (isCurrentUser(base.id)) {
             const unclaimed = base.isUnclaimed?.();
-            const fakeNitroMonths = settings.plain.fakeNitroMonths ?? 0;
             const needPremium = fakeNitroMonths > 0;
             if (!unclaimed && !needPremium) return base;
-            let wrapped = wrappedUsers.get(base)?.wrapped;
+            const entry = wrappedUsers.get(base);
+            let wrapped = entry && entry.active === null && entry.nitroMonths === fakeNitroMonths ? entry.wrapped : undefined;
             if (!wrapped) {
                 wrapped = base;
                 if (unclaimed) wrapped = mergeUser(wrapped, CLAIM_OVERRIDES);
                 if (needPremium) wrapped = cloneWithPremium(wrapped, fakeNitroMonths);
-                if (wrapped) wrappedUsers.set(base, { active, wrapped });
+                if (wrapped) wrappedUsers.set(base, { active: null, nitroMonths: fakeNitroMonths, wrapped });
             }
             return wrapped;
         }
         return base;
     }
 
-    const targetKey = active.manualData ?? active.user;
     const entry = wrappedUsers.get(base);
-    let wrapped = entry && entry.active === targetKey ? entry.wrapped : undefined;
+    let wrapped = entry && entry.active === active && entry.nitroMonths === fakeNitroMonths ? entry.wrapped : undefined;
     if (!wrapped) {
         wrapped = mergeUser(base, buildOverrides(active));
-        const fakeNitroMonths = settings.plain.fakeNitroMonths ?? 0;
         if (active.isManual && fakeNitroMonths > 0) {
             wrapped = cloneWithPremium(wrapped, fakeNitroMonths);
         }
-        if (wrapped) wrappedUsers.set(base, { active: targetKey, wrapped });
+        if (wrapped) wrappedUsers.set(base, { active, nitroMonths: fakeNitroMonths, wrapped });
     }
     return wrapped;
 }
 
-let cachedManualWrap: { base: any; manualId: string; active: any; wrap: any; } | null = null;
+let cachedManualWrap: { base: any; manualId: string; active: any; nitroMonths: number; wrap: any; } | null = null;
 
 function wrapUserForManualId(base: any, manualId: string, active: any): any {
-    if (cachedManualWrap && cachedManualWrap.base === base && cachedManualWrap.manualId === manualId && cachedManualWrap.active === active) {
+    const fakeNitroMonths = settings.plain.fakeNitroMonths ?? 0;
+    if (cachedManualWrap && cachedManualWrap.base === base && cachedManualWrap.manualId === manualId && cachedManualWrap.active === active && cachedManualWrap.nitroMonths === fakeNitroMonths) {
         return cachedManualWrap.wrap;
     }
     const overrides = {
@@ -536,11 +536,10 @@ function wrapUserForManualId(base: any, manualId: string, active: any): any {
         id: manualId,
     };
     let wrap = mergeUser(base, overrides);
-    const fakeNitroMonths = settings.plain.fakeNitroMonths ?? 0;
     if (fakeNitroMonths > 0) {
         wrap = cloneWithPremium(wrap, fakeNitroMonths);
     }
-    cachedManualWrap = { base, manualId, active, wrap };
+    cachedManualWrap = { base, manualId, active, nitroMonths: fakeNitroMonths, wrap };
     return wrap;
 }
 

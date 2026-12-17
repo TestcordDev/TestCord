@@ -66,6 +66,7 @@ let combinedMessagePatchesDirty = true;
 function invalidateCombinedMessagePatches(id: string) {
     if (id === "message" || id === "message-actions") {
         combinedMessagePatchesDirty = true;
+        combinedMessagePatchesCache = null;
     }
 }
 
