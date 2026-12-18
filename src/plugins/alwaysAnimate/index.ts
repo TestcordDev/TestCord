@@ -144,10 +144,10 @@ export default definePlugin({
         },
         {
             // Gradient roles in chat
-            find: "contentOnly:",
+            find: /\{animate:\i,setAnimate:\i\}/,
             replacement: {
-                match: /animate:\i/,
-                replace: "animate:!0"
+                match: /(\{animate:)\i(,setAnimate:\i\})/,
+                replace: "$1!0$2"
             }
         },
         {

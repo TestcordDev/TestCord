@@ -63,6 +63,7 @@
     padding: 6px 0;
 
     &::-webkit-scrollbar {
+        will-change: scroll-position;
         height: 16px;
         width: 16px;
     }

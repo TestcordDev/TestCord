@@ -846,6 +846,7 @@
 .vc-surveillance-modal-field pre,
 .vc-surveillance-timeline-scroll {
     &::-webkit-scrollbar {
+        will-change: scroll-position;
         height: 16px;
         width: 16px;
     }

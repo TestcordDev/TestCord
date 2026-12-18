@@ -231,7 +231,6 @@ const CHARSET_RE = /^\s*@charset\s+[^;]+;\s*/i;
 const SOURCE_MAP_RE = /\/\*#\s*sourceMappingURL=[^*]*\*\//g;
 const UNSAFE_AT_RULE_RE = /@(?:import|layer)\b/i;
 const HAS_PSEUDO_TEXT_RE = /:has\(/i;
-const EXPENSIVE_HAS_RE = /:has\(\s*(?![>+~])/i;
 const GROUPING_AT_RULE_RE = /^(?:\s|\/\*[\s\S]*?\*\/)*@(?:media|supports|container|document|scope|layer|starting-style)\b/i;
 const ANY_AT_RULE_RE = /^(?:\s|\/\*[\s\S]*?\*\/)*@/;
 const CSS_FETCH_CONCURRENCY = 8;
@@ -313,7 +312,7 @@ export function stripHasRulesFromCssText(css: string): string {
                 }
             } else if (ANY_AT_RULE_RE.test(prelude)) {
                 out.push(css.slice(stmtStart, j));
-            } else if (HAS_PSEUDO_TEXT_RE.test(prelude) && EXPENSIVE_HAS_RE.test(prelude)) {
+            } else if (HAS_PSEUDO_TEXT_RE.test(prelude)) {
                 // Preserve window-dragging app-region rules (same contract as FixDiscordCss)
                 if (body.includes("app-region")) {
                     out.push(css.slice(stmtStart, j));
@@ -961,7 +960,7 @@ export default definePlugin({
                     replace: "$1_vcEmo$3",
                 },
                 {
-                    match: /(childrenAccessories:\(0,\i\.\i\)\(\{channelMessageProps:\i,hasSpoilerEmbeds:\i,hasBailedAst:\i,handleContextMenu:\i,isInteracting:)\i(,isAutomodBlockedMessage:)/,
+                    match: /(childrenAccessories:(?:\i\?void 0:)?\(0,\i\.\i\)\(\{channelMessageProps:\i,hasSpoilerEmbeds:\i,hasBailedAst:\i,handleContextMenu:\i,isInteracting:)\i(,isAutomodBlockedMessage:)/,
                     replace: "$1_vcStk$2",
                 },
                 {

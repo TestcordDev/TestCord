@@ -1297,6 +1297,7 @@
 .vc-patch-viewer-code,
 .vc-plugin-health-error {
     &::-webkit-scrollbar {
+        will-change: scroll-position;
         height: 16px;
         width: 16px;
     }

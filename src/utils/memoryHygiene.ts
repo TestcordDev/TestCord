@@ -24,7 +24,7 @@ interface HygieneCallbacks {
     isUserInteracting: () => boolean;
 }
 
-const HYGIENE_CHECK_INTERVAL_MS = 15_000;
+const HYGIENE_CHECK_INTERVAL_MS = 30_000;
 const VISIBLE_IDLE_THRESHOLD_MS = 15_000;
 const HIDDEN_IDLE_THRESHOLD_MS = 8_000;
 const HYGIENE_COOLDOWN_MS = 60_000;

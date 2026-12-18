@@ -180,9 +180,9 @@ export default definePlugin({
         },
         {
             // Thread "spine" that shows in the left.
-            find: "M0 15H2c0 1.6569",
+            find: /thread:\i,countInVoice:\i,hasVideo:\i,mentionCount:\i,isMentionLowImportance:\i/,
             replacement: {
-                match: /\(\i,\{thread:(\i),countInVoice:.{0,200}?\]\}\)(?=\])/,
+                match: /(?:\(\i,\{thread:(\i),countInVoice:.{0,200}?\}\))(?=[,\]])/,
                 replace: "$&,$self.TypingIndicator($1.id,$1.getGuildId())"
             }
         }

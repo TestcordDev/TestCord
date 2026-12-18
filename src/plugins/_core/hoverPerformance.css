@@ -41,10 +41,3 @@ div:hover > .vc-pill-hover > .vc-pill-item {
 div:hover > .vc-pill-hover.vc-pill-sm > .vc-pill-item {
     height: 10px;
 }
-
-/* Discord promotes scrollers to compositor layers only while hovered; on NVIDIA/Wayland that hover flip
-   causes black-box flashes without helping wheel scrolling. Keep the layer hint stable. */
-.has-webkit-scrollbar [class*="scroller_"]:hover,
-.has-webkit-scrollbar [class*="fade_"]:hover {
-    will-change: auto !important;
-}
