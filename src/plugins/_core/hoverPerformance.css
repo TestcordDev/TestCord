@@ -9,8 +9,6 @@
     width: 100%;
     max-height: 100vh;
     margin-block: calc(var(--space-24) * -1);
-    background: none;
-    border: none;
 }
 
 @media (height >= 785px) {
@@ -42,62 +40,4 @@ div:hover > .vc-pill-hover > .vc-pill-item {
 
 div:hover > .vc-pill-hover.vc-pill-sm > .vc-pill-item {
     height: 10px;
-}
-
-/* Skip style & layout work for offscreen guild sidebar, chat message, and member list items.
-   `content-visibility: auto` keeps paint containment even while on-screen, so chat messages apply
-   it only to the offscreen backlog (`:nth-last-child(n+22)`) and lift it on hover/focus/selection;
-   the floating message action bar (`top: -25px`) stays unclipped with zero hover-sweep toggle cost. */
-[data-list-id="guildsnav"] [class*="listItem_"] {
-    content-visibility: auto;
-    contain-intrinsic-block-size: auto 40px;
-}
-
-ol[data-list-id="chat-messages"]:not(.vc-chat-scrolled-up) > li[id^="chat-messages-"]:nth-last-child(n+22) {
-    content-visibility: auto;
-    contain-intrinsic-block-size: auto 60px;
-
-    /* Keep a BFC when :hover/:focus-within/selection lifts content-visibility to visible so
-       child groupStart margin-top never collapses/uncollapses by +-8px..17px and triggers ResizeObserver loops */
-    display: flow-root;
-}
-
-ol[data-list-id="chat-messages"]:not(.vc-chat-scrolled-up) > li[id^="chat-messages-"]:nth-last-child(n+22):is(:hover, :focus-within, :has(> [class*="selected_"])) {
-    content-visibility: visible;
-}
-
-[data-list-id^="members-"] {
-    overflow-anchor: none;
-}
-
-[data-list-id^="members-"] [class*="member_"] {
-    content-visibility: auto;
-    contain-intrinsic-block-size: auto 40px;
-}
-
-#channels {
-    overflow-anchor: none;
-}
-
-#channels li[class*="containerDefault_"] {
-    content-visibility: auto;
-    contain-intrinsic-block-size: auto 30px;
-}
-
-[data-list-id="private-channels"] {
-    overflow-anchor: none;
-}
-
-[data-list-id="private-channels"] li[class*="channel_"] {
-    content-visibility: auto;
-    contain-intrinsic-block-size: auto 42px;
-}
-
-/* Promote mounted GIF picker tiles to individual compositor layers so scrolling
-   does not split visible GIFs across 256x256 scroller tile seams during wheel
-   scrolling. Use `contain: layout style` (not `paint`) so hover box-shadows and
-   focus rings stay unclipped. */
-#gif-picker-tab-panel div[class*="result_"] {
-    transform: translateZ(0);
-    contain: layout style;
 }

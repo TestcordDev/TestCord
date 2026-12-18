@@ -46,7 +46,6 @@ function isUserInteracting(): boolean {
 
 const CANVAS_BASE_STYLE: React.CSSProperties = {
     contain: "paint",
-    transform: "translateZ(0)",
 };
 
 function NameplateCanvasVideo({
