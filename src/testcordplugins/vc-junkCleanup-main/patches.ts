@@ -32,10 +32,10 @@ const Patches: Record<string, ConfigurablePatchDefinition> = {
     removeChatboxGifsButton: {
         description: "Remove the GIFs button in the chatbox",
         patches: {
-            find: '"sticker")',
+            find: '("ChannelTextAreaButtons")',
             replacement: {
-                match: /=\i\.gifs?/g,
-                replace: "=null"
+                match: /\i\.gifs\?\.button!=null/,
+                replace: "false"
             }
         },
         default: false
@@ -43,10 +43,10 @@ const Patches: Record<string, ConfigurablePatchDefinition> = {
     removeChatboxStickerButton: {
         description: "Remove the sticker button in the chatbox",
         patches: {
-            find: '"sticker")',
+            find: '("ChannelTextAreaButtons")',
             replacement: {
-                match: /=\i\.stickers?/g,
-                replace: "=null"
+                match: /\i\.stickers\?\.button!=null/,
+                replace: "false"
             }
         },
         default: false
