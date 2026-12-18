@@ -209,3 +209,119 @@ test("OverlayFix guards non-Windows platforms and non-configurable DiscordNative
     assert.ok(overlaySrc.includes('Object.getOwnPropertyDescriptor(window, "DiscordNative")'));
     assert.ok(overlaySrc.includes("desc.configurable === false"));
 });
+
+test("GoofcordSecurity gates JS request interceptor on firewall and settles blocked XHRs cleanly", async () => {
+    const nativeSrc = readSrc("testcordplugins/goofcordsec/native.ts");
+
+    // injectRequestInterceptor must check store.firewall before injecting
+    const injectMatch = nativeSrc.match(/function injectRequestInterceptor\([\s\S]*?\n\}/);
+    assert.ok(injectMatch, "Could not find injectRequestInterceptor");
+    assert.ok(injectMatch[0].includes("if (!getStore().firewall) return;"));
+
+    // Extract and evaluate REQUEST_INTERCEPTOR_SCRIPT inside a mocked browser sandbox
+    const scriptMatch = nativeSrc.match(/const REQUEST_INTERCEPTOR_SCRIPT = `([\s\S]*?)`;/);
+    assert.ok(scriptMatch, "Could not extract REQUEST_INTERCEPTOR_SCRIPT");
+    const runtimeScript = vm.runInNewContext(`\`${scriptMatch[1]}\``) as string;
+
+    const openedUrls: string[] = [];
+    const sentUrls: string[] = [];
+    const fetchedUrls: string[] = [];
+
+    class MockXMLHttpRequest extends EventTarget {
+        private _readyState = 0;
+        private _status = 0;
+        private _statusText = "";
+        private _response: unknown = "";
+        private _responseText = "";
+        private _url = "";
+
+        get readyState() { return this._readyState; }
+        get status() { return this._status; }
+        get statusText() { return this._statusText; }
+        get response() { return this._response; }
+        get responseText() { return this._responseText; }
+
+        open(_method: string, url: string) {
+            this._url = url;
+            openedUrls.push(url);
+        }
+
+        setRequestHeader(_name: string, _value: string) { /* noop */ }
+
+        send() {
+            sentUrls.push(this._url);
+        }
+    }
+
+    class MockProgressEvent extends Event {
+        constructor(type: string) {
+            super(type);
+        }
+    }
+
+    class MockResponse {
+        public status: number;
+        constructor(_body: unknown, init?: { status?: number }) {
+            this.status = init?.status ?? 200;
+        }
+    }
+
+    const sandbox: Record<string, unknown> = {
+        XMLHttpRequest: MockXMLHttpRequest,
+        Event,
+        ProgressEvent: MockProgressEvent,
+        Response: MockResponse,
+        queueMicrotask,
+        fetch: async (input: string | { url: string }) => {
+            const url = typeof input === "string" ? input : input.url;
+            fetchedUrls.push(url);
+            return new MockResponse(null, { status: 200 });
+        },
+    };
+    sandbox.window = sandbox;
+
+    vm.runInNewContext(runtimeScript, sandbox);
+
+    // 1. Blocked telemetry XHR must not hit native open/send and must settle cleanly with synthetic 204
+    const blockedXhr = new MockXMLHttpRequest();
+    const events: string[] = [];
+    blockedXhr.addEventListener("readystatechange", () => events.push(`rs:${blockedXhr.readyState}:${blockedXhr.status}`));
+    blockedXhr.addEventListener("load", () => events.push(`load:${blockedXhr.status}`));
+    blockedXhr.addEventListener("loadend", () => events.push(`loadend:${blockedXhr.status}`));
+    blockedXhr.open("POST", "https://canary.discord.com/api/v9/science");
+    blockedXhr.setRequestHeader("Content-Type", "application/json");
+    blockedXhr.send("{}");
+    await new Promise<void>(resolve => queueMicrotask(resolve));
+    assert.deepEqual(openedUrls, []);
+    assert.deepEqual(sentUrls, []);
+    assert.deepEqual(events, ["rs:4:204", "load:204", "loadend:204"]);
+
+    // 2. Reusing the same XHR for a normal request clears synthetic properties and passes through
+    blockedXhr.open("GET", "https://canary.discord.com/api/v9/users/@me");
+    blockedXhr.send();
+    assert.equal(blockedXhr.status, 0);
+    assert.deepEqual(openedUrls, ["https://canary.discord.com/api/v9/users/@me"]);
+    assert.deepEqual(sentUrls, ["https://canary.discord.com/api/v9/users/@me"]);
+
+    // 3. Allowlisted Sentry asset URL must pass through instead of being blocked by /sentry/
+    const assetXhr = new MockXMLHttpRequest();
+    assetXhr.open("GET", "https://canary.discord.com/assets/sentry.abc123.js");
+    assetXhr.send();
+    assert.equal(sentUrls.includes("https://canary.discord.com/assets/sentry.abc123.js"), true);
+
+    // 4. Fetch blocks telemetry with 204 and passes normal/allowlisted requests through
+    const fetchFn = sandbox.fetch as (url: string) => Promise<{ status: number }>;
+    const blockedFetchRes = await fetchFn("https://canary.discord.com/api/v9/science");
+    assert.equal(blockedFetchRes.status, 204);
+    const allowedFetchRes = await fetchFn("https://api.spotify.com/v1/me/player");
+    assert.equal(allowedFetchRes.status, 200);
+    assert.deepEqual(fetchedUrls, ["https://api.spotify.com/v1/me/player"]);
+});
+
+test("OpenOptimizer does not monkey-patch Element.prototype appendChild/removeChild", () => {
+    const src = readSrc("testcordplugins/openOptimizer/index.ts");
+    assert.equal(src.includes("Element.prototype"), false);
+    assert.equal(src.includes("Node.prototype"), false);
+    assert.equal(src.includes("setTimeout("), false);
+    assert.ok(src.includes("contain: style;"));
+});
