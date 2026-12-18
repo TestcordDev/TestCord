@@ -275,7 +275,7 @@ export const startAllPlugins = traceFunction("startAllPlugins", async function s
             const startAt = p.startAt ?? StartAt.WebpackReady;
             if (startAt !== target) continue;
 
-            const run = () => startPlugin(Plugins[name]);
+            const run = () => { if (!Plugins[name].started) startPlugin(Plugins[name]); };
             if (deferIdleStarts && isDeferrablePlugin(p) && !dependedUpon.has(p.name)) {
                 deferred.push(() => { if (isPluginEnabled(name)) run(); });
             } else {
