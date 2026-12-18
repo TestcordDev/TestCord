@@ -25,6 +25,10 @@ const channelMessageCache = new Map<string, LoggedMessage>();
 const pendingWrites = new Map<string, LogRecord>();
 const pendingDeletes = new Set<string>();
 const pendingUnknownDeletes = new Map<string, { payload: MessageDeletePayload; ts: number; }>();
+// Edit-history revisions are immutable once recorded, so the same plain object can be
+// carried across updates. Only legacy cache entries from before plain copies are ever
+// cloned and stripped, once, before they are marked clean here.
+const cleanEditRecords = new WeakSet<object>();
 const PENDING_DELETE_TTL = 15_000;
 const STATUS_PRIORITY: Record<LogStatus, number> = {
     [LogStatus.EDITED]: 0,
@@ -854,6 +858,7 @@ function toEditRecord(previous: LoggedMessage): EditRecord {
     if (webhookId != null) record.webhookId = webhookId;
     record.id = previous.id;
     if (previous.channel_id) record.channel_id = previous.channel_id;
+    cleanEditRecords.add(record);
     return record;
 }
 
@@ -963,7 +968,11 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
         return;
     }
 
-    const message = deepClone(previous);
+    // History revisions are immutable, so clone the current message body only and
+    // carry the existing revisions by reference. Deep-cloning the whole message on
+    // every edit made each update copy every prior revision again.
+    const { editHistory: previousHistory = [], ...previousBody } = previous;
+    const message = deepClone(previousBody) as LoggedMessage;
     // Assign payload fields but don't clobber content/embeds/attachments when payload didn't include them.
     // Every value is taken as a plain copy: Discord hangs helper functions off messages
     // and their media, structured clone rejects a single one of them, and one rejects the
@@ -971,9 +980,7 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
     // all, which is why embed edits went missing while ordinary ones did.
     for (const [k, v] of Object.entries(payloadAny)) {
         if (k === "content" && !hasContent) continue;
-        if (k === "embeds" && !hasEmbeds) continue;
-        if (k === "attachments" && !hasAttachments) continue;
-        if (k === "components" && !hasComponents) continue;
+        if (k === "embeds" || k === "attachments" || k === "components") continue;
         if (v === undefined || typeof v === "function") continue;
         (message as any)[k] = typeof v === "object" ? toPlainMedia(v) : v;
     }
@@ -987,7 +994,7 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
     if (!hasComponents) (message as any).components = (previous as any).components;
     message.guildId = payload.guildId ?? previous.guildId;
     message.editHistory = [
-        ...(previous.editHistory ?? []),
+        ...previousHistory,
         toEditRecord(previous)
     ];
     if (settings.store.maxEditHistory > 0) {
@@ -998,11 +1005,16 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
     if (isEditHistoryTempCleared(message.id)) {
         message.editHistory = message.editHistory.slice(-1);
     }
-    // Belt and braces for a message that was cached before this path took plain copies:
-    // cloneDeep copies nested functions by reference, so a revision inherited from the
-    // cache can still carry one. Safe to strip here because everything in `message` is
-    // ours alone, which is the same condition snapshotMessage relies on.
-    stripUncloneable(message, new WeakSet());
+    // Belt and braces for a revision cached before snapshots took plain copies:
+    // deep-clone each unverified revision once, then reuse it on later edits.
+    for (let i = 0; i < message.editHistory.length; i++) {
+        const revision = message.editHistory[i];
+        if (!revision || typeof revision !== "object" || cleanEditRecords.has(revision)) continue;
+        const clean = deepClone(revision) as EditRecord;
+        stripUncloneable(clean, new WeakSet());
+        message.editHistory[i] = clean;
+        cleanEditRecords.add(clean);
+    }
     remember(message);
     invalidateLoggedCaches(message.id);
     // Ensure anti-antilogg'd and edited attachments are saved to disk before the record is flushed
