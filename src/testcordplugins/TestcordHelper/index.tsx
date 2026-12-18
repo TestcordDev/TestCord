@@ -709,6 +709,15 @@ export const settings = definePluginSettings({
             }
         }
     },
+    showTestcordProfileCustomizations: {
+        type: OptionType.BOOLEAN,
+        description: "Show Testcord API profile customizations, including shared profile cosmetics, name styles, cosmetic badges, and custom Testcord badges. Off hides them while leaving your own local plugins and settings unchanged.",
+        default: true,
+        onChange: () => {
+            emitCosmeticsChange();
+            emitBadgeLayoutChange();
+        },
+    },
     enableCustomBadges: {
         type: OptionType.BOOLEAN,
         description: "Show custom Testcord badges on user profiles (managed in Testcord Badges tab).",

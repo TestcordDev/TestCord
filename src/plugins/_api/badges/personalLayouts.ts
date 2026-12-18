@@ -198,7 +198,9 @@ const EMPTY_SHARED_BADGES: ProfileBadge[] = [];
 const sharedCosmeticBadgesCache = new WeakMap<object, ProfileBadge[]>();
 
 export function getVisibleBadgeLayoutCosmetics(userId: string) {
-    if (PlainSettings.plugins.TestcordHelper?.showSharedCosmeticBadges === false
+    const helperSettings = PlainSettings.plugins.TestcordHelper;
+    if ((helperSettings?.showSharedCosmeticBadges === false
+        || helperSettings?.showTestcordProfileCustomizations === false)
         && userId !== getLayoutOwnerId() && userId !== UserStore.getCurrentUser()?.id) return EMPTY_SHARED_COSMETICS;
     return getPersonalBadgeLayout(userId)?.cosmetics ?? EMPTY_SHARED_COSMETICS;
 }

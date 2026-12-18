@@ -249,14 +249,16 @@ function resolveLookupId(userId: string): string | null {
 }
 
 export function getVisibleSharedCosmetics(userId: string | null | undefined): PersonalProfileCosmetics | undefined {
-    if (!userId || PlainSettings.plugins.TestcordHelper?.showSharedProfileCosmetics === false) return undefined;
+    const helperSettings = PlainSettings.plugins.TestcordHelper;
+    if (!userId || helperSettings?.showTestcordProfileCustomizations === false || helperSettings?.showSharedProfileCosmetics === false) return undefined;
     const cleanId = resolveLookupId(userId);
     if (!cleanId || syncedCosmetics.size === 0) return undefined;
     return syncedCosmetics.get(cleanId)?.cosmetics;
 }
 
 export function getVisibleSharedNameStyle(userId: string | null | undefined): SharedNameStyle | undefined {
-    if (!userId || PlainSettings.plugins.TestcordHelper?.showSharedNameStyles === false) return undefined;
+    const helperSettings = PlainSettings.plugins.TestcordHelper;
+    if (!userId || helperSettings?.showTestcordProfileCustomizations === false || helperSettings?.showSharedNameStyles === false) return undefined;
     const cleanId = resolveLookupId(userId);
     if (!cleanId || syncedCosmetics.size === 0) return undefined;
     return syncedCosmetics.get(cleanId)?.cosmetics.nameStyle;
@@ -267,8 +269,9 @@ export function getVisibleSharedCosmeticsAndNameStyle(
 ): { cosmetics?: PersonalProfileCosmetics; nameStyle?: SharedNameStyle; } | undefined {
     if (!userId) return undefined;
     const helperSettings = PlainSettings.plugins.TestcordHelper;
-    const showCosmetics = helperSettings?.showSharedProfileCosmetics !== false;
-    const showNameStyles = helperSettings?.showSharedNameStyles !== false;
+    const showCustomizations = helperSettings?.showTestcordProfileCustomizations !== false;
+    const showCosmetics = showCustomizations && helperSettings?.showSharedProfileCosmetics !== false;
+    const showNameStyles = showCustomizations && helperSettings?.showSharedNameStyles !== false;
     if (!showCosmetics && !showNameStyles) return undefined;
     const cleanId = resolveLookupId(userId);
     if (!cleanId || syncedCosmetics.size === 0) return undefined;

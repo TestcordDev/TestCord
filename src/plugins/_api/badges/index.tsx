@@ -213,7 +213,8 @@ const EMPTY_BADGES: ProfileBadge[] = [];
 function globalSpoofsVisible(userId: string): boolean {
     if (userId === UserStore.getCurrentUser()?.id) return true;
     if (userId === getLayoutOwnerId()) return true;
-    return PlainSettings.plugins.TestcordHelper?.showGlobalSpoofedBadges === true;
+    return PlainSettings.plugins.TestcordHelper?.showGlobalSpoofedBadges === true
+        && PlainSettings.plugins.TestcordHelper?.showTestcordProfileCustomizations !== false;
 }
 
 function sharedCosmeticsFor(userId: string) {
@@ -576,12 +577,14 @@ export default definePlugin({
             }
         },
         USER_PROFILE_FETCH_START({ userId }: { userId?: string; }) {
-            if (userId && PlainSettings.plugins.TestcordHelper?.enableCustomBadges !== false) {
+            if (userId && PlainSettings.plugins.TestcordHelper?.enableCustomBadges !== false
+                && PlainSettings.plugins.TestcordHelper?.showTestcordProfileCustomizations !== false) {
                 enqueueEncryptedBadgeLookup(userId);
             }
         },
         USER_PROFILE_MODAL_OPEN({ userId }: { userId?: string; }) {
-            if (userId && PlainSettings.plugins.TestcordHelper?.enableCustomBadges !== false) {
+            if (userId && PlainSettings.plugins.TestcordHelper?.enableCustomBadges !== false
+                && PlainSettings.plugins.TestcordHelper?.showTestcordProfileCustomizations !== false) {
                 enqueueEncryptedBadgeLookup(userId, true);
             }
         }
@@ -972,7 +975,8 @@ export default definePlugin({
 
     // Get Zero-Snitch encrypted custom Testcord badges from api.testcord.dev
     getTestCordCustomBadges(userId: string) {
-        if (PlainSettings.plugins.TestcordHelper?.enableCustomBadges === false) return [];
+        if (PlainSettings.plugins.TestcordHelper?.enableCustomBadges === false
+            || PlainSettings.plugins.TestcordHelper?.showTestcordProfileCustomizations === false) return [];
 
         const encryptedBadges = getEncryptedCustomBadgesSync(userId);
         let badgesArray: EncryptedBadgeRecord[];

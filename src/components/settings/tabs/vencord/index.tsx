@@ -206,6 +206,7 @@ function EquicordSettings() {
         Math.random() > 0.5 ? DEFAULT_DONATE_IMAGE : SHIGGY_DONATE_IMAGE,
         []
     );
+    const helperSettings = useSettings(["plugins.TestcordHelper.showTestcordProfileCustomizations"]).plugins.TestcordHelper;
 
     const user = UserStore?.getCurrentUser();
 
@@ -336,6 +337,16 @@ function EquicordSettings() {
             </Notice.Info>
 
             <Switches />
+
+            <FormSwitch
+                title="Testcord API Profile Customizations"
+                description="Show Testcord API profile customizations, including shared profile themes, banners, decorations, nameplates, effects, frames, name styles, cosmetic badges, and custom Testcord badges. Your own local plugins and settings are not affected."
+                value={helperSettings.showTestcordProfileCustomizations ?? true}
+                hideBorder
+                onChange={v => {
+                    helperSettings.showTestcordProfileCustomizations = v;
+                }}
+            />
 
             <MacOSVibrancySettings />
             <WindowsMaterialSettings />
