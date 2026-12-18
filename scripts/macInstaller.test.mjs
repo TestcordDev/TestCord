@@ -62,6 +62,58 @@ test("discovers Stable and Canary bundles, including patched installs", async t 
     ]);
 });
 
+test("discovers nested, renamed, no-space, and extra-path Discord bundles while ignoring other Electron apps", async t => {
+    const { root, app } = await fixture(t);
+    const apps = join(root, "Apps");
+    const nestedCanary = join(apps, "Chat", "DiscordCanary.app");
+    mkdirSync(join(nestedCanary, "Contents", "Resources"), { recursive: true });
+    writeFileSync(join(nestedCanary, "Contents", "Resources", "app.asar"), "discord");
+
+    const renamedPtb = join(apps, "My Custom Client.app");
+    mkdirSync(join(renamedPtb, "Contents", "Resources"), { recursive: true });
+    writeFileSync(join(renamedPtb, "Contents", "Resources", "app.asar"), "discord");
+    writeFileSync(join(renamedPtb, "Contents", "Info.plist"), "<plist><dict><key>CFBundleIdentifier</key><string>com.hnc.DiscordPTB</string></dict></plist>");
+
+    const otherElectron = join(apps, "Visual Studio Code.app");
+    mkdirSync(join(otherElectron, "Contents", "Resources"), { recursive: true });
+    writeFileSync(join(otherElectron, "Contents", "Resources", "app.asar"), "vscode");
+    writeFileSync(join(otherElectron, "Contents", "Info.plist"), "<plist><dict><key>CFBundleIdentifier</key><string>com.microsoft.VSCode</string></dict></plist>");
+
+    const externalDev = join(root, "Elsewhere", "Discord Development.app");
+    mkdirSync(join(externalDev, "Contents", "Resources"), { recursive: true });
+    writeFileSync(join(externalDev, "Contents", "Resources", "app.asar"), "discord");
+
+    assert.deepEqual(findMacDiscords([apps], { extraPaths: [app, externalDev, nestedCanary] }), [
+        { branch: "stable", path: app },
+        { branch: "canary", path: nestedCanary },
+        { branch: "ptb", path: renamedPtb },
+        { branch: "dev", path: externalDev }
+    ]);
+});
+
+test("discovers the newest usable Application Support app-<version> bundle ahead of Applications", async t => {
+    const { root, app } = await fixture(t);
+    const appSupport = join(root, "Application Support");
+    const older = join(appSupport, "discord", "app-0.0.99", "Discord.app");
+    const newer = join(appSupport, "discord", "app-0.0.382", "Discord.app");
+    const emptyNewest = join(appSupport, "discord", "app-0.0.400", "Discord.app");
+    mkdirSync(join(older, "Contents", "Resources"), { recursive: true });
+    writeFileSync(join(older, "Contents", "Resources", "app.asar"), "old");
+    mkdirSync(join(newer, "Contents", "Resources"), { recursive: true });
+    writeFileSync(join(newer, "Contents", "Resources", "app.asar"), "new");
+    mkdirSync(join(emptyNewest, "Contents", "Resources"), { recursive: true });
+
+    const canaryUpdated = join(appSupport, "discordcanary", "app-0.0.1000", "Discord Canary.app");
+    mkdirSync(join(canaryUpdated, "Contents", "Resources"), { recursive: true });
+    writeFileSync(join(canaryUpdated, "Contents", "Resources", "_app.asar"), "canary");
+
+    assert.deepEqual(findMacDiscords([root], appSupport), [
+        { branch: "stable", path: newer },
+        { branch: "stable", path: app },
+        { branch: "canary", path: canaryUpdated }
+    ]);
+});
+
 test("reinjection changes the checkout while preserving the original archive", async t => {
     const { root, app, resources, patcher, original } = await fixture(t);
     await patchMacDiscord(app, patcher);

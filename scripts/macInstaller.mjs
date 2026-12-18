@@ -5,27 +5,270 @@
  */
 
 import { createPackageFromStreams, extractFile, listPackage, uncache } from "@electron/asar";
-import { existsSync, lstatSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import { Readable } from "node:stream";
 
-const branches = [
-    ["stable", "Discord.app"],
-    ["canary", "Discord Canary.app"],
-    ["ptb", "Discord PTB.app"],
-    ["dev", "Discord Development.app"]
+const BRANCH_ORDER = { stable: 0, canary: 1, ptb: 2, dev: 3 };
+
+const BRANCH_BY_NAME = new Map([
+    ["discord.app", "stable"],
+    ["discord stable.app", "stable"],
+    ["discord canary.app", "canary"],
+    ["discordcanary.app", "canary"],
+    ["discord ptb.app", "ptb"],
+    ["discordptb.app", "ptb"],
+    ["discord development.app", "dev"],
+    ["discorddevelopment.app", "dev"],
+    ["discord dev.app", "dev"]
+]);
+
+const BUNDLE_ID_BRANCHES = {
+    "": "stable",
+    canary: "canary",
+    ptb: "ptb",
+    development: "dev"
+};
+
+function getSavedLocationsPath(home = homedir()) {
+    return join(home, "Library", "Caches", "Testcord", "mac-locations.json");
+}
+
+function readSavedLocations(home = homedir()) {
+    try {
+        const raw = JSON.parse(readFileSync(getSavedLocationsPath(home), "utf8"));
+        return Array.isArray(raw) ? raw.filter(item => typeof item === "string" && item.trim()) : [];
+    } catch {
+        return [];
+    }
+}
+
+function saveCustomLocation(appPath, home = homedir()) {
+    try {
+        const normalized = resolve(appPath);
+        const existing = readSavedLocations(home).map(p => resolve(p));
+        if (existing.includes(normalized)) return;
+        const file = getSavedLocationsPath(home);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, JSON.stringify([...existing, normalized], null, 2));
+    } catch {
+        // Ignore cache write failures so injection never fails on read-only cache dirs.
+    }
+}
+
+function hasDiscordResources(appPath) {
+    const resources = join(appPath, "Contents", "Resources");
+    return existsSync(join(resources, "app.asar")) || existsSync(join(resources, "_app.asar"));
+}
+
+function readBundleIdentifier(plistPath) {
+    try {
+        const plist = readFileSync(plistPath, "utf8");
+        const xmlMatch = plist.match(/<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/i);
+        if (xmlMatch) return xmlMatch[1].trim().toLowerCase();
+        if (plist.startsWith("bplist") && process.platform === "darwin") {
+            return execFileSync("plutil", ["-extract", "CFBundleIdentifier", "raw", "-o", "-", plistPath], {
+                encoding: "utf8",
+                stdio: ["ignore", "pipe", "ignore"],
+                timeout: 1000
+            }).trim().toLowerCase();
+        }
+    } catch {
+        // Fall through to bundle name check if Info.plist is unreadable.
+    }
+    return null;
+}
+
+function detectMacDiscordBranch(appPath) {
+    if (!hasDiscordResources(appPath)) return null;
+    const plistPath = join(appPath, "Contents", "Info.plist");
+    if (existsSync(plistPath)) {
+        const bundleId = readBundleIdentifier(plistPath);
+        if (bundleId) {
+            const match = bundleId.match(/^com\.(?:hnc|discord)\.discord(canary|ptb|development)?$/);
+            return match ? (BUNDLE_ID_BRANCHES[match[1] || ""] ?? "stable") : null;
+        }
+    }
+    return BRANCH_BY_NAME.get(basename(appPath).toLowerCase()) ?? null;
+}
+
+function scanDirectoryForApps(directory, maxDepth, results) {
+    if (!directory || !existsSync(directory)) return;
+    let entries;
+    try {
+        entries = readdirSync(directory, { withFileTypes: true });
+    } catch {
+        return;
+    }
+    for (const entry of entries) {
+        if (entry.name.startsWith(".")) continue;
+        const fullPath = join(directory, entry.name);
+        let isDir = entry.isDirectory();
+        if (!isDir && entry.isSymbolicLink()) {
+            try {
+                isDir = statSync(fullPath).isDirectory();
+            } catch {
+                continue;
+            }
+        }
+        if (!isDir) continue;
+        if (entry.name.toLowerCase().endsWith(".app")) {
+            results.push(fullPath);
+        } else if (maxDepth > 1) {
+            scanDirectoryForApps(fullPath, maxDepth - 1, results);
+        }
+    }
+}
+
+const APPLICATION_SUPPORT_DIRS = [
+    ["stable", "discord"],
+    ["canary", "discordcanary"],
+    ["ptb", "discordptb"],
+    ["dev", "discorddevelopment"]
 ];
 
-export function findMacDiscords(directories = ["/Applications", join(homedir(), "Applications")]) {
-    return branches.flatMap(([branch, name]) => directories
-        .map(directory => ({ branch, path: join(directory, name) }))
-        .filter(install => {
-            const resources = join(install.path, "Contents", "Resources");
-            return existsSync(join(resources, "app.asar")) || existsSync(join(resources, "_app.asar"));
-        }));
+function findNewestApplicationSupportApps(applicationSupport) {
+    const newestByBranchDir = new Map();
+    const results = [];
+    if (!applicationSupport || !existsSync(applicationSupport)) {
+        return { results, newestByBranchDir };
+    }
+    for (const [, dirName] of APPLICATION_SUPPORT_DIRS) {
+        const branchDir = join(applicationSupport, dirName);
+        if (!existsSync(branchDir)) continue;
+        let versions;
+        try {
+            versions = readdirSync(branchDir, { withFileTypes: true })
+                .filter(entry => entry.isDirectory() && /^app-\d+(?:\.\d+)*$/.test(entry.name))
+                .map(entry => entry.name)
+                .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+        } catch {
+            continue;
+        }
+        for (const version of versions) {
+            const versionDir = join(branchDir, version);
+            const apps = [];
+            scanDirectoryForApps(versionDir, 1, apps);
+            const usable = apps.find(appPath => detectMacDiscordBranch(appPath) !== null);
+            if (usable) {
+                newestByBranchDir.set(resolve(branchDir), resolve(versionDir));
+                results.push(usable);
+                break;
+            }
+        }
+    }
+    return { results, newestByBranchDir };
+}
+
+function isSupersededApplicationSupportApp(appPath, newestByBranchDir) {
+    if (newestByBranchDir.size === 0) return false;
+    const versionDir = dirname(appPath);
+    const branchDir = dirname(versionDir);
+    const newestVersionDir = newestByBranchDir.get(branchDir);
+    if (!newestVersionDir) return false;
+    return /^app-\d+(?:\.\d+)*$/.test(basename(versionDir)) && versionDir !== newestVersionDir;
+}
+
+function discoverSystemMacApps(newestByBranchDir) {
+    const results = [];
+    try {
+        const query = [
+            "kMDItemCFBundleIdentifier == 'com.hnc.Discord'",
+            "kMDItemCFBundleIdentifier == 'com.hnc.DiscordCanary'",
+            "kMDItemCFBundleIdentifier == 'com.hnc.DiscordPTB'",
+            "kMDItemCFBundleIdentifier == 'com.hnc.DiscordDevelopment'",
+            "kMDItemCFBundleIdentifier == 'com.discord.Discord'",
+            "kMDItemCFBundleIdentifier == 'com.discord.DiscordCanary'",
+            "kMDItemCFBundleIdentifier == 'com.discord.DiscordPTB'",
+            "kMDItemCFBundleIdentifier == 'com.discord.DiscordDevelopment'"
+        ].join(" || ");
+        const out = execFileSync("mdfind", [query], {
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
+            timeout: 2000
+        });
+        for (const line of out.split(/\r?\n/)) {
+            const trimmed = line.trim();
+            if (!trimmed || !trimmed.toLowerCase().endsWith(".app") || trimmed.includes(".app/")) continue;
+            if (isSupersededApplicationSupportApp(resolve(trimmed), newestByBranchDir)) continue;
+            results.push(trimmed);
+        }
+    } catch {
+        // Spotlight may be disabled or unavailable.
+    }
+    try {
+        const out = execFileSync("ps", ["-axo", "comm="], {
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
+            timeout: 2000
+        });
+        for (const line of out.split(/\r?\n/)) {
+            const match = line.trim().match(/^(.*?\.app)\/Contents\//i);
+            if (match) results.push(match[1]);
+        }
+    } catch {
+        // Ignore ps failures.
+    }
+    return results;
+}
+
+export function findMacDiscords(directories, options = {}) {
+    const opts = typeof options === "string" ? { applicationSupport: options } : options;
+    const explicitDirectories = Array.isArray(directories);
+    const home = homedir();
+    const candidates = [];
+
+    const applicationSupport = opts.applicationSupport ?? (explicitDirectories ? null : join(home, "Library", "Application Support"));
+    const { results: appSupportApps, newestByBranchDir } = findNewestApplicationSupportApps(applicationSupport);
+    candidates.push(...appSupportApps);
+
+    if (explicitDirectories) {
+        for (const directory of directories) {
+            scanDirectoryForApps(directory, 2, candidates);
+        }
+    } else {
+        for (const [directory, depth] of [
+            ["/Applications", 2],
+            [join(home, "Applications"), 2],
+            [join(home, "Desktop"), 1],
+            [join(home, "Downloads"), 1],
+            [home, 1]
+        ]) {
+            scanDirectoryForApps(directory, depth, candidates);
+        }
+        candidates.push(...readSavedLocations(home));
+        if (opts.useSystemDiscovery ?? process.platform === "darwin") {
+            candidates.push(...discoverSystemMacApps(newestByBranchDir));
+        }
+    }
+
+    if (Array.isArray(opts.extraPaths)) {
+        candidates.push(...opts.extraPaths);
+    }
+
+    const seen = new Set();
+    const installs = [];
+    for (const candidate of candidates) {
+        if (!candidate) continue;
+        const normalized = resolve(candidate);
+        let key = normalized;
+        try {
+            key = realpathSync(normalized);
+        } catch {
+            // Keep resolved path if realpath fails.
+        }
+        if (seen.has(key)) continue;
+        const branch = detectMacDiscordBranch(normalized);
+        if (!branch) continue;
+        seen.add(key);
+        installs.push({ branch, path: normalized });
+    }
+
+    return installs.sort((a, b) => BRANCH_ORDER[a.branch] - BRANCH_ORDER[b.branch]);
 }
 
 function archiveType(path) {
@@ -223,9 +466,11 @@ export async function runMacInstaller(args, baseDir) {
     const branchIndex = args.findIndex(arg => ["--branch", "-branch", "-b"].includes(arg));
     if (locationIndex !== -1 && branchIndex !== -1) throw new Error("Use either --location or --branch.");
     let appPath;
+    let usedCustomLocation = false;
     if (locationIndex !== -1) {
         if (!args[locationIndex + 1] || args[locationIndex + 1].startsWith("-")) throw new Error("--location needs a Discord.app path.");
         appPath = resolve(args[locationIndex + 1]);
+        usedCustomLocation = true;
     } else {
         let installs = findMacDiscords();
         if (branchIndex !== -1) {
@@ -255,10 +500,15 @@ export async function runMacInstaller(args, baseDir) {
                 const rl = createInterface({ input: process.stdin, output: process.stdout });
                 try {
                     let location = (await rl.question("\x1b[36m?\x1b[0m \x1b[1mCustom Discord Location\x1b[0m: ")).trim();
-                    if ((location.startsWith('"') && location.endsWith('"')) || (location.startsWith("'") && location.endsWith("'"))) location = location.slice(1, -1);
+                    if ((location.startsWith('"') && location.endsWith('"')) || (location.startsWith("'") && location.endsWith("'"))) {
+                        location = location.slice(1, -1);
+                    } else {
+                        location = location.replace(/\\(.)/g, "$1");
+                    }
                     if (!location) throw new Error("Enter a Discord.app path.");
                     if (location.startsWith("~/")) location = join(homedir(), location.slice(2));
                     appPath = resolve(location);
+                    usedCustomLocation = true;
                 } finally {
                     rl.close();
                 }
@@ -272,6 +522,9 @@ export async function runMacInstaller(args, baseDir) {
     }
     console.log(`[INFO] Selected Discord: ${appPath}`);
     await patchMacDiscord(appPath, join(baseDir, "dist", "desktop", "patcher.js"), actions[0] === "--uninstall");
+    if (usedCustomLocation && process.platform === "darwin" && actions[0] !== "--uninstall") {
+        saveCustomLocation(appPath);
+    }
     console.log(actions[0] === "--uninstall" ? "Testcord removed. Restart Discord to unload it." : "Testcord injected. Restart Discord to load it.");
     console.log(`[INFO] Completed in ${Math.round(performance.now() - started)} ms. Discord was left running.`);
 }
