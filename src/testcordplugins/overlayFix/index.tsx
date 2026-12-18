@@ -20,7 +20,14 @@ export default definePlugin({
 
     start() {
         try {
+            const platform = (window as any).DiscordNative?.process?.platform;
+            const isWindows = platform ? platform === "win32" : /windows/i.test(navigator.userAgent);
+            if (!isWindows) return;
+
             if (typeof window.DiscordNative !== "undefined") {
+                const desc = Object.getOwnPropertyDescriptor(window, "DiscordNative");
+                if (desc && desc.configurable === false) return;
+
                 const originalNative = window.DiscordNative;
                 this._originalNative = originalNative;
 
@@ -50,7 +57,6 @@ export default definePlugin({
                         }
                     });
 
-                    // Attempt replacement via defineProperty if direct assignment fails
                     Object.defineProperty(window, "DiscordNative", {
                         value: proxy,
                         configurable: true,
@@ -60,9 +66,7 @@ export default definePlugin({
 
                     console.log("[OverlayFix] Process name spoofing active via defineProperty Proxy");
                 } catch (e) {
-                    console.warn("[OverlayFix] Could not redefine DiscordNative on window, attempting sub-property patch...");
-                    // If we can't replace the entire object, try to patch its internal properties
-                    // Note: This may also fail if the object is frozen, but it's our last native chance
+                    console.warn("[OverlayFix] Could not redefine DiscordNative on window:", e);
                 }
             }
         } catch (e) {
