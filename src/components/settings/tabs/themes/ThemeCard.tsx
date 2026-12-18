@@ -34,16 +34,29 @@ export function getThemeActivationModeLabel(mode: ThemeActivationMode) {
     return themeActivationModeOptions.find(option => option.value === mode)?.label ?? "Always on";
 }
 
-export function ThemeActivationMenu({ themeId, activationMode, onActivationModeChange, children }: {
+export function ThemeActivationMenu({ themeId, activationMode, onActivationModeChange, onOpenSettings, customizedCount, children }: {
     themeId: string;
     activationMode: ThemeActivationMode;
     onActivationModeChange?: (mode: ThemeActivationMode) => void;
+    onOpenSettings?: () => void;
+    customizedCount?: number;
     children?: React.ReactNode;
 }) {
     const [selectedMode, setSelectedMode] = useState(activationMode);
 
     return (
         <Menu.Menu navId={`theme-card-menu-${themeId}`} onClose={ContextMenuApi.closeContextMenu}>
+            {onOpenSettings && (
+                <>
+                    <Menu.MenuItem
+                        id={`theme-settings-${themeId}`}
+                        label={customizedCount ? `Theme Settings (${customizedCount})` : "Theme Settings"}
+                        icon={SlidersIcon}
+                        action={onOpenSettings}
+                    />
+                    <Menu.MenuSeparator />
+                </>
+            )}
             {onActivationModeChange && (
                 <Menu.MenuItem id={`theme-activation-${themeId}`} label="Theme activation">
                     {themeActivationModeOptions.map(option => (
@@ -93,6 +106,15 @@ function CodeIcon({ size }: { size?: string; }) {
     );
 }
 
+function SlidersIcon({ size }: { size?: string; }) {
+    const sizeVal = size === "sm" ? 16 : 24;
+    return (
+        <svg viewBox="0 0 24 24" width={sizeVal} height={sizeVal} fill="currentColor">
+            <path d="M4 6a1 1 0 0 1 1-1h5.17a3 3 0 0 1 5.66 0H19a1 1 0 1 1 0 2h-3.17a3 3 0 0 1-5.66 0H5a1 1 0 0 1-1-1Zm0 6a1 1 0 0 1 1-1h1.17a3 3 0 0 1 5.66 0H19a1 1 0 1 1 0 2h-7.17a3 3 0 0 1-5.66 0H5a1 1 0 0 1-1-1Zm1 5a1 1 0 1 0 0 2h9.17a3 3 0 0 0 5.66 0H19a1 1 0 1 0 0-2h.83a3 3 0 0 0-5.66 0H5Z" />
+        </svg>
+    );
+}
+
 export interface ThemeCardProps {
     theme: UserThemeHeader;
     enabled: boolean;
@@ -109,19 +131,25 @@ export interface ThemeCardProps {
     onDownload?: () => void;
     /** Opens the code viewer/editor modal for this theme's CSS */
     onViewCode?: () => void;
+    /** Opens the visual theme settings modal for this theme */
+    onOpenSettings?: () => void;
+    /** Number of active user customizations for this theme */
+    customizedCount?: number;
     themeLink?: string;
     isLocal?: boolean;
     activationMode?: ThemeActivationMode;
     onActivationModeChange?: (mode: ThemeActivationMode) => void;
 }
 
-export function ThemeCard({ theme, enabled, onChange, onDelete, showDeleteButton, onEditName, disabled, onPin, isPinned, onRefresh, onOpenFolder, onCopyUrl, onDownload, onViewCode, themeLink, isLocal, activationMode = "always", onActivationModeChange }: ThemeCardProps) {
+export function ThemeCard({ theme, enabled, onChange, onDelete, showDeleteButton, onEditName, disabled, onPin, isPinned, onRefresh, onOpenFolder, onCopyUrl, onDownload, onViewCode, onOpenSettings, customizedCount = 0, themeLink, isLocal, activationMode = "always", onActivationModeChange }: ThemeCardProps) {
     const openThemeMenu = (e: React.MouseEvent) => {
         ContextMenuApi.openContextMenu(e, () => (
             <ThemeActivationMenu
                 themeId={themeLink ?? theme.fileName}
                 activationMode={activationMode}
                 onActivationModeChange={onActivationModeChange}
+                onOpenSettings={onOpenSettings}
+                customizedCount={customizedCount}
             >
                 {onPin && (
                     <Menu.MenuItem
@@ -217,7 +245,7 @@ export function ThemeCard({ theme, enabled, onChange, onDelete, showDeleteButton
             setEnabled={onChange}
             disabled={disabled}
             infoButton={
-                (IS_WEB || showDeleteButton || onPin) && (
+                (IS_WEB || showDeleteButton || onPin || onOpenSettings) && (
                     <div
                         className={cl("menu-button")}
                         onClick={openThemeMenu}
@@ -271,6 +299,23 @@ export function ThemeCard({ theme, enabled, onChange, onDelete, showDeleteButton
                         <>
                             {!!(theme.website || theme.invite) && <span style={{ color: "var(--text-muted)" }}>•</span>}
                             <span style={{ color: "var(--text-muted)" }}>{getThemeActivationModeLabel(activationMode)}</span>
+                        </>
+                    )}
+                    {customizedCount > 0 && (
+                        <>
+                            {!!(theme.website || theme.invite || activationMode !== "always") && (
+                                <span style={{ color: "var(--text-muted)" }}>•</span>
+                            )}
+                            <span
+                                style={{
+                                    color: "var(--text-link, var(--brand-400, #5865f2))",
+                                    cursor: onOpenSettings ? "pointer" : undefined,
+                                    fontWeight: 500,
+                                }}
+                                onClick={onOpenSettings}
+                            >
+                                {customizedCount} customized
+                            </span>
                         </>
                     )}
                 </Flex>

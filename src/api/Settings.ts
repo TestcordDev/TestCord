@@ -18,6 +18,7 @@
 
 import { resolveDefaultUpdaterBranch } from "@shared/repo";
 import { SettingsStore as SettingsStoreClass } from "@shared/SettingsStore";
+import type { ThemeSettingOverrides } from "@shared/themeSettings";
 import { Logger } from "@utils/Logger";
 import { mergeDefaults } from "@utils/mergeDefaults";
 import { findPlugin } from "@utils/pluginIds";
@@ -30,6 +31,7 @@ import plugins from "~plugins";
 const logger = new Logger("Settings");
 
 export type ThemeActivationMode = "always" | "light" | "dark";
+export type { ThemeSettingOverrides };
 
 export interface SettingsPluginUiElement {
     enabled: boolean;
@@ -55,6 +57,7 @@ export interface Settings {
     pinnedThemes: string[];
     themeNames: Record<string, string>;
     themeActivationModes: Partial<Record<string, ThemeActivationMode>>;
+    themeSettings: Record<string, ThemeSettingOverrides>;
     enableReactDevtools: boolean;
     themeLinks: string[];
     mainWindowFrameless: boolean;
@@ -133,6 +136,7 @@ const DefaultSettings: Settings = {
     pinnedThemes: [],
     themeNames: {},
     themeActivationModes: {},
+    themeSettings: {},
     enableReactDevtools: false,
     mainWindowFrameless: false,
     frameless: false,

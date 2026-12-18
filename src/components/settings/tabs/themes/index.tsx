@@ -16,6 +16,7 @@ import { Paragraph } from "@components/Paragraph";
 import { SettingsTab, wrapTab } from "@components/settings/tabs/BaseTab";
 import { getThemeInfo, UserThemeHeader } from "@main/themes";
 import { normalizeOnlineThemeUrl } from "@shared/themeLinks";
+import { countThemeOverrides } from "@shared/themeSettings";
 import { CspBlockedUrls, useCspErrors } from "@utils/cspViolations";
 import { classNameFactory } from "@utils/css";
 import { copyWithToast } from "@utils/discord";
@@ -35,6 +36,7 @@ import { QuickActionsSection } from "./QuickActions";
 import { SnippetMarketplaceSection } from "./SnippetMarketplace";
 import { ThemeCard } from "./ThemeCard";
 import { ThemeMarketplaceSection } from "./ThemeMarketplace";
+import { ThemeSettingsModal } from "./ThemeSettingsModal";
 
 const cl = classNameFactory("vc-settings-theme-");
 
@@ -157,9 +159,10 @@ function CspErrorCard() {
 }
 
 function ThemesTab() {
-    const settings = useSettings(["themeLinks", "enabledThemeLinks", "enabledThemes", "enableOnlineThemes", "pinnedThemes", "themeActivationModes.*", "hideThemeMarketplace", "hideSnippetMarketplace"]);
+    const settings = useSettings(["themeLinks", "enabledThemeLinks", "enabledThemes", "enableOnlineThemes", "pinnedThemes", "themeActivationModes.*", "themeSettings.*", "hideThemeMarketplace", "hideSnippetMarketplace"]);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const onlineCssCacheRef = useRef(new Map<string, string>());
     const [currentThemeLink, setCurrentThemeLink] = useState("");
     const [themeLinkValid, setThemeLinkValid] = useState(false);
     const [userThemes, setUserThemes] = useState<UserThemeHeader[] | null>(null);
@@ -281,6 +284,7 @@ function ThemesTab() {
             settings.themeLinks.map(async link => {
                 try {
                     const css = await fetchOnlineThemeCss(link);
+                    onlineCssCacheRef.current.set(link, css);
                     inferAndStoreThemeActivationMode(link, css);
 
                     return { ...getThemeInfo(css, link), link };
@@ -301,15 +305,22 @@ function ThemesTab() {
         }
     }
 
-    function clearThemeState(themeId: string) {
-        settings.pinnedThemes = settings.pinnedThemes.filter(f => f !== themeId);
-        settings.enabledThemes = settings.enabledThemes.filter(f => f !== themeId);
-        settings.enabledThemeLinks = settings.enabledThemeLinks.filter(f => f !== themeId);
-        settings.themeNames = Object.fromEntries(Object.entries(settings.themeNames).filter(([key]) => key !== themeId));
+    function clearThemeState(themeId: string, extraKeys: string[] = []) {
+        const keys = new Set([themeId, ...extraKeys]);
+        settings.pinnedThemes = settings.pinnedThemes.filter(f => !keys.has(f));
+        settings.enabledThemes = settings.enabledThemes.filter(f => !keys.has(f));
+        settings.enabledThemeLinks = settings.enabledThemeLinks.filter(f => !keys.has(f));
+        settings.themeNames = Object.fromEntries(Object.entries(settings.themeNames).filter(([key]) => !keys.has(key)));
 
         const themeActivationModes = { ...(settings.themeActivationModes ?? {}) };
-        delete themeActivationModes[themeId];
+        const themeSettings = { ...(settings.themeSettings ?? {}) };
+        for (const key of keys) {
+            delete themeActivationModes[key];
+            delete themeSettings[key];
+            onlineCssCacheRef.current.delete(key);
+        }
         settings.themeActivationModes = themeActivationModes;
+        settings.themeSettings = themeSettings;
     }
 
     function deleteThemeLink(link: string) {
@@ -341,6 +352,7 @@ function ThemesTab() {
     async function refreshOnlineTheme(link: string) {
         try {
             const css = await fetchOnlineThemeCss(link);
+            onlineCssCacheRef.current.set(link, css);
             inferAndStoreThemeActivationMode(link, css);
 
             const updatedTheme = { ...getThemeInfo(css, link), link };
@@ -389,11 +401,51 @@ function ThemesTab() {
 
     async function viewOnlineThemeCode(link: string, displayName: string) {
         try {
-            const css = await fetchOnlineThemeCss(link);
+            const css = onlineCssCacheRef.current.get(link) ?? await fetchOnlineThemeCss(link);
+            onlineCssCacheRef.current.set(link, css);
             openCodeViewer(displayName, css, false);
         } catch {
             showToast("Failed to load theme code", Toasts.Type.FAILURE);
         }
+    }
+
+    function openOnlineThemeSettings(onlineTheme: UserThemeHeader & { link: string; }, displayName: string, enabled: boolean) {
+        const { link } = onlineTheme;
+        const cachedCss = onlineCssCacheRef.current.get(link);
+        openModal(modalProps => (
+            <ThemeSettingsModal
+                modalProps={modalProps}
+                theme={onlineTheme}
+                title={displayName}
+                themeKey={link}
+                isLocal={false}
+                enabled={enabled}
+                initialCss={cachedCss}
+                loadCss={async () => {
+                    const css = await fetchOnlineThemeCss(link);
+                    onlineCssCacheRef.current.set(link, css);
+                    return css;
+                }}
+                onEnableTheme={() => onThemeLinkEnabledChange(link, true)}
+                onViewCode={() => void viewOnlineThemeCode(link, displayName)}
+            />
+        ));
+    }
+
+    function openLocalThemeSettings(localTheme: UserThemeHeader, displayName: string, enabled: boolean) {
+        openModal(modalProps => (
+            <ThemeSettingsModal
+                modalProps={modalProps}
+                theme={localTheme}
+                title={displayName}
+                themeKey={localTheme.fileName}
+                isLocal
+                enabled={enabled}
+                loadCss={async () => (await VencordNative.themes.getThemeData(localTheme.fileName)) ?? ""}
+                onEnableTheme={() => onLocalThemeChange(localTheme, true)}
+                onViewCode={() => void viewLocalThemeCode(localTheme.fileName, displayName)}
+            />
+        ));
     }
 
     const allThemes = useMemo((): UnifiedTheme[] => {
@@ -570,6 +622,7 @@ function ThemesTab() {
                         if (theme.type === "online") {
                             const onlineTheme = theme.header as UserThemeHeader & { link: string; };
                             const onlineThemesDisabled = !(settings.enableOnlineThemes ?? true);
+                            const customizedCount = countThemeOverrides(settings.themeSettings?.[onlineTheme.link]);
                             return (
                                 <ThemeCard
                                     key={onlineTheme.link}
@@ -589,6 +642,8 @@ function ThemesTab() {
                                     onRefresh={() => refreshOnlineTheme(onlineTheme.link)}
                                     onDownload={() => downloadTheme(onlineTheme.link, onlineTheme.name ?? "theme")}
                                     onViewCode={() => viewOnlineThemeCode(onlineTheme.link, theme.name)}
+                                    onOpenSettings={() => openOnlineThemeSettings(onlineTheme, theme.name, theme.enabled)}
+                                    customizedCount={customizedCount}
                                     isLocal={false}
                                     activationMode={theme.activationMode}
                                     onActivationModeChange={mode => setThemeActivationMode(onlineTheme.link, mode)}
@@ -605,6 +660,10 @@ function ThemesTab() {
                         }
 
                         const localTheme = theme.header;
+                        const localId = localTheme.id ?? themeFileToId(localTheme.fileName);
+                        const localCustomizedCount = countThemeOverrides(
+                            settings.themeSettings?.[localTheme.fileName] ?? settings.themeSettings?.[localId]
+                        );
                         return (
                             <ThemeCard
                                 key={localTheme.fileName}
@@ -612,7 +671,7 @@ function ThemesTab() {
                                 onChange={enabled => onLocalThemeChange(localTheme, enabled)}
                                 onDelete={async () => {
                                     onLocalThemeChange(localTheme, false);
-                                    clearThemeState(localTheme.fileName);
+                                    clearThemeState(localTheme.fileName, [localId]);
                                     await VencordNative.themes.deleteTheme(localTheme.fileName);
                                     refreshLocalThemes();
                                 }}
@@ -621,6 +680,8 @@ function ThemesTab() {
                                 isPinned={settings.pinnedThemes.includes(localTheme.fileName)}
                                 onRefresh={refreshLocalThemes}
                                 onViewCode={() => viewLocalThemeCode(localTheme.fileName, theme.name)}
+                                onOpenSettings={() => openLocalThemeSettings(localTheme, theme.name, theme.enabled)}
+                                customizedCount={localCustomizedCount}
                                 isLocal
                                 theme={localTheme}
                                 activationMode={theme.activationMode}

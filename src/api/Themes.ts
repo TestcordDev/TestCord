@@ -16,10 +16,11 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { Settings, SettingsStore, type ThemeActivationMode } from "@api/Settings";
-import { fetchMarketplaceCss, getItemLink, parseMarketplaceId } from "@components/settings/tabs/themes/MarketplaceData";
+import { Settings, SettingsStore, type ThemeActivationMode, type ThemeSettingOverrides } from "@api/Settings";
+import { fetchMarketplaceCss, fetchOnlineThemeCss, getItemLink, parseMarketplaceId } from "@components/settings/tabs/themes/MarketplaceData";
 import { getOverride } from "@components/settings/tabs/themes/MarketplaceOverrides";
 import { normalizeOnlineThemeUrl } from "@shared/themeLinks";
+import { buildThemeOverrideCss, stripDisabledThemeImports } from "@shared/themeSettings";
 import { createAndAppendStyle } from "@utils/css";
 import { isNonNullish } from "@utils/guards";
 import { Logger } from "@utils/Logger";
@@ -29,10 +30,17 @@ import { PopoutWindowStore } from "@webpack/common";
 
 import { coreStyleRootNode, managedStyleRootNode, userStyleRootNode, vencordRootNode } from "./Styles";
 
+const SAFE_DATA_ATTR_RE = /^data-[a-z0-9-]+$/i;
+
 let style: HTMLStyleElement;
 let themesStyle: HTMLStyleElement;
+let themeSettingsStyle: HTMLStyleElement;
 
 const themeChangeListeners = new Set<() => void>();
+
+let activeThemeKeyGroups: string[][] = [];
+let appliedThemeAttributes = new Map<string, string>();
+let lastDisabledImportsFingerprint = "";
 
 function getThemeActivationMode(themeId: string) {
     return Settings.themeActivationModes?.[themeId] ?? "always";
@@ -42,6 +50,93 @@ function shouldApplyTheme(mode: ThemeActivationMode, activeTheme?: "light" | "da
     if (mode === "always") return true;
     if (!activeTheme) return false;
     return mode === activeTheme;
+}
+
+function getThemeOverrides(keys: string[]): ThemeSettingOverrides | undefined {
+    const all = Settings.themeSettings;
+    if (!all) return undefined;
+    for (const key of keys) {
+        if (key && all[key]) return all[key];
+    }
+    return undefined;
+}
+
+function getDisabledImportsFingerprint(): string {
+    const all = Settings.themeSettings;
+    if (!all) return "";
+    const entries: [string, string[]][] = [];
+    for (const [key, overrides] of Object.entries(all)) {
+        if (overrides?.disabledImports?.length) {
+            entries.push([key, [...overrides.disabledImports].sort()]);
+        }
+    }
+    entries.sort(([a], [b]) => a.localeCompare(b));
+    return JSON.stringify(entries);
+}
+
+function syncDocumentThemeAttributes(doc: Document, nextAttrs: Map<string, string>, prevAttrs: Map<string, string>) {
+    const root = doc.documentElement;
+    if (!root) return;
+
+    for (const attr of prevAttrs.keys()) {
+        if (!nextAttrs.has(attr)) {
+            root.removeAttribute(attr);
+        }
+    }
+    for (const [attr, value] of nextAttrs) {
+        if (root.getAttribute(attr) !== value) {
+            root.setAttribute(attr, value);
+        }
+    }
+}
+
+function applyActiveThemeSettings(updatePopouts = true) {
+    const cssBlocks: string[] = [];
+    const desiredAttributes = new Map<string, string>();
+
+    for (const keys of activeThemeKeyGroups) {
+        const overrides = getThemeOverrides(keys);
+        if (!overrides) continue;
+
+        const css = buildThemeOverrideCss(overrides);
+        if (css) cssBlocks.push(css);
+
+        if (overrides.attributes) {
+            for (const [attr, val] of Object.entries(overrides.attributes)) {
+                if (!SAFE_DATA_ATTR_RE.test(attr)) continue;
+                if (typeof val === "string") {
+                    desiredAttributes.set(attr.toLowerCase(), val);
+                }
+            }
+        }
+    }
+
+    const nextCss = cssBlocks.join("\n\n");
+    if (nextCss) {
+        themeSettingsStyle ??= createAndAppendStyle("vencord-theme-settings", userStyleRootNode);
+        if (themeSettingsStyle.textContent !== nextCss) {
+            themeSettingsStyle.textContent = nextCss;
+        }
+    } else if (themeSettingsStyle && themeSettingsStyle.textContent) {
+        themeSettingsStyle.textContent = "";
+    }
+
+    syncDocumentThemeAttributes(document, desiredAttributes, appliedThemeAttributes);
+    appliedThemeAttributes = desiredAttributes;
+
+    if (updatePopouts) {
+        updatePopoutWindows();
+    }
+}
+
+function onThemeSettingsChanged() {
+    const nextFingerprint = getDisabledImportsFingerprint();
+    if (nextFingerprint !== lastDisabledImportsFingerprint) {
+        lastDisabledImportsFingerprint = nextFingerprint;
+        void initThemes();
+        return;
+    }
+    applyActiveThemeSettings(true);
 }
 
 async function toggle(isEnabled: boolean) {
@@ -105,6 +200,7 @@ function resolveThemeFile(entry: string, map: Map<string, string>): string {
 async function initThemes() {
     const update = ++themeUpdate;
     themesStyle ??= createAndAppendStyle("vencord-themes", userStyleRootNode);
+    lastDisabledImportsFingerprint = getDisabledImportsFingerprint();
 
     const { enabledThemeLinks, enabledThemes } = Settings;
 
@@ -118,7 +214,9 @@ async function initThemes() {
 
     const links = new Set<string>();
     const marketplaceLinks = new Map<string, number>();
+    const marketplaceDisabledImports = new Map<string, string[]>();
     const blobUrls: string[] = [];
+    const nextActiveKeyGroups: string[][] = [];
 
     for (const rawLink of enabledThemeLinks) {
         const match = /^@(light|dark) (.*)/.exec(rawLink);
@@ -128,6 +226,27 @@ async function initThemes() {
         if (!shouldApplyTheme(mode, activeTheme)) continue;
         const id = parseMarketplaceId(link);
         const cssLink = id === null ? link : getItemLink(id);
+        const keys = Array.from(new Set([rawLink, link, cssLink]));
+        nextActiveKeyGroups.push(keys);
+
+        const overrides = getThemeOverrides(keys);
+        if (overrides?.disabledImports?.length) {
+            try {
+                const rawCss = await fetchOnlineThemeCss(cssLink);
+                const filteredCss = stripDisabledThemeImports(rawCss, overrides.disabledImports);
+                const url = URL.createObjectURL(new Blob([filteredCss], { type: "text/css" }));
+                blobUrls.push(url);
+                links.add(url);
+                if (id !== null) {
+                    marketplaceLinks.set(url, id);
+                    marketplaceDisabledImports.set(url, overrides.disabledImports);
+                }
+                continue;
+            } catch {
+                // Fall back to direct @import if fetching fails
+            }
+        }
+
         links.add(cssLink);
         if (id !== null) marketplaceLinks.set(cssLink, id);
     }
@@ -164,10 +283,15 @@ async function initThemes() {
 
         const objectUrls = await Promise.all(themesToApply.map(async theme => {
             const file = resolveThemeFile(theme, idMap);
+            const keys = Array.from(new Set([file, theme]));
+            nextActiveKeyGroups.push(keys);
+
             const themeData = await VencordNative.themes.getThemeData(file).catch(() => VencordNative.themes.getThemeData(theme).catch(() => undefined));
             if (!themeData) return null;
 
-            const blob = new Blob([themeData], { type: "text/css" });
+            const overrides = getThemeOverrides(keys);
+            const finalCss = stripDisabledThemeImports(themeData, overrides?.disabledImports);
+            const blob = new Blob([finalCss], { type: "text/css" });
             return URL.createObjectURL(blob);
         }));
 
@@ -178,24 +302,40 @@ async function initThemes() {
         const version = Date.now();
         for (const entry of enabledThemes) {
             const themeFile = resolveThemeFile(entry, idMap);
-            const mode = getThemeActivationMode(entry) ?? getThemeActivationMode(themeFile);
+            const mode = Settings.themeActivationModes?.[themeFile] ?? Settings.themeActivationModes?.[entry] ?? "always";
             if (!shouldApplyTheme(mode, activeTheme)) continue;
+
+            const keys = Array.from(new Set([themeFile, entry]));
+            const overrides = getThemeOverrides(keys);
+
             // A missing file would silently produce a dead @import; surface it instead
-            const exists = await VencordNative.themes.getThemeData(themeFile).then(() => true).catch(() => false);
-            if (!exists) {
+            let targetFile = themeFile;
+            let themeCss = await VencordNative.themes.getThemeData(themeFile).catch(() => undefined);
+            if (themeCss === undefined) {
                 // try fallback to raw entry
-                const fallbackExists = entry !== themeFile ? await VencordNative.themes.getThemeData(entry).then(() => true).catch(() => false) : false;
-                if (!fallbackExists) {
+                if (entry !== themeFile) {
+                    themeCss = await VencordNative.themes.getThemeData(entry).catch(() => undefined);
+                    if (themeCss !== undefined) targetFile = entry;
+                }
+                if (themeCss === undefined) {
                     if (!warnedMissingThemes.has(entry)) {
                         warnedMissingThemes.add(entry);
                         new Logger("Themes").warn(`Enabled theme "${entry}" (resolved "${themeFile}") was not found in the themes folder, skipping`);
                     }
                     continue;
                 }
-                links.add(`vencord:///themes/${entry}?v=${version}`);
-                continue;
             }
-            links.add(`vencord:///themes/${themeFile}?v=${version}`);
+
+            nextActiveKeyGroups.push(keys);
+
+            if (overrides?.disabledImports?.length) {
+                const filteredCss = stripDisabledThemeImports(themeCss, overrides.disabledImports);
+                const url = URL.createObjectURL(new Blob([filteredCss], { type: "text/css" }));
+                blobUrls.push(url);
+                links.add(url);
+            } else {
+                links.add(`vencord:///themes/${targetFile}?v=${version}`);
+            }
         }
     }
 
@@ -214,8 +354,10 @@ async function initThemes() {
         links.add(url);
     }
 
+    activeThemeKeyGroups = nextActiveKeyGroups;
     const previousBlobURLs = appliedBlobURLs;
     appliedBlobURLs = blobUrls;
+    applyActiveThemeSettings(false);
     applyThemeImports(links);
     previousBlobURLs.forEach(url => URL.revokeObjectURL(url));
     themeChangeListeners.forEach(listener => listener());
@@ -230,7 +372,9 @@ async function initThemes() {
     const replacements = new Map<string, string>();
     for (const { link, theme } of results) {
         if (!theme?.fromSnapshot) continue;
-        const url = URL.createObjectURL(new Blob([theme.css], { type: "text/css" }));
+        const disabledImports = marketplaceDisabledImports.get(link);
+        const filteredCss = stripDisabledThemeImports(theme.css, disabledImports);
+        const url = URL.createObjectURL(new Blob([filteredCss], { type: "text/css" }));
         blobUrls.push(url);
         replacements.set(link, url);
     }
@@ -241,6 +385,8 @@ function applyThemeImports(links: Iterable<string>) {
     themesStyle.textContent = Array.from(links, link => `@import url("${link.trim()}");`).join("\n");
     updatePopoutWindows();
 }
+
+const popoutAppliedAttributes = new WeakMap<Document, Map<string, string>>();
 
 function applyToPopout(popoutWindow: Window | undefined, key: string) {
     if (!popoutWindow?.document) return;
@@ -258,6 +404,9 @@ function applyToPopout(popoutWindow: Window | undefined, key: string) {
 
     if (key !== "DISCORD_OutOfProcessOverlay") {
         clonedRoot.append(userStyleRootNode.cloneNode(true));
+        const prev = popoutAppliedAttributes.get(doc) ?? new Map<string, string>();
+        syncDocumentThemeAttributes(doc, appliedThemeAttributes, prev);
+        popoutAppliedAttributes.set(doc, new Map(appliedThemeAttributes));
     }
 
     doc.documentElement.appendChild(clonedRoot);
@@ -282,6 +431,7 @@ document.addEventListener("DOMContentLoaded", () => {
     SettingsStore.addChangeListener("enabledThemeLinks", initThemes);
     SettingsStore.addChangeListener("enabledThemes", initThemes);
     SettingsStore.addChangeListener("themeActivationModes", initThemes);
+    SettingsStore.addChangeListener("themeSettings", onThemeSettingsChanged);
 
     window.addEventListener("message", event => {
         const { discordPopoutEvent } = event.data || {};

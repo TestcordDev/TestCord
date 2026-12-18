@@ -1,0 +1,90 @@
+.vc-theme-settings-toolbar {
+    display: grid;
+    grid-template-columns: 1fr 170px;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.vc-theme-settings-disabled-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.vc-theme-settings-group + .vc-theme-settings-group {
+    margin-top: 20px;
+}
+
+.vc-theme-settings-group-heading {
+    margin: 0 0 10px;
+}
+
+.vc-theme-settings-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.vc-theme-settings-reset-link {
+    background: none;
+    border: none;
+    padding: 0;
+    margin: 0;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-link);
+    cursor: pointer;
+}
+
+.vc-theme-settings-reset-link:hover {
+    text-decoration: underline;
+}
+
+.vc-theme-settings-color-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.vc-theme-settings-color-input-wrap {
+    flex: 1;
+    min-width: 0;
+}
+
+.vc-theme-settings-swatch {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-sm, 8px);
+    border: 1px solid var(--border-subtle);
+    overflow: hidden;
+    cursor: pointer;
+    flex-shrink: 0;
+    background-image:
+        linear-gradient(45deg, #444 25%, transparent 25%),
+        linear-gradient(-45deg, #444 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #444 75%),
+        linear-gradient(-45deg, transparent 75%, #444 75%);
+    background-size: 10px 10px;
+    background-position: 0 0, 0 5px, 5px -5px, -5px 0;
+}
+
+.vc-theme-settings-swatch-fill {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.vc-theme-settings-color-native {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+    border: none;
+    padding: 0;
+}
