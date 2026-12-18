@@ -32,12 +32,10 @@
     border: 1px solid rgb(255 255 255 / 10%);
     box-shadow: 0 12px 40px rgb(0 0 0 / 35%);
     backdrop-filter: none;
-    transform: translateZ(0);
     color: var(--text-default, #fff);
     font-family: var(--font-code);
     line-height: 1.4;
     animation: none;
-    will-change: transform;
 }
 
 .vc-dragify-icon {

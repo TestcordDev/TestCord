@@ -46,6 +46,7 @@ import { describeConsoleArg } from "./consoleArgs";
 import { installFixDiscordCssExperimental, uninstallFixDiscordCssExperimental } from "./fixDiscordCssExperimental";
 import { hexToInt, ICON_COLOR_FALLBACK, IconColorSettingKey, IconColorSettings, intToHex, isIconColorInputValid } from "./iconColors";
 import { cleanupTcpAutocomplete, initTcpAutocomplete } from "./tcpAutocomplete";
+import { runAfterFirstRender } from "@utils/startup";
 
 const logger = new Logger("TestcordHelper");
 
@@ -2141,7 +2142,6 @@ export default definePlugin({
     start() {
         installHarmlessErrorFilters();
         liveFixDesired = settings.store.liveFix;
-        if (settings.store.fixDiscordCssExperimental) installFixDiscordCssExperimental();
         if (settings.store.preventCrashes) installCrashGuards();
         if (settings.store.liveFix) {
             installConsoleCapture();
@@ -2207,6 +2207,13 @@ export default definePlugin({
         } else {
             autocompleteUsesIdleCallback = false;
             autocompleteScheduled = window.setTimeout(initAutocomplete, 500);
+        }
+
+        // Defer experimental CSS cleanup past first render to avoid start spike
+        if (settings.store.fixDiscordCssExperimental) {
+            runAfterFirstRender(() => {
+                if (settings.store.fixDiscordCssExperimental) installFixDiscordCssExperimental();
+            }, { delayMs: 2000 });
         }
     },
 
