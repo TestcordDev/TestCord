@@ -388,7 +388,6 @@ function OptimizedGifImage({ element }: { element: GifReactElement; }) {
     const originalSrc = typeof src === "string" ? src : "";
     const previewMode = getPreviewMode();
     const hoverMode = previewMode === "hover";
-    const [canLoad, setCanLoad] = useState(false);
     const [attempt, setAttempt] = useState(0);
     const [hovered, setHovered] = useState(false);
     const [useOriginal, setUseOriginal] = useState(false);
@@ -400,6 +399,7 @@ function OptimizedGifImage({ element }: { element: GifReactElement; }) {
         () => useOriginal ? originalSrc : getPreviewSrc(originalSrc, effectivePreviewMode),
         [originalSrc, useOriginal, effectivePreviewMode]
     );
+    const [canLoad, setCanLoad] = useState(() => settings.store.rememberLoadedPreviews && loadedPreviewUrls.has(baseSrc));
     const imageSrc = canLoad ? getRetrySrc(baseSrc, attempt) : TRANSPARENT_IMAGE_SRC;
 
     useEffect(() => {
