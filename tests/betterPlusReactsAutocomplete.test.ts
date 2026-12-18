@@ -171,4 +171,21 @@ for (const path of ["equicordplugins/betterPlusReacts", "testcordplugins/betterp
         assert.deepEqual(reacted, [["channel", "oldest", "smile"]]);
         assert.equal(plugin.message, null);
     });
+
+    test(`${path}: the reaction command patch still matches after MessageLogger rewrites getMessages().last()`, () => {
+        const { plugin } = loadPlugin([{ id: "oldest" }, { id: "newest" }]);
+        const patch = plugin.patches.find(p => p.find === ".SLASH_COMMAND_USED,");
+        assert.ok(patch);
+        const afterMessageLogger =
+            "({match:/^\\+:(.+?): *$/,action(e,t){let{isEdit:n,channel:s}=t;if(n||!h.A.hasPresent(s.id))return;" +
+            "let i=Vencord.Plugins.plugins.MessageLogger.getReactionTarget(s.id);if(null==i||null==i.id)return;" +
+            "let a=r.Ay.getDisambiguatedEmojiContext(s.guild_id).getByName(e.trim().slice(2,-1));" +
+            "if(null!=a)return(0,c.BB)(s.id,i.id,(0,u.jq)(a)),{content:\"\"}}})";
+        const patched = patch.replacement.reduce((code, replacement) => {
+            const next = code.replace(canonicalizeMatch(replacement.match), replacement.replace);
+            assert.notEqual(next, code);
+            return next;
+        }, afterMessageLogger);
+        assert.ok(patched.includes("let i=$self.getMsgReference();"));
+    });
 }

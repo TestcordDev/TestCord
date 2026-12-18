@@ -28,7 +28,7 @@ export default definePlugin({
                     replace: "$&.replace(/^\\++/, '+')"
                 },
                 {
-                    match: /=\i\.\i\.getMessages\(\i\.id\)\.last\(\)(?=;if\(null==\i\|\|null==\i\.id\)return;.{0,120}\.getByName\()/,
+                    match: /=(?:\i\.\i\.getMessages\(\i\.id\)\.last\(\)|Vencord\.Plugins\.plugins\.MessageLogger\.getReactionTarget\(\i\.id\))(?=;if\(null==\i\|\|null==\i\.id\)return;.{0,120}\.getByName\()/,
                     replace: "=$self.getMsgReference()"
                 }
             ]
