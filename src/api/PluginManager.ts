@@ -409,7 +409,7 @@ export function subscribeAllPluginsFluxEvents(fluxDispatcher: typeof FluxDispatc
     }
 }
 
-export const startPlugin = traceFunction("startPlugin", function startPlugin(p: Plugin) {
+export const startPlugin = traceFunction("startPlugin", function startPlugin(p: Plugin, silent = false) {
     const startedAt = performance.now();
     const finish = (success: boolean) => {
         pluginStartTimings.set(p.name, { duration: performance.now() - startedAt, success });
@@ -429,7 +429,8 @@ export const startPlugin = traceFunction("startPlugin", function startPlugin(p: 
     PluginProfiler.registerPlugin(name);
 
     if (p.start) {
-        logger.info("Starting plugin", name);
+        if (silent) logger.debug("Starting plugin", name);
+        else logger.info("Starting plugin", name);
         if (p.started) {
             logger.warn(`${name} already started`);
             return finish(false);

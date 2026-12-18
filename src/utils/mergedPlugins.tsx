@@ -185,7 +185,7 @@ export function mergePluginFeatures(canonical: string, features: readonly Merged
         start() {
             for (const { key, plugin } of features) {
                 if (!isMergedFeatureEnabled(settings.store, key)) continue;
-                if (startPlugin(plugin)) subscribePluginFluxEvents(plugin, FluxDispatcher);
+                if (startPlugin(plugin, plugin.name === canonical)) subscribePluginFluxEvents(plugin, FluxDispatcher);
                 else logger.error(`Could not start the ${plugin.name} feature set.`);
             }
         },
