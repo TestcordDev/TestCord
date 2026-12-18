@@ -95,7 +95,7 @@ export default definePlugin({
         {
             find: "#{intl::PREMIUM_MESSAGE_LENGTH_UPSELL_TOOLTIP}",
             replacement: {
-                match: /(?<=\.PREMIUM_UPSELL\);)(?=.{0,50}\.PREMIUM_UPSELL_VIEWED)/,
+                match: /(?<=\.PREMIUM_UPSELL\);)(?=.{0,120}\.PREMIUM_UPSELL_VIEWED)/,
                 replace: "return null;"
             }
         },
