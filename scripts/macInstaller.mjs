@@ -40,10 +40,13 @@ function archiveType(path) {
         if (pkg.name !== "discord" || typeof pkg.main !== "string" || !/^[\w./-]+\.js$/.test(pkg.main) || pkg.main.startsWith("/") || pkg.main.includes("..")) return "unknown";
         const mainPath = pkg.main.replace(/^\.\//, "");
         const main = read(mainPath).toString();
-        const hook = main.match(/^\s*require\(("(?:[^"\\]|\\.)*"|'[^']*')\);?\s*$/);
+        const hook = main.match(/^\s*require\(("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\);?\s*$/);
         if (hook) {
-            const target = hook[1][0] === '"' ? JSON.parse(hook[1]) : hook[1].slice(1, -1);
-            if (/[/\\]dist[/\\](?:desktop[/\\])?patcher\.js$/.test(target)) return "hook";
+            const raw = hook[1];
+            const target = raw[0] === '"'
+                ? JSON.parse(raw)
+                : raw.slice(1, -1).replace(/\\(['\\])/g, "$1");
+            if (/[/\\](?:patcher\.js|(?:desktop|testcord|equicord|vencord)\.asar)$/i.test(target)) return "hook";
         }
         const files = directory ? [] : listPackage(path).map(file => file.replaceAll("\\", "/"));
         const entryDir = dirname(mainPath).replaceAll("\\", "/");
@@ -69,11 +72,13 @@ export async function patchMacDiscord(appPath, patcher, uninstall = false) {
     }
     if (current === "unknown") throw new Error("Discord's app.asar is invalid or unrecognized. Nothing was changed.");
     if (current === "discord-candidate" && !statSync(app).isFile()) throw new Error("Discord's app.asar is not a file. Nothing was changed.");
-    if (current === "discord-candidate" && original !== "missing") {
-        throw new Error("Both Discord archives exist and app.asar is not a recognized hook. Nothing was changed. Verify which archive is current before continuing.");
-    }
     if (uninstall) {
         if (original === "missing") throw new Error("Discord's original _app.asar backup is missing. Nothing was changed.");
+        if (current === "discord-candidate") {
+            console.log(`[INFO] Discord was updated and is already unpatched. Removing stale backup: ${backup}`);
+            rmSync(backup);
+            return;
+        }
         console.log(`[INFO] Restoring Discord from ${backup}`);
         if (current !== "hook" || statSync(app).isFile()) {
             renameSync(backup, app);
@@ -98,12 +103,22 @@ export async function patchMacDiscord(appPath, patcher, uninstall = false) {
         throw new Error("Discord's original app.asar backup is missing. Reinstall Discord before injecting.");
     }
     console.log(`[INFO] Using local Testcord build: ${resolve(patcher)}`);
-    console.log(existsSync(backup) ? "[INFO] Discord is already patched. Replacing the hook." : "[INFO] Installing the Testcord hook.");
+    console.log(
+        current === "discord-candidate" && original !== "missing"
+            ? "[INFO] Discord was updated. Backing up the new archive and re-injecting the Testcord hook."
+            : original !== "missing"
+                ? "[INFO] Discord is already patched. Replacing the hook."
+                : "[INFO] Installing the Testcord hook."
+    );
     const staged = join(resources, "app.asar.testcord-new");
     const previous = join(resources, "app.asar.testcord-old");
-    if (existsSync(staged) || existsSync(previous)) throw new Error("A temporary installer path already exists. Nothing was changed.");
+    const staleBackup = join(resources, "_app.asar.testcord-old");
+    if (existsSync(staged) || existsSync(previous) || existsSync(staleBackup)) {
+        throw new Error("A temporary installer path already exists. Nothing was changed.");
+    }
     let backedUp = false;
     let movedHook = false;
+    let movedStaleBackup = false;
     try {
         console.log("[INFO] Creating app.asar hook...");
         await createPackageFromStreams(staged, [
@@ -117,7 +132,13 @@ export async function patchMacDiscord(appPath, patcher, uninstall = false) {
             streamGenerator: () => Readable.from([content])
         })));
         if (current === "discord-candidate") {
-            console.log(`[INFO] Saving original Discord archive: ${backup}`);
+            if (original !== "missing") {
+                console.log(`[INFO] Replacing stale backup with updated Discord archive: ${backup}`);
+                renameSync(backup, staleBackup);
+                movedStaleBackup = true;
+            } else {
+                console.log(`[INFO] Saving original Discord archive: ${backup}`);
+            }
             renameSync(app, backup);
             backedUp = true;
         } else if (current === "hook" && statSync(app).isDirectory()) {
@@ -131,13 +152,18 @@ export async function patchMacDiscord(appPath, patcher, uninstall = false) {
         if (backedUp) {
             console.error("[ERROR] Injection failed. Restoring Discord's original archive.");
             renameSync(backup, app);
-        } else if (movedHook) {
+        }
+        if (movedStaleBackup) {
+            renameSync(staleBackup, backup);
+        }
+        if (movedHook) {
             renameSync(previous, app);
         }
         throw error;
     } finally {
         rmSync(staged, { force: true });
     }
+    if (movedStaleBackup) rmSync(staleBackup, { force: true });
     if (movedHook) rmSync(previous, { recursive: true });
 }
 
@@ -202,12 +228,26 @@ export async function runMacInstaller(args, baseDir) {
         appPath = resolve(args[locationIndex + 1]);
     } else {
         let installs = findMacDiscords();
-        if (branchIndex !== -1) installs = installs.filter(install => install.branch === args[branchIndex + 1]?.toLowerCase());
+        if (branchIndex !== -1) {
+            const rawBranch = args[branchIndex + 1];
+            if (!rawBranch || rawBranch.startsWith("-")) throw new Error("--branch needs a Discord branch (stable, canary, ptb, or dev).");
+            const normalized = rawBranch.toLowerCase() === "development" ? "dev" : rawBranch.toLowerCase();
+            installs = installs.filter(install => install.branch === normalized);
+        }
         if (process.stdin.isTTY && branchIndex === -1) {
             const names = { stable: "Stable", canary: "Canary", ptb: "PTB", dev: "Development" };
             const items = installs.map(install => {
-                const patched = existsSync(join(install.path, "Contents", "Resources", "_app.asar"));
-                return `${names[install.branch]} - ${install.path}${patched ? " [TestCord Installed]" : ""}`;
+                const resources = join(install.path, "Contents", "Resources");
+                const hasBackup = existsSync(join(resources, "_app.asar"));
+                const current = hasBackup ? archiveType(join(resources, "app.asar")) : "missing";
+                const status = hasBackup
+                    ? current === "hook"
+                        ? " [TestCord Installed]"
+                        : current === "discord-candidate"
+                            ? " [Needs Re-inject]"
+                            : ""
+                    : "";
+                return `${names[install.branch]} - ${install.path}${status}`;
             });
             items.push("Custom Location");
             const index = await selectDiscord(items, actions[0] === "--uninstall" ? "unpatch" : actions[0] === "--repair" ? "repair" : "patch");

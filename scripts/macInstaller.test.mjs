@@ -104,25 +104,33 @@ test("replaces legacy directory hooks and repairs missing hooks", async t => {
     assert.deepEqual(readFileSync(archive), original);
 });
 
-test("reinjection leaves an updated archive and stale backup untouched", async t => {
-    const { app, resources, patcher, original } = await fixture(t);
-    await patchMacDiscord(app, patcher);
-    await writeArchive(join(resources, "app.asar"), `${discordMain} // updated`);
-    const updated = readFileSync(join(resources, "app.asar"));
-    await assert.rejects(patchMacDiscord(app, patcher), /Both Discord archives exist/);
-    assert.deepEqual(readFileSync(join(resources, "app.asar")), updated);
-    assert.deepEqual(readFileSync(join(resources, "_app.asar")), original);
-});
-
-test("uninstall leaves an updated archive and stale backup untouched", async t => {
-    const { app, resources, patcher, original } = await fixture(t);
+test("reinjection after a Discord update replaces the stale backup with the updated archive", async t => {
+    const { app, resources, patcher } = await fixture(t);
     await patchMacDiscord(app, patcher);
     const archive = join(resources, "app.asar");
+    const backup = join(resources, "_app.asar");
     await writeArchive(archive, `${discordMain} // updated`);
     const updated = readFileSync(archive);
-    await assert.rejects(patchMacDiscord(app, patcher, true), /Both Discord archives exist/);
+    await patchMacDiscord(app, patcher);
+    uncache(archive);
+    assert.equal(extractFile(archive, "index.js").toString(), `require(${JSON.stringify(patcher)});\n`);
+    assert.deepEqual(readFileSync(backup), updated);
+    assert.equal(existsSync(join(resources, "_app.asar.testcord-old")), false);
+    await patchMacDiscord(app, patcher, true);
     assert.deepEqual(readFileSync(archive), updated);
-    assert.deepEqual(readFileSync(join(resources, "_app.asar")), original);
+    assert.equal(existsSync(backup), false);
+});
+
+test("uninstall after a Discord update keeps the updated archive and removes the stale backup", async t => {
+    const { app, resources, patcher } = await fixture(t);
+    await patchMacDiscord(app, patcher);
+    const archive = join(resources, "app.asar");
+    const backup = join(resources, "_app.asar");
+    await writeArchive(archive, `${discordMain} // updated`);
+    const updated = readFileSync(archive);
+    await patchMacDiscord(app, patcher, true);
+    assert.deepEqual(readFileSync(archive), updated);
+    assert.equal(existsSync(backup), false);
 });
 
 test("a missing backup never turns a hook into the original archive", async t => {
@@ -148,15 +156,25 @@ test("large unknown archives are never substituted for the backup", async t => {
     assert.deepEqual(readFileSync(join(resources, "_app.asar")), original);
 });
 
-test("modded bootstraps containing Discord markers do not replace an existing backup", async t => {
+test("standalone installer hooks pointing to desktop/mod asars can be replaced and uninstalled", async t => {
     const { app, resources, patcher, original } = await fixture(t);
     await patchMacDiscord(app, patcher);
     const archive = join(resources, "app.asar");
-    await writeArchive(archive, `${discordMain} // OpenAsar`);
-    const modified = readFileSync(archive);
-    await assert.rejects(patchMacDiscord(app, patcher), /Both Discord archives exist/);
-    assert.deepEqual(readFileSync(archive), modified);
-    assert.deepEqual(readFileSync(join(resources, "_app.asar")), original);
+    for (const target of [
+        "/Users/test/Library/Application Support/TestCord/desktop.asar",
+        "/Users/test/Library/Application Support/Equicord/equicord.asar",
+        "/Users/test/Library/Application Support/Vencord/patcher.js"
+    ]) {
+        await writeArchive(archive, `require(${JSON.stringify(target)});\n`);
+        await patchMacDiscord(app, patcher);
+        uncache(archive);
+        assert.equal(extractFile(archive, "index.js").toString(), `require(${JSON.stringify(patcher)});\n`);
+        assert.deepEqual(readFileSync(join(resources, "_app.asar")), original);
+    }
+    await writeArchive(archive, "require('/Users/test/Library/Application Support/TestCord/testcord.asar');\n");
+    await patchMacDiscord(app, patcher, true);
+    assert.deepEqual(readFileSync(archive), original);
+    assert.equal(existsSync(join(resources, "_app.asar")), false);
 });
 
 test("invalid backups are left untouched", async t => {
@@ -187,12 +205,15 @@ test("unrecognized directories are never removed", async t => {
 
 test("existing installer staging paths are preserved", async t => {
     const { app, resources, patcher, original } = await fixture(t);
-    const staged = join(resources, "app.asar.testcord-new");
-    writeFileSync(staged, "existing file");
-    await assert.rejects(patchMacDiscord(app, patcher), /temporary installer path/);
-    assert.equal(readFileSync(staged, "utf8"), "existing file");
-    assert.deepEqual(readFileSync(join(resources, "app.asar")), original);
-    assert.equal(existsSync(join(resources, "_app.asar")), false);
+    for (const tempName of ["app.asar.testcord-new", "_app.asar.testcord-old"]) {
+        const tempPath = join(resources, tempName);
+        writeFileSync(tempPath, "existing file");
+        await assert.rejects(patchMacDiscord(app, patcher), /temporary installer path/);
+        assert.equal(readFileSync(tempPath, "utf8"), "existing file");
+        assert.deepEqual(readFileSync(join(resources, "app.asar")), original);
+        assert.equal(existsSync(join(resources, "_app.asar")), false);
+        rmSync(tempPath);
+    }
 });
 
 test("uninstall restores a backup from a legacy directory hook", async t => {
