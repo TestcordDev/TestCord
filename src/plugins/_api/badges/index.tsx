@@ -489,7 +489,7 @@ export default definePlugin({
             }
         },
         {
-            find: "badge_directory_closed",
+            find: '"BadgeDirectoryPanel"',
             replacement: [
                 {
                     match: /(\i\.\i\.getBadges\((\i)\))(?=:\[\],\[\2\]\))/g,

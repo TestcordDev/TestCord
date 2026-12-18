@@ -23,7 +23,8 @@ import { canonicalizeMatch } from "../src/utils/patches";
 
 function badgePatches(find: string) {
     const source = readFileSync(new URL("../src/plugins/_api/badges/index.tsx", import.meta.url), "utf8");
-    const start = source.indexOf(`find: "${find}"`);
+    const doubleStart = source.indexOf(`find: "${find}"`);
+    const start = doubleStart !== -1 ? doubleStart : source.indexOf(`find: '${find}'`);
     assert.notEqual(start, -1);
     const next = source.indexOf("\n        {\n            find:", start + 1);
     const section = source.slice(start, next < 0 ? source.indexOf("\n    ],", start) : next);
@@ -335,7 +336,7 @@ test("the live profile and directory patches wrap full badge arrays and intercep
     const result = runInNewContext(profile.replace(profilePatch.pattern, profilePatch.replacement), { $self: { getBadges: () => [{ id: "custom" }], applyProfileLayout: (badges: Array<{ id: string }>) => badges.toReversed() } });
     assert.equal(JSON.stringify(result), JSON.stringify([{ id: "premium" }, { id: "custom" }]));
     const directory = "function ej(e){let{displayedUserId:r}=e,h=i.useMemo(()=>null!=r?j.Ay.getBadges(r):[],[r]),{earnable:v,owned:y}=i.useMemo(()=>(0,p.in)(h),[h]);return y}let M=i.useMemo(()=>null!=R?j.Ay.getBadges(R):[],[R]),el=i.useCallback(()=>{null!=B&&(E({actionName:\"customize_your_badges_pressed\"}),et(),I.A.setState({isOpen:!0}),(0,b.openUserProfileModal)({userId:B}))},[B])";
-    const replacements = badgePatches("badge_directory_closed");
+    const replacements = badgePatches('"BadgeDirectoryPanel"');
     assert.equal([...directory.matchAll(replacements[0].pattern)].length, 2);
     assert.match(directory, replacements[1].pattern);
     assert.match(directory, replacements[2].pattern);
@@ -347,7 +348,7 @@ test("the live profile and directory patches wrap full badge arrays and intercep
 });
 
 test("badge refresh sits next to Close and uses the displayed user even when no badge is selected", () => {
-    const patch = badgePatches("badge_directory_closed").find(p => p.replacement.includes("renderDirectoryCloseControls"));
+    const patch = badgePatches('"BadgeDirectoryPanel"').find(p => p.replacement.includes("renderDirectoryCloseControls"));
     assert.ok(patch);
     const dialog = 'function detail(e){return(0,l.jsxs)("div",{role:"tabpanel",children:[(0,l.jsx)("div",{className:s.detail,children:(0,l.jsx)(o.J,{onClick:e.onClose,size:"sm"})})]})}'
         + 'function shell(e){let q=!1,Q=!1,J=null;return(0,l.jsxs)("div",{children:[(q||Q||null==J)&&(0,l.jsx)("div",{className:s.close,children:(0,l.jsx)(o.J,{size:"sm",onClick:e.onClose})})]})}';
@@ -435,7 +436,7 @@ test("refresh waits for a forced lookup of the displayed user's badges and updat
 });
 
 test("customization prompts defer Discord's native editor and preserve its already-open profile check", () => {
-    const patch = badgePatches("badge_directory_closed")[2];
+    const patch = badgePatches('"BadgeDirectoryPanel"')[2];
     for (const alreadyOpen of [false, true]) {
         const calls: string[] = [];
         let nativeChoice: (() => void) | undefined;
