@@ -6,43 +6,45 @@
 
 import definePlugin from "@utils/types";
 
-const deferredPattern = /\b(activity|subText|botText|clanTag)\b/;
+const STYLE_ID = "testcord-open-optimizer-style";
+
+// Applying CSS style containment to secondary member/channel list metadata
+// avoids breaking React's synchronous appendChild/removeChild DOM invariants
+// (which previously caused NotFoundError crashes and returned setTimeout IDs
+// instead of the mutated Node).
+const OPTIMIZER_CSS = `
+[class^="activity_"], [class*=" activity_"],
+[class^="subText_"], [class*=" subText_"],
+[class^="botText_"], [class*=" botText_"],
+[class^="clanTag_"], [class*=" clanTag_"] {
+    contain: style;
+}
+`;
 
 export default definePlugin({
-	id: "OpenOptimizer",
-	name: "OpenOptimizer",
-	description: "Ports OpenAsar's optimizer code.",
+    id: "OpenOptimizer",
+    name: "OpenOptimizer",
+    description: "Ports OpenAsar's optimizer code.",
     tags: ["Developers", "Utility"],
-	experimental: true,
-	authors: [{ name: "S€th", id: 1273447359417942128n }],
-	methods: ["removeChild", "appendChild"],
-	timeouts: [] as ReturnType<typeof setTimeout>[],
-	start() {
-		this.timeouts.length = 0;
-		for (const method of this.methods as (keyof Element)[]) {
-			this[`_${method}`] = Element.prototype[method];
-			// @ts-ignore
-			Element.prototype[method] = this.optimize(Element.prototype[method]);
-		}
-	},
-	stop() {
-		for (const t of this.timeouts) clearTimeout(t);
-		this.timeouts.length = 0;
-		for (const method of this.methods as (keyof Element)[]) {
-			// @ts-ignore
-			Element.prototype[method] = this[`_${method}`];
-		}
-	},
+    experimental: true,
+    authors: [{ name: "Sⱥth", id: 1273447359417942128n }],
+    styleEl: null as HTMLStyleElement | null,
 
-	optimize: (orig: Function) =>
-		// @ts-ignore
-		function (this: Element, ...args: any[]) {
-			const el = args[0];
-			if (el && typeof el.className === "string" && deferredPattern.test(el.className))
-				// @ts-ignore
-				return setTimeout(() => orig.apply(this, args), 100);
+    start() {
+        if (typeof document === "undefined") return;
+        document.getElementById(STYLE_ID)?.remove();
+        const style = document.createElement("style");
+        style.id = STYLE_ID;
+        style.textContent = OPTIMIZER_CSS;
+        (document.head ?? document.documentElement).appendChild(style);
+        this.styleEl = style;
+    },
 
-			// @ts-ignore
-			return orig.apply(this, args);
-		},
+    stop() {
+        this.styleEl?.remove();
+        this.styleEl = null;
+        if (typeof document !== "undefined") {
+            document.getElementById(STYLE_ID)?.remove();
+        }
+    },
 });
