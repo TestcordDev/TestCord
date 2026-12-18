@@ -946,7 +946,9 @@ export async function handleMessageUpdate(payload: MessageUpdatePayload) {
         if (isEditHistoryTempCleared(payload.message.id)) return;
         // No real edit: either nothing changed, or just an auto embed (link unfurl) without edited_timestamp
         if (embedsChanged || attachmentsChanged || componentsChanged) {
-            const updated = deepClone(previous);
+            const { editHistory: previousHistory, ...previousBody } = previous;
+            const updated = deepClone(previousBody) as LoggedMessage;
+            updated.editHistory = previousHistory;
             if (incomingEmbeds) (updated as any).embeds = incomingEmbeds;
             if (incomingAttachments) (updated as any).attachments = incomingAttachments;
             if (incomingComponents) (updated as any).components = incomingComponents;
