@@ -157,12 +157,12 @@ const settings = definePluginSettings({
     fastFreshRedeem: {
         type: OptionType.BOOLEAN,
         description: "Smart Fast-Path (Recommended): skip the extra GET precheck on fresh, plausible live drops (<15s old) to claim in 1 round-trip instead of 2, while prevalidating stale/warmup/suspicious links.",
-        default: true,
+        default: false,
     },
     captchaShield: {
         type: OptionType.BOOLEAN,
         description: "Adaptive CAPTCHA Shield: automatically falls back to safe prevalidation for suspicious/fake codes, multi-code messages, repeat invalid-code authors/channels, or after recent invalid/CAPTCHA hits.",
-        default: true,
+        default: false,
     },
     keepConnectionWarm: {
         type: OptionType.BOOLEAN,
