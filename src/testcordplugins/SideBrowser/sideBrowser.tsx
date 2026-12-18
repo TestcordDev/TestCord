@@ -16,7 +16,7 @@ import { PluginNative } from "@utils/types";
 import { filters, find } from "@webpack";
 import { createRoot, React, showToast, Toasts } from "@webpack/common";
 
-import { clampWidth, classifyUrl, discordLinkTarget, displayHost, type Gesture, type Mode, MODES, opensInPanel, type PanelBounds, parseSiteRules, type Rect, samplePoints, type SiteRules, VIEW_MODES, type ViewMode } from "./links";
+import { clampWidth, classifyUrl, discordLinkTarget, displayHost, type Gesture, type Mode, MODES, opensInPanel, type PanelBounds, parseSiteRules, type Rect, resolveDefaultView, samplePoints, type SiteRules, type ViewMode } from "./links";
 import type { Action, PageInfo, PageState } from "./native";
 import { settings } from "./settings";
 
@@ -67,8 +67,8 @@ function publish(next: PanelState) {
     notify();
 }
 function defaultViewMode(): ViewMode {
-    const configured = settings.store.defaultView as ViewMode;
-    return VIEW_MODES.includes(configured) ? configured : "glance";
+    const resolved = resolveDefaultView(settings.store.defaultView, false);
+    return resolved === "tab" ? "glance" : resolved;
 }
 function refreshRules() {
     mode = MODES.includes(settings.store.mode as Mode) ? settings.store.mode as Mode : "all";
@@ -89,9 +89,65 @@ function hideNativeView(id: number) {
 function closeNativeView(id: number) {
     if (Native && id) void Native.close(id).catch(error => logger.error("Couldn't close browser view", error));
 }
+function discardPanel() {
+    if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = undefined;
+    }
+    if (panelId) {
+        closeNativeView(panelId);
+        panelId = 0;
+    }
+    if (panel.phase !== "closed") publish(CLOSED);
+}
+function openInChromeTab(href: string): boolean {
+    if (!Native || !canOpenChromeTab()) return false;
+    const activeWebId = getActiveWebTab()?.web?.pageId;
+    if (activeWebId) hideNativeView(activeWebId);
+    discardPanel();
+
+    const id = ++nextPageId;
+    const page: WebTabPage = {
+        pageId: id,
+        url: href,
+        title: "",
+        canGoBack: false,
+        canGoForward: false,
+        loading: true,
+        ready: false,
+        failed: false,
+        errorDescription: ""
+    };
+
+    browserTabIds.add(id);
+    if (!openWebTab(page)) {
+        browserTabIds.delete(id);
+        return false;
+    }
+
+    const onFailure = () => {
+        if (!browserTabIds.has(id)) return;
+        browserTabIds.delete(id);
+        closeNativeView(id);
+        const tab = getTabs().find(t => t.web?.pageId === id);
+        if (tab) closeTab(tab.id);
+        showToast("Side Browser couldn't open that page.", Toasts.Type.FAILURE);
+    };
+
+    void Native.open(id, href, !!settings.store.privateMode).then(ok => {
+        if (!ok) onFailure();
+    }).catch(error => {
+        logger.error("Couldn't open page", error);
+        onFailure();
+    });
+    return true;
+}
 function openInPanel(rawUrl: unknown): boolean {
     const link = classifyUrl(rawUrl);
     if (!Native || link.kind !== "web") return false;
+    if (resolveDefaultView(settings.store.defaultView, canOpenChromeTab()) === "tab") {
+        if (openInChromeTab(link.href!)) return true;
+    }
     if (closeTimer) {
         clearTimeout(closeTimer);
         closeTimer = undefined;

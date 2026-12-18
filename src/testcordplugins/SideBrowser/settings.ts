@@ -12,10 +12,11 @@ import { DEFAULT_WIDTH } from "./links";
 export const settings = definePluginSettings({
     defaultView: {
         type: OptionType.SELECT,
-        description: "Choose whether clicked links open as a Zen Glance-style popup or directly in the docked sidebar.",
+        description: "Choose whether clicked links open as a Zen Glance-style popup, directly in the docked sidebar, or in a Chrome tab (requires ChromeTabs).",
         options: [
             { label: "Glance popup (recommended)", value: "glance", default: true },
             { label: "Docked sidebar", value: "sidebar" },
+            { label: "Chrome tab (requires ChromeTabs)", value: "tab" },
         ]
     },
     mode: {

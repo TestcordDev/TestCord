@@ -17,12 +17,13 @@ import * as links from "../src/testcordplugins/SideBrowser/links";
 import type { PageState } from "../src/testcordplugins/SideBrowser/native";
 import type { PersistedTabs, WebTabPage } from "../src/testcordplugins/chromeTabs/util/types";
 
-function load<T>(path: string, imports: Record<string, unknown>) {
+function load<T>(path: string, imports: Record<string, unknown>, options: { loader?: "ts" | "tsx"; globals?: Record<string, unknown>; } = {}) {
     const module = { exports: {} };
     const source = readFileSync(new URL(`../src/testcordplugins/${path}`, import.meta.url), "utf8");
-    const { code } = transformSync(source, { loader: "ts", format: "cjs" });
+    const { code } = transformSync(source, { loader: options.loader ?? "ts", format: "cjs", jsx: "automatic" });
     vm.runInNewContext(code, {
         module, setTimeout, clearTimeout, setImmediate, queueMicrotask, process,
+        ...options.globals,
         require(name: string) {
             assert.ok(name in imports, `Unexpected require: ${name}`);
             return imports[name];
@@ -167,4 +168,128 @@ test("promoting and switching native pages reuses the live view and hides the in
     assert.equal(first.visible, true);
     owner.emit("render-process-gone");
     assert.equal(first.webContents.destroyed, true);
+});
+
+test("SideBrowser opens links directly in ChromeTabs when defaultView is tab and falls back cleanly", async () => {
+    const target = { guildId: "@me", channelId: "123" };
+    const store = load<typeof import("../src/testcordplugins/chromeTabs/util/store")>("chromeTabs/util/store.ts", {
+        "@api/index": { DataStore: { get: async () => undefined, update: async () => {} } },
+        "@webpack/common": {
+            NavigationRouter: { transitionToGuild: () => {} },
+            SelectedChannelStore: { getChannelId: () => target.channelId },
+            SelectedGuildStore: { getGuildId: () => target.guildId }
+        },
+        "./pages": { getSyntheticPage: () => undefined },
+        "./settings": { settings: { store: { onStartup: "nothing" } } }
+    });
+    await store.initTabs("user", target);
+    const discordTabId = store.getActiveTabId();
+
+    let chromeTabsEnabled = true;
+    let nextOpenResult = true;
+    const opened: Array<{ id: number; url: string; privateMode: boolean; }> = [];
+    const hidden: number[] = [];
+    const closed: number[] = [];
+    const toasts: string[] = [];
+    const settingsStore = { defaultView: "tab", mode: "all", sites: "", privateMode: false, width: 520 };
+    const nativeMock = {
+        open: async (id: number, url: string, privateMode: boolean) => {
+            opened.push({ id, url, privateMode });
+            return nextOpenResult;
+        },
+        hideView: async (id: number) => { hidden.push(id); },
+        close: async (id: number) => { closed.push(id); }
+    };
+    const fakeDocument = {
+        body: { appendChild: () => {} },
+        createElement: () => ({ className: "", remove: () => {} }),
+        addEventListener: () => {},
+        removeEventListener: () => {}
+    };
+    const mod = load<typeof import("../src/testcordplugins/SideBrowser/sideBrowser")>("SideBrowser/sideBrowser.tsx", {
+        "react/jsx-runtime": { jsx: () => null, jsxs: () => null, Fragment: "Fragment" },
+        "@api/PluginManager": { isPluginEnabled: (id: string) => id === "ChromeTabs" && chromeTabsEnabled },
+        "@components/ErrorBoundary": { default: { wrap: (c: unknown) => c } },
+        "@components/Icons": {
+            ChevronSmallLeftIcon: () => null,
+            ChevronSmallRightIcon: () => null,
+            CopyIcon: () => null,
+            OpenExternalIcon: () => null,
+            WebsiteIcon: () => null
+        },
+        "@testcordplugins/chromeTabs/util/store": store,
+        "@utils/clipboard": { copyToClipboard: async () => {} },
+        "@utils/Logger": { Logger: class { error() {} } },
+        "@utils/misc": { classes: (...xs: unknown[]) => xs.filter(Boolean).join(" ") },
+        "@webpack": { filters: { byCode: () => () => true }, find: () => undefined },
+        "@webpack/common": {
+            createRoot: () => ({ render: () => {}, unmount: () => {} }),
+            React: {
+                useRef: (v: unknown) => ({ current: v }),
+                useState: (v: unknown) => [typeof v === "function" ? (v as () => unknown)() : v, () => {}],
+                useEffect: () => {},
+                useLayoutEffect: () => {},
+                useSyncExternalStore: (_sub: unknown, get: () => unknown) => get()
+            },
+            showToast: (msg: string) => { toasts.push(msg); },
+            Toasts: { Type: { SUCCESS: 0, FAILURE: 1, MESSAGE: 2 } }
+        },
+        "./links": links,
+        "./settings": { settings: { store: settingsStore } }
+    }, {
+        loader: "tsx",
+        globals: {
+            IS_DISCORD_DESKTOP: true,
+            VencordNative: { pluginHelpers: { "Side Browser": nativeMock } },
+            document: fakeDocument
+        }
+    });
+
+    mod.sideBrowser.start();
+    try {
+        // 1. defaultView === "tab" with ChromeTabs enabled opens a web tab directly
+        let prevented = false;
+        assert.equal(mod.sideBrowser.openTrusted("https://example.com/first", { preventDefault: () => { prevented = true; } }, {}), true);
+        assert.equal(prevented, true);
+        await flushMicrotasks();
+
+        const firstWeb = store.getActiveWebTab();
+        assert.ok(firstWeb?.web);
+        assert.equal(firstWeb.web.url, "https://example.com/first");
+        assert.equal(firstWeb.web.loading, true);
+        assert.equal(opened.length, 1);
+        assert.equal(opened[0].id, firstWeb.web.pageId);
+
+        // 2. Opening a second link while a web tab is active hides the active web view and opens another tab
+        assert.equal(mod.sideBrowser.openTrusted("https://example.com/second", { preventDefault: () => {} }, {}), true);
+        await flushMicrotasks();
+
+        const secondWeb = store.getActiveWebTab();
+        assert.ok(secondWeb?.web);
+        assert.notEqual(secondWeb.web.pageId, firstWeb.web.pageId);
+        assert.equal(secondWeb.web.url, "https://example.com/second");
+        assert.ok(hidden.includes(firstWeb.web.pageId));
+
+        // 3. When Native.open fails, the newly created web tab is closed and cleaned up
+        nextOpenResult = false;
+        assert.equal(mod.sideBrowser.openTrusted("https://example.com/broken", { preventDefault: () => {} }, {}), true);
+        await flushMicrotasks();
+        assert.equal(store.getActiveWebTab()?.web?.pageId, secondWeb.web.pageId);
+        assert.equal(store.getTabs().some(t => t.web?.url === "https://example.com/broken"), false);
+        assert.ok(closed.some(id => id !== firstWeb.web!.pageId && id !== secondWeb.web!.pageId));
+        assert.ok(toasts.some(t => t.includes("couldn't open")));
+
+        // 4. When ChromeTabs is disabled, defaultView === "tab" falls back to opening in Glance panel without adding a web tab
+        nextOpenResult = true;
+        chromeTabsEnabled = false;
+        store.activateTab(discordTabId);
+        const tabCountBefore = store.getTabs().length;
+        assert.equal(mod.sideBrowser.openTrusted("https://example.com/fallback", { preventDefault: () => {} }, {}), true);
+        await flushMicrotasks();
+        assert.equal(store.getTabs().length, tabCountBefore);
+        assert.equal(store.getActiveWebTab(), undefined);
+        assert.equal(opened[opened.length - 1]?.url, "https://example.com/fallback");
+    } finally {
+        mod.sideBrowser.stop();
+    }
 });

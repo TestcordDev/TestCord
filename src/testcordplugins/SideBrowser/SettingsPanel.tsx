@@ -4,10 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { isPluginEnabled } from "@api/PluginManager";
 import { Button } from "@components/Button";
 import { Forms, React, showToast, Toasts } from "@webpack/common";
 
-import { parseSiteRules } from "./links";
+import { DEFAULT_VIEWS, type DefaultView, parseSiteRules } from "./links";
 import { settings } from "./settings";
 import { clearBrowserData } from "./sideBrowser";
 
@@ -15,6 +16,8 @@ export function SettingsPanel() {
     const values = settings.use(["defaultView", "mode", "sites", "privateMode"]);
     const [clearing, setClearing] = React.useState(false);
     const parsed = parseSiteRules(values.sites);
+    const chromeTabsEnabled = isPluginEnabled("ChromeTabs");
+    const selectedDefaultView = DEFAULT_VIEWS.includes(values.defaultView as DefaultView) ? values.defaultView : "glance";
 
     const onClearData = () => {
         if (clearing) return;
@@ -31,7 +34,7 @@ export function SettingsPanel() {
         <section className="tc-side-browser-settings">
             <Forms.FormTitle tag="h3">Side Browser</Forms.FormTitle>
             <Forms.FormText>
-                Clicked links open in a Glance popup or docked sidebar. With ChromeTabs enabled, use Open in Chrome Tab to move the page into a full-size tab. Web tabs stay open as you switch tabs, but are not restored after restarting Discord. Untrusted-link confirmations still run before opening.
+                Clicked links open in a Glance popup, docked sidebar, or Chrome tab (when ChromeTabs is enabled). With ChromeTabs enabled, you can also use Open in Chrome Tab to move an open Glance or sidebar page into a full-size tab. Web tabs stay open as you switch tabs, but are not restored after restarting Discord. Untrusted-link confirmations still run before opening.
             </Forms.FormText>
             <Forms.FormDivider />
 
@@ -41,13 +44,17 @@ export function SettingsPanel() {
                     <span>Default view</span>
                     <select
                         aria-label="Default view"
-                        value={values.defaultView}
-                        onChange={event => { settings.store.defaultView = event.currentTarget.value as "glance" | "sidebar"; }}
+                        value={selectedDefaultView}
+                        onChange={event => { settings.store.defaultView = event.currentTarget.value as DefaultView; }}
                     >
                         <option value="glance">Glance popup (recommended)</option>
                         <option value="sidebar">Docked sidebar</option>
+                        <option value="tab">Chrome tab (requires ChromeTabs)</option>
                     </select>
                 </label>
+                {selectedDefaultView === "tab" && !chromeTabsEnabled && (
+                    <Forms.FormText>ChromeTabs is currently disabled. Links will open in the Glance popup until ChromeTabs is enabled.</Forms.FormText>
+                )}
                 <label>
                     <span>Links to intercept</span>
                     <select

@@ -21,7 +21,7 @@ const SafePanelProvider = ErrorBoundary.wrap(PanelProvider, { noop: true });
 export default definePlugin({
     id: "SideBrowser",
     name: "Side Browser",
-    description: "Open clicked links in a Zen Glance-style popup or a resizable docked sidebar inside Discord.",
+    description: "Open clicked links in a Zen Glance-style popup, a resizable docked sidebar, or a Chrome tab inside Discord.",
     authors: [{ name: "Evi", id: 0n }, TestcordDevs.sirphantom89],
     tags: ["Utility", "Chat"],
     enabledByDefault: false,

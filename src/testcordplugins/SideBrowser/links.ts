@@ -6,6 +6,7 @@
 
 export type Mode = "all" | "modifier" | "sites";
 export type ViewMode = "glance" | "sidebar";
+export type DefaultView = ViewMode | "tab";
 export type Gesture = "click" | "modified" | "middle" | "none";
 export type UrlKind = "web" | "discord" | "refused";
 export interface Classified { kind: UrlKind; href?: string; host?: string; }
@@ -13,6 +14,12 @@ export interface SiteRules { open: string[]; never: string[]; }
 
 export const MODES: readonly Mode[] = ["all", "modifier", "sites"];
 export const VIEW_MODES: readonly ViewMode[] = ["glance", "sidebar"];
+export const DEFAULT_VIEWS: readonly DefaultView[] = ["glance", "sidebar", "tab"];
+
+export function resolveDefaultView(value: unknown, chromeTabAvailable: boolean): DefaultView {
+    if (value === "tab") return chromeTabAvailable ? "tab" : "glance";
+    return VIEW_MODES.includes(value as ViewMode) ? value as ViewMode : "glance";
+}
 export const MODE_OPTIONS = [
     { label: "Every link", value: "all", default: true },
     { label: "Only Ctrl/⌘-click or middle-click", value: "modifier" },
