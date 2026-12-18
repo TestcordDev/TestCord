@@ -273,6 +273,7 @@ ipcMain.handle(IpcEvents.OPEN_MONACO_EDITOR, async () => {
     });
 
     monacoWin.once("closed", () => { monacoWin = null; });
+    monacoWin.on("page-title-updated", e => e.preventDefault());
 
     // Intercept quit shortcuts so they don't quit the main application
     monacoWin.webContents.on("before-input-event", (e, input) => {
