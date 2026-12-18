@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { isValidThemeContentType, normalizeOnlineThemeUrl } from "@shared/themeLinks";
+
 export const THEMES_API_URL = "https://themes.equicord.org/api/themes";
 export const THEME_RAW_API_URL = "https://themes.equicord.org/api";
 const SNAPSHOT_URL = "https://raw.githubusercontent.com/Equicord/Equithemes.org/master/themes.json";
@@ -96,9 +98,22 @@ export async function fetchMarketplaceCss(id: number): Promise<{ css: string; fr
 }
 
 export async function fetchOnlineThemeCss(link: string): Promise<string> {
-    const id = parseMarketplaceId(link);
+    const normalizedLink = normalizeOnlineThemeUrl(link);
+    const id = parseMarketplaceId(normalizedLink);
     if (id !== null) return (await fetchMarketplaceCss(id)).css;
-    const res = await fetch(link);
+
+    if (typeof VencordNative !== "undefined" && (typeof IS_WEB === "undefined" || !IS_WEB) && VencordNative.themes?.fetchOnlineTheme) {
+        const result = await VencordNative.themes.fetchOnlineTheme(normalizedLink);
+        if (!result.ok) {
+            throw new Error(result.status ? `HTTP ${result.status}` : (result.statusText || "Failed to fetch theme"));
+        }
+        if (!isValidThemeContentType(result.contentType, result.css)) {
+            throw new Error("Not a CSS file. Remember to use the raw link!");
+        }
+        return result.css ?? "";
+    }
+
+    const res = await fetch(normalizedLink);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.text();
 }

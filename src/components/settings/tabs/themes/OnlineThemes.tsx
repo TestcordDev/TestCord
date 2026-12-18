@@ -10,34 +10,82 @@ import { Heading } from "@components/Heading";
 import { Link } from "@components/Link";
 import { Notice } from "@components/Notice";
 import { Paragraph } from "@components/Paragraph";
+import { isValidThemeContentType, normalizeOnlineThemeUrl } from "@shared/themeLinks";
 import { classNameFactory } from "@utils/css";
 import { Margins } from "@utils/margins";
-import { useAwaiter } from "@utils/react";
-import { React, TextInput } from "@webpack/common";
+import { React, TextInput, useEffect, useState } from "@webpack/common";
 
 const cl = classNameFactory("vc-settings-theme-");
 
-export function Validator({ link, onValidate }: { link: string; onValidate: (valid: boolean) => void; }) {
-    const [res, err, pending] = useAwaiter(() => fetch(link).then(res => {
-        if (res.status > 300) throw `${res.status} ${res.statusText}`;
-        const contentType = res.headers.get("Content-Type");
-        if (!contentType?.startsWith("text/css") && !contentType?.startsWith("text/plain")) {
-            onValidate(false);
+async function validateThemeUrl(normalizedLink: string): Promise<void> {
+    if (!IS_WEB && VencordNative.themes?.fetchOnlineTheme) {
+        const result = await VencordNative.themes.fetchOnlineTheme(normalizedLink);
+        if (!result.ok) {
+            throw result.status
+                ? `${result.status} ${result.statusText}`.trim()
+                : (result.statusText || "Failed to fetch theme");
+        }
+        if (!isValidThemeContentType(result.contentType, result.css)) {
             throw "Not a CSS file. Remember to use the raw link!";
         }
+        return;
+    }
 
-        onValidate(true);
-        return "Okay!";
-    }));
+    const res = await fetch(normalizedLink);
+    if (res.status >= 400) throw `${res.status} ${res.statusText}`.trim();
+    const contentType = res.headers.get("Content-Type");
+    if (!isValidThemeContentType(contentType)) {
+        throw "Not a CSS file. Remember to use the raw link!";
+    }
+}
 
-    const text = pending
+export function Validator({ link, onValidate }: { link: string; onValidate: (valid: boolean) => void; }) {
+    const trimmedLink = link.trim();
+    const normalizedLink = normalizeOnlineThemeUrl(trimmedLink);
+    const [status, setStatus] = useState<{ pending: boolean; error: string | null; }>({ pending: true, error: null });
+
+    useEffect(() => {
+        onValidate(false);
+
+        if (!URL.canParse(normalizedLink)) {
+            setStatus({ pending: false, error: "Invalid URL" });
+            return;
+        }
+
+        setStatus({ pending: true, error: null });
+
+        let cancelled = false;
+        const timer = setTimeout(() => {
+            validateThemeUrl(normalizedLink).then(
+                () => {
+                    if (cancelled) return;
+                    onValidate(true);
+                    setStatus({ pending: false, error: null });
+                },
+                err => {
+                    if (cancelled) return;
+                    onValidate(false);
+                    setStatus({ pending: false, error: err instanceof Error ? err.message : String(err) });
+                }
+            );
+        }, 250);
+
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [normalizedLink]);
+
+    const text = status.pending
         ? "Checking..."
-        : err
-            ? `Error: ${err instanceof Error ? err.message : String(err)}`
-            : "Valid!";
+        : status.error
+            ? `Error: ${status.error}`
+            : normalizedLink !== trimmedLink
+                ? "Valid! (Resolved to raw link)"
+                : "Valid!";
 
     return <Paragraph style={{
-        color: pending ? "var(--text-muted)" : err ? "var(--text-feedback-critical)" : "var(--status-positive)"
+        color: status.pending ? "var(--text-muted)" : status.error ? "var(--text-feedback-critical)" : "var(--status-positive)"
     }}>{text}</Paragraph>;
 }
 
@@ -88,7 +136,7 @@ export function OnlineThemesSection({
                     Add
                 </Button>
             </div>
-            {currentThemeLink && (
+            {currentThemeLink.trim() && (
                 <div className={Margins.top8}>
                     <Validator link={currentThemeLink} onValidate={setThemeLinkValid} />
                 </div>

@@ -10,6 +10,7 @@ import type { PluginIpcMappings } from "@main/ipcPlugins";
 import { UserThemeHeader } from "@main/themes";
 import type { UpdateCheckResult, UpdateOutcome } from "@main/updater/common";
 import { IpcEvents } from "@shared/IpcEvents";
+import type { OnlineThemeFetchResult } from "@shared/themeLinks";
 import type { IpcRes } from "@utils/types";
 import { ipcRenderer, webFrame } from "electron/renderer";
 
@@ -38,6 +39,7 @@ export default {
         getThemesList: () => invoke<Array<UserThemeHeader>>(IpcEvents.GET_THEMES_LIST),
         getThemeData: (fileName: string) => invoke<string | undefined>(IpcEvents.GET_THEME_DATA, fileName),
         getSystemValues: () => invoke<Record<string, string>>(IpcEvents.GET_THEME_SYSTEM_VALUES),
+        fetchOnlineTheme: (url: string) => invoke<OnlineThemeFetchResult>(IpcEvents.FETCH_ONLINE_THEME, url),
 
         openFolder: () => invoke<void>(IpcEvents.OPEN_THEMES_FOLDER),
     },

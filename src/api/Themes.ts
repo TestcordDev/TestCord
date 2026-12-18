@@ -19,6 +19,7 @@
 import { Settings, SettingsStore, type ThemeActivationMode } from "@api/Settings";
 import { fetchMarketplaceCss, getItemLink, parseMarketplaceId } from "@components/settings/tabs/themes/MarketplaceData";
 import { getOverride } from "@components/settings/tabs/themes/MarketplaceOverrides";
+import { normalizeOnlineThemeUrl } from "@shared/themeLinks";
 import { createAndAppendStyle } from "@utils/css";
 import { isNonNullish } from "@utils/guards";
 import { Logger } from "@utils/Logger";
@@ -121,7 +122,7 @@ async function initThemes() {
 
     for (const rawLink of enabledThemeLinks) {
         const match = /^@(light|dark) (.*)/.exec(rawLink);
-        const link = match?.[2] ?? rawLink;
+        const link = normalizeOnlineThemeUrl(match?.[2] ?? rawLink);
         const mode = getThemeActivationMode(rawLink);
 
         if (!shouldApplyTheme(mode, activeTheme)) continue;

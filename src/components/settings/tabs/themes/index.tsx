@@ -15,6 +15,7 @@ import { Link } from "@components/Link";
 import { Paragraph } from "@components/Paragraph";
 import { SettingsTab, wrapTab } from "@components/settings/tabs/BaseTab";
 import { getThemeInfo, UserThemeHeader } from "@main/themes";
+import { normalizeOnlineThemeUrl } from "@shared/themeLinks";
 import { CspBlockedUrls, useCspErrors } from "@utils/cspViolations";
 import { classNameFactory } from "@utils/css";
 import { copyWithToast } from "@utils/discord";
@@ -264,9 +265,10 @@ function ThemesTab() {
 
     function addThemeLink(link: string) {
         if (!themeLinkValid) return;
-        if (settings.themeLinks.includes(link)) return;
+        const normalizedLink = normalizeOnlineThemeUrl(link);
+        if (settings.themeLinks.includes(normalizedLink)) return;
 
-        settings.themeLinks = [...settings.themeLinks, link];
+        settings.themeLinks = [...settings.themeLinks, normalizedLink];
         setCurrentThemeLink("");
         refreshOnlineThemes();
     }

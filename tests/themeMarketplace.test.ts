@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import * as themeLinks from "../src/shared/themeLinks.ts";
 import type * as MarketplaceData from "../src/components/settings/tabs/themes/MarketplaceData";
 import { loadModule } from "./updaterHarness.ts";
 
@@ -18,7 +19,9 @@ const theme = { id: 1, type: "theme", name: "Theme", content: Buffer.from(css).t
 const snippet = { ...theme, id: 2, type: "snippet", name: "Snippet" };
 
 function loadMarketplace(fetch: (url: string) => Response | Promise<Response>) {
-    return loadModule<typeof MarketplaceData>("components/settings/tabs/themes/MarketplaceData.ts", {}, {
+    return loadModule<typeof MarketplaceData>("components/settings/tabs/themes/MarketplaceData.ts", {
+        "@shared/themeLinks": themeLinks,
+    }, {
         fetch: async (url: string) => fetch(url),
         atob,
         TextDecoder,
@@ -98,6 +101,7 @@ test("enabled marketplace CSS falls back in place and is cleared when disabled",
         "@api/Settings": { Settings: settings },
         "@components/settings/tabs/themes/MarketplaceData": data,
         "@components/settings/tabs/themes/MarketplaceOverrides": { getOverride: async () => override },
+        "@shared/themeLinks": themeLinks,
         "@utils/css": { createAndAppendStyle: () => ({
             set textContent(value: string) { writes[write++].resolve(value); },
         }) },

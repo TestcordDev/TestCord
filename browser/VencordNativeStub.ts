@@ -52,6 +52,14 @@ window.VencordNative = {
         ),
         getThemeData: (fileName: string) => DataStore.get(fileName, themeStore),
         getSystemValues: async () => ({}),
+        fetchOnlineTheme: async (url: string) => {
+            const res = await fetch(url);
+            const contentType = res.headers.get("Content-Type") ?? "";
+            if (!res.ok) {
+                return { ok: false, status: res.status, statusText: res.statusText, contentType, finalUrl: res.url || url };
+            }
+            return { ok: true, status: res.status, statusText: res.statusText, contentType, finalUrl: res.url || url, css: await res.text() };
+        },
 
         openFolder: async () => Promise.reject("themes:openFolder is not supported on web"),
     },

@@ -22,6 +22,7 @@ import "./settings";
 
 import { debounce } from "@shared/debounce";
 import { IpcEvents } from "@shared/IpcEvents";
+import { normalizeOnlineThemeUrl, type OnlineThemeFetchResult } from "@shared/themeLinks";
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, systemPreferences } from "electron";
 import { FSWatcher, mkdirSync, readFileSync, watch } from "fs";
 import { open, readdir, readFile, unlink, writeFile } from "fs/promises";
@@ -34,6 +35,7 @@ import { getThemeInfo, stripBOM, UserThemeHeader } from "./themes";
 import { ALLOWED_PROTOCOLS, QUICK_CSS_PATH, SETTINGS_DIR, THEMES_DIR } from "./utils/constants";
 import { ensureSafePath } from "./utils/ensureSafePath";
 import { makeLinksOpenExternally } from "./utils/externalLinks";
+import { readCappedText, safeFetch } from "./utils/safeFetch";
 
 const RENDERER_CSS_PATH = join(__dirname, "renderer.css");
 const THEME_HEADER_CHUNK_BYTES = 8192;
@@ -131,6 +133,49 @@ ipcMain.handle(IpcEvents.GET_THEME_SYSTEM_VALUES, () => {
     return {
         "os-accent-color": accentColor
     };
+});
+
+ipcMain.handle(IpcEvents.FETCH_ONLINE_THEME, async (_, rawUrl: string): Promise<OnlineThemeFetchResult> => {
+    const targetUrl = normalizeOnlineThemeUrl(rawUrl);
+    try {
+        const res = await safeFetch(targetUrl, {
+            signal: AbortSignal.timeout(10_000),
+            headers: {
+                Accept: "text/css, text/plain;q=0.9, */*;q=0.1",
+            },
+        });
+
+        const contentType = res.headers.get("content-type") ?? "";
+        const finalUrl = res.url || targetUrl;
+        if (!res.ok) {
+            await res.body?.cancel().catch(() => { });
+            return {
+                ok: false,
+                status: res.status,
+                statusText: res.statusText,
+                contentType,
+                finalUrl,
+            };
+        }
+
+        const css = await readCappedText(res, 8 * 1024 * 1024);
+        return {
+            ok: true,
+            status: res.status,
+            statusText: res.statusText,
+            contentType,
+            finalUrl,
+            css,
+        };
+    } catch (err) {
+        return {
+            ok: false,
+            status: 0,
+            statusText: err instanceof Error ? err.message : String(err),
+            contentType: "",
+            finalUrl: targetUrl,
+        };
+    }
 });
 
 ipcMain.handle(IpcEvents.OPEN_THEMES_FOLDER, () => shell.openPath(THEMES_DIR));
