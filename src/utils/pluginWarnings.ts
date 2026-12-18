@@ -119,7 +119,14 @@ export const CUSTOM_PLUGIN_WARNINGS: Record<string, {
     type?: PluginWarningType;
     icon?: string;
     replacementPlugin?: string;
-}> = {};
+}> = {
+    PlatformEmulator: {
+        label: "Caution",
+        title: "Modifies Gateway IDENTIFY",
+        description: "Spoofing non-desktop platforms (Mobile, Console, VR) from Discord Desktop carries non-zero risk of Discord session invalidation or verification prompts. Desktop-to-Desktop OS spoofing is safer.",
+        type: "warning",
+    }
+};
 
 const EXPERIMENTAL_INFO: PluginWarningInfo = {
     type: "experimental",
