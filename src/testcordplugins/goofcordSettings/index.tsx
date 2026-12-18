@@ -49,7 +49,6 @@ export default definePlugin({
             predicate: () => settings.store.keybinds,
             replacement: [
                 { match: /\i\.isPlatformEmbedded\b/g, replace: "true" },
-                { match: /\(0,\i\.isDesktop\)\(\)/g, replace: "true" },
                 {
                     match: /(CUSTOM_KEYBINDS_SETTING.{0,120}?Component:\s*(?:function\(\)\{|\(\)=>)\s*(?:return\s*)?)\i\.\i(\s*\?)/,
                     replace: "$1true$2",
