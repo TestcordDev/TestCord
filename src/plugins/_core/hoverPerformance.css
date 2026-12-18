@@ -41,3 +41,11 @@ div:hover > .vc-pill-hover > .vc-pill-item {
 div:hover > .vc-pill-hover.vc-pill-sm > .vc-pill-item {
     height: 10px;
 }
+
+/* Promote mounted GIF picker tiles to compositor layers so software rasterization
+   (`--disable-gpu-rasterization`) does not split visible GIFs across 256x256 tile seams
+   during wheel scrolling. `contain: layout style` keeps hover shadows/focus rings unclipped. */
+#gif-picker-tab-panel div[class*="result_"] {
+    transform: translateZ(0);
+    contain: layout style;
+}

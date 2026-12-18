@@ -116,7 +116,7 @@ test("main patcher keeps Linux software rasterization and uncapped VSync while p
     const linuxBranch = patcherSource.slice(patcherSource.indexOf('if (process.platform === "linux")'), patcherSource.indexOf("} else {", patcherSource.indexOf('if (process.platform === "linux")')));
     assert.ok(linuxBranch.includes('appendSwitch("disable-gpu-vsync")'));
     assert.ok(linuxBranch.includes('appendSwitch("disable-gpu-rasterization")'));
-    assert.ok(linuxBranch.includes('appendSwitch("force-gpu-mem-available-mb", "64")'));
+    assert.ok(linuxBranch.includes('appendSwitch("force-gpu-mem-available-mb", "128")'));
     const otherBranch = patcherSource.slice(patcherSource.indexOf("} else {", patcherSource.indexOf('if (process.platform === "linux")')));
     assert.ok(otherBranch.includes('appendSwitch("force-gpu-mem-available-mb", "128")'));
 });

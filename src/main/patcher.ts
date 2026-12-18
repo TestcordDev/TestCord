@@ -205,9 +205,9 @@ if (!IS_VANILLA) {
 
     if (!app.commandLine.hasSwitch("disable-gpu")) {
         if (process.platform === "linux") {
-            // Linux/Wayland: keep software 2D rasterization, uncapped VSync pacing and the 64MB tile cap.
-            // The Windows DXGI flicker fix (default rasterization + VSync + 128MB) made the Linux client
-            // GPU-bound and stuttery, so retain the Linux performance profile.
+            // Linux/Wayland: keep software 2D rasterization and uncapped VSync pacing, but allow
+            // 128MB of GPU tile memory so rich profile popouts and the GIF picker do not evict tiles
+            // and flash black boxes on the 2540x1420 Wayland surface.
             if (!app.commandLine.hasSwitch("enable-gpu-rasterization") && !app.commandLine.hasSwitch("disable-gpu-rasterization")) {
                 app.commandLine.appendSwitch("disable-gpu-rasterization");
             }
@@ -215,7 +215,7 @@ if (!IS_VANILLA) {
                 app.commandLine.appendSwitch("disable-gpu-vsync");
             }
             if (!app.commandLine.hasSwitch("force-gpu-mem-available-mb")) {
-                app.commandLine.appendSwitch("force-gpu-mem-available-mb", "64");
+                app.commandLine.appendSwitch("force-gpu-mem-available-mb", "128");
             }
         } else {
             // Keep Chromium's default GPU rasterization and DWM VSync pacing enabled (without --enable-zero-copy):
