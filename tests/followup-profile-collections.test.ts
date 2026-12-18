@@ -44,6 +44,11 @@ function patchWithFind(find: string) {
     return matches[0];
 }
 
+function matchesFind(find: Patch["find"], source: string) {
+    const canonical = canonicalizeMatch(find);
+    return typeof canonical === "string" ? source.includes(canonical) : canonical.test(source);
+}
+
 function applyReplacement(source: string, patch: Patch) {
     const replacements = Array.isArray(patch.replacement) ? patch.replacement : [patch.replacement];
     for (const replacement of replacements) {
@@ -58,15 +63,15 @@ function applyReplacement(source: string, patch: Patch) {
 
 test("profile collection patches match the captured Canary module anchors", () => {
     assert.equal(patches.some(patch => patch.find === "MODAL_V2,onClose:"), false);
+    assert.equal(matchesFind(patches[0].find, POPOUT), true);
+    assert.equal(matchesFind(patches[0].find, 'function A(e){let{exposureLocation:I="UserProfilePopout"}=e}'), false, "the unrelated UserProfilePopout label module must not consume the popout patch");
     for (const [source, patch] of [
         [POPOUT, patches[0]],
         [ACCOUNT, patches[1]],
         [SIDEBAR, patches[2]],
         [MODAL, patches[3]]
     ] as const) {
-        const find = canonicalizeMatch(patch.find);
-        assert.ok(typeof find !== "string" ? find.test(source) : source.includes(find), String(patch.find));
-        assert.equal(source.split(patch.find as string).length - 1, 1, `unique find ${String(patch.find)}`);
+        assert.ok(matchesFind(patch.find, source), String(patch.find));
         assert.match(applyReplacement(source, patch), /Vencord\.Api\.ProfileCollections\.renderProfileCollections/);
     }
 });

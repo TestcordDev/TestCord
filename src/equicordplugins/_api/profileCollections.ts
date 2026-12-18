@@ -17,7 +17,7 @@ export default definePlugin({
         // Discord's widgets component. Only matches the module that renders this
         // popout variant; the other one ("ConjureBotProfileFooter") is patched below.
         {
-            find: '"UserProfilePopout"',
+            find: /onOpenUserProfileModal[\s\S]*"UserProfilePopout"/,
             replacement: {
                 match: /user:(\i),widgets:(\i)\??\.widgets,onOpenUserProfileModal:\i\}\)/,
                 replace: "$&,Vencord.Api.ProfileCollections.renderProfileCollections({user:$1,displayProfile:$2,isSideBar:false})",

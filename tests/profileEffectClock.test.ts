@@ -112,8 +112,11 @@ test("ProfileEffects patch regex matches Discord module 971217 shape without TDZ
     assert.doesNotThrow(() => new Function("e", "l", "s", "d", "self", `${replaced};`));
 });
 
-test("main patcher preserves DWM VSync and default GPU rasterization with 128MB cap", () => {
-    assert.ok(!patcherSource.includes('appendSwitch("disable-gpu-vsync")'));
-    assert.ok(!patcherSource.includes('appendSwitch("disable-gpu-rasterization")'));
-    assert.ok(patcherSource.includes('appendSwitch("force-gpu-mem-available-mb", "128")'));
+test("main patcher keeps Linux software rasterization and uncapped VSync while preserving the non-Linux fix", () => {
+    const linuxBranch = patcherSource.slice(patcherSource.indexOf('if (process.platform === "linux")'), patcherSource.indexOf("} else {", patcherSource.indexOf('if (process.platform === "linux")')));
+    assert.ok(linuxBranch.includes('appendSwitch("disable-gpu-vsync")'));
+    assert.ok(linuxBranch.includes('appendSwitch("disable-gpu-rasterization")'));
+    assert.ok(linuxBranch.includes('appendSwitch("force-gpu-mem-available-mb", "64")'));
+    const otherBranch = patcherSource.slice(patcherSource.indexOf("} else {", patcherSource.indexOf('if (process.platform === "linux")')));
+    assert.ok(otherBranch.includes('appendSwitch("force-gpu-mem-available-mb", "128")'));
 });

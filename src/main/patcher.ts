@@ -204,12 +204,27 @@ if (!IS_VANILLA) {
     }
 
     if (!app.commandLine.hasSwitch("disable-gpu")) {
-        // Keep Chromium's default GPU rasterization and DWM VSync pacing enabled (without --enable-zero-copy):
-        // forcing --disable-gpu-vsync causes uncapped variable-cadence DXGI presents that flicker on mixed-Hz/VRR
-        // displays, while --disable-gpu-rasterization + 64MB cap triggers software tile seams and severe
-        // SoftwareImageDecodeCache eviction thrashing when rich profile popouts open.
-        if (!app.commandLine.hasSwitch("force-gpu-mem-available-mb")) {
-            app.commandLine.appendSwitch("force-gpu-mem-available-mb", "128");
+        if (process.platform === "linux") {
+            // Linux/Wayland: keep software 2D rasterization, uncapped VSync pacing and the 64MB tile cap.
+            // The Windows DXGI flicker fix (default rasterization + VSync + 128MB) made the Linux client
+            // GPU-bound and stuttery, so retain the Linux performance profile.
+            if (!app.commandLine.hasSwitch("enable-gpu-rasterization") && !app.commandLine.hasSwitch("disable-gpu-rasterization")) {
+                app.commandLine.appendSwitch("disable-gpu-rasterization");
+            }
+            if (!app.commandLine.hasSwitch("disable-gpu-vsync")) {
+                app.commandLine.appendSwitch("disable-gpu-vsync");
+            }
+            if (!app.commandLine.hasSwitch("force-gpu-mem-available-mb")) {
+                app.commandLine.appendSwitch("force-gpu-mem-available-mb", "64");
+            }
+        } else {
+            // Keep Chromium's default GPU rasterization and DWM VSync pacing enabled (without --enable-zero-copy):
+            // forcing --disable-gpu-vsync causes uncapped variable-cadence DXGI presents that flicker on mixed-Hz/VRR
+            // displays, while --disable-gpu-rasterization + 64MB cap triggers software tile seams and severe
+            // SoftwareImageDecodeCache eviction thrashing when rich profile popouts open.
+            if (!app.commandLine.hasSwitch("force-gpu-mem-available-mb")) {
+                app.commandLine.appendSwitch("force-gpu-mem-available-mb", "128");
+            }
         }
     }
 } else {
