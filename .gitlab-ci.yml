@@ -8,6 +8,7 @@ workflow:
 stages:
   - verify
   - build
+  - sync
 
 default:
   image: node:24-bookworm
@@ -78,4 +79,48 @@ build:
           apt-get update && apt-get install -y --no-install-recommends python3 git
         fi
         python3 scripts/gitlab_release.py
+      fi
+
+sync_github:
+  stage: sync
+  needs: []
+  image:
+    name: alpine/git:latest
+    entrypoint: [""]
+  cache: []
+  before_script: []
+  variables:
+    GIT_DEPTH: "0"
+    GITHUB_REPO_URL: "https://github.com/TestcordDev/TestCord.git"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH
+  script:
+    - |
+      set -eu
+      if [ -z "${GITHUB_TOKEN:-}" ]; then
+        echo "GITHUB_TOKEN CI/CD variable is not set." >&2
+        exit 1
+      fi
+      if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+        git fetch --unshallow
+      fi
+      export GIT_TERMINAL_PROMPT=0
+      askpass=$(mktemp)
+      trap 'rm -f "$askpass"' EXIT
+      cat <<'EOF' > "$askpass"
+      #!/bin/sh
+      case "$1" in
+        *Username*) printf '%s\n' "x-access-token" ;;
+        *Password*) printf '%s\n' "$GITHUB_TOKEN" ;;
+      esac
+      EOF
+      chmod +x "$askpass"
+      export GIT_ASKPASS="$askpass"
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        git push --force "$GITHUB_REPO_URL" "${CI_COMMIT_SHA}:refs/tags/${CI_COMMIT_TAG}"
+      elif [ -n "${CI_COMMIT_BRANCH:-}" ]; then
+        git push --force "$GITHUB_REPO_URL" "${CI_COMMIT_SHA}:refs/heads/${CI_COMMIT_BRANCH}"
       fi
