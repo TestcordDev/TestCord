@@ -65,6 +65,7 @@ function handleNode(node: Node) {
 
     if (element.matches('link[rel="stylesheet"]')) {
         const link = element as HTMLLinkElement;
+        if (link.disabled || link.dataset.vcMerged === "1") return;
         if (link.sheet) {
             cleanSheet(link.sheet);
         } else {
@@ -74,6 +75,7 @@ function handleNode(node: Node) {
         }
     } else if (element.matches("style")) {
         const style = element as HTMLStyleElement;
+        if (style.dataset.vcHasStripped === "1" || style.id.startsWith("vc-merged-discord-css")) return;
         if (style.sheet) cleanSheet(style.sheet);
     }
 }

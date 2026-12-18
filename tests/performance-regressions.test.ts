@@ -90,7 +90,7 @@ test("raid retries respect server delays without dropping channels", async () =>
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(attempts.length, 5);
     assert.ok(attempts.every(channel => channel === "dead"));
-    assert.deepEqual(waits, [1000, 1000, 2000, 4000]);
+    assert.deepEqual(waits, [1000, 1000, 2000, 2000]);
     assert.equal(harness.raiding, false);
     assert.deepEqual(deleted, []);
     assert.ok(file.includes('FluxDispatcher.subscribe("CONNECTION_OPEN", resumeRaid)'));

@@ -10,6 +10,7 @@ import { managedStyleRootNode } from "@api/Styles";
 import { TestcordDevs } from "@utils/constants";
 import { createAndAppendStyle } from "@utils/css";
 import { Logger } from "@utils/Logger";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { filters, find } from "@webpack";
 import {
@@ -58,6 +59,7 @@ interface XhrRec {
 }
 
 let active = false;
+let cancelDeferredInit: (() => void) | null = null;
 const globalRestores: Array<() => void> = [];
 const modeRestores: Array<() => void> = [];
 let savedUserId: string | null = null;
@@ -516,12 +518,19 @@ export default definePlugin({
         active = true;
         setOnSettingsChanged(reconcileDynamicPatches);
         installNetworkHooks();
-        installInviteHooks();
-        reconcileDynamicPatches();
+        cancelDeferredInit?.();
+        cancelDeferredInit = runAfterFirstRender(() => {
+            cancelDeferredInit = null;
+            if (!active) return;
+            installInviteHooks();
+            reconcileDynamicPatches();
+        }, { delayMs: 50 });
     },
 
     stop() {
         active = false;
+        cancelDeferredInit?.();
+        cancelDeferredInit = null;
         setOnSettingsChanged(null);
         clearModeRestores();
         syncAgeGateStyle();

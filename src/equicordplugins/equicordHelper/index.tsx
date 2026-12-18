@@ -133,6 +133,13 @@ export default definePlugin({
                 match: /(\i)\?(\(0,\i\.jsxs\)\(\i\.Fragment,\{children:\[.{0,150}?id:"quiet-mode".{0,200}?badge:)/,
                 replace: "true?$2!$1?void 0:"
             }
+        },
+        {
+            find: "isPremiumWithFractionalPremiumOnly()&&",
+            replacement: {
+                match: /(\i)\.isPremiumWithFractionalPremiumOnly\(\)&&/,
+                replace: "$1.isPremiumWithFractionalPremiumOnly?.()&&"
+            }
         }
     ],
     shouldRenderMessageAccessory(props) {

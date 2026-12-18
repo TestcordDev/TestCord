@@ -20,7 +20,11 @@ import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { useForceUpdater } from "@utils/react";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, Constants, FluxDispatcher, GuildStore, React, RelationshipStore, UserStore } from "@webpack/common";
+import { findLazy } from "@webpack";
+import { ChannelStore, FluxDispatcher, GuildStore, React, RelationshipStore, UserStore } from "@webpack/common";
+
+const FriendsSections: { TYPING?: string; } = findLazy(m => m.PENDING === "PENDING" && m.ADD_FRIEND);
+let originalTypingSection: string | undefined;
 
 const TYPING_REL = 69;
 
@@ -379,7 +383,8 @@ export default definePlugin({
         syncShowFriendsSection();
 
         (window as any).__typingUsers = TYPING_USERS;
-        Constants.FriendsSections.TYPING = "TYPING";
+        originalTypingSection = FriendsSections.TYPING;
+        FriendsSections.TYPING = "TYPING";
 
         FluxDispatcher.subscribe("TYPING_START", onTypingStart);
         FluxDispatcher.subscribe("TYPING_STOP", onTypingStop);
@@ -388,6 +393,8 @@ export default definePlugin({
     stop() {
         delete (window as any).__typingUsers;
         delete (window as any).__friendsTypingShowSection;
+        if (originalTypingSection === undefined) delete FriendsSections.TYPING;
+        else FriendsSections.TYPING = originalTypingSection;
 
         FluxDispatcher.unsubscribe("TYPING_START", onTypingStart);
         FluxDispatcher.unsubscribe("TYPING_STOP", onTypingStop);

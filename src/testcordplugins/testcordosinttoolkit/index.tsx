@@ -1594,7 +1594,12 @@ async function sendRaidContent(channelId: string, content: string) {
             await executeSlashCommand({ channelId }, parsed.name, parsed);
             return;
         } catch (e) {
-            if (!(e instanceof Error) || !e.message.startsWith("No slash command named")) throw e;
+            const status = (e as { status?: number; } | null)?.status;
+            if (status === 429 || status === 401 || status === 403) throw e;
+            const message = e instanceof Error ? e.message : String(e);
+            if (!message.startsWith("No slash command named")) {
+                logger.error("Raid slash command failed, falling back to message:", e);
+            }
         }
     }
     await RestAPI.post({ url: `/channels/${channelId}/messages`, body: { content } });
@@ -1602,7 +1607,9 @@ async function sendRaidContent(channelId: string, content: string) {
 async function raidLoop(channelIds: string[], content: string) {
     let i = 0;
     let delay = 1000;
-    if (settings.store.persistentRaid) await DataStore.set(RAID_STATE_KEY, { channels: channelIds, content } satisfies RaidState);
+    if (settings.store.persistentRaid) {
+        await DataStore.set(RAID_STATE_KEY, { channels: channelIds, content } satisfies RaidState).catch(() => { });
+    }
     while (raiding && channelIds.length > 0) {
         const channelId = channelIds[i % channelIds.length];
         try {
@@ -1613,11 +1620,13 @@ async function raidLoop(channelIds: string[], content: string) {
             const rateLimit = e as { status?: number, retryAfter?: number, body?: { retry_after?: number; }; };
             if (rateLimit.status === 429) {
                 const retryAfterMs = Math.max(0, rateLimit.body?.retry_after ?? rateLimit.retryAfter ?? 1) * 1000;
-                delay = Math.max(1000, retryAfterMs);
+                delay = Math.min(2000, Math.max(1000, retryAfterMs));
                 await sleep(delay);
                 continue;
             }
             logger.error("Raid send failed,", e);
+            if (channelIds.length > 1) i++;
+            delay = 1000;
             await sleep(delay);
         }
     }
