@@ -552,7 +552,7 @@ export default definePlugin({
             }
         },
         {
-            find: "badge_directory_closed",
+            find: '"BadgeDirectoryPanel"',
             replacement: [
                 {
                     match: /(\(\[\i\.\i\],\(\)=>null!=(\i)\?)(.{0,160}?\.getBadges\(\2\)(?:,\2\))?)(?=:\[\],\[\2\]\))/g,
@@ -563,7 +563,7 @@ export default definePlugin({
                     replace: "$1$self.useBadgeVisibility();"
                 },
                 {
-                    match: /(?<=,)(\i)=(\i)\?\?(\i)(?=,\i=!\i&&!\i)/,
+                    match: /(?<=getBadgeById\(\i,\i\):void 0,)(\i)=(\i)\?\?(\i)(?=[,;])/,
                     replace: "$1=$self.visibleDirectoryBadge($2,$3,arguments[0]?.targetUserId)"
                 }
             ]
