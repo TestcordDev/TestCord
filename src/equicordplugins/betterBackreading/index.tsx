@@ -1012,8 +1012,10 @@ export default definePlugin({
                 },
                 {
                     // Select an opening message before Discord chooses its cached or network fetch path.
+                    // Alias the outer function outside its body so a same-named inner `let` binding
+                    // (e.g. `function M(e){...let ...,M=s;}`) cannot shadow `$1` into a TDZ ReferenceError.
                     match: /function (\i)\((\i)\)\{(?=let\{guildId:\i,channelId:\i,messageId:\i,forceFetch:)/,
-                    replace: "$&if($self.deferChannelOpen($2,$1)||!($2=$self.prepareChannelOpen($2)))return;"
+                    replace: "function _bbReplayOpen(o){return $1(o)}$&if($self.deferChannelOpen($2,_bbReplayOpen)||!($2=$self.prepareChannelOpen($2)))return;"
                 },
                 {
                     match: /(?<=jumpToMessage\(\{channelId:(\i),messageId:(\i),)flash:!0/,
